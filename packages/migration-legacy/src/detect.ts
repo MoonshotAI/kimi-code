@@ -23,6 +23,7 @@ import type {
 import { classifyLegacySession } from './sessions/classify.js';
 import {
   listBucketSessions,
+  listSessionBuckets,
   readMergedSessionState,
   type LegacySessionRef,
 } from './sessions/source.js';
@@ -74,7 +75,9 @@ export async function detectMigration(opts: { sourcePath: string; skillsSourcePa
     const text = await readFile(sourceKimiJson(src), 'utf-8');
     const parsed = OldKimiJsonSchema.parse(JSON.parse(text));
     for (const wd of parsed.work_dirs) {
-      workdirMap.set(oldMd5BucketName(wd.path), { path: wd.path, kaos: wd.kaos });
+      const bucket = oldMd5BucketName(wd.path);
+      if (workdirMap.get(bucket)?.kaos === 'local') continue;
+      workdirMap.set(bucket, { path: wd.path, kaos: wd.kaos });
     }
   } catch {}
 
@@ -84,7 +87,7 @@ export async function detectMigration(opts: { sourcePath: string; skillsSourcePa
 
   const sessionsRoot = sourceSessionsDir(src);
   try {
-    const bucketNames = await readdir(sessionsRoot);
+    const bucketNames = await listSessionBuckets(sessionsRoot);
     for (const bucketName of bucketNames) {
       const bucketPath = join(sessionsRoot, bucketName);
       if (!MD5_HEX_RE.test(bucketName)) {

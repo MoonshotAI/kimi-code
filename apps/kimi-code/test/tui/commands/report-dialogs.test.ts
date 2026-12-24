@@ -392,12 +392,22 @@ describe('/status on the DOM host', () => {
     state.ui.stop();
   });
 
-  it('gives the keys back to the input when Escape closes a search opened over it with Ctrl+F', async () => {
+  it('suppresses Ctrl+F while open, and restores keys to an earlier search before returning them to the input on Escape', async () => {
     const { state, vt } = await start();
+    vt.sendInput('\u0006');
+    await settle(vt, shows('Find in transcript'));
+
     void showStatusReport(reportHost(state));
     await settle(vt, shows('╭─ Status ─ Usage '));
     vt.sendInput('\u0006');
-    await settle(vt, (screen) => shows('Find in transcript')(screen) && hides('╭─ Status ─ Usage ')(screen));
+    await vt.waitForRender();
+    expect(shows('╭─ Status ─ Usage ')(rows(vt))).toBe(true);
+
+    vt.sendInput('\u001B');
+    await settle(vt, (screen) => hides('╭─ Status ─ Usage ')(screen) && shows('Find in transcript')(screen));
+    vt.sendInput('line');
+    await settle(vt, shows('│ line'));
+
     vt.sendInput('\u001B');
     await settle(vt, hides('Find in transcript'));
     vt.sendInput('hello');

@@ -1,15 +1,32 @@
 import { relative, sep } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 
 import type { Component } from '@moonshot-ai/pi-tui';
 import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  DOM_ELEMENT,
+  Span,
+  spansFromAnsi,
+  TextBlock,
+  themeColor,
+  withAlpha,
+  type DomComponent,
+} from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 import { effectiveModelAlias } from '@moonshot-ai/kimi-code-sdk/lite';
 
+import { WIDTH_BEFORE_LAYOUT } from '#/tui/constant/rendering';
 import { ALL_TIPS, TRANSCRIPT_GROUPING_TIP, type ToolbarTip } from '#/tui/constant/tips';
 import { transcriptGroupingActive } from '#/tui/config';
-import { isRainbowDancing, renderDanceFooterModel } from '#/tui/easter-eggs/dance';
-import { currentTheme } from '#/tui/theme';
+import {
+  getRainbowDanceView,
+  isRainbowDancing,
+  renderDanceFooterModel,
+} from '#/tui/easter-eggs/dance';
+import { currentTheme, type ColorToken } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
+import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
 import type { AppState, EnvironmentSlotState } from '#/tui/types';
 import { PERMISSION_MODE_DISPLAY_NAMES } from '#/tui/utils/permission-mode';
 import { sessionWorkDir, sessionWorktree } from '#/tui/utils/session-work-dir';
@@ -25,6 +42,7 @@ import {
   type GitStatus,
   type GitStatusCache,
   type GitStatusSource,
+  type PullRequestInfo,
 } from '#/utils/git/git-status';
 import {
   formatTokenCount,
@@ -34,6 +52,46 @@ import {
 
 export type ToolOutputExpandHint = 'expand' | 'collapse';
 
+type FooterSegment =
+  | { readonly kind: 'plain'; readonly text: string }
+  | { readonly kind: 'styled'; readonly text: string; readonly color: ColorToken; readonly bold?: boolean }
+  | { readonly kind: 'ansi'; readonly ansi: string }
+  | { readonly kind: 'pr-link'; readonly text: string; readonly pullRequest: PullRequestInfo };
+
+type Line1Plan =
+  | { readonly kind: 'custom'; readonly text: string }
+  | {
+      readonly kind: 'slots';
+      readonly left: readonly FooterSegment[];
+      readonly right: readonly FooterSegment[];
+      readonly leftWidth: number;
+      readonly rightWidth: number;
+      readonly truncatedLeft: boolean;
+    };
+
+interface FooterDom {
+  readonly root: Box;
+  readonly line1: Box;
+  readonly line1Prefix: TextBlock;
+  readonly prBlock: TextBlock;
+  readonly prSpan: Span;
+  readonly line1Suffix: TextBlock;
+  readonly line1Spacer: Box;
+  readonly line1Right: TextBlock;
+  readonly line2: Box;
+  readonly line2Left: TextBlock;
+  readonly line2Spacer: Box;
+  readonly line2Right: TextBlock;
+  prHovered: boolean;
+  lastWidth: number;
+  lastExpandHint: ToolOutputExpandHint | null;
+  lastTipIndex: number;
+  lastDancePhase: number;
+  lastCustomLine: string | null;
+  line1Key: string;
+  line2Key: string;
+}
+
 const DEFAULT_STATUS_LINE_ITEMS = ['mode', 'goal', 'model', 'tasks', 'environment', 'cwd', 'git'] as const;
 
 const MAX_CWD_SEGMENTS = 3;
@@ -42,6 +100,7 @@ const GOAL_TIMER_INTERVAL_MS = 1_000;
 
 const TIP_ROTATE_INTERVAL_MS = 10_000;
 const TIP_SEPARATOR = ' | ';
+const PR_HOVER_BACKGROUND = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.hovered);
 
 export function buildWeightedTips(tips: readonly ToolbarTip[]): readonly ToolbarTip[] {
   const items = tips.map((t) => ({
@@ -92,31 +151,30 @@ function tipsForIndex(
   return { primary: current.text, pair: current.text + TIP_SEPARATOR + next.text };
 }
 
-function formatGoalBadge(
+function goalBadgeSegments(
   goal: AppState['goal'],
-  colors: ColorPalette,
   wallClockMs?: number,
-): string | null {
+): FooterSegment[] | null {
   if (goal === null || goal === undefined) return null;
   if (goal.status !== 'active' && goal.status !== 'paused' && goal.status !== 'blocked') {
     return null;
   }
-  const dotColor =
+  const dotColor: ColorToken =
     goal.status === 'active'
-      ? colors.primary
+      ? 'primary'
       : goal.status === 'blocked'
-        ? colors.warning
-        : colors.textMuted;
+        ? 'warning'
+        : 'textMuted';
   const turns =
     goal.budget.turnBudget !== null
       ? `${goal.turnsUsed}/${goal.budget.turnBudget} turns`
       : `${goal.turnsUsed} ${goal.turnsUsed === 1 ? 'turn' : 'turns'}`;
   const label = `${goal.status} · ${formatBadgeElapsed(wallClockMs ?? goal.wallClockMs)} · ${turns}`;
-  return (
-    chalk.hex(colors.textMuted)('[goal ') +
-    chalk.hex(dotColor)('●') +
-    chalk.hex(colors.textMuted)(` ${label}]`)
-  );
+  return [
+    { kind: 'styled', text: '[goal ', color: 'textMuted' },
+    { kind: 'styled', text: '●', color: dotColor },
+    { kind: 'styled', text: ` ${label}]`, color: 'textMuted' },
+  ];
 }
 
 function formatBadgeElapsed(ms: number): string {
@@ -162,23 +220,168 @@ function formatContextStatus(usage: number, tokens?: number, maxTokens?: number)
   return `context: ${String(usagePercentFromRatio(usage))}%`;
 }
 
-function formatWorktreeCwd(worktree: NonNullable<AppState['worktree']>, cwd: string, colors: ColorPalette): string {
+function worktreeCwdSegments(
+  worktree: NonNullable<AppState['worktree']>,
+  cwd: string,
+): FooterSegment[] {
   const subdir = relative(worktree.root, cwd);
-  const label = `${chalk.hex(colors.textDim)('worktree')} ${chalk.hex(colors.accent)(worktree.name)}`;
+  const segments: FooterSegment[] = [
+    { kind: 'styled', text: 'worktree', color: 'textDim' },
+    { kind: 'plain', text: ' ' },
+    { kind: 'styled', text: worktree.name, color: 'accent' },
+  ];
   const outside = subdir === '' || subdir === '..' || subdir.startsWith('../') || subdir.startsWith('..\\');
-  return outside ? label : `${label}${chalk.hex(colors.textDim)(`${sep}${subdir}`)}`;
+  if (!outside) {
+    segments.push({ kind: 'styled', text: `${sep}${subdir}`, color: 'textDim' });
+  }
+  return segments;
+}
+
+function gitBadgeSegments(status: GitStatus): FooterSegment[] {
+  const baseText = formatGitBadgeBase(
+    status.branch === '' ? { ...status, branch: 'detached' } : status,
+  );
+  const base: FooterSegment = { kind: 'styled', text: baseText, color: 'textDim' };
+  if (status.pullRequest === null) return [base];
+  return [
+    base,
+    { kind: 'plain', text: ' ' },
+    {
+      kind: 'pr-link',
+      text: formatPullRequestBadge(status.pullRequest),
+      pullRequest: status.pullRequest,
+    },
+  ];
+}
+
+function safePullRequestUrl(pullRequest: PullRequestInfo): string | undefined {
+  const plain = formatPullRequestBadge(pullRequest);
+  return formatPullRequestBadge(pullRequest, { linkPullRequest: true }) === plain
+    ? undefined
+    : pullRequest.url;
+}
+
+function segmentVisibleWidth(segment: FooterSegment): number {
+  return visibleWidth(segment.kind === 'ansi' ? segment.ansi : segment.text);
+}
+
+function segmentsVisibleWidth(segments: readonly FooterSegment[]): number {
+  let width = 0;
+  for (const segment of segments) width += segmentVisibleWidth(segment);
+  return width;
+}
+
+function renderSegmentAnsi(segment: FooterSegment, colors: ColorPalette): string {
+  switch (segment.kind) {
+    case 'plain':
+      return segment.text;
+    case 'styled': {
+      const styled = chalk.hex(colors[segment.color]);
+      return segment.bold === true ? styled.bold(segment.text) : styled(segment.text);
+    }
+    case 'ansi':
+      return segment.ansi;
+    case 'pr-link':
+      return chalk.hex(colors.primary)(
+        formatPullRequestBadge(segment.pullRequest, { linkPullRequest: true }),
+      );
+  }
+}
+
+function segmentsToAnsi(segments: readonly FooterSegment[], colors: ColorPalette): string {
+  let output = '';
+  for (const segment of segments) output += renderSegmentAnsi(segment, colors);
+  return output;
+}
+
+function truncateSegments(segments: readonly FooterSegment[], maxWidth: number): FooterSegment[] {
+  if (maxWidth <= 0) return [];
+  if (segmentsVisibleWidth(segments) <= maxWidth) return [...segments];
+  if (maxWidth <= 1) return [{ kind: 'plain', text: '…' }];
+  const targetWidth = maxWidth - 1;
+  const out: FooterSegment[] = [];
+  let used = 0;
+  for (const segment of segments) {
+    const width = segmentVisibleWidth(segment);
+    if (used + width <= targetWidth) {
+      out.push(segment);
+      used += width;
+      continue;
+    }
+    const budget = targetWidth - used;
+    if (budget > 0) {
+      if (segment.kind === 'ansi') {
+        const sliced = truncateToWidth(segment.ansi, budget, '');
+        if (visibleWidth(sliced) > 0) out.push({ kind: 'ansi', ansi: sliced });
+      } else {
+        const sliced = stripVTControlCharacters(truncateToWidth(segment.text, budget, ''));
+        if (sliced.length > 0) out.push({ ...segment, text: sliced });
+      }
+    }
+    break;
+  }
+  out.push({ kind: 'plain', text: '…' });
+  return out;
+}
+
+function segmentsToInlineNodes(segments: readonly FooterSegment[]): (Span | string)[] {
+  const nodes: (Span | string)[] = [];
+  for (const segment of segments) {
+    switch (segment.kind) {
+      case 'plain':
+        nodes.push(segment.text);
+        break;
+      case 'styled': {
+        const node = new Span(segment.text);
+        node.style.color = themeColor(segment.color);
+        if (segment.bold === true) node.style.bold = true;
+        nodes.push(node);
+        break;
+      }
+      case 'ansi':
+        nodes.push(...spansFromAnsi(segment.ansi));
+        break;
+      case 'pr-link': {
+        const node = new Span(segment.text);
+        node.style.color = themeColor('primary');
+        node.href = safePullRequestUrl(segment.pullRequest);
+        nodes.push(node);
+        break;
+      }
+    }
+  }
+  return nodes;
+}
+
+function setInlineSegments(block: TextBlock, segments: readonly FooterSegment[]): void {
+  if (segments.length === 0) {
+    if (!block.hidden) block.hidden = true;
+    if (block.textContent !== '') block.textContent = '';
+    return;
+  }
+  if (block.hidden) block.hidden = false;
+  block.replaceChildren(...segmentsToInlineNodes(segments));
+}
+
+function segmentKey(segment: FooterSegment): string {
+  switch (segment.kind) {
+    case 'plain':
+      return `p:${segment.text}`;
+    case 'styled':
+      return `s:${segment.color}:${segment.bold === true ? '1' : '0'}:${segment.text}`;
+    case 'ansi':
+      return `a:${segment.ansi}`;
+    case 'pr-link':
+      return `l:${segment.text}:${segment.pullRequest.url}`;
+  }
+}
+
+function segmentsKey(segments: readonly FooterSegment[]): string {
+  return segments.map(segmentKey).join('\u0001');
 }
 
 export function formatFooterGitBadge(status: GitStatus, colors: ColorPalette): string {
-  const base = chalk.hex(colors.textDim)(
-    formatGitBadgeBase(status.branch === '' ? { ...status, branch: 'detached' } : status),
-  );
-  if (status.pullRequest === null) return base;
-
-  const pullRequest = chalk.hex(colors.primary)(
-    formatPullRequestBadge(status.pullRequest, { linkPullRequest: true }),
-  );
-  return `${base} ${pullRequest}`;
+  return segmentsToAnsi(gitBadgeSegments(status), colors);
 }
 
 export interface FooterGitBinding {
@@ -186,7 +389,7 @@ export interface FooterGitBinding {
   readonly source: GitStatusSource;
 }
 
-export class FooterComponent implements Component {
+export class FooterComponent implements Component, DomComponent {
   private state: AppState;
   private readonly onRefresh: () => void;
   private runningFullscreen: boolean;
@@ -195,20 +398,21 @@ export class FooterComponent implements Component {
   private gitCacheKey: string | null = null;
   private transientHint: string | null = null;
   private transientHintSpinning = false;
-  private readonly transientSpinner = new SpinnerTicker(() => {
+  private readonly handleRefresh = (): void => {
+    this.syncDomIfMounted();
     this.onRefresh();
-  });
+  };
+  private readonly transientSpinner = new SpinnerTicker(this.handleRefresh);
   private warningHint: string | null = null;
   private expandHintProvider: (() => ToolOutputExpandHint | null) | null = null;
   private goalSnapshotKey: string | null = null;
   private goalObservedAtMs = Date.now();
   private goalTimer: ReturnType<typeof setInterval> | null = null;
-  private readonly environmentSpinner = new SpinnerTicker(() => {
-    this.onRefresh();
-  });
+  private readonly environmentSpinner = new SpinnerTicker(this.handleRefresh);
   private statusLineRunner: StatusLineCommandRunner | null = null;
   private backgroundBashTaskCount = 0;
   private backgroundAgentCount = 0;
+  private dom: FooterDom | undefined;
 
   constructor(state: AppState, onRefresh: () => void = () => {}, runningFullscreen = false) {
     this.state = state;
@@ -230,6 +434,7 @@ export class FooterComponent implements Component {
     this.syncEnvironmentSpinner(state.environment);
     this.syncStatusLineRunner(state);
     this.state = state;
+    this.syncDomIfMounted();
   }
 
   setRunningFullscreen(runningFullscreen: boolean): void {
@@ -241,6 +446,7 @@ export class FooterComponent implements Component {
   setGitBinding(resolve: (state: AppState) => FooterGitBinding | null): void {
     this.gitBinding = resolve;
     this.syncGitCache(this.state);
+    this.syncDomIfMounted();
   }
 
   private syncGitCache(state: AppState): void {
@@ -249,7 +455,8 @@ export class FooterComponent implements Component {
     if (key === this.gitCacheKey) return;
     this.gitCache?.dispose();
     this.gitCacheKey = key;
-    this.gitCache = binding === null ? null : createGitStatusCache(binding.source, { onChange: this.onRefresh });
+    this.gitCache =
+      binding === null ? null : createGitStatusCache(binding.source, { onChange: this.handleRefresh });
   }
 
   private syncStatusLineRunner(state: AppState): void {
@@ -261,7 +468,7 @@ export class FooterComponent implements Component {
     }
     if (this.statusLineRunner?.command !== command) {
       this.statusLineRunner?.dispose();
-      this.statusLineRunner = new StatusLineCommandRunner(command, this.onRefresh);
+      this.statusLineRunner = new StatusLineCommandRunner(command, this.handleRefresh);
     }
   }
 
@@ -274,6 +481,7 @@ export class FooterComponent implements Component {
     } else {
       this.transientSpinner.stop();
     }
+    this.syncDomIfMounted();
   }
 
   getTransientHint(): string | null {
@@ -282,79 +490,152 @@ export class FooterComponent implements Component {
 
   setWarningHint(hint: string | null): void {
     this.warningHint = hint;
+    this.syncDomIfMounted();
   }
 
   setExpandHintProvider(provider: () => ToolOutputExpandHint | null): void {
     this.expandHintProvider = provider;
+    this.syncDomIfMounted();
   }
 
   setBackgroundCounts(counts: { bashTasks: number; agentTasks: number }): void {
     this.backgroundBashTaskCount = Math.max(0, counts.bashTasks);
     this.backgroundAgentCount = Math.max(0, counts.agentTasks);
+    this.syncDomIfMounted();
   }
 
   refreshGitStatus(): void {
     this.gitCache?.refresh();
   }
 
-  invalidate(): void {}
+  invalidate(): void {
+    this.syncDomIfMounted();
+  }
+
+  consumeLayoutChange(): boolean {
+    const { dom } = this;
+    if (dom?.root.isConnected !== true) return false;
+    const width = dom.root.getBoundingClientRect().width;
+    if (width <= 0) return false;
+    const expandHint = this.expandHintProvider?.() ?? null;
+    const tipIndex = currentTipIndex();
+    const dance = getRainbowDanceView();
+    const dancePhase = dance?.colored === true ? dance.phase : -1;
+    const customLine = this.refreshCustomStatusLine();
+    if (
+      width === dom.lastWidth &&
+      expandHint === dom.lastExpandHint &&
+      tipIndex === dom.lastTipIndex &&
+      dancePhase === dom.lastDancePhase &&
+      customLine === dom.lastCustomLine
+    ) {
+      return false;
+    }
+    return this.syncDom(width, customLine);
+  }
+
+  [DOM_ELEMENT](): Box {
+    if (this.dom !== undefined) return this.dom.root;
+    const root = new Box();
+    root.style.userSelect = 'none';
+
+    const line1Prefix = new TextBlock('');
+    Object.assign(line1Prefix.style, { textWrap: 'nowrap', flexShrink: 0 });
+    const prSpan = new Span('');
+    prSpan.style.color = themeColor('primary');
+    const prBlock = new TextBlock('');
+    Object.assign(prBlock.style, { textWrap: 'nowrap', flexShrink: 0 });
+    prBlock.append(prSpan);
+    prBlock.hidden = true;
+    const line1Suffix = new TextBlock('');
+    Object.assign(line1Suffix.style, { textWrap: 'nowrap', flexShrink: 0 });
+    line1Suffix.hidden = true;
+    const line1Spacer = new Box();
+    Object.assign(line1Spacer.style, { flexGrow: 1, flexBasis: 0, minWidth: 0 });
+    line1Spacer.hidden = true;
+    const line1Right = new TextBlock('');
+    Object.assign(line1Right.style, { textWrap: 'nowrap', flexShrink: 0 });
+    line1Right.hidden = true;
+    const line1 = new Box();
+    Object.assign(line1.style, { flexDirection: 'row', height: 1, flexShrink: 0 });
+    line1.append(line1Prefix, prBlock, line1Suffix, line1Spacer, line1Right);
+
+    const line2Left = new TextBlock('');
+    Object.assign(line2Left.style, {
+      textWrap: 'nowrap',
+      textOverflow: 'ellipsis',
+      flexShrink: 1,
+      minWidth: 0,
+    });
+    line2Left.hidden = true;
+    const line2Spacer = new Box();
+    Object.assign(line2Spacer.style, { flexGrow: 1, flexBasis: 0, minWidth: 0 });
+    const line2Right = new TextBlock('');
+    Object.assign(line2Right.style, {
+      color: themeColor('text'),
+      textWrap: 'nowrap',
+      textOverflow: 'ellipsis',
+      flexShrink: 1,
+      minWidth: 0,
+    });
+    const line2 = new Box();
+    Object.assign(line2.style, { flexDirection: 'row', height: 1, flexShrink: 0 });
+    line2.append(line2Left, line2Spacer, line2Right);
+
+    root.append(line1, line2);
+    const dom: FooterDom = {
+      root,
+      line1,
+      line1Prefix,
+      prBlock,
+      prSpan,
+      line1Suffix,
+      line1Spacer,
+      line1Right,
+      line2,
+      line2Left,
+      line2Spacer,
+      line2Right,
+      prHovered: false,
+      lastWidth: 0,
+      lastExpandHint: null,
+      lastTipIndex: -1,
+      lastDancePhase: -1,
+      lastCustomLine: null,
+      line1Key: '',
+      line2Key: '',
+    };
+    prBlock.addEventListener('pointerenter', () => {
+      dom.prHovered = true;
+      this.applyPrHover(dom);
+    });
+    prBlock.addEventListener('pointerleave', () => {
+      dom.prHovered = false;
+      this.applyPrHover(dom);
+    });
+    this.dom = dom;
+    this.syncDom(WIDTH_BEFORE_LAYOUT);
+    return root;
+  }
 
   render(width: number): string[] {
     const colors = currentTheme.palette;
     const state = this.state;
+    const customLine = this.refreshCustomStatusLine();
+    const plan = this.buildLine1Plan(width, customLine);
 
     let line1: string;
-    let customLine: string | null = null;
-    if (this.statusLineRunner !== null) {
-      this.statusLineRunner.maybeRefresh(this.statusLinePayload());
-      customLine = this.statusLineRunner.current();
-    }
-
-    if (customLine !== null) {
-      line1 = chalk.hex(colors.text)(customLine);
+    if (plan.kind === 'custom') {
+      line1 = chalk.hex(colors.text)(plan.text);
+    } else if (plan.right.length > 0) {
+      const leftLine = segmentsToAnsi(plan.left, colors);
+      const rightText = segmentsToAnsi(plan.right, colors);
+      const pad = width - plan.leftWidth - plan.rightWidth;
+      line1 = leftLine + ' '.repeat(Math.max(0, pad)) + rightText;
+    } else if (!plan.truncatedLeft) {
+      line1 = segmentsToAnsi(plan.left, colors);
     } else {
-      const slots = this.buildSlots(colors);
-      const configured = this.state.statusLine?.items ?? null;
-      const order: readonly string[] = configured ?? DEFAULT_STATUS_LINE_ITEMS;
-      const composeLeft = (withTips: boolean): string => {
-        const left: string[] = [];
-        for (const slot of order) {
-          if (!withTips && slot === 'tips') continue;
-          const pieces = slots[slot as keyof typeof slots];
-          if (pieces !== undefined) left.push(...pieces);
-        }
-        return left.join('  ');
-      };
-      let leftLine = composeLeft(true);
-      let leftWidth = visibleWidth(leftLine);
-
-      const tipsInline = order.includes('tips');
-      const shortcut = this.expandShortcut();
-      if (tipsInline && shortcut !== null && leftWidth + 2 + visibleWidth(shortcut) > width) {
-        leftLine = composeLeft(false);
-        leftWidth = visibleWidth(leftLine);
-      }
-      const showTips = !tipsInline && (configured === null || configured.includes('tips'));
-      const tipCandidates: string[] = [];
-      if (showTips) {
-        const { primary, pair } = tipsForIndex(
-          currentTipIndex(),
-          showsGroupingTip(state, this.runningFullscreen),
-        );
-        if (pair) tipCandidates.push(pair);
-        if (primary) tipCandidates.push(primary);
-      }
-      const remaining = Math.max(0, width - leftWidth - 2);
-      const rightText = this.buildRightText(tipCandidates, remaining, colors);
-
-      if (rightText.length > 0) {
-        const pad = width - leftWidth - visibleWidth(rightText);
-        line1 = leftLine + ' '.repeat(Math.max(0, pad)) + rightText;
-      } else if (leftWidth <= width) {
-        line1 = leftLine;
-      } else {
-        line1 = truncateToWidth(leftLine, width, '…');
-      }
+      line1 = truncateToWidth(segmentsToAnsi(plan.left, colors), width, '…');
     }
 
     const contextText = formatContextStatus(
@@ -364,10 +645,7 @@ export class FooterComponent implements Component {
     );
     const contextWidth = visibleWidth(contextText);
     let line2: string;
-    const hint =
-      this.transientHint !== null && this.transientHint.length > 0 && this.transientHintSpinning
-        ? `${this.transientSpinner.current} ${this.transientHint}`
-        : (this.transientHint ?? this.warningHint);
+    const hint = this.activeLine2Hint();
     if (hint) {
       const maxHintWidth = Math.max(0, width - contextWidth - 1);
       const shownHint =
@@ -391,30 +669,218 @@ export class FooterComponent implements Component {
     return [truncateToWidth(line1, width), truncateToWidth(line2, width)];
   }
 
+  private syncDomIfMounted(): void {
+    if (this.dom !== undefined && this.dom.lastWidth > 0) {
+      this.syncDom(this.dom.lastWidth);
+    }
+  }
+
+  private syncDom(width: number, preloadedCustomLine?: string | null): boolean {
+    const { dom } = this;
+    if (dom === undefined) return false;
+    const safeWidth = Math.max(1, width);
+    const customLine =
+      preloadedCustomLine === undefined ? this.refreshCustomStatusLine() : preloadedCustomLine;
+    const dance = getRainbowDanceView();
+    dom.lastWidth = safeWidth;
+    dom.lastExpandHint = this.expandHintProvider?.() ?? null;
+    dom.lastTipIndex = currentTipIndex();
+    dom.lastDancePhase = dance?.colored === true ? dance.phase : -1;
+    dom.lastCustomLine = customLine;
+    let changed = false;
+
+    const plan = this.buildLine1Plan(safeWidth, customLine);
+    const line1Key =
+      plan.kind === 'custom'
+        ? `custom\u0000${String(safeWidth)}\u0000${plan.text}`
+        : `slots\u0000${plan.truncatedLeft ? String(safeWidth) : '0'}\u0000${segmentsKey(plan.left)}\u0000${segmentsKey(plan.right)}`;
+    if (line1Key !== dom.line1Key) {
+      dom.line1Key = line1Key;
+      this.applyLine1Dom(dom, plan, safeWidth);
+      changed = true;
+    }
+
+    const state = this.state;
+    const contextText = formatContextStatus(
+      state.contextUsage,
+      state.contextTokens,
+      state.maxContextTokens,
+    );
+    const contextWidth = visibleWidth(contextText);
+    const hint = this.activeLine2Hint();
+    let leftText = '';
+    let leftTone: 'warning' | 'textDim' | null = null;
+    let leftMaxWidth: number | undefined;
+    if (hint) {
+      const maxHintWidth = Math.max(0, safeWidth - contextWidth - 1);
+      if (maxHintWidth > 0) {
+        leftText = hint;
+        leftTone = 'warning';
+        leftMaxWidth = maxHintWidth;
+      }
+    } else {
+      const shortcut = customLine !== null ? this.expandShortcut() : null;
+      if (shortcut !== null && visibleWidth(shortcut) + 1 + contextWidth <= safeWidth) {
+        leftText = shortcut;
+        leftTone = 'textDim';
+      }
+    }
+    const line2Key = `${String(safeWidth)}\u0000${leftTone ?? ''}\u0000${leftMaxWidth === undefined ? '' : String(leftMaxWidth)}\u0000${leftText}\u0000${contextText}`;
+    if (line2Key !== dom.line2Key) {
+      dom.line2Key = line2Key;
+      dom.line2Left.hidden = leftTone === null;
+      if (leftTone !== null) {
+        dom.line2Left.style.color = themeColor(leftTone);
+        dom.line2Left.style.bold = leftTone === 'warning';
+        dom.line2Left.style.maxWidth = leftMaxWidth;
+        if (dom.line2Left.textContent !== leftText) dom.line2Left.textContent = leftText;
+      }
+      dom.line2Right.style.maxWidth = safeWidth;
+      if (dom.line2Right.textContent !== contextText) dom.line2Right.textContent = contextText;
+      changed = true;
+    }
+    return changed;
+  }
+
+  private applyLine1Dom(dom: FooterDom, plan: Line1Plan, width: number): void {
+    if (plan.kind === 'custom') {
+      const fitted = truncateToWidth(plan.text, width);
+      dom.line1Prefix.style.color = themeColor('text');
+      dom.line1Prefix.hidden = false;
+      dom.line1Prefix.replaceChildren(...spansFromAnsi(fitted));
+      this.hidePrLink(dom);
+      setInlineSegments(dom.line1Suffix, []);
+      dom.line1Spacer.hidden = true;
+      setInlineSegments(dom.line1Right, []);
+      return;
+    }
+
+    const shownLeft = plan.truncatedLeft ? truncateSegments(plan.left, width) : plan.left;
+    const prIndex = shownLeft.findIndex((segment) => segment.kind === 'pr-link');
+    dom.line1Prefix.style.color = undefined;
+    if (prIndex === -1) {
+      setInlineSegments(dom.line1Prefix, shownLeft);
+      this.hidePrLink(dom);
+      setInlineSegments(dom.line1Suffix, []);
+    } else {
+      const prSegment = shownLeft[prIndex] as Extract<FooterSegment, { readonly kind: 'pr-link' }>;
+      setInlineSegments(dom.line1Prefix, shownLeft.slice(0, prIndex));
+      const url = safePullRequestUrl(prSegment.pullRequest);
+      if (dom.prBlock.hidden) dom.prBlock.hidden = false;
+      if (dom.prSpan.textContent !== prSegment.text) dom.prSpan.textContent = prSegment.text;
+      dom.prSpan.href = url;
+      this.applyPrHover(dom);
+      setInlineSegments(dom.line1Suffix, shownLeft.slice(prIndex + 1));
+    }
+    dom.line1Spacer.hidden = plan.right.length === 0;
+    setInlineSegments(dom.line1Right, plan.right);
+  }
+
+  private applyPrHover(dom: FooterDom): void {
+    const hoveredLink = dom.prHovered && dom.prSpan.href !== undefined;
+    dom.prSpan.style.underline = hoveredLink ? true : undefined;
+    dom.prSpan.style.backgroundColor = hoveredLink ? PR_HOVER_BACKGROUND : undefined;
+  }
+
+  private hidePrLink(dom: FooterDom): void {
+    if (!dom.prBlock.hidden) dom.prBlock.hidden = true;
+    dom.prHovered = false;
+    dom.prSpan.href = undefined;
+    this.applyPrHover(dom);
+    if (dom.prSpan.textContent !== '') dom.prSpan.textContent = '';
+  }
+
+  private refreshCustomStatusLine(): string | null {
+    if (this.statusLineRunner === null) return null;
+    this.statusLineRunner.maybeRefresh(this.statusLinePayload());
+    return this.statusLineRunner.current();
+  }
+
+  private activeLine2Hint(): string | null {
+    return this.transientHint !== null && this.transientHint.length > 0 && this.transientHintSpinning
+      ? `${this.transientSpinner.current} ${this.transientHint}`
+      : (this.transientHint ?? this.warningHint);
+  }
+
+  private buildLine1Plan(width: number, customLine: string | null): Line1Plan {
+    if (customLine !== null) return { kind: 'custom', text: customLine };
+    const state = this.state;
+    const slots = this.buildSlotSegments();
+    const configured = state.statusLine?.items ?? null;
+    const order: readonly string[] = configured ?? DEFAULT_STATUS_LINE_ITEMS;
+    const composeLeft = (withTips: boolean): FooterSegment[] => {
+      const pieces: FooterSegment[][] = [];
+      for (const slot of order) {
+        if (!withTips && slot === 'tips') continue;
+        const slotPieces = slots[slot];
+        if (slotPieces !== undefined) pieces.push(...slotPieces);
+      }
+      const left: FooterSegment[] = [];
+      for (const [index, piece] of pieces.entries()) {
+        if (index > 0) left.push({ kind: 'plain', text: '  ' });
+        left.push(...piece);
+      }
+      return left;
+    };
+    let left = composeLeft(true);
+    let leftWidth = segmentsVisibleWidth(left);
+
+    const tipsInline = order.includes('tips');
+    const shortcut = this.expandShortcut();
+    if (tipsInline && shortcut !== null && leftWidth + 2 + visibleWidth(shortcut) > width) {
+      left = composeLeft(false);
+      leftWidth = segmentsVisibleWidth(left);
+    }
+    const showTips = !tipsInline && (configured === null || configured.includes('tips'));
+    const tipCandidates: string[] = [];
+    if (showTips) {
+      const { primary, pair } = tipsForIndex(
+        currentTipIndex(),
+        showsGroupingTip(state, this.runningFullscreen),
+      );
+      if (pair) tipCandidates.push(pair);
+      if (primary) tipCandidates.push(primary);
+    }
+    const remaining = Math.max(0, width - leftWidth - 2);
+    const right = this.buildRightSegments(tipCandidates, remaining);
+    const rightWidth = segmentsVisibleWidth(right);
+    return {
+      kind: 'slots',
+      left,
+      right,
+      leftWidth,
+      rightWidth,
+      truncatedLeft: right.length === 0 && leftWidth > width,
+    };
+  }
+
   private expandShortcut(): string | null {
     const hint = this.expandHintProvider?.() ?? null;
     return hint === null ? null : `ctrl+o ${hint}`;
   }
 
-  private buildRightText(tips: readonly string[], remaining: number, colors: ColorPalette): string {
+  private buildRightSegments(tips: readonly string[], remaining: number): FooterSegment[] {
     const shortcut = this.expandShortcut();
     if (shortcut === null) {
       const tip = tips.find((candidate) => visibleWidth(candidate) <= remaining);
-      return tip === undefined ? '' : chalk.hex(colors.textMuted)(tip);
+      return tip === undefined ? [] : [{ kind: 'styled', text: tip, color: 'textMuted' }];
     }
     for (const tip of tips) {
       if (visibleWidth(`${shortcut}${TIP_SEPARATOR}${tip}`) <= remaining) {
-        return (
-          chalk.hex(colors.textDim)(shortcut) + chalk.hex(colors.textMuted)(`${TIP_SEPARATOR}${tip}`)
-        );
+        return [
+          { kind: 'styled', text: shortcut, color: 'textDim' },
+          { kind: 'styled', text: `${TIP_SEPARATOR}${tip}`, color: 'textMuted' },
+        ];
       }
     }
-    return visibleWidth(shortcut) <= remaining ? chalk.hex(colors.textDim)(shortcut) : '';
+    return visibleWidth(shortcut) <= remaining
+      ? [{ kind: 'styled', text: shortcut, color: 'textDim' }]
+      : [];
   }
 
-  private buildSlots(colors: ColorPalette): Record<string, string[]> {
+  private buildSlotSegments(): Record<string, FooterSegment[][]> {
     const state = this.state;
-    const slots: Record<string, string[]> = {
+    const slots: Record<string, FooterSegment[][]> = {
       mode: [],
       goal: [],
       model: [],
@@ -431,18 +897,22 @@ export class FooterComponent implements Component {
         showsGroupingTip(state, this.runningFullscreen),
       );
       const tip = pair ?? primary;
-      if (tip) slots['tips'] = [chalk.hex(colors.textMuted)(tip)];
+      if (tip) slots['tips'] = [[{ kind: 'styled', text: tip, color: 'textMuted' }]];
     }
 
-    const modes: string[] = [];
-    if (state.permissionMode === 'auto') modes.push(chalk.hex(colors.warning).bold(PERMISSION_MODE_DISPLAY_NAMES.auto));
-    if (state.permissionMode === 'yolo') modes.push(chalk.hex(colors.warning).bold(PERMISSION_MODE_DISPLAY_NAMES.yolo));
-    if (state.planMode) modes.push(chalk.hex(colors.primary).bold('plan'));
-    if (state.swarmMode) modes.push(chalk.hex(colors.accent).bold('swarm'));
-    if (state.towerMode) modes.push(chalk.hex(colors.accent).bold('tower'));
-    if (modes.length > 0) slots['mode'] = [modes.join(' ')];
+    const modes: FooterSegment[] = [];
+    const pushMode = (text: string, color: ColorToken): void => {
+      if (modes.length > 0) modes.push({ kind: 'plain', text: ' ' });
+      modes.push({ kind: 'styled', text, color, bold: true });
+    };
+    if (state.permissionMode === 'auto') pushMode(PERMISSION_MODE_DISPLAY_NAMES.auto, 'warning');
+    if (state.permissionMode === 'yolo') pushMode(PERMISSION_MODE_DISPLAY_NAMES.yolo, 'warning');
+    if (state.planMode) pushMode('plan', 'primary');
+    if (state.swarmMode) pushMode('swarm', 'accent');
+    if (state.towerMode) pushMode('tower', 'accent');
+    if (modes.length > 0) slots['mode'] = [modes];
 
-    const goalBadge = formatGoalBadge(state.goal, colors, this.goalWallClockMs(state.goal));
+    const goalBadge = goalBadgeSegments(state.goal, this.goalWallClockMs(state.goal));
     if (goalBadge !== null) slots['goal'] = [goalBadge];
 
     const model = modelDisplayName(state);
@@ -459,37 +929,37 @@ export class FooterComponent implements Component {
             : ' thinking'
           : '';
       const modelLabel = `${model}${thinkingLabel}`;
-      let renderedModelLabel = chalk.hex(colors.text)(modelLabel);
-      if (isRainbowDancing()) {
-        renderedModelLabel = renderDanceFooterModel(modelLabel);
-      }
-      slots['model'] = [renderedModelLabel];
+      slots['model'] = [
+        isRainbowDancing()
+          ? [{ kind: 'ansi', ansi: renderDanceFooterModel(modelLabel) }]
+          : [{ kind: 'styled', text: modelLabel, color: 'text' }],
+      ];
     }
 
-    const taskBadges: string[] = [];
+    const taskBadges: FooterSegment[][] = [];
     if (this.backgroundBashTaskCount > 0) {
       const noun = this.backgroundBashTaskCount === 1 ? 'task' : 'tasks';
-      taskBadges.push(
-        chalk.hex(colors.primary)(`[${String(this.backgroundBashTaskCount)} ${noun} running]`),
-      );
+      taskBadges.push([
+        { kind: 'styled', text: `[${String(this.backgroundBashTaskCount)} ${noun} running]`, color: 'primary' },
+      ]);
     }
     if (this.backgroundAgentCount > 0) {
       const noun = this.backgroundAgentCount === 1 ? 'agent' : 'agents';
-      taskBadges.push(
-        chalk.hex(colors.primary)(`[${String(this.backgroundAgentCount)} ${noun} running]`),
-      );
+      taskBadges.push([
+        { kind: 'styled', text: `[${String(this.backgroundAgentCount)} ${noun} running]`, color: 'primary' },
+      ]);
     }
     slots['tasks'] = taskBadges;
 
     const environment = state.environment;
     const remote = isRemoteEnvironment(environment);
     if (remote) {
-      const tone =
+      const tone: ColorToken =
         environment.status === 'disconnected'
-          ? colors.error
+          ? 'error'
           : environment.status === 'ready' || environment.status === 'pending'
-            ? colors.textDim
-            : colors.warning;
+            ? 'textDim'
+            : 'warning';
       const label = environment.environmentId;
       const reason =
         environment.status === 'disconnected' && environment.connectError !== undefined
@@ -497,13 +967,11 @@ export class FooterComponent implements Component {
           : undefined;
       const spinner =
         environment.status === 'connecting' ? `${this.environmentSpinner.current} ` : '';
-      slots['environment'] = [
-        chalk.hex(tone)(
-          reason === undefined
-            ? `${spinner}${label}`
-            : `${spinner}${label} (${truncateToWidth(reason, MAX_ENVIRONMENT_REASON_WIDTH, '…')})`,
-        ),
-      ];
+      const text =
+        reason === undefined
+          ? `${spinner}${label}`
+          : `${spinner}${label} (${truncateToWidth(reason, MAX_ENVIRONMENT_REASON_WIDTH, '…')})`;
+      slots['environment'] = [[{ kind: 'styled', text, color: tone }]];
     }
 
     const worktree = sessionWorktree(state);
@@ -511,12 +979,12 @@ export class FooterComponent implements Component {
       sessionWorkDir(state),
       remote && environment.cwd !== undefined ? undefined : process.env['HOME'],
     );
-    if (worktree !== undefined) slots['cwd'] = [formatWorktreeCwd(worktree, state.workDir, colors)];
-    else if (cwd) slots['cwd'] = [chalk.hex(colors.textDim)(cwd)];
+    if (worktree !== undefined) slots['cwd'] = [worktreeCwdSegments(worktree, state.workDir)];
+    else if (cwd) slots['cwd'] = [[{ kind: 'styled', text: cwd, color: 'textDim' }]];
 
     const git = this.gitCache?.getStatus() ?? null;
     if (git !== null && (git.branch !== '' || worktree !== undefined)) {
-      slots['git'] = [formatFooterGitBadge(git, colors)];
+      slots['git'] = [gitBadgeSegments(git)];
     }
 
     return slots;
@@ -549,9 +1017,7 @@ export class FooterComponent implements Component {
   private syncGoalTimer(goal: AppState['goal']): void {
     if (goal?.status === 'active') {
       if (this.goalTimer !== null) return;
-      this.goalTimer = setInterval(() => {
-        this.onRefresh();
-      }, GOAL_TIMER_INTERVAL_MS);
+      this.goalTimer = setInterval(this.handleRefresh, GOAL_TIMER_INTERVAL_MS);
       this.goalTimer.unref?.();
       return;
     }

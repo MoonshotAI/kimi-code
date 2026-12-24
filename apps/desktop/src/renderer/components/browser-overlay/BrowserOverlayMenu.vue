@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { isApplePlatform } from '@moonshot-ai/app-core/lib';
+import { isApplePlatform } from '../../core/lib';
 import { revealBrowserMenuSelection } from '../../lib/browserMenuNavigation';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { menuNavigationIndex, Badge, Button, Checkbox, Icon, IconButton, Input, Kbd, Menu, Switch, Textarea, Tooltip } from '@moonshot-ai/app-ui';
+import { menuNavigationIndex, Badge, Button, Checkbox, Icon, IconButton, Input, Kbd, Menu, Switch, Textarea, Tooltip } from '../../ui';
 import {
   BROWSER_OVERLAY_GUTTER,
   type BrowserOverlayConfig,
@@ -15,8 +15,8 @@ import {
 import AnnotationDetails from './AnnotationDetails.vue';
 import AnnotationScroll from './AnnotationScroll.vue';
 import BrowserOverlayMenuEntry from './BrowserOverlayMenuEntry.vue';
-import { ModelSelectMenu } from '@moonshot-ai/app-components';
-import type { ModelSelectMenuAction } from '@moonshot-ai/app-core/model-select-menu';
+import { ModelSelectMenu } from '../../features';
+import type { ModelSelectMenuAction } from '../../core/modelSelectMenu';
 import { measureBrowserOverlayCard } from '../../lib/browserOverlaySize';
 
 const bridge = (

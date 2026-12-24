@@ -309,4 +309,30 @@ describe('migrateSessionsStep (multi-workdir fixture)', () => {
       await rm(src, { recursive: true, force: true });
     }
   });
+
+  it('reports a sessions folder that cannot be read as a failure', async () => {
+    const src = join(targetHome, 'legacy');
+    await mkdir(src);
+    await writeFile(join(src, 'sessions'), 'not a directory');
+
+    const report = await migrateSessionsStep({ sourceHome: src, targetHome });
+
+    expect(report.sessionsAttempted).toBe(0);
+    expect(report.sessionsFailed).toEqual([
+      { sourcePath: join(src, 'sessions'), reason: expect.stringMatching(/sessions directory could not be read: E/) },
+    ]);
+  });
+
+  it('names every session that could not be written to the new home', async () => {
+    await writeFile(join(targetHome, 'sessions'), 'not a directory');
+
+    const report = await migrateSessionsStep({ sourceHome: FIXTURE_KIMI, targetHome });
+
+    expect(report.sessionsMigrated).toBe(0);
+    expect(report.sessionsFailed).toHaveLength(2);
+    expect(report.sessionsFailed.map((failure) => failure.reason)).toEqual([
+      expect.stringMatching(/^E[A-Z]+: /),
+      expect.stringMatching(/^E[A-Z]+: /),
+    ]);
+  });
 });

@@ -49,7 +49,7 @@ function createTestRegistry() {
 }
 
 function stepEvent(step = 1): StepStartingEvent {
-  return { turnId: 0, step, messages: [createUserMessage('hello')], profile: {} };
+  return { turnId: 0, step, messages: [createUserMessage('hello')], profile: {}, append: () => {} };
 }
 
 function toolContext(args: unknown = {}): ToolDecisionContext {

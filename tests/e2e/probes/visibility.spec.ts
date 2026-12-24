@@ -54,6 +54,34 @@ test('text the user can reach by looking or scrolling counts as shown', async ({
   await driver.expectNotice('Config was ignored.');
 });
 
+test('a notice in a window of its own counts once that window is shown', async ({ page, context }) => {
+  const overlay = await context.newPage();
+  let shown = false;
+  let looks = 0;
+  const driver = new RendererSurface(page, '/project', async () => page, undefined, undefined, undefined, async () => {
+    looks += 1;
+    return [{ page: overlay, shown, x: 0, y: 0 }];
+  });
+  const lookedAgain = async (): Promise<void> => {
+    const before = looks;
+    await expect.poll(() => looks).toBeGreaterThan(before + 20);
+  };
+  await page.setContent(conversation('<p>Done</p>'));
+  let read = false;
+  const reading = driver.expectNotice('Config was ignored.').then(() => {
+    read = true;
+  });
+  await lookedAgain();
+  await overlay.setContent('<div aria-live="polite"><div role="status">Config was ignored.</div></div>');
+  await lookedAgain();
+  expect(read).toBe(false);
+  shown = true;
+  await reading;
+  await overlay.setContent('<div aria-live="polite"></div>');
+  shown = false;
+  await expect(driver.expectNotice('Config was ignored.')).rejects.toThrow('found no notice');
+});
+
 test('a reply that is still fading in after the turn ended is waited for', async ({ page }) => {
   await page.setContent(`<style>@keyframes appear { from { opacity: 0 } to { opacity: 1 } }</style>
     ${conversation('<p style="animation: appear 100ms 600ms both">The answer is 42.</p>')}`);

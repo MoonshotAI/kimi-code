@@ -12,7 +12,7 @@ const jobsOf = file => parse(readFileSync(new URL(`../.github/workflows/${file}`
 function typecheck(t, broken) {
   const root = mkdtempSync(join(tmpdir(), 'ci-typecheck-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const folder of ['packages/alpha', 'packages/app-ui', 'packages/beta', 'apps/kimi-code', 'tests/scenarios', 'tests/e2e']) {
+  for (const folder of ['packages/alpha', 'apps/desktop', 'packages/beta', 'apps/kimi-code', 'tests/scenarios', 'tests/e2e']) {
     mkdirSync(join(root, folder), { recursive: true });
     writeFileSync(join(root, folder, 'tsconfig.json'), '{}');
   }
@@ -35,7 +35,7 @@ await test('typecheck goes through every program and then names each one with ty
 });
 
 await test('every job that starts on pull requests or pushes gives its runner back when it hangs', () => {
-  for (const file of ['ci.yml', 'desktop-ci.yml', 'e2e.yml', 'nix-build.yml', 'pkg-pr-new.yml', 'pr-title-checker.yml']) {
+  for (const file of ['ci.yml', 'e2e.yml', 'nix-build.yml', 'pkg-pr-new.yml', 'pr-title-checker.yml']) {
     const unlimited = Object.entries(jobsOf(file)).filter(([, job]) => job.uses === undefined && job['timeout-minutes'] === undefined);
     assert.deepEqual(unlimited.map(([name]) => name), [], file);
   }

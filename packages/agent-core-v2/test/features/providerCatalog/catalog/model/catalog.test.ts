@@ -1162,6 +1162,27 @@ describe('ProviderCatalogService enumeration', () => {
     }
   });
 
+  it('drops a default effort the overridden effort list no longer offers and caps the input limit at the context size', async () => {
+    const sections = structuredClone(catalogSections);
+    (sections['models'] as Record<string, ModelRecord>)['k2'] = {
+      ...(catalogSections['models'] as Record<string, ModelRecord>)['k2'],
+      supportEfforts: ['low', 'high'],
+      defaultEffort: 'high',
+      maxContextSize: 1000,
+      overrides: { supportEfforts: ['low', 'max'], maxInputSize: 5000 },
+    };
+    const { host, catalog } = createHost(sections);
+    try {
+      const [k2] = await catalog.listModels();
+      expect(k2?.support_efforts).toEqual(['low', 'max']);
+      expect(k2?.default_effort).not.toBe('high');
+      const { spec } = catalog.get('k2');
+      expect([spec.maxInputSize, spec.maxContextSize]).toEqual([1000, 1000]);
+    } finally {
+      host.dispose();
+    }
+  });
+
   it('falls back to the config projection for models that fail materialization', async () => {
     const { host, catalog } = createHost({
       providers: {},

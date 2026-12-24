@@ -2,8 +2,8 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { PermissionMode } from '../../types';
-import { BottomSheet } from '@moonshot-ai/app-components';
-import { Button, Icon, IconButton, Input } from '@moonshot-ai/app-ui';
+import { BottomSheet } from '../../features';
+import { Button, Icon, IconButton, Input, isImeKeyEvent } from '../../ui';
 
 const props = withDefaults(
   defineProps<{
@@ -67,6 +67,10 @@ function submitRename(): void {
   if (!title) return;
   emit('rename', title);
   renameOpen.value = false;
+}
+function onRenameEnter(event: KeyboardEvent): void {
+  if (isImeKeyEvent(event)) return;
+  submitRename();
 }
 </script>
 
@@ -181,7 +185,7 @@ function submitRename(): void {
         @update:model-value="renameOpen = $event"
       >
         <div class="mch-rename-body">
-          <Input v-model="renameValue" size="md" :placeholder="t('sidebar.rename')" @keydown.enter="submitRename" />
+          <Input v-model="renameValue" size="md" :placeholder="t('sidebar.rename')" @keydown.enter="onRenameEnter" />
           <Button variant="primary" size="md" :disabled="!renameValue.trim()" @click="submitRename">
             {{ t('remoteControl.save') }}
           </Button>

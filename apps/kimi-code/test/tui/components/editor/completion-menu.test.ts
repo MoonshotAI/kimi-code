@@ -1,3 +1,7 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import {
   CombinedAutocompleteProvider,
   Text,
@@ -8,11 +12,13 @@ import {
 } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   FileMentionProvider,
+  type MentionFileCandidate,
   type MentionSuggestEvent,
+  type SlashAutocompleteCommand,
 } from '#/tui/components/editor/file-mention-provider';
 import { createTUIState } from '#/tui/kimi-tui';
 import { currentTheme } from '#/tui/theme';
@@ -59,6 +65,7 @@ function appState(): AppState {
     sessionTitle: null,
     mcpServersSummary: null,
     tuiMode: 'fullscreen',
+    wheelScrollLines: 1,
   };
 }
 
@@ -419,6 +426,116 @@ describe('completion menu on the DOM host', () => {
     await settle(vt, (shown) => !shown.some((row) => row.includes('/command-00')));
     expect(state.editor.getText()).toBe('/');
     expect(state.editor.isShowingAutocomplete()).toBe(false);
+    state.ui.stop();
+  });
+
+  it('keeps TextArea focus and exact double-width CJK physical cursor coordinates when @ menu opens', async () => {
+    const provider = new FileMentionProvider(
+      [],
+      process.cwd(),
+      null,
+      [],
+      () => 'prompt',
+      undefined,
+      async function* (): AsyncIterable<MentionSuggestEvent> {
+        yield { phase: 'final', items: [{ path: 'readme.md', kind: 'file' as const }] };
+      },
+    );
+    const { state, vt } = await start(true, provider);
+    const emptyCursor = vt.getCursorPosition();
+    vt.sendInput('中文说明 ');
+    await settle(vt, shows('中文说明'));
+    expect(vt.getCursorPosition()).toEqual({ x: emptyCursor.x + 9, y: emptyCursor.y });
+
+    vt.sendInput('@');
+    await settle(vt, shows('→ readme.md'));
+    expect(vt.getCursorPosition()).toEqual({ x: emptyCursor.x + 10, y: emptyCursor.y });
+    expect(state.ui.getFocusedComponent()).toBe(state.editor);
+    state.ui.stop();
+  });
+});
+
+describe('completion of folders and references in the composer', () => {
+  const ENTER = '\r';
+  let workDir: string;
+
+  beforeEach(async () => {
+    workDir = await mkdtemp(join(tmpdir(), 'kimi-completion-'));
+    await mkdir(join(workDir, 'outer', 'inner'), { recursive: true });
+    await writeFile(join(workDir, 'outer', 'inner', 'leaf.md'), '');
+  });
+
+  afterEach(async () => {
+    await rm(workDir, { recursive: true, force: true });
+  });
+
+  function provider(inputMode: () => 'prompt' | 'bash'): FileMentionProvider {
+    const folders: Record<string, MentionFileCandidate> = {
+      '': { path: 'outer', kind: 'directory' },
+      'outer/': { path: 'outer/inner', kind: 'directory' },
+      'outer/inner/': { path: 'outer/inner/leaf.md', kind: 'file' },
+    };
+    const addDir: SlashAutocompleteCommand = {
+      name: 'add-dir',
+      description: 'Add directory',
+      getArgumentCompletions: (prefix) =>
+        ['/shared/outer/', '/shared/outer/inner/']
+          .filter((path) => path.startsWith(prefix) && path !== prefix)
+          .slice(0, 1)
+          .map((path) => ({ value: path, label: `${path.split('/').at(-2)}/` })),
+    };
+    return new FileMentionProvider(
+      [addDir],
+      workDir,
+      null,
+      [],
+      inputMode,
+      undefined,
+      async function* (query): AsyncIterable<MentionSuggestEvent> {
+        const item = folders[query];
+        yield { phase: 'final', items: item === undefined ? [] : [item] };
+      },
+    );
+  }
+
+  async function startInFolder() {
+    const started: Awaited<ReturnType<typeof start>> = await start(
+      true,
+      provider(() => started.state.editor.inputMode),
+    );
+    return started;
+  }
+
+  it.each([
+    { name: '@', typed: '@', levels: ['→ outer/', '→ inner/', '→ leaf.md'], left: '@outer/inner/' },
+    { name: '/add-dir', typed: '/add-dir /shared/', levels: ['→ outer/', '→ inner/'], left: '/add-dir /shared/outer/' },
+    { name: 'a shell command', typed: '!ls ./', levels: ['→ outer/', '→ inner/', '→ leaf.md'], left: 'ls ./outer/inner/' },
+  ])('lists the next level after Enter on a folder of $name', async ({ typed, levels, left }) => {
+    const { state, vt } = await startInFolder();
+    const onSubmit = vi.fn();
+    state.editor.onSubmit = onSubmit;
+    type(vt, typed);
+    for (const [level, item] of levels.entries()) {
+      if (level > 0) vt.sendInput(ENTER);
+      await settle(vt, shows(item));
+    }
+    expect(state.editor.getText()).toBe(left);
+    expect(onSubmit).not.toHaveBeenCalled();
+    state.ui.stop();
+  });
+
+  it.each(['é', '👍'])('does not look for files for %s typed after a closed @ menu', async (character) => {
+    const { state, vt } = await startInFolder();
+    vt.sendInput('@');
+    await settle(vt, shows('→ outer/'));
+    vt.sendInput('\u001B');
+    await settle(vt, (screen) => !shows('→ outer/')(screen));
+
+    vt.sendInput(character);
+    expect(state.editor.getText()).toBe(`@${character}`);
+    expect(state.editor.hasAutocompleteActivity()).toBe(false);
+    vt.sendInput('o');
+    expect(state.editor.hasAutocompleteActivity()).toBe(true);
     state.ui.stop();
   });
 });

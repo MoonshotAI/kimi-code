@@ -2,19 +2,27 @@ import type {
   DesktopAnnouncement,
   DesktopAnnouncementButton,
   DesktopAnnouncementText,
-} from '@moonshot-ai/app-core/api';
+} from '../core/api';
 
 const MEDIA_PRELOAD_TIMEOUT_MS = 10_000;
-const SUPPORTED_ACTIONS = new Set(['link', 'close']);
+function isSupportedButton(button: DesktopAnnouncementButton, canOpenInternalPage: (link: string) => boolean): boolean {
+  if (button.action === 'close') return true;
+  if (button.link === undefined) return false;
+  if (button.action === 'link') return true;
+  return button.action === 'internal_page' && canOpenInternalPage(button.link);
+}
 
 export function announcementText(text: DesktopAnnouncementText, locale: string): string {
   const preferZh = locale.toLowerCase().startsWith('zh');
   return (preferZh ? text.zh || text.en : text.en || text.zh) ?? '';
 }
 
-export function visibleAnnouncementButtons(announcement: DesktopAnnouncement): DesktopAnnouncementButton[] {
+export function visibleAnnouncementButtons(
+  announcement: DesktopAnnouncement,
+  canOpenInternalPage: (link: string) => boolean,
+): DesktopAnnouncementButton[] {
   return announcement.buttons
-    .filter((button) => SUPPORTED_ACTIONS.has(button.action) && (button.action !== 'link' || button.link !== undefined))
+    .filter((button) => isSupportedButton(button, canOpenInternalPage))
     .toSorted((a, b) => (a.role === b.role ? 0 : a.role === 'plain' ? -1 : 1));
 }
 

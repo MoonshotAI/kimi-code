@@ -4,7 +4,7 @@ export type { ChatDialect } from '#/model/acceptance/shared';
 export { callProblems, messageProblems } from '#/model/checks';
 export type { ChunkingOptions } from '#/model/chunking';
 export { requestCost, type RequestCost } from '#/model/cost';
-export { createFakeModel, startFakeModel, type FakeModel, type FakeModelOptions, type RequestTarget } from '#/model/fake-model';
+export { createFakeModel, startFakeModel, type FakeModel, type FakeModelOptions, type RefusalOptions, type RequestTarget } from '#/model/fake-model';
 export type { Hold } from '#/model/holds';
 export type { PlaybackSink } from '#/model/playback';
 export type { IncomingRequest } from '#/model/transport';
@@ -23,6 +23,8 @@ export {
   after,
   batch,
   call,
+  chatChunks,
+  cutShort,
   disconnect,
   finishWith,
   held,
@@ -33,6 +35,7 @@ export {
   rawResponse,
   reply,
   say,
+  saySigned,
   streamError,
   think,
   thinkRedacted,
@@ -41,6 +44,7 @@ export {
   withResponseId,
   withUsage,
   type CallOptions,
+  type ChatChunksOptions,
   type DisconnectOptions,
   type HttpErrorOptions,
   type RawResponseOptions,

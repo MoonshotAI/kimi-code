@@ -17,9 +17,11 @@
 | `parallel-approvals-resolve-in-order` | 一次回复里的两条命令依次审批，各跑一次 | #5373 | 契约：各跑一次，下一次请求带两个工具结果 |
 | `permission-mode-changes-what-asks` | `auto` 下普通编辑和命令不问；`yolo` 下 `rm -rf` 这类危险命令仍然问 | #5373 | 契约：哪些操作在哪个模式下问。工具结果里的拒绝原文是发给模型的文字，改了要同步 |
 | `permission-mode-stays-after-restart` | 重启后会话的权限模式不变 | #5623 | 契约 |
-| `reject-keeps-file` | 拒绝编辑后文件不变，模型知道被拒 | #5327，第一期 | 契约。拒绝原文同上 |
+| `reject-keeps-file` | 拒绝编辑后文件不变，模型知道被拒；重启后卡片仍是已拒绝，追问时模型仍知道被拒 | #5327，第一期；重启一段 #6892 | 契约。拒绝原文同上 |
 | `reject-with-feedback-tells-the-model` | 带理由拒绝时，理由原样到达模型 | #5373 | 契约：`Reason: <理由>` 的格式是发给模型的文字。ACP 排除是协议如此：权限选项只带 id |
 | `stop-while-waiting-drops-the-command` | 审批挂着时停止回合，命令不跑；下一条消息里模型知道上一回合被打断 | #5373 | 契约：命令没跑、打断提醒出现。工具结果接受两种措辞，是现状（两条代码路径）。TUI 排除是现状：审批面板上的 Esc、Ctrl+C、Ctrl+D 都会拒绝它 |
+| `keys-reject-and-approve-in-the-window` | 刚发完消息、手还在键盘上时弹出审批：按 Esc 拒绝，命令不执行；下一条按 Enter 批准，命令执行 | #6818 | 契约 |
+| `enter-approves-only-this-once` | 按 Enter 只批准眼前这一条，同一条命令再来时仍然问；按 Ctrl/Cmd+Enter 才在本会话里不再问 | #6818 | 契约：两个按键的批准范围不同。TUI 的批准本来就用按键选范围，不在这里重复 |
 
 ## 不在这里
 
