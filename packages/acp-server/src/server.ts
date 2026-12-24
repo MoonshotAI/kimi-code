@@ -506,8 +506,9 @@ export class AcpServer {
 
   private async announceSession(acpSession: AcpSession): Promise<SessionState> {
     const state = { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
+    const policyWarnings = this.newPolicyWarnings(acpSession.sessionId);
     setTimeout(() => {
-      void acpSession.announced(this.newPolicyWarnings(acpSession.sessionId));
+      void acpSession.announced(policyWarnings);
     }, 0);
     return state;
   }
