@@ -51,9 +51,9 @@ name: E2E
 # and desktop builds need them too. Those builds run in the Beijing day and
 # evening, well before 04:07, so the nightly run starts up to five macOS jobs
 # at once, while any other run starts at most three and leaves two for them.
-# The macOS Desktop suite took more than an hour in two shards, and in two
-# shards the Web suite ran into its 105-minute limit on a slow machine. Run
-# both in three shards.
+# The macOS Desktop suite took more than an hour in two shards, so it runs in
+# three. In two shards the Web suite ran into its 105-minute limit on a slow
+# machine, and its first shard is the heaviest, so it runs in four.
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
 # minutes past the hour keep it off the top of the hour, when GitHub delays
 # and sometimes drops scheduled runs. If any job does not pass, the notify
@@ -383,9 +383,10 @@ jobs:
               { "surface": "desktop", "shard": 1, "shards": 3 },
               { "surface": "desktop", "shard": 2, "shards": 3 },
               { "surface": "desktop", "shard": 3, "shards": 3 },
-              { "surface": "web", "shard": 1, "shards": 3, "extraProjects": "--project=web-insecure" },
-              { "surface": "web", "shard": 2, "shards": 3, "extraProjects": "--project=web-insecure", "savePnpmStore": true },
-              { "surface": "web", "shard": 3, "shards": 3, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 1, "shards": 4, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 2, "shards": 4, "extraProjects": "--project=web-insecure", "savePnpmStore": true },
+              { "surface": "web", "shard": 3, "shards": 4, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 4, "shards": 4, "extraProjects": "--project=web-insecure" },
               { "surface": "tui", "shard": 1, "shards": 1 },
               { "surface": "acp", "shard": 1, "shards": 1 }
             ]
