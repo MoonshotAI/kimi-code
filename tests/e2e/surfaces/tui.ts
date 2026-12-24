@@ -65,6 +65,7 @@ import {
   StartupFailure,
   type SurfaceLaunch,
   type SwarmModeState,
+  type TakeOverAnswer,
   type SessionMode,
   type ToolExpectation,
   type ToolName,
@@ -88,6 +89,7 @@ const TERMINAL_NAME = 'xterm-256color';
 const TERMINAL_SIZES: Readonly<Record<WindowSize, { readonly columns: number; readonly rows: number }>> = {
   normal: { columns: 120, rows: 40 },
   narrow: { columns: 60, rows: 40 },
+  tall: { columns: 120, rows: 60 },
 };
 const COLUMNS = TERMINAL_SIZES.normal.columns;
 const ROWS = TERMINAL_SIZES.normal.rows;
@@ -355,7 +357,12 @@ const RELOAD_COMMAND = '/reload';
 const SESSION_RELOADED = 'Session reloaded.';
 const SESSION_IN_USE = 'Session in use';
 const SESSION_STILL_IN_USE = 'Session still in use';
+const TAKEOVER_REFUSED = 'Error: The other instance';
 const RETRY_CHOICE = '❯ Retry';
+const TAKE_OVER_CHOICE = '❯ Take over';
+const STOP_TASKS_TITLE = /^Background tasks running \((\d+)\)$/;
+const STOP_TASKS_CHOICE = '❯ End background tasks & take over';
+const CANCEL_CHOICE = '❯ Cancel';
 const INIT_COMMAND = '/init';
 const SKILL_COMMAND = '/skill:';
 const COMMAND_FAILED = 'Error: ';
@@ -687,6 +694,14 @@ function inUsePrompt(screen: Screen): { readonly title: string; readonly said: s
   const pointer = rows.findIndex((row, index) => index > at && row.startsWith('❯ '));
   if (pointer < 0) return undefined;
   return { title: rows[at] ?? '', said: rows.slice(at + 1, pointer).join(' ').replaceAll(/\s+/g, ' '), onRetry: rows[pointer] === RETRY_CHOICE };
+}
+
+function stopTasksPrompt(screen: Screen): { readonly tasks: readonly string[]; readonly pointer: string } | undefined {
+  const rows = screen.viewport.map((row) => row.trim());
+  const at = rows.findIndex((row) => STOP_TASKS_TITLE.test(row));
+  const pointer = rows.findIndex((row, index) => at >= 0 && index > at && row.startsWith('❯ '));
+  if (pointer < 0) return undefined;
+  return { tasks: rows.slice(at + 1, pointer).filter((row) => row.startsWith('• ')), pointer: rows[pointer] ?? '' };
 }
 
 function rowsAboveEditor(screen: Pick<Screen, 'viewport'>): readonly string[] {
@@ -2797,8 +2812,10 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (!this.turnOver(screen)) {
       throw this.failure('sendWhileInUse() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
     }
-    this.assertEmptyInput('sendWhileInUse()', screen);
-    await this.type(text);
+    if (composerText(screen) !== text) {
+      this.assertEmptyInput('sendWhileInUse()', screen);
+      await this.type(text);
+    }
     this.write(KEYS.enter);
     const prompt = await this.wait(`the terminal UI to say the session is in use by another ${holder} instead of sending ${JSON.stringify(text)}`, (current) => {
       const asked = inUsePrompt(current);
@@ -2841,6 +2858,88 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     });
     if (outcome === 'still') throw this.failure('retrySend() chose Retry, but the session was still in use: the terminal UI asked whether to take it over.', await this.read());
     this.steered = [];
+  }
+
+  async retryStillInUse(): Promise<void> {
+    const text = this.inUse;
+    if (text === undefined) throw new Error('retryStillInUse() answers the "Session in use" prompt that sendWhileInUse() left open; call sendWhileInUse() first.');
+    const screen = await this.read();
+    const prompt = inUsePrompt(screen);
+    if (prompt?.title !== SESSION_IN_USE || !prompt.onRetry) {
+      throw this.failure(`retryStillInUse() expected the pointer on ${JSON.stringify(RETRY_CHOICE)} in the ${JSON.stringify(SESSION_IN_USE)} prompt.`, screen);
+    }
+    this.write(KEYS.enter);
+    const outcome = await this.wait('the terminal UI to say the session is still in use and offer to take it over', (current) => {
+      const asked = inUsePrompt(current);
+      if (asked?.title === SESSION_STILL_IN_USE) return 'still' as const;
+      return asked === undefined && this.sentMessage(screen, current, text) && answeredMessage(current, text) ? ('sent' as const) : undefined;
+    });
+    if (outcome === 'sent') {
+      this.inUse = undefined;
+      this.sentAfterPrompt(screen);
+      throw this.failure(`retryStillInUse() chose Retry and the terminal UI sent ${JSON.stringify(text)}: the session was no longer in use.`, await this.read());
+    }
+  }
+
+  async takeOver(answer?: TakeOverAnswer): Promise<void> {
+    const text = this.inUse;
+    const screen = await this.read();
+    if (text === undefined || inUsePrompt(screen)?.title !== SESSION_STILL_IN_USE) {
+      throw this.failure(`takeOver() answers the ${JSON.stringify(SESSION_STILL_IN_USE)} prompt; call sendWhileInUse() and retryStillInUse() first.`, screen);
+    }
+    this.inUse = undefined;
+    this.write(KEYS.down);
+    await this.wait(`the pointer to reach ${JSON.stringify(TAKE_OVER_CHOICE)}`, (current) => (current.viewport.some((row) => row.trim() === TAKE_OVER_CHOICE) ? true : undefined));
+    this.write(KEYS.enter);
+    const refused = answer !== undefined && 'refusedBecause' in answer ? answer.refusedBecause : undefined;
+    const settled = (label: string, asking: (current: Screen) => boolean): Promise<'sent' | 'unsent' | 'tasks'> =>
+      this.wait(label, (current) => {
+        if (asking(current)) return undefined;
+        if (stopTasksPrompt(current) !== undefined) return 'tasks' as const;
+        if (current.input !== 'editor') return undefined;
+        if (composerText(current) === text) return 'unsent' as const;
+        return this.sentMessage(screen, current, text) && latestUserMessage(current)?.startsWith(text) === true && latestTurn(current).length > 0 ? ('sent' as const) : undefined;
+      });
+    let outcome = await settled('the other client to answer the request to take the session over', (current) => inUsePrompt(current) !== undefined);
+    const tasks = answer === undefined || 'refusedBecause' in answer ? undefined : 'stopsTasks' in answer ? answer.stopsTasks : answer.keepsTasks;
+    if (outcome === 'tasks') {
+      const asked = stopTasksPrompt(await this.read());
+      const listed = asked?.tasks ?? [];
+      if (tasks === undefined || listed.length !== tasks.length || !tasks.every((task) => listed.some((line) => line.startsWith(`• Bash: ${task} (running `)))) {
+        const wrong = this.failure(`takeOver() expected the terminal UI to list ${JSON.stringify(tasks ?? [])} as background tasks to stop, but it lists ${JSON.stringify(listed)}.`, await this.read());
+        if (asked?.pointer === CANCEL_CHOICE) this.write(KEYS.enter);
+        throw wrong;
+      }
+      if (asked?.pointer !== CANCEL_CHOICE) throw this.failure(`takeOver() expected the pointer to start on ${JSON.stringify(CANCEL_CHOICE)}, so Enter alone stops no task.`, await this.read());
+      if (answer !== undefined && 'stopsTasks' in answer) {
+        this.write(KEYS.down);
+        await this.wait(`the pointer to reach ${JSON.stringify(STOP_TASKS_CHOICE)}`, (current) => (stopTasksPrompt(current)?.pointer === STOP_TASKS_CHOICE ? true : undefined));
+      }
+      this.write(KEYS.enter);
+      outcome = await settled('the terminal UI to finish the takeover', (current) => stopTasksPrompt(current) !== undefined);
+      if (answer !== undefined && 'keepsTasks' in answer) {
+        if (outcome !== 'unsent') throw this.failure(`takeOver() cancelled the takeover, but ${JSON.stringify(text)} did not come back to the input box.`, await this.read());
+        return;
+      }
+    } else if (tasks !== undefined) {
+      if (outcome === 'sent') this.sentAfterPrompt(screen);
+      throw this.failure(`takeOver() expected the terminal UI to ask before it stops ${JSON.stringify(tasks)}, but it did not: ${outcome}.`, await this.read());
+    }
+    if (outcome === 'sent') this.sentAfterPrompt(screen);
+    if (refused !== undefined) {
+      if (outcome !== 'unsent') throw this.failure(`takeOver() expected the other client to refuse because ${JSON.stringify(refused)}, but ${JSON.stringify(text)} went out.`, await this.read());
+      await this.wait(`the terminal UI to say the other client refused because ${JSON.stringify(refused)}`, (current) => (this.appeared(screen, current, (shown) => statusLines(shown, `${TAKEOVER_REFUSED} ${refused}`)) ? true : undefined));
+      return;
+    }
+    if (outcome !== 'sent') throw this.failure(`takeOver() did not get the session, so ${JSON.stringify(text)} was not sent.`, await this.read());
+    this.steered = [];
+  }
+
+  private sentAfterPrompt(since: Screen): void {
+    this.prompted = true;
+    this.turn = { since };
+    this.queued = [];
+    this.recalled = undefined;
   }
 
   async pasteWindowsImage(text: string, width: number, height: number): Promise<void> {

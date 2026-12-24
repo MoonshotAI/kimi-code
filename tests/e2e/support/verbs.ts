@@ -65,6 +65,10 @@ const PROJECTS_ON_THE_WEB = {
 const SESSION_IN_USE_ELSEWHERE = {
   acp: 'kimi acp has no "Session in use" prompt to retry from: it answers session/prompt with an error that names the other process, and the editor decides how to show it.',
 };
+const NO_READ_ONLY_WINDOW = {
+  tui: 'The terminal UI does not mark a session another client took over; it asks again when the user sends the next message.',
+  acp: 'kimi acp tells the editor nothing when another client takes the session over; the next session/prompt fails.',
+};
 const NO_RELOAD_OVER_ACP =
   'ACP has no request to reload a session, and kimi acp does not publish /reload among its commands, so an editor that sends it gets "Unknown ACP command".';
 const ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY = {
@@ -437,6 +441,10 @@ export const VERBS = {
   importCliSession: { on: ['desktop'], absentBecause: 'Only Desktop imports CLI sessions from the sidebar.', checksInterface: true },
   sendWhileInUse: { on: ['tui', 'web', 'desktop'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: true },
   retrySend: { on: ['tui', 'web', 'desktop'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: false },
+  retryStillInUse: { on: ['tui', 'web', 'desktop'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: true },
+  takeOver: { on: ['tui', 'web', 'desktop'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: true },
+  expectTakenOver: { on: ['web', 'desktop'], absentBecause: NO_READ_ONLY_WINDOW, checksInterface: true },
+  takeOverHere: { on: ['web', 'desktop'], absentBecause: NO_READ_ONLY_WINDOW, checksInterface: true },
   expectStartupFailure: { on: ['desktop'], absentBecause: ONLY_DESKTOP_STARTS_A_LOCAL_SERVER, checksInterface: true },
   retryConnection: { on: ['desktop'], absentBecause: ONLY_DESKTOP_STARTS_A_LOCAL_SERVER, checksInterface: false },
   stopServer: { on: ['desktop', 'web'], absentBecause: NO_SEPARATE_SERVER, checksInterface: false },
@@ -686,7 +694,7 @@ export interface ApproveOptions {
 
 export type PermissionMode = 'manual' | 'yolo' | 'auto';
 
-export type WindowSize = 'normal' | 'narrow';
+export type WindowSize = 'normal' | 'narrow' | 'tall';
 
 export type BrowserControl = 'on' | 'off';
 export type PageDialogAnswerer = 'agent' | 'user';
@@ -696,6 +704,8 @@ export type WorktreeRecovery = 'retry' | 'local' | { readonly session: string; r
 export type PlanModeState = 'on' | 'off';
 
 export type SwarmModeState = 'on' | 'off';
+
+export type TakeOverAnswer = { readonly refusedBecause: string } | { readonly stopsTasks: readonly string[] } | { readonly keepsTasks: readonly string[] };
 
 export type SessionMode = Exclude<PermissionMode, 'manual'> | 'plan' | 'swarm';
 
@@ -945,6 +955,10 @@ interface VerbSignatures {
   importCliSession(title: string): Promise<void>;
   sendWhileInUse(text: string, holder: string): Promise<void>;
   retrySend(): Promise<void>;
+  retryStillInUse(): Promise<void>;
+  takeOver(answer?: TakeOverAnswer): Promise<void>;
+  expectTakenOver(owner: string, draft: string): Promise<void>;
+  takeOverHere(): Promise<void>;
   expectStartupFailure(reason: string): Promise<void>;
   retryConnection(): Promise<void>;
   stopServer(): Promise<void>;
@@ -970,7 +984,7 @@ export type SecondClientVerb = (typeof SECOND_CLIENT_VERBS)[number];
 
 export type SecondClient = Pick<Actions, SecondClientVerb>;
 
-export const SECOND_TERMINAL_VERBS = [...SECOND_CLIENT_VERBS, 'exit', 'newSession', 'openSession'] as const satisfies readonly Verb[];
+export const SECOND_TERMINAL_VERBS = [...SECOND_CLIENT_VERBS, 'exit', 'newSession', 'openSession', 'sendWhileInUse', 'retryStillInUse', 'takeOver'] as const satisfies readonly Verb[];
 
 export type SecondTerminalVerb = (typeof SECOND_TERMINAL_VERBS)[number];
 

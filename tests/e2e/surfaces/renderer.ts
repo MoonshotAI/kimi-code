@@ -35,6 +35,7 @@ import {
   type SubagentExpectation,
   type SwarmMemberStatus,
   type SwarmModeState,
+  type TakeOverAnswer,
   type TaskExpectation,
   type TaskPanelExpectation,
   type WaitExpectation,
@@ -341,6 +342,12 @@ const PICK_MODEL_DIALOG = 'Choose a model';
 const SIGN_IN_REQUIRED_DIALOG = 'Sign in required';
 const SESSION_IN_USE_DIALOG = 'Session in use';
 const SESSION_STILL_IN_USE_DIALOG = 'Session still in use';
+const STOP_TASKS_DIALOG = 'Stop background tasks and take over?';
+const TAKE_OVER = 'Take over';
+const STOP_TASKS_AND_TAKE_OVER = 'Stop tasks and take over';
+const TAKE_OVER_HERE = 'Take over here';
+const TAKEOVER_FAILED = /^(?:Takeover didn't complete|Takeover cancelled to protect data|Takeover request timed out)/;
+const READ_ONLY = 'Read-only';
 const SESSION_UPDATED = 'Session updated';
 const WORKSPACE_REQUIRED_DIALOG = 'Choose a workspace first';
 const CANNOT_CONNECT = 'Cannot connect';
@@ -3802,9 +3809,13 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (!(await this.idle())) {
       throw new Error(`sendWhileInUse() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
-    await this.assertEmptyInput('sendWhileInUse()');
+    if ((await this.composerText()) === text) {
+      await this.focusComposer('sendWhileInUse()');
+    } else {
+      await this.assertEmptyInput('sendWhileInUse()');
+      await this.typeMessage('sendWhileInUse()', text);
+    }
     const before = await this.conversationSize();
-    await this.typeMessage('sendWhileInUse()', text);
     await this.pressSend();
     const ask = this.page.getByRole('dialog', { name: SESSION_IN_USE_DIALOG, exact: true });
     const outcome = await this.wait(`the product to say the session is in use by another ${holder} instead of sending ${JSON.stringify(text)}`, async () => {
@@ -3839,6 +3850,128 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (outcome === 'still') throw new Error(`retrySend() chose Retry, but the session was still in use: the product asked whether to take it over.\n${await this.describe()}`);
     if (outcome === 'updated') throw new Error(`retrySend() chose Retry, but the product gave up with ${JSON.stringify(SESSION_UPDATED)} instead of loading the other process's updates and sending.\n${await this.describe()}`);
     this.steered = [];
+  }
+
+  async retryStillInUse(): Promise<void> {
+    if (this.inUse === undefined) throw new Error('retryStillInUse() answers the "Session in use" prompt that sendWhileInUse() left open; call sendWhileInUse() first.');
+    const { text, before } = this.inUse;
+    const ask = this.page.getByRole('dialog', { name: SESSION_IN_USE_DIALOG, exact: true });
+    if (!(await ask.isVisible())) throw new Error(`retryStillInUse() found no ${JSON.stringify(SESSION_IN_USE_DIALOG)} dialog to answer.\n${await this.describe()}`);
+    await this.press('retryStillInUse()', 'Retry', ask.getByRole('button', { name: 'Retry', exact: true }));
+    const outcome = await this.wait('the product to say the session is still in use and offer to take it over', async () => {
+      if (await this.stillInUse().getByRole('button', { name: TAKE_OVER, exact: true }).isVisible()) return 'still' as const;
+      if (await ask.isVisible()) return undefined;
+      return (await this.messageAfter(before, text)) !== undefined && (await this.turnItems().count()) > 0 ? ('sent' as const) : undefined;
+    });
+    if (outcome === 'sent') {
+      this.inUse = undefined;
+      throw new Error(`retryStillInUse() chose Retry and the product sent ${JSON.stringify(text)}: the session was no longer in use.\n${await this.describe()}`);
+    }
+  }
+
+  async takeOver(answer?: TakeOverAnswer): Promise<void> {
+    const held = this.inUse;
+    if (held === undefined || !(await this.stillInUse().isVisible())) {
+      throw new Error(`takeOver() answers the ${JSON.stringify(SESSION_STILL_IN_USE_DIALOG)} prompt; call sendWhileInUse() and retryStillInUse() first.\n${await this.describe()}`);
+    }
+    const failures = this.notices(TAKEOVER_FAILED);
+    const failed = await failures.count();
+    await this.press('takeOver()', TAKE_OVER, this.stillInUse().getByRole('button', { name: TAKE_OVER, exact: true }));
+    this.inUse = undefined;
+    const stopping = this.page.getByRole('dialog', { name: STOP_TASKS_DIALOG, exact: true });
+    const settled = (label: string, asking: Locator): Promise<'sent' | 'refused' | 'tasks'> =>
+      this.wait(label, async () => {
+        if (await asking.isVisible()) return undefined;
+        if (await stopping.isVisible()) return 'tasks' as const;
+        if ((await failures.count()) > failed) return 'refused' as const;
+        return (await this.messageAfter(held.before, held.text)) !== undefined && (await this.turnItems().count()) > 0 ? ('sent' as const) : undefined;
+      });
+    let outcome = await settled(`the other client to answer the request to take the session over`, this.stillInUse());
+    const tasks = answer === undefined || 'refusedBecause' in answer ? undefined : 'stopsTasks' in answer ? answer.stopsTasks : answer.keepsTasks;
+    if (outcome === 'tasks') {
+      const listed = (await stopping.getByRole('listitem').allInnerTexts()).map(squashed);
+      if (tasks === undefined || listed.length !== tasks.length || !tasks.every((task) => listed.some((line) => line.startsWith(`Bash · ${task} (running `)))) {
+        const page = await this.describe();
+        await this.press('takeOver()', CANCEL, stopping.getByRole('button', { name: CANCEL, exact: true }));
+        throw new Error(`takeOver() expected the product to list ${JSON.stringify(tasks ?? [])} as background tasks to stop, but it lists ${JSON.stringify(listed)}.\n${page}`);
+      }
+      if (answer !== undefined && 'keepsTasks' in answer) {
+        await this.press('takeOver()', CANCEL, stopping.getByRole('button', { name: CANCEL, exact: true }));
+        await stopping.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+        await this.expectUnsent('takeOver()', held);
+        return;
+      }
+      await this.press('takeOver()', STOP_TASKS_AND_TAKE_OVER, stopping.getByRole('button', { name: STOP_TASKS_AND_TAKE_OVER, exact: true }));
+      outcome = await settled('the other client to stop its background tasks and hand the session over', stopping);
+    } else if (tasks !== undefined) {
+      throw new Error(`takeOver() expected the product to ask before it stops ${JSON.stringify(tasks)}, but it did not: ${outcome}.\n${await this.describe()}`);
+    }
+    if (answer !== undefined && 'refusedBecause' in answer) {
+      const said = (await failures.allTextContents()).map(squashed);
+      if (outcome !== 'refused' || !said.some((notice) => notice.includes(answer.refusedBecause))) {
+        throw new Error(`takeOver() expected the other client to refuse because ${JSON.stringify(answer.refusedBecause)}, but the outcome was ${JSON.stringify(outcome)} and the product says ${JSON.stringify(said)}.\n${await this.describe()}`);
+      }
+      await this.expectUnsent('takeOver()', held);
+      await this.closeNotices('the notice about the refused takeover', failures);
+      return;
+    }
+    if (outcome !== 'sent') throw new Error(`takeOver() did not get the session, so ${JSON.stringify(held.text)} was not sent.\n${await this.describe()}`);
+    this.steered = [];
+  }
+
+  private stillInUse(): Locator {
+    return this.page.getByRole('dialog', { name: SESSION_STILL_IN_USE_DIALOG, exact: true });
+  }
+
+  private async expectUnsent(verb: string, held: { readonly text: string; readonly before: number }): Promise<void> {
+    await this.wait(`${verb} to leave ${JSON.stringify(held.text)} in the message input and out of the conversation`, async () =>
+      (await this.composerText()) === held.text && (await this.messageAfter(held.before, held.text)) === undefined ? true : undefined,
+    );
+  }
+
+  private readOnlyBanner(): Locator {
+    return this.page.getByRole('status').and(this.page.locator(SHOWN)).filter({ has: this.page.getByRole('button', { name: TAKE_OVER_HERE, exact: true }) });
+  }
+
+  private readOnlyBadge(): Locator {
+    return this.page.getByText(READ_ONLY, { exact: true }).and(this.page.locator(SHOWN));
+  }
+
+  async expectTakenOver(owner: string, draft: string): Promise<void> {
+    const verb = 'expectTakenOver()';
+    let said = '';
+    await this.wait(`the window to say ${owner} took the session over and that it is read-only`, async () => {
+      if ((await this.readOnlyBadge().count()) !== 1 || (await this.readOnlyBanner().count()) !== 1) return undefined;
+      said = squashed(await this.readOnlyBanner().innerText({ timeout: TIMEOUTS.wait }));
+      return true;
+    });
+    if (!said.startsWith(`Taken over by ${owner} (PID `)) throw new Error(`${verb} expected the window to name ${owner}, but it says ${JSON.stringify(said)}.\n${await this.describe()}`);
+    await this.assertEmptyInput(verb);
+    const before = await this.conversationSize();
+    await this.typeMessage(verb, draft);
+    await this.page.keyboard.press('Enter');
+    const settled = await this.settle(`the read-only window to send ${JSON.stringify(draft)} or ask about it`, async () =>
+      (await this.composerText()) !== draft || (await this.messageAfter(before, draft)) !== undefined || (await this.page.getByRole('dialog').and(this.page.locator(SHOWN)).count()) > 0,
+      [this.composer()],
+    );
+    if (settled === 'found') throw new Error(`${verb} pressed Enter in a read-only window, but ${JSON.stringify(draft)} did not simply stay in the message input.\n${await this.describe()}`);
+  }
+
+  async takeOverHere(): Promise<void> {
+    const verb = 'takeOverHere()';
+    const banner = this.readOnlyBanner();
+    if ((await banner.count()) !== 1) throw new Error(`${verb} needs a window that another client made read-only.\n${await this.describe()}`);
+    const draft = await this.composerText();
+    const failures = this.notices(TAKEOVER_FAILED);
+    const failed = await failures.count();
+    await this.press(verb, TAKE_OVER_HERE, banner.getByRole('button', { name: TAKE_OVER_HERE, exact: true }));
+    const outcome = await this.wait('the window to take the session back', async () => {
+      if ((await failures.count()) > failed) return 'refused' as const;
+      return (await banner.count()) === 0 && (await this.readOnlyBadge().count()) === 0 ? ('writable' as const) : undefined;
+    });
+    if (outcome === 'refused') throw new Error(`${verb} pressed ${JSON.stringify(TAKE_OVER_HERE)}, but the other client did not hand the session over.\n${await this.describe()}`);
+    const kept = await this.composerText();
+    if (kept !== draft) throw new Error(`${verb} took the session back, but the message input holds ${JSON.stringify(kept)} instead of the draft ${JSON.stringify(draft)}.\n${await this.describe()}`);
   }
 
   private async cancelGate(verb: string, text: string, dialog: string, wanted: string): Promise<void> {
@@ -4099,15 +4232,16 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const area = await this.inputArea();
     const before = await area.boundingBox({ timeout: TIMEOUTS.wait }).catch(() => null);
     if (before === null) throw new Error(`resize() needs the message input, an approval or a question on screen to tell when the page has laid itself out again.\n${await this.describe()}`);
+    const widened = this.page.viewportSize()?.width !== viewport.width;
     await this.page.setViewportSize(viewport);
     let previous: string | undefined;
-    await this.wait(`the message input, approval or question to settle inside a window ${viewport.width} pixels wide`, async () => {
+    await this.wait(`the message input, approval or question to settle inside a window of ${viewport.width}×${viewport.height} pixels`, async () => {
       if (!(await area.isVisible())) {
         previous = undefined;
         return undefined;
       }
       const box = await area.boundingBox({ timeout: TIMEOUTS.wait }).catch(() => null);
-      if (box === null || box.width <= 0 || box.height <= 0 || box.width === before.width || box.x < 0 || box.x + box.width > viewport.width) {
+      if (box === null || box.width <= 0 || box.height <= 0 || (widened ? box.width === before.width : box.y === before.y) || box.x < 0 || box.x + box.width > viewport.width) {
         previous = undefined;
         return undefined;
       }

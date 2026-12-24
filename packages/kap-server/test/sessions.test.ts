@@ -5729,6 +5729,32 @@ kapTest('reports the project root and where the agent works on every view of a s
   expect((await sessionFrame('updated'))['session']).toMatchObject(location);
 });
 
+kapTest('keeps the session lock while :reload reads the session again, and frees it when that fails', { timeout: 30_000 }, async ({ kap }) => {
+  const { id } = await kap.createSession();
+  const locks = kap.server.core.accessor.get(ISessionLockService);
+  const manager = kap.server.core.accessor.get(ISessionManager);
+  const resume = manager.resume.bind(manager);
+  const held: boolean[] = [];
+  let fails = false;
+  const spy = vi.spyOn(manager, 'resume').mockImplementation(async (sessionId, options) => {
+    held.push(locks.held(sessionId));
+    if (fails) throw new Error('unreadable');
+    return resume(sessionId, options);
+  });
+  try {
+    locks.hold(id);
+    await kap.rest.post(`/api/v1/sessions/${id}:reload`, {});
+    expect(held).toEqual([true]);
+    fails = true;
+    locks.hold(id);
+    await expect(kap.rest.post(`/api/v1/sessions/${id}:reload`, {})).rejects.toThrow();
+    expect(held).toEqual([true, true]);
+    expect(locks.held(id)).toBe(false);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
 kapTest('a session whose saved model was removed opens with history and a model error notice', { timeout: 30_000 }, async ({ kap, model }) => {
   model.script(say('history from removed model'));
   const baseConfig = fakeModelConfig(model);
