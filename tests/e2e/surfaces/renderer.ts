@@ -5374,7 +5374,12 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async followProjectLine(text: string, thread: string): Promise<void> {
     const verb = 'followProjectLine()';
     const line = this.conversation().locator(PROJECT_LINE).filter({ hasText: text }).last();
-    if ((await line.count()) === 0) throw new Error(`${verb} found no line with ${JSON.stringify(text)}. Lines: ${JSON.stringify(await this.projectLines())}\n${await this.describe()}`);
+    while ((await line.count()) === 0) {
+      const view = await this.steadyView('the project chat to stop moving');
+      if ((await line.count()) > 0) break;
+      if (view.earlier === 'none' && view.first?.position === 1) throw new Error(`${verb} found no line with ${JSON.stringify(text)}, also after scrolling up to the start. Lines: ${JSON.stringify(await this.projectLines())}\n${await this.describe()}`);
+      await this.wheel(verb, -1);
+    }
     await this.press(verb, thread, line.getByRole('button', { name: thread, exact: true }).first());
     await this.wait(`the thread ${thread} to open`, async () => ((await this.threadView(thread).isVisible()) ? true : undefined));
   }
