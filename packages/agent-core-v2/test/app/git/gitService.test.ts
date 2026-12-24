@@ -878,6 +878,9 @@ describe('GitService', () => {
       ['status of a tree with an edited file', true, (cwd: string) => service.status(cwd)],
       ['diff of an edited file', true, (cwd: string) => service.diff(cwd, 'a.txt', join(cwd, 'a.txt'))],
       ['diff of a file that was only touched', true, (cwd: string) => service.diff(cwd, 'b.txt', join(cwd, 'b.txt'))],
+      ['detailed status with commits, refs and operation state', true, (cwd: string) => service.status(cwd, { includePullRequest: false, includeFileDetails: true, includeRepoOperation: true, commitLimit: 10, includeRefs: true })],
+      ['scoped diff of an edited file', true, (cwd: string) => service.scopedDiff!(cwd, { scope: 'unstaged', relPath: 'a.txt', absPath: join(cwd, 'a.txt') })],
+      ['scoped diff of a file that was only touched', true, (cwd: string) => service.scopedDiff!(cwd, { scope: 'uncommitted', relPath: 'b.txt', absPath: join(cwd, 'b.txt') })],
     ] as const)('%s leaves the index alone, so a git command the user runs at the same time cannot hit index.lock', async (_name, edit, read) => {
       vi.stubEnv('GIT_OPTIONAL_LOCKS', undefined);
       writeFileSync(join(repo, 'a.txt'), 'hello\n');
@@ -918,6 +921,456 @@ describe('GitService', () => {
       const status = await service.status(repo);
 
       expect({ additions: status.additions, deletions: status.deletions }).toEqual({ additions: 1, deletions: 0 });
+    });
+  });
+
+  describe('read-only changes review queries', () => {
+    it('splits staged and unstaged file states and line stats', async () => {
+      writeFileSync(join(repo, 'both.txt'), 'one\ntwo\nthree\n');
+      writeFileSync(join(repo, 'staged.txt'), 'keep\n');
+      writeFileSync(join(repo, 'old name.txt'), 'a\nb\nc\nd\ne\n');
+      commitAll('init');
+
+      writeFileSync(join(repo, 'both.txt'), 'one\nTWO\nthree\n');
+      writeFileSync(join(repo, 'staged.txt'), 'keep\nadded\n');
+      git(repo, 'mv', 'old name.txt', 'new name.txt');
+      git(repo, 'add', 'both.txt', 'staged.txt');
+      writeFileSync(join(repo, 'both.txt'), 'one\nTWO\nthree\nfour\n');
+      writeFileSync(join(repo, 'untracked.txt'), 'u1\nu2\n');
+
+      const result = await service.status(repo, {
+        includePullRequest: false,
+        includeUntracked: true,
+        includeFileDetails: true,
+      });
+
+      expect(result.entries).toEqual({
+        'both.txt': 'modified',
+        'new name.txt': 'renamed',
+        'staged.txt': 'modified',
+        'untracked.txt': 'untracked',
+      });
+      const byPath = new Map(result.files!.map((file) => [file.path, file]));
+      expect(byPath.get('both.txt')).toEqual({
+        path: 'both.txt',
+        index_status: 'modified',
+        worktree_status: 'modified',
+        staged_stats: { additions: 1, deletions: 1 },
+        unstaged_stats: { additions: 1, deletions: 0 },
+        uncommitted_stats: { additions: 2, deletions: 1 },
+      });
+      expect(byPath.get('new name.txt')).toMatchObject({
+        index_status: 'renamed',
+        worktree_status: 'unchanged',
+        renamed_from: 'old name.txt',
+      });
+      expect(byPath.get('staged.txt')).toMatchObject({
+        index_status: 'modified',
+        worktree_status: 'unchanged',
+        staged_stats: { additions: 1, deletions: 0 },
+      });
+      expect(byPath.get('untracked.txt')).toEqual({
+        path: 'untracked.txt',
+        index_status: 'unchanged',
+        worktree_status: 'untracked',
+        unstaged_stats: { additions: 2, deletions: 0 },
+      });
+    });
+
+    it('reports net uncommitted stats against HEAD separately from staged and unstaged stats', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'one\ntwo\n');
+      commitAll('init');
+      writeFileSync(join(repo, 'a.txt'), 'one\nTWO\n');
+      git(repo, 'add', 'a.txt');
+      writeFileSync(join(repo, 'a.txt'), 'one\ntwo\n');
+
+      const result = await service.status(repo, { includePullRequest: false, includeFileDetails: true });
+      expect(result.files?.[0]).toMatchObject({
+        path: 'a.txt',
+        staged_stats: { additions: 1, deletions: 1 },
+        unstaged_stats: { additions: 1, deletions: 1 },
+      });
+      expect(result.files?.[0]?.uncommitted_stats).toBeUndefined();
+      expect(result.additions).toBe(0);
+      expect(result.deletions).toBe(0);
+
+      writeFileSync(join(repo, 'a.txt'), 'one\ntwo\nthree\n');
+      const edited = await service.status(repo, { includePullRequest: false, includeFileDetails: true });
+      expect(edited.files?.[0]?.uncommitted_stats).toEqual({ additions: 1, deletions: 0 });
+    });
+
+    it('scopes detailed file stats to the selected cwd', async () => {
+      mkdirSync(join(repo, 'sub'), { recursive: true });
+      writeFileSync(join(repo, 'sub/a.txt'), 'one\n');
+      writeFileSync(join(repo, 'top.txt'), 'one\n');
+      commitAll('init');
+      writeFileSync(join(repo, 'sub/a.txt'), 'one\ntwo\n');
+      writeFileSync(join(repo, 'top.txt'), 'one\ntwo\n');
+
+      const result = await service.status(join(repo, 'sub'), {
+        scopeToCwd: true,
+        includePullRequest: false,
+        includeFileDetails: true,
+      });
+
+      expect(result.files).toEqual([
+        {
+          path: 'a.txt',
+          index_status: 'unchanged',
+          worktree_status: 'modified',
+          unstaged_stats: { additions: 1, deletions: 0 },
+          uncommitted_stats: { additions: 1, deletions: 0 },
+        },
+      ]);
+    });
+
+    it.each([
+      { kind: 'merge' as const, expectedOperation: { kind: 'merge' } },
+      { kind: 'rebase' as const, expectedOperation: { kind: 'rebase', step: expect.any(Number), total: expect.any(Number) } },
+    ])('reports an in-progress $kind and conflicted files', async ({ kind, expectedOperation }) => {
+      writeFileSync(join(repo, 'a.txt'), 'base\n');
+      commitAll('init');
+      const baseBranch = git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
+      git(repo, 'checkout', '-q', '-b', 'feature');
+      writeFileSync(join(repo, 'a.txt'), 'feature\n');
+      commitAll('feature edit');
+      git(repo, 'checkout', '-q', baseBranch);
+      writeFileSync(join(repo, 'a.txt'), 'main\n');
+      commitAll('main edit');
+
+      if (kind === 'merge') {
+        try {
+          git(repo, 'merge', '--no-ff', 'feature');
+        } catch {
+        }
+      } else {
+        git(repo, 'checkout', '-q', 'feature');
+        try {
+          git(repo, 'rebase', baseBranch);
+        } catch {
+        }
+      }
+
+      const result = await service.status(repo, {
+        includePullRequest: false,
+        includeFileDetails: true,
+        includeRepoOperation: true,
+      });
+
+      expect(result.operation).toMatchObject(expectedOperation);
+      expect(result.files?.find((file) => file.path === 'a.txt')).toMatchObject({
+        index_status: 'conflicted',
+        worktree_status: 'conflicted',
+      });
+      expect(result.entries['a.txt']).toBe('conflicted');
+    });
+
+    it('lists recent commits with local markers and repository refs', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'one\n');
+      commitAll('init');
+      const branch = git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
+      git(repo, 'remote', 'add', 'origin', join(repo, 'nowhere.git'));
+      git(repo, 'update-ref', `refs/remotes/origin/${branch}`, 'HEAD');
+      git(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${branch}`);
+      git(repo, 'branch', `--set-upstream-to=origin/${branch}`);
+      writeFileSync(join(repo, 'a.txt'), 'one\ntwo\n');
+      execFileSync('git', ['commit', '-qam', 'feat: subject', '-m', 'Body line 1\nBody line 2'], { cwd: repo });
+
+      const result = await service.status(repo, {
+        includePullRequest: false,
+        commitLimit: 10,
+        includeRefs: true,
+      });
+
+      expect(result.commits).toHaveLength(2);
+      expect(result.commits![0]).toMatchObject({
+        author: 'Test',
+        email: 'test@example.com',
+        subject: 'feat: subject',
+        body: 'Body line 1\nBody line 2',
+        local: true,
+      });
+      expect(result.commits![1]).toMatchObject({ subject: 'init', local: false });
+      expect(result.default_branch).toBe(`origin/${branch}`);
+      expect(result.refs?.map((ref) => ref.name).toSorted()).toEqual([branch, `origin/${branch}`].toSorted());
+      expect(result.refs?.find((ref) => ref.name === branch)).toMatchObject({ kind: 'local', is_head: true, upstream: `origin/${branch}` });
+    });
+
+    it('returns the files and metadata of a normal, root and merge commit', async () => {
+      writeFileSync(join(repo, 'root.txt'), 'root\n');
+      commitAll('root commit');
+      const rootSha = git(repo, 'rev-parse', 'HEAD');
+      const baseBranch = git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
+
+      git(repo, 'checkout', '-q', '-b', 'feature');
+      writeFileSync(join(repo, 'feat.txt'), 'feat\n');
+      commitAll('feat commit');
+      const featSha = git(repo, 'rev-parse', 'HEAD');
+
+      git(repo, 'checkout', '-q', baseBranch);
+      writeFileSync(join(repo, 'main.txt'), 'main\n');
+      commitAll('main commit');
+      git(repo, 'merge', '-q', '--no-ff', 'feature', '-m', 'merge feature');
+      const mergeSha = git(repo, 'rev-parse', 'HEAD');
+
+      const root = await service.revisionChanges!(repo, { scope: 'commit', ref: rootSha });
+      expect(root.files).toMatchObject([{ path: 'root.txt', index_status: 'added', staged_stats: { additions: 1, deletions: 0 } }]);
+      expect(root.commit?.parents).toEqual([]);
+
+      const feat = await service.revisionChanges!(repo, { scope: 'commit', ref: featSha });
+      expect(feat.files).toMatchObject([{ path: 'feat.txt', index_status: 'added' }]);
+      expect(feat.commit?.parents).toEqual([rootSha]);
+
+      const merge = await service.revisionChanges!(repo, { scope: 'commit', ref: mergeSha });
+      expect(merge.files.map((file) => file.path)).toEqual(['feat.txt']);
+    });
+
+    it('diffs the current branch against the merge-base of a base ref, including uncommitted and untracked work', async () => {
+      writeFileSync(join(repo, 'shared.txt'), 'one\ntwo\n');
+      commitAll('init');
+      git(repo, 'branch', 'base-branch');
+      git(repo, 'checkout', '-q', '-b', 'feature');
+      writeFileSync(join(repo, 'shared.txt'), 'one\nTWO\n');
+      commitAll('feature change');
+      writeFileSync(join(repo, 'shared.txt'), 'one\nTWO\nthree\n');
+      writeFileSync(join(repo, 'fresh.txt'), 'new\n');
+
+      const result = await service.revisionChanges!(repo, { scope: 'branch', base: 'base-branch' });
+      expect(result.merge_base).toBe(git(repo, 'rev-parse', 'base-branch'));
+      expect(result.files).toEqual([
+        {
+          path: 'shared.txt',
+          index_status: 'modified',
+          worktree_status: 'unchanged',
+          staged_stats: { additions: 2, deletions: 1 },
+        },
+        { path: 'fresh.txt', index_status: 'unchanged', worktree_status: 'untracked' },
+      ]);
+      expect(result.additions).toBe(2);
+      expect(result.deletions).toBe(1);
+
+      const diff = await service.scopedDiff!(repo, {
+        scope: 'branch',
+        base: 'base-branch',
+        relPath: 'shared.txt',
+        absPath: join(repo, 'shared.txt'),
+      });
+      expect(diff.diff).toContain('-two');
+      expect(diff.diff).toContain('+TWO');
+      expect(diff.diff).toContain('+three');
+    });
+
+    it('returns scoped diffs for unstaged, staged, uncommitted and commit scopes', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'one\ntwo\nthree\n');
+      commitAll('init');
+      writeFileSync(join(repo, 'a.txt'), 'one\nTWO\nthree\n');
+      git(repo, 'add', 'a.txt');
+      writeFileSync(join(repo, 'a.txt'), 'one\nTWO\nthree\nfour\n');
+      writeFileSync(join(repo, 'new.txt'), 'hello\n');
+
+      const abs = join(repo, 'a.txt');
+      const staged = await service.scopedDiff!(repo, { scope: 'staged', relPath: 'a.txt', absPath: abs });
+      expect(staged.diff).toContain('+TWO');
+      expect(staged.diff).not.toContain('+four');
+
+      const unstaged = await service.scopedDiff!(repo, { scope: 'unstaged', relPath: 'a.txt', absPath: abs });
+      expect(unstaged.diff).toContain('+four');
+      expect(unstaged.diff).not.toContain('-two');
+
+      const uncommitted = await service.scopedDiff!(repo, { scope: 'uncommitted', relPath: 'a.txt', absPath: abs });
+      expect(uncommitted.diff).toContain('-two');
+      expect(uncommitted.diff).toContain('+TWO');
+      expect(uncommitted.diff).toContain('+four');
+
+      const untracked = await service.scopedDiff!(repo, { scope: 'unstaged', relPath: 'new.txt', absPath: join(repo, 'new.txt') });
+      expect(untracked.diff).toContain('+hello');
+
+      commitAll('second');
+      const sha = git(repo, 'rev-parse', 'HEAD');
+      const committed = await service.scopedDiff!(repo, { scope: 'commit', ref: sha, relPath: 'a.txt', absPath: abs });
+      expect(committed.diff).toContain('+TWO');
+      expect(committed.diff).toContain('+four');
+
+      const rootSha = git(repo, 'rev-list', '--max-parents=0', 'HEAD');
+      const rootDiff = await service.scopedDiff!(repo, { scope: 'commit', ref: rootSha, relPath: 'a.txt', absPath: abs });
+      expect(rootDiff.diff).toContain('+one');
+    });
+
+    it('marks binary diffs and honours custom context line counts', async () => {
+      writeFileSync(join(repo, 'a.txt'), Array.from({ length: 20 }, (_, i) => `line ${i}\n`).join(''));
+      writeFileSync(join(repo, 'img.bin'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]));
+      commitAll('init');
+      writeFileSync(join(repo, 'a.txt'), Array.from({ length: 20 }, (_, i) => (i === 10 ? 'edited\n' : `line ${i}\n`)).join(''));
+      writeFileSync(join(repo, 'img.bin'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x02]));
+
+      const zeroCtx = await service.scopedDiff!(repo, {
+        scope: 'unstaged',
+        relPath: 'a.txt',
+        absPath: join(repo, 'a.txt'),
+        contextLines: 0,
+      });
+      expect(zeroCtx.diff).toContain('@@ -11 +11 @@');
+      expect(zeroCtx.diff).not.toContain('\n line 9\n');
+
+      const bin = await service.scopedDiff!(repo, { scope: 'unstaged', relPath: 'img.bin', absPath: join(repo, 'img.bin') });
+      expect(bin.binary).toBe(true);
+    });
+
+    it('expands untracked directories into individual files in detailed status and scoped diff', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'one\n');
+      commitAll('init');
+      mkdirSync(join(repo, 'fresh/deep'), { recursive: true });
+      writeFileSync(join(repo, 'fresh/deep/new.txt'), 'hello\nworld\n');
+
+      const status = await service.status(repo, { includePullRequest: false, includeFileDetails: true, includeUntracked: true });
+      expect(status.files).toEqual([
+        {
+          path: 'fresh/deep/new.txt',
+          index_status: 'unchanged',
+          worktree_status: 'untracked',
+          unstaged_stats: { additions: 2, deletions: 0 },
+        },
+      ]);
+
+      const diff = await service.scopedDiff!(repo, {
+        scope: 'uncommitted',
+        relPath: 'fresh/deep/new.txt',
+        absPath: join(repo, 'fresh/deep/new.txt'),
+      });
+      expect(diff.diff).toContain('+hello');
+      expect(diff.diff).toContain('+world');
+    });
+
+    it('ignores touched-only files in branch changes while keeping mode changes and pure renames', async () => {
+      writeFileSync(join(repo, 'touched.txt'), 'same\n');
+      writeFileSync(join(repo, 'ren.txt'), 'a\nb\nc\nd\ne\n');
+      commitAll('init');
+      git(repo, 'branch', 'base-ref');
+      git(repo, 'mv', 'ren.txt', 'renamed.txt');
+      utimesSync(join(repo, 'touched.txt'), new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+
+      const result = await service.revisionChanges!(repo, { scope: 'branch', base: 'base-ref' });
+      expect(result.files).toEqual([
+        {
+          path: 'renamed.txt',
+          index_status: 'renamed',
+          worktree_status: 'unchanged',
+          renamed_from: 'ren.txt',
+          staged_stats: { additions: 0, deletions: 0 },
+        },
+      ]);
+    });
+
+    it('normalizes untracked paths in branch changes when run from a subdirectory', async () => {
+      mkdirSync(join(repo, 'sub'), { recursive: true });
+      writeFileSync(join(repo, 'sub/tracked.txt'), 'one\n');
+      commitAll('init');
+      git(repo, 'branch', 'base-ref');
+      writeFileSync(join(repo, 'sub/tracked.txt'), 'one\ntwo\n');
+      mkdirSync(join(repo, 'sub/nested'), { recursive: true });
+      writeFileSync(join(repo, 'sub/nested/new.txt'), 'new\n');
+
+      const fromSubdir = await service.revisionChanges!(join(repo, 'sub'), { scope: 'branch', base: 'base-ref' });
+      expect(fromSubdir.files.map((file) => file.path)).toEqual(['sub/tracked.txt', 'sub/nested/new.txt']);
+
+      const scoped = await service.revisionChanges!(join(repo, 'sub'), { scope: 'branch', base: 'base-ref', scopeToCwd: true });
+      expect(scoped.files.map((file) => file.path)).toEqual(['tracked.txt', 'nested/new.txt']);
+    });
+
+    it('keeps rename detection in scoped diffs by including the source path', async () => {
+      writeFileSync(join(repo, 'old.txt'), 'a\nb\nc\nd\ne\n');
+      commitAll('init');
+      git(repo, 'mv', 'old.txt', 'new.txt');
+
+      const staged = await service.scopedDiff!(repo, {
+        scope: 'staged',
+        relPath: 'new.txt',
+        absPath: join(repo, 'new.txt'),
+      });
+      expect(staged.diff).toContain('rename from old.txt');
+      expect(staged.diff).toContain('rename to new.txt');
+      expect(staged.diff).not.toContain('new file mode');
+
+      commitAll('rename commit');
+      const sha = git(repo, 'rev-parse', 'HEAD');
+      const committed = await service.scopedDiff!(repo, {
+        scope: 'commit',
+        ref: sha,
+        relPath: 'new.txt',
+        absPath: join(repo, 'new.txt'),
+        originalPath: 'old.txt',
+      });
+      expect(committed.diff).toContain('rename from old.txt');
+      expect(committed.diff).not.toContain('new file mode');
+    });
+
+    it('diffs a recreated untracked file against its merge-base contents in branch scope', async () => {
+      writeFileSync(join(repo, 'gone.txt'), 'old content\nline2\n');
+      commitAll('init');
+      git(repo, 'branch', 'base-ref');
+      git(repo, 'rm', '-q', 'gone.txt');
+      commitAll('delete gone.txt');
+      writeFileSync(join(repo, 'gone.txt'), 'recreated\n');
+
+      const revision = await service.revisionChanges!(repo, { scope: 'branch', base: 'base-ref' });
+      expect(revision.files).toMatchObject([{ path: 'gone.txt', index_status: 'modified' }]);
+
+      const diff = await service.scopedDiff!(repo, {
+        scope: 'branch',
+        base: 'base-ref',
+        relPath: 'gone.txt',
+        absPath: join(repo, 'gone.txt'),
+      });
+      expect(diff.diff).toContain(`diff --git a/gone.txt b/gone.txt`);
+      expect(diff.diff).toContain('-old content');
+      expect(diff.diff).toContain('+recreated');
+    });
+
+    it('reads staged stats and diffs before the first commit in a sha256 repository', async () => {
+      const sha256Repo = mkdtempSync(join(tmpdir(), 'git-service-sha256-'));
+      try {
+        const probe = execFileSync('git', ['init', '-q', '--object-format=sha256', sha256Repo], { stdio: 'pipe' });
+        expect(probe).toBeDefined();
+        git(sha256Repo, 'config', 'user.email', 'test@example.com');
+        git(sha256Repo, 'config', 'user.name', 'Test');
+        git(sha256Repo, 'config', 'commit.gpgsign', 'false');
+        writeFileSync(join(sha256Repo, 'a.txt'), 'first\n');
+
+        const status = await service.status(sha256Repo, { includePullRequest: false, includeFileDetails: true });
+        expect(status.files?.[0]).toMatchObject({ path: 'a.txt', worktree_status: 'untracked' });
+
+        git(sha256Repo, 'add', 'a.txt');
+        const stagedStatus = await service.status(sha256Repo, { includePullRequest: false, includeFileDetails: true });
+        expect(stagedStatus.stats_error).toBeUndefined();
+        expect(stagedStatus.files?.[0]).toMatchObject({
+          path: 'a.txt',
+          index_status: 'added',
+          staged_stats: { additions: 1, deletions: 0 },
+        });
+
+        const diff = await service.scopedDiff!(sha256Repo, {
+          scope: 'staged',
+          relPath: 'a.txt',
+          absPath: join(sha256Repo, 'a.txt'),
+        });
+        expect(diff.diff).toContain('+first');
+      } finally {
+        rmSync(sha256Repo, { recursive: true, force: true });
+      }
+    });
+
+    it('treats a leading-dash ref as a revision name rather than a git option', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'one\n');
+      commitAll('init');
+      const marker = join(repo, 'injected.txt');
+
+      await expect(
+        service.revisionChanges!(repo, { scope: 'commit', ref: `--output=${marker}` }),
+      ).rejects.toMatchObject({ code: ErrorCodes.FS_PATH_NOT_FOUND });
+      expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('one\n');
+      await expect(
+        service.scopedDiff!(repo, { scope: 'branch', base: '--no-such-flag', relPath: 'a.txt', absPath: join(repo, 'a.txt') }),
+      ).rejects.toMatchObject({ code: ErrorCodes.FS_PATH_NOT_FOUND });
     });
   });
 
