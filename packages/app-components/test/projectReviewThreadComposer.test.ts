@@ -70,6 +70,7 @@ let api: KimiWebApi;
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
   Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [new DOMRect()] });
+  Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect() });
   Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
     configurable: true,
     value: () => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) }),
@@ -181,7 +182,7 @@ describe('review: typing in the composer of a thread', () => {
     expect(warningsStore().warnings.length).toBeGreaterThan(before);
   });
 
-  it.fails('does not lose an own answer to a question that was answered elsewhere at the same moment', async () => {
+  it('does not lose an own answer to a question that was answered elsewhere at the same moment', async () => {
     const { DaemonApiError } = await import('@moonshot-ai/app-core/api');
     approvalsStore().questionsBySession = {
       [sessionId]: [{ questionId: 'q1', sessionId, agentId: 'tests', questions: [{ id: 'a', question: 'Which one?', options: [{ id: 'x', label: 'X' }] }] } as never],
@@ -190,7 +191,20 @@ describe('review: typing in the composer of a thread', () => {
     const submit = vi.spyOn(api, 'submitPrompt').mockResolvedValue({ acceptedAs: 'turn' } as never);
     const composer = await openThread('tests');
     await composer.send('neither, use the third library');
-    expect(composer.text() !== '' || submit.mock.calls.length > 0).toBe(true);
+    expect(composer.text()).toBe('');
+    expect(submit.mock.calls.map(([, request]) => [request.agentId, request.content])).toEqual([['tests', [{ type: 'text', text: 'neither, use the third library' }]]]);
+  });
+
+  it('gives an own answer back when it could not be sent', async () => {
+    approvalsStore().questionsBySession = {
+      [sessionId]: [{ questionId: 'q1', sessionId, agentId: 'tests', questions: [{ id: 'a', question: 'Which one?', options: [{ id: 'x', label: 'X' }] }] } as never],
+    };
+    vi.spyOn(api, 'respondQuestion').mockRejectedValue(new Error('offline'));
+    const submit = vi.spyOn(api, 'submitPrompt').mockResolvedValue({ acceptedAs: 'turn' } as never);
+    const composer = await openThread('tests');
+    await composer.send('neither');
+    expect(composer.text()).toBe('neither');
+    expect(submit).not.toHaveBeenCalled();
   });
 
   it.fails('does not swallow a command: it runs in the thread, is sent, or stays in the box', async () => {

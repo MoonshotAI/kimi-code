@@ -214,8 +214,10 @@ function giveBack(scope: string, payload: ComposerPayload): void {
 async function send(payload: ComposerPayload, delivery: 'queue' | 'steer'): Promise<void> {
   const asked = question.value;
   if (asked !== undefined && acceptsOwnAnswer.value && payload.attachments.length === 0 && payload.text.trim() !== '') {
-    await respondQuestion(asked.questionId, { answers: { [asked.questions[0]!.id]: { kind: 'other', text: payload.text.trim() } }, method: 'enter' });
-    return;
+    const scope = draftScope.value;
+    const outcome = await respondQuestion(asked.questionId, { answers: { [asked.questions[0]!.id]: { kind: 'other', text: payload.text.trim() } }, method: 'enter' });
+    if (outcome === 'failed') giveBack(scope, payload);
+    if (outcome !== 'already-resolved') return;
   }
   const content = buildPromptContent(payload);
   if (content.length === 0) return;
