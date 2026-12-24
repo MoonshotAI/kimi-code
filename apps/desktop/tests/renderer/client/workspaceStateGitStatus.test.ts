@@ -6,7 +6,7 @@ import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/cl
 import { filesStore } from '../../../src/renderer/client/stores/files';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { useWorkspaceFiles } from '../../../src/renderer/client/composables/useWorkspaceFiles';
-import type { AppSession } from '../../../src/renderer/core/api';
+import { DaemonApiError, FS_GIT_UNAVAILABLE_CODE, type AppSession } from '../../../src/renderer/core/api';
 
 const { loadGitStatus } = useWorkspaceFiles();
 
@@ -120,5 +120,66 @@ describe('loadGitStatus — pullRequest mirror into the sessions pool', () => {
 
     expect(sessionsStore().sessions).toHaveLength(1);
     expect(sessionsStore().sessions[0]!.id).toBe('s1');
+  });
+});
+
+describe('loadGitStatus, what the Changes view can say', () => {
+  const answered = gitStatus(null);
+
+  beforeEach(() => {
+    setKimiClientDeps({ t: (key) => key });
+    seedSessions([{ id: 's1' }]);
+    filesStore().clearSessionGitStatus('s1');
+  });
+
+  afterEach(() => {
+    resetClientApi();
+    resetKimiClientDeps();
+  });
+
+  it.each([
+    { name: 'the session folder', root: undefined },
+    { name: 'another folder', root: '/b' },
+  ])('tells reading, failed and read apart for $name', async ({ root }) => {
+    const options = root === undefined ? undefined : { root };
+    const reading = () => filesStore().gitStatusReading('s1', root);
+    const answer = Promise.withResolvers<GitStatusResult>();
+    const getGitStatus = vi.fn().mockRejectedValueOnce(new Error('timed out')).mockReturnValueOnce(answer.promise);
+    initClientApi(createFakeKimiWebApi({ getGitStatus } as never));
+    expect(reading()).toBe('loading');
+
+    await loadGitStatus('s1', options);
+    expect(reading()).toBe('failed');
+
+    const retried = loadGitStatus('s1', options);
+    expect(reading()).toBe('loading');
+    answer.resolve(answered);
+    await retried;
+    expect(reading()).toBe('ready');
+  });
+
+  it('reports a failed refresh and keeps the last result', async () => {
+    initClientApi(createFakeKimiWebApi({ getGitStatus: vi.fn().mockResolvedValueOnce(answered).mockRejectedValueOnce(new Error('timed out')) } as never));
+    await loadGitStatus('s1');
+    await loadGitStatus('s1');
+    expect(filesStore().gitStatusReading('s1')).toBe('failed');
+    expect(filesStore().gitStatusBySession['s1']).toEqual(answered);
+  });
+
+  it('does not call a folder without git a failure', async () => {
+    const error = new DaemonApiError({ code: FS_GIT_UNAVAILABLE_CODE, msg: 'not a git work tree', requestId: 'r1' });
+    initClientApi(createFakeKimiWebApi({ getGitStatus: vi.fn().mockRejectedValue(error) } as never));
+    await loadGitStatus('s1');
+    expect(filesStore().gitStatusReading('s1')).toBe('unavailable');
+  });
+
+  it('ignores the failure of a request a newer one replaced', async () => {
+    const older = Promise.withResolvers<GitStatusResult>();
+    initClientApi(createFakeKimiWebApi({ getGitStatus: vi.fn().mockReturnValueOnce(older.promise).mockResolvedValueOnce(answered) } as never));
+    const first = loadGitStatus('s1');
+    await loadGitStatus('s1');
+    older.reject(new Error('timed out'));
+    await first;
+    expect(filesStore().gitStatusReading('s1')).toBe('ready');
   });
 });

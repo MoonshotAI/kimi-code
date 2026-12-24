@@ -230,7 +230,10 @@ describe('diff panel adapter workspace roots', () => {
       onOpen: (path: string) => void;
       onRefresh: () => void;
       onOpenFile: (path: string) => void;
+      reading: string;
+      onReload: () => void;
     };
+    expect(props.reading).toBe('ready');
     expect(props.roots).toEqual(['/a', '/b']);
     expect(props.cwd).toBe('/b');
     expect(props.gitInfo.branch).toBe('feature');
@@ -244,6 +247,11 @@ describe('diff panel adapter workspace roots', () => {
     expect(panel.selectDiffFile).toHaveBeenCalledExactlyOnceWith('src/a.ts', '/b');
     expect(fileDiffs.loadFileDiff).toHaveBeenCalledExactlyOnceWith('src/a.ts', { preserveCurrent: true, root: '/b' });
     expect(panel.openFilePreview).toHaveBeenCalledExactlyOnceWith({ path: '/b/src/a.ts' });
+
+    const getGitStatus = vi.fn().mockResolvedValue(status);
+    initClientApi(createFakeKimiWebApi({ getGitStatus } as never));
+    props.onReload();
+    expect(getGitStatus).toHaveBeenCalledExactlyOnceWith('s1', { root: '/b' }, { root: '/b' });
   });
 });
 

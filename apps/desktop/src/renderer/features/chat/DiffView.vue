@@ -21,6 +21,7 @@ const props = withDefaults(
   defineProps<{
     changes: { path: string; status: string }[];
     gitInfo: { branch: string; ahead: number; behind: number } | null;
+    reading?: 'loading' | 'failed' | 'unavailable' | 'ready';
     fileDiff?: DiffViewLine[];
     fullTexts?: DiffFullTexts | null;
     emptyFile?: boolean;
@@ -33,13 +34,14 @@ const props = withDefaults(
     cwd?: string;
     roots?: readonly string[];
   }>(),
-  { mode: 'full', hideBack: false, roots: () => [] },
+  { reading: 'ready', mode: 'full', hideBack: false, roots: () => [] },
 );
 
 const emit = defineEmits<{
   open: [path: string];
   back: [];
   refresh: [];
+  reload: [];
   openFile: [path: string];
   selectRoot: [root: string];
 }>();
@@ -288,7 +290,7 @@ function treeRowStyle(depth: number): Record<string, string> {
             </span>
           </span>
         </template>
-        <span class="dv-change-count">{{ formatFileCount(changes.length) }}</span>
+        <span v-if="hasGitInfo || reading === 'ready' || reading === 'unavailable'" class="dv-change-count">{{ formatFileCount(changes.length) }}</span>
         <SegmentedControl
           class="dv-view-mode"
           :model-value="viewMode"
@@ -300,6 +302,11 @@ function treeRowStyle(depth: number): Record<string, string> {
           @update:model-value="setViewMode"
         />
       </PanelHeader>
+
+      <div v-if="hasGitInfo && reading === 'failed'" class="dv-outdated" role="status">
+        <span>{{ t('diff.statusOutdated') }}</span>
+        <Button variant="secondary" size="xs" @click="emit('reload')">{{ t('diff.retry') }}</Button>
+      </div>
 
       <!-- File list (flat) -->
       <ScrollArea v-if="hasChanges && viewMode === 'list'" class="ch-list" data-panel-content>
@@ -362,6 +369,16 @@ function treeRowStyle(depth: number): Record<string, string> {
       <div v-else-if="hasGitInfo" class="empty-state" data-panel-content>
         <span class="empty-state-icon" aria-hidden="true"><Icon name="check" size="lg" /></span>
         {{ t('diff.clean') }}
+      </div>
+
+      <div v-else-if="reading === 'loading'" class="empty-state" role="status" data-panel-content>
+        <Spinner size="md" />
+        <span>{{ t('diff.statusLoading') }}</span>
+      </div>
+
+      <div v-else-if="reading === 'failed'" class="empty-state" role="alert" data-panel-content>
+        <span>{{ t('diff.statusFailed') }}</span>
+        <Button variant="secondary" size="xs" @click="emit('reload')">{{ t('diff.retry') }}</Button>
       </div>
 
       <!-- No git info at all -->
@@ -626,6 +643,17 @@ function treeRowStyle(depth: number): Record<string, string> {
   font-size: var(--text-base);
   text-align: center;
   user-select: none;
+}
+.dv-outdated {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
 }
 .empty-state-icon {
   display: inline-flex;
