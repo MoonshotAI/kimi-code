@@ -127,12 +127,12 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
   useConversationStatus: () => ({ status: mocks.client.status }),
   useQueuedPrompts: () => ({ queued: mocks.client.queued }),
   useSideChat: () => ({
-      sideChatRunningOf: mocks.client.sideChatRunningOf,
-      sideChatSendingOf: mocks.client.sideChatSendingOf,
-      sideChatTargetsOfSession: mocks.client.sideChatTargetsOfSession,
-      sideChatTurnsOf: mocks.client.sideChatTurnsOf,
-      sideChatTurnErrorOf: mocks.client.sideChatTurnErrorOf,
-    }),
+    sideChatRunningOf: mocks.client.sideChatRunningOf,
+    sideChatSendingOf: mocks.client.sideChatSendingOf,
+    sideChatTargetsOfSession: mocks.client.sideChatTargetsOfSession,
+    sideChatTurnsOf: mocks.client.sideChatTurnsOf,
+    sideChatTurnErrorOf: mocks.client.sideChatTurnErrorOf,
+  }),
   usePromptPipeline: () => ({ reorderQueue: mocks.client.reorderQueue, unqueue: mocks.client.unqueue }),
   useCompactionStatus: () => ({ compaction: mocks.client.compaction }),
 }));
