@@ -138,14 +138,9 @@ function clipThumbBounds(bounds: Bounds | undefined, element: HTMLElement | unde
 }
 
 const ARROW_BUTTON_WIDTH_PX = 75;
-const WHEEL_ZOOM_STEP = 1.2;
 const BUTTON_ZOOM_STEP = 1.25;
-const PINCH_DELTA_CLAMP = 50;
-const PINCH_ZOOM_INTENSITY = 0.01;
-
-function isTrackpadScroll(e: WheelEvent): boolean {
-  return e.deltaMode === 0 && (e.deltaX !== 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 50);
-}
+const LINE_DELTA_PX = 18;
+const PINCH_ZOOM_GAIN = 0.005;
 
 export function previewPadding(
   read: (name: string) => string,
@@ -182,6 +177,44 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
   const notifyZoom = () => {
     const slide = pswp?.currSlide;
     if (slide) opts.onZoomChange?.(Math.round(slide.currZoomLevel * 100));
+  };
+
+  let wheelRaf: number | null = null;
+  let pendingPanX = 0;
+  let pendingPanY = 0;
+  let pendingZoomDeltaY = 0;
+  let pendingZoomPoint: { x: number; y: number } | null = null;
+
+  const cancelWheelBatch = () => {
+    if (wheelRaf !== null) cancelAnimationFrame(wheelRaf);
+    wheelRaf = null;
+    pendingPanX = 0;
+    pendingPanY = 0;
+    pendingZoomDeltaY = 0;
+    pendingZoomPoint = null;
+  };
+
+  const flushWheelBatch = () => {
+    wheelRaf = null;
+    const panX = pendingPanX;
+    const panY = pendingPanY;
+    const zoomDeltaY = pendingZoomDeltaY;
+    const zoomPoint = pendingZoomPoint;
+    pendingPanX = 0;
+    pendingPanY = 0;
+    pendingZoomDeltaY = 0;
+    pendingZoomPoint = null;
+    if (done || !pswp?.currSlide) return;
+    const { currSlide } = pswp;
+    if (panX !== 0 || panY !== 0) {
+      if (currSlide.isPannable()) {
+        pswp.animations.stopAllPan();
+        currSlide.panTo(currSlide.pan.x - panX, currSlide.pan.y - panY);
+      }
+    }
+    if (zoomDeltaY !== 0 && zoomPoint) {
+      currSlide.zoomTo(currSlide.currZoomLevel * Math.exp(-zoomDeltaY * PINCH_ZOOM_GAIN), zoomPoint);
+    }
   };
 
   void (async () => {
@@ -333,6 +366,7 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
     pswp.on('change', () => {
       updateCaption();
       if (!pswp) return;
+      cancelWheelBatch();
       notifyZoom();
       const i = pswp.currIndex;
       ensureResolved(i);
@@ -343,27 +377,17 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
     });
     pswp.on('wheel', (ev) => {
       ev.preventDefault();
-      if (!pswp?.currSlide) return;
-      const { currSlide } = pswp;
+      if (done || !pswp?.currSlide) return;
       const e = ev.originalEvent;
+      const unitPx = e.deltaMode === 1 ? LINE_DELTA_PX : 1;
       if (e.ctrlKey) {
-        const raw = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-        const deltaY = Math.max(-PINCH_DELTA_CLAMP, Math.min(PINCH_DELTA_CLAMP, raw));
-        if (deltaY !== 0) {
-          currSlide.zoomTo(currSlide.currZoomLevel * 2 ** (-deltaY * PINCH_ZOOM_INTENSITY), { x: e.clientX, y: e.clientY });
-        }
-        return;
+        pendingZoomDeltaY += e.deltaY * unitPx * window.devicePixelRatio;
+        pendingZoomPoint = { x: e.clientX, y: e.clientY };
+      } else {
+        pendingPanX += e.deltaX * unitPx;
+        pendingPanY += e.deltaY * unitPx;
       }
-      if (isTrackpadScroll(e)) {
-        if (currSlide.isPannable()) {
-          pswp.animations.stopAllPan();
-          currSlide.panTo(currSlide.pan.x - e.deltaX, currSlide.pan.y - e.deltaY);
-        }
-        return;
-      }
-      if (e.deltaY === 0) return;
-      const factor = e.deltaY < 0 ? WHEEL_ZOOM_STEP : 1 / WHEEL_ZOOM_STEP;
-      currSlide.zoomTo(currSlide.currZoomLevel * factor, { x: e.clientX, y: e.clientY });
+      if (wheelRaf === null) wheelRaf = requestAnimationFrame(flushWheelBatch);
     });
     pswp.on('zoomPanUpdate', notifyZoom);
     pswp.on('openingAnimationEnd', () => {
@@ -394,6 +418,7 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
     });
     pswp.on('destroy', () => {
       done = true;
+      cancelWheelBatch();
       abort.abort();
       openDialogCount.value = Math.max(0, openDialogCount.value - 1);
       revokeAll();
@@ -405,6 +430,7 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
   return {
     close: () => {
       cancelled = true;
+      cancelWheelBatch();
       for (const ctl of resolving.values()) ctl.abort();
       abort.abort();
       if (pswp && !done) pswp.close();
