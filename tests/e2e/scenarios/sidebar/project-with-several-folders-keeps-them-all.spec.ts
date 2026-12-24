@@ -23,6 +23,7 @@ scenario(
     await product.restart();
     await product.expectReply('Ready for the three folders.');
     await product.previewTreeFile('host.txt', 'orchard', workspace.path('site'));
+    await product.previewTreeFile('guide.txt', 'Start here', workspace.path('docs'));
     await product.send('Is anything missing?');
     await product.waitIdle();
     await product.expectReply('Nothing is missing.');

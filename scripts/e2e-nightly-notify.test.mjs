@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { parse } from 'yaml';
+
 import { ARTIFACT_JOB, COVERAGE_JOB, failureCard, githubClient, jobReport, notify, readResults, send, signature, triageUser, UNIT_JOBS, unknownOutcomeCard } from './e2e-nightly-notify.mjs';
 import { SELF_TESTS_LEFT_OUT } from './main-history.mjs';
 import { unknownNight } from './nightly-history.mjs';
@@ -67,6 +69,12 @@ await test('lists finished jobs that did not pass with the step they stopped in,
     ],
     skipped: 1,
   });
+});
+
+await test('does not count the jobs that never run at night as left unrun', () => {
+  const { jobs } = parse(readFileSync(new URL('../.github/workflows/e2e.yml', import.meta.url), 'utf8'));
+  assert.equal(jobReport([jobs.windows, jobs['pr-summary']].map(({ name }) => job(name, 'skipped'))).skipped, 0);
+  assert.equal(jobReport([job(jobs['windows-nightly'].name, 'skipped')]).skipped, 1);
 });
 
 await test('sends nothing when every job passed and no case failed', () => {

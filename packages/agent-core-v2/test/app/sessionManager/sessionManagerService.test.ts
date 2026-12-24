@@ -19,6 +19,7 @@ import { ErrorCodes } from '#/errors';
 import { IAgentCronService } from '#/features/cron/cronService';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
+import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { Program } from '#/program/program';
 import type { ProgramSessionControllerInput } from '#/program/programDependencies';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -1320,10 +1321,12 @@ describe('reloadOnStale', () => {
         order.push('resume');
         return reloaded;
       },
+      get: () => reloaded,
     };
     const accessor = {
       get: (id: unknown) => {
         if (id === ISessionManager) return manager;
+        if (id === ISessionLockService) return new InMemorySessionLockService();
         throw new Error('unexpected service');
       },
     } as unknown as ServicesAccessor;
