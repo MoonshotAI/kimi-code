@@ -32,6 +32,20 @@ describe('queuedPromptViews', () => {
     expect(before).toEqual({ ...after, editable: false, sending: true });
   });
 
+  it('names a file only in the text while the server has not listed the message', () => {
+    const file: AppMessageContent = { type: 'file', fileId: 'f2', name: 'notes.txt', mediaType: 'text/plain', size: 5 };
+    const [view] = queuedPromptViews(api, 's1', { held: [], confirmed: [], sending: [{ ...sending, content: [...content, file] }] });
+
+    expect(view?.attachments?.map(({ name }) => name)).toEqual(['shot.png']);
+  });
+
+  it('lists the files of a message that was not written in the composer', () => {
+    const file: AppMessageContent = { type: 'file', fileId: 'f2', name: 'notes.txt', mediaType: 'text/plain', size: 5 };
+    const [view] = queuedPromptViews(api, 's1', { held: [], confirmed: [], sending: [{ ...sending, content: [file], metadata: { 'kimiWeb.promptId': 'p1' } }] });
+
+    expect(view?.attachments?.map(({ name }) => name)).toEqual(['notes.txt']);
+  });
+
   it('lists messages still being sent after the ones the server confirmed', () => {
     const views = queuedPromptViews(api, 's1', {
       held: [{ id: 'held', text: 'held' }],

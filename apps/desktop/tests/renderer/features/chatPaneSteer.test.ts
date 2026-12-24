@@ -830,7 +830,9 @@ describe('ChatPane queue actions', () => {
     const steer = getByRole(host, 'button', { name: msg('composer.queueSteer') });
     const remove = getByRole(host, 'button', { name: msg('composer.remove') });
 
+    const grip = host.querySelector<HTMLElement>(`[title="${msg('composer.queueDragTitle')}"]`)!;
     for (const button of [row, steer, remove]) button.click();
+    expect(grip.draggable).toBe(false);
     expect(row.closest('[aria-busy="true"]')).not.toBeNull();
     expect(onSteerQueued).not.toHaveBeenCalled();
     expect(onEditQueued).not.toHaveBeenCalled();
@@ -840,6 +842,7 @@ describe('ChatPane queue actions', () => {
     await nextTick();
     expect(getByRole(host, 'button', { name: 'Next' })).toBe(row);
     expect(row.closest('[aria-busy="true"]')).toBeNull();
+    expect(grip.draggable).toBe(true);
     steer.click();
     remove.click();
     expect(onSteerQueued).toHaveBeenCalledExactlyOnceWith('q1');

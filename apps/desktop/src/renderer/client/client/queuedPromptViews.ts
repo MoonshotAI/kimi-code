@@ -36,11 +36,13 @@ function inputView(api: MediaApi, sid: string, input: Omit<AppQueuedInput, 'crea
 }
 
 function sendingMessageView(api: MediaApi, sid: string, message: AppMessage): QueuedPromptView {
+  const clientMetadata = message.metadata?.['kimiWeb.clientMetadata'] as Record<string, unknown> | undefined;
+  const namesFilesInText = clientMetadata?.['kimi_code_composer'] !== undefined;
   return {
     ...inputView(api, sid, {
       promptId: message.metadata?.['kimiWeb.promptId'] as string,
-      content: message.content,
-      clientMetadata: message.metadata?.['kimiWeb.clientMetadata'] as Record<string, unknown> | undefined,
+      content: namesFilesInText ? message.content.filter((part) => part.type !== 'file') : message.content,
+      clientMetadata,
     }),
     editable: false,
     sending: true,

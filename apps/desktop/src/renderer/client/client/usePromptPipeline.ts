@@ -667,6 +667,11 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       outcome = unsent.stopped ? 'ok' : 'rejected';
       return outcome;
     };
+    const noteAnswered = (): boolean => {
+      const missing = promptStore().optimisticMessagesBySession[sid]?.find((message) => message.id === tempId)?.metadata?.['kimiWeb.missingFromQueue'] === true;
+      promptStore().patchOptimisticMessage(sid, tempId, { 'kimiWeb.unanswered': undefined, 'kimiWeb.missingFromQueue': undefined });
+      return missing;
+    };
     const markDelivery = (steered: boolean) =>
       steered
         ? { 'kimiWeb.steered': true, 'kimiWeb.steerPhase': 'sending' }
@@ -696,6 +701,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       promptStore().addOptimisticMessage(sid, buildOptimisticUserMessage(sid, tempId, content, skills, {
         'kimiWeb.promptId': promptId,
         'kimiWeb.queued': expectQueued ? true : undefined,
+        'kimiWeb.unanswered': true,
         ...markDelivery(delivery === 'steer'),
         ...(prompt.snapshot === undefined ? {} : { 'kimiWeb.composerSnapshot': prompt.snapshot }),
         ...(metadata === undefined ? {} : { 'kimiWeb.clientMetadata': metadata }),
@@ -745,12 +751,18 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         outcome = 'stopped';
         return outcome;
       }
+      const missing = noteAnswered();
       if (opts?.throughWorktreeHold === true) {
         sentToWorktreeHold.set(sid, { promptId, prompt });
         outcome = 'ok';
         return outcome;
       }
 
+      if (result.acceptedAs === 'queue' && missing) {
+        promptStore().removeOptimisticMessage(sid, tempId);
+        outcome = 'queued';
+        return outcome;
+      }
       if (result.acceptedAs === 'queue') {
         const shown = (promptStore().optimisticMessagesBySession[sid] ?? []).some(
           (message) => message.id === tempId && message.metadata?.['kimiWeb.queued'] !== true,
@@ -777,6 +789,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         return outcome;
       }
       if (!opts?.throughWorktreeHold && queuedOnServer(sid, promptId)) {
+        noteAnswered();
         promptStore().patchOptimisticMessage(sid, tempId, { 'kimiWeb.queued': true, ...markDelivery(false) });
         outcome = 'queued';
         return outcome;

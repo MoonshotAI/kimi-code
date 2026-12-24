@@ -207,6 +207,79 @@ describe('sending while the session is busy', () => {
     expect(bubbles()).toEqual([]);
   });
 
+  describe('when the connection comes back before the server has answered', () => {
+    const send = async () => {
+      const answer = Promise.withResolvers<{ promptId: string; userMessageId: string; acceptedAs: 'queue' }>();
+      const { activity, api, pipeline, prompt } = rig({ api: { submitPrompt: vi.fn(() => answer.promise) } });
+      activity.value = 'running';
+      const sending = pipeline.sendPrompt(prompt('next'));
+      await settle();
+      const promptId = sent(api)[0]!.promptId!;
+      return {
+        sending,
+        promptId,
+        accept: () => answer.resolve({ promptId, userMessageId: promptId, acceptedAs: 'queue' }),
+        lose: () => answer.reject(apiError(50001)),
+      };
+    };
+    const reconnect = (listed: readonly string[]) => {
+      promptStore().awaitQueueSnapshots();
+      promptStore().setQueue(SID, listed.map((promptId) => queued(promptId)));
+    };
+    const waiting = () => bubbles().map((message) => message.metadata?.['kimiWeb.promptId']);
+
+    it('keeps showing the message until the server lists it', async () => {
+      const { sending, promptId, accept } = await send();
+      reconnect([]);
+      expect(waiting()).toEqual([promptId]);
+
+      promptStore().setQueue(SID, [queued(promptId)]);
+      accept();
+      expect(await sending).toBe('queued');
+      expect(waiting()).toEqual([promptId]);
+    });
+
+    it('drops the message once the answer shows that somebody else removed it', async () => {
+      const { sending, promptId, accept } = await send();
+      promptStore().setQueue(SID, [queued(promptId)]);
+      reconnect([]);
+      expect(waiting()).toEqual([promptId]);
+
+      accept();
+      expect(await sending).toBe('queued');
+      expect(waiting()).toEqual([]);
+    });
+
+    it('keeps a message that left the queue to run before its answer came', async () => {
+      const { sending, promptId, accept } = await send();
+      reconnect([]);
+      promptStore().setQueue(SID, [queued(promptId)]);
+      promptStore().setQueue(SID, []);
+
+      accept();
+      expect(await sending).toBe('queued');
+      expect(waiting()).toEqual([promptId]);
+    });
+
+    it('drops a message somebody else removed later, although its answer was lost', async () => {
+      const { sending, promptId, lose } = await send();
+      promptStore().setQueue(SID, [queued(promptId)]);
+      lose();
+      expect(await sending).toBe('queued');
+
+      reconnect([]);
+      expect(waiting()).toEqual([]);
+    });
+
+    it('takes the message back when sending it fails', async () => {
+      const { sending, lose } = await send();
+      reconnect([]);
+      lose();
+      expect(await sending).toBe('rejected');
+      expect(waiting()).toEqual([]);
+    });
+  });
+
   it('shows the second of two messages sent at once as queued', async () => {
     const answers = [Promise.withResolvers<never>(), Promise.withResolvers<never>()];
     let call = 0;
