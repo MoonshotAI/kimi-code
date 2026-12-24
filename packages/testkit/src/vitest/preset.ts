@@ -1,9 +1,10 @@
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { clearTimeout, setTimeout } from 'node:timers';
 
-import { afterAll, afterEach, aroundEach, beforeEach, type TestContext, vi } from 'vitest';
+import { afterAll, afterEach, aroundEach, beforeEach, expect, type TestContext, vi } from 'vitest';
 
 import { TestkitError } from '#/errors';
 import { isolateProcessEnv } from '#/fixtures/env';
@@ -27,6 +28,7 @@ export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {})
   const restoreEnv = isolateProcessEnv({ keep: options.keep, set: { ...homeEnv, ...tempEnv, ...options.set } });
   afterAll(async () => {
     restoreEnv();
+    reportMsysProcesses(temp);
     const removals = await Promise.allSettled([removeProcessDirectory(temp), removeProcessDirectory(root)]);
     const errors: unknown[] = [];
     for (const result of removals) {
@@ -41,6 +43,20 @@ export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {})
   beforeEach(restoreStubs);
   afterEach(restoreStubs);
   afterEach(failPassingRetry);
+}
+
+function reportMsysProcesses(temp: string): void {
+  if (process.platform !== 'win32') return;
+  const file = expect.getState().testPath ?? '?';
+  const listed = spawnSync('C:\\Windows\\System32\\tasklist.exe', ['/m', 'msys-2.0.dll', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true });
+  const pids = [...listed.stdout.matchAll(/^"[^"]+","(\d+)"/gm)].map((match) => match[1]);
+  let detail = '';
+  if (pids.length > 0) {
+    detail = spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      `Get-CimInstance Win32_Process | Where-Object { @(${pids.join(',')}) -contains $_.ProcessId } | ForEach-Object { "$($_.ProcessId) parent=$($_.ParentProcessId) started=$($_.CreationDate.ToString('HH:mm:ss')) $($_.CommandLine)" }`,
+    ], { encoding: 'utf8', windowsHide: true }).stdout.trim().replaceAll(/\r?\n/g, ' || ').slice(0, 1500);
+  }
+  process.stderr.write(`PROBE ${new Date().toISOString()} ${basename(temp)} ${file} msys=${pids.length} ${detail}\n`);
 }
 
 async function removeProcessDirectory(path: string): Promise<void> {
