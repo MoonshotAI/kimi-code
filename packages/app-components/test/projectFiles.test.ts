@@ -324,7 +324,7 @@ describe('adding files', () => {
 
 describe('how a file is shown', () => {
   const wide = (text: string): number =>
-    [...text].reduce((sum, letter) => sum + (letter.codePointAt(0)! > 0x2e80 ? 13 : 7), 0);
+    Array.from(text).reduce((sum, letter) => sum + (letter.codePointAt(0)! > 0x2e80 ? 13 : 7), 0);
 
   it('shortens the middle of a long name and keeps its end', () => {
     expect(shortenMiddle('notes.md', 200, wide)).toBe('notes.md');
@@ -352,7 +352,7 @@ describe('how a file is shown', () => {
   });
 
   it('writes sizes, counts and days', () => {
-    const t = (key: string, named: Record<string, unknown>): string => `${key.split('.').pop()} ${named['count'] ?? ''}`.trim();
+    const t = (key: string, _named: Record<string, unknown>, plural: number): string => `${key.split('.').pop()} ${plural}`;
     expect([1, 12 * 1024, 2.4 * 1024 ** 2, 48 * 1024 ** 2].map(formatSize)).toEqual(['1 KB', '12 KB', '2.4 MB', '48 MB']);
     expect(metaOf(file({ kind: 'folder', name: 'x', childCount: 12 }), t)).toBe('count 12');
     expect(metaOf(file({ kind: 'folder', name: 'x', childCount: 10000 }), t)).toBe('manyCount 10000');
