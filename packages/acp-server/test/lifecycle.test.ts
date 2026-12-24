@@ -525,7 +525,7 @@ describe('acp-server session lifecycle', () => {
     30_000,
   );
 
-  it.skipIf(process.platform === 'win32')(
+  it(
     'session/load says how to open a session whose folder was renamed',
     async () => {
       const c = await boot();
@@ -540,7 +540,7 @@ describe('acp-server session lifecycle', () => {
         /no longer exists.*create a link at/,
       );
 
-      await symlink(after, before);
+      await symlink(after, before, 'junction');
       await c.send('session/load', { sessionId, cwd: after, mcpServers: [] });
     },
     30_000,

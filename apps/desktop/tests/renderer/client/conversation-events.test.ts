@@ -708,7 +708,7 @@ describe('conversation events in the client', () => {
     const id = h.sentPromptId(0);
     expect(request.content).toEqual([{ type: 'text', text }]);
     expect(request.metadata).toMatchObject({ edit_text: draft });
-    expect(h.client.queued.value).toEqual([]);
+    expect(h.client.queued.value).toMatchObject([{ id, text, editText: draft, editable: false, sending: true }]);
 
     const item = { promptId: id, content: request.content, createdAt: AT, clientMetadata: request.metadata };
     h.queue('s1', [item]);
@@ -732,15 +732,16 @@ describe('conversation events in the client', () => {
     const sent = h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'second' }));
     await vi.waitFor(() => expect(h.submitPrompt).toHaveBeenCalledTimes(1));
     expect(userTexts()).toEqual(['first']);
-    expect(h.client.queued.value).toEqual([]);
+    expect(h.client.queued.value).toMatchObject([{ text: 'second', sending: true }]);
 
     acceptQueue();
     await expect(sent).resolves.toBe('queued');
     expect(userTexts()).toEqual(['first']);
+    expect(h.client.queued.value).toMatchObject([{ text: 'second', sending: true }]);
 
     const queuedId = h.sentPromptId(0);
     h.queue('s1', [{ promptId: queuedId, content: [{ type: 'text', text: 'second' }], createdAt: AT }]);
-    await vi.waitFor(() => expect(h.client.queued.value.map((entry) => entry.text)).toEqual(['second']));
+    await vi.waitFor(() => expect(h.client.queued.value.map(({ text, sending }) => [text, sending])).toEqual([['second', undefined]]));
     expect(userTexts()).toEqual(['first']);
 
     h.queue('s1', []);
