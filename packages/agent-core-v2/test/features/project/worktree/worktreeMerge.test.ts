@@ -179,6 +179,7 @@ describe('merging the work of threads', () => {
 
   it('runs one batch at a time, and none without a repository', async () => {
     await work('t1', 'a.txt', 'a\n');
+    await work('t2', 'b.txt', 'b\n');
     const [first, second] = await Promise.allSettled([
       h.service.merge(PROJECT_ID, ['t1']),
       h.service.merge(PROJECT_ID, ['t1']),
@@ -186,6 +187,7 @@ describe('merging the work of threads', () => {
     expect(first.status).toBe('fulfilled');
     expect(second).toMatchObject({ status: 'rejected', reason: { code: 'project.merge_blocked' } });
     h.mainPath = h.env.root;
+    expect(await h.service.mergePreview(PROJECT_ID)).toEqual({ targetBranch: '', mainFolderDirtyFiles: [], items: [] });
     await expect(h.service.merge(PROJECT_ID, ['t1'])).rejects.toMatchObject({ code: 'project.merge_blocked' });
   });
 

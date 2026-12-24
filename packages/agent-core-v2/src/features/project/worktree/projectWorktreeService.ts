@@ -90,6 +90,7 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
   private readonly changed = this._register(new Emitter<{ projectId: string }>());
   readonly onDidChange: Event<{ projectId: string }> = this.changed.event;
   private readonly startedAt = Date.now();
+  private readonly shutdown = new AbortController();
   private readonly merging = new Set<string>();
   private readonly upkeep = new Set<Promise<void>>();
   private readonly acquiring = new Map<string, Promise<AcquireWorktreeResult>>();
@@ -114,6 +115,11 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
   private announce(projectId: string, area: 'worktrees' | 'scripts'): void {
     this.changed.fire({ projectId });
     this.store.notifyChange(projectId, [area]);
+  }
+
+  override dispose(): void {
+    this.shutdown.abort();
+    super.dispose();
   }
 
   now(): number {
@@ -190,7 +196,8 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
     const key = `${input.sessionId}\0${input.threadId}`;
     const running = this.acquiring.get(key);
     if (running !== undefined) return running;
-    const acquired = this.place(input, opts).finally(() => this.acquiring.delete(key));
+    const signals = [this.shutdown.signal, ...(opts.signal === undefined ? [] : [opts.signal])];
+    const acquired = this.place(input, { ...opts, signal: AbortSignal.any(signals) }).finally(() => this.acquiring.delete(key));
     this.acquiring.set(key, acquired);
     return acquired;
   }
@@ -443,8 +450,12 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
   }
 
   async mergePreview(projectId: string, threadIds?: readonly string[]): Promise<ProjectMergePreview> {
-    const context = await this.mergeContext(projectId);
     const candidates = await this.mergeCandidates(projectId, threadIds);
+    const info = await this.repoInfo(projectId);
+    if (candidates.size === 0 || info.unavailableReason !== undefined) {
+      return { targetBranch: info.headBranch ?? '', mainFolderDirtyFiles: [], items: [] };
+    }
+    const context = await this.mergeContext(projectId);
     return previewMerge(this, context, [...candidates.values()]);
   }
 

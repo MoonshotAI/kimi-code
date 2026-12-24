@@ -144,6 +144,19 @@ describe.skipIf(process.platform === 'win32')('project scripts', () => {
     });
   });
 
+  it('stops a running setup when the app closes, and recovers after the next start', async () => {
+    await h.approve('setup', 'sleep 30\n');
+    const acquiring = h.service.acquire(
+      { projectId: PROJECT_ID, sessionId: SESSION_ID, threadId: 't1', threadTitle: 'x', readOnly: false },
+      { onStep: (step) => step === 'setup' && h.service.dispose() },
+    );
+    await expect(acquiring).rejects.toMatchObject({ code: 'worktree.cancelled' });
+    h.restart();
+    await h.service.recover(PROJECT_ID);
+    expect(h.storedRecords()).toEqual([]);
+    expect(registeredPaths(h.repo)).toEqual([h.repo]);
+  });
+
   describe('cleanup', () => {
     it('never runs before the check, and runs before a removal', async () => {
       await h.approve('cleanup', `echo "$KIMI_WORKTREE_PATH" >> '${join(h.env.root, 'cleaned')}'\nrm -f notes.md\n`);
