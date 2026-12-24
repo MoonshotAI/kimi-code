@@ -42,6 +42,7 @@ export {
 } from '#/errors';
 
 export {
+  configureDiagnosticLogs,
   flushDiagnosticLogs,
   flushDiagnosticLogsSync,
   log,

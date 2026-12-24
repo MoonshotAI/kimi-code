@@ -111,10 +111,10 @@ describe('server-v2 OpenAPI', () => {
       asRecord(asRecord(asRecord(asRecord(requestBody(action))['content'])['application/json'])['schema']);
 
     expect(requestBody('undo')).toMatchObject({ required: true });
-    for (const action of ['fork', 'compact', 'cancel', 'wait', 'delete']) {
+    for (const action of ['fork', 'compact', 'cancel', 'wait', 'delete', 'takeover']) {
       expect(requestBody(action)).toMatchObject({ required: false });
     }
-    for (const action of ['continue', 'btw', 'restore', 'archive', 'reload', 'takeover']) {
+    for (const action of ['continue', 'btw', 'restore', 'archive', 'reload']) {
       expect(requestBody(action)).toBeUndefined();
     }
 
@@ -124,6 +124,11 @@ describe('server-v2 OpenAPI', () => {
     expect(cancelProps['agent_id']).toMatchObject({ type: 'string' });
     expect(cancelProps['include_background']).toMatchObject({ type: 'boolean' });
     expect(asRecord(bodySchema('delete')['properties'])['remove_worktree']).toMatchObject({ type: 'boolean' });
+    const takeoverSchema = bodySchema('takeover');
+    expect(takeoverSchema['required']).toBeUndefined();
+    const takeoverProps = asRecord(takeoverSchema['properties']);
+    expect(takeoverProps['mode']).toMatchObject({ type: 'string', enum: ['graceful', 'kill_background', 'cancel'] });
+    expect(takeoverProps['request_id']).toMatchObject({ type: 'string', minLength: 1 });
   });
 
   it('documents the data :undo returns when the requested turns cannot be undone', async () => {

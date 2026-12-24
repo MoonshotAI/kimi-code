@@ -54,7 +54,7 @@ async function runInjectionBoundary(ctx: TestAgentContext): Promise<void> {
   const registry = Reflect.get(loop, 'loopHooks') as LoopHookRegistry;
   await runStepStarting(
     registry.hook,
-    { turnId: 0, step: 1, messages: loop.rawHistory(), profile: {} },
+    { turnId: 0, step: 1, messages: loop.rawHistory(), profile: {}, append: () => {} },
     new AbortController().signal,
   );
   loop.flushReminders();

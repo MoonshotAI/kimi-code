@@ -14,6 +14,7 @@ import type { AttachmentEntry } from '../../editor/features/attachment';
 import { hostsStore } from '../stores/hosts';
 import { uiPreferencesStore } from '../stores/uiPreferences';
 import {
+  requestMarketplaceFocus,
   requestPluginDetailsFocus,
   requestPluginsInstalledListFocus,
 } from './plugins/pluginDetailsFocus';
@@ -43,7 +44,18 @@ const authRequired = ref(false);
 
 export type SettingsHighlightKey = 'running-send-mode';
 
-const settingsInitialTab = ref<'providers' | 'archived' | 'agent' | 'hosts' | 'worktrees' | undefined>(undefined);
+const settingsInitialTab = ref<
+  | 'account'
+  | 'general'
+  | 'providers'
+  | 'archived'
+  | 'agent'
+  | 'hosts'
+  | 'worktrees'
+  | 'shortcuts'
+  | 'lab'
+  | undefined
+>(undefined);
 const mobileSettingsInitialTab = ref<'providers' | undefined>(undefined);
 const settingsHighlightKey = ref<SettingsHighlightKey | undefined>(undefined);
 const configSaving = ref(false);
@@ -176,6 +188,11 @@ export function openPluginSettings(pluginId?: string): void {
 
 export function openAllPluginsManager(): void {
   requestPluginsInstalledListFocus();
+  openExtensionsPage();
+}
+
+export function openMarketplacePlugins(): void {
+  requestMarketplaceFocus();
   openExtensionsPage();
 }
 

@@ -1,0 +1,188 @@
+import { readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import { fakeModelConfig, say, startFakeModel } from '@moonshot-ai/testkit/model';
+import { useKimiServices } from '@moonshot-ai/testkit/vitest';
+import { parse } from 'smol-toml';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+
+import { currentTheme, darkColors, lightColors } from '#/tui/theme';
+
+import { eventually, KEY, openCommandTerminal, openConversation, writeFiles, type CommandTerminal } from './command-terminal';
+
+vi.mock('#/utils/clipboard/clipboard-text', () => ({
+  copyTextToClipboard: async () => { throw new Error('tests must not touch the clipboard'); },
+}));
+vi.mock('#/cli/update/source', async (original) => ({
+  ...(await original<typeof import('#/cli/update/source')>()),
+  detectInstallSource: async () => 'npm-global',
+}));
+
+useKimiServices();
+
+const savedLook = async (terminal: CommandTerminal) =>
+  parse(await readFile(join(terminal.home.dataDir, 'tui.toml'), 'utf8'));
+
+describe('commands that change how the terminal looks and edits', () => {
+  it('keeps the picked theme and editor in tui.toml', async () => {
+    const terminal = await openCommandTerminal({}, {
+      'themes/ember.json': JSON.stringify({ name: 'ember', colors: { primary: '#83A598' } }),
+      'themes/broken.json': '{',
+    });
+    terminal.enter('/theme');
+    await terminal.answer('Select theme', KEY.down, KEY.enter);
+    await terminal.shows('Theme set to "light".');
+    expect(currentTheme.palette).toEqual(lightColors);
+    expect(await savedLook(terminal)).toMatchObject({ theme: 'light', editor: { command: '' } });
+
+    terminal.enter('/theme');
+    await terminal.answer('Select theme', KEY.up, KEY.escape);
+    terminal.enter('/theme light');
+    await terminal.shows('Theme unchanged: "light".');
+    terminal.enter('/theme nothere');
+    await terminal.shows('Unknown theme: nothere');
+    terminal.enter('/theme broken');
+    await terminal.shows('Unknown theme: broken');
+    terminal.enter('/theme');
+    await terminal.answer('Custom: broken', KEY.down, KEY.enter);
+    await terminal.shows('Theme "broken" could not be loaded.');
+    expect(currentTheme.palette).toEqual(lightColors);
+    expect(await savedLook(terminal)).toMatchObject({ theme: 'light' });
+
+    terminal.enter('/editor');
+    await terminal.answer('Select external editor', KEY.up, KEY.enter);
+    await eventually(async () => { expect(await savedLook(terminal)).toMatchObject({ editor: { command: 'nano' } }); });
+    terminal.enter('/editor');
+    await terminal.answer('Select external editor', KEY.up, KEY.escape);
+    terminal.enter('/theme ember');
+    await terminal.shows('Theme set to "ember".');
+    expect(currentTheme.palette).toEqual({ ...darkColors, primary: '#83A598' });
+    expect(await savedLook(terminal)).toMatchObject({ theme: 'ember', editor: { command: 'nano' } });
+    terminal.enter('/version');
+    await terminal.shows('Kimi Code v0.0.0-test');
+  });
+
+  it('keeps the colors when the theme cannot be saved', async () => {
+    const terminal = await openCommandTerminal({}, { 'tui.toml/taken': '' });
+    const before = currentTheme.palette;
+
+    terminal.enter('/theme light');
+
+    await terminal.shows('Failed to save theme: ');
+    expect(terminal.state.appState.theme).toBe('dark');
+    expect(currentTheme.palette).toBe(before);
+  });
+
+  it('tells what is wrong with tui.toml on /reload, and applies the rest', async () => {
+    const terminal = await openCommandTerminal();
+    await writeFiles(terminal.home.dataDir, { 'tui.toml': 'theme = "light"\n\n[status_line]\nitems = ["model", "weather"]\n' });
+    terminal.enter('/reload');
+    await terminal.shows('[tui.toml] ignoring unknown status_line item: weather', 'Environment and TUI config reloaded');
+    expect(terminal.state.appState).toMatchObject({ theme: 'light', statusLine: { items: ['model'] } });
+    expect(currentTheme.palette).toEqual(lightColors);
+
+    await writeFiles(terminal.home.dataDir, { 'tui.toml': 'theme = ' });
+    terminal.enter('/reload');
+    await terminal.shows('Error: Invalid TUI config in ~/.kimi-code/tui.toml');
+  });
+});
+
+describe('commands that change how Kimi works', () => {
+  it('switches the model for good or for this session only', async () => {
+    const model = await startFakeModel({ checkPromptCache: false });
+    onTestFinished(() => model.close());
+    model.script(say('One.'), say('Two.'), say('Three.'));
+    const config = fakeModelConfig(model);
+    const other = (name: string) => ({ provider: 'testkit', model: name, maxContextSize: 100_000 });
+    const terminal = await openCommandTerminal({ ...config, models: { ...config.models, second: other('second-model'), third: other('third-model') } });
+    await terminal.ask('First', 'One.');
+
+    terminal.enter('/model nothere');
+    await terminal.shows('Unknown model alias: nothere');
+    expect(terminal.dialog()).toBe('');
+    terminal.enter('/model third');
+    await terminal.answer('third-model', KEY.escape);
+    terminal.enter('/model second');
+    await terminal.answer('second-model', KEY.enter);
+    await eventually(async () => { expect((await terminal.savedConfig())['default_model']).toBe('second'); });
+    await terminal.ask('Second', 'Two.');
+    terminal.enter('/model third');
+    await terminal.answer('third-model', '\u001Bs');
+    await eventually(() => { expect(terminal.state.appState.model).toBe('third'); });
+    await terminal.ask('Third', 'Three.');
+
+    expect(model.requests('main').map((request) => request.body)).toMatchObject([
+      { model: 'testkit-model' },
+      { model: 'second-model' },
+      { model: 'third-model' },
+    ]);
+    expect((await terminal.savedConfig())['default_model']).toBe('second');
+    expect(terminal.screen()).toContain('Switched to second-model with thinking off.');
+    model.verify();
+  });
+
+  it('switches plan mode and the permission mode of the conversation', async () => {
+    const { terminal } = await openConversation([say('Hello.')]);
+    await terminal.ask('Hi', 'Hello.');
+    terminal.enter('/plan maybe');
+    await terminal.shows('Unknown plan subcommand: maybe');
+    terminal.enter('/plan off');
+    await terminal.shows('Plan mode is already off');
+    terminal.enter('/plan on');
+    await terminal.shows('Plan mode: ON', 'Plan will be created here: ');
+    expect((await terminal.session?.getStatus())?.planMode).toBe(true);
+    terminal.enter('/plan clear');
+    await terminal.shows('Plan cleared');
+    terminal.enter('/plan off');
+    await terminal.shows('Plan mode: OFF');
+    expect((await terminal.session?.getStatus())?.planMode).toBe(false);
+
+    terminal.enter('/permission');
+    await terminal.answer('Select permission mode', KEY.enter);
+    await terminal.shows('Permission mode unchanged: Always Ask.');
+    terminal.enter('/permission');
+    await terminal.answer('Select permission mode', KEY.down, KEY.escape);
+    expect(terminal.state.appState.permissionMode).toBe('manual');
+    terminal.enter('/permission');
+    await terminal.answer('Select permission mode', KEY.down, KEY.enter);
+    await terminal.shows('Permission mode: Ask When Needed');
+    expect((await terminal.session?.getStatus())?.permission).toBe('yolo');
+  });
+
+  it('switches Lab features on in config.toml and in the open conversation, and changes nothing on Esc', async () => {
+    const { terminal } = await openConversation([say('Hello.')]);
+    await terminal.ask('Hi', 'Hello.');
+    terminal.enter('/lab');
+    await terminal.answer('Enable all Beta features', ' ', KEY.escape);
+    expect(terminal.dialog()).toBe('');
+    expect(await terminal.savedConfig()).not.toHaveProperty('experimental');
+
+    terminal.enter('/lab');
+    await terminal.answer('Enable all Beta features', ' ', KEY.enter);
+    await terminal.shows('Experimental features updated. Session reloaded.', 'Hello.');
+    expect(terminal.dialog()).toBe('');
+    expect(await terminal.savedConfig()).toMatchObject({ experimental: { cli: { beta: true } } });
+
+    terminal.enter('/lab');
+    await terminal.answer('Enable all Beta features', 'r', 'e', 'v', ' ', KEY.enter);
+    await terminal.shows('Start a new session to use Tool approval review', 'Tool approval review will use your main model', 'Run /login to use the default Kimi Code review setup');
+    expect(await terminal.savedConfig()).toMatchObject({ experimental: { cli: { beta: true, auto_review: true } } });
+  });
+});
+
+describe('/export-debug-zip', () => {
+  it('writes the conversation to a ZIP in the current folder, and says where', async () => {
+    const { terminal } = await openConversation([say('Hello.')]);
+    await terminal.ask('Hi', 'Hello.');
+    vi.spyOn(process, 'cwd').mockReturnValue(terminal.home.workspace);
+
+    terminal.enter('/export-debug-zip');
+
+    await terminal.shows('Exporting session…', 'Export complete');
+    const [name, ...others] = await readdir(terminal.home.workspace);
+    expect(others).toEqual([]);
+    expect(name).toMatch(/^kimi-debug-.*\.zip$/);
+    expect(terminal.screen().replaceAll(/\s/g, '')).toContain(name);
+    expect((await readFile(join(terminal.home.workspace, name!))).subarray(0, 2).toString()).toBe('PK');
+  });
+});

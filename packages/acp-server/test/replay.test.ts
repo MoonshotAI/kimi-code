@@ -229,6 +229,21 @@ describe('projectHistoryToSessionUpdates replays what the user saw', () => {
     expect(userTexts(messages)).toEqual(['/skill:review src/a.ts', '/init', '/acme:deploy prod']);
   });
 
+  it.each([
+    { attached: '/Users/me/notes.md', shown: '/skill:review src/a.ts /Users/me/notes.md' },
+    { attached: '/skill:review src/a.ts now', shown: '/skill:review src/a.ts now' },
+  ])('shows the slash skill once when the text after it is $attached', ({ attached, shown }) => {
+    const messages: ContextMessage[] = [
+      {
+        role: 'user',
+        content: [{ type: 'text', text: 'Skill body' }, { type: 'text', text: attached }],
+        origin: { kind: 'skill_activation', activationId: 's1', skillName: 'review', skillArgs: 'src/a.ts', skillSource: 'project', trigger: 'user-slash' },
+      },
+    ];
+
+    expect(userTexts(messages)).toEqual([shown]);
+  });
+
   it('keeps the text the user attached to a slash skill after the command', () => {
     const messages: ContextMessage[] = [
       {

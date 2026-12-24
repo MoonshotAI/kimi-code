@@ -316,3 +316,16 @@ describe('isModelTurnErrorNotice', () => {
     }
   });
 });
+
+describe('reduceAppEvent sessionAccessChanged', () => {
+  it('leaves reducer state intact for sessionAccessChanged (handled by session access store)', () => {
+    const state = createInitialState();
+    const next = reduceAppEvent(
+      state,
+      { type: 'sessionAccessChanged', sessionId: SID, writable: false },
+      meta(),
+    );
+    expect(next.sessions).toEqual(state.sessions);
+    expect(next.activeSessionId).toBe(state.activeSessionId);
+  });
+});
