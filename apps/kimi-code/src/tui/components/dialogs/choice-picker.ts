@@ -46,14 +46,19 @@ import {
   fadeUnlessFocused,
   indented,
   indentedLine,
+  keepScrollbarOffText,
+  listView,
   PointerPressTracker,
-  ruledFrame,
+  revealRow,
+  RULED_FRAME_STYLE,
   showPointer,
   singleLine,
   span,
   wrapped,
   wrappedText,
 } from './dialog-elements';
+import { scrollingFrame } from './form-elements';
+import { KeyHints } from './key-hints';
 
 export interface ChoiceOption {
   readonly value: string;
@@ -338,8 +343,9 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   [DOM_ELEMENT](): Box {
     const elements = this.ensureElements();
     if (elements.root === undefined) {
-      const root = ruledFrame();
-      root.append(elements.head, elements.foot);
+      const root = scrollingFrame(RULED_FRAME_STYLE);
+      root.append(...elements.head.children, ...elements.foot.children);
+      this.pressTracker.watch(root);
       root.addEventListener('wheel', (event) => this.onDomWheel(event));
       elements.root = root;
       elements.origin = root;
@@ -356,6 +362,13 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
 
   footElement(): Box {
     return this.ensureElements().foot;
+  }
+
+  consumeLayoutChange(): boolean {
+    const root = this.elements?.root;
+    if (root?.isConnected !== true || !keepScrollbarOffText(root)) return false;
+    this.updateElements();
+    return true;
   }
 
   setHintSuffix(hintSuffix: string): void {
@@ -384,7 +397,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
       foot: new Box(),
       hints: new Box(),
       notice: new Box(),
-      rows: new Box(),
+      rows: listView(),
       searchHint,
       search,
       query,
@@ -432,12 +445,14 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     elements.search.hidden = !searchable || query.length === 0;
     elements.query.textContent = query;
     elements.noMatches.hidden = items.length > 0;
+    elements.rows.hidden = !elements.noMatches.hidden;
     const shown = items.slice(page.start, page.end);
     if (elements.options.length !== shown.length || elements.options.some((row, offset) => row.option !== shown[offset])) {
       elements.options = shown.map((option) => this.optionRow(option));
       elements.rows.replaceChildren(...elements.options.map((row) => row.element));
     }
     elements.options.forEach((row, offset) => showSelected(row, page.start + offset === selectedIndex));
+    revealRow(elements.options[selectedIndex - page.start]?.element);
     elements.firstRow = page.start;
     elements.page.hidden = page.pageCount <= 1;
     elements.page.textContent = `Page ${String(page.page + 1)}/${String(page.pageCount)}`;
@@ -445,7 +460,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   }
 
   private hintElements(hint: string): Box[] {
-    return hint.split(/\r?\n/).map((line) => indented(1, singleLine(line, { color: themeColor('textMuted') })));
+    return hint.split(/\r?\n/).map((line) => new KeyHints('textMuted', { paddingLeft: 1 }, line).element);
   }
 
   private noticeElements(): Box[] {

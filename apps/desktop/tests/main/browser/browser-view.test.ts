@@ -11,7 +11,7 @@ import * as control from '../../../src/main/browser/browser-control';
 import * as sites from '../../../src/main/browser/browser-sites';
 import { cancelBrowserDialog, configureBrowserDialogs, hasPendingBrowserEvents, pushBrowserNotice, listBrowserDialogHistory, listBrowserDialogs, resetBrowserDialogsForTest, respondBrowserDialog, takeBrowserDialogRecords, takeBrowserNotices } from '../../../src/main/browser/browser-dialogs';
 import { installBrowserPageDialogs, watchBrowserNavigationRequests } from '../../../src/main/browser/browser-page-dialogs';
-import { browserEn } from '@moonshot-ai/app-i18n/browser';
+import { browserEn } from '../../../src/renderer/i18n/browser';
 import { BROWSER_ANNOTATION_WORLD } from '../../../src/main/browser/browser-annotation-script';
 import { BROWSER_LINK_CLICK_QUERY_TIMEOUT_MS, browserLinkClickedScript, browserLinkClickTrackingScript } from '../../../src/main/browser/browser-link-click-script';
 
@@ -374,9 +374,7 @@ vi.mock('../../../src/main/browser/browser-sites', async importOriginal => {
     },
   };
 });
-const overlayViews = vi.hoisted(() => new WeakSet<object>());
 vi.mock('../../../src/main/browser/browser-overlay-state', () => ({
-  isBrowserOverlayView: (view: object) => overlayViews.has(view),
   requestBrowserAnnotationOverlayRefresh: vi.fn(),
   observeBrowserOverlayOutsidePointer: mocks.observeBrowserOverlayOutsidePointer,
 }));
@@ -415,7 +413,6 @@ import {
   setLocalPagesPolicy,
   setBrowserOccluded,
   isBrowserOccluded,
-  browserHostLayerOrder,
   isAllowedBrowserUrl,
   keepBrowserPageRendering,
   navigateBrowser,
@@ -435,6 +432,7 @@ import {
   waitForBrowserLoad,
 } from '../../../src/main/browser/browser-view';
 import { setContextMenuLocale } from '../../../src/main/shell/context-menu';
+import { windowViewStack } from '../../../src/main/window/window-view-stack';
 import { setAutomaticDownloadPath } from '../../../src/main/browser/downloads';
 import { noteBrowserDownloadsFailure } from '../../../src/main/browser/browser-data';
 import { configureBrowserSitePermissions } from '../../../src/main/browser/browser-sites';
@@ -4350,8 +4348,9 @@ describe('raising the app renderer above browser pages while a dialog occludes t
     const host = createHost();
     const renderer = host.hostView;
     const overlay = {};
-    overlayViews.add(overlay);
-    host.contentView.children.push(renderer, overlay);
+    const stack = windowViewStack(host as never);
+    stack.setHostView(renderer as never);
+    stack.setOverlayView(overlay as never);
     mocks.fromPartition.mockReturnValue(new mocks.FakeSession());
     attachBrowserWindow(host as never);
     await navigateBrowser('occluded-page', 'https://example.com');
@@ -4369,7 +4368,7 @@ describe('raising the app renderer above browser pages while a dialog occludes t
     setBrowserOccluded('occluded-page', true);
     expect(isBrowserOccluded()).toBe(true);
     expect(host.contentView.children).toEqual([page, renderer, overlay]);
-    expect(browserHostLayerOrder(host as never, true)).toEqual([page, renderer, overlay]);
+    expect(windowViewStack(host as never).desiredOrder()).toEqual([page, renderer, overlay]);
     expect(page.visible).toBe(true);
     setBrowserOccluded('occluded-page', false);
     expect(isBrowserOccluded()).toBe(false);
@@ -4424,6 +4423,24 @@ describe('raising the app renderer above browser pages while a dialog occludes t
     host.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
     expect(isBrowserOccluded()).toBe(false);
     expect(host.contentView.children[0]).toBe(renderer);
+  });
+
+  it('raises the host view above pages without stealing or restoring page keyboard focus when preserveFocus is true', async () => {
+    const { host, renderer, overlay, page } = await layered();
+    mocks.focusedWebContents = page.webContents;
+
+    setBrowserOccluded('occluded-page', true, true);
+    expect(isBrowserOccluded()).toBe(true);
+    expect(host.contentView.children).toEqual([page, renderer, overlay]);
+    expect(host.webContents.focus).not.toHaveBeenCalled();
+
+    mocks.focusedWebContents = host.webContents;
+    page.webContents.focus.mockClear();
+    setBrowserOccluded('occluded-page', false);
+    expect(isBrowserOccluded()).toBe(false);
+    expect(host.contentView.children).toEqual([renderer, page, overlay]);
+    expect(page.webContents.focus).not.toHaveBeenCalled();
+    mocks.focusedWebContents = null;
   });
 });
 

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { RcDevice } from '@moonshot-ai/app-core/lib';
-import { copyTextToClipboard, deviceUrl, readDeviceIdFromLocation, withRcQuery } from '@moonshot-ai/app-core/lib';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
-import { Button, Icon, Input, Spinner } from '@moonshot-ai/app-ui';
+import type { RcDevice } from '../../core/lib';
+import { copyTextToClipboard, deviceUrl, readDeviceIdFromLocation, withRcQuery } from '../../core/lib';
+import { useConfirmDialog } from '../../client/composables';
+import { Button, Icon, Input, isImeKeyEvent, Spinner } from '../../ui';
 import { remoteControlErrorText, type RemoteControlController } from '../../composables/useRemoteControl';
 import { createRemoteControlQrDataUrl } from '../../lib/remoteControlQr';
 import { formatDevicePlatform } from './devicePlatform';
@@ -99,6 +99,10 @@ async function submitRename(): Promise<void> {
   } finally {
     renameBusy.value = false;
   }
+}
+function onRenameEnter(event: KeyboardEvent): void {
+  if (isImeKeyEvent(event)) return;
+  void submitRename();
 }
 
 const dangerBusy = ref(false);
@@ -207,7 +211,7 @@ function formatTime(iso: string): string {
                 :placeholder="t('remoteControl.renamePlaceholder')"
                 :error="renameFailed"
                 :disabled="renameBusy"
-                @keydown.enter="void submitRename()"
+                @keydown.enter="onRenameEnter"
               />
               <div v-if="renameFailed" class="mdd-rename-err">{{ t('devices.renameFailed') }}</div>
               <div class="mdd-rename-actions">

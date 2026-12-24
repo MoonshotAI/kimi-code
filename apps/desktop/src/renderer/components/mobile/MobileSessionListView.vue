@@ -6,10 +6,10 @@ import {
   loadMobileSwitcherViewMode,
   saveMobileSwitcherViewMode,
   type SidebarViewMode,
-} from '@moonshot-ai/app-core/lib';
-import { SESSIONS_EXPAND_BATCH } from '@moonshot-ai/app-client/client';
-import { BottomSheet } from '@moonshot-ai/app-components';
-import { Button, Icon, Input, SegmentedControl } from '@moonshot-ai/app-ui';
+} from '../../core/lib';
+import { SESSIONS_EXPAND_BATCH } from '../../client/client';
+import { BottomSheet } from '../../features';
+import { Button, Icon, Input, isImeKeyEvent, SegmentedControl } from '../../ui';
 import MobileSessionRow from './MobileSessionRow.vue';
 import MobileSessionGroup from './MobileSessionGroup.vue';
 
@@ -246,6 +246,10 @@ function submitSheetRename(): void {
   emit('rename', s.id, title);
   closeSessionSheet();
 }
+function onRenameEnter(event: KeyboardEvent): void {
+  if (isImeKeyEvent(event)) return;
+  submitSheetRename();
+}
 
 function archiveFromSheet(id: string): void {
   emit('archive', id);
@@ -435,7 +439,7 @@ function deleteFromSheet(id: string): void {
           </button>
         </div>
         <div v-else class="msl-sheet-rename">
-          <Input v-model="renameInput" size="md" :placeholder="t('sidebar.rename')" @keydown.enter="submitSheetRename" />
+          <Input v-model="renameInput" size="md" :placeholder="t('sidebar.rename')" @keydown.enter="onRenameEnter" />
           <Button variant="primary" size="md" :disabled="!renameInput.trim()" @click="submitSheetRename">
             {{ t('remoteControl.save') }}
           </Button>

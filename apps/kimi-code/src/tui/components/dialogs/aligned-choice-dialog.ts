@@ -23,13 +23,17 @@ import {
   ElementDialog,
   fadeUnlessFocused,
   indented,
+  listView,
   PointerPressTracker,
-  ruledFrame,
+  revealRow,
+  RULED_FRAME_STYLE,
   showChoice,
   singleLine,
   span,
   wrapped,
 } from './dialog-elements';
+import { scrollingFrame } from './form-elements';
+import { KeyHints } from './key-hints';
 
 export interface AlignedChoiceItem<TValue extends string> {
   readonly value: TValue;
@@ -175,12 +179,12 @@ export abstract class AlignedChoiceDialogComponent<
     if (header.titleNote !== undefined) {
       title.append(span(`  ${header.titleNote}`, { color: themeColor('textMuted') }));
     }
-    const root = ruledFrame();
+    const root = scrollingFrame(RULED_FRAME_STYLE);
     this.press.watch(root);
-    const rows = new Box();
+    const rows = listView();
     root.append(
       indented(1, title),
-      indented(1, singleLine(NAVIGATION_HINT, { color: themeColor('textMuted') })),
+      new KeyHints('textMuted', { paddingLeft: 1 }, NAVIGATION_HINT).element,
       blankRow(),
       ...header.notes.map(noteElement),
       rows,
@@ -214,6 +218,7 @@ export abstract class AlignedChoiceDialogComponent<
       row.index = view.page.start + offset;
       showChoice(row.pointer, row.label, row.index === view.selectedIndex);
     });
+    revealRow(elements.options[view.selectedIndex - view.page.start]?.element);
     fadeUnlessFocused(elements.root, this.focused);
   }
 

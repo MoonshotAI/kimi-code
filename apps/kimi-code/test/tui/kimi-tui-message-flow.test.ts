@@ -16,6 +16,7 @@ import {
 import {
   BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   createKimiHarness,
+  DEFAULT_INIT_PROMPT,
   ErrorCodes,
   KimiError,
   type ApprovalRequest,
@@ -30,6 +31,7 @@ import { checkReportedFailures, useKimiServices } from '@moonshot-ai/testkit/vit
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import type { CustomEditor } from '#/tui/components/editor/custom-editor';
 import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel';
 import {
   isExperimentalFlagEnabled,
@@ -84,6 +86,8 @@ import { ModelSelectorComponent } from '#/tui/components/dialogs/model-selector'
 import { ModelSwitchConfirmDialogComponent } from '#/tui/components/dialogs/model-switch-confirm-dialog';
 import { TabbedModelSelectorComponent } from '#/tui/components/dialogs/tabbed-model-selector';
 import { PermissionSelectorComponent } from '#/tui/components/dialogs/permission-selector';
+import { ProviderManagerComponent } from '#/tui/components/dialogs/provider-manager';
+import { SettingsSelectorComponent } from '#/tui/components/dialogs/settings-selector';
 import { UndoSelectorComponent } from '#/tui/components/dialogs/undo-selector';
 import {
   PluginInstallTrustConfirmComponent,
@@ -98,6 +102,7 @@ import type { SurveyController } from '#/tui/controllers/survey-controller';
 import { handleFeedbackCommand } from '#/tui/commands/info';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { openUrl } from '#/utils/open-url';
+import { resumeInDirectoryCommand } from '#/utils/resume-command';
 import { isPromptQueuedMessage, type InlineSkillActivation, type QueuedMessage, type TranscriptEntry } from '#/tui/types';
 import type { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
 import { isToolCallId, monotonicNow, phaseAt, TurnTimeline } from '#/tui/utils/turn-timeline';
@@ -164,7 +169,7 @@ async function stubModelSwitchConfirmRule(sessionType: 'old' | 'new'): Promise<(
 
 interface MessageDriver {
   showError: KimiTUI['showError'];
-  state: TUIState;
+  state: TUIState & { editor: CustomEditor };
   btwPanelController: KimiTUI['btwPanelController'];
   surveyController: SurveyController;
   streamingUI: StreamingUIController;
@@ -463,6 +468,7 @@ async function makeDriver(
   vi.spyOn(driver.state.ui, 'requestRender').mockImplementation(() => {});
   vi.spyOn(driver.state.terminal, 'setProgress').mockImplementation(() => {});
   driver.persistInputHistory = vi.fn(async () => {});
+  shownScreens.push(driver.state.ui);
   await driver.init();
   if (startupInput === undefined) {
     await driver.setSession(session);
@@ -601,6 +607,7 @@ function countOccurrences(haystack: string, needle: string): number {
 }
 
 const tempDirs: string[] = [];
+const shownScreens: TUIState['ui'][] = [];
 
 const childRecordEnvironmentKeys = [
   'TMUX',
@@ -638,6 +645,7 @@ function emitTurn(driver: MessageDriver, turnId: number, between?: () => void): 
 }
 
 afterEach(async () => {
+  for (const ui of shownScreens.splice(0)) ui.stop();
   resetCapabilitiesCache();
   resetModelSwitchConfirmConfigCache();
   resetEffortSwitchConfigCache();
@@ -671,6 +679,38 @@ describe('KimiTUI message flow', () => {
     expect(harness.track).toHaveBeenCalledWith('shortcut_expand', undefined);
     expect(harness.track).toHaveBeenCalledWith('shortcut_paste', { kind: 'text' });
   });
+
+  it('replaces the draft with what the user saved in their own editor on Ctrl+G', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kimi-own-editor-'));
+    tempDirs.push(dir);
+    const script = join(dir, 'editor.mjs');
+    await writeFile(script, "import { appendFileSync } from 'node:fs';\nappendFileSync(process.argv.at(-1), ' and a second line\\r\\nadded in the editor\\n');\n");
+    const { driver } = await makeDriver();
+    driver.state.appState.editorCommand = `"${process.execPath}" "${script}"`;
+    driver.state.editor.setText('a draft');
+
+    driver.state.editor.handleInput('\u0007');
+
+    await vi.waitFor(() => {
+      expect(driver.state.editor.getText()).toBe('a draft and a second line\nadded in the editor');
+    }, { timeout: 10_000 });
+    expect(driver.state.externalEditorRunning).toBe(false);
+    expect(driver.state.ui.getFocusedComponent()).toBe(driver.state.editor);
+  }, 15_000);
+
+  it('keeps the draft when the user quits their own editor with an error', async () => {
+    const { driver } = await makeDriver();
+    driver.state.appState.editorCommand = `"${process.execPath}" -e "process.exit(1)" --`;
+    driver.state.editor.setText('a draft');
+
+    driver.state.editor.handleInput('\u0007');
+
+    expect(driver.state.externalEditorRunning).toBe(true);
+    await vi.waitFor(() => {
+      expect(driver.state.externalEditorRunning).toBe(false);
+    }, { timeout: 10_000 });
+    expect(driver.state.editor.getText()).toBe('a draft');
+  }, 15_000);
 
   it('lazily creates the session on the first message (v2 engine)', async () => {
     const session = makeSession({ id: 'ses-lazy' });
@@ -1659,7 +1699,7 @@ describe('KimiTUI message flow', () => {
       .fn(async (_input: unknown) => {})
       .mockRejectedValueOnce(occupied)
       .mockRejectedValueOnce(occupied);
-    const takeOverLock = vi.fn(async () => {});
+    const takeOverLock = vi.fn(async () => ({ status: 'accepted' as const, sessionId: 's-test' }));
     const session = makeSession({ prompt, takeOverLock });
     const { driver } = await makeDriver(session);
     type Picker = { handleInput(data: string): void; render(width: number): readonly string[] };
@@ -1676,8 +1716,8 @@ describe('KimiTUI message flow', () => {
     await vi.waitFor(() => {
       expect(stripSgr(picker().render(80).join(' '))).toContain('Session still in use');
     });
-    expect(stripSgr(picker().render(120).join(' '))).toContain(
-      'If another Kimi Code process is still running, taking over may mix up the history.',
+    expect(stripSgr(picker().render(120).join(' ')).replaceAll(/\s+/g, ' ')).toContain(
+      'will save and release the session',
     );
     if (takeOver) picker().handleInput('\u001B[B');
     picker().handleInput('\r');
@@ -2757,6 +2797,9 @@ describe('KimiTUI message flow', () => {
 
     driver.handleUserInput('/settings');
 
+    await vi.waitFor(() => {
+      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(SettingsSelectorComponent);
+    });
     expect(harness.createSession).not.toHaveBeenCalled();
     expect(driver.state.appState.sessionId).toBe('');
   });
@@ -3355,6 +3398,33 @@ command = "vim"
     expect(transcript).toContain('Session reloaded.');
   });
 
+  it('runs a skill and a custom command that were added before /reload', async () => {
+    vi.stubEnv('KIMI_CODE_HOME', await makeTempHome());
+    const skills: object[] = [];
+    const commands: object[] = [];
+    const activated: unknown[] = [];
+    const session = makeSession({
+      listSkills: vi.fn(async () => skills),
+      listPluginCommands: vi.fn(async () => commands),
+      promptWithSkills: vi.fn(async (_text: string, used: object[]) => { activated.push(...used); }),
+      activatePluginCommand: vi.fn(async (...call: unknown[]) => { activated.push(call); }),
+    });
+    const { driver } = await makeDriver(session);
+    skills.push({ name: 'packing', description: 'Packs', path: '/skills/packing/SKILL.md', source: 'user' });
+    commands.push({ pluginId: 'trip', name: 'route', description: 'Plans a route', body: '', path: '/plugins/trip/route.md' });
+
+    driver.handleUserInput('/reload');
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Session reloaded.');
+    });
+    driver.handleUserInput('/trip:route by rail');
+    await vi.waitFor(() => { expect(activated).toEqual([['trip', 'route', 'by rail']]); });
+    driver.state.appState.streamingPhase = 'idle';
+    driver.handleUserInput('/skill:packing for two days');
+
+    await vi.waitFor(() => { expect(activated).toContainEqual(expect.objectContaining({ name: 'packing', args: 'for two days' })); });
+  });
+
   it('prints the sign-up page and GitHub Issues links when not signed in', async () => {
     const { driver, harness } = await makeDriver(makeSession());
     harness.feedbackAvailability.mockResolvedValueOnce({ kind: 'needs-login' });
@@ -3695,6 +3765,28 @@ command = "vim"
     );
     expect(harness.track).toHaveBeenCalledWith('input_command', { command: 'yolo' });
     expect(harness.track).not.toHaveBeenCalledWith('yolo_toggle', expect.anything());
+  });
+
+  it('keeps showing the old permission mode when the session refuses the new one', async () => {
+    const session = makeSession({
+      setPermission: vi.fn(async () => {
+        throw new Error('the session is closing');
+      }),
+    });
+    const { driver } = await makeDriver(session);
+
+    driver.handleUserInput('/yolo');
+    await vi.waitFor(() => {
+      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(PermissionSelectorComponent);
+    });
+    (driver.state.editorContainer.children[0] as PermissionSelectorComponent).handleInput('\r');
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Failed to set permission mode: the session is closing');
+    });
+    expect(session.setPermission).toHaveBeenCalledWith('yolo');
+    expect(driver.state.appState.permissionMode).toBe('manual');
+    expect(stripSgr(renderTranscript(driver))).not.toContain('Permission mode: YOLO');
   });
 
   it('hydrates MCP server status after subscribing to session events', async () => {
@@ -4622,6 +4714,53 @@ command = "vim"
       expect(harness.deleteFile).toHaveBeenCalledWith('file-v1');
     });
     expect(attachment.fileId).toBeUndefined();
+  });
+
+  it('sends the same pasted video after switching to a model that can watch it', async () => {
+    const session = makeSession();
+    const { driver, harness } = await makeDriver(session);
+    const imageStore = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
+    const attachment = imageStore.addVideo('video/mp4', '/tmp/clip.mp4');
+    imageStore.completeVideo(attachment, { fileId: 'file-v1' });
+    const model = (capabilities: string[]) => ({ provider: 'stub', model: 'stub', maxContextSize: 1_000, capabilities });
+    driver.state.appState.availableModels = { blind: model([]), viewer: model(['video_in']) };
+    driver.state.appState.model = 'blind';
+
+    driver.handleUserInput(`watch ${attachment.placeholder}`);
+    expect(stripSgr(renderTranscript(driver))).toContain('Current model does not support video input.');
+    expect(session.prompt).not.toHaveBeenCalled();
+    expect(harness.deleteFile).not.toHaveBeenCalled();
+
+    driver.state.appState.model = 'viewer';
+    driver.handleUserInput(`watch ${attachment.placeholder}`);
+    expect(vi.mocked(session.prompt).mock.calls[0]?.[0]).toEqual([
+      { type: 'text', text: 'watch ' },
+      { type: 'video_url', videoUrl: { url: 'kimi-file://file-v1' } },
+    ]);
+
+    emitTurn(driver, 1);
+    await vi.waitFor(() => {
+      expect(harness.deleteFile).toHaveBeenCalledExactlyOnceWith('file-v1');
+    });
+  });
+
+  it('deletes a refused video when the conversation is cleared', async () => {
+    const { driver, harness } = await makeDriver();
+    const imageStore = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
+    const attachment = imageStore.addVideo('video/mp4', '/tmp/clip.mp4');
+    imageStore.completeVideo(attachment, { fileId: 'file-v1' });
+    driver.state.appState.availableModels = {
+      blind: { provider: 'stub', model: 'stub', maxContextSize: 1_000, capabilities: [] },
+    };
+    driver.state.appState.model = 'blind';
+    driver.handleUserInput(`watch ${attachment.placeholder}`);
+    expect(harness.deleteFile).not.toHaveBeenCalled();
+
+    (driver as unknown as { clearTranscriptAndRedraw(): void }).clearTranscriptAndRedraw();
+
+    await vi.waitFor(() => {
+      expect(harness.deleteFile).toHaveBeenCalledExactlyOnceWith('file-v1');
+    });
   });
 
   it('queues a pasted video (kimi-file part) while a turn is streaming', async () => {
@@ -9329,7 +9468,7 @@ command = "vim"
     model.holdUploads();
     model
       .route('video-upload', () => true)
-      .script(call('ReadMediaFile', { path: 'clip.mp4' }, { id: 'call_video_1' }));
+      .script(call('Read', { path: 'clip.mp4' }, { id: 'call_video_1' }));
     const baseUrl = model.baseUrl;
     await writeFile(
       join(homeDir, 'config.toml'),
@@ -9466,9 +9605,11 @@ max_context_size = 262144
 
       const startedTurns = new Map<number, Extract<Event, { type: 'turn.started' }>>();
       let shellStarts = 0;
+      const shellCompleted = Promise.withResolvers<void>();
       session.onEvent((event) => {
         if (event.type === 'turn.started') startedTurns.set(event.turnId, event);
         if (event.type === 'shell.started') shellStarts += 1;
+        if (event.type === 'shell.completed') shellCompleted.resolve();
       });
       const continuationTurns = () =>
         [...startedTurns.values()].filter(
@@ -9613,6 +9754,7 @@ max_context_size = 262144
       expect(driver.state.editor.getText()).toBe('');
       expect(driver.state.queuedMessages).toEqual([]);
       expect(continuationTurns()).toHaveLength(3);
+      await shellCompleted.promise;
 
       await vi.waitFor(async () => {
         expect(driver!.state.appState.streamingPhase).toBe('idle');
@@ -10430,6 +10572,81 @@ max_context_size = 262144
     expect(transcript).not.toContain('! ls');
     expect(driver.state.livePane.mode).toBe('idle');
     expect(driver.state.activitySpinner).toBeNull();
+  });
+
+  async function startShellCommand(detachBackgroundTask: () => Promise<unknown>) {
+    let finish!: (result: { stdout: string; stderr: string; isError: boolean; backgrounded?: boolean }) => void;
+    const runShellCommand = vi.fn(() => new Promise((resolve) => {
+      finish = resolve;
+    }));
+    const detach = vi.fn(detachBackgroundTask);
+    const { driver } = await makeDriver(makeSession({
+      runShellCommand,
+      detachBackgroundTask: detach,
+      listBackgroundTasks: vi.fn(async () => []),
+    }));
+    driver.state.appState.inputMode = 'bash';
+    driver.state.editor.inputMode = 'bash';
+    driver.handleUserInput('sleep 30');
+    const commandId = driver.state.transcriptEntries.at(-1)!.id;
+    const emit = (event: Record<string, unknown>) => {
+      driver.sessionEventHandler.handleEvent({ agentId: 'main', sessionId: 'ses-1', commandId, ...event } as unknown as Event, vi.fn());
+    };
+    const screen = () => stripSgr(driver.state.transcriptContainer.render(120).join('\n'));
+    return { driver, detach, emit, finish, screen };
+  }
+
+  it('moves a running ! command to the background with Ctrl+B and leaves its card alone afterwards', async () => {
+    const { driver, detach, emit, finish, screen } = await startShellCommand(async () => ({ taskId: 'bash-task-1' }));
+
+    driver.state.editor.handleInput('\u0002');
+    expect(driver.state.footer.getTransientHint()).toBe('Command is still starting — try again.');
+    expect(detach).not.toHaveBeenCalled();
+
+    emit({ type: 'shell.started', taskId: 'bash-task-1' });
+    emit({ type: 'shell.output', update: { kind: 'stdout', text: 'first line\n' } });
+    driver.state.editor.handleInput('\u0002');
+
+    await vi.waitFor(() => { expect(screen()).toContain('Moved to background.'); });
+    expect(detach).toHaveBeenCalledExactlyOnceWith('bash-task-1');
+    expect(driver.state.footer.getTransientHint()).toBe('Moved to background. /tasks to view.');
+
+    finish({ stdout: '', stderr: '', isError: false, backgrounded: true });
+    emit({ type: 'shell.output', update: { kind: 'stdout', text: 'printed later\n' } });
+    await Promise.resolve();
+    expect(screen()).toContain('Moved to background.');
+    expect(screen()).not.toContain('printed later');
+
+    driver.state.editor.handleInput('\u0002');
+    await vi.waitFor(() => { expect(driver.state.footer.getTransientHint()).toBe('No foreground task running.'); });
+    expect(detach).toHaveBeenCalledOnce();
+  });
+
+  it('shows the result of a ! command that ended before Ctrl+B could move it', async () => {
+    const { driver, emit, finish, screen } = await startShellCommand(async () => undefined);
+    emit({ type: 'shell.started', taskId: 'bash-task-1' });
+
+    driver.state.editor.handleInput('\u0002');
+    await vi.waitFor(() => { expect(driver.state.footer.getTransientHint()).toBe('Command already finished.'); });
+    finish({ stdout: 'all done', stderr: '', isError: false });
+
+    await vi.waitFor(() => { expect(screen()).toContain('all done'); });
+    expect(screen()).not.toContain('Moved to background.');
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+  });
+
+  it('keeps following a ! command that could not be moved to the background', async () => {
+    const { driver, emit, finish, screen } = await startShellCommand(async () => {
+      throw new Error('engine is gone');
+    });
+    emit({ type: 'shell.started', taskId: 'bash-task-1' });
+
+    driver.state.editor.handleInput('\u0002');
+    await vi.waitFor(() => { expect(screen()).toContain('Failed to move to background: engine is gone'); });
+    finish({ stdout: 'all done', stderr: '', isError: false });
+
+    await vi.waitFor(() => { expect(screen()).toContain('all done'); });
+    expect(driver.state.appState.streamingPhase).toBe('idle');
   });
 
   it('collapses long ! output to its first 10 rows and expands it with ctrl+o', async () => {
@@ -11356,86 +11573,69 @@ max_context_size = 262144
     expect(driver.state.transcriptContainer.render(120).join('\n')).toContain('LLM not set');
   });
 
-  it('dispatches /init to the active session and clears busy state after completion', async () => {
-    let resolveInit: (() => void) | undefined;
-    const session = makeSession({
-      init: vi.fn(
-        () =>
-          new Promise<void>((resolve) => {
-            resolveInit = resolve;
-          }),
-      ),
-    });
+  it('dispatches /init to the active session and stays busy until the main turn ends', async () => {
+    const session = makeSession();
     const { driver, harness } = await makeDriver(session);
     harness.track.mockClear();
+    const emit = (event: Event) => driver.sessionEventHandler.handleEvent(event, () => {});
 
     driver.handleUserInput('/init');
 
     await vi.waitFor(() => {
-      expect(session.init).toHaveBeenCalledTimes(1);
+      expect(harness.track).toHaveBeenCalledWith('init_complete', undefined);
     });
+    expect(session.init).toHaveBeenCalledTimes(1);
     expect(session.prompt).not.toHaveBeenCalled();
+    const initEntries = driver.state.transcriptEntries.filter((entry) => entry.kind === 'user');
+    expect(initEntries.map((entry) => entry.content)).toEqual([DEFAULT_INIT_PROMPT]);
+    expect(stripSgr(renderTranscript(driver))).not.toContain('/init: generate AGENTS.md');
     expect(driver.state.appState.streamingPhase).not.toBe('idle');
     expect(driver.state.livePane.mode).toBe('waiting');
 
-    resolveInit?.();
+    emit({ type: 'turn.started', agentId: 'main', turnId: 1, origin: { kind: 'user' } } as Event);
+    expect(driver.state.appState.streamingPhase).not.toBe('idle');
+    emit({ type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed', continuation: 'none' } as Event);
 
     await vi.waitFor(() => {
       expect(driver.state.appState.streamingPhase).toBe('idle');
     });
     expect(driver.state.livePane.mode).toBe('idle');
-    expect(harness.track).toHaveBeenCalledWith('init_complete', undefined);
   });
 
-  it('clears busy state after /init completes, though no main turn reports how it ended (v2 engine)', async () => {
-    let resolveInit: (() => void) | undefined;
+  it('shows the /init submission error and clears busy state', async () => {
     const session = makeSession({
-      init: vi.fn(
-        () =>
-          new Promise<void>((resolve) => {
-            resolveInit = resolve;
-          }),
-      ),
+      init: vi.fn(async () => {
+        throw new Error('Main agent has no model bound');
+      }),
     });
     const { driver } = await makeDriver(session);
 
     driver.handleUserInput('/init');
 
     await vi.waitFor(() => {
-      expect(session.init).toHaveBeenCalledTimes(1);
+      expect(stripSgr(renderTranscript(driver))).toContain('Init failed: Main agent has no model bound');
     });
-    expect(driver.state.livePane.mode).toBe('waiting');
-
-    resolveInit?.();
-
-    await vi.waitFor(() => {
-      expect(driver.state.appState.streamingPhase).toBe('idle');
-    });
-    expect(driver.state.livePane.mode).toBe('idle');
-    expect(session.prompt).not.toHaveBeenCalled();
+    expect(driver.state.appState.streamingPhase).toBe('idle');
   });
 
-  it('sends a message typed while /init runs once /init completes (v2 engine)', async () => {
-    let resolveInit: (() => void) | undefined;
-    const session = makeSession({
-      init: vi.fn(
-        () =>
-          new Promise<void>((resolve) => {
-            resolveInit = resolve;
-          }),
-      ),
-    });
+  it('queues a message typed during the /init turn and sends it once the turn ends', async () => {
+    const session = makeSession();
     const { driver } = await makeDriver(session);
+    const emit = (event: Event) =>
+      driver.sessionEventHandler.handleEvent(event, (item) => {
+        driver.sendQueuedMessage(session, item);
+      });
 
     driver.handleUserInput('/init');
     await vi.waitFor(() => {
       expect(session.init).toHaveBeenCalledTimes(1);
     });
+    emit({ type: 'turn.started', agentId: 'main', turnId: 1, origin: { kind: 'user' } } as Event);
     driver.handleUserInput('What does AGENTS.md say?');
     expect(driver.state.queuedMessages.map((item) => item.text)).toEqual(['What does AGENTS.md say?']);
     expect(session.prompt).not.toHaveBeenCalled();
 
-    resolveInit?.();
+    emit({ type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed', continuation: 'none' } as Event);
 
     await vi.waitFor(() => {
       expect(session.prompt).toHaveBeenCalledTimes(1);
@@ -12528,6 +12728,35 @@ max_context_size = 262144
     expect(stripSgr(renderTranscript(driver))).toContain('LLM not set');
   });
 
+  it('says why a custom command failed and is ready for the next message', async () => {
+    const activatePluginCommand = vi.fn(async () => {
+      throw new Error('command file is missing');
+    });
+    const session = makeSession({ activatePluginCommand });
+    const { driver } = await makeDriver(session);
+    driver.pluginCommandMap.set('trip:route', 'trip');
+
+    driver.handleUserInput('/trip:route by rail');
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Command "trip:route" failed: command file is missing');
+    });
+    expect(activatePluginCommand).toHaveBeenCalledWith('trip', 'route', 'by rail');
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+  });
+
+  it('says that /model does not know a name instead of opening the list', async () => {
+    const { driver } = await makeDriver();
+
+    driver.handleUserInput('/model k9');
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Unknown model alias: k9');
+    });
+    expect(driver.state.editorReplacementMounted).toBe(false);
+    expect(driver.state.appState.model).toBe('k2');
+  });
+
   it('blocks prompts, inline skills, and plugin commands when the session model is not configured', async () => {
     const activatePluginCommand = vi.fn(async () => {});
     const session = makeSession({ activatePluginCommand });
@@ -12898,64 +13127,22 @@ max_context_size = 262144
     expect(transcript).not.toContain('Swarm deactivated');
   });
 
-  it('queues Ctrl-S input instead of steering while /init is running', async () => {
-    let resolveInit: (() => void) | undefined;
-    const session = makeSession({
-      init: vi.fn(
-        () =>
-          new Promise<void>((resolve) => {
-            resolveInit = resolve;
-          }),
-      ),
-    });
+  it('cancels the running /init turn through the session', async () => {
+    const session = makeSession();
     const { driver } = await makeDriver(session);
+    const emit = (event: Event) => driver.sessionEventHandler.handleEvent(event, () => {});
 
     driver.handleUserInput('/init');
     await vi.waitFor(() => {
       expect(session.init).toHaveBeenCalledTimes(1);
     });
-
-    driver.state.editor.setText('apply after init');
-    driver.state.editor.onCtrlS?.();
-
-    expect(session.steer).not.toHaveBeenCalled();
-    expect(driver.state.queuedMessages).toEqual([{ text: 'apply after init', agentId: 'main' }]);
-    expect(stripSgr(driver.state.queueContainer.render(120).join('\n'))).not.toContain(
-      'ctrl-s to steer immediately',
-    );
-
-    resolveInit?.();
-
-    await vi.waitFor(() => {
-      expect(session.prompt).toHaveBeenCalledWith('apply after init', { promptId: expect.any(String) });
-    });
-    expect(driver.state.queuedMessages).toEqual([]);
-  });
-
-  it('cancels the active /init request through the session', async () => {
-    let resolveInit: (() => void) | undefined;
-    const session = makeSession({
-      init: vi.fn(
-        () =>
-          new Promise<void>((resolve) => {
-            resolveInit = resolve;
-          }),
-      ),
-    });
-    const { driver } = await makeDriver(session);
-
-    driver.handleUserInput('/init');
-    await vi.waitFor(() => {
-      expect(session.init).toHaveBeenCalledTimes(1);
-    });
+    emit({ type: 'turn.started', agentId: 'main', turnId: 1, origin: { kind: 'user' } } as Event);
 
     driver.state.editor.onEscape?.();
 
     await vi.waitFor(() => {
       expect(session.cancel).toHaveBeenCalledTimes(1);
     });
-
-    resolveInit?.();
   });
 
   it('does not run /init when no model is selected', async () => {
@@ -13114,6 +13301,48 @@ max_context_size = 262144
     controller.respond({ answers: ['third'] });
     await expect(third).resolves.toMatchObject({ answers: ['third'] });
     expect(controller.hasPending()).toBe(false);
+  });
+
+  it('opens the whole file from an approval with Ctrl+E and returns to the same approval on Escape', async () => {
+    const { driver } = await makeDriver();
+    const { ui } = driver.state;
+    const press = (key: string) => {
+      ui.getFocusedComponent()!.handleInput!(key);
+    };
+    const screen = () => stripSgr(ui.render(100).join('\n'));
+    const decided = vi.fn();
+    void (driver as any).approvalController.show({
+      id: 'approval-1',
+      tool_call_id: 'approval-1',
+      tool_name: 'Write',
+      action: 'Write file',
+      description: 'Write a file',
+      display: [{
+        type: 'file_content',
+        path: 'long.txt',
+        content: Array.from({ length: 15 }, (_, i) => `file line ${String(i + 1)}`).join('\n'),
+      }],
+      choices: [{ label: 'Approve once', response: 'approved' }, { label: 'Reject', response: 'rejected' }],
+    }).then(decided);
+    await vi.waitFor(() => { expect(ui.getFocusedComponent()).toBeInstanceOf(ApprovalPanelComponent); });
+    const approval = ui.getFocusedComponent();
+    expect(screen()).not.toContain('file line 15');
+
+    press('\u0005');
+    expect(screen()).toContain('file line 15');
+    expect(screen()).not.toContain('Approve once');
+
+    press('\u001B');
+    expect(ui.getFocusedComponent()).toBe(approval);
+    expect(screen()).toContain('Approve once');
+    expect(screen()).not.toContain('file line 15');
+    expect(decided).not.toHaveBeenCalled();
+
+    press('1');
+    await vi.waitFor(() => {
+      expect(decided).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ decision: 'approved' }));
+    });
+    expect(ui.getFocusedComponent()).toBe(driver.state.editor);
   });
 
   it('advances a queued question after an ordinary panel replaces the approval', async () => {
@@ -14203,6 +14432,62 @@ max_context_size = 262144
     });
   });
 
+  it('opens the provider manager on /provider', async () => {
+    const { driver } = await makeDriver();
+
+    driver.handleUserInput('/provider');
+
+    await vi.waitFor(() => {
+      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(ProviderManagerComponent);
+    });
+  });
+
+  it('renders /usage with the tokens of the session and how full the context window is', async () => {
+    const session = makeSession({
+      getStatus: vi.fn(async () => ({
+        model: 'k2',
+        thinkingEffort: 'high',
+        permission: 'auto',
+        planMode: false,
+        contextTokens: 25,
+        maxContextTokens: 100,
+        contextUsage: 0.25,
+      })),
+      getUsage: vi.fn(async () => ({
+        byModel: { k2: { inputOther: 1200, inputCacheRead: 300, inputCacheCreation: 0, output: 450 } },
+      })),
+    });
+    const { driver } = await makeDriver(session);
+
+    driver.handleUserInput('/usage');
+
+    await vi.waitFor(() => {
+      const output = stripSgr(renderTranscript(driver));
+      expect(output).toContain(' Usage ');
+      expect(output).toMatch(/k2\s+input 1\.5k\s+output 450/);
+      expect(output).toContain('Context window');
+      expect(output).toContain('25%');
+    });
+  });
+
+  it('leaves the terminal on /web and hands the session over to a new server', async () => {
+    const { driver } = await makeDriver();
+    const leaving = driver as unknown as {
+      stopUiForExit(): void;
+      onExit?: (exitCode?: number) => Promise<void>;
+      exitForegroundTask?: (exitCode: number) => Promise<void>;
+    };
+    vi.spyOn(leaving, 'stopUiForExit').mockImplementation(() => {});
+    leaving.onExit = vi.fn(async () => {});
+
+    driver.handleUserInput('/web');
+
+    await vi.waitFor(() => {
+      expect(leaving.onExit).toHaveBeenCalledOnce();
+    });
+    expect(leaving.exitForegroundTask).toBeTypeOf('function');
+  });
+
   it('renders /status with the remote session working directory', async () => {
     const session = makeSession({
       getEnvironmentState: vi.fn(async () => ({
@@ -15184,7 +15469,9 @@ max_context_size = 262144
       await vi.waitFor(() => {
         expect(driver.state.editorContainer.children[0]).toBeInstanceOf(TabbedModelSelectorComponent);
       });
-      (driver.state.editorContainer.children[0] as TabbedModelSelectorComponent).handleInput(`${ESC}s`);
+      const picker = driver.state.editorContainer.children[0] as TabbedModelSelectorComponent;
+      expect(stripSgr(picker.render(120).join('\n'))).toContain('Switching models invalidates the existing prompt cache');
+      picker.handleInput(`${ESC}s`);
 
       await vi.waitFor(() => {
         expect(driver.state.editorContainer.children[0]).toBeInstanceOf(ModelSwitchConfirmDialogComponent);
@@ -15351,6 +15638,49 @@ max_context_size = 262144
     });
     expect(setConfig).not.toHaveBeenCalled();
     expect(session.setThinking).not.toHaveBeenCalled();
+  });
+
+  it('applies /effort to the session only on Alt+S without persisting', async () => {
+    const session = makeSession();
+    const setConfig = vi.fn(async () => ({ providers: {} }));
+    const { driver } = await makeDriver(session, {
+      getConfig: vi.fn(async () => ({
+        models: {
+          k2: {
+            provider: 'managed:kimi-code',
+            model: 'kimi-k2',
+            maxContextSize: 100,
+            displayName: 'Kimi K2',
+            capabilities: ['thinking'],
+            supportEfforts: ['low', 'high', 'max'],
+            defaultEffort: 'high',
+          },
+        },
+        defaultModel: 'k2',
+        thinking: { enabled: true, effort: 'low' },
+      })),
+      setConfig,
+    });
+
+    driver.handleUserInput('/effort high');
+    await vi.waitFor(() => {
+      expect(setConfig).toHaveBeenCalledOnce();
+    });
+    setConfig.mockClear();
+    driver.handleUserInput('/effort');
+    await vi.waitFor(() => {
+      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(EffortSelectorComponent);
+    });
+    const picker = driver.state.editorContainer.children[0] as EffortSelectorComponent;
+    picker.handleInput(`${ESC}[C`);
+    picker.handleInput(`${ESC}s`);
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Thinking set to max for this session only.');
+    });
+    expect(session.setThinking).toHaveBeenLastCalledWith('max');
+    expect(driver.state.appState.thinkingEffort).toBe('max');
+    expect(setConfig).not.toHaveBeenCalled();
   });
 
   it('persists the effort together with the model when a switch keeps the same effort', async () => {
@@ -15732,9 +16062,7 @@ max_context_size = 262144
   });
 
   it('forks the active session and stays in the source session', async () => {
-    const resumeCommand = process.platform === 'win32'
-      ? 'pushd "/tmp/proj-a" && kimi --resume "ses-fork"'
-      : "cd '/tmp/proj-a' && kimi --resume 'ses-fork'";
+    const resumeCommand = resumeInDirectoryCommand('/tmp/proj-a', 'ses-fork');
     const originalTitle = process.title;
     const source = makeSession({
       id: 'ses-source',
@@ -15758,11 +16086,9 @@ max_context_size = 262144
           'Session forked (ses-fork). Still in the original session; switch to the fork via /sessions.',
         );
       });
-      expect(copyTextToClipboard).toHaveBeenCalledWith(resumeCommand);
+      expect(copyTextToClipboard).toHaveBeenCalledWith(resumeCommand.clipboard);
       const transcript = driver.state.transcriptContainer.render(120).join('\n');
-      expect(transcript).toContain(
-        `To enter the fork in a new process, run: ${resumeCommand}`,
-      );
+      for (const line of `To enter the fork in a new process, run:${resumeCommand.shown}`.split('\n')) expect(transcript).toContain(line);
       expect(transcript).toContain('Command copied to clipboard');
       expect(driver.getCurrentSessionId()).toBe('ses-source');
       expect(source.close).not.toHaveBeenCalled();
@@ -15777,9 +16103,7 @@ max_context_size = 262144
   });
 
   it('still prints the fork resume command when the clipboard copy fails', async () => {
-    const resumeCommand = process.platform === 'win32'
-      ? 'pushd "/tmp/proj-a" && kimi --resume "ses-fork"'
-      : "cd '/tmp/proj-a' && kimi --resume 'ses-fork'";
+    const resumeCommand = resumeInDirectoryCommand('/tmp/proj-a', 'ses-fork');
     vi.mocked(copyTextToClipboard).mockRejectedValueOnce(new Error('no clipboard'));
     const source = makeSession({ id: 'ses-source' });
     const forked = makeSession({ id: 'ses-fork' });
@@ -15790,9 +16114,7 @@ max_context_size = 262144
 
     await vi.waitFor(() => {
       const transcript = driver.state.transcriptContainer.render(120).join('\n');
-      expect(transcript).toContain(
-        `To enter the fork in a new process, run: ${resumeCommand}`,
-      );
+      for (const line of `To enter the fork in a new process, run:${resumeCommand.shown}`.split('\n')) expect(transcript).toContain(line);
       expect(transcript).toContain('Failed to copy command to clipboard');
     });
     expect(driver.getCurrentSessionId()).toBe('ses-source');
@@ -15833,7 +16155,7 @@ max_context_size = 262144
 
       await vi.waitFor(() => {
         expect(copyTextToClipboard).toHaveBeenCalledWith(
-          'pushd "D:\\proj" && kimi --resume "ses-fork"',
+          'pushd "D:\\proj"\r\nkimi --resume "ses-fork"',
         );
       });
       expect(driver.getCurrentSessionId()).toBe('ses-source');
@@ -17739,14 +18061,19 @@ describe('activity bar', () => {
     expect(activityRows()).toEqual(['']);
   });
 
-  it('sums up a finished /init, which ends without a turn of its own', async () => {
+  it('sums up a finished /init after its main-agent turn ends', async () => {
     const session = makeSession({ init: vi.fn(async () => {}) });
-    const { driver, activityRows } = await makeActivityDriver('fullscreen', session);
+    const { driver, emit, activityRows } = await makeActivityDriver('fullscreen', session);
 
     driver.handleUserInput('/init');
 
     await vi.waitFor(() => {
       expect(session.init).toHaveBeenCalledTimes(1);
+    });
+    expect(driver.state.appState.streamingPhase).toBe('waiting');
+    emit({ type: 'turn.started', origin: { kind: 'user' } });
+    emit({ type: 'turn.ended', reason: 'completed', continuation: 'none' });
+    await vi.waitFor(() => {
       expect(driver.state.appState.streamingPhase).toBe('idle');
     });
     expect(activityRows()[1]).toMatch(/^Worked for \d+s · done \d{1,2}:\d{2} [AP]M$/);

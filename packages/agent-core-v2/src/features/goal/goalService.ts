@@ -570,7 +570,9 @@ function accountTokenUsage(context: GoalOperationContext, tokenDelta: number, go
   const tokensUsed = state.tokensUsed + Math.max(0, tokenDelta);
   void context.runtime.dispatch(new GoalUpdate({ agentId: context.runtime.agent.agentId, tokensUsed }));
   const next = requireState(context);
-  return blockIfBudgetReached(context, next) ?? toSnapshot(context, next);
+  const snapshot = toSnapshot(context, next);
+  if (!snapshot.budget.tokenBudgetReached && !snapshot.budget.wallClockBudgetReached) return snapshot;
+  return blockIfBudgetReached(context, next);
 }
 
 function incrementGoalTurn(context: GoalOperationContext, goalId?: string): GoalSnapshot | null {
@@ -687,9 +689,11 @@ function stopAfterBudgetReached(context: GoalOperationContext, ctx: StepStopping
     return 'none';
   }
   const maxSteps = context.runtime.get(IConfigService).get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn;
-  const finishReason = context.runtime.get(IAgentLoopService).snapshot().turn?.providerFinishReason ?? 'completed';
+  const loop = context.runtime.get(IAgentLoopService);
+  const finishReason = loop.snapshot().turn?.providerFinishReason ?? 'completed';
   if (
-    finishReason === 'tool_calls' &&
+    (finishReason === 'tool_calls' || finishReason === 'completed') &&
+    loop.stepTools().length > 0 &&
     !context.effects.budgetGraceTurns.has(ctx.turnId) &&
     hasStepBudgetRemaining(maxSteps, ctx.step)
   ) {

@@ -39,12 +39,16 @@ export const NO_VITEST = [
 
 export const UNDECLARED_READS = [
   { from: /^tests\/scenarios\/support\/perf-stats\.ts$/, tests: 'apps/desktop/tests/perf/interaction/compare.test.ts' },
-  { from: /^(?:packages\/|apps\/desktop\/src\/)/, tests: 'packages/app-core/test/shortcutKeySources.test.ts' },
-  { from: /^tests\/scenarios\/recordings\//, tests: 'packages/app-core/test/replay/' },
+  { from: /^(?:packages\/|apps\/desktop\/src\/)/, tests: 'apps/desktop/tests/renderer/core/shortcutKeySources.test.ts' },
+  { from: /^tests\/scenarios\/recordings\//, tests: 'apps/desktop/tests/renderer/core/replay/' },
   { from: /^tests\/scenarios\/capabilities\//, tests: 'packages/acp-server/test/kap-parity.test.ts' },
   { from: /^packages\/agent-core-v2\/docs\//, tests: 'apps/vis/web/test/renderers.test.ts' },
   { from: /^packages\/kap-server\/src\//, tests: 'packages/agent-core-v2/test/environment/architectureBoundaries.test.ts' },
-  { from: /^packages\/kap-server\/schema\/asyncapi\.json$/, tests: 'packages/app-core/test/api.test.ts' },
+  { from: /^packages\/kap-server\/src\/services\/plugins\/pluginBridgeRuntime\.ts$/, tests: 'apps/desktop/tests/renderer/client/uiPluginHost.test.ts' },
+  { from: /^packages\/kap-server\/src\/services\/plugins\/pluginBridgeRuntime\.ts$/, tests: 'apps/desktop/tests/renderer/client/uiPluginLifecycle.test.ts' },
+  { from: /^packages\/kap-server\/src\/services\/plugins\/pluginBridgeRuntime\.ts$/, tests: 'apps/desktop/tests/renderer/client/uiPluginRequests.test.ts' },
+  { from: /^packages\/kap-server\/src\/services\/plugins\/pluginBridgeRuntime\.ts$/, tests: 'apps/desktop/tests/renderer/client/uiPluginSessions.test.ts' },
+  { from: /^packages\/kap-server\/schema\/asyncapi\.json$/, tests: 'apps/desktop/tests/renderer/core/api.test.ts' },
 ];
 
 const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatTurn, ToolCall, TurnBlock } from '../../src/renderer/types';
-import { assistantRenderBlocks, turnToMarkdown } from '@moonshot-ai/app-components';
+import { assistantRenderBlocks, turnToMarkdown } from '../../src/renderer/features';
 
 function tool(id: string, over: Partial<ToolCall> = {}): ToolCall {
   return { id, name: 'read', arg: `· ${id}.ts`, status: 'ok', ...over };

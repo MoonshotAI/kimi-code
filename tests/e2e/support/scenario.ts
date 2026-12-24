@@ -13,6 +13,7 @@ import {
   installCorpus,
   installKimiCliSession,
   installNewerReleaseSession,
+  installedCorpusText,
   type KimiCliSession,
   latestRichCorpus,
   recipeOf,
@@ -23,6 +24,7 @@ import {
   RICH_CONTINUE_ANSWER,
   RICH_CONTINUE_PROMPT,
   RICH_FINAL_ANSWER,
+  TOOL_INTERACTIVE_LAST_ANSWER,
   mergeKimiConfig,
   productRecords,
   snapshotDirectory,
@@ -47,13 +49,13 @@ import {
   type TestHome,
   until,
 } from '@moonshot-ai/testkit/fixtures';
-import { fakeModelConfig, historyFeatures, startFakeModel, type FakeModel, type FakeProviderOptions } from '@moonshot-ai/testkit/model';
-import { startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
+import { fakeModelConfig, historyFeatures, startFakeModel, type BuiltInLaneName, type FakeModel, type FakeProviderOptions, type RequestFacts } from '@moonshot-ai/testkit/model';
+import { startKimiServices, type KimiServices, type KimiServicesOptions } from '@moonshot-ai/testkit/services';
 import { expect, test as base, type TestInfo } from '@playwright/test';
 
 import { startAcp } from '../surfaces/acp';
 import { startDesktop } from '../surfaces/desktop';
-import { clockFileOf, userBinOf } from '../surfaces/environment';
+import { clockFileOf, cronClockFileOf, userBinOf } from '../surfaces/environment';
 import { hostedClipboard } from '../surfaces/clipboard';
 import { startTui } from '../surfaces/tui';
 import { startWeb, type DesktopServer } from '../surfaces/web';
@@ -117,9 +119,10 @@ export { feedbackArchive } from './feedback-archive';
 export { occupyImportedSession } from './imported-session';
 export { expect };
 export { expectCompactionChain, expectSummary, expectTrailingStub } from './compaction-cache';
+export { KIMI, PROTOCOLS, RESPONSES, type ProtocolCase } from './protocols';
 export type { SecondTerminal };
 
-export { solidPng } from '@moonshot-ai/testkit/fixtures';
+export { mp4Video, solidPng } from '@moonshot-ai/testkit/fixtures';
 export { offersPluginSkill, publishPlugin, type MarketplacePlugin } from './plugins';
 export const localPageUrl = (path: string): string => pathToFileURL(path).href;
 
@@ -130,7 +133,9 @@ export interface SurfaceOptions {
   variant: Variant | undefined;
 }
 
-export type ScenarioProvider = Pick<FakeProviderOptions, 'type' | 'capabilities' | 'maxContextSize'>;
+const COMPACTION_REQUEST = 'Create a handoff summary for the';
+
+export type ScenarioProvider = Pick<FakeProviderOptions, 'type' | 'modelName' | 'capabilities' | 'maxContextSize'>;
 
 export interface ScenarioMcpServer {
   readonly tools: readonly FakeMcpTool[];
@@ -158,6 +163,7 @@ export interface ScenarioGit {
 export interface ScenarioOptions {
   readonly browserSite?: true;
   readonly ripgrep?: true;
+  readonly signedOutGh?: true;
   readonly workspace?: Readonly<Record<string, string | Uint8Array>>;
   readonly homeFiles?: Readonly<Record<string, string>>;
   readonly releasedSession?: true | string;
@@ -171,11 +177,14 @@ export interface ScenarioOptions {
   readonly configFile?: KimiConfigFileFormat;
   readonly mcp?: Readonly<Record<string, ScenarioMcpServer>>;
   readonly kimiAccount?: true | 'only';
+  readonly accountWeb?: Required<Pick<KimiServicesOptions, 'searchResults' | 'webPages'>>;
   readonly workspaceTrust?: SurfaceLaunch['workspaceTrust'];
   readonly args?: readonly string[];
   readonly terminalLagMs?: number;
   readonly sessionLoadLagMs?: number;
+  readonly serverMessageGapMs?: number;
   readonly clipboard?: true;
+  readonly copyOnSelect?: false;
   readonly windowsConsole?: true;
   readonly windowsClipboard?: string;
   readonly localPages?: true;
@@ -281,7 +290,7 @@ type FramePolicy = 'every-step' | 'on-failure';
 
 type CaseKind = 'scenario' | 'self-test';
 
-const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reconnect', 'relaunch', 'reload', 'reloadPage', 'startServer', 'openSession', 'searchSession', 'followSessionLink', 'fork']);
+const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reconnect', 'relaunch', 'reload', 'reloadPage', 'startServer', 'openSession', 'searchSession', 'followSessionLink', 'fork', 'forkAfter']);
 
 const TRUST_PROMPTS: Readonly<Record<NonNullable<SurfaceLaunch['workspaceTrust']>, { readonly on: readonly Surface[]; readonly elsewhere: string }>> = {
   trust: { on: ['tui', 'desktop', 'web'], elsewhere: 'kimi acp never asks whether to trust the folder an editor opens.' },
@@ -296,6 +305,17 @@ const LEFTOVER_AFTER_KILL_MS = 1_000;
 const NO_AUTO_TITLES: KimiConfig = { extra: { auto_session_title: false } };
 const GOAL_SUBCOMMANDS: ReadonlySet<string> = new Set(['status', 'next', 'replace', 'pause', 'resume', 'cancel', '--']);
 const SELF_TEST_DIRECTORY = fileURLToPath(new URL('../self-test/', import.meta.url));
+
+async function installSignedOutGh(bin: string): Promise<void> {
+  const windows = process.platform === 'win32';
+  const advice = 'To get started with GitHub CLI, please run:  gh auth login';
+  await mkdir(bin, { recursive: true });
+  await writeFile(
+    join(bin, windows ? 'gh.cmd' : 'gh'),
+    windows ? `@echo off\r\necho ${advice} 1>&2\r\nexit /b 4\r\n` : `#!/bin/sh\necho '${advice}' >&2\nexit 4\n`,
+    { mode: 0o755 },
+  );
+}
 
 function callerLocation(): SourceLocation | undefined {
   return scenarioLocation(new Error().stack ?? '');
@@ -365,7 +385,7 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-function promptCheck(verb: 'send' | 'importCliSession' | 'sendWhileInUse' | 'mention' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal' | 'quoteTerminalOutput' | 'rateReply'): (text: string) => void {
+function promptCheck(verb: 'sendPasted' | 'dropFile' | 'send' | 'importCliSession' | 'sendWhileInUse' | 'mention' | 'mentionBy' | 'editQueued' | 'discardDraft' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal' | 'quoteTerminalOutput' | 'rateReply' | 'undo'): (text: string) => void {
   return (text) => {
     const lines = text.split('\n');
     if (verb === 'send' && lines.length > 1) {
@@ -414,7 +434,7 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'copyFromLinkedPage' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
+function lineCheck(verb: 'scrollBack' | 'scrollDown' | 'expectWindowTitle' | 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerSeveral' | 'answerOther' | 'compact' | 'forkAfter' | 'logOutOfProvider' | 'switchModel' | 'switchModelForSession' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'copyFromLinkedPage' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -472,7 +492,7 @@ function assertObjective(objective: string): void {
   }
 }
 
-function workspaceFileCheck(verb: 'mention' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback' | 'expectTurnChanges' | 'expectGitChanges' | 'previewTreeFile' | 'sendTreeFile'): (path: string) => void {
+function workspaceFileCheck(verb: 'dropFile' | 'mention' | 'mentionBy' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback' | 'expectTurnChanges' | 'expectGitChanges' | 'previewTreeFile' | 'sendTreeFile'): (path: string) => void {
   return (path) => {
     if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
       throw new Error(`${verb}() takes a file as a normalized path relative to the workspace, without spaces, like "src/app.ts", got ${JSON.stringify(path)}`);
@@ -564,6 +584,31 @@ function assertFeedbackOptions(_text: string, options?: FeedbackOptions): void {
   if (new Set(names).size !== names.length) throw new Error(`sendFeedback() needs media with distinct file names, so each one names a single picked file. Got ${JSON.stringify(media)}`);
 }
 
+function assertTyped(text: string): void {
+  if (!text.split('\n').every((line) => /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u.test(line))) {
+    throw new Error(`typeInComposer() takes printable text; its lines are joined by "\\n" and none is empty. Got ${JSON.stringify(text)}`);
+  }
+  if (/^!|(^|\s)[/@]/.test(text)) {
+    throw new Error(`typeInComposer() cannot type a leading "!" or a word that starts with "/" or "@": the product opens shell mode or a menu for those. Got ${JSON.stringify(text)}`);
+  }
+}
+
+function assertPressed(key: string, times = 1): void {
+  if (!Number.isInteger(times) || times < 1) throw new Error(`pressInComposer() presses ${key} a whole number of times, at least once, got ${times}`);
+}
+
+function assertPastedBlock(text: string): void {
+  if (!text.split('\n').every((line) => /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u.test(line))) {
+    throw new Error(`pasteBlock() takes printable lines joined by "\\n", got ${JSON.stringify(text)}`);
+  }
+}
+
+function assertSelected(text: string): void {
+  if (!/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{2,}$/u.test(text)) {
+    throw new Error(`selectInComposer() drags over two or more printable characters on one line, got ${JSON.stringify(text)}`);
+  }
+}
+
 function assertPastedImage(path: string, text: string): void {
   imageFileCheck('pasteImage', 'pastes')(path);
   promptCheck('pasteImage')(text);
@@ -599,6 +644,10 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     promptCheck('send')(text);
   },
   followSessionLink: promptCheck('openSession'),
+  commentOnReply: (word, comment) => {
+    promptCheck('send')(word);
+    promptCheck('send')(comment);
+  },
   quoteReply: (word, text) => {
     promptCheck('send')(word);
     promptCheck('send')(text);
@@ -608,6 +657,10 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   sendWhileInUse: (text) => promptCheck('sendWhileInUse')(text),
   pasteWindowsImage: promptCheck('pasteImage'),
   pasteImage: assertPastedImage,
+  typeInComposer: assertTyped,
+  pressInComposer: assertPressed,
+  pasteBlock: assertPastedBlock,
+  selectInComposer: assertSelected,
   previewTreeFile: workspaceFileCheck('previewTreeFile'),
   sendTreeFile: (path, text) => {
     workspaceFileCheck('sendTreeFile')(path);
@@ -617,12 +670,32 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     workspaceFileCheck('mention')(path);
     promptCheck('mention')(text);
   },
+  dropFile: (path, text) => {
+    workspaceFileCheck('dropFile')(path);
+    promptCheck('dropFile')(text);
+  },
   attach: (path, text) => {
     workspaceFileCheck('attach')(path);
     promptCheck('attach')(text);
   },
   addAttachment: imageFileCheck('addAttachment', 'adds'),
   removeAttachment: imageFileCheck('removeAttachment', 'takes away'),
+  mentionBy: (typed, path, text) => {
+    if (!/^[^\s@]+$/.test(typed)) throw new Error(`mentionBy() needs the characters typed after "@", without spaces. Got ${JSON.stringify(typed)}`);
+    workspaceFileCheck('mentionBy')(path);
+    promptCheck('mentionBy')(text);
+  },
+  editQueued: (text, addition) => {
+    promptCheck('editQueued')(text);
+    if (addition.trim() === '' || /[\r\n]/.test(addition)) throw new Error(`editQueued() needs one line to add to the queued message. Got ${JSON.stringify(addition)}`);
+  },
+  discardDraft: promptCheck('discardDraft'),
+  expectWindowTitle: lineCheck('expectWindowTitle'),
+  scrollBack: lineCheck('scrollBack'),
+  scrollDown: lineCheck('scrollDown'),
+  expectNotifications: (count) => {
+    if (!Number.isInteger(count) || count < 0) throw new Error(`expectNotifications() needs a whole number of notifications. Got ${count}`);
+  },
   queue: promptCheck('queue'),
   steer: promptCheck('steer'),
   expectTool: assertToolExpectation,
@@ -633,7 +706,39 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   revisePlan: lineCheck('revisePlan'),
   expectPlanReview: lineCheck('expectPlanReview'),
   answer: lineCheck('answer'),
+  submitPastes: (text, times) => {
+    if (text.length < 2000 || !Number.isInteger(times) || times < 1) throw new Error('submitPastes() takes a text long enough to become a pasted block, and how many times to paste it.');
+  },
+  resendFewerPastes: (kept) => {
+    if (!Number.isInteger(kept) || kept < 1) throw new Error('resendFewerPastes() keeps at least one pasted block.');
+  },
+  sendPasted: (pasted, question) => {
+    if (!pasted.includes('\n')) throw new Error(`sendPasted() takes several lines, because a single line is what send() types. Got ${JSON.stringify(pasted)}`);
+    promptCheck('sendPasted')(question);
+  },
+  renameListedSession: (from, to) => {
+    if (to.trim() !== to || to === '' || to === from) throw new Error(`renameListedSession() needs a new name without spaces around it. Got ${JSON.stringify(to)}`);
+  },
+  findInConversation: (query, matches) => {
+    if (matches.length === 0 || matches.some((match) => !match.toLowerCase().includes(query.toLowerCase()))) throw new Error('findInConversation() needs the text around every match, in the order the user meets them.');
+  },
+  answerByKey: (options) => {
+    if (options.length === 0) throw new Error('answerByKey() needs at least one option to pick.');
+  },
+  answerSeveral: (options) => {
+    if (options.length < 2 || new Set(options).size !== options.length) throw new Error(`answerSeveral() takes at least two different options, got ${JSON.stringify(options)}`);
+    options.forEach(lineCheck('answerSeveral'));
+  },
   answerOther: lineCheck('answerOther'),
+  undo: (prompt) => {
+    if (prompt !== undefined) promptCheck('undo')(prompt);
+  },
+  compact: (instruction) => {
+    if (instruction !== undefined) lineCheck('compact')(instruction);
+  },
+  forkAfter: lineCheck('forkAfter'),
+  logOutOfProvider: lineCheck('logOutOfProvider'),
+  switchModelForSession: lineCheck('switchModelForSession'),
   expectApproval: assertApprovalExpectation,
   expectTurnChanges: assertTurnChanges,
   expectGitChanges: assertGitChanges,
@@ -709,6 +814,11 @@ function timeOf(time: string): string {
   return time;
 }
 
+async function setClock(home: TestHome, time: string): Promise<void> {
+  await writeFile(clockFileOf(home), timeOf(time));
+  await writeFile(cronClockFileOf(home), String(Date.parse(time)));
+}
+
 function problemOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -773,6 +883,7 @@ class ScenarioSession {
   private noRequestAfterRebuild: string | undefined;
   private terminalLagMs: number | undefined;
   private sessionLoadLagMs: number | undefined;
+  private serverMessageGapMs: number | undefined;
   private serverToken: SurfaceLaunch['serverToken'];
   private externalServer: DesktopServer | undefined;
   private withoutProject: true | undefined;
@@ -805,6 +916,7 @@ class ScenarioSession {
     this.noRequestAfterRebuild = options.noRequestAfterRebuild;
     this.terminalLagMs = options.terminalLagMs;
     this.sessionLoadLagMs = options.sessionLoadLagMs;
+    this.serverMessageGapMs = options.serverMessageGapMs;
     this.serverToken = options.serverToken;
     this.withoutProject = options.withoutProject;
     this.serverFolderTaken = options.serverFolderTaken;
@@ -828,14 +940,15 @@ class ScenarioSession {
       await mkdir(bin, { recursive: true });
       await copyFile(rgPath, join(bin, basename(rgPath)));
     }
+    if (options.signedOutGh) await installSignedOutGh(userBinOf(home));
     const released = options.releasedSession === undefined ? undefined : await installReleasedSession(home, options.releasedSession);
     const newer = options.newerReleaseSession === undefined ? undefined : await installNewerReleaseSession(home, options.newerReleaseSession);
     if (options.kimiCliSession !== undefined) await installKimiCliSession(home, options.kimiCliSession);
     if (options.git !== undefined) await createGitRepository(home.workspace, { branches: options.git.branches });
     this.gitWorkspace = options.git !== undefined;
-    const model = await startFakeModel({ requirePromptCacheKey: true });
+    const model = await startFakeModel({ requirePromptCacheKey: true, checkFileReferences: true, spacedArguments: true, serviceStreams: true, roleOf: compactionRoleOf });
     this.model = model;
-    const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model });
+    const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model, ...options.accountWeb });
     this.kimi = kimi;
     this.kimiOnly = options.kimiAccount === 'only';
     const defaults = mergeKimiConfig(this.kimiOnly ? {} : fakeModelConfig(model, options.provider), kimi === undefined ? {} : NO_AUTO_TITLES);
@@ -843,7 +956,8 @@ class ScenarioSession {
     this.configuredModel = configuredModelOf(config);
     await writeKimiConfig(home.dataDir, config, options.configFile);
     await this.startMcpServers(home, options.mcp);
-    if (options.clock !== undefined) await writeFile(clockFileOf(home), timeOf(options.clock));
+    if (options.clock !== undefined) await setClock(home, options.clock);
+    if (options.copyOnSelect === false) await writeFile(join(home.dataDir, 'tui.toml'), 'copy_on_select = false\n');
     if (options.serverFolderTaken !== undefined) {
       const folder = serverFolderOf(home);
       await mkdir(dirname(folder), { recursive: true });
@@ -909,7 +1023,7 @@ class ScenarioSession {
           CLOCK_TITLE(time),
           async () => {
             if (options.clock === undefined) throw new Error('clock() moves the clock of the machine; give the scenario a starting time with the clock option.');
-            await writeFile(clockFileOf(home), timeOf(time));
+            await setClock(home, time);
           },
           stepOptions({ action: 'clock', args: [time] }, callerLocation()),
         ),
@@ -1222,6 +1336,9 @@ class ScenarioSession {
         `${verb}() does not exist on ${this.surface}: ${absenceReason(verb, this.surface)} Leave ${this.surface} out of the scenario with except or onlyOn.`,
       );
     }
+    if (verb === 'selectInComposer' && this.options.copyOnSelect !== false) {
+      throw new Error('selectInComposer() drags the mouse, and by default the terminal UI copies what a drag selects, which overwrites the system clipboard. Give the scenario copyOnSelect: false.');
+    }
     if (verb === 'reopenOnAnotherPort') {
       await this.reopenOnAnotherPort();
       return;
@@ -1272,12 +1389,20 @@ class ScenarioSession {
       }
       return;
     }
-    if (verb === 'editPastedText') this.conversation.lastPrompt = String(args[2]);
+    if (verb === 'editPastedText' || verb === 'mentionBy') this.conversation.lastPrompt = String(args[2]);
+    if (verb === 'sendPasted') {
+      this.conversation.title ??= String(args[1]);
+      this.conversation.lastPrompt = String(args[1]);
+    }
     if (verb === 'quoteReply' || verb === 'pasteSessionLink') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'pasteWindowsImage') this.conversation.lastPrompt = String(args[0]);
     if (verb === 'mention' || verb === 'attach' || verb === 'pasteImage' || verb === 'sendTreeFile') this.conversation.lastPrompt = String(args[1]);
-    if (verb === 'undo') this.conversation.lastPrompt = undefined;
-    if (verb === 'newSession' || verb === 'switchWorktree' || verb === 'newWorktreeSession' || verb === 'addWorkspace') {
+    if (verb === 'undo' || verb === 'commentOnReply') this.conversation.lastPrompt = undefined;
+    if (verb === 'renameListedSession') {
+      this.conversation = this.conversations.find((conversation) => conversation.title === args[0]) ?? {};
+      this.conversation.title = String(args[1]);
+    }
+    if (verb === 'newSession' || verb === 'newSessionByKey' || verb === 'newSessionIn' || verb === 'newProject' || verb === 'switchWorktree' || verb === 'newWorktreeSession' || verb === 'addWorkspace') {
       this.conversation = {};
       this.conversations.push(this.conversation);
     }
@@ -1286,13 +1411,14 @@ class ScenarioSession {
       this.conversation = this.conversations.find((item) => item.title === recovered) ?? { title: recovered };
     }
     if (verb === 'removeWorkspace') this.conversation = {};
-    if (verb === 'fork') {
-      const { title, lastPrompt } = this.conversation;
+    if (verb === 'fork' || verb === 'forkAfter') {
+      const { title } = this.conversation;
+      const lastPrompt = verb === 'fork' ? this.conversation.lastPrompt : undefined;
       this.conversation = { ...(title === undefined ? {} : { title: `Fork: ${title}` }), ...(lastPrompt === undefined ? {} : { lastPrompt }) };
       this.conversations.push(this.conversation);
     }
-    if (verb === 'openSession' || verb === 'importCliSession' || verb === 'followSessionLink' || verb === 'searchSession') {
-      const title = String(args[verb === 'searchSession' ? 1 : 0]);
+    if (verb === 'openSession' || verb === 'importCliSession' || verb === 'followSessionLink' || verb === 'searchSession' || verb === 'switchSessionByKey') {
+      const title = String(args[verb === 'searchSession' || verb === 'switchSessionByKey' ? 1 : 0]);
       this.conversation = this.conversations.find((conversation) => conversation.title === title) ?? { title };
     }
   }
@@ -1326,7 +1452,7 @@ class ScenarioSession {
     return { ...diagnostic, name: `launch-${this.launches}-${diagnostic.name}` };
   }
 
-  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'mcpAuthorization' | 'kimiAccount' | 'terminalLagMs' | 'sessionLoadLagMs' | 'configuredModel' | 'serverToken' | 'withoutProject' | 'serverFolderTaken'> {
+  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'mcpAuthorization' | 'kimiAccount' | 'terminalLagMs' | 'sessionLoadLagMs' | 'serverMessageGapMs' | 'configuredModel' | 'serverToken' | 'withoutProject' | 'serverFolderTaken'> {
     const kimi = this.kimi;
     return {
       ...(this.variant === undefined ? {} : { variant: this.variant }),
@@ -1337,6 +1463,7 @@ class ScenarioSession {
       ...(this.mcpAuthorization === undefined ? {} : { mcpAuthorization: this.mcpAuthorization }),
       ...(this.terminalLagMs === undefined ? {} : { terminalLagMs: this.terminalLagMs }),
       ...(this.sessionLoadLagMs === undefined ? {} : { sessionLoadLagMs: this.sessionLoadLagMs }),
+      ...(this.serverMessageGapMs === undefined ? {} : { serverMessageGapMs: this.serverMessageGapMs }),
       ...(this.configuredModel === undefined ? {} : { configuredModel: this.configuredModel }),
       ...(this.serverToken === undefined ? {} : { serverToken: this.serverToken }),
       ...(this.withoutProject === undefined ? {} : { withoutProject: this.withoutProject }),
@@ -1703,6 +1830,7 @@ class ScenarioSession {
           Object.fromEntries(Object.entries(options.mcp ?? {}).map(([name, server]) => [name, { ...server, tools: server.tools.map((tool) => tool.name) }])),
         ),
         kimiAccount: options.kimiAccount ?? null,
+        accountWeb: plainValue(options.accountWeb ?? null),
         workspaceTrust: options.workspaceTrust ?? null,
         args: options.args ?? null,
         kimiCliSession: options.kimiCliSession === undefined ? null : true,
@@ -1746,7 +1874,7 @@ class ScenarioSession {
       this.checks.add('service');
       problems.push(`The fake Kimi services reported problems:\n${problemOf(error)}`);
     }
-    const keys = [...new Set(model.promptCache().filter((entry) => entry.role === 'main' && !entry.rejected).map((entry) => entry.cacheKey))];
+    const keys = [...new Set(model.promptCache().filter((entry) => entry.role === 'main' && entry.protocol !== 'google' && !entry.rejected).map((entry) => entry.cacheKey))];
     if (keys.length > this.conversations.length) {
       this.checks.add('cache');
       problems.push(
@@ -1949,6 +2077,14 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
       throw new Error(`Scenario "${title}" sets sessionLoadLagMs to ${options.sessionLoadLagMs}; give a whole number of milliseconds above 0.`);
     }
   }
+  if (options.serverMessageGapMs !== undefined) {
+    if (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'web') {
+      throw new Error(`Scenario "${title}" sets serverMessageGapMs, which only the Web driver applies to what the server sends the page; limit the scenario to Web.`);
+    }
+    if (!Number.isInteger(options.serverMessageGapMs) || options.serverMessageGapMs <= 0) {
+      throw new Error(`Scenario "${title}" sets serverMessageGapMs to ${options.serverMessageGapMs}; give a whole number of milliseconds above 0.`);
+    }
+  }
   if (options.workspaceTrust !== undefined) {
     const { on, elsewhere } = TRUST_PROMPTS[options.workspaceTrust];
     const outside = SURFACES.filter((surface) => notApplicableReason(options, surface) === undefined && !on.includes(surface));
@@ -1973,6 +2109,9 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
   }
   if (options.kimiAccount === 'only' && options.provider !== undefined) {
     throw new Error(`Scenario "${title}" makes the Kimi account the only provider, so the product has no configured provider; the account's model takes the place of provider.`);
+  }
+  if (options.accountWeb !== undefined && options.kimiAccount === undefined) {
+    throw new Error(`Scenario "${title}" declares accountWeb, the search results and pages of the Kimi account, without the kimiAccount option.`);
   }
   if (options.noRequestAfterRebuild?.trim() === '') {
     throw new Error(`Scenario "${title}" gives noRequestAfterRebuild without a reason.`);
@@ -2085,6 +2224,10 @@ export function selfTestCoverage(): void {
   });
 }
 
+function compactionRoleOf({ view }: RequestFacts): BuiltInLaneName | undefined {
+  return view.messages.at(-1)?.text.includes(COMPACTION_REQUEST) === true ? 'compaction' : undefined;
+}
+
 function configuredModelOf(config: KimiConfig): string | undefined {
   return config.defaultModel === undefined ? undefined : config.models?.[config.defaultModel]?.model;
 }
@@ -2103,9 +2246,21 @@ async function installReleasedSession(home: TestHome, version: true | string): P
   await installCorpus(corpus, home);
   const id = corpus.manifest.sessionId;
   const recipe = recipeOf(corpus);
+  if (recipe === 'interactive-tools') {
+    const stateFile = Object.keys(corpus.manifest.files).find((name) => name.startsWith('sessions/') && name.split('/').length === 4 && name.endsWith('/state.json'));
+    if (stateFile === undefined) throw new Error(`Corpus ${corpus.version} has no session state.json`);
+    const state = JSON.parse(await installedCorpusText(corpus, stateFile, home)) as { title?: string };
+    return {
+      id,
+      title: state.title || id,
+      lastAnswer: TOOL_INTERACTIVE_LAST_ANSWER,
+      continuePrompt: RICH_CONTINUE_PROMPT,
+      continueAnswer: RICH_CONTINUE_ANSWER,
+    };
+  }
   return {
     id,
-    title: recipe === 'interactive' ? RELEASED_PROMPT : id,
+    title: recipe === 'rich' ? id : RELEASED_PROMPT,
     lastAnswer: recipe === 'rich' ? RICH_FINAL_ANSWER : RELEASED_ANSWER,
     continuePrompt: RICH_CONTINUE_PROMPT,
     continueAnswer: RICH_CONTINUE_ANSWER,

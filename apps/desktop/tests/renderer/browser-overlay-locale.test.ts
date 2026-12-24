@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { KimiI18n } from '@moonshot-ai/app-i18n';
+import type { KimiI18n } from '../../src/renderer/i18n';
 
 const appUse = vi.fn();
 
@@ -8,7 +8,7 @@ vi.mock('vue', async (importOriginal) => ({
   createApp: () => ({ use: appUse, provide: vi.fn(), mount: vi.fn() }),
 }));
 
-vi.mock('@moonshot-ai/app-core', () => ({
+vi.mock('../../src/renderer/core', () => ({
   useAppearance: () => ({ setColorScheme: vi.fn(), setFontScale: vi.fn() }),
   useFontPrefs: vi.fn(),
 }));

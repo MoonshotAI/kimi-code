@@ -20,8 +20,9 @@ export function installPermissionHandler(session: Session): void {
   session.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const granted =
       ALLOWED_PERMISSIONS.has(permission) &&
+      details.isMainFrame &&
       isTrustedPermissionOrigin(webContents.getURL()) &&
-      (details.isMainFrame || isTrustedPermissionOrigin(details.requestingUrl));
+      isTrustedPermissionOrigin(details.requestingUrl);
     callback(granted);
   });
 }

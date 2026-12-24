@@ -11,8 +11,11 @@ import type {
 } from '@moonshot-ai/core/tool/types';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { ToolsSettled } from '#/agent/loop/turnOps';
+import { type ProfileUpdateData } from '#/agent/profile/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import {
   type AgentCoreTool,
   type AgentToolContext,
@@ -45,7 +48,9 @@ import {
 } from '#/features/tower/protocol/index';
 import { IAgentTowerService, TOWER_WORKER_PROFILE } from '#/features/tower/tower';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
+import { intersectTowerWorkerToolPolicy } from '#/features/tower/workerProfile';
 import { IConfigService } from '#/app/config/config';
+import { IEventDispatcher } from '#/state/eventDispatcher';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { subagentLabels } from '#/session/agentLifecycle/subagentMetadata';
@@ -94,6 +99,12 @@ function stopReasonText(reason: unknown): string {
 function truncateSection(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
   return `${text.slice(0, maxChars)}\n…(truncated)`;
+}
+
+function sameToolList(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  return a.length === b.length && a.every((value, index) => value === b[index]);
 }
 
 async function reviewExcerpt(store: TowerStore, file: string): Promise<string> {
@@ -567,10 +578,34 @@ export class TowerSpawnOp implements AgentCoreTool<TowerSpawnInput, TowerSpawnPr
         },
         labels: subagentLabels(this.callerAgentId),
       });
-      this.agentLifecycle
-        .handleOf(createdContext.agentId)!
-        .accessor.get(IAgentPermissionModeService)
-        .setMode('auto');
+      const handle = this.agentLifecycle.handleOf(createdContext.agentId)!;
+      const workerLoop = handle.accessor.get(IAgentLoopService);
+      const workerData = workerLoop.data();
+      const next = intersectTowerWorkerToolPolicy(this.profile.data(), workerData);
+      const disallowedTools = next.disallowedTools;
+      const changed: ProfileUpdateData = {};
+      if (
+        next.activeToolNames !== undefined &&
+        !sameToolList(next.activeToolNames, workerData.activeToolNames)
+      ) {
+        changed.activeToolNames = next.activeToolNames;
+      }
+      if (!sameToolList(disallowedTools, workerData.disallowedTools ?? [])) {
+        changed.disallowedTools = disallowedTools;
+      }
+      if (changed.activeToolNames !== undefined || changed.disallowedTools !== undefined) {
+        workerLoop.update(changed);
+        if (workerLoop.settledTools() !== undefined && workerLoop.loop.state.status === 'idle') {
+          const tools = handle
+            .accessor.get(IAgentToolActivationService)
+            .activeToolDescriptions();
+          workerLoop.loop.seedProfile({ ...workerLoop.loop.state.profile, tools: [...tools] });
+          await handle
+            .accessor.get(IEventDispatcher)
+            .dispatch(new ToolsSettled({ agentId: createdContext.agentId, tools: [...tools] }));
+        }
+      }
+      handle.accessor.get(IAgentPermissionModeService).setMode('auto');
       return createdContext;
     } catch (error) {
       if (binding !== undefined) {

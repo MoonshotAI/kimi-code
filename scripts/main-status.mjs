@@ -48,13 +48,14 @@ function byPush(a, b) {
   return a.createdAt.localeCompare(b.createdAt) || a.id - b.id;
 }
 
-async function attemptsOf(github, run) {
+async function attemptsOf(github, run, runs) {
   const attempts = [];
   let earlier = [];
+  const superseded = run.conclusion === 'cancelled' && runs.some(other => byPush(other, run) > 0);
   for (let attempt = 1; attempt <= run.finishedAttempts; attempt += 1) {
     const jobs = await github.jobs(run.id, attempt);
     const ran = jobs.filter(job => !earlier.some(({ name, started_at: startedAt }) => name === job.name && startedAt === job.started_at));
-    attempts.push({ run, attempt, jobs: ran, surfaces: surfacesOf(ran), selfTests: ranSelfTests(jobs) });
+    attempts.push({ run, attempt, jobs: ran, surfaces: superseded ? new Map() : surfacesOf(ran), selfTests: ranSelfTests(jobs) });
     earlier = jobs;
   }
   return attempts;
@@ -212,7 +213,7 @@ async function runsOf(github, watched, trigger) {
   const recent = await github.recentRuns({ workflow: watched.workflow, event: 'push', most: RUNS_READ });
   if (trigger !== undefined && !recent.some(({ id }) => String(id) === trigger.id)) {
     const run = await github.run(trigger.id);
-    recent.push({ id: run.id, attempt: run.run_attempt, sha: run.head_sha, url: run.html_url, event: run.event, createdAt: run.created_at, completed: run.status === 'completed' });
+    recent.push({ id: run.id, attempt: run.run_attempt, sha: run.head_sha, url: run.html_url, event: run.event, createdAt: run.created_at, completed: run.status === 'completed', conclusion: run.conclusion });
   }
   return recent.map(run => {
     const finished = run.completed ? run.attempt : run.attempt - 1;
@@ -222,7 +223,7 @@ async function runsOf(github, watched, trigger) {
 
 export async function report({ watched, github, trigger, repository, triage, loadState, loadDetails, post, repeatFailedJobs }) {
   const runs = await runsOf(github, watched, trigger);
-  const attempts = (await Promise.all(runs.map(run => attemptsOf(github, run)))).flat();
+  const attempts = (await Promise.all(runs.map(run => attemptsOf(github, run, runs)))).flat();
   const previous = await loadState();
   const { broken, recovered, suspects, repeat, state } = decide(watched, runs, attempts, previous);
   if (repeat !== undefined) {

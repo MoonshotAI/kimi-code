@@ -1,9 +1,10 @@
 import { effectScope } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DesktopAnnouncement } from '@moonshot-ai/app-core/api';
+import type { DesktopAnnouncement } from '../../src/renderer/core/api';
 import { useDesktopAnnouncement, type DesktopAnnouncementDeps } from '../../src/renderer/composables/useDesktopAnnouncement';
 import { announcementText, visibleAnnouncementButtons } from '../../src/renderer/lib/desktopAnnouncement';
 import { rendererTrackEventSchema } from '../../src/shared/track-events';
+import { createInternalPageNavigator } from '../../src/renderer/internal-page/useInternalPage';
 
 const { api, preload, track } = vi.hoisted(() => ({
   api: { getResourceConfigItem: vi.fn(), markResourceConfigItemShown: vi.fn() },
@@ -33,14 +34,16 @@ let scope = effectScope();
 
 function setup(overrides: Partial<DesktopAnnouncementDeps> = {}) {
   const openExternal = vi.fn();
+  const openInternalPage = vi.fn(() => true);
   const state = scope.run(() => useDesktopAnnouncement({
     enabled: true,
     clientVersion: '1.7.1',
     openExternal,
+    openInternalPage,
     inBusinessWorkspace: async () => false,
     ...overrides,
   }))!;
-  return { ...state, openExternal };
+  return { ...state, openExternal, openInternalPage };
 }
 
 async function shown() {
@@ -123,6 +126,23 @@ describe('useDesktopAnnouncement', () => {
     });
   });
 
+  it('closes before opening an in-app page button', async () => {
+    const state = await shown();
+    const closedWhenOpening: boolean[] = [];
+    state.openInternalPage.mockImplementation(() => {
+      closedWhenOpening.push(state.current.value === null);
+      return true;
+    });
+
+    state.clickButton({ role: 'primary', action: 'internal_page', text: { zh: '去设置' }, link: 'settings/account' });
+
+    expect(state.openInternalPage).toHaveBeenCalledWith('settings/account');
+    expect(closedWhenOpening).toEqual([true]);
+    expect(track).toHaveBeenCalledWith('desktop_announcement', {
+      action: 'click', announcement_id: 'popup-1', button_action: 'internal_page',
+    });
+  });
+
   it('closes on a close button and on Esc or overlay dismiss', async () => {
     const byButton = await shown();
     byButton.clickButton(announcement.buttons[1]!);
@@ -154,15 +174,28 @@ describe('desktop announcement presentation', () => {
     expect(announcementText({ en: 'English' }, 'zh')).toBe('English');
   });
 
-  it('shows link and close buttons with the plain one on the left', () => {
-    expect(visibleAnnouncementButtons(announcement).map((button) => button.action)).toEqual(['close', 'link']);
+  it('shows link, openable in-app page and close buttons with the plain ones on the left', () => {
+    const navigator = createInternalPageNavigator({
+      signedIn: () => true,
+      openLogin: () => {},
+      openSettings: () => {},
+      openPlugins: () => {},
+      openNewSession: () => {},
+    });
+    expect(visibleAnnouncementButtons(announcement, navigator.canOpen).map((button) => button.action)).toEqual(['close', 'link']);
     expect(visibleAnnouncementButtons({
       ...announcement,
       buttons: [
-        { role: 'primary', action: 'open_settings', text: { en: 'Settings' } },
+        { role: 'plain', action: 'internal_page', text: { en: 'Log in' }, link: 'auth/login' },
+        { role: 'plain', action: 'internal_page', text: { en: 'Unknown page' }, link: 'settings/unknown' },
+        { role: 'plain', action: 'open_settings', text: { en: 'Old action' } },
         { role: 'plain', action: 'link', text: { en: 'Broken' } },
         { role: 'plain', action: 'close', text: { en: 'Later' } },
+        { role: 'primary', action: 'internal_page', text: { en: 'Settings' }, link: 'settings/account' },
       ],
-    }).map((button) => button.action)).toEqual(['close']);
+    }, navigator.canOpen).map((button) => [button.action, button.link])).toEqual([
+      ['close', undefined],
+      ['internal_page', 'settings/account'],
+    ]);
   });
 });

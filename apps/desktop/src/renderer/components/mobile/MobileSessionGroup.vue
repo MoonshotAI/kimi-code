@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Session, WorkspaceGroup } from '../../types';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../../ui';
 import MobileSessionRow from './MobileSessionRow.vue';
 
 const props = withDefaults(
