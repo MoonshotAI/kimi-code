@@ -2,17 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'pathe';
 
-import type { UserMessage } from '@moonshot-ai/core/llm/message';
-
 import { Disposable } from '#/_base/di/lifecycle';
-import { Emitter, type Event } from '#/_base/event';
+import type { Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import type { ProjectMessageOrigin } from '#/agent/contextMemory/types';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
-import { historyEntryFromContext } from '#/agent/loop/history';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { ISessionEventBus } from '#/app/event/eventBus';
-import { Error2, ErrorCodes, NotImplementedError } from '#/errors';
+import { Error2, ErrorCodes } from '#/errors';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
@@ -27,20 +23,19 @@ import { ISessionThreadsService } from './sessionThreads';
 const MESSAGES_LOG_FILE = 'messages.jsonl';
 const MAX_UNATTENDED_BOUNCES = 12;
 
-interface QueuedTargetMessage {
-  readonly pending: PendingProjectMessage;
-  readonly userMessage: UserMessage;
+interface Endpoints {
+  readonly targetAgentId: string;
+  readonly targetLabel: string;
+  readonly fromLabel: string;
 }
 
 export class SessionMessagingService extends Disposable implements ISessionMessagingService {
   declare readonly _serviceBrand: undefined;
 
-  private readonly _onDidChangePendingMessages = this._register(new Emitter<void>());
-  readonly onDidChangePendingMessages: Event<void> = this._onDidChangePendingMessages.event;
+  readonly onDidChangePendingMessages: Event<void>;
 
   private readonly logPath: string;
   private readonly sentToCoordinatorTurns = new Set<string>();
-  private readonly pendingByTarget = new Map<string, QueuedTargetMessage[]>();
   private unattendedBounces = 0;
   private appendQueue: Promise<unknown> = Promise.resolve();
 
@@ -53,6 +48,7 @@ export class SessionMessagingService extends Disposable implements ISessionMessa
   ) {
     super();
     this.logPath = join(this.sessionCtx.sessionDir, MESSAGES_LOG_FILE);
+    this.onDidChangePendingMessages = this.threads.onDidChangePendingMessages;
 
     this._register(
       onCoreTurnLifecycle(eventBus, {
@@ -64,19 +60,6 @@ export class SessionMessagingService extends Disposable implements ISessionMessa
             this.unattendedBounces = 0;
           }
         },
-        onEnded: (_event, envelope) => {
-          queueMicrotask(() => {
-            void this.drainPendingFor(envelope.agentId);
-          });
-        },
-      }),
-    );
-
-    this._register(
-      this.agentLifecycle.onDidClose((closed) => {
-        if (this.pendingByTarget.delete(closed.agentId)) {
-          this._onDidChangePendingMessages.fire();
-        }
       }),
     );
   }
@@ -94,28 +77,23 @@ export class SessionMessagingService extends Disposable implements ISessionMessa
   }
 
   listPendingMessages(targetAgentId?: string): readonly PendingProjectMessage[] {
-    if (targetAgentId !== undefined) {
-      return (this.pendingByTarget.get(targetAgentId) ?? []).map((item) => item.pending);
-    }
-    const all: PendingProjectMessage[] = [];
-    for (const list of this.pendingByTarget.values()) {
-      for (const item of list) all.push(item.pending);
-    }
-    return all.toSorted((a, b) => a.createdAt - b.createdAt);
+    return this.threads.pendingMessages(targetAgentId);
   }
 
   async sendMessage(input: SendProjectMessageInput): Promise<SendProjectMessageResult> {
     const fromAgentId = input.fromAgentId;
-    const rawTo = input.to.trim();
+    const several = typeof input.to !== 'string';
+    const to = [...new Set((typeof input.to === 'string' ? [input.to] : input.to).map((id) => id.trim()))];
     const summary = input.summary.trim();
     const content = input.content.trim();
-    const delivery = input.delivery ?? 'turn';
     const forwarded = input.forwarded === true;
-    const note =
-      input.note !== undefined && input.note.trim().length > 0 ? input.note.trim() : undefined;
+    const note = input.note?.trim();
 
-    if (rawTo.length === 0) {
+    if (to.length === 0 || to.includes('')) {
       throw new Error2(ErrorCodes.REQUEST_INVALID, 'Target "to" must not be empty');
+    }
+    if (several && fromAgentId !== MAIN_AGENT_ID) {
+      throw new Error2(ErrorCodes.REQUEST_INVALID, 'Only the Coordinator can message several threads at once.');
     }
     if (summary.length === 0) {
       throw new Error2(ErrorCodes.REQUEST_INVALID, 'Message summary must not be empty');
@@ -124,156 +102,62 @@ export class SessionMessagingService extends Disposable implements ISessionMessa
       throw new Error2(ErrorCodes.REQUEST_INVALID, 'Message content must not be empty');
     }
 
-    const { targetAgentId, targetLabel, fromLabel } = await this.resolveEndpoints(
-      fromAgentId,
-      rawTo,
-    );
+    const targets: Endpoints[] = [];
+    for (const target of to) targets.push(await this.resolveEndpoints(fromAgentId, target));
 
-    if (forwarded) {
-      this.unattendedBounces = 0;
-    } else if (this.unattendedBounces >= MAX_UNATTENDED_BOUNCES) {
-      throw new Error2(
-        ErrorCodes.REQUEST_INVALID,
-        `Automatic message bounce limit (${String(MAX_UNATTENDED_BOUNCES)}) reached without user input. Summarize current state for the user instead of continuing automated exchanges.`,
-      );
-    } else {
-      this.unattendedBounces += 1;
-    }
+    if (input.isSystemFallback !== true && input.isThreadBrief !== true) this.countBounce(forwarded);
 
-    const targetHandle =
-      targetAgentId === MAIN_AGENT_ID
-        ? this.agentLifecycle.handleOf(MAIN_AGENT_ID)
-        : await this.threads.ensureLiveAgent(targetAgentId);
-
-    if (targetHandle === undefined) {
-      throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `Target agent "${targetAgentId}" is not available`);
-    }
-
-    const loop = targetHandle.accessor.get(IAgentLoopService);
-    await loop.ready();
-
-    const messageId = `msg_${randomUUID().slice(0, 12)}`;
-    const now = Date.now();
     const record: ProjectMessageRecord = {
-      id: messageId,
+      id: `msg_${randomUUID().slice(0, 12)}`,
       from: fromAgentId,
-      to: targetAgentId,
+      to: targets[0]!.targetAgentId,
       summary,
       content,
-      delivery,
+      delivery: input.delivery ?? 'turn',
       ...(forwarded ? { forwarded: true } : {}),
-      ...(note !== undefined ? { note } : {}),
-      createdAt: now,
+      ...(note === undefined || note.length === 0 ? {} : { note }),
+      ...(input.report === undefined ? {} : { report: input.report }),
+      ...(targets.length > 1 ? { recipients: targets.map((target) => target.targetAgentId) } : {}),
+      createdAt: Date.now(),
     };
+    const turnId = input.turnId ?? this.activeTurnIdOf(fromAgentId);
 
-    const snapshot = loop.snapshot();
-    const steerNow = delivery === 'steer' && snapshot.state === 'running';
-
-    const origin: ProjectMessageOrigin = {
-      kind: 'project_message',
-      messageId,
-      fromAgentId,
-      fromLabel,
-      summary,
-      delivery,
-      ...(forwarded ? { forwarded: true } : {}),
-      ...(note !== undefined ? { note } : {}),
-      ...(steerNow ? { inTurn: true } : {}),
-    };
-
-    const formattedText = formatProjectMessageContent({
-      fromLabel,
-      summary,
-      content,
-      delivery: steerNow ? 'steer' : 'turn',
-      forwarded,
-      note,
-    });
-
-    const userMessage = historyEntryFromContext({
-      id: messageId,
-      role: 'user',
-      content: [{ type: 'text', text: formattedText }],
-      origin,
-    }) as UserMessage;
-
-    let acceptedAs: 'turn' | 'steer' | 'queue';
-    if (steerNow) {
-      const sent = loop.sendNow(userMessage);
-      acceptedAs = sent.acceptedAs;
-    } else if (loop.canDispatchImmediately() && (this.pendingByTarget.get(targetAgentId)?.length ?? 0) === 0) {
-      const sent = loop.submit(userMessage);
-      acceptedAs = sent.acceptedAs;
-    } else {
-      const list = this.pendingByTarget.get(targetAgentId) ?? [];
-      list.push({
-        pending: {
-          ...record,
-          fromLabel,
-          targetLabel,
-        },
-        userMessage,
-      });
-      this.pendingByTarget.set(targetAgentId, list);
-      acceptedAs = 'queue';
-      this._onDidChangePendingMessages.fire();
-      queueMicrotask(() => {
-        void this.drainPendingFor(targetAgentId);
-      });
+    const deliveries: SendProjectMessageResult['deliveries'][number][] = [];
+    for (const { targetAgentId, targetLabel, fromLabel } of targets) {
+      const acceptedAs = await this.threads.deliver({ ...record, to: targetAgentId, fromLabel, targetLabel });
+      deliveries.push({ targetAgentId, targetLabel, acceptedAs });
     }
 
-    if (fromAgentId !== MAIN_AGENT_ID && targetAgentId === MAIN_AGENT_ID) {
-      const turnId = input.turnId ?? this.activeTurnIdOf(fromAgentId);
-      if (turnId !== undefined) {
-        this.sentToCoordinatorTurns.add(`${fromAgentId}:${String(turnId)}`);
-      }
-      if (input.isSystemFallback !== true) {
-        const current = this.threads.getSync(fromAgentId);
-        if (current !== undefined) {
-          await this.threads
-            .updateStatus(fromAgentId, current.status, { lastSummary: summary })
-            .catch(() => undefined);
-        }
+    if (fromAgentId !== MAIN_AGENT_ID && input.isSystemFallback !== true) {
+      if (turnId !== undefined) this.sentToCoordinatorTurns.add(`${fromAgentId}:${String(turnId)}`);
+      const current = this.threads.getSync(fromAgentId);
+      if (current !== undefined) {
+        await this.threads
+          .updateStatus(fromAgentId, current.status, { lastSummary: summary })
+          .catch(() => undefined);
       }
     }
 
     await this.appendMessageLog(record);
-
-    return {
-      message: record,
-      targetAgentId,
-      targetLabel,
-      acceptedAs,
-    };
+    return { message: record, ...deliveries[0]!, deliveries };
   }
 
-  private async drainPendingFor(targetAgentId: string): Promise<void> {
-    const queue = this.pendingByTarget.get(targetAgentId);
-    if (queue === undefined || queue.length === 0) return;
+  sendNow(messageId: string): Promise<void> {
+    return this.threads.deliverNow(messageId);
+  }
 
-    const handle =
-      targetAgentId === MAIN_AGENT_ID
-        ? this.agentLifecycle.handleOf(MAIN_AGENT_ID)
-        : this.threads.hasThread(targetAgentId)
-          ? await this.threads.ensureLiveAgent(targetAgentId).catch(() => undefined)
-          : undefined;
-    if (handle === undefined) return;
-
-    const loop = handle.accessor.get(IAgentLoopService);
-    await loop.ready().catch(() => undefined);
-    if (!loop.canDispatchImmediately()) return;
-
-    const next = queue.shift();
-    if (next === undefined) return;
-    if (queue.length === 0) {
-      this.pendingByTarget.delete(targetAgentId);
+  private countBounce(forwarded: boolean): void {
+    if (forwarded) {
+      this.unattendedBounces = 0;
+      return;
     }
-    this._onDidChangePendingMessages.fire();
-    loop.submit(next.userMessage);
-  }
-
-  async sendNow(_messageId: string): Promise<void> {
-    throw new NotImplementedError('ISessionMessagingService.sendNow');
+    if (this.unattendedBounces >= MAX_UNATTENDED_BOUNCES) {
+      throw new Error2(
+        ErrorCodes.REQUEST_INVALID,
+        `Automatic message bounce limit (${String(MAX_UNATTENDED_BOUNCES)}) reached without user input. Summarize current state for the user instead of continuing automated exchanges.`,
+      );
+    }
+    this.unattendedBounces += 1;
   }
 
   async listMessages(opts?: { readonly limit?: number }): Promise<readonly ProjectMessageRecord[]> {
@@ -304,11 +188,7 @@ export class SessionMessagingService extends Disposable implements ISessionMessa
   private async resolveEndpoints(
     fromAgentId: string,
     rawTo: string,
-  ): Promise<{
-    readonly targetAgentId: string;
-    readonly targetLabel: string;
-    readonly fromLabel: string;
-  }> {
+  ): Promise<Endpoints> {
     if (fromAgentId === MAIN_AGENT_ID) {
       if (rawTo === 'coordinator' || rawTo === MAIN_AGENT_ID) {
         throw new Error2(
@@ -319,7 +199,7 @@ export class SessionMessagingService extends Disposable implements ISessionMessa
       const target = await this.threads.get(rawTo);
       if (target === undefined) {
         throw new Error2(
-          ErrorCodes.AGENT_NOT_FOUND,
+          ErrorCodes.THREAD_NOT_FOUND,
           `Thread "${rawTo}" was not found. Call ThreadList to see active thread IDs.`,
         );
       }
@@ -362,20 +242,4 @@ export class SessionMessagingService extends Disposable implements ISessionMessa
     );
     return next;
   }
-}
-
-function formatProjectMessageContent(opts: {
-  readonly fromLabel: string;
-  readonly summary: string;
-  readonly content: string;
-  readonly delivery: 'turn' | 'steer';
-  readonly forwarded: boolean;
-  readonly note?: string;
-}): string {
-  if (opts.forwarded) {
-    const notePart = opts.note !== undefined ? ` — Note from Coordinator: ${opts.note}` : '';
-    return `[Forwarded from User via ${opts.fromLabel}${notePart}]\n\n${opts.content}`;
-  }
-  const kind = opts.delivery === 'steer' ? 'Steer' : 'Message';
-  return `[${kind} from ${opts.fromLabel} — ${opts.summary}]\n\n${opts.content}`;
 }

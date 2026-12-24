@@ -13,10 +13,14 @@ export const ThreadCreateInputSchema = z.object({
   brief: z.string().min(1).describe('Complete, actionable task brief with goal, context, constraints, and expected outputs.'),
   model: z.string().min(1).optional().describe('Optional model id from ListModels. Defaults to project default or coordinator model.'),
   thinking: z.string().min(1).optional().describe('Optional thinking effort supported by the selected model (e.g. "low", "medium", "high").'),
-  role: z.string().min(1).optional().describe('Optional custom role name from project roles or agent profiles.'),
+  role: z.string().min(1).optional().describe('Optional role: the id or display name of a project role, or an agent profile name.'),
   role_prompt: z.string().min(1).optional().describe('Optional lightweight specialization instructions appended for this thread.'),
   read_only: z.boolean().optional().describe('Set true to restrict workspace file access to read-only (memory/ and outputs/ remain writable).'),
   disallowed_tools: z.array(z.string().min(1)).optional().describe('Optional list of tool names to disable for this thread.'),
+  worktree: z.boolean().optional().describe('Set true to give the thread its own git worktree and branch, so that its changes do not mix with those of other threads. Honoured only when the project leaves this choice to you; ignored for read-only threads.'),
+  base: z.string().min(1).optional().describe('Branch or commit the worktree starts from. Defaults to the last commit of the main folder.'),
+  branch: z.string().min(1).optional().describe('Name of the new branch of the worktree. Defaults to a generated name.'),
+  include_uncommitted: z.boolean().optional().describe('Set true to copy the uncommitted changes of the main folder into the worktree. Defaults to false.'),
 });
 
 export type ThreadCreateInput = z.infer<typeof ThreadCreateInputSchema>;
@@ -65,6 +69,10 @@ export class ThreadCreateTool implements IThreadCreateTool {
         rolePrompt: args.role_prompt,
         readOnly: args.read_only,
         disallowedTools: args.disallowed_tools,
+        worktree: args.worktree,
+        base: args.base,
+        branch: args.branch,
+        includeUncommitted: args.include_uncommitted,
         autoStart: true,
       });
       return textToolReturn(
@@ -76,7 +84,8 @@ export class ThreadCreateTool implements IThreadCreateTool {
           thinking: created.thinking ?? null,
           role: created.role ?? null,
           read_only: created.readOnly === true,
-          note: 'Thread launched asynchronously. It will automatically message you when finished or blocked—end your turn cleanly without polling ThreadList.',
+          note: 'Thread launched asynchronously; if its status is "queued" it starts by itself. It will automatically message you when finished or blocked—end your turn cleanly without polling ThreadList.',
+          works_in: this.threads.folderSummary(created.id),
         }),
       );
     } catch (error) {

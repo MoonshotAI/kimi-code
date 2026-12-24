@@ -1,11 +1,10 @@
-import { createReadStream } from 'node:fs';
-
 import {
   Error2,
   ErrorCodes,
   IEventService,
   IProjectService,
   IProjectStoreService,
+  IProjectWorktreeService,
   ISessionContext,
   ISessionManager,
   ISessionMessagingService,
@@ -14,24 +13,26 @@ import {
   ISessionThreadsService,
   LOCAL_ENVIRONMENT_ID,
   SessionCreated,
+  isError2,
   resumeSessionById,
+  type ConfigureProjectThreadInput,
+  type ISessionScopeHandle,
   type KimiProjectMeta,
-  type PendingProjectMessage as CorePendingProjectMessage,
   type ProjectFileEntry,
-  type ProjectMemoryEntry,
-  type ProjectOutputEntry,
   type ProjectRoleEntry,
-  type ProjectSnapshot,
+  type ProjectThreadCounts,
   type ProjectThreadRecord,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 
-import { errEnvelope, okEnvelope } from '../envelope';
+import { okEnvelope } from '../envelope';
 import { buildContentDisposition } from '../lib/contentDisposition';
+import { sendRawError } from '../lib/rawError';
 import { requestClientKind } from '../lib/requestClientKind';
-import { creationMainAgentBinding } from './sessionAgentConfig';
+import { requestLog } from '../lib/requestLog';
 import {
   defineRoute,
+  httpErrorSchema,
   type DeleteRouteHost,
   type GetRouteHost,
   type PatchRouteHost,
@@ -44,19 +45,27 @@ import {
   attachProjectSessionRequestSchema,
   checkProjectPathAccessRequestSchema,
   checkProjectPathAccessResponseSchema,
+  continueSessionThreadsRequestSchema,
+  continueSessionThreadsResponseSchema,
   createProjectRequestSchema,
   createProjectSessionRequestSchema,
   createSessionThreadRequestSchema,
   deleteProjectFileResponseSchema,
   deleteProjectMemoryResponseSchema,
+  deleteProjectRequestSchema,
   deleteProjectResponseSchema,
   deleteProjectRoleResponseSchema,
   deleteSessionThreadResponseSchema,
   getProjectMemoryResponseSchema,
   grantProjectPathAccessRequestSchema,
+  listProjectFileEntriesQuerySchema,
+  listProjectFileEntriesResponseSchema,
+  listProjectMemoryResponseSchema,
+  listProjectsQuerySchema,
   listProjectsResponseSchema,
   listSessionThreadsResponseSchema,
   projectDetailSchema,
+  projectFileContentQuerySchema,
   projectFileParamSchema,
   projectFileSchema,
   projectIdParamSchema,
@@ -67,250 +76,335 @@ import {
   projectSessionActionResponseSchema,
   projectSummarySchema,
   projectThreadSchema,
+  projectUsageSchema,
   putProjectMemoryRequestSchema,
   putProjectRoleRequestSchema,
+  putProjectRoleResponseSchema,
+  revokeProjectPathAccessRequestSchema,
+  searchProjectFilesQuerySchema,
+  searchProjectFilesResponseSchema,
+  sendNowResponseSchema,
+  sessionMessageActionParamSchema,
   sessionThreadParamSchema,
   sessionThreadsParamSchema,
+  updateProjectFileRequestSchema,
   updateProjectInstructionsRequestSchema,
   updateProjectInstructionsResponseSchema,
   updateProjectRequestSchema,
   updateSessionThreadRequestSchema,
-  type PendingProjectMessage,
-  type ProjectDetail,
-  type ProjectFile,
-  type ProjectMemoryEntry as WireProjectMemoryEntry,
-  type ProjectOutput,
-  type ProjectRole,
+  type AddProjectFileJsonRequest,
+  type DeleteSessionThreadResponse,
+  type MainFolderUser,
   type ProjectSummary,
-  type ProjectThread,
+  type UpdateSessionThreadRequest,
 } from '../protocol/rest-project';
+import {
+  folderSubPath,
+  matchesEtag,
+  openProjectFileContent,
+  requireProjectFile,
+  requireProjectFolder,
+  searchProjectFiles,
+  sortFolderEntries,
+} from '../services/projects/projectFiles';
+import {
+  fromWireBrowserState,
+  toWirePendingProjectMessage,
+  toWireProjectDetail,
+  toWireProjectFile,
+  toWireProjectFolderEntry,
+  toWireProjectMemory,
+  toWireProjectRole,
+  toWireProjectSummary,
+  toWireProjectThread,
+  toWireProjectUsage,
+  toWireRoleFieldChange,
+} from '../services/projects/projectWire';
 import { workspaceRootOf } from '../services/workspaceVisibility';
-import { mapError } from '../transport/errors';
+import { ProtocolError } from '../transport/errors';
+import { resolveActionTarget, runAction, type ActionTable } from './action-dispatch';
+import { creationMainAgentBinding } from './sessionAgentConfig';
+import { sendMappedError, sessionConflictErrors } from './sessionErrors';
 import { resolveSessionFacts, toWireSession } from './sessions';
 
 type ProjectsRouteHost = GetRouteHost & PostRouteHost & PutRouteHost & PatchRouteHost & DeleteRouteHost;
 
+interface Request {
+  readonly id: string;
+}
+
+interface Reply {
+  send(payload: unknown): unknown;
+}
+
 interface MultipartFileLike {
-  readonly file: NodeJS.ReadableStream;
+  readonly file: NodeJS.ReadableStream & { readonly truncated?: boolean };
   readonly filename: string;
   readonly mimetype: string;
   readonly fields: Record<string, unknown>;
 }
 
 interface MultipartRequestLike {
-  readonly id: string;
   readonly body: unknown;
   isMultipart?: () => boolean;
   file?: (opts?: unknown) => Promise<MultipartFileLike | undefined>;
 }
 
 interface StreamReplyLike {
+  code(status: number): StreamReplyLike;
   type(mime: string): StreamReplyLike;
   header(name: string, value: string | number): StreamReplyLike;
-  send(payload: unknown): unknown;
+  send(payload?: unknown): unknown;
 }
 
+const NEW_ROLE = 'new';
+const OUTPUT_FILE_ID_PREFIX = 'output:';
+const DEFAULT_SEARCH_LIMIT = 200;
+const ACTIVE_CONTENT_TYPES = /^(text\/html|image\/svg\+xml|application\/xml|application\/xhtml\+xml)\b/;
+const SANDBOXED_CONTENT_POLICY =
+  "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
+
+const projectErrors = {
+  [ErrorCode.VALIDATION_FAILED]: {},
+  [ErrorCode.PROJECT_NOT_FOUND]: {},
+  [ErrorCode.PROJECT_STATE_INVALID]: {},
+} as const;
+
+const fileErrors = { ...projectErrors, [ErrorCode.FILE_NOT_FOUND]: {} } as const;
+
+const contentErrorResponses = errorResponsesByStatus([
+  ErrorCode.VALIDATION_FAILED,
+  ErrorCode.FS_PERMISSION_DENIED,
+  ErrorCode.FILE_NOT_FOUND,
+  ErrorCode.PROJECT_NOT_FOUND,
+  ErrorCode.FS_IS_DIRECTORY,
+  ErrorCode.PROJECT_STATE_INVALID,
+  ErrorCode.FS_PATH_ESCAPES_SESSION,
+  ErrorCode.INTERNAL_ERROR,
+]);
+
+const sessionErrors = {
+  [ErrorCode.VALIDATION_FAILED]: {},
+  [ErrorCode.SESSION_NOT_FOUND]: {},
+  [ErrorCode.PROJECT_STATE_INVALID]: {},
+  ...sessionConflictErrors,
+} as const;
+
+const threadErrors = { ...sessionErrors, [ErrorCode.THREAD_NOT_FOUND]: {} } as const;
+
 export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): void {
-  const listProjectsRoute = defineRoute(
+  registerProjectRoutes(app, core);
+  registerInstructionAndMemoryRoutes(app, core);
+  registerRoleRoutes(app, core);
+  registerFileRoutes(app, core);
+  registerAccessRoutes(app, core);
+  registerProjectSessionRoutes(app, core);
+  registerThreadRoutes(app, core);
+}
+
+function errorResponsesByStatus(codes: readonly ErrorCode[]): Record<number, Record<string, unknown>> {
+  const statuses = new Map<number, Record<string, unknown>[]>();
+  for (const code of codes) {
+    const status = Math.floor(code / 100);
+    statuses.set(status, [...(statuses.get(status) ?? []), httpErrorSchema(code)]);
+  }
+  return Object.fromEntries(
+    [...statuses].map(([status, schemas]) => [status, schemas.length === 1 ? schemas[0]! : { oneOf: schemas }]),
+  );
+}
+
+function rawErrorReply(reply: Reply): Reply {
+  const raw = reply as unknown as Parameters<typeof sendRawError>[0];
+  return { send: (payload) => sendRawError(raw, payload as { code: number }) };
+}
+
+async function answer<T>(req: Request, reply: Reply, run: () => Promise<T>): Promise<void> {
+  try {
+    reply.send(okEnvelope(await run(), req.id));
+  } catch (error) {
+    sendMappedError(reply, req, error);
+  }
+}
+
+function registerProjectRoutes(app: ProjectsRouteHost, core: Scope): void {
+  const store = (): IProjectStoreService => core.accessor.get(IProjectStoreService);
+
+  const listRoute = defineRoute(
     {
       method: 'GET',
       path: '/projects',
+      querystring: listProjectsQuerySchema,
       success: { data: listProjectsResponseSchema },
-      description: 'List all Projects',
+      errors: { [ErrorCode.VALIDATION_FAILED]: {} },
+      description:
+        'List Projects. archived selects active Projects ("false", the default), archived ones ("true") or both ("all")',
       tags: ['projects'],
     },
-    async (req, reply) => {
-      try {
-        const store = core.accessor.get(IProjectStoreService);
-        const projects = await store.list();
-        reply.send(okEnvelope({ projects: projects.map(toWireProjectSummary) }, req.id));
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
-    },
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const archived = req.query.archived ?? 'false';
+        const projects = (await store().list()).filter(
+          (meta) => archived === 'all' || (meta.archivedAt !== undefined) === (archived === 'true'),
+        );
+        return { projects: await Promise.all(projects.map((meta) => summaryOf(store(), meta, req))) };
+      }),
   );
-  app.get(
-    listProjectsRoute.path,
-    listProjectsRoute.options,
-    listProjectsRoute.handler as Parameters<ProjectsRouteHost['get']>[2],
-  );
+  app.get(listRoute.path, listRoute.options, listRoute.handler as Parameters<GetRouteHost['get']>[2]);
 
-  const createProjectRoute = defineRoute(
+  const createRoute = defineRoute(
     {
       method: 'POST',
       path: '/projects',
       body: createProjectRequestSchema,
       success: { data: projectDetailSchema },
       errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.WORKSPACE_NOT_FOUND]: {} },
-      description: 'Create a new Project',
+      description:
+        'Create a new Project with its default roles. locale selects the language of the default roles',
       tags: ['projects'],
     },
-    async (req, reply) => {
-      try {
-        const store = core.accessor.get(IProjectStoreService);
-        let workspaceId: string | undefined;
-        let workspacePath = req.body.workspace_path?.trim();
-        if (req.body.workspace_id !== undefined) {
-          const workspace = await core.accessor.get(IProjectService).get(req.body.workspace_id);
-          if (workspace === undefined) {
-            reply.send(
-              errEnvelope(
-                ErrorCode.WORKSPACE_NOT_FOUND,
-                `workspace ${req.body.workspace_id} does not exist`,
-                req.id,
-              ),
-            );
-            return;
-          }
-          workspaceId = workspace.id;
-          workspacePath = workspacePath && workspacePath.length > 0 ? workspacePath : workspace.root;
-        }
-        if (!workspacePath) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.VALIDATION_FAILED,
-              'Either workspace_id or workspace_path is required',
-              req.id,
-            ),
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const workspace =
+          req.body.workspace_id === undefined
+            ? undefined
+            : await requireWorkspace(core, req.body.workspace_id);
+        const workspacePath = req.body.workspace_path?.trim() || workspace?.root;
+        if (workspacePath === undefined) {
+          throw new Error2(
+            ErrorCodes.VALIDATION_FAILED,
+            'Either workspace_id or workspace_path is required',
           );
-          return;
         }
-        const created = await store.create({
+        const created = await store().create({
           name: req.body.name,
           description: req.body.description,
-          workspaceId,
+          workspaceId: workspace?.id,
           workspacePath,
           defaultThreadModel: req.body.default_thread_model,
           defaultThreadThinking: req.body.default_thread_thinking,
           maxConcurrentThreads: req.body.max_concurrent_threads,
+          coordinatorModel: req.body.coordinator_model,
+          coordinatorThinking: req.body.coordinator_thinking,
           instructions: req.body.instructions,
+          locale: req.body.locale,
         });
-        const snapshot = await store.getSnapshot(created.id);
-        if (snapshot === undefined) {
-          throw new Error2(ErrorCodes.INTERNAL, 'Failed to read newly created project');
-        }
-        reply.send(okEnvelope(toWireProjectDetail(snapshot), req.id));
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
-    },
+        return detailOf(store(), created.id, req);
+      }),
   );
-  app.post(
-    createProjectRoute.path,
-    createProjectRoute.options,
-    createProjectRoute.handler as Parameters<ProjectsRouteHost['post']>[2],
-  );
+  app.post(createRoute.path, createRoute.options, createRoute.handler as Parameters<PostRouteHost['post']>[2]);
 
-  const getProjectRoute = defineRoute(
+  const getRoute = defineRoute(
     {
       method: 'GET',
       path: '/projects/{project_id}',
       params: projectIdParamSchema,
       success: { data: projectDetailSchema },
-      errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.PROJECT_NOT_FOUND]: {} },
+      errors: projectErrors,
       description: 'Get full Project details including instructions, memory, files, outputs, and roles',
       tags: ['projects'],
     },
-    async (req, reply) => {
-      try {
-        const store = core.accessor.get(IProjectStoreService);
-        const snapshot = await store.getSnapshot(req.params.project_id);
-        if (snapshot === undefined) {
-          reply.send(errEnvelope(ErrorCode.PROJECT_NOT_FOUND, `Project "${req.params.project_id}" not found`, req.id));
-          return;
-        }
-        reply.send(okEnvelope(toWireProjectDetail(snapshot), req.id));
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
-    },
+    (req, reply) => answer(req, reply, () => detailOf(store(), req.params.project_id, req)),
   );
-  app.get(
-    getProjectRoute.path,
-    getProjectRoute.options,
-    getProjectRoute.handler as Parameters<ProjectsRouteHost['get']>[2],
-  );
+  app.get(getRoute.path, getRoute.options, getRoute.handler as Parameters<GetRouteHost['get']>[2]);
 
-  const updateProjectRoute = defineRoute(
+  const updateRoute = defineRoute(
     {
       method: 'PATCH',
       path: '/projects/{project_id}',
       params: projectIdParamSchema,
       body: updateProjectRequestSchema,
       success: { data: projectSummarySchema },
-      errors: {
-        [ErrorCode.VALIDATION_FAILED]: {},
-        [ErrorCode.PROJECT_NOT_FOUND]: {},
-        [ErrorCode.WORKSPACE_NOT_FOUND]: {},
-      },
-      description: 'Update Project metadata directly',
+      errors: { ...projectErrors, [ErrorCode.WORKSPACE_NOT_FOUND]: {}, [ErrorCode.SESSION_BUSY]: {} },
+      description:
+        'Update Project settings. Absent fields stay as they are and null clears a field. The main folder cannot change while a thread is working. archived hides the Project from the default list',
       tags: ['projects'],
     },
-    async (req, reply) => {
-      try {
-        const store = core.accessor.get(IProjectStoreService);
-        let workspacePath = req.body.workspace_path;
-        if (typeof req.body.workspace_id === 'string' && req.body.workspace_id.trim().length > 0) {
-          const workspace = await core.accessor.get(IProjectService).get(req.body.workspace_id);
-          if (workspace === undefined) {
-            reply.send(
-              errEnvelope(
-                ErrorCode.WORKSPACE_NOT_FOUND,
-                `workspace ${req.body.workspace_id} does not exist`,
-                req.id,
-              ),
-            );
-            return;
-          }
-          workspacePath = workspacePath ?? workspace.root;
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const { body } = req;
+        const project = await requireProject(store(), req.params.project_id);
+        const workspaceId = body.workspace_id?.trim() || undefined;
+        const workspace =
+          workspaceId === undefined ? undefined : await requireWorkspace(core, workspaceId);
+        const workspacePath = body.workspace_path ?? workspace?.root;
+        if (workspacePath !== undefined && workspacePath !== project.workspacePath) {
+          await assertNoWorkingThread(core, project.id);
         }
-        const updated = await store.update(req.params.project_id, {
-          name: req.body.name,
-          description: req.body.description,
-          workspaceId: req.body.workspace_id,
+        const updated = await store().update(project.id, {
+          name: body.name,
+          description: body.description,
+          workspaceId: body.workspace_id,
           workspacePath,
-          coordinatorSessionId: req.body.coordinator_session_id,
-          defaultThreadModel: req.body.default_thread_model,
-          defaultThreadThinking: req.body.default_thread_thinking,
-          maxConcurrentThreads: req.body.max_concurrent_threads,
+          coordinatorSessionId: body.coordinator_session_id,
+          defaultThreadModel: body.default_thread_model,
+          defaultThreadThinking: body.default_thread_thinking,
+          maxConcurrentThreads: body.max_concurrent_threads,
+          icon: body.icon,
+          color: body.color,
+          coordinatorModel: body.coordinator_model,
+          coordinatorThinking: body.coordinator_thinking,
+          continueAfterLimitReset: body.continue_after_limit_reset,
+          notifications: body.notifications,
+          worktree:
+            body.worktree === undefined
+              ? undefined
+              : withoutUndefined({
+                  mode: body.worktree.mode,
+                  dir: body.worktree.dir,
+                  reuse: body.worktree.reuse,
+                  maxSpares: body.worktree.max_spares,
+                  spareTtlDays: body.worktree.spare_ttl_days,
+                }),
+          archived: body.archived,
         });
-        reply.send(okEnvelope(toWireProjectSummary(updated), req.id));
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
-    },
+        return summaryOf(store(), updated, req);
+      }),
   );
-  app.patch(
-    updateProjectRoute.path,
-    updateProjectRoute.options,
-    updateProjectRoute.handler as Parameters<ProjectsRouteHost['patch']>[2],
-  );
+  app.patch(updateRoute.path, updateRoute.options, updateRoute.handler as Parameters<PatchRouteHost['patch']>[2]);
 
-  const deleteProjectRoute = defineRoute(
+  const deleteRoute = defineRoute(
     {
       method: 'DELETE',
       path: '/projects/{project_id}',
       params: projectIdParamSchema,
+      querystring: deleteProjectRequestSchema,
+      body: deleteProjectRequestSchema.nullish(),
       success: { data: deleteProjectResponseSchema },
-      errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.PROJECT_NOT_FOUND]: {} },
-      description: 'Delete a Project and its managed files',
+      errors: projectErrors,
+      description:
+        'Delete a Project and its managed files. The main folder, the coordinator session and the worktrees of its threads stay; "keep" is the only value of worktrees',
       tags: ['projects'],
     },
-    async (req, reply) => {
-      try {
-        const store = core.accessor.get(IProjectStoreService);
-        await store.delete(req.params.project_id);
-        reply.send(okEnvelope({ deleted: true as const, project_id: req.params.project_id }, req.id));
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
+        await store().delete(project.id);
+        return { deleted: true as const, project_id: project.id };
+      }),
+  );
+  app.delete(deleteRoute.path, deleteRoute.options, deleteRoute.handler as Parameters<DeleteRouteHost['delete']>[2]);
+
+  const usageRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/projects/{project_id}/usage',
+      params: projectIdParamSchema,
+      success: { data: projectUsageSchema },
+      errors: projectErrors,
+      description: 'Token usage of a Project in total, for the coordinator, for each thread and for each role',
+      tags: ['projects'],
     },
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
+        return toWireProjectUsage(await store().usage(project.id));
+      }),
   );
-  app.delete(
-    deleteProjectRoute.path,
-    deleteProjectRoute.options,
-    deleteProjectRoute.handler as Parameters<ProjectsRouteHost['delete']>[2],
-  );
+  app.get(usageRoute.path, usageRoute.options, usageRoute.handler as Parameters<GetRouteHost['get']>[2]);
+}
+
+function registerInstructionAndMemoryRoutes(app: ProjectsRouteHost, core: Scope): void {
+  const store = (): IProjectStoreService => core.accessor.get(IProjectStoreService);
 
   const putInstructionsRoute = defineRoute(
     {
@@ -319,27 +413,36 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
       params: projectIdParamSchema,
       body: updateProjectInstructionsRequestSchema,
       success: { data: updateProjectInstructionsResponseSchema },
-      errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.PROJECT_NOT_FOUND]: {} },
+      errors: projectErrors,
       description: 'Write Project instructions.md directly',
       tags: ['projects'],
     },
-    async (req, reply) => {
-      try {
-        const store = core.accessor.get(IProjectStoreService);
-        await store.writeInstructions(req.params.project_id, req.body.content);
-        reply.send(
-          okEnvelope({ project_id: req.params.project_id, content: req.body.content }, req.id),
-        );
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
+        await store().writeInstructions(project.id, req.body.content);
+        return { project_id: project.id, content: req.body.content };
+      }),
+  );
+  app.put(putInstructionsRoute.path, putInstructionsRoute.options, putInstructionsRoute.handler as Parameters<PutRouteHost['put']>[2]);
+
+  const listMemoryRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/projects/{project_id}/memory',
+      params: projectIdParamSchema,
+      success: { data: listProjectMemoryResponseSchema },
+      errors: projectErrors,
+      description: 'List the memory files of a Project',
+      tags: ['projects'],
     },
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
+        return { entries: (await store().listMemory(project.id)).map(toWireProjectMemory) };
+      }),
   );
-  app.put(
-    putInstructionsRoute.path,
-    putInstructionsRoute.options,
-    putInstructionsRoute.handler as Parameters<ProjectsRouteHost['put']>[2],
-  );
+  app.get(listMemoryRoute.path, listMemoryRoute.options, listMemoryRoute.handler as Parameters<GetRouteHost['get']>[2]);
 
   const getMemoryRoute = defineRoute(
     {
@@ -347,35 +450,23 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
       path: '/projects/{project_id}/memory/{file}',
       params: projectMemoryParamSchema,
       success: { data: getProjectMemoryResponseSchema },
-      errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.PROJECT_NOT_FOUND]: {} },
+      errors: projectErrors,
       description: 'Read a Project memory markdown file',
       tags: ['projects'],
     },
-    async (req, reply) => {
-      try {
-        const store = core.accessor.get(IProjectStoreService);
-        const mem = await store.readMemory(req.params.project_id, req.params.file);
-        reply.send(
-          okEnvelope(
-            {
-              file: mem.file,
-              content: mem.content,
-              is_index: mem.isIndex,
-              updated_at: new Date(mem.updatedAt).toISOString(),
-            },
-            req.id,
-          ),
-        );
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
-    },
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
+        const memory = await store().readMemory(project.id, req.params.file);
+        return {
+          file: memory.file,
+          content: memory.content,
+          is_index: memory.isIndex,
+          updated_at: new Date(memory.updatedAt).toISOString(),
+        };
+      }),
   );
-  app.get(
-    getMemoryRoute.path,
-    getMemoryRoute.options,
-    getMemoryRoute.handler as Parameters<ProjectsRouteHost['get']>[2],
-  );
+  app.get(getMemoryRoute.path, getMemoryRoute.options, getMemoryRoute.handler as Parameters<GetRouteHost['get']>[2]);
 
   const putMemoryRoute = defineRoute(
     {
@@ -384,29 +475,19 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
       params: projectMemoryParamSchema,
       body: putProjectMemoryRequestSchema,
       success: { data: projectMemoryEntrySchema },
-      errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.PROJECT_NOT_FOUND]: {} },
+      errors: projectErrors,
       description: 'Write or create a Project memory markdown file',
       tags: ['projects'],
     },
-    async (req, reply) => {
-      try {
-        const store = core.accessor.get(IProjectStoreService);
-        const entry = await store.writeMemory(
-          req.params.project_id,
-          req.params.file,
-          req.body.content,
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
+        return toWireProjectMemory(
+          await store().writeMemory(project.id, req.params.file, req.body.content),
         );
-        reply.send(okEnvelope(toWireProjectMemory(entry), req.id));
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
-    },
+      }),
   );
-  app.put(
-    putMemoryRoute.path,
-    putMemoryRoute.options,
-    putMemoryRoute.handler as Parameters<ProjectsRouteHost['put']>[2],
-  );
+  app.put(putMemoryRoute.path, putMemoryRoute.options, putMemoryRoute.handler as Parameters<PutRouteHost['put']>[2]);
 
   const deleteMemoryRoute = defineRoute(
     {
@@ -414,71 +495,65 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
       path: '/projects/{project_id}/memory/{file}',
       params: projectMemoryParamSchema,
       success: { data: deleteProjectMemoryResponseSchema },
-      errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.PROJECT_NOT_FOUND]: {} },
+      errors: projectErrors,
       description: 'Delete a Project topic memory file (MEMORY.md is protected)',
       tags: ['projects'],
     },
-    async (req, reply) => {
-      try {
-        const store = core.accessor.get(IProjectStoreService);
-        await store.deleteMemory(req.params.project_id, req.params.file);
-        reply.send(okEnvelope({ deleted: true as const, file: req.params.file }, req.id));
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
-    },
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
+        await store().deleteMemory(project.id, req.params.file);
+        return { deleted: true as const, file: req.params.file };
+      }),
   );
-  app.delete(
-    deleteMemoryRoute.path,
-    deleteMemoryRoute.options,
-    deleteMemoryRoute.handler as Parameters<ProjectsRouteHost['delete']>[2],
-  );
+  app.delete(deleteMemoryRoute.path, deleteMemoryRoute.options, deleteMemoryRoute.handler as Parameters<DeleteRouteHost['delete']>[2]);
+}
 
-  const getRoleRoute = defineRoute(
+function registerRoleRoutes(app: ProjectsRouteHost, core: Scope): void {
+  const store = (): IProjectStoreService => core.accessor.get(IProjectStoreService);
+  const roleErrors = { ...projectErrors, [ErrorCode.PROJECT_ROLE_NOT_FOUND]: {} } as const;
+
+  const getRoute = defineRoute(
     {
       method: 'GET',
       path: '/projects/{project_id}/roles/{role}',
       params: projectRoleParamSchema,
       success: { data: projectRoleSchema },
-      errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.PROJECT_NOT_FOUND]: {} },
-      description: 'Read a Project custom role preset',
+      errors: roleErrors,
+      description: 'Read a role of a Project by its id',
       tags: ['projects'],
     },
-    async (req, reply) => {
-      try {
-        const store = core.accessor.get(IProjectStoreService);
-        const role = await store.readRole(req.params.project_id, req.params.role);
-        if (role === undefined) {
-          reply.send(errEnvelope(ErrorCode.PROJECT_NOT_FOUND, `Role "${req.params.role}" not found`, req.id));
-          return;
-        }
-        reply.send(okEnvelope(toWireProjectRole(role), req.id));
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
-    },
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
+        return toWireProjectRole(await requireRole(store(), project.id, req.params.role));
+      }),
   );
-  app.get(
-    getRoleRoute.path,
-    getRoleRoute.options,
-    getRoleRoute.handler as Parameters<ProjectsRouteHost['get']>[2],
-  );
+  app.get(getRoute.path, getRoute.options, getRoute.handler as Parameters<GetRouteHost['get']>[2]);
 
-  const putRoleRoute = defineRoute(
+  const putRoute = defineRoute(
     {
       method: 'PUT',
       path: '/projects/{project_id}/roles/{role}',
       params: projectRoleParamSchema,
       body: putProjectRoleRequestSchema,
-      success: { data: projectRoleSchema },
-      errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.PROJECT_NOT_FOUND]: {} },
-      description: 'Create or update a Project custom role preset',
+      success: { data: putProjectRoleResponseSchema },
+      errors: roleErrors,
+      description:
+        'Change the role with this id, or create one when role is "new". Absent fields stay as they are and an empty string clears a field. changes lists what differs from before',
       tags: ['projects'],
     },
-    async (req, reply) => {
-      try {
-        const store = core.accessor.get(IProjectStoreService);
-        const saved = await store.writeRole(req.params.project_id, req.params.role, {
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
+        const roleId =
+          req.params.role === NEW_ROLE
+            ? undefined
+            : (await requireRole(store(), project.id, req.params.role)).id;
+        const saved = await store().writeRole(project.id, roleId, {
+          name: req.body.name,
+          icon: req.body.icon,
+          color: req.body.color,
           description: req.body.description,
           whenToUse: req.body.when_to_use,
           tools: req.body.tools,
@@ -488,295 +563,288 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
           prompt: req.body.prompt,
           raw: req.body.raw,
         });
-        reply.send(okEnvelope(toWireProjectRole(saved.role), req.id));
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
-    },
+        return {
+          role: toWireProjectRole(saved.role),
+          created: saved.created,
+          changes: saved.changes.map(toWireRoleFieldChange),
+        };
+      }),
   );
-  app.put(
-    putRoleRoute.path,
-    putRoleRoute.options,
-    putRoleRoute.handler as Parameters<ProjectsRouteHost['put']>[2],
-  );
+  app.put(putRoute.path, putRoute.options, putRoute.handler as Parameters<PutRouteHost['put']>[2]);
 
-  const deleteRoleRoute = defineRoute(
+  const deleteRoute = defineRoute(
     {
       method: 'DELETE',
       path: '/projects/{project_id}/roles/{role}',
       params: projectRoleParamSchema,
       success: { data: deleteProjectRoleResponseSchema },
-      errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.PROJECT_NOT_FOUND]: {} },
-      description: 'Delete a Project custom role preset',
+      errors: roleErrors,
+      description: 'Delete a role of a Project by its id',
       tags: ['projects'],
     },
-    async (req, reply) => {
-      try {
-        const store = core.accessor.get(IProjectStoreService);
-        await store.deleteRole(req.params.project_id, req.params.role);
-        reply.send(okEnvelope({ deleted: true as const, role: req.params.role }, req.id));
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
-    },
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
+        const role = await requireRole(store(), project.id, req.params.role);
+        await store().deleteRole(project.id, role.id);
+        return { deleted: true as const, role: role.id };
+      }),
   );
-  app.delete(
-    deleteRoleRoute.path,
-    deleteRoleRoute.options,
-    deleteRoleRoute.handler as Parameters<ProjectsRouteHost['delete']>[2],
-  );
+  app.delete(deleteRoute.path, deleteRoute.options, deleteRoute.handler as Parameters<DeleteRouteHost['delete']>[2]);
+}
 
-  const addFileRoute = defineRoute(
+function registerFileRoutes(app: ProjectsRouteHost, core: Scope): void {
+  const store = (): IProjectStoreService => core.accessor.get(IProjectStoreService);
+
+  const addRoute = defineRoute(
     {
       method: 'POST',
       path: '/projects/{project_id}/files',
       params: projectIdParamSchema,
       success: { data: projectFileSchema },
       consumes: ['multipart/form-data', 'application/json'],
-      errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.PROJECT_NOT_FOUND]: {} },
-      description: 'Pin a file path, link, or inline text snippet to Project shared context',
+      errors: projectErrors,
+      description:
+        'Add to the files of a Project: a file or folder on this computer by path, a link, or a text snippet as JSON, or an uploaded file as multipart, which is stored unchanged',
+      tags: ['projects'],
+    },
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
+        const request = req as unknown as MultipartRequestLike;
+        const entry =
+          request.isMultipart?.() === true
+            ? await addUpload(store(), project.id, request)
+            : await addReference(store(), project.id, parseAddFileRequest(request.body));
+        return toWireProjectFile(entry);
+      }),
+  );
+  app.post(addRoute.path, addRoute.options, addRoute.handler as Parameters<PostRouteHost['post']>[2]);
+
+  const searchRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/projects/{project_id}/files::search',
+      params: projectIdParamSchema,
+      querystring: searchProjectFilesQuerySchema,
+      success: { data: searchProjectFilesResponseSchema },
+      errors: projectErrors,
+      description:
+        'Find files and folders of a Project by name, looking up to six levels into its folders. path is set for items inside a folder',
+      tags: ['projects'],
+    },
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
+        const hits = await searchProjectFiles(
+          store(),
+          project,
+          req.query.q,
+          req.query.limit ?? DEFAULT_SEARCH_LIMIT,
+        );
+        return {
+          items: hits.map((hit) => ({
+            file_id: hit.fileId,
+            path: hit.path,
+            name: hit.name,
+            is_directory: hit.isDirectory,
+            size: hit.size,
+            updated_at: new Date(hit.updatedAt).toISOString(),
+          })),
+        };
+      }),
+  );
+  app.get(searchRoute.path, searchRoute.options, searchRoute.handler as Parameters<GetRouteHost['get']>[2]);
+
+  const updateRoute = defineRoute(
+    {
+      method: 'PATCH',
+      path: '/projects/{project_id}/files/{file_id}',
+      params: projectFileParamSchema,
+      body: updateProjectFileRequestSchema,
+      success: { data: projectFileSchema },
+      errors: fileErrors,
+      description: 'Point a file or folder of a Project at a new path, rename it or change its note',
+      tags: ['projects'],
+    },
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const { path, name, note } = req.body;
+        const project = await requireProject(store(), req.params.project_id);
+        let entry = requireProjectFile(project, req.params.file_id);
+        if (path !== undefined) entry = await store().relocateFile(project.id, entry.id, path);
+        if (name !== undefined || note !== undefined) {
+          entry = await store().updateFile(project.id, entry.id, { name, note });
+        }
+        return toWireProjectFile(entry);
+      }),
+  );
+  app.patch(updateRoute.path, updateRoute.options, updateRoute.handler as Parameters<PatchRouteHost['patch']>[2]);
+
+  const entriesRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/projects/{project_id}/files/{file_id}/entries',
+      params: projectFileParamSchema,
+      querystring: listProjectFileEntriesQuerySchema,
+      success: { data: listProjectFileEntriesResponseSchema },
+      errors: { ...fileErrors, [ErrorCode.FS_PATH_ESCAPES_SESSION]: {} },
+      description:
+        'List what a folder of a Project holds, folders first. path is relative to that folder and may not leave it',
+      tags: ['projects'],
+    },
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
+        const folder = requireProjectFolder(project, req.params.file_id);
+        const path = folderSubPath(req.query.path);
+        const entries = await store().listFileEntries(project.id, folder.id, path);
+        return {
+          file_id: folder.id,
+          path: path ?? '',
+          entries: sortFolderEntries(entries).map(toWireProjectFolderEntry),
+        };
+      }),
+  );
+  app.get(entriesRoute.path, entriesRoute.options, entriesRoute.handler as Parameters<GetRouteHost['get']>[2]);
+
+  const contentRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/projects/{project_id}/files/{file_id}/content',
+      params: projectFileParamSchema,
+      querystring: projectFileContentQuerySchema,
+      rawResponse: {
+        200: { type: 'string', format: 'binary' },
+        304: { type: 'null', description: 'The content still matches If-None-Match' },
+        ...contentErrorResponses,
+      },
+      rawErrorStatus: true,
+      description:
+        'Read the raw content of a Project file or output file. path selects a file inside a folder and may not leave it; head returns only the first bytes. The ETag changes with the content. Errors carry the usual envelope with the HTTP status their code starts with',
       tags: ['projects'],
     },
     async (req, reply) => {
       try {
-        const store = core.accessor.get(IProjectStoreService);
-        const fastifyReq = req as unknown as MultipartRequestLike;
-        if (fastifyReq.isMultipart?.() === true && fastifyReq.file !== undefined) {
-          const part = await fastifyReq.file();
-          if (part === undefined) {
-            reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, 'missing `file` field', req.id));
-            return;
-          }
-          const bytes = await streamToBuffer(part.file);
-          const nameOverride = readMultipartField(part.fields['name']);
-          const note = readMultipartField(part.fields['note']);
-          const entry = await store.addContextItem(req.params.project_id, {
-            kind: 'text',
-            name: nameOverride ?? part.filename,
-            content: bytes.toString('utf8'),
-            note,
-          });
-          reply.send(okEnvelope(toWireProjectFile(entry), req.id));
-          return;
+        const project = await requireProject(store(), req.params.project_id);
+        const content = await openProjectFileContent(store(), project, req.params.file_id, req.query);
+        const raw = reply as unknown as StreamReplyLike;
+        raw.header('etag', content.etag).header('cache-control', 'private, no-cache');
+        if (matchesEtag(req.headers['if-none-match'], content.etag)) {
+          await content.discard();
+          return raw.code(304).send() as void;
         }
-
-        const parsed = addProjectFileJsonRequestSchema.safeParse(fastifyReq.body);
-        if (!parsed.success) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.VALIDATION_FAILED,
-              parsed.error.issues[0]?.message ?? 'Invalid project file request',
-              req.id,
-            ),
-          );
-          return;
+        if (ACTIVE_CONTENT_TYPES.test(content.mimeType)) {
+          raw.header('content-security-policy', SANDBOXED_CONTENT_POLICY);
         }
-        let entry: ProjectFileEntry;
-        switch (parsed.data.kind) {
-          case 'file':
-          case 'workspace':
-            entry = await store.addContextItem(req.params.project_id, {
-              kind: 'file',
-              path: parsed.data.path,
-              name: parsed.data.name,
-              note: parsed.data.note,
-            });
-            break;
-          case 'folder':
-            entry = await store.addContextItem(req.params.project_id, {
-              kind: 'folder',
-              path: parsed.data.path,
-              name: parsed.data.name,
-              note: parsed.data.note,
-            });
-            break;
-          case 'link':
-            entry = await store.addContextItem(req.params.project_id, {
-              kind: 'link',
-              path: parsed.data.url,
-              name: parsed.data.name,
-              note: parsed.data.note,
-            });
-            break;
-          case 'text':
-            entry = await store.addContextItem(req.params.project_id, {
-              kind: 'text',
-              content: parsed.data.content,
-              name: parsed.data.name,
-              note: parsed.data.note,
-            });
-            break;
-          case 'uploaded':
-            entry = await store.addContextItem(req.params.project_id, {
-              kind: 'text',
-              name: parsed.data.name,
-              content: parsed.data.content,
-              note: parsed.data.note,
-            });
-            break;
-        }
-        reply.send(okEnvelope(toWireProjectFile(entry), req.id));
+        raw
+          .type(content.mimeType)
+          .header('content-length', content.size)
+          .header('content-disposition', buildContentDisposition(content.name, content.mimeType));
+        return raw.send(content.body()) as void;
       } catch (error) {
-        sendProjectError(reply, req.id, error);
+        sendMappedError(rawErrorReply(reply), req, error);
       }
     },
   );
-  app.post(
-    addFileRoute.path,
-    addFileRoute.options,
-    addFileRoute.handler as Parameters<ProjectsRouteHost['post']>[2],
-  );
+  app.get(contentRoute.path, contentRoute.options, contentRoute.handler as Parameters<GetRouteHost['get']>[2]);
 
-  const checkFileAccessRoute = defineRoute(
+  const deleteRoute = defineRoute(
+    {
+      method: 'DELETE',
+      path: '/projects/{project_id}/files/{file_id}',
+      params: projectFileParamSchema,
+      success: { data: deleteProjectFileResponseSchema },
+      errors: fileErrors,
+      description: 'Delete an uploaded or output file, or unlink a file, folder or link from a Project',
+      tags: ['projects'],
+    },
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
+        const fileId = req.params.file_id;
+        if (!fileId.startsWith(OUTPUT_FILE_ID_PREFIX)) requireProjectFile(project, fileId);
+        await store().deleteFile(project.id, fileId);
+        return { deleted: true as const, file_id: fileId };
+      }),
+  );
+  app.delete(deleteRoute.path, deleteRoute.options, deleteRoute.handler as Parameters<DeleteRouteHost['delete']>[2]);
+}
+
+function registerAccessRoutes(app: ProjectsRouteHost, core: Scope): void {
+  const store = (): IProjectStoreService => core.accessor.get(IProjectStoreService);
+
+  const checkRoute = defineRoute(
     {
       method: 'POST',
       path: '/projects/{project_id}/access/check',
       params: projectIdParamSchema,
       body: checkProjectPathAccessRequestSchema,
       success: { data: checkProjectPathAccessResponseSchema },
-      errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.PROJECT_NOT_FOUND]: {} },
+      errors: projectErrors,
       description: 'Inspect whether a local file path is readable and authorized for this Project',
       tags: ['projects'],
     },
-    async (req, reply) => {
-      try {
-        const store = core.accessor.get(IProjectStoreService);
-        const project = await store.get(req.params.project_id);
-        if (project === undefined) {
-          reply.send(
-            errEnvelope(ErrorCode.PROJECT_NOT_FOUND, `Project "${req.params.project_id}" not found`, req.id),
-          );
-          return;
-        }
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
         const workspace =
-          project.workspaceId !== undefined
-            ? await core.accessor.get(IProjectService).get(project.workspaceId)
-            : undefined;
-        const inspection = await store.inspectPathAccess(
+          project.workspaceId === undefined
+            ? undefined
+            : await core.accessor.get(IProjectService).get(project.workspaceId);
+        const inspection = await store().inspectPathAccess(
           project.id,
           req.body.path,
           workspace?.additionalDirs,
         );
-        reply.send(
-          okEnvelope(
-            {
-              status: inspection.status,
-              resolved_path: inspection.path,
-            },
-            req.id,
-          ),
-        );
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
-    },
+        return { status: inspection.status, resolved_path: inspection.path };
+      }),
   );
-  app.post(
-    checkFileAccessRoute.path,
-    checkFileAccessRoute.options,
-    checkFileAccessRoute.handler as Parameters<ProjectsRouteHost['post']>[2],
-  );
+  app.post(checkRoute.path, checkRoute.options, checkRoute.handler as Parameters<PostRouteHost['post']>[2]);
 
-  const grantFileAccessRoute = defineRoute(
+  const grantRoute = defineRoute(
     {
       method: 'POST',
       path: '/projects/{project_id}/access/grant',
       params: projectIdParamSchema,
       body: grantProjectPathAccessRequestSchema,
       success: { data: projectSummarySchema },
-      errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.PROJECT_NOT_FOUND]: {} },
+      errors: projectErrors,
       description: 'Grant read access to an external local file path for this Project',
       tags: ['projects'],
     },
-    async (req, reply) => {
-      try {
-        const store = core.accessor.get(IProjectStoreService);
-        const updated = await store.grantPathAccess(req.params.project_id, req.body.path);
-        reply.send(okEnvelope(toWireProjectSummary(updated), req.id));
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
-    },
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
+        return summaryOf(store(), await store().grantPathAccess(project.id, req.body.path), req);
+      }),
   );
-  app.post(
-    grantFileAccessRoute.path,
-    grantFileAccessRoute.options,
-    grantFileAccessRoute.handler as Parameters<ProjectsRouteHost['post']>[2],
-  );
+  app.post(grantRoute.path, grantRoute.options, grantRoute.handler as Parameters<PostRouteHost['post']>[2]);
 
-  const getFileContentRoute = defineRoute(
+  const revokeRoute = defineRoute(
     {
-      method: 'GET',
-      path: '/projects/{project_id}/files/{file_id}/content',
-      params: projectFileParamSchema,
-      rawResponse: {
-        200: { type: 'string', format: 'binary' },
-      },
-      errors: { [ErrorCode.FILE_NOT_FOUND]: {} },
-      description: 'Read raw content of a Project reference file or output file for preview',
+      method: 'POST',
+      path: '/projects/{project_id}/access/revoke',
+      params: projectIdParamSchema,
+      body: revokeProjectPathAccessRequestSchema,
+      success: { data: projectSummarySchema },
+      errors: projectErrors,
+      description: 'Take back read access to a path granted to this Project',
       tags: ['projects'],
     },
-    async (req, reply) => {
-      try {
-        const store = core.accessor.get(IProjectStoreService);
-        const decodedId = decodeURIComponent(req.params.file_id);
-        const resolved = await store.resolveFileContent(req.params.project_id, decodedId);
-        if (resolved === undefined) {
-          reply.send(errEnvelope(ErrorCode.FILE_NOT_FOUND, `Project file "${decodedId}" not found`, req.id));
-          return;
-        }
-        const streamReply = reply as unknown as StreamReplyLike;
-        streamReply
-          .type(resolved.mimeType)
-          .header('content-length', resolved.size)
-          .header('content-disposition', buildContentDisposition(resolved.name, resolved.mimeType));
-        if (resolved.textContent !== undefined) {
-          return streamReply.send(Buffer.from(resolved.textContent, 'utf8')) as unknown as void;
-        }
-        if (resolved.absolutePath === undefined) {
-          reply.send(errEnvelope(ErrorCode.FILE_NOT_FOUND, `Project file "${decodedId}" not found`, req.id));
-          return;
-        }
-        return streamReply.send(createReadStream(resolved.absolutePath)) as unknown as void;
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
-    },
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
+        return summaryOf(store(), await store().revokeAuthorizedPath(project.id, req.body.path), req);
+      }),
   );
-  app.get(
-    getFileContentRoute.path,
-    getFileContentRoute.options,
-    getFileContentRoute.handler as Parameters<ProjectsRouteHost['get']>[2],
-  );
+  app.post(revokeRoute.path, revokeRoute.options, revokeRoute.handler as Parameters<PostRouteHost['post']>[2]);
+}
 
-  const deleteFileRoute = defineRoute(
-    {
-      method: 'DELETE',
-      path: '/projects/{project_id}/files/{file_id}',
-      params: projectFileParamSchema,
-      success: { data: deleteProjectFileResponseSchema },
-      errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.PROJECT_NOT_FOUND]: {} },
-      description: 'Delete an uploaded file, output file, or unlink a workspace reference',
-      tags: ['projects'],
-    },
-    async (req, reply) => {
-      try {
-        const store = core.accessor.get(IProjectStoreService);
-        const decodedId = decodeURIComponent(req.params.file_id);
-        await store.deleteFile(req.params.project_id, decodedId);
-        reply.send(okEnvelope({ deleted: true as const, file_id: decodedId }, req.id));
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
-    },
-  );
-  app.delete(
-    deleteFileRoute.path,
-    deleteFileRoute.options,
-    deleteFileRoute.handler as Parameters<ProjectsRouteHost['delete']>[2],
-  );
+function registerProjectSessionRoutes(app: ProjectsRouteHost, core: Scope): void {
+  const store = (): IProjectStoreService => core.accessor.get(IProjectStoreService);
 
-  const createProjectSessionRoute = defineRoute(
+  const createRoute = defineRoute(
     {
       method: 'POST',
       path: '/projects/{project_id}/sessions',
@@ -784,225 +852,139 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
       body: createProjectSessionRequestSchema,
       success: { data: projectSessionActionResponseSchema },
       errors: {
-        [ErrorCode.VALIDATION_FAILED]: {},
-        [ErrorCode.PROJECT_NOT_FOUND]: {},
+        ...projectErrors,
         [ErrorCode.WORKSPACE_NOT_FOUND]: {},
+        [ErrorCode.AUTH_MODEL_NOT_RESOLVED]: {},
       },
-      description: 'Create a new Coordinator session linked to this Project',
+      description:
+        "Create a new Coordinator session linked to this Project, with the Project's coordinator model and thinking level and a short welcome",
       tags: ['projects'],
     },
-    async (req, reply) => {
-      try {
-        const store = core.accessor.get(IProjectStoreService);
-        const project = await store.get(req.params.project_id);
-        if (project === undefined) {
-          reply.send(errEnvelope(ErrorCode.PROJECT_NOT_FOUND, `Project "${req.params.project_id}" not found`, req.id));
-          return;
-        }
-        const registry = core.accessor.get(IProjectService);
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
         const requestedWorkspaceId = req.body.workspace_id?.trim() || undefined;
-        let effectiveWorkspaceId = requestedWorkspaceId ?? project.workspaceId;
-        const resolvedWorkspace =
-          effectiveWorkspaceId !== undefined ? await registry.get(effectiveWorkspaceId) : undefined;
-        if (requestedWorkspaceId !== undefined && resolvedWorkspace === undefined) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.WORKSPACE_NOT_FOUND,
-              `workspace ${requestedWorkspaceId} does not exist`,
-              req.id,
-            ),
-          );
-          return;
-        }
-        if (resolvedWorkspace === undefined) {
-          effectiveWorkspaceId = undefined;
-        } else {
-          await registry.touch(resolvedWorkspace.id);
-        }
+        const registry = core.accessor.get(IProjectService);
+        const workspace =
+          requestedWorkspaceId === undefined
+            ? project.workspaceId === undefined
+              ? undefined
+              : await registry.get(project.workspaceId)
+            : await requireWorkspace(core, requestedWorkspaceId);
+        if (workspace !== undefined) await registry.touch(workspace.id);
         const workDir =
-          req.body.workspace_root?.trim() || resolvedWorkspace?.root || project.workspacePath?.trim();
+          req.body.workspace_root?.trim() || workspace?.root || project.workspacePath?.trim();
         if (!workDir) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.VALIDATION_FAILED,
-              'Project requires a local workspace directory before starting a session',
-              req.id,
-            ),
+          throw new Error2(
+            ErrorCodes.VALIDATION_FAILED,
+            'Project requires a local workspace directory before starting a session',
           );
-          return;
         }
-        const clientKind = requestClientKind(core, req);
-        const mainAgentBinding = await creationMainAgentBinding(core, {});
         const handle = await core.accessor.get(ISessionManager).create({
-          workspaceId: effectiveWorkspaceId,
+          workspaceId: workspace?.id,
           workDir,
           environmentId: LOCAL_ENVIRONMENT_ID,
-          mainAgentBinding,
+          mainAgentBinding: await creationMainAgentBinding(core, {
+            model: project.coordinatorModel,
+            thinking: project.coordinatorThinking,
+          }),
           kimiProjectId: project.id,
           ensureMainAgent: true,
-          clientKind,
+          clientKind: requestClientKind(core, req),
         });
-        const title = req.body.title ?? project.name;
         await handle.accessor.get(ISessionMetadata).update(
-          { title, titleKind: 'custom' },
+          { title: req.body.title ?? project.name, titleKind: 'custom' },
           { touchUpdatedAt: false },
         );
         await handle.accessor.get(ISessionProjectService).seedCoordinatorOpeningMessage({
           locale: req.body.locale,
         });
 
-        const shouldSetPrimary =
+        const primary =
           req.body.set_as_primary !== false || project.coordinatorSessionId === undefined;
-        const updatedProject = shouldSetPrimary
-          ? await store.update(project.id, { coordinatorSessionId: handle.id })
+        const updated = primary
+          ? await store().update(project.id, { coordinatorSessionId: handle.id })
           : project;
-
-        const meta = await handle.accessor.get(ISessionMetadata).read();
-        const { workspaceId } = handle.accessor.get(ISessionContext);
-        const workspaceRoot = await workspaceRootOf(core, workspaceId);
-        const session = toWireSession(
-          { ...meta, projectId: workspaceId, workspaceRoot },
-          handle.accessor.get(ISessionMetadata).effectiveCwd,
-          resolveSessionFacts(core, meta.id),
-        );
+        const session = await sessionOf(core, handle);
         core.accessor.get(IEventService).publish(
           new SessionCreated({ payload: { agentId: 'main', sessionId: session.id, session } }),
         );
-        reply.send(
-          okEnvelope({ project: toWireProjectSummary(updatedProject), session }, req.id),
-        );
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
-    },
+        return { project: await summaryOf(store(), updated, req), session };
+      }),
   );
-  app.post(
-    createProjectSessionRoute.path,
-    createProjectSessionRoute.options,
-    createProjectSessionRoute.handler as Parameters<ProjectsRouteHost['post']>[2],
-  );
+  app.post(createRoute.path, createRoute.options, createRoute.handler as Parameters<PostRouteHost['post']>[2]);
 
-  const attachProjectSessionRoute = defineRoute(
+  const attachRoute = defineRoute(
     {
       method: 'POST',
-      path: '/projects/{project_id}/sessions:attach',
+      path: '/projects/{project_id}/sessions::attach',
       params: projectIdParamSchema,
       body: attachProjectSessionRequestSchema,
       success: { data: projectSessionActionResponseSchema },
-      errors: {
-        [ErrorCode.VALIDATION_FAILED]: {},
-        [ErrorCode.PROJECT_NOT_FOUND]: {},
-        [ErrorCode.SESSION_NOT_FOUND]: {},
-      },
+      errors: { ...projectErrors, [ErrorCode.SESSION_NOT_FOUND]: {}, ...sessionConflictErrors },
       description: 'Attach an existing session into this Project',
       tags: ['projects'],
     },
-    async (req, reply) => {
-      try {
-        const store = core.accessor.get(IProjectStoreService);
-        const project = await store.get(req.params.project_id);
-        if (project === undefined) {
-          reply.send(errEnvelope(ErrorCode.PROJECT_NOT_FOUND, `Project "${req.params.project_id}" not found`, req.id));
-          return;
-        }
-        const handle = await resumeSessionById(core.accessor, req.body.session_id);
-        if (handle === undefined) {
-          reply.send(errEnvelope(ErrorCode.SESSION_NOT_FOUND, `session ${req.body.session_id} does not exist`, req.id));
-          return;
-        }
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
+        const handle = await requireSession(core, req.body.session_id);
         await handle.accessor.get(ISessionProjectService).bindProject(project.id);
-        const shouldSetPrimary =
-          req.body.set_as_primary === true || project.coordinatorSessionId === undefined;
-        const updatedProject = shouldSetPrimary
-          ? await store.update(project.id, { coordinatorSessionId: handle.id })
+        const primary = req.body.set_as_primary === true || project.coordinatorSessionId === undefined;
+        const updated = primary
+          ? await store().update(project.id, { coordinatorSessionId: handle.id })
           : project;
-        const meta = await handle.accessor.get(ISessionMetadata).read();
-        const { workspaceId } = handle.accessor.get(ISessionContext);
-        const workspaceRoot = await workspaceRootOf(core, workspaceId);
-        const session = toWireSession(
-          { ...meta, projectId: workspaceId, workspaceRoot },
-          handle.accessor.get(ISessionMetadata).effectiveCwd,
-          resolveSessionFacts(core, meta.id),
-        );
-        reply.send(
-          okEnvelope({ project: toWireProjectSummary(updatedProject), session }, req.id),
-        );
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
-    },
+        return {
+          project: await summaryOf(store(), updated, req),
+          session: await sessionOf(core, handle),
+        };
+      }),
   );
-  app.post(
-    attachProjectSessionRoute.path,
-    attachProjectSessionRoute.options,
-    attachProjectSessionRoute.handler as Parameters<ProjectsRouteHost['post']>[2],
-  );
+  app.post(attachRoute.path, attachRoute.options, attachRoute.handler as Parameters<PostRouteHost['post']>[2]);
+}
 
-  const listThreadsRoute = defineRoute(
+function registerThreadRoutes(app: ProjectsRouteHost, core: Scope): void {
+  const listRoute = defineRoute(
     {
       method: 'GET',
       path: '/sessions/{session_id}/threads',
       params: sessionThreadsParamSchema,
       success: { data: listSessionThreadsResponseSchema },
-      errors: { [ErrorCode.SESSION_NOT_FOUND]: {} },
-      description: 'List all Project Threads in a session',
+      errors: sessionErrors,
+      description:
+        'List all Project Threads in a session, the messages waiting for an agent, and the threads that work in the main folder now',
       tags: ['projects'],
     },
-    async (req, reply) => {
-      try {
-        const session = await resumeSessionById(core.accessor, req.params.session_id);
-        if (session === undefined) {
-          reply.send(errEnvelope(ErrorCode.SESSION_NOT_FOUND, `session ${req.params.session_id} does not exist`, req.id));
-          return;
-        }
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const session = await requireSession(core, req.params.session_id);
         const threads = await session.accessor.get(ISessionThreadsService).list();
-        let pendingMessages: PendingProjectMessage[] = [];
-        try {
-          pendingMessages = session.accessor
-            .get(ISessionMessagingService)
-            .listPendingMessages()
-            .map(toWirePendingProjectMessage);
-        } catch {
-        }
-        reply.send(
-          okEnvelope(
-            {
-              session_id: req.params.session_id,
-              threads: threads.map(toWireProjectThread),
-              pending_messages: pendingMessages,
-            },
-            req.id,
-          ),
-        );
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
-    },
+        const pending = session.accessor.get(ISessionMessagingService).listPendingMessages();
+        return {
+          session_id: req.params.session_id,
+          threads: threads.map(toWireProjectThread),
+          pending_messages: pending.map(toWirePendingProjectMessage),
+          main_folder_users: await mainFolderUsers(core, session.id, req),
+        };
+      }),
   );
-  app.get(
-    listThreadsRoute.path,
-    listThreadsRoute.options,
-    listThreadsRoute.handler as Parameters<ProjectsRouteHost['get']>[2],
-  );
+  app.get(listRoute.path, listRoute.options, listRoute.handler as Parameters<GetRouteHost['get']>[2]);
 
-  const createThreadRoute = defineRoute(
+  const createRoute = defineRoute(
     {
       method: 'POST',
       path: '/sessions/{session_id}/threads',
       params: sessionThreadsParamSchema,
       body: createSessionThreadRequestSchema,
       success: { data: projectThreadSchema },
-      errors: { [ErrorCode.SESSION_NOT_FOUND]: {}, [ErrorCode.VALIDATION_FAILED]: {} },
-      description: 'Create and optionally start a Project Thread in a session',
+      errors: sessionErrors,
+      description:
+        'Create and optionally start a Project Thread in a session. worktree asks for a worktree of its own; base, branch and include_uncommitted say how that worktree starts',
       tags: ['projects'],
     },
-    async (req, reply) => {
-      try {
-        const session = await resumeSessionById(core.accessor, req.params.session_id);
-        if (session === undefined) {
-          reply.send(errEnvelope(ErrorCode.SESSION_NOT_FOUND, `session ${req.params.session_id} does not exist`, req.id));
-          return;
-        }
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const session = await requireSession(core, req.params.session_id);
         const created = await session.accessor.get(ISessionThreadsService).create({
           title: req.body.title,
           brief: req.body.brief,
@@ -1013,271 +995,367 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
           readOnly: req.body.read_only,
           disallowedTools: req.body.disallowed_tools,
           autoStart: req.body.auto_start,
+          worktree: req.body.worktree,
+          base: req.body.base,
+          branch: req.body.branch,
+          includeUncommitted: req.body.include_uncommitted,
         });
-        reply.send(okEnvelope(toWireProjectThread(created), req.id));
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
-    },
+        return toWireProjectThread(created);
+      }),
   );
-  app.post(
-    createThreadRoute.path,
-    createThreadRoute.options,
-    createThreadRoute.handler as Parameters<ProjectsRouteHost['post']>[2],
-  );
+  app.post(createRoute.path, createRoute.options, createRoute.handler as Parameters<PostRouteHost['post']>[2]);
 
-  const updateThreadRoute = defineRoute(
+  const continueRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/sessions/{session_id}/threads::continue',
+      params: sessionThreadsParamSchema,
+      body: continueSessionThreadsRequestSchema,
+      success: { data: continueSessionThreadsResponseSchema },
+      errors: threadErrors,
+      description: 'Continue interrupted Project Threads: those in thread_ids, or all of them without it',
+      tags: ['projects'],
+    },
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const session = await requireSession(core, req.params.session_id);
+        const service = session.accessor.get(ISessionThreadsService);
+        for (const threadId of req.body.thread_ids ?? []) await requireThread(service, threadId);
+        const threads = await service.continueInterrupted(req.body.thread_ids);
+        return { threads: threads.map(toWireProjectThread) };
+      }),
+  );
+  app.post(continueRoute.path, continueRoute.options, continueRoute.handler as Parameters<PostRouteHost['post']>[2]);
+
+  const updateRoute = defineRoute(
     {
       method: 'PATCH',
       path: '/sessions/{session_id}/threads/{thread_id}',
       params: sessionThreadParamSchema,
       body: updateSessionThreadRequestSchema,
       success: { data: projectThreadSchema },
-      errors: {
-        [ErrorCode.SESSION_NOT_FOUND]: {},
-        [ErrorCode.THREAD_NOT_FOUND]: {},
-        [ErrorCode.VALIDATION_FAILED]: {},
-      },
-      description: 'Configure or stop a Project Thread directly',
+      errors: threadErrors,
+      description:
+        'Configure a Project Thread, then stop it or try it again when action is set. browser reports the browser page the thread uses, or null when it has none',
       tags: ['projects'],
     },
-    async (req, reply) => {
-      try {
-        const session = await resumeSessionById(core.accessor, req.params.session_id);
-        if (session === undefined) {
-          reply.send(errEnvelope(ErrorCode.SESSION_NOT_FOUND, `session ${req.params.session_id} does not exist`, req.id));
-          return;
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const session = await requireSession(core, req.params.session_id);
+        const service = session.accessor.get(ISessionThreadsService);
+        const threadId = req.params.thread_id;
+        await requireThread(service, threadId);
+        const patch = threadPatchOf(req.body);
+        if (Object.keys(patch).length > 0) await service.configure(threadId, patch);
+        if (req.body.browser !== undefined) {
+          await service.setBrowserState(
+            threadId,
+            req.body.browser === null ? undefined : fromWireBrowserState(req.body.browser),
+          );
         }
-        const svc = session.accessor.get(ISessionThreadsService);
-        const updated =
-          req.body.action === 'stop'
-            ? await svc.stop(req.params.thread_id, {
-                reason: req.body.reason,
-                markDone: req.body.mark_done,
-              })
-            : await svc.configure(req.params.thread_id, {
-                title: req.body.title,
-                model: req.body.model,
-                thinking: req.body.thinking,
-                rolePrompt: req.body.role_prompt,
-                readOnly: req.body.read_only,
-                disallowedTools: req.body.disallowed_tools,
-                status: req.body.status,
-                statusNote: req.body.status_note,
-              });
-        reply.send(okEnvelope(toWireProjectThread(updated), req.id));
-      } catch (error) {
-        sendProjectError(reply, req.id, error);
-      }
-    },
+        if (req.body.action === 'stop') {
+          await service.stop(threadId, {
+            reason: req.body.reason,
+            markDone: req.body.mark_done,
+            by: 'user',
+          });
+        } else if (req.body.action === 'retry') {
+          await service.retry(threadId);
+        }
+        return toWireProjectThread(await requireThread(service, threadId));
+      }),
   );
-  app.patch(
-    updateThreadRoute.path,
-    updateThreadRoute.options,
-    updateThreadRoute.handler as Parameters<ProjectsRouteHost['patch']>[2],
-  );
+  app.patch(updateRoute.path, updateRoute.options, updateRoute.handler as Parameters<PatchRouteHost['patch']>[2]);
 
-  const deleteThreadRoute = defineRoute(
+  const deleteRoute = defineRoute(
     {
       method: 'DELETE',
       path: '/sessions/{session_id}/threads/{thread_id}',
       params: sessionThreadParamSchema,
       success: { data: deleteSessionThreadResponseSchema },
-      errors: { [ErrorCode.SESSION_NOT_FOUND]: {}, [ErrorCode.THREAD_NOT_FOUND]: {} },
-      description: 'Stop and delete a Project Thread',
+      errors: threadErrors,
+      description:
+        'Stop and delete a Project Thread. Its worktree is released without losing work; worktree says what became of it',
       tags: ['projects'],
     },
-    async (req, reply) => {
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const session = await requireSession(core, req.params.session_id);
+        const service = session.accessor.get(ISessionThreadsService);
+        const thread = await requireThread(service, req.params.thread_id);
+        await service.delete(thread.id);
+        return {
+          deleted: true as const,
+          thread_id: thread.id,
+          worktree: await releasedWorktree(core, session, thread, req),
+        };
+      }),
+  );
+  app.delete(deleteRoute.path, deleteRoute.options, deleteRoute.handler as Parameters<DeleteRouteHost['delete']>[2]);
+
+  const messageActionRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/sessions/{session_id}/messages/{tail}',
+      params: sessionMessageActionParamSchema,
+      success: { data: sendNowResponseSchema },
+      errors: { ...sessionErrors, [ErrorCode.PROMPT_NOT_FOUND]: {}, [ErrorCode.SESSION_BUSY]: {} },
+      description:
+        'Act on a message between the agents of a Project that waits in a queue: {message_id}:send_now hands it to the running turn of its receiver. Without a running turn the message stays queued and the call fails',
+      tags: ['projects'],
+      operationId: 'projectMessageAction',
+    },
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const target = resolveActionTarget({
+          tail: req.params.tail,
+          actions: messageActions,
+          resourceLabel: 'message',
+        });
+        if ('message' in target) throw new Error2(ErrorCodes.VALIDATION_FAILED, target.message);
+        await runAction({
+          action: target.action,
+          id: target.id,
+          actions: messageActions,
+          extra: { session: await requireSession(core, req.params.session_id) },
+        });
+        return { sent: true as const };
+      }),
+  );
+  app.post(messageActionRoute.path, messageActionRoute.options, messageActionRoute.handler as Parameters<PostRouteHost['post']>[2]);
+}
+
+const messageActions: ActionTable<'send_now', { readonly session: ISessionScopeHandle }> = {
+  send_now: {
+    async handle({ session, id }) {
+      const messaging = session.accessor.get(ISessionMessagingService);
+      if (!messaging.listPendingMessages().some((message) => message.id === id)) {
+        throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `message ${id} is not queued`);
+      }
       try {
-        const session = await resumeSessionById(core.accessor, req.params.session_id);
-        if (session === undefined) {
-          reply.send(errEnvelope(ErrorCode.SESSION_NOT_FOUND, `session ${req.params.session_id} does not exist`, req.id));
-          return;
-        }
-        await session.accessor.get(ISessionThreadsService).delete(req.params.thread_id);
-        reply.send(
-          okEnvelope({ deleted: true as const, thread_id: req.params.thread_id }, req.id),
-        );
+        await messaging.sendNow(id);
       } catch (error) {
-        sendProjectError(reply, req.id, error);
+        if (isError2(error) && error.code === ErrorCodes.TURN_NOT_FOUND) {
+          throw new Error2(ErrorCodes.SESSION_BUSY, 'the receiver has no running turn');
+        }
+        throw error;
       }
     },
+  },
+};
+
+async function requireProject(store: IProjectStoreService, projectId: string): Promise<KimiProjectMeta> {
+  const project = await store.get(projectId);
+  if (project === undefined) {
+    throw new Error2(ErrorCodes.PROJECT_NOT_FOUND, `Project "${projectId}" not found`);
+  }
+  return project;
+}
+
+async function requireRole(
+  store: IProjectStoreService,
+  projectId: string,
+  roleId: string,
+): Promise<ProjectRoleEntry> {
+  const role = (await store.listRoles(projectId)).find((candidate) => candidate.id === roleId);
+  if (role === undefined) {
+    throw new Error2(ErrorCodes.PROJECT_ROLE_NOT_FOUND, `Role "${roleId}" not found`);
+  }
+  return role;
+}
+
+async function requireWorkspace(core: Scope, workspaceId: string) {
+  const workspace = await core.accessor.get(IProjectService).get(workspaceId);
+  if (workspace === undefined) {
+    throw new ProtocolError(ErrorCode.WORKSPACE_NOT_FOUND, `workspace ${workspaceId} does not exist`);
+  }
+  return workspace;
+}
+
+async function requireSession(core: Scope, sessionId: string): Promise<ISessionScopeHandle> {
+  const session = await resumeSessionById(core.accessor, sessionId);
+  if (session === undefined) {
+    throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
+  }
+  return session;
+}
+
+async function requireThread(
+  service: ISessionThreadsService,
+  threadId: string,
+): Promise<ProjectThreadRecord> {
+  const thread = await service.get(threadId);
+  if (thread === undefined) {
+    throw new Error2(ErrorCodes.THREAD_NOT_FOUND, `Thread "${threadId}" not found`);
+  }
+  return thread;
+}
+
+async function assertNoWorkingThread(core: Scope, projectId: string): Promise<void> {
+  for (const session of core.accessor.get(ISessionManager).list()) {
+    if (session.accessor.get(ISessionProjectService).projectId !== projectId) continue;
+    const threads = await session.accessor.get(ISessionThreadsService).list();
+    if (threads.some((thread) => thread.status === 'working')) {
+      throw new Error2(
+        ErrorCodes.SESSION_BUSY,
+        'The project folder cannot change while a thread is working',
+      );
+    }
+  }
+}
+
+async function threadCountsOf(
+  store: IProjectStoreService,
+  projectId: string,
+  req: Request,
+): Promise<ProjectThreadCounts | undefined> {
+  try {
+    return await store.threadCounts(projectId);
+  } catch (error) {
+    requestLog(req)?.warn({ project_id: projectId, err: error }, 'project thread counts unavailable');
+    return undefined;
+  }
+}
+
+async function summaryOf(
+  store: IProjectStoreService,
+  meta: KimiProjectMeta,
+  req: Request,
+): Promise<ProjectSummary> {
+  return toWireProjectSummary(meta, await threadCountsOf(store, meta.id, req));
+}
+
+async function detailOf(store: IProjectStoreService, projectId: string, req: Request) {
+  const snapshot = await store.getSnapshot(projectId);
+  if (snapshot === undefined) {
+    throw new Error2(ErrorCodes.PROJECT_NOT_FOUND, `Project "${projectId}" not found`);
+  }
+  return toWireProjectDetail(snapshot, await threadCountsOf(store, projectId, req));
+}
+
+async function sessionOf(core: Scope, handle: ISessionScopeHandle) {
+  const metadata = handle.accessor.get(ISessionMetadata);
+  const meta = await metadata.read();
+  const { workspaceId } = handle.accessor.get(ISessionContext);
+  return toWireSession(
+    { ...meta, projectId: workspaceId, workspaceRoot: await workspaceRootOf(core, workspaceId) },
+    metadata.effectiveCwd,
+    resolveSessionFacts(core, meta.id),
   );
-  app.delete(
-    deleteThreadRoute.path,
-    deleteThreadRoute.options,
-    deleteThreadRoute.handler as Parameters<ProjectsRouteHost['delete']>[2],
-  );
 }
 
-function toWireProjectFile(file: ProjectFileEntry): ProjectFile {
-  return {
-    id: file.id,
-    kind: file.kind,
-    name: file.name,
-    path: file.path,
-    ...(file.content === undefined ? {} : { content: file.content }),
-    ...(file.size === undefined ? {} : { size: file.size }),
-    ...(file.mimeType === undefined ? {} : { mime_type: file.mimeType }),
-    ...(file.note === undefined ? {} : { note: file.note }),
-    created_at: new Date(file.createdAt).toISOString(),
-    updated_at: new Date(file.updatedAt).toISOString(),
-  };
+async function mainFolderUsers(
+  core: Scope,
+  sessionId: string,
+  req: Request,
+): Promise<MainFolderUser[] | undefined> {
+  try {
+    const users = await core.accessor.get(IProjectWorktreeService).usersOfMainFolder(sessionId);
+    return users.map((user) => ({ thread_id: user.threadId, title: user.title }));
+  } catch (error) {
+    requestLog(req)?.warn({ session_id: sessionId, err: error }, 'main folder users unavailable');
+    return undefined;
+  }
 }
 
-function toWireProjectOutput(output: ProjectOutputEntry): ProjectOutput {
-  return {
-    id: output.id,
-    name: output.name,
-    path: output.path,
-    size: output.size,
-    ...(output.mimeType === undefined ? {} : { mime_type: output.mimeType }),
-    updated_at: new Date(output.updatedAt).toISOString(),
-  };
+async function releasedWorktree(
+  core: Scope,
+  session: ISessionScopeHandle,
+  thread: ProjectThreadRecord,
+  req: Request,
+): Promise<DeleteSessionThreadResponse['worktree']> {
+  const projectId = session.accessor.get(ISessionProjectService).projectId;
+  if (projectId === undefined || thread.workspace?.kind !== 'worktree') return undefined;
+  const { worktreeId } = thread.workspace;
+  try {
+    const records = await core.accessor.get(IProjectWorktreeService).list(projectId);
+    const record = records.find((candidate) => candidate.id === worktreeId);
+    return record === undefined
+      ? undefined
+      : { id: record.id, state: record.state, kept_reason: record.keptReason };
+  } catch (error) {
+    requestLog(req)?.warn({ worktree_id: worktreeId, err: error }, 'released worktree unavailable');
+    return undefined;
+  }
 }
 
-function toWireProjectMemory(entry: ProjectMemoryEntry): WireProjectMemoryEntry {
-  return {
-    file: entry.file,
-    is_index: entry.isIndex,
-    size: entry.size,
-    updated_at: new Date(entry.updatedAt).toISOString(),
-    ...(entry.content === undefined ? {} : { content: entry.content }),
-  };
+function threadPatchOf(body: UpdateSessionThreadRequest): ConfigureProjectThreadInput {
+  return withoutUndefined({
+    title: body.title,
+    model: body.model,
+    thinking: body.thinking,
+    role: body.role,
+    rolePrompt: body.role_prompt,
+    readOnly: body.read_only,
+    disallowedTools: body.disallowed_tools,
+    status: body.status,
+    statusNote: body.status_note,
+  });
 }
 
-function toWireProjectRole(role: ProjectRoleEntry): ProjectRole {
-  return {
-    id: role.id,
-    name: role.name,
-    file: role.file,
-    description: role.description,
-    ...(role.whenToUse === undefined ? {} : { when_to_use: role.whenToUse }),
-    ...(role.tools === undefined ? {} : { tools: [...role.tools] }),
-    ...(role.disallowedTools === undefined ? {} : { disallowed_tools: [...role.disallowedTools] }),
-    ...(role.model === undefined ? {} : { model: role.model }),
-    ...(role.thinking === undefined ? {} : { thinking: role.thinking }),
-    prompt: role.prompt,
-    raw: role.raw,
-    updated_at: new Date(role.updatedAt).toISOString(),
-  };
+function withoutUndefined<T extends object>(value: T): T {
+  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
 }
 
-export function toWireProjectSummary(meta: KimiProjectMeta): ProjectSummary {
-  return {
-    id: meta.id,
-    name: meta.name,
-    description: meta.description,
-    ...(meta.workspaceId === undefined ? {} : { workspace_id: meta.workspaceId }),
-    ...(meta.workspacePath === undefined ? {} : { workspace_path: meta.workspacePath }),
-    ...(meta.coordinatorSessionId === undefined
-      ? {}
-      : { coordinator_session_id: meta.coordinatorSessionId }),
-    ...(meta.defaultThreadModel === undefined
-      ? {}
-      : { default_thread_model: meta.defaultThreadModel }),
-    ...(meta.defaultThreadThinking === undefined
-      ? {}
-      : { default_thread_thinking: meta.defaultThreadThinking }),
-    ...(meta.maxConcurrentThreads === undefined
-      ? {}
-      : { max_concurrent_threads: meta.maxConcurrentThreads }),
-    ...(meta.authorizedPaths === undefined || meta.authorizedPaths.length === 0
-      ? {}
-      : { authorized_paths: [...meta.authorizedPaths] }),
-    files: meta.files.map(toWireProjectFile),
-    created_at: new Date(meta.createdAt).toISOString(),
-    updated_at: new Date(meta.updatedAt).toISOString(),
-  };
+function parseAddFileRequest(body: unknown): AddProjectFileJsonRequest {
+  const parsed = addProjectFileJsonRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    throw new Error2(
+      ErrorCodes.VALIDATION_FAILED,
+      parsed.error.issues[0]?.message ?? 'Invalid project file request',
+    );
+  }
+  return parsed.data;
 }
 
-function toWireProjectDetail(snapshot: ProjectSnapshot): ProjectDetail {
-  return {
-    ...toWireProjectSummary(snapshot.meta),
-    instructions: snapshot.instructions,
-    memory: snapshot.memory.map(toWireProjectMemory),
-    outputs: snapshot.outputs.map(toWireProjectOutput),
-    roles: snapshot.roles.map(toWireProjectRole),
-    paths: {
-      root_dir: snapshot.paths.rootDir,
-      files_dir: snapshot.paths.filesDir,
-      memory_dir: snapshot.paths.memoryDir,
-      outputs_dir: snapshot.paths.outputsDir,
-      roles_dir: snapshot.paths.rolesDir,
-    },
-  };
+function addReference(
+  store: IProjectStoreService,
+  projectId: string,
+  input: AddProjectFileJsonRequest,
+): Promise<ProjectFileEntry> {
+  const { name, note } = input;
+  switch (input.kind) {
+    case 'file':
+    case 'folder':
+      return store.addContextItem(projectId, { kind: input.kind, path: input.path, name, note });
+    case 'link':
+      return store.addContextItem(projectId, { kind: 'link', path: input.url, name, note });
+    case 'text':
+      return store.addContextItem(projectId, { kind: 'text', content: input.content, name, note });
+  }
 }
 
-function toWireProjectThread(thread: ProjectThreadRecord): ProjectThread {
-  return {
-    id: thread.id,
-    title: thread.title,
-    brief: thread.brief,
-    ...(thread.role === undefined ? {} : { role: thread.role }),
-    ...(thread.rolePrompt === undefined ? {} : { role_prompt: thread.rolePrompt }),
-    ...(thread.readOnly === undefined ? {} : { read_only: thread.readOnly }),
-    ...(thread.disallowedTools === undefined
-      ? {}
-      : { disallowed_tools: [...thread.disallowedTools] }),
-    status: thread.status,
-    ...(thread.statusNote === undefined ? {} : { status_note: thread.statusNote }),
-    ...(thread.lastSummary === undefined ? {} : { last_summary: thread.lastSummary }),
-    ...(thread.turnProgress === undefined
-      ? {}
-      : { turn_progress: thread.turnProgress.map((item) => ({ ...item })) }),
-    ...(thread.wrapUp === undefined
-      ? {}
-      : {
-          wrap_up: {
-            recap: thread.wrapUp.recap,
-            ...(thread.wrapUp.ask === undefined ? {} : { ask: thread.wrapUp.ask }),
-            updated_at: new Date(thread.wrapUp.updatedAt).toISOString(),
-          },
-        }),
-    ...(thread.model === undefined ? {} : { model: thread.model }),
-    ...(thread.thinking === undefined ? {} : { thinking: thread.thinking }),
-    created_at: new Date(thread.createdAt).toISOString(),
-    updated_at: new Date(thread.updatedAt).toISOString(),
-  };
+async function addUpload(
+  store: IProjectStoreService,
+  projectId: string,
+  request: MultipartRequestLike,
+): Promise<ProjectFileEntry> {
+  const part = await request.file?.();
+  if (part === undefined) {
+    throw new Error2(ErrorCodes.VALIDATION_FAILED, 'missing `file` field');
+  }
+  const bytes = await streamToBuffer(part.file);
+  if (part.file.truncated === true) {
+    throw new ProtocolError(ErrorCode.FILE_TOO_LARGE, 'the uploaded file is too large');
+  }
+  return store.addUploadedFile(projectId, {
+    name: uploadName(readMultipartField(part.fields['name']) ?? part.filename),
+    bytes,
+    mimeType: part.mimetype === 'application/octet-stream' ? undefined : part.mimetype,
+    note: readMultipartField(part.fields['note']),
+  });
 }
 
-function toWirePendingProjectMessage(msg: CorePendingProjectMessage): PendingProjectMessage {
-  return {
-    id: msg.id,
-    from: msg.from,
-    from_label: msg.fromLabel,
-    to: msg.to,
-    target_label: msg.targetLabel,
-    summary: msg.summary,
-    content: msg.content,
-    delivery: msg.delivery,
-    ...(msg.forwarded === true ? { forwarded: true } : {}),
-    ...(msg.note === undefined ? {} : { note: msg.note }),
-    created_at: new Date(msg.createdAt).toISOString(),
-  };
-}
-
-function sendProjectError(
-  reply: { send(payload: unknown): unknown },
-  requestId: string,
-  error: unknown,
-): void {
-  reply.send(mapError(error, requestId));
+function uploadName(raw: string): string {
+  const name = raw.split(/[\\/]/).at(-1)?.trim() ?? '';
+  return name === '' || name === '.' || name === '..' ? 'file' : name;
 }
 
 function readMultipartField(field: unknown): string | undefined {
-  if (field === undefined || field === null) return undefined;
   const candidate: unknown = Array.isArray(field) ? (field as unknown[])[0] : field;
-  if (
-    candidate !== null &&
-    typeof candidate === 'object' &&
-    'value' in candidate &&
-    typeof (candidate as { value: unknown }).value === 'string'
-  ) {
-    const trimmed = (candidate as { value: string }).value.trim();
-    return trimmed.length > 0 ? trimmed : undefined;
-  }
-  return undefined;
+  const value = (candidate as { readonly value?: unknown } | null | undefined)?.value;
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text === '' ? undefined : text;
 }
 
 async function streamToBuffer(stream: NodeJS.ReadableStream): Promise<Buffer> {

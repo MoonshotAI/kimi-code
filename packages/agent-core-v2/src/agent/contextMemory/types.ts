@@ -2,6 +2,7 @@ import type { ContentPart, Message } from '@moonshot-ai/core/llm/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
+import type { ProjectMessageRecord } from '#/features/project/projectTypes';
 import type { AgentTaskStatus } from '#/features/task/agent/task';
 
 export type SkillSource = 'project' | 'user' | 'extra' | 'builtin';
@@ -120,6 +121,8 @@ export interface ProjectMessageOrigin {
   readonly forwarded?: boolean;
   readonly note?: string;
   readonly inTurn?: boolean;
+  readonly report?: ProjectMessageRecord['report'];
+  readonly recipients?: readonly string[];
 }
 
 export type PromptOrigin =
