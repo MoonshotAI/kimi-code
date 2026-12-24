@@ -31,6 +31,7 @@ export type AgentRunAttemptHandle = {
   readonly profileName: string;
   readonly model?: string;
   readonly thinkingEffort?: string;
+  readonly firstToken?: Promise<void>;
   readonly completion: Promise<{
     readonly result: string;
     readonly usage?: TokenUsage;
@@ -48,7 +49,8 @@ const RATE_LIMIT_SUSPENDED_REASON = 'Provider rate limit; subagent requeued for 
 const MEMBER_STOPPED_MESSAGE = 'The user stopped this subagent.';
 
 const AGENT_SWARM_MAX_CONCURRENCY_ENV = 'KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY';
-const AGENT_SWARM_WARMUP_INITIAL_DELAY_ENV = 'KIMI_CODE_SWARM_WARMUP_INITIAL_DELAY_MS';
+const AGENT_SWARM_WARMUP_ENV = 'KIMI_CODE_SWARM_WARMUP';
+const DEFAULT_SWARM_WARMUP_SIGNAL_TIMEOUT_MS = 10_000;
 
 export type QueuedAgentRunTask<T = unknown> = SessionSwarmTask<T>;
 
@@ -103,9 +105,13 @@ type ActiveAttempt<T> = {
   timedOut: boolean;
 };
 
+export type SwarmWarmupOptions =
+  | { readonly kind: 'delay'; readonly delayMs: number }
+  | { readonly kind: 'first-token'; readonly timeoutMs: number };
+
 export type AgentRunBatchOptions<T = unknown> = {
   readonly maxConcurrency?: number;
-  readonly warmupInitialDelayMs?: number;
+  readonly warmup?: SwarmWarmupOptions;
   readonly signal?: AbortSignal;
   readonly onStarted?: (task: QueuedAgentRunTask<T>, handle: AgentRunAttemptHandle) => void;
   readonly onSettled?: (result: AgentRunResult<T>) => void;
@@ -121,7 +127,8 @@ export class AgentRunBatch<T> {
   private readonly batchAbortListener: () => void;
   private readonly pendingStopUnlinks: Array<() => void> = [];
   private readonly maxConcurrency: number | undefined;
-  private readonly warmupInitialDelayMs: number | undefined;
+  private readonly warmup: SwarmWarmupOptions | undefined;
+  private warmupGateOpen: boolean;
   private normalLaunchCount = 0;
   private normalLaunchTimer: ReturnType<typeof setTimeout> | undefined;
   private rateLimitLaunchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -144,7 +151,8 @@ export class AgentRunBatch<T> {
     private readonly options: AgentRunBatchOptions<T> = {},
   ) {
     this.maxConcurrency = options.maxConcurrency;
-    this.warmupInitialDelayMs = options.warmupInitialDelayMs;
+    this.warmup = options.warmup;
+    this.warmupGateOpen = options.warmup === undefined;
     this.states = tasks.map((task, index) => ({
       index,
       task,
@@ -198,15 +206,16 @@ export class AgentRunBatch<T> {
 
     if (this.rateLimitMode) {
       this.scheduleRateLimitLaunch();
+    } else if (this.warmup !== undefined) {
+      this.scheduleWarmupLaunch();
     } else {
       this.scheduleNormalLaunch();
     }
   }
 
   private scheduleNormalLaunch(): void {
-    const initialLimit = this.warmupInitialDelayMs === undefined ? INITIAL_LAUNCH_LIMIT : 1;
     while (
-      this.normalLaunchCount < initialLimit &&
+      this.normalLaunchCount < INITIAL_LAUNCH_LIMIT &&
       this.pending.length > 0 &&
       !this.rateLimitMode &&
       !this.isAtConcurrencyLimit()
@@ -224,6 +233,19 @@ export class AgentRunBatch<T> {
       return;
     }
 
+    this.scheduleFollowupLaunch();
+  }
+
+  private scheduleFollowupLaunch(): void {
+    if (
+      this.pending.length === 0 ||
+      this.rateLimitMode ||
+      this.normalLaunchTimer !== undefined ||
+      this.isAtConcurrencyLimit()
+    ) {
+      return;
+    }
+
     this.normalLaunchTimer = setTimeout(() => {
       this.normalLaunchTimer = undefined;
       if (this.finished || this.rateLimitMode || this.pending.length === 0) return;
@@ -231,9 +253,39 @@ export class AgentRunBatch<T> {
       this.startAttempt(this.pending.shift()!);
       this.normalLaunchCount += 1;
       this.schedule();
-    }, this.warmupInitialDelayMs !== undefined && this.normalLaunchCount === 1
-      ? this.warmupInitialDelayMs
-      : INITIAL_LAUNCH_INTERVAL_MS);
+    }, INITIAL_LAUNCH_INTERVAL_MS);
+  }
+
+  private scheduleWarmupLaunch(): void {
+    const warmup = this.warmup;
+    if (warmup === undefined || this.finished || this.rateLimitMode || this.controller.signal.aborted) return;
+
+    if (!this.warmupGateOpen) {
+      if (this.normalLaunchCount === 0 && this.pending.length > 0 && !this.isAtConcurrencyLimit()) {
+        this.startAttempt(this.pending.shift()!);
+        this.normalLaunchCount += 1;
+      }
+      if (this.pending.length === 0 || this.normalLaunchTimer !== undefined || this.isAtConcurrencyLimit()) return;
+
+      this.normalLaunchTimer = setTimeout(() => {
+        this.normalLaunchTimer = undefined;
+        this.openWarmupGate();
+      }, warmup.kind === 'delay' ? warmup.delayMs : warmup.timeoutMs);
+      return;
+    }
+
+    if (this.normalLaunchCount === 1 && this.pending.length > 0 && !this.isAtConcurrencyLimit()) {
+      this.startAttempt(this.pending.shift()!);
+      this.normalLaunchCount += 1;
+    }
+    this.scheduleFollowupLaunch();
+  }
+
+  private openWarmupGate(): void {
+    if (this.warmupGateOpen || this.finished || this.rateLimitMode || this.controller.signal.aborted) return;
+    this.warmupGateOpen = true;
+    if (this.normalLaunchTimer !== undefined) this.clearNormalTimer();
+    this.schedule();
   }
 
   private isAtConcurrencyLimit(): boolean {
@@ -328,6 +380,9 @@ export class AgentRunBatch<T> {
 
     attempt.state.agentId = handle.agentId;
     this.options.onStarted?.(task, handle);
+    if (this.warmup?.kind === 'first-token' && !this.warmupGateOpen && handle.firstToken !== undefined) {
+      void handle.firstToken.then(() => this.openWarmupGate());
+    }
     try {
       const completion = await handle.completion;
       return {
@@ -745,18 +800,19 @@ export function resolveSwarmMaxConcurrency(
   return value;
 }
 
-export function resolveSwarmWarmupInitialDelayMs(
+export function resolveSwarmWarmupOptions(
   env: Readonly<Record<string, string | undefined>> = process.env,
-): number | undefined {
-  const raw = env[AGENT_SWARM_WARMUP_INITIAL_DELAY_ENV];
+): SwarmWarmupOptions | undefined {
+  const raw = env[AGENT_SWARM_WARMUP_ENV];
   if (raw === undefined || raw.trim() === '') return undefined;
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value <= 0) {
-    throw new Error2(
-      ErrorCodes.VALIDATION_FAILED,
-      `${AGENT_SWARM_WARMUP_INITIAL_DELAY_ENV} must be a positive integer, got ${JSON.stringify(raw)}.`,
-      { details: { value: raw } },
-    );
+  if (raw.trim() === 'first-token') {
+    return { kind: 'first-token', timeoutMs: DEFAULT_SWARM_WARMUP_SIGNAL_TIMEOUT_MS };
   }
-  return value;
+  const value = Number(raw);
+  if (Number.isInteger(value) && value > 0) return { kind: 'delay', delayMs: value };
+  throw new Error2(
+    ErrorCodes.VALIDATION_FAILED,
+    `${AGENT_SWARM_WARMUP_ENV} must be "first-token" or a positive integer in milliseconds, got ${JSON.stringify(raw)}.`,
+    { details: { value: raw } },
+  );
 }

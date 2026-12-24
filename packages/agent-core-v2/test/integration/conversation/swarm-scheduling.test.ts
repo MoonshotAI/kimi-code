@@ -19,7 +19,7 @@ import {
 
 const model = useTestkitModel();
 const LIMIT = 'KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY';
-const WARMUP = 'KIMI_CODE_SWARM_WARMUP_INITIAL_DELAY_MS';
+const WARMUP = 'KIMI_CODE_SWARM_WARMUP';
 const MINUTE = 60_000;
 const FAST = {
   models: { fast: { provider: 'test-provider', model: 'fast-model', maxContextSize: 100_000 } },
@@ -679,11 +679,11 @@ it('a swarm respects the concurrency limit after starting one subagent for warmu
   expect(report()).toEqual(['<summary>completed: 3</summary>', fine(1), fine(2), fine(3)]);
 });
 
-it('a warmup delay that is not a positive whole number starts no subagents', async () => {
+it('an invalid warmup setting starts no subagents', async () => {
   await open();
-  for (const value of ['0', '-1', '2.5', 'abc']) {
+  for (const value of ['0', '-1', '2.5', 'abc', 'first-token:500']) {
     vi.stubEnv(WARMUP, value);
-    expect(await ask(check(1, 2), say('Done.'))).toContain(`${WARMUP} must be a positive integer, got "${value}".`);
+    expect(await ask(check(1, 2), say('Done.'))).toContain(`${WARMUP} must be "first-token" or a positive integer in milliseconds, got "${value}".`);
   }
   expect(requests()).toEqual([]);
 });
@@ -703,4 +703,72 @@ it('stopping the turn during warmup leaves the queued subagents unstarted', asyn
   expect(report(await ask(say('Stopped.')))).toEqual([
     '<summary>aborted: 3</summary>', HINT, stopped(1), stopped(2, 'not_started'), stopped(3, 'not_started'),
   ]);
+});
+
+it('first-token warmup starts the second subagent on the first token, then one more every 0.7 seconds', async () => {
+  vi.stubEnv(WARMUP, 'first-token');
+  await open();
+  part(1, held('lead-first', say('1 is fine')));
+  heldParts(2, 3, 4);
+  const ended = session.untilTurnEnd();
+  await start(check(1, 4), say('Done.'));
+  await pass(0, 1);
+  await pass(2000);
+  expect(timeline()).toEqual([[0, 1]]);
+  model().hold('lead-first').release();
+  await pass(0, 1);
+  await pass(700, 1);
+  await pass(700, 1);
+  await finish(2, 3, 4);
+  await ended;
+
+  expect(timeline()).toEqual([[0, 1], [2000, 2], [2700, 3], [3400, 4]]);
+  expect(report()).toEqual(['<summary>completed: 4</summary>', ...[1, 2, 3, 4].map(fine)]);
+});
+
+it('first-token warmup starts the second subagent after ten seconds without a token', async () => {
+  vi.stubEnv(WARMUP, 'first-token');
+  await open();
+  part(1, held('stuck-lead', say('never')));
+  heldParts(2, 3);
+  const ended = session.untilTurnEnd();
+  await start(check(1, 3));
+  await pass(0, 1);
+  await pass(9_999);
+  expect(timeline()).toEqual([[0, 1]]);
+  await pass(1, 1);
+  await pass(700, 1);
+  await session.rpc.cancel({});
+  await ended;
+
+  expect(timeline()).toEqual([[0, 1], [10_000, 2], [10_700, 3]]);
+});
+
+it('a rate limit during first-token warmup keeps the retry schedule after the first token and timeout', async () => {
+  vi.stubEnv(WARMUP, 'first-token');
+  await open();
+  part(1, held('reject 1', slowDown), heldPart(1));
+  heldParts(2, 3, 4);
+  const ended = session.untilTurnEnd();
+  await start(check(1, 4), say('Done.'));
+  await pass(0, 1);
+  await reject('reject 1');
+  await pass(2999);
+  await pass(1, 1);
+  await finish(1);
+  await pass(2999);
+  expect(timeline()).toEqual([[0, 1], [3000, 1]]);
+  await pass(1, 1);
+  await finish(2);
+  await pass(3000, 1);
+  await finish(3);
+  await pass(1000);
+  expect(timeline()).toEqual([[0, 1], [3000, 1], [6000, 2], [9000, 3]]);
+  await pass(2000, 1);
+  await finish(4);
+  await ended;
+
+  expect(timeline()).toEqual([[0, 1], [3000, 1], [6000, 2], [9000, 3], [12_000, 4]]);
+  expect(toldAbout('suspended')).toEqual([1]);
+  expect(report()).toEqual(['<summary>completed: 4</summary>', ...[1, 2, 3, 4].map(fine)]);
 });
