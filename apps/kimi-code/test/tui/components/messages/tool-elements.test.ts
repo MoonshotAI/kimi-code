@@ -1118,6 +1118,45 @@ describe('native span links and group rows on the DOM host', () => {
     }
   });
 
+  it('copies a CRLF command from a single-command title without its carriage return, collapsed or open', async () => {
+    const { state, vt, screen } = await mount();
+    try {
+      state.transcriptContainer.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'compact',
+        thinking: 'grouped',
+      });
+      addUser(state, 'u1', 'run the checks');
+      state.transcriptContainer.addChild(
+        new ToolCallComponent(
+          { id: 'sel-crlf', name: 'Bash', args: { command: 'npm test\r\nnpm run lint' } },
+          { tool_call_id: 'sel-crlf', output: 'all passed', is_error: false },
+          undefined,
+          '/work',
+        ),
+      );
+      addUser(state, 'u2', 'after the checks');
+      screen.renderNow();
+      await vt.flush();
+
+      const title = rowOf(vt, '$ npm test');
+      const twoRows = (): string[] => screenRows(vt).slice(title, title + 2).map((row) => row.slice(CHROME_GUTTER));
+      expect(twoRows()).toEqual(['  $ npm test…', '']);
+      expect(await drag(vt, [0, rowOf(vt, 'run the checks')], [WIDTH - 1, rowOf(vt, 'after the checks')])).toBe(
+        ['run the checks', 'npm test', 'after the checks'].join('\n\n'),
+      );
+      expect(await drag(vt, [0, title], [WIDTH - 1, title + 1])).toBe('npm test');
+      expect([highlighted(vt, title), highlighted(vt, title + 1)]).toEqual(['npm test', '']);
+
+      await click(vt, title, CHROME_GUTTER + 2);
+      expect(twoRows()).toEqual(['● $ npm test', '  npm run lint']);
+      expect(await drag(vt, [0, title], [WIDTH - 1, title])).toBe('npm test');
+      expect([highlighted(vt, title), highlighted(vt, title + 1)]).toEqual(['npm test', '']);
+    } finally {
+      screen.stop();
+    }
+  });
+
   it('copies a target without the quotes and words its label adds, and nothing from rows that show no target', async () => {
     const { state, vt, screen } = await mount(40);
     try {

@@ -433,7 +433,7 @@ export class TranscriptGroupComponent implements DomComponent {
       textWrap: 'nowrap',
       textOverflow: 'ellipsis',
     });
-    flexBlock.replaceChildren(...titleNodes(oneLine));
+    flexBlock.replaceChildren(...titleNodes(firstLine));
     if (suffixNodes.length > 0) {
       tailBlock.hidden = false;
       tailBlock.replaceChildren(...suffixNodes);
