@@ -45,5 +45,4 @@ export default {
   sessionInfoMoveUp: '上移',
   sessionInfoMoveDown: '下移',
   sessionInfoResetLayout: '恢复默认',
-  sessionInfoResetLayoutHint: '恢复默认顺序与显示，不改变上下文开关',
 };

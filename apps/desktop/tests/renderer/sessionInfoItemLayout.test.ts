@@ -582,7 +582,7 @@ describe('session info layout menu and panel behavior', () => {
     for (const child of elementChildren) {
       expect(child.hasAttribute('data-session-info-item')).toBe(true);
     }
-    expect(sessionInfoPanelSource).toContain('.si-body > * + *::before');
-    expect(sessionInfoPanelSource).not.toContain(':has(+');
+    expect(sessionInfoPanelSource).toContain('.si-body > *:has(+ *)::after');
+    expect(sessionInfoPanelSource).not.toContain(':has(+ .');
   });
 });

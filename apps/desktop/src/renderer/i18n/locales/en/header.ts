@@ -45,5 +45,4 @@ export default {
   sessionInfoMoveUp: 'Move up',
   sessionInfoMoveDown: 'Move down',
   sessionInfoResetLayout: 'Reset to default',
-  sessionInfoResetLayoutHint: 'Restore default order and visibility without changing Context',
 };

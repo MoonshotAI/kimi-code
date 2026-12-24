@@ -245,12 +245,12 @@ watch(
   box-shadow: var(--shadow-menu, var(--shadow-sm));
 }
 .si-folders { position: relative; min-height: 0; padding: var(--space-3) 0 var(--space-4); }
-.si-body > * + * { position: relative; }
-.si-body > * + *::before {
+.si-body > * { position: relative; }
+.si-body > *:has(+ *)::after {
   content: "";
   position: absolute;
-  top: 0;
   right: var(--space-4);
+  bottom: 0;
   left: var(--space-4);
   height: var(--p-hairline);
   background: var(--color-line);

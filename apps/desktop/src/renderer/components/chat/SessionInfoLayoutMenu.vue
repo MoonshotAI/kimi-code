@@ -119,7 +119,7 @@ async function openMenu(options?: OpenMenuOptions): Promise<void> {
   const sidebarRect = sidebarEl?.getBoundingClientRect();
   const alignRightTo = sidebarRect ? sidebarRect.left - 8 : rect ? rect.right : undefined;
   const x = rect ? rect.left : Math.max(8, window.innerWidth - 288);
-  const y = rect ? rect.bottom + 8 : 56;
+  const y = sidebarRect ? sidebarRect.top + 8 : rect ? rect.bottom + 8 : 56;
   await anchored.place(x, y, {
     alignRightTo,
     flipAboveGap: rect ? rect.height + 8 : 0,
@@ -188,7 +188,7 @@ defineExpose({ openMenu, closeMenu, isOpen: open });
               @click="toggleRow(row.key)"
             >
               <Icon :name="row.icon" size="sm" class="sil-row-icon" />
-              <span class="sil-row-name" :title="row.label">{{ row.label }}</span>
+              <span class="sil-row-name">{{ row.label }}</span>
             </button>
             <div class="sil-row-actions">
               <IconButton
@@ -224,7 +224,6 @@ defineExpose({ openMenu, closeMenu, isOpen: open });
         <MenuItem separator />
         <MenuItem
           data-testid="session-info-reset-layout"
-          :title="t('header.sessionInfoResetLayoutHint')"
           @click="resetLayout"
         >
           <Icon name="undo" size="sm" />
