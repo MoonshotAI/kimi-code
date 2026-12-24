@@ -10,6 +10,8 @@ import type { BrowserOperationErrorCode, BrowserOperationResultEvent } from '../
 import { trySendDesktopEvent } from '../diagnostics/track';
 import { BROWSER_RUN_TOOL_SCHEMA } from './browser-tool-schema';
 import type { BrowserSubagentRun } from '../../shared/browser-run';
+import { browserOperationActs } from './browser-activity';
+import { browserControlOwnership } from './browser-control-ownership';
 import { DESKTOP_BROWSER_SUBAGENT_RUN_REASON, type DesktopBrowserSubagentRun } from './browser-subagent-control';
 
 export const DESKTOP_BROWSER_TOOL_NAME = 'mcp__desktop_browser__run';
@@ -120,11 +122,13 @@ export type DesktopBrowserToolContent =
 export interface DesktopBrowserToolResult {
   content: DesktopBrowserToolContent[];
   isError: boolean;
+  takenOver?: boolean;
 }
 
 export interface DesktopBrowserToolRequest {
   readonly sessionId: string;
   readonly args: unknown;
+  readonly agentId?: string;
   readonly mainTurnNumber?: number;
   readonly run?: BrowserSubagentRun;
   readonly signal: AbortSignal;
@@ -175,6 +179,31 @@ export async function refuseDesktopBrowserToolAfterTakeover(
   return refusal(formatBrowserToolResult(result));
 }
 
+const HANDED_BACK_SKIPPED = 'The user was in control of this page and has now handed it back to you. This operation was not carried out, because the page may have changed. Read the page again, then continue your task.';
+const HANDED_BACK_INTERRUPTED = 'The user took control of this page while this operation was running and has now handed it back to you. The operation may have been carried out fully, partly or not at all. Read the page again, then continue your task.';
+
+function handedBackResult(operation: BrowserOperationResultEvent['operation'], message: string): DesktopBrowserToolResult {
+  if (operation === 'unknown') return refusal(message);
+  return refusal(formatBrowserToolResult({ ok: false, operation, error: { code: 'BROWSER_HANDED_BACK', message } }));
+}
+
+export async function runHeldBrowserTool(
+  request: DesktopBrowserToolRequest & { readonly agentId: string },
+  run: () => Promise<DesktopBrowserToolResult>,
+): Promise<DesktopBrowserToolResult> {
+  const { sessionId, agentId, signal } = request;
+  const operation = browserOperationOf(request.args);
+  const held = await browserControlOwnership.waitForHandBack(sessionId, request.run, agentId, signal);
+  if (held === 'handed_back' && operation !== 'unknown' && operation !== 'browser.create_tab' && browserOperationActs(operation)) {
+    return handedBackResult(operation, HANDED_BACK_SKIPPED);
+  }
+  const result = await run();
+  if (result.takenOver !== true) return result;
+  const { takenOver: _takenOver, ...refused } = result;
+  const outcome = await browserControlOwnership.waitForHandBack(sessionId, request.run, agentId, signal);
+  return outcome === 'handed_back' || outcome === 'free' ? handedBackResult(operation, HANDED_BACK_INTERRUPTED) : refused;
+}
+
 export async function runDesktopBrowserTool(access: DesktopBrowserAccess, request: DesktopBrowserToolRequest): Promise<DesktopBrowserToolResult> {
   const { sessionId, args, signal } = request;
   const startedAt = Date.now();
@@ -202,7 +231,7 @@ export async function runDesktopBrowserTool(access: DesktopBrowserAccess, reques
       return refusal(describeInvalidBrowserRunRequest(args, requestOptions));
     }
     const identity = run ?? (request.mainTurnNumber === undefined ? undefined : { mainTurnNumber: request.mainTurnNumber });
-    const result = await runBrowserAutomation(input, signal, sessionId, identity, request.imageMaxEdgePx);
+    const result = await runBrowserAutomation(input, signal, sessionId, identity, request.imageMaxEdgePx, ...(request.agentId === undefined ? [] : [request.agentId]));
     operation = result.operation;
     errorCode = result.ok ? undefined : result.error?.code ?? 'INTERNAL_ERROR';
     const content: DesktopBrowserToolContent[] = [{ type: 'text', text: formatBrowserToolResult(result) }];
@@ -210,7 +239,7 @@ export async function runDesktopBrowserTool(access: DesktopBrowserAccess, reques
     if (image !== undefined) {
       content.push({ type: 'image', data: image.data, mimeType: image.mimeType });
     }
-    return { content, isError: !result.ok };
+    return { content, isError: !result.ok, ...(request.agentId !== undefined && errorCode === 'BROWSER_USER_TAKEOVER' ? { takenOver: true } : {}) };
   } finally {
     trackBrowserOperation(operation, errorCode, startedAt, caller, sessionId);
   }

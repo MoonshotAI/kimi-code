@@ -7,6 +7,9 @@ const bridge: BrowserControlSurfaceBridge = {
   takeOver: (browserId, revision) => {
     if (browserValidators.takeover.Check({ browserId, revision })) ipcRenderer.send('kimi:browser-control-takeover', { browserId, revision });
   },
+  refuse: (browserId, revision) => {
+    if (browserValidators.takeover.Check({ browserId, revision })) ipcRenderer.send('kimi:browser-control-refused', { browserId, revision });
+  },
   downloadAction: (action) => {
     if (browserValidators.downloadAction.Check(action)) ipcRenderer.send('kimi:browser-control-download', action);
   },

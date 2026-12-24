@@ -9,6 +9,7 @@ export const BrowserControlPresentationSchema = Type.Object({
   turnId: Type.Union([BrowserIdSchema, Type.Null()]),
   status: Type.Enum(['running', 'paused', 'unknown', 'idle']),
   controller: Type.Optional(BrowserControllerSchema),
+  agentId: Type.Optional(BrowserIdSchema),
 });
 const Label = Type.String({ maxLength: 500 });
 export const BROWSER_CONTROL_ACTIVITIES = [
@@ -42,7 +43,16 @@ export const BrowserControlOwnershipSchema = Type.Object({
   sessionIds: Type.Array(BrowserIdSchema),
   runs: Type.Array(Type.Object({ sessionId: BrowserIdSchema, run: BrowserSubagentRunSchema })),
   browserIds: Type.Array(BrowserIdSchema),
+  agents: Type.Optional(Type.Array(Type.Object({ sessionId: BrowserIdSchema, agentId: BrowserIdSchema }))),
+  held: Type.Optional(Type.Array(Type.Object({ browserId: BrowserIdSchema, sessionId: BrowserIdSchema, agentId: BrowserIdSchema }))),
 });
+export const BrowserAgentActivitySchema = Type.Object({
+  browserId: BrowserIdSchema,
+  activity: Type.Union([Type.Enum([...BROWSER_CONTROL_ACTIVITIES]), Type.Null()]),
+  target: Type.Optional(Type.String({ maxLength: 80 })),
+  refused: Type.Optional(Type.Boolean()),
+});
+export type BrowserAgentActivity = Static<typeof BrowserAgentActivitySchema>;
 export type BrowserControlPresentation = Static<typeof BrowserControlPresentationSchema>;
 export type BrowserControlLabels = Static<typeof BrowserControlLabelsSchema>;
 export type BrowserControlDialogLabels = Static<typeof BrowserControlDialogLabelsSchema>;
@@ -57,6 +67,7 @@ const BrowserControlSurfaceSchema = Type.Object({
   colorScheme: Type.Enum(['light', 'dark']), reducedMotion: Type.Boolean(),
   corners: Type.Tuple([Radius, Radius, Radius, Radius]),
   insets: Type.Tuple([Radius, Radius, Radius, Radius]),
+  toolbar: Type.Optional(Type.Boolean()),
 });
 const BrowserControlPointerSchema = Type.Object({
   browserId: BrowserIdSchema, revision: Revision,
@@ -82,6 +93,7 @@ export type BrowserControlDownloadAction = Static<typeof BrowserControlDownloadA
 export interface BrowserControlSurfaceBridge {
   ready: () => void;
   takeOver: (browserId: string, revision: number) => void;
+  refuse?: (browserId: string, revision: number) => void;
   downloadAction: (action: BrowserControlDownloadAction) => void;
   onDialogs: (cb: (dialogs: BrowserControlDialogs) => void) => () => void;
   onSurface: (cb: (surface: BrowserControlSurface | null) => void) => () => void;
@@ -112,5 +124,6 @@ export const browserValidators = {
   downloadAction: defineBrowserValidator(BrowserControlDownloadActionSchema),
   BrowserControlConfigSchema: defineBrowserValidator(BrowserControlConfigSchema),
   BrowserControlOwnershipSchema: defineBrowserValidator(BrowserControlOwnershipSchema),
+  agentActivity: defineBrowserValidator(BrowserAgentActivitySchema),
   subagentRun: defineBrowserValidator(BrowserSubagentRunSchema),
 };

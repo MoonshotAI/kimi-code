@@ -2,7 +2,7 @@ import { browserIdsForSite, clearBrowserSiteData } from '../../browser/browser-v
 import { browserValidators as annotationValidators } from '../../../shared/browser-annotation';
 import { isBrowserTabCommand } from '../../../shared/browser';
 import { isBrowserControlConfig } from '../../../shared/browser-control';
-import { handleBrowserControlDownload, handleBrowserControlTakeover, markBrowserControlReady, setBrowserControls, takeOverAllBrowsers, takeOverBrowser, takeOverClosedBrowser } from '../../browser/browser-control';
+import { handBackBrowser, handleBrowserControlDownload, handleBrowserControlRefused, handleBrowserControlTakeover, markBrowserControlReady, setBrowserControls, takeOverAllBrowsers, takeOverBrowser, takeOverClosedBrowser } from '../../browser/browser-control';
 import { forgetBrowserSiteVisits, getBrowserPermissionRequests, resolveBrowserPermissionRequest, getBrowserSite, getBrowserSites, updateBrowserSiteAutoplay, updateBrowserSitePermission, updateBrowserSiteSound } from '../../browser/browser-sites';
 import { listBrowserDialogs, respondBrowserDialog } from '../../browser/browser-dialogs';
 import { browserValidators as dialogValidators } from '../../../shared/browser-dialogs';
@@ -525,6 +525,19 @@ export function registerBrowserIpc(): void {
   });
   ipcMain.on(IPC.browserControlReady, event => markBrowserControlReady(event.sender));
   ipcMain.on(IPC.browserControlTakeover, (event, payload: unknown) => handleBrowserControlTakeover(event.sender, payload));
+  ipcMain.on(IPC.browserControlRefused, (event, payload: unknown) => handleBrowserControlRefused(event.sender, payload));
+  ipcMain.handle(IPC.browserTakeOver, (event, browserId: unknown) => {
+    if (!isMainRendererSender(event.sender)) throw new Error('browser-take-over: unknown sender');
+    const id = asBrowserId(browserId);
+    if (id === null) throw new Error('browser-take-over: invalid browser id');
+    takeOverBrowser(id, 'control_ui');
+  });
+  ipcMain.handle(IPC.browserHandBack, (event, browserId: unknown) => {
+    if (!isMainRendererSender(event.sender)) throw new Error('browser-hand-back: unknown sender');
+    const id = asBrowserId(browserId);
+    if (id === null) throw new Error('browser-hand-back: invalid browser id');
+    handBackBrowser(id);
+  });
   ipcMain.on(IPC.browserControlDownload, (event, payload: unknown) => handleBrowserControlDownload(event.sender, payload));
   ipcMain.on(IPC.browserSetControls, (event, payload: unknown) => {
     if (isMainRendererSender(event.sender) && isBrowserControlConfig(payload)) setBrowserControls(payload);
