@@ -1,5 +1,5 @@
 ---
-"@moonshot-ai/kimi-code": patch
+"@moonshot-ai/kimi-code": minor
 ---
 
-Add `AgentSwarm` cache warmup, off by default. Set `KIMI_CODE_SWARM_WARMUP` to a positive integer in milliseconds or `first-token`.
+Change `AgentSwarm` launches to start one subagent first and resume the 700 ms cadence after its first streamed model output or a 10 second timeout (or immediately on leader failure), replacing the previous immediate five-subagent launch burst to reuse prefix cache across first requests.

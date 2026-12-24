@@ -161,7 +161,6 @@ kimi
 | `KIMI_IMAGE_READ_BYTE_BUDGET` | 图片以内嵌方式发送时的单图字节预算，优先级高于 `config.toml` 的 `[image] read_byte_budget`（默认 `512000`） | 正整数；非法值被忽略 |
 | `KIMI_CODE_PLUGIN_MARKETPLACE_URL` | 覆盖 `/plugins` 加载的 marketplace JSON；默认根据 managed provider 配置或 `KIMI_CODE_BASE_URL` 派生 `${baseURL}/plugins/marketplace` | 也接受 `http://`、`file://` URL 和本地路径 |
 | `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` | 限制 AgentSwarm 可同时运行的 subagent 数量；不设置表示不限制 | 正整数；非法值会立即失败 |
-| `KIMI_CODE_SWARM_WARMUP` | 未设置或留空（含纯空白）时关闭预热，`AgentSwarm` 默认立即启动 5 个 subagent。开启预热时先启动 1 个。设为正整数 `N` 时，`N` 毫秒后启动第 2 个；设为 `first-token` 时，第 1 个 subagent 首次收到模型流式输出就立即启动第 2 个，最多等 10 秒。以上情况随后都每 700 毫秒再启动 1 个。遇到限流时仍按原规则切换到重试调度 | 正整数（毫秒）或 `first-token`；非法值会立即失败 |
 | `KIMI_CODE_SUBAGENT_SCOPE_CACHE_SIZE` | 保留在内存中的已完成 subagent scope 数量，超出后最旧的会被驱逐，恢复时从持久化状态按需重建（默认 `32`；`0` 或负数 = 不驱逐） | 整数；非法值会立即失败 |
 | `KIMI_CODE_SUBAGENT_SCOPE_EVICT_TIMEOUT_MS` | 单个 subagent scope 驱逐允许的最长时间（毫秒），超时后驱逐队列跳过它继续后续驱逐（默认 `15000`） | 正整数；非法值会立即失败 |
 | `KIMI_SUBAGENT_TIMEOUT_MS` | 单个 `Agent` subagent 可运行的最长时间（毫秒），优先级高于 `config.toml` 的 `[subagent] timeout_ms` | 正整数；非法值回退到配置或默认值 |

@@ -39,7 +39,6 @@ import {
 } from './sessionSwarm';
 import {
   resolveSwarmMaxConcurrency,
-  resolveSwarmWarmupOptions,
   AgentRunBatch,
   type AgentRunAttemptOptions,
   type AgentSpawnAttemptOptions,
@@ -91,7 +90,6 @@ export class SessionSwarmService implements ISessionSwarmService {
   run<T>(args: SessionSwarmRunArgs<T>): Promise<readonly SessionSwarmRunResult<T>[]> {
     const { callerAgentId, tasks } = args;
     const maxConcurrency = resolveSwarmMaxConcurrency();
-    const warmup = resolveSwarmWarmupOptions();
     const controller = new AbortController();
     this.inFlight.set(callerAgentId, controller);
     const unlinks: Array<() => void> = [];
@@ -143,7 +141,6 @@ export class SessionSwarmService implements ISessionSwarmService {
     };
     const promise = new AgentRunBatch(launcher, linkedTasks, {
       maxConcurrency,
-      warmup,
       signal: controller.signal,
       onStarted: (task, handle) => members.started(task, handle),
       onSettled: (result) => members.settled(result),

@@ -134,15 +134,9 @@ In the TUI, foreground swarms show a live `Agent swarm` progress panel above the
 
 While swarm mode is on, `AgentSwarm` is auto-approved. Permission rules match it by tool name only; argument patterns such as `AgentSwarm(swarm)` are not supported.
 
+`AgentSwarm` starts one subagent first so later requests can reuse the cached prompt prefix. The second starts as soon as the first receives streaming model output, immediately if the first fails early, or after 10 seconds if the first has not finished. Then one more starts every 700 ms. If the provider rate-limits a request, `AgentSwarm` switches to its retry schedule even during warmup.
+
 Set `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` to a positive integer to cap how many subagents run at the same time, or leave it unset for no cap. A value that is not a positive integer makes the `AgentSwarm` call fail immediately.
-
-`KIMI_CODE_SWARM_WARMUP` controls how `AgentSwarm` starts subagents within that limit:
-
-- **Unset or blank (including whitespace only)**: Warmup is off by default. 5 subagents start immediately, then 1 more starts every 700 ms.
-- **Positive integer `N`**: 1 subagent starts immediately, the second starts after `N` ms, then 1 more starts every 700 ms.
-- **`first-token`**: 1 subagent starts immediately. The second starts as soon as the first receives streaming model output, or after 10 seconds if no output arrives. Then 1 more starts every 700 ms.
-
-Other values make the call fail immediately. If the provider rate-limits a request, `AgentSwarm` switches to its usual retry schedule even during warmup.
 
 **`AskUserQuestion`** asks the user a structured multiple-choice question — useful for disambiguation or option selection. The `questions` parameter accepts 1–4 questions; each question requires `question` (ending with `?`), `options` (2–4 choices, each with a `label` and `description`), and optional `header` (max 12 characters) and `multi_select` (defaults to false). An "Other" option is appended automatically. In Kimi Code for VS Code, multi-question prompts provide Back navigation and preserve previously selected or custom answers while moving between questions. Setting `background` to true starts a background question task and returns a task ID immediately; the question stays open after the turn ends, and the answer is delivered to the Agent as a notification once the user responds. When the host does not support interactive questioning, a failure message is returned and the Agent should ask the user directly in a text reply instead.
 
