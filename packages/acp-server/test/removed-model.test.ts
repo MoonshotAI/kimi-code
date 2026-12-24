@@ -417,6 +417,27 @@ describe('when a provider registry removes a model', () => {
     expect(updates.indexOf('is no longer offered')).toBeGreaterThan(updates.indexOf('hello'));
   });
 
+  it('still reports the replacement when the session is loaded again while it is answering', async () => {
+    const acp = await boot();
+    await nameReplacement(acp);
+    const { sessionId } = await open(acp);
+    await acp.waitForSessionUpdate('available_commands_update');
+    llm.script(held('answer', answer('hello')));
+    const answered = say(acp, sessionId);
+    await llm.hold('answer').reached();
+    await removeModel(acp);
+    await pushedPicker(acp);
+
+    await acp.send('session/load', { sessionId, cwd: homeDir, mcpServers: [] });
+    await answered;
+    await vi.waitFor(() => {
+      expect(JSON.stringify(acp.sessionUpdates())).toContain('is no longer offered');
+    }, EXTERNAL_CHANGE);
+    await acp.send('session/list');
+
+    expect(JSON.stringify(acp.sessionUpdates()).split('is no longer').length - 1).toBe(1);
+  });
+
   it('does not report a replacement to a session that was on another model', async () => {
     const acp = await boot();
     await nameReplacement(acp);

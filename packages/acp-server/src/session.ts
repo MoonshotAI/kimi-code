@@ -414,8 +414,7 @@ export class AcpSession {
         void this.refreshSkills().then(() => this.emitAvailableCommandsUpdate({ onlyIfChanged: true }));
       }),
       this.klient.events.on('kosong.changed', ({ retired_default: retired }) => {
-        if (retired !== undefined && retired.from === this.chosenModelId) {
-          this.chosenModelId = retired.to;
+        if (retired !== undefined && (retired.from === this.chosenModelId || retired.from === this.replacedModel?.to)) {
           this.replacedModel = { from: this.replacedModel?.from ?? retired.from_display_name, to: retired.to };
         }
         void this.modelCatalogChanged();
@@ -450,6 +449,7 @@ export class AcpSession {
   }
 
   adoptAgentStartedTurns(previous: AcpSession): void {
+    this.replacedModel = previous.replacedModel;
     for (const turnId of previous.agentStartedTurnIds) this.agentStartedTurnIds.add(turnId);
   }
 
@@ -551,9 +551,10 @@ export class AcpSession {
     return this.resolveCommands().commands;
   }
 
-  async announced(): Promise<void> {
+  async announced(policyWarnings: readonly string[] = []): Promise<void> {
     this.knownToClient = true;
     await this.emitAvailableCommandsUpdate();
+    for (const warning of policyWarnings) this.emitWarning('Managed policy', warning);
     if (this.modelCatalogStale) await this.modelCatalogChanged();
     this.reportModel();
   }
@@ -589,6 +590,7 @@ export class AcpSession {
     const model = this.replacedModel;
     if (model === undefined || model.to !== this.currentModelId) return;
     this.replacedModel = undefined;
+    this.chosenModelId = model.to;
     this.emitWarning('Model replaced', replacedModelMessage({ ...model, to: this.currentModelName }));
   }
 

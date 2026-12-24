@@ -92,6 +92,7 @@ export interface AcpServerOptions {
   readonly terminalAuthLegacyCommand?: string;
   readonly resolveMediaStore?: (sessionId: string) => ISessionMediaStore | undefined;
   readonly resolveSessionMode?: (sessionId: string) => AcpModeId | undefined;
+  readonly resolvePolicyWarnings?: (sessionId: string) => readonly string[];
   readonly resolveTodos?: (sessionId: string) => readonly TodoItem[];
   readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined;
   readonly slashCommands?: SlashCommandsResolver;
@@ -111,6 +112,8 @@ export class AcpServer {
   private readonly terminalAuthLegacyCommand: string | undefined;
   private readonly resolveMediaStore: ((sessionId: string) => ISessionMediaStore | undefined) | undefined;
   private readonly resolveSessionMode: AcpServerOptions['resolveSessionMode'];
+  private readonly resolvePolicyWarnings: AcpServerOptions['resolvePolicyWarnings'];
+  private readonly shownPolicyWarnings = new Set<string>();
   private readonly resolveTodos: AcpServerOptions['resolveTodos'];
   private readonly resolveMainAgentBus: AcpServerOptions['resolveMainAgentBus'];
   private readonly resolveSlashCommands: (
@@ -131,6 +134,7 @@ export class AcpServer {
     this.terminalAuthLegacyCommand = opts.terminalAuthLegacyCommand;
     this.resolveMediaStore = opts.resolveMediaStore;
     this.resolveSessionMode = opts.resolveSessionMode;
+    this.resolvePolicyWarnings = opts.resolvePolicyWarnings;
     this.resolveTodos = opts.resolveTodos;
     this.resolveMainAgentBus = opts.resolveMainAgentBus;
     this.agentProfile = opts.agentProfile;
@@ -503,9 +507,18 @@ export class AcpServer {
   private async announceSession(acpSession: AcpSession): Promise<SessionState> {
     const state = { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
     setTimeout(() => {
-      void acpSession.announced();
+      void acpSession.announced(this.newPolicyWarnings(acpSession.sessionId));
     }, 0);
     return state;
+  }
+
+  private newPolicyWarnings(sessionId: string): readonly string[] {
+    return (this.resolvePolicyWarnings?.(sessionId) ?? []).filter((warning) => {
+      const key = `${sessionId} ${warning}`;
+      if (this.shownPolicyWarnings.has(key)) return false;
+      this.shownPolicyWarnings.add(key);
+      return true;
+    });
   }
 
   private async bindDefaultModel(agent: AgentHandle): Promise<void> {
