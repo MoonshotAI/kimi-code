@@ -346,11 +346,10 @@ describe('thread worktrees', () => {
 
     it('stops when a file the user agreed to lose changed after the copy', async () => {
       const { worktreeId, path } = await finished('t1', (dir) => write(dir, 'notes.md', 'old\n'));
-      const report = h.service.report.bind(h.service);
       let checks = 0;
-      vi.spyOn(h.service, 'report').mockImplementation(async (record, options) => {
+      vi.spyOn(h.service, 'usedByOthers').mockImplementation(async () => {
         if (++checks === 2) write(path, 'notes.md', 'newer\n');
-        return report(record, options);
+        return false;
       });
       expect(await remove(worktreeId, 'files')).toMatchObject({ removed: false, error: expect.stringContaining('notes.md') });
       expect(readFileSync(join(path, 'notes.md'), 'utf8')).toBe('newer\n');

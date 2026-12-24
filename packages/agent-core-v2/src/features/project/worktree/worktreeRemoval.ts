@@ -81,7 +81,7 @@ export async function removeWorktree(
         throw new Error('The cleanup script failed, so the worktree was kept.');
       }
     }
-    await deleteChecked(host, claimed, { allow, files });
+    await deleteChecked(host, claimed, { allow, files, checked: first });
     await dropRecord(host, projectId, worktreeId);
     return { worktreeId, removed: true, ...(savedTo === undefined ? {} : { savedTo }) };
   } catch (error) {
@@ -132,14 +132,15 @@ export interface AllowedLoss extends ReportOptions {
   readonly allow: WorktreeRemovalAllowance;
   readonly files: readonly WorktreeFileStamp[];
   readonly keepBranch?: boolean;
+  readonly checked?: LossReport;
 }
 
 export async function deleteChecked(
   host: WorktreeHost,
   record: ProjectWorktreeRecord,
-  { allow, files: allowedFiles, keepBranch, ...options }: AllowedLoss,
+  { allow, files: allowedFiles, keepBranch, checked: known, ...options }: AllowedLoss,
 ): Promise<void> {
-  let report = await host.report(record, options);
+  let report = known ?? (await host.report(record, options));
   if (report.checked && report.commits.orphaned > 0) {
     const branch = await freeBranchName(host.git, record.repoRoot, record.name);
     await createBranch(host.git, record.repoRoot, branch, report.registration!.head!);

@@ -111,22 +111,25 @@ export async function checkLoss(
     if (folder !== 'ok' && folder !== 'missing') return unchecked(FOLDER_ERRORS[folder]);
     const present = folder === 'ok';
     const moved = location !== record.path;
-    const changed = present ? await readChangedFiles(git, location, { skipSubmodules: moved }) : [];
-    const files = await filesAtRisk(record, changed, options);
-    const submodules =
-      registration === undefined
+    const adminDir = registration?.adminDir;
+    const headLog = adminDir === undefined ? undefined : await readHeadLog(adminDir);
+    const [changed, submodules, commits] = await Promise.all([
+      present ? readChangedFiles(git, location, { skipSubmodules: moved }) : [],
+      adminDir === undefined
         ? { present: false, work: false }
-        : await checkSubmodules(git, present ? location : undefined, registration.adminDir);
-    const commits = await checkCommits(git, {
-      repoRoot: record.repoRoot,
-      head: registration?.head,
-      branch: record.branch,
-      targetBranch: record.targetBranch,
-      baseCommit: record.baseCommit,
-      leftCommits: record.leftCommits,
-      rescuedCommits: record.rescuedCommits,
-      ...(registration === undefined ? {} : { headLog: await readHeadLog(registration.adminDir) }),
-    });
+        : checkSubmodules(git, present ? location : undefined, adminDir),
+      checkCommits(git, {
+        repoRoot: record.repoRoot,
+        head: registration?.head,
+        branch: record.branch,
+        targetBranch: record.targetBranch,
+        baseCommit: record.baseCommit,
+        leftCommits: record.leftCommits,
+        rescuedCommits: record.rescuedCommits,
+        ...(headLog === undefined ? {} : { headLog }),
+      }),
+    ]);
+    const files = await filesAtRisk(record, changed, options);
     const lockReason = registration?.lockReason;
     const autostash = registration === undefined ? undefined : await readAutostash(registration.adminDir);
     const gitVisibleChanges = changed.filter((file) => !file.ignored).length;
