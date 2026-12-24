@@ -161,7 +161,7 @@ describe('project responses', () => {
       memory: [{ file: 'MEMORY.md', isIndex: true, size: 3, updatedAt: AT }],
       outputs: [{ id: 'o1', name: 'a.md', path: '/a.md', size: 1, mimeType: 'text/markdown', updatedAt: AT }],
       roles: [
-        { id: 'reviewer', name: 'Reviewer', file: 'reviewer.md', description: '', whenToUse: 'Second look', icon: 'x-eye', color: 'violet', disallowedTools: ['Write'], prompt: 'Read', raw: '', updatedAt: AT },
+        { id: 'reviewer', name: 'Reviewer', file: 'reviewer.md', description: '', whenToUse: 'Second look', icon: 'x-eye', color: 'violet', disallowedTools: ['Write'], models: [], prompt: 'Read', raw: '', updatedAt: AT },
       ],
       paths: { rootDir: '/p', filesDir: '/p/f', memoryDir: '/p/m', outputsDir: '/p/o', rolesDir: '/p/r' },
     });
@@ -218,6 +218,34 @@ describe('project responses', () => {
     const request = lastRequest();
     expect(request).toMatchObject({ method: 'PUT', path: '/projects/p1/roles/reviewer' });
     expect(matches(putProjectRoleRequestSchema, request.body)).toEqual({ when_to_use: 'b', color: 'rose' });
+  });
+
+  it('sends the models and tools of a role, and keeps the names of the servers as they are', async () => {
+    const wireRole = {
+      ...detail.roles[0]!,
+      models: [{ model: 'kimi-code/k2_5', from: 'low', to: 'high' }],
+      access: { off: ['web'], servers: { my_server: ['read_page'], 'GitHub Cloud': 'none' }, new_servers: false },
+    };
+    fetchMock.mockResolvedValue(Response.json({ code: 0, msg: 'ok', request_id: 'r', data: { role: wireRole, created: false, changes: [{ field: 'models', after: '[]' }, { field: 'tools', after: '{}' }] } }));
+    const models = [{ model: 'kimi-code/k2_5', from: 'low', to: 'high' }];
+    const access = { off: ['web' as const], servers: { my_server: ['read_page'], 'GitHub Cloud': 'none' as const }, newServers: false };
+    const result = await api().putProjectRole('p1', 'reviewer', { models, access });
+    expect(lastRequest().body).toEqual({ models, access: wireRole.access });
+    expect(result.role).toMatchObject({ models, access });
+    expect(result.changes.map(({ field }) => field)).toEqual(['models', 'tools']);
+  });
+
+  it('reads a role with one model and a fixed level as one entry', async () => {
+    fetchMock.mockResolvedValue(Response.json({ code: 0, msg: 'ok', request_id: 'r', data: { role: { ...detail.roles[0]!, model: 'k2', thinking: 'high' }, created: false, changes: [] } }));
+    const { role } = await api().putProjectRole('p1', 'reviewer', { name: 'Reviewer' });
+    expect(role.models).toEqual([{ model: 'k2', from: 'high', to: 'high' }]);
+  });
+
+  it('reads the MCP servers of a project with their tools', async () => {
+    const servers = [{ name: 'my_server', status: 'needs_auth', tools: [{ name: 'read_page', description: 'Reads a page' }] }];
+    fetchMock.mockResolvedValue(Response.json({ code: 0, msg: 'ok', request_id: 'r', data: { servers } }));
+    await expect(api().projectTools('p1')).resolves.toEqual(servers);
+    expect(lastRequest()).toMatchObject({ method: 'GET', path: '/projects/p1/tools' });
   });
 
   it('reads folder entries, search hits and usage', async () => {

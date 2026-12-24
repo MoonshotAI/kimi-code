@@ -5,13 +5,16 @@ import {
   type AppProjectFile,
   type AppProjectFileSearchHit,
   type AppProjectFolderEntry,
+  type AppProjectRole,
   type AppProjectSummary,
   type AppProjectThread,
   type AppProjectWorktree,
   type AppRoleFieldChange,
   type AppWorktreeLossCheck,
   type KimiWebApi,
+  type PutProjectRoleInput,
 } from '@moonshot-ai/app-core/api';
+import { snakeKeys } from '@moonshot-ai/app-core/lib';
 import { projectThreadCountsOf } from '../lib/projectThreads';
 import {
   emptyProjectFixture,
@@ -22,6 +25,7 @@ import {
   projectRoleFixture,
   projectSummaryOf,
   projectThreadFixture,
+  projectToolServersFixture,
   projectUsageOf,
   type FixtureFolderNode,
   type ProjectFixture,
@@ -52,6 +56,19 @@ function withoutNulls(input: object): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(input).map(([key, value]) => [key, value === null ? undefined : value]),
   );
+}
+
+function roleModelsOf(
+  before: AppProjectRole | undefined,
+  input: PutProjectRoleInput,
+): Pick<AppProjectRole, 'models' | 'model' | 'thinking'> {
+  let models = input.models ?? before?.models ?? [];
+  if (input.models === undefined && (input.model !== undefined || input.thinking !== undefined)) {
+    const model = input.model ?? before?.model ?? '';
+    const thinking = input.thinking ?? before?.thinking ?? '';
+    models = model === '' ? [] : [{ model, ...(thinking === '' ? {} : { from: thinking, to: thinking }) }];
+  }
+  return { models, model: models[0]?.model, thinking: models[0]?.to };
 }
 
 function slug(name: string): string {
@@ -295,12 +312,11 @@ export function createFakeProjects(
         for (let count = 2; detail.roles.some((role) => role.id === id); count += 1) id = `${base}-${count}`;
         const role = projectRoleFixture({
           whenToUse: undefined,
-          model: undefined,
-          thinking: undefined,
           prompt: '',
           icon: 'x-tool',
           color: 'indigo',
           ...input,
+          ...roleModelsOf(undefined, input),
           id,
           updatedAt: now(),
         });
@@ -308,10 +324,16 @@ export function createFakeProjects(
         changed(projectId, 'roles');
         return { role: clone(role), created: true, changes: [] };
       }
-      const after = { ...before, ...input, updatedAt: now() };
-      const fields = ['name', 'whenToUse', 'model', 'thinking', 'prompt', 'icon', 'color'] as const;
-      const changes = fields.flatMap((field): AppRoleFieldChange[] =>
-        before[field] === after[field] ? [] : [{ field, before: before[field], after: after[field] }],
+      const after = { ...before, ...input, ...roleModelsOf(before, input), updatedAt: now() };
+      const fields = ['name', 'whenToUse', 'prompt', 'icon', 'color'] as const;
+      const texts = (role: AppProjectRole): Record<AppRoleFieldChange['field'], string | undefined> => ({
+        ...role,
+        models: role.models.length === 0 ? undefined : JSON.stringify(role.models),
+        tools: role.access === undefined ? undefined : JSON.stringify(snakeKeys({ access: role.access })['access']),
+      });
+      const [old, next] = [texts(before), texts(after)];
+      const changes = [...fields, 'models' as const, 'tools' as const].flatMap((field): AppRoleFieldChange[] =>
+        old[field] === next[field] ? [] : [{ field, before: old[field], after: next[field] }],
       );
       detail.roles = detail.roles.map((role) => (role.id === roleId ? after : role));
       changed(projectId, 'roles');
@@ -323,6 +345,7 @@ export function createFakeProjects(
       changed(projectId, 'roles');
       return { deleted: true, role };
     },
+    projectTools: async () => clone(projectToolServersFixture()),
     addProjectFile: async (projectId, input) => {
       const fixture = find(projectId);
       const path = input.kind === 'link' ? input.url : input.kind === 'text' ? '' : input.path;

@@ -26,6 +26,7 @@ import type {
   AppPluginSummary,
   AppProjectChangeArea,
   AppProjectDetail,
+  AppProjectRole,
   AppProjectFile,
   AppProjectMemoryDetail,
   AppProjectMemoryEntry,
@@ -95,6 +96,7 @@ import type {
   WirePluginSkillInfo,
   WirePluginSummary,
   WireProjectDetail,
+  WireProjectRole,
   WireProjectFile,
   WireProjectMemoryDetail,
   WireProjectMemoryEntry,
@@ -1489,10 +1491,19 @@ export function toAppProjectMemoryDetail(wire: WireProjectMemoryDetail): AppProj
   return camelKeys(wire);
 }
 
-export function toPutProjectRoleResult(wire: WirePutProjectRoleResponse): PutProjectRoleResult {
-  const { role, created, changes } = camelKeys(wire);
+function toAppProjectRole(wire: WireProjectRole): AppProjectRole {
+  const { models, ...role } = camelKeys(wire);
+  const { model, thinking } = role;
   return {
-    role,
+    ...role,
+    models: models ?? (model === undefined ? [] : [{ model, ...(thinking === undefined ? {} : { from: thinking, to: thinking }) }]),
+  };
+}
+
+export function toPutProjectRoleResult(wire: WirePutProjectRoleResponse): PutProjectRoleResult {
+  const { created, changes } = camelKeys(wire);
+  return {
+    role: toAppProjectRole(wire.role),
     created,
     changes: changes.map((change) => ({
       ...change,
@@ -1506,7 +1517,7 @@ export function toAppProjectSummary(wire: WireProjectSummary): AppProjectSummary
 }
 
 export function toAppProjectDetail(wire: WireProjectDetail): AppProjectDetail {
-  return camelKeys(wire);
+  return { ...camelKeys(wire), roles: wire.roles.map(toAppProjectRole) };
 }
 
 export function toAppProjectThread(wire: WireProjectThread): AppProjectThread {
