@@ -429,9 +429,18 @@ export const attachProjectSessionRequestSchema = z.object({
 });
 export type AttachProjectSessionRequest = z.infer<typeof attachProjectSessionRequestSchema>;
 
+export const projectModelFallbackSchema = z.object({
+  setting: z.enum(['coordinator_model', 'default_thread_model', 'role_model']),
+  requested: z.string(),
+  used: z.string().optional(),
+  dropped_thinking: z.string().optional(),
+});
+export type ProjectModelFallback = z.infer<typeof projectModelFallbackSchema>;
+
 export const projectSessionActionResponseSchema = z.object({
   project: projectSummarySchema,
   session: sessionSchema,
+  model_fallback: projectModelFallbackSchema.optional(),
 });
 export type ProjectSessionActionResponse = z.infer<typeof projectSessionActionResponseSchema>;
 
@@ -579,6 +588,11 @@ export const projectThreadSchema = z.object({
   updated_at: isoDateTimeSchema,
 });
 export type ProjectThread = z.infer<typeof projectThreadSchema>;
+
+export const createSessionThreadResponseSchema = projectThreadSchema.extend({
+  model_fallback: projectModelFallbackSchema.optional(),
+});
+export type CreateSessionThreadResponse = z.infer<typeof createSessionThreadResponseSchema>;
 
 export const sessionThreadsParamSchema = z.object({
   session_id: z.string().min(1),
