@@ -677,7 +677,7 @@ it('rejects /compact locally while a compaction is running and sends it once idl
   await vi.waitFor(() => expect(api.compactSession).toHaveBeenLastCalledWith('a', 'shorter'));
 });
 
-it('reports compaction as running immediately while compactSession is in flight and clears on failure', async () => {
+it('reports compaction as running immediately while compactSession is in flight, then clears and reports a failure', async () => {
   const h = await setup();
   let rejectCompact!: (error: Error) => void;
   const api = h.api as typeof h.api & { compactSession: ReturnType<typeof vi.fn> };
@@ -698,9 +698,11 @@ it('reports compaction as running immediately while compactSession is in flight 
   expect(h.client.compact()).toBe('compacting');
   expect(api.compactSession).toHaveBeenCalledTimes(1);
 
-  rejectCompact(new Error('network down'));
+  const failure = new Error('network down');
+  rejectCompact(failure);
   await vi.waitFor(() => expect(h.client.compaction.value).toBeNull());
   expect(h.client.wouldEnqueuePrompt()).toBe(false);
+  expect(vi.mocked(h.warningsStore().pushOperationFailure).mock.calls.map(([operation, error]) => [operation, error])).toEqual([['compact', failure]]);
 });
 
 it('uses the server compaction start time across session switches and cold opens, and refreshes it for the next compaction', async () => {
