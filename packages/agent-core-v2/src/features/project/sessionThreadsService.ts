@@ -199,6 +199,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private ownsSession = false;
   private saving: Promise<void> | undefined;
   private readonly changedThreads = new Set<string>();
+  /** Threads whose usage grew since it was last announced; written with the next save, at the latest after 5 s. */
+  private readonly usageChanged = new Set<string>();
   private queueChanged = false;
   private announceScheduled = false;
   private lastCounts = '';
@@ -738,6 +740,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (runtime !== undefined) this.requireThread(target);
     const loop = this.readyLoopOf(target);
     const item = queuedMessage(message);
+    if (message.report !== undefined && !this.owedReports.some((report) => report.messageId === message.id)) {
+      return 'queue';
+    }
 
     if (message.delivery === 'steer' && loop !== undefined && this.canSteer(target, loop)) {
       this.addToQueue(target, { ...item, steered: true });
@@ -1841,6 +1846,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (this.usageTimer !== undefined || this.disposed) return;
     this.usageTimer = setTimeout(() => {
       this.usageTimer = undefined;
+      for (const threadId of this.usageChanged) this.touch(threadId);
+      this.usageChanged.clear();
       void this.save().then(
         () => this.announceProject('usage'),
         () => undefined,
@@ -1860,7 +1867,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       this.coordinatorUsage = sumUsage(this.coordinatorUsage, added);
       return;
     }
-    this.update(owner, (current) => ({ ...current, usage: sumUsage(current.usage, added) }), { keepTime: true });
+    const thread = this.requireThread(owner);
+    this.threadsById.set(owner, { ...thread, usage: sumUsage(thread.usage, added) });
+    this.usageChanged.add(owner);
   }
 
   /** Tells a thread something at its next step, or at the start of its next turn when it is idle. */

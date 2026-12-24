@@ -91,7 +91,7 @@ test.fails('B: forking the project chat does not count its usage twice', async (
   expect(after.total.output).toBe(before.total.output);
 });
 
-test.fails('C: model steps of a thread do not each rewrite threads.json', async ({ open, model }) => {
+test('C: model steps of a thread do not each rewrite threads.json', async ({ open, model }) => {
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });
   const steps = Array.from({ length: 12 }, (_, i) => bash(`echo step ${String(i)}`));
