@@ -24,20 +24,16 @@ import BackgroundTaskTool from './BackgroundTaskTool.vue';
 import WebFetchTool from './WebFetchTool.vue';
 import SelectToolsTool from './SelectToolsTool.vue';
 import ProjectTool from './ProjectTool.vue';
-import { isProjectLineTool, projectOutputName } from '../projectTools';
+import { isProjectLineCall } from '../projectTools';
 
 type ToolRenderer = Component;
 
-const PROJECT_LINE_TOOLS: ReadonlySet<string> = new Set([
-  'forwardmessage', 'sendmessage', 'wrapup', 'rolewrite', 'roledelete', 'threadcreate', 'threadstop', 'resolvethreadinteraction',
-]);
 const PROJECT_QUERY_TOOLS: ReadonlySet<string> = new Set(['threadconfigure', 'threadlist', 'listmodels']);
 
 function isProjectTool(name: string, tool: ToolCall): boolean {
   if (name === 'turnprogress') return true;
   if (PROJECT_QUERY_TOOLS.has(name)) return tool.status !== 'error';
-  if (!isProjectLineTool(tool)) return false;
-  return PROJECT_LINE_TOOLS.has(name) || (name === 'write' && projectOutputName(tool) !== undefined);
+  return isProjectLineCall(tool);
 }
 
 export function resolveToolRenderer(tool: ToolCall, options?: { notifyUserEnabled?: boolean }): ToolRenderer {

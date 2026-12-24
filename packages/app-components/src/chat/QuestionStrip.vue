@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, ref, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { QuestionResponse } from '@moonshot-ai/app-core/api';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
@@ -29,12 +29,16 @@ const bodyRef = ref<InstanceType<typeof ThreadQuestion>>();
 const rootRef = ref<HTMLElement>();
 
 const count = computed(() => props.questions.length);
-const at = computed(() => Math.min(Math.max(0, props.index), Math.max(0, count.value - 1)));
-const current = computed(() => props.questions[at.value]);
-const interactionId = computed(() => {
-  const interaction = current.value?.interaction;
-  return interaction?.kind === 'question' ? interaction.question.questionId : interaction?.approvalId;
+const clamp = (index: number): number => Math.min(Math.max(0, index), Math.max(0, count.value - 1));
+const idOf = (item: WaitingThreadQuestion | undefined): string | undefined =>
+  item?.interaction.kind === 'question' ? item.interaction.question.questionId : item?.interaction.approvalId;
+const shownId = ref(idOf(props.questions[clamp(props.index)]));
+const at = computed(() => {
+  const found = props.questions.findIndex((item) => idOf(item) === shownId.value);
+  return found < 0 ? clamp(props.index) : found;
 });
+const current = computed(() => props.questions[at.value]);
+const interactionId = computed(() => idOf(current.value));
 const busy = computed(() => interactionId.value !== undefined && props.busyIds?.includes(interactionId.value) === true);
 const summary = computed(() => {
   if (count.value === 1) return '';
@@ -46,14 +50,35 @@ const single = computed(() => {
   return { before: before.trim(), after: after.trim() };
 });
 
-watch(count, (next, previous) => {
-  if (next === 0) open.value = false;
-  else if (next < previous && props.index >= next) emit('update:index', next - 1);
-});
+const REPLACED_GUARD_MS = 600;
+const replaced = ref(false);
+let replacedTimer: ReturnType<typeof setTimeout> | undefined;
+onBeforeUnmount(() => clearTimeout(replacedTimer));
+
+watch(() => props.index, (index) => { shownId.value = idOf(props.questions[clamp(index)]); });
+watch(() => props.questions.map(idOf), (ids) => {
+  if (ids.length === 0) {
+    open.value = false;
+    return;
+  }
+  const gone = !ids.includes(shownId.value);
+  if (gone) shownId.value = ids[clamp(props.index)];
+  if (gone && open.value) {
+    replaced.value = true;
+    clearTimeout(replacedTimer);
+    replacedTimer = setTimeout(() => { replaced.value = false; }, REPLACED_GUARD_MS);
+  }
+  if (at.value !== props.index) emit('update:index', at.value);
+}, { flush: 'sync' });
+
+function show(index: number): void {
+  shownId.value = idOf(props.questions[index]);
+  emit('update:index', index);
+}
 
 async function expand(event: MouseEvent): Promise<void> {
   open.value = true;
-  emit('update:index', 0);
+  show(0);
   if (event.detail !== 0) return;
   await nextTick();
   bodyRef.value?.focusFirst();
@@ -93,8 +118,8 @@ function onKeydown(event: KeyboardEvent): void {
         <span class="qs-space" />
         <template v-if="count > 1">
           <span class="qs-of" role="status">{{ t('projects.question.ofTotal', { current: at + 1, total: count }) }}</span>
-          <IconButton size="sm" class="qs-previous" :label="t('projects.question.previous')" :disabled="at === 0" @click="emit('update:index', at - 1)"><Icon name="chevron-right" size="sm" /></IconButton>
-          <IconButton size="sm" :label="t('projects.question.next')" :disabled="at >= count - 1" @click="emit('update:index', at + 1)"><Icon name="chevron-right" size="sm" /></IconButton>
+          <IconButton size="sm" class="qs-previous" :label="t('projects.question.previous')" :disabled="at === 0" @click="show(at - 1)"><Icon name="chevron-right" size="sm" /></IconButton>
+          <IconButton size="sm" :label="t('projects.question.next')" :disabled="at >= count - 1" @click="show(at + 1)"><Icon name="chevron-right" size="sm" /></IconButton>
         </template>
         <IconButton
           v-if="current.interaction.kind === 'question'"
@@ -113,6 +138,7 @@ function onKeydown(event: KeyboardEvent): void {
         class="qs-question"
         :question="current.interaction.question"
         :busy="busy"
+        :locked="replaced"
         own
         @answer="(id, response) => emit('answer', id, response)"
         @own-answer="emit('openThread', current.threadId, true)"
@@ -122,6 +148,7 @@ function onKeydown(event: KeyboardEvent): void {
         v-else-if="approvalCard"
         :key="current.interaction.approvalId"
         class="qs-approval"
+        :inert="replaced"
         :block="current.interaction.block"
         :request-id="current.interaction.approvalId"
         :busy="busy"

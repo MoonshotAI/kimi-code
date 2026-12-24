@@ -1210,8 +1210,6 @@ function copyFinalSummary(onCopied?: (ok: boolean) => void): void {
 }
 
 const projectSessionId = computed(() => props.sessionId ?? sessionsStore().activeSessionId ?? undefined);
-const isProjectChat = computed(() => props.threadId !== undefined
-  || Boolean(sessionsStore().sessions.find((session) => session.id === projectSessionId.value)?.projectId));
 const highlightMessageId = ref<string>();
 let highlightTimer: ReturnType<typeof setTimeout> | undefined;
 const projectChat = createProjectChatContext({
@@ -1219,10 +1217,12 @@ const projectChat = createProjectChatContext({
   threadId: () => props.threadId,
   highlightId: () => highlightMessageId.value,
 });
+const isProjectChat = computed(() => projectChat.scope.value !== undefined);
 provide(ProjectChatContextKey, projectChat);
 const projectTranscript = useProjectTranscript({
   turns: () => props.turns,
   threadId: () => props.threadId,
+  enabled: () => isProjectChat.value,
   visibleBlocks: assistantVisibleBlocks,
 });
 
@@ -1548,7 +1548,7 @@ function turnParked(turn: ChatTurn): boolean {
 const EMPTY_FOLD: AssistantFold = { folded: [], visible: [] };
 function assistantFold(turn: ChatTurn): AssistantFold {
   if (turn.role !== 'assistant') return EMPTY_FOLD;
-  return splitAssistantFold(turn, { notifyUserEnabled: notifyUserEnabled.value });
+  return splitAssistantFold(turn, { notifyUserEnabled: notifyUserEnabled.value, project: projectChat.scope.value });
 }
 
 function assistantVisibleBlocks(turn: ChatTurn): AssistantRenderBlock[] {

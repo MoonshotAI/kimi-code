@@ -1,8 +1,10 @@
 import { computed, inject, type ComputedRef, type InjectionKey } from 'vue';
 import { OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
 import { projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
+import type { ProjectLineScope } from './projectTools';
 
 export interface ProjectChatContext {
+  scope: ComputedRef<ProjectLineScope | undefined>;
   side: ComputedRef<'chat' | 'thread'>;
   highlightId: ComputedRef<string | undefined>;
   titles: ComputedRef<Record<string, string>>;
@@ -34,7 +36,11 @@ export function createProjectChatContext(options: {
     }
     return byId;
   });
+  const projectId = computed(() => sessionsStore().sessions.find((session) => session.id === sessionId())?.projectId);
+  const outputsDir = computed(() => (projectId.value === undefined ? undefined : store.detailById[projectId.value]?.paths.outputsDir));
+  const inProject = computed(() => options.threadId?.() !== undefined || Boolean(projectId.value));
   return {
+    scope: computed(() => (inProject.value ? { outputsDir: outputsDir.value } : undefined)),
     side: computed(() => (options.threadId?.() === undefined ? 'chat' : 'thread')),
     highlightId: computed(() => options.highlightId?.()),
     titles,

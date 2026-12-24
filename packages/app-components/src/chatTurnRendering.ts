@@ -2,7 +2,7 @@ import type { TurnFileHistoryChange } from '@moonshot-ai/app-core/api';
 import type { ChatTurn, ContextCue, TaskNotification, ToolCall, TurnBlock, TurnFileChange } from '@moonshot-ai/app-core/client/types';
 import type { ConversationRequestDebug } from '@moonshot-ai/app-core/conversation';
 import { isNotifyUserTool, normalizeToolName } from '@moonshot-ai/app-core/lib';
-import { isProjectLineTool, projectToolKind, sentMessage } from './chat/projectTools';
+import { isProjectLineTool, projectToolKind, sentMessage, type ProjectLineScope } from './chat/projectTools';
 import { stripAttachmentLinks } from '@moonshot-ai/app-composer/model';
 import { skillActivationsBubbleText } from '@moonshot-ai/app-composer/features/mention';
 
@@ -190,7 +190,12 @@ export function latestNotifyToolCallId(turns: readonly ChatTurn[]): string | und
   return undefined;
 }
 
-export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnabled?: boolean }): AssistantRenderBlock[] {
+export interface AssistantRenderOptions {
+  notifyUserEnabled?: boolean;
+  project?: ProjectLineScope;
+}
+
+export function assistantRenderBlocks(turn: ChatTurn, options?: AssistantRenderOptions): AssistantRenderBlock[] {
   const blocks = turnBlocks(turn);
   const rendered: AssistantRenderBlock[] = [];
   let run: ActivityItem[] = [];
@@ -213,7 +218,7 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnab
   const hasText = blocks.some((block) => block.kind === 'text' && block.text.trim().length > 0);
 
   blocks.forEach((block, sourceIndex) => {
-    if (block.kind === 'tool' && isProjectLineTool(block.tool)) {
+    if (block.kind === 'tool' && isProjectLineTool(block.tool, options?.project)) {
       const kind = projectToolKind(block.tool);
       if (kind === 'wrapup' && hasText) return;
       if (kind === 'forwardmessage' && sentMessage(block.tool).note === undefined) return;
@@ -282,27 +287,33 @@ export interface AssistantFold {
   visible: AssistantRenderBlock[];
 }
 
-const splitFoldCaches = { on: new WeakMap<ChatTurn, AssistantFold>(), off: new WeakMap<ChatTurn, AssistantFold>() };
+const splitFoldCaches = new Map<string, WeakMap<ChatTurn, AssistantFold>>();
 
-export function splitAssistantFold(turn: ChatTurn, options?: { notifyUserEnabled?: boolean }): AssistantFold {
+function splitFoldCache(key: string): WeakMap<ChatTurn, AssistantFold> {
+  let cache = splitFoldCaches.get(key);
+  if (cache === undefined) splitFoldCaches.set(key, (cache = new WeakMap()));
+  return cache;
+}
+
+export function splitAssistantFold(turn: ChatTurn, options?: AssistantRenderOptions): AssistantFold {
   const enabled = options?.notifyUserEnabled !== false;
-  const cache = enabled ? splitFoldCaches.on : splitFoldCaches.off;
+  const cache = splitFoldCache(`${enabled ? 'on' : 'off'}:${options?.project === undefined ? '' : `project:${options.project.outputsDir ?? ''}`}`);
   const cached = cache.get(turn);
   if (cached !== undefined) return cached;
-  const split = computeAssistantFold(turn, enabled);
+  const split = computeAssistantFold(turn, { ...options, notifyUserEnabled: enabled });
   cache.set(turn, split);
   return split;
 }
 
-function computeAssistantFold(turn: ChatTurn, notifyUserEnabled: boolean): AssistantFold {
-  const fold = foldBeforeFinalText(turn, notifyUserEnabled);
+function computeAssistantFold(turn: ChatTurn, options: AssistantRenderOptions): AssistantFold {
+  const fold = foldBeforeFinalText(turn, options);
   const lines = fold.folded.filter((block) => block.kind === 'project');
   if (lines.length === 0) return fold;
   return { folded: fold.folded.filter((block) => block.kind !== 'project'), visible: [...lines, ...fold.visible] };
 }
 
-function foldBeforeFinalText(turn: ChatTurn, notifyUserEnabled: boolean): AssistantFold {
-  const rendered = assistantRenderBlocks(turn, { notifyUserEnabled });
+function foldBeforeFinalText(turn: ChatTurn, options: AssistantRenderOptions): AssistantFold {
+  const rendered = assistantRenderBlocks(turn, options);
   let splitAt = rendered.findIndex(
     (block) => block.kind === 'text' && block.final === true && block.text.trim().length > 0,
   );

@@ -5,6 +5,7 @@ import type { AppProjectRole, AppProjectThread, AppProjectWorktree } from '@moon
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import ThreadMenu, { type ThreadMenuAction } from './ThreadMenu.vue';
 import ThreadRow from './ThreadRow.vue';
+import ThreadRowChunks from './ThreadRowChunks.vue';
 import {
   GROUP_PREVIEW,
   THREAD_GROUPS,
@@ -84,6 +85,7 @@ function toggle(group: ThreadGroup): void {
   emit('update:folded', { ...props.folded, [group]: !isFolded(group) });
 }
 
+const LAST_ROW_ROUNDS = 4;
 const listRef = ref<HTMLElement>();
 const searchRef = ref<HTMLInputElement>();
 const focusId = ref<string>();
@@ -109,7 +111,19 @@ function onListKeydown(event: KeyboardEvent): void {
   if (next === undefined) return;
   event.preventDefault();
   if (next < 0) searchRef.value?.focus();
+  else if (event.key === 'End') void focusLast();
   else items[next]?.focus();
+}
+
+async function focusLast(): Promise<void> {
+  const list = listRef.value;
+  if (list === undefined) return;
+  for (let round = 0; round < LAST_ROW_ROUNDS; round += 1) {
+    list.scrollTop = list.scrollHeight;
+    await new Promise((resolve) => { requestAnimationFrame(resolve); });
+    if ([...list.querySelectorAll('[data-chunk]')].at(-1)?.childElementCount !== 0) break;
+  }
+  stops().at(-1)?.focus();
 }
 
 function onListFocus(event: FocusEvent): void {
@@ -183,22 +197,22 @@ function onMenuAct(action: ThreadMenuAction, thread: AppProjectThread): void {
           <div v-if="results.length > 0" class="thread-group-head">{{ t('projects.list.results', { n: results.length }, results.length) }}</div>
           <div v-else class="thread-list-none">{{ t('projects.list.noMatch', { query }) }}</div>
         </div>
-        <ThreadRow
-          v-for="thread in results"
-          :key="thread.id"
-          :thread="thread"
-          :roles="roles"
-          :now="now"
-          :query="query"
-          :active="thread.id === activeThreadId"
-          :focusable="thread.id === tabStop"
-          :menu-open="thread.id === menuThreadId"
-          :worktree="worktreeOf(thread)"
-          :shared-count="sharedCount(thread)"
-          @open="emit('open', thread.id)"
-          @open-browser="emit('openBrowser', $event)"
-          @menu="onMenu(thread, $event)"
-        />
+        <ThreadRowChunks v-slot="{ thread }" :threads="results" :scroller="listRef">
+          <ThreadRow
+            :thread="thread"
+            :roles="roles"
+            :now="now"
+            :query="query"
+            :active="thread.id === activeThreadId"
+            :focusable="thread.id === tabStop"
+            :menu-open="thread.id === menuThreadId"
+            :worktree="worktreeOf(thread)"
+            :shared-count="sharedCount(thread)"
+            @open="emit('open', thread.id)"
+            @open-browser="emit('openBrowser', $event)"
+            @menu="onMenu(thread, $event)"
+          />
+        </ThreadRowChunks>
       </template>
       <div v-else-if="threads.length === 0" class="thread-list-none">{{ t('projects.list.empty') }}</div>
       <template v-else>
@@ -224,21 +238,21 @@ function onMenuAct(action: ThreadMenuAction, thread: AppProjectThread): void {
               <button type="button" class="thread-group-action" @click="emit('continueAll')">{{ t('projects.thread.continueAll') }}</button>
             </span>
           </div>
-          <ThreadRow
-            v-for="thread in section.rows"
-            :key="thread.id"
-            :thread="thread"
-            :roles="roles"
-            :now="now"
-            :active="thread.id === activeThreadId"
-            :focusable="thread.id === tabStop"
-            :menu-open="thread.id === menuThreadId"
-            :worktree="worktreeOf(thread)"
-            :shared-count="sharedCount(thread)"
-            @open="emit('open', thread.id)"
-            @open-browser="emit('openBrowser', $event)"
-            @menu="onMenu(thread, $event)"
-          />
+          <ThreadRowChunks v-slot="{ thread }" :threads="section.rows" :scroller="listRef">
+            <ThreadRow
+              :thread="thread"
+              :roles="roles"
+              :now="now"
+              :active="thread.id === activeThreadId"
+              :focusable="thread.id === tabStop"
+              :menu-open="thread.id === menuThreadId"
+              :worktree="worktreeOf(thread)"
+              :shared-count="sharedCount(thread)"
+              @open="emit('open', thread.id)"
+              @open-browser="emit('openBrowser', $event)"
+              @menu="onMenu(thread, $event)"
+            />
+          </ThreadRowChunks>
           <button v-if="section.more" type="button" class="thread-group-all" data-thread-stop @click="showAll(section.group)">
             {{ t('projects.list.showAll', { n: section.count }) }}
           </button>

@@ -13,21 +13,32 @@ const LINE_TOOLS = new Set([
   'wrapup',
 ]);
 
-const PROJECT_OUTPUT = /[\\/]projects[\\/][^\\/]+[\\/]outputs[\\/](.+)$/;
+export interface ProjectLineScope {
+  readonly outputsDir?: string;
+}
 
 export function projectToolKind(tool: ToolCall): string {
   return normalizeToolName(tool.name);
 }
 
-export function projectOutputName(tool: ToolCall): string | undefined {
-  if (projectToolKind(tool) !== 'write') return undefined;
+const slashed = (path: string): string => path.replaceAll('\\', '/').replace(/\/+$/, '');
+
+export function projectOutputName(tool: ToolCall, scope: ProjectLineScope | undefined): string | undefined {
+  if (!scope?.outputsDir || projectToolKind(tool) !== 'write') return undefined;
   const path = argFilePath(parseArgRecord(tool.arg));
-  return path === undefined ? undefined : PROJECT_OUTPUT.exec(path)?.[1];
+  const root = `${slashed(scope.outputsDir)}/`;
+  if (path === undefined || !slashed(path).startsWith(root)) return undefined;
+  const name = slashed(path).slice(root.length);
+  return name === '' || name.split('/').includes('..') ? undefined : name;
 }
 
-export function isProjectLineTool(tool: ToolCall): boolean {
-  if (tool.status === 'error') return false;
-  return LINE_TOOLS.has(projectToolKind(tool)) || projectOutputName(tool) !== undefined;
+export function isProjectLineCall(tool: ToolCall): boolean {
+  return tool.status !== 'error' && LINE_TOOLS.has(projectToolKind(tool));
+}
+
+export function isProjectLineTool(tool: ToolCall, scope: ProjectLineScope | undefined): boolean {
+  if (scope === undefined || tool.status === 'error') return false;
+  return isProjectLineCall(tool) || projectOutputName(tool, scope) !== undefined;
 }
 
 export function projectToolResult(tool: ToolCall): Record<string, unknown> {
