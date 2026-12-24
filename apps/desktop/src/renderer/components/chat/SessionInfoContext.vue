@@ -8,6 +8,7 @@ import {
   type CompactPhase,
 } from '../../features/support';
 import type { SessionContextInfoState } from '../../client/stores';
+import { STORAGE_KEYS, safeGetJson, safeSetJson } from '../../core/lib/storage';
 
 const props = withDefaults(defineProps<{
   state?: SessionContextInfoState;
@@ -27,7 +28,13 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const expanded = ref(true);
+const savedExpanded = safeGetJson<unknown>(STORAGE_KEYS.sessionInfoContextExpanded);
+const expanded = ref(typeof savedExpanded === 'boolean' ? savedExpanded : true);
+
+function toggleExpanded(): void {
+  expanded.value = !expanded.value;
+  safeSetJson(STORAGE_KEYS.sessionInfoContextExpanded, expanded.value);
+}
 
 const snapshot = computed(() => props.state?.value ?? null);
 const loading = computed(() => props.state?.status === 'loading');
@@ -44,7 +51,7 @@ const usageParts = computed(() =>
 
 <template>
   <section class="si-context" :class="{ 'is-collapsed': !expanded }">
-    <button class="sic-heading si-heading" type="button" :aria-expanded="expanded" @click="expanded = !expanded">
+    <button class="sic-heading si-heading" type="button" :aria-expanded="expanded" @click="toggleExpanded">
       <span class="sic-title">{{ t('inspector.title') }}</span>
       <span v-if="usageParts" class="sic-usage">
         <span>{{ usageParts.used }}</span>

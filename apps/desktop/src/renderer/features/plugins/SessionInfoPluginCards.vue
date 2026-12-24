@@ -15,6 +15,10 @@ const STORAGE_PREFIX = 'kimi.pluginCardExpanded:';
 const DEFAULT_FRAME_HEIGHT = 44;
 const MAX_ACTIONS = 3;
 
+const props = defineProps<{
+  onlyKeys?: readonly string[];
+}>();
+
 const emit = defineEmits<{
   openSettings: [pluginId: string];
   manageAllPlugins: [];
@@ -52,7 +56,12 @@ async function onApproveCardPlugin(pluginId: string): Promise<void> {
   }
 }
 
-const visibleCards = computed<UiPluginSessionCardEntry[]>(() => sessionCards.value);
+const visibleCards = computed<UiPluginSessionCardEntry[]>(() => {
+  const onlyKeys = props.onlyKeys;
+  return onlyKeys === undefined
+    ? sessionCards.value
+    : sessionCards.value.filter(card => onlyKeys.includes(card.key));
+});
 
 function readPersistedExpanded(key: string): boolean | undefined {
   if (typeof localStorage === 'undefined') return undefined;

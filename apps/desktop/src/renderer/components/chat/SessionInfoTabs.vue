@@ -13,8 +13,10 @@ const props = withDefaults(defineProps<{
   tabs: PanelTab[];
   available: PanelLauncherItem[];
   browserOnly?: boolean;
+  section?: 'all' | 'opened' | 'available';
 }>(), {
   browserOnly: false,
+  section: 'all',
 });
 
 const emit = defineEmits<{
@@ -31,6 +33,12 @@ const availableItems = computed(() => props.available.filter(item =>
   props.browserOnly ? item.type === 'browser' : item.type !== 'diff' && item.type !== 'inspector',
 ));
 const availablePluginPanels = computed(() => (props.browserOnly ? [] : pluginPanels.value));
+const showOpened = computed(() => props.section !== 'available' && props.tabs.length > 0);
+const showAvailable = computed(
+  () =>
+    props.section !== 'opened' &&
+    (availableItems.value.length > 0 || availablePluginPanels.value.length > 0),
+);
 const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
 
 function resolveOpenedTabIcon(tab: PanelTab): IconName {
@@ -54,8 +62,8 @@ function openPlugin(entry: UiPluginPanelEntry): void {
 </script>
 
 <template>
-  <div class="sit">
-    <section v-if="tabs.length > 0" class="sit-section">
+  <div v-if="showOpened || showAvailable" class="sit">
+    <section v-if="showOpened" class="sit-section">
       <div class="sit-label">{{ t('header.sessionInfoOpenedTabs') }}</div>
       <button
         v-for="tab in visibleTabs"
@@ -84,7 +92,7 @@ function openPlugin(entry: UiPluginPanelEntry): void {
       </button>
     </section>
 
-    <section v-if="availableItems.length > 0 || availablePluginPanels.length > 0" class="sit-section">
+    <section v-if="showAvailable" class="sit-section">
       <div class="sit-label">{{ t('header.sessionInfoAvailableTabs') }}</div>
       <button
         v-for="item in availableItems"

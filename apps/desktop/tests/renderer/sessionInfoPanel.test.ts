@@ -81,6 +81,7 @@ let app: App | undefined;
 let host: HTMLDivElement | undefined;
 
 beforeEach(() => {
+  localStorage.clear();
   store.rows.mockReset();
   store.foldersForSession.mockReset();
   store.contextState.mockReset();

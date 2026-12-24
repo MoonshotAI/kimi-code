@@ -1,8 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useContextInspector } from '../../core/composables';
-import { setSessionInfoPanelOpen } from '../../client/plugins';
+import { useContextInspector, useSessionInfoModuleLayout } from '../../core/composables';
+import {
+  defaultSessionInfoModuleOrder,
+  isSessionInfoModuleHidden,
+  mergeSessionInfoModuleOrder,
+} from '../../core/lib/sessionInfoModules';
+import { setSessionInfoPanelOpen, useUiPlugins } from '../../client/plugins';
 import { sessionsStore, workspacesStore } from '../../client/stores';
 import { SessionInfoPluginCards } from '../../features';
 import { sessionWorktreeDisplay, type CompactPhase } from '../../features/support';
@@ -46,6 +51,8 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const { contextInspectorEnabled } = useContextInspector();
+const { sessionCards } = useUiPlugins();
+const { layout: moduleLayout } = useSessionInfoModuleLayout();
 const {
   rows: sessionInfoRows,
   contextState: sessionInfoContextState,
@@ -142,45 +149,85 @@ watch(
     }
   },
 );
+
+interface SessionInfoModuleEntry {
+  key: string;
+  kind: 'folders' | 'context' | 'card' | 'opened-tabs' | 'available-tabs';
+  onlyKeys: readonly string[];
+}
+
+const moduleEntries = computed<SessionInfoModuleEntry[]>(() => {
+  const cards = sessionCards.value;
+  const defaultOrder = defaultSessionInfoModuleOrder(cards.map(card => card.key));
+  const ordered = mergeSessionInfoModuleOrder(moduleLayout.value.order, defaultOrder);
+  const entries: SessionInfoModuleEntry[] = [];
+  for (const key of ordered) {
+    if (isSessionInfoModuleHidden(moduleLayout.value, key)) continue;
+    if (key === 'folders') {
+      if (showFolders.value) entries.push({ key, kind: 'folders', onlyKeys: [] });
+    } else if (key === 'context') {
+      if (props.sessionId && contextInspectorEnabled.value) {
+        entries.push({ key, kind: 'context', onlyKeys: [] });
+      }
+    } else if (key === 'opened-tabs') {
+      if (props.tabs.length > 0) entries.push({ key, kind: 'opened-tabs', onlyKeys: [] });
+    } else if (key === 'available-tabs') {
+      entries.push({ key, kind: 'available-tabs', onlyKeys: [] });
+    } else if (key.startsWith('card:')) {
+      const cardKey = key.slice('card:'.length);
+      if (cards.some(card => card.key === cardKey)) {
+        entries.push({ key, kind: 'card', onlyKeys: [cardKey] });
+      }
+    }
+  }
+  return entries;
+});
 </script>
 
 <template>
   <aside class="session-info" :class="`is-${mode}`" role="complementary" :aria-label="t('header.sessionInfo')">
     <div class="si-body">
-      <div v-if="showFolders" class="si-folders">
-        <SessionInfoFolder
-          v-for="row in rows"
-          :key="row.path"
-          :row="row"
-          :show-primary-badge="rows.length > 1"
-          :worktree="worktree"
-          :label="row.primary ? projectName : null"
-          :refreshing="refreshing"
-          @open-pr="(url) => emit('openPr', url)"
-          @open-diff="(root) => emit('openDiff', root)"
-          @retry="refresh"
+      <template v-for="entry in moduleEntries" :key="entry.key">
+        <div v-if="entry.kind === 'folders'" class="si-folders">
+          <SessionInfoFolder
+            v-for="row in rows"
+            :key="row.path"
+            :row="row"
+            :show-primary-badge="rows.length > 1"
+            :worktree="worktree"
+            :label="row.primary ? projectName : null"
+            :refreshing="refreshing"
+            @open-pr="(url) => emit('openPr', url)"
+            @open-diff="(root) => emit('openDiff', root)"
+            @retry="refresh"
+          />
+        </div>
+        <SessionInfoContext
+          v-else-if="entry.kind === 'context'"
+          :state="contextState"
+          :ctx-used="ctxUsed"
+          :ctx-max="ctxMax"
+          :loop-control="loopControl"
+          :can-compact="Boolean(sessionId) && hasMessages"
+          :compact-phase="compactPhase"
+          @compact="emit('compact')"
+          @cancel-compact="emit('cancelCompact')"
         />
-      </div>
-      <SessionInfoContext
-        v-if="sessionId && contextInspectorEnabled"
-        :state="contextState"
-        :ctx-used="ctxUsed"
-        :ctx-max="ctxMax"
-        :loop-control="loopControl"
-        :can-compact="Boolean(sessionId) && hasMessages"
-        :compact-phase="compactPhase"
-        @compact="emit('compact')"
-        @cancel-compact="emit('cancelCompact')"
-      />
-      <SessionInfoPluginCards />
-      <SessionInfoTabs
-        :tabs="tabs"
-        :available="available"
-        :browser-only="primaryMissing"
-        @activate="(id) => emit('activate', id)"
-        @open="(type) => emit('open', type)"
-        @show-tabs="emit('showTabs')"
-      />
+        <SessionInfoPluginCards
+          v-else-if="entry.kind === 'card'"
+          :only-keys="entry.onlyKeys"
+        />
+        <SessionInfoTabs
+          v-else
+          :section="entry.kind === 'opened-tabs' ? 'opened' : 'available'"
+          :tabs="tabs"
+          :available="available"
+          :browser-only="primaryMissing"
+          @activate="(id) => emit('activate', id)"
+          @open="(type) => emit('open', type)"
+          @show-tabs="emit('showTabs')"
+        />
+      </template>
     </div>
   </aside>
 </template>
@@ -209,17 +256,16 @@ watch(
   background: var(--color-surface-raised);
   box-shadow: var(--shadow-menu, var(--shadow-sm));
 }
+.si-body { display: flex; flex-direction: column; }
 .si-folders { position: relative; min-height: 0; padding: var(--space-3) 0 var(--space-4); }
-  .si-folders::after,
-  .session-info :deep(.si-context:has(+ .sit .sit-section))::after,
-  .session-info :deep(.si-context:has(+ .sipc))::after,
-  .session-info :deep(.sipc:has(+ .sit .sit-section) > .sipc-section:last-child)::after {
-    content: "";
-    position: absolute;
-    right: var(--space-4);
-    bottom: 0;
-    left: var(--space-4);
-    height: var(--p-hairline);
-    background: var(--color-line);
-  }
+.si-body > * { position: relative; }
+.si-body > * + *::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: var(--space-4);
+  block-size: var(--p-hairline);
+  background-color: var(--color-line);
+  pointer-events: none;
+}
 </style>

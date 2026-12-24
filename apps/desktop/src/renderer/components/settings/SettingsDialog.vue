@@ -7,7 +7,7 @@ import { serverEndpointLabel } from '../../api/config';
 import { useDialogFocus } from '../../features';
 import { useConfirmDialog, useWorkspaceViews, useSessionToasts, useSessionSelection } from '../../client/composables';
 import LanguageSwitcher from './LanguageSwitcher.vue';
-import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, useSettingsSubpage } from '../../features';
+import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, SessionInfoSidebarSetting, useSettingsSubpage } from '../../features';
 import type { FontTarget } from '../../core/composables';
 import ShortcutsPanel from './ShortcutsPanel.vue';
 import type { ShortcutActionId } from '../../../shared/action-ids';
@@ -963,6 +963,8 @@ defineExpose({ confirmDiscard });
             </div>
             </div>
           </section>
+
+          <SessionInfoSidebarSetting />
 
           <section class="sec">
             <h3 class="sec-title">{{ t('settings.fonts') }}</h3>

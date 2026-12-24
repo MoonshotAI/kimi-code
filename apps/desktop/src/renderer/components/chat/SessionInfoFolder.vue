@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Icon, Skeleton, Spinner, Tooltip } from '../../ui';
-import { basename, summarizeGitStatus } from '../../core/lib';
+import { STORAGE_KEYS, basename, safeGetJson, safeSetJson, summarizeGitStatus } from '../../core/lib';
 import type { SessionFolderInfoRow } from '../../client/stores';
 import { track } from '../../client/contracts';
 import {
@@ -34,13 +34,24 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const name = computed(() => props.label ?? basename(props.row.path));
-const expanded = ref(props.row.primary);
+
+function folderExpandedKey(path: string): string {
+  return `${STORAGE_KEYS.sessionInfoFolderExpanded}:${path}`;
+}
+
+function readFolderExpanded(path: string): boolean {
+  const saved = safeGetJson<unknown>(folderExpandedKey(path));
+  return typeof saved === 'boolean' ? saved : props.row.primary;
+}
+
+const expanded = ref(readFolderExpanded(props.row.path));
 watch(() => props.row.path, () => {
-  expanded.value = props.row.primary;
+  expanded.value = readFolderExpanded(props.row.path);
 });
 
 function toggleExpanded(): void {
   expanded.value = !expanded.value;
+  safeSetJson(folderExpandedKey(props.row.path), expanded.value);
 }
 
 const ownWorktree = computed(() => (props.row.primary ? props.worktree : null));

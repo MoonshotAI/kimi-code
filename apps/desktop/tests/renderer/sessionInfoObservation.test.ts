@@ -28,6 +28,7 @@ let app: App | undefined;
 let host: HTMLDivElement | undefined;
 
 beforeEach(() => {
+  localStorage.clear();
   initClientApi(createFakeKimiWebApi());
   sessionsStore().setSessions([{ id: 's1', cwd: '/repo/a' } as AppSession]);
 });

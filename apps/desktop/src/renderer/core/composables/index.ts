@@ -1,5 +1,6 @@
 export * from './useAppearance';
 export * from './useContextInspector';
+export * from './useSessionInfoModuleLayout';
 export * from './defaultFontFamilies';
 export * from './loadBundledFonts';
 export * from './useFontPrefs';
