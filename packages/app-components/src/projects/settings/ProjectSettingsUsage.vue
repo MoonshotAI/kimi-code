@@ -244,6 +244,7 @@ onMounted(load);
 
 <style scoped src="./settings.css"></style>
 <style scoped>
+:deep(.ui-seg) { background: var(--color-well); }
 .loading { gap: var(--space-3); }
 .stats, .legend { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-3); }
 .stats { padding: 14px var(--space-4); }
