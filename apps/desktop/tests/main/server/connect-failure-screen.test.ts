@@ -5,9 +5,10 @@ import type { MainWindow } from '../../../src/main/window/main-window';
 const mocks = vi.hoisted(() => ({ error: vi.fn() }));
 
 vi.mock('electron', () => ({ app: { isPackaged: false } }));
-vi.mock('@moonshot-ai/kimi-code-sdk', () => ({ resolveKimiHome: vi.fn(() => '/tmp/kimi') }));
-vi.mock('@moonshot-ai/kap-server', () => ({ serverTokenPath: vi.fn(() => '/tmp/kimi/server-token') }));
+vi.mock('@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap', () => ({ resolveKimiHome: vi.fn(() => '/tmp/kimi') }));
+vi.mock('@moonshot-ai/kap-server/server-token', () => ({ serverTokenPath: vi.fn(() => '/tmp/kimi/server-token') }));
 vi.mock('../../../src/main/server/embedded-server', () => ({ startDesktopServer: vi.fn() }));
+vi.mock('../../../src/main/window/window-registry', () => ({ getMainWindow: vi.fn(() => null) }));
 vi.mock('../../../src/main/server/server-auth', () => ({
   desktopServerSecret: vi.fn(() => 'secret'),
   setEmbeddedServerOrigin: vi.fn(),

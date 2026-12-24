@@ -8,7 +8,7 @@ import { KapClient } from '@moonshot-ai/testkit/kap';
 import { bash, fakeModelConfig, say, startFakeModel } from '@moonshot-ai/testkit/model';
 
 vi.mock('electron', () => ({
-  app: { getVersion: () => '1.2.3' },
+  app: { getVersion: () => '1.2.3', isPackaged: false, getAppPath: () => '/app', getPath: () => '/user-data', hasSingleInstanceLock: () => true },
   session: { defaultSession: { resolveProxy: async () => 'DIRECT' } },
 }));
 vi.mock('../../../src/main/diagnostics/log', () => ({
@@ -17,7 +17,7 @@ vi.mock('../../../src/main/diagnostics/log', () => ({
 vi.mock('../../../src/main/diagnostics/telemetry', () => ({
   wireDesktopTelemetry: async () => null,
 }));
-vi.mock('../../../src/main/server/windows-bash-runtime', () => ({
+vi.mock('../../../src/engine/windows-bash-runtime', () => ({
   resolveWindowsBashEnv: async () => undefined,
   logWindowsBashSelection: async () => {},
   pruneUnusedWindowsBashRuntimes: async () => {},
@@ -44,6 +44,7 @@ async function wireOf(home: string, sessionId: string): Promise<readonly WireRec
 }
 
 it('stops the engine before it kills child processes, so a command it kills is not reported to the model as a failure', async () => {
+  vi.stubEnv('KIMI_DESKTOP_ENGINE_PROCESS', 'inline');
   vi.stubEnv('KIMI_CODE_EXPERIMENTAL_SEARCH_WORKER', 'false');
   vi.stubEnv('KIMI_CODE_EXPERIMENTAL_PERSISTENCE_MINIDB_READMODEL', 'false');
   const root = await mkdtemp(join(tmpdir(), 'desktop-kill-children-'));
