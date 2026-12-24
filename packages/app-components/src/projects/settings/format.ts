@@ -1,9 +1,9 @@
 import { DaemonApiError, type AppModel } from '@moonshot-ai/app-core/api';
-import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import { effortLabel, isMacosDesktop } from '@moonshot-ai/app-core/lib';
 import { workspacesStore } from '@moonshot-ai/app-client/stores';
 import { shortenHomePath } from '../../worktree/sessionDirectoryDisplay';
 
-export type Translate = (key: string, params?: Record<string, unknown>) => string;
+export type Translate = (key: string, params?: Record<string, unknown>, plural?: number) => string;
 
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
@@ -56,6 +56,10 @@ export function errorText(error: unknown, t: Translate): string {
 
 export function modelName(model: AppModel): string {
   return model.displayName || model.model;
+}
+
+export function levelText(t: Translate, level: string): string {
+  return level === 'off' || level === 'on' ? t(`projectSettings.models.${level}`) : effortLabel(level);
 }
 
 export function revealLabelKey(): string {

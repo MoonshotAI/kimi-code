@@ -2,9 +2,9 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Select } from '@moonshot-ai/app-ui';
-import { effortLabel, levelDeclaredBy, segmentsFor } from '@moonshot-ai/app-core/lib';
+import { levelDeclaredBy, segmentsFor } from '@moonshot-ai/app-core/lib';
 import { modelsStore } from '@moonshot-ai/app-client/stores';
-import { modelName } from './format';
+import { levelText, modelName } from './format';
 
 const props = defineProps<{ who: string; model?: string; effort?: string }>();
 const emit = defineEmits<{ change: [choice: { model: string | null; effort: string | null }] }>();
@@ -19,16 +19,12 @@ const modelOptions = computed(() => [
   ...(props.model && found.value === undefined ? [{ value: props.model, label: props.model }] : []),
 ]);
 
-function label(effort: string): string {
-  return effort === 'off' || effort === 'on' ? t(`projectSettings.models.${effort}`) : effortLabel(effort);
-}
-
 const effortOptions = computed(() => {
   const levels = [...segmentsFor(found.value)];
   if (props.effort && !levels.includes(props.effort)) levels.push(props.effort);
   return [
     { value: '', label: t('projectSettings.models.default') },
-    ...levels.map((level) => ({ value: level, label: label(level) })),
+    ...levels.map((level) => ({ value: level, label: levelText(t, level) })),
   ];
 });
 

@@ -411,6 +411,28 @@ describe('what the coordinator did', () => {
     clickText(host, 'Edit');
     expect(edited).toEqual(['writer']);
   });
+
+  it('names the models and tools that a prompt changed in a role', async () => {
+    const call = tool('RoleWrite', { role: 'reviewer' }, {
+      role_id: 'reviewer',
+      name: 'Reviewer',
+      created: false,
+      changes: [
+        { field: 'model', before: 'k2', after: 'k3' },
+        { field: 'models', before: 'k2 · low–high\nflash', after: 'k2 · high\nclaude-sonnet-5-6' },
+        { field: 'tools', before: 'off: browser\nnew servers: all', after: 'off: web\ngithub: none\nmy_server: read_page\nnew servers: all' },
+      ],
+    });
+    const { host } = mount(RoleWriteTool, { tool: call });
+    expect(lines(host)).toEqual(['Changed the role Reviewer']);
+    host.querySelector<HTMLElement>('.act-toggle')!.click();
+    await nextTick();
+    expect(host.querySelector('.role-change')).toBeNull();
+    expect([...host.querySelectorAll('.role-lists > span, .role-lists p')].map(words)).toEqual([
+      'Models', 'Removed flash', 'k2: Always High', 'Added claude-sonnet-5-6, tried last',
+      'Tools', 'Turned on Use the browser', 'Turned off Search the web', 'github: no tools', 'my_server: 1 tool',
+    ]);
+  });
 });
 
 describe('helpers', () => {

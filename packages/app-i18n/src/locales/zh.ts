@@ -47,6 +47,7 @@ import inspector from './zh/inspector';
 import cliSessionImport from './zh/cliSessionImport';
 import projects from './zh/projects';
 import projectDetails from './zh/projectDetails';
+import projectEmpty from './zh/projectEmpty';
 import projectSettings from './zh/projectSettings';
 import projectWorktrees from './zh/projectWorktrees';
 import plugins from './zh/plugins';
@@ -101,6 +102,7 @@ export default {
   cliSessionImport,
   projects,
   projectDetails,
+  projectEmpty,
   projectSettings,
   projectWorktrees,
   plugins,

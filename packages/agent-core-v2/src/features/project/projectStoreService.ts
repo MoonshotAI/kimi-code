@@ -424,8 +424,8 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
 
   async requireReadableRole(projectId: string, roleId: string): Promise<ProjectRoleEntry | undefined> {
     const { rolesDir } = this.pathsOf(projectId);
-    const names = await readdir(rolesDir).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return [];
+    const names = await readdir(rolesDir).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw error;
     });
     const name = names.find((candidate) => candidate.replace(/\.md$/i, '') === roleId && /\.md$/i.test(candidate));

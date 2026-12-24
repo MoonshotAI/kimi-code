@@ -14,7 +14,7 @@ const projects: SidebarProject[] = [
 
 function mount(initial: Record<string, unknown> = {}) {
   const on = {
-    onOpen: vi.fn(), onNew: vi.fn(), onSettings: vi.fn(), onRename: vi.fn(), onArchive: vi.fn(), onDelete: vi.fn(),
+    onOpen: vi.fn(), onNew: vi.fn(), onSettings: vi.fn(), onRename: vi.fn(), onArchive: vi.fn(), onDelete: vi.fn(), onSort: vi.fn(), onMove: vi.fn(), onDismissHint: vi.fn(),
   };
   const props = reactive<Record<string, unknown>>({ projects, activeProjectId: 'atlas', ...initial });
   const host = document.createElement('div');
@@ -39,18 +39,79 @@ function mount(initial: Record<string, unknown> = {}) {
 it('shows a row per project, with a count only where threads wait on the user', () => {
   const { host, row } = mount();
   expect([...host.querySelectorAll('.project-name')].map((el) => el.textContent)).toEqual(['Atlas Reader', 'Website refresh']);
-  expect(row('atlas').querySelector('.project-waiting')?.textContent?.trim()).toBe('3');
-  expect(row('atlas').querySelector('.project-waiting')?.getAttribute('aria-label')).toBe('3 threads are waiting on you');
-  expect(row('site').querySelector('.project-waiting')).toBeNull();
+  expect(row('atlas').querySelector('.project-news')?.textContent?.trim()).toBe('3');
+  expect(row('atlas').querySelector('.project-news')?.getAttribute('aria-label')).toBe('3 threads are waiting on you');
+  expect(row('site').querySelector('.project-news')).toBeNull();
   expect(row('atlas').getAttribute('aria-current')).toBe('page');
   expect(row('site').getAttribute('aria-current')).toBeNull();
 });
 
-it('says that there are no projects and offers a new one', () => {
-  const { host, on } = mount({ projects: [] });
-  expect(host.querySelector('.project-none')?.textContent).toBe('No projects yet');
+it('shows the same blue dot for one waiting thread and for finished ones, without a number', () => {
+  const { row } = mount({
+    projects: [
+      { id: 'one', name: 'One', waiting: 1, archived: false },
+      { id: 'done', name: 'Done', waiting: 0, finished: 2, archived: false },
+    ],
+  });
+  for (const id of ['one', 'done']) {
+    expect(row(id).querySelector('.project-news')?.textContent?.trim()).toBe('');
+    expect(row(id).querySelector('.kw-dot--unread')).not.toBeNull();
+  }
+  expect(row('one').querySelector('.project-news')?.getAttribute('aria-label')).toBe('1 thread is waiting on you');
+  expect(row('done').querySelector('.project-news')?.getAttribute('aria-label')).toBe('2 finished, not opened yet');
+});
+
+it('says what projects are for in a box with a new one, which can be dismissed', async () => {
+  const { host, on, props } = mount({ projects: [] });
+  const box = host.querySelector<HTMLElement>('.project-none')!;
+  expect(box.textContent).toContain('For work that takes many threads.');
+  expect(box.querySelector('[data-figure="projects"]')).not.toBeNull();
+  expect(host.querySelector('.project-sort')).toBeNull();
+  box.querySelector<HTMLButtonElement>('.project-empty-action')!.click();
   host.querySelector<HTMLButtonElement>('[data-testid="new-project"]')!.click();
-  expect(on.onNew).toHaveBeenCalledTimes(1);
+  expect(on.onNew).toHaveBeenCalledTimes(2);
+  box.querySelector<HTMLButtonElement>('.project-empty-dismiss')!.click();
+  expect(on.onDismissHint).toHaveBeenCalledTimes(1);
+  props['hintDismissed'] = true;
+  await nextTick();
+  expect(host.querySelector('.project-none')).toBeNull();
+  expect(host.querySelector('[data-testid="new-project"]')).not.toBeNull();
+});
+
+it('offers every order in the menu of its header and marks the current one', async () => {
+  const { host, on } = mount({ order: 'waiting' });
+  host.querySelector<HTMLButtonElement>('.project-sort')!.click();
+  await nextTick();
+  const items = [...document.querySelectorAll<HTMLButtonElement>('.project-sort-menu [data-sort]')];
+  expect(items.map((item) => item.textContent?.trim())).toEqual(['Last activity', 'Waiting on you first', 'Name', 'Date created', 'Manual']);
+  expect(items.filter((item) => item.getAttribute('aria-checked') === 'true').map((item) => item.dataset['sort'])).toEqual(['waiting']);
+  items[2]!.click();
+  await nextTick();
+  expect(on.onSort.mock.calls).toEqual([['name']]);
+});
+
+function drag(target: Element, type: string, clientY = 0): Event {
+  const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+    clientY,
+    dataTransfer: { effectAllowed: '', dropEffect: '', setData: () => {}, types: [] },
+  });
+  target.dispatchEvent(event);
+  return event;
+}
+
+it('moves a project by dragging it, or with Alt and the arrow keys', async () => {
+  const { row, on } = mount();
+  drag(row('site'), 'dragstart');
+  drag(row('atlas'), 'dragover', -1);
+  await nextTick();
+  expect(row('atlas').classList.contains('drop-before')).toBe(true);
+  drag(row('atlas'), 'drop', -1);
+  await nextTick();
+  expect(row('atlas').classList.contains('drop-before')).toBe(false);
+  row('atlas').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true }));
+  row('atlas').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true }));
+  expect(on.onMove.mock.calls).toEqual([['site', 'atlas', 'before'], ['atlas', 'site', 'after']]);
+  expect(on.onOpen).not.toHaveBeenCalled();
 });
 
 it('opens a project by click and by keyboard, but not when its menu button is used', async () => {
@@ -65,7 +126,7 @@ it('sends settings, archive and delete for the project whose menu is open', asyn
   const { openMenu, pick, on } = mount();
   await openMenu('site');
   expect([...document.querySelectorAll('.project-menu [data-project-action]')].map((el) => el.textContent?.trim())).toEqual([
-    'Project settings', 'Rename', 'Archive', 'Delete',
+    'Tower Project settings', 'Rename', 'Archive', 'Delete',
   ]);
   await pick('settings');
   await openMenu('atlas');

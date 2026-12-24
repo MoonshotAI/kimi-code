@@ -467,7 +467,7 @@ export function createFakeProjects(
       new Blob([contentOf(find(projectId), fileId, input?.path).slice(0, input?.head)]),
     checkProjectFileAccess: async (projectId, path) => {
       const { detail } = find(projectId);
-      const roots = [detail.workspacePath, ...(detail.authorizedPaths ?? [])];
+      const roots = [detail.workspacePath, detail.paths.rootDir, ...(detail.authorizedPaths ?? [])];
       const granted = roots.some(
         (root) => root !== undefined && (path === root || path.startsWith(`${root}/`)),
       );

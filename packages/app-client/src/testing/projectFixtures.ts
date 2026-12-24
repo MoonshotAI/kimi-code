@@ -601,7 +601,7 @@ function atlasOutputs(): AppProjectOutput[] {
   return OUTPUTS.map(([name, size, daysAgo], index) => ({
     id: `o${index + 1}`,
     name,
-    path: `${HOME}/.kimi-code/projects/atlas/outputs/${name}`,
+    path: name,
     size,
     mimeType: mimeTypeOf(name),
     updatedAt: whenOf(daysAgo),

@@ -2192,7 +2192,7 @@ it('reclaims parked pages that were kept alive only by control once that control
 });
 
 describe('usePanelTabs main view gating', () => {
-  it('hides the panel on entering extensions and blocks showing, opening, activating, and expanding until leaving', async () => {
+  it.each(['extensions', 'projects'] as const)('hides the panel on entering %s and blocks showing, opening, activating, and expanding until leaving', async (view) => {
     const mainView = ref<MainView>('chat');
     const scope = effectScope();
     const panel = scope.run(() => createPanel(createClient({ mainView })))!;
@@ -2201,7 +2201,7 @@ describe('usePanelTabs main view gating', () => {
     expect(panel.panelVisible.value).toBe(true);
     expect(panel.panelAllowed.value).toBe(true);
 
-    mainView.value = 'extensions';
+    mainView.value = view;
     await nextTick();
     expect(panel.panelAllowed.value).toBe(false);
     expect(panel.panelVisible.value).toBe(false);

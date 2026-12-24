@@ -6,6 +6,11 @@ import type {
   AppProjectOutput,
 } from '@moonshot-ai/app-core/api';
 
+export interface FileMaker {
+  readonly threadId: string;
+  readonly title: string;
+}
+
 export interface FileItem {
   readonly key: string;
   readonly fileId: string;
@@ -22,6 +27,7 @@ export interface FileItem {
   readonly parents?: readonly string[];
   readonly top?: boolean;
   readonly made?: boolean;
+  readonly maker?: FileMaker;
 }
 
 const COUNT_CAP = 10000;
@@ -81,7 +87,7 @@ export function itemOfFile(file: AppProjectFile): FileItem {
   };
 }
 
-export function itemOfOutput(output: AppProjectOutput, outputsDir?: string): FileItem {
+export function itemOfOutput(output: AppProjectOutput, outputsDir?: string, maker?: FileMaker): FileItem {
   const relative = output.path.replace(/^outputs[\\/]/, '');
   return {
     key: output.id,
@@ -94,6 +100,7 @@ export function itemOfOutput(output: AppProjectOutput, outputsDir?: string): Fil
     target: outputsDir === undefined ? undefined : joinPath(outputsDir, relative),
     top: true,
     made: true,
+    ...(maker === undefined ? {} : { maker }),
   };
 }
 
@@ -142,6 +149,25 @@ export function foldersFirst(items: readonly FileItem[]): FileItem[] {
 
 export function newestFirst<T extends { at: string }>(items: readonly T[]): T[] {
   return items.toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+export function filesAdded(files: readonly AppProjectFile[]): FileItem[] {
+  return foldersFirst(newestFirst(files.map(itemOfFile)));
+}
+
+export function filesMade(
+  outputs: readonly AppProjectOutput[],
+  files: readonly AppProjectFile[],
+  threads: readonly { readonly id: string; readonly title: string }[],
+  outputsDir?: string,
+): FileItem[] {
+  const kept = new Set(files.map((file) => file.path));
+  const titles = new Map(threads.map((thread) => [thread.id, thread.title]));
+  const items = outputs.map((output) => {
+    const title = output.threadId === undefined ? undefined : titles.get(output.threadId);
+    return itemOfOutput(output, outputsDir, title === undefined ? undefined : { threadId: output.threadId!, title });
+  });
+  return newestFirst(items.filter((item) => item.target === undefined || !kept.has(item.target)));
 }
 
 export function nameMatches(name: string, query: string): boolean {

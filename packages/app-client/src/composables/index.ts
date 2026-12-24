@@ -108,4 +108,5 @@ export * from './projectEvents';
 export * from './projectRequests';
 export { useCoordinatorRequest } from './useCoordinatorRequest';
 export * from './useProjectPane';
+export * from './useProjectsNavigation';
 export * from './useProjectNotifications';

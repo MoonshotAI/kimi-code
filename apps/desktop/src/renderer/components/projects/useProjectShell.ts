@@ -31,6 +31,7 @@ export interface ProjectShellOptions {
   details: () => ProjectDetailsHandle | null;
   selectSession: (sessionId: string) => void;
   leaveSession: () => void;
+  pickFolder: () => Promise<string | undefined>;
   notifyError: (title: string, error: unknown, retry?: () => void) => void;
   notifyWarning: (title: string) => void;
   modelName: (id: string) => string;
@@ -252,6 +253,17 @@ export function useProjectShell(options: ProjectShellOptions) {
     });
   }
 
+  function restoreProject(id: string): Promise<void> {
+    return run(t('sidebar.projectRestoreFailed'), () => store.archiveProject(id, false));
+  }
+
+  function locateProject(id: string): Promise<void> {
+    return run(t('sidebar.projectLocateFailed'), async () => {
+      const workspacePath = await options.pickFolder();
+      if (workspacePath) await store.updateProject(id, { workspacePath });
+    });
+  }
+
   function onArchived(id: string): void {
     settings.value = null;
     if (projectId.value === id) options.leaveSession();
@@ -317,6 +329,8 @@ export function useProjectShell(options: ProjectShellOptions) {
     onDeleted,
     renameProject,
     archiveProject,
+    restoreProject,
+    locateProject,
     requestRolePrompt,
   };
 }

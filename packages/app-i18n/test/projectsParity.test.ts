@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import enDetails from '../src/locales/en/projectDetails';
+import enEmpty from '../src/locales/en/projectEmpty';
 import enSettings from '../src/locales/en/projectSettings';
 import enWorktrees from '../src/locales/en/projectWorktrees';
 import enProjects from '../src/locales/en/projects';
 import zhDetails from '../src/locales/zh/projectDetails';
+import zhEmpty from '../src/locales/zh/projectEmpty';
 import zhSettings from '../src/locales/zh/projectSettings';
 import zhWorktrees from '../src/locales/zh/projectWorktrees';
 import zhProjects from '../src/locales/zh/projects';
@@ -26,6 +28,7 @@ function placeholders(text: string): string[] {
 const NAMESPACES: [string, Messages, Messages][] = [
   ['projects', enProjects, zhProjects],
   ['projectDetails', enDetails, zhDetails],
+  ['projectEmpty', enEmpty, zhEmpty],
   ['projectSettings', enSettings, zhSettings],
   ['projectWorktrees', enWorktrees, zhWorktrees],
 ];
@@ -40,6 +43,23 @@ describe('project texts', () => {
     for (const [key, text] of flatten(zh)) {
       expect(text.trim(), key).not.toBe('');
       expect(placeholders(english.get(key) ?? ''), key).toEqual(expect.arrayContaining(placeholders(text)));
+    }
+  });
+
+  it.each(NAMESPACES)('%s never calls the agent Kimi', (_name, en, zh) => {
+    for (const [key, text] of [...flatten(en), ...flatten(zh)]) {
+      expect(text.replaceAll('.kimi-code', ''), key).not.toMatch(/kimi/i);
+    }
+  });
+
+  it('name the feature where it is named, in both languages', () => {
+    for (const [title, create, settings, texts] of [
+      ['Tower Projects', 'New Tower Project', 'Tower Project settings', [enProjects, enDetails, enSettings]],
+      ['Tower 项目', '新建 Tower 项目', 'Tower 项目设置', [zhProjects, zhDetails, zhSettings]],
+    ] as const) {
+      expect(texts[0].page.title).toBe(title);
+      expect([texts[0].sidebar.new, texts[1].newProject.title]).toEqual([create, create]);
+      expect([texts[0].sidebar.settings, texts[2].title]).toEqual([settings, settings]);
     }
   });
 });

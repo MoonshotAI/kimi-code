@@ -50,6 +50,7 @@ function setup(options: { session?: AppSession; threads?: AppProjectThread[]; wi
     fetchProjectSession: vi.fn(async (id: string) => ({ id, projectId: 'p2' })),
     createProjectSession: vi.fn(async () => ({ session: { id: 's-new' } })),
     archiveProject: vi.fn(async () => undefined),
+    updateProject: vi.fn(async () => undefined),
     renameProject: vi.fn(async () => { throw new Error('offline'); }),
   };
   fakes.sessions = { sessions: [coordinator], upsertSessionSorted: vi.fn() };
@@ -64,7 +65,7 @@ function setup(options: { session?: AppSession; threads?: AppProjectThread[]; wi
   const chat = { appendToComposer: vi.fn(), revealMessage: vi.fn() };
   const details = { focusSection: vi.fn(), editRole: vi.fn() };
   const activeSession = shallowRef<AppSession | undefined>(options.session ?? coordinator);
-  const calls = { selectSession: vi.fn(), leaveSession: vi.fn(), notifyError: vi.fn(), notifyWarning: vi.fn(), modelName: (id: string) => id };
+  const calls = { selectSession: vi.fn(), leaveSession: vi.fn(), pickFolder: vi.fn(async (): Promise<string | undefined> => '/moved/atlas'), notifyError: vi.fn(), notifyWarning: vi.fn(), modelName: (id: string) => id };
   scope = effectScope();
   const shell = scope.run(() => useProjectShell({
     activeSession, panel: panel as never, areaWidth: ref(options.width ?? 1171), mobile: ref(options.mobile ?? false),
@@ -208,6 +209,17 @@ describe('projects', () => {
     expect(leaveSession).toHaveBeenCalledTimes(2);
     await shell.renameProject('p1', 'Other');
     expect(notifyError).toHaveBeenCalledWith('sidebar.projectRenameFailed', expect.any(Error));
+  });
+
+  it('come back from the archive, and get another folder when theirs is gone', async () => {
+    const { shell, pickFolder, leaveSession } = setup();
+    await shell.restoreProject('p1');
+    expect(fakes.store.archiveProject).toHaveBeenCalledWith('p1', false);
+    expect(leaveSession).not.toHaveBeenCalled();
+    await shell.locateProject('p1');
+    pickFolder.mockResolvedValueOnce(undefined);
+    await shell.locateProject('p2');
+    expect((fakes.store.updateProject as ReturnType<typeof vi.fn>).mock.calls).toEqual([['p1', { workspacePath: '/moved/atlas' }]]);
   });
 
   it('put a role request into the project chat, also while a thread is expanded', async () => {

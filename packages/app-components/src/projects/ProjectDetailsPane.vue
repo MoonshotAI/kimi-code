@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, toRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectRole, PutProjectRoleInput } from '@moonshot-ai/app-core/api';
-import { safeGetString, safeSetString } from '@moonshot-ai/app-core/lib';
 import { useConfirmDialog, useProjectPane, type ProjectDetailsPath } from '@moonshot-ai/app-client/composables';
 import { modelsStore, projectsStore } from '@moonshot-ai/app-client/stores';
 import { Button, Spinner } from '@moonshot-ai/app-ui';
 import AddFileDialog from './AddFileDialog.vue';
 import AssociatedFiles, { type FolderPlace } from './AssociatedFiles.vue';
+import DetailsSection from './DetailsSection.vue';
+import { useDetailsView, type FilesKind } from './detailsView';
+import ProjectEmpty from './empty/ProjectEmpty.vue';
+import { filesAdded, filesMade, type FileItem } from './fileItems';
+import FilesSection from './FilesSection.vue';
 import InstructionsSection from './InstructionsSection.vue';
 import MemoryEditor from './MemoryEditor.vue';
 import MemorySection from './MemorySection.vue';
@@ -17,7 +21,7 @@ import RoleDialog from './RoleDialog.vue';
 import RoleRow from './RoleRow.vue';
 import { useFileAdding } from './useFileAdding';
 
-const VIEW_KEY = 'kimi-web.project-files-view';
+const TALL_PANE = 1000;
 
 const props = defineProps<{ projectId: string; sessionId?: string }>();
 const emit = defineEmits<{
@@ -33,21 +37,39 @@ const store = projectsStore();
 const project = computed(() => store.detailById[props.projectId]);
 const loading = computed(() => store.detailLoadingById[props.projectId] === true);
 
-type Place = { mode: 'summary' } | { mode: 'all' } | { mode: 'folder'; folder: FolderPlace };
-const { state: pane } = useProjectPane(toRef(props, 'sessionId'));
+const { isFolded, setFolded, viewOf, setView } = useDetailsView(() => props.projectId);
+const added = computed(() => filesAdded(project.value?.files ?? []));
+const made = computed(() => {
+  const detail = project.value;
+  if (detail === undefined) return [];
+  return filesMade(detail.outputs, detail.files, store.threadsFor(detail.coordinatorSessionId), detail.paths.outputsDir);
+});
+
+type Place = { mode: 'summary' } | { mode: 'all'; kind: FilesKind } | { mode: 'folder'; folder: FolderPlace };
+const { state: pane, openThread } = useProjectPane(toRef(props, 'sessionId'));
 const place = computed<Place>(() => {
   const path = pane.value.detailsPath;
-  if (path?.section === 'files-all') return { mode: 'all' };
+  if (path?.section === 'files-all') return { mode: 'all', kind: path.kind ?? 'files' };
   if (path?.fileId === undefined || !project.value?.files.some((f) => f.id === path.fileId)) return { mode: 'summary' };
   return { mode: 'folder', folder: { fileId: path.fileId, path: path.path ?? '' } };
 });
 const scroller = ref<HTMLElement | null>(null);
 let summaryScroll = 0;
 
-const view = ref<'list' | 'gallery'>(safeGetString(VIEW_KEY) === 'gallery' ? 'gallery' : 'list');
-function setView(next: 'list' | 'gallery'): void {
-  view.value = next;
-  safeSetString(VIEW_KEY, next);
+const pageKind = computed(() => (place.value.mode === 'all' ? place.value.kind : 'files'));
+
+const tall = ref(false);
+let heights: ResizeObserver | undefined;
+watch(scroller, (el) => {
+  heights?.disconnect();
+  if (!el || typeof ResizeObserver === 'undefined') return;
+  heights = new ResizeObserver(() => { tall.value = el.clientHeight >= TALL_PANE; });
+  heights.observe(el);
+}, { flush: 'post' });
+onBeforeUnmount(() => heights?.disconnect());
+
+function showAll(kind: FilesKind): void {
+  goTo({ section: 'files-all', ...(kind === 'made' ? { kind } : {}) });
 }
 
 function goTo(next: ProjectDetailsPath): void {
@@ -61,11 +83,15 @@ async function goBack(): Promise<void> {
   if (scroller.value) scroller.value.scrollTop = summaryScroll;
 }
 
-const { request, busy, add, locate, answer, drop, paste } = useFileAdding(() => props.projectId);
+const { request, busy, add, keep, locate, answer, drop, paste } = useFileAdding(() => props.projectId);
 
 function locateById(fileId: string): void {
   const file = project.value?.files.find((f) => f.id === fileId);
   if (file) void locate(file);
+}
+
+async function keepFile(item: FileItem): Promise<void> {
+  if (item.target !== undefined && (await keep(item.target))) setFolded('files', false);
 }
 
 async function removeFile(fileId: string): Promise<void> {
@@ -112,6 +138,11 @@ function openRole(role?: AppProjectRole): void {
   roleOpen.value = true;
 }
 
+function addRole(how: string): void {
+  if (how === 'form') openRole();
+  else emit('requestRolePrompt', { mode: 'describe' });
+}
+
 async function refreshRoles(): Promise<void> {
   const loaded = await store.loadProject(props.projectId, { background: true });
   if (loaded === null) throw new Error(store.loadErrorById[props.projectId] ?? '');
@@ -150,7 +181,7 @@ async function deleteRole(role: AppProjectRole | undefined): Promise<void> {
 const note = ref<{ file?: string }>();
 
 const instructions = ref<InstanceType<typeof InstructionsSection> | null>(null);
-const filesSection = ref<InstanceType<typeof AssociatedFiles> | null>(null);
+const filesSection = ref<InstanceType<typeof FilesSection> | null>(null);
 type Request = { kind: 'files' | 'instructions' | 'new-role' } | { kind: 'edit-role'; roleId: string };
 const asked = ref<Request>();
 
@@ -171,7 +202,10 @@ watch(
     if (wanted.kind === 'instructions') {
       scroller.value?.scrollTo?.({ top: 0 });
       await instructions.value?.edit();
-    } else (filesSection.value?.$el as HTMLElement | undefined)?.scrollIntoView?.({ block: 'start' });
+    } else {
+      setFolded('files', false);
+      (filesSection.value?.$el as HTMLElement | undefined)?.scrollIntoView?.({ block: 'start' });
+    }
   },
   { flush: 'post' },
 );
@@ -210,51 +244,79 @@ watch(
         v-if="place.mode !== 'summary'"
         :project-id="projectId"
         :files="project.files"
-        :outputs="project.outputs"
-        :outputs-dir="project.paths.outputsDir"
-        :view="view"
-        :mode="place.mode"
+        :added="added"
+        :made="made"
+        :kind="pageKind"
+        :view="viewOf(pageKind)"
         :folder="place.mode === 'folder' ? place.folder : undefined"
-        @update:view="setView"
+        @update:view="setView(pageKind, $event)"
         @open="emit('previewFile', $event)"
-        @show-all="goTo({ section: 'files-all' })"
+        @show-all="showAll"
         @open-folder="goTo({ section: 'files', ...$event })"
+        @open-thread="openThread"
         @back="goBack"
         @locate="locateById"
         @remove="removeFile"
+        @keep="keepFile"
         @add="add"
         @drop-items="drop"
       />
       <div v-else ref="scroller" class="details-scroll">
-        <InstructionsSection ref="instructions" :project-id="projectId" :instructions="project.instructions" />
-        <AssociatedFiles
-          ref="filesSection"
+        <InstructionsSection
+          ref="instructions"
           :project-id="projectId"
-          :files="project.files"
-          :outputs="project.outputs"
-          :outputs-dir="project.paths.outputsDir"
-          :view="view"
-          mode="summary"
-          @update:view="setView"
+          :instructions="project.instructions"
+          :folded="isFolded('instructions')"
+          @toggle="setFolded('instructions', !isFolded('instructions'))"
+        />
+        <FilesSection
+          ref="filesSection"
+          kind="files"
+          :project-id="projectId"
+          :items="added"
+          :view="viewOf('files')"
+          :folded="isFolded('files')"
+          :tall="tall"
+          @toggle="setFolded('files', !isFolded('files'))"
+          @update:view="setView('files', $event)"
           @open="emit('previewFile', $event)"
-          @show-all="goTo({ section: 'files-all' })"
+          @show-all="showAll('files')"
           @open-folder="goTo({ section: 'files', ...$event })"
           @locate="locateById"
           @remove="removeFile"
           @add="add"
           @drop-items="drop"
         />
-        <section class="dt-section">
-          <div class="dt-head">
-            <h3 class="dt-title">{{ t('projectDetails.roles.title') }}</h3>
+        <FilesSection
+          kind="made"
+          :project-id="projectId"
+          :items="made"
+          :view="viewOf('made')"
+          :folded="isFolded('made')"
+          :tall="tall"
+          @toggle="setFolded('made', !isFolded('made'))"
+          @update:view="setView('made', $event)"
+          @open="emit('previewFile', $event)"
+          @show-all="showAll('made')"
+          @open-thread="openThread"
+          @remove="removeFile"
+          @keep="keepFile"
+        />
+        <DetailsSection
+          :title="t('projectDetails.roles.title')"
+          :count="project.roles.length"
+          :folded="isFolded('roles')"
+          @toggle="setFolded('roles', !isFolded('roles'))"
+        >
+          <template #action>
             <MoreMenu
               class="dt-icon"
               icon="plus"
               :items="roleMenu"
               :label="t('projectDetails.roles.add')"
-              @select="$event === 'form' ? openRole() : emit('requestRolePrompt', { mode: 'describe' })"
+              @select="addRole"
             />
-          </div>
+          </template>
           <RoleRow
             v-for="role in project.roles"
             :key="role.id"
@@ -263,10 +325,17 @@ watch(
             @prompt="emit('requestRolePrompt', { roleId: role.id, mode: 'change' })"
             @delete="deleteRole(role)"
           />
-        </section>
+          <ProjectEmpty v-if="project.roles.length === 0" kind="roles">
+            <template #action="{ label }">
+              <MoreMenu class="roles-first" :text="label" :label="label" :items="roleMenu" @select="addRole" />
+            </template>
+          </ProjectEmpty>
+        </DetailsSection>
         <MemorySection
           :project-id="projectId"
           :entries="project.memory"
+          :folded="isFolded('memory')"
+          @toggle="setFolded('memory', !isFolded('memory'))"
           @open="note = { file: $event }"
           @add="note = {}"
         />
@@ -285,8 +354,11 @@ watch(
       :role="editedRole"
       :roles="project?.roles"
       :models="modelsStore().models"
+      :project-model="project?.defaultThreadModel ?? modelsStore().defaultModel ?? undefined"
+      :project-thinking="project?.defaultThreadThinking"
       :saving="savingRole"
       :refresh="refreshRoles"
+      :load-servers="() => store.projectTools(projectId)"
       @save="saveRole"
       @delete="deleteRole(editedRole)"
       @close="roleOpen = false"
@@ -318,8 +390,18 @@ watch(
   line-height: var(--leading-normal);
   outline: none;
 }
-.details-scroll { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: none; overscroll-behavior: contain; }
-.details-scroll > * + * { border-top: var(--p-hairline) solid var(--color-line); }
+.details-scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+.roles-first { margin-top: 4px; }
 .details-state {
   flex: 1;
   display: flex;

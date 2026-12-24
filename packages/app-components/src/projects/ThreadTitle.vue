@@ -5,6 +5,7 @@ import type { AppProjectRole, AppProjectThread } from '@moonshot-ai/app-core/api
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import RoleIcon from './RoleIcon.vue';
+import ThreadMark from './ThreadMark.vue';
 import ThreadMenu, { type ThreadMenuAction } from './ThreadMenu.vue';
 import ThreadSwitcher from './ThreadSwitcher.vue';
 import { threadRole } from './threadPresentation';
@@ -96,7 +97,7 @@ function onAct(action: ThreadMenuAction, thread: AppProjectThread): void {
         :aria-expanded="switching"
         :title="thread.title"
         @click="toggleAnchored($event, 'left')"
-      ><span>{{ thread.title }}</span><Icon name="chevron-down" /></button>
+      ><span>{{ thread.title }}</span><ThreadMark v-if="thread.status === 'waiting_on_you'" status="waiting_on_you" :label="t('projects.status.waitingOnYou')" /><Icon class="thread-title-chevron" name="chevron-down" /></button>
       <Teleport to="body">
         <Transition name="ui-menu-pop">
           <ThreadSwitcher
@@ -116,7 +117,7 @@ function onAct(action: ThreadMenuAction, thread: AppProjectThread): void {
     <IconButton size="sm" :label="t('projects.thread.more')" :class="{ 'is-pressed': menuOpen }" aria-haspopup="menu" @click="menuRef?.show(thread, $event)">
       <Icon name="dots-horizontal" size="sm" />
     </IconButton>
-    <ThreadMenu ref="menuRef" @act="onAct" @update:target="menuOpen = $event !== undefined" />
+    <ThreadMenu ref="menuRef" :roles="roles" @act="onAct" @update:target="menuOpen = $event !== undefined" />
   </div>
 </template>
 
@@ -141,7 +142,7 @@ function onAct(action: ThreadMenuAction, thread: AppProjectThread): void {
 .thread-title-pick:hover, .thread-title-pick.is-open { background: var(--color-hover); }
 .thread-title-pick:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -1px; }
 .thread-title-pick > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.thread-title-pick :deep(svg) { flex: none; width: 12px; height: 12px; color: var(--color-text-muted); }
+.thread-title-chevron { flex: none; width: 12px; height: 12px; color: var(--color-text-muted); }
 .thread-title-input {
   width: 260px;
   max-width: 100%;
