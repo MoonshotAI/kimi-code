@@ -93,12 +93,12 @@ describe('worktree loss check', () => {
       expect(await filesAtRisk()).toEqual(['.env']);
     });
 
-    it('counts files in ignored folders except rebuildable ones', async () => {
+    it('counts files in ignored folders, except when the ignored folder itself is rebuildable', async () => {
       write(worktree, 'local/data/app.db', 'rows\n');
       write(worktree, 'local/node_modules/x/index.js', 'x\n');
       write(worktree, 'node_modules/x/index.js', 'x\n');
       write(worktree, 'packages/a/dist/index.js', 'x\n');
-      expect(await filesAtRisk()).toEqual(['local/data/app.db']);
+      expect(await filesAtRisk()).toEqual(['local/data/app.db', 'local/node_modules/x/index.js']);
     });
 
     it('counts a rebuildable folder that is not ignored', async () => {

@@ -26,6 +26,7 @@ import {
   endOperation,
   startOperation,
   updateClaimed,
+  type ReportOptions,
   type WorktreeHost,
 } from './worktreeHost';
 import { deleteMergedBranch, settle } from './worktreeSettle';
@@ -77,7 +78,7 @@ export async function removeWorktree(
         throw new Error('The cleanup script failed, so the worktree was kept.');
       }
     }
-    await deleteChecked(host, claimed, allow, files);
+    await deleteChecked(host, claimed, { allow, files });
     await dropRecord(host, projectId, worktreeId);
     return { worktreeId, removed: true, ...(savedTo === undefined ? {} : { savedTo }) };
   } catch (error) {
@@ -103,7 +104,7 @@ export async function finishRemoval(host: WorktreeHost, projectId: string, claim
       await restoreGitFile(claimed.path, registration);
       await restoreIgnoreRules(host, claimed.path);
     }
-    await deleteChecked(host, claimed, removal.allow, removal.files, true);
+    await deleteChecked(host, claimed, { allow: removal.allow, files: removal.files, ignoreDeletions: true });
     await dropRecord(host, projectId, claimed.id);
   } catch (error) {
     host.warn(`could not finish removing the worktree at ${claimed.path}`, error);
@@ -129,18 +130,22 @@ export function refusalOf(
   return unmerged > 0 ? `This worktree has ${unmerged} commit(s) that are not merged.` : undefined;
 }
 
-async function deleteChecked(
+export interface AllowedLoss extends ReportOptions {
+  readonly allow: WorktreeRemovalAllowance;
+  readonly files: readonly WorktreeFileStamp[];
+  readonly keepBranch?: boolean;
+}
+
+export async function deleteChecked(
   host: WorktreeHost,
   record: ProjectWorktreeRecord,
-  allow: WorktreeRemovalAllowance,
-  allowedFiles: readonly WorktreeFileStamp[],
-  ignoreDeletions = false,
+  { allow, files: allowedFiles, keepBranch, ...options }: AllowedLoss,
 ): Promise<void> {
-  let report = await host.report(record, { ignoreDeletions });
+  let report = await host.report(record, options);
   if (report.checked && report.commits.orphaned > 0) {
     const branch = await freeBranchName(host.git, record.repoRoot, record.name);
     await createBranch(host.git, record.repoRoot, branch, report.registration!.head!);
-    report = await host.report(record, { ignoreDeletions });
+    report = await host.report(record, options);
     if (report.commits.orphaned > 0) throw new Error('Commits were added while the worktree was being removed.');
   }
   const refusal = refusalOf(record, report, allow);
@@ -169,6 +174,7 @@ async function deleteChecked(
   if ((await findRegistration(host.git, record)) !== undefined || (await exists(record.path))) {
     throw new Error(`The folder ${record.path} could not be removed completely.`);
   }
+  if (keepBranch === true) return;
   await deleteMergedBranch(host.git, record, report).catch((error: unknown) => {
     host.warn(`could not delete the merged branch ${record.branch ?? ''}`, error);
   });

@@ -58,7 +58,7 @@ export type WorktreeRemovalAllowance = 'nothing' | 'unmerged' | 'files';
 export interface ProjectWorktreeOperation extends ProcessStamp {
   readonly token: string;
   readonly kind: 'create' | 'attach' | 'release' | 'remove' | 'merge';
-  readonly keepBranch?: boolean;
+  readonly createdBranch?: { readonly name: string; readonly commit: string };
   readonly startCommits?: readonly string[];
   readonly removal?: {
     readonly allow: WorktreeRemovalAllowance;

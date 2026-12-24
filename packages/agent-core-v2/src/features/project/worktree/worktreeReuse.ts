@@ -20,6 +20,8 @@ import {
 } from './worktreeHost';
 import { pathKey } from './worktreePaths';
 import {
+  holdsBranch,
+  ownNewBranch,
   prepareContents,
   rollBackCreation,
   throwIfCancelled,
@@ -114,6 +116,7 @@ async function takeSpare(
       return undefined;
     }
     const branch = start.branch ?? (await newBranchName(host.git, repoRoot));
+    if ((await host.git.branchCommit(branch, repoRoot)) !== undefined) throw new Error(`The branch ${branch} exists.`);
     const head = report.registration!.head!;
     context.onStep?.('creating');
     claimed = await updateClaimed(host, projectId, claimed, {
@@ -134,13 +137,11 @@ async function takeSpare(
       setup: undefined,
       includedFiles: undefined,
       sizeBytes: undefined,
-    });
+    }, (other) => holdsBranch(other, repoRoot, branch));
     handedOver = true;
     await clearHarmlessFiles(host, claimed.path, report);
-    await host.git.read(
-      ['switch', '--no-overwrite-ignore', '--no-guess', '--no-track', '-c', branch, start.commit],
-      claimed.path,
-    );
+    claimed = await ownNewBranch(host, claimed, start.commit);
+    await host.git.read(['switch', '--no-overwrite-ignore', '--no-guess', branch], claimed.path);
     await host.worktrees.copyIncludedFiles(
       { sourceRoot: context.mainPath, worktreePath: claimed.path },
       context.signal === undefined ? {} : { signal: context.signal },
