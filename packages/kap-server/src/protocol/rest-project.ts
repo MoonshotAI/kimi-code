@@ -229,7 +229,7 @@ export const updateProjectRequestSchema = z.object({
   coordinator_thinking: z.string().nullable().optional(),
   continue_after_limit_reset: z.boolean().optional(),
   notifications: projectNotificationSettingsSchema.optional(),
-  worktree: projectWorktreeSettingsSchema.partial().optional(),
+  worktree: projectWorktreeSettingsSchema.extend({ dir: z.string() }).partial().optional(),
   archived: z.boolean().optional(),
 });
 export type UpdateProjectRequest = z.infer<typeof updateProjectRequestSchema>;
@@ -287,7 +287,7 @@ export const putProjectRoleRequestSchema = z.object({
   disallowed_tools: z.array(z.string().min(1)).optional(),
   model: z.string().optional(),
   thinking: z.string().optional(),
-  prompt: z.string().min(1).optional(),
+  prompt: z.string().optional(),
   raw: z.string().min(1).optional(),
 });
 export type PutProjectRoleRequest = z.infer<typeof putProjectRoleRequestSchema>;

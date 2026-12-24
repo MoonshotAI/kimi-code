@@ -48,7 +48,7 @@ describe('Project threads', () => {
     for (const role of chinese.roles) expect(role.prompt, role.id).toMatch(/[\u4e00-\u9fff]/);
   });
 
-  test.fails('S-02 the coordinator learns how each of three threads ended [needs E2]', async ({ kap, model }) => {
+  test.fails('S-02 the coordinator learns how each of three threads ended [needs E1 and E2]', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     const create = (title: string) => call('ThreadCreate', { title, brief: `${title}: do your part.` });
     model.script(batch(create('Finisher'), create('Asker'), create('Failer')), say('Three threads are working.'));
@@ -127,7 +127,7 @@ describe('Project threads', () => {
     expect((await scenario.projectMessages('main')).filter((message) => message.from_agent_id === logs.id)).toEqual([]);
   });
 
-  test.fails('S-04 a thread that was working when the app closed is interrupted and can continue [needs E2]', async ({ kap, model }) => {
+  test.fails('S-04 a thread that was working when the app closed is interrupted and can continue [needs E1 and E2]', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     model.scriptFor('Index the archive.', held('index', say('Never said.')), say('The archive is indexed.'));
@@ -148,7 +148,7 @@ describe('Project threads', () => {
     await kap.waitIdle(scenario.sessionId);
   });
 
-  test.fails('S-05 only as many threads work at once as the project allows, and the oldest goes next [needs E2]', async ({ kap, model }) => {
+  test.fails('S-05 only as many threads work at once as the project allows, and the oldest goes next [needs E1 and E2]', async ({ kap, model }) => {
     const scenario = await startProject(kap, { max_concurrent_threads: 2 });
     const names = ['One', 'Two', 'Three', 'Four'];
     model.lane('main').unscripted({ reply: say('Noted.') });

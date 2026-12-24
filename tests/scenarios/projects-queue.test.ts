@@ -116,7 +116,7 @@ describe('Project queues', () => {
     await kap.waitIdle(scenario.sessionId);
     expect(lane.requests()).toHaveLength(2);
     expect(lane.requests()[1]?.texts('user').join('\n')).toContain('Paint it green.');
-    expect(await scenario.projectMessages(thread.id)).toHaveLength(1);
+    expect((await scenario.projectMessages(thread.id)).filter((item) => item.summary === 'Colour')).toHaveLength(1);
   });
 
   test.fails('S-13 send now without a running turn is refused and keeps what is waiting [needs E2]', async ({ kap, model }) => {

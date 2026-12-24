@@ -260,7 +260,7 @@ describe('project routes', () => {
           sent: { enabled: false, coordinator: true, threads: 'needs_you' },
           stored: { notifications: { enabled: false, coordinator: true, threads: 'needs_you' } },
         },
-        worktree: { sent: { max_spares: 0, spare_ttl_days: 30 }, stored: { worktree: { maxSpares: 0, spareTtlDays: 30 } } },
+        worktree: { sent: { dir: '', max_spares: 0, spare_ttl_days: 30 }, stored: { worktree: { dir: '', maxSpares: 0, spareTtlDays: 30 } } },
         archived: { sent: false, stored: { archived: false } },
       };
       expect(Object.keys(cases).toSorted()).toEqual(Object.keys(updateProjectRequestSchema.shape).toSorted());
@@ -373,13 +373,13 @@ describe('project routes', () => {
       store.metas = [projectMeta({ id: 'p' })];
       const body = {
         name: 'N', icon: 'eye', color: 'blue', description: '', when_to_use: '', tools: ['Read'],
-        disallowed_tools: ['Bash'], model: '', thinking: '', prompt: 'P', raw: 'R',
+        disallowed_tools: ['Bash'], model: '', thinking: '', prompt: '', raw: 'R',
       };
       expect(Object.keys(body).toSorted()).toEqual(Object.keys(putProjectRoleRequestSchema.shape).toSorted());
       expect((await call('PUT', '/projects/p/roles/new', body)).code).toBe(0);
       expect(store.roleWrites.at(-1)?.input).toEqual({
         name: 'N', icon: 'eye', color: 'blue', description: '', whenToUse: '', tools: ['Read'],
-        disallowedTools: ['Bash'], model: '', thinking: '', prompt: 'P', raw: 'R',
+        disallowedTools: ['Bash'], model: '', thinking: '', prompt: '', raw: 'R',
       });
     });
 
