@@ -4,6 +4,7 @@ import { nextTick, ref } from 'vue';
 const markRendererRunning = vi.hoisted(() => vi.fn());
 vi.mock('../../src/renderer/debug/rendererErrors', () => ({ markRendererRunning }));
 
+import appSource from '../../src/renderer/App.vue?raw';
 import { reportStartupMilestone, watchStartupMilestones } from '../../src/renderer/lib/startupMilestones';
 
 const report = vi.fn();
@@ -97,6 +98,17 @@ describe('visible and usable milestones', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('startup splash in App.vue', () => {
+  it('is removed in one step when boot finishes, and reports itself gone as it unmounts', () => {
+    const splash = /<GlobalLoading\b[^>]*\/>/.exec(appSource)?.[0];
+
+    expect(splash).toContain('v-if="!initialized"');
+    expect(splash).toContain('@vue:unmounted="startupMilestones.markSplashGone"');
+    expect(appSource).not.toMatch(/<Transition\b[^>]*>\s*<GlobalLoading\b/);
+    expect(appSource).not.toContain('gload-fade');
   });
 });
 

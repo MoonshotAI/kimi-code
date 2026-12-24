@@ -3376,14 +3376,13 @@ function openPr(url: string): void {
     />
 
     <!-- Global connecting splash on first load (until the daemon round-trips) -->
-    <Transition name="gload-fade" @after-leave="startupMilestones.markSplashGone">
-      <GlobalLoading
-        v-if="!initialized"
-        :issue="connectIssue"
-        :stage="bootStage"
-        :retries="bootRetries"
-      />
-    </Transition>
+    <GlobalLoading
+      v-if="!initialized"
+      :issue="connectIssue"
+      :stage="bootStage"
+      :retries="bootRetries"
+      @vue:unmounted="startupMilestones.markSplashGone"
+    />
 
     <!-- Global modal-confirmation host (driven by useConfirmDialog) -->
     <BrowserOverlayConfirmHost :active="browserConfirmUsesNativeSurface" />
@@ -3511,9 +3510,6 @@ function openPr(url: string): void {
 </template>
 
 <style scoped>
-.gload-fade-leave-active { transition: opacity 0.28s ease; }
-.gload-fade-leave-to { opacity: 0; }
-
 .app-shell {
   position: fixed;
   top: var(--app-top, 0px);
