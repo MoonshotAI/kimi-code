@@ -94,7 +94,7 @@ export interface OpenInAppEntry {
 
 export interface OpenInService {
   catalog(kind?: 'dir' | 'file', filePath?: string): Promise<OpenInAppEntry[]>;
-  open(appId: string, target: { path: string; line?: number }): Promise<boolean>;
+  open(appId: string, target: { path: string; line?: number; isDirectory?: boolean }): Promise<boolean>;
   icon(appId: string): string;
 }
 

@@ -10,10 +10,10 @@ import {
   BUSINESS_WORKSPACE_DISABLED_MESSAGE,
   BusinessMembershipRevokedError,
   OAuthWorkspaceSwitchError,
-  clearManagedKimiCodeConfig,
   resolveKimiCodeOAuthKey,
   resolveKimiCodeRuntimeAuth,
 } from '@moonshot-ai/kimi-code-account';
+import { clearManagedKimiCodeConfig } from '#/features/providerCatalog/config/managedModels';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
@@ -38,8 +38,8 @@ import { ConfigRegistry } from '#/app/config/configService';
 import { IEventService } from '#/app/event/event';
 import type { Event2 } from '#/app/event/event2';
 import { ILogService } from '#/_base/log/log';
-import { IRegionService } from '#/app/region/region';
-import { RegionService } from '#/app/region/regionService';
+import { IRegionService } from '#/features/serviceRegion/serviceRegion';
+import { RegionService } from '#/features/serviceRegion/service';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { type ModelRecord } from '#/features/providerCatalog/catalog/model/model';
@@ -1478,7 +1478,7 @@ describe('OAuthService', () => {
     toolkit.getCachedAccessToken.mockResolvedValue('cached-token');
     toolkit.getCachedIdentity.mockResolvedValue({ userId: 'u_1', businessId: 'biz_1' });
     const svc = createService();
-    await svc.getTelemetryIdentity?.(OAUTH_PROVIDER);
+    await svc.resolveIdentity?.(OAUTH_PROVIDER);
     setIdentity.mockClear();
 
     const steps: string[] = [];
@@ -1775,15 +1775,15 @@ describe('OAuthService', () => {
     const setIdentity = ix.get(ITelemetryService).setIdentity as unknown as Mock;
     const svc = createService();
 
-    await expect(svc.getTelemetryIdentity()).resolves.toBe(partial);
+    await expect(svc.resolveIdentity()).resolves.toBe(partial);
     expect(setIdentity).not.toHaveBeenCalled();
     finish(complete);
     await vi.waitFor(() => expect(setIdentity).toHaveBeenCalledExactlyOnceWith(complete));
 
     toolkit.ensureIdentity.mockResolvedValueOnce(complete);
-    await expect(svc.getTelemetryIdentity(OAUTH_PROVIDER, true)).resolves.toBe(complete);
+    await expect(svc.resolveIdentity(OAUTH_PROVIDER, true)).resolves.toBe(complete);
     toolkit.ensureIdentity.mockRejectedValueOnce(new Error('offline'));
-    await expect(svc.getTelemetryIdentity(OAUTH_PROVIDER, true)).resolves.toBe(partial);
+    await expect(svc.resolveIdentity(OAUTH_PROVIDER, true)).resolves.toBe(partial);
     expect(setIdentity).toHaveBeenCalledTimes(1);
   });
 

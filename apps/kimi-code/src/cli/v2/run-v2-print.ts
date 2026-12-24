@@ -206,7 +206,7 @@ export async function runV2Print(
     telemetryService = services.get(ITelemetryService);
     if (telemetryEnabled) {
       const oauth = services.get(IOAuthService);
-      const getIdentity = () => oauth.getTelemetryIdentity();
+      const getIdentity = () => oauth.resolveIdentity();
       const appender = createCloudAppender(services, {
         deviceId,
         appName: CLI_USER_AGENT_PRODUCT,
@@ -803,7 +803,8 @@ async function runNativeGoalTurn(
       } else {
         stderr.write(`${formatGoalSummaryText(snapshot)}\n`);
       }
-      if (snapshot !== null && snapshot.status !== 'complete') {
+      const failedWhileActive = turnError !== undefined && snapshot?.status === 'active';
+      if (snapshot !== null && snapshot.status !== 'complete' && !failedWhileActive) {
         process.exitCode = goalExitCode(snapshot.status);
       }
     }

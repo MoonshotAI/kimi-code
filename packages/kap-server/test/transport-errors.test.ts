@@ -2,6 +2,7 @@ import { Error2, ErrorCodes } from '@moonshot-ai/agent-core-v2';
 import { ErrorCode } from '../src/protocol/error-codes';
 import { describe, expect, it } from 'vitest';
 
+import { sessionOccupiedError, type SessionLockHolder } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
 import { mapError } from '../src/transport/errors';
 import { installErrorHandler } from '../src/error-handler';
 
@@ -41,6 +42,22 @@ describe('transport mapError', () => {
       'req-1',
     );
     expect(env.details).toEqual(details);
+    const fullHolder: SessionLockHolder = {
+      version: 1,
+      token: 'secret-lock-token',
+      liveness: 'liveness-pipe-secret',
+      pid: 4321,
+      hostname: 'host-a',
+      startedAt: 1_700_000_000_000,
+      clientIdentity: 'kimi_code_cli',
+      clientDisplayName: 'Kimi Code CLI',
+    };
+    const occupied = mapError(sessionOccupiedError('s1', fullHolder), 'req-2');
+    expect(occupied.code).toBe(ErrorCode.SESSION_OCCUPIED);
+    const publicHolder = (occupied.details as { holder?: Record<string, unknown> }).holder;
+    expect(publicHolder).toMatchObject({ pid: 4321, clientIdentity: 'kimi_code_cli', clientDisplayName: 'Kimi Code CLI' });
+    expect(publicHolder).not.toHaveProperty('token');
+    expect(publicHolder).not.toHaveProperty('liveness');
     const versionDetails = { minReaderVersion: '9.9', readerVersion: '1.5' };
     const incompatible = mapError(
       new Error2(ErrorCodes.WIRE_VERSION_TOO_LOW, 'upgrade', { details: versionDetails }),

@@ -2,16 +2,18 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
-import { afterEach, describe, expect, it } from 'vitest';
+import { createTestHome, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 
-import { createKimiConfigRpc, loadRuntimeConfigSafe } from '#/index';
+import { createKimiConfigRpc, createKimiHarness, loadRuntimeConfigSafe } from '#/index';
 import {
   configToTomlData,
   parseConfigString,
   readConfigFileForUpdate,
   writeConfigFile,
 } from '#/config/index';
+
+import { TEST_IDENTITY } from './test-identity';
 
 const tempDirs: string[] = [];
 
@@ -424,5 +426,308 @@ timeout_ms = 20000
         'acme/deep': { description: 'hard', effort: 'high' },
       },
     });
+  });
+});
+
+const DOCUMENTED_CONFIG = `# my settings
+default_model = "acme/fast"
+default_permission_mode = "manual"
+default_plan_mode = false
+merge_all_available_skills = true
+extra_skill_dirs = ["~/skills"]
+extra_agent_dirs = ["~/agents"]
+auto_session_title = false
+telemetry = true
+
+[provider_registries.llm-example-com]
+url = "https://llm.example.com/api.json"
+api_key = "YOUR_REGISTRY_KEY"
+exclude = ["retired"]
+
+[providers.acme]
+type = "openai"
+base_url = "https://llm.example.com/openai/v1"
+registry = "llm-example-com"
+custom_headers = { "X-Team_Name" = "core" }
+env = { EXTRA_FLAG = "1" }
+
+[providers."managed:example"]
+type = "kimi"
+base_url = "https://api.example.com/v1"
+oauth = { storage = "file", key = "oauth/example", oauth_host = "https://auth.example.com" }
+
+[models."acme/fast"]
+provider = "acme"
+model = "fast"
+max_context_size = 262144
+capabilities = ["thinking", "tool_use"]
+support_efforts = ["low", "high"]
+
+[models."acme/fast".overrides]
+max_context_size = 131072
+capabilities = ["image_in"]
+default_effort = "high"
+
+[thinking]
+enabled = true
+effort = "high"
+keep = "all"
+
+[loop_control]
+max_attempts_per_step = 10
+reserved_context_size = 50000
+
+[task]
+keep_alive_on_exit = false
+
+[background]
+bash_task_timeout_s = 30
+print_background_mode = "drain"
+
+[subagent]
+timeout_ms = 60000
+
+[mcp]
+startup_timeout_ms = 5000
+
+[image]
+max_edge_px = 1024
+
+[experimental.cli]
+some_future_flag = true
+
+[services.moonshot_search]
+base_url = "https://api.example.com/v1/search"
+custom_headers = { "X-Trace_Id" = "abc" }
+oauth = { storage = "file", key = "oauth/example" }
+
+[services.moonshot_fetch]
+base_url = "https://api.example.com/v1/fetch"
+api_key = "YOUR_FETCH_KEY"
+
+[[permission.rules]]
+decision = "deny"
+scope = "user"
+pattern = "Bash(rm -rf*)"
+
+[[hooks]]
+event = "PreToolUse"
+matcher = "Bash"
+command = "node check-bash.mjs"
+timeout = 5
+`;
+
+describe('a config file that sets every documented section', () => {
+  it('reads each section under its camelCase name and leaves names the user chose alone', () => {
+    const config = parseConfigString(DOCUMENTED_CONFIG);
+
+    expect(config.providerRegistries).toEqual({
+      'llm-example-com': { url: 'https://llm.example.com/api.json', apiKey: 'YOUR_REGISTRY_KEY', exclude: ['retired'] },
+    });
+    expect(config.providers).toEqual({
+      acme: {
+        type: 'openai',
+        baseUrl: 'https://llm.example.com/openai/v1',
+        registry: 'llm-example-com',
+        customHeaders: { 'X-Team_Name': 'core' },
+        env: { EXTRA_FLAG: '1' },
+      },
+      'managed:example': {
+        type: 'kimi',
+        baseUrl: 'https://api.example.com/v1',
+        oauth: { storage: 'file', key: 'oauth/example', oauthHost: 'https://auth.example.com' },
+      },
+    });
+    expect(config.models?.['acme/fast']?.overrides).toEqual({
+      maxContextSize: 131072,
+      capabilities: ['image_in'],
+      defaultEffort: 'high',
+    });
+    expect(config).toMatchObject({
+      defaultModel: 'acme/fast',
+      autoSessionTitle: false,
+      thinking: { enabled: true, effort: 'high', keep: 'all' },
+      background: { bashTaskTimeoutS: 30, printBackgroundMode: 'drain' },
+      subagent: { timeoutMs: 60000 },
+      mcp: { startupTimeoutMs: 5000 },
+      image: { maxEdgePx: 1024 },
+      experimental: { cli: { some_future_flag: true } },
+      services: {
+        moonshotSearch: { baseUrl: 'https://api.example.com/v1/search', customHeaders: { 'X-Trace_Id': 'abc' } },
+        moonshotFetch: { baseUrl: 'https://api.example.com/v1/fetch', apiKey: 'YOUR_FETCH_KEY' },
+      },
+    });
+  });
+
+  it('changes only the setting that was edited when it is saved', async () => {
+    const file = join(await makeTempDir(), 'config.toml');
+    await writeFile(file, DOCUMENTED_CONFIG);
+    const config = parseConfigString(DOCUMENTED_CONFIG);
+
+    await writeConfigFile(file, { ...config, subagent: { timeoutMs: 90000 } });
+
+    expect(await readFile(file, 'utf-8')).toBe(DOCUMENTED_CONFIG.replace('timeout_ms = 60000', 'timeout_ms = 90000'));
+  });
+
+  it('means the same after it is written to a new file', async () => {
+    const file = join(await makeTempDir(), 'fresh', 'config.toml');
+    const { raw: _original, ...config } = parseConfigString(DOCUMENTED_CONFIG);
+
+    await writeConfigFile(file, config);
+
+    const { raw: _written, ...reread } = parseConfigString(await readFile(file, 'utf-8'));
+    expect(reread).toEqual(config);
+  });
+
+  it('drops the entries and credentials that were removed and keeps the rest', async () => {
+    const file = join(await makeTempDir(), 'config.toml');
+    await writeFile(file, DOCUMENTED_CONFIG);
+    const config = parseConfigString(DOCUMENTED_CONFIG);
+
+    await writeConfigFile(file, {
+      ...config,
+      providerRegistries: { 'llm-example-com': { url: 'https://llm.example.com/api.json' } },
+      providers: { 'managed:example': { type: 'kimi', baseUrl: 'https://api.example.com/v1' } },
+      services: { moonshotFetch: { baseUrl: 'https://api.example.com/v1/fetch' } },
+      thinking: undefined,
+    });
+
+    const written = parseConfigString(await readFile(file, 'utf-8'));
+    expect(written.providerRegistries).toEqual({ 'llm-example-com': { url: 'https://llm.example.com/api.json' } });
+    expect(written.providers).toEqual({ 'managed:example': { type: 'kimi', baseUrl: 'https://api.example.com/v1' } });
+    expect(written.services).toEqual({ moonshotFetch: { baseUrl: 'https://api.example.com/v1/fetch' } });
+    expect(written.thinking).toBeUndefined();
+    expect(written.raw?.['task']).toEqual({ keep_alive_on_exit: false });
+    expect(written.models).toEqual(config.models);
+    expect(written.hooks).toEqual(config.hooks);
+  });
+});
+
+describe('a config file that cannot be used', () => {
+  it('is replaced by the defaults, with a warning that names the file and the position of the mistake', async () => {
+    const file = join(await makeTempDir(), 'config.toml');
+    await writeFile(file, 'default_model = "acme"\n[providers\n');
+
+    const { config, fileWarnings, fileError } = loadRuntimeConfigSafe(file, {});
+
+    expect(config).toEqual({ providers: {} });
+    expect(fileError).toMatchObject({ code: 'config.invalid', message: expect.stringContaining(file) });
+    expect(fileWarnings).toHaveLength(1);
+    expect(fileWarnings[0]).toContain(`Invalid TOML in ${file}`);
+    expect(fileWarnings[0]).toMatch(/\(line 2, column \d+\)\.$/);
+    await expect(createKimiConfigRpc().validateConfigToml({ text: await readFile(file, 'utf-8'), filePath: file })).rejects.toMatchObject({
+      code: 'config.invalid',
+      message: expect.stringContaining(`Invalid TOML in ${file}`),
+    });
+  });
+
+  it('is reported as unreadable when the path is a directory', async () => {
+    const directory = await makeTempDir();
+
+    const { config, fileWarnings, fileError } = loadRuntimeConfigSafe(directory, {});
+
+    expect(config).toEqual({ providers: {} });
+    expect(fileError?.code).toBe('config.invalid');
+    expect(fileWarnings).toEqual([expect.stringContaining(`Failed to read ${directory}`)]);
+  });
+
+  it('is never overwritten by a save, which says to fix it first', async () => {
+    const file = join(await makeTempDir(), 'config.toml');
+    await writeFile(file, 'default_model = "unfinished');
+
+    expect(() => readConfigFileForUpdate(file)).toThrow(
+      expect.objectContaining({ code: 'config.invalid', message: expect.stringContaining('`kimi doctor`') }),
+    );
+    await expect(writeConfigFile(file, { providers: {} })).rejects.toMatchObject({ code: 'config.invalid' });
+    expect(await readFile(file, 'utf-8')).toBe('default_model = "unfinished');
+  });
+
+  it('fails the start instead of being created when its directory cannot exist', async () => {
+    const home = await createTestHome('unusable-config');
+    const occupied = join(home.root, 'occupied');
+    await writeFile(occupied, 'not a directory');
+    const harness = createKimiHarness({ homeDir: home.dataDir, configPath: join(occupied, 'config.toml'), identity: TEST_IDENTITY });
+    onTestFinished(async () => {
+      await harness.close();
+      await home.remove();
+    });
+    await expect(harness.ensureConfigFile()).rejects.toMatchObject({ syscall: 'mkdir' });
+    expect(await readFile(occupied, 'utf-8')).toBe('not a directory');
+  });
+});
+
+describe('a model defined by KIMI_MODEL_* variables', () => {
+  const REQUIRED = { KIMI_MODEL_NAME: 'kimi-for-coding', KIMI_MODEL_API_KEY: 'YOUR_API_KEY' };
+
+  it('becomes the default model with the documented defaults', async () => {
+    const file = join(await makeTempDir(), 'config.toml');
+
+    const { config, envWarnings } = loadRuntimeConfigSafe(file, REQUIRED);
+
+    expect(envWarnings).toEqual([]);
+    const model = config.models?.[config.defaultModel ?? ''];
+    expect(model).toMatchObject({ model: 'kimi-for-coding', maxContextSize: 262144, capabilities: ['image_in', 'thinking'] });
+    expect(config.providers[model?.provider ?? '']).toEqual({ type: 'kimi', apiKey: 'YOUR_API_KEY', baseUrl: 'https://api.moonshot.ai/v1' });
+  });
+
+  it('takes every documented variable', async () => {
+    const file = join(await makeTempDir(), 'config.toml');
+    await writeFile(file, '[thinking]\nkeep = "all"\n');
+
+    const { config, envWarnings } = loadRuntimeConfigSafe(file, {
+      ...REQUIRED,
+      KIMI_MODEL_PROVIDER_TYPE: 'Anthropic',
+      KIMI_MODEL_BASE_URL: 'https://api.example.com/v1',
+      KIMI_MODEL_MAX_CONTEXT_SIZE: '1000000',
+      KIMI_MODEL_MAX_OUTPUT_SIZE: '32000',
+      KIMI_MODEL_CAPABILITIES: ' image_in, Video_In ,',
+      KIMI_MODEL_DISPLAY_NAME: 'Trial model',
+      KIMI_MODEL_REASONING_KEY: 'reasoning',
+      KIMI_MODEL_THINKING_EFFORT: 'max',
+      KIMI_MODEL_ADAPTIVE_THINKING: 'off',
+    });
+
+    expect(envWarnings).toEqual([]);
+    const model = config.models?.[config.defaultModel ?? ''];
+    expect(model).toEqual({
+      provider: expect.any(String),
+      model: 'kimi-for-coding',
+      maxContextSize: 1_000_000,
+      maxOutputSize: 32_000,
+      capabilities: ['image_in', 'video_in'],
+      displayName: 'Trial model',
+      reasoningKey: 'reasoning',
+      adaptiveThinking: false,
+    });
+    expect(config.providers[model?.provider ?? '']).toEqual({ type: 'anthropic', apiKey: 'YOUR_API_KEY', baseUrl: 'https://api.example.com/v1' });
+    expect(config.thinking).toEqual({ keep: 'all', effort: 'max' });
+  });
+
+  it.each([
+    ['KIMI_MODEL_API_KEY', undefined, 'KIMI_MODEL_API_KEY is missing'],
+    ['KIMI_MODEL_PROVIDER_TYPE', 'gemini', 'KIMI_MODEL_PROVIDER_TYPE must be one of kimi, anthropic, openai, got "gemini"'],
+    ['KIMI_MODEL_MAX_CONTEXT_SIZE', '256k', 'KIMI_MODEL_MAX_CONTEXT_SIZE must be a positive integer, got "256k"'],
+    ['KIMI_MODEL_MAX_OUTPUT_SIZE', '0', 'KIMI_MODEL_MAX_OUTPUT_SIZE must be a positive integer, got "0"'],
+    ['KIMI_MODEL_ADAPTIVE_THINKING', 'maybe', 'KIMI_MODEL_ADAPTIVE_THINKING must be a boolean'],
+  ])('is ignored with a warning when %s is %s, and the configured model stays', async (name, value, warning) => {
+    const file = join(await makeTempDir(), 'config.toml');
+    await writeFile(file, 'default_model = "mine"\n');
+
+    const { config, envWarnings } = loadRuntimeConfigSafe(file, { ...REQUIRED, [name]: value });
+
+    expect(envWarnings).toEqual([expect.stringContaining(warning)]);
+    expect(config.defaultModel).toBe('mine');
+    expect(config.providers).toEqual({});
+  });
+
+  it('is never written to config.toml when a setting is saved', async () => {
+    const file = join(await makeTempDir(), 'config.toml');
+    const seed = 'default_model = "mine"\ntelemetry = true\n\n[providers.acme]\ntype = "openai"\n\n[models.mine]\nprovider = "acme"\nmodel = "m"\nmax_context_size = 1000\n\n[thinking]\neffort = "low"\n';
+    await writeFile(file, seed);
+    const { config } = loadRuntimeConfigSafe(file, { ...REQUIRED, KIMI_MODEL_THINKING_EFFORT: 'max' });
+
+    await writeConfigFile(file, { ...config, telemetry: false });
+
+    expect(await readFile(file, 'utf-8')).toBe(seed.replace('telemetry = true', 'telemetry = false'));
   });
 });

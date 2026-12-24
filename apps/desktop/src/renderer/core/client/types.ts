@@ -336,6 +336,7 @@ export interface QueuedPromptView {
   attachments?: TurnAttachment[];
   editText?: string;
   editable?: boolean;
+  sending?: boolean;
 }
 
 export interface UIQuestion {

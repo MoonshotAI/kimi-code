@@ -63,8 +63,9 @@ const BUILTIN_ICON_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 const relativePathListSchema = z.union([z.string(), z.array(z.string())]);
 
-export const PluginManifestFileSchema = z.object({
-  name: z.string().trim().min(1).regex(PLUGIN_NAME_REGEX),
+const PluginManifestFileBaseSchema = z.object({
+  id: z.string().trim().min(1).regex(PLUGIN_NAME_REGEX).optional(),
+  name: z.string().optional(),
   displayName: z.string().trim().min(1).optional(),
   icon: z.string().trim().min(1).optional(),
   version: z.string().optional(),
@@ -95,6 +96,26 @@ export const PluginManifestFileSchema = z.object({
   skillInstructions: z.string().optional(),
   systemPrompt: z.string().optional(),
   systemPromptPath: z.string().optional(),
+});
+
+export const PluginManifestFileSchema = PluginManifestFileBaseSchema.superRefine((val, ctx) => {
+  if (val.id !== undefined) return;
+  const legacyId = val.name?.trim() ?? '';
+  if (legacyId.length === 0) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['name'],
+      message: '"name" is required',
+    });
+    return;
+  }
+  if (!PLUGIN_NAME_REGEX.test(legacyId)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['name'],
+      message: `"name" must match ${PLUGIN_NAME_REGEX} (got "${legacyId}")`,
+    });
+  }
 });
 
 export type PluginManifestFile = z.infer<typeof PluginManifestFileSchema>;
@@ -193,18 +214,38 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
   }
 
   const diagnostics: PluginDiagnostic[] = [];
+  const hasExplicitId = raw['id'] !== undefined;
+  let id: string;
+  let name: string;
 
-  const name = typeof raw['name'] === 'string' ? raw['name'].trim() : '';
-  if (name.length === 0) {
-    diagnostics.push({ severity: 'error', message: '"name" is required' });
-    return { manifestKind, manifestPath, shadowedManifestPath, diagnostics };
-  }
-  if (!PLUGIN_NAME_REGEX.test(name)) {
-    diagnostics.push({
-      severity: 'error',
-      message: `"name" must match ${PLUGIN_NAME_REGEX} (got "${name}")`,
-    });
-    return { manifestKind, manifestPath, shadowedManifestPath, diagnostics };
+  if (hasExplicitId) {
+    id = typeof raw['id'] === 'string' ? raw['id'].trim() : '';
+    if (id.length === 0) {
+      diagnostics.push({ severity: 'error', message: '"id" is required' });
+      return { manifestKind, manifestPath, shadowedManifestPath, diagnostics };
+    }
+    if (!PLUGIN_NAME_REGEX.test(id)) {
+      diagnostics.push({
+        severity: 'error',
+        message: `"id" must match ${PLUGIN_NAME_REGEX} (got "${id}")`,
+      });
+      return { manifestKind, manifestPath, shadowedManifestPath, diagnostics };
+    }
+    name = stringField(raw, 'name') ?? stringField(raw, 'displayName') ?? id;
+  } else {
+    name = typeof raw['name'] === 'string' ? raw['name'].trim() : '';
+    if (name.length === 0) {
+      diagnostics.push({ severity: 'error', message: '"name" is required' });
+      return { manifestKind, manifestPath, shadowedManifestPath, diagnostics };
+    }
+    if (!PLUGIN_NAME_REGEX.test(name)) {
+      diagnostics.push({
+        severity: 'error',
+        message: `"name" must match ${PLUGIN_NAME_REGEX} (got "${name}")`,
+      });
+      return { manifestKind, manifestPath, shadowedManifestPath, diagnostics };
+    }
+    id = name;
   }
 
   const apiVersion = readApiVersionField(raw['apiVersion'], diagnostics);
@@ -238,7 +279,13 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
   const hooks = readHooks(raw['hooks'], diagnostics);
   const commands = await readCommands(pluginRoot, raw['commands'], diagnostics);
   const trustLevel = computePluginTrustLevel(mcpServers, hooks);
-  const displayName = stringField(raw, 'displayName');
+  const baseInterface = readInterface(raw['interface']);
+  const displayName = hasExplicitId
+    ? (stringField(raw, 'displayName') ??
+        stringField(raw, 'name') ??
+        baseInterface?.displayName ??
+        id)
+    : stringField(raw, 'displayName');
   const icon = await readIconField(pluginRoot, raw['icon'], diagnostics);
   const ui = await readExtensionManifest({
     pluginRoot,
@@ -249,13 +296,13 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
     trustLevel,
     diagnostics,
   });
-  const baseInterface = readInterface(raw['interface']);
   const mergedInterface =
     displayName !== undefined
       ? { ...baseInterface, displayName: displayName ?? baseInterface?.displayName }
       : baseInterface;
 
   const manifest: PluginManifest = {
+    id,
     name,
     displayName,
     icon,
@@ -1184,11 +1231,20 @@ async function readInterfaceLocales(
 function readLocaleEntry(raw: unknown): PluginLocaleEntry | undefined {
   if (!isObject(raw)) return undefined;
   const base = readInterface(raw);
+  const localizedDisplayName = stringField(raw, 'displayName') ?? stringField(raw, 'name');
   const description = stringField(raw, 'description');
   const ui = readUiLocaleOverrides(raw);
-  if (base === undefined && description === undefined && ui === undefined) return undefined;
+  if (
+    base === undefined &&
+    localizedDisplayName === undefined &&
+    description === undefined &&
+    ui === undefined
+  ) {
+    return undefined;
+  }
   return {
     ...base,
+    ...(localizedDisplayName !== undefined ? { displayName: localizedDisplayName } : {}),
     ...(description !== undefined ? { description } : {}),
     ...(ui !== undefined ? { ui } : {}),
   };

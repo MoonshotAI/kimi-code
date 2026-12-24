@@ -19,7 +19,7 @@ First check whether the target plugin directory already exists or is already ins
 3. **Author Minimalist Breathing UI & Runtime Logic**: Build the local entry module (`./dist/index.js`) using the pre-injected minimalist `.kc-*` primitives from `/_runtime/kimi-ui.css` and `export async function activate(ctx)`. Push all disposables into `ctx.subscriptions`.
 4. **Install via CLI**: Run the idempotent CLI installer against the plugin directory (or HTTP(S) `.zip` URL / GitHub repository):
    ```bash
-   kimi plugin install /path/to/team-board
+   kimi plugin install /path/to/kimi-code-team-board
    ```
    Then approve the 360px permission confirmation dialog in the Kimi Code client.
 
@@ -48,8 +48,8 @@ Place `kimi.plugin.json` at the root of the plugin directory. All UI slots and p
 
 ```json
 {
-  "name": "team-board",
-  "displayName": "Team Board",
+  "id": "kimi-code-team-board",
+  "name": "Team Board",
   "version": "1.0.0",
   "apiVersion": 1,
   "description": "Minimalist sprint board, split inspector, and live session status card",
@@ -96,6 +96,14 @@ Place `kimi.plugin.json` at the root of the plugin directory. All UI slots and p
 }
 ```
 
+### Manifest ID, Display Name & Topic Conventions (`kimi-code-plugin`)
+1. **`"id"` (Unique Plugin Identifier)**: Recommend `kimi-code-<slug>` (lowercase kebab-case, such as `"kimi-code-sprint-board"`). Determines local install and data directories, protocol routes, and command/skill/tool namespaces.
+2. **`"name"` (UI Display Name)**: Human-readable concise product or feature name (such as `"Sprint Board"`, supporting spaces and multiple languages). Omit redundant `"displayName"` in new manifests (the host silently remains backward-compatible with legacy `"displayName"` and legacy `"id"`-less manifests). `locales/<lang>.json` and `marketplace.json` entries also accept `"name"`.
+3. **GitHub / GitLab Topics, Repositories & Version Tags**:
+   - Primary repository topic: `kimi-code-plugin` (optional capability topics: `kimi-code-plugin-ui`, `kimi-code-plugin-mcp`, `kimi-code-plugin-skill`).
+   - Repository layout: Ecosystem discovery relies on the `kimi-code-plugin` topic without requiring a special repository-name prefix. A standalone repository can match the plugin `"id"` directly (such as `github.com/acme/kimi-code-sprint-board` or `git.example.com/acme/kimi-code-sprint-board`), or plugins can live inside an existing repository or a monorepo's `plugins/<slug>/` subdirectories.
+   - Release tags: `v<major>.<minor>.<patch>` (such as `v1.2.0`) for standalone repositories, or `<plugin-id>@<major>.<minor>.<patch>` for monorepos.
+
 ### Manifest Fields, Permission Scopes & Security Boundaries
 - **`apiVersion`**: Positive integer (optional, defaults to `1`). If a plugin declares `apiVersion > 1`, the host blocks activation and prompts the user to upgrade Kimi Code.
 - **`main`**: Local ES module entry path starting with `"./"` and ending with `.js` or `.mjs` (such as `"./dist/index.js"`). The host activates only local packaged `main` scripts.
@@ -131,7 +139,7 @@ Place `kimi.plugin.json` at the root of the plugin directory. All UI slots and p
   "permissions": { "scopes": ["plugins:manage"] }
   ```
 
-  The host fetches each index only while the plugin is enabled and the user has approved `"plugins:manage"`. The index is `{ "plugins": [...] }`, `{ "entries": [...] }`, or a top-level array; each item needs `id` (or `name`), a remote install source (`zipUrl`, `installSource`, or `source`; `./relative.zip` paths resolve against the index URL), and optionally `displayName`, `description`, `version`, `iconUrl`, `homepage`, and `locale.<tag>.displayName`. Local paths, `file://`, UNC paths, and URLs with credentials are dropped. Each source becomes a category pill next to **All**, **Official**, and **Curated**; installed items show the native installed mark, and a higher remote SemVer shows **Update**. `plugin_validate` reports an error when `marketplaces` is declared without `"plugins:manage"`.
+  The host fetches each index only while the plugin is enabled and the user has approved `"plugins:manage"`. The index is `{ "plugins": [...] }`, `{ "entries": [...] }`, or a top-level array; each item needs `id` (or legacy `name`), a remote install source (`zipUrl`, `installSource`, or `source`; `./relative.zip` paths resolve against the index URL), and optionally `name` (or `displayName`), `description`, `version`, `iconUrl`, `homepage`, and `locale.<tag>.name` (or `locale.<tag>.displayName`). Local paths, `file://`, UNC paths, and URLs with credentials are dropped. Each source becomes a category pill next to **All**, **Official**, and **Curated**; installed items show the native installed mark, and a higher remote SemVer shows **Update**. `plugin_validate` reports an error when `marketplaces` is declared without `"plugins:manage"`.
 - **Secrets & Diagnostics**:
   - Declare `"type": "secret"` in top-level `settings`; values are encrypted in `ui-secrets.json`, resolved in memory via `await ctx.settings.get()`, and destroyed automatically on uninstall.
   - All sandbox runtime errors, crashes, blocked network calls, and denied permission checks are appended automatically to `~/.kimi-code/plugin-data/<plugin-id>/diagnostics.log`.
@@ -283,7 +291,7 @@ Kimi Code users switch between light/dark themes and between languages at runtim
 
 ```json
 {
-  "displayName": "团队看板",
+  "name": "团队看板",
   "description": "极简冲刺看板与会话状态卡片",
   "pages": { "overview": "团队看板" },
   "panels": { "inspector": { "title": "任务检查器" } },
@@ -385,13 +393,13 @@ Every sandbox frame loads `/_runtime/kimi-ui.css` and syncs `<html data-color-sc
 
 ## 5. Three End-to-End Golden Templates
 
-### Template 1: `team-catalog` — Minimalist `.zip` Catalog Page (`.kc-page-tabs` + `.kc-row-grid` + `.kc-breadcrumb` Drill-Down) & Unified `sessionCard`
+### Template 1: `kimi-code-team-catalog` — Minimalist `.zip` Catalog Page (`.kc-page-tabs` + `.kc-row-grid` + `.kc-breadcrumb` Drill-Down) & Unified `sessionCard`
 
-`team-catalog/kimi.plugin.json`:
+`kimi-code-team-catalog/kimi.plugin.json`:
 ```json
 {
-  "name": "team-catalog",
-  "displayName": "Team Catalog",
+  "id": "kimi-code-team-catalog",
+  "name": "Team Catalog",
   "version": "1.0.0",
   "apiVersion": 1,
   "description": "Curated team extensions catalog and active workspace summary card",
@@ -409,7 +417,7 @@ Every sandbox frame loads `/_runtime/kimi-ui.css` and syncs `<html data-color-sc
 }
 ```
 
-`team-catalog/dist/index.js`:
+`kimi-code-team-catalog/dist/index.js`:
 ```js
 const CURATED_ITEMS = [
   {
@@ -879,13 +887,13 @@ export async function activate(ctx) {
 
 ---
 
-### Template 2: `spec-companion` — Dynamic Tool (`title(args)`), `@` Mentions, Single-File Picker, Hidden Summary Session & Static `agents/*.md`
+### Template 2: `kimi-code-spec-companion` — Dynamic Tool (`title(args)`), `@` Mentions, Single-File Picker, Hidden Summary Session & Static `agents/*.md`
 
-`spec-companion/kimi.plugin.json`:
+`kimi-code-spec-companion/kimi.plugin.json`:
 ```json
 {
-  "name": "spec-companion",
-  "displayName": "Spec Companion",
+  "id": "kimi-code-spec-companion",
+  "name": "Spec Companion",
   "version": "1.0.0",
   "apiVersion": 1,
   "description": "Import design specs via file picker, expose @specs mentions, and review with a static Agent profile",
@@ -907,7 +915,7 @@ export async function activate(ctx) {
 }
 ```
 
-`spec-companion/agents/ui-reviewer.md`:
+`kimi-code-spec-companion/agents/ui-reviewer.md`:
 ```markdown
 ---
 name: ui-reviewer
@@ -917,7 +925,7 @@ description: Review UI changes against semantic color tokens, 4px spacing, and h
 Focus on visual hierarchy, semantic CSS tokens, keyboard accessibility, and clean component boundaries.
 ```
 
-`spec-companion/dist/index.js`:
+`kimi-code-spec-companion/dist/index.js`:
 ```js
 export async function activate(ctx) {
   const loadSpecs = async () => (await ctx.storage.get('specs', { scope: 'workspace' })) || {};
@@ -1074,15 +1082,15 @@ export async function activate(ctx) {
 
 ---
 
-### Template 3: `ops-lens` — Local-Process Hybrid Extension (`stdio` MCP + Lifecycle Hook)
+### Template 3: `kimi-code-ops-lens` — Local-Process Hybrid Extension (`stdio` MCP + Lifecycle Hook)
 
 Use this template only when the extension genuinely requires a local Node.js / SQLite process (`trustLevel: "local-process"`).
 
-`ops-lens/kimi.plugin.json`:
+`kimi-code-ops-lens/kimi.plugin.json`:
 ```json
 {
-  "name": "ops-lens",
-  "displayName": "Ops Lens",
+  "id": "kimi-code-ops-lens",
+  "name": "Ops Lens",
   "version": "1.0.0",
   "apiVersion": 1,
   "description": "Local SQLite metrics MCP server with split panel and PreToolUse policy hook",
@@ -1100,7 +1108,7 @@ Use this template only when the extension genuinely requires a local Node.js / S
 }
 ```
 
-`ops-lens/dist/index.js`:
+`kimi-code-ops-lens/dist/index.js`:
 ```js
 export async function activate(ctx) {
   ctx.subscriptions.push(

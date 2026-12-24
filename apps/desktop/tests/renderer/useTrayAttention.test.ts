@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { computed, nextTick, ref } from 'vue';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { computed, effectScope, nextTick, ref } from 'vue';
 
 import {
   buildTrayAttention,
@@ -7,8 +7,15 @@ import {
   createTrayLocaleSync,
   createTraySessionSelector,
   runWhenInitialized,
+  useTrayAttention,
   type TrayAttentionCounts,
 } from '../../src/renderer/composables/useTrayAttention';
+import { initClientApi, resetClientApi } from '../../src/renderer/client/client';
+import { sessionsStore, sessionViewsStore } from '../../src/renderer/client/stores';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
+import { showOnlyWorkspace } from '../../src/renderer/client/testing/workspaceViews';
+import { appSession } from '../../src/renderer/client/testing/worktreeFixtures';
+import { i18n } from '../../src/renderer/locale';
 
 const ALL_VISIBLE = (...ids: string[]): ReadonlySet<string> => new Set(ids);
 
@@ -332,5 +339,74 @@ describe('createTraySessionSelector', () => {
     stop();
     listeners.forEach((cb) => cb('s2'));
     expect(open).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('tray menu of the desktop app', () => {
+  let scope = effectScope();
+
+  beforeEach(() => {
+    scope = effectScope();
+  });
+
+  afterEach(() => {
+    scope.stop();
+    sessionViewsStore().clearUnread('unread');
+    sessionViewsStore().clearUnread('side');
+    sessionsStore().setSessions([]);
+    showOnlyWorkspace(null);
+    resetClientApi();
+    i18n.global.locale.value = 'en';
+    vi.unstubAllGlobals();
+  });
+
+  it('lists what needs attention once the sessions are loaded, and opens the picked session', async () => {
+    let pick!: (sessionId: string) => void;
+    const setTrayAttention = vi.fn();
+    const setLocale = vi.fn();
+    vi.stubGlobal('window', { kimiDesktop: { setTrayAttention, setLocale, onTraySelectSession: (run: typeof pick) => { pick = run; return () => {}; } } });
+    initClientApi(createFakeKimiWebApi());
+    showOnlyWorkspace('ws', { name: 'acme-app' });
+    sessionsStore().setSessions([
+      appSession({ id: 'read', title: 'Read', workspaceId: 'ws' }),
+      appSession({ id: 'unread', title: 'Unread', workspaceId: 'ws' }),
+      appSession({ id: 'side', title: 'Side question', workspaceId: 'ws', parentSessionId: 'read' }),
+    ]);
+    sessionViewsStore().markUnread('unread');
+    sessionViewsStore().markUnread('side');
+    const initialized = ref(false);
+    const selectSession = vi.fn().mockRejectedValueOnce(new Error('deleted')).mockResolvedValue(undefined);
+    scope.run(() => useTrayAttention({
+      initialized,
+      selectSession,
+    }));
+    expect(setTrayAttention).not.toHaveBeenCalled();
+    pick('unread');
+    expect(selectSession).not.toHaveBeenCalled();
+
+    initialized.value = true;
+    await nextTick();
+    expect(selectSession).toHaveBeenCalledExactlyOnceWith('unread', { source: 'tray' });
+    expect(setTrayAttention).toHaveBeenCalledTimes(1);
+    expect(setTrayAttention.mock.calls[0]![0]).toMatchObject({
+      unread: 1,
+      items: [{ sessionId: 'unread', title: 'Unread', unread: true }],
+      recentItems: [{ sessionId: 'read', title: 'Read', workspaceName: 'acme-app' }],
+    });
+    pick('read');
+    expect(selectSession).toHaveBeenLastCalledWith('read', { source: 'tray' });
+
+    i18n.global.locale.value = 'zh';
+    await nextTick();
+    expect(setLocale.mock.calls).toEqual([['en'], ['zh']]);
+  });
+
+  it('stays out of the way in a desktop app without a tray', () => {
+    const setTrayAttention = vi.fn();
+    vi.stubGlobal('window', { kimiDesktop: { setTrayAttention } });
+    scope.run(() => useTrayAttention({
+      initialized: ref(true), selectSession: vi.fn(),
+    }));
+    expect(setTrayAttention).not.toHaveBeenCalled();
   });
 });

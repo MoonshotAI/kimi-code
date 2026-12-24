@@ -11,7 +11,8 @@
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
 | `disabled-project-skill-falls-back-to-extra-directory` | 模型按名称加载项目技能，停用该文件并重启后，旧路径不可再用。同名团队版仍可由模型和用户调用 | #6135、#4690 · [技能来源](../../../../docs/zh/customization/skills.md) | 契约：模型发出 Skill 调用，回复从实际加载并展开参数的正文取值。区分当前轮与旧历史，再到新会话核对清单及手动选择。两份文件仍在 |
-| `disabled-skill-name-blocks-all-copies` | 按名称禁用后，项目目录和额外目录的同名技能都不再列出，名称相近的技能仍可使用 | #6135 · [按名禁用](../../../../docs/zh/configuration/config-files.md#skills) | 检查启动配置、模型清单、实际收到的技能正文和三个文件。[引擎测试](../../../../packages/agent-core-v2/test/features/skill/skill.test.ts)验证按名称和指定两个绝对路径调用时的拒绝结果 |
+| `disabled-skill-name-blocks-all-copies` | 按名称禁用后，项目目录和额外目录的同名技能都不再列出，名称相近的技能仍可使用 | #6135 · [按名禁用](../../../../docs/zh/configuration/config-files.md#skills) | 检查启动配置、模型清单、实际收到的技能正文和三个文件。[引擎测试](../../../../packages/agent-core-v2/test/integration/conversation/user-skills.test.ts)验证按名称和指定两个绝对路径调用时的拒绝结果 |
+| `skill-added-while-open-runs-after-reload` | 终端开着时新加的项目技能，/reload 后就能用命令调用，模型收到技能正文 | #6892 弄坏产品后没有测试发现 | 契约：不用重启。没载入时命令会当成普通文字发给模型，所以查正文 |
 | `product-skills-can-be-turned-off` | 重启后无法再加载内置产品指南，新会话仍可加载项目技能 | #6506 · [内置技能配置](../../../../docs/zh/customization/skills.md) | 契约：分别验证开启时的清单与正文、关闭后的拒绝和新会话清单。只读取技能内容，不访问文档网站 |
 | `configured-tools-limit-the-first-turn` | 各端按启动配置只提供 Read，首轮读取文件并展示成功结果 | #1735 · [全局工具开关](../../../../docs/zh/configuration/config-files.md#tools) | 逐次检查可见集合和读取的正文。[策略测试](../../../../packages/agent-core-v2/test/agent/toolPolicy/configured-tools.test.ts)分别核对禁用和未列入的调用及磁盘结果 |
 | `external-config-changes-reach-the-session` | 监视开启时外部编辑触发错误提示，同次保存的有效规则在下一轮生效。关闭时原会话仍能写入，重启后才按新规则拒绝 | #4015 · [监视配置](../../../../docs/zh/configuration/config-files.md#watch) | 契约：用分段回复区分用户输入和配置诊断，不主动重载。ACP 不显示配置告警，只测关闭监视。造景：编辑时用 held 暂停回复，关闭监视的对照让回复分段到达，避免快速客户端在配置重读前就完成下一轮 |

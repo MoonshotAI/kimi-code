@@ -151,7 +151,7 @@ import type { FsSuggestRequest, FsSuggestResponse, FsSuggestStreamEvent } from '
 import { ProjectFsService } from '@moonshot-ai/agent-core-v2/project/projectFs/fsService';
 import { ILogService } from '@moonshot-ai/agent-core-v2/_base/log/log';
 import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
-import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
+import { ISessionLockService, sessionOccupiedError } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
 import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
 import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import {
@@ -164,6 +164,7 @@ import {
   ensureMainAgent,
   getOrRestoreAgent,
   reloadOnStale,
+  reopenSessionById,
   agentContextOf,
   IAgentChangeNotifierService,
   IAgentConversationUndoService,
@@ -261,6 +262,9 @@ import {
   type ProjectInstanceLease,
   type ClientKind,
   IImageLimitsService,
+  ISessionTakeoverService,
+  type SessionTakeoverMode,
+  type SessionTakeoverResult,
 } from '@moonshot-ai/agent-core-v2';
 import {
   RPCError,
@@ -1439,8 +1443,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   /** The live session handle, or the error v1 raises for a non-active session. */
   private requireLiveSession(sessionId: string): ISessionScopeHandle {
     const handle = this.liveSession(sessionId);
-    if (handle === undefined) throw SDKRpcClientV2.sessionNotFound(sessionId);
-    return handle;
+    if (handle !== undefined) return handle;
+    const takeoverService = this.engineAccessor.get(ISessionTakeoverService);
+    if (takeoverService.wasTakenOverLocally(sessionId)) {
+      const { holder } = takeoverService.sessionAccess(sessionId);
+      const occupied = sessionOccupiedError(sessionId, holder);
+      throw new KimiError(ErrorCodes.SESSION_OCCUPIED, occupied.message, { details: occupied.details });
+    }
+    throw SDKRpcClientV2.sessionNotFound(sessionId);
   }
 
   /**
@@ -1824,10 +1834,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       environmentCwd: input.environmentCwd,
       mainAgentBinding:
         (input.environmentId !== undefined && input.environmentId !== 'local') ||
+        input.agentProfile !== undefined ||
         input.model !== undefined ||
         input.thinking !== undefined
           ? {
-              profile: DEFAULT_AGENT_PROFILE_NAME,
+              profile: input.agentProfile ?? DEFAULT_AGENT_PROFILE_NAME,
               model: input.model,
               thinking: input.thinking,
             }
@@ -2086,7 +2097,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       await main?.accessor.get(IAgentPluginService).refreshSessionStart();
       await main
         ?.accessor.get(IAgentChangeNotifierService)
-        .notifyAllChanges({ previousSubagentNames: reloadGuard?.previousSubagentNames });
+        .notifyAllChanges();
       this.wireSession(handle);
       return this.resumedSessionSummary(handle);
     });
@@ -2327,6 +2338,8 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         });
       }
       return result;
+    } catch (error) {
+      throw isError2(error) && isKimiErrorCode(error.code) ? restateEngineError(error) : error;
     } finally {
       lease.release();
     }
@@ -2566,8 +2579,31 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     );
   }
 
-  override async takeOverSessionLock(input: SessionIdRpcInput): Promise<void> {
-    this.engineAccessor.get(ISessionLockService).takeover(input.sessionId);
+  override async takeOverSessionLock(
+    input: SessionIdRpcInput & { mode?: SessionTakeoverMode },
+  ): Promise<SessionTakeoverResult> {
+    const { sessionId, mode } = input;
+    let result: SessionTakeoverResult | undefined;
+    try {
+      result = await this.engineAccessor.get(ISessionTakeoverService).takeover(sessionId, { mode });
+      return result;
+    } finally {
+      await this.reopenAfterTakeover(sessionId, result?.status === 'accepted');
+    }
+  }
+
+  /** A takeover closes the read-only session it started from, and the host keeps using it by its id. */
+  private async reopenAfterTakeover(sessionId: string, refresh: boolean): Promise<void> {
+    if (this.liveSession(sessionId) !== undefined) return;
+    if (!refresh && this.engineAccessor.get(ISessionTakeoverService).wasTakenOverLocally(sessionId)) return;
+    try {
+      const handle = await reopenSessionById(this.engineAccessor, sessionId);
+      if (handle === undefined) return;
+      this.wireSession(handle);
+      if (refresh) await this.notifyStaleReload(sessionId, await this.resumedSessionSummary(handle));
+    } catch (error) {
+      throw restateEngineError(error);
+    }
   }
 
   /**

@@ -570,6 +570,9 @@ importers:
       '@fontsource-variable/inter':
         specifier: 5.2.8
         version: 5.2.8
+      '@moonshot-ai/agent-core-v2':
+        specifier: workspace:^
+        version: link:../../packages/agent-core-v2
       '@moonshot-ai/kimi-code-account':
         specifier: workspace:^
         version: link:../../packages/account

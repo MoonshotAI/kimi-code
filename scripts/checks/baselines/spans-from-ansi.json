@@ -1,0 +1,18 @@
+{
+  "spansFromAnsi": {
+    "apps/kimi-code/src/tui/components/chrome/footer.ts": 2,
+    "apps/kimi-code/src/tui/components/chrome/moon-loader.ts": 3,
+    "apps/kimi-code/src/tui/components/dialogs/approval-panel.ts": 4,
+    "apps/kimi-code/src/tui/components/dialogs/choice-picker.ts": 1,
+    "apps/kimi-code/src/tui/components/dialogs/transcript-preview.ts": 1,
+    "apps/kimi-code/src/tui/components/messages/assistant-message.ts": 1,
+    "apps/kimi-code/src/tui/components/messages/thinking.ts": 4,
+    "apps/kimi-code/src/tui/components/messages/tool-call.ts": 7,
+    "apps/kimi-code/src/tui/components/messages/tool-renderers/truncated.ts": 1,
+    "apps/kimi-code/src/tui/components/messages/transcript-group.ts": 2,
+    "apps/kimi-code/src/tui/components/messages/truncated-header-line.ts": 4,
+    "apps/kimi-code/src/tui/components/messages/user-message.ts": 2,
+    "apps/kimi-code/src/tui/components/panes/activity-pane.ts": 1,
+    "packages/pi-tui/src/components/markdown-elements.ts": 5
+  }
+}

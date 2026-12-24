@@ -415,13 +415,19 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
             type: 'string',
             description: 'Target directory path for the extension package.',
           },
+          id: {
+            type: 'string',
+            description:
+              'Unique extension id matching /^[A-Za-z0-9_-]+$/ (lowercase kebab-case such as "kimi-code-sprint-board" recommended).',
+          },
           name: {
             type: 'string',
-            description: 'Extension id matching /^[A-Za-z0-9_-]+$/ (lowercase recommended).',
+            description:
+              'Human-readable extension display name (such as "Sprint Board"); also accepted as legacy extension id when "id" is omitted.',
           },
           displayName: {
             type: 'string',
-            description: 'Human-readable extension title.',
+            description: 'Optional display name alias (prefer "name" when "id" is provided).',
           },
           description: {
             type: 'string',
@@ -441,21 +447,26 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
             description: 'Overwrite existing files when true (defaults to false).',
           },
         },
-        required: ['pluginDir', 'name'],
+        required: ['pluginDir'],
       },
       prepare: (ctx) => {
         const args = isPlainRecord(ctx.args) ? ctx.args : {};
-        const name = typeof args['name'] === 'string' ? args['name'] : 'extension';
+        const label =
+          typeof args['id'] === 'string' && args['id'].trim().length > 0
+            ? args['id'].trim()
+            : typeof args['name'] === 'string' && args['name'].trim().length > 0
+              ? args['name'].trim()
+              : 'extension';
         const display: ToolInputDisplay = {
           kind: 'generic',
-          summary: `Scaffold extension "${name}"`,
+          summary: `Scaffold extension "${label}"`,
           detail: args,
         };
         return {
           type: 'execute',
           prepared: {
             approvalRule: 'plugin_scaffold',
-            description: `Scaffold extension "${name}"`,
+            description: `Scaffold extension "${label}"`,
             display,
           },
         };
@@ -463,24 +474,47 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
       execute: async (ctx) => {
         try {
           const args = isPlainRecord(ctx.args) ? ctx.args : {};
-          const rawName = typeof args['name'] === 'string' ? args['name'].trim() : '';
-          if (!rawName || !PLUGIN_NAME_REGEX.test(rawName)) {
-            return failedToolReturn(
-              `Invalid extension name "${rawName}". Must match ${String(PLUGIN_NAME_REGEX)}.`,
-            );
+          const hasExplicitId = args['id'] !== undefined;
+          let pluginId: string;
+          let explicitDisplayName: string | undefined;
+          if (hasExplicitId) {
+            const rawId = typeof args['id'] === 'string' ? args['id'].trim() : '';
+            if (!rawId || !PLUGIN_NAME_REGEX.test(rawId)) {
+              return failedToolReturn(
+                `Invalid extension id "${rawId}". Must match ${String(PLUGIN_NAME_REGEX)}.`,
+              );
+            }
+            pluginId = normalizePluginId(rawId);
+            explicitDisplayName =
+              typeof args['displayName'] === 'string' && args['displayName'].trim().length > 0
+                ? args['displayName'].trim()
+                : typeof args['name'] === 'string' && args['name'].trim().length > 0
+                  ? args['name'].trim()
+                  : undefined;
+          } else {
+            const rawName = typeof args['name'] === 'string' ? args['name'].trim() : '';
+            if (!rawName || !PLUGIN_NAME_REGEX.test(rawName)) {
+              return failedToolReturn(
+                `Invalid extension name "${rawName}". Must match ${String(PLUGIN_NAME_REGEX)}.`,
+              );
+            }
+            pluginId = normalizePluginId(rawName);
+            explicitDisplayName =
+              typeof args['displayName'] === 'string' && args['displayName'].trim().length > 0
+                ? args['displayName'].trim()
+                : undefined;
           }
-          const pluginId = normalizePluginId(rawName);
           const targetDir = this.resolveTargetDir(
             args['pluginDir'] ?? args['targetDir'] ?? args['directory'],
           );
           const displayName =
-            typeof args['displayName'] === 'string' && args['displayName'].trim().length > 0
-              ? args['displayName'].trim()
-              : pluginId
-                  .split(/[-_.]/)
-                  .filter(Boolean)
-                  .map((part) => part[0]!.toUpperCase() + part.slice(1))
-                  .join(' ');
+            explicitDisplayName ??
+            pluginId
+              .replace(/^kimi-code-/, '')
+              .split(/[-_.]/)
+              .filter(Boolean)
+              .map((part) => part[0]!.toUpperCase() + part.slice(1))
+              .join(' ');
           const description =
             typeof args['description'] === 'string' && args['description'].trim().length > 0
               ? args['description'].trim()
@@ -512,8 +546,8 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
           if (includeMention) scopes.push('mentions:register');
 
           const manifestObj: Record<string, unknown> = {
-            name: pluginId,
-            displayName,
+            id: pluginId,
+            name: displayName,
             version: '0.1.0',
             apiVersion: 1,
             description,
@@ -907,7 +941,7 @@ async function runStaticPluginValidation(pluginDir: string): Promise<StaticPlugi
       for (const removedKey of REMOVED_MANIFEST_TOP_KEYS) {
         if (rawObj[removedKey] !== undefined) {
           errors.push(
-            `Manifest uses removed top-level field "${removedKey}". Use the flat top-level contract (apiVersion, main, pages, panels, sessionCards, marketplaces, settings, permissions).`,
+            `Manifest uses removed top-level field "${removedKey}". Use the flat top-level contract (id, name, apiVersion, main, pages, panels, sessionCards, marketplaces, settings, permissions).`,
           );
         }
       }
@@ -1007,7 +1041,7 @@ async function runStaticPluginValidation(pluginDir: string): Promise<StaticPlugi
     valid: errors.length === 0 && parsed.manifest !== undefined,
     ...(parsed.manifest !== undefined
       ? {
-          pluginId: normalizePluginId(parsed.manifest.name),
+          pluginId: normalizePluginId(parsed.manifest.id ?? parsed.manifest.name),
           trustLevel: parsed.manifest.trustLevel ?? 'sandbox',
         }
       : {}),

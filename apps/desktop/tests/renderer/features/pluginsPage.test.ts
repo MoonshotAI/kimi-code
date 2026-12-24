@@ -10,6 +10,7 @@ import type {
   AppPluginSummary,
 } from '../../../src/renderer/core/api';
 import {
+  requestMarketplaceFocus,
   requestPluginDetailsFocus,
   requestPluginsInstalledListFocus,
   usePlugins,
@@ -217,7 +218,9 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
     catalogLoaded: true,
     loading: false,
     error: null,
+    errorKind: null,
     catalogError: null,
+    catalogErrorKind: null,
     unsupported: false,
     capabilitiesUnsupported: false,
     capabilitiesLoadFailed: false,
@@ -339,8 +342,12 @@ async function hoverTooltipText(target: Element | null): Promise<string | undefi
   return document.querySelector('.ui-tip__bubble')?.textContent ?? undefined;
 }
 
-async function mountPanel(locale: 'en' | 'zh' = 'en'): Promise<void> {
+async function mountPanel(
+  locale: 'en' | 'zh' = 'en',
+  setup: (shelf: ReturnType<typeof usePlugins>) => void = () => {},
+): Promise<void> {
   plugins = makePlugins(rowData);
+  setup(plugins);
   authorization = makeAuthorization();
   fakes.current = plugins;
   fakes.skills = makeSkills();
@@ -414,6 +421,36 @@ async function openAddPluginDialog(label = 'Add plugin'): Promise<void> {
 }
 
 describe('ExtensionsView', () => {
+  it('opens on the marketplace tab by default and switches to installed or marketplace on focus requests', async () => {
+    await mountPanel('en');
+    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Marketplace');
+
+    requestPluginsInstalledListFocus();
+    await settle();
+    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Installed');
+
+    requestMarketplaceFocus();
+    await settle();
+    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Marketplace');
+  });
+
+  it('opens a plugin detail once the marketplace finishes loading', async () => {
+    requestPluginDetailsFocus('cloudbase');
+    await mountPanel('en', (shelf) => {
+      shelf.state.loaded = false;
+      shelf.state.loading = false;
+      (shelf.state as { catalogLoaded: boolean }).catalogLoaded = false;
+    });
+    expect(host.querySelector('.plugin-details')).toBeNull();
+
+    rowData.push(row('cloudbase', { catalogEntry: entry('cloudbase', 'CloudBase'), displayName: 'CloudBase' }));
+    plugins.state.loaded = true;
+    await settle();
+
+    expect(host.querySelector('.plugin-details')).not.toBeNull();
+    expect(host.querySelector('.plugin-details__name')?.textContent).toBe('CloudBase');
+  });
+
   it('renders managed plugins as read-only in the installed list and details', async () => {
     rowData.push(
       row('acme-org', {
@@ -626,6 +663,118 @@ describe('ExtensionsView', () => {
     await settle();
     expect(host.querySelector('.ext-load-error')).toBeNull();
     expect([...host.querySelectorAll('.ext-item__name')].map((el) => el.textContent)).toEqual(['Sprint Board']);
+  });
+
+  it('copies share links from the more-actions menu across marketplace, details, and installed rows', async () => {
+    customGroupData.push({
+      key: 'custom:acme-catalog:acme-internal',
+      id: 'acme-internal',
+      pluginId: 'acme-catalog',
+      title: 'Acme Internal',
+      rows: [
+        row('demo-board', {
+          installId: 'custom:acme-catalog:acme-internal:demo-board',
+          displayName: 'Demo Board',
+          official: false,
+          longDescription: 'Shared team board',
+          customMarketplaceId: 'acme-internal',
+          customMarketplaceTitle: 'Acme Internal',
+          customInstallSource: 'https://plugins.example.com/demo-board-1.0.0.zip',
+          shareLink: 'https://plugins.example.com/?install=demo-board',
+        }),
+      ],
+    });
+    const remoteShareLink = 'https://plugins.example.com/?install=remote-kit';
+    rowData.push(
+      row('capability-kit', {
+        catalogEntry: entry('capability-kit', 'Capability Kit', { capabilityId: 'capability-kit' }),
+        capabilityRequired: true,
+        displayName: 'Capability Kit',
+      }),
+      row('remote-kit', {
+        official: false,
+        displayName: 'Remote Kit',
+        installedPlugin: installed('remote-kit', 'custom', {
+          source: 'zip-url',
+          originalSource: 'https://plugins.example.com/remote-kit.zip',
+        }),
+        shareLink: remoteShareLink,
+      }),
+      row('local-kit', {
+        official: false,
+        displayName: 'Local Kit',
+        installedPlugin: installed('local-kit', 'custom', { originalSource: '/Users/dev/local-kit' }),
+      }),
+    );
+    await mountPanel();
+
+    const openMenu = async (id: string): Promise<HTMLElement> => {
+      const item = host.querySelector<HTMLElement>(`[data-plugin-row="${id}"]`)!.closest<HTMLElement>('.ext-item')!;
+      item.querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click();
+      await settle();
+      return item;
+    };
+
+    clickButton('Acme Internal');
+    await settle();
+    const marketItem = await openMenu('demo-board');
+    expect(
+      [...marketItem.querySelectorAll<HTMLElement>('.plugin-actions__menu .ui-menu-item')]
+        .map((item) => item.textContent?.trim()),
+    ).toEqual(['View details', 'Copy share link']);
+    expect(marketItem.querySelector('.plugin-actions__menu .ui-menu-sep')).toBeNull();
+    marketItem.querySelector<HTMLElement>('[data-testid="plugin-menu-copy-share-link"]')!.click();
+    await settle();
+    expect(fakes.copyText).toHaveBeenLastCalledWith('https://plugins.example.com/?install=demo-board');
+
+    fakes.copyText.mockClear();
+    fakes.toast.mockClear();
+    clickButton('Demo Board');
+    await settle();
+    expect(host.querySelector('[data-testid="plugin-detail-share-btn"]')).toBeNull();
+    host.querySelector<HTMLButtonElement>('.plugin-details [aria-label="More actions"]')!.click();
+    await settle();
+    expect(
+      [...host.querySelectorAll<HTMLElement>('.plugin-details .plugin-actions__menu .ui-menu-item')]
+        .map((item) => item.textContent?.trim()),
+    ).toEqual(['Copy share link']);
+    expect(host.querySelector('.plugin-details .plugin-actions__menu .ui-menu-sep')).toBeNull();
+    host.querySelector<HTMLElement>('.plugin-details [data-testid="plugin-menu-copy-share-link"]')!.click();
+    await settle();
+    expect(fakes.copyText).toHaveBeenLastCalledWith('https://plugins.example.com/?install=demo-board');
+    expect(fakes.toast).toHaveBeenLastCalledWith(
+      expect.objectContaining({ variant: 'success', title: 'Share link copied' }),
+      undefined,
+    );
+
+    host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="Back"]')!.click();
+    await settle();
+    clickButton('Marketplace');
+    await settle();
+    clickButton('Capability Kit');
+    await settle();
+    expect(host.querySelector('.plugin-details [aria-label="More actions"]')).toBeNull();
+
+    host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="Back"]')!.click();
+    await settle();
+    clickButton('Installed');
+    await settle();
+
+    const remoteItem = await openMenu('remote-kit');
+    const copyItem = remoteItem.querySelector<HTMLElement>('[data-testid="plugin-menu-copy-share-link"]');
+    expect(copyItem?.textContent?.trim()).toBe('Copy share link');
+    fakes.copyText.mockResolvedValueOnce(false);
+    copyItem!.click();
+    await settle();
+    expect(fakes.copyText).toHaveBeenLastCalledWith(remoteShareLink);
+    expect(fakes.toast).toHaveBeenLastCalledWith(
+      expect.objectContaining({ variant: 'danger', title: 'Failed to copy the share link' }),
+      undefined,
+    );
+
+    const localItem = await openMenu('local-kit');
+    expect(localItem.querySelector('.plugin-actions__menu')).not.toBeNull();
+    expect(localItem.querySelector('[data-testid="plugin-menu-copy-share-link"]')).toBeNull();
   });
 
   it('shows marketplace suggestions first and filters rows on Enter', async () => {
@@ -1169,17 +1318,26 @@ describe('ExtensionsView', () => {
 
     plugins.state.capabilitiesLoadFailed = false;
     plugins.state.catalogLoaded = false;
-    plugins.state.catalogError = 'catalog offline';
+    plugins.state.catalogError = 'Plugin marketplace is unavailable: fetch failed';
+    plugins.state.catalogErrorKind = 'network';
     await settle();
     expect(host.querySelector('.ext-load-error__title')?.textContent).toBe('加载失败，请检查网络后重试');
-    const errorButtons = [...host.querySelectorAll<HTMLButtonElement>('.ext-load-error button')];
-    expect(errorButtons.map((button) => button.textContent?.trim())).toEqual(['重试', '复制错误详情']);
-    expect(host.textContent).not.toContain('catalog offline');
+    expect([...host.querySelectorAll<HTMLButtonElement>('.ext-load-error button')].map((button) => button.textContent?.trim()))
+      .toEqual(['重试']);
 
-    errorButtons[1]!.click();
+    const rejected = 'Plugin marketplace is unavailable: Stored token for "kimi-code" was rejected; re-login required.';
+    plugins.state.catalogError = rejected;
+    plugins.state.catalogErrorKind = 'other';
     await settle();
-    expect(fakes.copyText).toHaveBeenCalledWith('catalog offline');
-    expect(lastToast()).toMatchObject({ variant: 'success', title: '已复制' });
+    expect(host.querySelector('.ext-load-error__raw-text')?.textContent).toBe(rejected);
+    expect([...host.querySelectorAll<HTMLButtonElement>('.ext-load-error__actions button')].map((button) => button.textContent?.trim()))
+      .toEqual(['重试']);
+
+    fakes.copyText.mockClear();
+    host.querySelector<HTMLButtonElement>('.ext-load-error__copy')!.click();
+    await settle();
+    expect(fakes.copyText).toHaveBeenCalledWith(rejected);
+    expect(lastToast()).toMatchObject({ variant: 'success', title: '已复制错误信息' });
   });
 
   it('shows a centered empty hint in the custom group when only marketplace plugins are installed', async () => {
@@ -3948,10 +4106,11 @@ describe('ExtensionsView', () => {
     expectRetried();
   });
 
-  it('uses a plain retry state for service failures and a click-to-copy block for corrupted plugin config', async () => {
+  it('uses a plain retry state for network failures and a click-to-copy block for other errors', async () => {
     await mountPanel('zh');
     plugins.state.loaded = false;
     plugins.state.error = 'Network error calling GET /plugins';
+    plugins.state.errorKind = 'network';
     clickButton('已安装');
     await settle();
 
@@ -3961,6 +4120,7 @@ describe('ExtensionsView', () => {
 
     const raw = 'Plugin state failed to load: Failed to parse /Users/test/.kimi-code/plugins/installed.json: Unexpected token';
     plugins.state.error = raw;
+    plugins.state.errorKind = 'other';
     await settle();
 
     expect(host.querySelector('.ext-load-error__raw-text')?.textContent).toBe(raw);
@@ -3968,6 +4128,12 @@ describe('ExtensionsView', () => {
     await settle();
     expect(fakes.copyText).toHaveBeenCalledWith(raw);
     expect(lastToast().title).toBe('已复制错误信息');
+
+    const rejected = 'Stored token for "kimi-code" was rejected; re-login required.';
+    plugins.state.error = rejected;
+    await settle();
+
+    expect(host.querySelector('.ext-load-error__raw-text')?.textContent).toBe(rejected);
   });
 
   it.each([

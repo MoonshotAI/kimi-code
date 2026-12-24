@@ -1,9 +1,10 @@
+import { ManagedAuthFlow } from '@moonshot-ai/agent-core-v2/features/auth/managedAuthFlow';
 import { createKimiServices } from '@moonshot-ai/testkit/services';
+import { KimiOAuthToolkit, type TokenInfo, type TokenStorage } from '@moonshot-ai/kimi-code-account';
 import {
-  KimiOAuthToolkit,
-  type TokenInfo,
-  type TokenStorage,
-} from '@moonshot-ai/kimi-code-account';
+  applyManagedKimiCodeConfig,
+  applyManagedKimiCodeLogoutConfig,
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/managedModels';
 import type { ManagedAccountProfileResult } from '@moonshot-ai/kimi-code-sdk';
 import { describe, expect, it, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 
@@ -1095,18 +1096,12 @@ describe('managed workspace state sync', () => {
       homeDir: '/tmp/kimi-auth-flow-revocation-test',
       storage,
       now: () => 100,
-      configAdapter: {
-        read: () => persistedConfig,
-        write: () => {},
-        apply: () => ({
-          defaultModel: 'kimi-code/kimi-for-coding',
-          defaultThinking: true,
-        }),
-        remove: (cfg) => {
-          delete cfg.providers['managed:kimi-code'];
-          delete cfg.models['kimi-code/kimi-for-coding'];
-        },
-      },
+    });
+    const flow = new ManagedAuthFlow(toolkit, {
+      read: () => persistedConfig,
+      write: () => {},
+      apply: applyManagedKimiCodeConfig,
+      remove: applyManagedKimiCodeLogoutConfig,
     });
 
     await expect(toolkit.status('managed:kimi-code')).resolves.toEqual({
@@ -1114,7 +1109,7 @@ describe('managed workspace state sync', () => {
     });
 
     const { host, appState } = makeHost();
-    host.harness.auth['logout'] = vi.fn((providerName?: string) => toolkit.logout(providerName));
+    host.harness.auth['logout'] = vi.fn((providerName?: string) => flow.logout(providerName));
     host.harness.auth['status'] = vi.fn((providerName?: string) => toolkit.status(providerName));
     host.harness.getConfig = vi.fn(async () => ({
       providers: { ...persistedConfig.providers },

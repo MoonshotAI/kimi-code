@@ -1943,6 +1943,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           'drop-before': dragOver?.index === qi && dragOver.position === 'before',
           'drop-after': dragOver?.index === qi && dragOver.position === 'after',
         }"
+        :aria-busy="item.sending === true ? 'true' : undefined"
         @dragover="onQueueDragOver(qi, $event)"
         @drop="onQueueDrop(qi, $event)"
       >
@@ -1951,6 +1952,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             type="button"
             class="q-send"
             :aria-label="queueSteerLabel"
+            :disabled="item.sending === true"
             @click.stop="emit('steerQueued', item.id)"
           >
             <Icon name="send" size="lg" />
@@ -1960,7 +1962,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           <span
             class="q-grip"
             :title="t('composer.queueDragTitle')"
-            draggable="true"
+            :draggable="item.sending !== true"
             @dragstart="onQueueDragStart(qi, $event)"
             @dragend="onQueueDragEnd"
           >
@@ -2031,6 +2033,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             size="xs"
             tone="danger"
             :label="t('composer.remove')"
+            :disabled="item.sending === true"
             @click.stop="void unqueue(item.id)"
           >
             <Icon name="close" size="sm" />
@@ -2897,12 +2900,16 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   box-shadow: var(--shadow-xs);
   cursor: pointer;
   user-select: none;
-  transition: background var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
+  transition: background var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
 }
-.q-send:hover {
+.q-send:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.q-send:hover:not(:disabled) {
   background: var(--color-accent-hover);
 }
-.q-send:active {
+.q-send:active:not(:disabled) {
   transform: scale(0.92);
 }
 .q-send:focus-visible {
