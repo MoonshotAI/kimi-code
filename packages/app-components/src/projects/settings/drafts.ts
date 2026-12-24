@@ -24,27 +24,28 @@ export function clearProjectDrafts(projectId: string): void {
   for (const key of drafts.keys()) if (key.startsWith(`${projectId}:`)) drafts.delete(key);
 }
 
-export function useDraftText(options: {
-  target: () => string;
-  key: (target: string) => string;
+export function useDraftText<Target>(options: {
+  target: () => Target;
+  key: (target: Target) => string;
   current: () => string;
-  refresh: (target: string) => Promise<string>;
-  save: (target: string, text: string) => Promise<unknown>;
+  refresh: (target: Target) => Promise<string>;
+  save: (target: Target, text: string) => Promise<unknown>;
 }) {
-  const savingTargets = reactive(new Set<string>());
+  const openKey = (): string => options.key(options.target());
+  const savingKeys = reactive(new Set<string>());
   const saved = ref(false);
   const failure = ref<unknown>(null);
   const seen = ref<string>();
   const found = ref<string>();
 
-  const draft = computed(() => draftOf(options.key(options.target())));
-  const saving = computed(() => savingTargets.has(options.target()));
+  const draft = computed(() => draftOf(openKey()));
+  const saving = computed(() => savingKeys.has(openKey()));
   const current = computed(() => found.value ?? options.current());
   const text = computed(() => draft.value?.text ?? current.value);
   const dirty = computed(() => draft.value !== undefined && draft.value.text !== current.value);
   const conflict = computed(() => dirty.value && draft.value!.base !== current.value);
 
-  watch(options.target, () => {
+  watch(openKey, () => {
     saved.value = false;
     failure.value = null;
     seen.value = undefined;
@@ -54,7 +55,7 @@ export function useDraftText(options: {
   watch(conflict, (now) => { if (now) seen.value = current.value; }, { immediate: true });
 
   function input(value: string): void {
-    setDraft(options.key(options.target()), value, draft.value?.base ?? current.value);
+    setDraft(openKey(), value, draft.value?.base ?? current.value);
     saved.value = false;
     failure.value = null;
   }
@@ -63,10 +64,10 @@ export function useDraftText(options: {
     const target = options.target();
     const key = options.key(target);
     const pending = draftOf(key);
-    if (pending === undefined || savingTargets.has(target)) return false;
+    if (pending === undefined || savingKeys.has(key)) return false;
     const known = seen.value;
-    const isOpen = (): boolean => options.target() === target;
-    savingTargets.add(target);
+    const isOpen = (): boolean => openKey() === key;
+    savingKeys.add(key);
     failure.value = null;
     try {
       const now = await options.refresh(target);
@@ -90,7 +91,7 @@ export function useDraftText(options: {
       if (isOpen()) failure.value = error;
       return false;
     } finally {
-      savingTargets.delete(target);
+      savingKeys.delete(key);
     }
   }
 
