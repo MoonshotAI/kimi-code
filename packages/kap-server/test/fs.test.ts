@@ -3,7 +3,7 @@ import { Error2, ErrorCodes, IEnvironmentService, ISessionContext, ISessionManag
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { IProjectPermissionRulesService } from '@moonshot-ai/agent-core-v2/agent/permissionRules/projectPermissionRules';
 import { IProjectPersistence } from '@moonshot-ai/agent-core-v2/app/project/projectPersistence';
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, sep } from 'node:path';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
@@ -686,6 +686,18 @@ describe('server-v2 /api/v1 fs routes', () => {
     const body = await postFs<null>(id, 'git_status', {});
     expect(body.code).toBe(ErrorCode.FS_GIT_UNAVAILABLE);
   });
+
+  it.runIf(process.platform === 'win32')('fs:git_status runs the installed Git in a folder that holds its own git.exe', async () => {
+    git(work!, 'init', '-b', 'main');
+    await copyFile(join(process.env['SystemRoot']!, 'System32', 'hostname.exe'), join(work!, 'git.exe'));
+    const id = await createWorkspaceSession(work!, []);
+
+    const status = await postFs<{ branch: string; entries: Record<string, string> }>(id, 'git_status', { root: work, include_untracked: true });
+
+    expect(status.code).toBe(0);
+    expect(status.data.branch).toBe('main');
+    expect(status.data.entries).toEqual({ 'git.exe': 'untracked' });
+  }, 20000);
 
   it('fs:git_status selects and scopes an additional root', async () => {
     const extra = await mkdtemp(join(tmpdir(), 'kimi-server-v2-fs-extra-'));
