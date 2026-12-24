@@ -105,6 +105,12 @@ export default {
     save: 'Save',
     iconAndColour: 'Icon and colour',
   },
+  discard: {
+    title: 'Discard your changes?',
+    message: 'What you typed here hasn’t been saved.',
+    confirm: 'Discard',
+    keep: 'Keep editing',
+  },
   conflict: {
     title: 'Someone changed this while you were editing. It now says:',
     empty: 'Nothing',

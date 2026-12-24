@@ -105,6 +105,12 @@ export default {
     save: '保存',
     iconAndColour: '图标和颜色',
   },
+  discard: {
+    title: '放弃修改？',
+    message: '你在这里输入的内容还没有保存。',
+    confirm: '放弃',
+    keep: '继续编辑',
+  },
   conflict: {
     title: '在你编辑时，这里被修改了。现在的内容是：',
     empty: '没有内容',

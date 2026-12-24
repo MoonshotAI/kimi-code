@@ -2,6 +2,7 @@
 import { createApp, h, nextTick, ref, unref, type Component, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { defaultProjectRolesFixture } from '@moonshot-ai/app-client/testing';
 import type { AppModel, AppProjectRole } from '@moonshot-ai/app-core/api';
 import IconColorButton from '../src/projects/IconColorButton.vue';
@@ -242,11 +243,35 @@ describe('role dialog', () => {
     expect(events).toEqual([['close']]);
   });
 
-  it('is not closed by a click beside it once something was typed', async () => {
-    const { events, type } = mountDialog();
+  it('asks before Escape or a click beside it throws away what was typed', async () => {
+    const { events, dialog, type } = mountDialog();
+    const { current, settle } = useConfirmDialog();
     const overlay = document.querySelector<HTMLElement>('.ui-dialog__overlay')!;
+    const beside = () => overlay.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    const escape = () =>
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     await type('Name', 'Designer');
-    overlay.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    expect(events).toEqual([]);
+    for (const leave of [beside, escape]) {
+      await vi.waitFor(() => {
+        leave();
+        expect(current.value?.title).toBe('Discard your changes?');
+      });
+      expect(events).toEqual([]);
+      settle(false);
+      await nextTick();
+      expect(events).toEqual([]);
+    }
+    await vi.waitFor(() => {
+      escape();
+      expect(current.value).not.toBeNull();
+    });
+    settle(true);
+    await vi.waitFor(() => expect(events).toEqual([['close']]));
+  });
+
+  it('closes at once when nothing was typed', () => {
+    const { events } = mountDialog();
+    document.querySelector('.ui-dialog__overlay')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    expect(events).toEqual([['close']]);
   });
 });

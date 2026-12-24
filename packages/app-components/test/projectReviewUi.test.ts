@@ -173,7 +173,7 @@ describe('review: roles', () => {
 });
 
 describe('review: text being typed in a dialog', () => {
-  it.fails('is not thrown away by one press of Escape', async () => {
+  it('is not thrown away by one press of Escape', async () => {
     const { host, exposed } = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID });
     await vi.waitFor(() => expect(host.querySelector('.dt-section')).not.toBeNull());
     exposed.value!['focusSection']!('new-role' as never);

@@ -7,6 +7,7 @@ import { Button, Dialog, Field, Input, Select, Textarea } from '@moonshot-ai/app
 import ConflictChoice from './ConflictChoice.vue';
 import IconColorButton from './IconColorButton.vue';
 import { reportFailure } from './reportFailure';
+import { useDiscardQuestion } from './useDiscardQuestion';
 import { DEFAULT_ROLE_COLOR, DEFAULT_ROLE_ICON, isRoleIconId, suggestRoleLook } from './roleIcons';
 
 const props = defineProps<{
@@ -159,6 +160,11 @@ async function save(): Promise<void> {
   emit('save', input);
 }
 
+const leave = useDiscardQuestion(
+  () => changed.value,
+  () => emit('close'),
+);
+
 function keepEscapeInSelect(event: KeyboardEvent): void {
   if (event.defaultPrevented) event.stopPropagation();
 }
@@ -170,8 +176,7 @@ function keepEscapeInSelect(event: KeyboardEvent): void {
     size="lg"
     :title="role ? t('projectDetails.roleDialog.editTitle') : t('projectDetails.roleDialog.newTitle')"
     initial-focus=".role-name-input"
-    :close-on-overlay="!changed"
-    @close="emit('close')"
+    @close="leave"
   >
     <div class="role-form">
       <div class="role-name">

@@ -6,6 +6,7 @@ import { projectsStore } from '@moonshot-ai/app-client/stores';
 import { Button, Dialog, Field, Input, Spinner, Textarea } from '@moonshot-ai/app-ui';
 import ConflictChoice from './ConflictChoice.vue';
 import { reportFailure } from './reportFailure';
+import { useDiscardQuestion } from './useDiscardQuestion';
 import { useSharedText } from './useSharedText';
 
 const props = defineProps<{ projectId: string; file?: string; taken?: readonly string[] }>();
@@ -123,6 +124,8 @@ function cancel(): void {
   emit('close');
 }
 
+const leave = useDiscardQuestion(() => changed.value, cancel);
+
 async function remove(): Promise<void> {
   const { file } = props;
   if (file === undefined) return;
@@ -150,8 +153,7 @@ async function remove(): Promise<void> {
     size="lg"
     :title="file ?? t('projectDetails.memory.newTitle')"
     :initial-focus="file === undefined ? '.note-name' : undefined"
-    :close-on-overlay="!changed"
-    @close="cancel"
+    @close="leave"
   >
     <div v-if="state === 'loading'" class="note-state"><Spinner /></div>
     <p v-else-if="state === 'failed'" class="note-state" role="alert">{{ t('projectDetails.memory.loadFailed') }}</p>
