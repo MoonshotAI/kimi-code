@@ -46,7 +46,7 @@ import type { AttachmentEntry } from '../../editor/features/attachment';
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '../../client/contracts';
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '../../client/client';
 import { track } from '../../lib/track';
-import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews, useSidebarSessionLists, useSessionActions, usePromptPipeline, useCompactionStatus, useMainTranscript, useTaskViews, useConversationViews, usePendingInteractions, useSessionActivity, useActiveSession } from '../../client/composables';
+import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews, useSidebarSessionLists, useSessionActions, useMainComposerEvents, useMessageEdit, usePromptPipeline, usePromptSubmission, useCompactionStatus, useMainTranscript, useTaskViews, useConversationViews, usePendingInteractions, useSessionActivity, useActiveSession } from '../../client/composables';
 import { sessionRuntimeStore } from '../../client/stores';
 import { useAppDialogs } from '../../client/composables';
 import { restoreSendDraftAtOrigin, seedEntriesForTurnAttachments, type SelectionActionPayload } from '../../client/lib';
@@ -54,12 +54,7 @@ import type { PanelTab } from '../../client/composables';
 import type { PanelLauncherType } from '../../client/panel';
 import type { PanelLauncherItem } from '../../lib/panelLauncher';
 import { turnHasOutput, turnTocTitle } from '../../features';
-import type {
-  ComposerCommandPayload,
-  ComposerSteerPayload,
-  ComposerSubmitPayload,
-  TurnFileChange,
-} from '../../features';
+import type { TurnFileChange } from '../../features';
 import type { SlashCommand } from '../../core/lib';
 import { feedbackTurnTarget } from '../../composables/useDesktopFeedback';
 import TurnFeedbackActions from '../feedback/TurnFeedbackActions.vue';
@@ -89,16 +84,7 @@ const props = defineProps<{
 const feedbackCommands: readonly SlashCommand[] = [{ name: '/feedback', desc: 'feedback.send', noArgs: true }];
 
 const emit = defineEmits<{
-  submit: [payload: ComposerSubmitPayload];
-  steer: [payload: ComposerSteerPayload];
-  command: [payload: ComposerCommandPayload];
-  interrupt: [];
-  continue: [];
-  steerQueued: [promptId: string];
-  login: [];
-  configureModel: [];
   openMedia: [payload: OpenMediaRequest];
-  editMessage: [payload: { text: string; attachments?: TurnAttachment[]; snapshot?: ComposerDocumentSnapshot; turnId: string }];
   quoteAction: [payload: SelectionActionPayload];
   screenshot: [];
   selectWorkspace: [workspaceId: string];
@@ -148,7 +134,10 @@ const {
 } = useSessionActivity();
 const { activeSessionWorktree: sessionWorktree, activeSessionEnvironment, activeSessionId: currentSessionId } = useActiveSession();
 const { sessionLoading } = storeToRefs(sessionShellStore());
-const { cancelScheduledCompaction, unqueue, reorderQueue } = usePromptPipeline();
+const { cancelScheduledCompaction, unqueue, reorderQueue, abortCurrentPrompt } = usePromptPipeline();
+const { steerQueuedPrompt, continueActiveSession } = usePromptSubmission();
+const { editMessage } = useMessageEdit();
+const composerEvents = useMainComposerEvents({ onDispatch: () => followAfterUserAction() });
 const { compaction, pendingCompaction } = useCompactionStatus();
 const { config } = storeToRefs(configStore());
 const { recentSessionsForWorkspace } = useSidebarSessionLists();
@@ -694,31 +683,14 @@ function bindChatDock(el: RefArg): void {
   bindDock(node);
 }
 
-function handleComposerSubmit(payload: ComposerSubmitPayload): void {
-  followAfterUserAction();
-  emit('submit', payload);
-}
-
-function handleComposerSteer(payload: ComposerSteerPayload): void {
-  followAfterUserAction();
-  emit('steer', payload);
-}
-
-function handleComposerCommand(payload: ComposerCommandPayload): void {
-  if (payload.delivery !== undefined || payload.cmd === '/compact' || payload.cmd.startsWith('/compact ')) {
-    followAfterUserAction();
-  }
-  emit('command', payload);
-}
-
 function handleEditMessage(payload: {
   text: string;
   attachments?: TurnAttachment[];
   snapshot?: ComposerDocumentSnapshot;
   turnId: string;
-}): void {
+}): Promise<void> {
   followAfterUserAction();
-  emit('editMessage', { ...payload, text: reviveQuoteBlockLinks(payload.text) });
+  return editMessage({ ...payload, text: reviveQuoteBlockLinks(payload.text) });
 }
 
 async function handleEditQueued(promptId: string): Promise<void> {
@@ -795,10 +767,10 @@ const emptyTurnBlocked = computed<boolean>(
     !turnActive.value,
 );
 
-function handleResumeTurn(): void {
+async function handleResumeTurn(): Promise<void> {
   if (!gateSubmit()) return;
   followAfterUserAction();
-  emit('continue');
+  await continueActiveSession();
 }
 
 function handleForkTurn(payload: { turnIndex: number }): void {
@@ -820,7 +792,7 @@ const { armed: escInterruptArmed, press: pressEscInterrupt, reset: resetEscInter
 
 function handleInterrupt(): void {
   resetEscInterrupt();
-  emit('interrupt');
+  void abortCurrentPrompt();
 }
 
 function composerPopupOpen(): boolean {
@@ -1077,14 +1049,9 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
               :defer-submit-reset="true"
               :extra-builtin-commands="feedbackCommands"
               v-bind="screenshotProps"
-              @submit="handleComposerSubmit"
-              @steer="handleComposerSteer"
-              @steer-queued="emit('steerQueued', $event)"
-              @command="handleComposerCommand"
+              v-on="composerEvents"
               @interrupt="handleInterrupt"
               @focus-goal="focusGoal"
-              @login="emit('login')"
-              @configure-model="emit('configureModel')"
             />
             <!-- Backdrop must live outside the composer card (container-type
                  captures position:fixed). -->
@@ -1137,7 +1104,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
               @load-older-messages="handleLoadOlderMessages"
               @edit-queued="handleEditQueued"
               @reorder-queue="handleReorderQueue"
-              @steer-queued="emit('steerQueued', $event)"
+              @steer-queued="steerQueuedPrompt"
             >
               <template v-if="supportsReplyFeedback" #assistant-reply-actions="{ turn }">
                 <TurnFeedbackActions :target="feedbackTurnTarget(sessionId, turn)" />
@@ -1179,14 +1146,9 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
         @close-dock-panel="closeDockPanel()"
         @answer="handleQuestionAnswer"
         @approval="handleApproval"
-        @submit="handleComposerSubmit"
-              @steer="handleComposerSteer"
-        @steer-queued="emit('steerQueued', $event)"
-        @command="handleComposerCommand"
+        @dispatch="followAfterUserAction"
         @interrupt="handleInterrupt"
         @focus-goal="focusGoal"
-        @login="emit('login')"
-        @configure-model="emit('configureModel')"
       >
         <template #notice>
           <HostNotice class="dock-host-notice" :host-id="activeHostId" />
@@ -1220,7 +1182,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
         @activate="(id) => emit('activateTab', id)"
         @open="(type) => emit('openTab', type)"
         @show-tabs="emit('showTabs')"
-        @compact="handleComposerCommand({ cmd: '/compact', attachments: [], preserveDraft: true })"
+        @compact="composerEvents.command({ cmd: '/compact', attachments: [], preserveDraft: true })"
         @cancel-compact="handleCancelScheduledCompact"
       />
       </Transition>

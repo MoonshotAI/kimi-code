@@ -71,7 +71,7 @@ import {
   type UiPluginHostViewKind,
 } from './client/plugins';
 import { getKimiWebApi } from './api';
-import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useModelProvider, useActiveSkills, useQueuedPrompts, usePromptPipeline, useSendDrafts, useSendGates, usePromptSubmission, useComposerCommands, registerSendFlowHost, useSideChat, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, usePendingInteractions, useMainConversation, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission } from './client/composables';
+import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useModelProvider, useActiveSkills, useQueuedPrompts, usePromptPipeline, useSendDrafts, useSendGates, registerSendFlowHost, useSideChat, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, usePendingInteractions, useMainConversation, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission } from './client/composables';
 import { runComposerMenuEdit } from './editor/runtime';
 import { startMentionTooltip } from './editor/transcript';
 import { sweepPendingQuotes, captureQuoteSource, PANEL_QUOTE_CONTAINER, type SelectionActionPayload } from './client/lib';
@@ -190,12 +190,9 @@ const {
   startSessionAndOpenSideChat,
   sendPrompt,
   steerPrompt,
-  abortCurrentPrompt,
 } = usePromptPipeline();
 const sendDrafts = useSendDrafts();
 const { watchSendFailures } = useSendGates();
-const { submit, steer, steerQueuedPrompt, continueActiveSession } = usePromptSubmission();
-const { runCommand } = useComposerCommands();
 const { closeSideChat, sideChatTargetsOfSession, restoreSideChatTarget, openSideChatOn } = useSideChat();
 const { selectModel, setThinking } = useModelSwitching();
 const { getUsage } = useManagedAccount();
@@ -214,7 +211,7 @@ const { renameSession, regenerateSessionTitle, loadMoreSessions } = sessionListS
 const { archiveSessionWithToast, deleteSessionWithToast, showActionToast } = useSessionToasts();
 const { ensureFlatSessions } = useFlatSessions();
 const { unreadBySession } = storeToRefs(sessionViewsStore());
-const { forkSession, undo } = useSessionActions();
+const { forkSession } = useSessionActions();
 const {
   activeWorkspaceId,
   visibleWorkspace,
@@ -2214,23 +2211,6 @@ async function handleWizardLoginSuccess(): Promise<void> {
   refreshUpgradeRegion();
 }
 
-async function handleEditMessage(payload: {
-  text: string;
-  attachments?: TurnAttachment[];
-  turnId: string;
-  snapshot?: ComposerDocumentSnapshot;
-}): Promise<void> {
-  const result = await undo(payload.turnId);
-  if (result === null) return;
-  await nextTick();
-  conversationPaneRef.value?.loadComposerForEdit(payload.text, payload.attachments, undefined, payload.snapshot);
-  conversationPaneRef.value?.notifyUndone();
-}
-
-async function handleInterrupt(): Promise<void> {
-  await abortCurrentPrompt();
-}
-
 const pendingQuoteInserts = ref<Array<{ quote: string; comment?: string; source?: string; sessionId: string | undefined }>>([]);
 watch(
   () => [activeSessionId.value, conversationPaneRef.value?.hasInsertableComposer() ?? false] as const,
@@ -2747,17 +2727,8 @@ function openPr(url: string): void {
       @activate-tab="panel.activateTab"
       @open-tab="openSessionInfoTab"
       @show-tabs="panel.showPanel"
-      @submit="submit($event)"
-      @steer="steer($event)"
-      @login="openLogin()"
-      @command="runCommand"
-      @interrupt="handleInterrupt"
-      @continue="continueActiveSession"
-      @steer-queued="steerQueuedPrompt"
       @toggle-pin="togglePinFromHeader"
-      @configure-model="openProviderSettings()"
       @open-media="onOpenMedia"
-      @edit-message="handleEditMessage"
       @quote-action="handleQuoteAction"
       @screenshot="handleScreenshot"
     />
