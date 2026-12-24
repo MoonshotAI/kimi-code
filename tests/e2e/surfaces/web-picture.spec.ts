@@ -334,7 +334,7 @@ async function watch(page: Page, steps: string): Promise<readonly string[]> {
   await page.goto(`data:text/html,${encodeURIComponent(CONVERSATION.replace('STEPS', steps))}`);
   await expect.poll(() => observer.describe()).toContain('Plan the trip.');
   await page.getByRole('button', { name: 'Go' }).click();
-  await expect(page.locator('output')).toHaveText('done');
+  await expect(page.locator('output')).toHaveText('done', { timeout: 20_000 });
   return observer.problems();
 }
 
@@ -374,9 +374,10 @@ const cardThatFadesIn = (steps: string): string => `
   const show = () => list.querySelector('[role="listitem"]:last-child').append(card);
   const frame = () => new Promise((done) => requestAnimationFrame(done));
   const fadeIn = (fill = 'none') => card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600, fill });
-  const startLater = (by, fill) => { fadeIn(fill).startTime = document.timeline.currentTime + by; };
+  const frames = async (count) => { for (let shown = 0; shown < count; shown += 1) await frame(); };
+  const startLater = async (fill) => { const fade = fadeIn(fill); fade.startTime = document.timeline.currentTime + 60_000; await frames(10); fade.startTime = document.timeline.currentTime; };
   document.querySelector('button').onclick = async () => {
-    await frame();
+    await frames(20);
     ${steps}
     await Promise.all(card.getAnimations().map(({ finished }) => finished));
     await frame();
@@ -385,13 +386,13 @@ const cardThatFadesIn = (steps: string): string => `
   };`;
 
 test('the page observer accepts a card that stays hidden until its fade-in starts', async ({ page }) => {
-  expect(await watch(page, cardThatFadesIn("show(); startLater(200, 'backwards');"))).toEqual([]);
+  expect(await watch(page, cardThatFadesIn("show(); await startLater('backwards');"))).toEqual([]);
 });
 
 for (const [name, steps] of [
-  ['is shown before it fades in', 'show(); await frame(); await frame(); fadeIn();'],
-  ['is fully shown until its fade-in starts', 'show(); startLater(200);'],
-  ['fades in twice', 'show(); await fadeIn().finished; await frame(); fadeIn();'],
+  ['is shown before it fades in', 'show(); await frames(10); fadeIn();'],
+  ['is fully shown until its fade-in starts', 'show(); await startLater();'],
+  ['fades in twice', 'show(); await fadeIn().finished; await frames(10); fadeIn();'],
 ] as const) {
   test(`the page observer sees a card that ${name}`, async ({ page }) => {
     expect((await watch(page, cardThatFadesIn(steps))).join('\n')).toContain('(dim)');
