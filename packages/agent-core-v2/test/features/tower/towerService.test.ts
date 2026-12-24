@@ -3200,7 +3200,7 @@ describe('AgentTowerService', () => {
       expect(text).toContain('tower.inbox.list()');
     });
 
-    it('pauses automatic wakes after consecutive wake turns without user input and resumes on a user prompt', async () => {
+    it('pauses only reconcile wakes after consecutive wake turns without progress, delivers real inbox messages immediately, and resumes on a user prompt', async () => {
       const tower = ix.get(IAgentTowerService);
       await tower.enter();
 
@@ -3244,7 +3244,7 @@ describe('AgentTowerService', () => {
         paused: false,
       });
 
-      publishInbox({ from: 'w1', to: 'tower', subject: 'held while paused', messageId: 'msg-paused' });
+      publishInbox({ from: 'tower-reconcile', to: 'tower', subject: 'reconcile hold', messageId: 'msg-reconcile-hold' });
       await vi.waitFor(() => {
         expect(tower.autoWakeState().paused).toBe(true);
       });
@@ -3262,6 +3262,20 @@ describe('AgentTowerService', () => {
       }));
       expect(tower.autoWakeState().paused).toBe(true);
 
+      publishInbox({ from: 'w1', to: 'tower', subject: 'fresh worker report', messageId: 'msg-real-during-cooldown' });
+      await flushWake();
+      const immediate = drainWakeMessages();
+      expect(immediate).toHaveLength(1);
+      expect(wakeText(immediate[0]!)).toContain('msg-real-during-cooldown');
+      expect(wakeText(immediate[0]!)).toContain('msg-reconcile-hold');
+
+      publishInbox({ from: 'tower-reconcile', to: 'tower', subject: 'still held', messageId: 'msg-reconcile-hold-2' });
+      await vi.waitFor(() => {
+        expect(tower.autoWakeState().paused).toBe(true);
+      });
+      await Promise.resolve();
+      expect(loop.queue.hasPendingRequests()).toBe(false);
+
       publishAsMain(ix, new PromptSubmitted({
         agentId: 'main',
         promptId: 'user-resume',
@@ -3272,9 +3286,9 @@ describe('AgentTowerService', () => {
         createdAt: new Date().toISOString(),
       }));
       await flushWake();
-      const messages = drainWakeMessages();
-      expect(messages).toHaveLength(1);
-      expect(wakeText(messages[0]!)).toContain('msg-paused');
+      const resumed = drainWakeMessages();
+      expect(resumed).toHaveLength(1);
+      expect(wakeText(resumed[0]!)).toContain('msg-reconcile-hold-2');
       expect(tower.autoWakeState().paused).toBe(false);
     });
 
@@ -3338,7 +3352,7 @@ describe('AgentTowerService', () => {
       }
     });
 
-    it('automatically retries paused automatic wakes after cooldown while unread inbox remains', async () => {
+    it('automatically retries paused reconcile wakes after cooldown while reconcile items remain', async () => {
       const repo = await mkdtemp(join(tmpdir(), 'tower-wake-cooldown-'));
       try {
         await initGitRepo(repo);
@@ -3380,8 +3394,12 @@ describe('AgentTowerService', () => {
           }));
         }
 
-        await store.send('w1', { to: 'tower', subject: 'clean review ready', body: 'merge me' });
-        publishInbox({ from: 'w1', to: 'tower', subject: 'clean review ready' });
+        publishInbox({
+          from: 'tower-reconcile',
+          to: 'tower',
+          subject: 'unread inbox reconcile retry',
+          messageId: 'msg-reconcile-cooldown',
+        });
         await vi.waitFor(() => {
           expect(tower.autoWakeState().paused).toBe(true);
         });
@@ -3403,7 +3421,7 @@ describe('AgentTowerService', () => {
         await flushWake();
         const messages = drainWakeMessages();
         expect(messages).toHaveLength(1);
-        expect(wakeText(messages[0]!)).toContain('clean review ready');
+        expect(wakeText(messages[0]!)).toContain('msg-reconcile-cooldown');
         expect(tower.autoWakeState().paused).toBe(false);
         expect(loop.queue.hasPendingRequests()).toBe(false);
       } finally {
@@ -3755,6 +3773,87 @@ describe('AgentTowerService', () => {
         expect(messages).toHaveLength(1);
         expect(wakeText(messages[0]!)).toContain('tower-reconcile');
         expect(wakeText(messages[0]!)).toContain('tower.inbox.list()');
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('wakes once for stale unread messages and still surfaces unassigned completed missions without repeating alerts', async () => {
+      const repo = await mkdtemp(join(tmpdir(), 'tower-reconcile-stale-unread-'));
+      try {
+        await initGitRepo(repo);
+        await writeFile(join(repo, 'README.md'), '# fixture\n');
+        await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+        await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+        const store = new TowerStore(repo);
+        await store.init('session-main');
+        const [mission] = await store.plan([
+          { title: 'finished build', scope: ['src/done/**'] },
+        ]);
+        await store.addWorktree(mission!.worktree, mission!.branch, 'main');
+        const wt = store.abs(join('.tower/worktrees', mission!.worktree));
+        await writeFile(join(wt, 'done.txt'), 'done\n');
+        await execFileAsync('git', ['add', 'done.txt'], { cwd: wt });
+        await execFileAsync('git', ['commit', '-m', 'build done'], { cwd: wt });
+        await store.updateMission('tower', mission!.id, { status: 'completed' }, { silent: true });
+        await store.registerAgent({
+          name: 'w-done',
+          kind: 'worker',
+          agentId: 'agent-w-done',
+          sessionId: 'session-main',
+          missionId: mission!.id,
+          branch: mission!.branch,
+          worktree: mission!.worktree,
+          spawnedAt: new Date(Date.now() - 60_000).toISOString(),
+        });
+        await store.send('w-done', { to: 'tower', subject: 'ancient unacked note', body: 'ignored' });
+
+        ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
+        ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
+        const tower = ix.get(IAgentTowerService);
+        await tower.enter();
+        const internals = tower as unknown as { reconcileTick(): Promise<void> };
+
+        await internals.reconcileTick();
+        await Promise.resolve();
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+
+        await internals.reconcileTick();
+        await flushWake();
+        const unreadWakes = drainWakeMessages();
+        expect(unreadWakes).toHaveLength(1);
+        expect(wakeText(unreadWakes[0]!)).toContain('tower.inbox.list()');
+        expect(await store.hasIncomingUnread()).toBe(true);
+
+        await internals.reconcileTick();
+        await Promise.resolve();
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+
+        await internals.reconcileTick();
+        await flushWake();
+        const gapWakes = drainWakeMessages();
+        expect(gapWakes).toHaveLength(1);
+        expect(wakeText(gapWakes[0]!)).toContain(mission!.id);
+        expect(wakeText(gapWakes[0]!)).toContain('no reviewer assigned');
+        expect(wakeText(gapWakes[0]!)).toContain('spawn a reviewer');
+        expect(wakeText(gapWakes[0]!)).toContain('tower-reconcile');
+
+        for (let index = 0; index < 6; index += 1) {
+          await internals.reconcileTick();
+          await Promise.resolve();
+        }
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+
+        await store.send('w-done', { to: 'tower', subject: 'brand new unread note', body: 'new work' });
+        await internals.reconcileTick();
+        await Promise.resolve();
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+        await internals.reconcileTick();
+        await flushWake();
+        const newUnreadWakes = drainWakeMessages();
+        expect(newUnreadWakes).toHaveLength(1);
+        expect(wakeText(newUnreadWakes[0]!)).toContain('tower.inbox.list()');
+        await tower.exit();
       } finally {
         await rm(repo, { recursive: true, force: true });
       }

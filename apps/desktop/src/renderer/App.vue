@@ -1436,9 +1436,9 @@ provide(panelApiKey, {
     panel.openCompactionPanel(target);
   },
   isCompactionOpen: (turnId) => panel.isCompactionPanelOpen(turnId),
-  openDiff: () => {
+  openDiff: (options) => {
     closeDockWorkPanel();
-    panel.openDiffDetail();
+    panel.openDiffDetail(useWorkspaceViews().activePanelRoots.value.root, options);
   },
   openBtw: () => {
     closeDockWorkPanel();
@@ -2309,7 +2309,6 @@ const activeQuotePath = computed(() => {
     const sid = activeSessionId.value;
     return sid ? (filesStore().filePreviewTargetOf(sid)?.path ?? undefined) : undefined;
   }
-  if (active?.type === 'diff') return filesStore().selectedDiffPath ?? undefined;
   if (active?.type === 'turn-diff') return (active.payload as TurnDiffTabPayload).change.path;
   return undefined;
 });
