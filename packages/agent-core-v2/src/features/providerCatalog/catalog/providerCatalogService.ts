@@ -6,7 +6,7 @@ import {
   apiKeyEnvMissingMessage,
   declaredProviderCredential,
   type DeclaredProviderCredential,
-} from '@moonshot-ai/kimi-code-account/provider-credential';
+} from '#/features/providerCatalog/config/provider-credential';
 
 import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
 import {

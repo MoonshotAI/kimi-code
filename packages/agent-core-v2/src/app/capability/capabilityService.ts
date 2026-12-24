@@ -13,7 +13,7 @@ import {
 import { IPluginService } from '#/features/plugin/app/plugin';
 import { IPluginMarketplaceService } from '#/features/plugin/app/marketplaceService';
 import { normalizePluginId } from '#/features/plugin/app/types';
-import { IRegionService } from '#/app/region/region';
+import { IRegionService } from '#/features/serviceRegion/serviceRegion';
 import { IHostProcessService } from '#/os/interface/hostProcess';
 
 import { ICapabilityService } from './capability';

@@ -4,7 +4,10 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { KimiRegion } from '@moonshot-ai/kimi-code-account';
+import {
+  kimiRegionProfile,
+  type KimiRegion,
+} from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import { z } from 'zod';
 
 import { ClientConfigClient } from '#/client-configs/node/client-configs';
@@ -16,7 +19,7 @@ let cacheDir: string | undefined;
 
 const client = new ClientConfigClient({
   region: () => region,
-  baseUrlOverride: () => baseUrlOverride,
+  baseUrlFor: (key) => baseUrlOverride ?? kimiRegionProfile(key).baseUrl,
   cacheDir: () => cacheDir,
 });
 
@@ -472,7 +475,7 @@ describe('region awareness', () => {
           current = 'mainland-cn';
           return value;
         },
-        baseUrlOverride: () => undefined,
+        baseUrlFor: (key) => kimiRegionProfile(key).baseUrl,
         cacheDir: () => dir,
       });
       const fetchImpl = vi.fn(async () => jsonResponse(ENVELOPE));

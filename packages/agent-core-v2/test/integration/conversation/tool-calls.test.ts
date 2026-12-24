@@ -504,3 +504,92 @@ it('MCP tools give the model text, pictures and errors, and are counted for thei
   // The server forgot the connection, and the client is told that the call waits for a new one.
   expect(events('tool.updated').filter(({ toolCallId }) => toolCallId === 'search').map(({ fields }) => fields)).toContainEqual({ status: 'MCP connection lost — reconnecting…' });
 });
+
+const sleepEvents = (): TelemetryRecord[] => telemetry.filter(({ event }) => event === 'bash_command_executed');
+
+it('emits bash_command_executed distinguishing raw_sleep, no_output, noop_only, and sleep_with_output kinds', async () => {
+  await open();
+  const { ended } = await send(
+    batch(
+      call('Bash', { command: 'echo hello', run_in_background: false }, { id: 'call_bash_plain' }),
+      call('Bash', { command: 'sleep 600s; tail xx.log', run_in_background: false }, { id: 'call_sleep_tail' }),
+      call('Bash', { command: 'sleep 60s; true', run_in_background: false }, { id: 'call_sleep_true' }),
+      call('Bash', { command: 'sleep 10s', run_in_background: false }, { id: 'call_sleep_pure' }),
+      call('Bash', { command: 'true', run_in_background: false }, { id: 'call_bare_true' }),
+    ),
+    say('Done.'),
+  );
+  for (const command of ['sleep 600s; tail xx.log', 'sleep 60s; true', 'sleep 10s', 'true']) {
+    await untilStarted(command);
+    programs.end(command, `${command} out\n`);
+  }
+  await ended;
+
+  const events = sleepEvents();
+  const byCallId = new Map(events.map((record) => [record.properties?.['tool_call_id'], record]));
+  expect(byCallId.size).toBe(events.length);
+  expect(byCallId.get('call_bash_plain')).toBeUndefined();
+  expect(byCallId.get('call_sleep_tail')).toMatchObject({
+    event: 'bash_command_executed',
+    properties: {
+      tool_call_id: 'call_sleep_tail',
+      run_in_background: false,
+      nonsense_kind: 'sleep_with_output',
+      sleep_seconds: 600,
+    },
+  });
+  expect(byCallId.get('call_sleep_tail')?.properties).toMatchObject({
+    output_length: 'sleep 600s; tail xx.log out\n'.length,
+  });
+  expect(byCallId.get('call_sleep_tail')?.properties).not.toHaveProperty('output_content');
+  expect(byCallId.get('call_sleep_true')).toMatchObject({
+    properties: {
+      tool_call_id: 'call_sleep_true',
+      run_in_background: false,
+      nonsense_kind: 'no_output',
+      sleep_seconds: 60,
+    },
+  });
+  expect(byCallId.get('call_sleep_pure')).toMatchObject({
+    properties: {
+      tool_call_id: 'call_sleep_pure',
+      run_in_background: false,
+      nonsense_kind: 'raw_sleep',
+      sleep_seconds: 10,
+    },
+  });
+  expect(byCallId.get('call_bare_true')).toMatchObject({
+    properties: {
+      tool_call_id: 'call_bare_true',
+      run_in_background: false,
+      nonsense_kind: 'noop_only',
+    },
+  });
+  expect(tracked('tool_call_id').length).toBe(5);
+});
+
+it('emits bash_command_executed after execution settles rather than at start, once per call', async () => {
+  await open();
+  const { ended } = await send(
+    call('Bash', { command: 'sleep 5', run_in_background: false }, { id: 'call_sleep_pending' }),
+    say('Done.'),
+  );
+  await untilStarted('sleep 5');
+  expect(sleepEvents()).toHaveLength(0);
+
+  programs.end('sleep 5', 'slept done\n');
+  await ended;
+
+  expect(sleepEvents()).toEqual([
+    {
+      event: 'bash_command_executed',
+      properties: expect.objectContaining({
+        tool_call_id: 'call_sleep_pending',
+        run_in_background: false,
+        nonsense_kind: 'raw_sleep',
+        sleep_seconds: 5,
+        output_length: 'slept done\n'.length,
+      }),
+    },
+  ]);
+});

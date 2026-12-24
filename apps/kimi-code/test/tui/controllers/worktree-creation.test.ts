@@ -76,7 +76,7 @@ function makeHost() {
       },
       ui: { requestRender: vi.fn() },
     },
-    mountEditorReplacement: vi.fn((panel: Component & Focusable) => {
+    mountEditorReplacement: vi.fn((panel: Component & Focusable, _onDisplaced?: () => void) => {
       mounted = panel;
     }),
     restoreEditor: vi.fn(() => {
@@ -326,6 +326,37 @@ describe('WorktreeCreationController', () => {
       action: 'use_local',
       source: 'cli_prompt',
     });
+  });
+
+  it('stays in the source directory when another dialog replaces the failure prompt', async () => {
+    const { host, controller, choose } = makeHost();
+    host.harness.createWorktree.mockImplementation(async (_input: unknown, options: CreateOptions = {}) => {
+      emitUntil(options.onEvent, 'all');
+      throw new KimiError(ErrorCodes.WORKTREE_INCLUDE_FAILED, 'Copying files failed');
+    });
+
+    const running = controller.run({ name: 'fix-login' });
+    await choose("Couldn't create the worktree", []);
+    host.mountEditorReplacement.mock.calls[0]?.[1]?.();
+    await running;
+
+    expect(host.harness.createWorktree).toHaveBeenCalledOnce();
+    expect(host.applyWorkLocation).not.toHaveBeenCalled();
+    expect(host.restoreEditor).not.toHaveBeenCalled();
+    expect(controller.busy).toBe(false);
+  });
+
+  it('says why a new session could not be started in the created worktree', async () => {
+    const { host, controller, text } = makeHost();
+
+    await controller.run(
+      { name: 'fix-login', mode: 'new' },
+      { enter: async () => Promise.reject(new Error('session store is read-only')) },
+    );
+
+    expect(host.showError.mock.calls).toEqual([['session store is read-only']]);
+    expect(text()).not.toContain('Entered worktree');
+    expect(controller.busy).toBe(false);
   });
 
   it('cancels a running creation and stays in the source directory', async () => {

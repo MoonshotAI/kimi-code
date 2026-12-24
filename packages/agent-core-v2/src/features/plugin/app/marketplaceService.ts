@@ -2,13 +2,13 @@ import {
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
   kimiCodeBaseUrl,
-  kimiRegionProfile,
   resolveKimiCodeRuntimeAuth,
   type BearerTokenProvider,
 } from '@moonshot-ai/kimi-code-account';
+import { kimiRegionProfile } from '#/features/serviceRegion/profile';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IRegionService } from '#/app/region/region';
+import { IRegionService } from '#/features/serviceRegion/serviceRegion';
 import { Error2, ErrorCodes, PluginErrors } from '#/errors';
 
 import { PluginAvailabilityStore, pluginAvailabilitySourceKey } from './availability';

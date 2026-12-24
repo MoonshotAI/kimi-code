@@ -12,7 +12,7 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 
 import { displayBlockToAcpContent } from './convert';
-import { acpToolCallId, toolCallLocations } from './events-map';
+import { acpToolCallId, inferToolKind, toolCallLocations } from './events-map';
 
 export const APPROVE_ONCE_OPTION_ID = 'approve_once';
 export const APPROVE_ALWAYS_OPTION_ID = 'approve_always';
@@ -141,6 +141,7 @@ export function buildPermissionToolCallUpdate(req: ApprovalRequest, subagentName
   return {
     toolCallId,
     title: req.toolName,
+    kind: inferToolKind(req.toolName),
     content,
     ...(locations === undefined ? {} : { locations }),
   };

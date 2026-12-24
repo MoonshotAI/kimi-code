@@ -116,7 +116,7 @@ export async function wireDesktopTelemetry(
       appName: DESKTOP_PRODUCT_NAME,
       uiMode: DESKTOP_UI_MODE,
       getAccessToken: async () => (await auth.getCachedAccessToken()) ?? null,
-      getIdentity: () => oauth.getTelemetryIdentity(),
+      getIdentity: () => oauth.resolveIdentity(),
     });
     telemetry.addAppender(appender);
     void appender.refreshIdentity();

@@ -5,6 +5,7 @@ import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
 import {
   BUILTIN_SKILLS,
+  CREATE_KIMI_PLUGIN_SKILL,
   IMPORT_FROM_CC_CODEX_SKILL,
   visibleBuiltinSkills,
 } from '#/features/skill/catalog/builtin/builtin';
@@ -128,5 +129,25 @@ describe('import-from-cc-codex prompt rendering', () => {
     );
     expect(IMPORT_FROM_CC_CODEX_SKILL.content).toContain('KIMI_SKILL_DIR');
     expect(IMPORT_FROM_CC_CODEX_SKILL.content).toContain('KIMI_SESSION_ID');
+  });
+});
+
+describe('create-kimi-plugin prompt rendering', () => {
+  it('renders kimi-code-plugin manifest id, display name, and topic conventions without altering literal examples', () => {
+    const catalog = new InMemorySkillCatalog();
+    const render = (args: string): string =>
+      catalog.renderSkillPrompt(CREATE_KIMI_PLUGIN_SKILL, args, { sessionId: 'session-1' });
+
+    expect(render('')).toBe(CREATE_KIMI_PLUGIN_SKILL.content);
+    expect(render('sprint-board')).toBe(
+      `${CREATE_KIMI_PLUGIN_SKILL.content}\n\nARGUMENTS: sprint-board`,
+    );
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('"id": "kimi-code-team-board"');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('"name": "Team Board"');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('kimi-code-<slug>');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('kimi-code-plugin');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('kimi-code-plugin-ui');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('<plugin-id>@<major>.<minor>.<patch>');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).not.toContain('kc-plugin-');
   });
 });

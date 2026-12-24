@@ -1353,6 +1353,26 @@ describe('ToolCallComponent', () => {
     expect(out).not.toContain('Note: this plan was auto-approved');
   });
 
+  it.each([
+    { name: 'the user asked for changes', output: 'User requested revisions. Plan mode remains active.' },
+    { name: 'the user closed the question', output: 'Plan approval dismissed. Plan mode remains active.' },
+  ])('does not call a plan approved when $name', ({ output }) => {
+    const component = new ToolCallComponent(
+      {
+        id: 'call_exit_undecided',
+        name: 'ExitPlanMode',
+        args: { plan: '# Rework Plan\n\n- step 1' },
+      },
+      { tool_call_id: 'call_exit_undecided', output, is_error: false },
+    );
+
+    const out = strip(component.render(100).join('\n'));
+    expect(out).toContain('Current plan');
+    expect(out).toContain('Rework Plan');
+    expect(out).toContain(output);
+    expect(out).not.toMatch(/· (Auto-)?[Aa]pproved/);
+  });
+
   it('renders Rejected in the plan box title and keeps revise feedback visible', () => {
     const component = new ToolCallComponent(
       {

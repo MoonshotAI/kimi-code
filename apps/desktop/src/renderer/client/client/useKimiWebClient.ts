@@ -20,11 +20,12 @@ import { safeRemove, STORAGE_KEYS } from '../../core/lib';
 import { subagentDisplayName } from '../../core/client';
 import { sessionPlansOf } from '../../core/client';
 import { useAppearance } from '../../core/composables';
-import { promptAttachmentToTurnAttachment, queuedContentAttachment } from './attachmentsToContent';
+import { queuedPromptViews } from './queuedPromptViews';
 import type { ManagedMembership } from './types';
 import { setConversationHooks, useConversations } from '../composables/useConversations';
 import { useMainConversation } from '../composables/useMainConversation';
 import { useMainTranscript } from '../composables/useMainTranscript';
+import { useOptimisticPrompts } from '../composables/useOptimisticPrompts';
 import { usePromptPrediction } from '../composables/usePromptPrediction';
 import { useMainTurnLifecycle } from '../composables/useMainTurnLifecycle';
 import { useWorkspaceTrustState } from '../composables/useWorkspaceTrustState';
@@ -375,37 +376,15 @@ const activationBadges = computed<ActivationBadges>(() => {
   };
 });
 
+const { pendingQueueOptimisticMessages } = useOptimisticPrompts();
 const queued = computed<QueuedPromptView[]>(() => {
   const sid = sessionsStore().activeSessionId;
   if (!sid) return [];
-  const api = getClientApi();
-  const local = (promptStore().queuedBySession[sid] ?? []).map((q): QueuedPromptView => ({
-    id: q.id ?? q.text,
-    text: q.text,
-    attachmentCount: q.attachments?.length ?? 0,
-    attachments: q.attachments?.map((a) => promptAttachmentToTurnAttachment(api, a)),
-    editText: q.editText,
-    snapshot: q.snapshot,
-    editable: true,
-  }));
-  const mirrored = (promptStore().queueBySession[sid] ?? []).map((input): QueuedPromptView => {
-    const attachments = input.content.flatMap((part) => queuedContentAttachment(api, sid, part));
-    const displayText = input.clientMetadata?.['display_text'];
-    const editText = input.clientMetadata?.['edit_text'];
-    return {
-      id: input.promptId,
-      text: typeof displayText === 'string'
-        ? displayText
-        : input.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n'),
-      attachmentCount: attachments.length,
-      attachments,
-      editText: typeof editText === 'string' ? editText : undefined,
-      snapshot: input.clientMetadata?.['kimi_code_composer'],
-      editable: input.clientMetadata?.['kimi_code_composer'] !== undefined
-        || ((input.skills?.length ?? 0) === 0 && attachments.every((attachment) => attachment.fileId !== undefined)),
-    };
+  return queuedPromptViews(getClientApi(), sid, {
+    held: promptStore().queuedBySession[sid] ?? [],
+    confirmed: promptStore().queueBySession[sid] ?? [],
+    sending: pendingQueueOptimisticMessages(sid),
   });
-  return [...local, ...mirrored];
 });
 
 
