@@ -1,203 +1,107 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue';
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
 import { Markdown } from '@moonshot-ai/app-markdown';
-import { OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
-import { effortLabel, normalizeToolName } from '@moonshot-ai/app-core/lib';
-import { modelsStore, projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
+import ActivityLine, { type ActivityKind } from '../ActivityLine.vue';
 import { useHistoryState } from '../historyState';
+import { useProjectChatContext } from '../projectChatContext';
+import { THREAD_BRIEF_REF } from '../projectMessageView';
+import { projectToolKind, toolThread } from '../projectTools';
 import { parseArgRecord, str } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
-import ToolPanel from './ToolPanel.vue';
 
-const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
+const props = defineProps<{ tool: ToolCall; tools?: readonly ToolCall[] }>();
+
+const SHOWN_AT_ONCE = 5;
 
 const { t } = useI18n();
-const resolveOpenThreadLink = inject(OpenThreadLinkKey, undefined);
+const context = useProjectChatContext();
 
-const kind = computed(() => normalizeToolName(props.tool.name));
+const kind = computed(() => projectToolKind(props.tool));
 const args = computed(() => parseArgRecord(props.tool.arg) ?? {});
+const threads = computed(() => (props.tools ?? [props.tool]).map((tool) => {
+  const thread = toolThread(tool);
+  return {
+    key: tool.id,
+    id: thread.id,
+    title: (thread.id === undefined ? undefined : context.titles.value[thread.id]) ?? thread.title ?? thread.id ?? '',
+  };
+}));
+const first = computed(() => threads.value[0]!);
+const many = computed(() => threads.value.length > 1);
+const target = computed(() => (context.linked.value && !many.value ? first.value.id : undefined));
 
-const parsedResult = computed<Record<string, unknown> | null>(() => {
-  const raw = props.tool.resultText ?? props.tool.output?.join('\n');
-  if (!raw) return null;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-});
-
-function resolveModelLabel(modelId: string | undefined): string {
-  if (!modelId) return '';
-  const catalog = modelsStore().models;
-  const found = catalog.find((m) => m.id === modelId || m.model === modelId);
-  return found?.displayName || found?.model || modelId;
-}
-
-function resolveEffortText(thinking: string | undefined): string {
-  if (!thinking || thinking === 'off') return '';
-  return effortLabel(thinking);
-}
-
-const threadId = computed(() => {
-  const fromArg = str(args.value.thread_id);
-  if (fromArg) return fromArg;
-  const res = parsedResult.value;
-  if (res && typeof res.thread_id === 'string') return res.thread_id;
-  if (res && typeof res.id === 'string') return res.id;
-  return '';
-});
-
-const threadTitle = computed(() => {
-  const fromArg = str(args.value.title);
-  if (fromArg) return fromArg;
-  if (threadId.value) {
-    const sid = sessionsStore().activeSessionId ?? undefined;
-    const found = projectsStore().threadsFor(sid).find((th) => th.id === threadId.value);
-    if (found?.title) return found.title;
-  }
-  const res = parsedResult.value;
-  if (res && typeof res.title === 'string') return res.title;
-  return '';
-});
-
-const canOpenThread = computed(
-  () => threadId.value.length > 0 && resolveOpenThreadLink?.() !== undefined,
-);
-
-const iconName = computed(() => {
+const line = computed<{ kind: ActivityKind; title: string } | undefined>(() => {
   switch (kind.value) {
     case 'threadcreate':
-      return 'plus';
-    case 'threadconfigure':
-      return 'sliders';
+      if (many.value) return { kind: 'started', title: 'projects.activity.startedMany' };
+      return { kind: 'started', title: props.tool.status === 'running' ? 'projects.activity.starting' : 'projects.activity.started' };
     case 'threadstop':
-      return 'stop';
+      return { kind: 'stopped', title: 'projects.activity.stopped' };
     case 'resolvethreadinteraction':
-      return 'check';
-    case 'listmodels':
-      return 'model';
+      return { kind: 'answered', title: answerTitle(str(args.value.decision)) };
     default:
-      return 'side-chat';
+      return undefined;
   }
 });
 
-const actionLabel = computed(() => {
-  switch (kind.value) {
-    case 'threadcreate':
-      return t('projects.tools.threadCreate');
-    case 'threadconfigure':
-      return t('projects.tools.threadConfigure');
-    case 'threadstop':
-      return t('projects.tools.threadStop');
-    case 'resolvethreadinteraction':
-      return t('projects.tools.resolveInteraction');
-    case 'listmodels':
-      return t('projects.tools.listModels');
-    default:
-      return t('projects.tools.threadList');
-  }
-});
+function answerTitle(decision: string | undefined): string {
+  if (decision === 'approve') return 'projects.activity.approvedByCoordinator';
+  if (decision === 'reject') return 'projects.activity.rejectedByCoordinator';
+  if (decision === 'dismiss') return 'projects.activity.dismissedByCoordinator';
+  return 'projects.activity.answeredByCoordinator';
+}
 
-const metaSummary = computed(() => {
-  const parts: string[] = [];
-  if (kind.value === 'threadcreate' || kind.value === 'threadconfigure') {
-    const model = resolveModelLabel(str(args.value.model));
-    const effort = resolveEffortText(str(args.value.thinking));
-    const role = str(args.value.role);
-    if (role) parts.push(role);
-    if (model) parts.push(model);
-    if (effort) parts.push(effort);
-  } else if (kind.value === 'threadstop') {
+const answerText = computed(() => {
+  const { answers, answer, feedback } = args.value;
+  if (answers !== null && typeof answers === 'object') {
+    return Object.entries(answers as Record<string, unknown>)
+      .map(([question, value]) => (value === true ? question : String(value)))
+      .join('\n');
+  }
+  return str(answer) ?? str(feedback) ?? '';
+});
+const body = computed(() => {
+  if (kind.value === 'threadcreate') return many.value ? '' : str(args.value.brief) ?? '';
+  if (kind.value === 'threadstop') {
     const reason = str(args.value.reason);
-    if (reason) parts.push(reason);
-  } else if (kind.value === 'resolvethreadinteraction') {
-    const decision = str(args.value.decision);
-    if (decision === 'approve') parts.push(t('projects.tools.resolveDecisionApprove'));
-    else if (decision === 'reject') parts.push(t('projects.tools.resolveDecisionReject'));
-    else if (decision === 'answer') parts.push(t('projects.tools.resolveDecisionAnswer'));
-    else if (decision === 'dismiss') parts.push(t('projects.tools.resolveDecisionDismiss'));
+    return `${t('projects.activity.stoppedBody.coordinator')}${reason ? `\n\n${reason}` : ''}`;
   }
-  return parts.join(' · ');
+  return answerText.value;
 });
 
-const detailMarkdown = computed(() => {
-  if (kind.value === 'threadcreate') return str(args.value.brief) ?? '';
-  if (kind.value === 'resolvethreadinteraction') {
-    return str(args.value.feedback) ?? str(args.value.answer) ?? '';
-  }
-  if (kind.value === 'threadconfigure') {
-    return str(args.value.role_prompt) ?? '';
-  }
-  return '';
+const quiet = computed(() => {
+  if (kind.value === 'threadconfigure') return { icon: 'sliders', text: t('projects.activity.configured', { name: first.value.title }) };
+  if (kind.value === 'listmodels') return { icon: 'model', text: t('projects.activity.listedModels') };
+  return { icon: 'list', text: t('projects.activity.listed') };
 });
 
-const canExpand = computed(() => detailMarkdown.value.length > 0);
-const open = useHistoryState(`tool:${props.tool.id}:open`, false);
+const open = useHistoryState(`tool:${props.tool.id}:open`, many.value && threads.value.length <= SHOWN_AT_ONCE);
 
-function openThread(): void {
-  if (!canOpenThread.value) return;
-  resolveOpenThreadLink?.()?.(threadId.value);
+function openThread(id: string): void {
+  context.openPeer(id, kind.value === 'threadcreate' ? THREAD_BRIEF_REF : undefined);
 }
 </script>
 
 <template>
-  <ToolDisclosure
-    :status="tool.status"
+  <ActivityLine
+    v-if="line && many"
+    :kind="line.kind"
+    :title="line.title"
+    :name="t('projects.message.threads', { n: threads.length }, threads.length)"
+    :items="threads.map((thread) => ({ id: thread.id ?? thread.key, title: thread.title }))"
     :open="open"
-    :expandable="canExpand"
     @toggle="open = !open"
-  >
-    <template #leading><Icon :name="iconName" size="sm" /></template>
-    <span class="tl-name">{{ actionLabel }}</span>
-    <button
-      v-if="threadTitle && canOpenThread"
-      type="button"
-      class="pt-link"
-      @click.stop="openThread"
-    >
-      {{ threadTitle }}
-    </button>
-    <span v-else-if="threadTitle" class="pt-title">{{ threadTitle }}</span>
-    <span v-if="metaSummary" class="tl-dim">{{ metaSummary }}</span>
-    <template #body>
-      <ToolPanel v-if="detailMarkdown" scroll>
-        <div class="pt-detail">
-          <Markdown :text="detailMarkdown" />
-        </div>
-      </ToolPanel>
-    </template>
+    @open="openThread"
+  />
+  <ActivityLine v-else-if="line && body" :kind="line.kind" :title="line.title" :name="first.title" :target="target" :open="open" @toggle="open = !open" @open="openThread">
+    <Markdown :text="body" />
+  </ActivityLine>
+  <ActivityLine v-else-if="line" :kind="line.kind" :title="line.title" :name="first.title" :target="target" @open="openThread" />
+  <ToolDisclosure v-else :status="tool.status" :open="false" :expandable="false">
+    <template #leading><Icon :name="quiet.icon" size="sm" /></template>
+    <span class="tl-name">{{ quiet.text }}</span>
   </ToolDisclosure>
 </template>
-
-<style scoped>
-.pt-title,
-.pt-link {
-  flex: none;
-  font-weight: var(--weight-medium);
-  color: var(--color-text);
-}
-.pt-link {
-  border: none;
-  background: transparent;
-  padding: 0;
-  font: inherit;
-  cursor: pointer;
-  transition: color var(--duration-fast) var(--ease-out);
-}
-.pt-link:hover {
-  color: var(--color-accent);
-  text-decoration: underline;
-}
-.pt-detail {
-  color: var(--color-text);
-  font-size: var(--text-sm);
-  line-height: var(--leading-normal);
-}
-</style>

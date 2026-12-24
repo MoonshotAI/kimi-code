@@ -1,0 +1,287 @@
+// @vitest-environment jsdom
+import { createApp, defineComponent, h, nextTick, ref, type Component } from 'vue';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@moonshot-ai/app-markdown', () => ({
+  Markdown: { props: ['text'], template: '<div>{{ text }}</div>' },
+  createHistoryImageCache: () => ({}),
+  HistoryImageCacheKey: Symbol('historyImageCache'),
+}));
+
+vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    useKimiWebClient: () => ({
+      experimentalFlags: vue.ref({}),
+      activeSessionId: vue.ref('session_atlas'),
+      resolveImageUrl: (src: string) => src,
+      skills: vue.ref([]),
+      notify: vi.fn(),
+    }),
+  };
+});
+
+vi.mock('../src/composer/Composer.vue', async () => {
+  const vue = await import('vue');
+  return {
+    default: vue.defineComponent({
+      name: 'Composer',
+      props: ['placeholderText', 'readOnly', 'workingOverride', 'targetAgentId'],
+      emits: ['submit', 'steer', 'steerQueued', 'interrupt', 'update:readOnly'],
+      setup(props, { emit, expose }) {
+        const input = vue.ref<HTMLTextAreaElement>();
+        expose({ focus: () => input.value?.focus(), anyPopupOpen: false });
+        return () => vue.h('div', { class: 'composer-stub' }, [
+          vue.h('textarea', { ref: input, placeholder: props.placeholderText }),
+          vue.h('button', { class: 'submit', onClick: () => emit('submit', { text: input.value?.value ?? '', attachments: [] }) }),
+          vue.h('button', { class: 'read-only', 'aria-pressed': props.readOnly, onClick: () => emit('update:readOnly', !props.readOnly) }),
+        ]);
+      },
+    }),
+  };
+});
+
+import type { AppProjectThread } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
+import { useConfirmDialog, useProjectPane } from '@moonshot-ai/app-client/composables';
+import { approvalsStore, projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
+import { atlasProjectFixture, createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import ProjectChatNotices from '../src/projects/ProjectChatNotices.vue';
+import ProjectThreadsPane from '../src/projects/ProjectThreadsPane.vue';
+import ThreadView from '../src/projects/ThreadView.vue';
+import { threadTurns } from './fixtures/projectTurns';
+
+const fixture = atlasProjectFixture();
+const { sessionId } = fixture;
+const mounted: (() => void)[] = [];
+
+function mount(component: Component, props: Record<string, unknown>) {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const live = ref(props);
+  const app = createApp(defineComponent({ setup: () => () => h(component, live.value) }));
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.mount(host);
+  mounted.push(() => {
+    app.unmount();
+    host.remove();
+  });
+  return { host, live };
+}
+
+const threadOf = (id: string, overrides: Partial<AppProjectThread> = {}): AppProjectThread =>
+  ({ ...fixture.threads.find((thread) => thread.id === id)!, ...overrides });
+
+function view(thread: AppProjectThread, props: Record<string, unknown> = {}) {
+  const events: unknown[][] = [];
+  const record = (name: string) => (...args: unknown[]) => events.push([name, ...args]);
+  const { host } = mount(ThreadView, {
+    sessionId,
+    thread,
+    expanded: false,
+    turns: threadTurns(),
+    running: false,
+    roles: fixture.detail.roles,
+    projectName: 'Atlas Reader',
+    onBack: record('back'),
+    onExpand: record('expand'),
+    onCollapse: record('collapse'),
+    onSwitch: record('switch'),
+    onOpenMessage: record('openMessage'),
+    onOpenBrowserTab: record('openBrowserTab'),
+    ...props,
+  });
+  return { host, events };
+}
+
+const byLabel = (host: ParentNode, label: string): HTMLElement => host.querySelector<HTMLElement>(`[aria-label^="${label}"]`)!;
+const words = (element: Element | null): string => (element?.textContent ?? '').replaceAll(/\s+/g, ' ').trim();
+
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
+  localStorage.clear();
+  Object.assign(useProjectPane(ref(sessionId)).state.value, { search: '', threadId: undefined, expandedThreadId: undefined, listFolded: {} });
+  initClientApi(createFakeKimiWebApi({}, { projects: true }));
+  sessionsStore().activeSessionId = sessionId;
+  projectsStore().setSessionThreads(sessionId, fixture.threads);
+});
+
+afterEach(() => {
+  while (mounted.length > 0) mounted.pop()!();
+  approvalsStore().questionsBySession = {};
+  projectsStore().resetProjects();
+  sessionsStore().activeSessionId = null;
+  resetClientApi();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('thread view', () => {
+  it('goes back, expands, and says where the thread works', () => {
+    const { host, events } = view(threadOf('tests'));
+    expect(words(host.querySelector('.thread-view-place'))).toBe('kimi/1224-a7f3');
+    byLabel(host, 'Back to threads').click();
+    byLabel(host, 'Move to the left').click();
+    expect(events).toEqual([['back'], ['expand']]);
+    expect(host.querySelector('[data-thread-view]')).not.toBeNull();
+  });
+
+  it('leads back to the project chat from the left side', () => {
+    const { host, events } = view(threadOf('tests'), { expanded: true });
+    const back = byLabel(host, 'Back to the project chat');
+    expect(words(back)).toBe('Atlas Reader');
+    back.click();
+    expect(events).toEqual([['collapse']]);
+    expect(host.querySelector('.project-thread-head')).not.toBeNull();
+  });
+
+  it('switches to another thread from its title', async () => {
+    const { host, events } = view(threadOf('tests'));
+    host.querySelector<HTMLElement>('.thread-title-pick')!.click();
+    await nextTick();
+    host.querySelector<HTMLElement>('[role=option]')!.click();
+    expect(events).toEqual([['switch', 'node']]);
+    await nextTick();
+    expect(host.querySelector('[role=listbox]')).toBeNull();
+    expect(document.activeElement).toBe(host.querySelector('.thread-title-pick'));
+  });
+
+  it('renames in place, and Escape leaves the name alone', async () => {
+    const update = vi.spyOn(projectsStore(), 'updateThread').mockResolvedValue(threadOf('tests'));
+    const { host } = view(threadOf('tests'));
+    const rename = async (value: string, key: string): Promise<void> => {
+      byLabel(host, 'More').click();
+      await nextTick();
+      [...document.querySelectorAll<HTMLElement>('.thread-menu [role=menuitem]')].find((item) => words(item) === 'Rename')!.click();
+      await nextTick();
+      await nextTick();
+      const input = host.querySelector<HTMLInputElement>('.thread-title-input')!;
+      input.value = value;
+      input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      await nextTick();
+    };
+    await rename('Other', 'Escape');
+    expect(update).not.toHaveBeenCalled();
+    await rename('Checkout on CI', 'Enter');
+    expect(update).toHaveBeenCalledWith(sessionId, 'tests', { title: 'Checkout on CI' });
+  });
+
+  it('sends your words as the answer while the thread is asking', async () => {
+    approvalsStore().questionsBySession = {
+      [sessionId]: [{ questionId: 'q', sessionId, agentId: 'node', questions: [{ id: 'i', question: 'Which?', options: [{ id: 'a', label: 'A' }], allowOther: true }] }],
+    } as never;
+    const respond = vi.fn(async () => ({ outcome: 'answered', endedAt: '' }));
+    initClientApi(createFakeKimiWebApi({ respondQuestion: respond } as never, { projects: true }));
+    const submit = vi.spyOn(projectsStore(), 'submitThreadPrompt');
+    const { host } = view(threadOf('node'));
+    const input = host.querySelector('textarea')!;
+    expect(input.placeholder).toBe('Or write your own answer');
+    input.value = 'Ask the mail team';
+    host.querySelector<HTMLElement>('.submit')!.click();
+    await nextTick();
+    expect(respond).toHaveBeenCalledWith(sessionId, 'q', { answers: { i: { kind: 'other', text: 'Ask the mail team' } }, method: 'enter' });
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['failed', 'This thread couldn’t finish', 'Try again', 'retryThread', [sessionId, 'tests']],
+    ['interrupted', 'This thread was interrupted', 'Continue', 'continueInterrupted', [sessionId, ['tests']]],
+  ] as const)('offers the next step when a thread is %s', async (status, title, label, action, args) => {
+    const run = vi.spyOn(projectsStore(), action).mockResolvedValue(undefined as never);
+    const { host } = view(threadOf('tests', { status, lastTurn: { outcome: status, reason: 'No database', at: '2026-12-24T10:00:00.000Z' } }));
+    expect(words(host.querySelector('.thread-notice'))).toContain(title);
+    [...host.querySelectorAll<HTMLElement>('.thread-notice button')].find((item) => words(item) === label)!.click();
+    await nextTick();
+    expect(run).toHaveBeenCalledWith(...args);
+  });
+
+  it('says that the folder was deleted, that a thread waits, and who stopped it', () => {
+    const workspace = { ...threadOf('tests').workspace, link: 'missing' } as AppProjectThread['workspace'];
+    expect(words(view(threadOf('tests', { workspace })).host.querySelector('.thread-notice'))).toContain('Commits are safe on kimi/1224-a7f3.');
+    expect(words(view(threadOf('tests', { status: 'queued', waitReason: { kind: 'disk' } })).host.querySelector('.thread-notice'))).toContain('Needs disk space');
+    expect(words(view(threadOf('tests', { status: 'stopped', browser: undefined, lastTurn: { outcome: 'stopped', by: 'user', at: '' } })).host.querySelector('.thread-view-line'))).toBe('You stopped this thread');
+  });
+
+  it('opens the browser page it uses and lets you change read-only', () => {
+    const update = vi.spyOn(projectsStore(), 'updateThread').mockResolvedValue(threadOf('tests'));
+    const { host, events } = view(threadOf('tests'));
+    host.querySelector<HTMLElement>('.thread-view-line button')!.click();
+    expect(events[0]?.[0]).toBe('openBrowserTab');
+    host.querySelector<HTMLElement>('.read-only')!.click();
+    expect(update).toHaveBeenCalledWith(sessionId, 'tests', { readOnly: true });
+  });
+
+  it('asks the project chat to show the other side of a message', () => {
+    const { host, events } = view(threadOf('tests'));
+    host.querySelector<HTMLElement>('[data-message-id="m4"] .pm-name')!.click();
+    expect(events).toEqual([['openMessage', 'm4']]);
+  });
+
+  it('stops with Escape pressed twice while working', () => {
+    const cancel = vi.spyOn(projectsStore(), 'stopThread').mockResolvedValue(undefined as never);
+    const { host } = view(threadOf('tests'), { running: true });
+    const root = host.querySelector('.thread-view')!;
+    for (let count = 0; count < 2; count += 1) root.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(cancel).toHaveBeenCalledWith(sessionId, 'tests');
+  });
+});
+
+describe('threads pane', () => {
+  it('opens a thread from the list and comes back to the same search', async () => {
+    const pane = useProjectPane(ref(sessionId));
+    const { host } = mount(ProjectThreadsPane, { sessionId, projectId: fixture.detail.id });
+    pane.state.value.search = 'checkout';
+    await nextTick();
+    host.querySelector<HTMLElement>('[data-thread-row="tests"]')!.click();
+    await nextTick();
+    expect(words(host.querySelector('.thread-title-pick'))).toBe('Fix checkout tests');
+    byLabel(host, 'Back to threads').click();
+    await nextTick();
+    expect(host.querySelector<HTMLInputElement>('.thread-find input')!.value).toBe('checkout');
+  });
+
+  it('starts an empty thread and puts the cursor in its composer', async () => {
+    const { host } = mount(ProjectThreadsPane, { sessionId, projectId: fixture.detail.id });
+    byLabel(host, 'New thread').click();
+    await vi.waitFor(() => expect(host.querySelector('.thread-title-pick')).not.toBeNull());
+    expect(words(host.querySelector('.thread-title-pick'))).toBe('New thread');
+    await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('textarea')));
+  });
+
+  it('asks before deleting a thread', async () => {
+    const remove = vi.spyOn(projectsStore(), 'deleteThread').mockResolvedValue(undefined as never);
+    const { host } = mount(ProjectThreadsPane, { sessionId, projectId: fixture.detail.id });
+    byLabel(host, 'More').click();
+    await nextTick();
+    [...document.querySelectorAll<HTMLElement>('.thread-menu [role=menuitem]')].at(-1)!.click();
+    await nextTick();
+    const dialog = useConfirmDialog();
+    expect(dialog.current.value?.title).toBe('Delete “Upgrade to Node 24”?');
+    expect(remove).not.toHaveBeenCalled();
+    dialog.settle(true);
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledWith(sessionId, 'node'));
+  });
+});
+
+describe('notices in the project chat', () => {
+  it('counts interrupted threads and those waiting for disk space', async () => {
+    const run = vi.spyOn(projectsStore(), 'continueInterrupted').mockResolvedValue(undefined as never);
+    const free = vi.fn();
+    const { host } = mount(ProjectChatNotices, { sessionId, onFreeUpSpace: free });
+    const [interrupted, disk] = host.querySelectorAll<HTMLElement>('.thread-notice');
+    expect(words(interrupted!)).toBe('3 threads were interrupted Their files are as they left them. Continue all'.replace('interrupted Their', 'interruptedTheir').replace('them. Continue', 'them.Continue'));
+    expect(words(disk!)).toContain('1 thread is waiting. It starts by itself when there is room.');
+    interrupted!.querySelector('button')!.click();
+    disk!.querySelector('button')!.click();
+    await nextTick();
+    expect(run).toHaveBeenCalledWith(sessionId, undefined);
+    expect(free).toHaveBeenCalledOnce();
+  });
+});

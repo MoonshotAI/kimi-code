@@ -1,0 +1,52 @@
+import { ref } from 'vue';
+import type { AppWorktreeLossCheck } from '@moonshot-ai/app-core/api';
+import { projectWorktreesStore } from '@moonshot-ai/app-client/stores';
+import { sameLoss } from './worktreeView';
+
+const BATCH = 256;
+
+export function useLossChecks(projectId: string) {
+  const checks = ref<Record<string, AppWorktreeLossCheck>>({});
+  const loading = ref(false);
+  const failure = ref<unknown>(null);
+  const changed = ref(false);
+
+  async function inspect(ids: readonly string[]): Promise<Record<string, AppWorktreeLossCheck>> {
+    const found: Record<string, AppWorktreeLossCheck> = {};
+    for (let start = 0; start < ids.length; start += BATCH) {
+      const batch = await projectWorktreesStore().inspect(projectId, ids.slice(start, start + BATCH));
+      for (const check of batch) found[check.worktreeId] = check;
+    }
+    return found;
+  }
+
+  async function load(ids: readonly string[]): Promise<void> {
+    loading.value = true;
+    failure.value = null;
+    try {
+      checks.value = await inspect(ids);
+    } catch (error) {
+      failure.value = error;
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  async function stillTrue(ids: readonly string[]): Promise<boolean> {
+    changed.value = false;
+    const shown = checks.value;
+    const now = await inspect(ids);
+    const same = ids.every((id) => {
+      const before = shown[id];
+      const after = now[id];
+      return before !== undefined && after !== undefined && sameLoss(before, after);
+    });
+    if (!same) {
+      checks.value = { ...shown, ...now };
+      changed.value = true;
+    }
+    return same;
+  }
+
+  return { checks, loading, failure, changed, load, stillTrue };
+}

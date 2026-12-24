@@ -1,0 +1,32 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import type { ToolCall } from '@moonshot-ai/app-core/client/types';
+import { normalizeToolName } from '@moonshot-ai/app-core/lib';
+import ForwardMessageTool from './ForwardMessageTool.vue';
+import ProjectFileTool from './ProjectFileTool.vue';
+import ProjectThreadTool from './ProjectThreadTool.vue';
+import RoleWriteTool from './RoleWriteTool.vue';
+import SendMessageTool from './SendMessageTool.vue';
+import TurnProgressTool from './TurnProgressTool.vue';
+import WrapUpTool from './WrapUpTool.vue';
+
+defineOptions({ inheritAttrs: false });
+const props = defineProps<{ tool: ToolCall }>();
+
+const renderer = computed(() => {
+  switch (normalizeToolName(props.tool.name)) {
+    case 'forwardmessage': return ForwardMessageTool;
+    case 'sendmessage': return SendMessageTool;
+    case 'turnprogress': return TurnProgressTool;
+    case 'wrapup': return WrapUpTool;
+    case 'write': return ProjectFileTool;
+    case 'rolewrite':
+    case 'roledelete': return RoleWriteTool;
+    default: return ProjectThreadTool;
+  }
+});
+</script>
+
+<template>
+  <component :is="renderer" :tool="tool" v-bind="$attrs" />
+</template>

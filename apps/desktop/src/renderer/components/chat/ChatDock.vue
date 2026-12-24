@@ -107,7 +107,7 @@ const focusComposer = computed(
     !props.mobile &&
     panelApi?.isExpanded() === true &&
     panelApi.activeTabType() !== 'btw' &&
-    panelApi.activeTabType() !== 'project-thread' &&
+    panelApi.activeTabType() !== 'project-threads' &&
     !panelApi.activeTabPurePreview(),
 );
 const panelExpanded = computed(() => panelApi?.isExpanded() === true);

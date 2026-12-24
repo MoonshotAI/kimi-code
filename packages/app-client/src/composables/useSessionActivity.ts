@@ -5,6 +5,7 @@ import type { ActivityState } from '@moonshot-ai/app-core/client/types';
 import type { ConversationTurnHeader } from '@moonshot-ai/app-core/conversation';
 import { closeSessionBusyWindow, openSessionBusyWindow } from '../lib/perfTracking';
 import { approvalsStore } from '../stores/approvals';
+import { projectsStore } from '../stores/projects';
 import { promptStore } from '../stores/prompt';
 import { sessionsStore } from '../stores/sessions';
 import { useMainConversation } from './useMainConversation';
@@ -65,11 +66,15 @@ function createSessionActivity() {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return 'idle';
 
+    const threadIds = new Set(projectsStore().threadsFor(sid).map((thread) => thread.id));
+    const fromChat = (request: { agentId?: string }): boolean =>
+      request.agentId === undefined || !threadIds.has(request.agentId);
+
     const approvals = approvalsStore().approvalsBySession[sid] ?? [];
-    if (approvals.length > 0) return 'awaiting-approval';
+    if (approvals.some(fromChat)) return 'awaiting-approval';
 
     const questionList = approvalsStore().questionsBySession[sid] ?? [];
-    if (questionList.length > 0) return 'awaiting-question';
+    if (questionList.some(fromChat)) return 'awaiting-question';
 
     if (working.value) return 'running';
 

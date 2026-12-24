@@ -11,7 +11,7 @@ export function projectThreadCountsOf(threads: readonly AppProjectThread[]): App
   };
   for (const { status } of threads) {
     if (status === 'waiting_on_you') counts.waitingOnYou += 1;
-    else if (status === 'stopped' || status === 'interrupted') counts.idle += 1;
+    else if (status === 'stopped' || status === 'interrupted') counts.failed += 1;
     else counts[status] += 1;
   }
   return counts;

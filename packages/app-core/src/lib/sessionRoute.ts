@@ -25,9 +25,7 @@ const MAIN_VIEW_PATHS = {
   extensions: '/extensions',
 } as const;
 
-type MainViewWithoutUrl = 'projects';
-
-export type StandaloneMainView = keyof typeof MAIN_VIEW_PATHS | MainViewWithoutUrl;
+export type StandaloneMainView = keyof typeof MAIN_VIEW_PATHS;
 
 export type MainView = 'chat' | StandaloneMainView;
 
@@ -39,7 +37,7 @@ export function mainViewFromLocation(loc: Pick<Location, 'pathname'>): MainView 
 }
 
 export function mainViewPath(view: MainView): string | undefined {
-  return view === 'chat' || view === 'projects' ? undefined : MAIN_VIEW_PATHS[view];
+  return view === 'chat' ? undefined : MAIN_VIEW_PATHS[view];
 }
 
 export function readSessionIdFromLocation(loc: Pick<Location, 'pathname'>): string | undefined {

@@ -411,7 +411,7 @@ function textOf(name: string): string {
   if (name.endsWith('.json')) return '{\n  "papers": 200,\n  "p50": 4.1,\n  "p95": 9.8,\n  "failed": 0\n}';
   if (name.endsWith('.bib')) return '@article{small2026,\n  title = {Reading on\n    small screens},\n  year = {2026}\n}';
   if (name.endsWith('.png')) {
-    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100"><rect width="160" height="100" fill="#d5dae1"/></svg>';
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100"><rect width="160" height="100" fill="currentColor"/></svg>';
   }
   return `# ${name.replace(/\.\w+$/, '').replaceAll('-', ' ')}\n`;
 }
@@ -452,9 +452,9 @@ function researchFolder(): FixtureFolderNode[] {
       node('answers.csv', 19 * KB, 3),
       node('questions.md', 3 * KB, 6),
     ]),
-    node('reading-on-small-screens.pdf', 2.4 * MB),
+    node('reading-on-small-screens.pdf', Math.round(2.4 * MB)),
     node('interview-notes.md', 14 * KB),
-    node('two-columns-or-one.pdf', 1.1 * MB, 3),
+    node('two-columns-or-one.pdf', Math.round(1.1 * MB), 3),
     node('how-people-skim-figures.pdf', 3 * MB, 4),
     node('participants.csv', 5 * KB, 4),
     node('summary.md', 4 * KB, 4),
@@ -505,8 +505,8 @@ const FILES: readonly (readonly [name: string, kind: AppProjectFileKind, size: n
   ['support-themes.csv', 'file', 9 * KB, 4],
   ['reading-time.ts', 'file', 4 * KB, 4],
   ['references.bib', 'file', 18 * KB, 5],
-  ['sample-paper.pdf', 'file', 1.8 * MB, 5],
-  ['right-to-left-sample.pdf', 'file', 2.2 * MB, 5],
+  ['sample-paper.pdf', 'file', Math.round(1.8 * MB), 5],
+  ['right-to-left-sample.pdf', 'file', Math.round(2.2 * MB), 5],
   ['Status page', 'link', 0, 6],
   ['Import errors', 'link', 0, 6],
   ['retention-policy.md', 'file', 5 * KB, 6],

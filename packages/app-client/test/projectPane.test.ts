@@ -87,7 +87,9 @@ describe('useProjectPane', () => {
     expect(pane.request.value).toEqual({ threadId: 't1', messageId: 'm1', focus: undefined });
     pane.clearRequest();
     expect(pane.request.value).toBeUndefined();
+    const revealed = projectPaneReveal.value;
     pane.collapseThread();
+    expect(projectPaneReveal.value).toBe(revealed);
     expect(pane.state.value).toMatchObject({ threadId: 't1', expandedThreadId: undefined });
   });
 

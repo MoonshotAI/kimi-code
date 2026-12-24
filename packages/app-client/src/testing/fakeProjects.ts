@@ -383,6 +383,7 @@ export function createFakeProjects(
     deleteProjectFile: async (projectId, fileId) => {
       const { detail } = find(projectId);
       detail.files = detail.files.filter((file) => file.id !== fileId);
+      detail.outputs = detail.outputs.filter((output) => output.id !== fileId);
       changed(projectId, 'files');
       return { deleted: true, fileId };
     },

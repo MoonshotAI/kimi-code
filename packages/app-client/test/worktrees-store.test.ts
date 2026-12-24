@@ -117,6 +117,22 @@ describe('worktree list', () => {
 });
 
 describe('worktree removal queue', () => {
+  it('leaves worktrees of live projects alone and removes those of deleted ones', async () => {
+    const owner = { id: 'atlas', name: 'Atlas', archived: false, worktreeId: 'wt-1', state: 'in_use' as const };
+    api.listWorktrees.mockResolvedValue(
+      list([
+        item('a', { project: { ...owner, deleted: false } }),
+        item('b', { project: { ...owner, deleted: true } }),
+        item('c'),
+      ]),
+    );
+    const store = await loadedStore();
+    store.enqueueRemovals([{ path: '/wt/a' }, { path: '/wt/b' }, { path: '/wt/c' }]);
+    await settled(store);
+    expect(api.removeWorktree.mock.calls.map(([input]) => input.path)).toEqual(['/wt/b', '/wt/c']);
+    expect(store.removalFor('/wt/a')).toBeUndefined();
+  });
+
   it('deletes one worktree at a time in order', async () => {
     const first = Promise.withResolvers<RemoveWorktreeResult>();
     const second = Promise.withResolvers<RemoveWorktreeResult>();

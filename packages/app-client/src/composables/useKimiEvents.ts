@@ -20,8 +20,6 @@ import { connectionStore } from '../stores/connection';
 import { goalStore } from '../stores/goal';
 import { hostsStore } from '../stores/hosts';
 import { modelsStore } from '../stores/models';
-import { handleProjectPushEvent, projectsStore } from '../stores/projects';
-import { projectWorktreesStore } from '../stores/projectWorktrees';
 import { promptStore } from '../stores/prompt';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
@@ -30,12 +28,14 @@ import { uiPreferencesStore } from '../stores/uiPreferences';
 import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
 import { createChatMcpAutoOpen } from './chatMcpAuthorization';
+import { handleProjectPushEvent, refreshProjectsAfterReconnect } from './projectEvents';
 import { useConversations } from './useConversations';
 import { useHostWorkspaceRefresh } from './useHostWorkspaceRefresh';
 import { useInteractionNotifications } from './useInteractionNotifications';
 import { useMainConversation } from './useMainConversation';
 import { useModelProvider } from './useModelProvider';
 import { useOptimisticPrompts } from './useOptimisticPrompts';
+import { useProjectNotifications } from './useProjectNotifications';
 import { usePinnedOrdering } from './usePinnedOrdering';
 import { useSessionHost } from './useSessionHost';
 import { useSessionMutations } from './useSessionMutations';
@@ -62,6 +62,7 @@ function createKimiEvents() {
     onApprovalRequested,
     onQuestionRequested,
   } = useInteractionNotifications();
+  useProjectNotifications(isUserWatching);
   const { loadWorkspaces } = useWorkspaceLoader();
   const { unpinWorkspace } = usePinnedOrdering();
   const { reconcileSessionWorkAfterReconnect } = useSessionWorkReconcile();
@@ -339,8 +340,7 @@ function createKimiEvents() {
         if (connectionStore().connectionGeneration > 1) {
           void loadWorkspaces();
           void reconcileSessionWorkAfterReconnect();
-          projectsStore().refreshLoaded();
-          projectWorktreesStore().refreshLoaded();
+          refreshProjectsAfterReconnect();
         }
       } else {
         if (connectionStore().markDisconnected()) {

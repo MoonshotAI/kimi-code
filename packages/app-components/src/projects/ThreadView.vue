@@ -1,0 +1,380 @@
+<script lang="ts">
+import type { ScrollSnapshot } from '@moonshot-ai/app-core/lib';
+
+const threadScrollSnapshots = new Map<string, ScrollSnapshot>();
+</script>
+
+<script setup lang="ts">
+import { computed, inject, nextTick, provide, ref, watch } from 'vue';
+import { v4 as randomUUID } from 'uuid';
+import { useI18n } from 'vue-i18n';
+import type { AppProjectRole, AppProjectWorktree, QuestionResponse, ThinkingLevel, AppProjectThread } from '@moonshot-ai/app-core/api';
+import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
+import type { ChatTurn, OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
+import { OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
+import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import type { PromptAttachment } from '@moonshot-ai/app-client/client';
+import { buildPromptContent } from '@moonshot-ai/app-client/lib';
+import { useApprovalActions, useEscInterrupt, usePanelScroll } from '@moonshot-ai/app-client/composables';
+import { agentStatesStore, approvalsStore, projectsStore } from '@moonshot-ai/app-client/stores';
+import { Icon, IconButton } from '@moonshot-ai/app-ui';
+import ActivityLine from '../chat/ActivityLine.vue';
+import ChatPane from '../chat/ChatPane.vue';
+import JumpToBottomPill from '../chat/JumpToBottomPill.vue';
+import ThreadQuestion from '../chat/ThreadQuestion.vue';
+import { ThreadApprovalCardKey, toUiQuestion, type ThreadApprovalResponse } from '../chat/threadInteraction';
+import Composer from '../composer/Composer.vue';
+import ThreadNotice from './ThreadNotice.vue';
+import ThreadSteps from './ThreadSteps.vue';
+import ThreadTitle from './ThreadTitle.vue';
+import { threadPlace, waitReasonText } from './threadPresentation';
+import { useThreadActions } from './useThreadActions';
+
+const props = defineProps<{
+  sessionId: string;
+  thread: AppProjectThread;
+  expanded: boolean;
+  turns: ChatTurn[];
+  running: boolean;
+  loading?: boolean;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  loadMoreError?: boolean;
+  highlightMessageId?: string;
+  projectName?: string;
+  roles?: readonly AppProjectRole[];
+  worktree?: AppProjectWorktree;
+  mainFolderUsers?: readonly { threadId: string; title: string }[];
+}>();
+
+const emit = defineEmits<{
+  back: [];
+  expand: [];
+  collapse: [];
+  switch: [threadId: string];
+  openMessage: [messageId?: string];
+  openMedia: [payload: OpenMediaRequest];
+  openBrowserTab: [browserId: string];
+  loadOlder: [];
+  revealed: [];
+}>();
+
+const { t, locale } = useI18n();
+const store = projectsStore();
+const approvals = approvalsStore();
+const approvalCard = inject(ThreadApprovalCardKey, undefined);
+const { respondQuestion, respondApproval, dismissQuestion } = useApprovalActions();
+const actions = useThreadActions(() => props.sessionId);
+
+const threadId = computed(() => props.thread.id);
+const threads = computed(() => store.threadsFor(props.sessionId));
+const roles = computed(() => props.roles ?? []);
+const agentState = computed(() => agentStatesStore().stateOf(props.sessionId, threadId.value));
+const agentUsage = computed(() => agentStatesStore().usageOf(props.sessionId, threadId.value));
+const working = computed(() => props.running || props.thread.status === 'working');
+const turns = computed(() => store.mergedThreadTurns(props.sessionId, threadId.value, props.turns));
+const queued = computed(() => store.queuedThreadPromptsFor(props.sessionId, threadId.value));
+const steps = computed(() => (working.value ? props.thread.turnProgress ?? [] : []));
+const modelId = computed(() => props.thread.model ?? agentState.value?.model);
+const thinking = computed(() => (props.thread.thinking ?? agentState.value?.thinking) as ThinkingLevel | undefined);
+const place = computed(() =>
+  threadPlace(t, locale.value, props.thread, { worktree: props.worktree, mainFolderUsers: props.mainFolderUsers }));
+
+const question = computed(() => {
+  const request = (approvals.questionsBySession[props.sessionId] ?? []).find((item) => item.agentId === threadId.value);
+  return request === undefined ? undefined : toUiQuestion(request);
+});
+const questionBusy = computed(() => question.value !== undefined && approvals.pendingQuestionActions[question.value.questionId] !== undefined);
+const approval = computed(() => {
+  if (question.value !== undefined) return undefined;
+  const request = (approvals.approvalsBySession[props.sessionId] ?? []).find((item) => item.agentId === threadId.value);
+  return request === undefined ? undefined : { id: request.approvalId, block: buildApprovalBlock(request) };
+});
+const approvalBusy = computed(() => approval.value !== undefined && approvals.pendingApprovalActions[approval.value.id] === true);
+const acceptsOwnAnswer = computed(() =>
+  question.value?.questions.length === 1 && question.value.questions[0]?.allowOther !== false);
+
+const folderDeleted = computed(() => props.thread.workspace?.kind === 'worktree'
+  && (props.thread.workspace.link === 'missing' || props.worktree?.attention === 'missing'));
+const branch = computed(() => (props.thread.workspace?.kind === 'worktree' ? props.thread.workspace.branch : undefined));
+const setupFailed = computed(() => props.worktree?.setup?.status === 'failed' && props.worktree.threadId === threadId.value && working.value);
+const stoppedLine = computed(() => {
+  if (props.thread.status !== 'stopped') return undefined;
+  switch (props.thread.lastTurn?.by) {
+    case 'user':
+      return 'projects.thread.stoppedByYou';
+    case 'coordinator':
+      return 'projects.thread.stoppedByCoordinator';
+    default:
+      return 'projects.thread.stopped';
+  }
+});
+const browserLine = computed(() => {
+  const { browser } = props.thread;
+  if (browser === undefined) return undefined;
+  let host = browser.url ?? '';
+  try {
+    host = new URL(host).host || host;
+  } catch {
+    host = browser.url ?? '';
+  }
+  const title = browser.control === 'user' ? 'projects.activity.browserTookOver' : working.value ? 'projects.activity.browserUsing' : 'projects.activity.browserUsed';
+  return { id: browser.browserId, title, host };
+});
+
+const resolveThreadLink = inject(OpenThreadLinkKey, undefined);
+provide(OpenThreadLinkKey, () => (target: string, messageId?: string) => {
+  if (target === 'main') emit('openMessage', messageId);
+  else if (target === threadId.value) void reveal(messageId);
+  else {
+    const open = resolveThreadLink?.();
+    if (open !== undefined) open(target, messageId);
+    else emit('switch', target);
+  }
+});
+
+const composerRef = ref<InstanceType<typeof Composer>>();
+const chatRef = ref<InstanceType<typeof ChatPane>>();
+const panelScroll = usePanelScroll({
+  identity: () => `${props.sessionId}:${threadId.value}`,
+  snapshots: threadScrollSnapshots,
+});
+const scrollRef = panelScroll.scroller;
+const dockRef = panelScroll.dock;
+const showJump = panelScroll.showJump;
+
+async function reveal(messageId: string | undefined): Promise<boolean> {
+  if (messageId === undefined) return true;
+  await nextTick();
+  return (await chatRef.value?.revealMessage(messageId)) === true;
+}
+
+let revealing: string | undefined;
+watch(() => [props.highlightMessageId, turns.value] as const, async ([messageId]) => {
+  if (messageId === undefined || revealing === messageId) return;
+  revealing = messageId;
+  const found = await reveal(messageId);
+  revealing = undefined;
+  if (found) emit('revealed');
+}, { immediate: true, flush: 'post' });
+
+const { armed: escArmed, press: pressEsc, reset: resetEsc } = useEscInterrupt({
+  sessionId: () => `${props.sessionId}:${threadId.value}`,
+  working: () => working.value,
+  interrupt,
+});
+
+function interrupt(): void {
+  resetEsc();
+  void actions.run('stopThread', () => store.stopThread(props.sessionId, threadId.value));
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !working.value || composerRef.value?.anyPopupOpen === true) return;
+  event.preventDefault();
+  event.stopPropagation();
+  pressEsc();
+}
+
+type ComposerPayload = { text: string; attachments: PromptAttachment[]; snapshot?: ComposerDocumentSnapshot };
+
+async function send(payload: ComposerPayload, delivery: 'queue' | 'steer'): Promise<void> {
+  const asked = question.value;
+  if (asked !== undefined && acceptsOwnAnswer.value && payload.attachments.length === 0 && payload.text.trim() !== '') {
+    await respondQuestion(asked.questionId, { answers: { [asked.questions[0]!.id]: { kind: 'other', text: payload.text.trim() } }, method: 'enter' });
+    return;
+  }
+  const content = buildPromptContent(payload);
+  if (content.length === 0) return;
+  panelScroll.follow();
+  const untouched = props.turns.length === 0 && props.thread.title === t('projects.list.newTitle');
+  const target = threadId.value;
+  await store.submitThreadPrompt(props.sessionId, {
+    promptId: `thread_${randomUUID()}`,
+    agentId: target,
+    delivery,
+    content,
+    ...(payload.snapshot !== undefined ? { metadata: { kimi_code_composer: payload.snapshot } } : {}),
+  });
+  const title = untouched ? titleFrom(payload.text) : '';
+  if (title !== '') void actions.rename(target, title);
+}
+
+function titleFrom(text: string): string {
+  const line = text.trim().split('\n', 1)[0] ?? '';
+  const words = line.replace(/[.?!。？！].*$/, '').split(/\s+/).slice(0, 6).join(' ');
+  return words.slice(0, 60);
+}
+
+async function onModel(model: string, effort?: ThinkingLevel): Promise<void> {
+  await actions.run('updateThread', () => store.updateThread(props.sessionId, threadId.value, {
+    model,
+    ...(effort !== undefined ? { thinking: effort } : {}),
+  }));
+}
+
+function onReadOnly(readOnly: boolean): void {
+  void actions.run('updateThread', () => store.updateThread(props.sessionId, threadId.value, { readOnly }));
+}
+
+function onAnswer(questionId: string, response: QuestionResponse): void {
+  void respondQuestion(questionId, response);
+}
+
+function onDecide(response: ThreadApprovalResponse): void {
+  if (approval.value !== undefined) void respondApproval(approval.value.id, response);
+}
+
+function focusComposer(): void {
+  composerRef.value?.focus();
+}
+
+defineExpose({ focusComposer });
+</script>
+
+<template>
+  <section class="thread-view" :class="{ 'is-expanded': expanded }" data-thread-view :aria-label="thread.title" @keydown="onKeydown">
+    <header class="thread-view-head" :class="{ 'project-thread-head': expanded }">
+      <template v-if="expanded">
+        <button type="button" class="thread-view-up" :title="t('projects.thread.backToChat')" :aria-label="projectName ? `${t('projects.thread.backToChat')}: ${projectName}` : t('projects.thread.backToChat')" @click="emit('collapse')">
+          <Icon name="arrow-left" /><span>{{ projectName }}</span>
+        </button>
+        <span class="thread-view-rule" />
+      </template>
+      <IconButton v-else size="sm" :label="t('projects.thread.back')" :tooltip="t('projects.thread.back')" @click="emit('back')"><Icon name="arrow-left" /></IconButton>
+      <ThreadTitle :thread="thread" :threads="threads" :roles="roles" @switch="emit('switch', $event)" @rename="actions.rename(thread.id, $event)" @act="(action, target) => actions.act(action, target)" />
+      <span class="thread-view-space" />
+      <span class="thread-view-place" :class="{ 'is-warning': place.tone === 'warning' }" :title="[place.text, place.detail].filter(Boolean).join('\n')">
+        <Icon :name="place.icon" size="sm" /><span>{{ place.text }}</span>
+      </span>
+      <slot v-if="expanded" name="header-end" />
+      <IconButton v-else size="sm" class="thread-view-expand" :label="t('projects.thread.expand')" :tooltip="t('projects.thread.expand')" @click="emit('expand')"><Icon name="expand" size="sm" /></IconButton>
+    </header>
+
+    <div ref="scrollRef" class="thread-view-scroll" @scroll="panelScroll.onScroll">
+      <div class="thread-view-log">
+        <p v-if="!loading && turns.length === 0 && queued.length === 0" class="thread-view-empty">{{ t('projects.thread.empty') }}</p>
+        <ChatPane
+          v-else
+          ref="chatRef"
+          :session-id="sessionId"
+          :thread-id="thread.id"
+          :turns="turns"
+          :queued="queued"
+          :working="working"
+          :turn-active="running"
+          :session-loading="loading"
+          :has-more-messages="hasMore"
+          :loading-more="loadingMore"
+          :loading-more-error="loadMoreError"
+          :undoable="false"
+          :cwd="thread.workspace?.path"
+          @open-media="emit('openMedia', $event)"
+          @load-older-messages="emit('loadOlder')"
+          @reorder-queue="({ from, to }) => store.reorderQueuedThreadPrompt(sessionId, thread.id, from, to)"
+        >
+          <template #after-turns>
+            <ActivityLine v-if="browserLine" class="thread-view-line" kind="browser" :title="browserLine.title" :suffix="browserLine.host" :target="browserLine.id" @open="emit('openBrowserTab', $event)" />
+            <ActivityLine v-if="stoppedLine" class="thread-view-line" kind="stopped" :title="stoppedLine" />
+          </template>
+        </ChatPane>
+      </div>
+    </div>
+
+    <div class="thread-view-jump"><JumpToBottomPill :show="showJump" @click="panelScroll.follow()" /></div>
+
+    <div ref="dockRef" class="thread-view-dock">
+      <ThreadNotice v-if="folderDeleted" :title="t('projects.thread.folderDeleted')" :action="t('projects.thread.continueInNewWorktree')" @act="actions.retry(thread.id)">
+        <i18n-t v-if="branch" keypath="projects.thread.folderDeletedBody" scope="global"><template #branch><code>{{ branch }}</code></template></i18n-t>
+        <template v-else>{{ t('projects.thread.folderDeletedNoBranch') }}</template>
+      </ThreadNotice>
+      <ThreadNotice v-else-if="thread.status === 'failed'" :title="t('projects.thread.failed')" :text="thread.lastTurn?.reason" :action="t('projects.thread.retry')" @act="actions.retry(thread.id)" />
+      <ThreadNotice v-else-if="thread.status === 'interrupted'" :title="t('projects.thread.interruptedTitle')" :text="t('projects.thread.interruptedBody')" :action="t('projects.thread.continue')" @act="actions.continueAll([thread.id])" />
+      <ThreadNotice v-else-if="thread.status === 'queued'" quiet :title="t('projects.thread.waitingToStart')" :text="waitReasonText(t, locale, thread)" />
+      <ThreadNotice v-else-if="setupFailed" :title="t('projects.thread.setupFailed')" :text="t('projects.thread.setupFailedBody')" />
+      <ThreadNotice v-if="thread.readOnlyViolation" :title="t('projects.thread.readOnlyViolation')" :text="thread.readOnlyViolation.files.join(', ')" />
+      <div v-if="question" class="thread-view-card" role="group" :aria-label="t('projects.status.waitingOnYou')">
+        <ThreadQuestion :key="question.questionId" :question="question" :busy="questionBusy" @answer="onAnswer" />
+        <IconButton size="sm" class="thread-view-dismiss" :label="t('projects.question.dismiss')" :tooltip="t('projects.question.dismiss')" :disabled="questionBusy" @click="dismissQuestion(question.questionId)"><Icon name="close" size="sm" /></IconButton>
+      </div>
+      <component :is="approvalCard" v-else-if="approval && approvalCard" :key="approval.id" :block="approval.block" :request-id="approval.id" :busy="approvalBusy" class="dock-approval" @decide="onDecide" />
+      <ThreadSteps v-if="steps.length > 0" :steps="steps" />
+      <Composer
+        ref="composerRef"
+        variant="thread"
+        :target-agent-id="thread.id"
+        :draft-scope-key="`project-thread:${sessionId}:${thread.id}`"
+        :placeholder-text="question && acceptsOwnAnswer ? t('projects.thread.ownAnswer') : t('projects.thread.message', { title: thread.title })"
+        :working-override="working"
+        :interrupt-armed="escArmed"
+        :model-id-override="modelId"
+        :thinking-override="thinking"
+        :ctx-used-override="agentUsage?.contextTokens"
+        :ctx-max-override="agentUsage?.contextLimit"
+        :compacting-override="agentState?.compacting"
+        :on-select-model-override="onModel"
+        :read-only="thread.readOnly === true"
+        :queued-override="queued"
+        @update:read-only="onReadOnly"
+        @submit="send($event, 'queue')"
+        @steer="send($event, 'steer')"
+        @steer-queued="actions.run('sendQueuedNow', () => store.sendQueuedNow(sessionId, thread.id, $event))"
+        @interrupt="interrupt"
+      />
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.thread-view { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--color-bg); color: var(--color-text); font-family: var(--font-ui); font-size: var(--text-base); container-type: inline-size; }
+.thread-view-head {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 44px;
+  padding: 0 12px 0 10px;
+  border-bottom: var(--p-hairline) solid var(--color-line);
+  font-weight: var(--weight-medium);
+  user-select: none;
+}
+.is-expanded > .thread-view-head { height: 48px; padding-left: 16px; }
+.thread-view-up {
+  flex: 0 1 auto;
+  min-width: 60px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin-left: -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.thread-view-up:hover { background: var(--color-hover); color: var(--color-text); }
+.thread-view-up > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-view-up > svg { flex: none; }
+.thread-view-rule { flex: none; width: 0; height: 16px; margin: 0 6px; border-left: var(--p-hairline) solid var(--color-line-strong); }
+.thread-view-space { flex: 1; }
+.thread-view-place { flex: 0 10 auto; min-width: 20px; display: flex; align-items: center; gap: 6px; margin: 0 6px 0 12px; color: var(--color-text-muted); font-size: var(--text-xs); font-weight: var(--weight-regular); }
+.thread-view-place.is-warning { color: var(--color-warning); }
+.thread-view-place > svg { flex: none; }
+.thread-view-place > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-view-scroll { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: none; overscroll-behavior: contain; mask-image: linear-gradient(#000 calc(100% - 20px), transparent); }
+.thread-view-log { max-width: 776px; margin: 0 auto; padding: 8px 10px 24px; }
+.thread-view-line { margin-top: 14px; }
+.thread-view-empty { margin: 16px 14px; color: var(--color-text-muted); }
+.thread-view-jump { position: relative; display: flex; justify-content: center; height: 0; }
+.thread-view-dock { flex: none; width: 100%; max-width: 792px; margin: 0 auto; padding: 0 2px 2px; }
+.thread-view-dock > :deep(:is(.thread-notice, .thread-steps, .thread-view-card, .dock-approval)) { margin-inline: 14px; }
+.thread-view-card { position: relative; margin-bottom: var(--space-2); border: var(--p-hairline) solid var(--color-text-quaternary); border-radius: var(--radius-2xl); background: var(--color-composer-bg); box-shadow: var(--shadow-input); }
+.thread-view-card :deep(.tq-text) { padding-right: 44px; }
+.thread-view-dismiss { position: absolute; top: 11px; right: 10px; }
+@container (max-width: 420px) { .thread-view-place > span { display: none; } }
+</style>

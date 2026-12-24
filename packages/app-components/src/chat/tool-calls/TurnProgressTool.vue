@@ -67,13 +67,13 @@ function glyphStatus(step: ProgressStep): StatusGlyphStatus {
     @toggle="open = !open"
   >
     <template #leading><Icon name="list" size="sm" /></template>
-    <span class="tl-name">{{ t('projects.tools.turnProgress') }}</span>
+    <span class="tl-name">{{ t('projects.activity.steps') }}</span>
     <span v-if="currentStep && !open" class="tl-dim">{{ currentStep.content }}</span>
     <span v-if="totalCount > 0" class="tp-bar-wrap" aria-hidden="true">
       <span class="tp-bar-track">
         <span class="tp-bar-fill" :style="{ width: `${pct}%` }" />
       </span>
-      <span class="tp-count">{{ t('projects.tools.turnProgressSummary', { done: doneCount, total: totalCount }) }}</span>
+      <span class="tp-count">{{ doneCount }}/{{ totalCount }}</span>
     </span>
     <template #body>
       <ToolPanel v-if="totalCount > 0" scroll>

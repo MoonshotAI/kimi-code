@@ -3,6 +3,7 @@ import { buildFullDiffTexts, parseDiff } from '@moonshot-ai/app-core/client';
 import { logWarn, resolveLocalPath } from '@moonshot-ai/app-core/lib';
 import { getClientApi } from '../client/api';
 import { filesStore } from '../stores/files';
+import { projectsStore } from '../stores/projects';
 import { sessionsStore } from '../stores/sessions';
 
 const FS_PATH_NOT_FOUND_CODE = 40409;
@@ -55,25 +56,31 @@ export function useFileDiffs() {
     }
   }
 
-  async function loadFileDiff(path: string, opts?: { preserveCurrent?: boolean; root?: string }): Promise<void> {
+  async function loadFileDiff(path: string, opts?: { preserveCurrent?: boolean; root?: string; agentId?: string }): Promise<void> {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return;
-    const root = opts?.root;
+    const { root, agentId } = opts ?? {};
     const { requestSeq, cacheKey, preserve, signal } = store.beginFileDiffLoad(
       sid,
       path,
       root,
       opts?.preserveCurrent === true,
+      agentId,
     );
     const isCurrent = (): boolean =>
       store.isFileDiffRequestCurrent(requestSeq, path, root) && sessionsStore().activeSessionId === sid;
-    const readPath = root === undefined ? path : resolveLocalPath(root, path);
+    const threadFolder =
+      agentId === undefined
+        ? undefined
+        : projectsStore().threadsFor(sid).find((thread) => thread.id === agentId)?.workspace?.path;
+    const readRoot = root ?? threadFolder;
+    const readPath = readRoot === undefined ? path : resolveLocalPath(readRoot, path);
     try {
       const api = getClientApi();
       const result = await api.getFileDiff(
         sid,
         path,
-        root === undefined ? undefined : { root },
+        root === undefined && agentId === undefined ? undefined : { root, agentId },
         { background: false, signal },
       );
       if (!isCurrent()) return;

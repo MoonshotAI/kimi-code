@@ -239,6 +239,10 @@ export interface WorktreeManageRow {
   deletable: boolean;
 }
 
+export function isLiveProjectWorktree(worktree: Pick<AppWorktree, 'project'>): boolean {
+  return worktree.project !== undefined && !worktree.project.deleted;
+}
+
 export function worktreeManageRow(
   worktree: AppWorktree,
   removal?: WorktreeRemovalItem,
@@ -263,7 +267,7 @@ export function worktreeManageRow(
     noSession: primary === undefined && !sessionGone,
     busy,
     status,
-    deletable: !busy && status !== 'deleting',
+    deletable: !busy && status !== 'deleting' && !isLiveProjectWorktree(worktree),
   };
   if (worktree.branch !== undefined) row.branch = worktree.branch;
   if (worktree.sizeBytes !== undefined) row.sizeBytes = worktree.sizeBytes;
