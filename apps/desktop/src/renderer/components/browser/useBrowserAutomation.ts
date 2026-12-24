@@ -17,7 +17,7 @@ import { createBrowserUiCommandQueue, createBrowserUiRequestTracker } from '../.
 import { getBrowserPageControlBridge, getNativeBrowserAutomationBridge, getNativeBrowserBridge } from '../../lib/nativeBrowser';
 import { useThreadExecution } from './agentExecution';
 import { BrowserPageControlKey } from './pageControl';
-import { createThreadBrowserReporter, reportedPageUrl, type ThreadBrowserPage, type ThreadBrowserReport } from './threadBrowserReports';
+import { createThreadBrowserReporter, reportedPageUrl, type ThreadBrowserPage } from './threadBrowserReports';
 
 const ACTIVITY_LINGER_MS = 1000;
 
@@ -291,10 +291,7 @@ export function useBrowserAutomation({ client, panel, t, whenLayoutSettled, sync
       } }),
     });
 
-    const reporter = createThreadBrowserReporter((sessionId, threadId, report) => {
-      const store = projectsStore() as { setThreadBrowser?: (sessionId: string, threadId: string, state: ThreadBrowserReport | null) => Promise<unknown> };
-      return store.setThreadBrowser?.(sessionId, threadId, report) ?? Promise.resolve();
-    });
+    const reporter = createThreadBrowserReporter(async (sessionId, threadId, report) => projectsStore().setThreadBrowser(sessionId, threadId, report));
     watchEffect(() => {
       const controlled: ThreadBrowserPage[] = [...pages.value].flatMap(([browserId, { sessionId, agentId }]) => {
         if (agentId === BROWSER_MAIN_AGENT_ID) return [];

@@ -268,6 +268,24 @@ describe('several agents of one project use the browser', () => {
     expect(ui.controlled().toSorted()).toEqual(['t1', 't2']);
   });
 
+  it('tells the thread list who controls the page, and clears it when the tab closes', async () => {
+    const report = vi.spyOn(projectsStore(), 'setThreadBrowser').mockResolvedValue({} as never);
+    const settle = async () => { await vi.advanceTimersByTimeAsync(500); await flush(); };
+    const first = await ui.create('t1');
+    const page = { browserId: ui.browserId(first), url: 'http://localhost:3000/checkout' };
+    await settle();
+    expect(report).toHaveBeenLastCalledWith(sessionId, 't1', { ...page, control: 'thread' });
+    await ui.click(first);
+    await settle();
+    expect(report).toHaveBeenLastCalledWith(sessionId, 't1', { ...page, control: 'user' });
+    ui.panel.closeSessionBrowserTab(sessionId, first);
+    await flush();
+    await settle();
+    expect(report).toHaveBeenLastCalledWith(sessionId, 't1', null);
+    expect(report).toHaveBeenCalledTimes(3);
+    report.mockRestore();
+  });
+
   it('shows what the thread is doing and opens the thread from its name', async () => {
     const first = await ui.create('t1');
     const browserId = ui.browserId(first);
