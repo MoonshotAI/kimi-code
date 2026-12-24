@@ -22,9 +22,10 @@ const { hostFrames } = useUiPlugins();
 
 const bounds = ref<{ top: number; left: number; width: number; height: number } | null>(null);
 let observer: ResizeObserver | null = null;
+let observedEl: HTMLElement | null = null;
 let rafId = 0;
 
-const targetSlotEl = computed<HTMLElement | null>(() => {
+function resolveTargetSlotEl(): HTMLElement | null {
   if (!props.activeHostView) return null;
   if (props.activeHostView.viewKind === 'page') {
     return (
@@ -48,10 +49,13 @@ const targetSlotEl = computed<HTMLElement | null>(() => {
       ? document.querySelector<HTMLElement>('.pt-plugin-host-slot')
       : null)
   );
-});
+}
 
 function measureSlot(): void {
-  const el = targetSlotEl.value;
+  const el = resolveTargetSlotEl();
+  if (el !== observedEl) {
+    attachResizeTargets(el);
+  }
   if (!el || props.occluded) {
     bounds.value = null;
     return;
@@ -96,6 +100,7 @@ function scheduleMeasure(): void {
 function attachResizeTargets(el: HTMLElement | null): void {
   observer?.disconnect();
   observer = null;
+  observedEl = el;
   if (!el || typeof ResizeObserver === 'undefined') return;
   observer = new ResizeObserver(() => {
     measureSlot();
@@ -116,7 +121,7 @@ watch(
     measureSlot();
     setActivePluginHostTarget(target);
     void nextTick(() => {
-      attachResizeTargets(targetSlotEl.value);
+      attachResizeTargets(resolveTargetSlotEl());
       measureSlot();
       scheduleMeasure();
     });
@@ -125,11 +130,18 @@ watch(
 );
 
 watch(
-  [targetSlotEl, () => props.occluded, () => props.layoutSyncKey],
-  ([el]) => {
-    attachResizeTargets(el);
+  [
+    () => props.pageHostSlotEl,
+    () => props.panelHostSlotEl,
+    () => props.marketplaceHostSlotEl,
+    () => props.occluded,
+    () => props.layoutSyncKey,
+  ],
+  () => {
+    attachResizeTargets(resolveTargetSlotEl());
     measureSlot();
     void nextTick(() => {
+      attachResizeTargets(resolveTargetSlotEl());
       measureSlot();
       scheduleMeasure();
     });
@@ -166,6 +178,7 @@ onMounted(() => {
 onUnmounted(() => {
   observer?.disconnect();
   observer = null;
+  observedEl = null;
   if (rafId !== 0) cancelAnimationFrame(rafId);
   window.removeEventListener('resize', scheduleMeasure);
   window.removeEventListener('scroll', scheduleMeasure, true);

@@ -624,6 +624,11 @@ const settingsDialogRef = ref<InstanceType<typeof SettingsDialog> | null>(null);
 const pluginPageViewRef = ref<InstanceType<typeof PluginPageView> | null>(null);
 const extensionsViewRef = ref<InstanceType<typeof ExtensionsView> | null>(null);
 const extensionsMarketplaceSlotEl = ref<HTMLElement | null>(null);
+const extensionsMarketplaceHostView = ref<{
+  pluginId: string;
+  viewKind: 'marketplacePage';
+  viewId: string;
+} | null>(null);
 const {
   pages: registeredPluginPages,
   panels: registeredPluginPanels,
@@ -1506,7 +1511,11 @@ const activePluginHostView = computed<{
     return null;
   }
   if (mainView.value === 'extensions') {
-    return extensionsViewRef.value?.activeMarketplaceHostView ?? null;
+    return (
+      extensionsMarketplaceHostView.value ??
+      extensionsViewRef.value?.activeMarketplaceHostView ??
+      null
+    );
   }
   if (!panel.panelVisible.value || mainView.value !== 'chat') {
     return null;
@@ -2773,6 +2782,7 @@ function openPr(url: string): void {
       ref="extensionsViewRef"
       :active="mainView === 'extensions'"
       @marketplace-slot-change="extensionsMarketplaceSlotEl = $event"
+      @marketplace-host-view-change="extensionsMarketplaceHostView = $event"
     />
 
     <PanelTabs

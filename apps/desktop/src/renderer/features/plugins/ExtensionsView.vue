@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton, Spinner, Tooltip } from '../../ui';
+import { Button, Icon, IconButton, Spinner, Tooltip } from '../../ui';
 import type { AppSkillEntry } from '../../core/api';
 import { doesPluginHavePendingApproval, isMacosDesktop } from '../../core/lib';
 import {
+  ensurePluginSandboxBooted,
   reloadPluginSandbox,
   requestPluginPermissionApproval,
   useUiPlugins,
@@ -65,6 +66,9 @@ import SkillsPanel from './skills/SkillsPanel.vue';
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
 const emit = defineEmits<{
   marketplaceSlotChange: [el: HTMLElement | null];
+  marketplaceHostViewChange: [
+    view: { pluginId: string; viewKind: 'marketplacePage'; viewId: string } | null,
+  ];
 }>();
 
 const { t, locale } = useI18n();
@@ -194,7 +198,10 @@ const activeCustomMarketplacePage = computed<UiPluginMarketplacePageEntry | unde
 const activeCustomMarketplaceOwnerPlugin = computed(() => {
   const group = activeCustomMarketplaceGroup.value;
   if (!group) return undefined;
-  return state.installed.find((plugin) => plugin.id === group.pluginId);
+  return (
+    state.installed.find((plugin) => plugin.id === group.pluginId) ??
+    installedRows.value.find((item) => item.installedPlugin?.id === group.pluginId)?.installedPlugin
+  );
 });
 
 const hasCustomMarketplacePage = computed(() => activeCustomMarketplacePage.value !== undefined);
@@ -208,7 +215,8 @@ const customMarketplaceNeedsApproval = computed(() => {
 });
 
 const isCustomMarketplacePermissionDialogOpen = computed(() => {
-  const pid = activeCustomMarketplacePage.value?.pluginId;
+  const pid =
+    activeCustomMarketplacePage.value?.pluginId ?? activeCustomMarketplaceGroup.value?.pluginId;
   if (!pid) return false;
   return (
     customMarketplaceApprovalPending.value ||
@@ -231,7 +239,8 @@ const customMarketplaceCrashMessage = computed<string | null>(() => {
 });
 
 async function onApproveCustomMarketplacePermissions(): Promise<void> {
-  const pid = activeCustomMarketplacePage.value?.pluginId;
+  const pid =
+    activeCustomMarketplacePage.value?.pluginId ?? activeCustomMarketplaceGroup.value?.pluginId;
   if (!pid || customMarketplaceApprovalPending.value) return;
   customMarketplaceApprovalPending.value = true;
   try {
@@ -421,6 +430,28 @@ const showCustomMarketplacePage = computed(
     selectedSkill.value === undefined,
 );
 
+const showCustomMarketplacePendingBanner = computed(() => {
+  if (!isCustomMarketplaceTab(topTab.value) || showCustomMarketplacePage.value) {
+    return false;
+  }
+  if (selectedRow.value !== undefined || selectedSkill.value !== undefined) {
+    return false;
+  }
+  const owner = activeCustomMarketplaceOwnerPlugin.value;
+  return owner !== undefined && Boolean(owner.ui?.main) && doesPluginHavePendingApproval(owner);
+});
+
+watch(
+  [active, activeCustomMarketplaceOwnerPlugin, activeCustomMarketplacePage],
+  ([isActive, owner, customPage]) => {
+    if (!isActive || !owner || customPage !== undefined) return;
+    if (Boolean(owner.ui?.main) && !doesPluginHavePendingApproval(owner)) {
+      void ensurePluginSandboxBooted(owner.id);
+    }
+  },
+  { immediate: true },
+);
+
 const headerRefreshing = computed(
   () => refreshing.value || (showCustomMarketplacePage.value && customMarketplaceReloadBusy.value),
 );
@@ -471,6 +502,14 @@ watch(
   customMarketplaceSlotEl,
   (el) => {
     emit('marketplaceSlotChange', el);
+  },
+  { immediate: true },
+);
+
+watch(
+  activeMarketplaceHostView,
+  (view) => {
+    emit('marketplaceHostViewChange', view);
   },
   { immediate: true },
 );
@@ -670,6 +709,31 @@ function onPluginInstalledInView(row: PluginViewModel): void {
                 <Icon v-else name="refresh" />
               </IconButton>
             </Tooltip>
+          </div>
+
+          <div
+            v-if="showCustomMarketplacePendingBanner"
+            class="ext-custom-marketplace-pending-banner"
+            role="status"
+            data-testid="custom-marketplace-pending-permissions-banner"
+          >
+            <Icon
+              name="shield-question"
+              size="sm"
+              class="ext-custom-marketplace-pending-banner__icon"
+            />
+            <span class="ext-custom-marketplace-pending-banner__text">
+              {{ t('plugins.customMarketplacePendingPermissionsBanner') }}
+            </span>
+            <Button
+              size="xs"
+              variant="primary"
+              :loading="customMarketplaceApprovalPending"
+              data-testid="custom-marketplace-pending-permissions-btn"
+              @click="onApproveCustomMarketplacePermissions"
+            >
+              {{ t('plugins.customMarketplaceApprovePermissionsAction') }}
+            </Button>
           </div>
 
           <div v-if="!showCustomMarketplacePage" class="ext-toolbar">
@@ -1015,6 +1079,29 @@ function onPluginInstalledInView(row: PluginViewModel): void {
   border: none;
   display: block;
   box-sizing: border-box;
+}
+
+.ext-custom-marketplace-pending-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 8px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--color-fill-1);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  line-height: 20px;
+}
+
+.ext-custom-marketplace-pending-banner__icon {
+  flex: none;
+  color: var(--color-text-muted);
+}
+
+.ext-custom-marketplace-pending-banner__text {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text-muted);
 }
 
 .ext-details__fixed {
