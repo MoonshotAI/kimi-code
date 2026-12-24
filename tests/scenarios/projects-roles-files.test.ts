@@ -19,7 +19,7 @@ async function temporaryFolder(): Promise<string> {
 }
 
 describe('Project roles and files', () => {
-  test.fails('S-14 the coordinator changes a role, new threads follow it and old threads keep theirs [needs E2]', async ({ kap, model }) => {
+  test('S-14 the coordinator changes a role, new threads follow it and old threads keep theirs', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     model.scriptFor('Review the first draft.', say('Reviewed.'));
@@ -209,7 +209,7 @@ describe('Project roles and files', () => {
     expect(await readNotes()).not.toContain('The launch is in May.');
   });
 
-  test.fails('S-18 a project from the previous version opens with its roles and threads [needs E2]', async ({ kap, model }) => {
+  test('S-18 a project from the previous version opens with its roles and threads', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     const { session_dir: ignored, ...session } = await kap.rest.get<{ readonly session_dir?: string; readonly workspace_id: string }>(scenario.sessionPath);
