@@ -78,7 +78,7 @@ With `@agentclientprotocol/sdk@1.x`, the ACP method set is organized by namespac
 
 `kimi acp` refreshes the model lists of your providers in the background at startup, without delaying session creation. When this refresh changes a list, open sessions receive a `config_option_update`. To turn it off, set `refresh_on_start = false` under `[model_catalog]` in `config.toml`, or set the environment variable `KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START=0`.
 
-When a session's model is no longer available, `kimi acp` moves the session to your default model, or to another model of the same provider if the default is unavailable too, and tells you about the switch. If neither exists, pick a model yourself. A new session without an available default model uses the first model whose provider has credentials; `default_model` in `config.toml` is not changed.
+When a session's model is no longer available, `kimi acp` moves the session to another model of the same provider, or to your default model if that provider has none left, and tells you about the switch. If neither exists, pick a model yourself. A new session without an available default model uses the first model that has credentials and can be used; `default_model` in `config.toml` is not changed.
 
 In the mode picker, Auto (`auto`) can approve sensitive operations automatically and honors explicit deny rules. YOLO (`yolo`) automatically approves routine operations and can still prompt for sensitive actions.
 

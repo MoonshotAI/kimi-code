@@ -185,6 +185,7 @@ export class AcpSession {
   private knownToClient = false;
   private modelCatalogStale = false;
   private unreportedModelSwitch: ModelSwitch | undefined;
+  private modelChange: Promise<unknown> = Promise.resolve();
   private currentThinkingLevel: string = 'off';
   private currentModeId: AcpModeId = DEFAULT_MODE_ID;
   private readMode: (() => AcpModeId | undefined) | undefined;
@@ -521,7 +522,7 @@ export class AcpSession {
 
   private async leaveRemovedModel(): Promise<void> {
     try {
-      const switched = await switchFromRemovedModel(this.klient, this.agent);
+      const switched = await this.changeModel(() => switchFromRemovedModel(this.klient, this.agent));
       if (switched !== undefined) this.unreportedModelSwitch = switched;
     } catch (error) {
       log.warn('acp: could not switch from a removed model', {
@@ -531,9 +532,24 @@ export class AcpSession {
     }
   }
 
+  private changeModel<T>(change: () => Promise<T>): Promise<T> {
+    const run = this.modelChange.then(change);
+    this.modelChange = run.catch(() => {});
+    return run;
+  }
+
+  private async ensureModelStillListed(): Promise<void> {
+    await this.leaveRemovedModel();
+    if (this.unreportedModelSwitch === undefined) return;
+    await this.readModelSelection();
+    await this.emitConfigOptionUpdate();
+    this.reportModelSwitch();
+  }
+
   private reportModelSwitch(): void {
     const switched = this.unreportedModelSwitch;
     if (switched === undefined) return;
+    if (!this.notices && this.driver !== undefined && !this.driver.settled) return;
     this.unreportedModelSwitch = undefined;
     this.emitWarning(
       'Model switched',
@@ -578,7 +594,10 @@ export class AcpSession {
           : this.driveBuiltinCommand(intent.name, commands.commands);
       }
       if (intent.kind === 'skill') {
-        const attached = await this.preparePromptContent(blocks.slice(1).filter((block) => !isBlankText(block)));
+        const attached = await this.preparePromptContent(
+          blocks.slice(1).filter((block) => !isBlankText(block)),
+          { startsTurn: true },
+        );
         if (attached === undefined) {
           return { stopReason: 'cancelled' };
         }
@@ -589,7 +608,7 @@ export class AcpSession {
       }
     }
 
-    const content = await this.preparePromptContent(blocks);
+    const content = await this.preparePromptContent(blocks, { startsTurn: true });
     if (content === undefined) {
       return { stopReason: 'cancelled' };
     }
@@ -635,6 +654,7 @@ export class AcpSession {
 
   private async preparePromptContent(
     blocks: readonly ContentBlock[],
+    { startsTurn = false } = {},
   ): Promise<readonly ContentPart[] | undefined> {
     const pending = { aborted: false };
     this.pendingPromptAborts.add(pending);
@@ -644,6 +664,7 @@ export class AcpSession {
         acpBlocksToContentParts(blocks),
         this.resolveMediaStore?.(this.sessionId),
       );
+      if (startsTurn) await this.ensureModelStillListed();
     } finally {
       this.pendingPromptAborts.delete(pending);
     }
@@ -1336,7 +1357,7 @@ export class AcpSession {
     const suffix = ',thinking';
     const hasSuffix = id.endsWith(suffix);
     const baseId = hasSuffix ? id.slice(0, -suffix.length) : id;
-    await this.agent.setModel(baseId);
+    await this.changeModel(() => this.agent.setModel(baseId));
     this.currentModelId = baseId;
     this.currentThinkingLevel = await this.agent.getThinking();
     if (hasSuffix) {

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { removeDirectory, startHttpFixture, writeKimiConfig, type HttpEndpoint, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { createFakeModel, say as answer, type FakeModel } from '@moonshot-ai/testkit/model';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestClient, type TestClient } from './_helpers/acpClient';
 
@@ -57,18 +57,30 @@ describe('when a provider registry removes a model without naming a replacement'
     return { provider: providerId, model: name, maxContextSize: 131_072 };
   }
 
+  function registryProvider(): NonNullable<KimiConfig['providers']> {
+    return { acme: { type: 'openai', baseUrl: llm.baseUrl, extra: { registry: 'reg' } } };
+  }
+
+  function registryModels(): NonNullable<KimiConfig['models']> {
+    return { [REMOVED]: model('acme', 'removed'), [REMAINING]: model('acme', 'remaining') };
+  }
+
   async function boot(config: Partial<KimiConfig> = {}, clientCapabilities: object = {}): Promise<TestClient> {
+    await writeConfig(config);
+    return connect(clientCapabilities);
+  }
+
+  async function writeConfig(config: Partial<KimiConfig>): Promise<void> {
     await writeKimiConfig(homeDir, {
       defaultModel: REMOVED,
-      providers: { acme: { type: 'openai', baseUrl: llm.baseUrl, extra: { registry: 'reg' } } },
-      models: { [REMOVED]: model('acme', 'removed'), [REMAINING]: model('acme', 'remaining') },
+      providers: registryProvider(),
+      models: registryModels(),
       extra: {
         provider_registries: { reg: { url: `${registry.origin}/api.json`, api_key: 'sk-test' } },
         model_catalog: { refresh_on_start: false },
       },
       ...config,
     });
-    return connect(clientCapabilities);
   }
 
   async function connect(clientCapabilities: object = {}): Promise<TestClient> {
@@ -178,6 +190,133 @@ describe('when a provider registry removes a model without naming a replacement'
     llm.script(answer('hello again'));
     await expect(say(acp, sessionId)).resolves.toMatchObject({ stopReason: 'end_turn' });
     expect(askedModels()).toEqual(['removed', 'remaining']);
+  });
+
+  it('answers the next message after another program removed the model from the shared config', async () => {
+    const acp = await boot();
+    const session = await open(acp);
+    await acp.waitForSessionUpdate('available_commands_update');
+
+    await writeConfig({ defaultModel: undefined, models: { [REMAINING]: model('acme', 'remaining') } });
+    await vi.waitFor(async () => {
+      expect((await acp.server.klient.global.kosong.listModels()).map((item) => item.model)).toEqual([REMAINING]);
+    });
+
+    llm.script(answer('hello'));
+    await expect(say(acp, session.sessionId)).resolves.toMatchObject({ stopReason: 'end_turn' });
+    expect(askedModels()).toEqual(['remaining']);
+    expect(JSON.stringify(acp.sessionUpdates())).toContain('is no longer available. This session now uses');
+  });
+
+  it('opens a session on the next model when the first one cannot be used', async () => {
+    const acp = await boot({
+      defaultModel: undefined,
+      providers: { keyed: { type: 'openai', baseUrl: llm.baseUrl, apiKey: 'sk-test' } },
+      models: {
+        'keyed/broken': { provider: 'keyed', model: 'broken' },
+        'keyed/remaining': model('keyed', 'remaining'),
+      },
+      extra: {},
+    });
+
+    expect(selected(await open(acp))).toBe('keyed/remaining');
+  });
+
+  it('opens a session on the next provider when a model with credentials cannot be selected', async () => {
+    const acp = await boot({
+      defaultModel: undefined,
+      providers: {
+        aws: { type: 'bedrock' },
+        keyed: { type: 'openai', baseUrl: llm.baseUrl, apiKey: 'sk-test' },
+      },
+      models: { 'aws/one': model('aws', 'one'), 'keyed/remaining': model('keyed', 'remaining') },
+      extra: {},
+    });
+
+    expect(selected(await open(acp))).toBe('keyed/remaining');
+  });
+
+  it('keeps a Kimi Code session on another Kimi Code model', async () => {
+    const kimi = { 'managed:kimi-code': { type: 'kimi', baseUrl: llm.baseUrl, apiKey: 'sk-test' } } as const;
+    const acp = await boot({
+      defaultModel: 'kimi-code/removed',
+      providers: kimi,
+      models: { 'kimi-code/removed': model('managed:kimi-code', 'removed'), 'kimi-code/remaining': model('managed:kimi-code', 'remaining') },
+      extra: {},
+    });
+    const { sessionId } = await open(acp);
+    await writeConfig({
+      defaultModel: undefined,
+      providers: kimi,
+      models: { 'kimi-code/remaining': model('managed:kimi-code', 'remaining') },
+      extra: {},
+    });
+    await vi.waitFor(async () => {
+      expect(await acp.server.klient.global.kosong.listModels()).toHaveLength(1);
+    });
+
+    llm.script(answer('hello'));
+    await expect(say(acp, sessionId)).resolves.toMatchObject({ stopReason: 'end_turn' });
+    expect(askedModels()).toEqual(['remaining']);
+  });
+
+  it('prefers the same provider over a default model on another provider', async () => {
+    const acp = await boot({
+      defaultModel: 'other/one',
+      providers: { ...registryProvider(), other: { type: 'openai', baseUrl: llm.baseUrl, apiKey: 'sk-test' } },
+      models: { ...registryModels(), 'other/one': model('other', 'one') },
+    });
+    const { sessionId } = await open(acp);
+    await acp.send('session/set_model', { sessionId, modelId: REMOVED });
+
+    await removeModel(acp);
+
+    llm.script(answer('hello'));
+    await say(acp, sessionId);
+    expect(askedModels()).toEqual(['remaining']);
+  });
+
+  it('uses the default model when the provider has no other model', async () => {
+    const acp = await boot({
+      defaultModel: 'other/remaining',
+      providers: { ...registryProvider(), other: { type: 'openai', baseUrl: llm.baseUrl, apiKey: 'sk-test' } },
+      models: { ...registryModels(), 'other/remaining': model('other', 'remaining') },
+    });
+    const { sessionId } = await open(acp);
+    await acp.send('session/set_model', { sessionId, modelId: REMOVED });
+
+    provider = 'third';
+    await removeModel(acp);
+
+    llm.script(answer('hello'));
+    await say(acp, sessionId);
+    expect(await acp.server.klient.session(sessionId).agent('main').getModel()).toBe('other/remaining');
+  });
+
+  it('picks a thinking level the remaining model supports', async () => {
+    const thinking = (supportEfforts: string[]) => ({ capabilities: ['thinking'], supportEfforts, defaultEffort: supportEfforts[0] });
+    const acp = await boot({
+      providers: { acme: { type: 'openai', baseUrl: llm.baseUrl, apiKey: 'sk-test' } },
+      models: {
+        [REMOVED]: { ...model('acme', 'removed'), ...thinking(['max']) },
+        [REMAINING]: { ...model('acme', 'remaining'), ...thinking(['low', 'medium']) },
+      },
+    });
+    const { sessionId } = await open(acp);
+    await acp.send('session/set_config_option', { sessionId, configId: 'thinking', value: 'max' });
+    await writeConfig({
+      defaultModel: undefined,
+      providers: { acme: { type: 'openai', baseUrl: llm.baseUrl, apiKey: 'sk-test' } },
+      models: { [REMAINING]: { ...model('acme', 'remaining'), ...thinking(['low', 'medium']) } },
+    });
+    await vi.waitFor(async () => {
+      expect(await acp.server.klient.global.kosong.listModels()).toHaveLength(1);
+    });
+
+    llm.script(answer('hello'));
+    await say(acp, sessionId);
+
+    expect(await acp.server.klient.session(sessionId).agent('main').getThinking()).toBe('low');
   });
 
   it('leaves an open session alone when only providers the user did not pick remain', async () => {

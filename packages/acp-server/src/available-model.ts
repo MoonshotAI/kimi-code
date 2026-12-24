@@ -1,5 +1,7 @@
 import type { AgentHandle, Klient } from '@moonshot-ai/klient';
 
+import { projectModelCatalog } from './model-catalog';
+
 type ModelList = Awaited<ReturnType<Klient['global']['kosong']['listModels']>>;
 
 export interface ModelSwitch {
@@ -7,34 +9,70 @@ export interface ModelSwitch {
   readonly to: string;
 }
 
-async function listedDefaultModel(klient: Klient, models: ModelList): Promise<string | undefined> {
+async function listedDefaultModel(klient: Klient, models: ModelList): Promise<ModelList[number] | undefined> {
   const { value } = await klient.global.config.inspect<string>('defaultModel');
-  return models.some((item) => item.model === value) ? value : undefined;
+  return models.find((item) => item.model === value);
 }
 
-export async function findUsableModel(klient: Klient): Promise<string | undefined> {
+export async function hasDefaultModel(klient: Klient): Promise<boolean> {
+  return (await listedDefaultModel(klient, await klient.global.kosong.listModels())) !== undefined;
+}
+
+export async function* usableModels(klient: Klient): AsyncGenerator<string> {
   const models = await klient.global.kosong.listModels();
   const preferred = await listedDefaultModel(klient, models);
-  if (preferred !== undefined) return preferred;
-  const triedProviders = new Set<string>();
+  if (preferred !== undefined) {
+    yield preferred.model;
+    return;
+  }
+  const signedOutProviders = new Set<string>();
   for (const { model, provider } of models) {
-    if (triedProviders.has(provider)) continue;
-    triedProviders.add(provider);
+    if (signedOutProviders.has(provider)) continue;
     try {
       await klient.global.auth.ensureReady(model);
-      return model;
-    } catch {
+    } catch (error) {
+      if (isMissingCredential(error)) signedOutProviders.add(provider);
       continue;
     }
+    yield model;
   }
-  return undefined;
 }
 
-async function findReplacementModel(klient: Klient, models: ModelList, removed: string): Promise<string | undefined> {
-  return (
-    (await listedDefaultModel(klient, models)) ??
-    models.find((item) => item.provider !== '' && removed.startsWith(`${item.provider}/`))?.model
-  );
+function isMissingCredential(error: unknown): boolean {
+  return (error as { readonly code?: unknown } | undefined)?.code === 'auth.token_missing';
+}
+
+async function* replacementModels(klient: Klient, models: ModelList, removed: string): AsyncGenerator<string> {
+  const siblings = models.filter(({ provider }) => {
+    const prefix = provider.replace(/^managed:/, '');
+    return prefix !== '' && removed.startsWith(`${prefix}/`);
+  });
+  const preferred = await listedDefaultModel(klient, models);
+  if (preferred !== undefined && siblings.includes(preferred)) yield preferred.model;
+  for (const item of siblings) {
+    if (item !== preferred) yield item.model;
+  }
+  if (preferred === undefined || siblings.includes(preferred)) return;
+  try {
+    await klient.global.auth.ensureReady(preferred.model);
+  } catch {
+    return;
+  }
+  yield preferred.model;
+}
+
+export async function bindFirst(agent: AgentHandle, candidates: AsyncIterable<string>): Promise<string | undefined> {
+  let failure: { readonly error: unknown } | undefined;
+  for await (const model of candidates) {
+    try {
+      await agent.setModel(model);
+      return model;
+    } catch (error) {
+      failure ??= { error };
+    }
+  }
+  if (failure !== undefined) throw failure.error;
+  return undefined;
 }
 
 export async function switchFromRemovedModel(klient: Klient, agent: AgentHandle): Promise<ModelSwitch | undefined> {
@@ -42,8 +80,16 @@ export async function switchFromRemovedModel(klient: Klient, agent: AgentHandle)
   if (from.length === 0) return undefined;
   const models = await klient.global.kosong.listModels();
   if (models.some((item) => item.model === from)) return undefined;
-  const to = await findReplacementModel(klient, models, from);
-  if (to === undefined || (await agent.getModel()) !== from) return undefined;
-  await agent.setModel(to);
+  const to = await bindFirst(agent, replacementModels(klient, models, from));
+  if (to === undefined) return undefined;
+  await useSupportedThinking(agent, models, to);
   return { from, to };
+}
+
+async function useSupportedThinking(agent: AgentHandle, models: ModelList, model: string): Promise<void> {
+  const entry = projectModelCatalog(models).find((item) => item.id === model);
+  if (entry?.thinkingSupported !== true) return;
+  const level = await agent.getThinking();
+  if (level === 'off' || (entry.supportEfforts ?? ['on']).includes(level)) return;
+  await agent.setThinking(entry.defaultThinkingEffort);
 }
