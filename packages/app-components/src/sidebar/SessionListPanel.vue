@@ -919,6 +919,7 @@ defineExpose({
         v-if="statusTab === 'open'"
         ref="projectRowsRef"
         :projects="sidebarProjects"
+        :loaded="projects.listLoaded"
         :order="sidebarOrder.projectOrder"
         :hint-dismissed="sidebarOrder.projectsHintDismissed"
         @dismiss-hint="sidebarOrder.dismissProjectsHint()"

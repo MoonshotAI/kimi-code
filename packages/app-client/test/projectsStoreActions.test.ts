@@ -92,6 +92,19 @@ describe('sidebar projects', () => {
 });
 
 describe('a failed load', () => {
+  it('of the list is not an empty list, and is tried again after a reconnect', async () => {
+    const listProjects = vi.fn<KimiWebApi['listProjects']>().mockRejectedValueOnce(new Error('Offline'));
+    start({ listProjects });
+    store.refreshLoaded();
+    expect(listProjects).not.toHaveBeenCalled();
+    await expect(store.loadProjects()).rejects.toThrow('Offline');
+    expect(store.listLoaded).toBe(false);
+    listProjects.mockResolvedValue([summary('atlas')]);
+    store.refreshLoaded();
+    await vi.waitFor(() => expect(store.listLoaded).toBe(true));
+    expect(store.sidebarProjects.map((project) => project.id)).toEqual(['atlas']);
+  });
+
   it('is an error, not an empty project, and clears on the next success', async () => {
     const getProject = vi.fn<KimiWebApi['getProject']>().mockRejectedValueOnce(new Error('The file is damaged'));
     start({ getProject });

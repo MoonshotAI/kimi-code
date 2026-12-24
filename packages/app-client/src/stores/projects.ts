@@ -91,6 +91,7 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
 export const useProjectsStore = defineStore('kimi.projects', () => {
   const projects = ref<AppProjectSummary[]>([]);
   const listLoaded = ref(false);
+  let listAsked = false;
   const listLoading = ref(false);
   const detailById = ref<Record<string, AppProjectDetail>>({});
   const detailLoadingById = ref<Record<string, boolean>>({});
@@ -185,6 +186,7 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
   }
 
   async function loadProjects(options?: LoadOptions): Promise<AppProjectSummary[]> {
+    listAsked = true;
     if (!options?.background) listLoading.value = true;
     try {
       return await listRefetch.run(LIST, options);
@@ -913,7 +915,7 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
   }
 
   function refreshLoaded(): void {
-    if (listLoaded.value) refreshProjects();
+    if (listAsked) refreshProjects();
     for (const projectId of Object.keys(detailById.value)) {
       void loadProject(projectId, { background: true });
     }
@@ -948,6 +950,7 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
   function resetProjects(): void {
     projects.value = [];
     listLoaded.value = false;
+    listAsked = false;
     listLoading.value = false;
     detailById.value = {};
     detailLoadingById.value = {};

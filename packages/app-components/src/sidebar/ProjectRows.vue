@@ -30,6 +30,7 @@ const props = withDefaults(defineProps<{
   activeProjectId?: string;
   renamingId?: string | null;
   collapsed?: boolean;
+  loaded?: boolean;
   hintDismissed?: boolean;
 }>(), { order: 'recent', activeProjectId: undefined, renamingId: undefined });
 
@@ -188,7 +189,7 @@ defineExpose({ startRename });
       @dragleave="onDragLeave"
     >
       <ProjectEmpty
-        v-if="projects.length === 0 && !hintDismissed"
+        v-if="loaded && projects.length === 0 && !hintDismissed"
         class="project-none"
         kind="projects"
         boxed

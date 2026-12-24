@@ -62,7 +62,7 @@ it('shows the same blue dot for one waiting thread and for finished ones, withou
 });
 
 it('says what projects are for in a box with a new one, which can be dismissed', async () => {
-  const { host, on, props } = mount({ projects: [] });
+  const { host, on, props } = mount({ projects: [], loaded: true });
   const box = host.querySelector<HTMLElement>('.project-none')!;
   expect(box.textContent).toContain('For work that takes many threads.');
   expect(box.querySelector('[data-figure="projects"]')).not.toBeNull();
@@ -76,6 +76,15 @@ it('says what projects are for in a box with a new one, which can be dismissed',
   await nextTick();
   expect(host.querySelector('.project-none')).toBeNull();
   expect(host.querySelector('[data-testid="new-project"]')).not.toBeNull();
+});
+
+it('shows no hint while the projects are loading or could not be loaded', async () => {
+  const { host, props } = mount({ projects: [], loaded: false });
+  expect(host.querySelector('.project-none')).toBeNull();
+  expect(host.querySelector('[data-testid="new-project"]')).not.toBeNull();
+  props['loaded'] = true;
+  await nextTick();
+  expect(host.querySelector('.project-none')).not.toBeNull();
 });
 
 it('offers every order in the menu of its header and marks the current one', async () => {
