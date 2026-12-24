@@ -1,9 +1,15 @@
+import { randomUUID } from 'node:crypto';
+
 import type { UserMessage } from '@moonshot-ai/core/llm/message';
 
 import type { ProjectMessageOrigin } from '#/agent/contextMemory/types';
 import { historyEntryFromContext } from '#/agent/loop/history';
 
 import type { PendingProjectMessage } from './projectTypes';
+
+export function newProjectMessageId(): string {
+  return `msg_${randomUUID().slice(0, 12)}`;
+}
 
 export function projectMessageEntry(
   message: PendingProjectMessage,

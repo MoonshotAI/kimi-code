@@ -928,7 +928,7 @@ watch(
 .global-preview.expanded {
   width: auto;
 }
-.global-preview.covering :deep(.thread-view-expand) {
+.global-preview:is(.covering, .mobile) :deep(.thread-view-expand) {
   display: none;
 }
 .global-preview.mobile {

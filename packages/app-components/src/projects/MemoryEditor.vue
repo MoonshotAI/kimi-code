@@ -5,12 +5,13 @@ import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { projectsStore } from '@moonshot-ai/app-client/stores';
 import { Button, Dialog, Field, Input, Spinner, Textarea } from '@moonshot-ai/app-ui';
 import ConflictChoice from './ConflictChoice.vue';
+import { addToMemoryIndex, isMemoryIndexName, MEMORY_INDEX, readNoteText } from './memoryIndex';
 import { reportFailure } from './reportFailure';
 import { useDiscardQuestion } from './useDiscardQuestion';
 import { useSharedText } from './useSharedText';
 
 const props = defineProps<{ projectId: string; file?: string; taken?: readonly string[] }>();
-const emit = defineEmits<{ saved: [file: string]; close: [] }>();
+const emit = defineEmits<{ saved: [file: string]; open: [file: string]; close: [] }>();
 
 const { t } = useI18n();
 const { confirm } = useConfirmDialog();
@@ -27,7 +28,7 @@ const note = useSharedText({
   target: () => ({ projectId: props.projectId, file: props.file ?? '' }),
   key: ({ projectId, file }) => `${projectId}:note:${file}`,
   current: () => stored.value,
-  refresh: async ({ projectId, file }) => (await store.readMemory(projectId, file)).content,
+  refresh: ({ projectId, file }) => readNoteText(projectId, file, props.taken ?? []),
   save: ({ projectId, file }, text) => store.writeMemory(projectId, file, text),
 });
 const { undecided, theirs } = note;
@@ -54,7 +55,7 @@ watch(
     }
     state.value = 'loading';
     try {
-      const { content: text } = await store.readMemory(projectId, file);
+      const text = await readNoteText(projectId, file, props.taken ?? []);
       if (stale) return;
       stored.value = text;
       state.value = 'ready';
@@ -73,6 +74,7 @@ const nameError = computed(() => {
   if (props.file !== undefined || fileName.value === '') return undefined;
   if (!/^[\p{L}\p{N}][\p{L}\p{N}._-]*$/u.test(fileName.value)) return t('projectDetails.memory.invalidName');
   const wanted = fileName.value.toLowerCase();
+  if (isMemoryIndexName(wanted)) return undefined;
   return nameTaken.value === wanted || props.taken?.some((taken) => taken.toLowerCase() === wanted)
     ? t('projectDetails.memory.nameTaken')
     : undefined;
@@ -84,7 +86,7 @@ const ready = computed(
     changed.value &&
     (props.file === undefined ? fileName.value !== '' && !nameError.value : !undecided.value),
 );
-const removable = computed(() => props.file !== undefined && props.file !== 'MEMORY.md');
+const removable = computed(() => props.file !== undefined && props.file !== MEMORY_INDEX);
 
 async function create(): Promise<boolean> {
   const { projectId } = props;
@@ -107,8 +109,29 @@ async function create(): Promise<boolean> {
   }
 }
 
+async function openIndex(): Promise<void> {
+  creating.value = true;
+  try {
+    const outcome = await addToMemoryIndex(props.projectId, newText.value, props.taken ?? []);
+    if (outcome === 'unsaved') {
+      emit('open', MEMORY_INDEX);
+      return;
+    }
+    emit('saved', MEMORY_INDEX);
+    emit('close');
+  } catch (error) {
+    reportFailure(t, error);
+  } finally {
+    creating.value = false;
+  }
+}
+
 async function save(): Promise<void> {
   if (!ready.value || saving.value) return;
+  if (props.file === undefined && isMemoryIndexName(fileName.value)) {
+    await openIndex();
+    return;
+  }
   const file = props.file ?? fileName.value;
   const done = props.file === undefined ? await create() : await note.save();
   if (!done) {

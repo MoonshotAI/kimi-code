@@ -80,6 +80,7 @@ export default {
   closeTab: 'Close tab',
   pageUsedBy: '{name} is using this page',
   coordinator: 'Coordinator',
+  helper: 'A helper agent',
   pageYours: 'You are in control of this page',
   expand: 'Expand panel',
   collapse: 'Restore panel',

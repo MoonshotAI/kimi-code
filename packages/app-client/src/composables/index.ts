@@ -105,6 +105,7 @@ export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';
 export * from './useProject';
 export * from './projectEvents';
+export * from './projectRequests';
 export { useCoordinatorRequest } from './useCoordinatorRequest';
 export * from './useProjectPane';
 export * from './useProjectNotifications';

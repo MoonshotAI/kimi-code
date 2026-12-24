@@ -8,7 +8,6 @@ export function useSharedText<Target>(options: {
   refresh: (target: Target) => Promise<string>;
   save: (target: Target, text: string) => Promise<unknown>;
 }) {
-  let target = options.target();
   const read = ref<string>();
   const keptOver = ref<string>();
   const key = (): string => options.key(options.target());
@@ -22,15 +21,15 @@ export function useSharedText<Target>(options: {
   });
 
   const draft = useDraftText({
-    key,
+    target: options.target,
+    key: options.key,
     current: () => theirs.value,
-    refresh: async () => {
-      const asked = target;
+    refresh: async (asked) => {
       const latest = await options.refresh(asked);
       if (options.key(asked) === key()) read.value = latest;
       return latest;
     },
-    save: (text) => options.save(target, text),
+    save: options.save,
   });
 
   const undecided = computed(() => draft.conflict.value && keptOver.value !== theirs.value);
@@ -47,7 +46,6 @@ export function useSharedText<Target>(options: {
   async function save(): Promise<boolean> {
     if (undecided.value || draft.saving.value) return false;
     if (draftOf(key()) === undefined) return true;
-    target = options.target();
     return draft.save();
   }
 

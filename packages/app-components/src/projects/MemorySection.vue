@@ -4,18 +4,20 @@ import { useI18n } from 'vue-i18n';
 import type { AppProjectMemoryEntry } from '@moonshot-ai/app-core/api';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import { formatDay } from './fileItems';
+import { memoryIndexOf } from './memoryIndex';
 
 const props = defineProps<{ projectId: string; entries: AppProjectMemoryEntry[] }>();
 const emit = defineEmits<{ open: [file: string]; add: [] }>();
 
 const { t, locale } = useI18n();
 const rows = computed(() =>
-  props.entries
-    .toSorted((a, b) => Number(b.isIndex) - Number(a.isIndex))
-    .map((entry) => ({
-      file: entry.file,
-      day: formatDay(entry.updatedAt, locale.value, t('projectDetails.files.today')),
-    })),
+  [memoryIndexOf(props.entries), ...props.entries.filter((entry) => !entry.isIndex)].map((entry) => ({
+    file: entry.file,
+    meta:
+      entry.size === 0
+        ? t('projectDetails.memory.emptyNote')
+        : formatDay(entry.updatedAt, locale.value, t('projectDetails.files.today')),
+  })),
 );
 </script>
 
@@ -37,9 +39,9 @@ const rows = computed(() =>
       <button type="button" class="dt-main" @click="emit('open', row.file)">
         <span class="dt-name">{{ row.file }}</span>
       </button>
-      <span class="dt-meta">{{ row.day }}</span>
+      <span class="dt-meta">{{ row.meta }}</span>
     </div>
-    <p v-if="rows.length === 0" class="dt-empty">{{ t('projectDetails.memory.empty') }}</p>
+    <p v-if="entries.every((entry) => entry.size === 0)" class="dt-empty">{{ t('projectDetails.memory.empty') }}</p>
   </section>
 </template>
 

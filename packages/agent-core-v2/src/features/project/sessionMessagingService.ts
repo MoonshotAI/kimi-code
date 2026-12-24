@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'pathe';
 
@@ -12,6 +11,7 @@ import { Error2, ErrorCodes } from '#/errors';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
+import { newProjectMessageId } from './projectMessages';
 import type { PendingProjectMessage, ProjectMessageRecord } from './projectTypes';
 import {
   ISessionMessagingService,
@@ -19,6 +19,7 @@ import {
   type SendProjectMessageResult,
 } from './sessionMessaging';
 import { ISessionThreadsService } from './sessionThreads';
+import { plainThreadMentions } from './threadMentions';
 
 const MESSAGES_LOG_FILE = 'messages.jsonl';
 const MAX_UNATTENDED_BOUNCES = 12;
@@ -53,6 +54,7 @@ export class SessionMessagingService extends Disposable implements ISessionMessa
     this._register(
       onCoreTurnLifecycle(eventBus, {
         onStarted: (_turnId, envelope) => {
+          if (this.unattendedBounces === 0) return;
           const handle = this.agentLifecycle.handleOf(envelope.agentId);
           const history = handle?.accessor.get(IAgentLoopService).history();
           const lastUser = history?.findLast((msg) => msg.role === 'user');
@@ -84,7 +86,7 @@ export class SessionMessagingService extends Disposable implements ISessionMessa
     const fromAgentId = input.fromAgentId;
     const several = typeof input.to !== 'string';
     const to = [...new Set((typeof input.to === 'string' ? [input.to] : input.to).map((id) => id.trim()))];
-    const summary = input.summary.trim();
+    const summary = plainThreadMentions(input.summary).trim();
     const content = input.content.trim();
     const forwarded = input.forwarded === true;
     const note = input.note?.trim();
@@ -108,7 +110,7 @@ export class SessionMessagingService extends Disposable implements ISessionMessa
     if (input.isSystemFallback !== true && input.isThreadBrief !== true) this.countBounce(forwarded);
 
     const record: ProjectMessageRecord = {
-      id: `msg_${randomUUID().slice(0, 12)}`,
+      id: input.id ?? newProjectMessageId(),
       from: fromAgentId,
       to: targets[0]!.targetAgentId,
       summary,

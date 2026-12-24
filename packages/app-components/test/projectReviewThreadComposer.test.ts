@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type App } from 'vue';
+import { createApp, h, nextTick, type App, type ComponentInternalInstance, type VNode } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { atlasProjectFixture, createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
@@ -56,9 +56,11 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 });
 
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { approvalsStore, projectsStore, sessionsStore, warningsStore } from '@moonshot-ai/app-client/stores';
-import { liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
+import { discardStashedEditorState, liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
+import ChatPane from '../src/chat/ChatPane.vue';
 import ThreadView from '../src/projects/ThreadView.vue';
 
 const fixture = atlasProjectFixture();
@@ -69,6 +71,8 @@ let api: KimiWebApi;
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
+  Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [new DOMRect()] });
+  Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect() });
   Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
     configurable: true,
     value: () => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) }),
@@ -77,7 +81,7 @@ beforeEach(() => {
   const storage = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => storage.get(key) ?? null,
-    setItem: (key: string, value: string) => { storage.set(key, String(value)); },
+    setItem: (key: string, value: string) => { storage.set(key, value); },
     removeItem: (key: string) => { storage.delete(key); },
     clear: () => storage.clear(),
     key: (index: number) => [...storage.keys()][index] ?? null,
@@ -91,8 +95,10 @@ beforeEach(() => {
   document.body.append(host);
 });
 
-afterEach(() => {
+afterEach(async () => {
   app?.unmount();
+  await nextTick();
+  discardStashedEditorState(`project-thread:${sessionId}:tests`);
   host?.remove();
   approvalsStore().questionsBySession = {};
   projectsStore().resetProjects();
@@ -102,9 +108,22 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function openThread(id: string) {
+function findChatPane(root: VNode): ComponentInternalInstance {
+  const queue: unknown[] = [root];
+  while (queue.length > 0) {
+    const node = queue.shift() as VNode | undefined;
+    if (node?.component) {
+      if (node.type === ChatPane) return node.component;
+      queue.push(node.component.subTree);
+    }
+    if (Array.isArray(node?.children)) queue.push(...node.children);
+  }
+  throw new Error('no ChatPane');
+}
+
+async function openThread(id: string, turns: ChatTurn[] = []) {
   const thread = { ...fixture.threads.find((item) => item.id === id)!, status: 'idle' as const };
-  app = createApp({ render: () => h(ThreadView, { sessionId, thread, expanded: false, turns: [], running: false, roles: fixture.detail.roles }) });
+  app = createApp({ render: () => h(ThreadView, { sessionId, thread, expanded: false, turns, running: false, roles: fixture.detail.roles }) });
   app.use(createKimiI18n({ locale: 'en' }));
   app.config.errorHandler = () => {};
   app.config.warnHandler = () => {};
@@ -128,6 +147,13 @@ async function openThread(id: string) {
   };
 }
 
+it("puts a quoted passage of a thread into that thread's own composer", async () => {
+  const { text } = await openThread(fixture.threads[0]!.id, [{ id: 'a1', role: 'assistant', text: 'Coupons end early', createdAt: '2026-12-24T00:00:00.000Z' } as ChatTurn]);
+  const chat = findChatPane(app!._instance!.subTree);
+  chat.emit('quoteAction', { action: 'comment', quote: 'Coupons end early', comment: 'why?' });
+  await vi.waitFor(() => expect(text()).toContain('Coupons end'));
+});
+
 describe('review: typing in the composer of a thread', () => {
   it('sends to that thread', async () => {
     const submit = vi.spyOn(api, 'submitPrompt').mockResolvedValue({ acceptedAs: 'turn' } as never);
@@ -139,14 +165,38 @@ describe('review: typing in the composer of a thread', () => {
     expect(composer.text()).toBe('');
   });
 
-  it.fails('keeps the text, or gives it back, when sending fails', async () => {
+  it('keeps the text, or gives it back, when sending fails', async () => {
     vi.spyOn(api, 'submitPrompt').mockRejectedValue(new Error('offline'));
     const composer = await openThread('tests');
     await composer.send('a long answer I do not want to type again');
     expect(composer.text()).toBe('a long answer I do not want to type again');
   });
 
-  it.fails('says that sending failed', async () => {
+  it('gives the text back next to what was typed in the meantime', async () => {
+    let fail!: (error: Error) => void;
+    vi.spyOn(api, 'submitPrompt').mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+    const composer = await openThread('tests');
+    await composer.send('first message');
+    expect(composer.text()).toBe('');
+    liveComposerEditorFor(`project-thread:${sessionId}:tests`)!.insertTextAt(0, 'second thought');
+    await nextTick();
+    fail(new Error('offline'));
+    await vi.waitFor(() => expect(composer.text()).toMatch(/^second thought\s+first message$/));
+  });
+
+  it('keeps the text for later when the thread was closed before sending failed', async () => {
+    let fail!: (error: Error) => void;
+    vi.spyOn(api, 'submitPrompt').mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+    await (await openThread('tests')).send('first message');
+    const before = warningsStore().warnings.length;
+    app!.unmount();
+    fail(new Error('offline'));
+    await vi.waitFor(() => expect(warningsStore().warnings.length).toBeGreaterThan(before));
+    const composer = await openThread('tests');
+    expect(composer.text()).toBe('first message');
+  });
+
+  it('says that sending failed', async () => {
     vi.spyOn(api, 'submitPrompt').mockRejectedValue(new Error('offline'));
     const before = warningsStore().warnings.length;
     const composer = await openThread('tests');
@@ -154,7 +204,7 @@ describe('review: typing in the composer of a thread', () => {
     expect(warningsStore().warnings.length).toBeGreaterThan(before);
   });
 
-  it.fails('does not lose an own answer to a question that was answered elsewhere at the same moment', async () => {
+  it('does not lose an own answer to a question that was answered elsewhere at the same moment', async () => {
     const { DaemonApiError } = await import('@moonshot-ai/app-core/api');
     approvalsStore().questionsBySession = {
       [sessionId]: [{ questionId: 'q1', sessionId, agentId: 'tests', questions: [{ id: 'a', question: 'Which one?', options: [{ id: 'x', label: 'X' }] }] } as never],
@@ -163,33 +213,56 @@ describe('review: typing in the composer of a thread', () => {
     const submit = vi.spyOn(api, 'submitPrompt').mockResolvedValue({ acceptedAs: 'turn' } as never);
     const composer = await openThread('tests');
     await composer.send('neither, use the third library');
-    expect(composer.text() !== '' || submit.mock.calls.length > 0).toBe(true);
+    expect(composer.text()).toBe('');
+    expect(submit.mock.calls.map(([, request]) => [request.agentId, request.content])).toEqual([['tests', [{ type: 'text', text: 'neither, use the third library' }]]]);
   });
 
-  it.fails('does not swallow a command: it runs in the thread, is sent, or stays in the box', async () => {
+  it('gives an own answer back when it could not be sent', async () => {
+    approvalsStore().questionsBySession = {
+      [sessionId]: [{ questionId: 'q1', sessionId, agentId: 'tests', questions: [{ id: 'a', question: 'Which one?', options: [{ id: 'x', label: 'X' }] }] } as never],
+    };
+    vi.spyOn(api, 'respondQuestion').mockRejectedValue(new Error('offline'));
     const submit = vi.spyOn(api, 'submitPrompt').mockResolvedValue({ acceptedAs: 'turn' } as never);
     const composer = await openThread('tests');
-    await composer.send('/compact keep the test names');
-    expect(composer.text() !== '' || submit.mock.calls.length > 0).toBe(true);
+    await composer.send('neither');
+    expect(composer.text()).toBe('neither');
+    expect(submit).not.toHaveBeenCalled();
   });
 
-  it.fails('does not switch a mode of the project chat', async () => {
+  it.each(['/compact keep the test names', '/plan', '/goal ship it', '/review', '/unknown'])('sends %s to the thread as plain text', async (value) => {
+    const submit = vi.spyOn(api, 'submitPrompt').mockResolvedValue({ acceptedAs: 'turn' } as never);
+    const composer = await openThread('tests');
+    await composer.send(value);
+    expect(composer.text()).toBe('');
+    expect(submit.mock.calls.map(([, request]) => [request.agentId, request.content])).toEqual([['tests', [{ type: 'text', text: value }]]]);
+    expect(toggles.plan).not.toHaveBeenCalled();
+    expect(toggles.goal).not.toHaveBeenCalled();
+  });
+
+  it('does not switch a mode of the project chat', async () => {
     const composer = await openThread('tests');
     await composer.send('/swarm');
     expect(toggles.swarm).not.toHaveBeenCalled();
+    expect(host.querySelector('#composer-slash-menu, .slash-menu')).toBeNull();
   });
 });
 
 describe('review: a thread whose folder was deleted', () => {
-  it.fails('does something when an idle thread is continued in a new worktree', async () => {
+  it.each([
+    ['idle', 'prompt'],
+    ['done', 'prompt'],
+    ['stopped', 'retry'],
+    ['failed', 'retry'],
+    ['interrupted', 'continue'],
+  ] as const)('continues a thread that is %s in a new worktree with a %s', async (status, call) => {
     const thread = {
       ...fixture.threads.find((item) => item.id === 'tests')!,
-      status: 'idle' as const,
+      status,
       workspace: { kind: 'worktree', worktreeId: 'wt-1', path: '/tmp/wt', branch: 'kimi/x', baseRef: 'main', baseCommit: 'abc', link: 'missing' } as never,
     };
-    const engineIgnoresRetryOf = new Set(['idle', 'done', 'waiting_on_you', 'working']);
     const update = vi.spyOn(api, 'updateSessionThread').mockResolvedValue(thread);
     const submit = vi.spyOn(api, 'submitPrompt').mockResolvedValue({ acceptedAs: 'turn' } as never);
+    const resume = vi.spyOn(api, 'continueSessionThreads').mockResolvedValue([thread]);
     app = createApp({ render: () => h(ThreadView, { sessionId, thread, expanded: false, turns: [], running: false, roles: [] }) });
     app.use(createKimiI18n({ locale: 'en' }));
     app.config.warnHandler = () => {};
@@ -197,7 +270,14 @@ describe('review: a thread whose folder was deleted', () => {
     await nextTick();
     [...host.querySelectorAll('button')].find((item) => item.textContent?.includes('Continue in a new worktree'))!.click();
     await nextTick();
-    const effective = update.mock.calls.filter(([, , input]) => input.action !== 'retry' || !engineIgnoresRetryOf.has(thread.status));
-    expect(effective.length + submit.mock.calls.length).toBeGreaterThan(0);
+    expect({
+      prompt: submit.mock.calls.map(([, request]) => request.agentId),
+      retry: update.mock.calls.map(([, id, input]) => [id, input.action]),
+      continue: resume.mock.calls.map(([, ids]) => ids),
+    }).toEqual({
+      prompt: call === 'prompt' ? ['tests'] : [],
+      retry: call === 'retry' ? [['tests', 'retry']] : [],
+      continue: call === 'continue' ? [['tests']] : [],
+    });
   });
 });

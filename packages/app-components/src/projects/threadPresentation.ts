@@ -105,6 +105,20 @@ export function matchParts(text: string, query: string): TextPart[] {
   ].filter((part) => part.text !== '');
 }
 
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+function formatter(locale: string, kind: 'date' | 'time'): Intl.DateTimeFormat {
+  const key = `${kind}:${locale}`;
+  let found = formatters.get(key);
+  if (found === undefined) {
+    found = new Intl.DateTimeFormat(locale, kind === 'date'
+      ? { month: 'short', day: 'numeric' }
+      : { hour: '2-digit', minute: '2-digit', hour12: false });
+    formatters.set(key, found);
+  }
+  return found;
+}
+
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -117,13 +131,13 @@ export function threadTime(t: ThreadTranslator, locale: string, iso: string, now
   if (age < HOUR) return `${Math.floor(age / MINUTE)}m`;
   if (age < DAY) return `${Math.floor(age / HOUR)}h`;
   if (age < 7 * DAY) return `${Math.floor(age / DAY)}d`;
-  return new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' }).format(at);
+  return formatter(locale, 'date').format(at);
 }
 
 export function clockTime(locale: string, iso: string): string {
   const at = Date.parse(iso);
   if (Number.isNaN(at)) return '';
-  return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hour12: false }).format(at);
+  return formatter(locale, 'time').format(at);
 }
 
 export interface ThreadNote {

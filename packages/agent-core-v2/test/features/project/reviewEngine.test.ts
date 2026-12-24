@@ -76,7 +76,7 @@ test('A2: a message of the coordinator that waited at a stop goes before a later
   await idle(engine);
 });
 
-test.fails('B: forking the project chat does not count its usage twice', async ({ open, model }) => {
+test('B: forking the project chat does not count its usage twice', async ({ open, model }) => {
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });
   engine.lane('Alpha').script(withUsage({ input: 1000, output: 100 }, say('Done.')));
@@ -89,9 +89,16 @@ test.fails('B: forking the project chat does not count its usage twice', async (
   await engine.get(ISessionManager).fork({ sourceSessionId: engine.sessionId });
   const after = await store.usage(engine.projectId);
   expect(after.total.output).toBe(before.total.output);
+  const fork = await engine.get(ISessionManager).fork({ sourceSessionId: engine.sessionId });
+  await engine.get(ISessionManager).close(engine.sessionId);
+  engine.session = (await engine.get(ISessionManager).resume(fork.id))!;
+  await engine.threads.list();
+  await engine.threads.configure(id, { title: 'Alpha of the fork' });
+  expect((await store.usage(engine.projectId)).total.output).toBe(before.total.output);
+  expect((await store.usage(engine.projectId)).threads).toHaveLength(1);
 });
 
-test.fails('C: model steps of a thread do not each rewrite threads.json', async ({ open, model }) => {
+test('C: model steps of a thread do not each rewrite threads.json', async ({ open, model }) => {
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });
   const steps = Array.from({ length: 12 }, (_, i) => bash(`echo step ${String(i)}`));
@@ -114,7 +121,7 @@ test.fails('C: model steps of a thread do not each rewrite threads.json', async 
   expect(writes).toBeLessThanOrEqual(2);
 });
 
-test.fails('D: an ordinary session gets no threads.json', async ({ open }) => {
+test('D: an ordinary session gets no threads.json', async ({ open }) => {
   const engine = await open();
   const session = await ordinarySession(engine);
   const file = join(session.accessor.get(ISessionContext).sessionDir, 'threads.json');
@@ -134,14 +141,12 @@ test('D2: a deleted ordinary session stays deleted', async ({ open }) => {
   }
 });
 
-test.fails('D3: a thread made in an ordinary session starts', async ({ open }) => {
+test('D3: a thread cannot be made in an ordinary session', async ({ open }) => {
   const engine = await open();
   const session = await ordinarySession(engine);
   const threads = session.accessor.get(ISessionThreadsService);
-  engine.lane('Alpha').unscripted({ reply: say('Done.') });
-  const { id } = await threads.create({ title: 'Alpha', brief: 'Do Alpha.' });
-  await new Promise((r) => setTimeout(r, 1000));
-  expect(threads.getSync(id)?.status).toBe('idle');
+  await expect(threads.create({ title: 'Alpha', brief: 'Do Alpha.' })).rejects.toMatchObject({ code: 'request.invalid' });
+  expect(await threads.list()).toEqual([]);
 });
 
 test.fails('E: a taken back folder that contains the main folder is closed to the shell', async ({ open, model }) => {
@@ -183,13 +188,17 @@ test.fails('E2: searching the parent of a taken back folder does not read it', a
   expect(bodies).toEqual([false, false, false]);
 });
 
-test.fails('F: what the coordinator is told each turn does not grow with 1,000 threads', () => {
+test('F: what the coordinator is told each turn does not grow with 1,000 threads', () => {
   const threads = Array.from({ length: 1000 }, (_, i) => ({
     id: `thread-task-${String(i)}`, title: `Task ${String(i)}`, brief: 'b', status: 'stopped' as const,
     lastTurn: { outcome: 'stopped' as const, by: 'user' as const, at: 1 }, createdAt: i, updatedAt: i,
   }));
   const text = formatCoordinatorState({ mode: 'coordinator', canUseWorktrees: true, threads, readyToMerge: [] });
-  expect(text.length).toBeLessThan(16_000);
+  expect(text.length).toBeLessThan(4_000);
+  const oneOldThreadLess = formatCoordinatorState({
+    mode: 'coordinator', canUseWorktrees: true, threads: threads.slice(1), readyToMerge: [],
+  });
+  expect(oneOldThreadLess).toBe(text);
 });
 
 test.fails('G: deleting the project does not open a taken back folder to its running threads', async ({ open, model }) => {
@@ -374,7 +383,7 @@ test.fails('R: a call that still waits its turn is refused once the thread is re
   expect(await exists(late)).toBe(false);
 });
 
-test.fails('U: deleting a thread keeps what it used in the total of the project', async ({ open, model }) => {
+test('U: deleting a thread keeps what it used in the total of the project', async ({ open, model }) => {
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });
   engine.lane('Alpha').script(withUsage({ input: 1000, output: 100 }, say('Done.')));
@@ -385,10 +394,14 @@ test.fails('U: deleting a thread keeps what it used in the total of the project'
   const store = engine.get(IProjectStoreService);
   const before = await store.usage(engine.projectId);
   await engine.threads.delete(id);
-  expect((await store.usage(engine.projectId)).total.output).toBe(before.total.output);
+  const after = await store.usage(engine.projectId);
+  expect(after.total.output).toBe(before.total.output);
+  expect(after.roles.map(({ threads, usage }) => [threads, usage.output])).toEqual([[0, 100]]);
+  await engine.restart();
+  expect((await engine.get(IProjectStoreService).usage(engine.projectId)).total.output).toBe(before.total.output);
 });
 
-test.fails('W: quitting right after a thread finished does not lose its report', async ({ open, model }) => {
+test('W: quitting right after a thread finished does not lose its report', async ({ open, model }) => {
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });
   engine.lane('Alpha').script(held('alpha', say('The answer is 42.')));
