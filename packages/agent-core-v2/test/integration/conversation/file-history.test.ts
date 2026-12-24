@@ -237,7 +237,7 @@ it('a working directory keeps the saved copies of its latest 30 sessions', async
   const lists = join(root, 'home', 'file-history');
   const list = await vi.waitFor(async () => {
     const names = await readdir(lists);
-    expect(names).toEqual([expect.stringContaining('wd_work_')]);
+    expect(names).toEqual([expect.stringMatching(/\.wd_work_[0-9a-f]+$/)]);
     return join(lists, names[0]!);
   });
   expect(JSON.parse(await readFile(list, 'utf8'))).toMatchObject({ sessions: [{ id: 'test-session' }] });

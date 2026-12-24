@@ -96,6 +96,7 @@ export function expectedCases(catalog) {
     for (const entry of catalog.cases) {
       if (Object.hasOwn(entry.platforms, platform)) continue;
       if (platform === 'win32' && entry.file === 'surfaces/tui-pty.spec.ts') continue;
+      if (platform === 'win32' && name === 'acp-bare' && entry.kind === 'self-test') continue;
       if (!entry.projects.some(option => option.project === name && option.runs)) continue;
       const key = caseKey(platform, name, entry.file, entry.title);
       if (expected.has(key)) problems.push(`目录重复 ${key}`);

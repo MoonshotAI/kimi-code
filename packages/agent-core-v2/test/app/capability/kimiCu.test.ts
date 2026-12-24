@@ -343,6 +343,23 @@ describe('kimi-cu entry', () => {
     );
   });
 
+  it('requires macOS 14.0 (Darwin 23) or later for Kimi Computer Use on macOS', async () => {
+    const sonoma = createKimiCuEntry(makeCtx({ osRelease: '23.0.0' }));
+    expect(sonoma.supported).toBe(true);
+    expect(sonoma.unsupportedReason).toBeUndefined();
+    expect(createKimiCuEntry(makeCtx({ osRelease: '25.1.0' })).supported).toBe(true);
+
+    const ventura = createKimiCuEntry(makeCtx({ osRelease: '22.6.0' }));
+    expect(ventura.supported).toBe(false);
+    expect(ventura.unsupportedReason).toEqual({ code: 'macos-version', minVersion: '14.0' });
+    await expect(ventura.install(() => {})).rejects.toThrow(/requires macOS 14\.0 or later/);
+
+    expect(createKimiCuEntry(makeCtx({ platform: 'linux' })).unsupportedReason).toEqual({ code: 'macos' });
+    expect(createKimiCuEntry(makeCtx({ platform: 'win32', arch: 'arm64' })).unsupportedReason).toEqual({
+      code: 'windows-x64',
+    });
+  });
+
   it('labels the Windows capability consistently with its installed plugin', () => {
     expect(createKimiCuEntry(makeCtx({ platform: 'win32', arch: 'x64' })).displayName).toBe(
       'Kimi Computer Use for Windows',

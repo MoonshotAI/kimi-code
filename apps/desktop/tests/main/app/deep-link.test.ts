@@ -344,6 +344,80 @@ describe('session deep links', () => {
   });
 });
 
+describe('plugin deep links and OAuth callback redaction', () => {
+  it.each([
+    'kimi-code://plugins/acme-board',
+    'kimi-code://plugins/acme-board/tasks/42',
+    'KIMI-CODE://PLUGINS/canvas-studio/board?tab=overview',
+    'kimi-code://plugins/acme-board/oauth/callback?code=secret_oauth_code_123&state=csrf_token_456',
+  ])('routes %s to openPluginDeepLink and redacts query secrets from logs', (url) => {
+    const show = vi.fn();
+    const auth = vi.fn();
+    const openWorkspace = vi.fn();
+    const openSession = vi.fn();
+    const openPrPreview = vi.fn();
+    const openPlugin = vi.fn();
+
+    expect(isKnownDeepLink(url)).toBe(true);
+    handleDeepLink(url, show, auth, openWorkspace, openSession, openPrPreview, openPlugin);
+
+    expect(show).toHaveBeenCalledOnce();
+    expect(openPlugin).toHaveBeenCalledExactlyOnceWith(url);
+    expect(show.mock.invocationCallOrder[0]).toBeLessThan(openPlugin.mock.invocationCallOrder[0]!);
+    expect(auth).not.toHaveBeenCalled();
+    expect(openWorkspace).not.toHaveBeenCalled();
+    expect(openSession).not.toHaveBeenCalled();
+    expect(openPrPreview).not.toHaveBeenCalled();
+
+    const loggedLines = [
+      ...mocks.log.info.mock.calls.flat(),
+      ...mocks.log.warn.mock.calls.flat(),
+      ...mocks.log.error.mock.calls.flat(),
+    ].join('\n');
+    expect(loggedLines).not.toContain('secret_oauth_code_123');
+    expect(loggedLines).not.toContain('csrf_token_456');
+  });
+
+  it.each([
+    'kimi-code://plugins',
+    'kimi-code://plugins/',
+    'kimi-code://plugins//acme-board',
+    'kimi-code://plugins/../acme-board',
+    'kimi-code://plugins/acme-board/../secret',
+    'kimi-code://plugins/-invalid-start/path',
+    'kimi-code://plugins/acme-board/path#fragment',
+    'kimi-code://user@plugins/acme-board/path',
+    'kimi-code-canary://plugins/acme-board/path',
+  ])('rejects malformed plugin deep link: %s', (url) => {
+    const show = vi.fn();
+    const openPlugin = vi.fn();
+    expect(isKnownDeepLink(url)).toBe(false);
+    handleDeepLink(url, show, vi.fn(), vi.fn(), vi.fn(), vi.fn(), openPlugin);
+    expect(show).not.toHaveBeenCalled();
+    expect(openPlugin).not.toHaveBeenCalled();
+  });
+  it('routes canary plugin deep links on canary builds without cross-routing stable links', () => {
+    mocks.app.isPackaged = true;
+    mocks.app.getVersion.mockReturnValue('1.41.0-canary.1');
+    const show = vi.fn();
+    const openPlugin = vi.fn();
+    const canaryUrl = 'kimi-code-canary://plugins/acme-board/oauth/callback?code=secret_canary_code';
+
+    expect(isKnownDeepLink(canaryUrl)).toBe(true);
+    expect(isKnownDeepLink('kimi-code://plugins/acme-board/oauth/callback')).toBe(false);
+
+    handleDeepLink(canaryUrl, show, vi.fn(), vi.fn(), vi.fn(), vi.fn(), openPlugin);
+    expect(show).toHaveBeenCalledOnce();
+    expect(openPlugin).toHaveBeenCalledExactlyOnceWith(canaryUrl);
+
+    const loggedLines = [
+      ...mocks.log.info.mock.calls.flat(),
+      ...mocks.log.warn.mock.calls.flat(),
+    ].join('\n');
+    expect(loggedLines).not.toContain('secret_canary_code');
+  });
+});
+
 describe('canary PR preview deep links', () => {
   it.each([
     ['kimi-code-canary://pr-preview/6054', 6054],
@@ -434,5 +508,92 @@ describe('canary PR preview deep links', () => {
     } finally {
       process.argv = originalArgv;
     }
+  });
+});
+
+describe('plugin install deep links', () => {
+  it.each([
+    [
+      'kimi-code://plugin-install?source=https%3A%2F%2Fplugins.example.com%2Fboard-1.0.0.zip',
+      '1.41.0',
+      { source: 'https://plugins.example.com/board-1.0.0.zip' },
+    ],
+    [
+      'kimi-code://plugin-install/?source=git%40git.example.com%3Ateam%2Fext.git%23main%3Aplugins%2Fdemo',
+      '1.41.0',
+      { source: 'git@git.example.com:team/ext.git#main:plugins/demo' },
+    ],
+    [
+      'kimi-code-canary://plugin-install?source=https%3A%2F%2Fgit.example.com%2Forg%2Frepo%2F-%2Ftree%2Fmain%2Fplugins%2Fboard',
+      '1.41.0-canary.1',
+      { source: 'https://git.example.com/org/repo/-/tree/main/plugins/board' },
+    ],
+    ['kimi-code://plugin-install?id=official-plugin', '1.41.0', { catalogId: 'official-plugin' }],
+    ['KIMI-CODE://PLUGIN-INSTALL?id=official-plugin', '1.41.0', { catalogId: 'official-plugin' }],
+    ['kimi-code-canary://plugin-install/?id=official.plugin_2', '1.41.0-canary.1', { catalogId: 'official.plugin_2' }],
+  ])('routes %s to openPluginInstall after showing the window', (url, version, request) => {
+    mocks.app.getVersion.mockReturnValue(version);
+    const show = vi.fn();
+    const auth = vi.fn();
+    const openPlugin = vi.fn();
+    const openPluginInstall = vi.fn();
+
+    expect(isKnownDeepLink(url)).toBe(true);
+    handleDeepLink(url, show, auth, vi.fn(), vi.fn(), vi.fn(), openPlugin, openPluginInstall);
+
+    expect(show).toHaveBeenCalledOnce();
+    expect(openPluginInstall).toHaveBeenCalledExactlyOnceWith(request);
+    expect(show.mock.invocationCallOrder[0]).toBeLessThan(openPluginInstall.mock.invocationCallOrder[0]!);
+    expect(openPlugin).not.toHaveBeenCalled();
+    expect(auth).not.toHaveBeenCalled();
+    const loggedLines = mocks.log.info.mock.calls.flat().join('\n');
+    expect(loggedLines).toContain('kimi-desktop] routing plugin install deep link');
+    expect(loggedLines).not.toContain('example.com');
+  });
+
+  it.each([
+    ['local absolute path', 'kimi-code://plugin-install?source=%2Ftmp%2Fevil-plugin'],
+    ['relative path', 'kimi-code://plugin-install?source=.%2Fevil-plugin'],
+    ['home path', 'kimi-code://plugin-install?source=~%2Fevil-plugin'],
+    ['windows drive path', 'kimi-code://plugin-install?source=C%3A%5Cevil%5Cplugin'],
+    ['file URL', 'kimi-code://plugin-install?source=file%3A%2F%2F%2Ftmp%2Fevil.zip'],
+    ['UNC path', `kimi-code://plugin-install?source=${encodeURIComponent('\\\\attacker\\share\\plugin')}`],
+    ['javascript URL', 'kimi-code://plugin-install?source=javascript%3Aalert(1)'],
+    ['data URL', 'kimi-code://plugin-install?source=data%3Atext%2Fplain%2Cx'],
+    ['URL credentials', 'kimi-code://plugin-install?source=https%3A%2F%2Fuser%3Asecret%40plugins.example.com%2Fa.zip'],
+    ['URL without host', 'kimi-code://plugin-install?source=https%3A%2F%2F%2Fa.zip'],
+    ['SSH traversal', 'kimi-code://plugin-install?source=git%40git.example.com%3Ateam%2F..%2F..%2Fetc'],
+    ['SSH with shell characters', 'kimi-code://plugin-install?source=git%40git.example.com%3Ateam%2Fext%3Btouch%20x'],
+    ['leading whitespace', 'kimi-code://plugin-install?source=%20https%3A%2F%2Fplugins.example.com%2Fa.zip'],
+    ['newline', 'kimi-code://plugin-install?source=https%3A%2F%2Fplugins.example.com%2Fa.zip%0Aevil'],
+    ['NUL byte', 'kimi-code://plugin-install?source=https%3A%2F%2Fplugins.example.com%2Fa.zip%00'],
+    ['over-long source', `kimi-code://plugin-install?source=${encodeURIComponent(`https://plugins.example.com/${'a'.repeat(2048)}.zip`)}`],
+    ['both source and id', 'kimi-code://plugin-install?source=https%3A%2F%2Fplugins.example.com%2Fa.zip&id=official-plugin'],
+    ['duplicate source', 'kimi-code://plugin-install?source=https%3A%2F%2Fplugins.example.com%2Fa.zip&source=https%3A%2F%2Fplugins.example.com%2Fb.zip'],
+    ['duplicate id', 'kimi-code://plugin-install?id=a&id=b'],
+    ['unknown extra parameter', 'kimi-code://plugin-install?source=https%3A%2F%2Fplugins.example.com%2Fa.zip&auto=1'],
+    ['unknown parameter only', 'kimi-code://plugin-install?name=Official'],
+    ['empty source', 'kimi-code://plugin-install?source='],
+    ['empty id', 'kimi-code://plugin-install?id='],
+    ['no parameters', 'kimi-code://plugin-install'],
+    ['no parameters with slash', 'kimi-code://plugin-install/'],
+    ['invalid id', 'kimi-code://plugin-install?id=-bad'],
+    ['id traversal', 'kimi-code://plugin-install?id=..%2Fevil'],
+    ['extra path', 'kimi-code://plugin-install/extra?id=official-plugin'],
+    ['fragment', 'kimi-code://plugin-install?id=official-plugin#now'],
+    ['userinfo', 'kimi-code://user@plugin-install?id=official-plugin'],
+    ['canary scheme on stable build', 'kimi-code-canary://plugin-install?id=official-plugin'],
+  ])('rejects %s', (_case, url) => {
+    const show = vi.fn();
+    const openPluginInstall = vi.fn();
+    expect(isKnownDeepLink(url)).toBe(false);
+    handleDeepLink(url, show, vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), openPluginInstall);
+    expect(show).not.toHaveBeenCalled();
+    expect(openPluginInstall).not.toHaveBeenCalled();
+  });
+
+  it('rejects stable plugin install links on canary builds', () => {
+    mocks.app.getVersion.mockReturnValue('1.41.0-canary.1');
+    expect(isKnownDeepLink('kimi-code://plugin-install?id=official-plugin')).toBe(false);
   });
 });

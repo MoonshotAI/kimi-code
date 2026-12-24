@@ -1,4 +1,4 @@
-import { CURSOR_MARKER, ScrollView, Text, TuiAltScreen, VStack } from '@moonshot-ai/pi-tui';
+import { CURSOR_MARKER, ScrollView, Text, TuiAltScreen, TuiDomScreen, VStack } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -9,6 +9,7 @@ import {
 } from '#/tui/components/dialogs/question-dialog';
 import type { PendingQuestion } from '#/tui/reverse-rpc/types';
 import { currentTheme } from '#/tui/theme';
+import { documentTheme } from '#/tui/theme/dom-color';
 
 function strip(text: string): string {
   return text.replaceAll(/\u001B\[[0-9;]*m/g, '');
@@ -208,6 +209,24 @@ describe('QuestionDialogComponent', () => {
     dialog.handleInput('2');
 
     expect(collected).toEqual([[]]);
+  });
+
+  it.each([
+    { way: 'down to Cancel', keys: ['\u001B[B'], answers: [] },
+    { way: 'down to Cancel and up to Submit', keys: ['\u001B[B', '\u001B[A'], answers: ['A'] },
+  ])('review follows the arrows $way before Enter', ({ keys, answers }) => {
+    const { dialog, collected } = makeDialog(
+      makePending([
+        { question: 'Pick one?', multi_select: false, options: [{ label: 'A' }, { label: 'B' }] },
+      ]),
+    );
+
+    dialog.handleInput('1');
+    for (const key of keys) dialog.handleInput(key);
+    expect(collected).toEqual([]);
+
+    dialog.handleInput('\r');
+    expect(collected).toEqual([answers]);
   });
 
   it('single-select Other input is inline and auto-advances after commit', () => {
@@ -619,6 +638,7 @@ describe('QuestionDialogComponent', () => {
     });
     const vt = new VirtualTerminal(90, 22);
     const ui = new TuiAltScreen(vt);
+    if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
     ui.setLayoutRoot(dialog);
     ui.start();
     ui.setFocus(dialog);
@@ -740,6 +760,7 @@ describe('QuestionDialogComponent', () => {
     });
     const vt = new VirtualTerminal(90, 20);
     const ui = new TuiAltScreen(vt);
+    if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
     ui.setLayoutRoot(dialog);
     ui.start();
     ui.setFocus(dialog);
@@ -814,6 +835,7 @@ describe('QuestionDialogComponent', () => {
     });
     const vt = new VirtualTerminal(38, 20);
     const ui = new TuiAltScreen(vt);
+    if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
     ui.setLayoutRoot(dialog);
     ui.start();
     ui.setFocus(dialog);
@@ -882,6 +904,7 @@ describe('QuestionDialogComponent', () => {
     const { dialog } = makeDialog(pending, undefined, { layout: { maxBodyRows: 16 } });
     const vt = new VirtualTerminal(90, 24);
     const ui = new TuiAltScreen(vt);
+    if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
     ui.setLayoutRoot(
       new VStack([
         {

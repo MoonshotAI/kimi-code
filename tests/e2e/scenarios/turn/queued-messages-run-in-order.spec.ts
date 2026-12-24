@@ -4,7 +4,7 @@ import { expect, scenario } from '../../support/scenario';
 
 scenario(
   'runs messages queued during a turn one after another once it ends',
-  { except: { acp: 'ACP has no way to send a message while a turn runs: the editor waits for the session/prompt answer before it sends the next one.' } },
+  { except: { acp: 'ACP has no way to queue a message for the next turn while one runs' } },
   async ({ product, model }) => {
     const prompt = 'Draft the release notes.';
     const first = 'Also list the breaking changes.';

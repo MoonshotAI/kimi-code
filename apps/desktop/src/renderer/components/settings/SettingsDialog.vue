@@ -1,42 +1,41 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { useKimiWebClient } from '../../client/client';
 import type { AppSession } from '../../api/types';
 import { serverEndpointLabel } from '../../api/config';
-import { useDialogFocus } from '@moonshot-ai/app-components';
-import { useConfirmDialog, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useDialogFocus } from '../../features';
+import { useConfirmDialog, useWorkspaceViews } from '../../client/composables';
 import LanguageSwitcher from './LanguageSwitcher.vue';
-import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, useSettingsSubpage } from '@moonshot-ai/app-components';
-import type { FontTarget } from '@moonshot-ai/app-core/composables';
+import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, useSettingsSubpage } from '../../features';
+import type { FontTarget } from '../../core/composables';
 import ShortcutsPanel from './ShortcutsPanel.vue';
 import type { ShortcutActionId } from '../../../shared/action-ids';
-import { usePlugins } from '@moonshot-ai/app-client/composables';
-import { PluginsPanel, ProvidersPanel, HostsPanel, WorktreesPanel } from '@moonshot-ai/app-components';
+import { ProvidersPanel, HostsPanel, WorktreesPanel } from '../../features';
 import { canOpenInNative, listNativeOpenInApps, openInAppIcon, openTextFileInNative } from '../../lib/nativeOpenIn';
 import { canPickWorkspaceDirectory, pickNativeFile } from '../../lib/nativeWorkspacePicker';
-import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/app-components';
+import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '../../features';
 import { canSetDockIconChoice, useDockIconChoice, type DockIconChoice } from '../../lib/dockIconChoice';
 import {
   groupModelsByProvider,
   logWarn,
   nativePath,
   workspaceRootKey,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { track } from '../../lib/track';
 import DockIconPicker from './DockIconPicker.vue';
 import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
-import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '@moonshot-ai/app-core/lib';
-import { useContextInspector, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import { configStore, hostsStore, workspacesStore, modelsStore } from '@moonshot-ai/app-client/stores';
-import { runningSendModeOptions, useActivityRunFolding, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
+import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '../../core/lib';
+import { useContextInspector, useSessionMentions, useSidebarTabs } from '../../core/composables';
+import { configStore, hostsStore, workspacesStore, modelsStore } from '../../client/stores';
+import { runningSendModeOptions, useActivityRunFolding, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '../../client';
 import { useVibrancy } from '../../composables/useVibrancy';
 import { usePreventSystemSleep } from '../../composables/usePreventSystemSleep';
 import { useTerminalScreenReader } from '../../composables/useTerminalScreenReader';
 import { isSleepPreventionMode } from '../../../shared/prevent-sleep';
-import { debugModeLockSource, downloadTraceLog, isDebugModeEnabled, setDebugModeEnabled } from '@moonshot-ai/app-client/trace';
-import { useAccount, useDebugContextOverlay, useUpdateStatus, type UpdateCheckResult } from '@moonshot-ai/app-client/composables';
-import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
+import { debugModeLockSource, downloadTraceLog, isDebugModeEnabled, setDebugModeEnabled } from '../../client/lib/trace';
+import { useAccount, useDebugContextOverlay, usePlugins, useUpdateStatus, type UpdateCheckResult } from '../../client/composables';
+import type { ColorScheme, FontScale } from '../../client/client';
 import type {
   AppConfig,
   AppConfigPatch,
@@ -49,8 +48,8 @@ import PlanUsageCard from './PlanUsageCard.vue';
 import QuotaResetCardsSection from './QuotaResetCardsSection.vue';
 import QuotaResetHistoryPage from './QuotaResetHistoryPage.vue';
 import { useQuotaResetCards } from '../../composables/useQuotaResetCards';
-import { PlanUpgradeCard, SecondaryModelSettings } from '@moonshot-ai/app-components';
-import { Avatar, Badge, Button, Dialog, Icon, IconButton, SegmentedControl, Select, Switch, Tooltip } from '@moonshot-ai/app-ui';
+import { PlanUpgradeCard, SecondaryModelSettings } from '../../features';
+import { Avatar, Badge, Button, Dialog, Icon, IconButton, SegmentedControl, Select, Switch, Tooltip } from '../../ui';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
 import {
   visibleSettingsTabs,
@@ -131,13 +130,6 @@ const notifyUserEnabled = computed(
 const notifyUserLockedByEnv = computed(() => notifyUserFeature.value?.source === 'env');
 const notifyUserLocked = computed(() => notifyUserLockedByEnv.value || labProfilePending.value);
 
-const readMediaMergedFeature = computed(() => findExperimentalFeature('read_media_merged'));
-const readMediaMergedToggleEnabled = computed(
-  () => readMediaMergedFeature.value?.enabled ?? configStore().experimentalFlags['read_media_merged'] === true,
-);
-const readMediaMergedLockedByEnv = computed(() => readMediaMergedFeature.value?.source === 'env');
-const readMediaMergedLocked = computed(() => readMediaMergedLockedByEnv.value || labProfilePending.value);
-
 const sessionMentionsFeature = computed(() => findExperimentalFeature('session_mentions'));
 const sessionMentionsToggleEnabled = computed(
   () => sessionMentionsFeature.value?.enabled ?? sessionMentions.value,
@@ -164,6 +156,13 @@ const towerToggleEnabled = computed(
 );
 const towerLockedByEnv = computed(() => towerFeature.value?.source === 'env');
 const towerLocked = computed(() => towerLockedByEnv.value || labProfilePending.value);
+
+const uiPluginsFeature = computed(() => findExperimentalFeature('ui_plugins'));
+const uiPluginsToggleEnabled = computed(
+  () => uiPluginsFeature.value?.enabled ?? configStore().experimentalFlags['ui_plugins'] === true,
+);
+const uiPluginsLockedByEnv = computed(() => uiPluginsFeature.value?.source === 'env');
+const uiPluginsLocked = computed(() => uiPluginsLockedByEnv.value || labProfilePending.value);
 
 const autoReviewFeature = computed(() => findExperimentalFeature('auto_review'));
 const autoReviewToggleEnabled = computed(
@@ -205,12 +204,6 @@ async function onNotifyUserChange(on: boolean): Promise<void> {
   }
 }
 
-async function onReadMediaMergedChange(on: boolean): Promise<void> {
-  if (await configStore().setExperimentalFlag('read_media_merged', on)) {
-    track('settings_changed', { key: 'read-media-merged', value: on ? 'on' : 'off', source_panel: 'settings' });
-  }
-}
-
 async function onSessionMentionsChange(on: boolean): Promise<void> {
   if (await configStore().setExperimentalFlag('session_mentions', on)) {
     track('settings_changed', { key: 'session-mentions', value: on ? 'on' : 'off', source_panel: 'settings' });
@@ -226,6 +219,13 @@ async function onSidebarTabsChange(on: boolean): Promise<void> {
 async function onTowerChange(on: boolean): Promise<void> {
   if (await configStore().setExperimentalFlag('tower', on)) {
     track('settings_changed', { key: 'tower', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
+}
+
+async function onUiPluginsChange(on: boolean): Promise<void> {
+  if (await configStore().setExperimentalFlag('ui_plugins', on)) {
+    track('settings_changed', { key: 'ui-plugins', value: on ? 'on' : 'off', source_panel: 'settings' });
+    void usePlugins().refresh(true);
   }
 }
 
@@ -373,6 +373,7 @@ const emit = defineEmits<{
   updateConfig: [patch: AppConfigPatch];
   openBrowserUrl: [url: string];
   createProject: [hostId: string];
+  openExtensions: [];
   close: [];
 }>();
 
@@ -454,18 +455,8 @@ function onBodyScroll(): void {
   }, 900);
 }
 
-const { state: pluginsState, probeSupport: probePluginSupport } = usePlugins();
 const remoteControl = useRemoteControl();
-onMounted(() => {
-  void probePluginSupport();
-});
-const visibleTabs = computed(() => visibleSettingsTabs(desktopBridge, pluginsState.unsupported));
-watch(
-  () => pluginsState.unsupported,
-  (unsupported) => {
-    if (unsupported && activeTab.value === 'plugins') activeTab.value = 'general';
-  },
-);
+const visibleTabs = computed(() => visibleSettingsTabs(desktopBridge));
 
 const USER_AGREEMENT_URL = 'https://www.kimi.com/user/agreement/modelUse?version=v2';
 const PRIVACY_POLICY_URL = 'https://www.kimi.com/user/agreement/userPrivacy?version=v2';
@@ -710,6 +701,12 @@ async function requestClose(): Promise<void> {
   emit('close');
 }
 
+async function openExtensionsInMainWindow(): Promise<void> {
+  if (!(await confirmDiscard())) return;
+  track('extension_manage_viewed', { source: 'settings' });
+  emit('openExtensions');
+}
+
 const bodyRef = ref<HTMLElement | null>(null);
 const settingsSubpage = useSettingsSubpage<FontTarget | 'quotaResetHistory'>(() => bodyRef.value);
 const fontPageTarget = computed<FontTarget | null>(() =>
@@ -862,19 +859,38 @@ defineExpose({ confirmDiscard });
           <h2 class="settings-dialog-title">{{ t('settings.title') }}</h2>
         </header>
         <div class="settings-tab-list">
-          <button
-            v-for="tb in visibleTabs"
-            :key="tb.id"
-            type="button"
-            class="tab"
-            role="tab"
-            :aria-selected="activeTab === tb.id"
-            :class="{ on: activeTab === tb.id }"
-            @click="setTab(tb.id)"
-          >
-            <Icon :name="tb.icon" size="md" />
-            <span>{{ t(tb.labelKey) }}</span>
-          </button>
+          <template v-for="tb in visibleTabs" :key="tb.id">
+            <button
+              type="button"
+              class="tab"
+              role="tab"
+              :aria-selected="activeTab === tb.id"
+              :class="{ on: activeTab === tb.id }"
+              @click="setTab(tb.id)"
+            >
+              <Icon :name="tb.icon" size="md" />
+              <span>{{ t(tb.labelKey) }}</span>
+            </button>
+            <div
+              v-if="tb.id === 'worktrees'"
+              class="tab tab--external"
+              data-settings-link="extensions"
+              @click="openExtensionsInMainWindow"
+            >
+              <Icon name="plugin" size="md" />
+              <span>{{ t('settings.tabs.extensions') }}</span>
+              <IconButton
+                size="sm"
+                class="tab__external-btn"
+                :label="t('settings.openExtensionsInMainWindow')"
+                :tooltip="t('settings.openExtensionsInMainWindow')"
+                tooltip-arrow
+                @click.stop="openExtensionsInMainWindow"
+              >
+                <Icon name="arrow-up-right" size="sm" />
+              </IconButton>
+            </div>
+          </template>
         </div>
       </nav>
 
@@ -1511,21 +1527,6 @@ defineExpose({ confirmDiscard });
             </label>
             <label class="row">
               <span class="rlabel">
-                {{ t('settings.lab.readMediaMerged') }}
-                <span class="hint">{{ t('settings.lab.readMediaMergedHint') }}</span>
-                <span v-if="readMediaMergedLockedByEnv && readMediaMergedFeature" class="hint">
-                  {{ t('settings.lab.lockedByEnv', { env: readMediaMergedFeature.env }) }}
-                </span>
-              </span>
-              <Switch
-                :model-value="readMediaMergedToggleEnabled"
-                :disabled="readMediaMergedLocked"
-                :label="t('settings.lab.readMediaMerged')"
-                @update:model-value="onReadMediaMergedChange"
-              />
-            </label>
-            <label class="row">
-              <span class="rlabel">
                 {{ t('settings.lab.sessionMentions') }}
                 <span class="hint">{{ t('settings.lab.sessionMentionsHint') }}</span>
                 <span v-if="sessionMentionsLockedByEnv && sessionMentionsFeature" class="hint">
@@ -1567,6 +1568,22 @@ defineExpose({ confirmDiscard });
                 :disabled="towerLocked"
                 :label="t('settings.lab.tower')"
                 @update:model-value="onTowerChange"
+              />
+            </label>
+            <label class="row">
+              <span class="rlabel">
+                {{ t('settings.lab.uiPlugins') }}
+                <span class="hint">{{ t('settings.lab.uiPluginsHint') }}</span>
+                <span v-if="uiPluginsLockedByEnv && uiPluginsFeature" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: uiPluginsFeature.env }) }}
+                </span>
+              </span>
+              <Switch
+                :model-value="uiPluginsToggleEnabled"
+                :disabled="uiPluginsLocked"
+                :label="t('settings.lab.uiPlugins')"
+                data-testid="settings-lab-ui-plugins-switch"
+                @update:model-value="onUiPluginsChange"
               />
             </label>
             <label class="row">
@@ -1663,10 +1680,6 @@ defineExpose({ confirmDiscard });
           <ProvidersPanel @login="emit('login')" />
         </section>
 
-        <section v-if="activeTab === 'plugins'" class="panel">
-          <PluginsPanel />
-        </section>
-
         <section v-if="activeTab === 'worktrees'" class="panel">
           <WorktreesPanel @open-session="openWorktreeSession" />
         </section>
@@ -1686,7 +1699,7 @@ defineExpose({ confirmDiscard });
   </Dialog>
 </template>
 
-<style scoped src="@moonshot-ai/app-components/settings-common.css"></style>
+<style scoped src="../../features/settings/settings-common.css"></style>
 
 <style scoped>
 .settings-group > .row.debug-context-row {
@@ -1763,6 +1776,8 @@ defineExpose({ confirmDiscard });
 .tab:hover { background: var(--color-hover); color: var(--color-text-strong); }
 .tab.on { background: var(--color-hover); color: var(--color-text); }
 .tab:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
+.tab--external { padding-block: 5px; }
+.tab__external-btn { margin-left: auto; }
 
 .body { display: flex; flex-direction: column; overflow-y: auto; scrollbar-gutter: stable; padding: var(--space-2) 32px var(--space-5); flex: 1; min-width: 0; }
 .body::-webkit-scrollbar { width: 4px; }

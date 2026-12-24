@@ -184,6 +184,22 @@ describe('init in a non-git directory', () => {
     }
   });
 
+  it('starts for a user who has not told git a name and an email yet', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tower-store-nogit-identity-'));
+    onTestFinished(() => rm(dir, { recursive: true, force: true }));
+    const config = join(repo, 'no-identity.gitconfig');
+    await writeFile(config, '[user]\n\tuseConfigOnly = true\n');
+    vi.stubEnv('GIT_CONFIG_GLOBAL', config);
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    for (const name of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'EMAIL']) vi.stubEnv(name, undefined);
+    onTestFinished(() => { vi.unstubAllEnvs(); });
+
+    await expect(new TowerStore(dir).init('session-a')).resolves.toMatchObject({ created: true });
+
+    expect(await git(dir, 'log', '-1', '--format=%an <%ae>')).toBe('Kimi Tower <kimi-tower@localhost>');
+    await expect(git(dir, 'config', '--local', 'user.name')).rejects.toMatchObject({ code: 1 });
+  });
+
   it('snapshots the existing files of a non-empty directory onto the requested base', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'tower-store-nogit-dirty-'));
     try {
@@ -511,6 +527,17 @@ describe('state loss degradation', () => {
 
     expect((await store.load()).recoveredAt).toBe(state.recoveredAt);
     expect((await store.loadOrRecover()).recoveredAt).toBe(state.recoveredAt);
+  });
+
+  it('does not recover from a detached HEAD, which has no branch to take as the base', async () => {
+    await store.init('session-a');
+    await rm(join(repo, '.tower/comms'), { recursive: true });
+    await git(repo, 'checkout', '--detach', 'HEAD');
+
+    await expect(store.loadOrRecover()).rejects.toThrow('detached HEAD');
+
+    await git(repo, 'checkout', 'main');
+    await expect(store.loadOrRecover()).resolves.toMatchObject({ base: 'main' });
   });
 
   it('recovers exactly once under concurrent loadOrRecover calls', async () => {
@@ -863,6 +890,10 @@ describe('plan', () => {
     );
     expect(missionFile).toContain("## Context — the user's own words, verbatim");
     expect(missionFile).toContain('Make it fast, not fancy. The CLI must stay a single binary.');
+  });
+
+  it('rejects a plan without missions', async () => {
+    await expect(store.plan([])).rejects.toThrow('needs at least one mission');
   });
 
   it('records no context and renders no Context section when the plan omits it', async () => {
@@ -1458,6 +1489,31 @@ describe('merge gate', () => {
     await expect(store.submitReview('rev', { ...input, target: 'feat/other' })).rejects.toThrow(
       /not an assigned reviewer/,
     );
+  });
+
+  it('refuses to merge a branch that no mission owns', async () => {
+    await git(repo, 'branch', 'feat/unknown');
+
+    await expect(store.merge('feat/unknown')).rejects.toThrow('no tower mission owns branch "feat/unknown"');
+  });
+
+  it.each([
+    { field: 'status', value: 'done', reason: 'review status must be clean | p1-Nitems | p2-Nitems, got "done"' },
+    { field: 'status', value: 'p3-2items', reason: 'review status must be clean' },
+    { field: 'merge', value: 'yes', reason: 'review merge verdict must be merge | fix-then-merge | hold, got "yes"' },
+  ])('tells a reviewer which $field it accepts instead of "$value", and stores no review', async ({ field, value, reason }) => {
+    const mission = await setupMission({ title: 'feature x', scope: 'src/x/**', file: 'src/x/x.ts', content: 'x\n' });
+    await store.registerAgent(rosterEntry({ name: 'rev', kind: 'reviewer', reviewTarget: mission.branch }));
+
+    await expect(store.submitReview('rev', {
+      target: mission.branch,
+      status: 'clean',
+      merge: 'merge',
+      findings: 'none',
+      decision: 'ok',
+      [field]: value,
+    })).rejects.toThrow(reason);
+    await expect(store.merge(mission.branch)).rejects.toThrow(/review/);
   });
 
   it('refuses to merge while dependency missions are unmerged', async () => {
@@ -2603,6 +2659,37 @@ describe('rebaseMission', () => {
       content: 'x\n',
     });
     await expect(store.rebaseMission('w1', mission.id)).rejects.toThrow(/only the tower/);
+  });
+
+  it('says why a mission cannot be rebased', async () => {
+    await expect(store.rebaseMission('tower', 'M9')).rejects.toThrow('unknown mission "M9"');
+
+    const [planned, survey] = await store.plan([
+      { title: 'planned', scope: ['src/planned/**'] },
+      { title: 'look around', scope: ['src/**'], kind: 'survey' },
+    ]);
+    await expect(store.rebaseMission('tower', planned!.id)).rejects.toThrow(`has no branch "${planned!.branch}" yet`);
+    await expect(store.rebaseMission('tower', survey!.id)).rejects.toThrow('is a read-only survey');
+
+    await git(repo, 'branch', planned!.branch);
+    await expect(store.rebaseMission('tower', planned!.id)).rejects.toThrow('has no registered worktree');
+
+    await store.updateMission('tower', planned!.id, { status: 'abandoned' });
+    await expect(store.rebaseMission('tower', planned!.id)).rejects.toThrow('is abandoned — only open missions rebase');
+  });
+
+  it('does not touch a worktree in which the user already started a rebase', async () => {
+    const mission = await setupMission({ title: 'feature x', scope: 'src/x/**', file: 'src/x/x.ts', content: 'x\n' });
+    await commitFile(repo, 'docs/readme.md', 'docs\n', 'base moves on');
+    const worktree = worktreeOf(mission);
+    await execFileAsync('git', ['rebase', '-i', 'main'], { cwd: worktree, env: { ...process.env, GIT_SEQUENCE_EDITOR: 'printf "break\\n" >' } });
+    const stoppedAt = await git(worktree, 'rev-parse', 'HEAD');
+
+    await expect(store.rebaseMission('tower', mission.id)).rejects.toThrow('already has a rebase in progress');
+    expect(await git(worktree, 'rev-parse', 'HEAD')).toBe(stoppedAt);
+
+    await git(worktree, 'rebase', '--abort');
+    await expect(store.rebaseMission('tower', mission.id)).resolves.toMatchObject({ status: 'rebased' });
   });
 
   it('reports up-to-date when the branch already contains the base tip', async () => {
