@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
 
 import { SELF_TESTS_LEFT_OUT } from './main-history.mjs';
 import { errorsIn, failedCases, failedJobs, report, surfacesOf, WATCHED } from './main-status.mjs';
@@ -37,7 +38,7 @@ function world(watched = WATCHED.E2E, { details = async () => [], commits = asyn
   const compared = [];
   let state;
   const visit = async (runs, options = {}) => {
-    const listed = run => ({ id: run.id, attempt: run.attempts.length, event: 'push', sha: run.sha, url: run.url, createdAt: run.createdAt, completed: run.unfinished !== true });
+    const listed = run => ({ id: run.id, attempt: run.attempts.length, event: 'push', sha: run.sha, url: run.url, createdAt: run.createdAt, completed: run.unfinished !== true, conclusion: run.conclusion });
     const outcome = await report({
       watched,
       github: {
@@ -316,4 +317,116 @@ await test('watches both workflows by their names, may rerun jobs, and keeps eac
   }
   assert.match(read('e2e.yml'), /\n {2}build:\n {4}name: Build \(optional\)\n/);
   assert.equal(read('e2e.yml').match(/if: .*github\.event_name == 'push' && failure\(\).*\n.*\n {8}with:\n {10}name: e2e-results-/g)?.length, 4);
+});
+
+function concurrencyOf(eventName, { sha = 'abc', runId = 1, number, action, label, notifyRunId = '', branch = 'main', notify = false } = {}) {
+  const text = readFileSync(new URL('../.github/workflows/e2e.yml', import.meta.url), 'utf8');
+  const block = /\nconcurrency:\n {2}group: (.+)\n {2}cancel-in-progress: (.+)\n/.exec(text);
+  assert.ok(block);
+  const github = {
+    event_name: eventName,
+    ref: number === undefined ? `refs/heads/${branch}` : `refs/pull/${number}/merge`,
+    sha,
+    run_id: runId,
+    event: { action, label: label === undefined ? undefined : { name: label }, pull_request: number === undefined ? undefined : { number } },
+  };
+  const inputs = { notify_run_id: notifyRunId, notify };
+  const evaluate = expression => runInNewContext(expression.replaceAll(/\b(github|inputs)((?:\.\w+)+)/g, (_, root, path) => `${root}${path.replaceAll('.', '?.')}`), { github, inputs });
+  const group = block[1].replaceAll(/\$\{\{(.+?)\}\}/g, (_, expression) => evaluate(expression.trim()));
+  const cancels = evaluate(/^\$\{\{(.+)\}\}$/.exec(block[2])[1].trim());
+  return { group, cancels };
+}
+
+await test('shares one main push group that cancels superseded pushes and leaves other runs and pull request labels isolated', () => {
+  const pushA = concurrencyOf('push', { sha: 'aaa', runId: 101 });
+  const pushB = concurrencyOf('push', { sha: 'bbb', runId: 102 });
+  assert.deepEqual([pushA.group, pushA.cancels, pushB.group, pushB.cancels], ['e2e-refs/heads/main-', true, 'e2e-refs/heads/main-', true]);
+
+  const nightly = concurrencyOf('schedule', { sha: 'aaa', runId: 201 });
+  assert.equal(nightly.cancels, false);
+  assert.notEqual(nightly.group, pushA.group);
+
+  const manual = concurrencyOf('workflow_dispatch', { sha: 'aaa', runId: 301 });
+  const manualOther = concurrencyOf('workflow_dispatch', { sha: 'bbb', runId: 302 });
+  const card = concurrencyOf('workflow_dispatch', { sha: 'aaa', runId: 401, notifyRunId: '201' });
+  assert.deepEqual([manual.cancels, manualOther.cancels, card.cancels], [false, false, false]);
+  for (const run of [manual, manualOther, card]) assert.notEqual(run.group, pushA.group);
+  assert.equal(new Set([nightly.group, manual.group, manualOther.group, card.group]).size, 4);
+
+  const sync = concurrencyOf('pull_request', { number: 7, action: 'synchronize', runId: 501 });
+  const closed = concurrencyOf('pull_request', { number: 7, action: 'closed', runId: 502 });
+  const labeled = concurrencyOf('pull_request', { number: 7, action: 'labeled', label: 'e2e', runId: 503 });
+  for (const run of [sync, closed, labeled]) {
+    assert.equal(run.cancels, true);
+    assert.equal(run.group, sync.group);
+  }
+  const docsLabel = concurrencyOf('pull_request', { number: 7, action: 'labeled', label: 'docs', runId: 504 });
+  assert.notEqual(docsLabel.group, sync.group);
+  assert.notEqual(docsLabel.group, pushA.group);
+});
+
+await test('a manual run cancels the older manual run on its own branch only, and never a run that reports to Feishu', () => {
+  const manual = options => concurrencyOf('workflow_dispatch', { branch: 'fix/a', ...options });
+  const older = manual({ runId: 1 });
+  const newer = manual({ sha: 'new', runId: 2 });
+  assert.deepEqual([newer.group, newer.cancels], [older.group, true]);
+  const others = [manual({ branch: 'fix/b', runId: 3 }), manual({ notify: true, runId: 4 }), manual({ notifyRunId: '9', runId: 5 }), concurrencyOf('workflow_dispatch', { runId: 6 }), concurrencyOf('push'), concurrencyOf('pull_request', { number: 7, action: 'synchronize' })];
+  assert.equal(new Set([older, ...others].map(run => run.group)).size, others.length + 1);
+  assert.deepEqual([others[1].cancels, others[2].cancels], [false, false]);
+});
+
+await test('ignores runs cancelled by a newer push instead of rerunning or reporting them', async () => {
+  const { visit, reruns, titles } = world();
+  const outcome = await visit([
+    { ...push(1, { [ACP]: 'success' }), conclusion: 'success' },
+    { ...push(2, { [BUILD]: 'success', [ACP]: 'cancelled' }), conclusion: 'cancelled' },
+    { ...push(3, { [ACP]: 'cancelled' }), conclusion: 'cancelled' },
+    running(4),
+  ]);
+  assert.deepEqual([reruns, titles(), outcome.suspects, outcome.broken, outcome.state.red], [[], [], [], [], {}]);
+});
+
+await test('keeps red history continuous across a superseded cancellation without counting it as a failed push', async () => {
+  const { visit, posted, titles } = world();
+  await visit([
+    { ...push(1, { [ACP]: 'failure' }), conclusion: 'failure' },
+    { ...push(2, { [ACP]: 'cancelled' }), conclusion: 'cancelled' },
+    { ...push(3, { [ACP]: 'failure' }), conclusion: 'failure' },
+  ]);
+  assert.deepEqual(titles(), ['主线 E2E 没通过 · ACP']);
+  assert.match(textOf(posted[0]), /ACP：连续 2 次合入都没通过（失败）/);
+});
+
+await test('still judges the latest push cancellation and non-cancelled failures as red', async () => {
+  const cancelled = world();
+  await cancelled.visit([
+    { ...push(1, { [ACP]: 'cancelled' }), conclusion: 'cancelled' },
+    { ...push(2, { [ACP]: 'cancelled' }), conclusion: 'cancelled' },
+  ]);
+  assert.deepEqual([cancelled.reruns, cancelled.titles()], [[2], []]);
+
+  const failures = world();
+  await failures.visit([
+    { ...push(1, { [ACP]: 'failure' }), conclusion: 'failure' },
+    { ...push(2, { [ACP]: 'failure' }), conclusion: 'failure' },
+    { ...push(3, { [ACP]: 'failure' }), conclusion: 'failure' },
+  ]);
+  assert.deepEqual(failures.titles(), ['主线 E2E 没通过 · ACP']);
+  assert.match(textOf(failures.posted[0]), /连续 3 次合入都没通过/);
+});
+
+await test('ignores a superseded cancelled trigger run even when the recent run list omits it', async () => {
+  const context = world();
+  const earlier = push(1, {});
+  const triggerRun = { ...push(2, { [ACP]: 'cancelled' }), conclusion: 'cancelled' };
+  const newer = push(3, {});
+  const all = [earlier, triggerRun, newer];
+  const outcome = await context.visit([earlier, newer], {
+    report: { trigger: { id: '2', attempt: 1 } },
+    github: {
+      run: async () => ({ id: 2, run_attempt: 1, status: 'completed', conclusion: 'cancelled', head_sha: triggerRun.sha, html_url: triggerRun.url, event: 'push', created_at: triggerRun.createdAt }),
+      jobs: async (id, attempt) => all.find(run => run.id === id).attempts[attempt - 1],
+    },
+  });
+  assert.deepEqual([context.reruns, outcome.suspects, outcome.broken], [[], [], []]);
 });

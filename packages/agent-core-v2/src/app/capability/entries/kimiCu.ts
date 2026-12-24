@@ -3,7 +3,7 @@ import { access, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { kimiCdnContentUrl } from '@moonshot-ai/kimi-code-account';
+import { kimiCdnContentUrl } from '#/features/serviceRegion/profile';
 
 import { Error2 } from '#/errors';
 import { installResolvedMarketplacePlugin } from '#/features/plugin/app/pluginService';

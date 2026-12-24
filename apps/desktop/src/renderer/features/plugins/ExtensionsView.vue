@@ -15,7 +15,6 @@ import {
   pluginTargetId,
   trackExtensionManageCustomAddView,
   trackExtensionManageDetailViewed,
-  isItemConfigError,
   skillEntryKey,
   usePluginCapabilityGuides,
   usePluginDetails,
@@ -31,7 +30,9 @@ import {
   useMcpPanelActions,
   useMcpAuthorization,
   useSectionExpansion,
+  clearMarketplaceFocus,
   clearPluginsInstalledListFocus,
+  getRequestedMarketplaceFocus,
   getRequestedPluginDetailsFocus,
   getRequestedPluginsInstalledListFocus,
   requestPluginDetailsFocus,
@@ -212,6 +213,21 @@ function openPluginById(pluginId: string): void {
 
 const requestedDetailsId = getRequestedPluginDetailsFocus();
 const requestedInstalledList = getRequestedPluginsInstalledListFocus();
+const requestedMarketplace = getRequestedMarketplaceFocus();
+
+watch(
+  requestedMarketplace,
+  (wantMarketplace) => {
+    if (!wantMarketplace) return;
+    clearMarketplaceFocus();
+    addPluginOpen.value = false;
+    closeMcpDialog();
+    clearDetails();
+    selectedSkillKey.value = null;
+    selectTopTab('marketplace');
+  },
+  { immediate: true },
+);
 
 watch(
   requestedInstalledList,
@@ -320,9 +336,10 @@ const pluginListLoaded = computed(() => {
   if (isCustomMarketplaceTab(topTab.value)) return state.customMarketplacesLoaded ?? state.loaded;
   return state.loaded;
 });
-const pluginListErrorMode = computed<'copy' | 'plain' | 'raw'>(() => {
-  if (topTab.value !== 'marketplace') return isItemConfigError(state.error) ? 'raw' : 'plain';
-  return marketplaceCatalogUnavailable.value ? 'plain' : 'copy';
+const pluginListErrorMode = computed<'plain' | 'raw'>(() => {
+  if (topTab.value !== 'marketplace') return state.errorKind === 'network' ? 'plain' : 'raw';
+  if (marketplaceCatalogUnavailable.value) return 'plain';
+  return state.catalogErrorKind === 'network' ? 'plain' : 'raw';
 });
 const pluginListError = computed(() => {
   if (isCustomMarketplaceTab(topTab.value)) return null;
@@ -592,6 +609,7 @@ function onPluginInstalledInView(row: PluginViewModel): void {
             :loading="skills.loading.value"
             :loaded="skills.loaded.value"
             :error="skills.error.value"
+            :error-kind="skills.errorKind.value"
             :busy="skills.busy"
             :custom-title="skillsProjectName"
             :project-name-of="(id) => (id !== undefined ? projectNameById.get(id) : undefined)"
@@ -611,6 +629,7 @@ function onPluginInstalledInView(row: PluginViewModel): void {
             :loading="mcp.loading.value"
             :loaded="mcp.loaded.value"
             :error="mcp.error.value"
+            :error-kind="mcp.errorKind.value"
             :busy="mcp.busy"
             :project-id="mcpProjectId"
             :project-name-of="(id) => (id !== undefined ? projectNameById.get(id) : undefined)"

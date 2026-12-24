@@ -10,6 +10,7 @@ export const createSessionOptionsSchema = z.object({
   workDir: z.string(),
   additionalDirs: z.array(z.string()).optional(),
   environmentId: z.string().optional(),
+  mainAgentBinding: z.object({ profile: z.string() }).optional(),
   mcpServers: z.record(z.string(), mcpServerConfigSchema).optional(),
 });
 

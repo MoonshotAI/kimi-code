@@ -60,23 +60,40 @@ export function useOptimisticPrompts() {
     }
   }
 
-  function pendingTranscriptOptimisticMessages(sid: string): AppMessage[] {
+  function pendingOptimisticMessages(sid: string): { transcript: AppMessage[]; queue: AppMessage[] } {
     const unechoed = unechoedOptimisticMessages(sid);
-    if (unechoed.length === 0) return unechoed;
+    const transcript: AppMessage[] = [];
+    const queue: AppMessage[] = [];
+    if (unechoed.length === 0) return { transcript, queue };
     const listed = new Set((promptStore().queueBySession[sid] ?? []).map((input) => input.promptId));
     const latestByPromptId = new Map<string, number>();
     unechoed.forEach((message, index) => {
       const promptId = promptIdOf(message);
       if (promptId !== undefined) latestByPromptId.set(promptId, index);
     });
-    return unechoed.filter((message, index) => {
+    unechoed.forEach((message, index) => {
       const promptId = promptIdOf(message);
-      if (promptId === undefined) return true;
-      if (latestByPromptId.get(promptId) !== index) return false;
-      if (listed.has(promptId)) return message.metadata?.['kimiWeb.steered'] === true;
-      if (isAwaitingServerQueue(message)) return isShownWhileAwaitingQueue(message);
-      return true;
+      if (promptId === undefined) {
+        transcript.push(message);
+        return;
+      }
+      if (latestByPromptId.get(promptId) !== index) return;
+      if (listed.has(promptId)) {
+        if (message.metadata?.['kimiWeb.steered'] === true) transcript.push(message);
+        return;
+      }
+      if (isAwaitingServerQueue(message) && !isShownWhileAwaitingQueue(message)) queue.push(message);
+      else transcript.push(message);
     });
+    return { transcript, queue };
+  }
+
+  function pendingTranscriptOptimisticMessages(sid: string): AppMessage[] {
+    return pendingOptimisticMessages(sid).transcript;
+  }
+
+  function pendingQueueOptimisticMessages(sid: string): AppMessage[] {
+    return pendingOptimisticMessages(sid).queue;
   }
 
   function noteAgentRunStarted(sid: string): void {
@@ -177,6 +194,7 @@ export function useOptimisticPrompts() {
     unechoedOptimisticMessages,
     pruneEchoedPrompts,
     pendingTranscriptOptimisticMessages,
+    pendingQueueOptimisticMessages,
     noteAgentRunStarted,
     noteDequeuedPromptsRunning,
     noteAgentRunRecorded,

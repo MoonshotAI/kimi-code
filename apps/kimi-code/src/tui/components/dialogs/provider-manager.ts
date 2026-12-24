@@ -1,5 +1,8 @@
 import type { ProviderConfig } from '@moonshot-ai/kimi-code-sdk';
-import { getOpenPlatformById, isOpenPlatformId } from '@moonshot-ai/kimi-code-account';
+import {
+  getOpenPlatformById,
+  isOpenPlatformId,
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/open-platform';
 import {
   Key,
   matchesKey,

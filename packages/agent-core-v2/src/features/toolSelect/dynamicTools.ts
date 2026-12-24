@@ -48,6 +48,7 @@ function announcementDisclosure(
 
 export function shapeUnsupportedDynamicToolContext(
   history: readonly ContextMessage[],
+  requestTools: ReadonlySet<string>,
 ): readonly ContextMessage[] {
   const hiddenCallIds = new Set<string>();
   for (const message of history) {
@@ -75,7 +76,7 @@ export function shapeUnsupportedDynamicToolContext(
         ? disclosure.removed.map((tool) => tool.name)
         : matchToolNameBlocks(text, TOOLS_REMOVED_BLOCK);
       const content: ContextMessage['content'] = [
-        { type: 'text', text: wrapSystemReminder(renderRuntimeToolChangeReminder(added, removed)) },
+        { type: 'text', text: wrapSystemReminder(renderRuntimeToolChangeReminder(added, removed, requestTools)) },
       ];
       if (message.role === 'system') {
         const { tools: _tools, ...rest } = message;
@@ -236,9 +237,20 @@ export function renderLoadableToolsAnnouncement(
 export function renderRuntimeToolChangeReminder(
   added: readonly string[],
   removed: readonly string[],
+  requestTools: ReadonlySet<string>,
 ): string {
   const sections: string[] = [];
-  if (added.length > 0) sections.push(`<tools_added>\n${added.join('\n')}\n</tools_added>`);
+  const callable = added.filter((name) => requestTools.has(name));
+  const unavailable = added.filter((name) => !requestTools.has(name));
+  if (callable.length > 0) sections.push(`<tools_added>\n${callable.join('\n')}\n</tools_added>`);
+  if (unavailable.length > 0) {
+    sections.push(
+      `<tools_unavailable>\n${unavailable.join('\n')}\n</tools_unavailable>\n\n` +
+        'The tools listed as unavailable were added after this session started. Their definitions ' +
+        'are not part of this request, so do not call them yourself. A new session, or a subagent ' +
+        'started from now on, may have them.',
+    );
+  }
   if (removed.length > 0) sections.push(`<tools_removed>\n${removed.join('\n')}\n</tools_removed>`);
   sections.push(
     'The available tools changed during this session. The current model cannot load runtime ' +

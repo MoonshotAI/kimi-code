@@ -4,13 +4,15 @@ import {
   BusinessMembershipRevokedError,
   describeManagedOAuthFailure,
   KIMI_CODE_OAUTH_KEY,
-  KIMI_REGION_PROFILES,
-  kimiRegionProfile,
   OAuthAccessDeniedError,
   OAuthWorkspaceSwitchError,
-  type KimiRegion,
   type ManagedAccountProfile,
 } from "@moonshot-ai/kimi-code-account";
+import {
+  KIMI_REGION_PROFILES,
+  kimiRegionProfile,
+  type KimiRegion,
+} from "@moonshot-ai/agent-core-v2/features/serviceRegion/profile";
 import { resolveKimiHome } from "@moonshot-ai/kimi-code-sdk";
 import { track } from "@moonshot-ai/kimi-telemetry";
 

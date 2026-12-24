@@ -827,6 +827,35 @@ describe('ChatPane queue actions', () => {
     expect(unqueue).toHaveBeenCalledExactlyOnceWith('second');
     expect(onEditQueued).toHaveBeenCalledTimes(1);
   });
+
+  it('shows a message that is still being sent and lets the user act on it only once the server has it', async () => {
+    const entry: QueuedPromptView = { id: 'q1', text: 'Next', attachmentCount: 0 };
+    const queued = ref<QueuedPromptView[]>([{ ...entry, editable: false, sending: true }]);
+    const onSteerQueued = vi.fn();
+    const onEditQueued = vi.fn();
+    await mountPane(() => ({ turns: [], queued: queued.value, onSteerQueued, onEditQueued }));
+    const row = getByRole(host, 'button', { name: 'Next' });
+    const steer = getByRole(host, 'button', { name: msg('composer.queueSteer') });
+    const remove = getByRole(host, 'button', { name: msg('composer.remove') });
+
+    const grip = host.querySelector<HTMLElement>(`[title="${msg('composer.queueDragTitle')}"]`)!;
+    for (const button of [row, steer, remove]) button.click();
+    expect(grip.draggable).toBe(false);
+    expect(row.closest('[aria-busy="true"]')).not.toBeNull();
+    expect(onSteerQueued).not.toHaveBeenCalled();
+    expect(onEditQueued).not.toHaveBeenCalled();
+    expect(unqueue).not.toHaveBeenCalled();
+
+    queued.value = [entry];
+    await nextTick();
+    expect(getByRole(host, 'button', { name: 'Next' })).toBe(row);
+    expect(row.closest('[aria-busy="true"]')).toBeNull();
+    expect(grip.draggable).toBe(true);
+    steer.click();
+    remove.click();
+    expect(onSteerQueued).toHaveBeenCalledExactlyOnceWith('q1');
+    expect(unqueue).toHaveBeenCalledExactlyOnceWith('q1');
+  });
 });
 
 describe('ChatPane worktree creation block', () => {
