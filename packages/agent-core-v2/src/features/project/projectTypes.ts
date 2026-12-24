@@ -188,6 +188,19 @@ export interface ProjectDirectoryPaths {
   readonly filesDir: string;
   readonly outputsDir: string;
   readonly rolesDir: string;
+  readonly setupScriptFile: string;
+  readonly cleanupScriptFile: string;
+  readonly worktreesFile: string;
+  readonly approvalsDir: string;
+}
+
+export interface ProjectScriptAuthor {
+  readonly threadId: string;
+  readonly title: string;
+}
+
+export interface ProjectScriptChange extends ProjectScriptAuthor {
+  readonly at: number;
 }
 
 export interface ProjectSnapshot {
