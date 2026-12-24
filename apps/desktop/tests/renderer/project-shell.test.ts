@@ -58,14 +58,14 @@ function setup(options: { session?: AppSession; threads?: AppProjectThread[]; wi
   const panelVisible = ref(options.visible ?? false);
   const panel = {
     activeTab: computed(() => (activeType.value === null ? null : { type: activeType.value })),
-    panelTabs: ref([]), panelVisible, panelExpanded: ref(false), toggleExpanded: vi.fn(), showPanel: vi.fn(),
+    panelTabs: ref([]), panelVisible, panelExpanded: ref(false), toggleExpanded: vi.fn(), showPanel: vi.fn(), openDiffDetail: vi.fn(),
     openTab: vi.fn((type: string) => { activeType.value = type; panelVisible.value = true; }),
     hidePanel: vi.fn(() => { panelVisible.value = false; }),
   };
   const chat = { appendToComposer: vi.fn(), revealMessage: vi.fn() };
   const details = { focusSection: vi.fn(), editRole: vi.fn() };
   const activeSession = shallowRef<AppSession | undefined>(options.session ?? coordinator);
-  const calls = { selectSession: vi.fn(), leaveSession: vi.fn(), pickFolder: vi.fn(async (): Promise<string | undefined> => '/moved/atlas'), notifyError: vi.fn(), notifyWarning: vi.fn(), modelName: (id: string) => id };
+  const calls = { selectSession: vi.fn<(id: string) => void>(), leaveSession: vi.fn(), pickFolder: vi.fn(async (): Promise<string | undefined> => '/moved/atlas'), notifyError: vi.fn(), notifyWarning: vi.fn(), modelName: (id: string) => id };
   scope = effectScope();
   const shell = scope.run(() => useProjectShell({
     activeSession, panel: panel as never, areaWidth: ref(options.width ?? 1171), mobile: ref(options.mobile ?? false),
@@ -198,6 +198,23 @@ describe('projects', () => {
     expect(state.value.threadId).toBeUndefined();
     await shell.openProjectThread('p1', 't1');
     expect(state.value.threadId).toBe('t1');
+  });
+
+  it('open at a thread also when their own chat is active behind another main view', async () => {
+    const { shell, selectSession, panel } = setup();
+    selectSession.mockImplementation(() => { expect(panel.openTab).not.toHaveBeenCalled(); });
+    await shell.openProjectThread('p1', 't1');
+    expect(selectSession).toHaveBeenCalledWith('s1');
+    expect(panel.openTab).toHaveBeenCalledWith('project-threads');
+  });
+
+  it('open at the changes of a thread, in the active project and in another one', async () => {
+    const { shell, selectSession, activeSession, panel } = setup();
+    selectSession.mockImplementation((id: string) => { activeSession.value = { id, projectId: id === 's1' ? 'p1' : 'p2' } as AppSession; });
+    await shell.openProjectThread('p1', 't1', 'changes');
+    await shell.openProjectThread('p2', 't9', 'changes');
+    expect(selectSession.mock.calls).toEqual([['s1'], ['s2']]);
+    expect(panel.openDiffDetail.mock.calls).toEqual([[undefined, { agentId: 't1' }], [undefined, { agentId: 't9' }]]);
   });
 
   it('are left when they are archived or deleted while open, and a failure is reported', async () => {
