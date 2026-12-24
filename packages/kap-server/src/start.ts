@@ -21,6 +21,7 @@ import {
   NOTIFY_USER_UI_CAPABILITY,
   PluginChanged,
   logSeed,
+  prepareAppShutdown,
   resolveConfigPath,
   resolveKimiHome,
   resolveLoggingConfig,
@@ -400,6 +401,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
 
   let rpcServer: { close(): Promise<void> } | undefined;
   let remoteEnvironmentProvider: { dispose(): Promise<void> } | undefined;
+  prepareAppShutdown(core);
 
   const close = async (): Promise<void> => {
     await rpcServer?.close();

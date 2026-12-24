@@ -9,6 +9,7 @@ import {
   ISessionIndexMirror,
   ISessionLockService,
   logSeed,
+  prepareAppShutdown,
   resolveLoggingConfig,
   shutdownApp,
   type Scope,
@@ -85,4 +86,30 @@ test('a failing host teardown surfaces and leaves the app for the caller to disp
 
   await shutdownApp(app);
   expect(dispose).toHaveBeenCalled();
+});
+
+test('shutting down again after the app is gone runs the same steps without failing', async ({ testHome }) => {
+  const app = start(testHome);
+  const locks = app.accessor.get(ISessionLockService);
+  locks.hold(ID);
+  const beforeDispose = vi.fn();
+
+  await shutdownApp(app, { beforeDispose });
+  await shutdownApp(app, { beforeDispose });
+
+  expect(beforeDispose).toHaveBeenCalledTimes(2);
+  expect(locks.peekHolder(ID)).toBeUndefined();
+});
+
+test('an app prepared for shutdown can still be shut down after its scope was disposed first', async ({ testHome }) => {
+  const app = start(testHome);
+  const locks = app.accessor.get(ISessionLockService);
+  locks.hold(ID);
+  prepareAppShutdown(app);
+
+  app.dispose();
+  await app.instantiation.disposeAsync();
+  await shutdownApp(app);
+
+  expect(locks.peekHolder(ID)).toBeUndefined();
 });
