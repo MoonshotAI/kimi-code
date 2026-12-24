@@ -831,15 +831,15 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async getTurnFileChanges(
     sessionId: string,
     turnNumber: number,
-    options?: ReadRequestOptions,
+    { agentId, ...options }: ReadRequestOptions & { agentId?: string } = {},
   ): Promise<TurnFileHistoryChange[] | 'unrecorded'> {
     const data = await this.http.get<{
       changes?: TurnFileHistoryChange[];
       recorded?: boolean;
     }>(
       `/sessions/${encodeURIComponent(sessionId)}/file-history/changes`,
-      { turn_number: turnNumber },
-      { ...options, background: options?.background ?? true },
+      { turn_number: turnNumber, agent_id: agentId },
+      { ...options, background: options.background ?? true },
     );
     if (data.recorded === false) return 'unrecorded';
     return data.changes ?? [];
@@ -850,10 +850,11 @@ export class DaemonKimiWebApi implements KimiWebApi {
     turnNumber: number,
     path: string,
     phase?: 'start' | 'end',
+    agentId?: string,
   ): Promise<TurnFileHistoryContent | null> {
     const data = await this.http.get<{ content?: TurnFileHistoryContent | null }>(
       `/sessions/${encodeURIComponent(sessionId)}/file-history/content`,
-      { turn_number: turnNumber, path, phase },
+      { turn_number: turnNumber, path, phase, agent_id: agentId },
     );
     return data.content ?? null;
   }
