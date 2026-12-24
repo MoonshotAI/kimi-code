@@ -1,0 +1,369 @@
+// @vitest-environment jsdom
+import { createApp, h, nextTick } from 'vue';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
+import { projectsStore } from '@moonshot-ai/app-client/stores';
+import { resetProjectPanes, useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import {
+  atlasProjectFixture,
+  createFakeKimiWebApi,
+  PROJECT_FIXTURE_ID,
+  projectFileFixture,
+} from '@moonshot-ai/app-client/testing';
+import type { AppProjectFile, KimiWebApi } from '@moonshot-ai/app-core/api';
+import { formatDay, formatSize, itemOfEntry, itemOfFile, metaOf, previewKind } from '../src/projects/fileItems';
+import { previewLines } from '../src/projects/filePreviews';
+import { shortenMiddle } from '../src/projects/middleName';
+import ProjectDetailsPane from '../src/projects/ProjectDetailsPane.vue';
+
+const SESSION = 'session_atlas';
+const cleanups: Array<() => void> = [];
+let scripted: Partial<KimiWebApi> = {};
+let api: KimiWebApi;
+
+beforeEach(() => {
+  scripted = {};
+  api = createFakeKimiWebApi(scripted, { projects: true });
+  initClientApi(api);
+  localStorage.clear();
+  vi.stubGlobal('fetch', async () => new Response('# Title\n\nFirst line.'));
+});
+
+afterEach(() => {
+  while (cleanups.length > 0) cleanups.pop()!();
+  delete (window as { kimiDesktop?: unknown }).kimiDesktop;
+  resetProjectPanes();
+  projectsStore().resetProjects();
+  resetClientApi();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function open(props: Record<string, unknown> = {}): Promise<HTMLElement> {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp({ render: () => h(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID, sessionId: SESSION, ...props }) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.mount(host);
+  cleanups.push(() => {
+    app.unmount();
+    host.remove();
+  });
+  await vi.waitFor(() => expect(host.querySelector('.files')).not.toBeNull());
+  return host;
+}
+
+function button(scope: ParentNode, name: string): HTMLButtonElement {
+  const found = [...scope.querySelectorAll<HTMLButtonElement>('button')].find(
+    (b) => b.textContent?.trim() === name || b.getAttribute('aria-label') === name,
+  );
+  if (!found) throw new Error(`No button "${name}"`);
+  return found;
+}
+
+const files = (host: HTMLElement): HTMLElement => host.querySelector<HTMLElement>('.files')!;
+const names = (host: HTMLElement): string[] =>
+  [...files(host).querySelectorAll('.file-row, .file-tile')].map((el) => el.getAttribute('title') ?? '');
+const item = (host: HTMLElement, name: string): HTMLElement => {
+  const found = [...files(host).querySelectorAll<HTMLElement>('.file-row, .file-tile')].find((el) => el.title === name);
+  if (!found) throw new Error(`No item "${name}"`);
+  return found;
+};
+const enter = (host: HTMLElement, name: string): void => item(host, name).querySelector<HTMLElement>('.dt-main')!.click();
+
+async function choose(scope: ParentNode, trigger: string, label: string): Promise<void> {
+  button(scope, trigger).click();
+  await vi.waitFor(() => button(document.querySelector('.more-menu')!, label).click());
+  await vi.waitFor(() => expect(document.querySelector('.more-menu')).toBeNull());
+}
+
+async function search(host: HTMLElement, text: string): Promise<void> {
+  const input = host.querySelector<HTMLInputElement>('.files-search input')!;
+  input.value = text;
+  input.dispatchEvent(new Event('input'));
+  await nextTick();
+}
+
+describe('Associated Files in Details', () => {
+  it('shows five of each kind, folders first, and then everything', async () => {
+    const host = await open();
+    expect(names(host)).toHaveLength(10);
+    expect(names(host).slice(0, 3)).toEqual(['research', 'screens', 'old-exports']);
+    button(host, 'Show all 42').click();
+    await nextTick();
+    expect(names(host)).toHaveLength(42);
+    button(host, 'Back to Details').click();
+    await nextTick();
+    expect(names(host)).toHaveLength(10);
+  });
+
+  it('switches to the gallery and remembers it', async () => {
+    const host = await open();
+    button(host, 'Gallery').click();
+    await nextTick();
+    expect(host.querySelectorAll('.file-tile').length).toBeGreaterThan(0);
+    expect(host.querySelector('.file-row')).toBeNull();
+    const image = item(host, 'library-redesign.png').querySelector('img')!;
+    expect(image.getAttribute('loading')).toBe('lazy');
+    cleanups.pop()!();
+    expect((await open()).querySelector('.file-tile')).not.toBeNull();
+  });
+
+  it('folds the section', async () => {
+    const host = await open();
+    const fold = host.querySelector<HTMLButtonElement>('.files-fold')!;
+    fold.click();
+    await nextTick();
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+    expect(names(host)).toEqual([]);
+  });
+
+  it('opens a file, and a file inside a folder by its path', async () => {
+    const opened: unknown[] = [];
+    const host = await open({ onPreviewFile: (target: unknown) => opened.push(target) });
+    enter(host, 'architecture.md');
+    enter(host, 'research');
+    await vi.waitFor(() => item(host, 'figures'));
+    enter(host, 'figures');
+    await vi.waitFor(() => item(host, 'reading-speed.png'));
+    enter(host, 'reading-speed.png');
+    expect(opened).toEqual([{ fileId: expect.any(String) }, { fileId: 'f1', path: 'figures/reading-speed.png' }]);
+  });
+
+  it('shows the way back out of a deep folder and keeps the place when the pane is opened again', async () => {
+    let host = await open();
+    enter(host, 'research');
+    for (const name of ['survey', 'phones', 'screenshots']) {
+      await vi.waitFor(() => enter(host, name));
+    }
+    await vi.waitFor(() => item(host, 'small-1.png'));
+    expect(host.querySelector('.files-crumbs')!.textContent).toMatch(/Associated Files.*….*phones.*screenshots/);
+    cleanups.pop()!();
+    host = await open();
+    await vi.waitFor(() => item(host, 'small-1.png'));
+    await choose(host, 'More folders', 'survey');
+    await vi.waitFor(() => item(host, 'answers.csv'));
+  });
+
+  it('says when a folder is empty or cannot be read', async () => {
+    scripted.listProjectFileEntries = async () => [];
+    const host = await open();
+    enter(host, 'research');
+    await vi.waitFor(() => expect(files(host).textContent).toContain('This folder is empty.'));
+    scripted.listProjectFileEntries = () => Promise.reject(new Error('gone'));
+    button(host, 'Back to Details').click();
+    await nextTick();
+    enter(host, 'screens');
+    await vi.waitFor(() => expect(files(host).textContent).toContain('Couldn’t read this folder.'));
+  });
+
+  it('finds names inside folders and says where they are', async () => {
+    const host = await open();
+    button(host, 'Show all 42').click();
+    await nextTick();
+    await search(host, 'PHONE');
+    await vi.waitFor(() => expect(names(host)).toContain('phone-library.png'));
+    expect(files(host).textContent).toContain('4 results');
+    expect(item(host, 'phone-two-columns.png').querySelector('mark')?.textContent).toBe('phone');
+    expect(item(host, 'phone-two-columns.png').querySelector('small')?.textContent).toBe('research / figures');
+    await search(host, 'invoice');
+    await vi.waitFor(() => expect(files(host).textContent).toContain('Nothing matches “invoice”'));
+  });
+
+  it('drops the answer to an older search', async () => {
+    const answers: Array<() => void> = [];
+    scripted.searchProjectFiles = (_id, q) =>
+      new Promise((resolve) => {
+        answers.push(() =>
+          resolve([{ fileId: 'f1', path: `${q}.md`, name: `${q}.md`, isDirectory: false, updatedAt: '2026-12-20T00:00:00Z' }]),
+        );
+      });
+    const host = await open();
+    button(host, 'Show all 42').click();
+    await nextTick();
+    await search(host, 'zebra');
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    await search(host, 'zebras');
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[1]!();
+    await vi.waitFor(() => expect(names(host)).toEqual(['zebras.md']));
+    answers[0]!();
+    await nextTick();
+    await nextTick();
+    expect(names(host)).toEqual(['zebras.md']);
+  });
+
+  it('marks a missing folder and finds it again', async () => {
+    const host = await open();
+    expect(item(host, 'old-exports').textContent).toContain('Not found');
+    button(item(host, 'old-exports'), 'Locate').click();
+    await vi.waitFor(() => expect(document.querySelector('.ui-dialog')?.textContent).toContain('Locate “old-exports”'));
+    const path = document.querySelector<HTMLInputElement>('.ui-dialog input')!;
+    path.value = `${atlasProjectFixture().detail.workspacePath}/exports`;
+    path.dispatchEvent(new Event('input'));
+    await nextTick();
+    button(document.querySelector('.ui-dialog')!, 'Locate').click();
+    await vi.waitFor(() => expect(host.textContent).not.toContain('Not found'));
+  });
+
+  it('removes a reference at once, but asks before it deletes what a thread made', async () => {
+    const host = await open();
+    const { current, settle } = useConfirmDialog();
+    await choose(item(host, 'architecture.md'), 'More', 'Remove');
+    await vi.waitFor(() => expect(names(host)).not.toContain('architecture.md'));
+    expect(current.value).toBeNull();
+    await choose(item(host, 'import-queue-plan.md'), 'More', 'Delete');
+    await vi.waitFor(() => expect(current.value?.title).toBe('Delete “import-queue-plan.md”?'));
+    settle(true);
+    await vi.waitFor(() => expect(names(host)).not.toContain('import-queue-plan.md'));
+  });
+});
+
+describe('adding files', () => {
+  function transfer(entries: { path: string; folder?: boolean }[], text: Record<string, string> = {}): DataTransfer {
+    const list = entries.map(({ path, folder }) => {
+      const file = Object.assign(new File(['x'], path.split('/').pop()!), { fixturePath: path });
+      return { kind: 'file', type: '', getAsFile: () => file, webkitGetAsEntry: () => ({ isDirectory: folder === true }) };
+    });
+    return {
+      types: entries.length > 0 ? ['Files'] : Object.keys(text),
+      items: list,
+      files: list.map((entry) => entry.getAsFile()),
+      getData: (type: string) => text[type] ?? '',
+    } as unknown as DataTransfer;
+  }
+
+  function drag(target: HTMLElement, type: string, dataTransfer: DataTransfer): void {
+    target.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { dataTransfer }));
+  }
+
+  async function drop(host: HTMLElement, data: DataTransfer): Promise<void> {
+    drag(files(host), 'dragenter', data);
+    await nextTick();
+    expect(files(host).textContent).toContain('Drop to add to Associated Files');
+    drag(files(host), 'drop', data);
+    await nextTick();
+    expect(files(host).textContent).not.toContain('Drop to add');
+  }
+
+  function desktop(picked: string[] = []): void {
+    (window as { kimiDesktop?: unknown }).kimiDesktop = {
+      getPathForFile: (file: File & { fixturePath?: string }) => file.fixturePath ?? null,
+      showOpenDialog: async () => ({ canceled: picked.length === 0, filePaths: picked }),
+    };
+  }
+
+  const inside = (name: string): string => `${atlasProjectFixture().detail.workspacePath}/${name}`;
+
+  it('adds dropped files and folders by reference', async () => {
+    desktop();
+    const add = vi.spyOn(projectsStore(), 'addFile');
+    const host = await open();
+    await drop(host, transfer([{ path: inside('notes.md') }, { path: inside('papers'), folder: true }]));
+    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(2));
+    expect(add.mock.calls.map((call) => call[1])).toEqual([
+      { kind: 'folder', path: inside('papers') },
+      { kind: 'file', path: inside('notes.md') },
+    ]);
+  });
+
+  it('asks once before it adds things from outside the project folder', async () => {
+    desktop();
+    const add = vi.spyOn(projectsStore(), 'addFile');
+    const grant = vi.spyOn(projectsStore(), 'grantFileAccess');
+    const host = await open();
+    const { current, settle } = useConfirmDialog();
+    await drop(host, transfer([{ path: '/other/a.md' }, { path: '/other/b.md' }]));
+    await vi.waitFor(() => expect(current.value?.title).toBe('Let this project read them?'));
+    expect(add).not.toHaveBeenCalled();
+    settle(false);
+    await nextTick();
+    expect(grant).not.toHaveBeenCalled();
+    await drop(host, transfer([{ path: '/other/a.md' }]));
+    await vi.waitFor(() => expect(current.value?.message).toContain('/other/a.md'));
+    settle(true);
+    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(1));
+    expect(grant).toHaveBeenCalledWith(PROJECT_FIXTURE_ID, '/other/a.md');
+  });
+
+  it('adds a dropped link as a link', async () => {
+    const add = vi.spyOn(projectsStore(), 'addFile');
+    const host = await open();
+    await drop(host, transfer([], { 'text/uri-list': 'https://example.com/a', 'text/plain': 'https://example.com/a' }));
+    await vi.waitFor(() => expect(add).toHaveBeenCalledWith(PROJECT_FIXTURE_ID, { kind: 'link', url: 'https://example.com/a' }));
+  });
+
+  it('opens the system dialog for files, and a form for a link', async () => {
+    desktop([inside('a.md')]);
+    const add = vi.spyOn(projectsStore(), 'addFile');
+    const host = await open();
+    await choose(host, 'Add to Associated Files', 'Files');
+    await vi.waitFor(() => expect(add).toHaveBeenCalledWith(PROJECT_FIXTURE_ID, { kind: 'file', path: inside('a.md') }));
+
+    await choose(host, 'Add to Associated Files', 'Link');
+    await vi.waitFor(() => expect(document.querySelector('.ui-dialog')?.textContent).toContain('Add a link'));
+    const dialog = document.querySelector<HTMLElement>('.ui-dialog')!;
+    const address = dialog.querySelector<HTMLInputElement>('input')!;
+    address.value = 'ftp://x';
+    address.dispatchEvent(new Event('input'));
+    await nextTick();
+    expect(dialog.textContent).toContain('A link starts with');
+    expect(button(dialog, 'Add').disabled).toBe(true);
+    address.value = 'https://ci.example.com';
+    address.dispatchEvent(new Event('input'));
+    await nextTick();
+    button(dialog, 'Add').click();
+    await vi.waitFor(() => expect(add).toHaveBeenLastCalledWith(PROJECT_FIXTURE_ID, { kind: 'link', url: 'https://ci.example.com' }));
+    await vi.waitFor(() => expect(document.querySelector('.ui-dialog')).toBeNull());
+  });
+});
+
+describe('how a file is shown', () => {
+  const wide = (text: string): number =>
+    [...text].reduce((sum, letter) => sum + (letter.codePointAt(0)! > 0x2e80 ? 13 : 7), 0);
+
+  it('shortens the middle of a long name and keeps its end', () => {
+    expect(shortenMiddle('notes.md', 200, wide)).toBe('notes.md');
+    const short = shortenMiddle('screenshot-2026-12-16-library-with-long-titles.png', 130, wide);
+    expect(short).toMatch(/^screens.*…tles\.png$/);
+    expect(wide(short)).toBeLessThanOrEqual(130);
+    const chinese = shortenMiddle('关于已删除的资料库在回收站中保留多长时间的决定.md', 130, wide);
+    expect(chinese).toMatch(/^关于.*…间的决定\.md$/);
+    expect(wide(chinese)).toBeLessThanOrEqual(130);
+    expect(shortenMiddle('👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦', 20, wide)).toBe('…');
+  });
+
+  const file = (overrides: Partial<AppProjectFile>) => itemOfFile(projectFileFixture(overrides));
+
+  it('picks a preview that fits the file', () => {
+    const kinds = (['a.png', 'a.pdf', 'a.md', 'a.ts', 'a.zip', 'LICENSE'] as const).map((name) =>
+      previewKind(file({ name, kind: 'file', size: 10 })),
+    );
+    expect(kinds).toEqual(['image', 'pdf', 'prose', 'code', 'none', 'code']);
+    expect(previewKind(file({ kind: 'folder', name: 'x', missing: true }))).toBe('missing');
+    expect(previewLines('# A\n\nb', true)).toEqual([
+      { text: 'A', heading: true },
+      { text: 'b', heading: false },
+    ]);
+  });
+
+  it('writes sizes, counts and days', () => {
+    const t = (key: string, named: Record<string, unknown>): string => `${key.split('.').pop()} ${named['count'] ?? ''}`.trim();
+    expect([1, 12 * 1024, 2.4 * 1024 ** 2, 48 * 1024 ** 2].map(formatSize)).toEqual(['1 KB', '12 KB', '2.4 MB', '48 MB']);
+    expect(metaOf(file({ kind: 'folder', name: 'x', childCount: 12 }), t)).toBe('count 12');
+    expect(metaOf(file({ kind: 'folder', name: 'x', childCount: 10000 }), t)).toBe('manyCount 10000');
+    const now = new Date('2026-12-24T12:00:00');
+    expect(formatDay('2026-12-24T01:00:00', 'en', 'Today', now)).toBe('Today');
+    expect(formatDay('2026-12-18T01:00:00', 'en', 'Today', now)).toBe('Dec 18');
+    expect(formatDay('2026-12-18T01:00:00', 'zh', '今天', now)).toBe('12月18日');
+    expect(formatDay('2025-03-01T01:00:00', 'en', 'Today', now)).toBe('Mar 2025');
+  });
+
+  it('knows where a file inside a folder is on disk', () => {
+    const entry = { name: 'b.md', path: 'a/b.md', isDirectory: false, updatedAt: '2026-12-20T00:00:00Z' };
+    const root = (path: string) => projectFileFixture({ kind: 'folder', path });
+    expect(itemOfEntry('f', root('/x/docs/'), entry).target).toBe('/x/docs/a/b.md');
+    expect(itemOfEntry('f', root('C:\\docs'), entry).target).toBe('C:\\docs\\a\\b.md');
+  });
+});
