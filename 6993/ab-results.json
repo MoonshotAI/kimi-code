@@ -1,0 +1,167 @@
+{
+  "meta": {
+    "node": "v24.24.0",
+    "ssh": "OpenSSH_9.2p1",
+    "hostCpu": "4",
+    "interleaved": true,
+    "warmupDiscarded": true
+  },
+  "rtts": {
+    "rtt_20": {
+      "warm": {
+        "beforeMed": 656.2,
+        "afterMed": 307.3,
+        "beforeRange": [
+          627.1,
+          717.8
+        ],
+        "afterRange": [
+          248,
+          373.8
+        ]
+      },
+      "cold": {
+        "beforeMed": 901.4,
+        "afterMed": 636.4,
+        "beforeRange": [
+          862.4,
+          912.7
+        ],
+        "afterRange": [
+          632,
+          703.8
+        ]
+      },
+      "save": {
+        "beforeMed": 1589.2,
+        "afterMed": 967.8,
+        "beforeRange": [
+          1399.6,
+          1643.9
+        ],
+        "afterRange": [
+          916.7,
+          1067.4
+        ],
+        "beforeAuths": [
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "afterAuths": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    "rtt_50": {
+      "warm": {
+        "beforeMed": 789.6,
+        "afterMed": 334.2,
+        "beforeRange": [
+          774.9,
+          810.2
+        ],
+        "afterRange": [
+          291.2,
+          375.2
+        ]
+      },
+      "cold": {
+        "beforeMed": 1035.6,
+        "afterMed": 836.1,
+        "beforeRange": [
+          989,
+          1054.8
+        ],
+        "afterRange": [
+          827.3,
+          866.5
+        ]
+      },
+      "save": {
+        "beforeMed": 1868,
+        "afterMed": 1225.6,
+        "beforeRange": [
+          1812.3,
+          1945.4
+        ],
+        "afterRange": [
+          1144,
+          1326.4
+        ],
+        "beforeAuths": [
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "afterAuths": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    "rtt_100": {
+      "warm": {
+        "beforeMed": 1188,
+        "afterMed": 429.9,
+        "beforeRange": [
+          1123.2,
+          1281.6
+        ],
+        "afterRange": [
+          375.6,
+          503.6
+        ]
+      },
+      "cold": {
+        "beforeMed": 1377.2,
+        "afterMed": 1183.9,
+        "beforeRange": [
+          1364.9,
+          1393.9
+        ],
+        "afterRange": [
+          1166.7,
+          1225
+        ]
+      },
+      "save": {
+        "beforeMed": 2539.4,
+        "afterMed": 1625.4,
+        "beforeRange": [
+          2532.2,
+          2560.5
+        ],
+        "afterRange": [
+          1535.1,
+          1657.6
+        ],
+        "beforeAuths": [
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "afterAuths": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    }
+  }
+}
