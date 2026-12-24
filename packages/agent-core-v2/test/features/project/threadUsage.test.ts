@@ -14,7 +14,14 @@ const usage = (input: number, output: number, cacheRead = 0) => ({ input, output
 test('usage of a thread includes its subagents and survives a restart; the coordinator has its own', async ({ open, model }) => {
   const engine = await open();
   const areas: string[] = [];
-  engine.get(IProjectStoreService).onDidChangeProject((event) => areas.push(...event.areas));
+  const store = engine.get(IProjectStoreService);
+  const countsWhenTold: number[] = [];
+  store.onDidChangeProject((event) => {
+    areas.push(...event.areas);
+    if (event.areas.includes('threads')) {
+      void store.threadCounts(engine.projectId).then((counts) => countsWhenTold.push(counts.idle));
+    }
+  });
   engine.lane('Alpha').script(
     withUsage(usage(100, 10), subagent({ description: 'Look', prompt: 'subagent-task: look around' })),
     withUsage(usage(300, 30, 50), say('Done.')),
@@ -25,6 +32,7 @@ test('usage of a thread includes its subagents and survives a restart; the coord
   model.lane('main').unscripted({ reply: withUsage(usage(7, 1), say('Noted.')) });
   const { id } = await engine.create('Alpha');
   await engine.untilStatus(id, 'idle');
+  await until('the project counts it as idle when told', () => countsWhenTold.at(-1) === 1);
   await model.lane('main').waitForRequest(0);
   await until('the coordinator is idle', async () => (await engine.loop(MAIN_AGENT_ID)).canDispatchImmediately());
 

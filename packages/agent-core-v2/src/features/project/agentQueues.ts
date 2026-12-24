@@ -53,10 +53,11 @@ export class AgentQueues {
     return this.byAgent.delete(agentId);
   }
 
-  /** Sorts by `ids`; an item that is not listed keeps its place at the front (it is about to start). */
+  /** Puts the items named in `ids` into that order; items that are not named keep their places. */
   reorder(agentId: string, ids: readonly string[]): boolean {
     const before = this.of(agentId);
-    const after = before.toSorted((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+    const named = before.filter((item) => ids.includes(item.id)).toSorted((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+    const after = before.map((item) => (ids.includes(item.id) ? named.shift()! : item));
     if (after.every((item, index) => item === before[index])) return false;
     this.byAgent.set(agentId, after);
     return true;

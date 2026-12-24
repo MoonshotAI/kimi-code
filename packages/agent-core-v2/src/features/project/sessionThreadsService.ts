@@ -181,6 +181,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private opening: Promise<void> | undefined;
   private closing = false;
   private disposed = false;
+  /** The agent that gets its old queue back right now; that is no new work and unparks nothing. */
+  private replaying: string | undefined;
   private saveRequested = false;
   /** False while another process has the session open; its threads.json is not ours to write then. */
   private ownsSession = false;
@@ -269,7 +271,11 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         }
       },
     });
-    if (this.agentLifecycle.handleOf(MAIN_AGENT_ID) !== undefined) this.opening = this.openQueues();
+    const main = this.agentLifecycle.handleOf(MAIN_AGENT_ID);
+    if (main !== undefined) {
+      this.followQueueOrder(MAIN_AGENT_ID, main);
+      this.opening = this.openQueues();
+    }
   }
 
   hasThread(threadId: string): boolean {
@@ -282,6 +288,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
 
   async list(): Promise<readonly ProjectThreadRecord[]> {
     await this.ready;
+    // Counts and usage of the project are read from the file; it must not lag behind what is returned here.
+    await this.saving?.catch(() => undefined);
     return [...this.threadsById.values()].toSorted((a, b) => b.updatedAt - a.updatedAt);
   }
 
@@ -667,6 +675,14 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     }
   }
 
+  startsByItself(): boolean {
+    return [...this.threadsById.values()].some(
+      ({ status, waitReason }) =>
+        status === 'queued' &&
+        (waitReason?.kind !== 'usage_limit' || this.project?.continueAfterLimitReset === true),
+    );
+  }
+
   folderSummary(threadId: string): string {
     const thread = this.threadsById.get(threadId);
     if (thread === undefined) return '';
@@ -802,8 +818,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (agentId === MAIN_AGENT_ID) {
       this.closing = false;
       this.opening = this.openQueues();
-      return;
     }
+    if (this.isProjectAgent(agentId)) this.followQueueOrder(agentId, handle);
+    if (agentId === MAIN_AGENT_ID) return;
     if (this.sessionProject.projectId === undefined || !this.threadsById.has(agentId)) return;
     this.closing = false;
     const runtime = this.runtimeOf(agentId);
@@ -823,6 +840,16 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
           result: { content: [{ type: 'text', text: message }], isError: true },
         };
       },
+    });
+  }
+
+  private followQueueOrder(agentId: string, handle: IAgentScopeHandle): void {
+    const { loop } = handle.accessor.get(IAgentLoopService);
+    loop.onDidChangeQueue(() => {
+      if (this.isClosing(agentId)) return;
+      const { normal, notify } = loop.state.inbox;
+      const ids = [...notify, ...normal].flatMap((entry) => entry.attributes?.promptId ?? []);
+      if (this.queues.reorder(agentId, ids)) this.noteQueueChange();
     });
   }
 
@@ -1072,12 +1099,11 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     );
     if (own === -1 || report === -1 || own < report) return;
     loop?.moveQueued(promptId, waiting[report]!.attributes!.promptId);
-    this.noteQueueChange();
   }
 
   /** A prompt reached a thread's loop. With its gate open the turn starts right now and takes a slot. */
   private noteWork(agentId: string): void {
-    if (agentId === MAIN_AGENT_ID) return;
+    if (agentId === MAIN_AGENT_ID || agentId === this.replaying) return;
     const runtime = this.runtimeOf(agentId);
     if (runtime.phase !== 'idle') {
       if (runtime.stop !== undefined) runtime.parked = false;
@@ -1137,10 +1163,15 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     );
     if (turn !== undefined) known.add(loop.snapshot().activePromptId);
     const done = new Set<string | undefined>(loop.history().map((message) => message.id));
-    for (const item of this.queues.of(agentId)) {
-      if (known.has(item.id)) continue;
-      if (done.has(item.id)) this.removeFromQueue(agentId, [item.id]);
-      else loop.submit(item.entry);
+    this.replaying = agentId;
+    try {
+      for (const item of this.queues.of(agentId)) {
+        if (known.has(item.id)) continue;
+        if (done.has(item.id)) this.removeFromQueue(agentId, [item.id]);
+        else loop.submit(item.entry);
+      }
+    } finally {
+      this.replaying = undefined;
     }
   }
 
@@ -1661,9 +1692,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (this.usageTimer !== undefined || this.disposed) return;
     this.usageTimer = setTimeout(() => {
       this.usageTimer = undefined;
-      void this.save();
-      this.scheduleAnnounce();
-      this.announceProject('usage');
+      void this.save().then(
+        () => this.announceProject('usage'),
+        () => undefined,
+      );
     }, USAGE_FLUSH_MS);
     this.usageTimer.unref?.();
   }
@@ -1839,6 +1871,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private touch(threadId: string): void {
     this.changedThreads.add(threadId);
     this.scheduleAnnounce();
+    void this.save();
   }
 
   private scheduleAnnounce(): void {
@@ -1858,7 +1891,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       const counts = [...this.threadsById.values()].map((thread) => thread.status).toSorted().join();
       if (counts === this.lastCounts) return;
       this.lastCounts = counts;
-      this.announceProject('threads');
+      void this.save().then(
+        () => this.announceProject('threads'),
+        () => undefined,
+      );
     });
   }
 
@@ -1901,12 +1937,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   }
 
   private fileContent(): StoredThreadsFile {
-    for (const agentId of this.disposed ? [] : [MAIN_AGENT_ID, ...this.threadsById.keys()]) {
-      const inbox = this.readyLoopOf(agentId)?.loop.state.inbox;
-      if (inbox === undefined) continue;
-      const ids = [...inbox.notify, ...inbox.normal].flatMap((entry) => entry.attributes?.promptId ?? []);
-      this.queues.reorder(agentId, ids);
-    }
     return {
       version: THREADS_FILE_VERSION,
       sessionId: this.sessionCtx.sessionId,

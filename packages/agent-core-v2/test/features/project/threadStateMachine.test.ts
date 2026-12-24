@@ -4,6 +4,7 @@ import { describe, expect, test as base, vi } from 'vitest';
 
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IProjectStoreService } from '#/features/project/projectStore';
 import type { ThreadWorkspace } from '#/features/project/projectTypes';
 import type { IProjectWorktreeService } from '#/features/project/projectWorktrees';
@@ -284,6 +285,7 @@ describe('usage limits', () => {
     const { resumeAt } = engine.thread(id).waitReason as { resumeAt: number };
     expect(Math.round((resumeAt - Date.now()) / 60_000)).toBe(15);
     expect(await reports(engine)).toEqual([]);
+    expect(await engine.get(ISessionManager).closeIfIdle(engine.sessionId, 0)).toBe(false);
     await engine.restart((file) => {
       Object.assign(file.threads[0]!, { waitReason: { kind: 'usage_limit', resumeAt: Date.now() + 300 } });
     });
