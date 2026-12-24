@@ -208,6 +208,7 @@ describe('Associated Files in Details', () => {
   });
 
   it('removes a reference at once, but asks before it deletes what a thread made', async () => {
+    const remove = vi.spyOn(projectsStore(), 'deleteFile');
     const host = await open();
     const { current, settle } = useConfirmDialog();
     await choose(item(host, 'architecture.md'), 'More', 'Remove');
@@ -215,8 +216,10 @@ describe('Associated Files in Details', () => {
     expect(current.value).toBeNull();
     await choose(item(host, 'import-queue-plan.md'), 'More', 'Delete');
     await vi.waitFor(() => expect(current.value?.title).toBe('Delete “import-queue-plan.md”?'));
+    expect(remove).toHaveBeenCalledTimes(1);
     settle(true);
-    await vi.waitFor(() => expect(names(host)).not.toContain('import-queue-plan.md'));
+    const output = atlasProjectFixture().detail.outputs.find((o) => o.name === 'import-queue-plan.md')!;
+    await vi.waitFor(() => expect(remove).toHaveBeenLastCalledWith(PROJECT_FIXTURE_ID, output.id));
   });
 });
 

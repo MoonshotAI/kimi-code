@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectFile, AppProjectOutput } from '@moonshot-ai/app-core/api';
 import { copyTextToClipboard, isMacosDesktop } from '@moonshot-ai/app-core/lib';
-import { getClientApi } from '@moonshot-ai/app-client/client';
+import { projectsStore } from '@moonshot-ai/app-client/stores';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import {
   foldersFirst,
@@ -103,7 +103,7 @@ async function loadFolder(): Promise<void> {
   entries.value = [];
   try {
     const path = place.path === '' ? undefined : place.path;
-    const found = await getClientApi().listProjectFileEntries(props.projectId, place.fileId, path, { signal });
+    const found = await projectsStore().loadFolder(props.projectId, place.fileId, path);
     if (signal.aborted) return;
     entries.value = foldersFirst(found.map((entry) => itemOfEntry(place.fileId, rootFile.value, entry)));
     folderState.value = 'ready';
@@ -128,7 +128,7 @@ let searchRequest: AbortController | undefined;
 async function searchInside(text: string): Promise<void> {
   const { signal } = (searchRequest = new AbortController());
   try {
-    const hits = await getClientApi().searchProjectFiles(props.projectId, text, { signal });
+    const hits = await projectsStore().searchFiles(props.projectId, text);
     if (signal.aborted) return;
     inside.value = hits
       .filter((hit) => hit.path !== undefined && hit.path !== '')
