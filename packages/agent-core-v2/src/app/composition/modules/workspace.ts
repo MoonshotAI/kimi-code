@@ -21,6 +21,8 @@ import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { SessionManager } from '#/app/sessionManager/sessionManagerService';
 import { ISessionPresence } from '#/app/sessionPresence/sessionPresence';
 import { SessionPresenceService } from '#/app/sessionPresence/sessionPresenceService';
+import { ISessionTakeoverService } from '#/app/sessionTakeover/sessionTakeover';
+import { SessionTakeoverService } from '#/app/sessionTakeover/sessionTakeoverService';
 import { FileProjectLocalConfigService } from '#/persistence/backends/node-fs/projectLocalConfigService';
 import { IProjectInstanceManager } from '#/project/projectInstance/projectInstanceManager';
 import { ProjectInstanceManager } from '#/project/projectInstance/projectInstanceManagerService';
@@ -51,6 +53,7 @@ export function workspaceModule(): CompositionModule {
       add(IProjectSessions, ProjectSessionsService, ScopeActivation.OnScopeCreated, 'workspaceSessions');
       add(ISessionAdmission, SessionAdmissionService, ScopeActivation.OnScopeCreated, 'sessionAdmission');
       add(ISessionPresence, SessionPresenceService, ScopeActivation.OnScopeCreated, 'sessionPresence');
+      add(ISessionTakeoverService, SessionTakeoverService, ScopeActivation.OnScopeCreated, 'sessionTakeover');
     },
     session: (add) => {
       add(ISessionMetadata, SessionMetadata, ScopeActivation.OnScopeCreated, 'sessionMetadata');

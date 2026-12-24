@@ -1801,11 +1801,9 @@ describe('change-notifier belief seeding', () => {
       agentService(IAgentChangeNotifierService, {
         _serviceBrand: undefined,
         notifyAgentsMdChanges: async () => {},
-        notifySubagentChanges: async () => {},
         notifyWorkspaceDirsChanges: async () => {},
         notifyAllChanges: async () => {},
         prepareForReload: () => ({
-          previousSubagentNames: [],
           restoreAfterFailure: async () => {},
         }),
         seedBeliefs,

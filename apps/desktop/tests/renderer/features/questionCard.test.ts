@@ -100,3 +100,68 @@ describe('QuestionCard recommended options', () => {
     expect(selected).toEqual([]);
   });
 });
+
+describe('QuestionCard multi-select answers', () => {
+  async function mountMulti() {
+    const onAnswer = vi.fn();
+    const input = question([{ label: 'Lint' }, { label: 'Typecheck' }, { label: 'Tests' }], true);
+    input.questions[0]!.allowOther = true;
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp({ render: () => h(QuestionCard, { question: input, onAnswer }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
+    app.mount(host);
+    await nextTick();
+    const card = host;
+    return {
+      async toggle(label: string) {
+        const row = [...card.querySelectorAll<HTMLElement>('.qopt')].find((el) => el.querySelector('.qopt-label')?.textContent === label);
+        if (row === undefined) throw new Error(`No option ${label} on the card`);
+        row.click();
+        await nextTick();
+      },
+      async typeOther(text: string) {
+        const box = card.querySelector<HTMLInputElement | HTMLTextAreaElement>('.other-input')!;
+        box.focus();
+        box.value = text;
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+        await nextTick();
+      },
+      typed: () => card.querySelector<HTMLInputElement | HTMLTextAreaElement>('.other-input')!.value,
+      submitted() {
+        card.querySelector<HTMLButtonElement>('button.qmain')!.click();
+        expect(onAnswer).toHaveBeenCalledOnce();
+        return onAnswer.mock.calls[0]![1].answers['q_0'];
+      },
+    };
+  }
+
+  it('sends the typed answer together with options ticked after it', async () => {
+    const card = await mountMulti();
+    await card.typeOther('Also run the benchmarks');
+    await card.toggle('Lint');
+    await card.toggle('Tests');
+
+    expect(card.typed()).toBe('Also run the benchmarks');
+    expect(card.submitted()).toEqual({ kind: 'multiWithOther', optionIds: ['opt_0_0', 'opt_0_2'], otherText: 'Also run the benchmarks' });
+  });
+
+  it('sends the options ticked before the typed answer', async () => {
+    const card = await mountMulti();
+    await card.toggle('Lint');
+    await card.toggle('Tests');
+    await card.typeOther('Also run the benchmarks');
+
+    expect(card.submitted()).toEqual({ kind: 'multiWithOther', optionIds: ['opt_0_0', 'opt_0_2'], otherText: 'Also run the benchmarks' });
+  });
+
+  it('keeps the typed answer when a ticked option is cleared again', async () => {
+    const card = await mountMulti();
+    await card.toggle('Lint');
+    await card.typeOther('Also run the benchmarks');
+    await card.toggle('Lint');
+
+    expect(card.submitted()).toEqual({ kind: 'multiWithOther', optionIds: [], otherText: 'Also run the benchmarks' });
+  });
+});
