@@ -114,8 +114,4 @@ const { t } = useI18n();
   margin-right: var(--menu-row-padding-inline);
   color: var(--color-text-muted);
 }
-
-.add-menu {
-  --menu-pop-shift: 2px;
-}
 </style>

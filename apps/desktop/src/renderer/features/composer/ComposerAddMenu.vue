@@ -5,7 +5,6 @@ export type { AddMenuItemId } from './ComposerAddMenuRow.vue';
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, toRef, watch } from 'vue';
 import { storeToRefs } from 'pinia';
-import { useI18n } from 'vue-i18n';
 import { useIsMobile } from '../../client/composables';
 import { configStore } from '../../client/stores';
 import { trackMenuSurface } from '../../ui';
@@ -28,7 +27,6 @@ const emit = defineEmits<{
   configureShortcut: [];
 }>();
 
-const { t } = useI18n();
 const isMobile = useIsMobile();
 const { experimentalFlags } = storeToRefs(configStore());
 const open = toRef(props, 'open');
@@ -224,5 +222,9 @@ defineExpose({ el: addMenuRef });
   gap: var(--menu-rows-seam);
   padding: 0 var(--menu-row-hug);
   font-family: var(--font-ui);
+}
+
+.add-menu {
+  --menu-pop-shift: 2px;
 }
 </style>
