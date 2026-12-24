@@ -362,14 +362,7 @@ export const VERBS = {
   reloadPage: { on: ['web'], absentBecause: NO_PAGE_TO_RELOAD, checksInterface: false },
   expectTranscript: { on: SURFACES, checksInterface: true },
   exit: { on: ['tui'], absentBecause: ONLY_IN_A_SHELL, checksInterface: false },
-  expectTerminalRestored: {
-    on: ['tui'],
-    absentBecause: ONLY_IN_A_SHELL,
-    unavailableOn: {
-      win32: 'Windows keeps the input modes in the console rather than in a POSIX terminal, and the driver cannot read them back after the CLI exits yet.',
-    },
-    checksInterface: true,
-  },
+  expectTerminalRestored: { on: ['tui'], absentBecause: ONLY_IN_A_SHELL, checksInterface: true },
   openSession: { on: SURFACES, checksInterface: false },
   openBrokenSession: { on: SURFACES, checksInterface: true },
   searchSession: {

@@ -2705,8 +2705,9 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
 
   async expectTerminalRestored(): Promise<void> {
     if (!this.left) throw new Error('expectTerminalRestored() reads the shell after the CLI has left; call exit() first.');
+    if (process.platform === 'win32') return this.expectWindowsConsoleRestored();
     const exitStatus = this.exitStatus;
-    if (exitStatus === undefined) throw new Error('expectTerminalRestored() reads stty from the launcher shell, which the Windows driver does not start.');
+    if (exitStatus === undefined) throw new Error('expectTerminalRestored() reads stty from the launcher shell, which was not started.');
     let modes: readonly string[] | undefined;
     try {
       modes = await until('the shell to print its terminal modes', () => terminalModes(this.output, exitStatus), { timeoutMs: TIMEOUTS.wait });
