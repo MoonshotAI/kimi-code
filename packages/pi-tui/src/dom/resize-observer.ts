@@ -35,7 +35,7 @@ const stateSymbol = Symbol("pi-tui.dom.resizeObserverState");
 interface ObserverState {
 	readonly callback: ResizeObserverCallback;
 	readonly creationOrder: number;
-	disconnects: number;
+	link: ResizeObservation["link"];
 }
 
 let observersMade = 0;
@@ -72,7 +72,7 @@ export class ResizeObserver {
 	readonly [stateSymbol]: ObserverState;
 
 	constructor(callback: ResizeObserverCallback) {
-		this[stateSymbol] = { callback, creationOrder: observersMade++, disconnects: 0 };
+		this[stateSymbol] = { callback, creationOrder: observersMade++, link: { observer: this } };
 	}
 
 	observe(target: Element): void {
@@ -80,13 +80,9 @@ export class ResizeObserver {
 		const extras = ensureExtras(node);
 		extras.resizeObservations ??= [];
 		const observations = extras.resizeObservations;
-		const { disconnects } = this[stateSymbol];
-		const index = observations.findIndex((observation) => observation.observer === this);
-		if (index >= 0) {
-			if (observations[index]!.disconnects === disconnects) return;
-			observations.splice(index, 1);
-		}
-		observations.push({ observer: this, disconnects, order: observationsMade++, width: undefined, height: undefined });
+		if (observations.some((observation) => observation.link.observer === this)) return;
+		const { link } = this[stateSymbol];
+		observations.push({ link, order: observationsMade++, width: undefined, height: undefined });
 		if (!node.inline) {
 			node.mayBeObserved = true;
 			markObservedWithin(target.parent);
@@ -98,7 +94,7 @@ export class ResizeObserver {
 	unobserve(target: Element): void {
 		const node = target[layoutSymbol];
 		const observations = node.extras?.resizeObservations;
-		const index = observations?.findIndex((observation) => observation.observer === this) ?? -1;
+		const index = observations?.findIndex((observation) => observation.link.observer === this) ?? -1;
 		if (index < 0) return;
 		observations!.splice(index, 1);
 		if (observations!.length === 0) {
@@ -108,7 +104,9 @@ export class ResizeObserver {
 	}
 
 	disconnect(): void {
-		this[stateSymbol].disconnects++;
+		const state = this[stateSymbol];
+		state.link.observer = undefined;
+		state.link = { observer: this };
 	}
 }
 
@@ -144,10 +142,11 @@ export function deliverResizeObservations(root: Element, layOut: () => void): vo
 				}
 				observation.width = contentRect.width;
 				observation.height = contentRect.height;
-				let pending = broadcasts.get(observation.observer);
+				const observer = observation.link.observer!;
+				let pending = broadcasts.get(observer);
 				if (pending === undefined) {
 					pending = [];
-					broadcasts.set(observation.observer, pending);
+					broadcasts.set(observer, pending);
 				}
 				pending.push({ order: observation.order, entry: { target, contentRect } });
 				shallowest = Math.min(shallowest, targetDepth);
@@ -222,8 +221,7 @@ function takePendingChecks(extras: LayoutExtras): Set<Element> {
 function pruneEndedObservations(target: Element): readonly ResizeObservation[] | undefined {
 	const node = target[layoutSymbol];
 	const observations = node.extras?.resizeObservations;
-	const live = (observation: ResizeObservation): boolean =>
-		observation.disconnects === observation.observer[stateSymbol].disconnects;
+	const live = (observation: ResizeObservation): boolean => observation.link.observer !== undefined;
 	if (observations?.every(live)) return observations;
 	const kept = observations?.filter(live) ?? [];
 	if (kept.length > 0) {

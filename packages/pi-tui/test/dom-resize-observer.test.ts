@@ -330,6 +330,25 @@ describe("ResizeObserver", () => {
 		observer.disconnect();
 	});
 
+	it("lets a disconnected observer and its callback be collected while the element it observed stays", async () => {
+		const { document, frame } = createDocument();
+		const block = new TextBlock("x");
+		document.root.append(block);
+		let callback: (() => void) | undefined = () => {};
+		let observer: ResizeObserver | undefined = new ResizeObserver(callback);
+		observer.observe(block);
+		frame();
+		const observerRef = new WeakRef(observer);
+		const callbackRef = new WeakRef(callback);
+		observer.disconnect();
+		observer = undefined;
+		callback = undefined;
+		frame();
+		assert.strictEqual(await collected(observerRef), true);
+		assert.strictEqual(await collected(callbackRef), true);
+		assert.strictEqual(block.isConnected, true);
+	});
+
 	it("reports only the observed element that changed among thousands", () => {
 		const { document, frame } = createDocument(20, 10);
 		const list = new Box();

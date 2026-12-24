@@ -429,8 +429,7 @@ export class LayoutExtras {
 }
 
 export interface ResizeObservation {
-	readonly observer: ResizeObserver;
-	readonly disconnects: number;
+	readonly link: { observer: ResizeObserver | undefined };
 	readonly order: number;
 	width: number | undefined;
 	height: number | undefined;
