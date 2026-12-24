@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type App } from 'vue';
+import { createApp, h, nextTick, type App, type ComponentInternalInstance, type VNode } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { atlasProjectFixture, createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
@@ -56,9 +56,11 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 });
 
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { approvalsStore, projectsStore, sessionsStore, warningsStore } from '@moonshot-ai/app-client/stores';
 import { liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
+import ChatPane from '../src/chat/ChatPane.vue';
 import ThreadView from '../src/projects/ThreadView.vue';
 
 const fixture = atlasProjectFixture();
@@ -102,9 +104,22 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function openThread(id: string) {
+function findChatPane(root: VNode): ComponentInternalInstance {
+  const queue: unknown[] = [root];
+  while (queue.length > 0) {
+    const node = queue.shift() as VNode | undefined;
+    if (node?.component) {
+      if (node.type === ChatPane) return node.component;
+      queue.push(node.component.subTree);
+    }
+    if (Array.isArray(node?.children)) queue.push(...node.children);
+  }
+  throw new Error('no ChatPane');
+}
+
+async function openThread(id: string, turns: ChatTurn[] = []) {
   const thread = { ...fixture.threads.find((item) => item.id === id)!, status: 'idle' as const };
-  app = createApp({ render: () => h(ThreadView, { sessionId, thread, expanded: false, turns: [], running: false, roles: fixture.detail.roles }) });
+  app = createApp({ render: () => h(ThreadView, { sessionId, thread, expanded: false, turns, running: false, roles: fixture.detail.roles }) });
   app.use(createKimiI18n({ locale: 'en' }));
   app.config.errorHandler = () => {};
   app.config.warnHandler = () => {};
@@ -127,6 +142,13 @@ async function openThread(id: string) {
     },
   };
 }
+
+it("puts a quoted passage of a thread into that thread's own composer", async () => {
+  const { text } = await openThread(fixture.threads[0]!.id, [{ id: 'a1', role: 'assistant', text: 'Coupons end early', createdAt: '2026-12-24T00:00:00.000Z' } as ChatTurn]);
+  const chat = findChatPane(app!._instance!.subTree);
+  chat.emit('quoteAction', { action: 'comment', quote: 'Coupons end early', comment: 'why?' });
+  await vi.waitFor(() => expect(text()).toContain('Coupons end'));
+});
 
 describe('review: typing in the composer of a thread', () => {
   it('sends to that thread', async () => {
