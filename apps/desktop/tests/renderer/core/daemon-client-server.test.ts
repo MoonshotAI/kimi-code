@@ -105,6 +105,27 @@ describe('the files of a project', () => {
     expect((await api.searchFiles(workspace!.id, { query: 's' })).items.length).toBeGreaterThan(1);
     expect((await api.searchFiles(workspace!.id, { query: 's', limit: 1 })).items).toHaveLength(1);
   });
+
+  it('shows an ignored folder in the file tree only when the tree asks for it', async () => {
+    const root = await projectFolder('ignoring-project', {
+      '.gitignore': '.tmp/\ndist/\n',
+      '.tmp/report.html': '<h1>Report</h1>',
+      'dist/app.js': '',
+      'notes.md': '# Notes\n',
+    });
+    await runGit(root, ['init', '--quiet']);
+    const { id } = await kap.createSession({ cwd: root });
+    const [workspace] = (await api.listWorkspaces()).filter((entry) => entry.root === slashPathOf(root));
+    const names = (tree: { items: Array<{ name: string }> }) => tree.items.map((item) => item.name).toSorted();
+    const ask = { showHidden: true, allowIgnoredGlobs: ['.tmp', '.tmp/**'] };
+
+    expect(names(await api.listDirectory(id, { path: '.', ...ask }))).toEqual(['.gitignore', '.tmp', 'notes.md']);
+    expect(names(await api.listDirectory(id, { path: '.tmp', ...ask }))).toEqual(['report.html']);
+    expect(names(await api.listWorkspaceDirectory(workspace!.id, { path: '.', ...ask }))).toEqual(['.gitignore', '.tmp', 'notes.md']);
+    expect(names(await api.listWorkspaceDirectory(workspace!.id, { path: '.tmp', ...ask }))).toEqual(['report.html']);
+    expect(names(await api.listDirectory(id, { path: '.', showHidden: true }))).not.toContain('.tmp');
+    expect(names(await api.listWorkspaceDirectory(workspace!.id, { path: '.', showHidden: true }))).not.toContain('.tmp');
+  });
 });
 
 describe('the folders a project is made of', () => {

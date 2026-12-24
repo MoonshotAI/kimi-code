@@ -2339,7 +2339,7 @@ function handleKeydown(e: KeyboardEvent): boolean {
   if (e.key === 's' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
     e.preventDefault();
     if (!isSideChat.value && !e.repeat && running.value) {
-      const head = queued.value[0];
+      const head = queued.value.find((item) => item.sending !== true);
       if (head !== undefined) emit('steerQueued', head.id);
       else handleSteer();
     }

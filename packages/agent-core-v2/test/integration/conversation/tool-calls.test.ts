@@ -538,6 +538,10 @@ it('emits bash_command_executed distinguishing raw_sleep, no_output, noop_only, 
       sleep_seconds: 600,
     },
   });
+  expect(byCallId.get('call_sleep_tail')?.properties).toMatchObject({
+    output_length: 'sleep 600s; tail xx.log out\n'.length,
+  });
+  expect(byCallId.get('call_sleep_tail')?.properties).not.toHaveProperty('output_content');
   expect(byCallId.get('call_sleep_true')).toMatchObject({
     properties: {
       tool_call_id: 'call_sleep_true',
@@ -584,6 +588,7 @@ it('emits bash_command_executed after execution settles rather than at start, on
         run_in_background: false,
         nonsense_kind: 'raw_sleep',
         sleep_seconds: 5,
+        output_length: 'slept done\n'.length,
       }),
     },
   ]);
