@@ -87,6 +87,7 @@ export default {
   linkEditInvalidUrl: 'Enter a valid http(s) URL',
   linkEditSave: 'Save',
   linkRemove: 'Remove link',
+  messageProject: 'Message {name}',
   threadCanEdit: 'Can edit files',
   threadCanEditHint: 'Changes files and runs commands',
   threadReadOnly: 'Read-only',

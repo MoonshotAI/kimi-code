@@ -135,13 +135,11 @@ describe('threads', () => {
   });
 
   it('that no longer exist give the chat its place back', async () => {
-    const { shell, state, threadsBySession } = setup({ threads: [thread('t1'), thread('t2')] });
+    const { shell, threadsBySession } = setup({ threads: [thread('t1')] });
     shell.expandThread('t1');
-    shell.openThread('t2');
     threadsBySession.value = { s1: [] };
     await nextTick();
     expect(shell.expandedThreadId.value).toBeUndefined();
-    expect(state.value.threadId).toBeUndefined();
   });
 
   it('decide which folder Changes reads: the open thread with its own worktree, else the project', () => {

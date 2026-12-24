@@ -69,14 +69,6 @@ export function useProjectShell(options: ProjectShellOptions) {
     return type === 'project-threads' || type === 'project-details';
   });
 
-  watch([threadsLoaded, threads], ([loaded, list]) => {
-    if (!loaded) return;
-    const { threadId, expandedThreadId: expanded } = pane.state.value;
-    const has = (id: string): boolean => list.some((thread) => thread.id === id);
-    if (expanded !== undefined && !has(expanded)) pane.collapseThread();
-    if (threadId !== undefined && !has(threadId)) pane.closeThread();
-  });
-
   watch(
     [sessionId, () => (threadsLoaded.value ? threads.value.length : undefined)] as const,
     ([id, count], [previousId, previousCount]) => {

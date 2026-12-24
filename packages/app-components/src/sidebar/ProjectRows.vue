@@ -3,7 +3,6 @@ import { nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectColor } from '@moonshot-ai/app-core/api';
 import { Icon, IconButton, isImeKeyEvent, Tooltip } from '@moonshot-ai/app-ui';
-import type { IconName } from '@moonshot-ai/app-ui/icons';
 import { isRoleIconId, roleIconName } from '../projects/roleIcons';
 import ProjectMenu from './ProjectMenu.vue';
 import SidebarSectionHeader from './SidebarSectionHeader.vue';
@@ -85,7 +84,7 @@ function openRow(id: string): void {
   if (localRenamingId.value !== id) emit('open', id);
 }
 
-function iconOf(project: SidebarProject): IconName {
+function iconOf(project: SidebarProject): string {
   if (project.icon !== undefined && isRoleIconId(project.icon)) return roleIconName(project.icon);
   return project.id === props.activeProjectId ? 'folder' : 'folder-closed';
 }

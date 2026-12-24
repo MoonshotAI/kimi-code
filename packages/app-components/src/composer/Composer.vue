@@ -262,6 +262,12 @@ function openRunningSendSettings(): void {
 
 const modKeyLabel = computed(() => formatShortcutText(['mod'])[0] ?? 'Ctrl');
 
+const projectName = computed(() => {
+  const id = activeSession.value?.projectId;
+  if (id === undefined) return undefined;
+  return projectsStore().detailById[id]?.name ?? projectsStore().projects.find((project) => project.id === id)?.name;
+});
+
 const placeholder = computed(() =>
   props.placeholderText !== undefined
     ? props.placeholderText
@@ -277,7 +283,9 @@ const placeholder = computed(() =>
           ? t('status.goalPlaceholder')
           : planArmed.value || planMode.value
             ? t('status.planPlaceholder')
-            : t(isMobile.value || isSecondary.value ? 'composer.placeholder' : 'composer.placeholderHints')
+            : projectName.value !== undefined && !isSecondary.value
+              ? t('composer.messageProject', { name: projectName.value })
+              : t(isMobile.value || isSecondary.value ? 'composer.placeholder' : 'composer.placeholderHints')
 );
 
 const emit = defineEmits<ComposerEmits>();

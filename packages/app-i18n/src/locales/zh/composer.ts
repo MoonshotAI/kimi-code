@@ -87,6 +87,7 @@ export default {
   linkEditInvalidUrl: '请输入有效的 http(s) 链接',
   linkEditSave: '确定',
   linkRemove: '移除链接',
+  messageProject: '给 {name} 发消息',
   threadCanEdit: '可编辑文件',
   threadCanEditHint: '可以修改文件、运行命令',
   threadReadOnly: '只读',

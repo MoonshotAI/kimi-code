@@ -1158,6 +1158,7 @@ defineExpose({ revealMessage, loadComposerForEdit, fillComposerDraft, insertComp
               @reorder-queue="handleReorderQueue"
               @steer-queued="emit('steerQueued', $event)"
             >
+              <template v-if="isProjectSession" #after-turns><ProjectStartActions /></template>
               <template v-if="supportsReplyFeedback" #assistant-reply-actions="{ turn }">
                 <TurnFeedbackActions :target="feedbackTurnTarget(sessionId, turn)" />
               </template>
@@ -1165,7 +1166,6 @@ defineExpose({ revealMessage, loadComposerForEdit, fillComposerDraft, insertComp
                 <TurnFeedbackStatus :target="feedbackTurnTarget(sessionId, turn)" />
               </template>
             </ChatPane>
-            <ProjectStartActions v-if="isProjectSession" />
             </ErrorBoundary>
           </template>
         </div>
