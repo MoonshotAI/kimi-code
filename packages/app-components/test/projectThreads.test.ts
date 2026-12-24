@@ -283,6 +283,23 @@ describe('questions of several threads', () => {
     expect(host.textContent).toContain('2 of 2');
   });
 
+  it('does not take a click meant for a question that was just answered elsewhere', async () => {
+    vi.useFakeTimers();
+    const { host, items, events } = mountStrip();
+    host.querySelector('button')!.click();
+    await nextTick();
+    items.value = questions.slice(1);
+    await nextTick();
+    expect(host.textContent).toContain('Question 1?');
+    host.querySelector<HTMLElement>('.tq-option')!.click();
+    expect(events).toEqual([]);
+    vi.advanceTimersByTime(700);
+    await nextTick();
+    host.querySelector<HTMLElement>('.tq-option')!.click();
+    expect(events).toHaveLength(1);
+    expect(events[0]![1]).toBe('q1');
+  });
+
   it('answers with a number key, and sends you to the thread for your own words', async () => {
     const { host, events } = mountStrip(questions.slice(0, 1), { other: true });
     expect(host.textContent.replaceAll(/\s+/g, ' ').trim()).toBe('Upgrade to Node 24is also waiting on you');

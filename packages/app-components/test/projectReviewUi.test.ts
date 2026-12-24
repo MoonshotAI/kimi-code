@@ -203,7 +203,7 @@ const waiting = (id: string): WaitingThreadQuestion => ({
 });
 
 describe('review: questions of threads above the chat', () => {
-  it.fails('keeps showing the question being read when an earlier one is answered elsewhere', async () => {
+  it('keeps showing the question being read when an earlier one is answered elsewhere', async () => {
     const answers: string[] = [];
     const { host, props } = mount(QuestionStrip, {
       questions: [waiting('a'), waiting('b'), waiting('c')],
