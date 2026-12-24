@@ -14,14 +14,19 @@ export async function replyWithOperation<T>(
   req: OperationRequest,
   reply: OperationReply,
   run: () => T | Promise<T>,
+  onUnexpected?: (error: unknown) => void,
 ): Promise<void> {
   let data: T;
   try {
     data = await run();
   } catch (error) {
-    if (!isKapError(error)) throw error;
-    reply.send(errEnvelope(error.code, error.message, req.id, error.details));
+    if (isKapError(error)) {
+      reply.send(errEnvelope(error.code, error.message, req.id, error.details));
+      return;
+    }
+    if (onUnexpected === undefined) throw error;
+    onUnexpected(error);
     return;
   }
-  reply.send(okEnvelope(data, req.id));
+  if (data !== undefined) reply.send(okEnvelope(data, req.id));
 }

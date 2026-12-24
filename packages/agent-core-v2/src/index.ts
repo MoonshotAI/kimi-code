@@ -749,3 +749,5 @@ export * from '#/agent/userTool/userToolService';
 export * from '#/kap/errors/kapError';
 export * from '#/kap/operations/context';
 export * from '#/kap/operations/interactions';
+export * from '#/kap/errors/engineErrors';
+export * from '#/kap/operations/prompts';
