@@ -23,7 +23,7 @@ import {
   type LossReport,
 } from './lossCheck';
 import { carryUncommitted } from './savedCopies';
-import { attachHead, createBranch, deleteBranch, freeBranchName, isAppBranch } from './worktreeBranches';
+import { appBranchName, attachHead, createBranch, deleteBranch, freeBranchName, isAppBranch } from './worktreeBranches';
 import { checkCommits } from './worktreeCommits';
 import { readChangedFiles } from './worktreeFiles';
 import {
@@ -174,7 +174,7 @@ export async function createWorktree(
   throwIfCancelled(signal);
   const parent = await prepareParent(context.dir);
   const name = await freeName(host, repoRoot, parent, start.branch === undefined);
-  const branch = start.branch ?? `kimi/${name}`;
+  const branch = start.branch ?? (await appBranchName(host.git, repoRoot, name));
   const operation = startOperation(host, 'create', { startCommits: [start.commit] });
   const now = host.now();
   let record: ProjectWorktreeRecord = {
@@ -568,8 +568,9 @@ async function freeName(
   for (let attempt = 0; attempt < NAME_ATTEMPTS; attempt++) {
     const name = generateWorktreeName(new Date(host.now()));
     if (await exists(join(parent, name))) continue;
-    if (needsBranch && (await host.git.branchCommit(`kimi/${name}`, repoRoot)) !== undefined) continue;
-    return name;
+    if (!needsBranch) return name;
+    const branch = await appBranchName(host.git, repoRoot, name);
+    if ((await host.git.branchCommit(branch, repoRoot)) === undefined) return name;
   }
   throw new Error2(ErrorCodes.WORKTREE_ALREADY_EXISTS, `Could not find a free name for a worktree in ${parent}.`);
 }

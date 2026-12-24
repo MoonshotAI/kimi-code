@@ -1006,11 +1006,12 @@ function registerThreadRoutes(app: ProjectsRouteHost, core: Scope): void {
     (req, reply) =>
       answer(req, reply, async () => {
         const session = await requireSession(core, req.params.session_id);
-        const threads = await session.accessor.get(ISessionThreadsService).list();
+        const service = session.accessor.get(ISessionThreadsService);
+        const threads = await service.list();
         const pending = session.accessor.get(ISessionMessagingService).listPendingMessages();
         return {
           session_id: req.params.session_id,
-          threads: threads.map(toWireProjectThread),
+          threads: threads.map((thread) => wireThread(service, thread)),
           pending_messages: pending.map(toWirePendingProjectMessage),
           ...(await mainFolderUsers(core, session.id, req)),
         };
@@ -1033,7 +1034,8 @@ function registerThreadRoutes(app: ProjectsRouteHost, core: Scope): void {
     (req, reply) =>
       answer(req, reply, async () => {
         const session = await requireSession(core, req.params.session_id);
-        const created = await session.accessor.get(ISessionThreadsService).create({
+        const service = session.accessor.get(ISessionThreadsService);
+        const created = await service.create({
           title: req.body.title,
           brief: req.body.brief,
           model: req.body.model,
@@ -1049,7 +1051,7 @@ function registerThreadRoutes(app: ProjectsRouteHost, core: Scope): void {
           includeUncommitted: req.body.include_uncommitted,
         });
         return {
-          ...toWireProjectThread(created),
+          ...wireThread(service, created),
           model_fallback:
             created.modelFallback === undefined ? undefined : toWireModelFallback(created.modelFallback),
         };
@@ -1074,7 +1076,7 @@ function registerThreadRoutes(app: ProjectsRouteHost, core: Scope): void {
         const service = session.accessor.get(ISessionThreadsService);
         for (const threadId of req.body.thread_ids ?? []) await requireThread(service, threadId);
         const threads = await service.continueInterrupted(req.body.thread_ids);
-        return { threads: threads.map(toWireProjectThread) };
+        return { threads: threads.map((thread) => wireThread(service, thread)) };
       }),
   );
   app.post(continueRoute.path, continueRoute.options, continueRoute.handler as Parameters<PostRouteHost['post']>[2]);
@@ -1114,7 +1116,7 @@ function registerThreadRoutes(app: ProjectsRouteHost, core: Scope): void {
         } else if (req.body.action === 'retry') {
           await service.retry(threadId);
         }
-        return toWireProjectThread(await requireThread(service, threadId));
+        return wireThread(service, await requireThread(service, threadId));
       }),
   );
   app.patch(updateRoute.path, updateRoute.options, updateRoute.handler as Parameters<PatchRouteHost['patch']>[2]);
@@ -1367,6 +1369,10 @@ async function releasedWorktree(
   }
 }
 
+function wireThread(service: ISessionThreadsService, thread: ProjectThreadRecord) {
+  return toWireProjectThread(thread, service.permissionModeOf(thread.id));
+}
+
 function threadPatchOf(body: UpdateSessionThreadRequest): ConfigureProjectThreadInput {
   return withoutUndefined({
     title: body.title,
@@ -1378,6 +1384,7 @@ function threadPatchOf(body: UpdateSessionThreadRequest): ConfigureProjectThread
     disallowedTools: body.disallowed_tools,
     status: body.status,
     statusNote: body.status_note,
+    permissionMode: body.permission_mode,
   });
 }
 

@@ -174,6 +174,8 @@ export interface IProjectStoreService {
 
   listRoles(projectId: string): Promise<readonly ProjectRoleEntry[]>;
   readRole(projectId: string, roleId: string): Promise<ProjectRoleEntry | undefined>;
+  /** By id only. Undefined when there is no such role; throws when its file cannot be read. */
+  requireReadableRole(projectId: string, roleId: string): Promise<ProjectRoleEntry | undefined>;
   writeRole(
     projectId: string,
     roleId: string | undefined,

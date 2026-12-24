@@ -71,7 +71,7 @@ describe('thread worktrees', () => {
       h.configure({ mode: 'coordinator' });
       const workspace = await h.worktree('t1', { request: true });
       expect(workspace).toMatchObject({ baseRef: 'main', baseCommit: git(h.repo, 'rev-parse', 'HEAD'), link: 'attached' });
-      expect(workspace.branch).toMatch(/^kimi\/\d{4}-[a-z0-9]{4}$/);
+      expect(workspace.branch).toMatch(/^agent\/\d{4}-[a-z0-9]{4}$/);
       expect(git(workspace.path, 'symbolic-ref', '--short', 'HEAD')).toBe(workspace.branch);
       expect(git(h.repo, 'worktree', 'list', '--porcelain')).toContain('locked Kimi Code project worktree');
       const record = await h.record(workspace.worktreeId);
@@ -135,7 +135,7 @@ describe('thread worktrees', () => {
       const old = await h.worktree('t2', { branch: 'old' });
       expect(git(old.path, 'symbolic-ref', '--short', 'HEAD')).toBe('old');
       const third = await h.acquire('t3', { branch: 'topic' });
-      expect(third.workspace).toMatchObject({ branch: expect.stringMatching(/^kimi\//) });
+      expect(third.workspace).toMatchObject({ branch: expect.stringMatching(/^agent\//) });
       expect(third.notes[0]).toContain('topic');
       await h.finish('t1');
       expect(branches(h.repo)).toContain('topic');
@@ -168,6 +168,55 @@ describe('thread worktrees', () => {
       expect(h.storedRecords()).toEqual([]);
       expect(branches(h.repo)).toEqual(['main']);
       expect(registeredPaths(h.repo)).toEqual([h.repo]);
+    });
+  });
+
+  describe('a branch', () => {
+    /** Gives a worktree the branch name that earlier versions chose. */
+    async function fromEarlierVersion(threadId: string) {
+      const workspace = await h.worktree(threadId);
+      const branch = workspace.branch!.replace('agent/', 'kimi/');
+      git(workspace.path, 'branch', '-m', branch);
+      h.editRecords((record) => (record.id === workspace.worktreeId ? { ...record, branch } : record));
+      return { ...workspace, branch };
+    }
+
+    it('of an earlier version is merged, deleted and its worktree reused, beside a new one', async () => {
+      const old = await fromEarlierVersion('t1');
+      const fresh = await h.worktree('t2');
+      expect([old.branch, fresh.branch]).toEqual([expect.stringMatching(/^kimi\//), expect.stringMatching(/^agent\//)]);
+      commit(old.path, 'old.txt', 'old\n');
+      commit(fresh.path, 'fresh.txt', 'fresh\n');
+      await h.finish('t1');
+      await h.finish('t2');
+      expect(await h.service.merge(PROJECT_ID, ['t1', 't2'])).toMatchObject([
+        { status: 'merged', branchDeleted: true },
+        { status: 'merged', branchDeleted: true },
+      ]);
+      await h.service.whenIdle();
+      expect(branches(h.repo)).toEqual(['main']);
+      const reused = [await h.worktree('t3'), await h.worktree('t4')];
+      expect(reused.map(({ path }) => path).toSorted()).toEqual([old.path, fresh.path].toSorted());
+      for (const { branch } of reused) expect(branch).toMatch(/^agent\//);
+    });
+
+    it('of an earlier version is continued by its thread, also when folder and record are gone', async () => {
+      const old = await fromEarlierVersion('t1');
+      const tip = commit(old.path, 'old.txt', 'old\n');
+      await h.finish('t1');
+      expect(await h.worktree('t1', { reopenOf: old })).toMatchObject({ path: old.path, branch: old.branch });
+      await h.finish('t1');
+      expect(await h.service.remove(PROJECT_ID, [old.worktreeId], { allow: 'unmerged' })).toMatchObject([{ removed: true }]);
+      const again = await h.worktree('t1', { reopenOf: old });
+      expect(again.branch).toBe(old.branch);
+      expect(git(again.path, 'rev-parse', 'HEAD')).toBe(tip);
+      expect(h.storedRecords()).toMatchObject([{ branch: old.branch, branchCreatedByApp: true }]);
+    });
+
+    it('avoids the folder "agent/" in a repository with a branch called "agent"', async () => {
+      git(h.repo, 'branch', 'agent');
+      const { branch } = await h.worktree('t1');
+      expect(branch).toMatch(/^agent-\d{4}-[a-z0-9]{4}$/);
     });
   });
 

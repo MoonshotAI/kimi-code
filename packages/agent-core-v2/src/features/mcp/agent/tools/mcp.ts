@@ -83,7 +83,7 @@ export function createMcpTool(
       });
     },
   };
-  if (options.serverName !== undefined) rememberMcpToolServer(mcpTool, options.serverName);
+  if (options.serverName !== undefined) rememberMcpToolServer(mcpTool, options.serverName, tool.name);
   return mcpTool;
 }
 

@@ -6,8 +6,6 @@ import type {
   AppProjectOutput,
 } from '@moonshot-ai/app-core/api';
 
-export type ProjectOutput = AppProjectOutput & { threadId?: string };
-
 export interface FileMaker {
   readonly threadId: string;
   readonly title: string;
@@ -158,7 +156,7 @@ export function filesAdded(files: readonly AppProjectFile[]): FileItem[] {
 }
 
 export function filesMade(
-  outputs: readonly ProjectOutput[],
+  outputs: readonly AppProjectOutput[],
   files: readonly AppProjectFile[],
   threads: readonly { readonly id: string; readonly title: string }[],
   outputsDir?: string,

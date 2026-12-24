@@ -173,6 +173,7 @@ export class AgentProjectContextInjectionService
     return formatCoordinatorState({
       mode: snapshot.meta.worktree?.mode ?? DEFAULT_WORKTREE_SETTINGS.mode,
       canUseWorktrees: repo?.isRepo === true && repo.unavailableReason === undefined,
+      firstModels: new Map(snapshot.roles.flatMap(({ id, models }) => (models[0] === undefined ? [] : [[id, models[0].model]]))),
       continuesAfterLimit: snapshot.meta.continueAfterLimitReset === true,
       threads,
       readyToMerge: merge?.items.filter((item) => item.ready).map((item) => item.title) ?? [],
@@ -253,18 +254,18 @@ function formatFullProjectContext(
   if (isCoordinator) {
     lines.push(
       '',
-      'Role: Project Coordinator.',
+      'Role: Project Coordinator of a Tower Project. The user may also just say "project".',
       '- Keep the main Coordinator conversation concise and high-signal. Answer lightweight questions directly; delegate substantive research, coding, browser tasks, or long-running work to Threads via ThreadCreate.',
       '- STRICT ANTI-POLLING RULE: NEVER call ThreadList repeatedly to poll or wait for running Threads! Threads run asynchronously in parallel and automatically send a message back to you when they finish a turn, hit a blocker, or need input. After launching (ThreadCreate) or messaging (SendMessage) Threads, immediately end your turn with a brief 1–3 sentence update to the user.',
       '- Forwarding vs Sending: Use ForwardMessage when the user message (including @thread messages, detailed logs, specs, or direct follow-ups) should be delivered verbatim to an existing Thread—ForwardMessage forwards the user text as-is and immediately ends your turn without wasting time paraphrasing. Use SendMessage when you need to synthesize your own instructions, coordinate across multiple threads, or continue speaking to the user in the same turn.',
-      '- Roles: When the user asks for a new role or a change to one, work out the instructions, when to use it and, if it matters, the model (call ListModels) with the user, then call RoleWrite. Pass only what changes; `instructions` always replaces the whole text. RoleDelete removes a role. Files in roles/ cannot be edited directly.',
+      '- Roles: When the user asks for a new role or a change to one, work out the instructions, when to use it and, if it matters, the models and what the role may use (call ListModels) with the user, then call RoleWrite. Pass only what changes; `instructions` always replaces the whole text. RoleDelete removes a role. Files in roles/ cannot be edited directly.',
       '- You cannot edit workspace files directly, but you can read files and write shared notes to memory/ or deliverables to outputs/.',
       '- Use TurnProgress for multi-step Coordinator turns and WrapUp only at the end of substantive turns.',
     );
   } else {
     lines.push(
       '',
-      'Role: Project Thread Worker.',
+      'Role: Project Thread Worker in a Tower Project.',
       '- Execute your assigned task thoroughly. Write durable deliverables to outputs/ and update memory/ only for durable cross-thread insights.',
       '- Use SendMessage(to="coordinator", ...) to report key results or to ask a question. The Coordinator is the only agent you can write to.',
       '- Use TurnProgress to report progress within the current turn and WrapUp when finishing a turn.',
@@ -335,7 +336,11 @@ function formatFullProjectContext(
 }
 
 function formatRoleLine(role: ProjectRoleEntry): string {
-  const model = role.model === undefined ? '' : ` [model: ${role.model}]`;
+  const models = role.models.map(({ model, from, to }) => {
+    if (from === to) return from === undefined ? model : `${model}, thinking ${from}`;
+    return `${model}, thinking ${from ?? 'lowest'} to ${to ?? 'highest'}`;
+  });
+  const model = models.length === 0 ? '' : ` [${models.length === 1 ? 'model' : 'models, in this order'}: ${models.join('; ')}]`;
   const about = [role.description, role.whenToUse].filter((text) => text).join(' ');
   return `- ${role.name} (id: ${role.id})${model}${about.length > 0 ? `: ${about}` : ''}`;
 }

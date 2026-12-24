@@ -21,7 +21,7 @@ import { bootstrap } from '#/app/composition/bootstrap';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { ISessionMessagingService } from '#/features/project/sessionMessaging';
-import { ISessionThreadsService } from '#/features/project/sessionThreads';
+import { ISessionThreadsService, type CreatedProjectThread } from '#/features/project/sessionThreads';
 import { IProjectStoreService, type CreateProjectInput } from '#/features/project/projectStore';
 import type { ProjectThreadRecord } from '#/features/project/projectTypes';
 import { IProjectWorktreeService } from '#/features/project/projectWorktrees';
@@ -107,7 +107,7 @@ export class ProjectEngine {
   create(
     title: string,
     input: Partial<Parameters<ISessionThreadsService['create']>[0]> = {},
-  ): Promise<ProjectThreadRecord> {
+  ): Promise<CreatedProjectThread> {
     this.lane(title);
     return this.threads.create({ title, brief: `Do ${title}.`, ...input });
   }

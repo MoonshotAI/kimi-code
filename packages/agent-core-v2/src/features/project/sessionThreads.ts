@@ -9,6 +9,8 @@ import type {
   ProjectThreadRecord,
   ProjectThreadsChangedEvent,
   ProjectThreadStatus,
+  RoleLimits,
+  ThreadPermissionMode,
   ThreadWrapUp,
   TurnProgressItem,
 } from './projectTypes';
@@ -29,8 +31,18 @@ export interface CreateProjectThreadInput {
   readonly includeUncommitted?: boolean;
 }
 
+/** A thinking level outside the range of the role was moved to the nearest end. */
+export interface MovedThinking {
+  readonly requested: string;
+  readonly used: string;
+}
+
+export interface ConfiguredProjectThread extends ProjectThreadRecord {
+  readonly movedThinking?: MovedThinking;
+}
+
 /** modelFallback is only told here; the stored setting stays as it is. */
-export interface CreatedProjectThread extends ProjectThreadRecord {
+export interface CreatedProjectThread extends ConfiguredProjectThread {
   readonly modelFallback?: ProjectModelFallback;
 }
 
@@ -44,6 +56,10 @@ export interface ConfigureProjectThreadInput {
   readonly disallowedTools?: readonly string[];
   readonly status?: ProjectThreadStatus;
   readonly statusNote?: string | null;
+  /** Only the user sets it; null lets the thread follow the project chat again. */
+  readonly permissionMode?: ThreadPermissionMode | null;
+  /** The thinking level must stay in the range of the role; the user may choose any. */
+  readonly keepInRange?: boolean;
 }
 
 export interface CompactProjectThreadInput {
@@ -63,7 +79,7 @@ export interface ISessionThreadsService {
   list(): Promise<readonly ProjectThreadRecord[]>;
   get(threadId: string): Promise<ProjectThreadRecord | undefined>;
   create(input: CreateProjectThreadInput): Promise<CreatedProjectThread>;
-  configure(threadId: string, patch: ConfigureProjectThreadInput): Promise<ProjectThreadRecord>;
+  configure(threadId: string, patch: ConfigureProjectThreadInput): Promise<ConfiguredProjectThread>;
   stop(
     threadId: string,
     opts?: {
@@ -107,6 +123,10 @@ export interface ISessionThreadsService {
   showQuestions(threadId: string): Promise<void>;
   /** The thread that an agent works for: the thread itself, or the one whose helper it is. */
   threadIdOf(agentId: string): string | undefined;
+  /** The mode that applies to a thread and its helpers now. */
+  permissionModeOf(threadId: string): ThreadPermissionMode;
+  /** What the role of a thread allows during its present turn; nothing when the role cannot be read. */
+  roleLimitsOf(threadId: string): Promise<RoleLimits>;
   getSync(threadId: string): ProjectThreadRecord | undefined;
 
   /** Messages between the coordinator and its threads that no turn has picked up yet. */

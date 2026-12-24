@@ -40,6 +40,8 @@ export const PROJECT_META_VERSION = 2;
 
 export const THREADS_FILE_VERSION = 2;
 
+export const PROJECT_THREAD_ROLE_LABEL_KEY = 'project_role';
+
 export const PROJECT_THREAD_WORKTREE_LABEL_KEY = 'project_worktree_id';
 
 export type ProjectColor =
@@ -116,6 +118,8 @@ export interface ProjectOutputEntry {
   readonly absolutePath: string;
   readonly size: number;
   readonly mimeType?: string;
+  /** The thread that last wrote the file; unknown for older files and those of the coordinator or the user. */
+  readonly threadId?: string;
   readonly updatedAt: number;
 }
 
@@ -142,6 +146,12 @@ export interface ProjectRoleAccess {
   /** By the name of the MCP server; a list names the tools that are allowed. */
   readonly servers: Readonly<Record<string, 'all' | 'none' | readonly string[]>>;
   readonly newServers: boolean;
+}
+
+/** What a role file says about tools; `tools` is the list of allowed tools that some files have. */
+export interface RoleLimits {
+  readonly access?: ProjectRoleAccess;
+  readonly tools?: readonly string[];
 }
 
 export interface ProjectRoleEntry {
@@ -396,13 +406,26 @@ export interface ThreadWrapUp {
   readonly updatedAt: number;
 }
 
+/** A model that is out of quota. */
+export interface ModelLimit {
+  readonly until: number;
+  /** When the limit was hit. */
+  readonly at: number;
+  /** The provider named the time; otherwise the app chose it. */
+  readonly named?: true;
+}
+
 /** A thread went on with the next model of its role. */
 export interface ThreadModelSwitch {
   readonly from: string;
   readonly to: string;
   readonly reason: 'quota' | 'unavailable' | 'failed';
   readonly at: number;
+  /** When the first model may be used again, if its provider said so. */
+  readonly resetsAt?: number;
 }
+
+export type ThreadPermissionMode = 'yolo' | 'auto';
 
 export interface ProjectThreadRecord {
   readonly id: string;
@@ -422,6 +445,8 @@ export interface ProjectThreadRecord {
   readonly wrapUp?: ThreadWrapUp;
   readonly model?: string;
   readonly thinking?: string;
+  /** The user's own choice; absent while the thread follows the project chat. */
+  readonly permissionMode?: ThreadPermissionMode;
   /** Newest last, at most 20. */
   readonly modelSwitches?: readonly ThreadModelSwitch[];
   readonly workspace?: ThreadWorkspace;
@@ -431,6 +456,21 @@ export interface ProjectThreadRecord {
   /** Absent while nothing was measured or the model has no known limit. */
   readonly context?: ThreadContext;
   readonly compactions?: readonly ThreadCompaction[];
+
+  // The rest is only for the engine and not sent to clients.
+
+  /** The entry of the role's list that gave the model; null: the model was chosen otherwise. Absent in older files. */
+  readonly roleModel?: string | null;
+  /** The level that was asked for; another model of the role gets it too, if it has it. */
+  readonly requestedThinking?: string;
+  /** By model id. */
+  readonly modelLimits?: Readonly<Record<string, ModelLimit>>;
+  /** While the thread waits for a usage limit: the models that failed in the turn it waits to go on with. */
+  readonly failedModels?: readonly string[];
+  /** What the role allowed at the last turn; stays when the role is deleted. */
+  readonly roleLimits?: RoleLimits;
+  /** The thread is read-only only because its role is. */
+  readonly readOnlyByRole?: true;
   readonly createdAt: number;
   readonly updatedAt: number;
 }

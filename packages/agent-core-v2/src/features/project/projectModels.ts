@@ -86,7 +86,7 @@ export async function resolveProjectModel(
   };
 }
 
-function acceptsStoredThinking(model: ModelCatalogItem, thinking: string): boolean {
+export function acceptsStoredThinking(model: ModelCatalogItem, thinking: string): boolean {
   if (thinking === 'off') return true;
   if (model.support_efforts !== undefined && model.support_efforts.length > 0) {
     return model.support_efforts.includes(thinking);
@@ -102,7 +102,7 @@ function defaultModelOf(
   return id === undefined ? undefined : models.find((item) => item.model === id);
 }
 
-function matchCatalogModel(
+export function matchCatalogModel(
   models: readonly ModelCatalogItem[],
   requested: string,
   catalog: ModelCatalog,

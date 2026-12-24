@@ -6045,7 +6045,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.fill(verb, '名称', dialog.getByRole('textbox', { name: '名称', exact: true }), name);
     await this.press(verb, '创建', dialog.getByRole('button', { name: '创建', exact: true }));
     await this.wait('the Chinese welcome message', async () => {
-      if (!(await this.page.getByText('我是这个项目的协调者').isVisible())) return undefined;
+      if (!(await this.page.getByText('我是这个 Tower 项目的协调者').isVisible())) return undefined;
       return (await this.page.getByText('先从哪里开始？', { exact: true }).isVisible()) ? true : undefined;
     });
     const details = this.page.getByRole('button', { name: '详情', exact: true });

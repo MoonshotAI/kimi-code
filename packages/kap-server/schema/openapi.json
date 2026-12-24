@@ -6492,6 +6492,13 @@
             },
             "type": "array"
           },
+          "effective_permission_mode": {
+            "enum": [
+              "yolo",
+              "auto"
+            ],
+            "type": "string"
+          },
           "id": {
             "minLength": 1,
             "type": "string"
@@ -6507,6 +6514,14 @@
           },
           "model_switches": {
             "$ref": "#/components/schemas/PostSessionsThreadsResponseOkModelSwitches"
+          },
+          "permission_mode": {
+            "description": "The own choice of the user for this thread. Absent while it follows the project chat.",
+            "enum": [
+              "yolo",
+              "auto"
+            ],
+            "type": "string"
           },
           "read_only": {
             "type": "boolean"
@@ -6558,6 +6573,7 @@
           "title",
           "brief",
           "status",
+          "effective_permission_mode",
           "created_at",
           "updated_at"
         ],
@@ -7654,6 +7670,11 @@
                       "maximum": 9007199254740991,
                       "minimum": 0,
                       "type": "integer"
+                    },
+                    "thread_id": {
+                      "description": "The thread that made the file. Absent when that is not known.",
+                      "minLength": 1,
+                      "type": "string"
                     },
                     "updated_at": {}
                   },
@@ -9046,6 +9067,9 @@
                 "failed"
               ],
               "type": "string"
+            },
+            "resets_at": {
+              "description": "For quota: when the first model may be used again, if known."
             },
             "to": {
               "minLength": 1,
@@ -29811,6 +29835,13 @@
                               },
                               "type": "array"
                             },
+                            "effective_permission_mode": {
+                              "enum": [
+                                "yolo",
+                                "auto"
+                              ],
+                              "type": "string"
+                            },
                             "id": {
                               "minLength": 1,
                               "type": "string"
@@ -29829,6 +29860,14 @@
                             },
                             "model_switches": {
                               "$ref": "#/components/schemas/PostSessionsThreadsResponseOkModelSwitches"
+                            },
+                            "permission_mode": {
+                              "description": "The own choice of the user for this thread. Absent while it follows the project chat.",
+                              "enum": [
+                                "yolo",
+                                "auto"
+                              ],
+                              "type": "string"
                             },
                             "read_only": {
                               "type": "boolean"
@@ -29880,6 +29919,7 @@
                             "title",
                             "brief",
                             "status",
+                            "effective_permission_mode",
                             "created_at",
                             "updated_at"
                           ],
@@ -30137,6 +30177,21 @@
                   "model": {
                     "minLength": 1,
                     "type": "string"
+                  },
+                  "permission_mode": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "yolo",
+                          "auto"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null, or the mode that the project chat has, lets the thread follow the project chat again."
                   },
                   "read_only": {
                     "type": "boolean"

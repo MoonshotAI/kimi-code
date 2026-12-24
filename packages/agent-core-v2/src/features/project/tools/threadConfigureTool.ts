@@ -11,8 +11,8 @@ import { ISessionThreadsService } from '../sessionThreads';
 export const ThreadConfigureInputSchema = z.object({
   thread_id: z.string().min(1).describe('Target thread_id to configure.'),
   title: z.string().min(1).max(120).optional().describe('Updated thread title.'),
-  model: z.string().min(1).optional().describe('New model id from ListModels.'),
-  thinking: z.string().min(1).optional().describe('New thinking effort supported by the model.'),
+  model: z.string().min(1).optional().describe('New model id from ListModels. The thread then keeps this model and no longer moves on to the other models of its role.'),
+  thinking: z.string().min(1).optional().describe('New thinking effort supported by the model, within the range of the role if it has one for the model.'),
   role: z.string().min(1).optional().describe('New role: a role id or its display name.'),
   role_prompt: z.string().optional().describe('Updated specialization note.'),
   read_only: z.boolean().optional().describe('Toggle workspace read-only restriction.'),
@@ -66,6 +66,7 @@ export class ThreadConfigureTool implements IThreadConfigureTool {
         readOnly: args.read_only,
         disallowedTools: args.disallowed_tools,
         status: args.status,
+        keepInRange: true,
       });
       return textToolReturn(
         JSON.stringify({
@@ -76,6 +77,14 @@ export class ThreadConfigureTool implements IThreadConfigureTool {
           thinking: updated.thinking ?? null,
           role: updated.role ?? null,
           read_only: updated.readOnly === true,
+          ...(updated.movedThinking === undefined
+            ? {}
+            : {
+                thinking_moved: {
+                  ...updated.movedThinking,
+                  note: 'The thinking effort was outside the range of the role for this model and was moved to the nearest end.',
+                },
+              }),
         }),
       );
     } catch (error) {

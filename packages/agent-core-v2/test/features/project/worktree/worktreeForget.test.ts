@@ -56,7 +56,7 @@ describe('forgetting a worktree', () => {
     rmSync(join(path, '.git'));
     expect(await forget(worktreeId)).toMatchObject({ forgotten: true });
     git(h.repo, 'worktree', 'prune', '--expire', 'now');
-    expect(git(h.repo, 'branch', '--contains', tip, '--format=%(refname:short)')).toMatch(/^kimi\//);
+    expect(git(h.repo, 'branch', '--contains', tip, '--format=%(refname:short)')).toMatch(/^agent\//);
   });
 
   it('leaves the lock on when only the registration holds staged work', async () => {

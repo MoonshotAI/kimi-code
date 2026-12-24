@@ -422,6 +422,19 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     return findRole(await this.listRolesUnchecked(this.pathsOf(projectId)), roleId);
   }
 
+  async requireReadableRole(projectId: string, roleId: string): Promise<ProjectRoleEntry | undefined> {
+    const { rolesDir } = this.pathsOf(projectId);
+    const names = await readdir(rolesDir).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    const name = names.find((candidate) => candidate.replace(/\.md$/i, '') === roleId && /\.md$/i.test(candidate));
+    if (name === undefined) return undefined;
+    const file = join(rolesDir, name);
+    const [raw, info] = await Promise.all([readFile(file, 'utf8'), stat(file)]);
+    return parseRole(roleId, raw, Math.round(info.mtimeMs));
+  }
+
   async writeRole(
     projectId: string,
     roleId: string | undefined,

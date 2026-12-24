@@ -73,6 +73,7 @@ export const projectOutputSchema = z.object({
   path: z.string().min(1),
   size: z.number().int().nonnegative(),
   mime_type: z.string().optional(),
+  thread_id: z.string().min(1).optional().describe('The thread that made the file. Absent when that is not known.'),
   updated_at: isoDateTimeSchema,
 });
 export type ProjectOutput = z.infer<typeof projectOutputSchema>;
@@ -620,8 +621,12 @@ export const threadModelSwitchSchema = z.object({
   to: z.string().min(1),
   reason: z.enum(['quota', 'unavailable', 'failed']),
   at: isoDateTimeSchema,
+  resets_at: isoDateTimeSchema.optional().describe('For quota: when the first model may be used again, if known.'),
 });
 export type ThreadModelSwitch = z.infer<typeof threadModelSwitchSchema>;
+
+export const threadPermissionModeSchema = z.enum(['yolo', 'auto']);
+export type ThreadPermissionMode = z.infer<typeof threadPermissionModeSchema>;
 
 export const projectThreadSchema = z.object({
   id: z.string().min(1),
@@ -645,6 +650,10 @@ export const projectThreadSchema = z.object({
     .array(threadModelSwitchSchema)
     .optional()
     .describe('When the thread went on with the next model of its role, newest last.'),
+  permission_mode: threadPermissionModeSchema
+    .optional()
+    .describe('The own choice of the user for this thread. Absent while it follows the project chat.'),
+  effective_permission_mode: threadPermissionModeSchema,
   workspace: threadWorkspaceSchema.optional(),
   read_only_violation: threadReadOnlyViolationSchema.optional(),
   usage: threadUsageSchema.optional(),
@@ -752,6 +761,10 @@ export const updateSessionThreadRequestSchema = z.object({
   disallowed_tools: z.array(z.string().min(1)).optional(),
   status: projectThreadStatusSchema.optional(),
   status_note: z.string().nullable().optional(),
+  permission_mode: threadPermissionModeSchema
+    .nullable()
+    .optional()
+    .describe('null, or the mode that the project chat has, lets the thread follow the project chat again.'),
   action: z.enum(['stop', 'retry']).optional(),
   mark_done: z.boolean().optional(),
   reason: z.string().optional(),
