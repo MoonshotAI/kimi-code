@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { defineState } from '#/state/state';
-import type { ToolDescription as KosongTool } from '@moonshot-ai/core/llm/message';
 
 import { type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
@@ -22,7 +21,7 @@ import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import type { McpServerEntry } from '#/mcpCore/connection-manager';
 import { IAgentMcpService } from './mcp';
 import { qualifyMcpToolName } from '#/mcpCore/tool-naming';
-import type { MCPClient, MCPToolDefinition } from '#/mcpCore/types';
+import type { MCPClient, MCPTool, MCPToolDefinition } from '#/mcpCore/types';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import {
   mcpDiscoveryKey,
@@ -321,7 +320,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
   private registerMcpServer(
     serverName: string,
     client: MCPClient,
-    tools: readonly KosongTool[],
+    tools: readonly MCPTool[],
     enabledTools: ReadonlySet<string>,
     deferred: boolean,
   ): {
