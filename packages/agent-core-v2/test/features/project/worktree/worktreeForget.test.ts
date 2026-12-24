@@ -1,7 +1,7 @@
-import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { branches, commit, git, registeredPaths, write } from './gitRepo';
 import { PROJECT_ID, ServiceHarness } from './serviceHarness';
@@ -86,9 +86,9 @@ describe('forgetting a worktree', () => {
     h.openSessions.clear();
     write(path, '.git', gitFile);
 
-    renameSync(h.repo, join(h.env.root, 'elsewhere'));
+    const git = vi.spyOn(h.service.git, 'run').mockRejectedValue(new Error('git did not start'));
     expect(await forget(worktreeId)).toMatchObject({ forgotten: false, error: expect.stringContaining('Could not check') });
-    renameSync(join(h.env.root, 'elsewhere'), h.repo);
+    git.mockRestore();
 
     rmSync(path, { recursive: true });
     expect(await forget(worktreeId)).toMatchObject({ forgotten: false, error: expect.stringContaining('gone') });
@@ -96,11 +96,39 @@ describe('forgetting a worktree', () => {
     expect(h.storedRecords()).toHaveLength(2);
   });
 
+  it('lets go of worktrees whose main repository was deleted, and keeps their files', async () => {
+    const { worktreeId, path } = await finished('t1', (dir) => write(dir, 'notes.md', 'mine\n'));
+    rmSync(h.repo, { recursive: true });
+    expect(await h.record(worktreeId)).toMatchObject({ state: 'attention', attention: 'broken' });
+    expect((await h.service.remove(PROJECT_ID, [worktreeId], { allow: 'files' }))[0]).toMatchObject({
+      removed: false,
+      error: expect.stringContaining('main repository'),
+    });
+    expect(await forget(worktreeId)).toEqual({ worktreeId, forgotten: true, path });
+    expect(readFileSync(join(path, 'notes.md'), 'utf8')).toBe('mine\n');
+  });
+
+  it('refuses when the whole place of the main repository is out of reach, like an unplugged drive', async () => {
+    const { worktreeId } = await finished('t1');
+    h.editRecords((record) => ({ ...record, repoRoot: join(h.env.root, 'drive', 'repo') }));
+    expect(await h.record(worktreeId)).toMatchObject({ state: 'attention', attention: 'offline' });
+    expect(await forget(worktreeId)).toMatchObject({ forgotten: false, error: expect.stringContaining('not available') });
+  });
+
+  it('is offered by the list without a recovery: broken, missing and moved', async () => {
+    const [broken, missing, moved] = await Promise.all(['t1', 't2', 't3'].map((id) => h.worktree(id)));
+    rmSync(join(broken!.path, '.git'));
+    rmSync(missing!.path, { recursive: true });
+    git(h.repo, 'worktree', 'move', '--force', '--force', moved!.path, join(h.env.root, 'moved'));
+    const listed = new Map((await h.service.list(PROJECT_ID)).map((record) => [record.id, record.attention]));
+    expect([broken, missing, moved].map((place) => listed.get(place!.worktreeId))).toEqual(['broken', 'missing', 'moved']);
+  });
+
   it('does not call a folder broken only because git could not answer', async () => {
     const { worktreeId } = await finished('t1');
-    renameSync(h.repo, join(h.env.root, 'elsewhere'));
-    await h.service.recover(PROJECT_ID).catch(() => {});
-    renameSync(join(h.env.root, 'elsewhere'), h.repo);
+    const git = vi.spyOn(h.service.git, 'run').mockRejectedValue(new Error('git did not start'));
+    await h.service.recover(PROJECT_ID);
+    git.mockRestore();
     expect(await h.record(worktreeId)).toMatchObject({ state: 'kept', keptReason: 'unchecked' });
     await h.service.recover(PROJECT_ID);
     expect(await h.record(worktreeId)).toMatchObject({ state: 'spare' });

@@ -40,7 +40,7 @@ import type {
 } from '../projectWorktrees';
 import { ISessionMessagingService, type SendProjectMessageInput } from '../sessionMessaging';
 import { ISessionThreadsService } from '../sessionThreads';
-import { checkLoss, toWorktreeLossCheck, type LossReport } from './lossCheck';
+import { checkLoss, glanceAtFolder, toWorktreeLossCheck, type LossReport } from './lossCheck';
 import { ProjectWorktreeOwners } from './ownership';
 import { ProjectGit } from './projectGit';
 import { PROJECT_SCRIPT_KINDS, ProjectScripts } from './projectScripts';
@@ -122,6 +122,10 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
   override dispose(): void {
     this.shutdown.abort();
     super.dispose();
+  }
+
+  isClosing(): boolean {
+    return this.shutdown.signal.aborted;
   }
 
   now(): number {
@@ -349,11 +353,12 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
   async list(projectId: string): Promise<readonly ProjectWorktreeRecord[]> {
     await this.requireProject(projectId);
     const records = await this.records.read(projectId);
+    const homeDir = (await resolveExisting(this.bootstrap.homeDir)).path;
     return Promise.all(
       records.map(async (record): Promise<ProjectWorktreeRecord> => {
         if (record.state === 'preparing' || record.state === 'removing' || record.state === 'attention') return record;
-        const present = await exists(record.path).catch(() => true);
-        return present ? record : { ...record, state: 'attention', attention: 'missing' };
+        const folder = await glanceAtFolder(this.git, record, homeDir).catch(() => 'ok' as const);
+        return folder === 'ok' ? record : { ...record, state: 'attention', attention: folder };
       }),
     );
   }

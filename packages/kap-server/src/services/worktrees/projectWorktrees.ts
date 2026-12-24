@@ -30,6 +30,7 @@ import type {
   ProjectScriptKind,
   ProjectScriptState,
   ProjectWorktree,
+  ProjectWorktreeForgotten,
   ProjectWorktreeRemoval,
   ProjectWorktreesResponse,
   RemoveProjectWorktreesRequest,
@@ -126,6 +127,17 @@ export class ProjectWorktrees {
       if (removal === undefined) return { worktree_id: id, removed: false, error: unknownWorktree(id) };
       return { worktree_id: id, removed: removal.removed, saved_to: removal.savedTo, error: removal.error };
     });
+  }
+
+  async forget(projectId: string, worktreeIds: readonly string[]): Promise<ProjectWorktreeForgotten[]> {
+    await this.project(projectId);
+    const results = await this.engine.forget(projectId, [...new Set(worktreeIds)]);
+    return results.map(({ worktreeId, forgotten, path, error }) => ({
+      worktree_id: worktreeId,
+      forgotten,
+      path,
+      error,
+    }));
   }
 
   async leaveOnBranch(projectId: string, worktreeIds: readonly string[]): Promise<ProjectWorktree[]> {
@@ -249,6 +261,15 @@ function toWireWorktree(record: ProjectWorktreeRecord, titles: ReadonlyMap<strin
     kept_reason: record.keptReason,
     left_on_branch: record.leftOnBranch,
     attention: record.attention,
+    cleanup:
+      record.cleanup === undefined || record.cleanup.status === 'skipped'
+        ? undefined
+        : {
+            status: record.cleanup.status,
+            exit_code: record.cleanup.exitCode,
+            output_tail: record.cleanup.outputTail,
+            at: iso(record.cleanup.at),
+          },
     setup:
       record.setup === undefined
         ? undefined
@@ -293,6 +314,8 @@ function toWireMergePreview(preview: CoreMergePreview): ProjectMergePreview {
       files_changed: item.filesChanged,
       ready: item.ready,
       blocked_by: item.blockedBy,
+      conflict_files: item.conflictFiles === undefined ? undefined : [...item.conflictFiles],
+      log: item.log?.map(({ sha, subject }) => ({ sha, subject })),
     })),
   };
 }

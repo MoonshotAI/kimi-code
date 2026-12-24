@@ -78,6 +78,7 @@ import type {
   AppProjectScriptState,
   AppProjectUsage,
   AppProjectWorktree,
+  AppProjectWorktreeForgetResult,
   AppProjectWorktreeInventory,
   AppProjectWorktreeRemoval,
   AppWorktreeLossCheck,
@@ -374,6 +375,7 @@ import type {
   WireProjectSummary,
   WireProjectThread,
   WireContinueSessionThreadsResponse,
+  WireForgetProjectWorktreesResponse,
   WireInspectProjectWorktreesResponse,
   WireLeaveProjectWorktreesOnBranchResponse,
   WireListProjectFileEntriesResponse,
@@ -3427,6 +3429,17 @@ export class DaemonKimiWebApi implements KimiWebApi {
     const data = await this.http.post<WireRemoveProjectWorktreesResponse>(
       `/projects/${encodeURIComponent(projectId)}/worktrees:remove`,
       snakeKeys(input),
+    );
+    return camelKeys(data).results;
+  }
+
+  async forgetProjectWorktrees(
+    projectId: string,
+    worktreeIds: string[],
+  ): Promise<AppProjectWorktreeForgetResult[]> {
+    const data = await this.http.post<WireForgetProjectWorktreesResponse>(
+      `/projects/${encodeURIComponent(projectId)}/worktrees:forget`,
+      snakeKeys({ worktreeIds }),
     );
     return camelKeys(data).results;
   }

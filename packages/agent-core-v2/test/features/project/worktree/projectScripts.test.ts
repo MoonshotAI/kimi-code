@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProjectScripts } from '#/features/project/worktree/projectScripts';
 
@@ -151,6 +151,26 @@ describe.skipIf(process.platform === 'win32')('project scripts', () => {
       { onStep: (step) => step === 'setup' && h.service.dispose() },
     );
     await expect(acquiring).rejects.toMatchObject({ code: 'worktree.cancelled' });
+    h.restart();
+    await h.service.recover(PROJECT_ID);
+    expect(h.storedRecords()).toEqual([]);
+    expect(registeredPaths(h.repo)).toEqual([h.repo]);
+  });
+
+  it('leaves an unfinished worktree to the next start when the environment is gone at quitting', async () => {
+    await h.approve('setup', 'sleep 30\n');
+    const acquiring = h.service.acquire(
+      { projectId: PROJECT_ID, sessionId: SESSION_ID, threadId: 't1', threadTitle: 'x', readOnly: false },
+      {
+        onStep: (step) => {
+          if (step !== 'setup') return;
+          h.service.dispose();
+          vi.spyOn(h.service.git, 'run').mockRejectedValue(new Error('environment local does not exist'));
+        },
+      },
+    );
+    await expect(acquiring).rejects.toThrow();
+    expect(h.storedRecords()).toMatchObject([{ state: 'preparing', operation: { kind: 'create' } }]);
     h.restart();
     await h.service.recover(PROJECT_ID);
     expect(h.storedRecords()).toEqual([]);

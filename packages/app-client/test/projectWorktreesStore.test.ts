@@ -55,6 +55,26 @@ describe('project worktrees store', () => {
     });
   });
 
+  it('stops tracking only a broken or moved worktree that no thread holds', async () => {
+    const backend = start();
+    const items = backend.projects.get(ID)!.worktrees.items;
+    const [held, broken, moved] = items;
+    Object.assign(held!, { attention: 'broken' });
+    Object.assign(broken!, { attention: 'broken', threadId: undefined });
+    Object.assign(moved!, { attention: 'moved', threadId: undefined });
+    const spare = items.at(-1)!;
+    await store.load(ID);
+    const results = await store.forget(ID, [held!.id, broken!.id, moved!.id, spare.id]);
+    expect(results.map((result) => result.forgotten)).toEqual([false, true, true, false]);
+    expect(results[1]?.path).toBe(broken!.path);
+    expect(results[0]?.error).toBeTruthy();
+    await vi.waitFor(() => {
+      expect(store.inventoryById[ID]?.items).toHaveLength(31);
+    });
+    await expect(store.forget('gone', ['x'])).rejects.toMatchObject({ code: 40424 });
+    expect(store.busyById['gone']).toBeUndefined();
+  });
+
   it('rejects on failure and is not left busy', async () => {
     start({ mergeProjectThreads: async () => Promise.reject(new Error('git failed')) });
     await expect(store.merge(ID, ['d1'])).rejects.toThrow('git failed');
