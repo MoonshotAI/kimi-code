@@ -321,6 +321,9 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     body.append(content, spacer);
     const pageNote = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
     const options = OPTIONS.map(({ label }) => choiceLine(label));
+    const choices = new Box();
+    choices.style.userSelect = 'none';
+    choices.append(...options.map(({ line }) => line));
     const full = new Box();
     const hint = new KeyHints('textMuted', { paddingLeft: 1 }, HINT).element;
     full.append(
@@ -330,7 +333,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
       pageNote.element,
       ...FOOTER_NOTES.flatMap((note) => wrappedText(1, note, 'textMuted')),
       blankRow(),
-      ...options.map(({ line }) => line),
+      choices,
     );
     const elements: PromptElements = {
       root: ruledFrame(),

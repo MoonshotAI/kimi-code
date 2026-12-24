@@ -336,6 +336,32 @@ describe('ReportDialog', () => {
     state.ui.stop();
   });
 
+  it('selects no text from a drag that starts on its title, and copies the report without the title', async () => {
+    const { state, vt } = await start(true, { copyOnSelect: true });
+    open(state, 3, 'MCP');
+    const screen = await settle(vt, shows('╭─ MCP '));
+    const corner = find(screen, '╭─ MCP ');
+    const title = { x: corner.x + 3, y: corner.y };
+    pointer(vt, 0, title.x, title.y, 'M');
+    pointer(vt, 32, title.x, title.y + 3, 'M');
+    await vt.waitForRender();
+    expect(hasSelection(state.ui)).toBe(false);
+    expect(inverseRows(vt)).toEqual([]);
+    pointer(vt, 0, title.x, title.y + 3, 'm');
+    await vt.waitForRender();
+    expect(copies).toEqual([]);
+
+    const end = find(screen, 'report line 2');
+    pointer(vt, 0, corner.x, corner.y, 'M');
+    pointer(vt, 32, end.x + 'report line 2'.length, end.y, 'M');
+    await vt.waitForRender();
+    expect(inverseRows(vt)).toEqual(['report line 0', 'report line 1', 'report line 2']);
+    pointer(vt, 0, end.x + 'report line 2'.length, end.y, 'm');
+    await settle(vt, () => copies.length > 0);
+    expect(copies).toEqual([['report line 0', 'report line 1', 'report line 2'].join('\n')]);
+    state.ui.stop();
+  });
+
   it('scrolls a long report with the arrows, the page keys, Home and End, and tells how much is below', async () => {
     const { state, vt } = await start();
     open(state, 30);

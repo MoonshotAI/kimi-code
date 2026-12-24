@@ -170,8 +170,7 @@ interface QuestionViewDom {
   readonly children: readonly Box[];
   readonly guideRow: Box;
   readonly options: readonly QuestionOptionDom[];
-  readonly rangeRow: Box;
-  readonly rangeText: TextBlock;
+  readonly range: HintRow;
 }
 
 interface SubmitActionDom {
@@ -481,8 +480,7 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
     const options = this.displayOptions(questionIdx).map((option, index) =>
       this.buildOptionDom(option, index),
     );
-    const rangeText = singleLine('', { color: themeColor('textDim') });
-    const rangeRow = indented(3, rangeText);
+    const range = new HintRow({ ...ONE_ROW, color: themeColor('textDim') }, { paddingLeft: 3 });
     const question = this.request.data.questions[questionIdx]?.question ?? '';
     return {
       kind: 'question',
@@ -493,12 +491,11 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
         ...this.buildQuestionTextRows(questionIdx),
         blankRow(),
         ...options.map((option) => option.container),
-        rangeRow,
+        range.element,
       ],
       guideRow,
       options,
-      rangeRow,
-      rangeText,
+      range,
     };
   }
 
@@ -568,11 +565,8 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
     const options = this.displayOptions(view.questionIdx);
     const { start, end } = this.visibleOptionRange(options.length, this.currentCursor());
     view.guideRow.hidden = !this.isEditingOther();
-    view.rangeRow.hidden = end - start === options.length;
-    showText(
-      view.rangeText,
-      `showing ${String(start + 1)}-${String(end)} of ${String(options.length)}`,
-    );
+    view.range.element.hidden = end - start === options.length;
+    view.range.text = `showing ${String(start + 1)}-${String(end)} of ${String(options.length)}`;
     options.forEach((option, index) => {
       const optionDom = view.options[index];
       if (optionDom === undefined) return;
@@ -660,6 +654,7 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
 
   private buildSubmitActionDom(index: number): SubmitActionDom {
     const row = new Box();
+    row.style.userSelect = 'none';
     const line = singleLine('');
     row.append(line);
     this.press.bind(row, {

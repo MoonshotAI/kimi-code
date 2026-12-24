@@ -88,6 +88,7 @@ export class ReportDialog {
   private readonly dialog = new Dialog();
   private readonly view = new ScrollView();
   private readonly heading = new TextBlock('');
+  private readonly headingRow = new Box();
   private readonly tabs: readonly TextBlock[];
   private readonly tabListeners: (() => void)[] = [];
   private selected: number;
@@ -130,14 +131,9 @@ export class ReportDialog {
       scrollbarWidth: 'thin',
       overscrollBehavior: 'contain',
     });
-    Object.assign(this.heading.style, {
-      position: 'absolute',
-      top: 0,
-      left: TITLE_LEFT,
-      color: themeColor('primary'),
-      bold: true,
-      userSelect: 'none',
-    });
+    Object.assign(this.heading.style, { color: themeColor('primary'), bold: true });
+    Object.assign(this.headingRow.style, { position: 'absolute', top: 0, left: TITLE_LEFT, userSelect: 'none' });
+    this.headingRow.append(this.heading);
     if (typeof title === 'string') this.setTitle(title);
     let left = TITLE_LEFT;
     for (const tab of this.tabs) {
@@ -163,7 +159,7 @@ export class ReportDialog {
       userSelect: 'none',
     });
     this.actionButton.hidden = true;
-    const titles = this.tabs.length > 0 ? this.tabs : [this.heading];
+    const titles = this.tabs.length > 0 ? this.tabs : [this.headingRow];
     this.dialog.append(this.view, ...titles, this.closeButton, this.footer.element, this.actionButton);
     this.listen();
   }
