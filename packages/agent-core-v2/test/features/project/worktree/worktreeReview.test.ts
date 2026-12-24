@@ -32,7 +32,7 @@ describe('worktree review: work that can be lost', () => {
   const remove = async (worktreeId: string, allow: 'nothing' | 'unmerged' | 'files' = 'nothing') =>
     (await h.service.remove(PROJECT_ID, [worktreeId], { allow }))[0]!;
 
-  it.fails('counts an ignored file inside a tracked folder named like a build folder', async () => {
+  it('counts an ignored file inside a tracked folder named like a build folder', async () => {
     commit(h.repo, 'build/entitlements.plist', 'tracked\n');
     const { path, worktreeId } = await h.worktree('t1');
     write(path, 'build/.env', 'SECRET=only here\n');
@@ -42,7 +42,7 @@ describe('worktree review: work that can be lost', () => {
     expect(state).toBe('kept');
   });
 
-  it.fails('counts files in a folder named like a build folder inside an ignored folder', async () => {
+  it('counts files in a folder named like a build folder inside an ignored folder', async () => {
     const { path } = await h.worktree('t1');
     write(path, 'local/build/report.md', 'only here\n');
     expect((await h.finish('t1')).state).toBe('kept');
