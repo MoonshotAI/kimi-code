@@ -374,6 +374,7 @@ describe('Projects Beta runtime E2E', () => {
       content: [{ type: 'text', text: 'Ask about caching next.' }],
     });
 
+    model.lane('main').unscripted({ reply: say('Noted the Design Worker report.') });
     const autoPending = await kap.waitForInteraction(sessionId);
     model.script(
       call('ResolveThreadInteraction', {
