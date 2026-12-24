@@ -22,7 +22,7 @@
     "apps/desktop/src/renderer/client/stores/worktrees.ts": 3
   },
   "view-direct-api": {
-    "apps/desktop/src/renderer/App.vue": 4,
+    "apps/desktop/src/renderer/App.vue": 3,
     "apps/desktop/src/renderer/components/ForcedUpgradeDialog.vue": 1,
     "apps/desktop/src/renderer/features/chat/AuthMedia.vue": 2,
     "apps/desktop/src/renderer/features/chat/MediaLightbox.vue": 4,
