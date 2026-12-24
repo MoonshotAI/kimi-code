@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { removeDirectory, startHttpFixture, writeKimiConfig, type HttpEndpoint, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
-import { createFakeModel, say as answer, type FakeModel } from '@moonshot-ai/testkit/model';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createFakeModel, held, say as answer, type FakeModel } from '@moonshot-ai/testkit/model';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createTestClient, type TestClient } from './_helpers/acpClient';
 
@@ -103,6 +103,10 @@ describe('when a provider registry removes a model without naming a replacement'
     return answer.configOptions.find((option) => option.id === 'model')!.currentValue;
   }
 
+  async function switchReported(acp: TestClient): Promise<void> {
+    expect(JSON.stringify(await acp.waitForSessionUpdate('agent_message_chunk'))).toContain('is no longer available');
+  }
+
   function askedModels(): string[] {
     return llm.requests().map((request) => (JSON.parse(request.rawBody) as { model: string }).model);
   }
@@ -198,14 +202,31 @@ describe('when a provider registry removes a model without naming a replacement'
     await acp.waitForSessionUpdate('available_commands_update');
 
     await writeConfig({ defaultModel: undefined, models: { [REMAINING]: model('acme', 'remaining') } });
-    await vi.waitFor(async () => {
-      expect((await acp.server.klient.global.kosong.listModels()).map((item) => item.model)).toEqual([REMAINING]);
-    });
+    await switchReported(acp);
 
     llm.script(answer('hello'));
     await expect(say(acp, session.sessionId)).resolves.toMatchObject({ stopReason: 'end_turn' });
     expect(askedModels()).toEqual(['remaining']);
-    expect(JSON.stringify(acp.sessionUpdates())).toContain('is no longer available. This session now uses');
+  });
+
+  it('waits for the running answer to end before it reports the switch as text', async () => {
+    const acp = await boot();
+    const { sessionId } = await open(acp);
+    await acp.waitForSessionUpdate('available_commands_update');
+    llm.script(held('answer', answer('hello')));
+    const answered = say(acp, sessionId);
+    await llm.hold('answer').reached();
+
+    await removeModel(acp);
+    const { params } = await acp.waitForSessionUpdate('config_option_update');
+    expect(selected((params as { update: Pick<SessionAnswer, 'configOptions'> }).update)).toBe(REMAINING);
+    await acp.send('session/list');
+    expect(JSON.stringify(acp.sessionUpdates())).not.toContain('is no longer available');
+
+    llm.hold('answer').release();
+    await expect(answered).resolves.toMatchObject({ stopReason: 'end_turn' });
+    const updates = JSON.stringify(acp.sessionUpdates());
+    expect(updates.indexOf('is no longer available')).toBeGreaterThan(updates.indexOf('hello'));
   });
 
   it('opens a session on the next model when the first one cannot be used', async () => {
@@ -251,9 +272,7 @@ describe('when a provider registry removes a model without naming a replacement'
       models: { 'kimi-code/remaining': model('managed:kimi-code', 'remaining') },
       extra: {},
     });
-    await vi.waitFor(async () => {
-      expect(await acp.server.klient.global.kosong.listModels()).toHaveLength(1);
-    });
+    await switchReported(acp);
 
     llm.script(answer('hello'));
     await expect(say(acp, sessionId)).resolves.toMatchObject({ stopReason: 'end_turn' });
@@ -270,6 +289,7 @@ describe('when a provider registry removes a model without naming a replacement'
     await acp.send('session/set_model', { sessionId, modelId: REMOVED });
 
     await removeModel(acp);
+    await switchReported(acp);
 
     llm.script(answer('hello'));
     await say(acp, sessionId);
@@ -287,6 +307,7 @@ describe('when a provider registry removes a model without naming a replacement'
 
     provider = 'third';
     await removeModel(acp);
+    await switchReported(acp);
 
     llm.script(answer('hello'));
     await say(acp, sessionId);
@@ -309,9 +330,7 @@ describe('when a provider registry removes a model without naming a replacement'
       providers: { acme: { type: 'openai', baseUrl: llm.baseUrl, apiKey: 'sk-test' } },
       models: { [REMAINING]: { ...model('acme', 'remaining'), ...thinking(['low', 'medium']) } },
     });
-    await vi.waitFor(async () => {
-      expect(await acp.server.klient.global.kosong.listModels()).toHaveLength(1);
-    });
+    await switchReported(acp);
 
     llm.script(answer('hello'));
     await say(acp, sessionId);

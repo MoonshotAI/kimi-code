@@ -384,6 +384,9 @@ export class AcpSession {
       this.klient.events.on('kosong.changed', () => {
         void this.modelCatalogChanged();
       }),
+      this.klient.events.on('kosong.models.changed', ({ removed }) => {
+        if (removed.length > 0) void this.modelsRemoved();
+      }),
     );
     const unsubscribeTerminal = this.acpConnection.onTerminalCreated((event) => {
       this.dispatchUnscoped(() => {
@@ -538,7 +541,11 @@ export class AcpSession {
     return run;
   }
 
-  private async ensureModelStillListed(): Promise<void> {
+  private async modelsRemoved(): Promise<void> {
+    if (!this.knownToClient) {
+      this.modelCatalogStale = true;
+      return;
+    }
     await this.leaveRemovedModel();
     if (this.unreportedModelSwitch === undefined) return;
     await this.readModelSelection();
@@ -594,10 +601,7 @@ export class AcpSession {
           : this.driveBuiltinCommand(intent.name, commands.commands);
       }
       if (intent.kind === 'skill') {
-        const attached = await this.preparePromptContent(
-          blocks.slice(1).filter((block) => !isBlankText(block)),
-          { startsTurn: true },
-        );
+        const attached = await this.preparePromptContent(blocks.slice(1).filter((block) => !isBlankText(block)));
         if (attached === undefined) {
           return { stopReason: 'cancelled' };
         }
@@ -608,7 +612,7 @@ export class AcpSession {
       }
     }
 
-    const content = await this.preparePromptContent(blocks, { startsTurn: true });
+    const content = await this.preparePromptContent(blocks);
     if (content === undefined) {
       return { stopReason: 'cancelled' };
     }
@@ -654,7 +658,6 @@ export class AcpSession {
 
   private async preparePromptContent(
     blocks: readonly ContentBlock[],
-    { startsTurn = false } = {},
   ): Promise<readonly ContentPart[] | undefined> {
     const pending = { aborted: false };
     this.pendingPromptAborts.add(pending);
@@ -664,7 +667,6 @@ export class AcpSession {
         acpBlocksToContentParts(blocks),
         this.resolveMediaStore?.(this.sessionId),
       );
-      if (startsTurn) await this.ensureModelStillListed();
     } finally {
       this.pendingPromptAborts.delete(pending);
     }
@@ -963,6 +965,7 @@ export class AcpSession {
     for (const early of driver.early.splice(0)) {
       if (early.kind !== 'turnEvent') early.dispatch();
     }
+    this.reportModelSwitch();
     action();
   }
 
