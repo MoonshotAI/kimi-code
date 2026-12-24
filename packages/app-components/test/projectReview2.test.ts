@@ -187,7 +187,7 @@ describe('a thread that reached a usage limit', () => {
   });
 });
 
-it.fails('shows in the thread the approval that a helper of this thread asks for', async () => {
+it('shows in the thread the approval that a helper of this thread asks for', async () => {
   const thread = atlasProjectFixture().threads[0]!;
   projectsStore().setSessionThreads(SESSION, [thread]);
   tasksStore().tasksBySession = { [SESSION]: { [thread.id]: [{ id: 'task', agentId: 'helper-1' }] } } as never;

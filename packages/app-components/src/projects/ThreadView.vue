@@ -16,7 +16,7 @@ import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import type { PromptAttachment } from '@moonshot-ai/app-client/client';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import { buildPromptContent, restoreSendDraftAtOrigin, type SelectionActionPayload } from '@moonshot-ai/app-client/lib';
-import { useApprovalActions, useEscInterrupt, usePanelScroll, useWarningActions } from '@moonshot-ai/app-client/composables';
+import { projectRequestThread, useApprovalActions, useEscInterrupt, usePanelScroll, useWarningActions } from '@moonshot-ai/app-client/composables';
 import { agentStatesStore, approvalsStore, projectsStore } from '@moonshot-ai/app-client/stores';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import ActivityLine from '../chat/ActivityLine.vue';
@@ -89,14 +89,18 @@ const thinking = computed(() => (props.thread.thinking ?? agentState.value?.thin
 const place = computed(() =>
   threadPlace(t, locale.value, props.thread, { worktree: props.worktree, mainFolderUsers: props.mainFolderUsers }));
 
+function isOwnRequest(item: { agentId?: string }): boolean {
+  return item.agentId !== undefined && projectRequestThread(props.sessionId, item.agentId) === threadId.value;
+}
+
 const question = computed(() => {
-  const request = (approvals.questionsBySession[props.sessionId] ?? []).find((item) => item.agentId === threadId.value);
+  const request = (approvals.questionsBySession[props.sessionId] ?? []).find(isOwnRequest);
   return request === undefined ? undefined : toUiQuestion(request);
 });
 const questionBusy = computed(() => question.value !== undefined && approvals.pendingQuestionActions[question.value.questionId] !== undefined);
 const approval = computed(() => {
   if (question.value !== undefined) return undefined;
-  const request = (approvals.approvalsBySession[props.sessionId] ?? []).find((item) => item.agentId === threadId.value);
+  const request = (approvals.approvalsBySession[props.sessionId] ?? []).find(isOwnRequest);
   return request === undefined ? undefined : { id: request.approvalId, block: buildApprovalBlock(request) };
 });
 const approvalBusy = computed(() => approval.value !== undefined && approvals.pendingApprovalActions[approval.value.id] === true);
