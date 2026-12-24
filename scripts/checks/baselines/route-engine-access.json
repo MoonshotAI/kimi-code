@@ -24,7 +24,7 @@
     "packages/kap-server/src/routes/sessionList.ts": 8,
     "packages/kap-server/src/routes/sessionMedia.ts": 2,
     "packages/kap-server/src/routes/sessionProfile.ts": 2,
-    "packages/kap-server/src/routes/sessions.ts": 63,
+    "packages/kap-server/src/routes/sessions.ts": 41,
     "packages/kap-server/src/routes/skills.ts": 22,
     "packages/kap-server/src/routes/tools.ts": 3,
     "packages/kap-server/src/routes/workspaceFs.ts": 4,
