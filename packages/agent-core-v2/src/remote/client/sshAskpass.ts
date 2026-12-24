@@ -18,6 +18,16 @@ export interface SshAskpass {
   close(): Promise<void>;
 }
 
+function windowsAskpassPreload(args: readonly string[]): string {
+  return `const { spawnSync } = require('node:child_process');
+const { existsSync } = require('node:fs');
+if (process.argv.length === 2 && !existsSync(process.argv[1])) {
+  const env = { ...process.env, NODE_OPTIONS: ${JSON.stringify(process.env['NODE_OPTIONS'] ?? '')} };
+  process.exit(spawnSync(process.execPath, ${JSON.stringify(args)}, { env, stdio: 'inherit', windowsHide: true }).status ?? 1);
+}
+`;
+}
+
 export async function createSshAskpass(options: SshAuthOptions): Promise<SshAskpass> {
   const token = randomUUID();
   const sockets = new Set<Socket>();
@@ -80,7 +90,13 @@ export async function createSshAskpass(options: SshAuthOptions): Promise<SshAskp
 
   try {
     let binary = options.command[0];
-    if (options.command.length > 1 && process.platform !== 'win32') {
+    let nodeOptions: string | undefined;
+    if (options.command.length > 1 && process.platform === 'win32') {
+      directory = await mkdtemp(join(tmpdir(), 'kimi-ssh-askpass-'));
+      const preload = join(directory, 'askpass.cjs');
+      nodeOptions = [process.env['NODE_OPTIONS'], `--require ${JSON.stringify(preload)}`].filter(Boolean).join(' ');
+      await writeFile(preload, windowsAskpassPreload(options.command.slice(1)));
+    } else if (options.command.length > 1) {
       directory = await mkdtemp(join(tmpdir(), 'kimi-ssh-askpass-'));
       binary = join(directory, 'askpass');
       await writeFile(binary, `#!/bin/sh\nexec ${options.command.map(shQuote).join(' ')} "$@"\n`, {
@@ -94,6 +110,7 @@ export async function createSshAskpass(options: SshAuthOptions): Promise<SshAskp
         DISPLAY: process.env['DISPLAY'] || 'kimi',
         [SSH_ASKPASS_PORT_ENV]: String(address.port),
         [SSH_ASKPASS_TOKEN_ENV]: token,
+        ...(nodeOptions === undefined ? {} : { NODE_OPTIONS: nodeOptions }),
       },
       close,
     };

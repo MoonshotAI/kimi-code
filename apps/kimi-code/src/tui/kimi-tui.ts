@@ -885,6 +885,7 @@ export class KimiTUI {
       await this.locateStartupSession();
       trustPromptStartedLoop = await this.maybeRunWorkspaceTrustPrompt();
       startupTrace('trustPrompt:end');
+      if (this.isShuttingDown) return;
 
       if (this.migrationPlan !== null) {
         if (!trustPromptStartedLoop) this.startEventLoop();
@@ -4980,10 +4981,6 @@ export class KimiTUI {
 
   toggleToolOutputExpansion(): void {
     this.state.transcriptContainer.toggleToolOutputExpansion();
-  }
-
-  openTasksBrowser(): void {
-    void this.tasksBrowserController.show();
   }
 
   focusNotifyPanel(): boolean {

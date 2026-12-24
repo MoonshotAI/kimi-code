@@ -16,6 +16,17 @@ selfTest('newProject', {
         await product.expectReply('Ready.');
       },
     },
+    'adds two folders to one project': {
+      workspace: { 'api/port.txt': '8080\n', 'site/host.txt': 'orchard\n' },
+      run: async ({ product, model, workspace }) => {
+        model.script(say('Ready.'));
+        await product.newProject('api', 'site');
+        await product.newSessionIn('api');
+        await product.send('First errand');
+        await product.waitIdle();
+        await product.previewTreeFile('host.txt', 'orchard', workspace.path('site'));
+      },
+    },
   },
   negative: {
     'fails when the project is already there': {
