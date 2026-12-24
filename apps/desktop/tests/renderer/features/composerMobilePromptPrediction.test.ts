@@ -271,6 +271,7 @@ describe('mobile prompt prediction', () => {
     expect(editorDom().textContent).toBe('跑一下测试');
     expect(chip()).toBeNull();
     expect(submits).toEqual([]);
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('stops showing a dismissed prediction when the editor gains focus, and shows the next prediction', async () => {

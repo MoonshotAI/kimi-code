@@ -294,7 +294,7 @@ watch(promptPredictionSuggestion, (suggestion) => {
   const revision = `${suggestion.predictionId}:${String(suggestion.acceptedRevision)}`;
   if (insertedPromptPredictionRevision === revision) return;
   insertedPromptPredictionRevision = revision;
-  loadTextForEdit(suggestion.text);
+  loadTextForEdit(suggestion.text, { focus: !isMobile.value });
   handleInput();
 });
 
