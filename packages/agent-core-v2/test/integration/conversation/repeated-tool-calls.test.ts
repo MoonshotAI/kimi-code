@@ -193,6 +193,26 @@ describe('a model that repeats the same tool call', () => {
   });
 });
 
+describe('a user who repeats the same command', () => {
+  it.each([
+    ['prints something', { stdout: 'found' }],
+    ['fails without a word', { stdout: '', exitCode: 1 }],
+  ])('is not taken for a model going in circles when the command %s', async (_, command) => {
+    const session = await openSession({ command });
+    const type = () => session.rpc.runShellCommand({ command: 'look a' });
+
+    const first = await type();
+    for (let time = 2; time <= 13; time += 1) expect(await type()).toEqual(first);
+    const ended = await ask(session, [run('look a'), say('Done.')]);
+
+    expect(ended).not.toHaveProperty('stopReason');
+    const read = model().requests('main').at(-1)!.view.messages.filter(({ role }) => role !== 'system').map(({ text }) => text);
+    expect(read.filter((text) => text.includes('<bash-stdout>'))).toHaveLength(13);
+    expect(read.join('\n')).not.toMatch(/repeated several times|times in a row|Write your final response now/);
+    for (const event of ['tool_call_repeat', 'tool_call_turn_repeat', 'tool_call_dedup_detected']) expect(tracked(event, 'tool_name')).toEqual([]);
+  });
+});
+
 describe('the reminder keeps the tool result intact', () => {
   async function thirdResult(result: Parameters<TestAgentContext['untilToolCall']>[0]) {
     const session = await openSessionWithClientTool();
