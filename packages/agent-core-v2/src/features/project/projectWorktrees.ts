@@ -58,6 +58,8 @@ export type WorktreeRemovalAllowance = 'nothing' | 'unmerged' | 'files';
 export interface ProjectWorktreeOperation extends ProcessStamp {
   readonly token: string;
   readonly kind: 'create' | 'attach' | 'release' | 'remove' | 'merge';
+  readonly keepBranch?: boolean;
+  readonly startCommit?: string;
   readonly removal?: {
     readonly allow: WorktreeRemovalAllowance;
     readonly files: readonly WorktreeFileStamp[];
@@ -126,7 +128,6 @@ export interface ProjectScriptState {
   readonly approvedContent?: string;
   readonly status: 'none' | 'approved' | 'needs_review';
   readonly path: string;
-  readonly changedAt?: number;
   readonly changedBy?: { readonly threadId: string; readonly title: string };
 }
 
@@ -135,7 +136,6 @@ export interface ProjectRepoInfo {
   readonly repoRoot?: string;
   readonly headBranch?: string;
   readonly dirtyFiles: number;
-  readonly defaultDir?: string;
   readonly unavailableReason?:
     | 'not_a_repo'
     | 'no_commits'
@@ -155,6 +155,11 @@ export interface AcquireWorktreeInput {
   readonly branch?: string;
   readonly includeUncommitted?: boolean;
   readonly reopenOf?: ThreadWorkspace;
+}
+
+export interface AcquireWorktreeOptions {
+  readonly signal?: AbortSignal;
+  readonly onStep?: (step: 'creating' | 'setup') => void;
 }
 
 export type AcquireWorktreeResult =
@@ -216,7 +221,7 @@ export interface IProjectWorktreeService {
   repoInfo(projectId: string): Promise<ProjectRepoInfo>;
   acquire(
     input: AcquireWorktreeInput,
-    opts?: { readonly signal?: AbortSignal },
+    opts?: AcquireWorktreeOptions,
   ): Promise<AcquireWorktreeResult>;
   release(
     threadId: string,

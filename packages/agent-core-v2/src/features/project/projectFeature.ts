@@ -40,7 +40,7 @@ import { IThreadListTool, ThreadListTool } from './tools/threadListTool';
 import { IThreadStopTool, ThreadStopTool } from './tools/threadStopTool';
 import { ITurnProgressTool, TurnProgressTool } from './tools/turnProgressTool';
 import { IWrapUpTool, WrapUpTool } from './tools/wrapUpTool';
-import { NullProjectWorktreeService } from './worktree/nullProjectWorktreeService';
+import { ProjectWorktreeService } from './worktree/projectWorktreeService';
 
 function isProjectSession(accessor: ServicesAccessor): boolean {
   try {
@@ -69,7 +69,7 @@ export class ProjectFeature extends Feature {
     this.contributeService(LifecycleScope.App, IProjectStoreService, ProjectStoreService, {
       activation: ScopeActivation.OnScopeCreated,
     });
-    this.contributeService(LifecycleScope.App, IProjectWorktreeService, NullProjectWorktreeService, {
+    this.contributeService(LifecycleScope.App, IProjectWorktreeService, ProjectWorktreeService, {
       activation: ScopeActivation.OnDemand,
     });
     this.contributeService(LifecycleScope.Session, ISessionProjectService, SessionProjectService, {

@@ -89,7 +89,7 @@ async function localOnlyFiles(root: string, ignoredPath: string): Promise<readon
   return stat.isSymbolicLink() ? [] : [ignoredPath];
 }
 
-async function filesUnder(root: string, directory: string, limit: number): Promise<string[]> {
+export async function filesUnder(root: string, directory: string, limit: number): Promise<string[]> {
   const files: string[] = [];
   const pending = [directory];
   while (pending.length > 0 && files.length <= limit) {

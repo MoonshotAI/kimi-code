@@ -43,6 +43,7 @@ export interface LossReport {
   readonly mergeInProgress: boolean;
   readonly submoduleWork: boolean;
   readonly gitNeedsForce: boolean;
+  readonly gitVisibleChanges: number;
   readonly lockedByOthers: boolean;
   readonly registration?: WorktreeRegistration;
 }
@@ -72,6 +73,7 @@ export async function checkLoss(
     mergeInProgress: false,
     submoduleWork: false,
     gitNeedsForce: false,
+    gitVisibleChanges: 0,
     lockedByOthers: false,
     ...(registration === undefined ? {} : { registration }),
   });
@@ -94,6 +96,7 @@ export async function checkLoss(
       baseCommit: record.baseCommit,
     });
     const lockReason = registration?.lockReason;
+    const gitVisibleChanges = changed.filter((file) => !file.ignored).length;
     return {
       worktreeId: record.id,
       folder,
@@ -102,7 +105,8 @@ export async function checkLoss(
       commits,
       mergeInProgress: present && (await operationInProgress(registration!.adminDir)),
       submoduleWork: submodules.work,
-      gitNeedsForce: !present || submodules.present || changed.some((file) => !file.ignored),
+      gitNeedsForce: !present || submodules.present || gitVisibleChanges > 0,
+      gitVisibleChanges,
       lockedByOthers: lockReason !== undefined && lockReason !== WORKTREE_LOCK_REASON,
       ...(registration === undefined ? {} : { registration }),
     };
