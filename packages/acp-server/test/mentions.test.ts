@@ -1,12 +1,12 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import type { ContentBlock, RequestPermissionRequest } from '@agentclientprotocol/sdk';
-import { bash, call, say, todoList, write } from '@moonshot-ai/testkit/model';
+import type { ContentBlock } from '@agentclientprotocol/sdk';
+import { call, say, todoList } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, useNetworkGuard, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base, vi } from 'vitest';
 
-import { editorFixtures, type Editor, type EditorFixtures, type SessionUpdate } from './_helpers/editor';
+import { editorFixtures, type EditorFixtures, type SessionUpdate } from './_helpers/editor';
 
 useNetworkGuard();
 
@@ -17,15 +17,6 @@ const test = base.extend<HomeFixtures & ModelFixtures & EditorFixtures>({
 });
 
 const T = { timeout: 30_000 };
-
-function approvals(editor: Editor): RequestPermissionRequest[] {
-  const asked: RequestPermissionRequest[] = [];
-  editor.client.onRequest('session/request_permission', (params) => {
-    asked.push(params as RequestPermissionRequest);
-    return { outcome: { outcome: 'selected', optionId: 'reject' } };
-  });
-  return asked;
-}
 
 test('gives a mentioned file, selection and link back to the editor when the session is loaded', T, async ({ openEditor, model, testHome }) => {
   const editor = await openEditor();
