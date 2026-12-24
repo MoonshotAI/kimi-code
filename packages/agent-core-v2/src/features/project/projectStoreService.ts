@@ -11,7 +11,7 @@ import {
   unlink,
   writeFile,
 } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'pathe';
+import { basename, isAbsolute, join, normalize, relative, resolve } from 'pathe';
 
 import { Disposable, type IDisposable, toDisposable } from '#/_base/di/lifecycle';
 import { Emitter, type Event } from '#/_base/event';
@@ -280,15 +280,13 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     await this.withProjectLock(projectId, async () => {
       await this.requireMeta(projectId);
       const paths = this.pathsOf(projectId);
+      await this.keepWorkOfDeletedProject(projectId, paths);
       const watcher = this.watchers.get(projectId);
       if (watcher !== undefined) {
         watcher.timer.dispose();
         watcher.handle.dispose();
         this.watchers.delete(projectId);
       }
-      const deletedDir = join(this.projectsDir, DELETED_DIR_NAME);
-      await moveIfExists(paths.worktreesFile, join(deletedDir, `${projectId}-${WORKTREES_FILE}`));
-      await moveIfExists(join(paths.rootDir, SAVED_DIR_NAME), join(deletedDir, `${projectId}-${SAVED_DIR_NAME}`));
       await rm(paths.rootDir, { recursive: true, force: true });
       await rm(paths.approvalsDir, { recursive: true, force: true });
       this.emitChange(projectId, ['deleted']);
@@ -1078,6 +1076,23 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     ]);
   }
 
+  private async keepWorkOfDeletedProject(
+    projectId: string,
+    paths: ProjectDirectoryPaths,
+  ): Promise<void> {
+    const deletedDir = join(this.projectsDir, DELETED_DIR_NAME);
+    const saved = join(paths.rootDir, SAVED_DIR_NAME);
+    const keptSaved = join(deletedDir, `${projectId}-${SAVED_DIR_NAME}`);
+    await mkdir(deletedDir, { recursive: true });
+    const movedSaved = await moveIfExists(saved, keptSaved);
+    try {
+      await moveIfExists(paths.worktreesFile, join(deletedDir, `${projectId}-${WORKTREES_FILE}`));
+    } catch (error) {
+      if (movedSaved) await rename(keptSaved, saved);
+      throw error;
+    }
+  }
+
   private async patchFile(
     projectId: string,
     fileId: string,
@@ -1385,10 +1400,14 @@ async function assertDirectory(path: string): Promise<void> {
   if (!info.isDirectory()) throw new Error2(ErrorCodes.REQUEST_INVALID, `Not a folder: ${path}`);
 }
 
-async function moveIfExists(from: string, to: string): Promise<void> {
-  if (!(await pathExists(from))) return;
-  await mkdir(dirname(to), { recursive: true });
-  await rename(from, to);
+async function moveIfExists(from: string, to: string): Promise<boolean> {
+  try {
+    await rename(from, to);
+    return true;
+  } catch (error) {
+    if (isEnoent(error)) return false;
+    throw error;
+  }
 }
 
 function sha256(content: string): string {
@@ -1478,3 +1497,5 @@ async function assertExistingWorkspaceDirectory(rawPath: string): Promise<string
 function isEnoent(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as NodeJS.ErrnoException).code === 'ENOENT';
 }
+
+export { inferMimeType } from './projectFolders';

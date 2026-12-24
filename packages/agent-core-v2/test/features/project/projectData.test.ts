@@ -1,6 +1,6 @@
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'pathe';
+import { dirname, join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ILogService } from '#/_base/log/log';
@@ -238,6 +238,26 @@ describe('stored project data', () => {
     expect(await store.get(id)).toBeUndefined();
     expect(await store.list()).toEqual([]);
     expect(await store.scriptChangedBy(id)).toEqual({});
+  });
+
+  it.each([
+    ['the place for deleted projects', (_id: string) => '.deleted'],
+    ['the saved copies', (id: string) => `.deleted/${id}-saved/other`],
+    ['the worktree records', (id: string) => `.deleted/${id}-worktrees.json/other`],
+  ])('deletes nothing when %s cannot be written', async (_label, obstacle) => {
+    const { id } = await store.create({ name: 'Stays', workspacePath: workspace });
+    const paths = store.pathsOf(id);
+    const saved = join(paths.rootDir, 'saved', 'notes.txt');
+    await mkdir(join(paths.rootDir, 'saved'));
+    await writeFile(saved, 'mine');
+    await writeFile(paths.worktreesFile, '{"version":1}');
+    const blocker = join(store.projectsDir, obstacle(id));
+    await mkdir(dirname(blocker), { recursive: true });
+    await writeFile(blocker, 'in the way');
+    await expect(store.delete(id)).rejects.toThrow();
+    expect(await store.get(id)).toMatchObject({ name: 'Stays' });
+    expect(await readFile(saved, 'utf8')).toBe('mine');
+    expect(await readFile(paths.worktreesFile, 'utf8')).toBe('{"version":1}');
   });
 
   describe('files', () => {

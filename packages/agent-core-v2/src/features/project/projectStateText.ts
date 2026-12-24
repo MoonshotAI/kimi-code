@@ -92,7 +92,10 @@ function unfinishedText(thread: ProjectThreadRecord): string | undefined {
       return 'interrupted when the app closed';
     case 'queued':
       return `waits ${waitText(thread.waitReason)}`;
-    default:
+    case 'working':
+    case 'waiting_on_you':
+    case 'idle':
+    case 'done':
       return undefined;
   }
 }
