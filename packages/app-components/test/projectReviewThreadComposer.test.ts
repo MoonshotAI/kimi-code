@@ -207,17 +207,21 @@ describe('review: typing in the composer of a thread', () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
-  it.fails('does not swallow a command: it runs in the thread, is sent, or stays in the box', async () => {
+  it.each(['/compact keep the test names', '/plan', '/goal ship it', '/review', '/unknown'])('sends %s to the thread as plain text', async (value) => {
     const submit = vi.spyOn(api, 'submitPrompt').mockResolvedValue({ acceptedAs: 'turn' } as never);
     const composer = await openThread('tests');
-    await composer.send('/compact keep the test names');
-    expect(composer.text() !== '' || submit.mock.calls.length > 0).toBe(true);
+    await composer.send(value);
+    expect(composer.text()).toBe('');
+    expect(submit.mock.calls.map(([, request]) => [request.agentId, request.content])).toEqual([['tests', [{ type: 'text', text: value }]]]);
+    expect(toggles.plan).not.toHaveBeenCalled();
+    expect(toggles.goal).not.toHaveBeenCalled();
   });
 
-  it.fails('does not switch a mode of the project chat', async () => {
+  it('does not switch a mode of the project chat', async () => {
     const composer = await openThread('tests');
     await composer.send('/swarm');
     expect(toggles.swarm).not.toHaveBeenCalled();
+    expect(host.querySelector('#composer-slash-menu, .slash-menu')).toBeNull();
   });
 });
 

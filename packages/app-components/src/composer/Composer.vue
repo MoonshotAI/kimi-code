@@ -1264,7 +1264,7 @@ function handleInput(): void {
   resetHistoryBrowse();
   if (!isSideChat.value) {
     client.handlePromptPredictionInput();
-    updateSlashMenu();
+    if (!isThread.value) updateSlashMenu();
     updateMentionMenu();
   }
   if (slashOpen.value || mentionOpen.value || addMenuOpen.value) closeAddMenu();
@@ -1936,7 +1936,7 @@ function currentSubmitDecision(): SubmitDecision {
   if (props.submitDisabled === true) return { kind: 'noop' };
   const trimmed = text.value.trim();
   const assembly = submitAssembly();
-  if (isSideChat.value) {
+  if (isSecondary.value) {
     if (!trimmed && assembly.promptAttachments.length === 0) return { kind: 'noop' };
     if (pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing) return { kind: 'noop' };
     const rewritten = rewriteForSubmit(trimmed, assembly);
@@ -1961,7 +1961,7 @@ function isBlockedByProjectTrust(decision: SubmitDecision): boolean {
 const canSend = computed(() => {
   if (props.submitDisabled === true) return false;
   const trimmed = text.value.trim();
-  if (!isSideChat.value && findPluginSlashCommand(trimmed) !== undefined) {
+  if (!isSecondary.value && findPluginSlashCommand(trimmed) !== undefined) {
     return true;
   }
   if (props.sessionSubmitBlockedReason !== undefined) {
@@ -1970,7 +1970,7 @@ const canSend = computed(() => {
   }
   const assembly = submitAssembly();
   const blocked = pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing;
-  if (isSideChat.value) return (trimmed !== '' || assembly.promptAttachments.length > 0) && !blocked;
+  if (isSecondary.value) return (trimmed !== '' || assembly.promptAttachments.length > 0) && !blocked;
   return decideSubmitKind({
     text: trimmed,
     blocked,
@@ -2053,7 +2053,7 @@ function dispatchBuiltinCommand(
 }
 
 function executeInstantPluginCommandIfMatched(): boolean {
-  if (isSideChat.value) return false;
+  if (isSecondary.value) return false;
   const trimmed = text.value.trim();
   if (findPluginSlashCommand(trimmed) === undefined) return false;
   const snapshot = editor?.getSnapshot();
