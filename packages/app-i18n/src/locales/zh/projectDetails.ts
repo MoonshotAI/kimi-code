@@ -100,7 +100,7 @@ export default {
     defaultModel: '项目默认',
     defaultEffort: '默认',
     instructions: '指令',
-    instructionsPlaceholder: '使用该角色的线程应该做什么？又不应该动什么？',
+    instructionsPlaceholder: '用这个角色的线程该做什么，不该动什么？',
     deleteRole: '删除角色',
     cancel: '取消',
     save: '保存',

@@ -55,6 +55,11 @@ export default {
     worktreeCreating: 'Making worktree',
     worktreeSetup: 'Setting up',
   },
+  time: {
+    minutes: '{n}m',
+    hours: '{n}h',
+    days: '{n}d',
+  },
   place: {
     mainFolder: 'Main folder',
     sharedWith: 'Main folder, shared by {n} threads',
