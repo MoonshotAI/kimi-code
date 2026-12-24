@@ -126,6 +126,8 @@ import TablerMapPin from '~icons/tabler/map-pin';
 import TablerCamera from '~icons/tabler/camera';
 import TablerMicrophone from '~icons/tabler/microphone';
 import TablerBell from '~icons/tabler/bell';
+import TablerBrain from '~icons/tabler/brain';
+import TablerChartLine from '~icons/tabler/chart-line';
 import TablerSquareX from '~icons/tabler/square-x';
 import TablerLinkOff from '~icons/tabler/link-off';
 import TablerCopyX from '~icons/tabler/copy-x';
@@ -384,6 +386,8 @@ import RawTablerMapPin from '~icons/tabler/map-pin?raw';
 import RawTablerCamera from '~icons/tabler/camera?raw';
 import RawTablerMicrophone from '~icons/tabler/microphone?raw';
 import RawTablerBell from '~icons/tabler/bell?raw';
+import RawTablerBrain from '~icons/tabler/brain?raw';
+import RawTablerChartLine from '~icons/tabler/chart-line?raw';
 import RawTablerAdjustmentsHorizontal from '~icons/tabler/adjustments-horizontal?raw';
 import RawTablerArrowForwardUp from '~icons/tabler/arrow-forward-up?raw';
 import RawTablerArrowUpRight from '~icons/tabler/arrow-up-right?raw';
@@ -579,6 +583,8 @@ export type IconName =
   | 'camera'
   | 'microphone'
   | 'bell'
+  | 'brain'
+  | 'chart-line'
   | 'printer'
   | 'zoom-scan'
   | 'crosshair'
@@ -846,6 +852,8 @@ export const ICONS: Record<IconName, IconEntry> = {
   'camera': entry(TablerCamera, RawTablerCamera),
   'microphone': entry(TablerMicrophone, RawTablerMicrophone),
   'bell': entry(TablerBell, RawTablerBell),
+  brain: entry(TablerBrain, RawTablerBrain),
+  'chart-line': entry(TablerChartLine, RawTablerChartLine),
   printer: entry(TablerPrinter, RawTablerPrinter),
   'zoom-scan': entry(TablerZoomScan, RawTablerZoomScan),
   crosshair: entry(TablerCrosshair, RawTablerCrosshair),

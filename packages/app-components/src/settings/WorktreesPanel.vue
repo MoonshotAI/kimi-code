@@ -6,12 +6,19 @@ import { WORKTREE_DISK_REMINDER_THRESHOLD_BYTES } from '@moonshot-ai/app-core/li
 import { useWorktreeManageDialogs } from '@moonshot-ai/app-client/composables';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { formatWorktreeSize, worktreeManageRow, type WorktreeManageRow } from '@moonshot-ai/app-client/lib';
+import type { AppWorktree } from '@moonshot-ai/app-core/api';
 import { worktreesStore } from '@moonshot-ai/app-client/stores';
+import SettingsSection from '../projects/settings/SettingsSection.vue';
+import { sizeText } from '../projects/settings/format';
+import ManageProjectWorktreeRow from '../worktree/ManageProjectWorktreeRow.vue';
 import ManageWorktreeRow from '../worktree/ManageWorktreeRow.vue';
 
 const emit = defineEmits<{
   openSession: [sessionId: string];
+  manageProject: [projectId: string];
 }>();
+
+const PROJECT_ROWS = 3;
 
 const { t } = useI18n();
 const store = worktreesStore();
@@ -31,22 +38,66 @@ const selected = reactive(new Set<string>());
 const outputPath = ref<string | null>(null);
 const viewedFailures = new Set<string>();
 
+function rowOf(item: AppWorktree): WorktreeManageRow {
+  return worktreeManageRow(item, store.removalFor(item.path), store.deletedSessionTitles[item.path]);
+}
+
+function sizeOf(items: readonly AppWorktree[]): number {
+  return items.reduce((sum, item) => sum + (item.sizeBytes ?? 0), 0);
+}
+
 const groups = computed<GroupView[]>(() =>
-  store.groups.map((group) => {
-    const rows = group.items.map((item) =>
-      worktreeManageRow(item, store.removalFor(item.path), store.deletedSessionTitles[item.path]),
-    );
-    const size = formatWorktreeSize(group.sizeBytes);
+  store.groups.flatMap((group) => {
+    const items = group.items.filter((item) => item.project === undefined);
+    if (items.length === 0) return [];
+    const rows = items.map(rowOf);
+    const size = formatWorktreeSize(items.length === group.items.length ? group.sizeBytes : sizeOf(items));
     const count = t('worktreeManage.projectSummary', { n: rows.length });
-    return {
+    return [{
       key: group.key,
       name: group.name,
       summary: size === '' ? count : `${count} · ${size}`,
       rows,
       deletable: rows.filter((row) => row.deletable).map((row) => row.path),
-    };
+    }];
   }),
 );
+
+interface ProjectView {
+  id: string;
+  name: string;
+  items: AppWorktree[];
+  bytes: number;
+}
+
+const projects = computed<ProjectView[]>(() => {
+  const found = new Map<string, ProjectView>();
+  for (const item of store.items) {
+    if (item.project === undefined || item.project.deleted) continue;
+    const view = found.get(item.project.id) ?? { id: item.project.id, name: item.project.name, items: [], bytes: 0 };
+    view.items.push(item);
+    view.bytes += item.sizeBytes ?? 0;
+    found.set(view.id, view);
+  }
+  return [...found.values()]
+    .map((view) => ({ ...view, items: view.items.toSorted((a, b) => (b.sizeBytes ?? 0) - (a.sizeBytes ?? 0)) }))
+    .toSorted((a, b) => b.bytes - a.bytes);
+});
+const expandedProjects = reactive(new Set<string>());
+
+const orphans = computed(() => store.items.filter((item) => item.project?.deleted === true));
+const orphanRows = computed(() =>
+  orphans.value.map((item) => {
+    const row = rowOf(item);
+    const title = item.project?.threadTitle;
+    return row.titleIsDirectory && title !== undefined ? { ...row, title, titleIsDirectory: false } : row;
+  }),
+);
+const orphanPaths = computed(() => orphanRows.value.filter((row) => row.deletable).map((row) => row.path));
+
+function shownItems(project: ProjectView): AppWorktree[] {
+  return expandedProjects.has(project.id) ? project.items : project.items.slice(0, PROJECT_ROWS);
+}
 
 const deletablePaths = computed(() => new Set(groups.value.flatMap((group) => group.deletable)));
 const selectedPaths = computed(() => [...selected].filter((path) => deletablePaths.value.has(path)));
@@ -215,7 +266,11 @@ onBeforeUnmount(() => {
       <Spinner size="sm" />
       <span>{{ t('worktreeManage.loading') }}</span>
     </div>
-    <div v-else-if="groups.length === 0" class="settings-group wtp-state">{{ t('worktreeManage.empty') }}</div>
+    <div v-else-if="store.items.length === 0" class="settings-group wtp-state">{{ t('worktreeManage.empty') }}</div>
+    <p v-if="projects.length > 0" class="wtp-managed">
+      {{ t('projectWorktrees.global.total', { n: store.items.length, size: sizeText(store.totalSizeBytes ?? sizeOf(store.items)) }, store.items.length) }}
+      {{ t('projectWorktrees.global.managed') }}
+    </p>
 
     <section v-for="group in groups" :key="group.key" class="settings-group wtp-card">
       <div class="wtp-card-head">
@@ -251,6 +306,66 @@ onBeforeUnmount(() => {
         </div>
       </Transition>
     </section>
+
+    <SettingsSection
+      v-for="project in projects"
+      :key="project.id"
+      class="wtp-project"
+      :data-project="project.id"
+      :title="project.name"
+      :hint="t('projectWorktrees.list.summary', { n: project.items.length, size: sizeText(project.bytes) })"
+    >
+      <template #side>
+        <Button class="wtp-small" variant="secondary" @click="emit('manageProject', project.id)">
+          {{ t('projectWorktrees.global.manageInProject') }}
+        </Button>
+      </template>
+      <div class="wtp-project-rows">
+        <ManageProjectWorktreeRow v-for="item in shownItems(project)" :key="item.path" :worktree="item" />
+        <button
+          v-if="shownItems(project).length < project.items.length"
+          type="button"
+          class="wtp-show-all"
+          @click="expandedProjects.add(project.id)"
+        >
+          {{ t('projectWorktrees.list.showAll', { n: project.items.length }) }}
+        </button>
+      </div>
+    </SettingsSection>
+
+    <SettingsSection
+      v-if="orphans.length > 0"
+      class="wtp-project"
+      data-orphans
+      :title="t('projectWorktrees.global.fromDeleted')"
+      :hint="t('projectWorktrees.list.summary', { n: orphans.length, size: sizeText(sizeOf(orphans)) })"
+      :note="t('projectWorktrees.global.fromDeletedNote')"
+    >
+      <template #side>
+        <Button
+          class="wtp-small"
+          variant="secondary"
+          :disabled="orphanPaths.length === 0 || deleteRequestPending"
+          @click="requestDelete(orphanPaths)"
+        >
+          {{ t('projectWorktrees.global.removeAll') }}
+        </Button>
+      </template>
+      <div class="wtp-project-rows">
+        <ManageWorktreeRow
+          v-for="row in orphanRows"
+          :key="row.path"
+          :row="row"
+          :batch-mode="false"
+          :selected="false"
+          :output-open="outputPath === row.path"
+          :pending="deleteRequestPending"
+          @open-session="emit('openSession', $event)"
+          @delete="requestDelete([row.path])"
+          @toggle-output="toggleOutput(row.path)"
+        />
+      </div>
+    </SettingsSection>
   </div>
 </template>
 
@@ -362,4 +477,13 @@ onBeforeUnmount(() => {
   block-size: 0;
   opacity: 0;
 }
+.wtp-managed { margin: 0; font-size: var(--text-sm); line-height: 20px; color: var(--color-text-muted); }
+.wtp-project { padding: var(--space-2) 0 0; }
+.wtp-small { height: 28px; border-radius: var(--radius-md); font-size: var(--text-sm); }
+.wtp-project-rows { overflow: hidden; border-radius: var(--radius-xl); background: var(--color-well); }
+.wtp-project-rows > * + * { border-top: var(--p-hairline) solid var(--color-line); }
+.wtp-project-rows > .manage-row:first-child { border-top: 0; }
+.wtp-show-all { width: 100%; height: 38px; padding: 0 var(--space-4); border: 0; background: none; color: var(--color-text-muted); font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; }
+.wtp-show-all:hover { color: var(--color-text); }
+.wtp-show-all:focus-visible { outline: none; box-shadow: inset var(--p-focus-ring); }
 </style>
