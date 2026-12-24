@@ -13,6 +13,7 @@ import {
   AgentProjectGuardService,
   IAgentProjectGuardService,
 } from './projectPermissions';
+import { ISessionMainFolderWatch, SessionMainFolderWatch } from './mainFolderWatch';
 import { PROJECT_THREAD_PROFILE_DEF } from './projectProfiles';
 import { ISessionProjectService } from './projectSession';
 import { SessionProjectService } from './projectSessionService';
@@ -40,7 +41,7 @@ import { IThreadListTool, ThreadListTool } from './tools/threadListTool';
 import { IThreadStopTool, ThreadStopTool } from './tools/threadStopTool';
 import { ITurnProgressTool, TurnProgressTool } from './tools/turnProgressTool';
 import { IWrapUpTool, WrapUpTool } from './tools/wrapUpTool';
-import { NullProjectWorktreeService } from './worktree/nullProjectWorktreeService';
+import { ProjectWorktreeService } from './worktree/projectWorktreeService';
 
 function isProjectSession(accessor: ServicesAccessor): boolean {
   try {
@@ -69,11 +70,14 @@ export class ProjectFeature extends Feature {
     this.contributeService(LifecycleScope.App, IProjectStoreService, ProjectStoreService, {
       activation: ScopeActivation.OnScopeCreated,
     });
-    this.contributeService(LifecycleScope.App, IProjectWorktreeService, NullProjectWorktreeService, {
+    this.contributeService(LifecycleScope.App, IProjectWorktreeService, ProjectWorktreeService, {
       activation: ScopeActivation.OnDemand,
     });
     this.contributeService(LifecycleScope.Session, ISessionProjectService, SessionProjectService, {
       activation: ScopeActivation.OnScopeCreated,
+    });
+    this.contributeService(LifecycleScope.Session, ISessionMainFolderWatch, SessionMainFolderWatch, {
+      activation: ScopeActivation.OnDemand,
     });
     this.contributeService(LifecycleScope.Session, ISessionThreadsService, SessionThreadsService, {
       activation: ScopeActivation.OnScopeCreated,

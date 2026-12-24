@@ -217,6 +217,72 @@ describe('WorktreeService', () => {
     return service.create({ cwd: repo, ...input });
   }
 
+  describe('worktrees of a project', () => {
+    function writeProject(id: string, worktrees: readonly Record<string, unknown>[] | string): void {
+      const dir = join(home, 'projects', id);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'project.json'), JSON.stringify({ id, name: 'Demo', workspacePath: realRepo }));
+      const content = typeof worktrees === 'string' ? worktrees : JSON.stringify({ version: 1, worktrees });
+      writeFileSync(join(dir, 'worktrees.json'), content);
+    }
+
+    function removal(path: string, ownerProjectId?: string): Promise<unknown> {
+      return service.remove({
+        repoRoot: realRepo,
+        path,
+        deleteBranch: false,
+        discard: 'all',
+        force: true,
+        ...(ownerProjectId === undefined ? {} : { ownerProjectId }),
+      });
+    }
+
+    it('refuses to remove one, even by force, unless the project itself asks', async () => {
+      const { worktree } = await create({ name: 'owned' });
+      writeProject('demo', [{ id: 'wt-1', path: worktree.path, repoRoot: realRepo, state: 'in_use' }]);
+
+      const refused = await failure(removal(worktree.path));
+      expect(refused.code).toBe('project.worktree_owned');
+      expect(refused.details).toMatchObject({ projectId: 'demo', projectName: 'Demo' });
+      expect((await failure(removal(worktree.path, 'other'))).code).toBe('project.worktree_owned');
+      expect(existsSync(worktree.path)).toBe(true);
+
+      await removal(worktree.path, 'demo');
+      expect(existsSync(worktree.path)).toBe(false);
+    });
+
+    it('refuses every worktree of a repository whose project file cannot be read', async () => {
+      const { worktree } = await create({ name: 'unknown' });
+      writeProject('demo', '{ broken');
+      expect((await failure(removal(worktree.path))).code).toBe('project.worktree_owned');
+      expect(existsSync(worktree.path)).toBe(true);
+    });
+
+    it('removes ordinary worktrees and leftovers of a deleted project', async () => {
+      const ordinary = await create({ name: 'ordinary' });
+      const leftover = await create({ name: 'leftover' });
+      writeProject('demo', []);
+      mkdirSync(join(home, 'projects', '.deleted'), { recursive: true });
+      writeFileSync(
+        join(home, 'projects', '.deleted', 'gone-worktrees.json'),
+        JSON.stringify({
+          version: 1,
+          worktrees: [{ id: 'wt-2', path: leftover.worktree.path, repoRoot: realRepo, state: 'kept' }],
+        }),
+      );
+      await removal(ordinary.worktree.path);
+      await removal(leftover.worktree.path);
+      expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
+    });
+  });
+
+  it('creates a worktree in a folder of its own choice', async () => {
+    const dir = join(realpathSync(root), 'custom', 'place');
+    const created = await create({ name: 'elsewhere', dir });
+    expect(created.worktree).toMatchObject({ path: slashPathOf(join(dir, 'elsewhere')), managed: false });
+    expect(registeredPaths(repo)).toContain(slashPathOf(join(dir, 'elsewhere')));
+  });
+
   describe('create', () => {
     it('creates a detached checkout of the source HEAD without a new branch', async () => {
       const events: WorktreeCreateEvent[] = [];

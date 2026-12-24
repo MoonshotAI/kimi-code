@@ -69,6 +69,7 @@ import {
     IAgentWorkdirMoveService,
     type PreparedWorkdirRelocation,
 } from '#/features/worktree/agent/workdirMove';
+import { agentsInOwnWorktree } from '#/features/project/worktree/threadBinding';
 import { canonicalPath, resolveWorktreeCheckout, worktreesDirFor } from '#/features/worktree/app/worktreeCheckout';
 import {
     sessionWorktreeProperties,
@@ -490,10 +491,12 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           pendingBaseline: relocation.pendingBaseline,
         });
       }
+      const { agents: agentMetas } = await input.oldHandle.accessor.get(ISessionMetadata).read();
+      const inOwnWorktree = agentsInOwnWorktree(agentMetas);
       const liveAgentIds = new Set<string>();
       for (const agent of agents.list()) {
         liveAgentIds.add(agent.agentId);
-        if (agent.agentId === MAIN_AGENT_ID) continue;
+        if (agent.agentId === MAIN_AGENT_ID || inOwnWorktree.has(agent.agentId)) continue;
         const subHandle = agents.handleOf(agent.agentId);
         if (subHandle !== undefined) {
           await subHandle.accessor
@@ -508,7 +511,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         }
       }
       for (const agentId of Object.keys(input.oldMeta.agents ?? {})) {
-        if (agentId === MAIN_AGENT_ID || liveAgentIds.has(agentId)) continue;
+        if (agentId === MAIN_AGENT_ID || liveAgentIds.has(agentId) || inOwnWorktree.has(agentId)) continue;
         await this.appendColdAgentLocalBinding(input.sessionId, agentId, {
           cwd: input.nextEnvironmentCwd,
         });
@@ -703,7 +706,9 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       },
     });
     const agentIds = new Set<string>([MAIN_AGENT_ID, ...Object.keys(oldMeta.agents ?? {})]);
+    const inOwnWorktree = agentsInOwnWorktree(oldMeta.agents);
     for (const agentId of agentIds) {
+      if (agentId !== MAIN_AGENT_ID && inOwnWorktree.has(agentId)) continue;
       await this.appendColdAgentLocalBinding(
         sessionId,
         agentId,
