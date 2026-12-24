@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { arch, hostname, release, type } from 'node:os';
 import { join } from 'node:path';
 
+import lockfile from 'proper-lockfile';
+
+import { writeIdentityFile } from './identity-file';
 import type { DeviceHeaders } from './types';
 
 export interface KimiHostIdentity {
@@ -38,17 +41,41 @@ export function createKimiDeviceId(
   const existing = readKimiDeviceId(homeDir);
   if (existing !== null) return existing;
 
+  const path = join(homeDir, 'device_id');
   const id = randomUUID();
   try {
     mkdirSync(homeDir, { recursive: true, mode: 0o700 });
-    writeFileSync(join(homeDir, 'device_id'), id, { encoding: 'utf-8', mode: 0o600 });
-  } catch {}
+    const release = lockDeviceFile(path);
+    try {
+      const current = readKimiDeviceId(homeDir);
+      if (current !== null) return current;
+      writeIdentityFile(path, id);
+    } finally {
+      release();
+    }
+  } catch {
+    const current = readKimiDeviceId(homeDir);
+    if (current !== null) return current;
+  }
   if (options.onFirstLaunch !== undefined) {
     try {
       options.onFirstLaunch(id);
     } catch {}
   }
   return id;
+}
+
+function lockDeviceFile(path: string): () => void {
+  const deadline = performance.now() + 100;
+  const gate = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) {
+    try {
+      return lockfile.lockSync(path, { realpath: false });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ELOCKED' || performance.now() >= deadline) throw error;
+      Atomics.wait(gate, 0, 0, 2);
+    }
+  }
 }
 
 export function createKimiDeviceHeaders(options: {

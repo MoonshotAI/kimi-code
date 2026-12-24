@@ -363,7 +363,7 @@ export class KimiOAuthToolkit {
         const current =
           result.kind === 'ok' ? result.workspaces.find((entry) => entry.current) : undefined;
         if (current === undefined) return;
-        cacheBusinessId(
+        return cacheBusinessId(
           this.homeDir,
           userId,
           current.kind === 'business' ? current.businessId : '',
@@ -453,7 +453,7 @@ export class KimiOAuthToolkit {
 
       const switchedUserId = userIdFromAccessToken(switchedAccessToken);
       if (switchedUserId !== undefined) {
-        cacheBusinessId(
+        await cacheBusinessId(
           this.homeDir,
           switchedUserId,
           target.kind === 'business' ? target.businessId : '',

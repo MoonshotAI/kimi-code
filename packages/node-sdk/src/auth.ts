@@ -12,7 +12,7 @@ import {
   describeManagedOAuthFailure,
   DeviceCodeExpiredError,
   DeviceCodeTimeoutError,
-  isCompleteIdentity,
+  resolveAccountIdentity,
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
   OAuthError,
@@ -355,21 +355,10 @@ export class KimiAuthFacade {
   ): Promise<KimiTokenIdentity | null> {
     if (providerName !== KIMI_CODE_PROVIDER_NAME) return null;
     const auth = this.resolveRuntimeManagedAuth(providerName);
-    const cached = await this.toolkit
-      .getCachedIdentity(providerName, auth.oauthRef)
-      .catch(() => null);
-    if (cached === null || isCompleteIdentity(cached)) return cached;
-    const resolving = this.toolkit
-      .ensureIdentity(providerName, {
-        oauthRef: auth.oauthRef,
-        ...(auth.baseUrl !== undefined ? { baseUrl: auth.baseUrl } : {}),
-      })
-      .catch(() => null);
-    if (waitForResolution) return (await resolving) ?? cached;
-    void resolving.then((resolved) => {
-      if (resolved !== null) this.options.telemetry?.setIdentity?.(resolved);
+    return resolveAccountIdentity(this.toolkit, providerName, auth, {
+      waitForResolution,
+      onResolved: (identity) => this.options.telemetry?.setIdentity?.(identity),
     });
-    return cached;
   }
 
   private async syncTelemetryIdentity(

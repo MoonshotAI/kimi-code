@@ -7,7 +7,7 @@ import {
   KimiOAuthToolkit,
   kimiCodeBaseUrl,
   OAuthError,
-  isCompleteIdentity,
+  resolveAccountIdentity,
   resolveKimiCodeLoginAuth,
   resolveKimiCodeOAuthRef,
   resolveKimiCodeRuntimeAuth,
@@ -344,16 +344,10 @@ export class OAuthService extends Disposable implements IOAuthService {
       configuredBaseUrl: configured?.baseUrl,
       configuredOAuthRef: configured?.oauth,
     });
-    const cached = await this.toolkit.getCachedIdentity(provider, auth.oauthRef).catch(() => null);
-    if (cached === null || isCompleteIdentity(cached)) return cached;
-    const resolving = this.toolkit
-      .ensureIdentity(provider, { oauthRef: auth.oauthRef, baseUrl: auth.baseUrl })
-      .catch(() => null);
-    if (waitForResolution) return (await resolving) ?? cached;
-    void resolving.then((resolved) => {
-      if (resolved !== null) this.telemetry.setIdentity?.(resolved);
+    return resolveAccountIdentity(this.toolkit, provider, auth, {
+      waitForResolution,
+      onResolved: (identity) => this.telemetry.setIdentity?.(identity),
     });
-    return cached;
   }
 
   private async syncTelemetryIdentity(provider: string, waitForResolution = false): Promise<void> {
