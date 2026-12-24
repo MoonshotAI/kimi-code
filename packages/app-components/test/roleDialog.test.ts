@@ -477,7 +477,46 @@ describe('models of a role', () => {
   it('says what the project uses when the list is empty', async () => {
     const { part, dialog } = mountDialog(roleWith({}), { projectModel: 'anthropic/opus', projectThinking: 'medium' });
     await part('models');
-    expect([...dialog.querySelectorAll('.same > span')].map(words)).toEqual(['Same as the project', 'Now Opus · Medium']);
+    expect([...dialog.querySelectorAll('.same .who > span')].map(words)).toEqual(['Same as the project', 'Now Opus · Medium']);
+  });
+
+  it('shows the level of an old role without a model, keeps it on other changes, and removes it on request', async () => {
+    const old = roleWith({ thinking: 'high' });
+    const { button, part, dialog, type, saved } = mountDialog(old, { projectModel: 'anthropic/opus', projectThinking: 'medium' });
+    await part('models');
+    expect([...dialog.querySelectorAll('.same .who > span')].map(words)).toEqual(['Same as the project · High', 'Now Opus · High']);
+    await part('general');
+    await type('Name', 'Critic');
+    button('Save').click();
+    expect(saved()).toEqual({ name: 'Critic' });
+
+    const again = mountDialog(old);
+    const last = [...document.querySelectorAll<HTMLElement>('.ui-dialog')].at(-1)!;
+    last.querySelector<HTMLElement>('[data-part="models"]')!.click();
+    await nextTick();
+    last.querySelector<HTMLElement>('[aria-label="Use the project’s thinking level"]')!.click();
+    await nextTick();
+    await nextTick();
+    expect(words(last.querySelector('.same'))).toBe('Same as the project');
+    expect(document.activeElement).toBe(last.querySelector('.add'));
+    [...last.querySelectorAll('button')].find((item) => words(item) === 'Save')!.click();
+    expect(again.saved()).toEqual({ models: [] });
+  });
+
+  it('drops the level of an old role as soon as a model is added', async () => {
+    const { button, part, saved } = mountDialog(roleWith({ thinking: 'high' }));
+    await part('models');
+    document.querySelector<HTMLElement>('.add')!.click();
+    await vi.waitFor(() => expect(document.querySelector('[data-model="deepseek/flash"]')).not.toBeNull());
+    document.querySelector<HTMLElement>('[data-model="deepseek/flash"]')!.click();
+    await nextTick();
+    const items = await openMenu(0);
+    items[2]!.click();
+    await nextTick();
+    await nextTick();
+    expect(words(document.querySelector('.same'))).toBe('Same as the project');
+    button('Save').click();
+    expect(saved()).toEqual({ models: [] });
   });
 
   it('keeps a model that cannot be used now in its place, and says why', async () => {

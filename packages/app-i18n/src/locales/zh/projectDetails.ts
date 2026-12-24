@@ -114,6 +114,7 @@ export default {
     hint: '从上往下依次尝试。思考强度由协调者在范围内选择。',
     sameAsProject: '与项目相同',
     projectUses: '目前是 {model}',
+    removeLevel: '使用项目的思考强度',
     add: '添加模型',
     search: '搜索模型',
     noMatch: '没有匹配的模型',

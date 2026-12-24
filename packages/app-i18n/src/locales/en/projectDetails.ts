@@ -114,6 +114,7 @@ export default {
     hint: 'Tried in order, from the top. The coordinator chooses how hard to think, within each range.',
     sameAsProject: 'Same as the project',
     projectUses: 'Now {model}',
+    removeLevel: 'Use the project’s thinking level',
     add: 'Add a model',
     search: 'Search models',
     noMatch: 'No models match',

@@ -5,17 +5,18 @@ import type { AppModel, AppProjectRoleModel } from '@moonshot-ai/app-core/api';
 import { providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { useWrapReorderDrag } from '@moonshot-ai/app-client/composables';
 import { modelsStore } from '@moonshot-ai/app-client/stores';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import MoreMenu, { type MoreMenuItem } from './MoreMenu.vue';
 import RoleModelAdd from './RoleModelAdd.vue';
 import ThinkingRange from './ThinkingRange.vue';
 import SettingsSection from './settings/SettingsSection.vue';
 import { levelText } from './settings/format';
-import { findModel, moved, newRoleModel, roleModelName } from './roleModels';
+import { findModel, moved, newRoleModel, roleModelName, sameAsProjectText } from './roleModels';
 import { useModelAvailability } from './useModelAvailability';
 
 const props = defineProps<{
   entries: AppProjectRoleModel[];
+  level?: string;
   models: AppModel[];
   projectModel?: string;
   projectThinking?: string;
@@ -51,7 +52,8 @@ const used = computed(() => props.entries.map((entry) => findModel(entry.model, 
 const projectUses = computed(() => {
   if (!props.projectModel) return '';
   const name = roleModelName(props.projectModel, props.models);
-  const level = props.projectThinking ? ` · ${levelText(t, props.projectThinking)}` : '';
+  const thinking = props.level ?? props.projectThinking;
+  const level = thinking ? ` · ${levelText(t, thinking)}` : '';
   return t('projectDetails.roleModels.projectUses', { model: `${name}${level}` });
 });
 
@@ -94,7 +96,11 @@ function onGripKeydown(event: KeyboardEvent, index: number): void {
 
 async function onMenu(action: string, index: number): Promise<void> {
   if (action !== 'remove') return move(index, index + (action === 'up' ? -1 : 1), '.more-menu-trigger');
-  emit('change', props.entries.filter((_, at) => at !== index));
+  await clear(props.entries.filter((_, at) => at !== index));
+}
+
+async function clear(rest: AppProjectRoleModel[]): Promise<void> {
+  emit('change', rest);
   await nextTick();
   add.value?.focus();
 }
@@ -137,8 +143,19 @@ function setRange(index: number, range: { from: string; to: string }): void {
         </div>
       </div>
       <div v-else class="same">
-        <span class="name">{{ t('projectDetails.roleModels.sameAsProject') }}</span>
-        <span v-if="projectUses" class="hint">{{ projectUses }}</span>
+        <span class="who">
+          <span class="name">{{ sameAsProjectText(t, level) }}</span>
+          <span v-if="projectUses" class="hint">{{ projectUses }}</span>
+        </span>
+        <IconButton
+          v-if="level !== undefined"
+          size="sm"
+          :label="t('projectDetails.roleModels.removeLevel')"
+          :tooltip="t('projectDetails.roleModels.removeLevel')"
+          @click="clear([])"
+        >
+          <Icon name="close" size="sm" />
+        </IconButton>
       </div>
       <RoleModelAdd ref="add" :models="models" :used="used" :problem-of="problemOf" :signed-out="signedOut" @add="emit('change', [...entries, newRoleModel($event)])" />
     </div>
@@ -183,9 +200,8 @@ function setRange(index: number, range: { from: string; to: string }): void {
 .grip:focus-visible > span { display: none; }
 .grip:focus-visible { outline: none; border-radius: var(--radius-xs); box-shadow: var(--p-focus-ring); }
 .is-dragged .grip { cursor: grabbing; }
-.who,
-.same { display: flex; flex-direction: column; gap: 1px; min-width: 0; line-height: 20px; }
-.same { justify-content: center; min-height: 52px; padding: 10px var(--space-4); }
+.who { display: flex; flex-direction: column; gap: 1px; min-width: 0; line-height: 20px; }
+.same { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 52px; padding: 10px 10px 10px var(--space-4); }
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--weight-option-label); }
 .is-off .name { color: var(--color-text-faint); }
 .hint { font-size: var(--text-xs); line-height: 18px; color: var(--color-text-muted); }

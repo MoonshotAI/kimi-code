@@ -6,7 +6,6 @@ import type {
   AppProjectColor,
   AppProjectRole,
   AppProjectRoleAccess,
-  AppProjectRoleModel,
   AppProjectToolServer,
   PutProjectRoleInput,
 } from '@moonshot-ai/app-core/api';
@@ -19,7 +18,7 @@ import RoleTools from './RoleTools.vue';
 import { reportFailure } from './reportFailure';
 import { accessKey, fullAccess, isFullAccess } from './roleAccess';
 import { changeLineText, toolChangeLines } from './roleChanges';
-import { findModel, rangeText, roleModelName } from './roleModels';
+import { findModel, rangeText, roleModelChoice, roleModelName, sameAsProjectText, type RoleModelChoice } from './roleModels';
 import { useDiscardQuestion } from './useDiscardQuestion';
 import { DEFAULT_ROLE_COLOR, DEFAULT_ROLE_ICON, isRoleIconId, suggestRoleLook } from './roleIcons';
 
@@ -44,7 +43,7 @@ interface Draft {
   color: AppProjectColor;
   whenToUse: string;
   prompt: string;
-  models: AppProjectRoleModel[];
+  models: RoleModelChoice;
   access: AppProjectRoleAccess;
 }
 
@@ -56,7 +55,7 @@ function draftOf(role: AppProjectRole | undefined): Draft {
     color: look.color ?? DEFAULT_ROLE_COLOR,
     whenToUse: role?.whenToUse ?? role?.description ?? '',
     prompt: role?.prompt ?? '',
-    models: role?.models ?? [],
+    models: roleModelChoice(role),
     access: role?.access ?? fullAccess(),
   };
 }
@@ -73,7 +72,10 @@ const FIELDS: readonly Field[] = PART_IDS.flatMap((id) => [...PARTS[id].fields])
 
 function keyOf(field: Field, value: Draft[Field]): string {
   if (field === 'access') return accessKey(value as AppProjectRoleAccess);
-  if (field === 'models') return JSON.stringify((value as AppProjectRoleModel[]).map(({ model, from, to }) => [model, from, to]));
+  if (field === 'models') {
+    const { entries, level } = value as RoleModelChoice;
+    return JSON.stringify([level, entries.map(({ model, from, to }) => [model, from, to])]);
+  }
   return value as string;
 }
 const same = (field: Field, a: Draft, b: Draft): boolean => keyOf(field, a[field]) === keyOf(field, b[field]);
@@ -122,8 +124,8 @@ function resolve(field: Field, use: 'theirs' | 'mine'): void {
   theirs.value = rest;
 }
 
-function modelsText(entries: readonly AppProjectRoleModel[]): string {
-  if (entries.length === 0) return t('projectDetails.roleModels.sameAsProject');
+function modelsText({ entries, level }: RoleModelChoice): string {
+  if (entries.length === 0) return sameAsProjectText(t, level);
   return entries
     .map((entry) => [roleModelName(entry.model, props.models), rangeText(t, entry, findModel(entry.model, props.models))].filter(Boolean).join(' · '))
     .join('\n');
@@ -138,7 +140,7 @@ function theirText(field: Field): string {
   const { icon, color, models, access } = theirs.value;
   if (field === 'icon') return icon !== undefined && isRoleIconId(icon) ? t(`projectDetails.roleIcons.${icon}`) : icon ?? '';
   if (field === 'color') return t(`projectDetails.roleColors.${color}`);
-  if (field === 'models') return modelsText(models ?? []);
+  if (field === 'models') return modelsText(models ?? { entries: [] });
   if (field === 'access') return accessText(access ?? fullAccess());
   return theirs.value[field] ?? '';
 }
@@ -183,7 +185,7 @@ async function save(): Promise<void> {
     return;
   }
   const edited = FIELDS.filter((field) => (props.role === undefined && field !== 'access') || !same(field, draft, base));
-  const input: PutProjectRoleInput = Object.fromEntries(edited.map((field) => [field, draft[field]]));
+  const input: PutProjectRoleInput = Object.fromEntries(edited.map((field) => [field, field === 'models' ? draft.models.entries : draft[field]]));
   if (input.name !== undefined) input.name = input.name.trim();
   if (input.whenToUse !== undefined) input.whenToUse = input.whenToUse.trim();
   if (input.access && isFullAccess(input.access)) input.access = fullAccess();
@@ -310,11 +312,12 @@ const leave = useDiscardQuestion(
           <KeepAlive>
             <RoleModels
               v-if="part === 'models'"
-              :entries="draft.models"
+              :entries="draft.models.entries"
+              :level="draft.models.level"
               :models="models"
               :project-model="projectModel"
               :project-thinking="projectThinking"
-              @change="draft.models = $event"
+              @change="draft.models = { entries: $event }"
             />
             <RoleTools
               v-else-if="part === 'tools'"
