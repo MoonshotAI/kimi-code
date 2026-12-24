@@ -1,3 +1,8 @@
+import {
+  KIMI_CODE_PROVIDER_NAME,
+  resolveKimiCodeOAuthKey,
+  OAuthUnauthorizedError,
+} from '@moonshot-ai/kimi-code-account';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -10,9 +15,7 @@ import {
   provisionManagedKimiCodeConfig,
   type ManagedKimiCodeModelInfo,
   type ManagedKimiConfigShape,
-} from '../src/managedModels';
-import { KIMI_CODE_PROVIDER_NAME, resolveKimiCodeOAuthKey } from '../src/managed-kimi-code';
-import { OAuthUnauthorizedError } from '../src/errors';
+} from '#/features/providerCatalog/config/managedModels';
 
 function makeModelsResponse(): Response {
   return new Response(

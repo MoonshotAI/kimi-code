@@ -1,6 +1,5 @@
-import { readApiErrorMessage } from './api-error';
-import { isRecord } from './utils';
-import { parseKimiCodeCustomHeaders } from './identity';
+import { readApiErrorMessage, parseKimiCodeCustomHeaders } from '@moonshot-ai/kimi-code-account';
+import { isPlainObject as isRecord } from '#/app/config/configPure';
 import { parseSupportsThinkingType, parseThinkEfforts } from './managedModels';
 import { MANAGED_KIMI_MODEL_FIELDS, mergeRefreshedModelAlias } from './model-alias-merge';
 import type {

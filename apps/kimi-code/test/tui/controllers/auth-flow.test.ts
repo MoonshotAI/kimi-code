@@ -1,12 +1,10 @@
 import { ManagedAuthFlow } from '@moonshot-ai/agent-core-v2/features/auth/managedAuthFlow';
 import { createKimiServices } from '@moonshot-ai/testkit/services';
+import { KimiOAuthToolkit, type TokenInfo, type TokenStorage } from '@moonshot-ai/kimi-code-account';
 import {
   applyManagedKimiCodeConfig,
   applyManagedKimiCodeLogoutConfig,
-  KimiOAuthToolkit,
-  type TokenInfo,
-  type TokenStorage,
-} from '@moonshot-ai/kimi-code-account';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/managedModels';
 import type { ManagedAccountProfileResult } from '@moonshot-ai/kimi-code-sdk';
 import { describe, expect, it, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 

@@ -7,7 +7,6 @@ import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 import { IConfigService, IOAuthService } from '@moonshot-ai/agent-core-v2';
 import {
-  applyManagedKimiCodeLogoutConfig,
   BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
   BUSINESS_WORKSPACE_DISABLED_MESSAGE,
   BusinessMembershipRevokedError,
@@ -19,6 +18,7 @@ import {
   resolveKimiTokenStorageName,
   type DeviceAuthorization,
 } from '@moonshot-ai/kimi-code-account';
+import { applyManagedKimiCodeLogoutConfig } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/managedModels';
 import { parse as parseToml } from 'smol-toml';
 import { onTestFinished, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
