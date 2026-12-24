@@ -36,6 +36,7 @@ export function useProjectTranscript(options: {
   turns: () => readonly ChatTurn[];
   threadId: () => string | undefined;
   enabled: () => boolean;
+  running: () => boolean;
   visibleBlocks: (turn: ChatTurn) => readonly AssistantRenderBlock[];
 }) {
   const relevant = computed(options.enabled);
@@ -91,30 +92,40 @@ export function useProjectTranscript(options: {
     return refs;
   });
 
-  const sent = computed(() => {
-    const refs = new Map<string, string>();
+  const reported = computed(() => {
+    const list: { turn: ChatTurn; ref: string; hasText: boolean }[] = [];
     const threadId = options.threadId();
-    if (threadId === undefined) return refs;
-    const byDaemonTurn = new Map<string, ChatTurn[]>();
+    if (threadId === undefined) return list;
+    const runs: ChatTurn[][] = [];
     for (const turn of options.turns()) {
+      if (turn.projectMessage?.pending === true || turn.steered === true || turn.projectMessage?.delivery === 'steer') continue;
+      if (turn.role === 'user' || turn.role === 'project_message') {
+        runs.push([turn]);
+        continue;
+      }
       if (turn.role !== 'assistant') continue;
-      const key = turn.daemonTurnId === undefined ? turn.id : String(turn.daemonTurnId);
-      const list = byDaemonTurn.get(key);
-      if (list === undefined) byDaemonTurn.set(key, [turn]);
-      else list.push(turn);
+      const current = runs.at(-1);
+      const before = current?.findLast((item) => item.role === 'assistant');
+      const sameTurn = before === undefined || (before.daemonTurnId !== undefined && before.daemonTurnId === turn.daemonTurnId);
+      if (current !== undefined && sameTurn) current.push(turn);
+      else runs.push([turn]);
     }
-    let fromEnd = 0;
-    for (const turns of [...byDaemonTurn.values()].toReversed()) {
-      const last = turns.at(-1)!;
-      if (last.daemonTurnState !== 'completed' || last.daemonTurnContinuation === 'turn') continue;
-      const tools = turns.flatMap(toolsOf);
-      if (tools.some(reportsToCoordinator)) continue;
-      if (!turns.some((turn) => turn.text.trim() !== '') && !tools.some((tool) => projectToolKind(tool) === 'wrapup')) continue;
-      refs.set(last.id, reportRef(threadId, fromEnd));
-      fromEnd += 1;
+    for (const [at, run] of [...runs.entries()].toReversed()) {
+      const last = run.at(-1)!;
+      const unanswered = last.role !== 'assistant';
+      if (unanswered && at === runs.length - 1 && options.running()) continue;
+      const state = unanswered ? 'failed' : last.daemonTurnState;
+      if (state !== 'completed' && state !== 'failed' && state !== 'cancelled') continue;
+      const tools = run.flatMap(toolsOf);
+      if (state === 'completed' && (last.daemonTurnContinuation === 'turn' || tools.some(reportsToCoordinator))) continue;
+      const answers = run.filter((turn) => turn.role === 'assistant');
+      const hasText = state === 'completed'
+        && (answers.some((turn) => turn.text.trim() !== '') || tools.some((tool) => projectToolKind(tool) === 'wrapup'));
+      list.push({ turn: last, ref: reportRef(threadId, list.length), hasText });
     }
-    return refs;
+    return list;
   });
+  const sent = computed(() => new Map(reported.value.filter((item) => item.hasText).map((item) => [item.turn.id, item.ref])));
 
   const isMerged = (turn: ChatTurn): boolean => groups.value.merged.has(turn);
 
@@ -160,8 +171,9 @@ export function useProjectTranscript(options: {
     }
     const report = parseReportRef(reference);
     if (report !== undefined && report.threadId === options.threadId()) {
-      const turnId = [...sent.value].find(([, ref]) => ref === reference)?.[0];
-      return turnId === undefined ? undefined : { turnId, messageId: reference };
+      const turn = reported.value.find((item) => item.ref === reference)?.turn;
+      if (turn === undefined) return undefined;
+      return { turnId: turn.id, messageId: sent.value.has(turn.id) ? reference : turn.projectMessage?.messageId ?? turn.id };
     }
     const id = report === undefined ? reference : Object.entries(reportRefs.value).find(([, ref]) => ref === reference)?.[0];
     if (id === undefined) return undefined;

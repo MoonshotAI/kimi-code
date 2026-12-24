@@ -1224,6 +1224,7 @@ const projectTranscript = useProjectTranscript({
   turns: () => props.turns,
   threadId: () => props.threadId,
   enabled: () => isProjectChat.value,
+  running: () => props.turnActive,
   visibleBlocks: assistantVisibleBlocks,
 });
 
@@ -1670,7 +1671,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       </div>
       <template v-if="turn.role === 'user'">
         <div class="u-turn">
-          <div class="u-bub turn-anchor" :class="{ undoing: undoingTurnId === turn.id, 'is-marked': projectTranscript.receipts(turn).some((receipt) => receipt.messageId === highlightMessageId) }" :data-turn-id="turn.id">
+          <div class="u-bub turn-anchor" :class="{ undoing: undoingTurnId === turn.id, 'is-marked': highlightMessageId === turn.id || projectTranscript.receipts(turn).some((receipt) => receipt.messageId === highlightMessageId) }" :data-turn-id="turn.id">
             <MediaRail
               v-if="mediaAttachments(turn).length > 0"
               class="u-media-rail"
@@ -1859,7 +1860,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       <!-- Assistant turn → left-aligned, no name/role label. Everything before
            the final text block folds into a TurnFold row once the turn
            settles; the final text (and any trailing blocks) stays visible. -->
-      <div v-else class="a-msg turn-anchor" :data-turn-id="turn.id">
+      <div v-else class="a-msg turn-anchor" :class="{ 'is-marked': highlightMessageId === turn.id }" :data-turn-id="turn.id">
         <TurnFold
           v-if="!inspector && turnFolding && assistantFold(turn).folded.length > 0"
           data-block-key="fold"
@@ -3230,6 +3231,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .u-forward-name:focus-visible, .u-forward-now:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; border-radius: var(--radius-xs); }
 .a-sent { width: fit-content; margin: 2px -8px 0; padding: 4px 8px; border-radius: var(--radius-md); color: var(--color-text-muted); font-size: var(--text-sm); line-height: 20px; transition: background-color .5s; }
 .a-sent.is-marked { background: var(--color-accent-soft); }
+.a-msg.is-marked { border-radius: var(--radius-md); background: var(--color-accent-soft); }
 .q-stack--project { gap: 14px; }
 .q-stack--project .q-turn { flex-direction: column; align-items: flex-end; gap: 0; }
 @media (hover: hover) {

@@ -113,15 +113,24 @@ describe('messages as the server sends them', () => {
     expect(words(host.querySelector('.pm-forwarded .pm-bubble'))).toBe('@North Look here please');
   });
 
-  it.fails('leads from a report in the chat to the same report in the thread, also after a failed and a stopped turn', async () => {
+  it.each([
+    [0, 'All done with login.'],
+    [1, 'again'],
+    [2, 'Second completed turn.'],
+    [3, ''],
+  ])('leads from report %i in the chat to the same turn in the thread, among completed, failed and stopped ones', async (at, text) => {
     const chat = mount(ChatPane, { turns: turnsOf(recorded.main), sessionId: SESSION });
     const thread = mount(ChatPane, { turns: turnsOf(login.turns), sessionId: SESSION, threadId: login.id });
-    messageIn(chat.host, reportIds[2]!).querySelector<HTMLElement>('.pm-name')!.click();
+    messageIn(chat.host, reportIds[at]!).querySelector<HTMLElement>('.pm-name, .act-name')!.click();
     const [threadId, reference] = links[0]!;
     expect(threadId).toBe(login.id);
     expect(await thread.instance.value.revealMessage(reference)).toBe(true);
     await nextTick();
-    expect(words(thread.host.querySelector('.is-marked')?.closest('[data-turn-id]'))).toContain('Second completed turn.');
+    const marked = [...thread.host.querySelectorAll('.is-marked')].map((item) => item.closest('[data-turn-id]')!);
+    expect(marked).toHaveLength(1);
+    expect(words(marked[0])).toContain(text);
+    const turns = [...thread.host.querySelectorAll('[data-turn-id]')];
+    if (at === 3) expect(marked[0]).toBe(turns.at(-1));
   });
 
   it('says once, and in the language of the app, why a thread was stopped', async () => {
