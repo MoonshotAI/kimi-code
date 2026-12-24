@@ -572,6 +572,9 @@ describe('acp-server session lifecycle', () => {
       expect(sessionDirs(c, before)).toEqual([]);
       expect(sessionDirs(c, after)).toEqual([]);
 
+      const forked = (await c.send('session/fork', { sessionId: withExtra, cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+      expect(sessionDirs(c, forked.sessionId)).toEqual([slashPathOf(extraDir)]);
+
       await c.send('session/close', { sessionId: withExtra });
       expect(sessionDirs(c, await open())).toEqual([]);
     },

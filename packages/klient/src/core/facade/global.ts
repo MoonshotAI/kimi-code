@@ -114,6 +114,7 @@ export interface GlobalSessionsFacade {
   create(input: {
     workDir: string;
     additionalDirs?: readonly string[];
+    sessionAdditionalDirs?: readonly string[];
     title?: string;
     mcpServers?: Readonly<Record<string, McpServerConfig>>;
     environmentId?: string;
@@ -330,11 +331,12 @@ export function createGlobalFacade(scoped: ScopedCaller, scopedStream: ScopedStr
       get: (id) => call('sessionIndex', 'get', [id]) as Promise<SessionSummary | undefined>,
       countActive: (projectIds) =>
         call('sessionIndex', 'count', [{ projectIds }]) as Promise<number>,
-      create: async ({ workDir, additionalDirs, title, mcpServers, environmentId, agentProfile }) => {
+      create: async ({ workDir, additionalDirs, sessionAdditionalDirs, title, mcpServers, environmentId, agentProfile }) => {
         const handle = (await scoped({}, 'sessionManager', 'create', [
           {
             workDir,
             additionalDirs,
+            sessionAdditionalDirs,
             mcpServers,
             environmentId,
             mainAgentBinding: agentProfile === undefined ? undefined : { profile: agentProfile },

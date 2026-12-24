@@ -9,6 +9,7 @@ export const createSessionOptionsSchema = z.object({
   sessionId: z.string().optional(),
   workDir: z.string(),
   additionalDirs: z.array(z.string()).optional(),
+  sessionAdditionalDirs: z.array(z.string()).optional(),
   environmentId: z.string().optional(),
   mainAgentBinding: z.object({ profile: z.string() }).optional(),
   mcpServers: z.record(z.string(), mcpServerConfigSchema).optional(),
@@ -16,6 +17,7 @@ export const createSessionOptionsSchema = z.object({
 
 export const resumeSessionOptionsSchema = z.object({
   additionalDirs: z.array(z.string()).optional(),
+  sessionAdditionalDirs: z.array(z.string()).optional(),
   mcpServers: z.record(z.string(), mcpServerConfigSchema).optional(),
 });
 

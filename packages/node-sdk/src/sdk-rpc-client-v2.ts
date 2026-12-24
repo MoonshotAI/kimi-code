@@ -215,7 +215,6 @@ import {
   ITelemetryService,
   ISessionActivityView,
   IProjectAliases,
-  type IProjectDirs,
   IProjectInstanceManager,
   IProjectService,
   IProjectSessions,
@@ -2174,17 +2173,13 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     const lease = await this.engineAccessor
       .get(IProjectInstanceManager)
       .acquire({ workspaceId });
-    const addTo = async (dirs: IProjectDirs): Promise<AddAdditionalDirResult> => {
-      const added = await dirs.addDir({ path: input.path, persist: input.persist });
-      return { ...added, additionalDirs: [...handle.accessor.get(ISessionWorkspaceContext).additionalDirs] };
-    };
     try {
       if (environmentId !== 'local' || cwd === undefined) {
-        return await addTo(lease.instance.program.dirs);
+        return await lease.instance.program.dirs.addDir({ path: input.path, persist: input.persist });
       }
       const workdir = await lease.instance.program.acquireWorkdir(environmentId, cwd, false);
       try {
-        return await addTo(workdir.dirs);
+        return await workdir.dirs.addDir({ path: input.path, persist: input.persist });
       } finally {
         workdir.dispose();
       }

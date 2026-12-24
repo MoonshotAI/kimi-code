@@ -1,6 +1,5 @@
 ---
 "@moonshot-ai/agent-core-v2": patch
-"@moonshot-ai/kimi-code-sdk": patch
 ---
 
-Keep the additional directories passed when creating or resuming a session with that session instead of adding them to the whole project.
+Add `sessionAdditionalDirs` to the options for creating and resuming a session, for directories that only that session can access. `additionalDirs` is still shared by the sessions of the project.

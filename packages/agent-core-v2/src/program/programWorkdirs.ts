@@ -299,7 +299,6 @@ export class ProgramWorkdirs {
       new ProjectFsService(input.context, roots, input.hostFs, this.environments, this.dependencies.telemetry, git, input.environmentId);
     const fs = createFs(dirs);
     const fsForSession = (sessionDirs: readonly string[]): IProjectFsService => {
-      if (sessionDirs.length === 0) return fs;
       const info = dirs.sessionInfo(sessionDirs);
       return createFs({
         get primary() {

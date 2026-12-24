@@ -2,4 +2,4 @@
 "@moonshot-ai/kimi-code": patch
 ---
 
-Keep directories added with `--add-dir` or by an ACP client in the session they were given to. Other sessions in the same project no longer get access to them.
+Keep the `additionalDirectories` an ACP client sends with the session they were sent for. Other sessions in the same project no longer get access to them, and loading or resuming a closed session without them opens it without additional directories.

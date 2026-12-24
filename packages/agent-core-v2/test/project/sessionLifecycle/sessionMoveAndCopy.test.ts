@@ -23,6 +23,8 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
+import { ISessionWorkdir } from '#/session/workdir/workdir';
+import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';
 
@@ -150,6 +152,49 @@ describe('moving and copying a session', () => {
     expect(lastToolOutput('subagent')).toBe(bashPathOf(worktree));
     expect(lastToolOutput()).toBe(bashPathOf(worktree));
     expect(moveReminders()).toEqual([expect.stringContaining(`from \`${main}\` to \`${worktree}\``)]);
+  });
+
+  it('keeps the directories given to one session with it and its copies, and shares the ones given to the project', async () => {
+    const own = join(root, 'own');
+    const shared = join(root, 'shared-dir');
+    await mkdir(own, { recursive: true });
+    await mkdir(shared, { recursive: true });
+    await writeFile(join(own, 'only-in-own.txt'), 'x');
+    const dirsOf = (session: ISessionScopeHandle) => session.accessor.get(ISessionWorkspaceContext).additionalDirs;
+    const found = async (session: ISessionScopeHandle) =>
+      (await session.accessor.get(ISessionWorkdir).fs.search({ query: 'only-in-own', limit: 10, follow_gitignore: true })).items.length;
+    const sibling = await sessions().create({ workDir: main, sessionId: 'session-sibling' });
+    const inWorktree = await sessions().create({ workDir: worktree, sessionId: 'session-in-worktree' });
+
+    const session = await sessions().create({
+      workDir: main, sessionId: SESSION_ID, ensureMainAgent: true, additionalDirs: [shared], sessionAdditionalDirs: [own],
+    });
+
+    expect(dirsOf(session)).toEqual([shared, own]);
+    expect(dirsOf(sibling)).toEqual([shared]);
+    expect(await found(session)).toBe(1);
+    expect(await found(sibling)).toBe(0);
+
+    await ask(session, 'Hello.', say('Hello.'));
+    await sessions().fork({ sourceSessionId: SESSION_ID, newSessionId: 'session-copy' });
+    expect(dirsOf((await sessions().resume('session-copy'))!)).toEqual([shared, own]);
+
+    await sessions().move({ sessionId: SESSION_ID, workDir: worktree });
+    expect(dirsOf(sessions().get(SESSION_ID)!)).toEqual([shared, own]);
+    expect(dirsOf(inWorktree)).toEqual([shared]);
+  });
+
+  it('forgets the directories of a session that could not be created', async () => {
+    const own = join(root, 'own-of-failed');
+    await mkdir(own);
+    await sessions().create({ workDir: main, sessionId: 'session-sibling' });
+    await expect(
+      sessions().create({ workDir: main, sessionId: SESSION_ID, sessionAdditionalDirs: [own], mainAgentBinding: { profile: 'missing-agent' } }),
+    ).rejects.toThrow();
+
+    const retried = await createSession();
+
+    expect(retried.accessor.get(ISessionWorkspaceContext).additionalDirs).toEqual([]);
   });
 
   it('tells the model about a move once, and only when the session ended up somewhere else', async () => {

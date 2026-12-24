@@ -184,7 +184,7 @@ export class AcpServer {
     await this.ensureAuthed();
     const meta = await this.klient.global.sessions.create({
       workDir: params.cwd,
-      additionalDirs: params.additionalDirectories,
+      sessionAdditionalDirs: params.additionalDirectories,
       mcpServers: acpMcpServersToConfigRecord(params.mcpServers),
       environmentId: 'local',
       agentProfile: this.agentProfile,
@@ -420,7 +420,7 @@ export class AcpServer {
     await this.assertSessionDirectory(sessionId, params.cwd);
     const restored = await this.klient.session(sessionId).restore({
       mcpServers: acpMcpServersToConfigRecord(params.mcpServers),
-      additionalDirs: params.additionalDirectories ?? [],
+      sessionAdditionalDirs: params.additionalDirectories ?? [],
     });
     if (!restored) {
       throw RequestError.invalidParams({ sessionId }, `Unknown sessionId: ${sessionId}`);

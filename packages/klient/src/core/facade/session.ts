@@ -30,6 +30,7 @@ interface HandleWire {
 
 export interface SessionRestoreOptions {
   readonly additionalDirs?: readonly string[];
+  readonly sessionAdditionalDirs?: readonly string[];
   readonly mcpServers?: Readonly<Record<string, McpServerConfig>>;
 }
 

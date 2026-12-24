@@ -15,6 +15,7 @@ export interface CreateSessionOptions {
   readonly sessionId?: string;
   readonly workDir: string;
   readonly additionalDirs?: readonly string[];
+  readonly sessionAdditionalDirs?: readonly string[];
   readonly mainAgentBinding?: BindAgentInput;
   readonly ensureMainAgent?: boolean;
   readonly environmentId?: string;
@@ -36,6 +37,7 @@ export interface ForkSessionOptions {
 
 export interface ResumeSessionOptions {
   readonly additionalDirs?: readonly string[];
+  readonly sessionAdditionalDirs?: readonly string[];
   readonly mcpServers?: Readonly<Record<string, McpServerConfig>>;
   readonly disabledMcpSources?: readonly string[];
 }

@@ -386,7 +386,10 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         .reloadSources(SESSION_CREATE_RELOAD_SKILL_SOURCES)
         .catch(() => undefined);
 
-      const additionalDirs = [...oldHandle.accessor.get(ISessionProjectInfo).additionalDirs];
+      const ownDirs = this.sessionDirs.get(sessionId) ?? [];
+      const additionalDirs = oldHandle.accessor
+        .get(ISessionProjectInfo)
+        .additionalDirs.filter((dir) => !ownDirs.includes(dir));
       const mcpServers = { ...oldHandle.accessor.get(ISessionEphemeralMcpServers) };
       const disabledMcpSources = [...oldHandle.accessor.get(ISessionDisabledMcpSources)];
       const hadMainAgent =
@@ -817,10 +820,12 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       await Promise.all([this.config.ready, this.models.ready, this.providers.ready]);
       readUserPermissionRules(this.config);
       await dirs.ready;
-      if (opts.additionalDirs !== undefined) {
+      const baseDir = environment?.cwd ?? opts.workDir;
+      await dirs.mergeAdditionalDirs(baseDir, opts.additionalDirs ?? []);
+      if (opts.sessionAdditionalDirs !== undefined) {
         this.sessionDirs.set(
           opts.sessionId,
-          await workdir.localConfig.resolveAdditionalDirs(environment?.cwd ?? opts.workDir, opts.additionalDirs),
+          await workdir.localConfig.resolveAdditionalDirs(baseDir, opts.sessionAdditionalDirs),
         );
       }
     } catch (error) {
@@ -867,7 +872,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
               _serviceBrand: undefined,
               environmentId: environment?.environmentId ?? LOCAL_ENVIRONMENT_ID,
               cwd: environment?.cwd,
-              fs: workdir.fsForSession(sessionDirs),
+              fs: sessionDirs.length === 0 ? workdir.fs : workdir.fsForSession(sessionDirs),
               git: workdir.git,
             }],
             ...sessionEphemeralMcpServersSeed(opts.mcpServers ?? {}),
@@ -1133,6 +1138,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       sessionId,
       workDir,
       additionalDirs: opts?.additionalDirs,
+      sessionAdditionalDirs: opts?.sessionAdditionalDirs,
       mcpServers: opts?.mcpServers,
       disabledMcpSources: opts?.disabledMcpSources,
     }, environment, await this.openWorkdir(environment, workDir, environment?.environmentId !== LOCAL_ENVIRONMENT_ID));

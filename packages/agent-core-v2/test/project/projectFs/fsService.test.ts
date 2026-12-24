@@ -69,6 +69,7 @@ function stubWorkspaceDirs(additionalDirs: readonly string[] = []): IProjectDirs
     primaryByWorkspace: {},
     onDidChange: () => ({ dispose: () => {} }),
     addDir: () => Promise.reject(new Error('not supported in tests')),
+    mergeAdditionalDirs: () => Promise.resolve(),
     reload: () => Promise.resolve(),
     sessionInfo: () => {
       throw new Error('not supported in tests');

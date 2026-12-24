@@ -25,6 +25,7 @@ export interface IProjectDirs {
   readonly primaryByWorkspace: Readonly<Record<string, string>>;
   readonly onDidChange: Event<void>;
   addDir(input: ProjectAddDirInput): Promise<ProjectAdditionalDirsResult>;
+  mergeAdditionalDirs(baseDir: string, dirs: readonly string[]): Promise<void>;
   reload(): Promise<void>;
   sessionInfo(sessionDirs?: readonly string[]): ISessionProjectInfo;
 }
