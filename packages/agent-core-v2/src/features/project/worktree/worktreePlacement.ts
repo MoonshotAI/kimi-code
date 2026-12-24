@@ -410,7 +410,7 @@ async function continueInPlace(
       await updateClaimed(host, input.projectId, claimed, await settle(host, claimed, report));
       return undefined;
     }
-    const branch = await reattachBranch(host, context, claimed, report);
+    const branch = await reattachBranch(host, context, claimed, report, { hooks: true });
     const attached = await updateClaimed(host, input.projectId, claimed, {
       ...branch,
       state: 'in_use',
@@ -421,6 +421,7 @@ async function continueInPlace(
       keptReason: undefined,
       attention: undefined,
       leftOnBranch: undefined,
+      leftCommits: undefined,
       releasedAt: undefined,
     });
     return { record: attached, notes: [] };
@@ -443,6 +444,7 @@ export async function reattachBranch(
   context: RepositoryHead,
   record: ProjectWorktreeRecord,
   report: LossReport,
+  options: { readonly hooks: boolean },
 ): Promise<BranchPatch> {
   const { git } = host;
   const { repoRoot, path, branch } = record;
@@ -455,7 +457,7 @@ export async function reattachBranch(
   if (clean && report.commits.unmerged === 0) {
     const target = await targetOf(host, context, record.targetBranch);
     const fresh = await freeBranchName(git, repoRoot, record.name);
-    if (await switchTo(host, path, ['-c', fresh, target.commit])) {
+    if (await switchTo(host, path, ['-c', fresh, target.commit], options)) {
       return { branch: fresh, branchCreatedByApp: true, baseRef: target.ref, baseCommit: target.commit };
     }
   }
@@ -465,7 +467,7 @@ export async function reattachBranch(
       await attachHead(git, path, branch);
       return {};
     }
-    if (clean && (await switchTo(host, path, [branch]))) return {};
+    if (clean && (await switchTo(host, path, [branch], options))) return {};
   }
   const fresh = await freeBranchName(git, repoRoot, record.name);
   await createBranch(git, repoRoot, fresh, head);
@@ -473,8 +475,14 @@ export async function reattachBranch(
   return { branch: fresh, branchCreatedByApp: true };
 }
 
-async function switchTo(host: WorktreeHost, path: string, args: readonly string[]): Promise<boolean> {
-  const switched = await host.git.run(['switch', '--no-overwrite-ignore', '--no-guess', ...args], path);
+async function switchTo(
+  host: WorktreeHost,
+  path: string,
+  args: readonly string[],
+  options: { readonly hooks: boolean },
+): Promise<boolean> {
+  const git = options.hooks ? host.git.withHooks() : host.git;
+  const switched = await git.run(['switch', '--no-overwrite-ignore', '--no-guess', ...args], path);
   return switched.exitCode === 0;
 }
 

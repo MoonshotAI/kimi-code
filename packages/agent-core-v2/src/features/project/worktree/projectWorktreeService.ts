@@ -454,9 +454,12 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
     for (const id of worktreeIds) {
       const operation = startOperation('release');
       try {
-        const claimed = await claimRecord(this, projectId, id, operation, () => ({ leftOnBranch: true }));
+        const claimed = await claimRecord(this, projectId, id, operation, () => ({}));
+        const { registration, commits } = await this.report(claimed);
+        const leftCommits = [registration?.head, commits.branchTip].filter((commit) => commit !== undefined);
+        const left = await updateClaimed(this, projectId, claimed, { leftOnBranch: true, leftCommits });
         const settled =
-          claimed.state === 'in_use' ? { operation: undefined } : await settle(this, claimed, await this.report(claimed));
+          left.state === 'in_use' ? { operation: undefined } : await settle(this, left, await this.report(left));
         await updateClaimed(this, projectId, claimed, settled);
       } finally {
         endOperation(operation);

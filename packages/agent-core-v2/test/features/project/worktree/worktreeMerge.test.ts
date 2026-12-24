@@ -44,7 +44,9 @@ describe('merging the work of threads', () => {
     await work('busy', 'busy.txt', 'b\n', false);
     h.workingThreads.add('busy');
 
+    write(h.repo, '.git/hooks/post-merge', '#!/bin/sh\n');
     const preview = await h.service.mergePreview(PROJECT_ID);
+    expect(preview.skippedHooks).toEqual(['post-merge']);
     expect(preview).toMatchObject({ targetBranch: 'main', mainFolderDirtyFiles: ['right.txt'] });
     const byThread = new Map(preview.items.map((item) => [item.threadId, item]));
     expect([...byThread.keys()].toSorted()).toEqual(['clash', 'draft', 'left', 'right']);

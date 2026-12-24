@@ -30,7 +30,7 @@ import {
   type ReportOptions,
   type WorktreeHost,
 } from './worktreeHost';
-import { deleteMergedBranch, settle } from './worktreeSettle';
+import { deleteMergedBranch, rescueAbandoned, settle } from './worktreeSettle';
 import { exists } from './worktreeSubmodules';
 
 export interface RemoveWorktreeRequest {
@@ -156,6 +156,7 @@ export async function deleteChecked(
   judge(report);
   if (await host.usedByOthers(record)) throw new Error(IN_USE);
 
+  await rescueAbandoned(host, record, report);
   const { registration } = report;
   if (registration !== undefined && report.folder === 'missing') {
     if (record.operation?.discarded === true) await unregister(host, record);
@@ -188,7 +189,7 @@ async function discardFolder(
     const report = await check(trash);
     await writeFile(join(adminDir, 'gitdir'), pointer);
     judge(report);
-    if (report.registration?.head !== head) throw new Error('Commits were added while the worktree was being removed.');
+    if (report.registration?.head !== head || report.commits.abandoned.length > 0) throw new Error('Commits were added while the worktree was being removed.');
     await updateClaimed(host, projectId, claimed, { operation: { ...claimed.operation!, discarded: true } });
   } catch (error) {
     await writeFile(join(adminDir, 'gitdir'), pointer);

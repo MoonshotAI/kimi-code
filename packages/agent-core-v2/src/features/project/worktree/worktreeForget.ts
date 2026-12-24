@@ -4,11 +4,13 @@ import {
   findRegistration,
   madeByApp,
   operationInProgress,
+  readHeadLog,
   repositoryState,
   WORKTREE_LOCK_REASON,
   type WorktreeRegistration,
 } from './lossCheck';
-import { createBranch, freeBranchName } from './worktreeBranches';
+import { createBranch, freeBranchName, newBranchName } from './worktreeBranches';
+import { checkCommits } from './worktreeCommits';
 import {
   claimRecord,
   dropRecord,
@@ -69,8 +71,20 @@ const REFUSALS = {
 async function keepLooseCommits(
   host: WorktreeHost,
   record: ProjectWorktreeRecord,
-  { head, branch }: WorktreeRegistration,
+  { head, branch, adminDir }: WorktreeRegistration,
 ): Promise<void> {
+  const { abandoned } = await checkCommits(host.git, {
+    repoRoot: record.repoRoot,
+    head,
+    branch: record.branch,
+    targetBranch: record.targetBranch,
+    baseCommit: record.baseCommit,
+    rescuedCommits: record.rescuedCommits,
+    headLog: await readHeadLog(adminDir),
+  });
+  for (const commit of abandoned) {
+    await createBranch(host.git, record.repoRoot, await newBranchName(host.git, record.repoRoot), commit);
+  }
   if (head === undefined || branch !== undefined) return;
   const { git } = host;
   const { repoRoot } = record;

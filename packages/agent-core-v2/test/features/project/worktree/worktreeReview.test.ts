@@ -15,8 +15,6 @@ function readTree(root: string): string {
     .join('\n');
 }
 
-// Each `it.fails` shows an open problem. After its fix, change it to `it`.
-
 describe('worktree review: work that can be lost', () => {
   let h: ServiceHarness;
 
@@ -48,7 +46,7 @@ describe('worktree review: work that can be lost', () => {
     expect((await h.finish('t1')).state).toBe('kept');
   });
 
-  it.fails('still reports commits made after the user left earlier ones on the branch', async () => {
+  it('still reports commits made after the user left earlier ones on the branch', async () => {
     const { path, worktreeId } = await h.worktree('t1');
     commit(path, 'a.txt', 'a\n');
     await h.service.leaveOnBranch(PROJECT_ID, [worktreeId]);
@@ -156,7 +154,7 @@ describe('worktree review: work that can be lost', () => {
     expect(existsSync(own)).toBe(true);
   });
 
-  it.fails('keeps the branch when a commit on it never reached the target', async () => {
+  it('keeps the branch when a commit on it never reached the target', async () => {
     const { path, branch } = await h.worktree('t1');
     commit(path, 'experiment.md', 'a long analysis\n');
     git(path, 'rm', '-q', 'experiment.md');
@@ -167,7 +165,7 @@ describe('worktree review: work that can be lost', () => {
     expect(branches(h.repo)).toContain(branch);
   });
 
-  it.fails('keeps commits made on a detached HEAD that was left again', async () => {
+  it('keeps commits made on a detached HEAD that was left again', async () => {
     const { path, branch, worktreeId } = await h.worktree('t1');
     git(path, 'checkout', '-q', '--detach');
     const lost = commit(path, 'a.txt', 'a\n');
@@ -187,7 +185,7 @@ describe('worktree review: after the project is gone', () => {
 
   afterEach(() => h.dispose());
 
-  it.fails('the global page counts an edited .env that kept the worktree', async () => {
+  it('the global page counts an edited .env that kept the worktree', async () => {
     const { path } = await h.worktree('t1');
     write(path, '.env', 'KEY=edited by the thread\n');
     expect((await h.finish('t1')).keptReason).toBe('uncommitted');
@@ -213,7 +211,7 @@ describe('worktree review: code nobody approved', () => {
     await h.dispose();
   });
 
-  it.fails('runs the content it checked when the stored copy is replaced before the start', async () => {
+  it('runs the content it checked when the stored copy is replaced before the start', async () => {
     await h.approve('setup', 'echo approved > ran.txt\n');
     const stored = join(h.env.home, 'approvals', 'projects', PROJECT_ID, 'setup.sh');
     const real = HostProcessService.prototype.spawn;
@@ -237,7 +235,7 @@ describe('worktree review: code nobody approved', () => {
     expect(existsSync(join(path, 'ran.txt')) ? readFileSync(join(path, 'ran.txt'), 'utf8') : '').not.toBe('agent\n');
   });
 
-  it.fails('does not run a Git hook that a thread changed, in the main folder, during a merge', async () => {
+  it('does not run a Git hook that a thread changed, in the main folder, during a merge', async () => {
     git(h.repo, 'config', 'core.hooksPath', '.githooks');
     commit(h.repo, '.githooks/post-merge', '#!/bin/sh\ntrue\n');
     chmodSync(join(h.repo, '.githooks/post-merge'), 0o755);

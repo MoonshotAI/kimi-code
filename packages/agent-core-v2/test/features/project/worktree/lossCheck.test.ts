@@ -150,7 +150,10 @@ describe('worktree loss check', () => {
       const report = await check();
       expect(report.commits.unmerged).toBe(2);
       expect(report.commits.branchMerged).toBe(false);
-      expect(toWorktreeLossCheck(report, { ...record, leftOnBranch: true }, false).unmergedCommits).toBe(0);
+      expect((await check({ leftOnBranch: true, leftCommits: [git(worktree, 'rev-parse', 'HEAD')] })).commits).toMatchObject({
+        unmerged: 2,
+        unmergedSinceLeft: 0,
+      });
     });
 
     it('sees a merge, also after the target moved on', async () => {

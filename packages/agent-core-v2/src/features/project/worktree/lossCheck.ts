@@ -63,7 +63,13 @@ export interface LossCheckOptions {
   readonly at?: string;
 }
 
-const NO_COMMITS: CommitCheck = { unmerged: 0, orphaned: 0, branchMerged: false };
+const NO_COMMITS: CommitCheck = {
+  unmerged: 0,
+  unmergedSinceLeft: 0,
+  orphaned: 0,
+  abandoned: [],
+  branchMerged: false,
+};
 
 export async function checkLoss(
   git: ProjectGit,
@@ -117,6 +123,9 @@ export async function checkLoss(
       branch: record.branch,
       targetBranch: record.targetBranch,
       baseCommit: record.baseCommit,
+      leftCommits: record.leftCommits,
+      rescuedCommits: record.rescuedCommits,
+      ...(registration === undefined ? {} : { headLog: await readHeadLog(registration.adminDir) }),
     });
     const lockReason = registration?.lockReason;
     const autostash = registration === undefined ? undefined : await readAutostash(registration.adminDir);
@@ -169,7 +178,8 @@ export function toWorktreeLossCheck(
 }
 
 export function unmergedCommits(report: LossReport, record: ProjectWorktreeRecord): number {
-  return record.leftOnBranch === true && report.commits.orphaned === 0 ? 0 : report.commits.unmerged;
+  const left = record.leftOnBranch === true && report.commits.orphaned === 0;
+  return left ? report.commits.unmergedSinceLeft : report.commits.unmerged;
 }
 
 export async function findRegistration(
@@ -298,10 +308,10 @@ async function adminDirectories(git: ProjectGit, repoRoot: string): Promise<Read
   return found;
 }
 
-async function filesAtRisk(
+export async function filesAtRisk(
   record: ProjectWorktreeRecord,
   changed: readonly ChangedFile[],
-  options: LossCheckOptions,
+  options: Omit<LossCheckOptions, 'homeDir' | 'at'>,
 ): Promise<readonly ChangedFile[]> {
   const known = new Map(record.includedFiles?.map((file) => [file.path, file.sha256]));
   const { mainPath } = options;
@@ -331,6 +341,10 @@ export async function operationInProgress(adminDir: string): Promise<boolean> {
     if (await exists(join(adminDir, entry))) return true;
   }
   return false;
+}
+
+export async function readHeadLog(adminDir: string): Promise<string> {
+  return (await readOptional(join(adminDir, 'logs', 'HEAD'))) ?? '';
 }
 
 async function readAutostash(adminDir: string): Promise<string | undefined> {
