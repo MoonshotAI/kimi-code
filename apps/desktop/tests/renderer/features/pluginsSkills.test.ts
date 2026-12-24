@@ -857,7 +857,10 @@ describe('ExtensionsView skills tab', () => {
     await settle();
 
     const row = rowByTitle('deploy');
-    expect(row.querySelector('.ext-scope-hint')?.getAttribute('aria-label')).toBe('会覆盖同名全局 Skill');
+    const hint = row.querySelector('.ext-scope-hint')!;
+    const source = row.querySelector('.ext-source')!;
+    expect(hint.getAttribute('aria-label')).toBe('会覆盖同名全局 Skill');
+    expect(hint.compareDocumentPosition(source) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(row.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
   });
 

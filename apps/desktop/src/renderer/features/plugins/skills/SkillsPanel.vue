@@ -106,11 +106,6 @@ function isGlobalCustomOverride(entry: AppSkillEntry): boolean {
           @select="emit('openDetails', entry)"
         >
           <template #badge>
-            <SourceTag
-              :project-name="entry.scope === 'project' ? projectLabel(entry) : undefined"
-              :project-dir="entry.scope === 'project' ? entry.projectDir : undefined"
-              :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
-            />
             <ScopeHint
               v-if="entry.shadowedByProject"
               :text="t('plugins.skills.shadowedByProject', { name: scopeProjectName(entry) })"
@@ -126,6 +121,11 @@ function isGlobalCustomOverride(entry: AppSkillEntry): boolean {
               tone="muted"
               :text="t('plugins.skills.overridden')"
               :tooltip="overriddenTooltip(entry)"
+            />
+            <SourceTag
+              :project-name="entry.scope === 'project' ? projectLabel(entry) : undefined"
+              :project-dir="entry.scope === 'project' ? entry.projectDir : undefined"
+              :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
             />
           </template>
           <template #actions>
