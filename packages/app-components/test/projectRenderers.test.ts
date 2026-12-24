@@ -164,6 +164,29 @@ describe('messages in the project chat', () => {
     expect(chat(manyReports().slice(0, 2)).host.querySelectorAll('.pm.is-report')).toHaveLength(2);
   });
 
+  it('stops measuring a report that is folded into a group', async () => {
+    const live = new Set<{ callback: () => void; target: Element }>();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly callback: () => void) {}
+      observe(target: Element): void { live.add({ callback: this.callback, target }); }
+      unobserve(target: Element): void { for (const item of live) if (item.callback === this.callback && item.target === target) live.delete(item); }
+      disconnect(): void { for (const item of live) if (item.callback === this.callback) live.delete(item); }
+    });
+    const turns = ref(manyReports().slice(0, 2));
+    const { host } = mount(defineComponent({ setup: () => () => h(ChatPane, { turns: turns.value, sessionId: 's1' }) }), {});
+    await nextTick();
+    const bodies = [...host.querySelectorAll('.pm-report-body')];
+    const measuring = (): { callback: () => void; target: Element }[] => [...live].filter((item) => bodies.includes(item.target));
+    expect(measuring()).toHaveLength(2);
+    const late = measuring().map((item) => item.callback);
+
+    turns.value = [...turns.value, ...manyReports().slice(2, 3)];
+    await nextTick();
+    expect(host.querySelectorAll('.pm')).toHaveLength(1);
+    expect(measuring()).toHaveLength(0);
+    for (const callback of late) expect(callback).not.toThrow();
+  });
+
   it('shows a report open and cut, and the rest on demand', async () => {
     const { host } = chat([reported('r1', 'search', 'Faster library search', TEXT.search)]);
     expect(host.querySelector('.pm-report-body.is-cut')).not.toBeNull();
