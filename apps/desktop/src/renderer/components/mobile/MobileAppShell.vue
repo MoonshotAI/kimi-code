@@ -1155,16 +1155,16 @@ body.m-duo-wide .app.mobile :is(.con.mobile, .global-preview.mobile) .composer {
 }
 .app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .composer-attach {
   grid-column: 1;
-  grid-row: 2;
+  grid-row: 2 / span 2;
   position: relative;
   z-index: 1;
   width: 34px;
   height: 34px;
   min-width: 34px;
   min-height: 34px;
-  margin: 0;
+  margin: 0 0 8px;
   padding: 0;
-  align-self: center;
+  align-self: end;
   justify-self: center;
   justify-content: center;
   border: none;
@@ -1210,16 +1210,16 @@ body.m-duo-wide .app.mobile :is(.con.mobile, .global-preview.mobile) .composer {
 .app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .send,
 .app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .stop {
   grid-column: 3;
-  grid-row: 2;
+  grid-row: 2 / span 2;
   position: relative;
   z-index: 2;
-  align-self: center;
+  align-self: end;
   justify-self: center;
   width: 34px;
   height: 34px;
   min-width: 34px;
   min-height: 34px;
-  margin: 0;
+  margin: 0 0 8px;
   padding: 0;
   border-radius: var(--radius-full);
 }
@@ -1288,7 +1288,7 @@ body.m-duo-wide .app.mobile :is(.con.mobile, .global-preview.mobile) .composer {
   padding: var(--space-2) var(--space-2) 0;
 }
 .app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .mode-chips {
-  grid-column: 1 / -1;
+  grid-column: 2 / 3;
   grid-row: 3;
   position: relative;
   z-index: 1;
@@ -1297,7 +1297,7 @@ body.m-duo-wide .app.mobile :is(.con.mobile, .global-preview.mobile) .composer {
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
-  padding: 0 var(--space-3) var(--space-2);
+  padding: 0 4px var(--space-2);
 }
 .app.mobile .global-preview.mobile .sc-composer .ph,
 .app.mobile .global-preview.mobile .sc-composer .ph .ProseMirror {
