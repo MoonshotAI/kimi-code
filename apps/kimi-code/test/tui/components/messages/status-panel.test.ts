@@ -122,10 +122,12 @@ describe('status panel report lines', () => {
       maxContextTokens: 10000,
       availableModels: {},
     };
-    const off = buildStatusReportLines(base).map(strip).join('\n');
+    const renderLines = (options: Parameters<typeof statusReportParts>[0]): string =>
+      statusReportParts(options).map(styledPanelLine).map(strip).join('\n');
+    const off = renderLines(base);
     expect(off).toContain('Handover     off');
 
-    const running = buildStatusReportLines({
+    const running = renderLines({
       ...base,
       status: {
         thinkingEffort: 'off',
@@ -137,12 +139,12 @@ describe('status panel report lines', () => {
         towerMode: true,
         towerHandover: { deadlineAt: '2031-01-01T08:00:00.000Z', phase: 'running', remainingMinutes: 75 },
       },
-    }).map(strip).join('\n');
+    });
     expect(running).toContain(
       'Handover     on (running, ~75m left, deadline 2031-01-01T08:00:00.000Z; any message exits)',
     );
 
-    const closing = buildStatusReportLines({
+    const closing = renderLines({
       ...base,
       status: {
         thinkingEffort: 'off',
@@ -153,12 +155,12 @@ describe('status panel report lines', () => {
         contextUsage: 0,
         towerHandover: { deadlineAt: '2031-01-01T08:00:00.000Z', phase: 'closing', remainingMinutes: 0 },
       },
-    }).map(strip).join('\n');
+    });
     expect(closing).toContain(
       'Handover     closing (winding down, deadline 2031-01-01T08:00:00.000Z; any message exits)',
     );
 
-    const unavailable = buildStatusReportLines({ ...base, towerAvailable: false }).map(strip).join('\n');
+    const unavailable = renderLines({ ...base, towerAvailable: false });
     expect(unavailable).not.toContain('Handover');
   });
 
