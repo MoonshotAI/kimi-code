@@ -213,6 +213,13 @@ describe('startUtilityEngine', () => {
     await expect(starting).rejects.toThrow('The engine process did not start');
   });
 
+  it('names a taken port in the start failure so the caller can pick another', async () => {
+    spawnEngine(() => Promise.reject(Object.assign(new Error('listen EADDRINUSE: address already in use 127.0.0.1:61234'), { code: 'EADDRINUSE' })));
+
+    await expect(startUtilityEngine({ ...options(), port: 61234 })).rejects.toThrow(/EADDRINUSE/);
+    expect(child.kill).toHaveBeenCalled();
+  });
+
   it('ends the process and reports a start failure when the engine does not start in time', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     spawnEngine(() => new Promise(() => {}));
