@@ -93,6 +93,27 @@ import type {
   pluginStaticAgentInfoSchema,
   pluginSummarySchema,
   projectChangeAreaSchema,
+  roleFieldChangeSchema,
+  putProjectRoleResponseSchema,
+  projectFolderEntrySchema,
+  listProjectFileEntriesResponseSchema,
+  searchProjectFilesResponseSchema,
+  projectUsageSchema,
+  continueSessionThreadsResponseSchema,
+  deleteSessionThreadResponseSchema,
+  sendNowResponseSchema,
+  projectWorktreeSchema,
+  projectRepoInfoSchema,
+  projectWorktreesResponseSchema,
+  worktreeLossCheckSchema,
+  inspectProjectWorktreesResponseSchema,
+  removeProjectWorktreesResponseSchema,
+  leaveProjectWorktreesOnBranchResponseSchema,
+  projectMergePreviewSchema,
+  mergeProjectThreadsResponseSchema,
+  projectFreeSpacePlanSchema,
+  projectScriptStateSchema,
+  listProjectScriptsResponseSchema,
   projectDetailSchema,
   projectFileSchema,
   projectMemoryEntrySchema,
@@ -547,5 +568,26 @@ export type WireProjectThread = z.infer<typeof projectThreadSchema>;
 export type WirePendingProjectMessage = z.infer<typeof pendingProjectMessageSchema>;
 export type WireListSessionThreadsResponse = z.infer<typeof listSessionThreadsResponseSchema>;
 export type WireCheckProjectPathAccessResponse = z.infer<typeof checkProjectPathAccessResponseSchema>;
+export type WireRoleFieldChange = z.infer<typeof roleFieldChangeSchema>;
+export type WirePutProjectRoleResponse = z.infer<typeof putProjectRoleResponseSchema>;
+export type WireProjectFolderEntry = z.infer<typeof projectFolderEntrySchema>;
+export type WireListProjectFileEntriesResponse = z.infer<typeof listProjectFileEntriesResponseSchema>;
+export type WireSearchProjectFilesResponse = z.infer<typeof searchProjectFilesResponseSchema>;
+export type WireProjectUsage = z.infer<typeof projectUsageSchema>;
+export type WireContinueSessionThreadsResponse = z.infer<typeof continueSessionThreadsResponseSchema>;
+export type WireDeleteSessionThreadResponse = z.infer<typeof deleteSessionThreadResponseSchema>;
+export type WireSendNowResponse = z.infer<typeof sendNowResponseSchema>;
+export type WireProjectWorktree = z.infer<typeof projectWorktreeSchema>;
+export type WireProjectRepoInfo = z.infer<typeof projectRepoInfoSchema>;
+export type WireProjectWorktreesResponse = z.infer<typeof projectWorktreesResponseSchema>;
+export type WireWorktreeLossCheck = z.infer<typeof worktreeLossCheckSchema>;
+export type WireInspectProjectWorktreesResponse = z.infer<typeof inspectProjectWorktreesResponseSchema>;
+export type WireRemoveProjectWorktreesResponse = z.infer<typeof removeProjectWorktreesResponseSchema>;
+export type WireLeaveProjectWorktreesOnBranchResponse = z.infer<typeof leaveProjectWorktreesOnBranchResponseSchema>;
+export type WireProjectMergePreview = z.infer<typeof projectMergePreviewSchema>;
+export type WireMergeProjectThreadsResponse = z.infer<typeof mergeProjectThreadsResponseSchema>;
+export type WireProjectFreeSpacePlan = z.infer<typeof projectFreeSpacePlanSchema>;
+export type WireProjectScriptState = z.infer<typeof projectScriptStateSchema>;
+export type WireListProjectScriptsResponse = z.infer<typeof listProjectScriptsResponseSchema>;
 
 export type WireEvent = z.infer<typeof pushEventSchema> | { type: string; event_created_at: string };

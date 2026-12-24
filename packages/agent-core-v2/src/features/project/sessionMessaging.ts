@@ -28,6 +28,7 @@ export interface ISessionMessagingService {
   readonly onDidChangePendingMessages: Event<void>;
 
   sendMessage(input: SendProjectMessageInput): Promise<SendProjectMessageResult>;
+  sendNow(messageId: string): Promise<void>;
   listMessages(opts?: { readonly limit?: number }): Promise<readonly ProjectMessageRecord[]>;
   listPendingMessages(targetAgentId?: string): readonly PendingProjectMessage[];
   hasSentToCoordinatorInTurn(agentId: string, turnId: number): boolean;

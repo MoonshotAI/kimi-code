@@ -31,6 +31,7 @@ import type {
   AppProjectMemoryEntry,
   AppProjectOutput,
   AppProjectRole,
+  AppRoleFieldChange,
   AppProjectSummary,
   AppProjectThread,
   AppPluginUiGovernance,
@@ -101,6 +102,7 @@ import type {
   WireProjectMemoryEntry,
   WireProjectOutput,
   WireProjectRole,
+  WireRoleFieldChange,
   WireProjectSummary,
   WireProjectThread,
   WirePluginUiGovernance,
@@ -1522,6 +1524,7 @@ export function toAppProjectMemoryDetail(wire: WireProjectMemoryDetail): AppProj
 
 export function toAppProjectRole(wire: WireProjectRole): AppProjectRole {
   return {
+    id: wire.id,
     name: wire.name,
     file: wire.file,
     description: wire.description,
@@ -1533,6 +1536,14 @@ export function toAppProjectRole(wire: WireProjectRole): AppProjectRole {
     prompt: wire.prompt,
     raw: wire.raw,
     updatedAt: wire.updated_at,
+  };
+}
+
+export function toAppRoleFieldChange(wire: WireRoleFieldChange): AppRoleFieldChange {
+  return {
+    field: wire.field === 'when_to_use' ? 'whenToUse' : wire.field,
+    ...(wire.before === undefined ? {} : { before: wire.before }),
+    ...(wire.after === undefined ? {} : { after: wire.after }),
   };
 }
 

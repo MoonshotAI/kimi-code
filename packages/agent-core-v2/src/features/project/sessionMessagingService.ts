@@ -12,7 +12,7 @@ import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { historyEntryFromContext } from '#/agent/loop/history';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { ISessionEventBus } from '#/app/event/eventBus';
-import { Error2, ErrorCodes } from '#/errors';
+import { Error2, ErrorCodes, NotImplementedError } from '#/errors';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
@@ -270,6 +270,10 @@ export class SessionMessagingService extends Disposable implements ISessionMessa
     }
     this._onDidChangePendingMessages.fire();
     loop.submit(next.userMessage);
+  }
+
+  async sendNow(_messageId: string): Promise<void> {
+    throw new NotImplementedError('ISessionMessagingService.sendNow');
   }
 
   async listMessages(opts?: { readonly limit?: number }): Promise<readonly ProjectMessageRecord[]> {

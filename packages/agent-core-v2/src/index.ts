@@ -385,6 +385,8 @@ export * from '#/features/project/projectSessionService';
 export * from '#/features/project/projectPermissions';
 export * from '#/features/project/projectContextInjection';
 export * from '#/features/project/projectProfiles';
+export * from '#/features/project/projectWorktrees';
+export * from '#/features/project/worktree/nullProjectWorktreeService';
 export * from '#/features/project/sessionThreads';
 export * from '#/features/project/sessionThreadsService';
 export * from '#/features/project/sessionMessaging';

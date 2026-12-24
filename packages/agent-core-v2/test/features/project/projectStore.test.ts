@@ -218,7 +218,7 @@ describe('ProjectStoreService', () => {
 
   it('manages project custom roles in standard agent markdown format', async () => {
     const project = await store.create({ name: 'Roles Test', workspacePath: workspaceDir });
-    const role = await store.writeRole(project.id, 'deep-researcher', {
+    const { role } = await store.writeRole(project.id, 'deep-researcher', {
       description: 'Thorough research specialist',
       model: 'kimi-k2.5',
       thinking: 'high',

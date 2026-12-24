@@ -6,6 +6,7 @@ import type { ProjectSnapshot } from '#/features/project/projectTypes';
 function snapshot(meta: { name: string; description?: string }, instructions = ''): ProjectSnapshot {
   return {
     meta: {
+      version: 2,
       id: 'proj_1',
       name: meta.name,
       description: meta.description ?? '',
