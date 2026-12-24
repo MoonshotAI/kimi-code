@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { readdir, readFile, rename, rmdir, stat, unlink, utimes } from 'node:fs/promises';
 import { constants as osConstants } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { log } from '@moonshot-ai/kimi-code-sdk/lite';
 import { takeProgramResumeToken } from '@moonshot-ai/pi-tui';
@@ -54,6 +55,14 @@ function isAlreadyExists(error: unknown): boolean {
   return (
     typeof error === 'object' && error !== null && (error as { code?: string }).code === 'EEXIST'
   );
+}
+
+const WINDOWS_LOCK_CODES: ReadonlySet<string> = new Set(['EBUSY', 'EPERM', 'EACCES']);
+const SWAP_RETRY_DELAYS_MS = [50, 200, 450];
+
+function isTransientWindowsLock(error: unknown): boolean {
+  const code = typeof error === 'object' && error !== null ? (error as { code?: string }).code : undefined;
+  return process.platform === 'win32' && code !== undefined && WINDOWS_LOCK_CODES.has(code);
 }
 
 const SWAP_CLAIM_STALE_MS = 5 * 60 * 1000;
@@ -180,11 +189,15 @@ async function discardClaimedUpdate(claimedPath: string): Promise<void> {
 }
 
 async function rollback(bakPath: string, exePath: string): Promise<boolean> {
-  try {
-    await rename(bakPath, exePath);
-    return true;
-  } catch {
-    return false;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rename(bakPath, exePath);
+      return true;
+    } catch (error) {
+      const delay = SWAP_RETRY_DELAYS_MS[attempt];
+      if (delay === undefined || !isTransientWindowsLock(error)) return false;
+      await sleep(delay);
+    }
   }
 }
 
@@ -393,26 +406,38 @@ export async function maybeRelaunchWithStagedNativeUpdate(
         bakPath = `${deps.exePath}.${process.pid}.bak`;
       }
     }
-    try {
-      await rename(deps.exePath, bakPath);
-    } catch (error) {
-      logSwap('failed to move exe aside', { exePath: deps.exePath, error: String(error) });
-      await restoreClaimedUpdate(deps.exePath, claimedPath);
-      return false;
-    }
-
-    if ((await rename(stagedExe, deps.exePath).catch(() => null)) === null) {
-      logSwap('failed to move staged exe into place, rolling back', { exePath: deps.exePath });
-      if (!(await rollback(bakPath, deps.exePath))) {
-        logSwap('rollback failed, keeping recovery artifacts', {
-          exePath: deps.exePath,
-          bakPath,
-        });
-        await recordSwapFailure(staged.version);
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await rename(deps.exePath, bakPath);
+      } catch (error) {
+        logSwap('failed to move exe aside', { exePath: deps.exePath, error: String(error) });
+        await restoreClaimedUpdate(deps.exePath, claimedPath);
         return false;
       }
-      await recordSwapFailure(staged.version);
-      return await discard();
+
+      try {
+        await rename(stagedExe, deps.exePath);
+        break;
+      } catch (error) {
+        logSwap('failed to move staged exe into place, rolling back', {
+          exePath: deps.exePath,
+          error: String(error),
+        });
+        if (!(await rollback(bakPath, deps.exePath))) {
+          logSwap('rollback failed, keeping recovery artifacts', {
+            exePath: deps.exePath,
+            bakPath,
+          });
+          await recordSwapFailure(staged.version);
+          return false;
+        }
+        const delay = SWAP_RETRY_DELAYS_MS[attempt];
+        if (delay === undefined || !isTransientWindowsLock(error)) {
+          await recordSwapFailure(staged.version);
+          return await discard();
+        }
+        await sleep(delay);
+      }
     }
 
     await unlink(claimedPath).catch(() => {});

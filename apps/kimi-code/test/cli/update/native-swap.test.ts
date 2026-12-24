@@ -22,6 +22,7 @@ function stagedExeFileName(version: string): string {
 
 const fsMocks = vi.hoisted(() => ({
   renameBlocker: null as null | ((src: string, dst: string) => boolean),
+  renameErrorCode: undefined as string | undefined,
   linkError: null as string | null,
 }));
 
@@ -34,7 +35,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       dst: Parameters<typeof actual.rename>[1],
     ) => {
       if (fsMocks.renameBlocker?.(String(src), String(dst)) === true) {
-        throw new Error('injected rename failure');
+        throw Object.assign(new Error('injected rename failure'), { code: fsMocks.renameErrorCode });
       }
       return actual.rename(src, dst);
     },
@@ -187,10 +188,12 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
     await writeFile(exePath, 'old-binary');
     vi.stubEnv('KIMI_CODE_HOME', homeDir);
     fsMocks.renameBlocker = null;
+    fsMocks.renameErrorCode = undefined;
     fsMocks.linkError = null;
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await rm(workDir, { recursive: true, force: true });
   });
 
@@ -435,6 +438,82 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
     expect(existsSync(`${exePath}.bak`)).toBe(false);
     expect(existsSync(getNativeStagedStateFile(exePath))).toBe(false);
     expect((await readUpdateInstallState()).lastFailure).toMatchObject({ version: STAGED_VERSION, attempts: 1 });
+  });
+
+  describe('when another program briefly holds the downloaded file', () => {
+    function lockStagedExe(failures: number, code: string): { attempts: number; oldProgramInPlace: boolean[] } {
+      const seen = { attempts: 0, oldProgramInPlace: [] as boolean[] };
+      fsMocks.renameErrorCode = code;
+      fsMocks.renameBlocker = (src, dst) => {
+        if (src === exePath) seen.oldProgramInPlace.push(existsSync(exePath));
+        if (dst !== exePath || !src.endsWith(stagedExeFileName(STAGED_VERSION))) return false;
+        seen.attempts += 1;
+        return seen.attempts <= failures;
+      };
+      return seen;
+    }
+
+    it.each(['EBUSY', 'EPERM', 'EACCES'])('installs the update on Windows once %s clears', async (code) => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+      await seedStagedUpdate(exePath, STAGED_VERSION);
+      const seen = lockStagedExe(2, code);
+      const { calls, spawnImpl } = createSpawnMock({});
+
+      await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(true);
+
+      expect(seen).toEqual({ attempts: 3, oldProgramInPlace: [true, true, true] });
+      expect(calls.map((call) => call.args)).toEqual([['--version'], ['--flag', 'value']]);
+      expect(await readFile(exePath)).toEqual(Buffer.alloc(STAGED_EXE_SIZE, 1));
+      expect(existsSync(`${exePath}.bak`)).toBe(false);
+      expect((await readUpdateInstallState()).lastFailure ?? null).toBeNull();
+    });
+
+    it('keeps the working program and records one failure when the file stays locked', async () => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+      await seedStagedUpdate(exePath, STAGED_VERSION);
+      const seen = lockStagedExe(Number.POSITIVE_INFINITY, 'EBUSY');
+      const { spawnImpl } = createSpawnMock({});
+
+      await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
+
+      expect(seen.attempts).toBe(4);
+      expect(await readFile(exePath, 'utf-8')).toBe('old-binary');
+      expect((await readUpdateInstallState()).lastFailure).toMatchObject({ version: STAGED_VERSION, attempts: 1 });
+    });
+
+    it('puts the working program back once its own file is released too', async () => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+      await seedStagedUpdate(exePath, STAGED_VERSION);
+      let rollbacks = 0;
+      fsMocks.renameErrorCode = 'EBUSY';
+      fsMocks.renameBlocker = (src, dst) => {
+        if (dst !== exePath) return false;
+        if (src !== `${exePath}.bak`) return true;
+        rollbacks += 1;
+        return rollbacks === 1;
+      };
+      const { spawnImpl } = createSpawnMock({});
+
+      await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
+
+      expect(await readFile(exePath, 'utf-8')).toBe('old-binary');
+      expect(existsSync(`${exePath}.bak`)).toBe(false);
+    });
+
+    it.each([
+      { platform: 'win32', code: 'ENOENT' },
+      { platform: 'linux', code: 'EBUSY' },
+    ] as const)('does not try again for $code on $platform', async ({ platform, code }) => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+      await seedStagedUpdate(exePath, STAGED_VERSION);
+      const seen = lockStagedExe(1, code);
+      const { spawnImpl } = createSpawnMock({});
+
+      await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
+
+      expect(seen.attempts).toBe(1);
+      expect(await readFile(exePath, 'utf-8')).toBe('old-binary');
+    });
   });
 
   it('continues with the new program in place when starting it again throws', async () => {
