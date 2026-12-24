@@ -5,7 +5,7 @@ import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
 import type { DriverEvidence } from '../support/record-data';
-import type { ApprovalExpectation, ApproveOptions, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, InstallPluginOptions, InterfaceLanguage, KimiAccount, PermissionMode, PlanModeState, ProjectDeletion, ProjectFileRow, ProjectRole, ProjectSettings, ProjectWorktreeRow, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, RoleChange, ScriptReview, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, ThreadAnswerPlace, ThreadExpectation, TodoItem, ToolExpectation, TurnChanges, WorktreeRecovery } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, Control, CustomProvider, Diagnostic, DialogPicture, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, InstallPluginOptions, InterfaceLanguage, KimiAccount, PermissionMode, PlanModeState, ProjectDeletion, ProjectFileRow, ProjectRole, ProjectSettings, ProjectWorktreeRow, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, RoleChange, ScriptReview, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, ThreadAnswerPlace, ThreadExpectation, TodoItem, ToolExpectation, TurnChanges, WorktreeRecovery } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
 import { OUTSIDE_THREADS, RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
@@ -973,6 +973,16 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   async frame(): Promise<Frame> {
     if (this.page === undefined) throw new Error(`The ${this.name} page is not ready.`);
     return { kind: 'image', png: await this.page.screenshot({ scale: 'css', caret: 'initial', timeout: TIMEOUTS.wait }) };
+  }
+
+  keepDialogPictures(): void {
+    if (this.renderer !== undefined) this.renderer.dialogPictures = [];
+  }
+
+  takeDialogPictures(): readonly DialogPicture[] {
+    const pictures = this.renderer?.dialogPictures ?? [];
+    if (this.renderer !== undefined) this.renderer.dialogPictures = undefined;
+    return pictures;
   }
 
   protected shownAddress(): string {
