@@ -49,8 +49,21 @@ describe('recordRendererMilestone', () => {
 
     expect(mocks.logStartup.mock.calls).toEqual([['ui-mounted'], ['boot-config'], ['ui-ready'], ['ui-mounted']]);
     expect(mocks.track.mock.calls).toEqual([
-      ['startup_timing', { phase: 'ui_mounted', duration_ms: 4321 }],
-      ['startup_timing', { phase: 'ui_ready', duration_ms: 4321 }],
+      ['startup_timing', { phase: 'ui_mounted', duration_ms: 4321, engine_process: 'inline' }],
+      ['startup_timing', { phase: 'ui_ready', duration_ms: 4321, engine_process: 'inline' }],
     ]);
+  });
+});
+
+describe('reportStartupTiming', () => {
+  it('labels the phase with the engine process mode', async () => {
+    const { reportStartupTiming } = await import('../../../src/main/diagnostics/startup-milestones');
+    vi.stubEnv('KIMI_DESKTOP_ENGINE_PROCESS', 'utility');
+    try {
+      reportStartupTiming('main_ready', 812);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(mocks.track).toHaveBeenCalledWith('startup_timing', { phase: 'main_ready', duration_ms: 812, engine_process: 'utility' });
   });
 });

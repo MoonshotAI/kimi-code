@@ -797,6 +797,7 @@ describe('app startup telemetry', () => {
     expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('startup_timing', {
       phase: 'main_ready',
       duration_ms: expect.any(Number),
+      engine_process: 'inline',
     });
   });
 

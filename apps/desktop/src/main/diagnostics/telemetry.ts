@@ -5,7 +5,9 @@ import { nativeTheme } from 'electron';
 import type { TelemetryProperties } from '@moonshot-ai/agent-core-v2';
 import { resolveKimiHome } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
 
+import type { EventLoopDelay } from '../../engine/event-loop';
 import type { EngineTelemetry, EngineTelemetryOptions } from '../../engine/telemetry';
+import type { EngineProcessMode } from '../server/engine-mode';
 import { launchChannel, launchId, log } from './log';
 import { startDesktopSystemMetrics, stopDesktopSystemMetrics } from './system-metrics';
 import { getRuntimeLocale, setDesktopTrackImpl } from './track';
@@ -17,6 +19,8 @@ export interface DesktopTelemetryHandle {
 
 export interface DesktopTelemetryIdentity {
   readonly deviceId: string;
+  readonly engineProcess?: EngineProcessMode;
+  readonly engineEventLoopDelay?: () => Promise<EventLoopDelay | undefined>;
 }
 
 export interface DesktopTelemetryEngine {
@@ -84,7 +88,11 @@ export async function wireDesktopTelemetry(
       },
     });
     if (telemetry === null) return null;
-    startDesktopSystemMetrics({ sessionCount: () => engine.sessionCount() });
+    startDesktopSystemMetrics({
+      sessionCount: () => engine.sessionCount(),
+      ...(identity.engineProcess === undefined ? {} : { engineProcess: identity.engineProcess }),
+      ...(identity.engineEventLoopDelay === undefined ? {} : { engineEventLoopDelay: identity.engineEventLoopDelay }),
+    });
     if (firstLaunch) markFirstLaunchReported();
 
     let shutdownOnce: Promise<void> | undefined;

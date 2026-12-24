@@ -1,6 +1,9 @@
 import { app, session } from 'electron';
+import { Disposable } from '@moonshot-ai/agent-core-v2/_base/di/lifecycle';
+import { Event } from '@moonshot-ai/agent-core-v2/_base/event';
 
 import type { EngineHost, EngineHostOptions } from '../../engine/engine-host';
+import type { EventLoopDelay } from '../../engine/event-loop';
 import type { EngineHostInfo } from '../../engine/host';
 import type { createEngineServerLogger } from '../../engine/server-log';
 import { log } from '../diagnostics/log';
@@ -8,7 +11,10 @@ import { createRendererLogWriter } from '../diagnostics/renderer-log';
 import { desktopServerSecret } from './server-auth';
 import { resolveEngineProcessMode } from './engine-mode';
 import { startUtilityEngine } from './engine-process';
+import { startSupervisedEngine, type SupervisedEngine } from './engine-supervisor';
 import { installMainEnvProxy } from './env-proxy';
+import type { EngineProcessMode } from './engine-mode';
+import { reportEngineExit, reportHeldEngineExit } from '../diagnostics/engine-exit-report';
 import { wireDesktopTelemetry } from '../diagnostics/telemetry';
 import { createDesktopBrowserHost } from '../browser/browser-host';
 import { startBrowserTestEndpoint, type BrowserTestEndpoint } from '../browser/browser-test-endpoint';
@@ -18,11 +24,16 @@ import { collectBrowserDialogReminder, forgetSessionBrowserDialogs } from '../br
 export interface DesktopServerHandle {
   readonly origin: string;
   readonly port: number;
+  readonly engineProcess: EngineProcessMode;
+  readonly onDidRestart: Event<string>;
+  readonly onDidFail: Event<Error>;
   readonly recoverHosts: () => void;
   readonly shutdownTelemetry: () => Promise<void>;
   readonly killChildProcessesSync: () => void;
   readonly close: () => Promise<void>;
 }
+
+const NEVER = <T>(): Event<T> => () => Disposable.None;
 
 export interface StartDesktopServerOptions {
   readonly webAssetsDir?: string;
@@ -53,6 +64,10 @@ async function startInlineEngine(options: Omit<EngineHostOptions, 'logger'> & { 
   });
 }
 
+function engineEventLoopDelay(engine: SupervisedEngine): () => Promise<EventLoopDelay | undefined> {
+  return () => engine.eventLoopDelay();
+}
+
 export async function startDesktopServer(
   opts: StartDesktopServerOptions,
 ): Promise<DesktopServerHandle> {
@@ -65,17 +80,31 @@ export async function startDesktopServer(
   const resolveProxy = (url: string): Promise<string> => session.defaultSession.resolveProxy(url);
   const serverLog = createRendererLogWriter(undefined, undefined, 'server');
   let engine: EngineHost;
+  let supervised: SupervisedEngine | undefined;
   try {
-    engine = mode === 'utility'
-      ? (await Promise.all([startUtilityEngine({
-        info,
-        authSecret: desktopServerSecret(),
-        webAssetsDir: opts.webAssetsDir,
-        corsOrigins,
+    if (mode === 'utility') {
+      [supervised] = await Promise.all([startSupervisedEngine({
+        start: ({ port, keptBrowserSessions }) => startUtilityEngine({
+          info,
+          authSecret: desktopServerSecret(),
+          webAssetsDir: opts.webAssetsDir,
+          corsOrigins,
+          port,
+          keptBrowserSessions,
+          deps: { browser: browserHost, log, resolveProxy, onSessionDeleted: forgetSessionBrowserDialogs, serverLog },
+        }),
         port: opts.port ?? 0,
-        deps: { browser: browserHost, log, resolveProxy, onSessionDeleted: forgetSessionBrowserDialogs, serverLog },
-      }), installMainEnvProxy()]))[0]
-      : await startInlineEngine({
+        keptBrowserSessions: () => [...browserHost.kept],
+        reportExit: reportEngineExit,
+        workingSetBytes: (pid) => {
+          const workingSetKb = app.getAppMetrics().find((metric) => metric.pid === pid)?.memory.workingSetSize;
+          return workingSetKb === undefined ? undefined : workingSetKb * 1024;
+        },
+        log,
+      }), installMainEnvProxy()]);
+      engine = supervised;
+    } else {
+      engine = await startInlineEngine({
         info,
         log,
         authSecret: desktopServerSecret(),
@@ -87,6 +116,7 @@ export async function startDesktopServer(
         resolveProxy,
         onSessionDeleted: forgetSessionBrowserDialogs,
       });
+    }
   } catch (error) {
     browserHost.dispose();
     throw error;
@@ -109,11 +139,23 @@ export async function startDesktopServer(
       browserTestEndpoint = await startBrowserTestEndpoint(browserHost, browserTestToken, () => engine.imageMaxEdgePx());
       log.info(`[kimi-desktop] Browser test endpoint listening on ${browserTestEndpoint.url}`);
     }
-    telemetry = await wireDesktopTelemetry(engine, { deviceId: engine.deviceId });
+    telemetry = await wireDesktopTelemetry(engine, {
+      deviceId: engine.deviceId,
+      engineProcess: mode,
+      ...(supervised === undefined ? {} : { engineEventLoopDelay: engineEventLoopDelay(supervised) }),
+    });
+    if (telemetry !== null) reportHeldEngineExit();
     log.info(`[kimi-desktop] embedded server listening on http://${engine.host}:${engine.port} (engine ${mode})`);
     return {
-      origin: `http://${engine.host}:${engine.port}`,
-      port: engine.port,
+      get origin() {
+        return `http://${engine.host}:${engine.port}`;
+      },
+      get port() {
+        return engine.port;
+      },
+      engineProcess: mode,
+      onDidRestart: supervised === undefined ? NEVER<string>() : Event.map(supervised.onDidRestart, (address) => `http://${address.host}:${address.port}`),
+      onDidFail: supervised?.onDidFail ?? NEVER<Error>(),
       recoverHosts: () => {
         engine.recoverHosts();
       },

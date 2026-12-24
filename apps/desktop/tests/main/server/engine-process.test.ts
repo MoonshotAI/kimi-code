@@ -31,7 +31,8 @@ const { forkMock, logMock, appMock } = vi.hoisted(() => {
 vi.mock('electron', () => ({ app: appMock, utilityProcess: { fork: forkMock } }));
 vi.mock('../../../src/main/diagnostics/log', () => ({ log: logMock }));
 
-import { ENGINE_SERVICE_NAME, ENGINE_START_TIMEOUT_MS, enginePreloads, startUtilityEngine } from '../../../src/main/server/engine-process';
+import { ENGINE_START_TIMEOUT_MS, enginePreloads, startUtilityEngine } from '../../../src/main/server/engine-process';
+import { ENGINE_SERVICE_NAME } from '../../../src/main/server/engine-mode';
 import { createDesktopBrowserHost } from '../../../src/main/browser/browser-host';
 
 const HOST_INFO = { packaged: false, version: '1.2.3', appPath: '/app', resourcesPath: '/app/resources', userDataPath: '/user-data', singleInstance: true };
@@ -49,6 +50,7 @@ class FakeUtilityProcess extends EventEmitter {
   constructor() {
     super();
     this.channel.port1.on('message', (message) => this.emit('message', message));
+    setImmediate(() => this.emit('spawn'));
   }
 
   postMessage(message: unknown): void {
@@ -95,6 +97,7 @@ function options() {
     webAssetsDir: '/app/desktop-dist',
     corsOrigins: ['app://renderer'],
     port: 0,
+    keptBrowserSessions: ['session-kept'],
     deps: {
       browser: createDesktopBrowserHost({ enabled: () => true, onDidChange: () => () => {} }),
       log: logMock,
@@ -128,7 +131,7 @@ describe('startUtilityEngine', () => {
     expect(args).toEqual([]);
     expect(forkOptions).toMatchObject({ serviceName: ENGINE_SERVICE_NAME, stdio: ['ignore', 'inherit', 'pipe'] });
     expect(start).toHaveBeenCalledWith(
-      { info: HOST_INFO, authSecret: 'launch-secret', webAssetsDir: '/app/desktop-dist', corsOrigins: ['app://renderer'], browserControlEnabled: true, port: 0, parentPid: process.pid, preloads: [] },
+      { info: HOST_INFO, authSecret: 'launch-secret', webAssetsDir: '/app/desktop-dist', corsOrigins: ['app://renderer'], browserControlEnabled: true, keptBrowserSessions: ['session-kept'], port: 0, parentPid: process.pid, preloads: [] },
       expect.anything(),
     );
     expect({ host: engine.host, port: engine.port, deviceId: engine.deviceId }).toEqual({ host: '127.0.0.1', port: 50999, deviceId: 'device-1' });
@@ -150,6 +153,44 @@ describe('startUtilityEngine', () => {
     appMock.emit('child-process-gone', {}, { type: 'Utility', name: ENGINE_SERVICE_NAME, reason: 'oom', exitCode: 134 });
 
     expect(logMock.error).toHaveBeenCalledWith('[kimi-desktop] engine process gone: reason=oom exitCode=134');
+  });
+
+  it('reports an unexpected exit with the reason Chromium gives for it', async () => {
+    spawnEngine(async () => fakeEngine([]));
+    const engine = await startUtilityEngine(options());
+    const exits: unknown[] = [];
+    engine.onDidExit((exit) => exits.push(exit));
+
+    appMock.emit('child-process-gone', {}, { type: 'Utility', name: ENGINE_SERVICE_NAME, reason: 'oom', exitCode: 134 });
+    child.exit(134);
+
+    await vi.waitFor(() => expect(exits).toEqual([{ code: 134, reason: 'oom', expected: false }]));
+    expect(engine.pid).toBe(4242);
+  });
+
+  it('reports the reason Chromium gives right after the exit', async () => {
+    spawnEngine(async () => fakeEngine([]));
+    const engine = await startUtilityEngine(options());
+    const exits: unknown[] = [];
+    engine.onDidExit((exit) => exits.push(exit));
+
+    child.exit(1);
+    await Promise.resolve();
+    await Promise.resolve();
+    appMock.emit('child-process-gone', {}, { type: 'Utility', name: ENGINE_SERVICE_NAME, reason: 'killed', exitCode: 1 });
+
+    await expect.poll(() => exits).toEqual([{ code: 1, reason: 'killed', expected: false }]);
+  });
+
+  it('reports the exit as expected after the app closes the engine', async () => {
+    spawnEngine(async () => fakeEngine([]));
+    const engine = await startUtilityEngine(options());
+    const exits: unknown[] = [];
+    engine.onDidExit((exit) => exits.push(exit));
+
+    await engine.close();
+
+    await vi.waitFor(() => expect(exits).toEqual([{ code: 0, reason: 'clean-exit', expected: true }]));
   });
 
   it('logs a fatal engine error and keeps running until the engine exits', async () => {

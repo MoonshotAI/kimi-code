@@ -8,6 +8,7 @@ vi.mock('electron', () => ({ app: { isPackaged: false } }));
 vi.mock('@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap', () => ({ resolveKimiHome: vi.fn(() => '/tmp/kimi') }));
 vi.mock('@moonshot-ai/kap-server/server-token', () => ({ serverTokenPath: vi.fn(() => '/tmp/kimi/server-token') }));
 vi.mock('../../../src/main/server/embedded-server', () => ({ startDesktopServer: vi.fn() }));
+vi.mock('../../../src/main/window/window-registry', () => ({ getMainWindow: vi.fn(() => null) }));
 vi.mock('../../../src/main/server/server-auth', () => ({
   desktopServerSecret: vi.fn(() => 'secret'),
   setEmbeddedServerOrigin: vi.fn(),
