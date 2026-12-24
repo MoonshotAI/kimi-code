@@ -324,11 +324,14 @@ export interface ProjectUsage {
     readonly threadId: string;
     readonly title: string;
     readonly role?: string;
+    readonly roleName?: string;
     readonly status: ProjectThreadStatus;
     readonly usage: ThreadUsage;
   }[];
   readonly roles: readonly {
     readonly role: string | null;
+    /** The name when a thread last got the role, for a role that was deleted since. */
+    readonly roleName?: string;
     readonly threads: number;
     readonly usage: ThreadUsage;
   }[];

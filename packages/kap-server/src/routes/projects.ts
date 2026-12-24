@@ -101,7 +101,7 @@ import {
   updateSessionThreadRequestSchema,
   type AddProjectFileJsonRequest,
   type DeleteSessionThreadResponse,
-  type MainFolderUser,
+  type ListSessionThreadsResponse,
   type ProjectSummary,
   type UpdateSessionThreadRequest,
 } from '../protocol/rest-project';
@@ -978,7 +978,7 @@ function registerThreadRoutes(app: ProjectsRouteHost, core: Scope): void {
           session_id: req.params.session_id,
           threads: threads.map(toWireProjectThread),
           pending_messages: pending.map(toWirePendingProjectMessage),
-          main_folder_users: await mainFolderUsers(core, session.id, req),
+          ...(await mainFolderUsers(core, session.id, req)),
         };
       }),
   );
@@ -1288,13 +1288,16 @@ async function mainFolderUsers(
   core: Scope,
   sessionId: string,
   req: Request,
-): Promise<MainFolderUser[] | undefined> {
+): Promise<Pick<ListSessionThreadsResponse, 'main_folder_users' | 'main_folder_others'>> {
   try {
-    const users = await core.accessor.get(IProjectWorktreeService).usersOfMainFolder(sessionId);
-    return users.map((user) => ({ thread_id: user.threadId, title: user.title }));
+    const { users, others } = await core.accessor.get(IProjectWorktreeService).usersOfMainFolder(sessionId);
+    return {
+      main_folder_users: users.map((user) => ({ thread_id: user.threadId, title: user.title })),
+      main_folder_others: others,
+    };
   } catch (error) {
     requestLog(req)?.warn({ session_id: sessionId, err: error }, 'main folder users unavailable');
-    return undefined;
+    return {};
   }
 }
 

@@ -257,7 +257,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
           ? existing.workspacePath
           : await assertExistingWorkspaceDirectory(patch.workspacePath);
       const moved = workspacePath !== existing.workspacePath;
-      if (moved && (await this.threadsReader.counts(existing.coordinatorSessionId)).working > 0) {
+      if (moved && (await this.threadsReader.isAtWork(existing.coordinatorSessionId))) {
         throw new Error2(
           ErrorCodes.SESSION_BUSY,
           'The project folder cannot change while a thread is working',

@@ -29,6 +29,8 @@ interface SessionThreads {
   readonly sessionId: string;
   readonly threads: readonly ProjectThreadRecord[];
   readonly coordinatorUsage?: ThreadUsage;
+  /** Threads that had a turn open when the file was written. */
+  readonly running: ReadonlySet<string>;
   /** Threads copied by a fork; what they did before is counted in the session they came from. */
   readonly inherited: ReadonlySet<string>;
   /** What deleted threads had used, by role id; '' for threads without a role. */
@@ -48,6 +50,17 @@ export class ProjectThreadsReader {
     const session = sessionId === undefined ? undefined : await this.readSession(sessionId);
     for (const thread of session?.threads ?? []) counts[countOf(thread.status)] += 1;
     return counts;
+  }
+
+  /** Also a thread that asks something in the middle of a turn is at work in its folder. */
+  async isAtWork(sessionId: string | undefined): Promise<boolean> {
+    const session = sessionId === undefined ? undefined : await this.readSession(sessionId);
+    return (session?.threads ?? []).some(
+      (thread) =>
+        thread.status === 'working' ||
+        (thread.updatedAt >= this.startedAt &&
+          (session!.running.has(thread.id) || thread.waitReason?.kind === 'worktree')),
+    );
   }
 
   async usageLimitResetsAt(sessionId: string | undefined): Promise<number | undefined> {
@@ -70,6 +83,7 @@ export class ProjectThreadsReader {
         threadId: thread.id,
         title: thread.title,
         ...(thread.role === undefined ? {} : { role: thread.role }),
+        ...(thread.roleName === undefined ? {} : { roleName: thread.roleName }),
         status: thread.status,
         usage: usageOf(thread.usage),
       })),
@@ -80,6 +94,12 @@ export class ProjectThreadsReader {
       const role = thread.role ?? null;
       byRole.set(role, [...(byRole.get(role) ?? []), thread.usage]);
     }
+    const names = new Map(
+      sessions
+        .flatMap((session) => session.threads)
+        .toSorted((a, b) => a.updatedAt - b.updatedAt)
+        .flatMap(({ role, roleName }) => (role === undefined || roleName === undefined ? [] : [[role, roleName]])),
+    );
     const threadsOfRole = new Map([...byRole].map(([role, usages]) => [role, usages.length]));
     const deleted = sessions.flatMap((session) => Object.entries(session.deletedUsage));
     for (const [role, usage] of deleted) {
@@ -94,6 +114,7 @@ export class ProjectThreadsReader {
       threads,
       roles: [...byRole].map(([role, usages]) => ({
         role,
+        ...(names.has(role ?? '') ? { roleName: names.get(role ?? '') } : {}),
         threads: threadsOfRole.get(role) ?? 0,
         usage: sum(usages),
       })),
@@ -161,6 +182,7 @@ export class ProjectThreadsReader {
       return {
         sessionId,
         threads: threads.map((thread) => ({ ...thread, usage: undefined })),
+        running: new Set(),
         inherited: new Set(threads.map((thread) => thread.id)),
         deletedUsage: {},
       };
@@ -169,6 +191,7 @@ export class ProjectThreadsReader {
       sessionId,
       threads,
       ...(parsed.coordinatorUsage === undefined ? {} : { coordinatorUsage: parsed.coordinatorUsage }),
+      running: new Set(parsed.running ?? []),
       inherited: new Set(parsed.inherited ?? []),
       deletedUsage: parsed.deletedUsage ?? {},
     };

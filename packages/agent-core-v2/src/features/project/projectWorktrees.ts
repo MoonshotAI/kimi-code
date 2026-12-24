@@ -226,6 +226,11 @@ export interface ProjectFreeSpacePlan {
   }[];
 }
 
+export interface MainFolderUse {
+  readonly users: readonly { readonly threadId: string; readonly title: string }[];
+  readonly others: number;
+}
+
 export interface IProjectWorktreeService {
   readonly _serviceBrand: undefined;
 
@@ -276,9 +281,8 @@ export interface IProjectWorktreeService {
   ): Promise<ProjectScriptState>;
   initRepo(projectId: string): Promise<void>;
   capabilities(): readonly ProjectWorktreeCapability[];
-  usersOfMainFolder(
-    sessionId: string,
-  ): Promise<readonly { readonly threadId: string; readonly title: string }[]>;
+  /** The threads that may be changing files of the main folder now, and how many more could later. */
+  usersOfMainFolder(sessionId: string): Promise<MainFolderUse>;
 }
 
 export const IProjectWorktreeService: ServiceIdentifier<IProjectWorktreeService> =
