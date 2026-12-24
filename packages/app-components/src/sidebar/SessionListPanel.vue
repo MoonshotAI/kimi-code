@@ -26,7 +26,7 @@ import {
 import { useSidebarTabs, useAppearance } from '@moonshot-ai/app-core/composables';
 import { SESSIONS_EXPAND_BATCH, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { usePinnedOrdering, useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
-import { cliSessionImportStore, hostsStore, sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { cliSessionImportStore, hostsStore, projectsStore, sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { Icon, IconButton, Menu, MenuItem, Tooltip, useOverlayScrollbar } from '@moonshot-ai/app-ui';
@@ -36,6 +36,7 @@ import WorkspaceGroup from '../WorkspaceGroup.vue';
 import WorkspaceMenu from './WorkspaceMenu.vue';
 import WorkspaceDirectory from './WorkspaceDirectory.vue';
 import WorkspaceHoverCard from './WorkspaceHoverCard.vue';
+import ProjectRows from './ProjectRows.vue';
 import SidebarSectionHeader from './SidebarSectionHeader.vue';
 import { useWorkspaceHoverCard } from './useWorkspaceHoverCard';
 import { useWorkspaceRename } from './useWorkspaceRename';
@@ -67,6 +68,12 @@ const emit = defineEmits<{
   editWorkspace: [workspace: WorkspaceView];
   generateTitle: [id: string, done: (title: string | null) => void];
   deleteWorkspace: [id: string];
+  openProject: [projectId: string];
+  newProject: [];
+  projectSettings: [projectId: string];
+  renameProject: [projectId: string, name: string];
+  archiveProject: [projectId: string];
+  deleteProject: [projectId: string];
   openWorkspaceDirectory: [path: string];
   'update:statusTab': [tab: 'open' | 'done' | 'workspaces'];
 }>();
@@ -77,7 +84,6 @@ const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
 
 const {
-  projectSessions,
   workspaceGroups: allGroups,
   unpinnedWorkspaceGroups: groups,
   pinnedWorkspaceGroups,
@@ -86,9 +92,12 @@ const {
   pendingBySession,
 } = useSessionViews();
 const projectsSectionCollapsed = ref(false);
-function toggleProjectsSectionCollapsed(): void {
-  projectsSectionCollapsed.value = !projectsSectionCollapsed.value;
-}
+const projectRowsRef = ref<InstanceType<typeof ProjectRows> | null>(null);
+const projects = projectsStore();
+const sidebarProjects = computed(() => projects.sidebarProjects.filter((project) => !project.archived));
+const activeProjectId = computed(
+  () => sessionStore.sessions.find((session) => session.id === sessionStore.activeSessionId)?.projectId,
+);
 const { pinSession, unpinSession, togglePinSession, pinWorkspace, togglePinWorkspace, reorderPinned } = usePinnedOrdering();
 const pinnedWorkspaceIds = computed(() => workspaces.pinnedWorkspaceIds);
 const pinnedWorkspaceIdsSet = computed(() => new Set(pinnedWorkspaceIds.value));
@@ -127,7 +136,6 @@ function loadMoreSidebarFlat(): void {
   else void client.loadMoreFlatSessions();
 }
 const doneSessions = client.doneSessions;
-const doneProjectSessions = computed(() => doneSessions.value.filter((s) => Boolean(s.projectId)));
 const doneRegularSessions = computed(() => doneSessions.value.filter((s) => !s.projectId));
 const doneHasMore = client.doneSessionsHasMore;
 const doneLoadingMore = client.doneSessionsLoadingMore;
@@ -394,7 +402,7 @@ const siblingOrder = computed<string[]>(() => {
     );
     const projectSiblingIds = projectsSectionCollapsed.value
       ? []
-      : projectSessions.value.map((s) => s.id);
+      : sidebarProjects.value.flatMap((project) => project.coordinatorSessionId ?? []);
     if (listMode.value === 'flat') {
       return [...pinnedSiblingIds, ...projectSiblingIds, ...flatSessions.value.map((s) => s.id)];
     }
@@ -402,9 +410,9 @@ const siblingOrder = computed<string[]>(() => {
   }
   if (props.statusTab === 'done') {
     if (listMode.value === 'flat') {
-      return [...doneProjectSessions.value.map((s) => s.id), ...doneRegularSessions.value.map((s) => s.id)];
+      return doneRegularSessions.value.map((s) => s.id);
     }
-    return [...doneProjectSessions.value.map((s) => s.id), ...doneGroups.value.flatMap((g) => g.sessions.map((s) => s.id))];
+    return doneGroups.value.flatMap((g) => g.sessions.map((s) => s.id));
   }
   return allGroups.value.map((g) => g.workspace.id);
 });
@@ -628,7 +636,7 @@ function flashSessionRow(sessionId: string, row: HTMLElement): void {
 function locateSession(sessionId: string): void {
   const pinnedGroup = pinnedWorkspaceGroups.value.find((g) => g.sessions.some((s) => s.id === sessionId));
   const pinned = !!pinnedGroup || pinnedSessions.value.some((s) => s.id === sessionId);
-  const inProjectsSection = projectSessions.value.some((s) => s.id === sessionId);
+  const inProjectsSection = sidebarProjects.value.some((project) => project.coordinatorSessionId === sessionId);
   if (pinned) {
     revealPinnedSection();
     if (pinnedGroup && isCollapsed(pinnedGroup.workspace.id)) toggleCollapse(pinnedGroup.workspace.id);
@@ -647,7 +655,7 @@ function locateSession(sessionId: string): void {
     const root = pinned
       ? (pinnedListRef.value?.$el as HTMLElement | null)
       : inProjectsSection
-        ? projectsSectionEl.value
+        ? (projectRowsRef.value?.$el as HTMLElement | null)
         : sessionsEl.value;
     const row = [...(root?.querySelectorAll<HTMLElement>('[data-session-id]') ?? [])].find(
       (el) => el.dataset.sessionId === sessionId,
@@ -657,8 +665,6 @@ function locateSession(sessionId: string): void {
     flashSessionRow(sessionId, row);
   });
 }
-
-const projectsSectionEl = ref<HTMLElement | null>(null);
 
 const flashWsId = ref<string | null>(null);
 let flashWsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -821,49 +827,20 @@ defineExpose({
           />
         </template>
       </PinnedSessionList>
-      <div
-        v-if="projectSessions.length > 0 && statusTab === 'open'"
-        ref="projectsSectionEl"
-        class="projects-sidebar-section"
-      >
-        <SidebarSectionHeader
-          :title="t('projects.navTitle')"
-          :collapsed="projectsSectionCollapsed"
-          :toggle-label="t('projects.navTitle')"
-          label-class="side-section-label"
-          heading-class="side-section-heading"
-          title-class="side-section-title"
-          toggle-class="side-section-fold"
-          collapsed-toggle-class="side-section-fold--on"
-          actions-class="side-section-actions"
-          @toggle="toggleProjectsSectionCollapsed"
-        />
-        <div v-if="!projectsSectionCollapsed" class="projects-sidebar-list">
-          <SessionRow
-            v-for="s in projectSessions"
-            :key="s.id"
-            :data-session-id="s.id"
-            :class="{ 'se-locate-flash': flashSessionId === s.id }"
-            :session="s"
-            :active="s.id === activeId"
-            :approval-count="pendingBySession[s.id]?.approvals ?? 0"
-            :question-count="pendingBySession[s.id]?.questions ?? 0"
-            :unread="unreadBySession[s.id] ?? false"
-            state-tag="open"
-            :draggable="renamingFlatId !== s.id"
-            @dragstart="startSessionRowDrag"
-            @rename-state-change="renamingFlatId = $event ? s.id : null"
-            @select="onSelectSession"
-            @rename="(id, title) => void client.renameSession(id, title)"
-            @generate-title="(id, done) => emit('generateTitle', id, done)"
-            @archive="(id) => void client.archiveSessionWithToast(id)"
-            @delete="(id) => void client.deleteSessionWithToast(id)"
-            @reload="onReloadSession"
-            @export="(id) => void client.exportSessionWithToast(id)"
-            @pin="onPinSession"
-          />
-        </div>
-      </div>
+      <ProjectRows
+        v-if="statusTab === 'open'"
+        ref="projectRowsRef"
+        :projects="sidebarProjects"
+        :active-project-id="activeProjectId"
+        :collapsed="projectsSectionCollapsed"
+        @update:collapsed="projectsSectionCollapsed = $event"
+        @open="emit('openProject', $event)"
+        @new="emit('newProject')"
+        @settings="emit('projectSettings', $event)"
+        @rename="(id, name) => emit('renameProject', id, name)"
+        @archive="emit('archiveProject', $event)"
+        @delete="emit('deleteProject', $event)"
+      />
       <SidebarSectionHeader
         :title="sectionHeaderTitle"
         :collapsed="sessionsCollapsed"
@@ -1029,25 +1006,6 @@ defineExpose({
       </template>
 
       <template v-else-if="statusTab === 'done'">
-        <div v-if="doneProjectSessions.length > 0" class="projects-sidebar-done">
-          <div class="projects-done-label">{{ t('projects.navTitle') }}</div>
-          <SessionRow
-            v-for="s in doneProjectSessions"
-            :key="s.id"
-            :session="s"
-            :active="s.id === activeId"
-            :approval-count="pendingBySession[s.id]?.approvals ?? 0"
-            :question-count="pendingBySession[s.id]?.questions ?? 0"
-            :unread="unreadBySession[s.id] ?? false"
-            state-tag="done"
-            @select="onSelectSession"
-            @rename="(id, title) => void client.renameSession(id, title)"
-            @generate-title="(id, done) => emit('generateTitle', id, done)"
-            @restore="(id) => void client.restoreSessionWithToast(id)"
-            @delete="(id) => void client.deleteSessionWithToast(id)"
-            @export="(id) => void client.exportSessionWithToast(id)"
-          />
-        </div>
         <template v-if="listMode === 'flat'">
           <SessionRow
             v-for="s in doneRegularSessions"
