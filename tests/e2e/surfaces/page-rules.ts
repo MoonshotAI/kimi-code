@@ -132,6 +132,8 @@ function pushedTooFar(pushed: readonly { readonly row: SampledRow; readonly old:
   return down > room ? `a reply was put above message ${pushed[0]!.row.position}, which moved down by ${down} px although it only had to make room for ${Math.max(0, added)} px` : undefined;
 }
 
+const dockTop = (sample: PageSample): number => sample.areas.find(({ name }) => name === 'dock')?.top ?? 0;
+
 function jumped(before: PageSample, after: PageSample): string | undefined {
   if (!sameArea(before, after) || after.size < before.size || after.queued.length !== before.queued.length) return undefined;
   const kept = keptRows(before.rows, after.rows);
@@ -146,7 +148,8 @@ function jumped(before: PageSample, after: PageSample): string | undefined {
   const still = kept.filter((pair) => !pushedDown(pair, before.rows, after.rows));
   if (still.length === 0) return pushedTooFar(kept, before, after);
   const down = Math.min(...still.map(({ row, old }) => row.top - old.top));
-  return down - Math.max(0, before.room - after.room) > HALF_LINE ? `message ${still[0]!.row.position} moved down by ${down} px although no message on screen got shorter` : undefined;
+  const lowered = Math.max(0, Math.min(before.room - after.room, dockTop(after) - dockTop(before)));
+  return down - lowered > HALF_LINE ? `message ${still[0]!.row.position} moved down by ${down} px although no message on screen got shorter` : undefined;
 }
 
 function movedByItself(before: PageSample, after: PageSample): string | undefined {

@@ -30,6 +30,8 @@ const later = (events: readonly PageSample[], frames: number): readonly PageSamp
 const asked = [row(1, 'user', 0, 80), row(2, 'assistant', 80, 200)];
 const followed = [...asked, row(3, 'user', 280, 80)];
 
+const dockAt = (top: number): readonly SampledArea[] => [{ ...area('dock', []), top }];
+
 const page = [area('sidebar', sessions('One')), area('header', written('One')), area('input', written('Send')), area('dock', written('main'))];
 const without = (name: string): readonly SampledArea[] => page.filter((item) => item.name !== name);
 const half = [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('First half.', 'Second half.') })];
@@ -163,7 +165,7 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'returning to the latest message smoothly after reading earlier ones': smoothReturnToLatest(),
   'history that moves up for a new message': [frame({ rows: asked }), frame({ rows: [row(1, 'user', -60, 80), row(2, 'assistant', 20, 200), row(3, 'user', 220, 80)], scrollTop: 60, scrollRange: 60 })],
   'steps that fold when the turn ends': [frame({ rows: asked, working: 'Working…', scrollTop: 90, scrollRange: 90 }), frame({ rows: [row(1, 'user', 50, 80), row(2, 'assistant', 130, 150)], scrollTop: 40, scrollRange: 40 })],
-  'history that follows the bar above the input when the goal is done': [frame({ rows: asked, room: 208, working: 'Working…' }), frame({ rows: lower(asked, 29), room: 179, working: 'Working…' })],
+  'history that follows the bar above the input when the goal is done': [frame({ rows: asked, room: 208, areas: dockAt(592), working: 'Working…' }), frame({ rows: lower(asked, 29), room: 179, areas: dockAt(621), working: 'Working…' })],
   'history that follows an input that got shorter': [frame({ rows: asked, composerTop: 600 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 100, bottom: item.bottom + 100 })) })],
   'history the user scrolled': [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 100, bottom: item.bottom + 100 })), inputs: 1, scrollTop: 0, scrollRange: 100 })],
   'an input the user cleared': [frame({ rows: asked, composer: 'next' }), frame({ rows: asked })],
@@ -228,7 +230,8 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'a command that is drawn again long after the last click': ['flash', commandDrawnAgain(1500)],
   'steps that leave and come back in a conversation the user came back to': ['flash', [frame({ rows: opened('Run', 'ls', 'Done.') }), frame({ path: '/' }), frame({ rows: opened('Run', 'ls', 'Done.') }), frame({ rows: opened('Done.') }), frame({ rows: opened('Run', 'ls', 'Done.') })]],
   'steps of a reply that finished a while ago and are drawn again': ['flash', stepsDrawnAgain(600)],
-  'history that moves further than the bar above the input made room for': ['jump', [frame({ rows: asked, room: 208, working: 'Working…' }), frame({ rows: lower(asked, 80), room: 179, working: 'Working…' })]],
+  'history that moves further than the bar above the input made room for': ['jump', [frame({ rows: asked, room: 208, areas: dockAt(592), working: 'Working…' }), frame({ rows: lower(asked, 80), room: 179, areas: dockAt(621), working: 'Working…' })]],
+  'history that moves down when only the room below it is lost': ['jump', [frame({ rows: asked, room: 208, areas: dockAt(592), working: 'Working…' }), frame({ rows: lower(asked, 176), room: 32, areas: dockAt(592), working: 'Working…' })]],
   'history that moves down while the bar above the input opens': ['jump', [frame({ rows: asked, room: 179, working: 'Working…' }), frame({ rows: lower(asked, 29), room: 208, working: 'Working…' })]],
   'history pushed down while the user reads the end': ['jump', [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 19, bottom: item.bottom + 19 })) })]],
   'older messages in place of the latest ones': ['jump', [frame({ rows: [row(8, 'assistant', 0, 700)] }), frame({ rows: [row(3, 'user', 0, 80)], size: 8 })]],
