@@ -90,7 +90,7 @@ function openPeer(): void {
 </script>
 
 <template>
-  <div v-if="message.forwarded" class="pm-forwarded" :data-message-id="message.id">
+  <div v-if="message.forwarded" class="pm-forwarded" :data-message-id="message.id" :data-block-key="`message:${message.id}`">
     <button type="button" class="pm-label" :disabled="linked === false" @click="emit('openPeer', COORDINATOR, message.id)">{{ t('projects.message.forwardedFrom') }}</button>
     <div class="pm-bubble" :class="{ 'is-marked': highlight }"><template v-if="mention"><b>@{{ mention }}</b>{{ message.body.slice(mention.length + 1) }}</template><template v-else>{{ message.body }}</template></div>
     <div v-if="message.queued" class="pm-receipt">
@@ -101,7 +101,7 @@ function openPeer(): void {
     v-else
     class="pm"
     :class="{ 'is-open': open, 'is-report': isReport, 'is-marked': highlight && !(open && recipientIds.length > 0) }"
-    :data-message-id="message.id"
+    :data-message-id="message.id" :data-block-key="`message:${message.id}`"
     :data-side="side"
   >
     <span class="pm-dir">{{ directionLabel }}</span>
@@ -124,7 +124,7 @@ function openPeer(): void {
       </button>
     </template>
     <div v-else-if="open && reports" class="pm-body">
-      <div v-for="item in reports" :key="item.id" class="pm-sub" :class="{ 'is-open': openReportIds?.includes(item.id), 'is-marked': highlightId === item.id }" :data-message-id="item.id">
+      <div v-for="item in reports" :key="item.id" class="pm-sub" :class="{ 'is-open': openReportIds?.includes(item.id), 'is-marked': highlightId === item.id }" :data-message-id="item.id" :data-block-key="`message:${item.id}`">
         <div class="pm-head" @click="emit('toggleReport', item.id)">
           <button type="button" class="pm-name" :title="item.title" @click.stop="emit('openPeer', item.threadId, item.id)">{{ item.title }}</button>
           <span class="pm-text">{{ openReportIds?.includes(item.id) ? '' : previewText(item.body) }}</span>

@@ -17,7 +17,7 @@ import { CronToolContextKey, cronToolContexts } from './tool-calls/cronToolConte
 import BlockList from './BlockList.vue';
 import TranscriptList from './TranscriptList.vue';
 import { settledSteerTurnIdsFor, syncSettledSteerTurnIds } from './steerContinuationState';
-import { PinScrollKey, TranscriptScrollKey } from '@moonshot-ai/app-core/contracts';
+import { PinScrollKey, RevealScrollKey, TranscriptScrollKey } from '@moonshot-ai/app-core/contracts';
 import ActivityRun from './ActivityRun.vue';
 import CreateProgressBlock from '../worktree/CreateProgressBlock.vue';
 import TurnFold from './TurnFold.vue';
@@ -43,6 +43,7 @@ import { projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import ProjectLine from './ProjectLine.vue';
 import ProjectMessageTurn from './ProjectMessageTurn.vue';
 import { ProjectChatContextKey, createProjectChatContext } from './projectChatContext';
+import { THREAD_BRIEF_REF } from './projectMessageView';
 import { useProjectTranscript } from './useProjectTranscript';
 import MessageTime from './MessageTime.vue';
 import MediaLightbox from './MediaLightbox.vue';
@@ -1278,14 +1279,44 @@ const historyList = computed<{ is: Component; key: string; props: Record<string,
       key: `blocks:${props.sessionId ?? 'empty'}`,
       props: { items: props.turns, itemKey: historyTurnKey },
     });
-const historyRef = ref<{ reveal: (key: string) => Promise<HTMLElement | null>; release: () => void } | null>(null);
+const historyRef = ref<{ reveal?: (key: string) => Promise<HTMLElement | null>; release?: () => void } | null>(null);
 async function revealTurn(id: string): Promise<HTMLElement | null> {
-  return await historyRef.value?.reveal(id) ?? null;
+  return await historyRef.value?.reveal?.(id) ?? null;
+}
+
+const revealScroll = inject(RevealScrollKey, undefined);
+let revealRun = 0;
+
+async function loadOlderTurns(): Promise<boolean> {
+  const loading = (): boolean => props.sessionLoading || props.loadingMore;
+  if (!loading()) {
+    if (!props.hasMoreMessages || props.loadingMoreError) return false;
+    const before = props.turns;
+    emit('loadOlderMessages');
+    await nextTick();
+    if (!loading()) return props.turns !== before;
+  }
+  await new Promise<void>((resolve) => {
+    watch(loading, () => resolve(), { once: true, flush: 'post' });
+  });
+  return true;
+}
+
+function messageElement(found: { turnId: string; messageId: string }): HTMLElement | undefined {
+  const rows = [...(chatRootRef.value?.querySelectorAll<HTMLElement>('[data-message-id], [data-turn-id]') ?? [])];
+  return rows.find((element) => element.dataset['messageId'] === found.messageId) ?? rows.find((element) => element.dataset['turnId'] === found.turnId);
 }
 
 async function revealMessage(reference: string): Promise<boolean> {
-  const found = projectTranscript.resolve(reference);
-  if (found === undefined) return false;
+  const run = ++revealRun;
+  const scrolls = revealScroll?.userScrolls();
+  const wanted = (): boolean => run === revealRun && revealScroll?.userScrolls() === scrolls;
+  const find = () => (reference === THREAD_BRIEF_REF && props.hasMoreMessages ? undefined : projectTranscript.resolve(reference));
+  let found = find();
+  while (found === undefined) {
+    if (!(await loadOlderTurns()) || !wanted()) return false;
+    found = find();
+  }
   highlightMessageId.value = found.messageId;
   if (highlightTimer !== undefined) clearTimeout(highlightTimer);
   highlightTimer = setTimeout(() => {
@@ -1294,9 +1325,12 @@ async function revealMessage(reference: string): Promise<boolean> {
   }, 2200);
   if (transcriptList) await revealTurn(found.turnId);
   await nextTick();
-  const rows = [...(chatRootRef.value?.querySelectorAll<HTMLElement>('[data-message-id], [data-turn-id]') ?? [])];
-  const row = rows.find((element) => element.dataset['messageId'] === found.messageId) ?? rows.find((element) => element.dataset['turnId'] === found.turnId);
-  row?.scrollIntoView?.({ block: 'center' });
+  const element = messageElement(found);
+  if (element !== undefined && wanted()) {
+    if (revealScroll === undefined) element.scrollIntoView?.({ block: 'center' });
+    else revealScroll.reveal(element);
+  }
+  historyRef.value?.release?.();
   return true;
 }
 onUnmounted(() => {
@@ -1710,7 +1744,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
               </button>
             </div>
           </div>
-          <div v-for="receipt in projectTranscript.receipts(turn)" :key="receipt.messageId" class="u-forward" :data-message-id="receipt.messageId">
+          <div v-for="receipt in projectTranscript.receipts(turn)" :key="receipt.messageId" class="u-forward" :data-message-id="receipt.messageId" :data-block-key="`message:${receipt.messageId}`">
             <i18n-t tag="span" keypath="projects.message.forwardedTo" scope="global"><template #name><button type="button" class="u-forward-name" :disabled="!projectChat.linked.value" @click="projectChat.openPeer(receipt.threadId, receipt.messageId)">{{ projectChat.titleOf(receipt.threadId) }}</button></template></i18n-t>
             <span v-if="projectChat.queuedFor(receipt.messageId).length > 0" class="u-forward-queue">{{ t('projects.message.queued') }}<button type="button" class="u-forward-now" @click="projectChat.sendNow(receipt.messageId)">{{ t('projects.message.sendNow') }}</button></span>
           </div>
@@ -1886,7 +1920,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           :cwd="props.cwd"
           :interactive="turnFilesInteractive"
         />
-        <div v-if="projectTranscript.sentRef(turn)" class="a-sent" :class="{ 'is-marked': highlightMessageId === projectTranscript.sentRef(turn) }" :data-message-id="projectTranscript.sentRef(turn)">
+        <div v-if="projectTranscript.sentRef(turn)" class="a-sent" :class="{ 'is-marked': highlightMessageId === projectTranscript.sentRef(turn) }" :data-message-id="projectTranscript.sentRef(turn)" :data-block-key="`message:${projectTranscript.sentRef(turn)}`">
           <i18n-t tag="span" keypath="projects.message.sentTo" scope="global"><template #name><button type="button" class="u-forward-name" :disabled="!projectChat.linked.value" @click="projectChat.openPeer('main', projectTranscript.sentRef(turn))">{{ t('projects.message.coordinator') }}</button></template></i18n-t>
         </div>
         <div v-if="!inspector && !projectTranscript.onlyLines(turn) && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && turn.daemonTurnContinuation !== 'turn' && (props.turns[ti + 1]?.steered !== true || forkEntryAvailable(turn)) && (assistantRunHasOutput(ti) || forkEntryAvailable(turn)) && (assistantRunFinalText(ti).trim().length > 0 || turnTimeLabel(turn) || forkEntryAvailable(turn))" class="a-msg-ft" data-block-key="footer">

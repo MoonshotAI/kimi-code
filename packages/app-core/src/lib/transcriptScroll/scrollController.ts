@@ -6,6 +6,7 @@ import type { LayoutModel } from './layoutModel';
 export const FOLLOW_THRESHOLD = 24;
 export const SCROLL_ANIMATION_MS = 240;
 export const HOLD_MS = 200;
+export const VISIBLE_MARGIN = 24;
 const TAIL_LOOKBACK = 4;
 const SLIDE_ARM_MS = 1500;
 
@@ -13,8 +14,8 @@ export type ScrollAlign = 'start' | 'center';
 
 export type ScrollMode =
   | { kind: 'follow' }
-  | { kind: 'anchored'; anchor: AnchorPath; offset: number; rowOffset?: number }
-  | { kind: 'navigating'; target: AnchorPath; align: ScrollAlign; shift?: number; animation?: boolean };
+  | { kind: 'anchored'; anchor: AnchorPath; offset: number; rowOffset?: number; keepVisible?: boolean }
+  | { kind: 'navigating'; target: AnchorPath; align: ScrollAlign; shift?: number; animation?: boolean; keepVisible?: boolean };
 
 export type AuxKind = 'tail' | 'dock' | 'content';
 
@@ -22,6 +23,7 @@ export interface NavigateOptions {
   align?: ScrollAlign;
   smooth?: boolean;
   shift?: number;
+  keepVisible?: boolean;
 }
 
 export interface RestoreOptions {
@@ -98,6 +100,7 @@ export interface ScrollOptions {
   now: () => number;
   reducedMotion: () => boolean;
   fontScale: () => string;
+  dockOverlap: () => number;
   supportsScrollEnd: boolean;
   onWrite?: (top: number, reason: ScrollWriteReason) => void;
   onChange?: (state: Readonly<ScrollState>) => void;
@@ -169,6 +172,7 @@ function defaultOptions(): ScrollOptions {
     now: () => performance.now(),
     reducedMotion: () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches,
     fontScale: () => (typeof document === 'undefined' ? undefined : document.documentElement.dataset['fontScale']) ?? 'medium',
+    dockOverlap: () => 0,
     supportsScrollEnd: typeof window !== 'undefined' && 'onscrollend' in window,
   };
 }
@@ -309,14 +313,23 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     return height >= viewport ? 0 : (viewport - height) / 2;
   }
 
+  function visibleOffset(height: number, offset?: number): number {
+    const room = scroller.clientHeight - options.dockOverlap();
+    const lowest = room - VISIBLE_MARGIN - height;
+    if (lowest <= VISIBLE_MARGIN) return VISIBLE_MARGIN;
+    return Math.min(Math.max(VISIBLE_MARGIN, offset ?? (room - height) / 2), lowest);
+  }
+
   function navigationTarget(mode: Extract<ScrollMode, { kind: 'navigating' }>, settle: boolean): number | null {
     const shift = mode.shift ?? 0;
+    if (mode.keepVisible && scroller.clientHeight === 0) return null;
     const el = adapter.resolveAnchor(mode.target);
     if (el) {
-      const offset = alignOffset(el.getBoundingClientRect().height, mode.align) - shift;
+      const { height } = el.getBoundingClientRect();
+      const offset = mode.keepVisible ? visibleOffset(height) : alignOffset(height, mode.align) - shift;
       const top = docTop(el) - offset;
       if (settle) {
-        setMode(anchoredAt(mode.target, offset));
+        setMode(mode.keepVisible ? { ...anchoredAt(mode.target, offset), keepVisible: true } as ScrollMode : anchoredAt(mode.target, offset));
         finishNavigation();
       }
       return top;
@@ -343,6 +356,9 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     }
     const el = adapter.resolveAnchor(mode.anchor);
     if (el) {
+      if (mode.keepVisible && scroller.clientHeight > 0 && resolvedExactly(el, mode.anchor)) {
+        mode.offset = visibleOffset(el.getBoundingClientRect().height, mode.offset);
+      }
       if (mode.rowOffset === undefined || (mode.anchor.block === undefined && mode.anchor.child === undefined)) return docTop(el) - mode.offset;
       const row = el.closest<HTMLElement>(`[${ROW_KEY_ATTRIBUTE}]`) ?? el;
       if (!resolvedExactly(el, mode.anchor)) return docTop(row) - mode.rowOffset;
@@ -511,6 +527,7 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
       case 'press':
         pressing = true;
         stickyPress = intent.sticky;
+        if (state.mode.kind === 'anchored' && state.mode.keepVisible) state.mode.keepVisible = false;
         return;
       case 'drag-start':
         dragging = true;
@@ -702,6 +719,7 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
       align: opts.align ?? 'start',
       ...(opts.shift ? { shift: opts.shift } : {}),
       ...(smooth ? { animation: true } : {}),
+      ...(opts.keepVisible ? { keepVisible: true } : {}),
     };
     setMode(mode);
     const done = new Promise<void>(resolve => {

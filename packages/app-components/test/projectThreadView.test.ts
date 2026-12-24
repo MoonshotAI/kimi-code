@@ -311,3 +311,38 @@ describe('notices in the project chat', () => {
     expect(free).toHaveBeenCalledOnce();
   });
 });
+
+describe('opening a thread at a message', () => {
+  const [brief, ...rest] = threadTurns();
+
+  function openAt(messageId: string) {
+    const revealed = vi.fn();
+    const { host, live } = mount(ThreadView, {
+      sessionId, thread: threadOf('tests'), expanded: false, turns: [brief!], running: false, roles: [], highlightMessageId: messageId, onRevealed: revealed,
+    });
+    const settle = async (): Promise<void> => { for (let i = 0; i < 8; i++) await nextTick(); };
+    const arrive = async (): Promise<void> => {
+      live.value = { ...live.value, turns: [brief!, ...rest] };
+      await settle();
+    };
+    return { host, revealed, settle, arrive };
+  }
+
+  it('waits for the message', async () => {
+    const { host, revealed, settle, arrive } = openAt('m4');
+    await settle();
+    expect(revealed).not.toHaveBeenCalled();
+    await arrive();
+    expect(revealed).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[data-message-id="m4"]')!.className).toContain('is-marked');
+  });
+
+  it('gives up once the user scrolls', async () => {
+    const { host, revealed, settle, arrive } = openAt('m4');
+    await settle();
+    host.querySelector('.thread-view-scroll')!.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 }));
+    await arrive();
+    expect(revealed).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('.is-marked')).toBeNull();
+  });
+});
