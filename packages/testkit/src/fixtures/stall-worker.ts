@@ -25,7 +25,7 @@ interface Wait {
   nextReport: number;
 }
 
-const { log, beat } = workerData as { readonly log: string; readonly beat: Int32Array };
+const { log, beat, role } = workerData as { readonly log: string; readonly beat: Int32Array; readonly role: string };
 const git = new Map<number, Wait>();
 let samples: Sample[] = [sample()];
 let steadyBeats = 0;
@@ -56,7 +56,7 @@ function write(kind: string, state: string, waited: number, detail: string, base
   const cpu = base === undefined
     ? ''
     : ` processCpu=${percent(now.process - base.process, now.at - base.at)} machineCpu=${percent(now.busy - base.busy, now.total - base.total)}`;
-  appendFileSync(log, `${new Date().toISOString()} WARN  stall  kind=${kind} state=${state} waitedMs=${Math.round(waited)}${detail}${cpu} pid=${process.pid}\n`);
+  appendFileSync(log, `${new Date().toISOString()} WARN  stall  kind=${kind} state=${state} waitedMs=${Math.round(waited)}${detail}${cpu}${role} pid=${process.pid}\n`);
 }
 
 function percent(part: number, whole: number): string {
@@ -118,16 +118,19 @@ function guarded<T extends unknown[]>(run: (...args: T) => void): (...args: T) =
   };
 }
 
-parentPort?.on('message', guarded(({ id, state, command }: { readonly id: number; readonly state: 'starting' | 'started' | 'done'; readonly command?: string }) => {
+parentPort?.on('message', guarded(({ id, state, command }: { readonly id: number; readonly state: 'starting' | 'started' | 'exited' | 'done'; readonly command?: string }) => {
   if (state === 'starting') {
     git.set(id, wait('git', ` command=${command} phase=starting`));
     return;
   }
   const item = git.get(id);
   if (item === undefined) return;
-  if (state === 'started') item.detail = item.detail.replace('phase=starting', `phase=running startMs=${Math.round(performance.now() - item.since)}`);
+  const elapsed = Math.round(performance.now() - item.since);
+  if (state === 'started') item.detail = item.detail.replace('phase=starting', `phase=running startMs=${elapsed}`);
+  else if (state === 'exited') item.detail = `${item.detail.replace('phase=running', 'phase=output-open')} exitMs=${elapsed}`;
   else {
     git.delete(id);
+    item.detail = item.detail.replace(/phase=\S+/, 'phase=closed');
     finish(item);
   }
 }));

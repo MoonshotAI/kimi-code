@@ -41,10 +41,16 @@ export function watchDisk(dir: string, options: DiskWatchOptions = {}): DiskWatc
   let stopped = false;
   let since: number | undefined;
   let nextReport = FIRST_REPORT_MS;
+  const checkMs = options.checkMs ?? DISK_CHECK_MS;
+  let lastTick = performance.now();
+  let ownLate = 0;
+  const noteOwnDelay = (): void => {
+    ownLate = Math.max(ownLate, performance.now() - lastTick - checkMs);
+  };
   const report = (state: 'ongoing' | 'over', waited: number): void => {
     if (stopped) return;
     try {
-      appendFileSync(log, `${new Date().toISOString()} WARN  stall  kind=disk-flush state=${state} waitedMs=${Math.round(waited)}\n`);
+      appendFileSync(log, `${new Date().toISOString()} WARN  stall  kind=disk-flush state=${state} waitedMs=${Math.round(waited)} testProcessLateMs=${Math.round(ownLate)}\n`);
     } catch {
       stopped = true;
     }
@@ -52,6 +58,8 @@ export function watchDisk(dir: string, options: DiskWatchOptions = {}): DiskWatc
   const owned = options.flush === undefined ? diskFlush() : undefined;
   const flush = options.flush ?? owned!.flush;
   const timer = setInterval(() => {
+    noteOwnDelay();
+    lastTick = performance.now();
     if (since !== undefined) {
       const waited = performance.now() - since;
       if (waited < nextReport) return;
@@ -61,9 +69,11 @@ export function watchDisk(dir: string, options: DiskWatchOptions = {}): DiskWatc
     }
     const started = performance.now();
     since = started;
+    ownLate = 0;
     flush().then(
       () => {
         const waited = performance.now() - started;
+        noteOwnDelay();
         if (waited >= FIRST_REPORT_MS) report('over', waited);
         since = undefined;
         nextReport = FIRST_REPORT_MS;
@@ -73,7 +83,7 @@ export function watchDisk(dir: string, options: DiskWatchOptions = {}): DiskWatc
         clearInterval(timer);
       },
     );
-  }, options.checkMs ?? DISK_CHECK_MS);
+  }, checkMs);
   timer.unref();
   return {
     stop: () => {

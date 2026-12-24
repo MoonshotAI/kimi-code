@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { TestProcess } from '#/fixtures/process';
+import { programStandIn } from '#/fixtures/program-stand-in';
 import { STALL_PRELOAD, stallLogs, stallWatchEnv, watchDisk } from '#/fixtures/stall';
 import { until } from '#/fixtures/wait';
 
@@ -86,8 +87,39 @@ const git = spawn('git', ['-C', process.cwd(), '-c', 'user.name=secret-name', 'h
 await logged('kind=git state=ongoing');
 git.stdin.end('secret-content');
 await logged('kind=git state=over');`);
-  expect(reports.find(({ kind, state }) => kind === 'git' && state === 'over')?.text).toMatch(/ command=hash-object phase=running startMs=\d+ /);
+  expect(reports.find(({ kind, state }) => kind === 'git' && state === 'over')?.text).toMatch(/ command=hash-object phase=closed startMs=\d+ exitMs=\d+ /);
   expect(reports.map(({ text }) => text).join('\n')).not.toMatch(/secret|testkit-stall|--stdin/);
+});
+
+it('keeps timing a git command that has exited while another process holds its output open', async () => {
+  const holder = join(dir, 'holder.mjs');
+  await writeFile(holder, `
+import { readFileSync } from 'node:fs';
+const timer = setInterval(() => { try { if (readFileSync(process.env.TESTKIT_STALL_LOG, 'utf8').includes('phase=output-open')) clearInterval(timer); } catch {} }, 100);
+`);
+  const git = await programStandIn(dir, 'git', `
+import { spawn } from 'node:child_process';
+spawn(process.execPath, [${JSON.stringify(holder)}], { stdio: ['ignore', 'inherit', 'inherit'], detached: true }).unref();
+`);
+  const reports = await reportsOf(`
+const git = spawn(${JSON.stringify(git)}, ['status'], { stdio: ['ignore', 'pipe', 'pipe'] });
+git.stdout.resume();
+git.stderr.resume();
+await new Promise((done) => git.once('close', done));
+await logged('kind=git state=over');`);
+  expect(reports.some(({ kind, state, text }) => kind === 'git' && state === 'ongoing' && / command=status phase=output-open startMs=\d+ exitMs=\d+ /.test(text))).toBe(true);
+  expect(reports.some(({ kind, state }) => kind === 'git' && state === 'over')).toBe(true);
+});
+
+it('leaves out a word it does not know as a git subcommand', async () => {
+  const git = await programStandIn(dir, 'git', 'process.stdin.resume();');
+  const reports = await reportsOf(`
+const git = spawn(${JSON.stringify(git)}, ['--attr-source', 'secret', 'status'], { stdio: ['pipe', 'ignore', 'ignore'] });
+await logged('kind=git state=ongoing');
+git.stdin.end();
+await logged('kind=git state=over');`);
+  expect(reports.filter(({ kind }) => kind === 'git').map(({ text }) => / command=(\S+)/.exec(text)?.[1])).toEqual(expect.arrayContaining(['other']));
+  expect(reports.map(({ text }) => text).join('\n')).not.toMatch(/secret/);
 });
 
 it('lets the process run when the log cannot be written', async () => {
@@ -105,7 +137,7 @@ it('reports a disk flush that is still waiting, then how long it took', async ()
     const read = async (): Promise<string> => { const [log] = await stallLogs(dir); return log === undefined ? '' : readFile(log.path, 'utf8'); };
     await until('the waiting flush', async () => (await read()).includes('kind=disk-flush state=ongoing') || undefined);
     release();
-    expect(await until('the finished flush', async () => /state=over waitedMs=\d+/.exec(await read())?.[0])).toBeDefined();
+    expect(await until('the finished flush', async () => /state=over waitedMs=\d+ testProcessLateMs=\d+/.exec(await read())?.[0])).toBeDefined();
   } finally {
     watch.stop();
   }

@@ -4,11 +4,16 @@ import { Worker } from 'node:worker_threads';
 
 const BEAT_MS = 100;
 const GIT = /(?:^|[\\/])git(?:\.exe)?$/i;
-const SUBCOMMAND = /^[a-z][a-z-]{0,30}$/;
+const SUBCOMMANDS = new Set([
+  'add', 'apply', 'archive', 'blame', 'branch', 'cat-file', 'check-ignore', 'checkout', 'cherry-pick', 'clean', 'clone', 'commit', 'config', 'describe', 'diff', 'diff-index', 'diff-tree', 'fetch',
+  'for-each-ref', 'gc', 'grep', 'hash-object', 'init', 'log', 'ls-files', 'ls-remote', 'ls-tree', 'maintenance', 'merge', 'merge-base', 'mv', 'pull', 'push', 'read-tree', 'rebase', 'reflog', 'remote',
+  'reset', 'restore', 'rev-list', 'rev-parse', 'rm', 'show', 'show-ref', 'stash', 'status', 'submodule', 'switch', 'symbolic-ref', 'tag', 'update-index', 'update-ref', 'version', 'worktree', 'write-tree',
+]);
+const ELECTRON_PROCESSES: Readonly<Record<string, string>> = { browser: 'main', utility: 'engine' };
 const OPTIONS_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--super-prefix', '--config-env']);
 
 interface SpawnEvent {
-  readonly process?: { once(event: 'exit', listener: () => void): unknown };
+  readonly process?: { once(event: 'exit' | 'close', listener: () => void): unknown };
   readonly options?: { readonly file?: unknown; readonly args?: unknown };
 }
 
@@ -18,14 +23,16 @@ function gitSubcommand(options: SpawnEvent['options']): string | undefined {
     const arg: unknown = options.args[index];
     if (typeof arg !== 'string') return 'other';
     if (OPTIONS_WITH_VALUE.has(arg)) index += 1;
-    else if (!arg.startsWith('-')) return SUBCOMMAND.test(arg) ? arg : 'other';
+    else if (!arg.startsWith('-')) return SUBCOMMANDS.has(arg) ? arg : 'other';
   }
   return 'other';
 }
 
 function watch(log: string): void {
   const beat = new Int32Array(new SharedArrayBuffer(4));
-  const worker = new Worker(join(import.meta.dirname, 'stall-worker.ts'), { workerData: { log, beat }, execArgv: [], env: {} });
+  const type = (process as { readonly type?: string }).type;
+  const role = type === undefined ? '' : ` process=${ELECTRON_PROCESSES[type] ?? 'other'}`;
+  const worker = new Worker(join(import.meta.dirname, 'stall-worker.ts'), { workerData: { log, beat, role }, execArgv: [], env: {} });
   let failed = false;
   worker.on('error', () => {
     failed = true;
@@ -48,7 +55,9 @@ function watch(log: string): void {
     const id = child === undefined ? undefined : running.get(child);
     if (child === undefined || id === undefined) return;
     send({ id, state });
-    if (state === 'started') child.once('exit', () => send({ id, state: 'done' }));
+    if (state !== 'started') return;
+    child.once('exit', () => send({ id, state: 'exited' }));
+    child.once('close', () => send({ id, state: 'done' }));
   };
   subscribe('tracing:child_process.spawn:start', (event) => {
     const { process: child, options } = event as SpawnEvent;
