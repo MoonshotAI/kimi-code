@@ -1419,6 +1419,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press(verb, `Collapse ${name}`, fold);
     const treeWasOpen = await tree.isVisible();
     if (!treeWasOpen) await this.press(verb, CHANGES_TREE, toggleTree);
+    await this.wait('the file tree to slide all the way into the panel', async () => ((await this.isInside(panel, tree)) ? true : undefined));
     await filter.fill(name, { timeout: TIMEOUTS.wait });
     const reading = async (): Promise<string> =>
       JSON.stringify({
@@ -1429,8 +1430,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
         comment: (await box.count()) > 0 ? await box.inputValue() : null,
       });
     let before = '';
-    await this.wait('the file tree to slide all the way into the panel', async () => {
-      if (!(await this.isInside(panel, tree))) return undefined;
+    await this.wait('the file tree to stop moving', async () => {
       const last = before;
       before = await reading();
       return before === last ? true : undefined;
