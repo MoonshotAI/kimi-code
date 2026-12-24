@@ -5,7 +5,6 @@ import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { IConfigService } from '#/app/config/config';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
@@ -15,6 +14,7 @@ import { sessionMetadataDataKey } from '#/session/sessionMetadata/sessionMetadat
 import { ISessionStateService } from '#/session/state/sessionState';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 
+import { makeOrdinaryAgent } from './ordinarySession';
 import { ISessionProjectService } from './projectSession';
 import { IProjectStoreService } from './projectStore';
 import {
@@ -257,14 +257,14 @@ export class SessionProjectService extends Disposable implements ISessionProject
     if (main === undefined) return;
     this.becomingOrdinary = true;
     try {
-      await main.accessor.get(IAgentLoopService).ready();
-      const permission = main.accessor.get(IAgentPermissionModeService);
-      const usual = this.config?.get<PermissionMode>(DEFAULT_PERMISSION_MODE_SECTION) ?? 'manual';
-      if (permission.mode !== usual) permission.setMode(usual);
+      await makeOrdinaryAgent(
+        main,
+        this.config?.get<PermissionMode>(DEFAULT_PERMISSION_MODE_SECTION) ?? 'manual',
+      );
       const { [FORMER_PROJECT_SESSION_KEY]: _former, ...custom } = this.customMetadata();
       await this.metadata.update({ custom }, { touchUpdatedAt: false });
     } catch (error) {
-      this.log.warn('could not give the chat of a deleted project its usual permission mode', {
+      this.log.warn('could not make the chat of a deleted project an ordinary session', {
         error: error instanceof Error ? error.message : String(error),
       });
     } finally {

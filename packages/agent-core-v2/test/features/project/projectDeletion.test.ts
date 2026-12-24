@@ -42,6 +42,7 @@ test('deleting a project stops its threads, and its chat goes on as an ordinary 
   expect(engine.session.accessor.get(ISessionProjectService).projectId).toBeUndefined();
   expect((await engine.get(ISessionIndex).get(engine.sessionId))?.kimiProjectId).toBeUndefined();
 
+  model.expectCacheBreak('the chat gets the tools of an ordinary session');
   const file = join(engine.home.workspace, 'app.ts');
   model.lane('main').script(write({ path: file, content: 'edited' }), say('Edited.'));
   await engine.prompt(MAIN_AGENT_ID, 'Edit the file.');
