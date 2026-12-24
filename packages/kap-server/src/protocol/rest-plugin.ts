@@ -1,9 +1,3 @@
-import type {
-  PluginPermissionScope,
-  PluginSandboxPermission,
-  PluginTrustLevel,
-  PluginUiSettingType,
-} from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
 
 const PLUGIN_SANDBOX_PERMISSIONS_WIRE = [
@@ -12,7 +6,7 @@ const PLUGIN_SANDBOX_PERMISSIONS_WIRE = [
   'downloads',
   'media',
   'openExternal',
-] as const satisfies readonly PluginSandboxPermission[];
+] as const;
 
 const PLUGIN_PERMISSION_SCOPES_WIRE = [
   'session:read',
@@ -26,12 +20,12 @@ const PLUGIN_PERMISSION_SCOPES_WIRE = [
   'commands:register',
   'mentions:register',
   'plugins:manage',
-] as const satisfies readonly PluginPermissionScope[];
+] as const;
 
 const PLUGIN_TRUST_LEVELS_WIRE = [
   'sandbox',
   'local-process',
-] as const satisfies readonly PluginTrustLevel[];
+] as const;
 
 const PLUGIN_UI_SETTING_TYPES_WIRE = [
   'string',
@@ -39,7 +33,7 @@ const PLUGIN_UI_SETTING_TYPES_WIRE = [
   'boolean',
   'select',
   'secret',
-] as const satisfies readonly PluginUiSettingType[];
+] as const;
 
 export const pluginGithubMetadataSchema = z.object({
   owner: z.string(),

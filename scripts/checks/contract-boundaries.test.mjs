@@ -49,6 +49,19 @@ void test('protocol directory rejects fastify and node imports even before they 
   assert.match(findings[0], /pure protocol directory/);
 });
 
+void test('protocol directory rejects engine imports even when they are type-only', () => {
+  const sources = {
+    'packages/kap-server/src/protocol/typed.ts': "import type { HookEventType } from '@moonshot-ai/agent-core-v2'; export type E = HookEventType;",
+    'packages/kap-server/src/protocol/deep.ts': "import type { PluginTrustLevel } from '@moonshot-ai/agent-core-v2/features/plugin/plugin'; export type T = PluginTrustLevel;",
+    'packages/kap-server/src/protocol/other.ts': "import type { Shape } from 'some-types'; import { z } from 'zod'; export const s = z.string(); export type S = Shape;",
+  };
+  const findings = checkProtocolDirectory({ files: Object.keys(sources), readText: (file) => sources[file] });
+  assert.equal(findings.length, 2);
+  assert.ok(findings.every((line) => line.includes('does not depend on the engine')));
+  assert.ok(findings.some((line) => line.startsWith('packages/kap-server/src/protocol/typed.ts')));
+  assert.ok(findings.some((line) => line.startsWith('packages/kap-server/src/protocol/deep.ts')));
+});
+
 void test('browser and SDK consumers may only import kap-server types and keep it out of runtime dependencies', () => {
   const findings = checkTypeOnlyConsumers({
     files: ['apps/desktop/src/renderer/core/api/daemon/wire.ts', 'packages/klient/src/contract/good.ts'],

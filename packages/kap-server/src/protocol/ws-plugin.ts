@@ -1,4 +1,3 @@
-import type { HookEventType } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
 
 const HOOK_EVENT_TYPES_WIRE = [
@@ -24,7 +23,7 @@ const HOOK_EVENT_TYPES_WIRE = [
   'Notification',
   'PostToolBatch',
   'CwdChanged',
-] as const satisfies readonly HookEventType[];
+] as const;
 
 export const pluginToolRegisterMessageSchema = z.object({
   type: z.literal('plugin.tool.register'),

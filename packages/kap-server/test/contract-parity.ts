@@ -22,9 +22,14 @@ import type {
   FsSearchResponse,
   FsSuggestRequest,
   FsSuggestResponse,
+  HookEventType,
   IMPORTABLE_CLIENT_KINDS,
   ManagedProviderSummary,
   ModelCatalogItem,
+  PluginPermissionScope,
+  PluginSandboxPermission,
+  PluginTrustLevel,
+  PluginUiSettingType,
   ProviderCatalogItem,
   RefreshProviderModelsResponse,
   SetDefaultModelResponse,
@@ -101,6 +106,11 @@ import type {
   oauthWorkspaceSwitchResponseSchema,
   oauthWorkspaceTargetSchema,
   permissionRuleSchema,
+  pluginHookRegisterMessageSchema,
+  pluginPermissionScopeWireSchema,
+  pluginSandboxPermissionWireSchema,
+  pluginTrustLevelWireSchema,
+  pluginUiSettingWireSchema,
   promptPermissionModeSchema,
   promptThinkingSchema,
   providerCatalogItemSchema,
@@ -185,3 +195,9 @@ export const _fsPullRequestBatch: AssertWire<typeof fsPullRequestBatchResponseSc
 export const _fsGitStatus: AssertWire<typeof fsGitStatusResponseSchema, FsGitStatusResponse> = true;
 export const _fsDiffReq: AssertWire<typeof fsDiffRequestSchema, FsDiffRequest> = true;
 export const _fsDiffRes: AssertWire<typeof fsDiffResponseSchema, FsDiffResponse> = true;
+
+export const _pluginSandboxPermission: AssertWire<typeof pluginSandboxPermissionWireSchema, PluginSandboxPermission> = true;
+export const _pluginPermissionScope: AssertWire<typeof pluginPermissionScopeWireSchema, PluginPermissionScope> = true;
+export const _pluginTrustLevel: AssertWire<typeof pluginTrustLevelWireSchema, PluginTrustLevel> = true;
+export const _pluginUiSettingType: AssertWire<(typeof pluginUiSettingWireSchema)['shape']['type'], PluginUiSettingType> = true;
+export const _pluginHookEvent: AssertWire<(typeof pluginHookRegisterMessageSchema)['shape']['event'], HookEventType> = true;

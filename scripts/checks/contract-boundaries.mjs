@@ -23,6 +23,7 @@ const ALLOWED_CONTRACT_EXTERNALS = new Set([
   'zod',
   '@moonshot-ai/kimi-code-product/ui-preferences',
 ]);
+const ENGINE_PACKAGE = '@moonshot-ai/agent-core-v2';
 
 function resolveLocalImport(fromFile, specifier) {
   const base = resolve(dirname(join(ROOT, fromFile)), specifier);
@@ -64,7 +65,12 @@ export function checkProtocolDirectory({ files, readText }) {
   const findings = [];
   for (const file of files) {
     for (const { specifier, typeOnly } of extractImports(file, readText(file))) {
-      if (typeOnly || specifier.startsWith('.')) continue;
+      if (specifier.startsWith('.')) continue;
+      if (specifier === ENGINE_PACKAGE || specifier.startsWith(`${ENGINE_PACKAGE}/`)) {
+        findings.push(`${file}: import of "${specifier}" in pure protocol directory; the protocol does not depend on the engine, even for types`);
+        continue;
+      }
+      if (typeOnly) continue;
       if (!ALLOWED_CONTRACT_EXTERNALS.has(specifier)) {
         findings.push(`${file}: forbidden runtime import "${specifier}" in pure protocol directory`);
       }
