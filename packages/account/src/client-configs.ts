@@ -3,17 +3,15 @@ import { basename, dirname, join } from 'node:path';
 
 import { z } from 'zod';
 
-import { KIMI_REGION_PROFILES, type KimiRegion } from './region';
-
 export const CLIENT_CONFIGS_PATH = '/client_configs';
 export const RESOURCE_CONFIGS_PATH = '/resource_configs';
 
 const CONFIG_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 5000;
 
-export interface ClientConfigEnvironment {
-  readonly region: () => KimiRegion;
-  readonly baseUrlOverride: () => string | undefined;
+export interface ClientConfigEnvironment<R extends string = string> {
+  readonly region: () => R;
+  readonly baseUrlFor: (region: R) => string;
   readonly cacheDir: () => string | undefined;
 }
 
@@ -37,12 +35,12 @@ const cacheFileEnvelopeSchema = z.object({
   config: z.unknown(),
 });
 
-export class ClientConfigClient {
+export class ClientConfigClient<R extends string = string> {
   private readonly cache = new Map<string, CacheEntry>();
 
-  constructor(private readonly environment: ClientConfigEnvironment) {}
+  constructor(private readonly environment: ClientConfigEnvironment<R>) {}
 
-  region(): KimiRegion {
+  region(): R {
     return this.environment.region();
   }
 
@@ -102,7 +100,7 @@ export class ClientConfigClient {
   }
 
   private async request<S extends z.ZodType>(
-    region: KimiRegion,
+    region: R,
     name: string,
     schema: S,
     options: ClientConfigFetchOptions,
@@ -137,18 +135,16 @@ export class ClientConfigClient {
     }
   }
 
-  private baseUrl(region: KimiRegion): string {
-    const base =
-      this.environment.baseUrlOverride() ?? KIMI_REGION_PROFILES[region].baseUrl;
-    return base.replace(/\/+$/, '');
+  private baseUrl(region: R): string {
+    return this.environment.baseUrlFor(region).replace(/\/+$/, '');
   }
 
-  private cacheKeyFor(region: KimiRegion, name: string, path: string | undefined): string {
+  private cacheKeyFor(region: R, name: string, path: string | undefined): string {
     return `${region}:${path ?? CLIENT_CONFIGS_PATH}:${name}`;
   }
 
   private cacheFileFor(
-    region: KimiRegion,
+    region: R,
     name: string,
     options: ClientConfigFetchOptions,
   ): string | undefined {

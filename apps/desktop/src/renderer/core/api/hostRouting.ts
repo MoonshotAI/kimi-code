@@ -129,7 +129,6 @@ const ROUTES = {
   searchFiles: 'workspace',
   suggestFiles: 'workspace',
   suggestFilesAtRoots: 'local',
-  grepFiles: 'session',
   getGitStatus: 'session',
   getPullRequest: 'session',
   getGitStatusBatch: 'session',

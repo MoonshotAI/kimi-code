@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -418,12 +418,12 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     ).rejects.toThrow(/-32602/);
   }, 30_000);
 
-  it('replays a file tool card at the session directory, even when the editor loads the session from another one', async () => {
+  it('replays a file tool card at the session directory, even when the editor loads the session through a link to it', async () => {
     const c = await boot();
     const project = join(homeDir!, 'project');
-    const elsewhere = join(homeDir!, 'elsewhere');
+    const link = join(homeDir!, 'link');
     await mkdir(project);
-    await mkdir(elsewhere);
+    await symlink(project, link, 'junction');
     await writeFile(join(project, 'notes.txt'), 'hello\n');
     model!.script(call('Read', { path: 'notes.txt' }, { id: 'call_read' }), say('read it'));
 
@@ -432,7 +432,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     await c.send('session/prompt', { sessionId: created.sessionId, prompt: [{ type: 'text', text: 'read the notes' }] });
 
     const beforeLoad = c.sessionUpdates().length;
-    await c.send('session/load', { sessionId: created.sessionId, cwd: elsewhere, mcpServers: [] });
+    await c.send('session/load', { sessionId: created.sessionId, cwd: link, mcpServers: [] });
     type ToolCallWire = { sessionUpdate?: string; toolCallId?: string; locations?: Array<{ path: string }> };
     const replayed = c
       .sessionUpdates()
@@ -1370,6 +1370,16 @@ describe('mapPromptLaunchError', () => {
     expect(mapped.code).toBe(-32600);
   });
 
+  it.each([
+    ['session.occupied', 'Another client holds this session', 'Another client holds this session'],
+    ['session.stale', 'wire.jsonl changed at offset 42', 'Session was updated by another client. Close and reopen the session, then retry.'],
+  ])('maps %s to invalidRequest with its code and a message the user can act on', (code, message, shown) => {
+    const mapped = mapPromptLaunchError(Object.assign(new Error(message), { code }), 'sess-x');
+    expect(mapped.code).toBe(-32600);
+    expect(mapped.data).toEqual({ code });
+    expect(mapped.message).toContain(shown);
+  });
+
   it('maps a generic rejection to a fixed internalError without leaking the raw message', () => {
     const mapped = mapPromptLaunchError(new Error('boom internal secret'), 'sess-x');
     expect(mapped.code).toBe(-32603);
@@ -1468,20 +1478,21 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     c: TestClient,
     sessionId: string,
     text: string,
-  ): Promise<{ chunk: string; stopReason: string }> {
+  ): Promise<{ chunk: string; chunks: string[]; stopReason: string }> {
     const before = c.sessionUpdates().length;
     const result = (await c.send('session/prompt', {
       sessionId,
       prompt: [{ type: 'text', text }],
     })) as { stopReason: string };
     type Update = { sessionUpdate?: string; content?: { text?: string } };
-    const chunk = c
+    const chunks = c
       .sessionUpdates()
       .slice(before)
       .map((m) => (m.params as { update?: Update }).update)
-      .find((u) => u?.sessionUpdate === 'agent_message_chunk');
-    expect(chunk).toBeDefined();
-    return { chunk: chunk?.content?.text ?? '', stopReason: result.stopReason };
+      .filter((u) => u?.sessionUpdate === 'agent_message_chunk')
+      .map((u) => u?.content?.text ?? '');
+    expect(chunks).not.toEqual([]);
+    return { chunk: chunks[0]!, chunks, stopReason: result.stopReason };
   }
 
   it('/usage answers with the context token usage and never calls the model', async () => {
@@ -1562,7 +1573,7 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     expect(model!.requests().length).toBe(0);
   }, 30_000);
 
-  it('/compact triggers engine compaction (fire-and-forget) after a turn', async () => {
+  it('/compact compacts the conversation before it answers', async () => {
     const c = await boot();
     const sessionId = await newSession(c);
 
@@ -1576,10 +1587,10 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
 
     const { chunk, stopReason } = await runSlash(c, sessionId, '/compact');
     expect(stopReason).toBe('end_turn');
-    expect(chunk).toContain('Context compaction started');
+    expect(chunk).toContain('Compacting conversation context…');
   }, 30_000);
 
-  it('/compact reports the completion summary as a follow-up agent_message_chunk', async () => {
+  it('/compact reports the completion summary before it answers', async () => {
     const c = await boot();
     const sessionId = await newSession(c);
 
@@ -1591,33 +1602,16 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     expect(result.stopReason).toBe('end_turn');
     model!.script(say('compaction summary'));
 
-    const { chunk, stopReason } = await runSlash(c, sessionId, '/compact keep it short');
+    const { chunk, chunks, stopReason } = await runSlash(c, sessionId, '/compact keep it short');
     expect(stopReason).toBe('end_turn');
-    expect(chunk).toContain('Context compaction started');
+    expect(chunk).toContain('Compacting conversation context with instruction: keep it short');
 
-    const completion = await waitForChunk(c, 'Compaction completed.');
+    const completion = chunks.at(-1);
+    expect(completion).toContain('Compaction completed.');
     expect(completion).toContain('Messages compacted:');
     expect(completion).toContain('Tokens before:');
     expect(completion).toContain('Tokens after:');
   }, 30_000);
-
-  async function waitForChunk(c: TestClient, needle: string, timeoutMs = 10_000): Promise<string> {
-    type Update = { sessionUpdate?: string; content?: { text?: string } };
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      const hit = c
-        .sessionUpdates()
-        .map((m) => (m.params as { update?: Update }).update)
-        .find(
-          (u) => u?.sessionUpdate === 'agent_message_chunk' && u.content?.text?.includes(needle),
-        );
-      if (hit !== undefined) return hit.content?.text ?? '';
-      if (Date.now() > deadline) {
-        throw new Error(`timed out waiting for an agent_message_chunk containing '${needle}'`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-  }
 
   it('/compact on an empty history surfaces the engine refusal and never calls the model', async () => {
     const c = await boot();

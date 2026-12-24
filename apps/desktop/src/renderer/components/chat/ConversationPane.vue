@@ -747,7 +747,7 @@ async function handleEditQueued(promptId: string): Promise<void> {
 }
 
 function handleReorderQueue(payload: { from: number; to: number }): void {
-  const ids = (props.queued ?? []).map((item) => item.id);
+  const ids = (props.queued ?? []).flatMap((item) => (item.sending === true ? [] : [item.id]));
   const moved = ids[payload.from];
   if (moved === undefined || payload.from === payload.to) return;
   const rest = ids.filter((id) => id !== moved);

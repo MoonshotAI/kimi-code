@@ -762,10 +762,8 @@ describe("CombinedAutocompleteProvider", () => {
 				{ prefix: "文", value: "文档/" },
 				{ prefix: "文档/说", value: "文档/说明.md" },
 				{ prefix: "./文档/说", value: "./文档/说明.md" },
+				{ prefix: join(baseDir, "文档", "说"), value: `${baseDir.replace(/\\/g, "/")}/文档/说明.md` },
 			];
-			if (process.platform !== "win32") {
-				completions.push({ prefix: `${baseDir}/文档/说`, value: `${baseDir}/文档/说明.md` });
-			}
 			for (const separator of " \t\u3000\u00a0，：；。！？（「《") {
 				for (const { prefix, value } of completions) {
 					const before = `查看𠮷${separator}`;

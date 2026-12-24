@@ -2,29 +2,6 @@ import type { ContentPart, PromptOrigin, TextPart } from '#/llm/message';
 
 export type { PromptOrigin } from '#/llm/message';
 
-function promptDisplayTextFromContentParts(parts: readonly ContentPart[]): string {
-  const texts: string[] = [];
-  for (const part of parts) {
-    switch (part.type) {
-      case 'text':
-        if (part.text.trim().length > 0) texts.push(part.text);
-        break;
-      case 'image_url':
-        texts.push('[image]');
-        break;
-      case 'audio_url':
-        texts.push('[audio]');
-        break;
-      case 'video_url':
-        texts.push('[video]');
-        break;
-      case 'think':
-        break;
-    }
-  }
-  return texts.join('\n');
-}
-
 export const SKILL_ACTIVATION_PART_SOURCE = 'skill activation';
 
 export function skillActivationPart(text: string, activationId: string): TextPart {
@@ -100,41 +77,4 @@ export function stripBundledSkillBlocks(message: SteerMessage): ContentPart[] {
   return annotateBundledSkillParts(message.content, bundledSkillActivationsOf(message)).filter(
     (part) => !isSkillActivationPart(part),
   );
-}
-
-export function mergeSteerMessages(messages: readonly SteerMessage[]): {
-  role: 'user';
-  content: ContentPart[];
-  origin: UserPromptOrigin;
-} {
-  const hasClientMetadata = messages.some((message) => (userOriginOf(message.origin)?.clientMetadata?.length ?? 0) > 0);
-  const clientMetadata = hasClientMetadata ? messages.flatMap((message) => {
-    const metadata = userOriginOf(message.origin)?.clientMetadata;
-    return metadata !== undefined && metadata.length > 0 ? metadata : [{ display_text: promptDisplayTextFromContentParts(stripBundledSkillBlocks(message)) }];
-  }) : [];
-  const skillActivations = messages.flatMap(
-    (message) => userOriginOf(message.origin)?.skillActivations ?? [],   
-    
-  );
-  const attachments = messages.flatMap((message) => userOriginOf(message.origin)?.attachments ?? []);
-  return {
-    role: 'user',
-    content: [
-      ...messages.flatMap((message) =>
-        annotateBundledSkillParts(message.content, bundledSkillActivationsOf(message)).filter(
-          isSkillActivationPart,
-        ),
-      ),
-      ...messages.flatMap((message) => stripBundledSkillBlocks(message)),
-    ],
-    origin:
-      skillActivations.length === 0 && attachments.length === 0 && clientMetadata.length === 0
-        ? USER_PROMPT_ORIGIN
-        : {
-            kind: 'user',
-            clientMetadata: clientMetadata.length === 0 ? undefined : clientMetadata,
-            skillActivations: skillActivations.length === 0 ? undefined : skillActivations,
-            attachments: attachments.length === 0 ? undefined : attachments,
-          },
-  };
 }
