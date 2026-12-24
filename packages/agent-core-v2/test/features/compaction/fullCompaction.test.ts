@@ -3649,6 +3649,27 @@ describe('FullCompaction', () => {
     await ctx.expectResumeMatches();
   });
 
+  it('gives up after three compactions when the model keeps rejecting the context', async () => {
+    const rejected = () => httpError(400, { message: 'context length exceeded', code: 'context_length_exceeded' });
+    model().script(rejected(), rejected(), rejected(), rejected());
+    model().lane('compaction').script(say('One.'), say('Two.'), say('Three.'));
+    const ctx = await openTestAgent({ model: model() });
+    ctx.configure({ provider: CATALOGUED_PROVIDER, modelCapabilities: CATALOGUED_MODEL_CAPABILITIES });
+    ctx.appendExchange(1, 'old user', 'old assistant', 1000);
+    ctx.newEvents();
+
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Go on' }] });
+    const events = await ctx.untilTurnEnd();
+
+    expect(events.filter((entry) => (entry as { event?: unknown }).event === 'compaction.completed')).toHaveLength(3);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: 'turn.ended',
+        args: expect.objectContaining({ reason: 'failed', error: expect.objectContaining({ code: 'context.overflow' }) }),
+      }),
+    );
+  });
+
   it('does not compact plain 413 when estimated request is small', async () => {
     model().script(httpError(413, { message: 'Request Entity Too Large', requestId: 'req-small-413' }));
     const ctx = await openTestAgent({ model: model() });

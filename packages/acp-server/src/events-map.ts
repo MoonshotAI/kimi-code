@@ -243,6 +243,13 @@ export function replayedToolTitle(name: string, args: unknown, cwd?: string): st
       return titled('Searching: ', text('query'), 40);
     case 'Skill':
       return titled('Invoke skill ', text('skill'));
+    case 'TodoList': {
+      const { todos } = args as Record<string, unknown>;
+      if (!Array.isArray(todos)) return 'Reading todo list';
+      return todos.length === 0 ? 'Clearing todo list' : 'Updating todo list';
+    }
+    case 'ExitPlanMode':
+      return 'Presenting plan and exiting plan mode';
     default:
       return undefined;
   }

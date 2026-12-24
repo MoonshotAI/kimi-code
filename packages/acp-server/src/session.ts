@@ -45,7 +45,7 @@ import {
   runBuiltinSlashCommand,
 } from './builtin-commands';
 import { buildSessionConfigOptions } from './config-options';
-import { acpBlocksToContentParts, displayBlockToDiff, materializePromptImageParts } from './convert';
+import { acpBlocksToContentParts, displayBlockToDiff, materializePromptImageParts, unreadableAttachments } from './convert';
 import {
   acpToolCallId,
   answerForTurnEnd,
@@ -216,10 +216,12 @@ export class AcpSession {
   private currentModeId: AcpModeId = DEFAULT_MODE_ID;
   private readMode: (() => AcpModeId | undefined) | undefined;
   private modeChangesInFlight = 0;
+  private modeChange?: Promise<void>;
   private skills: readonly SkillSummary[] = [];
   private driver: TurnDriver | undefined;
   private readonly agentStartedTurnIds = new Set<number>();
   private readonly compactionPrompts = new Set<CompactionPrompt>();
+  private compacting = false;
   private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
   private readonly subscriptions: IDisposable[] = [];
   private readonly streamAttempts = new Map<string, number>();
@@ -257,7 +259,9 @@ export class AcpSession {
     this.agent = this.session.agent('main');
     this.interactionBridge = new AcpInteractionBridge(conn, this.session, sessionId, elicitationForm, (dispatch) => {
       this.dispatchUnscoped(dispatch);
-    }, (turnId, toolCallId) => parseArgs(this.toolCallStreamArgs.get(acpToolCallId(turnId, toolCallId))?.args));
+    }, (turnId, toolCallId) => parseArgs(this.toolCallStreamArgs.get(acpToolCallId(turnId, toolCallId))?.args), (...call) => {
+      this.followSubagentCall(...call);
+    });
   }
 
   async init(readMode?: () => AcpModeId | undefined): Promise<void> {
@@ -322,6 +326,7 @@ export class AcpSession {
         this.onCompactionCompleted(event);
       }),
       events.on('compaction.cancelled', () => {
+        this.compacting = false;
         this.emitLocalChunk('Compaction cancelled.');
       }),
       events.on('error', (event) => {
@@ -622,7 +627,7 @@ export class AcpSession {
       }
       if (intent.kind === 'skill') {
         const attached = await this.preparePromptContent(blocks.slice(1).filter((block) => !isBlankText(block)));
-        if (attached === undefined) {
+        if (attached === undefined || !(await this.compactionBetweenTurnsEnded())) {
           return { stopReason: 'cancelled' };
         }
         return this.driveSkillActivation(intent.skillName, intent.args, attached);
@@ -633,7 +638,7 @@ export class AcpSession {
     }
 
     const content = await this.preparePromptContent(blocks);
-    if (content === undefined) {
+    if (content === undefined || !(await this.compactionBetweenTurnsEnded())) {
       return { stopReason: 'cancelled' };
     }
     return this.driveTurn(content);
@@ -690,7 +695,25 @@ export class AcpSession {
     } finally {
       this.pendingPromptAborts.delete(pending);
     }
-    return pending.aborted ? undefined : content;
+    if (pending.aborted) return undefined;
+    const unreadable = unreadableAttachments(blocks);
+    if (unreadable.length > 0) {
+      this.emitWarning('Attachment left out', `Kimi cannot read this kind of attachment, so it was left out of the message: ${unreadable.join(', ')}`);
+    }
+    return content;
+  }
+
+  private async compactionBetweenTurnsEnded(): Promise<boolean> {
+    if (!this.compacting || this.compactionPrompts.size > 0) return true;
+    this.assertNoActiveTurn();
+    const pending = { aborted: false };
+    this.pendingPromptAborts.add(pending);
+    try {
+      await this.agent.compactionSettled();
+    } finally {
+      this.pendingPromptAborts.delete(pending);
+    }
+    return !pending.aborted;
   }
 
   private async driveUnknownCommand(name: string): Promise<PromptResponse> {
@@ -1007,6 +1030,7 @@ export class AcpSession {
 
   private onStreamPart(event: Extract<LoopEmitted, { type: 'llm.delta.part' }>): void {
     const { turnId, step, block, part } = event;
+    if ((part.type === 'text' && part.text === '') || (part.type === 'think' && part.think === '')) return;
     const attempt = this.streamAttempts.get(`${turnId}:${step}`) ?? 0;
     const suffix = attempt === 0 ? '' : `_${attempt}`;
     if (part.type === 'text') {
@@ -1155,6 +1179,25 @@ export class AcpSession {
     this.toolCallStreamArgs.delete(key);
   }
 
+  private followSubagentCall(agentId: string, turnId: number, toolCallId: string, cardId: string): void {
+    const { events } = this.session.agent(agentId);
+    const finish = (status: 'completed' | 'failed'): void => {
+      for (const subscription of following) subscription.dispose();
+      this.dispatchUnscoped(() => {
+        this.emit({ sessionId: this.sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: cardId, status } });
+      });
+    };
+    const following = [
+      events.on('tool.result', (event) => {
+        if (event.turnId === turnId && event.toolCallId === toolCallId) finish(event.isError === true ? 'failed' : 'completed');
+      }),
+      events.on('turn.ended', (event) => {
+        if (event.turnId === turnId) finish('failed');
+      }),
+    ];
+    this.subscriptions.push(...following);
+  }
+
   private closeUnfinishedCalls(turnId: number): void {
     for (const key of this.toolCallStreamArgs.keys()) {
       if (!key.startsWith(`${turnId}:`) || this.detachedCalls.has(key)) continue;
@@ -1189,6 +1232,7 @@ export class AcpSession {
   }
 
   private onCompactionStarted(event: AgentEventPayloads['compaction.started']): void {
+    this.compacting = true;
     this.emitLocalChunk(
       event.instruction === undefined
         ? 'Compacting conversation context…'
@@ -1197,7 +1241,9 @@ export class AcpSession {
   }
 
   private onCompactionCompleted(event: AgentEventPayloads['compaction.completed']): void {
+    this.compacting = false;
     this.emitLocalChunk(formatCompactionCompleted(event.result));
+    void this.emitUsageUpdate();
   }
 
   private emitLocalChunk(text: string): void {
@@ -1205,6 +1251,7 @@ export class AcpSession {
       sessionId: this.sessionId,
       update: {
         sessionUpdate: 'agent_message_chunk',
+        messageId: `local_${randomUUID()}`,
         content: { type: 'text', text },
       },
     });
@@ -1336,7 +1383,8 @@ export class AcpSession {
       compaction.cancelRequested = true;
       this.cancelCompaction(compaction);
     }
-    if (this.compactionPrompts.size > 0 && this.agentStartedTurnIds.size === 0) {
+    const compactsBetweenTurns = this.compacting && (this.driver === undefined || this.driver.settled);
+    if ((this.compactionPrompts.size > 0 || compactsBetweenTurns) && this.agentStartedTurnIds.size === 0) {
       void this.agent.cancelCompaction().catch((error: unknown) => {
         log.warn('acp: cancel of the running compaction failed', {
           sessionId: this.sessionId,
@@ -1419,6 +1467,7 @@ export class AcpSession {
       this.currentThinkingLevel = level;
     }
     await this.emitConfigOptionUpdate();
+    void this.emitUsageUpdate();
   }
 
   async offersModel(id: string): Promise<boolean> {
@@ -1453,7 +1502,13 @@ export class AcpSession {
     return true;
   }
 
-  async setMode(id: AcpModeId): Promise<void> {
+  setMode(id: AcpModeId): Promise<void> {
+    const change = (this.modeChange ?? Promise.resolve()).then(() => this.applyMode(id));
+    this.modeChange = change.catch(() => {});
+    return change;
+  }
+
+  private async applyMode(id: AcpModeId): Promise<void> {
     const { plan, permission } = acpModeToToggles(id);
     let requestedMode: AcpModeId | undefined;
     this.modeChangesInFlight += 1;
