@@ -282,6 +282,45 @@ describe('project details', () => {
     await vi.waitFor(() => rowOf(host, 'releases.md'));
   });
 
+  it.each([
+    ['empty', () => api.putProjectMemory(PROJECT_FIXTURE_ID, 'MEMORY.md', '')],
+    ['missing', () => api.deleteProjectMemory(PROJECT_FIXTURE_ID, 'MEMORY.md')],
+  ])('opens and writes MEMORY.md while it is %s', async (_name, prepare) => {
+    await prepare();
+    const { host } = await details();
+    expect(rowOf(host, 'MEMORY.md').textContent).toContain('Empty');
+    rowOf(host, 'MEMORY.md').querySelector<HTMLElement>('.dt-main')!.click();
+    await vi.waitFor(() => expect(dialog()?.querySelector('textarea')).toBeTruthy());
+    type(dialog()!.querySelector('textarea')!, '# Atlas');
+    await nextTick();
+    button(dialog()!, 'Save').click();
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect((await api.getProjectMemory(PROJECT_FIXTURE_ID, 'MEMORY.md')).content).toBe('# Atlas');
+  });
+
+  it('writes a new note named MEMORY.md into the empty index, and only adds to one that has content', async () => {
+    await api.putProjectMemory(PROJECT_FIXTURE_ID, 'MEMORY.md', '');
+    const { host } = await details();
+    const add = async (text: string): Promise<void> => {
+      button(host, 'Add a note').click();
+      await vi.waitFor(() => expect(dialog()?.querySelector('.note-name')).toBeTruthy());
+      type(dialog()!.querySelector<HTMLInputElement>('.note-name')!, 'memory');
+      type(dialog()!.querySelector('textarea')!, text);
+      await nextTick();
+      button(dialog()!, 'Save').click();
+    };
+    await add('First fact');
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect((await api.getProjectMemory(PROJECT_FIXTURE_ID, 'MEMORY.md')).content).toBe('First fact');
+    await add('Second fact');
+    await vi.waitFor(() => expect(dialog()?.querySelector('.note-name')).toBeNull());
+    await vi.waitFor(() => expect(dialog()?.querySelector('textarea')?.value).toBe('First fact\n\nSecond fact'));
+    expect((await api.getProjectMemory(PROJECT_FIXTURE_ID, 'MEMORY.md')).content).toBe('First fact');
+    button(dialog()!, 'Save').click();
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect((await api.getProject(PROJECT_FIXTURE_ID)).memory.filter((entry) => /^memory/i.test(entry.file)).length).toBe(1);
+  });
+
   it('says that the project did not load, and tries again', async () => {
     const load = vi.fn().mockRejectedValue(new Error('offline'));
     scripted.getProject = load;
