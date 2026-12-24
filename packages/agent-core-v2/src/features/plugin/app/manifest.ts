@@ -741,6 +741,19 @@ async function readExtensionManifest(input: {
   if (!marketplacesRes.ok || !validateUniqueIds('marketplaces', marketplacesRes.value, diagnostics)) {
     return undefined;
   }
+  if (marketplacesRes.value !== undefined && entryResolved === undefined) {
+    for (const marketplace of marketplacesRes.value) {
+      if (marketplace.page === undefined) continue;
+      const matchedPage = pagesRes.value?.find((page) => page.id === marketplace.page);
+      if (matchedPage === undefined || matchedPage.url === undefined) {
+        diagnostics.push({
+          severity: 'error',
+          message: `Marketplace "${marketplace.id}" references page "${marketplace.page}", which requires either "main" or a matching entry in "pages" with a "url"`,
+        });
+        return undefined;
+      }
+    }
+  }
 
   const settingsRes = parseTopLevelField<readonly PluginUiSetting[]>(
     raw,

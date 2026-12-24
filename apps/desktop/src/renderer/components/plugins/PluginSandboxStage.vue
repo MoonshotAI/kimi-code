@@ -5,12 +5,14 @@ import {
   reportPluginSandboxCrash,
   setActivePluginHostTarget,
   useUiPlugins,
+  type UiPluginHostViewKind,
 } from '../../client/plugins';
 
 const props = defineProps<{
   pageHostSlotEl: HTMLElement | null;
   panelHostSlotEl: HTMLElement | null;
-  activeHostView: { pluginId: string; viewKind: 'page' | 'panel'; viewId: string } | null;
+  marketplaceHostSlotEl?: HTMLElement | null;
+  activeHostView: { pluginId: string; viewKind: UiPluginHostViewKind; viewId: string } | null;
   occluded?: boolean;
   layoutMoving?: boolean;
   layoutSyncKey?: string;
@@ -29,6 +31,14 @@ const targetSlotEl = computed<HTMLElement | null>(() => {
       props.pageHostSlotEl ??
       (typeof document !== 'undefined'
         ? document.querySelector<HTMLElement>('.ppv-host-slot')
+        : null)
+    );
+  }
+  if (props.activeHostView.viewKind === 'marketplacePage') {
+    return (
+      props.marketplaceHostSlotEl ??
+      (typeof document !== 'undefined'
+        ? document.querySelector<HTMLElement>('.ext-custom-marketplace-slot')
         : null)
     );
   }

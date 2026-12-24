@@ -124,7 +124,7 @@ Kimi Code never executes plugin JavaScript directly inside the host `kap-server`
 
 1. **Tier 1 — Pure Web Sandbox Persistent Background (`"main"` eager background wake-up, no Node.js APIs)**:
    - `"main": "./dist/index.js"` runs inside an isolated opaque-origin `<iframe sandbox="allow-scripts">` browser environment with the `ctx.*` SDK (`ctx.fs` is physically confined to `~/.kimi-code/plugin-data/<plugin-id>/`; there is **no** `node:fs`, `child_process`, or Node.js built-in module access in `dist/index.js`).
-   - **Automatic background boot without opening UI**: As soon as a plugin declares and the user approves **any** of `"tools:register"`, `"hooks:register"`, `"commands:register"`, or `"mentions:register"` in `permissions.scopes`, the client automatically boots the hidden background sandbox on startup and runs `activate(ctx)` — the user does **not** need to open any plugin page or panel first.
+   - **Automatic background boot without opening UI**: As soon as a plugin declares and the user approves **any** of `"tools:register"`, `"hooks:register"`, `"commands:register"`, or `"mentions:register"` in `permissions.scopes` — or declares top-level `"marketplaces"` together with `"main"` and an approved `"plugins:manage"` scope — the client automatically boots the hidden background sandbox on startup and runs `activate(ctx)` — the user does **not** need to open any plugin page or panel first.
 
 2. **Tier 2 — Managed Local Node.js Persistent Background Process (`mcpServers` `stdio` mode + `ctx.mcp.callTool`)**:
    - Declare a `stdio` MCP server at the top level of `kimi.plugin.json`:
@@ -172,17 +172,17 @@ Kimi Code never executes plugin JavaScript directly inside the host `kap-server`
   - `"hooks:register"`: Subscribe to lifecycle hooks (`ctx.hooks.on`).
   - `"commands:register"`: Register runtime slash commands (`ctx.commands.register`).
   - `"mentions:register"`: Register `@` mention data sources (`ctx.composer.registerMention`).
-  - `"plugins:manage"`: Query installed plugins, listen for changes, open details, reload, or trigger guarded `.zip` / directory installation (`ctx.plugins`).
-- **`marketplaces`** (optional, requires `"plugins:manage"`): Add team plugin sources to the host **Extensions > Marketplace** tab instead of drawing your own catalog or installed list. Each item is `{ "id", "title", "url" }`; `url` is an `http://` or `https://` JSON index without credentials:
+  - `"plugins:manage"`: Query installed plugins, listen for changes, open details, reload, export sanitized `.zip` plugin packages, register custom marketplace tab views, or trigger guarded `.zip` / directory installation (`ctx.plugins`, `ctx.ui.registerMarketplacePage`).
+- **`marketplaces`** (optional, requires `"plugins:manage"`): Add team plugin sources as top-level tabs inside **Extensions** (alongside **Marketplace** and **Installed**). Each item is `{ "id", "title", "url", "page"? }`; `url` is an `http://` or `https://` JSON index without credentials:
 
   ```json
   "marketplaces": [
-    { "id": "team-catalog", "title": "Team Marketplace", "url": "https://catalog.example.com/marketplace.json" }
+    { "id": "team-catalog", "title": "Team Hub", "url": "https://catalog.example.com/marketplace.json" }
   ],
   "permissions": { "scopes": ["plugins:manage"] }
   ```
 
-  The host fetches each index only while the plugin is enabled and the user has approved `"plugins:manage"`. The index is `{ "plugins": [...] }`, `{ "entries": [...] }`, or a top-level array; each item needs `id` (or legacy `name`), a remote install source (`zipUrl`, `installSource`, or `source`; `./relative.zip` paths resolve against the index URL), and optionally `name` (or `displayName`), `description`, `version`, `maintainers` (such as `["alice"]`), `iconUrl`, `homepage`, and `locale.<tag>.name` (or `locale.<tag>.displayName`). Local paths, `file://`, UNC paths, and URLs with credentials are dropped. Each source becomes a category pill next to **All**, **Official**, and **Curated**; installed items show the native installed mark, and a higher remote SemVer shows **Update**. `plugin_validate` reports an error when `marketplaces` is declared without `"plugins:manage"`.
+  The host fetches each index only while the plugin is enabled and the user has approved `"plugins:manage"`. The index is `{ "plugins": [...] }`, `{ "entries": [...] }`, or a top-level array; each item needs `id` (or legacy `name`), a remote install source (`zipUrl`, `installSource`, or `source`; `./relative.zip` paths resolve against the index URL), and optionally `name` (or `displayName`), `description`, `version`, `maintainers` (such as `["alice"]` or `[{ "name": "alice", "avatar": "https://..." }]`), `iconUrl`, `homepage`, `shareUrl`, and `locale.<tag>.name` (or `locale.<tag>.displayName`). Local paths, `file://`, UNC paths, and URLs with credentials are dropped. Keeping `url` lets **Extensions > Installed** automatically backfill remote icons, maintainers, SemVer **Update** badges, and share links. By default, switching to the `<Team Hub>` top-level tab renders the native `PluginMarketplace` list; to progressively replace that tab's body with a custom sandbox UI (for batch updates, one-click local package contribution, or custom filters) without adding a duplicate left-rail icon or breaking older strict manifest parsers, call `ctx.ui.registerMarketplacePage('team-catalog', { mount(el) { ... } })` in `activate(ctx)` (or optionally bind `"page": "<pageId>"` on the marketplace entry, which hides `<pageId>` from the left sidebar rail). `plugin_validate` reports an error when `marketplaces` is declared without `"plugins:manage"`.
 - **Secrets & Diagnostics**:
   - Declare `"type": "secret"` in top-level `settings`; values are encrypted in `ui-secrets.json`, resolved in memory via `await ctx.settings.get()`, and destroyed automatically on uninstall.
   - All sandbox runtime errors, crashes, blocked network calls, and denied permission checks are appended automatically to `~/.kimi-code/plugin-data/<plugin-id>/diagnostics.log`.
@@ -281,6 +281,8 @@ All three UI locations (`pages`, `panels`, `sessionCards`) share **one unified m
   - **Zero `iframe` overhead when collapsed**: Collapsed cards mount **0** `iframe` elements; the transparent borderless sandbox `iframe` mounts lazily only when expanded.
   - **`ResizeObserver` auto-fit capped at `260px`**: The sandbox automatically measures `el` via `ResizeObserver` and resizes the host `iframe` seamlessly (`Math.min(contentHeight, 260)`), hiding internal scrollbars below `260px` to prevent double scrollbars.
   - **`card.setSummary(text, tone?)`**: Updates the host header's right-aligned summary text and `6px` status dot (`"neutral" | "info" | "success" | "warning" | "danger"`).
+- **Position ④ Custom Marketplace Top-Level Tab View (Progressive Enhancement)**:
+  `ctx.ui.registerMarketplacePage(marketplaceId, { mount(el) { ...; return cleanup; } })` (or `{ id: marketplaceId, mount, url?, html? }`, requires an approved `"plugins:manage"` scope and a matching `id` in the plugin's own `manifest.marketplaces`). Replaces the default catalog grid inside **Extensions > `<Marketplace Title>`** while keeping the native top tab bar, refresh button, and `url`-backed icon/update metadata on **Installed**, without adding a duplicate icon to the left sidebar rail.
 - **User-Triggered Single-File Picker (Zero Permanent File Permission)**:
   `const picked = await ctx.ui.pickFile({ accept: '.json,.md' })` -> `{ name, size, type, text, bytes } | null`.
 - **Two Unified Storage Objects (`scope?: "global" | "workspace"`, default `"global"`)**:
@@ -316,7 +318,9 @@ All three UI locations (`pages`, `panels`, `sessionCards`) share **one unified m
   - `ctx.env.get()` / `ctx.env.onChange(cb)`, `ctx.onDeepLink(cb)`, `ctx.openExternal(url)`, `ctx.clipboard.{readText, writeText}`.
   - `ctx.settings.{get, set, onChange}`, `ctx.permissions.contains(query)`.
   - `ctx.tools.register({ name, description, parameters, title?(args), execute(args, context) })`, `ctx.hooks.on`, `ctx.commands.register`, `ctx.composer.{registerMention, insertReference}`, `ctx.mcp.callTool`.
-  - `ctx.plugins.{list, onChange, install, reload, openDetails}` (requires `"plugins:manage"`, forces the native 360px host permission confirmation dialog on every install/upgrade).
+  - `ctx.plugins.{list, onChange, install, reload, openDetails, exportPackage}` (requires `"plugins:manage"`):
+    - `ctx.plugins.install({ source })`: Prompts with the native host confirmation dialog on first-time installs, upgrades that request new permissions / `local-process` trust / added MCP servers or hooks, or upgrades that overwrite `locallyModified: true` (or ahead local versions); already-installed plugins with zero new permissions and no local divergence upgrade smoothly in place without a redundant confirmation modal.
+    - `ctx.plugins.exportPackage(pluginId)` (or `{ pluginId }`): Packages the target installed plugin's code root into a sanitized `.zip` archive (`{ pluginId, version, fileName, zipBase64, sizeBytes }`, `20 MB` cap), automatically excluding `.git`, `node_modules`, `.DS_Store`, `.env` / `.env.*` (keeping `.env.example`), and out-of-root symlinks while never reading `~/.kimi-code/plugin-data/<id>` or `ui-secrets.json`.
 - **Create & Update Dual Workflows in `Plugin Dev` Mode**:
   When **Plugin Dev** mode is active (via the composer `+` menu or `/plugin-dev`), four dedicated host tools are mounted on demand:
   1. `plugin_scaffold`: Generate a zero-comment, flat-manifest, minimalist `.kc-*` extension skeleton.

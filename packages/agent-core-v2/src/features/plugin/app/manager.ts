@@ -26,6 +26,7 @@ import {
   extractZip,
   hasZipMagicBytes,
   looksLikeHtmlPayload,
+  packPluginDirectoryToZip,
 } from './archive';
 import { PluginAvailabilityStore } from './availability';
 import { loadPluginCommand } from './commands';
@@ -46,6 +47,7 @@ import {
 import { readInstalled, writeInstalled, type InstalledRecord } from './store';
 import { discoverSubdirectoryPlugins } from './subpath';
 import {
+  type ExportedPluginPackage,
   type PluginAgentRoot,
   normalizePluginId,
   type EnabledPluginSessionStart,
@@ -928,6 +930,23 @@ export class PluginManager {
   info(id: string, locale?: string): PluginInfo | undefined {
     const record = this.get(id);
     return record === undefined ? undefined : recordToInfo(record, locale);
+  }
+
+  async exportPackage(id: string): Promise<ExportedPluginPackage> {
+    const record = this.get(id);
+    if (record === undefined) {
+      throw pluginNotFound(normalizePluginId(id));
+    }
+    const zipBuffer = await packPluginDirectoryToZip(record.root);
+    const version = record.manifest?.version ?? '0.0.0';
+    const safeVersion = version.replace(/[^A-Za-z0-9._+-]/g, '_') || '0.0.0';
+    return {
+      pluginId: record.id,
+      version,
+      fileName: `${record.id}-${safeVersion}.zip`,
+      zipBase64: zipBuffer.toString('base64'),
+      sizeBytes: zipBuffer.byteLength,
+    };
   }
 
   async inspect(

@@ -3,7 +3,13 @@ import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, Spinner, Tooltip } from '../../ui';
 import type { AppSkillEntry } from '../../core/api';
-import { isMacosDesktop } from '../../core/lib';
+import { doesPluginHavePendingApproval, isMacosDesktop } from '../../core/lib';
+import {
+  reloadPluginSandbox,
+  requestPluginPermissionApproval,
+  useUiPlugins,
+  type UiPluginMarketplacePageEntry,
+} from '../../client/plugins';
 import {
   mcpEntryKey,
   useMcpEntries,
@@ -51,11 +57,15 @@ import AddPluginDialog from './AddPluginDialog.vue';
 import InstalledPlugins from './InstalledPlugins.vue';
 import PluginDetails from './PluginDetails.vue';
 import PluginMarketplace from './PluginMarketplace.vue';
+import PluginSandboxStatusGate from './PluginSandboxStatusGate.vue';
 import WebBridgeGuideDialog from './WebBridgeGuideDialog.vue';
 import SkillDetailsView from './skills/SkillDetailsView.vue';
 import SkillsPanel from './skills/SkillsPanel.vue';
 
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
+const emit = defineEmits<{
+  marketplaceSlotChange: [el: HTMLElement | null];
+}>();
 
 const { t, locale } = useI18n();
 const active = toRef(props, 'active');
@@ -162,6 +172,90 @@ const activeCustomMarketplaceGroup = computed(() =>
     ? customMarketplaceGroups.value.find((group) => group.key === topTab.value)
     : undefined,
 );
+
+const {
+  marketplacePages,
+  pluginCrashErrors,
+  pendingRuntimePermissionRequest,
+  dismissPluginCrashError,
+} = useUiPlugins();
+
+const customMarketplaceSlotEl = ref<HTMLElement | null>(null);
+const customMarketplaceApprovalPending = ref(false);
+
+const activeCustomMarketplacePage = computed<UiPluginMarketplacePageEntry | undefined>(() => {
+  const group = activeCustomMarketplaceGroup.value;
+  if (!group) return undefined;
+  return marketplacePages.value.find(
+    (entry) => entry.pluginId === group.pluginId && entry.marketplaceId === group.id,
+  );
+});
+
+const activeCustomMarketplaceOwnerPlugin = computed(() => {
+  const group = activeCustomMarketplaceGroup.value;
+  if (!group) return undefined;
+  return state.installed.find((plugin) => plugin.id === group.pluginId);
+});
+
+const hasCustomMarketplacePage = computed(() => activeCustomMarketplacePage.value !== undefined);
+
+const customMarketplaceNeedsApproval = computed(() => {
+  const page = activeCustomMarketplacePage.value;
+  if (!page) return false;
+  if (page.needsPermissionApproval) return true;
+  const owner = activeCustomMarketplaceOwnerPlugin.value;
+  return owner !== undefined && doesPluginHavePendingApproval(owner);
+});
+
+const isCustomMarketplacePermissionDialogOpen = computed(() => {
+  const pid = activeCustomMarketplacePage.value?.pluginId;
+  if (!pid) return false;
+  return (
+    customMarketplaceApprovalPending.value ||
+    pendingRuntimePermissionRequest.value?.pluginId === pid
+  );
+});
+
+const customMarketplaceReloadBusy = computed(() => {
+  const pid = activeCustomMarketplacePage.value?.pluginId;
+  if (!pid) return false;
+  const reloadKey =
+    typeof plugins.busyKey === 'function' ? plugins.busyKey(pid, 'reload') : `${pid}:reload`;
+  return state.busy[reloadKey] === true;
+});
+
+const customMarketplaceCrashMessage = computed<string | null>(() => {
+  const pid = activeCustomMarketplacePage.value?.pluginId;
+  if (!pid || customMarketplaceNeedsApproval.value) return null;
+  return pluginCrashErrors[pid] ?? null;
+});
+
+async function onApproveCustomMarketplacePermissions(): Promise<void> {
+  const pid = activeCustomMarketplacePage.value?.pluginId;
+  if (!pid || customMarketplaceApprovalPending.value) return;
+  customMarketplaceApprovalPending.value = true;
+  try {
+    await requestPluginPermissionApproval(pid);
+  } finally {
+    customMarketplaceApprovalPending.value = false;
+  }
+}
+
+async function onReloadCustomMarketplacePlugin(): Promise<void> {
+  const pid = activeCustomMarketplacePage.value?.pluginId;
+  if (!pid || customMarketplaceReloadBusy.value) return;
+  await reloadPluginSandbox(pid);
+}
+
+function onDismissCustomMarketplaceCrash(): void {
+  const pid = activeCustomMarketplacePage.value?.pluginId;
+  if (!pid) return;
+  if (typeof dismissPluginCrashError === 'function') {
+    dismissPluginCrashError(pid);
+  } else {
+    delete pluginCrashErrors[pid];
+  }
+}
 
 const selectedSkillKey = ref<string | null>(null);
 const selectedSkill = computed(() =>
@@ -319,6 +413,74 @@ const {
   onOpenPluginById: openPluginById,
 });
 
+const showCustomMarketplacePage = computed(
+  () =>
+    isCustomMarketplaceTab(topTab.value) &&
+    hasCustomMarketplacePage.value &&
+    selectedRow.value === undefined &&
+    selectedSkill.value === undefined,
+);
+
+const headerRefreshing = computed(
+  () => refreshing.value || (showCustomMarketplacePage.value && customMarketplaceReloadBusy.value),
+);
+
+async function onHeaderRefresh(): Promise<void> {
+  const customPage = showCustomMarketplacePage.value ? activeCustomMarketplacePage.value : undefined;
+  if (!customPage) {
+    await onRefresh();
+    return;
+  }
+  if (headerRefreshing.value) return;
+  await Promise.all([
+    plugins
+      .refresh(true)
+      .then(() => refreshAuthorizations())
+      .catch(() => {}),
+    reloadPluginSandbox(customPage.pluginId).catch(() => false),
+  ]);
+  showSuccessToast(t('plugins.refreshSucceeded'));
+}
+
+const activeMarketplaceHostView = computed<{
+  pluginId: string;
+  viewKind: 'marketplacePage';
+  viewId: string;
+} | null>(() => {
+  if (!active.value || !showCustomMarketplacePage.value || customMarketplaceNeedsApproval.value) {
+    return null;
+  }
+  const page = activeCustomMarketplacePage.value;
+  if (!page || !page.usesHostFrame) return null;
+  return {
+    pluginId: page.pluginId,
+    viewKind: 'marketplacePage',
+    viewId: page.marketplaceId,
+  };
+});
+
+const hasOpenDialog = computed(
+  () =>
+    addPluginOpen.value ||
+    mcpDialogOpen.value ||
+    webBridgeGuideOpen.value ||
+    skillDeleteTarget.value !== undefined,
+);
+
+watch(
+  customMarketplaceSlotEl,
+  (el) => {
+    emit('marketplaceSlotChange', el);
+  },
+  { immediate: true },
+);
+
+defineExpose({
+  customMarketplaceSlotEl,
+  activeMarketplaceHostView,
+  hasOpenDialog,
+});
+
 const showPluginListState = computed(() => topTab.value !== 'installed' || installedTab.value === 'plugins');
 const showScopeMenu = computed(() => installedTab.value === 'skills' || installedTab.value === 'mcp');
 const marketplaceCatalogUnavailable = computed(() =>
@@ -452,7 +614,13 @@ function onPluginInstalledInView(row: PluginViewModel): void {
       </div>
     </div>
 
-    <div v-else ref="pageRef" class="ext-body" :class="{ scrolling }" @scroll="onPageScroll">
+    <div
+      v-else
+      ref="pageRef"
+      class="ext-body"
+      :class="{ scrolling, 'ext-body--custom-marketplace': showCustomMarketplacePage }"
+      @scroll="onPageScroll"
+    >
       <div class="ext-fixed">
         <div class="ext-container ext-container--fixed">
           <div class="ext-header">
@@ -495,16 +663,16 @@ function onPluginInstalledInView(row: PluginViewModel): void {
                 class="ext-header__refresh"
                 size="sm"
                 :label="t('plugins.refresh')"
-                :disabled="refreshing"
-                @click="onRefresh"
+                :disabled="headerRefreshing"
+                @click="onHeaderRefresh"
               >
-                <Spinner v-if="refreshing" size="sm" />
+                <Spinner v-if="headerRefreshing" size="sm" />
                 <Icon v-else name="refresh" />
               </IconButton>
             </Tooltip>
           </div>
 
-          <div class="ext-toolbar">
+          <div v-if="!showCustomMarketplacePage" class="ext-toolbar">
             <SearchField
               v-model="activeDraft"
               :placeholder="searchPlaceholder"
@@ -569,7 +737,52 @@ function onPluginInstalledInView(row: PluginViewModel): void {
         </div>
       </div>
 
-      <div class="ext-scroll ext-scroll--list">
+      <div v-if="showCustomMarketplacePage" class="ext-custom-marketplace-body">
+        <PluginSandboxStatusGate
+          v-if="customMarketplaceCrashMessage"
+          mode="crash"
+          :crash-message="customMarketplaceCrashMessage"
+          :reload-busy="customMarketplaceReloadBusy"
+          test-id-prefix="custom-marketplace"
+          dismiss-test-id="custom-marketplace-crash-dismiss-btn"
+          @reload="onReloadCustomMarketplacePlugin"
+          @dismiss-crash="onDismissCustomMarketplaceCrash"
+        />
+
+        <PluginSandboxStatusGate
+          v-if="customMarketplaceNeedsApproval"
+          mode="permission"
+          :plugin-name="
+            activeCustomMarketplaceOwnerPlugin?.displayName ||
+            activeCustomMarketplacePage?.title ||
+            ''
+          "
+          :approval-pending="customMarketplaceApprovalPending"
+          :dialog-open="isCustomMarketplacePermissionDialogOpen"
+          test-id-prefix="custom-marketplace"
+          @approve="onApproveCustomMarketplacePermissions"
+        />
+
+        <iframe
+          v-else-if="activeCustomMarketplacePage && activeCustomMarketplacePage.resolvedUrl !== undefined"
+          :key="`${activeCustomMarketplacePage.key}:${activeCustomMarketplacePage.bootNonce}`"
+          class="ext-custom-marketplace-frame"
+          :src="activeCustomMarketplacePage.resolvedUrl"
+          :sandbox="activeCustomMarketplacePage.iframeSandbox"
+          :allow="activeCustomMarketplacePage.iframeAllow || undefined"
+          :title="activeCustomMarketplacePage.title"
+          data-testid="ext-custom-marketplace-iframe"
+        />
+
+        <div
+          v-show="!customMarketplaceNeedsApproval && activeCustomMarketplacePage?.usesHostFrame === true"
+          ref="customMarketplaceSlotEl"
+          class="ext-custom-marketplace-slot"
+          data-testid="ext-custom-marketplace-slot"
+        />
+      </div>
+
+      <div v-else class="ext-scroll ext-scroll--list">
         <div class="ext-container ext-container--list">
           <ListState
             v-if="showPluginListState"
@@ -778,8 +991,30 @@ function onPluginInstalledInView(row: PluginViewModel): void {
   padding-top: 0;
 }
 
-.ext-body--details {
+.ext-body--details,
+.ext-body--custom-marketplace {
   overflow: hidden;
+}
+
+.ext-custom-marketplace-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+}
+
+.ext-custom-marketplace-slot,
+.ext-custom-marketplace-frame {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: none;
+  display: block;
+  box-sizing: border-box;
 }
 
 .ext-details__fixed {

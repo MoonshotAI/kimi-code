@@ -23,6 +23,10 @@ import {
 } from '../../../src/renderer/client/composables';
 import { onToast } from '../../../src/renderer/client/client';
 import { setProductTracker } from '../../../src/renderer/client/contracts';
+import {
+  __resetUiPluginHostForTests,
+  registerUiPluginMetadata,
+} from '../../../src/renderer/client/plugins';
 
 const fakes = vi.hoisted(() => ({
   current: null as unknown as ReturnType<typeof usePlugins>,
@@ -311,6 +315,7 @@ beforeEach(() => {
 
 afterEach(() => {
   stopToastListener?.();
+  __resetUiPluginHostForTests();
   setProductTracker({ track: () => {} });
   app?.unmount();
   app = null;
@@ -4268,6 +4273,102 @@ describe('ExtensionsView', () => {
         el.textContent?.trim(),
       ),
     ).not.toContain('维护者');
+  });
+
+  it('renders the custom marketplace sandbox slot when a custom marketplace page is registered and keeps the default PluginMarketplace list for unregistered marketplaces', async () => {
+    const teamHubOwner = installed('team-hub', 'custom', {
+      displayName: 'Team Hub',
+      assetToken: 'token-team-hub',
+      ui: {
+        apiVersion: 1,
+        main: './dist/index.js',
+        entryPath: 'dist/index.js',
+        marketplaces: [
+          {
+            id: 'team-catalog',
+            title: 'Team Hub',
+            url: 'https://catalog.example.com/marketplace.json',
+            page: 'hub-view',
+          },
+          {
+            id: 'ops-catalog',
+            title: 'Ops Catalog',
+            url: 'https://catalog.example.com/ops.json',
+          },
+        ],
+        permissions: { scopes: ['plugins:manage'] },
+      },
+      uiGovernance: {
+        pluginId: 'team-hub',
+        trustLevel: 'sandbox',
+        localProcessTrusted: false,
+        declaredPermissions: { scopes: ['plugins:manage'] },
+        grantedPermissions: { scopes: ['plugins:manage'] },
+        pendingPermissions: {},
+        hasPendingPermissions: false,
+        disabledCapabilities: [],
+        effectivePermissions: { scopes: ['plugins:manage'] },
+        scopeMode: 'all',
+        enabledWorkspaceIds: [],
+        settingsSchema: [],
+        settings: {},
+        secretSetKeys: [],
+        dataDirBytes: 0,
+      },
+    });
+    rowData.push(
+      row('team-hub', {
+        installedPlugin: teamHubOwner,
+        displayName: 'Team Hub',
+      }),
+    );
+    customGroupData.push(
+      {
+        key: 'custom:team-hub:team-catalog',
+        id: 'team-catalog',
+        pluginId: 'team-hub',
+        title: 'Team Hub',
+        rows: [
+          row('sprint-board', {
+            displayName: 'Sprint Board',
+            shortDescription: 'Team sprint workflow',
+            customMarketplaceId: 'team-catalog',
+            customInstallSource: 'https://catalog.example.com/sprint-board-1.0.0.zip',
+          }),
+        ],
+      },
+      {
+        key: 'custom:team-hub:ops-catalog',
+        id: 'ops-catalog',
+        pluginId: 'team-hub',
+        title: 'Ops Catalog',
+        rows: [
+          row('release-guard', {
+            displayName: 'Release Guard',
+            shortDescription: 'Release gate checks',
+            customMarketplaceId: 'ops-catalog',
+            customInstallSource: 'https://catalog.example.com/release-guard-1.0.0.zip',
+          }),
+        ],
+      },
+    );
+
+    registerUiPluginMetadata(teamHubOwner);
+    await mountPanel();
+
+    clickButton('Team Hub');
+    await settle();
+
+    expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).not.toBeNull();
+    expect(host.querySelector('.ext-toolbar')).toBeNull();
+    expect(host.textContent).not.toContain('Sprint Board');
+
+    clickButton('Ops Catalog');
+    await settle();
+
+    expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).toBeNull();
+    expect(host.querySelector('.ext-toolbar')).not.toBeNull();
+    expect(host.textContent).toContain('Release Guard');
   });
 
 });

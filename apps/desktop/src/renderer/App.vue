@@ -8,7 +8,7 @@ import { showBrowserTab, openBrowserLinkTab } from './lib/browserTabVisibility';
 import { browserControlOutOfView, createBrowserLiveView } from './lib/browserLiveView';
 import { browserFaviconSignature, createBrowserFaviconSource } from './lib/browserFavicons';
 import { setBrowserSeeThroughCovered } from './lib/browserSeeThrough';
-import { commandArgumentText, commandPromptContent, composerSnapshotFromMetadata } from './client/lib';
+import { composerSnapshotFromMetadata } from './client/lib';
 import type { ComposerDocumentSnapshot } from './editor/model';
 import { BrowserFaviconSourceKey, BrowserLiveViewKey, BrowserReceiptReaderKey, ComposerBrowserReferenceHostKey, ComposerNativeMenuHostKey } from './features';
 import { registerBrowserOverlayMenu } from './lib/browserOverlayMenu';
@@ -56,7 +56,7 @@ import MobileAppShell from './components/mobile/MobileAppShell.vue';
 import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from './features';
-import { getDeviceApi, getDraftPromotion, promptAttachmentToTurnAttachment, turnFileContentFetcher } from './client/client';
+import { getDeviceApi, getDraftPromotion, turnFileContentFetcher } from './client/client';
 import { approvalsStore, sessionShellStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore, sessionListStore, configStore, modeStore, agentStatesStore } from './client/stores';
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from './client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from './core/contracts';
@@ -65,18 +65,17 @@ import {
   ensurePluginSandboxBooted,
   openPluginPage,
   parsePluginDebugQuery,
-  runPluginSlashCommand,
   startUiPluginHost,
   stopUiPluginHost,
   useUiPlugins,
+  type UiPluginHostViewKind,
 } from './client/plugins';
 import { getKimiWebApi } from './api';
-import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useModelProvider, useActiveSkills, useQueuedPrompts, usePromptPipeline, useChatGate, useSideChat, useGoalActions, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, usePendingInteractions, useMainConversation, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission } from './client/composables';
+import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useModelProvider, useActiveSkills, useQueuedPrompts, usePromptPipeline, useSendDrafts, useSendGates, usePromptSubmission, useComposerCommands, registerSendFlowHost, useSideChat, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, usePendingInteractions, useMainConversation, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission } from './client/composables';
 import { runComposerMenuEdit } from './editor/runtime';
 import { startMentionTooltip } from './editor/transcript';
-import type { AttachmentEntry } from './editor/features/attachment';
 import { sweepPendingQuotes, captureQuoteSource, PANEL_QUOTE_CONTAINER, type SelectionActionPayload } from './client/lib';
-import type { ColorScheme, FontScale, PromptAttachment, ChatGateVerdict } from './client/client';
+import type { ColorScheme, FontScale } from './client/client';
 import type { OpenMediaRequest, ToolMedia, TurnAttachment, WorkspaceView } from './types';
 import { usePageTitle } from './client/composables';
 import { useSidebarLayout } from './client/composables';
@@ -85,7 +84,7 @@ import { usePanelTabs } from './client/composables';
 import { panelApiKey, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type PluginTabPayload, type TermTabPayload, type TurnDiffTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from './client/panel';
 import { isRightPanelAction, panelLauncherItems } from './lib/panelLauncher';
 import { useIsMobile } from './client/composables';
-import { createAppViewportVarsWriter, openFileAttachment, restoreSendDraftAtOrigin } from './client/lib';
+import { createAppViewportVarsWriter, openFileAttachment } from './client/lib';
 import type { FilePreviewRequest, SwarmMember } from './core/client';
 import { collectTurnAttachmentImages } from './core/client';
 import ServerAuthDialog from './components/ServerAuthDialog.vue';
@@ -94,9 +93,7 @@ import { clearEmbeddedServerCredential } from './lib/embeddedServerAuth';
 import { pickWorkspaceDirectoryWithFallback } from './lib/nativeWorkspacePicker';
 import type { AppConfig, AppConfigPatch, OAuthRegion } from './api/types';
 import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from './core/lib';
-import { stripSkillPrefix, skillCommandArgs } from './core/lib';
 import { isAllowedRemotePluginInstallSource, parsePluginInstallQuery, stripPluginInstallQuery } from './core/lib';
-import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from './core/lib';
 import { useSessionMentions, useAppearance } from './core/composables';
 import { sessionDisplayStatus, type SessionDisplayStatus } from './core/lib';
 import { Icon, IconButton, inAppMenuOpen, inAppTooltipOpen, StatusDot } from './ui';
@@ -139,7 +136,7 @@ import { createWorkspaceOpenIn } from './lib/workspaceOpenIn';
 import { OpenInServiceKey } from './client/contracts';
 import { track } from './lib/track';
 import { watchStartupMilestones } from './lib/startupMilestones';
-import { openUpgrade, resolveUpgradeRegion, setUpgradeRegionProbe } from './core/lib';
+import { resolveUpgradeRegion, setUpgradeRegionProbe } from './core/lib';
 import { setSessionIntent } from './lib/session-intent';
 import type { SessionCreatedSource } from '../shared/track-events';
 import { isAppActionId, type AppActionId } from '../shared/action-ids';
@@ -185,26 +182,21 @@ const { sessionLoading, mainView } = storeToRefs(sessionShellStore());
 const { running: agentRunningOf } = agentStatesStore();
 const { thinking } = storeToRefs(modeStore());
 const { queued } = useQueuedPrompts();
-const { planMode, planArmed, swarmMode, goalMode, towerMode, togglePlanMode, toggleGoalMode, toggleSwarmMode, setSwarmMode, setTowerMode, toggleTowerMode } = useSessionModes();
+const { planMode, planArmed, swarmMode, goalMode, towerMode, togglePlanMode, toggleGoalMode, toggleSwarmMode, toggleTowerMode } = useSessionModes();
 const { setPermission } = useSessionPermission();
 const {
   createPromptEnvelope,
   startSessionAndSendPrompt,
-  startSessionAndActivateSkill,
   startSessionAndOpenSideChat,
   sendPrompt,
-  wouldEnqueuePrompt,
-  wouldSteerPrompt,
   steerPrompt,
-  steerQueued,
   abortCurrentPrompt,
-  continueSession,
-  activateSkill,
-  sendTowerPrompt,
 } = usePromptPipeline();
-const { ensureChatReady, sendFailureVerdict, dismissSendFailureVerdict } = useChatGate();
+const sendDrafts = useSendDrafts();
+const { watchSendFailures } = useSendGates();
+const { submit, steer, steerQueuedPrompt, continueActiveSession } = usePromptSubmission();
+const { runCommand } = useComposerCommands();
 const { closeSideChat, sideChatTargetsOfSession, restoreSideChatTarget, openSideChatOn } = useSideChat();
-const { createGoal, controlGoal } = useGoalActions();
 const { selectModel, setThinking } = useModelSwitching();
 const { getUsage } = useManagedAccount();
 const { startOAuthLogin, pollOAuthLogin, cancelOAuthLogin, getOAuthRegion } = useModelProvider();
@@ -219,10 +211,10 @@ const { pushWarning } = warningsStore();
 const { flatSessions, flatSessionsHasMore, loadMoreFlatSessions } = useSidebarSessionLists();
 const { flatSessionsLoadingMore } = storeToRefs(sessionListStore());
 const { renameSession, regenerateSessionTitle, loadMoreSessions } = sessionListStore();
-const { archiveSessionWithToast, deleteSessionWithToast, showActionToast, exportSessionWithToast } = useSessionToasts();
+const { archiveSessionWithToast, deleteSessionWithToast, showActionToast } = useSessionToasts();
 const { ensureFlatSessions } = useFlatSessions();
 const { unreadBySession } = storeToRefs(sessionViewsStore());
-const { forkSession, reloadSession, compact, undo } = useSessionActions();
+const { forkSession, undo } = useSessionActions();
 const {
   activeWorkspaceId,
   visibleWorkspace,
@@ -630,9 +622,12 @@ const MENU_ACTION_TO_SHORTCUT: Record<string, AppActionId> = {
 const sidebarRef = ref<InstanceType<typeof Sidebar> | null>(null);
 const settingsDialogRef = ref<InstanceType<typeof SettingsDialog> | null>(null);
 const pluginPageViewRef = ref<InstanceType<typeof PluginPageView> | null>(null);
+const extensionsViewRef = ref<InstanceType<typeof ExtensionsView> | null>(null);
+const extensionsMarketplaceSlotEl = ref<HTMLElement | null>(null);
 const {
   pages: registeredPluginPages,
   panels: registeredPluginPanels,
+  pendingRuntimePermissionRequest,
   activePluginPageKey,
   closePluginPage,
 } = useUiPlugins();
@@ -1498,7 +1493,7 @@ watch(
 
 const activePluginHostView = computed<{
   pluginId: string;
-  viewKind: 'page' | 'panel';
+  viewKind: UiPluginHostViewKind;
   viewId: string;
 } | null>(() => {
   if (activePluginPageKey.value !== null) {
@@ -1509,6 +1504,9 @@ const activePluginHostView = computed<{
       return { pluginId: page.pluginId, viewKind: 'page', viewId: page.id };
     }
     return null;
+  }
+  if (mainView.value === 'extensions') {
+    return extensionsViewRef.value?.activeMarketplaceHostView ?? null;
   }
   if (!panel.panelVisible.value || mainView.value !== 'chat') {
     return null;
@@ -1789,17 +1787,16 @@ const {
   handleLoginSuccess,
 } = useAppDialogs({
   restorePendingComposer: (pending, sessionId) => {
-    restoreDraftAtOrigin(
-      sessionId,
-      pending.prompt.text,
-      pending.prompt.attachments,
-      pending.restoreText,
-      pending.restoreEntries,
-      pending.prompt.snapshot,
-    );
+    sendDrafts.restoreAtOrigin(sessionId, {
+      text: pending.prompt.text,
+      attachments: pending.prompt.attachments,
+      restoreText: pending.restoreText,
+      restoreEntries: pending.restoreEntries,
+      snapshot: pending.prompt.snapshot,
+    });
   },
   beforePendingPromptSend: (pending) => {
-    conversationPaneRef.value?.clearComposerAfterDispatch(pending.prompt.snapshot);
+    sendDrafts.clearAfterDispatch(pending.prompt.snapshot);
   },
   onWorkspaceAdded: () => {
     track('workspace_added', { workspace_count: workspacesView.value.length });
@@ -1863,15 +1860,6 @@ watch(showSettings, (open) => {
   if (!open) settingsShortcutAction.value = undefined;
 });
 
-type SubmitPayload = {
-  text: string;
-  attachments: PromptAttachment[];
-  restoreText?: string;
-  editText?: string;
-  restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot;
-  skills?: { name: string; path?: string }[];
-  forceQueue?: boolean;
-};
 const forcedUpgradeVisible = ref(false);
 const forcedUpgradeDialogRef = ref<InstanceType<typeof ForcedUpgradeDialog> | null>(null);
 const globalFeedbackTarget = ref<GlobalFeedbackTarget | null>(null);
@@ -2234,19 +2222,6 @@ async function handleInterrupt(): Promise<void> {
   await abortCurrentPrompt();
 }
 
-async function handleContinue(): Promise<void> {
-  const gateSid = activeSessionId.value;
-  if (!gateSid) return;
-  const verdict = await ensureChatReady();
-  if (verdict !== 'ok') {
-    if (verdict !== 'server-auth-required') await actOnGateVerdict(verdict);
-    return;
-  }
-  if (activeSessionId.value !== gateSid) return;
-  ++sendGeneration;
-  await continueSession(gateSid);
-}
-
 const pendingQuoteInserts = ref<Array<{ quote: string; comment?: string; source?: string; sessionId: string | undefined }>>([]);
 watch(
   () => [activeSessionId.value, conversationPaneRef.value?.hasInsertableComposer() ?? false] as const,
@@ -2388,89 +2363,6 @@ watch(
   },
 );
 
-function toEditableAttachments(atts: PromptAttachment[]): TurnAttachment[] {
-  const api = getKimiWebApi();
-  return atts.map((a) => promptAttachmentToTurnAttachment(api, a));
-}
-
-async function actOnGateVerdict(verdict: ChatGateVerdict, restore?: () => void, targetSid?: string): Promise<void> {
-  if (verdict === 'ok') return;
-  const copy =
-    verdict === 'login'
-      ? { title: t('login.requiredTitle'), message: t('login.requiredMessage'), confirmLabel: t('login.goToLogin') }
-      : verdict === 'upgrade'
-        ? { title: t('login.upgradeRequiredTitle'), message: t('login.upgradeRequiredMessage'), confirmLabel: t('login.upgradeNow') }
-        : verdict === 'pick-model'
-          ? { title: t('login.pickModelTitle'), message: t('login.pickModelMessage'), confirmLabel: t('login.pickModelAction') }
-          : {
-              title: t('login.configureModelsTitle'),
-              message: signedIn.value ? t('login.configureModelsMessage') : t('login.configureModelsGenericMessage'),
-              confirmLabel: t('login.configureModelsAction'),
-            };
-  const confirmed = await confirm({ ...copy, variant: 'primary' });
-  restore?.();
-  if (!confirmed) return;
-  if (verdict === 'login') openLogin();
-  else if (verdict === 'upgrade') openUpgrade();
-  else if (verdict === 'pick-model') void openModelPicker(targetSid);
-  else openProviderSettings();
-}
-
-watch([sendFailureVerdict, isConfirmOpen], ([payload, confirmOpen]) => {
-  if (payload === null || payload.verdict === 'ok') return;
-  if (confirmOpen) return;
-  dismissSendFailureVerdict();
-  void actOnGateVerdict(payload.verdict, undefined, payload.sessionId);
-});
-
-async function passAuthGate(text: string, attachments: PromptAttachment[], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot, preserveDraft = false): Promise<boolean> {
-  const originSid = activeSessionId.value ?? undefined;
-  const verdict = await ensureChatReady();
-  if (verdict === 'ok') return true;
-  if (verdict === 'server-auth-required') {
-    if (!preserveDraft) restoreDraftAtOrigin(originSid, text, attachments, restoreText, restoreEntries, snapshot);
-    return false;
-  }
-  await actOnGateVerdict(
-    verdict,
-    preserveDraft ? undefined : () => restoreDraftAtOrigin(originSid, text, attachments, restoreText, restoreEntries, snapshot),
-  );
-  return false;
-}
-
-async function passWorkspaceGateForCommand(text: string, attachments: PromptAttachment[] = [], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot, preserveDraft = false): Promise<boolean> {
-  if (activeSessionId.value || activeWorkspaceId.value) return true;
-  const pick = await confirm({
-    title: t('workspace.requiredTitle'),
-    message: t('workspace.requiredMessage'),
-    confirmLabel: t('conversation.addWorkspace'),
-    variant: 'primary',
-  });
-  if (!preserveDraft) {
-    conversationPaneRef.value?.loadComposerForEdit(restoreText ?? text, toEditableAttachments(attachments), restoreEntries, snapshot);
-  }
-  if (pick) requestWorkspaceDialog();
-  return false;
-}
-
-async function passCommandGates(text: string, attachments: PromptAttachment[] = [], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot, preserveDraft = false): Promise<boolean> {
-  const originSid = activeSessionId.value;
-  const originWsId = activeWorkspaceId.value;
-  if (!(await passAuthGate(text, attachments, restoreText, restoreEntries, snapshot, preserveDraft))) return false;
-  if (!(await passWorkspaceGateForCommand(text, attachments, restoreText, restoreEntries, snapshot, preserveDraft))) return false;
-  if (activeSessionId.value !== originSid || activeWorkspaceId.value !== originWsId) {
-    if (!preserveDraft) restoreDraftAtOrigin(originSid ?? undefined, text, attachments, restoreText, restoreEntries, snapshot);
-    return false;
-  }
-  if (!useWorkspaceTrust().gateSubmitForTrust()) {
-    if (!preserveDraft) restoreDraftAtOrigin(originSid ?? undefined, text, attachments, restoreText, restoreEntries, snapshot);
-    return false;
-  }
-  return true;
-}
-
-let sendGeneration = 0;
-
 // `/tower` UI entries show only while the DAEMON reports the experimental
 // flag on (GET /meta — the daemon already resolved its env/config into this;
 // there is no client-side config fallback). Anything still attempted (typed
@@ -2484,333 +2376,26 @@ function onToggleTower(): void {
   void toggleTowerMode();
 }
 
-function enableSwarmMode(): void {
-  if (!swarmMode.value) toggleSwarmMode();
-}
-
-async function handleCommand(payload: { cmd: string; attachments: PromptAttachment[]; restoreText?: string; skillName?: string; skillPath?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; editText?: string; delivery?: 'steer' | 'queue'; preserveDraft?: boolean }): Promise<void> {
-  const { cmd, attachments, restoreText, restoreEntries, snapshot, preserveDraft } = payload;
-  if (cmd === '/feedback' && payload.skillName === undefined) {
-    openGlobalFeedback('command');
-    return;
-  }
-  if (payload.skillName === undefined && (await runPluginSlashCommand(cmd))) {
-    return;
-  }
-  if (cmd === '/compact' || cmd.startsWith('/compact ')) {
-    if (!(await passCommandGates(cmd, [], restoreText, restoreEntries, snapshot, preserveDraft))) return;
-    const result = compact(commandArgumentText(cmd, snapshot) || undefined);
-    if (result === undefined) {
-      if (!preserveDraft) {
-        conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
-      }
-      pushWarning({ severity: 'warning', title: t('commands.compact.requiresSession') });
-      return;
-    }
-    if (result === 'duplicate' || result === 'compacting') {
-      if (!preserveDraft) {
-        conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
-      }
-      pushWarning({
-        severity: 'warning',
-        title: t(result === 'duplicate' ? 'commands.compactQueue.alreadyQueued' : 'commands.compactQueue.compacting'),
-      });
-    }
-    return;
-  }
-  if (cmd === '/swarm' || cmd.startsWith('/swarm ')) {
-    const arg = cmd.slice('/swarm'.length).trim();
-    if (arg === 'on') enableSwarmMode();
-    else if (arg === 'off') setSwarmMode(false);
-    else if (arg) {
-      const originSid = activeSessionId.value;
-      if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot))) return;
-      enableSwarmMode();
-      const prompt = createPromptEnvelope(commandPromptContent(cmd, attachments, snapshot));
-      if (payload.delivery === 'steer') {
-        const generation = ++sendGeneration;
-        const outcome = await steerPrompt(prompt, payload.editText, originSid ?? undefined);
-        if (outcome === 'rejected' || outcome === 'stopped') restoreDraftAfterUnsentPrompt(generation, originSid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
-        return;
-      }
-      const forceQueue = payload.delivery === 'queue';
-      const generation =
-        forceQueue || (wouldEnqueuePrompt() && !wouldSteerPrompt())
-          ? sendGeneration
-          : ++sendGeneration;
-      const sid = activeSessionId.value;
-      const outcome = await sendPrompt(
-        prompt,
-        payload.editText,
-        forceQueue ? { recoverConflicts: true, forceQueue: true } : undefined,
-      );
-      if (outcome === 'rejected' || outcome === 'stopped') restoreDraftAfterUnsentPrompt(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
-    }
-    else void toggleSwarmMode();
-    return;
-  }
-  if (cmd === '/tower' || cmd.startsWith('/tower ')) {
-    const arg = cmd.slice('/tower'.length).trim();
-    if (arg === 'on') {
-      void setTowerMode(true);
-    } else if (arg === 'off') {
-      void setTowerMode(false);
-    } else if (arg === '') {
-      void toggleTowerMode();
-    } else if (arg === 'status') {
-      if (!(await passCommandGates(cmd, [], restoreText, restoreEntries, snapshot))) return;
-      ++sendGeneration;
-      void sendTowerPrompt(TOWER_STATUS_PROMPT);
-    } else if (arg === 'teardown') {
-      if (!(await passCommandGates(cmd, [], restoreText, restoreEntries, snapshot))) return;
-      ++sendGeneration;
-      void sendTowerPrompt(TOWER_TEARDOWN_PROMPT);
-    } else {
-      void setTowerMode(true, commandArgumentText(cmd, snapshot));
-    }
-    return;
-  }
-  if (cmd === '/goal' || cmd.startsWith('/goal ')) {
-    const arg = cmd.slice('/goal'.length).trim();
-    if (arg === 'pause' || arg === 'resume' || arg === 'cancel') controlGoal(arg);
-    else if (arg) {
-      if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot))) return;
-      const forceQueue = payload.delivery === 'queue';
-      const generation =
-        forceQueue || (payload.delivery !== 'steer' && wouldEnqueuePrompt() && !wouldSteerPrompt())
-          ? sendGeneration
-          : ++sendGeneration;
-      const started = await createGoal(
-        commandPromptContent(cmd, attachments, snapshot),
-        payload.delivery || payload.editText
-          ? { delivery: payload.delivery, editText: payload.editText }
-          : undefined,
-      );
-      if (started.promptRejected || started.promptStopped === true || started.sessionId === null) {
-        restoreDraftAfterUnsentPrompt(generation, started.sessionId ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
-      }
-    }
-    else toggleGoalMode();
-    return;
-  }
-  if (cmd === '/btw' || cmd.startsWith('/btw ')) {
-    if (!activeSessionId.value) {
-      conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
-      pushWarning({ severity: 'warning', title: t('sideChat.requiresSession') });
-      return;
-    }
-    const arg = cmd.slice('/btw'.length).trim();
-    if (!arg) {
-      toggleBtwPanel();
-    } else {
-      const sideChatFocus = armSideChatFocus();
-      if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot))) {
-        sideChatFocus.focusWhenReady();
-        return;
-      }
-      const generation = ++sendGeneration;
-      try {
-        const result = await panel.openSideChatTab(commandPromptContent(cmd, attachments, snapshot));
-        if (!result.sent) restoreDraftAfterUnsentPrompt(generation, result.sessionId ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
-      } finally { sideChatFocus.focusWhenReady(); }
-    }
-    return;
-  }
-  switch (cmd) {
-    case '/new':
-      setSessionIntent('slash_command');
-      handleCreateSession();
-      break;
-    case '/fork':
-      void forkSession();
-      break;
-    case '/reload':
-      track('session_menu_action', { action: 'reload' });
-      void reloadSession();
-      break;
-    case '/export':
-      void exportSessionWithToast();
-      break;
-    case '/undo':
-      void undo();
-      break;
-    default: {
-      const space = cmd.indexOf(' ');
-      const name = payload.skillName ?? stripSkillPrefix((space === -1 ? cmd : cmd.slice(0, space)).slice(1));
-      const args = payload.skillName
-        ? skillCommandArgs(cmd, payload.skillName, restoreText)
-        : space === -1
-          ? undefined
-          : cmd.slice(space + 1).trim() || undefined;
-      if (!name) break;
-      const generation = ++sendGeneration;
-      if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot))) return;
-      if (!activeSessionId.value && activeWorkspaceId.value) {
-        const workspaceId = activeWorkspaceId.value;
-        const { sessionId: createdId, activated } = await startSessionAndActivateSkill(
-          workspaceId,
-          name,
-          args,
-          attachments,
-          snapshot,
-          payload.skillPath,
-        );
-        if (!activated && (createdId !== null || activeWorkspaceId.value === workspaceId)) {
-          restoreDraftAfterUnsentPrompt(generation, createdId ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
-        }
-      } else {
-        const sid = activeSessionId.value;
-        void activateSkill(name, args, attachments, undefined, { snapshot, skillPath: payload.skillPath }).then((ok) => {
-          if (ok) return;
-          restoreDraftAfterUnsentPrompt(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
-        });
-      }
-      break;
-    }
-  }
-}
-
-let promptDispatchInFlight = 0;
-let promptDispatchSequence = 0;
-
-function beginPromptDispatch(): number {
-  promptDispatchInFlight = ++promptDispatchSequence;
-  return promptDispatchInFlight;
-}
-
-function releasePromptDispatch(owner: number): void {
-  if (promptDispatchInFlight === owner) promptDispatchInFlight = 0;
-}
-
-async function handleSteer(payload: { text: string; attachments: PromptAttachment[]; restoreText?: string; editText?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; skills?: { name: string; path?: string }[] }): Promise<void> {
-  if (promptDispatchInFlight !== 0) return;
-  const owner = beginPromptDispatch();
-  try {
-    await handleSteerDispatch(payload, owner);
-  } finally {
-    releasePromptDispatch(owner);
-  }
-}
-
-async function handleSteerDispatch(payload: { text: string; attachments: PromptAttachment[]; restoreText?: string; editText?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; skills?: { name: string; path?: string }[] }, owner: number): Promise<void> {
-  const generation = ++sendGeneration;
-  const gateSid = activeSessionId.value;
-  const restore = () => {
-    if (generation === sendGeneration) restoreDraftAtOrigin(gateSid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
-  };
-  const verdict = await ensureChatReady();
-  if (verdict !== 'ok') {
-    if (verdict !== 'server-auth-required') await actOnGateVerdict(verdict);
-    restore();
-    return;
-  }
-  if ((activeSessionId.value ?? undefined) !== gateSid) { restore(); return; }
-  const prompt = createPromptEnvelope({ text: payload.text, attachments: payload.attachments, skills: payload.skills, snapshot: payload.snapshot });
-  releasePromptDispatch(owner);
-  conversationPaneRef.value?.clearComposerAfterDispatch(payload.snapshot);
-  const outcome = await steerPrompt(prompt, payload.editText ?? payload.restoreText);
-  if (outcome === 'rejected' || outcome === 'stopped') restoreDraftAfterUnsentPrompt(generation, gateSid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
-}
-
-async function handleSteerQueued(promptId: string): Promise<void> {
-  const gateSid = activeSessionId.value ?? undefined;
-  const verdict = await ensureChatReady();
-  if (verdict !== 'ok') {
-    if (verdict !== 'server-auth-required') await actOnGateVerdict(verdict);
-    return;
-  }
-  if ((activeSessionId.value ?? undefined) !== gateSid) return;
-  sendGeneration++;
-  void steerQueued(promptId);
-}
-
-function restoreDraftAtOrigin(originSid: string | undefined, text: string, attachments: PromptAttachment[], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot): void {
-  restoreSendDraftAtOrigin(originSid || undefined, { text: restoreText ?? text, attachments, restoreEntries, snapshot }, {
-    activeSessionId: () => activeSessionId.value || undefined,
-    composer: () => {
-      const pane = conversationPaneRef.value;
-      if (!pane) return null;
-      return {
-        isComposerEmpty: () => pane.isComposerEmpty(),
-        loadRecoveredDraft: (draft) => pane.loadComposerForEdit(draft.text, toEditableAttachments(draft.attachments ?? []), draft.restoreEntries, draft.snapshot),
-      };
-    },
-  });
-}
-
-function restoreDraftAfterUnsentPrompt(generation: number, originSid: string | undefined, text: string, attachments: PromptAttachment[], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot): void {
-  if (generation !== sendGeneration) return;
-  restoreDraftAtOrigin(originSid, text, attachments, restoreText, restoreEntries, snapshot);
-}
-
-async function handleSubmit(payload: SubmitPayload): Promise<void> {
-  if (promptDispatchInFlight !== 0) return;
-  const owner = beginPromptDispatch();
-  try {
-    await handleSubmitDispatch(payload, owner);
-  } finally {
-    releasePromptDispatch(owner);
-  }
-}
-
-async function handleSubmitDispatch(payload: SubmitPayload, owner: number): Promise<void> {
-  const gateSid = activeSessionId.value;
-  const gateWsId = activeWorkspaceId.value;
-  if (!(await passAuthGate(payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot))) return;
-  if (activeSessionId.value !== gateSid || activeWorkspaceId.value !== gateWsId) {
-    restoreDraftAtOrigin(gateSid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
-    return;
-  }
-  const prompt = createPromptEnvelope({
-    text: payload.text,
-    attachments: payload.attachments,
-    skills: payload.skills,
-    snapshot: payload.snapshot,
-  });
-  const generation =
-    payload.forceQueue || (wouldEnqueuePrompt() && !wouldSteerPrompt())
-      ? sendGeneration
-      : ++sendGeneration;
-  const wsId = activeWorkspaceId.value;
-  if (!activeSessionId.value && wsId) {
-    releasePromptDispatch(owner);
-    conversationPaneRef.value?.clearComposerAfterDispatch(payload.snapshot);
-    const started = await startSessionAndSendPrompt(wsId, prompt);
-    if (started.promptRejected || started.promptStopped === true || (started.sessionId === null && started.concurrent !== true)) {
-      restoreDraftAfterUnsentPrompt(generation, started.sessionId ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
-    }
-    return;
-  }
-  if (!activeSessionId.value && !wsId) {
-    pendingWorkspaceSubmit.value = {
-      prompt,
-      restoreText: payload.restoreText,
-      editText: payload.editText,
-      restoreEntries: payload.restoreEntries,
-    };
-    const pick = await confirm({
-      title: t('workspace.requiredTitle'),
-      message: t('workspace.requiredMessage'),
-      confirmLabel: t('conversation.addWorkspace'),
-      variant: 'primary',
-    });
-    if (pick) {
-      requestWorkspaceDialog();
-    } else {
-      dropPendingWorkspaceSubmit();
-    }
-    return;
-  }
-  const sid = activeSessionId.value;
-  releasePromptDispatch(owner);
-  conversationPaneRef.value?.clearComposerAfterDispatch(payload.snapshot);
-  const outcome = await sendPrompt(
-    prompt,
-    payload.editText ?? payload.restoreText,
-    { recoverConflicts: true, forceQueue: payload.forceQueue },
-  );
-  if (outcome === 'rejected' || outcome === 'stopped') restoreDraftAfterUnsentPrompt(generation, sid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
-}
+registerSendFlowHost({
+  composer: () => conversationPaneRef.value,
+  openLogin,
+  openModelPicker: (sessionId) => void openModelPicker(sessionId),
+  openProviderSettings,
+  openWorkspaceDialog: () => requestWorkspaceDialog(),
+  holdSubmitForWorkspace: (pending) => {
+    pendingWorkspaceSubmit.value = pending;
+  },
+  dropHeldSubmit: dropPendingWorkspaceSubmit,
+  openFeedback: () => openGlobalFeedback('command'),
+  startNewSession: () => {
+    setSessionIntent('slash_command');
+    handleCreateSession();
+  },
+  toggleSideChat: toggleBtwPanel,
+  armSideChatFocus,
+  openSideChat: (prompt) => panel.openSideChatTab(prompt),
+});
+watchSendFailures();
 
 type WorkspaceDialogState =
   | { mode: 'create'; dirs: string[]; hostId?: string }
@@ -3153,13 +2738,13 @@ function openPr(url: string): void {
       @activate-tab="panel.activateTab"
       @open-tab="openSessionInfoTab"
       @show-tabs="panel.showPanel"
-      @submit="handleSubmit($event)"
-      @steer="handleSteer($event)"
+      @submit="submit($event)"
+      @steer="steer($event)"
       @login="openLogin()"
-      @command="handleCommand"
+      @command="runCommand"
       @interrupt="handleInterrupt"
-      @continue="handleContinue"
-      @steer-queued="handleSteerQueued"
+      @continue="continueActiveSession"
+      @steer-queued="steerQueuedPrompt"
       @toggle-pin="togglePinFromHeader"
       @configure-model="openProviderSettings()"
       @open-media="onOpenMedia"
@@ -3185,7 +2770,9 @@ function openPr(url: string): void {
 
     <ExtensionsView
       v-show="mainView === 'extensions' && activePluginPageKey === null"
+      ref="extensionsViewRef"
       :active="mainView === 'extensions'"
+      @marketplace-slot-change="extensionsMarketplaceSlotEl = $event"
     />
 
     <PanelTabs
@@ -3535,8 +3122,9 @@ function openPr(url: string): void {
     <PluginSandboxStage
       :page-host-slot-el="pluginPageViewRef?.hostSlotEl ?? null"
       :panel-host-slot-el="panelTabsRef?.pluginHostSlotEl ?? null"
+      :marketplace-host-slot-el="extensionsMarketplaceSlotEl ?? extensionsViewRef?.customMarketplaceSlotEl ?? null"
       :active-host-view="activePluginHostView"
-      :occluded="anyOverlayOpen"
+      :occluded="anyOverlayOpen || pendingRuntimePermissionRequest !== null || extensionsViewRef?.hasOpenDialog === true"
       :layout-moving="layoutMotion.layoutMoving.value || panel.panelDragging.value"
       :layout-sync-key="`${pluginDebugId ?? ''}:${panel.panelVisible.value}:${panel.panelExpanded.value}:${panel.previewPanelWidth.value}:${sidebarCollapsed}:${sessionColWidth}`"
     />
