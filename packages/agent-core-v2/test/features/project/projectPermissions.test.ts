@@ -400,8 +400,7 @@ describe('project permissions through the real policy chain', () => {
       for (const [group, contexts] of Object.entries(calls())) {
         for (const context of contexts) {
           const answer = await decide(context);
-          if (group === off) expect(answer, context.toolCall.name).toContain('role');
-          else expect(answer, context.toolCall.name).toBe('allowed');
+          expect(answer, context.toolCall.name).toMatch(group === off ? /role/ : /^allowed$/);
         }
       }
       expect(await decide(mcp('linear', 'list'))).toBe('allowed');
