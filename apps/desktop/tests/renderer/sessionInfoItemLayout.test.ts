@@ -396,7 +396,7 @@ describe('session info layout menu and panel behavior', () => {
 
     const menu = await openFromKebab();
     expect(menuEl()).toBe(menu);
-    expect(document.querySelector('[data-session-info-layout-trigger]')).toBeNull();
+    await vi.waitFor(() => expect(document.querySelector('[data-session-info-layout-trigger]')).toBeNull());
 
     clickMove('folders', 'down');
     await nextTick();
