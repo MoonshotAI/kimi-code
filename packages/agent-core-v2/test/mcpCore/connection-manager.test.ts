@@ -76,6 +76,7 @@ import {
   startAnonymousDiscoveryHttpMcpServer,
   startEchoHttpMcpServer,
   stderrThenExitServer,
+  UNREACHABLE_SERVER_ORIGIN,
   type StdioServerCommand,
 } from './stubs';
 
@@ -1986,6 +1987,150 @@ describe('McpConnectionManager', () => {
       await server.close();
     }
   }, 15000);
+
+  describe('when a connection with a tool call in flight is replaced', () => {
+    const STREAM_GAVE_UP = new Error('Maximum reconnection attempts (3) exceeded.');
+
+    function reportDeadStream(cm: McpConnectionManager): void {
+      const sdkClient = (cm as unknown as {
+        entries: Map<string, { client?: { client: { onerror?: (e: Error) => void } } }>;
+      }).entries.get('remote')?.client?.client;
+      sdkClient?.onerror?.(STREAM_GAVE_UP);
+    }
+
+    function nextStatus(cm: McpConnectionManager, status: McpServerEntry['status']): Promise<void> {
+      return new Promise((resolve) => {
+        const stop = cm.onStatusChange((entry) => {
+          if (entry.status !== status) return;
+          stop();
+          resolve();
+        });
+      });
+    }
+
+    async function connectWithHeldCalls(heldCalls: number) {
+      const held = Array.from({ length: heldCalls }, () => ({ arrived: deferred(), answer: deferred() }));
+      let calls = 0;
+      const server = await startEchoHttpMcpServer({
+        name: 'cm-replaced',
+        intercept: async (request) => {
+          if (!request.rpcMethods.includes('tools/call')) return undefined;
+          const hold = held[calls++];
+          hold?.arrived.resolve();
+          await hold?.answer.promise;
+          return undefined;
+        },
+      });
+      const cm = createManager({
+        reconnectRetryEnabled: true,
+        resolveDefaults: () => ({ reconnectInitialDelayMs: 20, reconnectMaxDelayMs: 20 }),
+      });
+      await cm.connectAll({ remote: { transport: 'http', url: server.url, startupTimeoutMs: 5_000 } });
+      const client = cm.resolved('remote')?.client;
+      if (client === undefined) throw new Error('expected a connected client');
+      const close = async () => {
+        for (const hold of held) hold.answer.resolve();
+        await cm.shutdown();
+        await server.close();
+      };
+      return { cm, server, client, held, calls: () => calls, close };
+    }
+
+    it('lets the call hear that the session is gone, connects again without waiting for it, and sends nothing more on the old connection', async () => {
+      const { cm, server, client, held, calls, close } = await connectWithHeldCalls(1);
+      try {
+        const outcome = client.callTool('echo', { text: 'first' }).catch((error: unknown) => error);
+        await held[0]!.arrived.promise;
+        await server.disconnect();
+        const reconnected = nextStatus(cm, 'connected');
+        reportDeadStream(cm);
+        await reconnected;
+        expect(cm.resolved('remote')?.client).not.toBe(client);
+
+        await expect(client.callTool('echo', { text: 'second' })).rejects.toMatchObject({ code: ErrorCode.ConnectionClosed });
+        expect(calls()).toBe(1);
+
+        held[0]!.answer.resolve();
+        const error = await outcome;
+        expect(error).not.toBeInstanceOf(McpToolOutcomeUnknownError);
+        expect(error).toMatchObject({ code: ErrorCode.ConnectionClosed, message: expect.stringContaining('MCP session expired') });
+      } finally {
+        await close();
+      }
+    }, 15000);
+
+    it('does not cut a parallel call when another call finds the session gone and reconnects', async () => {
+      const { cm, server, client, held, close } = await connectWithHeldCalls(2);
+      try {
+        const first = client.callTool('echo', { text: 'first' }).catch((error: unknown) => error);
+        await held[0]!.arrived.promise;
+        const second = client.callTool('echo', { text: 'second' }).catch((error: unknown) => error);
+        await held[1]!.arrived.promise;
+        await server.disconnect();
+        held[0]!.answer.resolve();
+        await first;
+        await cm.reconnectAndJoin('remote');
+        held[1]!.answer.resolve();
+        expect(await second).not.toBeInstanceOf(McpToolOutcomeUnknownError);
+      } finally {
+        await close();
+      }
+    }, 15000);
+
+    it('returns the result of a call that the server still finishes', async () => {
+      const { cm, client, held, close } = await connectWithHeldCalls(1);
+      try {
+        const outcome = client.callTool('echo', { text: 'kept' });
+        await held[0]!.arrived.promise;
+        await cm.reconnect('remote');
+        held[0]!.answer.resolve();
+        expect((await outcome).content).toEqual([{ type: 'text', text: 'kept' }]);
+      } finally {
+        await close();
+      }
+    }, 15000);
+
+    it.each(['remove', 'markRemoved', 'shutdown', 'changing the config'] as const)('%s cuts the call at once even while the old connection waits for it', async (end) => {
+      const { cm, server, client, held, close } = await connectWithHeldCalls(1);
+      try {
+        const outcome = client.callTool('echo', { text: 'cut' }).catch((error: unknown) => error);
+        await held[0]!.arrived.promise;
+        await cm.reconnect('remote');
+        if (end === 'shutdown') await cm.shutdown();
+        else if (end === 'changing the config') await cm.connect('remote', { transport: 'http', url: server.url, toolTimeoutMs: 1_234 });
+        else await cm[end]('remote');
+        expect(await outcome).toBeInstanceOf(McpToolOutcomeUnknownError);
+      } finally {
+        await close();
+      }
+    }, 15000);
+
+    it('cuts a call that gets no answer after five seconds, long after the new connection is up', async () => {
+      vi.useFakeTimers();
+      const sdk = mockSdkClient();
+      const callTool = vi.spyOn(Client.prototype, 'callTool').mockReturnValue(new Promise(() => {}));
+      const cm = createManager({ reconnectRetryEnabled: true });
+      try {
+        await cm.connectAll({ remote: { transport: 'http', url: UNREACHABLE_SERVER_ORIGIN } });
+        const client = cm.resolved('remote')?.client;
+        void client?.callTool('echo', { text: 'lost' }).catch(() => undefined);
+        await cm.reconnect('remote');
+        expect(cm.get('remote')?.status).toBe('connected');
+        expect(cm.resolved('remote')?.client).not.toBe(client);
+        await vi.advanceTimersByTimeAsync(4_999);
+        expect(sdk.close).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(sdk.close).toHaveBeenCalledTimes(1);
+      } finally {
+        callTool.mockRestore();
+        await cm.shutdown();
+        sdk.connect.mockRestore();
+        sdk.listTools.mockRestore();
+        sdk.close.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+  });
 
   it('flips a connected server into needs-auth when a tool call fails with 401', async () => {
     const server = await startAnonymousDiscoveryHttpMcpServer();

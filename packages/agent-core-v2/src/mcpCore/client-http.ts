@@ -1,8 +1,10 @@
+import { timeoutOutcome } from '#/_base/utils/promise';
 import { ErrorCodes, Error2 } from '#/errors';
 import type { McpServerHttpConfig } from './config-schema';
 import { McpSdkClient as Client } from './client-sdk';
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 
 import {
   buildRequestOptions,
@@ -42,6 +44,8 @@ export class HttpMcpClient extends McpToolListChangeSource implements MCPClient 
   private lastTransportError: Error | undefined;
   private pendingSessionEvidence: SessionEvidence | undefined;
   private hardEvidenceFired = false;
+  private retired = false;
+  private readonly activeCalls = new Set<Promise<unknown>>();
 
   constructor(private readonly config: McpServerHttpConfig, options: HttpMcpClientOptions = {}) {
     super();
@@ -90,6 +94,17 @@ export class HttpMcpClient extends McpToolListChangeSource implements MCPClient 
     await this.closeStartedClient();
   }
 
+  get hasActiveCalls(): boolean {
+    return this.activeCalls.size > 0;
+  }
+
+  async finishActiveCalls(limitMs: number): Promise<void> {
+    this.retired = true;
+    const limit = timeoutOutcome(limitMs, undefined);
+    await Promise.race([Promise.allSettled(this.activeCalls), limit]);
+    limit.clear();
+  }
+
   onSessionEvidence(listener: SessionEvidenceListener): void {
     this.sessionEvidenceListener = listener;
     const pending = this.pendingSessionEvidence;
@@ -108,9 +123,15 @@ export class HttpMcpClient extends McpToolListChangeSource implements MCPClient 
     args: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<MCPToolResult> {
+    if (this.retired) throw new McpError(ErrorCode.ConnectionClosed, 'MCP connection was replaced');
     const requestOptions = buildRequestOptions(this.toolCallTimeoutMs, signal);
-    const result = await this.client.callTool({ name, arguments: args }, undefined, requestOptions);
-    return toMcpToolResult(result);
+    const call = this.client.callTool({ name, arguments: args }, undefined, requestOptions);
+    this.activeCalls.add(call);
+    try {
+      return toMcpToolResult(await call);
+    } finally {
+      this.activeCalls.delete(call);
+    }
   }
 
   async ping(signal?: AbortSignal): Promise<void> {
