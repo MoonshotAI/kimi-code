@@ -146,16 +146,19 @@ interface Reply {
 }
 
 interface MultipartFileLike {
+  readonly type: 'file';
   readonly file: NodeJS.ReadableStream;
   readonly filename: string;
   readonly mimetype: string;
   readonly fields: Record<string, unknown>;
 }
 
+type MultipartPartLike = MultipartFileLike | { readonly type: 'field' };
+
 interface MultipartRequestLike {
   readonly body: unknown;
   isMultipart?: () => boolean;
-  file?: (opts?: unknown) => Promise<MultipartFileLike | undefined>;
+  parts?: (opts?: unknown) => AsyncIterable<MultipartPartLike>;
 }
 
 interface StreamReplyLike {
@@ -1373,11 +1376,16 @@ async function addUpload(
   projectId: string,
   request: MultipartRequestLike,
 ): Promise<ProjectFileEntry> {
-  const part = await request.file?.({ limits: { fileSize: PROJECT_UPLOAD_MAX_BYTES + 1 } });
-  if (part === undefined) {
+  let upload: { readonly part: MultipartFileLike; readonly bytes: Buffer } | undefined;
+  for await (const part of request.parts?.({ limits: { fileSize: PROJECT_UPLOAD_MAX_BYTES + 1 } }) ?? []) {
+    if (part.type !== 'file') continue;
+    if (upload === undefined) upload = { part, bytes: await readUpload(part.file) };
+    else part.file.resume();
+  }
+  if (upload === undefined) {
     throw new Error2(ErrorCodes.VALIDATION_FAILED, 'missing `file` field');
   }
-  const bytes = await readUpload(part.file);
+  const { part, bytes } = upload;
   return store.addUploadedFile(projectId, {
     name: uploadName(readMultipartField(part.fields['name']) ?? part.filename),
     bytes,
