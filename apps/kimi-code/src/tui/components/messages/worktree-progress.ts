@@ -150,14 +150,13 @@ class StepRow extends Box {
   constructor() {
     super();
     this.detail.style.color = themeColor('textDim');
-    this.output.style.userSelect = 'text';
     const text = new TextBlock();
     text.style.color = themeColor('text');
     text.append(this.label, this.detail);
     const body = new Box();
     Object.assign(body.style, { flexGrow: 1, flexBasis: 0 });
     body.append(text, this.output);
-    Object.assign(this.style, { flexDirection: 'row', userSelect: 'none' });
+    this.style.flexDirection = 'row';
     this.append(this.mark, body);
   }
 

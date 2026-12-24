@@ -323,14 +323,29 @@ describe('status messages as elements', () => {
           'Scheduled reminder fired\n0 9 * * *\nCheck the deploy.',
           'explore agent failed (boom)',
           'Swarm ended',
-          'Creating worktree fix-login',
+          [
+            'Creating worktree fix-login',
+            `Created ${PATH}  detached at abcdef1`,
+            'Copied 5 files from .worktreeinclude  .env.local, a.txt, b.txt +2 more',
+          ].join('\n'),
         ].join('\n\n'),
       );
       expect(await findOnScreen(screen, 'Plan file')).toBe('1/1');
     }, { width: 120 });
   });
 
-  it('update a worktree progress in place, keeping its elements and a selection of its title', async () => {
+  it('highlight and copy the text of worktree steps, paths included, without their marks or indentation', async () => {
+    const message = progress(RUNNING);
+    const texts = ['Creating worktree fix-login', `Checked ${SOURCE}`, `Creating ${PATH}`];
+    await withMessages([message], async (screen) => {
+      expect(await copyRows(screen, copies, 'Creating worktree', `Creating ${PATH}`)).toBe(texts.join('\n'));
+      const top = screen.vt.getViewport().findIndex((row) => row.includes('Creating worktree'));
+      expect(highlighted(screen, top, 3)).toEqual(texts);
+    }, { width: 100 });
+    message.dispose();
+  });
+
+  it('update a worktree progress in place, keeping its elements and a selection across its steps', async () => {
     let render = (): void => {};
     const message = progress(RUNNING, () => {
       render();
@@ -359,20 +374,19 @@ describe('status messages as elements', () => {
 
       screen.vt.sendInput(`\u001B[<0;1;${String(top + 4)}m`);
       for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
-      expect(copies.at(-1)).toBe('Creating worktree fix-login');
+      expect(copies.at(-1)).toBe(`Creating worktree fix-login\nChecked ${SOURCE}\nCreating ${PATH}`);
     }, { width: 100 });
     message.dispose();
   });
 
-  it('keep a selection that ends over the worktree steps when entering the worktree removes them', async () => {
+  it('keep a selection in the progress title when entering the worktree removes the steps', async () => {
     const message = progress(RUNNING);
     await withMessages([message], async (screen) => {
       const rows = screen.vt.getViewport();
       const top = rows.findIndex((row) => row.includes('Creating worktree'));
-      const step = rows.findIndex((row) => row.includes(`Creating ${PATH}`));
-      const over = `${String(rows[step]!.indexOf(PATH) + 1)};${String(step + 1)}`;
+      const end = `${String(rows[top]!.indexOf('fix-login') + 'fix-login'.length)};${String(top + 1)}`;
       screen.vt.sendInput(`\u001B[<0;${String(rows[top]!.indexOf('Creating') + 1)};${String(top + 1)}M`);
-      screen.vt.sendInput(`\u001B[<32;${over}M`);
+      screen.vt.sendInput(`\u001B[<32;${end}M`);
       await settle(screen);
       expect(highlighted(screen, top, 3)).toEqual(['Creating worktree fix-login']);
 
@@ -382,14 +396,14 @@ describe('status messages as elements', () => {
       expect(textRows(screen).filter((row) => row.includes(SOURCE) || row.includes(PATH))).toEqual([]);
       expect(highlighted(screen, top, 3)).toEqual(['Entered worktree fix-login']);
 
-      screen.vt.sendInput(`\u001B[<0;${over}m`);
+      screen.vt.sendInput(`\u001B[<0;${end}m`);
       for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
       expect(copies).toEqual(['Entered worktree fix-login']);
     }, { width: 100 });
     message.dispose();
   });
 
-  it('copy the error output of a failed worktree step, though not the steps', async () => {
+  it('copy a failed worktree step with its error output', async () => {
     const message = progress({
       phase: 'stopped',
       name: 'fix-login',
@@ -406,7 +420,13 @@ describe('status messages as elements', () => {
     });
     await withMessages([message], async (screen) => {
       expect(await copyRows(screen, copies, 'Creating worktree', 'hint: pick another name')).toBe(
-        "Creating worktree fix-login\nfatal: a branch named 'fix-login' already exists\nhint: pick another name",
+        [
+          'Creating worktree fix-login',
+          `Checked ${SOURCE}`,
+          `Couldn't create ${PATH}`,
+          "fatal: a branch named 'fix-login' already exists",
+          'hint: pick another name',
+        ].join('\n'),
       );
     }, { width: 100 });
     message.dispose();
