@@ -752,3 +752,5 @@ export * from '#/kap/operations/interactions';
 export * from '#/kap/errors/engineErrors';
 export * from '#/kap/operations/prompts';
 export * from '#/kap/operations/sessions';
+export * from '#/kap/events/conversationSubscription';
+export * from '#/kap/harness';
