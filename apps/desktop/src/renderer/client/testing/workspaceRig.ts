@@ -10,8 +10,8 @@ import { configureWorkspaceHooks } from '../lib/workspaceHooks';
 import { workspaceModeActions } from '../lib/workspaceModeActions';
 import { useGoalActions } from '../composables/useGoalActions';
 import { useWarningActions } from '../composables/useWarningActions';
-import { useWorkspaceLifecycle } from '../composables/useWorkspaceLifecycle';
-import { useWorkspaceNavigation, type WorkspaceNavigation } from '../composables/useWorkspaceNavigation';
+import { createWorkspaceLifecycle } from '../composables/useWorkspaceLifecycle';
+import { createWorkspaceNavigation, type WorkspaceNavigation } from '../composables/useWorkspaceNavigation';
 import { useFlatSessions } from '../composables/useFlatSessions';
 import { authStore } from '../stores/auth';
 import { permissionsStore } from '../stores/permissions';
@@ -86,8 +86,8 @@ export function createWorkspaceRig(deps: WorkspaceRigDeps) {
     openDraft: sessionRoute.openDraft,
     leaveToDraft: sessionRoute.leaveToDraft,
   };
-  const { openWorkspace, openWorkspaceDraft, openNewSessionDraft } = useWorkspaceNavigation(navigation);
-  const { applyWorkspaceEvent } = useWorkspaceLifecycle(navigation);
+  const { openWorkspace, openWorkspaceDraft, openNewSessionDraft } = createWorkspaceNavigation(navigation);
+  const { applyWorkspaceEvent } = createWorkspaceLifecycle(navigation);
   configureWorkspaceHooks(deps.persistSessionProfile);
   const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
   const { refreshSessionWarnings } = useWarningActions();

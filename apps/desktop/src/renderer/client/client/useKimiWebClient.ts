@@ -32,13 +32,12 @@ import { useOptimisticPrompts } from '../composables/useOptimisticPrompts';
 import { usePromptPrediction } from '../composables/usePromptPrediction';
 import { useMainTurnLifecycle } from '../composables/useMainTurnLifecycle';
 import { useWorkspaceTrustState } from '../composables/useWorkspaceTrustState';
-import { useWorkspaceSkillsRefresh } from '../composables/useWorkspaceSkillsRefresh';
 import { useHostWorkspaceRefresh } from '../composables/useHostWorkspaceRefresh';
 import { useKimiConnection } from '../composables/useKimiConnection';
 import { useSessionActivity } from '../composables/useSessionActivity';
 import { useChatGate, useModelProvider } from '../composables/useModelProvider';
 import { useConversationStatus } from '../composables/useConversationStatus';
-import { useSessionNavigation, useSessionRoute, useSessionSelection } from '../composables/useSessionSelection';
+import { useSessionRoute, useSessionSelection } from '../composables/useSessionSelection';
 import { useSideChat } from '../composables/useSideChat';
 import { useTaskViews } from '../composables/useTaskViews';
 import { usePromptPipeline } from '../composables/usePromptPipeline';
@@ -46,7 +45,6 @@ import { useSessionActions } from '../composables/useSessionActions';
 import { useSessionWorktreeSync } from '../composables/useSessionWorktreeSync';
 import { useModelSwitching } from '../composables/useModelSwitching';
 import { useGoalActions } from '../composables/useGoalActions';
-import { usePinnedOrdering } from '../composables/usePinnedOrdering';
 import { useMainAgentState } from '../composables/useMainAgentState';
 import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
 import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
@@ -184,7 +182,6 @@ const { observeWorkspaceRecency, observeWorkspaceOrder } = useWorkspaceRecency()
 const { isMainTurnActive } = useSessionViews();
 const { observeSessionWorktrees } = useSessionWorktreeSync();
 const { ensureFlatSessions } = useFlatSessions();
-const { unpinWorkspace } = usePinnedOrdering();
 
 const connectIssue = computed<ConnectIssue | null>(() => authStore().connectIssue);
 
@@ -218,7 +215,6 @@ setConversationHooks({
   main: mainConversationHooks,
 });
 
-const { refreshSkillsForRoots } = useWorkspaceSkillsRefresh();
 const { observeActiveHostModels } = useHostWorkspaceRefresh();
 
 observeActiveHostModels();
@@ -474,15 +470,6 @@ function reorderWorkspaces(ids: string[]): void {
   workspacesStore().reorderWorkspaces(ids);
 }
 
-async function deleteWorkspace(id: string): Promise<void> {
-  unpinWorkspace(id);
-  try {
-    await removeWorkspace(id);
-  } finally {
-    unpinWorkspace(id);
-  }
-}
-
 const { observeDaemonPermissionDefault } = usePermissionDefaults();
 
 observeDaemonPermissionDefault();
@@ -518,15 +505,9 @@ const activeSessionArchived = computed<boolean>(() => {
 const { selectSession, openSessionLink } = useSessionSelection();
 const { openSessionAdmin, closeSessionAdmin } = useSessionRoute();
 
-const workspaceNavigation = useSessionNavigation();
-const { openWorkspace, openWorkspaceDraft, openNewSessionDraft, openMostRecentWorkspaceByRoot } =
-  useWorkspaceNavigation(workspaceNavigation);
-const { deleteWorkspace: removeWorkspace } = useWorkspaceLifecycle(workspaceNavigation);
-const { addWorkspaceByPath, createWorkspace, saveWorkspace, setWorkspacePrimary, renameWorkspace } = useWorkspaceActions({
-  t,
-  refreshWorkspaceSkills: refreshSkillsForRoots,
-  navigation: workspaceNavigation,
-});
+const { openWorkspace, openWorkspaceDraft, openNewSessionDraft, openMostRecentWorkspaceByRoot } = useWorkspaceNavigation();
+const { deleteWorkspace } = useWorkspaceLifecycle();
+const { addWorkspaceByPath, createWorkspace, saveWorkspace, setWorkspacePrimary, renameWorkspace } = useWorkspaceActions();
 
 const promptPipeline = usePromptPipeline();
 
