@@ -6,16 +6,21 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { subagentParentAgentId } from '#/session/agentLifecycle/subagentMetadata';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 
+import { DEFAULT_WORKTREE_SETTINGS } from './projectMeta';
 import { ISessionProjectService } from './projectSession';
 import { IProjectStoreService } from './projectStore';
+import { formatCoordinatorState, formatThreadState } from './projectStateText';
+import { IProjectWorktreeService } from './projectWorktrees';
 import { ISessionThreadsService } from './sessionThreads';
 import {
   PROJECT_MEMORY_INDEX_FILE,
   PROJECT_MEMORY_MAX_BYTES,
   PROJECT_MEMORY_MAX_LINES,
   type ProjectContentFingerprint,
+  type ProjectRoleEntry,
   type ProjectSnapshot,
   type ProjectThreadRecord,
 } from './projectTypes';
@@ -25,6 +30,7 @@ export const KIMI_PROJECT_CONTEXT_REMINDER_VARIANT = 'kimi_project_context';
 interface ProjectContextDisclosure {
   readonly projectId: string;
   readonly fingerprint: ProjectContentFingerprint;
+  readonly state?: string;
 }
 
 export interface IAgentProjectContextInjectionService {
@@ -47,6 +53,7 @@ export class AgentProjectContextInjectionService
     @IProjectStoreService private readonly store: IProjectStoreService,
     @ISessionThreadsService private readonly threads?: ISessionThreadsService,
     @ISessionWorkspaceContext private readonly workspaceCtx?: ISessionWorkspaceContext,
+    @IProjectWorktreeService private readonly worktrees?: IProjectWorktreeService,
   ) {
     super();
     this._register(
@@ -68,21 +75,22 @@ export class AgentProjectContextInjectionService
     const previous = context.lastDisclosure;
 
     if (context.lastInjectedAt === null || previous === undefined || previous.projectId !== projectId) {
-      const [snapshot, fingerprint, threadList] = await Promise.all([
+      const [snapshot, fingerprint] = await Promise.all([
         this.store.getSnapshot(projectId),
         this.store.computeContentFingerprint(projectId),
-        this.threads?.list().catch(() => [] as readonly ProjectThreadRecord[]) ?? Promise.resolve([]),
       ]);
       if (snapshot === undefined || fingerprint === undefined) return undefined;
+      const threads = await this.listThreads();
+      const state = await this.describeState(snapshot, isCoordinator, threads);
       return {
         content: formatFullProjectContext(
           snapshot,
           isCoordinator,
-          this.scopeContext.agentId,
-          threadList,
+          isCoordinator ? threads : [],
+          state,
           this.workspaceCtx,
         ),
-        disclosure: { projectId, fingerprint },
+        disclosure: { projectId, fingerprint, state },
       };
     }
 
@@ -90,20 +98,54 @@ export class AgentProjectContextInjectionService
       return undefined;
     }
 
-    const currentFingerprint = await this.store.computeContentFingerprint(projectId);
-    if (currentFingerprint === undefined || fingerprintsEqual(previous.fingerprint, currentFingerprint)) {
-      return undefined;
-    }
-
-    const snapshot = await this.store.getSnapshot(projectId);
-    if (snapshot === undefined) return undefined;
-    const delta = formatProjectDeltaUpdate(snapshot, previous.fingerprint, currentFingerprint);
-    if (delta === undefined) return undefined;
+    const [snapshot, fingerprint] = await Promise.all([
+      this.store.getSnapshot(projectId),
+      this.store.computeContentFingerprint(projectId),
+    ]);
+    if (snapshot === undefined || fingerprint === undefined) return undefined;
+    const state = await this.describeState(snapshot, isCoordinator, await this.listThreads());
+    const parts = [
+      fingerprintsEqual(previous.fingerprint, fingerprint)
+        ? undefined
+        : formatProjectDeltaUpdate(snapshot, previous.fingerprint, fingerprint),
+      previous.state === state ? undefined : state,
+    ].filter((part) => part !== undefined);
+    if (parts.length === 0) return undefined;
 
     return {
-      content: delta,
-      disclosure: { projectId, fingerprint: currentFingerprint },
+      content: parts.join('\n\n'),
+      disclosure: { projectId, fingerprint, state },
     };
+  }
+
+  private async listThreads(): Promise<readonly ProjectThreadRecord[]> {
+    return (await this.threads?.list().catch(() => undefined)) ?? [];
+  }
+
+  private async describeState(
+    snapshot: ProjectSnapshot,
+    isCoordinator: boolean,
+    threads: readonly ProjectThreadRecord[],
+  ): Promise<string> {
+    const mainFolder = snapshot.meta.workspacePath ?? this.workspaceCtx?.workDir;
+    if (!isCoordinator) {
+      const parentId = subagentParentAgentId(this.scopeContext.meta);
+      const thread =
+        threads.find((item) => item.id === this.scopeContext.agentId) ??
+        threads.find((item) => item.id === parentId);
+      return formatThreadState(thread, mainFolder);
+    }
+    const hasWorktrees = threads.some((thread) => thread.workspace?.kind === 'worktree');
+    const [repo, merge] = await Promise.all([
+      this.worktrees?.repoInfo(snapshot.meta.id).catch(() => undefined),
+      hasWorktrees ? this.worktrees?.mergePreview(snapshot.meta.id).catch(() => undefined) : undefined,
+    ]);
+    return formatCoordinatorState({
+      mode: snapshot.meta.worktree?.mode ?? DEFAULT_WORKTREE_SETTINGS.mode,
+      canUseWorktrees: repo?.isRepo === true && repo.unavailableReason === undefined,
+      threads,
+      readyToMerge: merge?.items.filter((item) => item.ready).map((item) => item.title) ?? [],
+    });
   }
 }
 
@@ -142,8 +184,8 @@ export function truncateMemoryIndex(content: string): {
 function formatFullProjectContext(
   snapshot: ProjectSnapshot,
   isCoordinator: boolean,
-  currentAgentId: string,
   threads: readonly ProjectThreadRecord[],
+  state: string,
   workspaceCtx?: ISessionWorkspaceContext,
 ): string {
   const { meta, paths, instructions, memory, memoryIndexContent, outputs, roles } = snapshot;
@@ -171,7 +213,7 @@ function formatFullProjectContext(
     'Project directories (use standard Read/Write/Edit/Glob/Grep/ReadMediaFile tools directly):',
     `- Project memory (read/write, auto-approved): ${paths.memoryDir} ($KIMI_PROJECT_MEMORY)`,
     `- Project outputs / Library (read/write, auto-approved): ${paths.outputsDir} ($KIMI_PROJECT_OUTPUTS)`,
-    `- Custom roles directory (${isCoordinator ? 'read/write for Coordinator' : 'read-only for Threads'}): ${paths.rolesDir} ($KIMI_PROJECT_ROLES)`,
+    `- Roles (read-only): ${paths.rolesDir} ($KIMI_PROJECT_ROLES)`,
     `- Memory index file: ${paths.memoryIndexFile}`,
   );
 
@@ -182,10 +224,8 @@ function formatFullProjectContext(
       '- Keep the main Coordinator conversation concise and high-signal. Answer lightweight questions directly; delegate substantive research, coding, browser tasks, or long-running work to Threads via ThreadCreate.',
       '- STRICT ANTI-POLLING RULE: NEVER call ThreadList repeatedly to poll or wait for running Threads! Threads run asynchronously in parallel and automatically send a message back to you when they finish a turn, hit a blocker, or need input. After launching (ThreadCreate) or messaging (SendMessage) Threads, immediately end your turn with a brief 1–3 sentence update to the user.',
       '- Forwarding vs Sending: Use ForwardMessage when the user message (including @thread messages, detailed logs, specs, or direct follow-ups) should be delivered verbatim to an existing Thread—ForwardMessage forwards the user text as-is and immediately ends your turn without wasting time paraphrasing. Use SendMessage when you need to synthesize your own instructions, coordinate across multiple threads, or continue speaking to the user in the same turn.',
-      '- Conversational Custom Roles: When the user asks to create or refine a custom role, collaborate conversationally on its system prompt, when-to-use scenario, and preferred model (call ListModels if needed), then write `<kebab-case-name>.md` directly inside `' +
-        paths.rolesDir +
-        '` using YAML frontmatter (`name`, `description`, optional `whenToUse`, `model`, `thinking`) followed by the role system prompt Markdown body.',
-      '- You cannot edit workspace files directly, but you can read files and write custom roles to roles/, shared notes to memory/, or deliverables to outputs/.',
+      '- Roles: When the user asks for a new role or a change to one, work out the instructions, when to use it and, if it matters, the model (call ListModels) with the user, then call RoleWrite. Pass only what changes; `instructions` always replaces the whole text. RoleDelete removes a role. Files in roles/ cannot be edited directly.',
+      '- You cannot edit workspace files directly, but you can read files and write shared notes to memory/ or deliverables to outputs/.',
       '- Use TurnProgress for multi-step Coordinator turns and WrapUp only at the end of substantive turns.',
     );
   } else {
@@ -193,7 +233,7 @@ function formatFullProjectContext(
       '',
       'Role: Project Thread Worker.',
       '- Execute your assigned task thoroughly. Write durable deliverables to outputs/ and update memory/ only for durable cross-thread insights.',
-      '- Use SendMessage(to="coordinator", ...) to report key results or ask the Coordinator to coordinate across threads.',
+      '- Use SendMessage(to="coordinator", ...) to report key results or to ask a question. The Coordinator is the only agent you can write to.',
       '- Use TurnProgress to report progress within the current turn and WrapUp when finishing a turn.',
     );
   }
@@ -240,17 +280,14 @@ function formatFullProjectContext(
   if (roles.length > 0) {
     lines.push('', '<project_roles>');
     for (const role of roles) {
-      const modelHint = role.model !== undefined ? ` [model: ${role.model}]` : '';
-      const whenHint = role.whenToUse !== undefined ? ` (when: ${role.whenToUse})` : '';
-      lines.push(`- ${role.name}${modelHint}: ${role.description}${whenHint}`);
+      lines.push(formatRoleLine(role));
     }
     lines.push('</project_roles>');
   }
 
-  const visibleThreads = threads.filter((item) => item.id !== currentAgentId);
-  if (visibleThreads.length > 0) {
+  if (threads.length > 0) {
     lines.push('', '<project_threads>');
-    for (const thread of visibleThreads) {
+    for (const thread of threads) {
       const modelMeta = [thread.model, thread.thinking].filter((v): v is string => v !== undefined).join(' · ');
       const suffix = modelMeta.length > 0 ? ` (${modelMeta})` : '';
       lines.push(`- [${thread.status}] ${thread.title} (${thread.id})${suffix}`);
@@ -258,8 +295,14 @@ function formatFullProjectContext(
     lines.push('</project_threads>');
   }
 
-  lines.push('</project_context>');
+  lines.push('</project_context>', '', state);
   return lines.join('\n');
+}
+
+function formatRoleLine(role: ProjectRoleEntry): string {
+  const model = role.model === undefined ? '' : ` [model: ${role.model}]`;
+  const about = [role.description, role.whenToUse].filter((text) => text).join(' ');
+  return `- ${role.name} (id: ${role.id})${model}${about.length > 0 ? `: ${about}` : ''}`;
 }
 
 function formatProjectDeltaUpdate(
@@ -314,13 +357,11 @@ function formatProjectDeltaUpdate(
 
   if (prev.rolesHash !== next.rolesHash) {
     if (roles.length === 0) {
-      sections.push('Project custom roles list is now empty.');
+      sections.push('The project has no roles now.');
     } else {
-      const roleLines = ['Updated project custom roles:'];
+      const roleLines = ['Project roles now:'];
       for (const role of roles) {
-        const modelHint = role.model !== undefined ? ` [model: ${role.model}]` : '';
-        const whenHint = role.whenToUse !== undefined ? ` (when: ${role.whenToUse})` : '';
-        roleLines.push(`- ${role.name}${modelHint}: ${role.description}${whenHint}`);
+        roleLines.push(formatRoleLine(role));
       }
       sections.push(roleLines.join('\n'));
     }
@@ -352,7 +393,8 @@ function formatPinnedContextLines(items: ProjectSnapshot['meta']['files']): stri
       }
       continue;
     }
-    lines.push(`- [file] ${item.name} | path: ${item.path} | added: ${addedAt}${noteSuffix}`);
+    const missing = item.missing === true ? ' | not found on disk' : '';
+    lines.push(`- [${item.kind}] ${item.name} | path: ${item.path}${missing} | added: ${addedAt}${noteSuffix}`);
   }
   return lines;
 }

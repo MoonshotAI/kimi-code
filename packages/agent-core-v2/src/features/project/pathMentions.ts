@@ -1,37 +1,36 @@
-import { normalize, resolve } from 'pathe';
+import { basename, normalize, resolve } from 'pathe';
 
 import { canonicalPath, isSameOrInsidePath } from './projectPaths';
 
-export interface ApprovalsPathScope {
+export interface PathMentionScope {
   readonly homeDir: string;
   readonly osHomeDir: string;
-  readonly approvalsDir: string;
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
 }
 
-const MARKER = 'approvals';
-
-export async function isApprovalsPath(path: string, approvalsDir: string): Promise<boolean> {
-  if (isSameOrInsideFolded(path, approvalsDir)) return true;
-  const [target, root] = await Promise.all([canonicalPath(path), canonicalPath(approvalsDir)]);
+export async function pointsInto(path: string, dir: string): Promise<boolean> {
+  if (isSameOrInsideFolded(path, dir)) return true;
+  const [target, root] = await Promise.all([canonicalPath(path), canonicalPath(dir)]);
   return isSameOrInsideFolded(target, root);
 }
 
-export async function mentionsApprovalsPath(
+export async function mentionsPathInto(
   text: string,
-  scope: ApprovalsPathScope,
+  dir: string,
+  scope: PathMentionScope,
 ): Promise<boolean> {
+  const marker = basename(dir).toLowerCase();
   const unquoted = text.replaceAll(/["']/g, '');
   const readings = [unquoted.replaceAll('\\', ''), unquoted.replaceAll('\\', '/')].map((reading) =>
     expandVariables(reading, scope)
       .replaceAll(/\/(?:\.?\/)+/g, '/')
       .toLowerCase(),
   );
-  if (!readings.some((reading) => reading.includes(MARKER))) return false;
+  if (!readings.some((reading) => reading.includes(marker))) return false;
 
   const literal = new RegExp(
-    `${escapeRegExp(normalize(scope.approvalsDir).toLowerCase())}(?![\\w.-])`,
+    `${escapeRegExp(normalize(dir).toLowerCase())}(?![\\w.-])`,
   );
   if (readings.some((reading) => literal.test(reading))) return true;
 
@@ -43,20 +42,20 @@ export async function mentionsApprovalsPath(
     }
   }
   for (const word of words) {
-    if (!word.toLowerCase().includes(MARKER)) continue;
+    if (!word.toLowerCase().includes(marker)) continue;
     const candidates = [word, ...word.split(/[=:,]/)].filter((part) =>
-      part.toLowerCase().includes(MARKER),
+      part.toLowerCase().includes(marker),
     );
     for (const base of bases) {
       for (const candidate of candidates) {
-        if (await isApprovalsPath(resolve(base, candidate), scope.approvalsDir)) return true;
+        if (await pointsInto(resolve(base, candidate), dir)) return true;
       }
     }
   }
   return false;
 }
 
-function splitWords(text: string, scope: ApprovalsPathScope): string[] {
+function splitWords(text: string, scope: PathMentionScope): string[] {
   const words = text.match(/(?:\\.|"(?:\\.|[^"\\])*"|'[^']*'|[^\s;|&<>()`"'\\])+/g) ?? [];
   return words.map((word) =>
     expandVariables(
@@ -66,7 +65,7 @@ function splitWords(text: string, scope: ApprovalsPathScope): string[] {
   );
 }
 
-function expandVariables(text: string, scope: ApprovalsPathScope): string {
+function expandVariables(text: string, scope: PathMentionScope): string {
   const env: Record<string, string> = {
     ...scope.env,
     HOME: scope.osHomeDir,
