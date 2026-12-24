@@ -250,7 +250,6 @@ describe('threads pane', () => {
   });
 
   it('counts the files left in the worktree of a finished thread', async () => {
-    const { host } = mount(ProjectThreadsPane, { sessionId, projectId: fixture.detail.id });
     const store = projectWorktreesStore();
     const inspect = vi.spyOn(store, 'inspect').mockImplementation(async (_id, ids) => ids.map((worktreeId) => ({
       worktreeId, checked: true, uncommittedFiles: ['a.md', 'b.md'], unmergedCommits: 0, mergeInProgress: false, submoduleWork: false, inUse: false,
@@ -259,8 +258,11 @@ describe('threads pane', () => {
     const worktreeId = thread.workspace?.kind === 'worktree' ? thread.workspace.worktreeId : '';
     projectsStore().setSessionThreads(sessionId, [{ ...thread, status: 'idle' }]);
     store.inventoryById = { [fixture.detail.id]: { ...fixture.worktrees, items: [projectWorktreeFixture({ id: worktreeId, state: 'kept', keptReason: 'uncommitted' })] } };
-    await vi.waitFor(() => expect(words(host.querySelector(`[data-thread-row="${thread.id}"]`))).toContain('2 files left'));
+    const { host } = mount(ProjectThreadsPane, { sessionId, projectId: fixture.detail.id });
+    expect(words(host.querySelector('.thread-row'))).toContain('Files left');
+    await vi.waitFor(() => expect(words(host.querySelector('.thread-row'))).toContain('2 files left'));
     expect(inspect).toHaveBeenCalledExactlyOnceWith(fixture.detail.id, [worktreeId]);
+    store.inventoryById = {};
   });
 
   it('starts an empty thread and puts the cursor in its composer', async () => {
