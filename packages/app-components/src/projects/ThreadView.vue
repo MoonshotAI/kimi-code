@@ -166,7 +166,7 @@ const { armed: escArmed, press: pressEsc, reset: resetEsc } = useEscInterrupt({
 
 function interrupt(): void {
   resetEsc();
-  void actions.run('stopThread', () => store.cancelThread(props.sessionId, threadId.value));
+  void actions.run('stopThread', () => store.stopThread(props.sessionId, threadId.value));
 }
 
 function onKeydown(event: KeyboardEvent): void {

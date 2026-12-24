@@ -3201,5 +3201,4 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 </style>
 
 <style scoped src="./clamp-toggle.css"></style>
-<style scoped src="./markdown-wide-table.css">
-</style>
+<style scoped src="./markdown-wide-table.css"></style>
