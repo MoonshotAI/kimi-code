@@ -2321,7 +2321,6 @@ export interface KimiWebApi {
   putProjectRole(projectId: string, roleId: string, input: PutProjectRoleInput): Promise<PutProjectRoleResult>;
   deleteProjectRole(projectId: string, role: string): Promise<{ deleted: true; role: string }>;
   projectTools(projectId: string, options?: ReadRequestOptions): Promise<AppProjectToolServer[]>;
-  retryCoordinator(projectId: string): Promise<void>;
   addProjectFile(projectId: string, input: AddProjectFileInput): Promise<AppProjectFile>;
   checkProjectFileAccess(projectId: string, path: string): Promise<CheckProjectPathAccessResult>;
   grantProjectFileAccess(projectId: string, path: string): Promise<AppProjectSummary>;
@@ -2816,10 +2815,6 @@ export interface AppProjectSummary {
   coordinatorThinking?: string;
   defaultThreadModel?: string;
   defaultThreadThinking?: string;
-  coordinatorModels?: AppProjectRoleModel[];
-  defaultThreadModels?: AppProjectRoleModel[];
-  modelSwitches?: AppThreadModelSwitch[];
-  waitReason?: AppThreadWaitReason;
   maxConcurrentThreads?: number;
   continueAfterLimitReset?: boolean;
   authorizedPaths?: string[];
@@ -2884,8 +2879,6 @@ export interface UpdateProjectInput {
   color?: AppProjectColor | null;
   coordinatorModel?: string | null;
   coordinatorThinking?: string | null;
-  coordinatorModels?: AppProjectRoleModel[];
-  defaultThreadModels?: AppProjectRoleModel[];
   continueAfterLimitReset?: boolean;
   notifications?: AppProjectNotificationSettings;
   worktree?: Partial<AppProjectWorktreeSettings>;
@@ -2987,7 +2980,6 @@ export type AppThreadWaitReason =
   | { kind: 'slot' }
   | { kind: 'disk'; neededBytes?: number }
   | { kind: 'usage_limit'; resumeAt?: string }
-  | { kind: 'offline'; retryAt?: string }
   | { kind: 'worktree'; step: 'creating' | 'setup' };
 
 export interface AppThreadTurnEnd {
@@ -3070,7 +3062,7 @@ export interface AppThreadWrapUp {
 export interface AppThreadModelSwitch {
   from: string;
   to: string;
-  reason: 'quota' | 'unavailable' | 'failed' | 'restored';
+  reason: 'quota' | 'unavailable' | 'failed';
   at: string;
   resetsAt?: string;
 }
