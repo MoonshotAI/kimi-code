@@ -260,7 +260,6 @@ function emptyDaemon(): KimiWebApi {
     deleteProjectMemory: () => notScripted('deleteProjectMemory'),
     putProjectRole: () => notScripted('putProjectRole'),
     deleteProjectRole: () => notScripted('deleteProjectRole'),
-    projectTools: async () => [],
     addProjectFile: () => notScripted('addProjectFile'),
     checkProjectFileAccess: () => notScripted('checkProjectFileAccess'),
     grantProjectFileAccess: () => notScripted('grantProjectFileAccess'),

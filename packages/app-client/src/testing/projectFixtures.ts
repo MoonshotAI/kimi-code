@@ -5,7 +5,6 @@ import type {
   AppProjectFileKind,
   AppProjectOutput,
   AppProjectRole,
-  AppProjectToolServer,
   AppProjectScriptState,
   AppProjectSummary,
   AppProjectThread,
@@ -96,22 +95,8 @@ export function projectThreadFixture(overrides: Partial<AppProjectThread> = {}):
   };
 }
 
-export function projectToolServersFixture(): AppProjectToolServer[] {
-  const tools = (names: string): AppProjectToolServer['tools'] => names.split(' ').map((name) => ({ name }));
-  return [
-    {
-      name: 'github',
-      status: 'connected',
-      tools: tools('add_issue_comment create_branch create_issue create_pull_request create_pull_request_review get_file_contents get_issue get_pull_request get_pull_request_files list_commits list_issues list_pull_requests merge_pull_request search_code'),
-    },
-    { name: 'design_docs', status: 'connected', tools: tools('get_page list_pages search_pages') },
-    { name: 'sentry', status: 'disconnected', tools: [] },
-  ];
-}
-
 export function projectRoleFixture(overrides: Partial<AppProjectRole> = {}): AppProjectRole {
   const id = overrides.id ?? 'implementer';
-  const { model = 'kimi-k2.5', thinking = 'high' } = overrides;
   return {
     id,
     name: 'Implementer',
@@ -120,9 +105,8 @@ export function projectRoleFixture(overrides: Partial<AppProjectRole> = {}): App
     whenToUse: 'For work that changes code.',
     icon: 'x-code',
     color: 'blue',
-    models: [{ model, from: thinking, to: thinking }],
-    model,
-    thinking,
+    model: 'kimi-k2.5',
+    thinking: 'high',
     prompt: 'Make the smallest change that solves the problem. Run the tests before you finish.',
     raw: '',
     updatedAt: ago(DAY),

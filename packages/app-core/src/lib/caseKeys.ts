@@ -6,14 +6,12 @@ export type CamelKeys<T> = T extends readonly (infer Item)[]
     ? { [K in keyof T as CamelKey<K>]: CamelKeys<T[K]> }
     : T;
 
-function mapKeys(value: unknown, rename: (key: string) => string, parent?: string): unknown {
+function mapKeys(value: unknown, rename: (key: string) => string): unknown {
   if (Array.isArray(value)) return value.map((item) => mapKeys(item, rename));
   if (typeof value !== 'object' || value === null) return value;
   return Object.fromEntries(
     Object.entries(value).flatMap(([key, item]) =>
-      item === undefined
-        ? []
-        : [[rename(key), parent === 'access' && key === 'servers' ? item : mapKeys(item, rename, key)]],
+      item === undefined ? [] : [[rename(key), mapKeys(item, rename)]],
     ),
   );
 }

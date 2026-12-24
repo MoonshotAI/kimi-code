@@ -222,7 +222,6 @@ const ROUTES = {
   deleteProjectMemory: 'local',
   putProjectRole: 'local',
   deleteProjectRole: 'local',
-  projectTools: 'local',
   addProjectFile: 'local',
   checkProjectFileAccess: 'local',
   grantProjectFileAccess: 'local',

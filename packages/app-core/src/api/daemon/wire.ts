@@ -554,26 +554,9 @@ export type WireProjectFile = z.infer<typeof projectFileSchema>;
 export type WireProjectOutput = z.infer<typeof projectOutputSchema>;
 export type WireProjectMemoryEntry = z.infer<typeof projectMemoryEntrySchema>;
 export type WireProjectMemoryDetail = z.infer<typeof getProjectMemoryResponseSchema>;
-export interface WireRoleModel {
-  model: string;
-  from?: string;
-  to?: string;
-}
-export interface WireRoleAccess {
-  off: ('read' | 'edit' | 'commands' | 'browser' | 'web' | 'helpers')[];
-  servers: Record<string, 'all' | 'none' | string[]>;
-  new_servers: boolean;
-}
-export type WireProjectRole = z.infer<typeof projectRoleSchema> & { models?: WireRoleModel[]; access?: WireRoleAccess };
-export interface WireProjectToolsResponse {
-  servers: {
-    name: string;
-    status: 'connected' | 'disconnected' | 'needs_auth' | 'failed';
-    tools: { name: string; description?: string }[];
-  }[];
-}
+export type WireProjectRole = z.infer<typeof projectRoleSchema>;
 export type WireProjectSummary = z.infer<typeof projectSummarySchema>;
-export type WireProjectDetail = Omit<z.infer<typeof projectDetailSchema>, 'roles'> & { roles: WireProjectRole[] };
+export type WireProjectDetail = z.infer<typeof projectDetailSchema>;
 export type WireProjectChangeArea = z.infer<typeof projectChangeAreaSchema>;
 export type WireListProjectsResponse = z.infer<typeof listProjectsResponseSchema>;
 export type WireProjectSessionActionResponse = Omit<
@@ -593,13 +576,8 @@ export type WireCreatedProjectThread = WireProjectThread & { model_fallback?: Wi
 export type WirePendingProjectMessage = z.infer<typeof pendingProjectMessageSchema>;
 export type WireListSessionThreadsResponse = z.infer<typeof listSessionThreadsResponseSchema>;
 export type WireCheckProjectPathAccessResponse = z.infer<typeof checkProjectPathAccessResponseSchema>;
-export type WireRoleFieldChange = Omit<z.infer<typeof roleFieldChangeSchema>, 'field'> & {
-  field: z.infer<typeof roleFieldChangeSchema>['field'] | 'models' | 'tools';
-};
-export type WirePutProjectRoleResponse = Omit<z.infer<typeof putProjectRoleResponseSchema>, 'role' | 'changes'> & {
-  role: WireProjectRole;
-  changes: WireRoleFieldChange[];
-};
+export type WireRoleFieldChange = z.infer<typeof roleFieldChangeSchema>;
+export type WirePutProjectRoleResponse = z.infer<typeof putProjectRoleResponseSchema>;
 export type WireProjectFolderEntry = z.infer<typeof projectFolderEntrySchema>;
 export type WireListProjectFileEntriesResponse = z.infer<typeof listProjectFileEntriesResponseSchema>;
 export type WireSearchProjectFilesResponse = z.infer<typeof searchProjectFilesResponseSchema>;

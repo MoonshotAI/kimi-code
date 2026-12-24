@@ -65,7 +65,6 @@ import type {
   AppProjectDetail,
   DeleteSessionThreadResult,
   PutProjectRoleResult,
-  AppProjectToolServer,
   AppProjectFile,
   AppProjectMemoryDetail,
   AppProjectMemoryEntry,
@@ -373,7 +372,6 @@ import type {
   WireProjectMemoryEntry,
   WireDeleteSessionThreadResponse,
   WirePutProjectRoleResponse,
-  WireProjectToolsResponse,
   WireProjectSessionActionResponse,
   WireProjectSummary,
   WireProjectThread,
@@ -3168,13 +3166,6 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return this.http.delete<{ deleted: true; role: string }>(
       `/projects/${encodeURIComponent(projectId)}/roles/${encodeURIComponent(role)}`,
     );
-  }
-
-  async projectTools(projectId: string): Promise<AppProjectToolServer[]> {
-    const data = await this.http.get<WireProjectToolsResponse>(
-      `/projects/${encodeURIComponent(projectId)}/tools`,
-    );
-    return data.servers;
   }
 
   async addProjectFile(projectId: string, input: AddProjectFileInput): Promise<AppProjectFile> {
