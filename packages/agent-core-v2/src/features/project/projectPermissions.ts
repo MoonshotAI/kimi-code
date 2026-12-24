@@ -18,11 +18,12 @@ import { ISessionStateService } from '#/session/state/sessionState';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { isMcpToolName } from '#/tool/toolContract';
 
-import { mentionsPathInto, type PathMentionScope, pointsInto } from './pathMentions';
 import { canonicalPath, isInsideDir, isSameOrInsidePath } from './projectPaths';
 import { ISessionProjectService } from './projectSession';
 import { IProjectStoreService } from './projectStore';
 import {
+  PROJECT_THREAD_LABEL_KEY,
+  PROJECT_THREAD_LABEL_VALUE,
   PROJECT_THREAD_READ_ONLY_LABEL_KEY,
   type KimiProjectMeta,
   type ProjectDirectoryPaths,
@@ -30,8 +31,11 @@ import {
 } from './projectTypes';
 import type { ProjectScriptKind } from './projectWorktrees';
 import { ISessionThreadsService } from './sessionThreads';
+import { readShellPaths, type ShellReading, type ShellScope, shellReaches } from './shellPaths';
 
 const FILE_MUTATION_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'NotebookEdit']);
+const NO_PROJECT_MESSAGE =
+  'The project of this conversation was deleted or cannot be read, so its agents may not use tools.';
 const READ_ONLY_CALL_MESSAGE =
   'This thread is read-only. Run only commands that change nothing (for example ls, cat, git log), or use Write for notes in memory/ and deliverables in outputs/.';
 const BUILT_IN_BROWSER_TOOL = 'mcp__desktop_browser__run';
@@ -52,6 +56,7 @@ interface OwningThread {
 interface FileTarget {
   readonly path: string;
   readonly write: boolean;
+  readonly searchesBelow: boolean;
 }
 
 export class AgentProjectGuardService extends Disposable implements IAgentProjectGuardService {
@@ -85,23 +90,29 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
     if (context.context.origin === 'shellCommand') return undefined;
     const projectId = this.sessionProject.projectId;
     const paths = this.sessionProject.paths;
-    if (projectId === undefined || paths === undefined) return undefined;
-
     const isMain = this.scopeContext.agentId === MAIN_AGENT_ID;
     const thread = isMain ? undefined : await this.findOwningThread();
+    if (projectId === undefined || paths === undefined) {
+      return thread === undefined ? undefined : this.deny(NO_PROJECT_MESSAGE);
+    }
+    const meta = await this.projectStore.get(projectId).catch(() => undefined);
+    if (meta === undefined) return this.deny(NO_PROJECT_MESSAGE);
+
     const targets = this.resolveTargets(context, thread);
+    const readings = this.readTexts(context, thread, paths);
 
     const approvalsDir = join(dirname(this.projectStore.projectsDir), 'approvals');
-    if (await this.touches(approvalsDir, context, targets, thread, paths)) {
-      return this.deny('The approvals folder belongs to the app. Agents cannot read or change it.');
+    if (await reaches(approvalsDir, targets, readings, { named: context.call.name === 'Bash' })) {
+      return this.deny(
+        'The approvals folder belongs to the app. Agents cannot read, search or change it, or a folder that contains it.',
+      );
     }
 
-    const meta = await this.projectStore.get(projectId).catch(() => undefined);
-    if (meta?.revokedPaths !== undefined) {
-      const revoked = await this.findRevoked(meta, context, targets, thread, paths);
-      if (revoked !== undefined) {
-        return this.deny(`The user took back access to ${revoked}. Do not read or change it.`);
-      }
+    const revoked = await this.findRevoked(meta, targets, readings, thread, paths);
+    if (revoked !== undefined) {
+      return this.deny(
+        `The user took back access to ${revoked}. Do not read, search or change it, or a folder that contains it.`,
+      );
     }
 
     const writes = await Promise.all(
@@ -117,6 +128,12 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
       if (denied !== undefined) return denied;
     }
 
+    if (await this.changesProjectFromOutside(context, readings, paths)) {
+      return this.deny(
+        "Shell commands and MCP tools may not change the project's settings, instructions, roles, reference files or worktree records. Commands that only read them may run. The coordinator changes roles with RoleWrite.",
+      );
+    }
+
     if (writes.length === 0) return undefined;
 
     if (isMain) {
@@ -126,11 +143,11 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
     }
 
     const mainFolders = await Promise.all(
-      [this.workspaceCtx.workDir, meta?.workspacePath]
+      [this.workspaceCtx.workDir, meta.workspacePath]
         .filter((dir): dir is string => dir !== undefined && dir.length > 0)
         .map(canonicalPath),
     );
-    const authorized = await Promise.all((meta?.authorizedPaths ?? []).map(canonicalPath));
+    const authorized = await Promise.all((meta.authorizedPaths ?? []).map(canonicalPath));
     const worktree =
       thread?.record?.workspace?.kind === 'worktree' ? thread.record.workspace.path : undefined;
     const worktreeRoot = worktree === undefined ? undefined : await canonicalPath(worktree);
@@ -225,67 +242,72 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
 
   private async findRevoked(
     meta: KimiProjectMeta,
-    context: AgentToolDecisionContext,
     targets: readonly FileTarget[],
+    readings: readonly ShellReading[],
     thread: OwningThread | undefined,
     paths: ProjectDirectoryPaths,
   ): Promise<string | undefined> {
-    const allowed = [
-      ...(meta.authorizedPaths ?? []),
-      this.baseDirOf(thread),
-      this.workspaceCtx.workDir,
-      ...this.workspaceCtx.additionalDirs.filter((dir) => meta.revokedPaths?.includes(dir) !== true),
-      paths.rootDir,
-    ];
-    for (const revoked of meta.revokedPaths ?? []) {
-      const inside = allowed.filter((dir) => isSameOrInsidePath(dir, revoked));
-      if (allowed.some((dir) => isSameOrInsidePath(revoked, dir))) continue;
-      const outsideAllowed = targets.filter(
-        (target) => !inside.some((dir) => isSameOrInsidePath(target.path, dir)),
-      );
-      const touched =
-        inside.length === 0
-          ? await this.touches(revoked, context, outsideAllowed, thread, paths)
-          : (await Promise.all(outsideAllowed.map((target) => pointsInto(target.path, revoked)))).includes(true);
-      if (touched) return revoked;
+    if (meta.revokedPaths === undefined) return undefined;
+    const allowed = await Promise.all(
+      [
+        ...(meta.authorizedPaths ?? []),
+        this.baseDirOf(thread),
+        this.workspaceCtx.workDir,
+        ...this.workspaceCtx.additionalDirs.filter((dir) => meta.revokedPaths?.includes(dir) !== true),
+        paths.rootDir,
+      ].map(canonicalPath),
+    );
+    for (const revoked of meta.revokedPaths) {
+      const root = await canonicalPath(revoked);
+      if (allowed.some((dir) => isSameOrInsidePath(root, dir))) continue;
+      const except = allowed.filter((dir) => isSameOrInsidePath(dir, root));
+      if (await reaches(revoked, targets, readings, { except })) return revoked;
     }
     return undefined;
   }
 
-  private async touches(
-    dir: string,
+  private async changesProjectFromOutside(
     context: AgentToolDecisionContext,
-    targets: readonly FileTarget[],
-    thread: OwningThread | undefined,
+    readings: readonly ShellReading[],
     paths: ProjectDirectoryPaths,
   ): Promise<boolean> {
-    for (const target of targets) {
-      if (await pointsInto(target.path, dir)) return true;
+    if (readings.length === 0 || context.prepared?.readOnlyHint === true) return false;
+    const settings = [paths.projectFile, paths.instructionsFile, paths.worktreesFile, paths.rolesDir];
+    for (const path of settings) {
+      if (await reaches(path, [], readings, {})) return !(await this.onlyReads(context));
     }
+    return reaches(paths.filesDir, [], readings, { writesOnly: true });
+  }
+
+  private async onlyReads(context: AgentToolDecisionContext): Promise<boolean> {
+    if (context.call.name !== 'Bash') return false;
+    return (await this.bashReadOnly.evaluate(toPermissionPolicyContext(context)))?.kind === 'approve';
+  }
+
+  private readTexts(
+    context: AgentToolDecisionContext,
+    thread: OwningThread | undefined,
+    paths: ProjectDirectoryPaths,
+  ): readonly ShellReading[] {
+    const isBash = context.call.name === 'Bash';
+    if (!isBash && !isMcpToolName(context.call.name)) return [];
     const args = context.args as { readonly command?: unknown; readonly cwd?: unknown } | undefined;
     const base = this.baseDirOf(thread);
-    const scope: PathMentionScope = {
-      homeDir: dirname(this.projectStore.projectsDir),
+    const cwd = isBash && typeof args?.cwd === 'string' ? resolve(base, args.cwd) : base;
+    const scope: ShellScope = {
+      cwd,
       osHomeDir: this.bootstrap.osHomeDir,
-      cwd: typeof args?.cwd === 'string' ? resolve(base, args.cwd) : base,
       env: {
+        KIMI_CODE_HOME: dirname(this.projectStore.projectsDir),
         KIMI_PROJECT_FILES: paths.filesDir,
         KIMI_PROJECT_MEMORY: paths.memoryDir,
         KIMI_PROJECT_OUTPUTS: paths.outputsDir,
         KIMI_PROJECT_ROLES: paths.rolesDir,
       },
     };
-    const isBash = context.call.name === 'Bash';
-    if (isBash && (await pointsInto(scope.cwd, dir))) return true;
-    const texts = isBash
-      ? stringLeaves(args?.command)
-      : isMcpToolName(context.call.name)
-        ? stringLeaves(context.args)
-        : [];
-    for (const text of texts) {
-      if (await mentionsPathInto(text, dir, scope)) return true;
-    }
-    return false;
+    if (!isBash) return stringLeaves(context.args).map((text) => readShellPaths(text, scope));
+    const reading = readShellPaths(typeof args?.command === 'string' ? args.command : '', scope);
+    return [{ ...reading, paths: [...reading.paths, { pattern: cwd, written: false, recursive: false }] }];
   }
 
   private resolveTargets(
@@ -299,6 +321,7 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
       targets.push({
         path: normalize(access.path),
         write: isMutation || access.operation === 'write' || access.operation === 'readwrite',
+        searchesBelow: access.recursive === true,
       });
     }
     const prepared = context.prepared as { readonly path?: unknown } | undefined;
@@ -311,6 +334,7 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
       targets.push({
         path: isAbsolute(trimmed) ? normalize(trimmed) : resolve(this.baseDirOf(thread), trimmed),
         write: isMutation,
+        searchesBelow: false,
       });
     }
     return targets;
@@ -336,6 +360,7 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
         meta = agents[agentId];
       }
       if (meta?.labels?.[PROJECT_THREAD_READ_ONLY_LABEL_KEY] === 'true') return { readOnly: true };
+      if (meta?.labels?.[PROJECT_THREAD_LABEL_KEY] === PROJECT_THREAD_LABEL_VALUE) return { readOnly: false };
       agentId = subagentParentAgentId(meta);
     }
     return undefined;
@@ -354,6 +379,25 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
       result: denyToolExecution(this.toolApproval.formatDenyMessage(message)),
     };
   }
+}
+
+async function reaches(
+  dir: string,
+  targets: readonly FileTarget[],
+  readings: readonly ShellReading[],
+  opts: NonNullable<Parameters<typeof shellReaches>[2]>,
+): Promise<boolean> {
+  const root = await canonicalPath(dir);
+  for (const target of targets) {
+    const path = (await canonicalPath(target.path)).toLowerCase();
+    const inside = isSameOrInsidePath(path, root.toLowerCase());
+    if (inside && opts.except?.some((kept) => isSameOrInsidePath(path, kept.toLowerCase())) !== true) return true;
+    if (target.searchesBelow && isSameOrInsidePath(root.toLowerCase(), path)) return true;
+  }
+  for (const reading of readings) {
+    if (await shellReaches(reading, dir, opts)) return true;
+  }
+  return false;
 }
 
 function stringLeaves(value: unknown): readonly string[] {

@@ -144,7 +144,7 @@ test.fails('D3: a thread made in an ordinary session starts', async ({ open }) =
   expect(threads.getSync(id)?.status).toBe('idle');
 });
 
-test.fails('E: a taken back folder that contains the main folder is closed to the shell', async ({ open, model }) => {
+test('E: a taken back folder that contains the main folder is closed to the shell', async ({ open, model }) => {
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });
   const store = engine.get(IProjectStoreService);
@@ -162,7 +162,7 @@ test.fails('E: a taken back folder that contains the main folder is closed to th
   expect(bodies).toEqual([false, false, false]);
 });
 
-test.fails('E2: searching the parent of a taken back folder does not read it', async ({ open, model }) => {
+test('E2: searching the parent of a taken back folder does not read it', async ({ open, model }) => {
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });
   const store = engine.get(IProjectStoreService);
@@ -338,7 +338,7 @@ test('S: stopping the coordinator does not start it again with waiting reports',
   expect(model.lane('main').requests()).toHaveLength(1);
 });
 
-test.fails('P: a thread cannot rewrite roles or the project file with the shell', async ({ open, model }) => {
+test('P: a thread cannot rewrite roles or the project file with the shell', async ({ open, model }) => {
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });
   const paths = engine.get(IProjectStoreService).pathsOf(engine.projectId);
