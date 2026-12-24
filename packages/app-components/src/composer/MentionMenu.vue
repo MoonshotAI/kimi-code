@@ -92,12 +92,12 @@ function threadSpans(item: Extract<MentionItem, { kind: 'thread' }>): MentionMat
 }
 
 function threadMeta(item: Extract<MentionItem, { kind: 'thread' }>): string {
-  const statusMap = {
+  const statusMap: Partial<Record<typeof item.thread.status, string>> = {
     working: t('mention.threadWorking'),
     waiting_on_you: t('mention.threadWaiting'),
     idle: t('mention.threadIdle'),
     done: t('mention.threadDone'),
-  } as const;
+  };
   return [item.thread.role, statusMap[item.thread.status]].filter((part) => part !== undefined && part !== '').join(' · ');
 }
 

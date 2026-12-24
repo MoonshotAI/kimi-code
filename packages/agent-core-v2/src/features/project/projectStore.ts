@@ -4,15 +4,23 @@ import type { Event } from '#/_base/event';
 
 import type {
   ProjectChangedEvent,
+  ProjectColor,
   ProjectContentFingerprint,
   ProjectDirectoryPaths,
   ProjectFileEntry,
+  ProjectFolderEntry,
+  ProjectIconId,
   ProjectMemoryEntry,
   KimiProjectMeta,
+  ProjectNotificationSettings,
   ProjectOutputEntry,
   ProjectPathAccessInspection,
   ProjectRoleEntry,
   ProjectSnapshot,
+  ProjectThreadCounts,
+  ProjectUsage,
+  ProjectWorktreeSettings,
+  WriteProjectRoleResult,
 } from './projectTypes';
 
 export interface CreateProjectInput {
@@ -25,6 +33,9 @@ export interface CreateProjectInput {
   readonly defaultThreadThinking?: string;
   readonly maxConcurrentThreads?: number;
   readonly instructions?: string;
+  readonly coordinatorModel?: string;
+  readonly coordinatorThinking?: string;
+  readonly locale?: string;
 }
 
 export interface UpdateProjectInput {
@@ -36,11 +47,25 @@ export interface UpdateProjectInput {
   readonly defaultThreadModel?: string | null;
   readonly defaultThreadThinking?: string | null;
   readonly maxConcurrentThreads?: number | null;
+  readonly icon?: ProjectIconId | null;
+  readonly color?: ProjectColor | null;
+  readonly coordinatorModel?: string | null;
+  readonly coordinatorThinking?: string | null;
+  readonly continueAfterLimitReset?: boolean;
+  readonly notifications?: ProjectNotificationSettings;
+  readonly worktree?: Partial<ProjectWorktreeSettings>;
+  readonly archived?: boolean;
 }
 
 export type AddProjectContextItemInput =
   | {
       readonly kind: 'file';
+      readonly path: string;
+      readonly name?: string;
+      readonly note?: string;
+    }
+  | {
+      readonly kind: 'folder';
       readonly path: string;
       readonly name?: string;
       readonly note?: string;
@@ -61,7 +86,7 @@ export type AddProjectContextItemInput =
 
 export interface AddUploadedProjectFileInput {
   readonly name: string;
-  readonly content: Uint8Array | string;
+  readonly bytes: Uint8Array;
   readonly mimeType?: string;
   readonly note?: string;
 }
@@ -73,6 +98,9 @@ export interface AddWorkspaceProjectFileInput {
 }
 
 export interface WriteProjectRoleInput {
+  readonly name?: string;
+  readonly icon?: ProjectIconId;
+  readonly color?: ProjectColor;
   readonly description?: string;
   readonly whenToUse?: string;
   readonly tools?: readonly string[];
@@ -122,18 +150,25 @@ export interface IProjectStoreService {
   deleteMemory(projectId: string, file: string): Promise<void>;
 
   listRoles(projectId: string): Promise<readonly ProjectRoleEntry[]>;
-  readRole(projectId: string, roleName: string): Promise<ProjectRoleEntry | undefined>;
+  readRole(projectId: string, roleId: string): Promise<ProjectRoleEntry | undefined>;
   writeRole(
     projectId: string,
-    roleName: string,
+    roleId: string | undefined,
     input: WriteProjectRoleInput,
-  ): Promise<ProjectRoleEntry>;
-  deleteRole(projectId: string, roleName: string): Promise<void>;
+  ): Promise<WriteProjectRoleResult>;
+  deleteRole(projectId: string, roleId: string): Promise<void>;
 
   addContextItem(projectId: string, input: AddProjectContextItemInput): Promise<ProjectFileEntry>;
   addUploadedFile(projectId: string, input: AddUploadedProjectFileInput): Promise<ProjectFileEntry>;
   addWorkspaceFile(projectId: string, input: AddWorkspaceProjectFileInput): Promise<ProjectFileEntry>;
   deleteFile(projectId: string, fileId: string): Promise<void>;
+  relocateFile(projectId: string, fileId: string, path: string): Promise<ProjectFileEntry>;
+  listFileEntries(
+    projectId: string,
+    fileId: string,
+    subPath?: string,
+  ): Promise<readonly ProjectFolderEntry[]>;
+  resolveFilePath(projectId: string, fileId: string, subPath?: string): Promise<string>;
 
   inspectPathAccess(
     projectId: string,
@@ -141,6 +176,10 @@ export interface IProjectStoreService {
     extraAllowedRoots?: readonly string[],
   ): Promise<ProjectPathAccessInspection>;
   grantPathAccess(projectId: string, targetPath: string): Promise<KimiProjectMeta>;
+  revokeAuthorizedPath(projectId: string, path: string): Promise<KimiProjectMeta>;
+
+  threadCounts(projectId: string): Promise<ProjectThreadCounts>;
+  usage(projectId: string): Promise<ProjectUsage>;
 
   listOutputs(projectId: string): Promise<readonly ProjectOutputEntry[]>;
   resolveFileContent(

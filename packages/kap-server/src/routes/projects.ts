@@ -488,7 +488,7 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
           prompt: req.body.prompt,
           raw: req.body.raw,
         });
-        reply.send(okEnvelope(toWireProjectRole(saved), req.id));
+        reply.send(okEnvelope(toWireProjectRole(saved.role), req.id));
       } catch (error) {
         sendProjectError(reply, req.id, error);
       }
@@ -577,6 +577,14 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
           case 'workspace':
             entry = await store.addContextItem(req.params.project_id, {
               kind: 'file',
+              path: parsed.data.path,
+              name: parsed.data.name,
+              note: parsed.data.note,
+            });
+            break;
+          case 'folder':
+            entry = await store.addContextItem(req.params.project_id, {
+              kind: 'folder',
               path: parsed.data.path,
               name: parsed.data.name,
               note: parsed.data.note,
@@ -1140,6 +1148,7 @@ function toWireProjectMemory(entry: ProjectMemoryEntry): WireProjectMemoryEntry 
 
 function toWireProjectRole(role: ProjectRoleEntry): ProjectRole {
   return {
+    id: role.id,
     name: role.name,
     file: role.file,
     description: role.description,
