@@ -1,6 +1,6 @@
 ---
 name: create-kimi-plugin
-description: "Create or iteratively update a Kimi Code extension plugin using the flat top-level kimi.plugin.json (apiVersion 1 + main) + activate(ctx) ES module + native minimalist .kc-* UI (borderless hairline rows, restrained monochrome icons, and breadcrumb drill-down details) + unified mount(el) pages, panels, and sessionCards. Use whenever the user asks to create, scaffold, customize, reload, or update a Kimi Code plugin or UI extension."
+description: "Create or iteratively update a Kimi Code extension plugin using the flat top-level kimi.plugin.json (apiVersion 1 + main) + activate(ctx) ES module + native minimalist .kc-* UI (borderless hairline rows, restrained monochrome icons, and breadcrumb drill-down details) + unified mount(el) pages, panels, and sessionCards + background execution & local Node.js bridges (stdio mcpServers + ctx.mcp.callTool and top-level hooks). Use whenever the user asks to create, scaffold, customize, reload, or update a Kimi Code plugin or UI extension."
 ---
 
 # Create & Update Kimi Code Extensions (`create-kimi-plugin`)
@@ -114,8 +114,50 @@ Place `kimi.plugin.json` at the root of the plugin directory. All UI slots and p
   - **Automatic inheritance**: When `pages[].icon` or `panels[].icon` (or `registerPage` / `registerPanel` `icon`) is omitted, it inherits the plugin's top-level `icon` before falling back to `"plugin"`.
 - **No Duplicate Top-Level Runtime Declarations**: Do **not** declare top-level `tools`, `mentions`, `chatRenderers`, `agentProfiles`, or object-array `commands` in `kimi.plugin.json`. Register runtime tools, slash commands, and `@` mentions in `activate(ctx)` via `permissions.scopes`. Top-level `commands` (`string | string[]`) is reserved exclusively for static Markdown command directories (`"./commands"`), and subagents are contributed exclusively via static `agents/*.md` files inside the plugin package.
 - **Two-Tier Extension Trust**:
-  - `trustLevel: "sandbox"` (automatic default for pure `main` / HTTP MCP extensions): Runs inside an isolated opaque-origin `<iframe sandbox="allow-scripts">` without `allow-same-origin` or `allow-popups` and with zero access to host tokens.
-  - `trustLevel: "local-process"` (automatically assigned whenever `mcpServers` with `stdio` transport or shell `hooks` are declared): Requires explicit high-risk user checkbox confirmation before any local process spawns.
+  - `trustLevel: "sandbox"` (automatic default for pure `main` / HTTP or SSE MCP extensions): Runs inside an isolated opaque-origin `<iframe sandbox="allow-scripts">` without `allow-same-origin` or `allow-popups` and with zero access to host tokens.
+  - `trustLevel: "local-process"` (automatically assigned whenever `mcpServers` with `stdio` transport or top-level `hooks` are declared): Authorizes the host backend to spawn those declared local child processes (never turns `dist/index.js` into a Node.js runtime) and requires explicit user checkbox confirmation before any local process spawns.
+
+### Background & Local Node.js Execution Model (3 Tiers)
+
+Kimi Code never executes plugin JavaScript directly inside the host `kap-server` main Node.js process. Instead, it provides **three native background & local Node.js execution tiers** — pick the tier that matches what your plugin needs:
+
+1. **Tier 1 — Pure Web Sandbox Persistent Background (`"main"` eager background wake-up, no Node.js APIs)**:
+   - `"main": "./dist/index.js"` runs inside an isolated opaque-origin `<iframe sandbox="allow-scripts">` browser environment with the `ctx.*` SDK (`ctx.fs` is physically confined to `~/.kimi-code/plugin-data/<plugin-id>/`; there is **no** `node:fs`, `child_process`, or Node.js built-in module access in `dist/index.js`).
+   - **Automatic background boot without opening UI**: As soon as a plugin declares and the user approves **any** of `"tools:register"`, `"hooks:register"`, `"commands:register"`, or `"mentions:register"` in `permissions.scopes`, the client automatically boots the hidden background sandbox on startup and runs `activate(ctx)` — the user does **not** need to open any plugin page or panel first.
+
+2. **Tier 2 — Managed Local Node.js Persistent Background Process (`mcpServers` `stdio` mode + `ctx.mcp.callTool`)**:
+   - Declare a `stdio` MCP server at the top level of `kimi.plugin.json`:
+     ```json
+     "mcpServers": {
+       "metrics": {
+         "command": "node",
+         "args": ["./server/mcp.mjs"]
+       }
+     }
+     ```
+   - **Host-managed lifecycle & bundled Node runtime**: `kap-server` spawns and manages the server as an independent Node.js child process (stopping or restarting it automatically on plugin reload, disable, or uninstall — zero port allocation or daemon management by the user). On Desktop and native builds, `"command": "node"` automatically falls back to the bundled Node runtime (`KIMI_BUNDLED_NODE_PATH` / Electron `ELECTRON_RUN_AS_NODE=1` / native CLI Node runner), sets `cwd` to `KIMI_PLUGIN_ROOT`, pre-creates `KIMI_PLUGIN_DATA_DIR` (`~/.kimi-code/plugin-data/<plugin-id>`), and injects `KIMI_CODE_HOME`, `KIMI_PLUGIN_ROOT`, `KIMI_PLUGIN_DATA_DIR`, `KIMI_CODE_BASE_URL`, `KIMI_CODE_OAUTH_HOST`, and `KIMI_MSH_*` host identity environment variables.
+   - **Standard UI-to-Node RPC bridge (`ctx.mcp.callTool`)**: Call `await ctx.mcp.callTool('<serverName>', '<toolName>', args)` directly from `dist/index.js` (`<serverName>` is the plugin's own `"mcpServers"` key, e.g. `'metrics'`) to perform structured RPC with the local Node.js process — reading or writing arbitrary host files, querying SQLite databases, or executing local commands — without declaring `permissions.network`.
+   - **Anti-Pattern Strictly Forbidden**: **NEVER** instruct a developer or user to manually start a `127.0.0.1:<port>` / `localhost:<port>` local HTTP server and connect to it with `fetch()` just to call local Node.js from a UI plugin. Always declare a top-level `stdio` `mcpServers` entry and bridge via `await ctx.mcp.callTool('<serverName>', '<toolName>', args)`.
+
+3. **Tier 3 — Local Node.js Event Scripts (Top-Level `"hooks"`)**:
+   - Declare top-level `"hooks"` in `kimi.plugin.json` (`[{ "event", "matcher"?, "command", "timeout"? }]`) so the backend spawns a local script per lifecycle or tool event (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, etc.; `cwd` defaults to `KIMI_PLUGIN_ROOT` with `KIMI_CODE_HOME` and `KIMI_PLUGIN_ROOT` injected in `env`; `timeout` is `1`–`600` seconds, default `30`s; receives event JSON on `stdin`, exit code `0` allows or returns structured JSON on `stdout`, exit code `2` blocks with `stderr` as reason):
+     ```json
+     "hooks": [
+       {
+         "event": "SessionStart",
+         "command": "node ./scripts/on-session-start.mjs",
+         "timeout": 30
+       }
+     ]
+     ```
+   - **Top-level `"hooks"` vs. sandbox `ctx.hooks.on(...)`**:
+     - Use **top-level `"hooks"`** (`trustLevel: "local-process"`, default `30`s / max `600`s timeout) when the hook needs local Node.js / OS filesystem or git inspection, or must run headlessly in CLI/TUI when no UI window is open.
+     - Use **`ctx.hooks.on(event, matcher?, fn)`** (`trustLevel: "sandbox"`, `"hooks:register"` scope, strict `3s` / `3000ms` timeout) for fast in-memory JavaScript policy checks or hooks that interact with live UI sandbox state without requiring local-process approval.
+
+- **Security Boundary (`trustLevel: "local-process"` Exact Meaning)**:
+  - Declaring Tier 2 (`stdio` `mcpServers`) or Tier 3 (top-level `"hooks"`) automatically sets `trustLevel: "local-process"`.
+  - This flag **only** grants host permission to spawn those controlled local child processes; `"main": "./dist/index.js"` still runs strictly inside `<iframe sandbox="allow-scripts">` without Node.js globals and communicates with Tier 2 processes via `ctx.mcp.callTool`.
+  - On first enable/install, the user must explicitly check the confirmation box allowing the plugin to spawn local processes (`localProcessTrusted: true`) before any `stdio` MCP server or top-level hook can start.
 - **`permissions.network`**: Outbound HTTP(S) / WS(S) origin allowlist for `ctx.net.fetch` (or global `fetch`). Supports origins (`https://board.example.com` or `https://board.example.com/*`), multi-label HTTPS subdomain wildcards (`https://*.studio.example.com`), and `http://localhost:<port>` / `http://127.0.0.1:<port>`.
 - **`permissions.sandbox`**: Subset of `"clipboardRead" | "clipboardWrite" | "downloads" | "media" | "openExternal"`.
 - **`permissions.scopes`** (confirmed at install time; no runtime dynamic permission requests):
@@ -1082,9 +1124,9 @@ export async function activate(ctx) {
 
 ---
 
-### Template 3: `kimi-code-ops-lens` — Local-Process Hybrid Extension (`stdio` MCP + Lifecycle Hook)
+### Template 3: `kimi-code-ops-lens` — Local-Process Hybrid Extension (`stdio` MCP + `ctx.mcp.callTool` + Top-Level & Sandbox Hooks)
 
-Use this template only when the extension genuinely requires a local Node.js / SQLite process (`trustLevel: "local-process"`).
+Use this template only when the extension genuinely requires a local Node.js / SQLite process or local hook script (`trustLevel: "local-process"`). Never ask users to manually start a `127.0.0.1:<port>` HTTP server; bridge `dist/index.js` to the managed `stdio` MCP server via `ctx.mcp.callTool`.
 
 `kimi-code-ops-lens/kimi.plugin.json`:
 ```json
@@ -1093,7 +1135,7 @@ Use this template only when the extension genuinely requires a local Node.js / S
   "name": "Ops Lens",
   "version": "1.0.0",
   "apiVersion": 1,
-  "description": "Local SQLite metrics MCP server with split panel and PreToolUse policy hook",
+  "description": "Local SQLite metrics MCP server with split panel and lifecycle hooks",
   "main": "./dist/index.js",
   "mcpServers": {
     "metrics": {
@@ -1101,6 +1143,13 @@ Use this template only when the extension genuinely requires a local Node.js / S
       "args": ["./server/mcp.mjs"]
     }
   },
+  "hooks": [
+    {
+      "event": "SessionStart",
+      "command": "node ./scripts/audit-session.mjs",
+      "timeout": 15
+    }
+  ],
   "panels": [{ "id": "metrics", "title": "Local Metrics", "expandable": false }],
   "permissions": {
     "scopes": ["hooks:register"]
