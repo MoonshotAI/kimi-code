@@ -18,6 +18,8 @@ export * from './usePageTitle';
 export * from './useNotification';
 export * from './useAppDialogs';
 export * from './useAttachmentUpload';
+export { useAttachmentPreview } from './useAttachmentPreview';
+export { useComposerAttachments } from './useComposerAttachments';
 export * from './useOAuthLoginFlow';
 export * from './useAccount';
 export * from './useActiveSkills';
