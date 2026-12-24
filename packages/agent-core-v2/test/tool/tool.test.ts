@@ -139,7 +139,7 @@ function agentSwarmSchemaProperties<T = unknown>(): Record<string, T> {
 }
 
 const BACKGROUND_AGENT_NEXT_STEP =
-  'next_step: The completion arrives automatically in a later turn — do NOT wait or poll it with TaskOutput right after starting; continue with other work or hand back to the user. (If you have nothing to do until it finishes, run such tasks in the foreground next time.)';
+  'next_step: The completion notification is returned after the subagent finishes.';
 
 const POOL_MODEL_ENTRIES = {
   'provider/fast': { provider: 'test-provider', model: 'fast-model', maxContextSize: 262_144 },
@@ -3419,8 +3419,8 @@ describe('Agent tool execution contract', () => {
     const result = await running;
 
     expect(result.output).toContain(`task_id: ${task.taskId}`);
-    expect(result.output).toContain('next_step: The completion arrives automatically');
-    expect(result.output).toContain('do NOT wait or poll it with TaskOutput');
+    expect(result.output).toContain(BACKGROUND_AGENT_NEXT_STEP);
+    expect(result.output).not.toContain('TaskOutput');
     expect(result.output).not.toContain('TaskStop');
 
     completion.resolve({ summary: 'finished later' });
@@ -3430,7 +3430,7 @@ describe('Agent tool execution contract', () => {
     });
   });
 
-  it('steers the AI away from waiting and gives a resume hint on background launch', async () => {
+  it('returns a completion notice and a resume hint on background launch', async () => {
     const completion = deferred<{ readonly summary: string }>();
     const lifecycle = createAgentLifecycleStub({
       createAgentIds: ['agent-child'],
