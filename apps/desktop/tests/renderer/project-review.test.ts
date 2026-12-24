@@ -1,0 +1,151 @@
+// @vitest-environment jsdom
+import { computed, createApp, effectScope, h, nextTick, ref, shallowRef, type App, type EffectScope } from 'vue';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppApprovalRequest, AppSession, KimiWebApi } from '@moonshot-ai/app-core/api';
+import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
+import { resetProjectPanes } from '@moonshot-ai/app-client/composables';
+import { approvalsStore, projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
+import { atlasProjectFixture, createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+
+vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { template: '<div />' }, createHistoryImageCache: () => ({}), HistoryImageCacheKey: Symbol('cache') }));
+vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    useKimiWebClient: () => ({
+      activeSessionId: vue.ref('session_atlas'),
+      pendingApprovals: vue.computed(() => (approvalsStore().approvalsBySession['session_atlas'] ?? [])
+        .map((request) => ({ approvalId: request.approvalId, block: buildApprovalBlock(request) }))),
+    }),
+  };
+});
+
+import ProjectDock from '../../src/renderer/components/projects/ProjectDock.vue';
+import { ProjectShellKey, useProjectShell, type ProjectShell } from '../../src/renderer/components/projects/useProjectShell';
+
+const fixture = atlasProjectFixture();
+const { sessionId } = fixture;
+let api: KimiWebApi;
+let scope: EffectScope | undefined;
+let app: App | undefined;
+let host: HTMLDivElement | undefined;
+
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
+  api = createFakeKimiWebApi({}, { projects: true });
+  initClientApi(api);
+});
+
+afterEach(() => {
+  app?.unmount();
+  app = undefined;
+  host?.remove();
+  scope?.stop();
+  approvalsStore().approvalsBySession = {};
+  sessionsStore().sessions = [];
+  sessionsStore().activeSessionId = null;
+  projectsStore().resetProjects();
+  resetProjectPanes();
+  resetClientApi();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 20; i += 1) {
+    await Promise.resolve();
+    await nextTick();
+  }
+}
+
+const session = (id: string, projectId?: string): AppSession => ({ id, title: id, projectId, cwd: '/tmp/atlas', updatedAt: '2026-12-24T00:00:00.000Z' }) as AppSession;
+
+function dock(request: Partial<AppApprovalRequest>) {
+  projectsStore().setSessionThreads(sessionId, fixture.threads);
+  approvalsStore().approvalsBySession = {
+    [sessionId]: [{
+      approvalId: 'approval-1', sessionId, toolCallId: 'call-1', toolName: 'Bash', action: 'Run a command',
+      toolInputDisplay: { kind: 'command', command: 'npm publish' }, createdAt: '2026-12-24T00:00:00.000Z', ...request,
+    } as AppApprovalRequest],
+  };
+  const threads = computed(() => projectsStore().threadsFor(sessionId));
+  host = document.createElement('div');
+  document.body.append(host);
+  app = createApp({ render: () => h(ProjectDock) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(ProjectShellKey, {
+    projectId: ref('atlas'), sessionId: ref(sessionId), threads, besideThreadId: ref(undefined), openThread: vi.fn(), showChanges: vi.fn(),
+  } as unknown as ProjectShell);
+  app.mount(host);
+}
+
+function shell() {
+  sessionsStore().sessions = [session('open', 'p0')];
+  projectsStore().projects = [
+    { id: 'slow', name: 'Slow', coordinatorSessionId: 'chat-slow' },
+    { id: 'fast', name: 'Fast', coordinatorSessionId: 'chat-fast' },
+  ] as never;
+  const selected: string[] = [];
+  scope = effectScope();
+  const made = scope.run(() => useProjectShell({
+    activeSession: shallowRef<AppSession | undefined>(undefined),
+    panel: { activeTab: ref(null), panelTabs: ref([]), panelVisible: ref(false), panelExpanded: ref(false), openTab: vi.fn(), hidePanel: vi.fn(), showPanel: vi.fn(), openDiffDetail: vi.fn(), toggleExpanded: vi.fn() } as never,
+    areaWidth: ref(1200), mobile: ref(false),
+    chat: () => ({ appendToComposer: vi.fn(), revealMessage: vi.fn() }), details: () => null,
+    selectSession: (id) => selected.push(id), leaveSession: vi.fn(), notifyError: vi.fn(), locale: ref('en'), t: (key) => key,
+  }))!;
+  return { made, selected };
+}
+
+describe('review: requests shown above the project chat', () => {
+  it('shows an approval a thread asks for', async () => {
+    dock({ agentId: 'tests' });
+    await settle();
+    expect(host!.querySelector('.qs')).not.toBeNull();
+  });
+
+  it.fails('shows an approval asked for by a helper of a thread, which would otherwise wait forever', async () => {
+    dock({ agentId: 'agent-helper-of-tests' });
+    await settle();
+    expect(host!.querySelector('.qs')).not.toBeNull();
+  });
+});
+
+describe('review: opening projects from the sidebar', () => {
+  it.fails('ends on the project clicked last when the first one is slow to open', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    vi.spyOn(api, 'getSession').mockImplementation(async (id) => {
+      if (id === 'chat-slow') await held;
+      return session(id, id === 'chat-slow' ? 'slow' : 'fast');
+    });
+    const { made, selected } = shell();
+    const first = made.openProject('slow');
+    await made.openProject('fast');
+    release();
+    await first;
+    expect(selected.at(-1)).toBe('chat-fast');
+  });
+
+  it.fails('does not replace the chat of a project because the server could not be reached for a moment', async () => {
+    vi.spyOn(api, 'getSession').mockRejectedValue(new TypeError('Failed to fetch'));
+    const create = vi.spyOn(api, 'createProjectSession').mockResolvedValue({
+      session: session('chat-new', 'fast'), project: { id: 'fast', name: 'Fast', coordinatorSessionId: 'chat-new' },
+    } as never);
+    const { made } = shell();
+    await made.openProject('fast');
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it.fails('creates one chat when a project without a chat is clicked twice', async () => {
+    const create = vi.spyOn(api, 'createProjectSession').mockImplementation(async () => ({
+      session: session('chat-new', 'bare'), project: { id: 'bare', name: 'Bare', coordinatorSessionId: 'chat-new' },
+    }) as never);
+    const { made } = shell();
+    projectsStore().projects = [{ id: 'bare', name: 'Bare' }] as never;
+    await Promise.all([made.openProject('bare'), made.openProject('bare')]);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+});
