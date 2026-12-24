@@ -45,6 +45,7 @@ import {
   environmentMediaTargets,
   type PromptMediaPreparation,
 } from '../lib/promptMedia';
+import { acceptedPromptOf, isSameActivation, promptIdConflict } from '../lib/promptResend';
 import { requestLog } from '../lib/requestLog';
 import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
@@ -469,7 +470,14 @@ export async function runSkillActivation(
     const { prompt_id } = body;
     if (prompt_id !== undefined) {
       const loop = (await targetAgent(resolved.handle, body.agent_id)).accessor.get(IAgentLoopService);
-      if (loop.hasRestoredPrompt(prompt_id)) return { activated: true, skill_name: skillId, prompt_id };
+      const accepted = acceptedPromptOf(loop, prompt_id);
+      if (accepted !== undefined) {
+        const media = resolved.handle.accessor.get(ISessionMediaStore);
+        const isSent = ({ path, args, attachments = [] }: ActivateSkillRequest) =>
+          isSameActivation(accepted, { skill: { name: skillId, path, args }, attachments }, media);
+        if (!(await isSent(body)) && !(await isSent(request))) throw promptIdConflict(prompt_id);
+        return { activated: true, skill_name: skillId, prompt_id };
+      }
     }
 
     let preparedMedia: PromptMediaPreparation | undefined;

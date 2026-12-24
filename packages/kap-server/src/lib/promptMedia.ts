@@ -585,7 +585,7 @@ function pathMediaMime(
   return sniffed?.mimeType ?? 'application/octet-stream';
 }
 
-function buildAttachedFileNotice(name: string, mediaType: string, size: number, path: string): string {
+export function buildAttachedFileNotice(name: string, mediaType: string, size: number, path: string): string {
   return `Attached file "${name}" (${mediaType}, ${size} bytes): ${path} — open it with the Read tool`;
 }
 
