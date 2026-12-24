@@ -1,41 +1,7 @@
 <script lang="ts">
-import type { PromptAttachment } from '../../client/client';
-import type { AttachmentEntry } from '../../editor/features/attachment';
-import type { ComposerDocumentSnapshot } from '../../editor/model';
+import type { ComposerCommandPayload, ComposerSteerPayload, ComposerSubmitPayload } from '../../client/composables';
 
-export interface ComposerSubmitPayload {
-  text: string;
-  restoreText: string;
-  editText: string;
-  attachments: PromptAttachment[];
-  restoreEntries: AttachmentEntry[];
-  snapshot?: ComposerDocumentSnapshot;
-  skills?: { name: string; path?: string }[];
-  forceQueue?: boolean;
-}
-
-export interface ComposerSteerPayload {
-  text: string;
-  restoreText: string;
-  editText: string;
-  attachments: PromptAttachment[];
-  restoreEntries: AttachmentEntry[];
-  snapshot?: ComposerDocumentSnapshot;
-  skills?: { name: string; path?: string }[];
-}
-
-export interface ComposerCommandPayload {
-  cmd: string;
-  attachments: PromptAttachment[];
-  restoreText?: string;
-  skillName?: string;
-  skillPath?: string;
-  restoreEntries?: AttachmentEntry[];
-  snapshot?: ComposerDocumentSnapshot;
-  editText?: string;
-  delivery?: 'steer' | 'queue';
-  preserveDraft?: boolean;
-}
+export type { ComposerCommandPayload, ComposerSteerPayload, ComposerSubmitPayload };
 
 export type ComposerEmits = {
   submit: [payload: ComposerSubmitPayload];
@@ -61,8 +27,8 @@ import ContextSummaryBody, { resolveCompactPhase } from './ContextSummaryBody.vu
 import { useBrowserReferenceDetails } from './browserReferenceDetails';
 import { useComposerBrowserReferenceHost, restoreBrowserCaptureBookmark, browserMentionReference, browserReferenceAnchor, type BrowserCaptureResource } from './browserReferences';
 import type { BrowserCapture, BrowserReference } from '../../core/browserReference';
-import { newAttId } from '../../editor/features/attachment';
-import { composerSnapshotDocument, docToText } from '../../editor/model';
+import { newAttId, type AttachmentEntry } from '../../editor/features/attachment';
+import { composerSnapshotDocument, docToText, type ComposerDocumentSnapshot } from '../../editor/model';
 import type { NativeMenuItem } from '../../core/nativeMenu';
 import { measureNaturalWidth, prepareWithSegments } from '@chenglou/pretext';
 import { v4 as randomUUID } from 'uuid';
@@ -89,7 +55,7 @@ import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHis
 import { useMentionMenu, type MentionEntry } from '../../client/composables';
 import { useUiPlugins } from '../../client/plugins';
 import { useComposerDraft } from '../../client/composables';
-import { useAttachmentPreview, useAttachmentUpload, useComposerAttachments } from '../../client/composables';
+import { useAttachmentPreview, useAttachmentUpload, useComposerAttachments, useComposerSubmit, useSubmitDecision } from '../../client/composables';
 import { effortSwitchStore, hostsStore, sessionsStore, modelsStore, configStore, warningsStore, modeStore } from '../../client/stores';
 import {
   createComposerEditor,
@@ -99,22 +65,15 @@ import {
 } from '../../editor/runtime';
 import { startMentionSelectionSync } from '../../editor/features/mention';
 import { resolveComposerLinkTitle } from './linkTitleResolver';
-import { mayStartWithSlashCommand, parseAttachmentLinks, removeAttachmentLinks, stripAttachmentLinks, submitNormalizedText } from '../../editor/model';
+import { mayStartWithSlashCommand, submitNormalizedText } from '../../editor/model';
 import {
   attachmentKind,
   composerAttachmentStore,
   orderedModelProviders,
   providerModelsForMenu,
   recentModelsForMenu,
-  decideComposerSubmit,
-  decideSubmitKind,
   commandNeedsProjectTrust,
-  isSessionBoundSubmit,
   planFolderAttachment,
-  resetComposerAfterDispatch,
-  rewriteInlineLinksForSubmit,
-  snapshotAttachmentEntries,
-  type SubmitDecision,
 } from '../../client/lib';
 import { getClientApi, sessionObservationOptions } from '../../client/client';
 import { composerSessionScope } from '../../core/lib';
@@ -1084,109 +1043,7 @@ function loadForEdit(value: string, snapshot?: ComposerDocumentSnapshot): void {
   void nextTick(() => editor?.focus());
 }
 
-function submitCommandContext() {
-  return {
-    skillMentions: editor?.getSkillMentions() ?? [],
-    skills: skills.value,
-    skillsLoaded: skillsLoaded.value,
-    working: working.value,
-    running: running.value,
-    queueLength: queued.value.length,
-    goalMode: goalMode.value,
-    towerEnabled: towerEnabled.value,
-    extraBuiltins: [...(props.extraBuiltinCommands ?? []), ...builtinPluginDevCommands.value],
-  };
-}
-
-function currentSubmitDecision(): SubmitDecision {
-  if (props.submitDisabled === true) return { kind: 'noop' };
-  const trimmed = text.value.trim();
-  const assembly = submitAssembly();
-  if (isSideChat.value) {
-    if (!trimmed && assembly.promptAttachments.length === 0) return { kind: 'noop' };
-    if (pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing) return { kind: 'noop' };
-    const rewritten = rewriteForSubmit(trimmed, assembly);
-    const historyText = trimmed !== '' && removeAttachmentLinks(trimmed).trim() === '' ? '' : stripAttachmentLinks(rewritten);
-    return { kind: 'submit', text: rewriteInlineLinksForSubmit(rewritten).trim(), restoreText: trimmed, editText: rewritten, attachments: assembly.promptAttachments, historyText };
-  }
-  return decideComposerSubmit({
-    text: trimmed,
-    rewritten: rewriteForSubmit(trimmed, assembly),
-    blocked: pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing,
-    assembly,
-    ...submitCommandContext(),
-  });
-}
-
-function isBlockedByProjectTrust(decision: SubmitDecision): boolean {
-  return props.sessionSubmitBlockedReason !== undefined &&
-    (isSessionBoundSubmit(decision) ||
-      (decision.kind === 'builtin-command' && commandNeedsProjectTrust(decision.cmd)));
-}
-
-const canSend = computed(() => {
-  if (props.submitDisabled === true) return false;
-  const trimmed = text.value.trim();
-  if (!isSideChat.value && findPluginSlashCommand(trimmed) !== undefined) {
-    return true;
-  }
-  if (props.sessionSubmitBlockedReason !== undefined) {
-    const decision = currentSubmitDecision();
-    return decision.kind !== 'noop' && !isBlockedByProjectTrust(decision);
-  }
-  const assembly = submitAssembly();
-  const blocked = pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing;
-  if (isSideChat.value) return (trimmed !== '' || assembly.promptAttachments.length > 0) && !blocked;
-  return decideSubmitKind({
-    text: trimmed,
-    blocked,
-    assembly,
-    ...submitCommandContext(),
-  }).kind !== 'noop';
-});
-
-const clearDispatchPolicy = {
-  attachments: 'clear',
-  mentionMenu: 'close',
-} as const;
-const preserveDispatchPolicy = {
-  attachments: 'preserve',
-  mentionMenu: 'preserve',
-} as const;
-
-function resetAfterDispatch(
-  policy: typeof clearDispatchPolicy | typeof preserveDispatchPolicy,
-): void {
-  resetComposerAfterDispatch(
-    {
-      setText: (value) => {
-        text.value = value;
-      },
-      clearDraft,
-      clearDraftAttachments,
-      closeSlashMenu,
-      closeMentionMenu,
-      collapse: collapseAndRefit,
-    },
-    policy,
-  );
-}
-
-function clearAfterDispatch(expectedSnapshot?: ComposerDocumentSnapshot): void {
-  if (props.deferSubmitReset === true && expectedSnapshot !== undefined) {
-    const current = editor?.getSnapshot();
-    if (
-      current === undefined ||
-      docToText(composerSnapshotDocument(current)) !== docToText(composerSnapshotDocument(expectedSnapshot)) ||
-      JSON.stringify(current.attachmentOrder) !== JSON.stringify(expectedSnapshot.attachmentOrder) ||
-      JSON.stringify(current.browserReferences ?? []) !== JSON.stringify(expectedSnapshot.browserReferences ?? [])
-    ) return;
-  }
-  resetAfterDispatch(clearDispatchPolicy);
-}
-
-function passSubmitGate(): boolean {
-  if (props.sessionSubmitBlockedReason !== undefined) return false;
+function passHostGate(): boolean {
   if (props.beforeSubmit !== undefined && props.beforeSubmit() === false) return false;
   if (hostSetupId.value !== undefined) {
     openHostSetup();
@@ -1195,190 +1052,68 @@ function passSubmitGate(): boolean {
   return true;
 }
 
-function dispatchBuiltinCommand(
-  decision: Extract<SubmitDecision, { kind: 'builtin-command' }>,
-  snapshot: ComposerDocumentSnapshot | undefined,
-  restoreEntries: AttachmentEntry[],
-): void {
-  const departurePills = decision.leave
-    ? parseAttachmentLinks(editor?.getText() ?? '').map((match) => match.attrs)
-    : [];
-  resetAfterDispatch(preserveDispatchPolicy);
-  if (decision.leave) {
-    persistPillsForDeparture(restoreEntries, departurePills);
-    emit('command', { cmd: decision.cmd, attachments: [], restoreText: decision.restoreText, restoreEntries, snapshot });
-    return;
-  }
-  const restorePills = preserveAttachmentPills();
-  restorePills();
-  if (decision.cmd === '/plugin-dev') {
-    togglePluginDevMode();
-    return;
-  }
-  emit('command', { cmd: decision.cmd, attachments: [], restoreText: decision.restoreText, restoreEntries, snapshot, editText: decision.editText });
+function enterMode(mode: 'plan' | 'goal' | 'swarm' | 'tower'): void {
+  if (mode === 'plan') armPlanMode();
+  else if (mode === 'goal') armGoalMode();
+  else if (mode === 'swarm') {
+    if (!swarmOn.value) void toggleSwarmMode();
+  } else if (!towerOn.value) void toggleTowerMode();
 }
 
-function executeInstantPluginCommandIfMatched(): boolean {
-  if (isSideChat.value) return false;
-  const trimmed = text.value.trim();
-  if (findPluginSlashCommand(trimmed) === undefined) return false;
-  const snapshot = editor?.getSnapshot();
-  history.push(trimmed, snapshot);
-  forgetEntriesForHistory();
-  const restorePills = preserveAttachmentPills();
-  resetAfterDispatch(preserveDispatchPolicy);
-  restorePills();
-  void runPluginSlashCommand(trimmed).catch((error: unknown) => {
-    pushWarning({
-      severity: 'warning',
-      title: error instanceof Error ? error.message : String(error),
-    });
-  });
-  return true;
-}
-
-function handleRunningSend(delivery: 'steer' | 'queue'): void {
-  if (executeInstantPluginCommandIfMatched()) return;
-  if (sending.value) return;
-  const decision = currentSubmitDecision();
-  const isCompact = decision.kind === 'builtin-command' && (decision.cmd === '/compact' || decision.cmd.startsWith('/compact '));
-  const isPluginDevToggle = decision.kind === 'builtin-command' && decision.cmd === '/plugin-dev';
-  if (
-    !isCompact &&
-    !isPluginDevToggle &&
-    decision.kind !== 'submit' &&
-    decision.kind !== 'multi-skill-activation' &&
-    !(decision.kind === 'prompt-command' && decision.target === 'main')
-  ) {
-    return;
-  }
-  if (isBlockedByProjectTrust(decision) || !passSubmitGate()) return;
-  const snapshot = editor?.getSnapshot();
-  const restoreEntries = snapshotAttachmentEntries(activeAttachmentEntries.value);
-  history.push(decision.historyText, snapshot);
-  forgetEntriesForHistory();
-  if (props.deferSubmitReset !== true || decision.kind === 'prompt-command') clearAfterDispatch();
-  if (decision.kind === 'builtin-command') {
-    dispatchBuiltinCommand(decision, snapshot, restoreEntries);
-    return;
-  }
-  if (decision.kind === 'prompt-command') {
-    emit('command', { cmd: decision.cmd, attachments: decision.attachments, restoreText: decision.restoreText, restoreEntries, snapshot, editText: decision.editText, delivery });
-    return;
-  }
-  if (delivery === 'steer') {
-    emit('steer', { text: decision.text, restoreText: decision.restoreText, editText: decision.editText, attachments: decision.attachments, restoreEntries, snapshot, ...(decision.kind === 'multi-skill-activation' ? { skills: decision.skills } : {}) });
-    return;
-  }
-  emit('submit', { text: decision.text, restoreText: decision.restoreText, editText: decision.editText, attachments: decision.attachments, restoreEntries, snapshot, ...(decision.kind === 'multi-skill-activation' ? { skills: decision.skills } : {}), forceQueue: true });
-}
-
-function handleSteer(): void {
-  handleRunningSend('steer');
-}
-
-function handleQueue(): void {
-  handleRunningSend('queue');
-}
-
-function handleSubmit(): void {
-  if (executeInstantPluginCommandIfMatched()) return;
-  const decision = currentSubmitDecision();
-  if (decision.kind === 'noop' || isBlockedByProjectTrust(decision)) return;
-  if (decision.kind === 'invalid-command') {
-    pushWarning({ severity: 'warning', title: t('composer.noArgCommand', { cmd: decision.cmd }) });
-    return;
-  }
-  if (isSessionBoundSubmit(decision) && !passSubmitGate()) return;
-  if (!isSideChat.value) handlePromptPredictionSubmit(text.value);
-  const snapshot = editor?.getSnapshot();
-  const restoreEntries = snapshotAttachmentEntries(activeAttachmentEntries.value);
-  history.push(decision.historyText, snapshot);
-  forgetEntriesForHistory();
-
-  switch (decision.kind) {
-    case 'mode': {
-      const restorePills = preserveAttachmentPills();
-      resetAfterDispatch(preserveDispatchPolicy);
-      if (decision.mode === 'plan') armPlanMode();
-      else if (decision.mode === 'goal') armGoalMode();
-      else if (decision.mode === 'swarm') {
-        if (!swarmOn.value) void toggleSwarmMode();
-      } else if (decision.mode === 'tower') {
-        if (!towerOn.value) void toggleTowerMode();
-      }
-      restorePills();
-      return;
-    }
-
-    case 'skill-activation':
-    case 'skill-command':
-    case 'unresolved-skill-command': {
-      resetAfterDispatch(clearDispatchPolicy);
-      const skillName = decision.kind === 'unresolved-skill-command'
-        ? undefined
-        : decision.skillName;
-      emit('command', {
-        cmd: decision.cmd,
-        attachments: decision.attachments,
-        restoreText: decision.restoreText,
-        ...(skillName !== undefined ? { skillName } : {}),
-        skillPath: decision.kind === 'skill-activation' ? decision.skillPath : undefined,
-        restoreEntries, snapshot,
-      });
-      return;
-    }
-
-    case 'prompt-command': {
-      resetAfterDispatch(clearDispatchPolicy);
-      const delivery =
-        !isSideChat.value && running.value && decision.target === 'main'
-          ? runningSendMode.value
-          : undefined;
-      if (delivery === 'steer') noteDefaultRunningSteerTriggered();
-      emit('command', {
-        cmd: decision.cmd,
-        attachments: decision.attachments,
-        restoreText: decision.restoreText,
-        restoreEntries,
-        snapshot,
-        editText: decision.editText,
-        ...(delivery !== undefined ? { delivery } : {}),
-      });
-      return;
-    }
-
-    case 'builtin-command': {
-      dispatchBuiltinCommand(decision, snapshot, restoreEntries);
-      return;
-    }
-
-    case 'submit':
-    case 'multi-skill-activation': {
-      const payload = {
-        text: decision.text,
-        restoreText: decision.restoreText,
-        editText: decision.editText,
-        attachments: decision.attachments,
-        restoreEntries,
-        snapshot,
-        ...(decision.kind === 'multi-skill-activation' ? { skills: decision.skills } : {}),
-      };
-      if (props.deferSubmitReset !== true) clearAfterDispatch();
-      if (!isSideChat.value && running.value) {
-        if (runningSendMode.value === 'steer') {
-          noteDefaultRunningSteerTriggered();
-          emit('steer', payload);
-          return;
-        }
-        emit('submit', { ...payload, forceQueue: true });
-        return;
-      }
-      emit('submit', payload);
-      return;
-    }
-  }
-}
+const { currentSubmitDecision, isBlockedByProjectTrust, canSend } = useSubmitDecision({
+  text,
+  editor: () => editor,
+  isSideChat: () => isSideChat.value,
+  submitDisabled: () => props.submitDisabled === true,
+  sessionBlocked: () => props.sessionSubmitBlockedReason !== undefined,
+  context: () => ({
+    skills: skills.value,
+    skillsLoaded: skillsLoaded.value,
+    working: working.value,
+    running: running.value,
+    queueLength: queued.value.length,
+    goalMode: goalMode.value,
+    towerEnabled: towerEnabled.value,
+    extraBuiltins: [...(props.extraBuiltinCommands ?? []), ...builtinPluginDevCommands.value],
+  }),
+  findPluginSlashCommand,
+  pillGate,
+  submitAssembly,
+  rewriteForSubmit,
+});
+const { submitComposer, sendWhileRunning, clearAfterDispatch } = useComposerSubmit({
+  text,
+  editor: () => editor,
+  isSideChat: () => isSideChat.value,
+  running: () => running.value,
+  sending: () => sending.value,
+  runningSendMode: () => runningSendMode.value,
+  sessionBlocked: () => props.sessionSubmitBlockedReason !== undefined,
+  deferReset: () => props.deferSubmitReset === true,
+  beforeDispatch: passHostGate,
+  resetEffects: { clearDraft, closeSlashMenu, closeMentionMenu, collapse: collapseAndRefit },
+  pushHistory: (entry, snapshot) => history.push(entry, snapshot),
+  notePredictionSubmit: handlePromptPredictionSubmit,
+  noteDefaultRunningSteerTriggered,
+  enterMode,
+  togglePluginDevMode,
+  findPluginSlashCommand,
+  runPluginSlashCommand,
+  pushWarning,
+  invalidCommandMessage: (cmd) => t('composer.noArgCommand', { cmd }),
+  dispatch: {
+    submit: (payload) => emit('submit', payload),
+    steer: (payload) => emit('steer', payload),
+    command: (payload) => emit('command', payload),
+  },
+  activeEntries: activeAttachmentEntries,
+  clearDraftAttachments,
+  forgetEntriesForHistory,
+  persistPillsForDeparture,
+  preserveAttachmentPills,
+  currentSubmitDecision,
+  isBlockedByProjectTrust,
+});
 
 let isComposingText = false;
 let compositionEndTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1558,7 +1293,7 @@ function handleKeydown(e: KeyboardEvent): boolean {
     if (!isSideChat.value && !e.repeat && running.value) {
       const head = queued.value.find((item) => item.sending !== true);
       if (head !== undefined) emit('steerQueued', head.id);
-      else handleSteer();
+      else sendWhileRunning('steer');
     }
     return true;
   }
@@ -1566,8 +1301,8 @@ function handleKeydown(e: KeyboardEvent): boolean {
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && running.value && !isSideChat.value) {
     e.preventDefault();
     if (!e.repeat) {
-      if (runningSendMode.value === 'steer') handleQueue();
-      else handleSteer();
+      if (runningSendMode.value === 'steer') sendWhileRunning('queue');
+      else sendWhileRunning('steer');
     }
     return true;
   }
@@ -1609,7 +1344,7 @@ function handleKeydown(e: KeyboardEvent): boolean {
   const sendBinding = resolveComposerBinding('send', keyCtx);
   if (sendBinding !== null && sendBinding.matches(e)) {
     e.preventDefault();
-    handleSubmit();
+    submitComposer();
     return true;
   }
   const swallowBinding = resolveComposerBinding('swallow', keyCtx);
@@ -3312,7 +3047,7 @@ watch(sessionId, () => { closeDropdown(); closePermDropdown(); });
             :class="{ 'is-starting': starting }"
             :aria-label="sendLabel"
             :disabled="starting || !canSend"
-            @click="handleSubmit()"
+            @click="submitComposer()"
           >
             <Spinner v-if="starting" size="sm" />
             <Icon v-else name="send" size="sm" />
