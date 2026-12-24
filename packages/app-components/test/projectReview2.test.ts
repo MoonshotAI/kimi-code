@@ -175,7 +175,7 @@ describe('a thread that reached a usage limit', () => {
   });
 
   it.fails('names the day when the limit does not reset today', () => {
-    const t = ((key: string, params?: Record<string, unknown>) => `${key} ${String(params?.['time'] ?? '')}`) as never;
+    const t = ((key: string, params?: Record<string, string>) => `${key} ${params?.['time'] ?? ''}`) as never;
     const at = (resumeAt: string) => waitReasonText(t, 'en', { ...guide, waitReason: { kind: 'usage_limit', resumeAt } });
     expect(at('2026-12-31T04:00:00.000Z')).not.toBe(at('2026-12-25T04:00:00.000Z'));
   });
