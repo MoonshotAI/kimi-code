@@ -98,6 +98,7 @@ export class PluginMcpService extends Service implements IPluginMcpService {
   private readonly keyQueues = new Map<string, Promise<void>>();
   private nextBindingSeq = 0;
   private disposed = false;
+  private shutdownPromise?: Promise<void>;
 
   constructor(
     @IPluginService private readonly plugins: IPluginService,
@@ -180,11 +181,7 @@ export class PluginMcpService extends Service implements IPluginMcpService {
       );
     }
 
-    this._register({
-      dispose: () => {
-        void this.shutdownAll();
-      },
-    });
+    this.unitBook.register(() => this.shutdownAll(), 'plugin-mcp-shutdown');
   }
 
   createBinding(options: { readonly stdioCwd?: () => string } = {}): PluginMcpBinding {
@@ -460,6 +457,10 @@ export class PluginMcpService extends Service implements IPluginMcpService {
   }
 
   async releaseAllUiLeases(): Promise<void> {
+    if (this.disposed) {
+      await this.shutdownPromise;
+      return;
+    }
     const leaseIds: string[] = [];
     for (const leases of this.uiLeasesByPlugin.values()) {
       for (const leaseId of leases) leaseIds.push(leaseId);
@@ -469,6 +470,7 @@ export class PluginMcpService extends Service implements IPluginMcpService {
   }
 
   private async releaseUiLeasesForPlugin(pluginId: string): Promise<void> {
+    if (this.disposed) return;
     const leases = this.uiLeasesByPlugin.get(pluginId);
     if (leases === undefined || leases.size === 0) return;
     const leaseIds = Array.from(leases);
@@ -637,18 +639,20 @@ export class PluginMcpService extends Service implements IPluginMcpService {
     return run;
   }
 
-  private async shutdownAll(): Promise<void> {
-    if (this.disposed) return;
+  private shutdownAll(): Promise<void> {
     this.disposed = true;
-    this.leaseToBucketKey.clear();
-    this.uiLeasesByPlugin.clear();
-    const allBuckets = Array.from(this.buckets.values());
-    this.buckets.clear();
-    for (const bucket of allBuckets) {
-      bucket.leases.clear();
-      bucket.unsubscribeOAuth();
-    }
-    await Promise.allSettled(allBuckets.map((bucket) => bucket.manager.dispose()));
+    this.shutdownPromise ??= (async () => {
+      this.leaseToBucketKey.clear();
+      this.uiLeasesByPlugin.clear();
+      const allBuckets = Array.from(this.buckets.values());
+      this.buckets.clear();
+      for (const bucket of allBuckets) {
+        bucket.leases.clear();
+        bucket.unsubscribeOAuth();
+      }
+      await Promise.allSettled(allBuckets.map((bucket) => bucket.manager.dispose()));
+    })();
+    return this.shutdownPromise;
   }
 }
 

@@ -28,6 +28,7 @@ import { WebSocket } from 'ws';
 
 import { type RunningServer, startServer } from '../src/start';
 import { isVisibleMarketplaceCapability } from '../src/routes/plugins';
+import { PluginMcpDirectCaller } from '../src/services/plugins/pluginMcpCaller';
 import { authHeaders, bearerToken } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
@@ -2436,5 +2437,29 @@ describe('isVisibleMarketplaceCapability', () => {
       ).toBe(false);
     }
     expect(isVisibleMarketplaceCapability(descriptor({}), 'kimi-cu', 'kimi-cu-win')).toBe(false);
+  });
+});
+
+describe('PluginMcpDirectCaller shutdown ordering', () => {
+  it('closes cleanly after core scope has already been disposed', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kap-plugin-mcp-close-'));
+    let server: RunningServer | undefined;
+    try {
+      server = await startServer({
+        host: '127.0.0.1',
+        port: 0,
+        homeDir,
+        skipInstanceRegistry: true,
+        logLevel: 'silent',
+        hostIdentity: TEST_HOST_IDENTITY,
+      });
+      const caller = new PluginMcpDirectCaller(server.core);
+      server.core.dispose();
+      await expect(caller.close()).resolves.toBeUndefined();
+      await expect(caller.close()).resolves.toBeUndefined();
+    } finally {
+      await server?.close();
+      await removeDirectory(homeDir);
+    }
   });
 });

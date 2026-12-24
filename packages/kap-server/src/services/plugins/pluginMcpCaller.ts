@@ -17,20 +17,23 @@ export interface CallPluginMcpToolInput {
 }
 
 export class PluginMcpDirectCaller {
+  private readonly pluginMcp: IPluginMcpService;
   private closed = false;
 
-  constructor(private readonly core: Scope) {}
+  constructor(core: Scope) {
+    this.pluginMcp = core.accessor.get(IPluginMcpService);
+  }
 
   async callTool(input: CallPluginMcpToolInput): Promise<MCPToolResult> {
     if (this.closed) {
       throw new Error2(ErrorCodes.VALIDATION_FAILED, 'Server is shutting down');
     }
-    return this.core.accessor.get(IPluginMcpService).callTool(input);
+    return this.pluginMcp.callTool(input);
   }
 
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    await this.core.accessor.get(IPluginMcpService).releaseAllUiLeases();
+    await this.pluginMcp.releaseAllUiLeases();
   }
 }
