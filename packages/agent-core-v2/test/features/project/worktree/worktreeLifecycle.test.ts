@@ -500,13 +500,14 @@ describe('thread worktrees', () => {
         (path) => git(h.repo, 'worktree', 'add', '-q', '-b', 'kimi/1224-half', path),
         (path) => {
           git(h.repo, 'worktree', 'add', '-q', '-b', 'kimi/1224-half', path);
-          git(h.repo, 'worktree', 'lock', path);
-          write(path, 'half-made-by-setup.txt', 'x\n');
+          git(h.repo, 'worktree', 'lock', '--reason', 'Kimi Code project worktree', path);
+          write(path, 'node_modules/half/installed.js', 'x\n');
         },
       ];
+      const createdBranch = { name: 'kimi/1224-half', commit: git(h.repo, 'rev-parse', 'HEAD') };
       const path = join(h.env.home, 'worktrees', 'x', '1224-half');
       for (const step of steps) {
-        writeRecord(path, { state: 'preparing', operation: { ...DEAD_PROCESS, kind: 'create' } });
+        writeRecord(path, { state: 'preparing', operation: { ...DEAD_PROCESS, kind: 'create', createdBranch } });
         step(path);
         h.restart();
         await h.service.recover(PROJECT_ID);
@@ -515,6 +516,24 @@ describe('thread worktrees', () => {
         expect(branches(h.repo)).toEqual(['main']);
         expect(registeredPaths(h.repo)).toEqual([h.repo]);
       }
+    });
+
+    it("keeps a branch it cannot prove to have made, and files that may be the user's", async () => {
+      const path = join(h.env.home, 'worktrees', 'x', '1224-half');
+      writeRecord(path, { state: 'preparing', operation: { ...DEAD_PROCESS, kind: 'create' } });
+      git(h.repo, 'branch', 'kimi/1224-half');
+      await h.service.recover(PROJECT_ID);
+      expect(h.storedRecords()).toEqual([]);
+      expect(branches(h.repo)).toContain('kimi/1224-half');
+
+      const createdBranch = { name: 'kimi/1224-half', commit: git(h.repo, 'rev-parse', 'HEAD') };
+      writeRecord(path, { state: 'preparing', operation: { ...DEAD_PROCESS, kind: 'create', createdBranch } });
+      git(h.repo, 'worktree', 'add', '-q', path, 'kimi/1224-half');
+      write(path, 'notes.md', 'mine\n');
+      await h.service.recover(PROJECT_ID);
+      expect(h.storedRecords()).toMatchObject([{ state: 'kept', keptReason: 'uncommitted' }]);
+      const [removed] = await h.service.remove(PROJECT_ID, ['wt-00000001'], { allow: 'files' });
+      expect(readFileSync(join(removed!.savedTo!, 'files/notes.md'), 'utf8')).toBe('mine\n');
     });
 
     it('does not undo a creation that already has commits, or that another process is making', async () => {
@@ -531,7 +550,7 @@ describe('thread worktrees', () => {
       h.editRecords((record) => ({ ...record, operation: { ...DEAD_PROCESS, kind: 'create' } }));
       await h.service.recover(PROJECT_ID);
       expect(existsSync(join(path, 'a.txt'))).toBe(true);
-      expect(h.storedRecords()[0]).toMatchObject({ state: 'attention' });
+      expect(h.storedRecords()[0]).toMatchObject({ state: 'kept', keptReason: 'unmerged' });
     });
 
     it('finishes a removal that stopped halfway, or before its record was dropped', async () => {

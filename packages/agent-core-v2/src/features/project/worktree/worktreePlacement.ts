@@ -24,14 +24,13 @@ import {
   claimRecord,
   dropRecord,
   endOperation,
-  patchRecord,
   startOperation,
   updateClaimed,
   worktreeBusy,
   type WorktreeHost,
 } from './worktreeHost';
 import { resolveExisting } from './worktreePaths';
-import { lockWorktree, removeWorktree } from './worktreeRemoval';
+import { deleteChecked, lockWorktree, removeWorktree } from './worktreeRemoval';
 import { settle } from './worktreeSettle';
 import { exists } from './worktreeSubmodules';
 
@@ -106,7 +105,7 @@ export async function newStartPoint(host: WorktreeHost, context: PlacementContex
   await requireValidBranch(host, branch, mainPath);
   const tip = await host.git.branchCommit(branch, repoRoot);
   if (tip === undefined) return { ...start, commit: baseCommit, branch, branchCreatedByApp: false };
-  const holder = await checkoutOfBranch(host.git, repoRoot, branch);
+  const holder = await holderOfBranch(host, input.projectId, repoRoot, branch);
   const existing = { ...start, commit: tip, carry: false };
   if (holder === undefined) {
     return {
@@ -124,6 +123,42 @@ export async function newStartPoint(host: WorktreeHost, context: PlacementContex
   };
 }
 
+async function holderOfBranch(
+  host: WorktreeHost,
+  projectId: string,
+  repoRoot: string,
+  branch: string,
+): Promise<string | undefined> {
+  const holder = await checkoutOfBranch(host.git, repoRoot, branch);
+  return holder ?? (await host.records.read(projectId)).find((record) => holdsBranch(record, repoRoot, branch))?.path;
+}
+
+export function holdsBranch(record: ProjectWorktreeRecord, repoRoot: string, branch: string): boolean {
+  return record.branch === branch && record.repoRoot === repoRoot && HOLDING_STATES.has(record.state);
+}
+
+const HOLDING_STATES: ReadonlySet<ProjectWorktreeRecord['state']> = new Set(['preparing', 'in_use']);
+
+async function withOwnBranch(
+  host: WorktreeHost,
+  context: PlacementContext,
+  start: StartPoint,
+): Promise<StartPoint> {
+  const { projectId } = context.input;
+  if (start.branch === undefined) return start;
+  const holder = await holderOfBranch(host, projectId, context.repoRoot, start.branch);
+  if (holder === undefined) return start;
+  const { branch: taken, existingBranch: _existingBranch, ...rest } = start;
+  return {
+    ...rest,
+    branchCreatedByApp: true,
+    notes: [
+      ...start.notes,
+      `The branch ${taken} is already used in ${holder}, so this worktree has a new branch from the same commit.`,
+    ],
+  };
+}
+
 export async function createWorktree(
   host: WorktreeHost,
   context: PlacementContext,
@@ -134,10 +169,7 @@ export async function createWorktree(
   const parent = await prepareParent(context.dir);
   const name = await freeName(host, repoRoot, parent, start.branch === undefined);
   const branch = start.branch ?? `kimi/${name}`;
-  const operation = startOperation('create', {
-    startCommits: [start.commit],
-    ...(start.existingBranch === true ? { keepBranch: true } : {}),
-  });
+  const operation = startOperation('create', { startCommits: [start.commit] });
   const now = host.now();
   let record: ProjectWorktreeRecord = {
     id: `wt-${randomBytes(4).toString('hex')}`,
@@ -159,34 +191,41 @@ export async function createWorktree(
     updatedAt: now,
   };
   const notes = [...start.notes];
+  let recorded = false;
   try {
-    await host.records.mutate(input.projectId, (records) => ({ records: [...records, record], result: undefined }));
+    recorded = await host.records.mutate(input.projectId, (records) => {
+      if (records.some((other) => holdsBranch(other, repoRoot, branch))) return { result: false };
+      return { records: [...records, record], result: true };
+    });
+    if (!recorded) return await createWorktree(host, context, await withOwnBranch(host, context, start));
     onStep?.('creating');
-    await host.worktrees.create(
-      {
-        cwd: mainPath,
-        dir: parent,
-        name,
-        base: start.commit,
-        ...(start.existingBranch === true ? {} : { branch }),
-      },
-      { signal },
-    );
-    if (start.existingBranch === true) {
-      if ((await host.git.branchCommit(branch, repoRoot)) !== start.commit) {
-        throw new Error(`The branch ${branch} moved while its worktree was being made.`);
-      }
-      await attachHead(host.git, record.path, branch);
+    if (start.existingBranch !== true) record = await ownNewBranch(host, record, start.commit);
+    await host.worktrees.create({ cwd: mainPath, dir: parent, name, base: start.commit }, { signal });
+    if ((await host.git.branchCommit(branch, repoRoot)) !== start.commit) {
+      throw new Error(`The branch ${branch} moved while its worktree was being made.`);
     }
+    await attachHead(host.git, record.path, branch);
     await lockWorktree(host, record);
     record = await prepareContents(host, context, start, record, notes, false);
     return { record, notes };
   } catch (error) {
-    await rollBackCreation(host, input.projectId, record);
+    if (recorded) await rollBackCreation(host, input.projectId, record);
     throw error;
   } finally {
     endOperation(operation);
   }
+}
+
+export async function ownNewBranch(
+  host: WorktreeHost,
+  record: ProjectWorktreeRecord,
+  commit: string,
+): Promise<ProjectWorktreeRecord> {
+  const name = record.branch!;
+  await createBranch(host.git, record.repoRoot, name, commit);
+  return updateClaimed(host, record.projectId, record, {
+    operation: { ...record.operation!, createdBranch: { name, commit } },
+  });
 }
 
 export async function prepareContents(
@@ -209,14 +248,22 @@ export async function prepareContents(
     );
   }
   if ((await host.scriptFiles.approved(input.projectId, 'setup')).status === 'approved') onStep?.('setup');
-  const setup = await host.scriptFiles.run(record, 'setup', {
-    mainPath,
-    reused,
-    ...(signal === undefined ? {} : { signal }),
-  });
+  let setup: WorktreeScriptRun | undefined;
+  try {
+    setup = await host.scriptFiles.run(record, 'setup', {
+      mainPath,
+      reused,
+      ...(signal === undefined ? {} : { signal }),
+    });
+  } catch (error) {
+    const includedFiles = await filesFromSetup(host, record.path, carried);
+    await updateClaimed(host, input.projectId, record, { includedFiles });
+    throw error;
+  }
   if (setup?.status === 'failed') notes.push(setupFailureNote(setup));
-  throwIfCancelled(signal);
   const includedFiles = await filesFromSetup(host, record.path, carried);
+  if (signal?.aborted === true) await updateClaimed(host, input.projectId, record, { includedFiles });
+  throwIfCancelled(signal);
   return updateClaimed(host, input.projectId, record, {
     state: 'in_use',
     operation: undefined,
@@ -252,46 +299,55 @@ async function filesFromSetup(
 export async function rollBackCreation(
   host: WorktreeHost,
   projectId: string,
-  record: ProjectWorktreeRecord,
+  claimed: ProjectWorktreeRecord,
 ): Promise<void> {
-  const { repoRoot, path, branch } = record;
-  const startCommits = record.operation?.startCommits ?? [record.baseCommit];
+  const { path, repoRoot } = claimed;
+  let record = claimed;
   try {
+    const stored = (await host.records.read(projectId)).find((candidate) => candidate.id === claimed.id);
+    record = stored ?? claimed;
+    const startCommits = record.operation?.startCommits ?? [record.baseCommit];
     const registration = await findRegistration(host.git, record);
-    if (registration !== undefined) {
+    if (registration === undefined) {
+      if (await exists(path)) {
+        if ((await readdir(path)).length > 0) throw new Error('The folder still holds files.');
+        await rmdir(path);
+      }
+    } else {
       if (registration.head !== undefined && !startCommits.includes(registration.head)) {
         throw new Error('It has commits of its own.');
       }
-      await host.git.run(['worktree', 'unlock', path], repoRoot);
-      await host.git.read(['worktree', 'remove', '--force', '--force', path], repoRoot);
+      await deleteChecked(host, record, { allow: 'unmerged', files: [], keepBranch: true, mainCopiesAreHarmless: true });
     }
-    if (await exists(path)) {
-      if ((await readdir(path)).length > 0) throw new Error('The folder still holds files.');
-      await rmdir(path);
-    }
-    if (branch !== undefined && record.operation?.keepBranch !== true) {
-      const tip = await host.git.branchCommit(branch, repoRoot);
-      if (tip !== undefined && startCommits.includes(tip)) await deleteBranch(host.git, repoRoot, branch, tip);
-    }
+    await deleteCreatedBranch(host, projectId, record);
     await dropRecord(host, projectId, record.id);
   } catch (error) {
     host.warn(`could not undo the unfinished worktree at ${path}`, error);
     if (host.isClosing() || error instanceof EnvironmentError) return;
-    await host.records
-      .mutate(projectId, (records) => ({
-        records: records.map((candidate) =>
-          candidate.id === record.id
-            ? patchRecord(
-                candidate,
-                { state: 'attention', attention: 'broken', operation: undefined, threadId: undefined, sessionId: undefined },
-                host.now(),
-              )
-            : candidate,
-        ),
-        result: undefined,
-      }))
-      .catch(() => {});
+    await keepUnfinished(host, projectId, record).catch((failure: unknown) => {
+      host.warn(`could not keep a record of the worktree at ${path} in ${repoRoot}`, failure);
+    });
   }
+}
+
+async function keepUnfinished(host: WorktreeHost, projectId: string, record: ProjectWorktreeRecord): Promise<void> {
+  const settled = await settle(host, record, await host.report(record));
+  await updateClaimed(host, projectId, record, settled);
+}
+
+async function deleteCreatedBranch(
+  host: WorktreeHost,
+  projectId: string,
+  record: ProjectWorktreeRecord,
+): Promise<void> {
+  const created = record.operation?.createdBranch;
+  if (created === undefined) return;
+  const { repoRoot } = record;
+  if ((await host.git.branchCommit(created.name, repoRoot)) !== created.commit) return;
+  const others = (await host.records.read(projectId)).filter((other) => other.id !== record.id);
+  if (others.some((other) => other.repoRoot === repoRoot && other.branch === created.name)) return;
+  if ((await checkoutOfBranch(host.git, repoRoot, created.name)) !== undefined) return;
+  await deleteBranch(host.git, repoRoot, created.name, created.commit);
 }
 
 export async function reopenWorktree(

@@ -7,7 +7,7 @@ import type { IWorktreeService } from '#/features/worktree/app/worktree';
 
 import type { KimiProjectMeta, ProjectWorktreeSettings } from '../projectTypes';
 import type { ProjectWorktreeOperation, ProjectWorktreeRecord } from '../projectWorktrees';
-import type { LossReport } from './lossCheck';
+import type { LossCheckOptions, LossReport } from './lossCheck';
 import type { ProjectGit } from './projectGit';
 import type { ProjectScripts } from './projectScripts';
 import type { WorktreeRecords } from './worktreeRecords';
@@ -19,6 +19,8 @@ export const DEFAULT_WORKTREE_SETTINGS: ProjectWorktreeSettings = {
   spareTtlDays: 7,
 };
 
+export type ReportOptions = Pick<LossCheckOptions, 'ignoreDeletions' | 'mainCopiesAreHarmless'>;
+
 export interface WorktreeHost {
   readonly git: ProjectGit;
   readonly records: WorktreeRecords;
@@ -28,7 +30,7 @@ export interface WorktreeHost {
   isClosing(): boolean;
   requireProject(projectId: string): Promise<KimiProjectMeta>;
   mainFolder(meta: KimiProjectMeta, sessionId?: string): string | undefined;
-  report(record: ProjectWorktreeRecord, options?: { readonly ignoreDeletions?: boolean }): Promise<LossReport>;
+  report(record: ProjectWorktreeRecord, options?: ReportOptions): Promise<LossReport>;
   usedByOthers(record: ProjectWorktreeRecord): Promise<boolean>;
   warn(message: string, error: unknown): void;
 }
@@ -48,7 +50,7 @@ export function operationAlive(operation: ProjectWorktreeOperation | undefined):
 
 export function startOperation(
   kind: ProjectWorktreeOperation['kind'],
-  extra: Pick<ProjectWorktreeOperation, 'removal' | 'keepBranch' | 'startCommits'> = {},
+  extra: Pick<ProjectWorktreeOperation, 'removal' | 'createdBranch' | 'startCommits'> = {},
 ): ProjectWorktreeOperation {
   const token = randomUUID();
   const liveness = currentProcessLiveness();
@@ -114,10 +116,13 @@ export async function updateClaimed(
   projectId: string,
   claimed: ProjectWorktreeRecord,
   patch: RecordPatch,
+  conflicts?: (other: ProjectWorktreeRecord) => boolean,
 ): Promise<ProjectWorktreeRecord> {
   return host.records.mutate(projectId, (records) => {
     const record = records.find((candidate) => candidate.id === claimed.id);
     if (record === undefined || record.operation?.token !== claimed.operation?.token) throw worktreeBusy(claimed);
+    const conflict = records.find((other) => other !== record && conflicts?.(other) === true);
+    if (conflict !== undefined) throw worktreeBusy(conflict);
     const next = patchRecord(record, patch, host.now());
     return { records: records.map((candidate) => (candidate === record ? next : candidate)), result: next };
   });

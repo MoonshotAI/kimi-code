@@ -56,7 +56,7 @@ describe('worktree review: work that can be lost', () => {
     expect(await h.finish('t1')).toMatchObject({ state: 'kept', keptReason: 'unmerged' });
   });
 
-  it.fails('two threads that ask for the same new branch at once do not break each other', async () => {
+  it('two threads that ask for the same new branch at once do not break each other', async () => {
     const results = await Promise.allSettled([
       h.worktree('t1', { branch: 'topic' }),
       h.worktree('t2', { branch: 'topic' }),
@@ -66,7 +66,7 @@ describe('worktree review: work that can be lost', () => {
     for (const { path } of placed) expect(git(path, 'rev-parse', '--verify', 'HEAD')).toBe(git(h.repo, 'rev-parse', 'main'));
   });
 
-  it.fails('keeps files the user wrote into a half-made worktree after a crash', async () => {
+  it('keeps files the user wrote into a half-made worktree after a crash', async () => {
     const { path } = await h.worktree('t1');
     h.editRecords((record) => ({ ...record, state: 'preparing', operation: { ...DEAD_PROCESS, kind: 'create' } }));
     write(path, 'notes.md', 'written while the app was closed\n');
@@ -225,7 +225,7 @@ describe('worktree review: code nobody approved', () => {
     expect(readFileSync(join(path, 'ran.txt'), 'utf8')).not.toBe('unapproved\n');
   });
 
-  it.fails('answers a saved script with the hash of what the user saved, not of what an agent wrote right after', async () => {
+  it('answers a saved script with the hash of what the user saved, not of what an agent wrote right after', async () => {
     const store = h.service['store'] as { recordScriptChange: (...args: unknown[]) => Promise<void> };
     const real = store.recordScriptChange;
     store.recordScriptChange = async (...args) => {

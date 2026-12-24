@@ -54,6 +54,7 @@ import {
   startOperation,
   updateClaimed,
   worktreeNotFound,
+  type ReportOptions,
 } from './worktreeHost';
 import { containsPath, pathKey, resolveExisting } from './worktreePaths';
 import {
@@ -176,7 +177,7 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
 
   async report(
     record: ProjectWorktreeRecord,
-    options: { readonly ignoreDeletions?: boolean } = {},
+    options: ReportOptions = {},
   ): Promise<LossReport> {
     const meta = await this.store.get(record.projectId);
     const mainPath = meta === undefined ? undefined : this.mainFolder(meta);
@@ -269,7 +270,8 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
     if (previous !== undefined) return reopenWorktree(this, context, previous, makeSpace);
     const start = await newStartPoint(this, context);
     const spare = settings.reuse ? await reuseSpare(this, context, start) : undefined;
-    return spare ?? (await makeSpace()) ?? createWorktree(this, context, start);
+    if (spare !== undefined) return spare;
+    return (await makeSpace()) ?? createWorktree(this, context, await newStartPoint(this, context));
   }
 
   private async waitUntilFree(input: AcquireWorktreeInput, signal: AbortSignal | undefined): Promise<void> {
@@ -582,7 +584,7 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
     await this.scriptFiles.write(projectId, kind, content);
     await this.store.recordScriptChange(projectId, kind, undefined);
     this.announce(projectId, 'scripts');
-    return this.scriptState(projectId, kind);
+    return this.scriptFiles.state(projectId, kind, { content });
   }
 
   async approveScript(projectId: string, kind: ProjectScriptKind, sha256: string): Promise<ProjectScriptState> {
@@ -594,7 +596,7 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
 
   private async scriptState(projectId: string, kind: ProjectScriptKind): Promise<ProjectScriptState> {
     const changedBy = await this.store.scriptChangedBy(projectId);
-    return this.scriptFiles.state(projectId, kind, changedBy[kind]);
+    return this.scriptFiles.state(projectId, kind, { changedBy: changedBy[kind] });
   }
 }
 

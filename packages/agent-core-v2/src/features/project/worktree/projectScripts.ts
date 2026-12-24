@@ -51,10 +51,15 @@ export class ProjectScripts {
     return join(this.approvalsDir(projectId), `${kind}.sh`);
   }
 
-  async state(projectId: string, kind: ProjectScriptKind, changedBy?: ChangedBy): Promise<ProjectScriptState> {
+  async state(
+    projectId: string,
+    kind: ProjectScriptKind,
+    options: { readonly content?: string; readonly changedBy?: ChangedBy },
+  ): Promise<ProjectScriptState> {
+    const { changedBy } = options;
     const path = this.editablePath(projectId, kind);
     const [content, approvals, stored] = await Promise.all([
-      readOptional(path),
+      options.content === undefined ? readOptional(path) : submitted(options.content),
       this.readApprovals(projectId),
       readOptional(this.storedPath(projectId, kind)),
     ]);
@@ -221,6 +226,10 @@ function hashOf(content: Uint8Array): string {
 
 function isBlank(content: Buffer | undefined): boolean {
   return content === undefined || content.toString('utf8').trim() === '';
+}
+
+function submitted(content: string): Buffer | undefined {
+  return content.trim() === '' ? undefined : Buffer.from(content, 'utf8');
 }
 
 async function readOptional(path: string): Promise<Buffer | undefined> {
