@@ -9605,9 +9605,11 @@ max_context_size = 262144
 
       const startedTurns = new Map<number, Extract<Event, { type: 'turn.started' }>>();
       let shellStarts = 0;
+      const shellCompleted = Promise.withResolvers<void>();
       session.onEvent((event) => {
         if (event.type === 'turn.started') startedTurns.set(event.turnId, event);
         if (event.type === 'shell.started') shellStarts += 1;
+        if (event.type === 'shell.completed') shellCompleted.resolve();
       });
       const continuationTurns = () =>
         [...startedTurns.values()].filter(
@@ -9752,6 +9754,7 @@ max_context_size = 262144
       expect(driver.state.editor.getText()).toBe('');
       expect(driver.state.queuedMessages).toEqual([]);
       expect(continuationTurns()).toHaveLength(3);
+      await shellCompleted.promise;
 
       await vi.waitFor(async () => {
         expect(driver!.state.appState.streamingPhase).toBe('idle');

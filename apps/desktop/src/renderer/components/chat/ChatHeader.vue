@@ -256,6 +256,7 @@ async function startRename(): Promise<void> {
 }
 
 function commitRename(): void {
+  if (!renaming.value) return;
   const newTitle = renameValue.value.trim();
   if (newTitle && sessionId.value && newTitle !== sessionTitle.value.trim()) {
     void client.renameSession(sessionId.value, newTitle);
@@ -267,7 +268,8 @@ function onRenameEnter(e: KeyboardEvent): void {
   commitRename();
 }
 
-function cancelRename(): void {
+function cancelRename(e: KeyboardEvent): void {
+  if (isImeKeyEvent(e)) return;
   renaming.value = false;
 }
 
