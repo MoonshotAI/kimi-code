@@ -58,6 +58,17 @@ describe('TUI config', () => {
     expect(text).toContain('notification_condition = "unfocused"');
   });
 
+  it('reads a file saved with a byte order mark and keeps its settings on the next save', async () => {
+    writeFileSync(filePath, '\uFEFFdisable_feedback_survey = true\ntheme = "light"\n\n[editor]\ncommand = "code --wait"\n', 'utf-8');
+
+    const loaded = await loadTuiConfig(filePath);
+    expect(loaded).toMatchObject({ theme: 'light', editorCommand: 'code --wait' });
+
+    await saveTuiConfig({ ...loaded, disableFeedbackSurvey: undefined, theme: 'dark' }, filePath);
+    expect(await loadTuiConfig(filePath)).toMatchObject({ theme: 'dark', editorCommand: 'code --wait' });
+    expect(readFileSync(filePath, 'utf-8')).toContain('disable_feedback_survey = true');
+  });
+
   it('parses valid TOML', () => {
     const config = parseTuiConfig(`
 theme = "light"

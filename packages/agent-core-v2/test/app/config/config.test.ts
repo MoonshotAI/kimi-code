@@ -1,3 +1,7 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import type { ModelCapability } from '@moonshot-ai/core/llm/request';
 import { call, reply, say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -482,6 +486,30 @@ describe('Agent config', () => {
         assistant: text "Still using the original turn config."
         user: text "Start a fresh turn"
     `);
+  });
+});
+
+describe('ConfigService startup', () => {
+  it('has the settings of a file saved with a byte order mark before the first load ends', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'kimi-cfg-bom-'));
+    const disposables = new DisposableStore();
+    try {
+      await writeFile(join(home, 'config.toml'), '\uFEFF[cron]\ndisabled = true\n');
+      const ix = disposables.add(configContainer());
+      ix.stub(ILogService, stubLog());
+      ix.stub(IBootstrapService, stubBootstrap(home));
+      ix.stub(IFileSystemStorageService, new InMemoryStorageService());
+      ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
+      ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+      ix.set(IConfigService, new SyncDescriptor(ConfigService));
+      const config = ix.get(IConfigService);
+
+      expect(config.get<CronConfig>('cron').disabled).toBe(true);
+      await config.ready;
+    } finally {
+      disposables.dispose();
+      await rm(home, { recursive: true, force: true });
+    }
   });
 });
 
