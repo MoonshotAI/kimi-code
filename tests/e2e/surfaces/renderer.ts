@@ -223,6 +223,7 @@ const SEARCH_DIALOG = 'Search sessions and projects';
 const SEARCH_RESULT_TITLE = '.sd-title';
 const COMPACT_COMMAND = '/compact';
 const COMPACTED = /^Context compacted/;
+const COMPACTING = 'Compacting context…';
 const COMPACTION_FAILED = 'Context compaction failed';
 const RELOAD_COMMAND = '/reload';
 const RELOAD_LABEL = 'reload';
@@ -247,6 +248,7 @@ const COMMITTED_BUBBLE = '[data-turn-id]:not([data-turn-id=""], [data-turn-id^="
 const RUNNING_STEER_TIP = 'Messages sent while running now steer into the current turn by default.';
 const QUESTION_MAIN = /^(?:Submit|Next question)$/;
 const QUESTION_STEPS = /^(?:Next question|Back)$/;
+const NEXT_QUESTION = 'Next question';
 const SUBMIT = 'Submit';
 const SEND = 'Send ↵';
 const UNDO_MESSAGE = 'Undo message';
@@ -1594,6 +1596,30 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.submitAnswer('answer()', card, option, recorded);
   }
 
+  async answerEach(options: readonly string[]): Promise<void> {
+    const card = await this.pendingQuestion('answerEach()');
+    const last = options.at(-1)!;
+    const recorded = await Promise.all(options.map((option) => this.collectedAnswers(option)));
+    for (const [index, option] of options.entries()) {
+      const next = card.getByRole('button', { name: NEXT_QUESTION, exact: true });
+      if ((await next.count()) !== (option === last ? 0 : 1)) {
+        throw new Error(`answerEach() got ${options.length} answers, but at question ${index + 1} the card shows ${option === last ? 'more' : 'no more'} questions; give one answer for each question.\n${await this.describe()}`);
+      }
+      const choice = card.getByText(option, { exact: true });
+      if ((await choice.count()) !== 1) {
+        throw new Error(`answerEach() found no option ${JSON.stringify(option)} at question ${index + 1}. The card shows:\n${await this.cardLines(card)}\n${await this.describe()}`);
+      }
+      await this.press('answerEach()', option, choice);
+      if (option === last) break;
+      await this.press('answerEach()', NEXT_QUESTION, next);
+      await this.wait(`the card to go on from the question answered with ${JSON.stringify(option)}`, async () => ((await choice.count()) === 0 ? true : undefined));
+    }
+    await this.submitAnswer('answerEach()', card, last, recorded.at(-1)!);
+    for (const [index, option] of options.entries()) {
+      await this.wait(`the conversation to record the answer ${JSON.stringify(option)}`, async () => ((await this.collectedAnswers(option)) > recorded[index]! ? true : undefined));
+    }
+  }
+
   async answerSeveral(options: readonly string[]): Promise<void> {
     const card = await this.singleQuestion('answerSeveral()');
     for (const option of options) {
@@ -2235,22 +2261,42 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
-  async compact(instruction?: string): Promise<void> {
+  async startCompaction(): Promise<void> {
+    const { ended } = await this.submitCompact('startCompaction()');
+    const outcome = await this.wait('the conversation to show Compacting context…', async () => {
+      const over = await ended();
+      if (over !== undefined) return over;
+      return (await this.page.getByRole('status').filter({ hasText: COMPACTING }).isVisible()) && !(await this.idle()) ? ('running' as const) : undefined;
+    });
+    if (outcome !== 'running') throw new Error(`startCompaction() found the compaction already ${outcome}; hold the reply of the compaction lane so it is still running.\n${await this.describe()}`);
+  }
+
+  private async submitCompact(verb: string, instruction?: string): Promise<{ readonly ended: () => Promise<'failed' | 'compacted' | undefined> }> {
     if (!(await this.idle())) {
-      throw new Error(`compact() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+      throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
     const compacted = this.conversation().getByText(COMPACTED);
     const before = await compacted.count();
     const failed = this.conversation().getByText(COMPACTION_FAILED);
     const failedBefore = await failed.count();
-    await this.press('compact()', 'the message input', this.composer());
+    await this.press(verb, 'the message input', this.composer());
     await this.page.keyboard.type(COMPACT_COMMAND);
     await this.page.keyboard.press('Enter');
     if (instruction !== undefined) await this.page.keyboard.type(instruction);
     await this.page.keyboard.press('Enter');
+    return {
+      ended: async () => {
+        if ((await failed.count()) > failedBefore) return 'failed';
+        return (await compacted.count()) > before ? 'compacted' : undefined;
+      },
+    };
+  }
+
+  async compact(instruction?: string): Promise<void> {
+    const { ended } = await this.submitCompact('compact()', instruction);
     const outcome = await this.wait(`the conversation to show Context compacted, or a ${COMPACTION_FAILED} divider`, async () => {
-      if ((await failed.count()) > failedBefore) return 'failed' as const;
-      return (await compacted.count()) > before && (await this.idle()) ? ('compacted' as const) : undefined;
+      const over = await ended();
+      return over === 'compacted' && !(await this.idle()) ? undefined : over;
     });
     if (outcome === 'failed') throw new Error(`compact() saw the compaction fail.\n${await this.describe()}`);
   }

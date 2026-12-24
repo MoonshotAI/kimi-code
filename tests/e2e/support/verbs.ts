@@ -274,6 +274,7 @@ export const VERBS = {
   expectPlanReview: { on: SURFACES, checksInterface: true },
   answer: { on: SURFACES, checksInterface: false },
   answerSeveral: { on: SURFACES, checksInterface: false },
+  answerEach: { on: SURFACES, checksInterface: false },
   answerOther: { on: ['tui', 'desktop', 'web'], absentBecause: NO_FREE_TEXT_OVER_ACP, checksInterface: false },
   dismissQuestion: { on: SURFACES, checksInterface: false },
   setPermissionMode: { on: SURFACES, checksInterface: false },
@@ -371,6 +372,7 @@ export const VERBS = {
   sendTreeFile: { on: ['desktop', 'web'], absentBecause: 'Only the app and Web can add a file to chat from the project tree.', checksInterface: false },
   addWorkspace: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: false },
   compact: { on: SURFACES, checksInterface: false },
+  startCompaction: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
   resize: { on: ['tui', 'web'], absentBecause: NO_WINDOW_TO_RESIZE, checksInterface: false },
   reloadPage: { on: ['web'], absentBecause: NO_PAGE_TO_RELOAD, checksInterface: false },
   expectTranscript: { on: SURFACES, checksInterface: true },
@@ -802,6 +804,7 @@ interface VerbSignatures {
   expectPlanReview(text: string, control?: Control<readonly string[]>): Promise<void>;
   answer(option: string): Promise<void>;
   answerSeveral(options: readonly string[]): Promise<void>;
+  answerEach(options: readonly string[]): Promise<void>;
   answerOther(text: string): Promise<void>;
   dismissQuestion(): Promise<void>;
   setPermissionMode(mode: PermissionMode): Promise<void>;
@@ -891,6 +894,7 @@ interface VerbSignatures {
   sendTreeFile(path: string, text: string): Promise<void>;
   addWorkspace(): Promise<void>;
   compact(instruction?: string): Promise<void>;
+  startCompaction(): Promise<void>;
   resize(size: WindowSize): Promise<void>;
   reloadPage(): Promise<void>;
   expectTranscript(text: string, expectedCount?: 0 | 1): Promise<void>;

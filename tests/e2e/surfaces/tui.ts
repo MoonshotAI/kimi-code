@@ -319,6 +319,7 @@ const MOVED_TO_BACKGROUND = 'to background. /tasks to view.';
 const NOT_MOVED = ['No foreground task running.', 'Task already finished.', 'Command already finished.', 'Command is still starting', 'Task is still starting', 'Task cannot be moved to background', 'Tasks cannot be moved to background'];
 const COMPACTION_DONE = 'Compaction complete';
 const COMPACTION_CANCELLED = 'Compaction cancelled';
+const COMPACTION_RUNNING = 'Compacting…';
 const NEW_SESSION_NOTICE = 'Started a new session (';
 const SESSIONS_COMMAND = '/sessions';
 const FORK_COMMAND = '/fork';
@@ -2064,6 +2065,19 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
   }
 
+  async startCompaction(): Promise<void> {
+    const before = await this.read();
+    if (!this.turnOver(before)) throw this.failure('startCompaction() needs an idle product: a turn is running, a message is queued or an approval is pending.', before);
+    this.queued = [];
+    await this.command(COMPACT_COMMAND);
+    const outcome = await this.wait('the CLI to start compacting the context', (screen) => {
+      if (this.appeared(before, screen, (shown) => compactionNotices(shown, COMPACTION_CANCELLED))) return 'cancelled' as const;
+      if (this.appeared(before, screen, (shown) => compactionNotices(shown, COMPACTION_DONE))) return 'done' as const;
+      return !this.turnOver(screen) && screen.viewport.some((row) => row.includes(COMPACTION_RUNNING)) ? ('running' as const) : undefined;
+    });
+    if (outcome !== 'running') throw this.failure(`startCompaction() found the compaction already ${outcome}; hold the reply of the compaction lane so it is still running.`, await this.read());
+  }
+
   async compact(instruction?: string): Promise<void> {
     const before = await this.read();
     if (!this.turnOver(before)) throw this.failure('compact() needs an idle product: a turn is running, a message is queued or an approval is pending.', before);
@@ -3632,6 +3646,34 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
     this.write(choice.key);
     await this.submitAnswer(option);
+  }
+
+  async answerEach(options: readonly string[]): Promise<void> {
+    const { dialog, screen } = await this.pendingQuestion('answerEach()');
+    if (dialog.questions !== options.length) {
+      throw this.failure(`answerEach() got ${options.length} answers, but the model asked ${dialog.questions} questions; give one answer for each question.`, screen);
+    }
+    let shown = dialog;
+    for (const [index, option] of options.entries()) {
+      const offered = shown.options.slice(0, -1);
+      const choice = shown.singleChoice ? offered.find((candidate) => candidate.label === option) : undefined;
+      if (choice === undefined) {
+        throw this.failure(`answerEach() found no single choice ${JSON.stringify(option)} at question ${index + 1}. It offers: ${offered.map((candidate) => JSON.stringify(candidate.label)).join(', ')}.`, await this.read());
+      }
+      this.write(choice.key);
+      shown = await this.wait(`the dialog to go on from the question answered with ${JSON.stringify(option)}`, (current) => {
+        const now = questionDialog(current);
+        if (now === undefined || now.review !== (index === options.length - 1)) return undefined;
+        return now.options.some((candidate) => candidate.label === option) ? undefined : now;
+      });
+    }
+    const review = await this.wait('the review to show every answer', (current) =>
+      options.every((option) => reviewShows(questionDialog(current), option)) ? current : undefined,
+    );
+    this.write(KEYS.enter);
+    await this.wait('the transcript to record every answer', (current) =>
+      options.every((option) => this.appeared(review, current, (now) => collectedAnswers(now, option))) ? true : undefined,
+    );
   }
 
   async answerSeveral(options: readonly string[]): Promise<void> {

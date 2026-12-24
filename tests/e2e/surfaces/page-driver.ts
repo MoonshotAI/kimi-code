@@ -218,6 +218,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().answerSeveral(options);
   }
 
+  answerEach(options: readonly string[]): Promise<void> {
+    return this.window().answerEach(options);
+  }
+
   answerOther(text: string): Promise<void> {
     return this.window().answerOther(text);
   }
@@ -594,6 +598,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   expectGitChanges(files: GitChanges, control?: Control<GitChanges>): Promise<void> {
     return this.window().expectGitChanges(files, control);
+  }
+
+  startCompaction(): Promise<void> {
+    return this.window().startCompaction();
   }
 
   compact(instruction?: string): Promise<void> {
