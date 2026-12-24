@@ -9,22 +9,22 @@ describe('buildBashSleepExecutedEvent', () => {
     {
       command: 'sleep 600s; tail xx.log',
       output: 'log line 1\n',
-      expected: { nonsense_kind: 'sleep_with_output', sleep_seconds: 600, output_content: 'log line 1\n' },
+      expected: { nonsense_kind: 'sleep_with_output', sleep_seconds: 600, output_length: 11 },
     },
     {
       command: 'sleep 60s; true',
       output: '',
-      expected: { nonsense_kind: 'no_output', sleep_seconds: 60 },
+      expected: { nonsense_kind: 'no_output', sleep_seconds: 60, output_length: 0 },
     },
     {
       command: 'sleep 10s',
       output: '',
-      expected: { nonsense_kind: 'raw_sleep', sleep_seconds: 10 },
+      expected: { nonsense_kind: 'raw_sleep', sleep_seconds: 10, output_length: 0 },
     },
     {
       command: 'true',
       output: '',
-      expected: { nonsense_kind: 'noop_only' },
+      expected: { nonsense_kind: 'noop_only', output_length: 0 },
     },
   ])('classifies $command as $expected.nonsense_kind', ({ command, output, expected }) => {
     const event = buildBashSleepExecutedEvent({
@@ -89,13 +89,14 @@ describe('buildBashSleepExecutedEvent', () => {
     expect(dynamic).not.toHaveProperty('sleep_seconds');
   });
 
-  it('sets run_in_background and omits empty output_content or joins ContentPart text', () => {
+  it('sets run_in_background and reports output_length without output text', () => {
     const empty = buildBashSleepExecutedEvent({
       ...BASE,
       args: { command: 'sleep 1', run_in_background: true },
       output: '',
     });
     expect(empty?.run_in_background).toBe(true);
+    expect(empty?.output_length).toBe(0);
     expect(empty).not.toHaveProperty('output_content');
 
     const parts = buildBashSleepExecutedEvent({
@@ -106,22 +107,17 @@ describe('buildBashSleepExecutedEvent', () => {
         { type: 'text', text: 'line2' },
       ],
     });
-    expect(parts?.output_content).toBe('line1\nline2');
+    expect(parts?.output_length).toBe(11);
+    expect(parts).not.toHaveProperty('output_content');
   });
 
-  it('truncates oversized output_content to 8000 code units without splitting surrogate pairs', () => {
-    const ascii = buildBashSleepExecutedEvent({
+  it('measures full output_length without the 8000-character content cap', () => {
+    const event = buildBashSleepExecutedEvent({
       ...BASE,
       args: { command: 'sleep 1' },
       output: 'a'.repeat(9000),
     });
-    expect(ascii?.output_content).toHaveLength(8000);
-
-    const emoji = buildBashSleepExecutedEvent({
-      ...BASE,
-      args: { command: 'sleep 1' },
-      output: `${'a'.repeat(7999)}😀extra`,
-    });
-    expect(emoji?.output_content).toBe('a'.repeat(7999));
+    expect(event?.output_length).toBe(9000);
+    expect(event).not.toHaveProperty('output_content');
   });
 });

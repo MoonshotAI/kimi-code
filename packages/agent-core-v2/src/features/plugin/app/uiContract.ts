@@ -650,6 +650,35 @@ export function isUrlAllowedAgainstOriginList(
   return false;
 }
 
+export function hasAsciiControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+export function isCredentialFreeHttpUrl(value: string): boolean {
+  if (
+    value.includes('\\') ||
+    hasAsciiControlCharacter(value) ||
+    !/^https?:\/\/[^/?#\s]/i.test(value)
+  ) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value);
+    return (
+      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+      parsed.hostname !== '' &&
+      parsed.username === '' &&
+      parsed.password === ''
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function isPluginNetworkFetchUrlAllowed(
   targetUrl: string,
   effectivePermissions?: PluginUiPermissions,

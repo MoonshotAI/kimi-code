@@ -60,8 +60,9 @@ export const useModelsStore = defineStore('kimi.models', () => {
     PROVIDER_PRESETS.flatMap((p) => [p.catalogId, ...(p.catalogIds ?? [])]),
   );
 
-  async function loadCatalogProviders(): Promise<void> {
-    if (catalogState.value === 'loading') return;
+  let catalogLoad: Promise<void> | undefined;
+
+  async function fetchCatalogProviders(): Promise<void> {
     catalogState.value = 'loading';
     try {
       const items = await getClientApi().listCatalogProviders();
@@ -70,6 +71,14 @@ export const useModelsStore = defineStore('kimi.models', () => {
     } catch {
       catalogState.value = 'error';
     }
+  }
+
+  function loadCatalogProviders(): Promise<void> {
+    if (catalogState.value === 'ready') return Promise.resolve();
+    catalogLoad ??= fetchCatalogProviders().finally(() => {
+      catalogLoad = undefined;
+    });
+    return catalogLoad;
   }
 
   const hasModels = computed(() => models.value.length > 0);

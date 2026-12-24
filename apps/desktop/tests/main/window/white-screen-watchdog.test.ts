@@ -151,6 +151,32 @@ describe('startup stall', () => {
   });
 });
 
+describe('startup stall with the app page loaded early', () => {
+  it('keeps watching while the server is still starting behind a loaded app page', async () => {
+    const contents = watched();
+    logStartup('load-url');
+    logStartup('server-start');
+    contents.emit('did-finish-load');
+    logStartup('ui-mounted');
+    await vi.advanceTimersByTimeAsync(STARTUP_STALL_MS);
+
+    expect(suspected()).toEqual([{ kind: 'startup_stalled', stage: 'ui-mounted', elapsed_ms: STARTUP_STALL_MS }]);
+  });
+
+  it('stands down once the server is ready behind a loaded app page', async () => {
+    const contents = watched();
+    logStartup('load-url');
+    logStartup('server-start');
+    contents.emit('did-finish-load');
+    logStartup('server-ready');
+    logStartup('ui-mounted');
+    logStartup('ui-ready');
+    await vi.advanceTimersByTimeAsync(STARTUP_STALL_MS);
+
+    expect(suspected()).toEqual([]);
+  });
+});
+
 describe('mount and boot stalls', () => {
   it('flags a loaded page that never mounts, with page evidence', async () => {
     const contents = watched();

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, press, screen, settle, typeInto, within } from './features/helpers/dom';
+import { useSidebarSessionLists } from '../../src/renderer/client/composables';
 import { DaemonApiError, type AppSession, type KimiWebApi } from '../../src/renderer/core/api';
 import {
   animationsDone,
@@ -209,18 +210,18 @@ describe('longer lists', () => {
   it('keeps a session that needs attention in the flat list however old it is', async () => {
     const many = Array.from({ length: 53 }, (_, index) => chat(`Chat ${index}`, web, index === 51 ? { pendingInteraction: 'approval' } : {}));
     const names = many.map((session) => session.title);
-    const { client } = await openSidebar({
+    await openSidebar({
       workspaces: [web],
       sessions: many,
       api: { listSessionGroups: async () => ({ groups: [], hasMore: false, nextPageToken: null, total: 0 }) },
     });
     titled('web').click();
-    await client.ensureSidebarFlatSessions();
-    expect(client.sidebarFlatSessions.value.map((session) => session.title)).toEqual(names.slice(0, 52));
-    expect(client.sidebarFlatSessionsHasMore.value).toBe(true);
-    client.loadMoreSidebarFlatSessions();
-    expect(client.sidebarFlatSessions.value.map((session) => session.title)).toEqual(names);
-    expect(client.sidebarFlatSessionsHasMore.value).toBe(false);
+    await useSidebarSessionLists().ensureSidebarFlatSessions();
+    expect(useSidebarSessionLists().sidebarFlatSessions.value.map((session) => session.title)).toEqual(names.slice(0, 52));
+    expect(useSidebarSessionLists().sidebarFlatSessionsHasMore.value).toBe(true);
+    useSidebarSessionLists().loadMoreSidebarFlatSessions();
+    expect(useSidebarSessionLists().sidebarFlatSessions.value.map((session) => session.title)).toEqual(names);
+    expect(useSidebarSessionLists().sidebarFlatSessionsHasMore.value).toBe(false);
   });
 
   it('asks for the next page when everything that was loaded is on screen', async () => {
@@ -238,15 +239,15 @@ describe('longer lists', () => {
       return answer(page(number), String(number + 1));
     });
     const listSessionGroups = async () => ({ groups: [], hasMore: false, nextPageToken: null, total: 0 });
-    const { client } = await openSidebar({ workspaces: [web], sessions: page(0), api: { listSessions, listSessionGroups } });
+    await openSidebar({ workspaces: [web], sessions: page(0), api: { listSessions, listSessionGroups } });
     titled('web').click();
-    await client.ensureSidebarFlatSessions();
-    const shown = client.sidebarFlatSessions.value.length;
+    await useSidebarSessionLists().ensureSidebarFlatSessions();
+    const shown = useSidebarSessionLists().sidebarFlatSessions.value.length;
     listSessions.mockClear();
 
-    client.loadMoreSidebarFlatSessions();
+    useSidebarSessionLists().loadMoreSidebarFlatSessions();
 
-    await eventually(() => expect(client.sidebarFlatSessions.value).toHaveLength(shown + 50));
+    await eventually(() => expect(useSidebarSessionLists().sidebarFlatSessions.value).toHaveLength(shown + 50));
     expect(listSessions.mock.calls.map(([input]) => input?.pageToken)).toEqual([String(Math.ceil(shown / 50))]);
   });
 

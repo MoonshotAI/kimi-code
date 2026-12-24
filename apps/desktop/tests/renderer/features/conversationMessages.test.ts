@@ -13,6 +13,9 @@ vi.mock('../../../src/renderer/client/lib/mediaPreview', () => ({
   },
 }));
 
+import { useActiveSession } from '../../../src/renderer/client/composables/useActiveSession';
+import { usePromptPipeline } from '../../../src/renderer/client/composables/usePromptPipeline';
+import { useSessionSelection } from '../../../src/renderer/client/composables/useSessionSelection';
 import { SelectionContextMenuKey, setComposerKeymapResolver } from '../../../src/renderer/client/contracts';
 import type { AppQueuedInput } from '../../../src/renderer/core/api';
 import type { CompactionItem, ConversationTurn } from '../../../src/renderer/core/conversation';
@@ -86,6 +89,19 @@ describe('taking a message back', () => {
     expect(queryByRole(messageOf('u0'), 'button', { name: msg('conversation.undoTooltip') })).toBeNull();
     expect(button(msg('conversation.undoTooltip'), messageOf('u6'))).toBeInstanceOf(HTMLButtonElement);
   });
+
+  it('is not offered while a reply is being written, and comes back once it has ended', async () => {
+    const rig = await openConversation({ turns: talk });
+    const offered = () => shown().filter((id) => id.startsWith('u') && queryByRole(messageOf(id), 'button', { name: msg('conversation.undoTooltip') }) !== null);
+    expect(offered()).toEqual(['u0', 'u1']);
+
+    rig.startTurn(2, [userMessage('u2', 'Restart it')]);
+    await eventually(() => expect(shown()).toContain('u2'));
+    expect(offered()).toEqual([]);
+
+    rig.endTurn(2);
+    await eventually(() => expect(offered()).toEqual(['u0', 'u1', 'u2']));
+  });
 });
 
 describe('forking from a reply', () => {
@@ -104,7 +120,7 @@ describe('forking from a reply', () => {
     expect([fork('a0').disabled, fork('a1').disabled]).toEqual([true, true]);
 
     finish(appSessionOf('forked'));
-    await eventually(() => expect(rig.client.activeSessionId.value).toBe('forked'));
+    await eventually(() => expect(useActiveSession().activeSessionId.value).toBe('forked'));
   });
 
   it('says so and stays in the conversation when the copy cannot be made', async () => {
@@ -115,7 +131,7 @@ describe('forking from a reply', () => {
 
     button(msg('conversation.forkFromHere'), messageOf('a1')).click();
     await eventually(() => expect(toasts()).toContain(msg('warnings.operationFailedTitle')));
-    expect(rig.client.activeSessionId.value).toBe(rig.sessionId);
+    expect(useActiveSession().activeSessionId.value).toBe(rig.sessionId);
     expect(button(msg('conversation.forkFromHere'), messageOf('a1')).disabled).toBe(false);
   });
 });
@@ -162,12 +178,12 @@ describe('older messages', () => {
 
     button(msg('conversation.loadOlder')).click();
     await settle();
-    await rig.client.selectSession(other);
+    await useSessionSelection().selectSession(other);
     await eventually(() => expect(shown()).toEqual(['u4', 'a4']));
     answer(older);
     await settle();
     expect(shown()).toEqual(['u4', 'a4']);
-    await rig.client.selectSession(rig.sessionId);
+    await useSessionSelection().selectSession(rig.sessionId);
     await eventually(() => expect(shown()).toContain('u2'));
     expect(shown()).not.toContain('u4');
   });
@@ -177,7 +193,7 @@ describe('a conversation that is slow to open', () => {
   it('shows that it is loading, not the previous conversation', async () => {
     const rig = await openConversation({ turns: talk });
     const slow = addSession(undefined);
-    void rig.client.selectSession(slow);
+    void useSessionSelection().selectSession(slow);
     await eventually(() => expect(document.body.textContent).toContain(msg('conversation.loading')));
     expect(shown()).toEqual([]);
     rig.frame({ type: 'turns', turns: [exchange(0, 'Slow question', 'Slow answer')], has_more: false }, slow);
@@ -288,12 +304,51 @@ describe('messages waiting in the queue', () => {
     const other = addSession([exchange(0, 'Other question', 'Other answer')]);
     button('And push it').click();
     await settle();
-    await rig.client.selectSession(other);
+    await useSessionSelection().selectSession(other);
     release({ aborted: true });
     await settle();
     expect(textOf(composer())).toBe('');
-    await rig.client.selectSession(rig.sessionId);
+    await useSessionSelection().selectSession(rig.sessionId);
     await eventually(() => expect(textOf(composer())).toBe('And push it'));
+  });
+
+  describe('while another one is still being sent', () => {
+    const sending = async (api: Record<string, unknown>) => {
+      const onSteerQueued = vi.fn();
+      const submitPrompt = vi.fn((_sid: string, _input: { promptId: string }) => new Promise(() => {}));
+      const rig = await open({ api: { submitPrompt, ...api } as never, on: { onSteerQueued } });
+      const { sendPrompt, createPromptEnvelope } = usePromptPipeline();
+      void sendPrompt(createPromptEnvelope({ text: 'Tell the team' }));
+      await eventually(() => expect(button('Tell the team').closest('[aria-busy="true"]')).not.toBeNull());
+      return { rig, onSteerQueued, promptId: submitPrompt.mock.calls[0]![1].promptId };
+    };
+
+    it('move to the end when dropped just before it, because the server does not know it yet', async () => {
+      const moveQueuedPrompt = vi.fn(async () => {});
+      const { rig } = await sending({ moveQueuedPrompt });
+      const drag = (type: string, target: Element) => target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientY: -1 }));
+      const grips = document.querySelectorAll(`[title="${msg('composer.queueDragTitle')}"]`);
+
+      drag('dragstart', grips[0]!);
+      drag('dragover', button('Tell the team'));
+      drag('drop', button('Tell the team'));
+      await eventually(() => expect(moveQueuedPrompt).toHaveBeenCalledExactlyOnceWith(rig.sessionId, 'main', 'p1', undefined));
+    });
+
+    it('leave Ctrl+S nothing to send into the turn until the server has the message', async () => {
+      const { rig, onSteerQueued, promptId } = await sending({});
+      const ctrlS = () => composer().dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+      rig.queue([]);
+      await settle();
+
+      ctrlS();
+      expect(onSteerQueued).not.toHaveBeenCalled();
+
+      rig.queue([waiting(promptId, 'Tell the team')]);
+      await settle();
+      ctrlS();
+      expect(onSteerQueued).toHaveBeenCalledExactlyOnceWith(promptId);
+    });
   });
 
   it('with only attachments say how many there are', async () => {

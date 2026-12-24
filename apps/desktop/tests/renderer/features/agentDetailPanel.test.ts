@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 vi.mock('../../../src/renderer/markdown', () => import('./helpers/plainMarkdown'));
 
 import { initClientApi } from '../../../src/renderer/client/client/api';
-import { startKimiClient } from '../../../src/renderer/client/client/useKimiWebClient';
+import { startKimiClient } from '../../../src/renderer/client/client/startKimiClient';
 import { ModelDisplayKey, SubagentEffortKey } from '../../../src/renderer/client/contracts';
 import { panelApiKey, type PanelApi } from '../../../src/renderer/client/panel';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';

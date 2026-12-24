@@ -14,7 +14,6 @@ import {
   createCwdAssumedResolver,
   type StatusGlyphStatus,
 } from '../../features';
-import { useKimiWebClient } from '../../client/client';
 import { basename, isApplePlatform } from '../../core/lib';
 import {
   approvalDecisionName,
@@ -22,6 +21,7 @@ import {
   type ApprovalVia,
 } from '../../lib/approvalTelemetry';
 import { track } from '../../client/contracts';
+import { useConversationStatus } from '../../client/composables';
 
 const props = defineProps<{
   block: ApprovalBlock;
@@ -35,9 +35,8 @@ const emit = defineEmits<{
 }>();
 
 const panelApi = inject(panelApiKey, undefined);
-
-const client = useKimiWebClient();
-const assumedFilePathResolver = computed(() => createCwdAssumedResolver(client.status.value.cwd));
+const { status } = useConversationStatus();
+const assumedFilePathResolver = computed(() => createCwdAssumedResolver(status.value.cwd));
 
 const { t } = useI18n();
 

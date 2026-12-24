@@ -2,6 +2,7 @@ import { watch } from 'vue';
 import { createSessionAdmin } from '../client/useSessionAdmin';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionShellStore } from '../stores/sessionShell';
+import { useSessionRoute } from './useSessionSelection';
 import { useWarningActions } from './useWarningActions';
 
 function createSharedSessionAdmin() {
@@ -20,7 +21,19 @@ function createSharedSessionAdmin() {
     );
   }
 
-  return { ...sessionAdmin, observeSessionAdminSeeding };
+  function openSessionAdmin(workspaceId?: string): void {
+    if (workspaceId !== undefined) {
+      sessionAdmin.applyFilters({
+        workspaceIds: [workspaceId],
+        status: 'all',
+        updatedFrom: '',
+        updatedTo: '',
+      });
+    }
+    useSessionRoute().openSessionAdmin();
+  }
+
+  return { ...sessionAdmin, openSessionAdmin, observeSessionAdminSeeding };
 }
 
 let sharedSessionAdmin: ReturnType<typeof createSharedSessionAdmin> | undefined;

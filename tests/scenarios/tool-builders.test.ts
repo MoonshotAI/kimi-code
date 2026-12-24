@@ -51,7 +51,7 @@ const test = base.extend<ScenarioFixtures>(
 );
 
 const EVERY_ARGUMENT: readonly ReplyStep[] = [
-  bash({ command: 'ls', cwd: '.', timeout: 30, description: 'list', run_in_background: true, disable_timeout: true } satisfies Required<BashArgs>),
+  bash({ command: 'ls', cwd: '.', timeout: 30, description: 'list', run_in_background: true } satisfies Required<BashArgs>),
   read({ path: 'a.txt', line_offset: 1, column_offset: 0, n_lines: 10, max_chars: 100 } satisfies Required<ReadArgs>),
   write({ path: 'a.txt', content: 'x', mode: 'append' } satisfies Required<WriteArgs>),
   edit({ path: 'a.txt', old_string: 'x', new_string: 'y', replace_all: true } satisfies Required<EditArgs>),

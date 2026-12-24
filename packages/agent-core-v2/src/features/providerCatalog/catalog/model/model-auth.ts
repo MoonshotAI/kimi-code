@@ -2,7 +2,7 @@ import { Error2 } from '#/_base/errors/errors';
 import {
   credentialConflictMessage,
   declaredProviderCredential,
-} from '@moonshot-ai/kimi-code-account/provider-credential';
+} from '#/features/providerCatalog/config/provider-credential';
 import {
   BUDGET_THINKING_EFFORTS,
   matchKnownAnthropicModelProfile,
