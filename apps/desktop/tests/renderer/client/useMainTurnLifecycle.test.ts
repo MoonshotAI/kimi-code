@@ -1,10 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
 
 import type { CompactionItem, ConversationTurn } from '../../../src/renderer/core/conversation';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import type { ConversationEntry } from '../../../src/renderer/client/composables/useConversations';
 import { useMainTurnLifecycle } from '../../../src/renderer/client/composables/useMainTurnLifecycle';
+import { authStore } from '../../../src/renderer/client/stores/auth';
+import { modelsStore } from '../../../src/renderer/client/stores/models';
 import { promptStore } from '../../../src/renderer/client/stores/prompt';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { sessionViewsStore } from '../../../src/renderer/client/stores/sessionViews';
@@ -104,5 +106,74 @@ describe('useMainTurnLifecycle', () => {
     mainConversationHooks.onTurnEnded?.(entry, agentTurn(0, 'ended'));
 
     expect(sessionViewsStore().unreadBySession[SID]).toBe(true);
+  });
+});
+
+describe('a reply refused because the company seat is gone', () => {
+  const REMOVED = 'REASON_BUSINESS_MEMBER_REMOVED';
+  const noticeOf = (detail?: string) => ({
+    level: 'error' as const, code: 'compaction.unable', title: 'Refused', ...(detail === undefined ? {} : { detail }),
+  });
+  const detailOf = (providerErrorCode: unknown) => JSON.stringify({ details: { providerErrorCode } });
+  const failedTurn = (code: string) => ({ ...agentTurn(0, 'ended'), outcome: 'failed', error: { code: 'provider.error', message: 'Refused', provider_error_code: code } }) as ConversationTurn;
+  const logout = vi.fn(async () => ({ loggedOut: true }));
+
+  function startSession(over: { hostId?: string; model?: string }): ConversationEntry {
+    logout.mockClear();
+    initClientApi(createFakeKimiWebApi({
+      getAuth: async () => ({ modelsReady: true, providersCount: 1, managedProvider: null }),
+      logout,
+    } as never));
+    authStore().managedProviderStatus = 'authenticated';
+    modelsStore().setModels([
+      { id: 'kimi/k3', provider: 'managed:kimi-code', model: 'k3', displayName: 'K3', maxContextSize: 1000 },
+      { id: 'own/m1', provider: 'own', model: 'm1', displayName: 'M1', maxContextSize: 1000 },
+    ] as never);
+    sessionsStore().setSessions([{ ...appSession({ id: SID, title: 'Work' }), model: 'kimi/k3', ...over }]);
+    return mainEntry([]).entry;
+  }
+
+  afterEach(() => {
+    authStore().resetAuth();
+    modelsStore().setModels([]);
+  });
+
+  it.each([
+    { name: 'the main reply', act: (entry: ConversationEntry) => {
+      const { mainConversationHooks } = useMainTurnLifecycle();
+      mainConversationHooks.onTurnStarted?.(entry, agentTurn(0, 'running'));
+      mainConversationHooks.onTurnEnded?.(entry, failedTurn('REASON_BUSINESS_MEMBER_DISABLED'));
+    } },
+    { name: 'a notice in the session', act: (entry: ConversationEntry) => useMainTurnLifecycle().mainConversationHooks.onNotice?.(entry, noticeOf(detailOf(REMOVED))) },
+    { name: 'a side chat reply', act: (entry: ConversationEntry) => useMainTurnLifecycle().auxiliaryConversationHooks.onTurnEnded?.(entry, failedTurn(REMOVED)) },
+    { name: 'a side chat notice', act: (entry: ConversationEntry) => useMainTurnLifecycle().auxiliaryConversationHooks.onNotice?.(entry, noticeOf(detailOf(REMOVED))) },
+  ])('signs the account out when $name reports it', async ({ act }) => {
+    const entry = startSession({});
+    act(entry);
+    expect(authStore().businessMembershipRevokedOpen).toBe(true);
+    expect(authStore().signedIn).toBe(false);
+    await vi.waitFor(() => expect(logout.mock.calls).toEqual([[{ reason: 'revoked' }]]));
+    expect(warningsStore().warnings.map((warning) => warning.message)).not.toContain('Refused');
+  });
+
+  it.each([
+    { name: 'a session on another machine', over: { hostId: 'dev' }, detail: detailOf(REMOVED) },
+    { name: 'a model of the user\'s own provider', over: { model: 'own/m1' }, detail: detailOf(REMOVED) },
+    { name: 'another reason', over: {}, detail: detailOf('REASON_QUOTA') },
+    { name: 'a reason that is no text', over: {}, detail: detailOf(7) },
+    { name: 'details without a reason', over: {}, detail: JSON.stringify({ details: null }) },
+    { name: 'details that are no object', over: {}, detail: '3' },
+    { name: 'damaged details', over: {}, detail: '{"details":' },
+    { name: 'no details', over: {}, detail: undefined },
+  ])('keeps the account signed in and shows the error for $name', ({ over, detail }) => {
+    const entry = startSession(over);
+    const { mainConversationHooks, auxiliaryConversationHooks } = useMainTurnLifecycle();
+    auxiliaryConversationHooks.onNotice?.(entry, noticeOf(detail));
+    auxiliaryConversationHooks.onTurnEnded?.(entry, failedTurn(over.hostId === undefined && over.model === undefined ? 'REASON_QUOTA' : REMOVED));
+    mainConversationHooks.onNotice?.(entry, noticeOf(detail));
+    expect(authStore().signedIn).toBe(true);
+    expect(authStore().businessMembershipRevokedOpen).toBe(false);
+    expect(logout).not.toHaveBeenCalled();
+    expect(warningsStore().warnings).toEqual([expect.objectContaining({ severity: 'error', message: 'Refused' })]);
   });
 });

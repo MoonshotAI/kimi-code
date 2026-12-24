@@ -146,7 +146,6 @@ function emptyDaemon(): KimiWebApi {
     searchFiles: () => notScripted('searchFiles'),
     suggestFiles: () => notScripted('suggestFiles'),
     suggestFilesAtRoots: () => notScripted('suggestFilesAtRoots'),
-    grepFiles: () => notScripted('grepFiles'),
     getGitStatus: () => notScripted('getGitStatus'),
     getPullRequest: () => notScripted('getPullRequest'),
     getGitStatusBatch: () => notScripted('getGitStatusBatch'),

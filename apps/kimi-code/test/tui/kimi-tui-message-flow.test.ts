@@ -31,6 +31,7 @@ import { checkReportedFailures, useKimiServices } from '@moonshot-ai/testkit/vit
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import type { CustomEditor } from '#/tui/components/editor/custom-editor';
 import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel';
 import {
   isExperimentalFlagEnabled,
@@ -101,6 +102,7 @@ import type { SurveyController } from '#/tui/controllers/survey-controller';
 import { handleFeedbackCommand } from '#/tui/commands/info';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { openUrl } from '#/utils/open-url';
+import { resumeInDirectoryCommand } from '#/utils/resume-command';
 import { isPromptQueuedMessage, type InlineSkillActivation, type QueuedMessage, type TranscriptEntry } from '#/tui/types';
 import type { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
 import { isToolCallId, monotonicNow, phaseAt, TurnTimeline } from '#/tui/utils/turn-timeline';
@@ -167,7 +169,7 @@ async function stubModelSwitchConfirmRule(sessionType: 'old' | 'new'): Promise<(
 
 interface MessageDriver {
   showError: KimiTUI['showError'];
-  state: TUIState;
+  state: TUIState & { editor: CustomEditor };
   btwPanelController: KimiTUI['btwPanelController'];
   surveyController: SurveyController;
   streamingUI: StreamingUIController;
@@ -466,6 +468,7 @@ async function makeDriver(
   vi.spyOn(driver.state.ui, 'requestRender').mockImplementation(() => {});
   vi.spyOn(driver.state.terminal, 'setProgress').mockImplementation(() => {});
   driver.persistInputHistory = vi.fn(async () => {});
+  shownScreens.push(driver.state.ui);
   await driver.init();
   if (startupInput === undefined) {
     await driver.setSession(session);
@@ -604,6 +607,7 @@ function countOccurrences(haystack: string, needle: string): number {
 }
 
 const tempDirs: string[] = [];
+const shownScreens: TUIState['ui'][] = [];
 
 const childRecordEnvironmentKeys = [
   'TMUX',
@@ -641,6 +645,7 @@ function emitTurn(driver: MessageDriver, turnId: number, between?: () => void): 
 }
 
 afterEach(async () => {
+  for (const ui of shownScreens.splice(0)) ui.stop();
   resetCapabilitiesCache();
   resetModelSwitchConfirmConfigCache();
   resetEffortSwitchConfigCache();
@@ -1694,7 +1699,7 @@ describe('KimiTUI message flow', () => {
       .fn(async (_input: unknown) => {})
       .mockRejectedValueOnce(occupied)
       .mockRejectedValueOnce(occupied);
-    const takeOverLock = vi.fn(async () => {});
+    const takeOverLock = vi.fn(async () => ({ status: 'accepted' as const, sessionId: 's-test' }));
     const session = makeSession({ prompt, takeOverLock });
     const { driver } = await makeDriver(session);
     type Picker = { handleInput(data: string): void; render(width: number): readonly string[] };
@@ -1711,8 +1716,8 @@ describe('KimiTUI message flow', () => {
     await vi.waitFor(() => {
       expect(stripSgr(picker().render(80).join(' '))).toContain('Session still in use');
     });
-    expect(stripSgr(picker().render(120).join(' '))).toContain(
-      'If another Kimi Code process is still running, taking over may mix up the history.',
+    expect(stripSgr(picker().render(120).join(' ')).replaceAll(/\s+/g, ' ')).toContain(
+      'will save and release the session',
     );
     if (takeOver) picker().handleInput('\u001B[B');
     picker().handleInput('\r');
@@ -3393,6 +3398,33 @@ command = "vim"
     expect(transcript).toContain('Session reloaded.');
   });
 
+  it('runs a skill and a custom command that were added before /reload', async () => {
+    vi.stubEnv('KIMI_CODE_HOME', await makeTempHome());
+    const skills: object[] = [];
+    const commands: object[] = [];
+    const activated: unknown[] = [];
+    const session = makeSession({
+      listSkills: vi.fn(async () => skills),
+      listPluginCommands: vi.fn(async () => commands),
+      promptWithSkills: vi.fn(async (_text: string, used: object[]) => { activated.push(...used); }),
+      activatePluginCommand: vi.fn(async (...call: unknown[]) => { activated.push(call); }),
+    });
+    const { driver } = await makeDriver(session);
+    skills.push({ name: 'packing', description: 'Packs', path: '/skills/packing/SKILL.md', source: 'user' });
+    commands.push({ pluginId: 'trip', name: 'route', description: 'Plans a route', body: '', path: '/plugins/trip/route.md' });
+
+    driver.handleUserInput('/reload');
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Session reloaded.');
+    });
+    driver.handleUserInput('/trip:route by rail');
+    await vi.waitFor(() => { expect(activated).toEqual([['trip', 'route', 'by rail']]); });
+    driver.state.appState.streamingPhase = 'idle';
+    driver.handleUserInput('/skill:packing for two days');
+
+    await vi.waitFor(() => { expect(activated).toContainEqual(expect.objectContaining({ name: 'packing', args: 'for two days' })); });
+  });
+
   it('prints the sign-up page and GitHub Issues links when not signed in', async () => {
     const { driver, harness } = await makeDriver(makeSession());
     harness.feedbackAvailability.mockResolvedValueOnce({ kind: 'needs-login' });
@@ -4682,6 +4714,53 @@ command = "vim"
       expect(harness.deleteFile).toHaveBeenCalledWith('file-v1');
     });
     expect(attachment.fileId).toBeUndefined();
+  });
+
+  it('sends the same pasted video after switching to a model that can watch it', async () => {
+    const session = makeSession();
+    const { driver, harness } = await makeDriver(session);
+    const imageStore = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
+    const attachment = imageStore.addVideo('video/mp4', '/tmp/clip.mp4');
+    imageStore.completeVideo(attachment, { fileId: 'file-v1' });
+    const model = (capabilities: string[]) => ({ provider: 'stub', model: 'stub', maxContextSize: 1_000, capabilities });
+    driver.state.appState.availableModels = { blind: model([]), viewer: model(['video_in']) };
+    driver.state.appState.model = 'blind';
+
+    driver.handleUserInput(`watch ${attachment.placeholder}`);
+    expect(stripSgr(renderTranscript(driver))).toContain('Current model does not support video input.');
+    expect(session.prompt).not.toHaveBeenCalled();
+    expect(harness.deleteFile).not.toHaveBeenCalled();
+
+    driver.state.appState.model = 'viewer';
+    driver.handleUserInput(`watch ${attachment.placeholder}`);
+    expect(vi.mocked(session.prompt).mock.calls[0]?.[0]).toEqual([
+      { type: 'text', text: 'watch ' },
+      { type: 'video_url', videoUrl: { url: 'kimi-file://file-v1' } },
+    ]);
+
+    emitTurn(driver, 1);
+    await vi.waitFor(() => {
+      expect(harness.deleteFile).toHaveBeenCalledExactlyOnceWith('file-v1');
+    });
+  });
+
+  it('deletes a refused video when the conversation is cleared', async () => {
+    const { driver, harness } = await makeDriver();
+    const imageStore = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
+    const attachment = imageStore.addVideo('video/mp4', '/tmp/clip.mp4');
+    imageStore.completeVideo(attachment, { fileId: 'file-v1' });
+    driver.state.appState.availableModels = {
+      blind: { provider: 'stub', model: 'stub', maxContextSize: 1_000, capabilities: [] },
+    };
+    driver.state.appState.model = 'blind';
+    driver.handleUserInput(`watch ${attachment.placeholder}`);
+    expect(harness.deleteFile).not.toHaveBeenCalled();
+
+    (driver as unknown as { clearTranscriptAndRedraw(): void }).clearTranscriptAndRedraw();
+
+    await vi.waitFor(() => {
+      expect(harness.deleteFile).toHaveBeenCalledExactlyOnceWith('file-v1');
+    });
   });
 
   it('queues a pasted video (kimi-file part) while a turn is streaming', async () => {
@@ -9526,9 +9605,11 @@ max_context_size = 262144
 
       const startedTurns = new Map<number, Extract<Event, { type: 'turn.started' }>>();
       let shellStarts = 0;
+      const shellCompleted = Promise.withResolvers<void>();
       session.onEvent((event) => {
         if (event.type === 'turn.started') startedTurns.set(event.turnId, event);
         if (event.type === 'shell.started') shellStarts += 1;
+        if (event.type === 'shell.completed') shellCompleted.resolve();
       });
       const continuationTurns = () =>
         [...startedTurns.values()].filter(
@@ -9673,6 +9754,7 @@ max_context_size = 262144
       expect(driver.state.editor.getText()).toBe('');
       expect(driver.state.queuedMessages).toEqual([]);
       expect(continuationTurns()).toHaveLength(3);
+      await shellCompleted.promise;
 
       await vi.waitFor(async () => {
         expect(driver!.state.appState.streamingPhase).toBe('idle');
@@ -12646,6 +12728,35 @@ max_context_size = 262144
     expect(stripSgr(renderTranscript(driver))).toContain('LLM not set');
   });
 
+  it('says why a custom command failed and is ready for the next message', async () => {
+    const activatePluginCommand = vi.fn(async () => {
+      throw new Error('command file is missing');
+    });
+    const session = makeSession({ activatePluginCommand });
+    const { driver } = await makeDriver(session);
+    driver.pluginCommandMap.set('trip:route', 'trip');
+
+    driver.handleUserInput('/trip:route by rail');
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Command "trip:route" failed: command file is missing');
+    });
+    expect(activatePluginCommand).toHaveBeenCalledWith('trip', 'route', 'by rail');
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+  });
+
+  it('says that /model does not know a name instead of opening the list', async () => {
+    const { driver } = await makeDriver();
+
+    driver.handleUserInput('/model k9');
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Unknown model alias: k9');
+    });
+    expect(driver.state.editorReplacementMounted).toBe(false);
+    expect(driver.state.appState.model).toBe('k2');
+  });
+
   it('blocks prompts, inline skills, and plugin commands when the session model is not configured', async () => {
     const activatePluginCommand = vi.fn(async () => {});
     const session = makeSession({ activatePluginCommand });
@@ -15358,7 +15469,9 @@ max_context_size = 262144
       await vi.waitFor(() => {
         expect(driver.state.editorContainer.children[0]).toBeInstanceOf(TabbedModelSelectorComponent);
       });
-      (driver.state.editorContainer.children[0] as TabbedModelSelectorComponent).handleInput(`${ESC}s`);
+      const picker = driver.state.editorContainer.children[0] as TabbedModelSelectorComponent;
+      expect(stripSgr(picker.render(120).join('\n'))).toContain('Switching models invalidates the existing prompt cache');
+      picker.handleInput(`${ESC}s`);
 
       await vi.waitFor(() => {
         expect(driver.state.editorContainer.children[0]).toBeInstanceOf(ModelSwitchConfirmDialogComponent);
@@ -15949,9 +16062,7 @@ max_context_size = 262144
   });
 
   it('forks the active session and stays in the source session', async () => {
-    const resumeCommand = process.platform === 'win32'
-      ? 'pushd "/tmp/proj-a" && kimi --resume "ses-fork"'
-      : "cd '/tmp/proj-a' && kimi --resume 'ses-fork'";
+    const resumeCommand = resumeInDirectoryCommand('/tmp/proj-a', 'ses-fork');
     const originalTitle = process.title;
     const source = makeSession({
       id: 'ses-source',
@@ -15975,11 +16086,9 @@ max_context_size = 262144
           'Session forked (ses-fork). Still in the original session; switch to the fork via /sessions.',
         );
       });
-      expect(copyTextToClipboard).toHaveBeenCalledWith(resumeCommand);
+      expect(copyTextToClipboard).toHaveBeenCalledWith(resumeCommand.clipboard);
       const transcript = driver.state.transcriptContainer.render(120).join('\n');
-      expect(transcript).toContain(
-        `To enter the fork in a new process, run: ${resumeCommand}`,
-      );
+      for (const line of `To enter the fork in a new process, run:${resumeCommand.shown}`.split('\n')) expect(transcript).toContain(line);
       expect(transcript).toContain('Command copied to clipboard');
       expect(driver.getCurrentSessionId()).toBe('ses-source');
       expect(source.close).not.toHaveBeenCalled();
@@ -15994,9 +16103,7 @@ max_context_size = 262144
   });
 
   it('still prints the fork resume command when the clipboard copy fails', async () => {
-    const resumeCommand = process.platform === 'win32'
-      ? 'pushd "/tmp/proj-a" && kimi --resume "ses-fork"'
-      : "cd '/tmp/proj-a' && kimi --resume 'ses-fork'";
+    const resumeCommand = resumeInDirectoryCommand('/tmp/proj-a', 'ses-fork');
     vi.mocked(copyTextToClipboard).mockRejectedValueOnce(new Error('no clipboard'));
     const source = makeSession({ id: 'ses-source' });
     const forked = makeSession({ id: 'ses-fork' });
@@ -16007,9 +16114,7 @@ max_context_size = 262144
 
     await vi.waitFor(() => {
       const transcript = driver.state.transcriptContainer.render(120).join('\n');
-      expect(transcript).toContain(
-        `To enter the fork in a new process, run: ${resumeCommand}`,
-      );
+      for (const line of `To enter the fork in a new process, run:${resumeCommand.shown}`.split('\n')) expect(transcript).toContain(line);
       expect(transcript).toContain('Failed to copy command to clipboard');
     });
     expect(driver.getCurrentSessionId()).toBe('ses-source');
@@ -16050,7 +16155,7 @@ max_context_size = 262144
 
       await vi.waitFor(() => {
         expect(copyTextToClipboard).toHaveBeenCalledWith(
-          'pushd "D:\\proj" && kimi --resume "ses-fork"',
+          'pushd "D:\\proj"\r\nkimi --resume "ses-fork"',
         );
       });
       expect(driver.getCurrentSessionId()).toBe('ses-source');

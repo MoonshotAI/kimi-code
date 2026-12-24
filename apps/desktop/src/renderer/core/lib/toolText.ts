@@ -88,14 +88,6 @@ export function toolLabel(t: Translator, name: string, arg?: string): string {
   return key ? t(key) : name;
 }
 
-export interface ToolChipInput {
-  name: string;
-  arg: string;
-  output?: string[];
-  timing?: string;
-  status?: string;
-}
-
 const SUMMARY_MAX = 80;
 
 function clip(s: string, max = SUMMARY_MAX): string {
@@ -481,57 +473,4 @@ export function activityToolSummary(t: Translator, name: string, arg: string, fu
   const summary = toolSummary(t, name, summaryArg, full);
   const fallback = full ? summaryArg.trim() : clip(summaryArg.replace(/^·\s*/, ''));
   return summary === fallback && /^[{["]/.test(summary.trimStart()) ? '' : summary;
-}
-
-export function toolChip(t: Translator, tool: ToolChipInput): string {
-  try {
-    switch (normalizeToolName(tool.name)) {
-      case 'bash': {
-        if (tool.timing) return tool.timing;
-        return '';
-      }
-      case 'read': {
-        if (tool.output && tool.output.length > 0) {
-          const count = tool.output.length;
-          return t('tools.chip.lines', { count });
-        }
-        return '';
-      }
-      case 'edit':
-      case 'multi_edit':
-      case 'write': {
-        if (tool.output) {
-          for (const line of tool.output) {
-            const added = /\+(\d+)/.exec(line);
-            if (added) {
-              let removed: RegExpExecArray | null = null;
-              for (const match of line.slice(added.index + added[0].length).matchAll(/[-−](\d+)/g)) removed = match;
-              if (removed) return `+${added[1]} −${removed[1]}`;
-            }
-          }
-          const summary = tool.output.find(l => /\d+/.test(l));
-          if (summary) {
-            const addMatch = summary.match(/\+(\d+)/);
-            const remMatch = summary.match(/[-−](\d+)/);
-            if (addMatch || remMatch) {
-              return `${addMatch ? `+${addMatch[1]}` : ''} ${remMatch ? `−${remMatch[1]}` : ''}`.trim();
-            }
-          }
-          if (tool.status === 'ok') return t('tools.chip.edited');
-        }
-        return '';
-      }
-      case 'grep':
-      case 'search': {
-        if (tool.output && tool.output.length > 0) {
-          return t('tools.chip.results', { count: tool.output.length });
-        }
-        return '';
-      }
-      default:
-        return '';
-    }
-  } catch {
-    return '';
-  }
 }

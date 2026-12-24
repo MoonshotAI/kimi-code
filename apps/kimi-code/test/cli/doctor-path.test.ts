@@ -2,8 +2,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpat
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
+import { Command } from 'commander';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { registerDoctorCommand, type DoctorDeps } from '#/cli/sub/doctor';
 import { checkKimiPath } from '#/cli/sub/doctor-path';
 import { checkNpmUpdateTarget, verifyNpmUpdate } from '#/cli/update/npm-install';
 
@@ -33,7 +35,10 @@ describe.skipIf(process.platform === 'win32')('kimi doctor path', () => {
     symlinkSync(join(dist, 'main.mjs'), entry);
   });
 
-  afterEach(() => rmSync(root, { recursive: true, force: true }));
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(root, { recursive: true, force: true });
+  });
 
   it('diagnoses without writing, then preserves the uv link and selects the installed bin', async () => {
     writeFileSync(join(root, 'python-launcher'), python, { mode: 0o755 });
@@ -163,5 +168,83 @@ describe.skipIf(process.platform === 'win32')('kimi doctor path', () => {
     await expect(checkKimiPath(script, [join(root, 'uv'), projectBin].join(delimiter), true)).rejects.toThrow('not a global npm installation');
     expect(readFileSync(old, 'utf8')).toBe(python);
     expect(existsSync(backup)).toBe(false);
+  });
+
+  it('prints what kimi doctor path found, and exits with an error when it needs --fix', async () => {
+    writeFileSync(old, python, { mode: 0o755 });
+    vi.stubEnv('PATH', path);
+    vi.spyOn(process, 'argv', 'get').mockReturnValue([process.execPath, entry]);
+    const run = async (...args: string[]) => {
+      const text = { stdout: '', stderr: '' };
+      const exit = vi.fn();
+      const program = new Command();
+      registerDoctorCommand(program, {
+        stdout: { write: (chunk) => (text.stdout += chunk) !== '' },
+        stderr: { write: (chunk) => (text.stderr += chunk) !== '' },
+        exit: exit as unknown as DoctorDeps['exit'],
+      });
+      await program.parseAsync(['node', 'kimi', 'doctor', 'path', ...args]);
+      return { ...text, exits: exit.mock.calls };
+    };
+
+    expect(await run()).toEqual({ stdout: '', stderr: expect.stringContaining('--fix'), exits: [[1]] });
+    expect(existsSync(backup)).toBe(false);
+    expect(await run('alias kimi=other', '--fix')).toMatchObject({
+      stderr: expect.stringContaining('aliases and functions'),
+      exits: [[1]],
+    });
+    expect(await run('--fix')).toEqual({ stdout: expect.stringContaining(entry), stderr: '', exits: [] });
+    expect(readFileSync(backup, 'utf8')).toBe(python);
+  });
+});
+
+describe.runIf(process.platform === 'win32')('npm update checks on Windows', () => {
+  let prefix: string;
+  let pkg: string;
+  let npm: string;
+  const shims = {
+    'kimi': '#!/bin/sh\nexec node "$basedir/node_modules/@moonshot-ai/kimi-code/dist/main.mjs" "$@"\n',
+    'kimi.cmd': '@node "%dp0%\\node_modules\\@moonshot-ai\\kimi-code\\dist\\main.mjs" %*\r\n',
+    'kimi.ps1': '& "node$exe" "$basedir/node_modules/@moonshot-ai/kimi-code/dist/main.mjs" $args\n',
+  };
+
+  beforeEach(() => {
+    prefix = realpathSync.native(mkdtempSync(join(tmpdir(), 'kimi npm 测-')));
+    pkg = join(prefix, 'node_modules', '@moonshot-ai', 'kimi-code');
+    npm = join(prefix, 'npm.cmd');
+    mkdirSync(join(pkg, 'dist'), { recursive: true });
+    writeFileSync(join(pkg, 'dist', 'main.mjs'), '');
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@moonshot-ai/kimi-code', version: '2.10.1' }));
+    writeFileSync(npm, '@chcp 65001 >nul\r\n@echo %~dp0.\r\n');
+    for (const [name, body] of Object.entries(shims)) writeFileSync(join(prefix, name), body);
+  });
+
+  afterEach(() => {
+    rmSync(prefix, { recursive: true, force: true });
+  });
+
+  it('accepts the commands npm wrote, or none, but stops on one that starts another program', async () => {
+    await checkNpmUpdateTarget(npm, pkg);
+    writeFileSync(join(prefix, 'kimi.cmd'), '@echo another program\r\n');
+    await expect(checkNpmUpdateTarget(npm, pkg)).rejects.toThrow(join(prefix, 'kimi.cmd'));
+    expect(readFileSync(join(prefix, 'kimi.cmd'), 'utf8')).toBe('@echo another program\r\n');
+    for (const name of Object.keys(shims)) unlinkSync(join(prefix, name));
+    await checkNpmUpdateTarget(npm, pkg);
+  });
+
+  it('stops when npm installs to another folder', async () => {
+    writeFileSync(npm, '@echo C:\\another\\prefix\r\n');
+    await expect(checkNpmUpdateTarget(npm, pkg)).rejects.toThrow('prefix');
+  });
+
+  it('confirms the installed version and that PATH starts it, whatever case PATH is written in', () => {
+    const other = join(prefix, 'earlier on PATH');
+    mkdirSync(other);
+    vi.stubEnv('PATH', prefix.toUpperCase());
+    expect(verifyNpmUpdate('2.10.1', pkg)).toBeUndefined();
+    expect(() => verifyNpmUpdate('2.10.2', pkg)).toThrow('2.10.2');
+    writeFileSync(join(other, 'kimi.cmd'), '@echo another program\r\n');
+    vi.stubEnv('PATH', [other, prefix].join(delimiter));
+    expect(() => verifyNpmUpdate('2.10.1', pkg)).toThrow(join(other, 'kimi.cmd'));
   });
 });
