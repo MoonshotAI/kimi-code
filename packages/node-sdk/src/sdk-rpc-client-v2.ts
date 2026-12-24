@@ -150,16 +150,12 @@ import { IWorktreeService } from '@moonshot-ai/agent-core-v2/features/worktree/a
 import type { FsSuggestRequest, FsSuggestResponse, FsSuggestStreamEvent } from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
 import { ProjectFsService } from '@moonshot-ai/agent-core-v2/project/projectFs/fsService';
 import { ILogService } from '@moonshot-ai/agent-core-v2/_base/log/log';
-import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
 import { ISessionLockService, sessionOccupiedError } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
 import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
 import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import {
   bootstrap,
   DEFAULT_AGENT_PROFILE_NAME,
-  drainLogCloses,
-  drainQueryStoreDisposals,
-  drainSessionIndexMirror,
   ensureKimiHome,
   ensureMainAgent,
   getOrRestoreAgent,
@@ -198,13 +194,11 @@ import {
   IHostEnvironment,
   IHostFileSystem,
   IMcpManagementService,
-  IMcpOAuthService,
   ISessionBtwService,
   ISessionContext,
   ISessionWorkdir,
   ISessionExportService,
   ISessionIndex,
-  ISessionIndexMirror,
   ISessionInitService,
   ISessionManager,
   ISessionMcpHandle,
@@ -248,6 +242,7 @@ import {
   resolveConfigPath,
   resolveKimiHome,
   resolveLoggingConfig,
+  shutdownApp,
   resolvePrintBackgroundMode,
   summarizeSkill,
   towerEnterFailureMessage,
@@ -643,17 +638,12 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       subscription.dispose();
     }
     await this.klient.close();
-    await this.app.accessor.get(ISessionIndexMirror).drain();
-    await this.app.accessor.get(IMcpOAuthService).shutdown();
-    const remoteEnvironmentProvider = await this.remoteEnvironmentProvider;
-    await remoteEnvironmentProvider?.dispose();
-    const appendLogStore = this.app.accessor.get(IAppendLogStore);
-    this.app.dispose();
-    await this.app.instantiation.disposeAsync();
-    await appendLogStore.drainRetirements();
-    await drainSessionIndexMirror();
-    await drainQueryStoreDisposals();
-    await drainLogCloses();
+    await shutdownApp(this.app, {
+      beforeDispose: async () => {
+        const remoteEnvironmentProvider = await this.remoteEnvironmentProvider;
+        await remoteEnvironmentProvider?.dispose();
+      },
+    });
   }
 
   /**

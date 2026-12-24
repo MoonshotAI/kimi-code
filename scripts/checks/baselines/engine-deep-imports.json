@@ -113,7 +113,7 @@
     "packages/node-sdk/src/proxy.ts": 1,
     "packages/node-sdk/src/replay.ts": 2,
     "packages/node-sdk/src/rpc.ts": 4,
-    "packages/node-sdk/src/sdk-rpc-client-v2.ts": 23,
+    "packages/node-sdk/src/sdk-rpc-client-v2.ts": 22,
     "packages/node-sdk/src/session.ts": 4,
     "packages/node-sdk/src/ssh-askpass.ts": 1,
     "packages/node-sdk/src/task.ts": 1,
