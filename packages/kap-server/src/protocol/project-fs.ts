@@ -32,6 +32,7 @@ export type FsPullRequestLookupStatus = z.infer<typeof fsPullRequestLookupStatus
 
 export const fsGitStatusRequestSchema = z.object({
   root: z.string().min(1).optional(),
+  agent_id: z.string().min(1).optional(),
   paths: z.array(z.string().min(1)).optional(),
   include_pull_request: z.boolean().optional(),
   include_untracked: z.boolean().optional(),
@@ -68,6 +69,7 @@ export type FsBatchError = z.infer<typeof fsBatchErrorSchema>;
 
 export const fsGitStatusBatchRequestSchema = z.object({
   roots: z.array(z.string().min(1)).min(1).max(32),
+  agent_id: z.string().min(1).optional(),
   include_pull_request: z.boolean().optional(),
   include_untracked: z.boolean().optional(),
 });
@@ -94,6 +96,7 @@ export type FsPullRequestBatchResponse = z.infer<typeof fsPullRequestBatchRespon
 export const fsDiffRequestSchema = z.object({
   path: z.string().min(1),
   root: z.string().min(1).optional(),
+  agent_id: z.string().min(1).optional(),
 });
 export type FsDiffRequest = z.infer<typeof fsDiffRequestSchema>;
 

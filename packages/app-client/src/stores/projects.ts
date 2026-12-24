@@ -202,7 +202,7 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     role: string,
     input: PutProjectRoleInput,
   ): Promise<AppProjectRole> {
-    const saved = await getClientApi().putProjectRole(projectId, role, input);
+    const { role: saved } = await getClientApi().putProjectRole(projectId, role, input);
     void loadProject(projectId, { background: true });
     return saved;
   }

@@ -1,4 +1,4 @@
-import type { HostRoutingControls, KimiEventConnection, KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { AppThreadUsage, HostRoutingControls, KimiEventConnection, KimiWebApi } from '@moonshot-ai/app-core/api';
 
 const FAKE_HOME = '/home/user';
 
@@ -18,6 +18,17 @@ function idleEventConnection(): KimiEventConnection {
     health: () => ({ connected: true, open: true, stale: false }),
     reconnect: () => {},
     close: () => {},
+  };
+}
+
+function emptyThreadUsage(): AppThreadUsage {
+  return {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheCreation: 0,
+    turns: 0,
+    updatedAt: '1970-01-01T00:00:00.000Z',
   };
 }
 
@@ -262,6 +273,40 @@ function emptyDaemon(): KimiWebApi {
     createSessionThread: () => notScripted('createSessionThread'),
     updateSessionThread: () => notScripted('updateSessionThread'),
     deleteSessionThread: () => notScripted('deleteSessionThread'),
+    updateProjectFile: () => notScripted('updateProjectFile'),
+    listProjectFileEntries: async () => [],
+    searchProjectFiles: async () => [],
+    revokeProjectFileAccess: () => notScripted('revokeProjectFileAccess'),
+    getProjectUsage: async () => ({
+      threadsDone: 0,
+      filesMade: 0,
+      total: emptyThreadUsage(),
+      coordinator: emptyThreadUsage(),
+      threads: [],
+      roles: [],
+    }),
+    continueSessionThreads: async () => [],
+    sendQueuedPromptNow: async () => {},
+    sendPendingProjectMessageNow: async () => {},
+    getProjectWorktrees: async () => ({
+      repo: { isRepo: false, dirtyFiles: 0 },
+      settings: { mode: 'coordinator', reuse: true, maxSpares: 5, spareTtlDays: 7 },
+      items: [],
+      lowDisk: false,
+      waitingThreads: 0,
+      readyToMerge: 0,
+      capabilities: [],
+    }),
+    inspectProjectWorktrees: async () => [],
+    removeProjectWorktrees: async () => [],
+    leaveProjectWorktreesOnBranch: async () => [],
+    getProjectMergePreview: async () => ({ targetBranch: '', mainFolderDirtyFiles: [], items: [] }),
+    mergeProjectThreads: async () => [],
+    getProjectFreeSpacePlan: async () => ({ freeBytes: 0, low: false, groups: [] }),
+    initProjectRepo: async () => ({ isRepo: false, dirtyFiles: 0 }),
+    getProjectScripts: async () => [],
+    putProjectScript: () => notScripted('putProjectScript'),
+    approveProjectScript: () => notScripted('approveProjectScript'),
   };
 }
 

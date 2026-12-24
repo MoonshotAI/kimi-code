@@ -3,7 +3,41 @@ import { z } from 'zod';
 import { isoDateTimeSchema } from './primitives';
 import { sessionSchema } from './session';
 
-export const projectFileKindSchema = z.enum(['file', 'link', 'text']);
+export const projectColorSchema = z.enum([
+  'blue',
+  'indigo',
+  'violet',
+  'pink',
+  'rose',
+  'green',
+  'teal',
+  'grey',
+]);
+export type ProjectColor = z.infer<typeof projectColorSchema>;
+
+export const projectIconIdSchema = z.string().regex(/^[a-z0-9-]{1,40}$/);
+export type ProjectIconId = z.infer<typeof projectIconIdSchema>;
+
+export const projectWorktreeModeSchema = z.enum(['never', 'coordinator', 'always']);
+export type ProjectWorktreeMode = z.infer<typeof projectWorktreeModeSchema>;
+
+export const projectWorktreeSettingsSchema = z.object({
+  mode: projectWorktreeModeSchema,
+  dir: z.string().min(1).optional(),
+  reuse: z.boolean(),
+  max_spares: z.number().int().min(0).max(20),
+  spare_ttl_days: z.number().int().min(1).max(90),
+});
+export type ProjectWorktreeSettings = z.infer<typeof projectWorktreeSettingsSchema>;
+
+export const projectNotificationSettingsSchema = z.object({
+  enabled: z.boolean(),
+  coordinator: z.boolean(),
+  threads: z.enum(['needs_you', 'needs_you_or_finished', 'never']),
+});
+export type ProjectNotificationSettings = z.infer<typeof projectNotificationSettingsSchema>;
+
+export const projectFileKindSchema = z.enum(['file', 'folder', 'link', 'text']);
 export type ProjectFileKind = z.infer<typeof projectFileKindSchema>;
 
 export const projectFileSchema = z.object({
@@ -15,10 +49,23 @@ export const projectFileSchema = z.object({
   size: z.number().int().nonnegative().optional(),
   mime_type: z.string().optional(),
   note: z.string().optional(),
+  missing: z.boolean().optional(),
+  child_count: z.number().int().nonnegative().optional(),
   created_at: isoDateTimeSchema,
   updated_at: isoDateTimeSchema,
 });
 export type ProjectFile = z.infer<typeof projectFileSchema>;
+
+export const projectFolderEntrySchema = z.object({
+  name: z.string().min(1),
+  path: z.string(),
+  is_directory: z.boolean(),
+  size: z.number().int().nonnegative().optional(),
+  mime_type: z.string().optional(),
+  child_count: z.number().int().nonnegative().optional(),
+  updated_at: isoDateTimeSchema,
+});
+export type ProjectFolderEntry = z.infer<typeof projectFolderEntrySchema>;
 
 export const projectOutputSchema = z.object({
   id: z.string().min(1),
@@ -40,10 +87,13 @@ export const projectMemoryEntrySchema = z.object({
 export type ProjectMemoryEntry = z.infer<typeof projectMemoryEntrySchema>;
 
 export const projectRoleSchema = z.object({
+  id: z.string().min(1),
   name: z.string().min(1),
   file: z.string().min(1),
   description: z.string(),
   when_to_use: z.string().optional(),
+  icon: projectIconIdSchema.optional(),
+  color: projectColorSchema.optional(),
   tools: z.array(z.string()).optional(),
   disallowed_tools: z.array(z.string()).optional(),
   model: z.string().optional(),
@@ -53,6 +103,23 @@ export const projectRoleSchema = z.object({
   updated_at: isoDateTimeSchema,
 });
 export type ProjectRole = z.infer<typeof projectRoleSchema>;
+
+export const roleFieldChangeSchema = z.object({
+  field: z.enum(['name', 'when_to_use', 'model', 'thinking', 'prompt', 'icon', 'color']),
+  before: z.string().optional(),
+  after: z.string().optional(),
+});
+export type RoleFieldChange = z.infer<typeof roleFieldChangeSchema>;
+
+export const projectThreadCountsSchema = z.object({
+  waiting_on_you: z.number().int().nonnegative(),
+  working: z.number().int().nonnegative(),
+  queued: z.number().int().nonnegative(),
+  idle: z.number().int().nonnegative(),
+  done: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+});
+export type ProjectThreadCounts = z.infer<typeof projectThreadCountsSchema>;
 
 export const projectPathsSchema = z.object({
   root_dir: z.string().min(1),
@@ -67,13 +134,22 @@ export const projectSummarySchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   description: z.string(),
+  icon: projectIconIdSchema.optional(),
+  color: projectColorSchema.optional(),
   workspace_id: z.string().min(1).optional(),
   workspace_path: z.string().optional(),
   coordinator_session_id: z.string().optional(),
+  coordinator_model: z.string().optional(),
+  coordinator_thinking: z.string().optional(),
   default_thread_model: z.string().optional(),
   default_thread_thinking: z.string().optional(),
   max_concurrent_threads: z.number().int().positive().optional(),
+  continue_after_limit_reset: z.boolean().optional(),
   authorized_paths: z.array(z.string()).optional(),
+  notifications: projectNotificationSettingsSchema.optional(),
+  worktree: projectWorktreeSettingsSchema.optional(),
+  archived_at: isoDateTimeSchema.optional(),
+  thread_counts: projectThreadCountsSchema.optional(),
   files: z.array(projectFileSchema),
   created_at: isoDateTimeSchema,
   updated_at: isoDateTimeSchema,
@@ -108,6 +184,11 @@ export const projectFileParamSchema = z.object({
   file_id: z.string().min(1),
 });
 
+export const listProjectsQuerySchema = z.object({
+  archived: z.enum(['true', 'false', 'all']).optional(),
+});
+export type ListProjectsQuery = z.infer<typeof listProjectsQuerySchema>;
+
 export const listProjectsResponseSchema = z.object({
   projects: z.array(projectSummarySchema),
 });
@@ -122,7 +203,10 @@ export const createProjectRequestSchema = z
     default_thread_model: z.string().min(1).optional(),
     default_thread_thinking: z.string().min(1).optional(),
     max_concurrent_threads: z.number().int().min(1).max(20).optional(),
+    coordinator_model: z.string().min(1).optional(),
+    coordinator_thinking: z.string().min(1).optional(),
     instructions: z.string().optional(),
+    locale: z.string().min(1).optional(),
   })
   .refine(
     (value) => value.workspace_id !== undefined || value.workspace_path !== undefined,
@@ -139,8 +223,21 @@ export const updateProjectRequestSchema = z.object({
   default_thread_model: z.string().nullable().optional(),
   default_thread_thinking: z.string().nullable().optional(),
   max_concurrent_threads: z.number().int().min(1).max(20).nullable().optional(),
+  icon: projectIconIdSchema.nullable().optional(),
+  color: projectColorSchema.nullable().optional(),
+  coordinator_model: z.string().nullable().optional(),
+  coordinator_thinking: z.string().nullable().optional(),
+  continue_after_limit_reset: z.boolean().optional(),
+  notifications: projectNotificationSettingsSchema.optional(),
+  worktree: projectWorktreeSettingsSchema.partial().optional(),
+  archived: z.boolean().optional(),
 });
 export type UpdateProjectRequest = z.infer<typeof updateProjectRequestSchema>;
+
+export const deleteProjectRequestSchema = z.object({
+  worktrees: z.literal('keep').optional(),
+});
+export type DeleteProjectRequest = z.infer<typeof deleteProjectRequestSchema>;
 
 export const deleteProjectResponseSchema = z.object({
   deleted: z.literal(true),
@@ -165,6 +262,11 @@ export const getProjectMemoryResponseSchema = z.object({
 });
 export type GetProjectMemoryResponse = z.infer<typeof getProjectMemoryResponseSchema>;
 
+export const listProjectMemoryResponseSchema = z.object({
+  entries: z.array(projectMemoryEntrySchema),
+});
+export type ListProjectMemoryResponse = z.infer<typeof listProjectMemoryResponseSchema>;
+
 export const putProjectMemoryRequestSchema = z.object({
   content: z.string(),
 });
@@ -176,6 +278,9 @@ export const deleteProjectMemoryResponseSchema = z.object({
 });
 
 export const putProjectRoleRequestSchema = z.object({
+  name: z.string().min(1).max(60).optional(),
+  icon: projectIconIdSchema.optional(),
+  color: projectColorSchema.optional(),
   description: z.string().min(1).optional(),
   when_to_use: z.string().optional(),
   tools: z.array(z.string().min(1)).optional(),
@@ -187,6 +292,13 @@ export const putProjectRoleRequestSchema = z.object({
 });
 export type PutProjectRoleRequest = z.infer<typeof putProjectRoleRequestSchema>;
 
+export const putProjectRoleResponseSchema = z.object({
+  role: projectRoleSchema,
+  created: z.boolean(),
+  changes: z.array(roleFieldChangeSchema),
+});
+export type PutProjectRoleResponse = z.infer<typeof putProjectRoleResponseSchema>;
+
 export const deleteProjectRoleResponseSchema = z.object({
   deleted: z.literal(true),
   role: z.string().min(1),
@@ -195,6 +307,12 @@ export const deleteProjectRoleResponseSchema = z.object({
 export const addProjectFileJsonRequestSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('file'),
+    path: z.string().min(1),
+    name: z.string().optional(),
+    note: z.string().optional(),
+  }),
+  z.object({
+    kind: z.literal('folder'),
     path: z.string().min(1),
     name: z.string().optional(),
     note: z.string().optional(),
@@ -227,6 +345,52 @@ export const addProjectFileJsonRequestSchema = z.discriminatedUnion('kind', [
 ]);
 export type AddProjectFileJsonRequest = z.infer<typeof addProjectFileJsonRequestSchema>;
 
+export const updateProjectFileRequestSchema = z.object({
+  path: z.string().min(1).optional(),
+  name: z.string().min(1).optional(),
+  note: z.string().optional(),
+});
+export type UpdateProjectFileRequest = z.infer<typeof updateProjectFileRequestSchema>;
+
+export const projectFileContentQuerySchema = z.object({
+  path: z.string().optional(),
+  head: z.coerce.number().int().min(1).max(65_536).optional(),
+});
+export type ProjectFileContentQuery = z.infer<typeof projectFileContentQuerySchema>;
+
+export const listProjectFileEntriesQuerySchema = z.object({
+  path: z.string().optional(),
+});
+export type ListProjectFileEntriesQuery = z.infer<typeof listProjectFileEntriesQuerySchema>;
+
+export const listProjectFileEntriesResponseSchema = z.object({
+  file_id: z.string().min(1),
+  path: z.string(),
+  entries: z.array(projectFolderEntrySchema),
+});
+export type ListProjectFileEntriesResponse = z.infer<typeof listProjectFileEntriesResponseSchema>;
+
+export const searchProjectFilesQuerySchema = z.object({
+  q: z.string(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+});
+export type SearchProjectFilesQuery = z.infer<typeof searchProjectFilesQuerySchema>;
+
+export const projectFileSearchHitSchema = z.object({
+  file_id: z.string().min(1),
+  path: z.string().optional(),
+  name: z.string().min(1),
+  is_directory: z.boolean(),
+  size: z.number().int().nonnegative().optional(),
+  updated_at: isoDateTimeSchema,
+});
+export type ProjectFileSearchHit = z.infer<typeof projectFileSearchHitSchema>;
+
+export const searchProjectFilesResponseSchema = z.object({
+  items: z.array(projectFileSearchHitSchema),
+});
+export type SearchProjectFilesResponse = z.infer<typeof searchProjectFilesResponseSchema>;
+
 export const projectPathAccessStatusSchema = z.enum([
   'granted',
   'outside_workspace',
@@ -252,6 +416,11 @@ export const grantProjectPathAccessRequestSchema = z.object({
   path: z.string().min(1),
 });
 export type GrantProjectPathAccessRequest = z.infer<typeof grantProjectPathAccessRequestSchema>;
+
+export const revokeProjectPathAccessRequestSchema = z.object({
+  path: z.string().min(1),
+});
+export type RevokeProjectPathAccessRequest = z.infer<typeof revokeProjectPathAccessRequestSchema>;
 
 export const deleteProjectFileResponseSchema = z.object({
   deleted: z.literal(true),
@@ -279,7 +448,16 @@ export const projectSessionActionResponseSchema = z.object({
 });
 export type ProjectSessionActionResponse = z.infer<typeof projectSessionActionResponseSchema>;
 
-export const projectThreadStatusSchema = z.enum(['working', 'waiting_on_you', 'idle', 'done']);
+export const projectThreadStatusSchema = z.enum([
+  'working',
+  'waiting_on_you',
+  'idle',
+  'done',
+  'failed',
+  'stopped',
+  'interrupted',
+  'queued',
+]);
 export type ProjectThreadStatus = z.infer<typeof projectThreadStatusSchema>;
 
 export const turnProgressItemSchema = z.object({
@@ -295,21 +473,121 @@ export const threadWrapUpSchema = z.object({
 });
 export type ThreadWrapUp = z.infer<typeof threadWrapUpSchema>;
 
+export const threadWaitReasonSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('slot') }),
+  z.object({
+    kind: z.literal('disk'),
+    needed_bytes: z.number().int().nonnegative().optional(),
+  }),
+  z.object({ kind: z.literal('usage_limit'), resume_at: isoDateTimeSchema.optional() }),
+  z.object({ kind: z.literal('worktree'), step: z.enum(['creating', 'setup']) }),
+]);
+export type ThreadWaitReason = z.infer<typeof threadWaitReasonSchema>;
+
+export const threadTurnOutcomeSchema = z.enum([
+  'completed',
+  'failed',
+  'stopped',
+  'interrupted',
+  'blocked',
+]);
+export type ThreadTurnOutcome = z.infer<typeof threadTurnOutcomeSchema>;
+
+export const threadTurnEndSchema = z.object({
+  outcome: threadTurnOutcomeSchema,
+  reason: z.string().optional(),
+  by: z.enum(['user', 'coordinator', 'app']).optional(),
+  step_index: z.number().int().nonnegative().optional(),
+  step_count: z.number().int().nonnegative().optional(),
+  at: isoDateTimeSchema,
+});
+export type ThreadTurnEnd = z.infer<typeof threadTurnEndSchema>;
+
+export const threadWorkspaceSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('main'), path: z.string().min(1) }),
+  z.object({
+    kind: z.literal('worktree'),
+    worktree_id: z.string().min(1),
+    path: z.string().min(1),
+    branch: z.string().min(1).optional(),
+    base_ref: z.string(),
+    base_commit: z.string(),
+    link: z.enum(['attached', 'released', 'missing']),
+  }),
+]);
+export type ThreadWorkspace = z.infer<typeof threadWorkspaceSchema>;
+
+export const threadUsageSchema = z.object({
+  input: z.number().nonnegative(),
+  output: z.number().nonnegative(),
+  cache_read: z.number().nonnegative(),
+  cache_creation: z.number().nonnegative(),
+  turns: z.number().int().nonnegative(),
+  updated_at: isoDateTimeSchema,
+});
+export type ThreadUsage = z.infer<typeof threadUsageSchema>;
+
+export const threadReadOnlyViolationSchema = z.object({
+  files: z.array(z.string()),
+  at: isoDateTimeSchema,
+});
+export type ThreadReadOnlyViolation = z.infer<typeof threadReadOnlyViolationSchema>;
+
+export const threadBrowserStateSchema = z.object({
+  browser_id: z.string().min(1),
+  url: z.string().optional(),
+  activity: z.string().optional(),
+  control: z.enum(['thread', 'user']),
+});
+export type ThreadBrowserState = z.infer<typeof threadBrowserStateSchema>;
+
+export const projectUsageSchema = z.object({
+  threads_done: z.number().int().nonnegative(),
+  files_made: z.number().int().nonnegative(),
+  total: threadUsageSchema,
+  coordinator: threadUsageSchema,
+  threads: z.array(
+    z.object({
+      session_id: z.string().min(1),
+      thread_id: z.string().min(1),
+      title: z.string(),
+      role: z.string().optional(),
+      status: projectThreadStatusSchema,
+      usage: threadUsageSchema,
+    }),
+  ),
+  roles: z.array(
+    z.object({
+      role: z.string().nullable(),
+      threads: z.number().int().nonnegative(),
+      usage: threadUsageSchema,
+    }),
+  ),
+});
+export type ProjectUsage = z.infer<typeof projectUsageSchema>;
+
 export const projectThreadSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
   brief: z.string(),
   role: z.string().optional(),
+  role_name: z.string().optional(),
   role_prompt: z.string().optional(),
   read_only: z.boolean().optional(),
   disallowed_tools: z.array(z.string()).optional(),
   status: projectThreadStatusSchema,
   status_note: z.string().optional(),
   last_summary: z.string().optional(),
+  wait_reason: threadWaitReasonSchema.optional(),
+  last_turn: threadTurnEndSchema.optional(),
   turn_progress: z.array(turnProgressItemSchema).optional(),
   wrap_up: threadWrapUpSchema.optional(),
   model: z.string().optional(),
   thinking: z.string().optional(),
+  workspace: threadWorkspaceSchema.optional(),
+  read_only_violation: threadReadOnlyViolationSchema.optional(),
+  usage: threadUsageSchema.optional(),
+  browser: threadBrowserStateSchema.optional(),
   created_at: isoDateTimeSchema,
   updated_at: isoDateTimeSchema,
 });
@@ -324,6 +602,32 @@ export const sessionThreadParamSchema = z.object({
   thread_id: z.string().min(1),
 });
 
+export const sessionMessageParamSchema = z.object({
+  session_id: z.string().min(1),
+  message_id: z.string().min(1),
+});
+
+export const projectMessageReportSchema = z.object({
+  status: projectThreadStatusSchema,
+  outcome: threadTurnOutcomeSchema,
+  reason: z.string().optional(),
+  step_index: z.number().int().nonnegative().optional(),
+  step_count: z.number().int().nonnegative().optional(),
+  branch: z.string().optional(),
+});
+export type ProjectMessageReport = z.infer<typeof projectMessageReportSchema>;
+
+export const sendNowResponseSchema = z.object({
+  sent: z.literal(true),
+});
+export type SendNowResponse = z.infer<typeof sendNowResponseSchema>;
+
+export const mainFolderUserSchema = z.object({
+  thread_id: z.string().min(1),
+  title: z.string(),
+});
+export type MainFolderUser = z.infer<typeof mainFolderUserSchema>;
+
 export const pendingProjectMessageSchema = z.object({
   id: z.string().min(1),
   from: z.string().min(1),
@@ -335,6 +639,8 @@ export const pendingProjectMessageSchema = z.object({
   delivery: z.enum(['turn', 'steer']),
   forwarded: z.boolean().optional(),
   note: z.string().optional(),
+  report: projectMessageReportSchema.optional(),
+  recipients: z.array(z.string().min(1)).optional(),
   created_at: isoDateTimeSchema,
 });
 export type PendingProjectMessage = z.infer<typeof pendingProjectMessageSchema>;
@@ -343,6 +649,7 @@ export const listSessionThreadsResponseSchema = z.object({
   session_id: z.string().min(1),
   threads: z.array(projectThreadSchema),
   pending_messages: z.array(pendingProjectMessageSchema).optional(),
+  main_folder_users: z.array(mainFolderUserSchema).optional(),
 });
 export type ListSessionThreadsResponse = z.infer<typeof listSessionThreadsResponseSchema>;
 
@@ -356,6 +663,10 @@ export const createSessionThreadRequestSchema = z.object({
   read_only: z.boolean().optional(),
   disallowed_tools: z.array(z.string().min(1)).optional(),
   auto_start: z.boolean().optional(),
+  worktree: z.boolean().optional(),
+  base: z.string().min(1).optional(),
+  branch: z.string().min(1).optional(),
+  include_uncommitted: z.boolean().optional(),
 });
 export type CreateSessionThreadRequest = z.infer<typeof createSessionThreadRequestSchema>;
 
@@ -363,21 +674,60 @@ export const updateSessionThreadRequestSchema = z.object({
   title: z.string().min(1).max(120).optional(),
   model: z.string().min(1).optional(),
   thinking: z.string().min(1).optional(),
+  role: z.string().min(1).optional(),
   role_prompt: z.string().optional(),
   read_only: z.boolean().optional(),
   disallowed_tools: z.array(z.string().min(1)).optional(),
   status: projectThreadStatusSchema.optional(),
   status_note: z.string().nullable().optional(),
-  action: z.enum(['stop']).optional(),
+  action: z.enum(['stop', 'retry']).optional(),
   mark_done: z.boolean().optional(),
   reason: z.string().optional(),
+  browser: threadBrowserStateSchema.nullable().optional(),
 });
 export type UpdateSessionThreadRequest = z.infer<typeof updateSessionThreadRequestSchema>;
+
+export const continueSessionThreadsRequestSchema = z.object({
+  thread_ids: z.array(z.string().min(1)).optional(),
+});
+export type ContinueSessionThreadsRequest = z.infer<typeof continueSessionThreadsRequestSchema>;
+
+export const continueSessionThreadsResponseSchema = z.object({
+  threads: z.array(projectThreadSchema),
+});
+export type ContinueSessionThreadsResponse = z.infer<typeof continueSessionThreadsResponseSchema>;
+
+export const projectWorktreeStateSchema = z.enum([
+  'preparing',
+  'in_use',
+  'kept',
+  'spare',
+  'attention',
+  'removing',
+]);
+export type ProjectWorktreeState = z.infer<typeof projectWorktreeStateSchema>;
+
+export const worktreeKeptReasonSchema = z.enum([
+  'uncommitted',
+  'unmerged',
+  'unchecked',
+  'merge_in_progress',
+  'submodule',
+]);
+export type WorktreeKeptReason = z.infer<typeof worktreeKeptReasonSchema>;
 
 export const deleteSessionThreadResponseSchema = z.object({
   deleted: z.literal(true),
   thread_id: z.string().min(1),
+  worktree: z
+    .object({
+      id: z.string().min(1),
+      state: projectWorktreeStateSchema,
+      kept_reason: worktreeKeptReasonSchema.optional(),
+    })
+    .optional(),
 });
+export type DeleteSessionThreadResponse = z.infer<typeof deleteSessionThreadResponseSchema>;
 
 export const projectChangeAreaSchema = z.enum([
   'created',
@@ -388,5 +738,9 @@ export const projectChangeAreaSchema = z.enum([
   'outputs',
   'roles',
   'deleted',
+  'threads',
+  'worktrees',
+  'scripts',
+  'usage',
 ]);
 export type ProjectChangeArea = z.infer<typeof projectChangeAreaSchema>;

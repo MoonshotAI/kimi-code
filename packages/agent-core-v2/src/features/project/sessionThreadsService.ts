@@ -10,7 +10,7 @@ import { ILogService } from '#/_base/log/log';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { ISessionEventBus } from '#/app/event/eventBus';
-import { Error2, ErrorCodes } from '#/errors';
+import { Error2, ErrorCodes, NotImplementedError } from '#/errors';
 import type { ModelCatalogItem } from '#/features/providerCatalog/catalog/model/catalog';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { interactions } from '#/human/interaction/facade';
@@ -336,6 +336,23 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       this.threadsById.set(threadId, updated);
     }, threadId);
     return updated;
+  }
+
+  async continueInterrupted(
+    _threadIds?: readonly string[],
+  ): Promise<readonly ProjectThreadRecord[]> {
+    throw new NotImplementedError('ISessionThreadsService.continueInterrupted');
+  }
+
+  async retry(_threadId: string): Promise<ProjectThreadRecord> {
+    throw new NotImplementedError('ISessionThreadsService.retry');
+  }
+
+  async setBrowserState(
+    _threadId: string,
+    _state: ProjectThreadRecord['browser'] | undefined,
+  ): Promise<void> {
+    throw new NotImplementedError('ISessionThreadsService.setBrowserState');
   }
 
   async delete(threadId: string): Promise<void> {

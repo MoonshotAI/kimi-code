@@ -20,12 +20,17 @@ export interface CreateProjectThreadInput {
   readonly readOnly?: boolean;
   readonly disallowedTools?: readonly string[];
   readonly autoStart?: boolean;
+  readonly worktree?: boolean;
+  readonly base?: string;
+  readonly branch?: string;
+  readonly includeUncommitted?: boolean;
 }
 
 export interface ConfigureProjectThreadInput {
   readonly title?: string;
   readonly model?: string;
   readonly thinking?: string;
+  readonly role?: string;
   readonly rolePrompt?: string;
   readonly readOnly?: boolean;
   readonly disallowedTools?: readonly string[];
@@ -43,7 +48,17 @@ export interface ISessionThreadsService {
   get(threadId: string): Promise<ProjectThreadRecord | undefined>;
   create(input: CreateProjectThreadInput): Promise<ProjectThreadRecord>;
   configure(threadId: string, patch: ConfigureProjectThreadInput): Promise<ProjectThreadRecord>;
-  stop(threadId: string, opts?: { readonly reason?: string; readonly markDone?: boolean }): Promise<ProjectThreadRecord>;
+  stop(
+    threadId: string,
+    opts?: {
+      readonly reason?: string;
+      readonly markDone?: boolean;
+      readonly by?: 'user' | 'coordinator';
+    },
+  ): Promise<ProjectThreadRecord>;
+  continueInterrupted(threadIds?: readonly string[]): Promise<readonly ProjectThreadRecord[]>;
+  retry(threadId: string): Promise<ProjectThreadRecord>;
+  setBrowserState(threadId: string, state: ProjectThreadRecord['browser'] | undefined): Promise<void>;
   delete(threadId: string): Promise<void>;
 
   ensureLiveAgent(threadId: string): Promise<IAgentScopeHandle>;

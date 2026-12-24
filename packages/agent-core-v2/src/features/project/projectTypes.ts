@@ -34,7 +34,41 @@ export const PROJECT_COORDINATOR_EXCLUDED_TOOLS: readonly string[] = [
   'mcp__desktop_browser__run',
 ];
 
-export type ProjectFileKind = 'file' | 'link' | 'text';
+export const PROJECT_META_VERSION = 2;
+
+export const THREADS_FILE_VERSION = 2;
+
+export const PROJECT_THREAD_WORKTREE_LABEL_KEY = 'project_worktree_id';
+
+export type ProjectColor =
+  | 'blue'
+  | 'indigo'
+  | 'violet'
+  | 'pink'
+  | 'rose'
+  | 'green'
+  | 'teal'
+  | 'grey';
+
+export type ProjectIconId = string;
+
+export type ProjectWorktreeMode = 'never' | 'coordinator' | 'always';
+
+export interface ProjectWorktreeSettings {
+  readonly mode: ProjectWorktreeMode;
+  readonly dir?: string;
+  readonly reuse: boolean;
+  readonly maxSpares: number;
+  readonly spareTtlDays: number;
+}
+
+export interface ProjectNotificationSettings {
+  readonly enabled: boolean;
+  readonly coordinator: boolean;
+  readonly threads: 'needs_you' | 'needs_you_or_finished' | 'never';
+}
+
+export type ProjectFileKind = 'file' | 'folder' | 'link' | 'text';
 
 export interface ProjectFileEntry {
   readonly id: string;
@@ -45,7 +79,19 @@ export interface ProjectFileEntry {
   readonly size?: number;
   readonly mimeType?: string;
   readonly note?: string;
+  readonly missing?: boolean;
+  readonly childCount?: number;
   readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export interface ProjectFolderEntry {
+  readonly name: string;
+  readonly path: string;
+  readonly isDirectory: boolean;
+  readonly size?: number;
+  readonly mimeType?: string;
+  readonly childCount?: number;
   readonly updatedAt: number;
 }
 
@@ -80,10 +126,13 @@ export interface ProjectMemoryEntry {
 }
 
 export interface ProjectRoleEntry {
+  readonly id: string;
   readonly name: string;
   readonly file: string;
   readonly description: string;
   readonly whenToUse?: string;
+  readonly icon?: ProjectIconId;
+  readonly color?: ProjectColor;
   readonly tools?: readonly string[];
   readonly disallowedTools?: readonly string[];
   readonly model?: string;
@@ -93,17 +142,38 @@ export interface ProjectRoleEntry {
   readonly updatedAt: number;
 }
 
+export interface RoleFieldChange {
+  readonly field: 'name' | 'whenToUse' | 'model' | 'thinking' | 'prompt' | 'icon' | 'color';
+  readonly before?: string;
+  readonly after?: string;
+}
+
+export interface WriteProjectRoleResult {
+  readonly role: ProjectRoleEntry;
+  readonly created: boolean;
+  readonly changes: readonly RoleFieldChange[];
+}
+
 export interface KimiProjectMeta {
+  readonly version: typeof PROJECT_META_VERSION;
   readonly id: string;
   readonly name: string;
   readonly description: string;
+  readonly icon?: ProjectIconId;
+  readonly color?: ProjectColor;
   readonly workspaceId?: string;
   readonly workspacePath?: string;
   readonly coordinatorSessionId?: string;
+  readonly coordinatorModel?: string;
+  readonly coordinatorThinking?: string;
   readonly defaultThreadModel?: string;
   readonly defaultThreadThinking?: string;
   readonly maxConcurrentThreads?: number;
+  readonly continueAfterLimitReset?: boolean;
   readonly authorizedPaths?: readonly string[];
+  readonly notifications?: ProjectNotificationSettings;
+  readonly worktree?: ProjectWorktreeSettings;
+  readonly archivedAt?: number;
   readonly files: readonly ProjectFileEntry[];
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -138,7 +208,11 @@ export type ProjectChangeArea =
   | 'files'
   | 'outputs'
   | 'roles'
-  | 'deleted';
+  | 'deleted'
+  | 'threads'
+  | 'worktrees'
+  | 'scripts'
+  | 'usage';
 
 export interface ProjectChangedEvent {
   readonly projectId: string;
@@ -153,7 +227,92 @@ export interface ProjectContentFingerprint {
   readonly rolesHash: string;
 }
 
-export type ProjectThreadStatus = 'working' | 'waiting_on_you' | 'idle' | 'done';
+export type ProjectThreadStatus =
+  | 'working'
+  | 'waiting_on_you'
+  | 'idle'
+  | 'done'
+  | 'failed'
+  | 'stopped'
+  | 'interrupted'
+  | 'queued';
+
+export type ThreadWaitReason =
+  | { readonly kind: 'slot' }
+  | { readonly kind: 'disk'; readonly neededBytes?: number }
+  | { readonly kind: 'usage_limit'; readonly resumeAt?: number }
+  | { readonly kind: 'worktree'; readonly step: 'creating' | 'setup' };
+
+export interface ThreadTurnEnd {
+  readonly outcome: 'completed' | 'failed' | 'stopped' | 'interrupted' | 'blocked';
+  readonly reason?: string;
+  readonly by?: 'user' | 'coordinator' | 'app';
+  readonly stepIndex?: number;
+  readonly stepCount?: number;
+  readonly at: number;
+}
+
+export type ThreadWorkspace =
+  | { readonly kind: 'main'; readonly path: string }
+  | {
+      readonly kind: 'worktree';
+      readonly worktreeId: string;
+      readonly path: string;
+      readonly branch?: string;
+      readonly baseRef: string;
+      readonly baseCommit: string;
+      readonly link: 'attached' | 'released' | 'missing';
+    };
+
+export interface ThreadUsage {
+  readonly input: number;
+  readonly output: number;
+  readonly cacheRead: number;
+  readonly cacheCreation: number;
+  readonly turns: number;
+  readonly updatedAt: number;
+}
+
+export interface ThreadReadOnlyViolation {
+  readonly files: readonly string[];
+  readonly at: number;
+}
+
+export interface ThreadBrowserState {
+  readonly browserId: string;
+  readonly url?: string;
+  readonly activity?: string;
+  readonly control: 'thread' | 'user';
+}
+
+export interface ProjectThreadCounts {
+  readonly waitingOnYou: number;
+  readonly working: number;
+  readonly queued: number;
+  readonly idle: number;
+  readonly done: number;
+  readonly failed: number;
+}
+
+export interface ProjectUsage {
+  readonly threadsDone: number;
+  readonly filesMade: number;
+  readonly total: ThreadUsage;
+  readonly coordinator: ThreadUsage;
+  readonly threads: readonly {
+    readonly sessionId: string;
+    readonly threadId: string;
+    readonly title: string;
+    readonly role?: string;
+    readonly status: ProjectThreadStatus;
+    readonly usage: ThreadUsage;
+  }[];
+  readonly roles: readonly {
+    readonly role: string | null;
+    readonly threads: number;
+    readonly usage: ThreadUsage;
+  }[];
+}
 
 export type TurnProgressStatus = 'pending' | 'in_progress' | 'completed';
 
@@ -173,18 +332,34 @@ export interface ProjectThreadRecord {
   readonly title: string;
   readonly brief: string;
   readonly role?: string;
+  readonly roleName?: string;
   readonly rolePrompt?: string;
   readonly readOnly?: boolean;
   readonly disallowedTools?: readonly string[];
   readonly status: ProjectThreadStatus;
   readonly statusNote?: string;
   readonly lastSummary?: string;
+  readonly waitReason?: ThreadWaitReason;
+  readonly lastTurn?: ThreadTurnEnd;
   readonly turnProgress?: readonly TurnProgressItem[];
   readonly wrapUp?: ThreadWrapUp;
   readonly model?: string;
   readonly thinking?: string;
+  readonly workspace?: ThreadWorkspace;
+  readonly readOnlyViolation?: ThreadReadOnlyViolation;
+  readonly usage?: ThreadUsage;
+  readonly browser?: ThreadBrowserState;
   readonly createdAt: number;
   readonly updatedAt: number;
+}
+
+export interface ProjectMessageReport {
+  readonly status: ProjectThreadStatus;
+  readonly outcome: ThreadTurnEnd['outcome'];
+  readonly reason?: string;
+  readonly stepIndex?: number;
+  readonly stepCount?: number;
+  readonly branch?: string;
 }
 
 export interface ProjectMessageRecord {
@@ -196,12 +371,29 @@ export interface ProjectMessageRecord {
   readonly delivery: 'turn' | 'steer';
   readonly forwarded?: boolean;
   readonly note?: string;
+  readonly report?: ProjectMessageReport;
+  readonly recipients?: readonly string[];
   readonly createdAt: number;
 }
 
 export interface PendingProjectMessage extends ProjectMessageRecord {
   readonly fromLabel: string;
   readonly targetLabel: string;
+}
+
+export interface PersistedQueuedPrompt {
+  readonly agentId: string;
+  readonly promptId: string;
+  readonly createdAt: number;
+  readonly prompt: unknown;
+}
+
+export interface ThreadsFileV2 {
+  version: typeof THREADS_FILE_VERSION;
+  threads: ProjectThreadRecord[];
+  coordinatorUsage?: ThreadUsage;
+  pendingMessages?: PendingProjectMessage[];
+  queuedPrompts?: PersistedQueuedPrompt[];
 }
 
 export interface ProjectThreadsChangedEvent {

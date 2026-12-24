@@ -1,21 +1,21 @@
 import { readdir, readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 
-import type { WorktreeProjectRef } from '../../protocol/worktree';
+import { worktreeProjectSchema, type WorktreeProject } from '../../protocol/worktree';
 
 const WORKTREES_FILE = 'worktrees.json';
 const DELETED_DIR = '.deleted';
 const DELETED_SUFFIX = `-${WORKTREES_FILE}`;
 const FOLDS_CASE = process.platform === 'darwin' || process.platform === 'win32';
 
-type ProjectName = Pick<WorktreeProjectRef, 'id' | 'name'>;
+type ProjectName = Pick<WorktreeProject, 'id' | 'name'>;
 
 interface OwnedWorktree {
   readonly key: string;
   readonly repoKey: string | undefined;
   readonly branch: string | undefined;
   readonly present: boolean;
-  readonly project: WorktreeProjectRef;
+  readonly project: WorktreeProject;
 }
 
 interface UnreadableProject {
@@ -88,7 +88,7 @@ function text(value: unknown): string | undefined {
 
 async function readRecords(
   file: string,
-  project: Pick<WorktreeProjectRef, 'id' | 'name' | 'archived' | 'deleted'>,
+  project: Pick<WorktreeProject, 'id' | 'name' | 'archived' | 'deleted'>,
 ): Promise<readonly OwnedWorktree[]> {
   const stored = await readJson(file);
   if (stored === undefined) return [];
@@ -110,7 +110,7 @@ async function readRecords(
         project: {
           ...project,
           worktree_id: id,
-          state: text(record['state']) ?? 'attention',
+          state: worktreeProjectSchema.shape.state.catch('attention').parse(record['state']),
           thread_id: text(record['threadId']) ?? text(record['lastThreadId']),
           thread_title: text(record['lastThreadTitle']),
         },
@@ -167,7 +167,7 @@ export class ProjectWorktreeOwners {
     return new ProjectWorktreeOwners(live, deleted, unreadable);
   }
 
-  async projectOf(worktree: OwnershipQuery): Promise<WorktreeProjectRef | undefined> {
+  async projectOf(worktree: OwnershipQuery): Promise<WorktreeProject | undefined> {
     const key = await pathKey(worktree.path);
     const live = this.live.find((owned) => owned.key === key) ?? (await this.movedOwner(worktree));
     return (live ?? this.deleted.find((owned) => owned.key === key))?.project;

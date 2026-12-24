@@ -19,8 +19,12 @@ export function threadMentionCandidates(
   const statusWeight: Record<AppProjectThreadStatus, number> = {
     waiting_on_you: 0,
     working: 1,
-    idle: 2,
-    done: 3,
+    queued: 2,
+    failed: 3,
+    interrupted: 4,
+    stopped: 5,
+    idle: 6,
+    done: 7,
   };
   return threads
     .filter((thread) => thread.id !== options?.excludeThreadId)

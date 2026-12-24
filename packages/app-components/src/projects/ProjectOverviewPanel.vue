@@ -63,6 +63,8 @@ function statusIcon(status: AppProjectThreadStatus): string {
       return 'clock';
     case 'done':
       return 'check';
+    default:
+      return 'clock';
   }
 }
 
@@ -76,6 +78,10 @@ const counts = computed(() => {
     working: 0,
     idle: 0,
     done: 0,
+    failed: 0,
+    stopped: 0,
+    interrupted: 0,
+    queued: 0,
   };
   for (const th of threads.value) {
     byStatus[th.status] += 1;

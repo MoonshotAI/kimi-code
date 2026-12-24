@@ -62,6 +62,8 @@ import type {
   AppPluginPreviewInput,
   AppPluginSummary,
   AppProjectDetail,
+  DeleteSessionThreadResult,
+  PutProjectRoleResult,
   AppProjectFile,
   AppProjectMemoryDetail,
   AppProjectMemoryEntry,
@@ -242,6 +244,7 @@ import {
   toAppProjectMemoryDetail,
   toAppProjectMemoryEntry,
   toAppProjectRole,
+  toAppRoleFieldChange,
   toAppProjectSummary,
   toAppProjectThread,
   toAppPluginUiGovernance,
@@ -351,7 +354,8 @@ import type {
   WireProjectFile,
   WireProjectMemoryDetail,
   WireProjectMemoryEntry,
-  WireProjectRole,
+  WireDeleteSessionThreadResponse,
+  WirePutProjectRoleResponse,
   WireProjectSessionActionResponse,
   WireProjectSummary,
   WireProjectThread,
@@ -493,6 +497,10 @@ export interface DaemonKimiWebApiOptions {
   tracer?: Tracer;
   credentialStore?: CredentialStore;
   includeHosts?: boolean;
+}
+
+async function notImplemented(): Promise<never> {
+  throw new Error('not implemented');
 }
 
 export class DaemonKimiWebApi implements KimiWebApi {
@@ -2165,6 +2173,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
   ): Promise<GitStatusEntry> {
     const body: Record<string, unknown> = {};
     if (input?.root !== undefined) body['root'] = input.root;
+    if (input?.agentId !== undefined) body['agent_id'] = input.agentId;
     if (input?.paths !== undefined) body['paths'] = input.paths;
     if (input?.includePullRequest !== undefined) body['include_pull_request'] = input.includePullRequest;
     if (input?.includeUntracked !== undefined) body['include_untracked'] = input.includeUntracked;
@@ -2193,10 +2202,11 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   async getGitStatusBatch(
     sessionId: string,
-    input: { roots: string[]; includePullRequest?: boolean; includeUntracked?: boolean },
+    input: { roots: string[]; agentId?: string; includePullRequest?: boolean; includeUntracked?: boolean },
     options?: ReadRequestOptions,
   ): Promise<GitStatusBatchResult> {
     const body: Record<string, unknown> = { roots: input.roots };
+    if (input.agentId !== undefined) body['agent_id'] = input.agentId;
     if (input.includePullRequest !== undefined) body['include_pull_request'] = input.includePullRequest;
     if (input.includeUntracked !== undefined) body['include_untracked'] = input.includeUntracked;
     const data = await this.http.post<WireGitStatusBatchResult>(
@@ -2223,11 +2233,12 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async getFileDiff(
     sessionId: string,
     path: string,
-    input?: { root?: string },
+    input?: { root?: string; agentId?: string },
     options?: ReadRequestOptions,
   ): Promise<{ path: string; diff: string; truncated: boolean }> {
     const body: Record<string, unknown> = { path };
     if (input?.root !== undefined) body['root'] = input.root;
+    if (input?.agentId !== undefined) body['agent_id'] = input.agentId;
     const data = await this.http.post<WireDiffResult>(
       `/sessions/${encodeURIComponent(sessionId)}/fs:diff`,
       body,
@@ -3014,8 +3025,14 @@ export class DaemonKimiWebApi implements KimiWebApi {
     );
   }
 
-  async listProjects(options?: ReadRequestOptions): Promise<AppProjectSummary[]> {
-    const data = await this.http.get<WireListProjectsResponse>('/projects', undefined, options);
+  async listProjects(
+    options?: ReadRequestOptions & { archived?: 'false' | 'true' | 'all' },
+  ): Promise<AppProjectSummary[]> {
+    const data = await this.http.get<WireListProjectsResponse>(
+      '/projects',
+      options?.archived === undefined ? undefined : { archived: options.archived },
+      options,
+    );
     return data.projects.map(toAppProjectSummary);
   }
 
@@ -3111,10 +3128,13 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   async putProjectRole(
     projectId: string,
-    role: string,
+    roleId: string,
     input: PutProjectRoleInput,
-  ): Promise<AppProjectRole> {
+  ): Promise<PutProjectRoleResult> {
     const body: Record<string, unknown> = {};
+    if (input.name !== undefined) body['name'] = input.name;
+    if (input.icon !== undefined) body['icon'] = input.icon;
+    if (input.color !== undefined) body['color'] = input.color;
     if (input.description !== undefined) body['description'] = input.description;
     if (input.whenToUse !== undefined) body['when_to_use'] = input.whenToUse;
     if (input.tools !== undefined) body['tools'] = input.tools;
@@ -3123,11 +3143,15 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input.thinking !== undefined) body['thinking'] = input.thinking;
     if (input.prompt !== undefined) body['prompt'] = input.prompt;
     if (input.raw !== undefined) body['raw'] = input.raw;
-    const data = await this.http.put<WireProjectRole>(
-      `/projects/${encodeURIComponent(projectId)}/roles/${encodeURIComponent(role)}`,
+    const data = await this.http.put<WirePutProjectRoleResponse>(
+      `/projects/${encodeURIComponent(projectId)}/roles/${encodeURIComponent(roleId)}`,
       body,
     );
-    return toAppProjectRole(data);
+    return {
+      role: toAppProjectRole(data.role),
+      created: data.created,
+      changes: data.changes.map(toAppRoleFieldChange),
+    };
   }
 
   async deleteProjectRole(projectId: string, role: string): Promise<{ deleted: true; role: string }> {
@@ -3147,6 +3171,14 @@ export class DaemonKimiWebApi implements KimiWebApi {
           ...(input.note !== undefined ? { note: input.note } : {}),
         };
         break;
+      case 'folder':
+        body = {
+          kind: 'folder',
+          path: input.path,
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.note !== undefined ? { note: input.note } : {}),
+        };
+        break;
       case 'link':
         body = {
           kind: 'link',
@@ -3159,23 +3191,6 @@ export class DaemonKimiWebApi implements KimiWebApi {
         body = {
           kind: 'text',
           content: input.content,
-          ...(input.name !== undefined ? { name: input.name } : {}),
-          ...(input.note !== undefined ? { note: input.note } : {}),
-        };
-        break;
-      case 'uploaded':
-        body = {
-          kind: 'uploaded',
-          name: input.name,
-          content: input.content,
-          ...(input.mimeType !== undefined ? { mime_type: input.mimeType } : {}),
-          ...(input.note !== undefined ? { note: input.note } : {}),
-        };
-        break;
-      case 'workspace':
-        body = {
-          kind: 'workspace',
-          path: input.path,
           ...(input.name !== undefined ? { name: input.name } : {}),
           ...(input.note !== undefined ? { note: input.note } : {}),
         };
@@ -3240,10 +3255,18 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { deleted: data.deleted, fileId: data.file_id };
   }
 
-  getProjectFileContentUrl(projectId: string, fileId: string): string {
+  getProjectFileContentUrl(
+    projectId: string,
+    fileId: string,
+    options?: { path?: string; head?: number },
+  ): string {
+    const params = new URLSearchParams();
+    if (options?.path !== undefined) params.set('path', options.path);
+    if (options?.head !== undefined) params.set('head', String(options.head));
+    const query = params.size > 0 ? `?${params.toString()}` : '';
     return buildRestUrl(
       this.opts.origin,
-      `/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/content`,
+      `/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/content${query}`,
     );
   }
 
@@ -3361,12 +3384,45 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async deleteSessionThread(
     sessionId: string,
     threadId: string,
-  ): Promise<{ deleted: true; threadId: string }> {
-    const data = await this.http.delete<{ deleted: true; thread_id: string }>(
+  ): Promise<DeleteSessionThreadResult> {
+    const data = await this.http.delete<WireDeleteSessionThreadResponse>(
       `/sessions/${encodeURIComponent(sessionId)}/threads/${encodeURIComponent(threadId)}`,
     );
-    return { deleted: data.deleted, threadId: data.thread_id };
+    const { worktree } = data;
+    return {
+      deleted: data.deleted,
+      threadId: data.thread_id,
+      ...(worktree === undefined
+        ? {}
+        : {
+            worktree: {
+              id: worktree.id,
+              state: worktree.state,
+              ...(worktree.kept_reason === undefined ? {} : { keptReason: worktree.kept_reason }),
+            },
+          }),
+    };
   }
+
+  readonly updateProjectFile: KimiWebApi['updateProjectFile'] = notImplemented;
+  readonly listProjectFileEntries: KimiWebApi['listProjectFileEntries'] = notImplemented;
+  readonly searchProjectFiles: KimiWebApi['searchProjectFiles'] = notImplemented;
+  readonly revokeProjectFileAccess: KimiWebApi['revokeProjectFileAccess'] = notImplemented;
+  readonly getProjectUsage: KimiWebApi['getProjectUsage'] = notImplemented;
+  readonly continueSessionThreads: KimiWebApi['continueSessionThreads'] = notImplemented;
+  readonly sendQueuedPromptNow: KimiWebApi['sendQueuedPromptNow'] = notImplemented;
+  readonly sendPendingProjectMessageNow: KimiWebApi['sendPendingProjectMessageNow'] = notImplemented;
+  readonly getProjectWorktrees: KimiWebApi['getProjectWorktrees'] = notImplemented;
+  readonly inspectProjectWorktrees: KimiWebApi['inspectProjectWorktrees'] = notImplemented;
+  readonly removeProjectWorktrees: KimiWebApi['removeProjectWorktrees'] = notImplemented;
+  readonly leaveProjectWorktreesOnBranch: KimiWebApi['leaveProjectWorktreesOnBranch'] = notImplemented;
+  readonly getProjectMergePreview: KimiWebApi['getProjectMergePreview'] = notImplemented;
+  readonly mergeProjectThreads: KimiWebApi['mergeProjectThreads'] = notImplemented;
+  readonly getProjectFreeSpacePlan: KimiWebApi['getProjectFreeSpacePlan'] = notImplemented;
+  readonly initProjectRepo: KimiWebApi['initProjectRepo'] = notImplemented;
+  readonly getProjectScripts: KimiWebApi['getProjectScripts'] = notImplemented;
+  readonly putProjectScript: KimiWebApi['putProjectScript'] = notImplemented;
+  readonly approveProjectScript: KimiWebApi['approveProjectScript'] = notImplemented;
 
   connectEvents(handlers: KimiEventHandlers): KimiEventConnection {
     const wsUrl = buildWsUrl(this.opts.origin);
