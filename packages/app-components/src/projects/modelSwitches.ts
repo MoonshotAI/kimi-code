@@ -27,6 +27,6 @@ export function useCoordinatorSwitches(options: {
   const project = useCoordinatedProject(options.sessionId);
   return computed(() => {
     const switches = project.value?.modelSwitches ?? [];
-    return switches.length === 0 ? new Map() : switchesByTurn(options.turns(), switches, options.hasEarlierTurns());
+    return switches.length === 0 ? new Map<string, AppThreadModelSwitch[]>() : switchesByTurn(options.turns(), switches, options.hasEarlierTurns());
   });
 }
