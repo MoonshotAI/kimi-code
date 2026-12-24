@@ -1,11 +1,14 @@
 import { app, session } from 'electron';
 
-import { createEngineHost, type EngineHost } from '../../engine/engine-host';
+import type { EngineHost, EngineHostOptions } from '../../engine/engine-host';
 import type { EngineHostInfo } from '../../engine/host';
-import { createEngineServerLogger } from '../../engine/server-log';
+import type { createEngineServerLogger } from '../../engine/server-log';
 import { log } from '../diagnostics/log';
 import { createRendererLogWriter } from '../diagnostics/renderer-log';
 import { desktopServerSecret } from './server-auth';
+import { resolveEngineProcessMode } from './engine-mode';
+import { startUtilityEngine } from './engine-process';
+import { installMainEnvProxy } from './env-proxy';
 import { wireDesktopTelemetry } from '../diagnostics/telemetry';
 import { createDesktopBrowserHost } from '../browser/browser-host';
 import { startBrowserTestEndpoint, type BrowserTestEndpoint } from '../browser/browser-test-endpoint';
@@ -39,6 +42,17 @@ export function desktopEngineHostInfo(): EngineHostInfo {
   };
 }
 
+async function startInlineEngine(options: Omit<EngineHostOptions, 'logger'> & { readonly logger: EngineHostOptions['logger'] | undefined }): Promise<EngineHost> {
+  const [{ createEngineHost }, { createEngineServerLogger }] = await Promise.all([
+    import('../../engine/engine-host'),
+    import('../../engine/server-log'),
+  ]);
+  return createEngineHost({
+    ...options,
+    logger: options.logger ?? createEngineServerLogger(options.info.packaged, createRendererLogWriter(undefined, undefined, 'server')),
+  });
+}
+
 export async function startDesktopServer(
   opts: StartDesktopServerOptions,
 ): Promise<DesktopServerHandle> {
@@ -46,20 +60,33 @@ export async function startDesktopServer(
   const browserHost = createDesktopBrowserHost(browserAgentControl, browserSubagentControl, { collect: collectBrowserDialogReminder });
   const browserTestToken = info.packaged ? undefined : process.env['KIMI_BROWSER_TEST_TOKEN'];
   let browserTestEndpoint: BrowserTestEndpoint | undefined;
+  const mode = resolveEngineProcessMode();
+  const corsOrigins = ['app://renderer', ...(opts.extraCorsOrigins ?? [])];
+  const resolveProxy = (url: string): Promise<string> => session.defaultSession.resolveProxy(url);
+  const serverLog = createRendererLogWriter(undefined, undefined, 'server');
   let engine: EngineHost;
   try {
-    engine = await createEngineHost({
-      info,
-      log,
-      authSecret: desktopServerSecret(),
-      logger: opts.logger ?? createEngineServerLogger(info.packaged, createRendererLogWriter(undefined, undefined, 'server')),
-      webAssetsDir: opts.webAssetsDir,
-      corsOrigins: ['app://renderer', ...(opts.extraCorsOrigins ?? [])],
-      port: opts.port,
-      browser: browserHost,
-      resolveProxy: (url) => session.defaultSession.resolveProxy(url),
-      onSessionDeleted: forgetSessionBrowserDialogs,
-    });
+    engine = mode === 'utility'
+      ? (await Promise.all([startUtilityEngine({
+        info,
+        authSecret: desktopServerSecret(),
+        webAssetsDir: opts.webAssetsDir,
+        corsOrigins,
+        port: opts.port ?? 0,
+        deps: { browser: browserHost, log, resolveProxy, onSessionDeleted: forgetSessionBrowserDialogs, serverLog },
+      }), installMainEnvProxy()]))[0]
+      : await startInlineEngine({
+        info,
+        log,
+        authSecret: desktopServerSecret(),
+        logger: opts.logger,
+        webAssetsDir: opts.webAssetsDir,
+        corsOrigins,
+        port: opts.port,
+        browser: browserHost,
+        resolveProxy,
+        onSessionDeleted: forgetSessionBrowserDialogs,
+      });
   } catch (error) {
     browserHost.dispose();
     throw error;
@@ -83,7 +110,7 @@ export async function startDesktopServer(
       log.info(`[kimi-desktop] Browser test endpoint listening on ${browserTestEndpoint.url}`);
     }
     telemetry = await wireDesktopTelemetry(engine, { deviceId: engine.deviceId });
-    log.info(`[kimi-desktop] embedded server listening on http://${engine.host}:${engine.port}`);
+    log.info(`[kimi-desktop] embedded server listening on http://${engine.host}:${engine.port} (engine ${mode})`);
     return {
       origin: `http://${engine.host}:${engine.port}`,
       port: engine.port,

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach, beforeEach, onTestFinished } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeAll, beforeEach, onTestFinished } from 'vitest';
 import { text } from 'node:stream/consumers';
 import { InstantiationService } from '@moonshot-ai/agent-core-v2/_base/di/instantiationService';
 import { ServiceCollection } from '@moonshot-ai/agent-core-v2/_base/di/serviceCollection';
@@ -24,6 +24,8 @@ const {
   browserHost,
   forgetSessionBrowserDialogsMock,
   collectBrowserDialogReminderMock,
+  startUtilityEngineMock,
+  installMainEnvProxyMock,
 } = vi.hoisted(() => ({
   startServerMock: vi.fn(),
   installProxyMock: vi.fn(),
@@ -41,6 +43,8 @@ const {
   browserHost: { dispose: vi.fn() },
   forgetSessionBrowserDialogsMock: vi.fn(),
   collectBrowserDialogReminderMock: vi.fn(),
+  startUtilityEngineMock: vi.fn(),
+  installMainEnvProxyMock: vi.fn(async () => {}),
 }));
 
 vi.mock('electron', () => ({
@@ -81,6 +85,12 @@ vi.mock('../../../src/main/browser/browser-agent-control', () => ({
   browserAgentControl: { enabled: () => true, onDidChange: () => () => undefined },
   browserSubagentControl: { enabled: () => false, onDidChange: () => () => undefined },
 }));
+vi.mock('../../../src/main/server/env-proxy', () => ({
+  installMainEnvProxy: installMainEnvProxyMock,
+}));
+vi.mock('../../../src/main/server/engine-process', () => ({
+  startUtilityEngine: startUtilityEngineMock,
+}));
 vi.mock('../../../src/engine/windows-bash-runtime', () => ({
   logWindowsBashSelection: vi.fn(),
   pruneUnusedWindowsBashRuntimes: vi.fn(),
@@ -100,6 +110,10 @@ describe('startDesktopServer', () => {
   }
 
   let exitListenersBefore: NodeJS.ExitListener[] = [];
+
+  beforeAll(async () => {
+    await import('../../../src/engine/engine-host');
+  }, 60_000);
 
   function addedExitListeners(): NodeJS.ExitListener[] {
     return process.listeners('exit').filter(listener => !exitListenersBefore.includes(listener));
@@ -122,6 +136,7 @@ describe('startDesktopServer', () => {
     startServerMock.mockReset();
     resolveWindowsBashEnvMock.mockReset().mockResolvedValue(undefined);
     installProxyMock.mockReset();
+    installMainEnvProxyMock.mockClear();
     resolveProxyMock.mockReset().mockResolvedValue('PROXY 127.0.0.1:7890; DIRECT');
     createKimiDeviceIdMock.mockReset().mockReturnValue('device-1');
     wireDesktopTelemetryMock.mockReset().mockResolvedValue(null);
@@ -422,6 +437,40 @@ describe('startDesktopServer', () => {
     await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
 
     expect(killTrackedProcessesSync).not.toHaveBeenCalled();
+  });
+
+  it('starts the engine in a utility process when KIMI_DESKTOP_ENGINE_PROCESS=utility', async () => {
+    vi.stubEnv('KIMI_DESKTOP_ENGINE_PROCESS', 'utility');
+    const engineClose = vi.fn().mockResolvedValue(undefined);
+    startUtilityEngineMock.mockResolvedValue({
+      host: '127.0.0.1',
+      port: 61234,
+      deviceId: 'device-utility',
+      recoverHosts: vi.fn(),
+      imageMaxEdgePx: vi.fn(),
+      sessionCount: vi.fn(),
+      wireTelemetry: vi.fn(),
+      trackedProcesses: () => [],
+      onDidChangeTrackedProcesses: () => ({ dispose: () => {} }),
+      killTrackedProcessesSync: vi.fn(),
+      close: engineClose,
+    });
+
+    const handle = await startDesktopServer({ webAssetsDir: '/app/web-dist', extraCorsOrigins: ['http://localhost:5173'], port: 61234 });
+
+    expect(handle.origin).toBe('http://127.0.0.1:61234');
+    expect(startUtilityEngineMock).toHaveBeenCalledWith({
+      info: { packaged: true, version: '1.2.3', appPath: '/app', resourcesPath: process.resourcesPath, userDataPath: '/user-data', singleInstance: true },
+      authSecret: desktopServerSecret(),
+      webAssetsDir: '/app/web-dist',
+      corsOrigins: ['app://renderer', 'http://localhost:5173'],
+      port: 61234,
+      deps: expect.objectContaining({ browser: browserHost, onSessionDeleted: forgetSessionBrowserDialogsMock }),
+    });
+    expect(wireDesktopTelemetryMock).toHaveBeenCalledWith(expect.anything(), { deviceId: 'device-utility' });
+    expect(installMainEnvProxyMock).toHaveBeenCalledOnce();
+    await handle.close();
+    expect(engineClose).toHaveBeenCalledOnce();
   });
 
   it('forwards recoverHosts to the embedded server hostBridges', async () => {

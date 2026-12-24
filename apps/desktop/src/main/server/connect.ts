@@ -4,8 +4,8 @@ import { join } from 'node:path';
 
 import { app } from 'electron';
 import type { MainWindow } from '../window/window-registry';
-import { resolveKimiHome } from '@moonshot-ai/kimi-code-sdk';
-import { serverTokenPath } from '@moonshot-ai/kap-server';
+import { resolveKimiHome } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
+import { serverTokenPath } from '@moonshot-ai/kap-server/server-token';
 
 import { startDesktopServer, type DesktopServerHandle } from './embedded-server';
 import { reserveLoopbackPort } from './loopback-port';

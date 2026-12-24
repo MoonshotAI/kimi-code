@@ -441,6 +441,15 @@ describe('app second-instance routing', () => {
     );
   });
 
+  it('ends the engine child processes when the app exits without the quit sequence', () => {
+    main();
+
+    mocks.listeners.get('quit')!({}, 0);
+
+    expect(mocks.killServerChildProcessesSync).toHaveBeenCalledOnce();
+    expect(mocks.closeServerHandle).toHaveBeenCalledTimes(0);
+  });
+
   it('holds quit until the embedded server has closed', async () => {
     let closed = (): void => {};
     mocks.closeServerHandle.mockImplementation(() => new Promise<void>((resolve) => {

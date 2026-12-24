@@ -104,7 +104,10 @@ name: E2E
 # so queueing across midnight cannot split the sample. Each selected case
 # runs three times on Linux: TUI and ACP in one job, Desktop and Web in one
 # each. It looks for cases that pass or fail by timing, which a single run
-# rarely shows. A case fails the job when any of its three runs fails; the
+# rarely shows. One more Desktop job runs the same cases with the engine in
+# its own utility process (E2E_DESKTOP_ENGINE_PROCESS=utility), the mode the
+# Canary build is moving to, so the whole Desktop suite runs in that mode
+# once a week. A case fails the job when any of its three runs fails; the
 # card lists those cases in a part of their own, without the commits since
 # the job last passed, because the files differ from night to night. It has
 # no reruns.
@@ -1394,6 +1397,7 @@ jobs:
         include:
           - { name: tui and acp, artifact: repeat-tui-acp, projects: '--project=tui --project=acp', build: e2e-cli, into: apps/kimi-code }
           - { name: desktop, artifact: repeat-desktop, projects: '--project=desktop', build: e2e-desktop, into: apps/desktop }
+          - { name: desktop engine process, artifact: repeat-desktop-engine-process, projects: '--project=desktop', build: e2e-desktop, into: apps/desktop, engine: utility }
           - { name: web, artifact: repeat-web, projects: '--project=web', build: e2e-cli, into: apps/kimi-code }
     steps:
       - uses: actions/checkout@v6
@@ -1408,21 +1412,21 @@ jobs:
           name: ${{ matrix.build }}
           path: ${{ matrix.into }}
       - uses: actions/download-artifact@v8
-        if: ${{ matrix.name == 'desktop' }}
+        if: ${{ startsWith(matrix.name, 'desktop') }}
         with:
           name: e2e-cli
           path: apps/kimi-code
       - name: Install a virtual display and the libraries Electron needs
-        if: ${{ matrix.name == 'desktop' }}
+        if: ${{ startsWith(matrix.name, 'desktop') }}
         run: bash scripts/test-infra/install-desktop-deps.sh
       - name: Download the Electron binary before parallel cases start it
-        if: ${{ matrix.name == 'desktop' }}
+        if: ${{ startsWith(matrix.name, 'desktop') }}
         run: pnpm --filter kimi-code-app exec node -e "require('electron')"
       - name: Install Chromium for Web and the Desktop external server setup
-        if: ${{ matrix.name == 'web' || matrix.name == 'desktop' }}
+        if: ${{ matrix.name == 'web' || startsWith(matrix.name, 'desktop') }}
         run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
       - name: Install the ffmpeg build Playwright records the Desktop videos with
-        if: ${{ matrix.name == 'desktop' && env.E2E_RECORD == 'on' }}
+        if: ${{ startsWith(matrix.name, 'desktop') && env.E2E_RECORD == 'on' }}
         run: pnpm --filter @moonshot-ai/e2e exec playwright install ffmpeg
       - name: Run each case in tonight's seventh of the scenario files three times (${{ matrix.projects }})
         run: |
@@ -1430,12 +1434,13 @@ jobs:
           mapfile -t patterns < "$RUNNER_TEMP/repeat-patterns"
           read -ra projects <<<"$PROJECTS"
           display=()
-          if [[ "$SURFACE" == desktop ]]; then display=(xvfb-run --auto-servernum "--server-args=-screen 0 1920x1080x24"); fi
+          if [[ "$SURFACE" == desktop* ]]; then display=(xvfb-run --auto-servernum "--server-args=-screen 0 1920x1080x24"); fi
           "${display[@]}" pnpm --filter @moonshot-ai/e2e exec playwright test "${projects[@]}" --repeat-each=3 "${patterns[@]}"
         env:
           UTC_DAY: ${{ needs.gate.outputs.day }}
           SURFACE: ${{ matrix.name }}
           PROJECTS: ${{ matrix.projects }}
+          E2E_DESKTOP_ENGINE_PROCESS: ${{ matrix.engine }}
           TESTKIT_CLI_BUILD: dist
           E2E_SUITE_MINUTES: '45'
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json

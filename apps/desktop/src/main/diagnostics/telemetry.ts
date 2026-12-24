@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { nativeTheme } from 'electron';
 import type { TelemetryProperties } from '@moonshot-ai/agent-core-v2';
-import { resolveKimiHome } from '@moonshot-ai/kimi-code-sdk';
+import { resolveKimiHome } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
 
 import type { EngineTelemetry, EngineTelemetryOptions } from '../../engine/telemetry';
 import { launchChannel, launchId, log } from './log';
