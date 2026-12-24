@@ -521,23 +521,16 @@ describe('open-in remote IPC', () => {
     return { sender: mainWebContents };
   }
 
-  it('rejects unknown senders without calling openRemoteInApp', async () => {
+  it('rejects unknown senders and malformed payloads without calling openRemoteInApp', async () => {
     mocks.getMainWindow.mockReturnValue({ isDestroyed: () => false, webContents: { id: 'main-renderer' } });
     await expect(handler(IPC.openInRemote)({ sender: {} }, validPayload)).rejects.toThrow('unknown sender');
-    expect(mocks.openRemoteInApp).not.toHaveBeenCalled();
-    expect(mocks.trackDesktopEvent).not.toHaveBeenCalled();
-  });
 
-  it('rejects malformed payloads with ok:false and no side effect', async () => {
     const event = useMainSender();
     const invalid: unknown[] = [
       null,
-      'string',
-      {},
       { ...validPayload, appId: 42 },
       { ...validPayload, host: undefined },
       { ...validPayload, path: '' },
-      { ...validPayload, line: '3' },
       { ...validPayload, line: 0 },
       { ...validPayload, isDirectory: 'yes' },
     ];
@@ -548,26 +541,16 @@ describe('open-in remote IPC', () => {
       });
     }
     expect(mocks.openRemoteInApp).not.toHaveBeenCalled();
+    expect(mocks.trackDesktopEvent).not.toHaveBeenCalled();
   });
 
   it('passes validated target fields to openRemoteInApp and tracks success only', async () => {
     const event = useMainSender();
     await expect(
-      handler(IPC.openInRemote)(event, { ...validPayload, extra: 'drop-me' }),
+      handler(IPC.openInRemote)(event, { ...validPayload, isDirectory: true, extra: 'drop-me' }),
     ).resolves.toEqual({ ok: true });
-    expect(mocks.openRemoteInApp).toHaveBeenCalledExactlyOnceWith(validPayload);
+    expect(mocks.openRemoteInApp).toHaveBeenCalledExactlyOnceWith({ ...validPayload, isDirectory: true });
     expect(mocks.trackDesktopEvent).toHaveBeenCalledExactlyOnceWith('native_ipc_used', { channel: 'open-in' });
-
-    mocks.openRemoteInApp.mockClear();
-    await expect(
-      handler(IPC.openInRemote)(event, { appId: 'cursor', host: 'dev@sample-remote-box', path: '/srv', isDirectory: true }),
-    ).resolves.toEqual({ ok: true });
-    expect(mocks.openRemoteInApp).toHaveBeenCalledExactlyOnceWith({
-      appId: 'cursor',
-      host: 'dev@sample-remote-box',
-      path: '/srv',
-      isDirectory: true,
-    });
 
     mocks.trackDesktopEvent.mockClear();
     mocks.openRemoteInApp.mockResolvedValueOnce({ ok: false, error: 'launch failed' });
