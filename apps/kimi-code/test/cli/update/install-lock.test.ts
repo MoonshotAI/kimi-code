@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { currentProcessLiveness } from '@moonshot-ai/agent-core-v2/_base/utils/processLiveness';
 
-import { tryAcquireUpdateInstallLock } from '#/cli/update/install-lock';
+import { readUpdateInstallLockVersion, tryAcquireUpdateInstallLock } from '#/cli/update/install-lock';
 import { getUpdateInstallLockFile } from '#/utils/paths';
 
 const fsMocks = vi.hoisted(() => ({
@@ -84,6 +84,39 @@ describe('update install lock', () => {
     const winners = attempts.filter((handle) => handle !== null);
     expect(winners).toHaveLength(1);
     await winners[0]?.release();
+  });
+
+  it('names the version being installed only while the installation runs', async () => {
+    await expect(readUpdateInstallLockVersion()).resolves.toBeUndefined();
+
+    const lock = await tryAcquireUpdateInstallLock({ version: '0.5.0' });
+    await expect(readUpdateInstallLockVersion()).resolves.toBe('0.5.0');
+    await lock?.release();
+    await expect(readUpdateInstallLockVersion()).resolves.toBeUndefined();
+
+    for (const damaged of ['{', '{"pid":1}', '{"version":""}']) {
+      writeFileSync(getUpdateInstallLockFile(), damaged);
+      await expect(readUpdateInstallLockVersion()).resolves.toBeUndefined();
+    }
+  });
+
+  it.each([
+    { cleanup: 'crashed two minutes ago', age: 120_000, acquired: true },
+    { cleanup: 'is still going on', age: 0, acquired: false },
+  ])('takes over an abandoned lock unless another cleanup $cleanup', async ({ age, acquired }) => {
+    const filePath = getUpdateInstallLockFile();
+    mkdirSync(dirname(filePath), { recursive: true });
+    writeFileSync(filePath, JSON.stringify({ version: '0.4.0' }));
+    writeFileSync(`${filePath}.takeover`, 'other');
+    const touched = new Date(Date.now() - age);
+    utimesSync(`${filePath}.takeover`, touched, touched);
+
+    const lock = await tryAcquireUpdateInstallLock({ version: '0.5.0' });
+
+    expect(lock !== null).toBe(acquired);
+    await expect(readUpdateInstallLockVersion()).resolves.toBe(acquired ? '0.5.0' : '0.4.0');
+    expect(existsSync(`${filePath}.takeover`)).toBe(!acquired);
+    await lock?.release();
   });
 
   it('recovers from a corrupt lock file', async () => {

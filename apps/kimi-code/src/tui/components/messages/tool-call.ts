@@ -233,7 +233,7 @@ function extractApprovedPlan(output: string): string {
 }
 
 interface ExitPlanModeOutcome {
-  readonly kind: 'approved' | 'auto_approved' | 'rejected';
+  readonly kind: 'approved' | 'auto_approved' | 'rejected' | 'undecided';
   readonly chosen?: string;
   readonly feedback?: string;
   readonly path?: string;
@@ -257,6 +257,7 @@ function interpretExitPlanModeOutcome(output: string): ExitPlanModeOutcome {
   if (output.startsWith(PLAN_REJECT_PREFIX)) {
     return { kind: 'rejected' };
   }
+  if (!isExitPlanModeOutcomeOutput(output)) return { kind: 'undecided' };
   const pathMatch = PLAN_SAVED_TO_RE.exec(output);
   const path = pathMatch?.[1]?.trim();
   if (output.includes(AUTO_APPROVED_PLAN_MARKER)) {

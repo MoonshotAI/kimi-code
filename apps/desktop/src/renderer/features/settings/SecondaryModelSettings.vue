@@ -428,6 +428,10 @@ function onEditorSaveShortcut(event: KeyboardEvent, save: () => void): void {
   }
 }
 
+function onEditorEscape(event: KeyboardEvent, cancel: () => void): void {
+  if (!isImeKeyEvent(event)) cancel();
+}
+
 function shouldSkipBlurSave(event: FocusEvent): boolean {
   const target = event.target as HTMLElement | null;
   if (target && document.activeElement === target && !document.hasFocus()) return true;
@@ -701,7 +705,7 @@ onBeforeUnmount(() => {
                   :placeholder="t('settings.secondaryModelDescriptionPlaceholder')"
                   :aria-label="t('settings.secondaryModelEditDescription')"
                   @keydown="onEditorSaveShortcut($event, () => saveDesc(true))"
-                  @keydown.esc.stop="cancelEditDesc(true)"
+                  @keydown.esc.stop="onEditorEscape($event, () => cancelEditDesc(true))"
                   @blur="onDescBlur"
                 />
                 <div class="sm-editor-actions">
@@ -751,7 +755,7 @@ onBeforeUnmount(() => {
             :placeholder="t('settings.secondaryModelRulePlaceholder')"
             :aria-label="t('settings.secondaryModelRuleLabel')"
             @keydown="onEditorSaveShortcut($event, () => saveRule(true))"
-            @keydown.esc.stop="cancelRuleEdit(true)"
+            @keydown.esc.stop="onEditorEscape($event, () => cancelRuleEdit(true))"
             @blur="onRuleBlur"
           />
           <div class="sm-editor-actions">

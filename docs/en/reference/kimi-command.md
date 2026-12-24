@@ -192,7 +192,9 @@ kimi -S "$SID" -p "Run the unit tests and fix any failures"
 | --- | --- |
 | `0` | The task completed normally |
 | `1` | Invalid CLI arguments, model authentication not ready, or an execution error |
+| `3` | `kimi -p "/goal …"`: the goal is blocked |
 | `4` | The session specified via `-S` / `-c` is currently held by another process |
+| `6` | `kimi -p "/goal …"`: the goal is paused, or still unfinished when the run ends |
 
 ## Subcommands
 
@@ -309,7 +311,7 @@ For [global npm installs on macOS and Linux](../guides/getting-started.md#check-
 
 The recovery command in Getting Started passes the Bash or Zsh lookup results for `kimi` and `kimi-legacy` to `doctor path --fix`. It saves one standard user-wide Python launcher as `kimi-legacy` only if the shell and PATH agree, this global installation is next and the backup name is free. It checks both names again after switching. Conflicts leave existing files in place.
 
-On macOS and Linux, `kimi upgrade` and background npm updates check the destination before installing and verify the version and command afterward. Neither moves Python launchers.
+`kimi upgrade` and background npm updates check the destination before installing and verify the version and command afterward. On macOS and Linux, neither moves Python launchers.
 
 ### `kimi export`
 

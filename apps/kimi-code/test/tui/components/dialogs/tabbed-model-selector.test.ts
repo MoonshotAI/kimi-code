@@ -12,6 +12,7 @@ const ESC = String.fromCodePoint(27);
 const SGR = new RegExp(`${ESC}\\[[0-9;]*m`, 'g');
 const strip = (s: string): string => s.replaceAll(SGR, '');
 const TAB = '\t';
+const SHIFT_TAB = `${ESC}[Z`;
 const RIGHT = `${ESC}[C`;
 const PRIMARY_BG = '48;2;79;168;255';
 
@@ -113,6 +114,28 @@ describe('TabbedModelSelectorComponent', () => {
     const out = strip(component.render(120).join('\n'));
     expect(out).toContain('GPT-5');
     expect(out).not.toContain('Kimi K2');
+  });
+
+  it('opens on the tab of the provider that was just added and goes back with Shift+Tab', () => {
+    const component = new TabbedModelSelectorComponent({
+      models: { k2: model('Kimi K2', 'managed:kimi-code'), gpt: model('GPT-5', 'openai') },
+      currentValue: 'k2',
+      currentThinkingEffort: 'off',
+      initialTabId: 'openai',
+      onSelect: vi.fn(),
+      onCancel: vi.fn(),
+    });
+    component.focused = true;
+    const listed = (): string[] =>
+      ['Kimi K2', 'GPT-5'].filter((name) => strip(component.render(120).join('\n')).includes(name));
+    expect(listed()).toEqual(['GPT-5']);
+
+    component.handleInput(SHIFT_TAB);
+    expect(listed()).toEqual(['Kimi K2']);
+    component.handleInput(SHIFT_TAB);
+    expect(listed()).toEqual(['Kimi K2', 'GPT-5']);
+    component.handleInput(SHIFT_TAB);
+    expect(listed()).toEqual(['GPT-5']);
   });
 
   it('forwards thinking toggle (←/→) and selection (Enter) to the active tab', () => {

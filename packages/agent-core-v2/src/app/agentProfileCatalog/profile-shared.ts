@@ -97,6 +97,21 @@ export function withoutDelegatingTargets(
   });
 }
 
+export function delegatableSubagentAllowlist(
+  catalog: {
+    getDefault(): Pick<AgentProfile, 'subagents'>;
+    get(name: string): Pick<AgentProfile, 'tools' | 'disallowedTools'> | undefined;
+  },
+  caller: {
+    readonly profileName?: string;
+    readonly subagents?: readonly string[];
+  },
+): readonly string[] | undefined {
+  const allowlist = subagentAllowlistFor(catalog, caller);
+  if (allowlist === undefined || caller.subagents !== undefined) return allowlist;
+  return withoutDelegatingTargets(catalog, allowlist);
+}
+
 export function subagentTypeNotAllowedMessage(
   name: string,
   allowlist: readonly string[],

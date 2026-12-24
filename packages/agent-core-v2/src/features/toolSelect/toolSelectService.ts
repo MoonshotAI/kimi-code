@@ -551,7 +551,9 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     tools: readonly Tool[],
     deferred?: readonly Tool[],
   ): readonly ContextMessage[] {
-    if (!disclosure) return shapeUnsupportedDynamicToolContext(messages);
+    if (!disclosure) {
+      return shapeUnsupportedDynamicToolContext(messages, new Set(tools.map((tool) => tool.name)));
+    }
     const shaped = this.shapeActiveHistory(messages, tools);
     if (deferred === undefined) return shaped;
     const deferredNames = new Set(deferred.map((tool) => tool.name));
