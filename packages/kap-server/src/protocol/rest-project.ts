@@ -564,6 +564,13 @@ export const projectUsageSchema = z.object({
 });
 export type ProjectUsage = z.infer<typeof projectUsageSchema>;
 
+export const threadCompactionSchema = z.object({
+  id: z.string().min(1),
+  state: z.enum(['running', 'done', 'failed']),
+  reason: z.string().optional(),
+  at: isoDateTimeSchema,
+});
+
 export const projectThreadSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
@@ -586,6 +593,10 @@ export const projectThreadSchema = z.object({
   read_only_violation: threadReadOnlyViolationSchema.optional(),
   usage: threadUsageSchema.optional(),
   browser: threadBrowserStateSchema.optional(),
+  compactions: z
+    .array(threadCompactionSchema)
+    .optional()
+    .describe('Compactions that the coordinator started, newest last.'),
   created_at: isoDateTimeSchema,
   updated_at: isoDateTimeSchema,
 });

@@ -3,6 +3,7 @@ import {
   IAgentChangeNotifierService,
   IAgentLoopService,
   IAgentFullCompactionService,
+  ISessionThreadsService,
   IAgentLifecycleService,
   IAgentPluginService,
   IAgentTaskService,
@@ -923,17 +924,35 @@ async function compactSessionAction(
   ctx: SessionActionCtx<z.infer<typeof compactSessionRequestSchema>>,
 ): Promise<void> {
   const { core, req, reply, id, body } = ctx;
+  const agentId = body.agent_id ?? MAIN_AGENT_ID;
+  const input = {
+    ...(body.prompt_id === undefined ? {} : { promptId: body.prompt_id }),
+    instruction: normalizeOptional(body.instruction),
+  };
   const ack = await reloadOnStale(core.accessor, id, async () => {
+    if (agentId !== MAIN_AGENT_ID) return compactThread(core, id, agentId, input);
     const agent = await resolveMainAgent(core, id);
-    return agent.accessor
-      .get(IAgentFullCompactionService)
-      .submitManual({
-        ...(body.prompt_id === undefined ? {} : { promptId: body.prompt_id }),
-        instruction: normalizeOptional(body.instruction),
-      });
+    return agent.accessor.get(IAgentFullCompactionService).submitManual(input);
   });
-  requestLog(req)?.info({ session_id: id, action: 'compact', accepted_as: ack.acceptedAs }, 'session action completed');
+  requestLog(req)?.info({ session_id: id, agent_id: agentId, action: 'compact', accepted_as: ack.acceptedAs }, 'session action completed');
   reply.send(okEnvelope({ accepted_as: ack.acceptedAs, prompt_id: ack.promptId }, req.id));
+}
+
+async function compactThread(
+  core: Scope,
+  sessionId: string,
+  threadId: string,
+  input: { readonly promptId?: string; readonly instruction?: string },
+) {
+  const session = await resumeSessionById(core.accessor, sessionId);
+  if (session === undefined) {
+    throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
+  }
+  const threads = session.accessor.get(ISessionThreadsService);
+  if ((await threads.get(threadId)) === undefined) {
+    throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `agent ${threadId} does not exist`);
+  }
+  return threads.compact(threadId, { ...input, by: 'user' });
 }
 
 async function undoSessionAction(

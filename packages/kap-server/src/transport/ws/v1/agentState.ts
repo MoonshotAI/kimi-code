@@ -120,23 +120,31 @@ export function readQueueItems(handle: IAgentScopeHandle): QueuedInput[] {
     const origin = message.attributes?.origin as PromptOrigin | undefined;
     if (origin?.kind === 'project_message') return [];
     const user = origin?.kind === 'user' ? origin : undefined;
-    const skills = user?.skillActivations?.map((activation) => ({
+    const activated = origin?.kind === 'skill_activation' && origin.trigger === 'user-slash' ? origin : undefined;
+    const skills = (activated === undefined ? user?.skillActivations : [activated])?.map((activation) => ({
       name: activation.skillName,
       ...(activation.skillPath === undefined ? {} : { path: activation.skillPath }),
       ...(activation.skillArgs === undefined ? {} : { args: activation.skillArgs }),
     }));
-    const clientMetadata = user?.clientMetadata?.[0];
+    const clientMetadata = (user ?? activated)?.clientMetadata?.[0];
     const userMessageId = text(typeof message.attributes?.userMessageId === 'string' ? message.attributes.userMessageId : undefined);
     const createdAt = text(typeof message.attributes?.createdAt === 'string' ? message.attributes.createdAt : undefined);
     return [{
       prompt_id: promptId,
       user_message_id: userMessageId ?? promptId,
-      content: projectPromptContentParts(message.content),
+      content: projectPromptContentParts(
+        activated === undefined ? message.content : [skillCommandPart(activated), ...message.content.slice(1)],
+      ),
       ...(skills === undefined || skills.length === 0 ? {} : { skills }),
       ...(clientMetadata === undefined ? {} : { client_metadata: clientMetadata }),
       created_at: createdAt ?? new Date().toISOString(),
     }];
   });
+}
+
+function skillCommandPart(skill: { readonly skillName: string; readonly skillArgs?: string }) {
+  const args = skill.skillArgs?.trim() ?? '';
+  return { type: 'text' as const, text: `/${skill.skillName}${args === '' ? '' : ` ${args}`}` };
 }
 
 function profileRevision(handle: IAgentScopeHandle, key: string): number {

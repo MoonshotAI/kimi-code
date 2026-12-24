@@ -319,6 +319,7 @@ export function toWireProjectThread(thread: ProjectThreadRecord): ProjectThread 
         : { files: [...thread.readOnlyViolation.files], at: iso(thread.readOnlyViolation.at) },
     usage: thread.usage === undefined ? undefined : toWireThreadUsage(thread.usage),
     browser: thread.browser === undefined ? undefined : toWireBrowserState(thread.browser),
+    compactions: thread.compactions?.map((item) => ({ ...item, at: iso(item.at) })),
     created_at: iso(thread.createdAt),
     updated_at: iso(thread.updatedAt),
   };
