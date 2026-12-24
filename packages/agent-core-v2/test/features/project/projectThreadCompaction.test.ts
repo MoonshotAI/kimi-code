@@ -200,6 +200,43 @@ test('how full a thread is: measured after a turn, less after a compaction, know
   await until('it is measured', () => (engine.threads.contextPercent(id) ?? 0) < 82);
 });
 
+test('after a compaction a thread still has its whole brief and its present role, once, also after a restart', async ({ open, model }) => {
+  const engine = await open();
+  model.lane('main').unscripted({ reply: say('Noted.') });
+  const lane = engine.lane('Alpha');
+  const brief = `Start of the brief. ${Array.from({ length: 12_000 }, (_, index) => `rule${String(index)}`).join(' ')} End of the brief.`;
+  lane.script(say('Ready.'), say('A short summary.'), say('One.'), say('Two.'), say('A second summary.'), say('Three.'));
+  const { id } = await engine.create('Alpha', { brief, rolePrompt: 'Be a careful tester.' });
+  await engine.untilStatus(id, 'idle');
+  await engine.threads.configure(id, { rolePrompt: 'Be a strict reviewer.' });
+
+  const answered = async (text: string, requests: number) => {
+    await engine.prompt(id, text);
+    await until(`${text} is answered`, () => lane.requests().length === requests);
+    await engine.untilStatus(id, 'idle');
+    return lane.requests().at(-1)!.texts('user').join('\n');
+  };
+  const compact = async () => {
+    await engine.threads.compact(id, { by: 'user' });
+    await until('it is compacted', () => !engine.threads.isCompacting(id));
+  };
+  const expectTask = (told: string) => {
+    expect(told.split(brief)).toHaveLength(2);
+    expect(told.lastIndexOf('Be a strict reviewer.')).toBeGreaterThan(told.lastIndexOf('Be a careful tester.'));
+  };
+  await compact();
+  const first = await answered('first', 3);
+  expect(first).toContain('A short summary.');
+  expectTask(first);
+  await engine.restart();
+  expectTask(await answered('second', 4));
+  await engine.threads.configure(id, { rolePrompt: '' });
+  await compact();
+  const last = await answered('third', 6);
+  expect(last.split(brief)).toHaveLength(2);
+  expect(last.lastIndexOf('Your role was removed.')).toBeGreaterThan(last.lastIndexOf('<thread_role>'));
+});
+
 test('the state for the coordinator names at most ten nearly full threads, in steps', () => {
   const thread = (index: number, tokens: number | undefined, status: ProjectThreadRecord['status'] = 'idle') => ({
     id: `t${String(index)}`,

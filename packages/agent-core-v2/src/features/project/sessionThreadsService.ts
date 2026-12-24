@@ -99,6 +99,7 @@ import {
   type StoredThreadsFile,
   type ThreadPlacement,
 } from './threadsFile';
+import { THREAD_ROLE_REMOVED, threadRoleBlock } from './threadTask';
 import { readUsageLimit, usageLimitBackoffMs, usageLimitFloorMs, usageLimitResetOf } from './threadUsageLimit';
 
 export { formatThreadTurnReportHeadline } from './threadReport';
@@ -493,8 +494,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       this.tellThread(
         threadId,
         rolePrompt === undefined
-          ? 'Your role was removed. Work without a special role from now on.'
-          : `Your role changed. Follow this from now on:\n<thread_role>\n${rolePrompt}\n</thread_role>`,
+          ? THREAD_ROLE_REMOVED
+          : `Your role changed. Follow this from now on:\n${threadRoleBlock(rolePrompt)}`,
       );
     }
     if (patch.readOnly !== undefined && patch.readOnly !== (existing.readOnly === true)) {
@@ -2476,7 +2477,7 @@ function formatInitialThreadPrompt(
 ): string {
   const sections: string[] = [];
   if (rolePrompt !== undefined && rolePrompt.length > 0) {
-    sections.push(`<thread_role>\n${rolePrompt}\n</thread_role>`);
+    sections.push(threadRoleBlock(rolePrompt));
   }
   if (readOnly) {
     sections.push(
