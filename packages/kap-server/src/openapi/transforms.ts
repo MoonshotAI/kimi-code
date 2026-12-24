@@ -312,7 +312,7 @@ function patchSessionExport(paths: Record<string, unknown>): void {
   if (operation === undefined) return;
 
   setResponse(operation, '200', {
-    description: 'Session export archive or JSON error envelope',
+    description: 'Session export archive',
     headers: {
       'content-disposition': headerString(),
       'content-length': headerInteger(),
@@ -322,7 +322,6 @@ function patchSessionExport(paths: Record<string, unknown>): void {
       'application/zip': {
         schema: binarySchema,
       },
-      ...jsonContent(errorEnvelopeSchema),
     },
   });
 }

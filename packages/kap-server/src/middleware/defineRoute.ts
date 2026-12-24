@@ -171,7 +171,7 @@ export function defineRoute<
     preHandler.push(validateParams(options.params, options.rawErrorStatus === true));
   }
   if (options.body) {
-    preHandler.push(validateBody(options.body));
+    preHandler.push(validateBody(options.body, options.rawErrorStatus === true));
   }
   if (options.querystring) {
     preHandler.push(validateQuery(options.querystring, options.rawErrorStatus === true));
