@@ -1,11 +1,12 @@
 import { isAbsolute, join, resolve } from 'pathe';
 
+import { homeRelativePath } from '#/_base/utils/paths';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { HostFsError, OsFsErrors } from '#/os/interface/hostFsErrors';
 
 export function resolveAgentPath(path: string, baseDir: string, osHomeDir: string): string {
-  if (path === '~') return osHomeDir;
-  if (path.startsWith('~/')) return join(osHomeDir, path.slice(2));
+  const inHome = homeRelativePath(path, osHomeDir);
+  if (inHome !== undefined) return inHome === '' ? osHomeDir : join(osHomeDir, inHome);
   if (isAbsolute(path)) return path;
   return resolve(baseDir, path);
 }

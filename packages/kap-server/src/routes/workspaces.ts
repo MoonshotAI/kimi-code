@@ -14,6 +14,7 @@ import {
   type Project,
   type VisibilityClientKind,
 } from '@moonshot-ai/agent-core-v2';
+import { homeRelativePath } from '@moonshot-ai/agent-core-v2/_base/utils/paths';
 import { normalizeDir, workspaceRootKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { isAbsolute, join, normalize, resolve } from 'node:path';
 
@@ -406,12 +407,8 @@ export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, h
 function resolveAdditionalDirPath(core: Scope, root: string, input: string): string {
   const trimmed = input.trim();
   const osHomeDir = core.accessor.get(IBootstrapService).osHomeDir;
-  const expanded =
-    trimmed === '~'
-      ? osHomeDir
-      : trimmed.startsWith('~/')
-        ? join(osHomeDir, trimmed.slice(2))
-        : trimmed;
+  const inHome = homeRelativePath(trimmed, osHomeDir);
+  const expanded = inHome === undefined ? trimmed : join(osHomeDir, inHome);
   return normalizeDir(isAbsolute(expanded) ? normalize(expanded) : resolve(root, expanded));
 }
 

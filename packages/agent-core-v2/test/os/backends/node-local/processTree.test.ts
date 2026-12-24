@@ -100,6 +100,7 @@ describe.skipIf(process.platform === 'win32')('killing a process tree another pr
 
 describe('killing a Git Bash command another process started on Windows', () => {
   const ENGINE_PID = 4000;
+  const POWERSHELL = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
   const BASH: ProcessTree = { pid: 4242, parentPid: ENGINE_PID, startedAtMs: 1_000, shell: { path: 'C:\\Git\\bin\\bash.exe', id: 'shell-1' } };
   const OUTPUT =
     `SUCCESS: The process with PID 5001 (child process of PID 4242) has been terminated.\r\n` +
@@ -110,6 +111,7 @@ describe('killing a Git Bash command another process started on Windows', () => 
 
   beforeEach(() => {
     Object.defineProperty(process, 'platform', { value: 'win32' });
+    vi.stubEnv('SystemRoot', 'C:\\Windows');
     commands = [];
     statuses = [];
     vi.doMock('node:child_process', () => ({
@@ -131,6 +133,7 @@ describe('killing a Git Bash command another process started on Windows', () => 
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.doUnmock('node:child_process');
     vi.resetModules();
     Object.defineProperty(process, 'platform', { value: savedPlatform });
@@ -141,7 +144,7 @@ describe('killing a Git Bash command another process started on Windows', () => 
 
     await processTree[name](BASH);
 
-    expect(commands.map(({ command }) => command)).toEqual(['C:\\Git\\bin\\bash.exe', 'powershell.exe']);
+    expect(commands.map(({ command }) => command)).toEqual(['C:\\Git\\bin\\bash.exe', POWERSHELL]);
     expect(commands[0]!.args).toContain('KIMI_CODE_SHELL_ID=shell-1');
     const killed = /\$killed = @\(([\d,]+)\)/.exec(commands[1]!.args.join(' '))![1]!.split(',').map(Number);
     expect(killed.toSorted((a, b) => a - b)).toEqual([4242, 5001]);
@@ -152,7 +155,7 @@ describe('killing a Git Bash command another process started on Windows', () => 
 
     await processTree[name](BASH);
 
-    expect(commands.map(({ command }) => command)).toEqual(['C:\\Git\\bin\\bash.exe', 'powershell.exe']);
+    expect(commands.map(({ command }) => command)).toEqual(['C:\\Git\\bin\\bash.exe', POWERSHELL]);
     expect(commands[0]!.args.slice(-2)).toEqual(['KIMI_CODE_SHELL_ID=shell-1', '']);
   });
 
@@ -162,7 +165,7 @@ describe('killing a Git Bash command another process started on Windows', () => 
 
     await processTree[name](BASH);
 
-    expect(commands.map(({ command }) => command)).toEqual(['C:\\Git\\bin\\bash.exe', 'powershell.exe', 'powershell.exe']);
+    expect(commands.map(({ command }) => command)).toEqual(['C:\\Git\\bin\\bash.exe', POWERSHELL, POWERSHELL]);
     expect(commands[1]!.args.at(-1)).toBe(
       '$root = Get-CimInstance Win32_Process -Filter "ProcessId = 4242"; ' +
       '$until = [DateTimeOffset]::FromUnixTimeMilliseconds(11000).LocalDateTime; ' +
@@ -176,7 +179,7 @@ describe('killing a Git Bash command another process started on Windows', () => 
     await processTree[name]({ pid: 4300, parentPid: ENGINE_PID, startedAtMs: 2_000 });
 
     expect(commands).toEqual([{
-      command: 'powershell.exe',
+      command: POWERSHELL,
       args: ['-NoProfile', '-NonInteractive', '-Command',
         '$root = Get-CimInstance Win32_Process -Filter "ProcessId = 4300"; ' +
         '$until = [DateTimeOffset]::FromUnixTimeMilliseconds(12000).LocalDateTime; ' +

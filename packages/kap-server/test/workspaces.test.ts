@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import { bashPathOf, createGitWorktree, removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -55,10 +55,14 @@ interface ListWire {
 describe('server-v2 /api/v1/workspaces', () => {
   let server: RunningServer | undefined;
   let home: string | undefined;
+  let userHome: string;
   let base: string;
 
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-workspaces-'));
+    userHome = await mkdtemp(join(tmpdir(), 'kimi-server-v2-user-home-'));
+    vi.stubEnv('HOME', userHome);
+    vi.stubEnv('USERPROFILE', userHome);
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -78,6 +82,7 @@ describe('server-v2 /api/v1/workspaces', () => {
     if (home !== undefined) {
       await removeDirectory(home);
       home = undefined;
+      await removeDirectory(userHome);
     }
   });
 
@@ -299,6 +304,21 @@ describe('server-v2 /api/v1/workspaces', () => {
     const { body } = await getJson<ListWire>('/api/v1/workspaces');
     const ws = body.data.items.find((w) => w.id === created.body.data.id);
     expect(ws?.additional_dirs).toEqual([slashPathOf(extraA), slashPathOf(extraB)]);
+  });
+
+  it('expands additional_dirs written from the home directory', async () => {
+    await mkdir(join(userHome, 'shared'));
+
+    const created = await postJson<WorkspaceWire>('/api/v1/workspaces', {
+      root: home as string,
+      additional_dirs: [`~${sep}shared`, '~'],
+    });
+
+    expect(created.body.code).toBe(0);
+    expect(created.body.data.additional_dirs).toEqual([
+      slashPathOf(join(userHome, 'shared')),
+      slashPathOf(userHome),
+    ]);
   });
 
   it('rejects invalid additional_dirs on create (40409 / 40006)', async () => {

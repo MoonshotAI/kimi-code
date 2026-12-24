@@ -897,9 +897,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return this.quiesceClosePromise;
   }
 
-  override dispose(): void {
-    void this.close();
+  // oxlint-disable-next-line typescript/no-misused-promises -- the container awaits the promise a service's dispose returns
+  override dispose(): Promise<void> {
+    const closing = this.close();
     super.dispose();
+    return closing;
   }
 
   private publishCoreEvent(enriched: LoopEmitted): void {

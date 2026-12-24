@@ -2,7 +2,7 @@
 import { computed, getCurrentScope, onScopeDispose, ref, type Ref } from 'vue';
 import { isDaemonApiError, isFileTooLargeError } from '../../core/api';
 import type { Translator } from '../../core/contracts';
-import { expandWorkspacePathTilde, isAbsoluteLocalPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '../../core/lib';
+import { expandWorkspacePathTilde, isAbsoluteLocalPath, isHomePathInput, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '../../core/lib';
 import { FILE_PREVIEW_MAX_BYTES, type FileData, type FilePreviewRequest } from '../../core/client';
 
 export interface FilePreviewClient {
@@ -217,7 +217,7 @@ export function useFilePreview({ client, t, root }: UseFilePreviewOptions) {
 
     previewLoadStartedSeq.value += 1;
 
-    if (target.path === '~' || target.path.startsWith('~/')) {
+    if (isHomePathInput(target.path)) {
       const { home } = await client.getFsHome();
       if (requestSeq !== previewRequestSeq) return;
       if (home) target = { ...target, path: expandWorkspacePathTilde(target.path, home) };

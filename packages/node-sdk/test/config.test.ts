@@ -337,6 +337,18 @@ timeout_ms = 20000
     });
   });
 
+  it('reads and updates a config file saved with a byte order mark', async () => {
+    const filePath = join(await makeTempDir(), 'config.toml');
+    await writeFile(filePath, '\uFEFF# team defaults\ndefault_model = "acme/old"\n', 'utf-8');
+
+    const { config, fileWarnings } = loadRuntimeConfigSafe(filePath, {});
+    expect(fileWarnings).toEqual([]);
+    expect(config.defaultModel).toBe('acme/old');
+
+    await writeConfigFile(filePath, { ...config, defaultModel: 'acme/new' });
+    expect(await readFile(filePath, 'utf-8')).toContain('# team defaults\ndefault_model = "acme/new"\n');
+  });
+
   it('preserves comments and table order in writeConfigFile when updating config', async () => {
     const dir = await makeTempDir();
     const filePath = join(dir, 'config.toml');
