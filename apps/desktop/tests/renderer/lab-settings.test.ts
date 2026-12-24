@@ -206,19 +206,19 @@ describe('SettingsDialog Lab two-tier layout', () => {
     const labPanel = [...document.querySelectorAll<HTMLElement>('section.panel')].find(
       (el) => el.style.display !== 'none',
     )!;
-    const labSections = labPanel.querySelectorAll('section.sec');
+    const labSections = labPanel.querySelectorAll('section.settings-section');
     expect(labSections).toHaveLength(2);
     expect(
       labSections[0]!.querySelector('.lab-beta-toggle-label')?.textContent,
     ).toBe('全部');
     expect(
-      labSections[0]!.querySelector('.lab-sec-head button[role="switch"][aria-label="开启全部 Beta 功能"]'),
+      labSections[0]!.querySelector('.settings-section__head button[role="switch"][aria-label="开启全部 Beta 功能"]'),
     ).not.toBeNull();
     expect(
-      labSections[0]!.querySelector('.settings-group button[role="switch"][aria-label="开启全部 Beta 功能"]'),
+      labSections[0]!.querySelector('.settings-section__list button[role="switch"][aria-label="开启全部 Beta 功能"]'),
     ).toBeNull();
-    expect(labSections[0]!.querySelectorAll('.settings-group .row')).toHaveLength(2);
-    expect(labSections[1]!.querySelectorAll('.settings-group .row')).toHaveLength(6);
+    expect(labSections[0]!.querySelectorAll('.settings-section__list > .settings-row')).toHaveLength(2);
+    expect(labSections[1]!.querySelectorAll('.settings-section__list > .settings-row')).toHaveLength(6);
 
     const betaMasterSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="开启全部 Beta 功能"]',
@@ -444,7 +444,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
       'button[role="switch"][aria-label="Tower 多 Agent 协作模式"]',
     )!;
     const hints = () =>
-      [...towerSwitch.closest('.row')!.querySelectorAll('.hint')].map((el) => el.textContent?.trim());
+      [...towerSwitch.closest('.settings-row')!.querySelectorAll('.lab-row-hint')].map((el) => el.textContent?.trim());
     const description = '通过 /tower 协调多个 agent 共同推进同一目标，重启 Kimi Code 后生效';
 
     expect(hints()).toEqual([description]);
@@ -525,7 +525,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
       'button[role="switch"][aria-label="工具审批复核"]',
     )!;
     const hints = () =>
-      [...autoReviewSwitch.closest('.row')!.querySelectorAll('.hint')].map((el) => el.textContent?.trim());
+      [...autoReviewSwitch.closest('.settings-row')!.querySelectorAll('.lab-row-hint')].map((el) => el.textContent?.trim());
 
     expect(hints()).toHaveLength(1);
     autoReviewSwitch.click();

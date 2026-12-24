@@ -5,7 +5,9 @@ import type { AppSession } from '../../../api/types';
 import { useSessionToasts, useWorkspaceViews } from '../../../client/composables';
 import { hostsStore, sessionListStore, workspacesStore } from '../../../client/stores';
 import { logWarn, nativePath, workspaceRootKey } from '../../../core/lib';
-import { Button, Icon, SegmentedControl, Select } from '../../../ui';
+import { splitSearchMatches } from '../../../lib/highlightMatch';
+import { Button, Icon, Input, SegmentedControl, Select } from '../../../ui';
+import { BlockState, SettingsRow, SettingsSection } from '../ui';
 
 const props = defineProps<{
   active: boolean;
@@ -119,16 +121,17 @@ function archiveTime(iso: string): string {
 
 <template>
   <section class="panel">
-    <div class="panel-head">
-      <h4 class="panel-title">{{ t('settings.archivedTitle') }}</h4>
-      <p class="panel-desc">{{ t('settings.archivedDesc') }}</p>
-    </div>
+    <p class="panel-desc">{{ t('settings.archivedDesc') }}</p>
 
     <div class="archive-toolbar">
-      <label class="archive-search">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>
-        <input v-model="archiveQuery" :placeholder="t('settings.archivedSearch')" />
-      </label>
+      <Input
+        v-model="archiveQuery"
+        class="archive-search"
+        type="search"
+        size="sm"
+        :aria-label="t('settings.archivedSearch')"
+        :placeholder="t('settings.archivedSearch')"
+      />
       <Select
         :model-value="archiveWsFilter"
         :options="archiveWorkspaceSelectOptions"
@@ -148,8 +151,9 @@ function archiveTime(iso: string): string {
       />
     </div>
 
-    <div v-if="archivedLoading" class="archive-empty">
-      {{ t('settings.archivedLoadingAll') }}
+    <div v-if="archivedLoading" class="archive-loading" role="status">
+      <BlockState state="loading" />
+      <span class="archive-sr-only">{{ t('settings.archivedLoadingAll') }}</span>
     </div>
 
     <template v-else>
@@ -158,60 +162,127 @@ function archiveTime(iso: string): string {
           <div class="archive-workspace">
             <Icon name="folder-closed" size="md" />
             <span class="path">{{ g.label }}</span>
-            <span v-if="g.path" class="path hint">{{ g.path }}</span>
+            <span v-if="g.path" class="path archive-workspace-path">{{ g.path }}</span>
             <span class="count">{{ t('settings.archivedSessionsCount', { count: g.items.length }) }}</span>
           </div>
-          <div class="setting-card">
-            <div v-for="s in g.items" :key="s.id" class="archive-row">
-              <div class="archive-meta">
-                <div class="archive-name">{{ s.title }}</div>
-                <div class="archive-time">{{ t('settings.archivedAt', { time: archiveTime(s.archivedAt ?? s.updatedAt) }) }}</div>
+          <SettingsSection>
+            <SettingsRow v-for="s in g.items" :key="s.id" variant="two-line" class="archive-row">
+              <div class="archive-name">
+                <template v-for="(segment, index) in splitSearchMatches(s.title, archiveQuery)" :key="index">
+                  <mark v-if="segment.match" class="archive-match">{{ segment.text }}</mark>
+                  <template v-else>{{ segment.text }}</template>
+                </template>
               </div>
-              <Button variant="secondary" @click="onRestore(s.id)">
-                <Icon name="undo" size="sm" />
-                <span>{{ t('settings.archivedRestore') }}</span>
-              </Button>
-              <Button variant="secondary" danger @click="onDeleteArchived(s)">
-                <Icon name="trash" size="sm" />
-                <span>{{ t('admin.delete') }}</span>
-              </Button>
-            </div>
-          </div>
+              <div class="archive-time">{{ t('settings.archivedAt', { time: archiveTime(s.archivedAt ?? s.updatedAt) }) }}</div>
+              <template #trail>
+                <Button variant="secondary" size="xs" @click="onRestore(s.id)">
+                  <Icon name="undo" size="sm" />
+                  <span>{{ t('settings.archivedRestore') }}</span>
+                </Button>
+                <Button variant="secondary" danger size="xs" @click="onDeleteArchived(s)">
+                  <Icon name="trash" size="sm" />
+                  <span>{{ t('admin.delete') }}</span>
+                </Button>
+              </template>
+            </SettingsRow>
+          </SettingsSection>
         </section>
       </div>
-      <div v-else class="archive-empty">
-        {{ archivedItems.length === 0 ? t('settings.archivedEmpty') : t('settings.archivedNoMatch') }}
-      </div>
+      <BlockState
+        v-else
+        state="empty"
+        :title="archivedItems.length === 0 ? t('settings.archivedEmpty') : t('settings.archivedNoMatch')"
+      />
     </template>
   </section>
 </template>
 
-<style scoped src="./panel-common.css"></style>
-
 <style scoped>
-.setting-card { border-radius: var(--radius-xl); overflow: hidden; background: var(--color-surface); }
-.panel-head { margin-bottom: var(--space-4); }
-.panel-title { margin: 0 0 var(--space-2); font-family: var(--font-ui); font-size: var(--text-base); font-weight: var(--weight-medium); letter-spacing: 0; color: var(--color-text); }
-.panel-desc { margin: 0; font-family: var(--font-ui); font-size: var(--text-xs); line-height: var(--leading-normal); color: var(--color-text-muted); max-width: 560px; }
-.archive-toolbar { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-4); flex-wrap: wrap; }
-.archive-search { flex: 1; min-width: 200px; height: 36px; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3); border-radius: var(--radius-md); border: var(--p-hairline) solid var(--color-line); color: var(--color-text-faint); font-size: var(--text-xs); background: var(--color-surface-overlay); transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out); }
-.archive-search:focus-within { border-color: var(--color-accent); box-shadow: var(--p-focus-ring); color: var(--color-text-muted); }
-.archive-search svg { width: 15px; height: 15px; flex: none; }
-.archive-search input { width: 100%; border: none; outline: none; background: transparent; font: inherit; color: var(--color-text); user-select: text; }
-.archive-list { display: flex; flex-direction: column; gap: var(--space-4); }
-.archive-card .setting-card { margin-bottom: 0; }
-.archive-workspace { display: flex; align-items: center; gap: var(--space-2); margin: 0 2px var(--space-2); color: var(--color-text-muted); font-size: var(--text-xs); font-weight: var(--weight-medium); }
-.archive-workspace svg { width: 16px; height: 16px; color: var(--color-text-faint); flex: none; }
-.archive-workspace .path { font-family: var(--font-ui); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.archive-workspace .count { margin-left: auto; color: var(--color-text-faint); font-weight: var(--weight-medium); font-size: var(--text-xs); flex: none; }
-.archive-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--space-3); align-items: center; padding: var(--space-3) var(--space-4); border-top: var(--p-hairline) solid var(--color-line); }
-.archive-row:first-child { border-top: none; }
-.archive-row:hover { background: var(--color-hover); }
-.archive-meta { min-width: 0; }
-.archive-name { font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--color-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.archive-time { margin-top: 2px; font-size: var(--text-xs); color: var(--color-text-faint); font-family: var(--font-ui); }
-.archive-draining { margin-bottom: var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--color-accent-soft); color: var(--color-accent-hover); font-size: var(--text-xs); }
-.archive-empty { padding: var(--space-6) var(--space-4); border-radius: var(--radius-xl); color: var(--color-text-faint); font-size: var(--text-xs); text-align: center; background: var(--color-surface); }
+.panel-desc {
+  margin: 0;
+  max-width: 560px;
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--color-text-faint);
+}
+.archive-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--space-8);
+  margin-bottom: var(--space-3);
+}
+.archive-search {
+  flex: 1 1 160px;
+  width: auto;
+  min-width: 160px;
+}
+.archive-loading { position: relative; }
+.archive-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.archive-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+.archive-workspace {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  line-height: 18px;
+}
+.archive-workspace svg {
+  width: 16px;
+  height: 16px;
+  color: var(--color-text-faint);
+  flex: none;
+}
+.archive-workspace .path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.archive-workspace-path {
+  color: var(--color-text-faint);
+  font-weight: var(--weight-regular);
+}
+.archive-workspace .count {
+  margin-left: auto;
+  color: var(--color-text-faint);
+  font-weight: var(--weight-medium);
+  flex: none;
+}
+.archive-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-base);
+  line-height: 20px;
+  color: var(--color-text);
+}
+.archive-match {
+  background: transparent;
+  color: var(--color-accent);
+}
+.archive-time {
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--color-text-faint);
+}
 @media (max-width: 640px) {
   .archive-toolbar { flex-direction: column; align-items: stretch; }
   .archive-search { min-width: 0; }

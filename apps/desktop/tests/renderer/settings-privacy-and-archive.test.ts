@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
 
@@ -156,5 +159,37 @@ describe('archived sessions in settings', () => {
     await vi.waitFor(() => expect(titles()).toEqual(['Fix the login bug']));
     expect(restoreSession).toHaveBeenCalledExactlyOnceWith(`notes-${run}`);
     expect(deleteSession).not.toHaveBeenCalled();
+  });
+
+  it('gives archived rows no full-row hover background while keeping restore and delete always shown', () => {
+    const target = row('Release notes');
+    expect(target.getAttribute('role')).toBeNull();
+    expect(target.getAttribute('tabindex')).toBeNull();
+    expect(button(t('settings.archivedRestore'), target)).toBeDefined();
+    expect(button(t('admin.delete'), target)).toBeDefined();
+
+    const source = readFileSync(
+      resolve(
+        dirname(fileURLToPath(import.meta.url)),
+        '../../src/renderer/features/settings/panels/ArchivedPanel.vue',
+      ),
+      'utf8',
+    );
+    const hoverBackgrounds = [...source.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(
+      ([, selector, body]) =>
+        selector!.includes(':hover') && /\.archive-row\b/.test(selector!) && /background/.test(body!),
+    );
+    expect(hoverBackgrounds).toEqual([]);
+  });
+
+  it('highlights the matched part of an archived title while searching', async () => {
+    const input = document.querySelector<HTMLInputElement>('.archive-search')!;
+    input.value = 'login';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+
+    expect(titles()).toEqual(['Fix the login bug']);
+    const name = row('Fix the login bug').querySelector('.archive-name')!;
+    expect([...name.querySelectorAll('mark')].map((el) => el.textContent)).toEqual(['login']);
   });
 });

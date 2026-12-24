@@ -7,6 +7,7 @@ import { debugModeLockSource, downloadTraceLog, isDebugModeEnabled, setDebugMode
 import { useTerminalScreenReader } from '../../../composables/useTerminalScreenReader';
 import { copyTextToClipboard, hasDesktopBridge } from '../../../core/lib';
 import { Button, Icon, IconButton, Switch } from '../../../ui';
+import { SettingsRow, SettingsSection } from '../ui';
 
 const props = defineProps<{
   serverVersion?: string;
@@ -97,26 +98,25 @@ const checkResultText = computed(() => {
 </script>
 
 <template>
-  <!-- jscpd:ignore-start -->
   <section class="panel">
-  <!-- jscpd:ignore-end -->
-    <section class="sec">
-      <h3 class="sec-title">{{ t('settings.versionAndUpdates') }}</h3>
-      <div class="settings-group">
-      <div class="row">
-        <span class="rlabel">
-          {{ t('settings.appVersion') }}
-          <span class="hint">{{ t('settings.appVersionHint') }}</span>
-        </span>
-        <button class="rvalue app-version-trigger" type="button" @click="props.onVersionClick">{{ appVersionText }}</button>
-      </div>
-      <div v-if="!desktopBridge" class="row">
-        <span class="rlabel">
-          {{ t('settings.serverVersion') }}
-          <span class="hint">{{ t('settings.serverVersionHint') }}</span>
-        </span>
-        <span class="rvalue-wrap">
-          <span class="rvalue">{{ serverVersion || '-' }}</span>
+    <SettingsSection :title="t('settings.versionAndUpdates')">
+      <SettingsRow
+        variant="two-line"
+        :label="t('settings.appVersion')"
+        :description="t('settings.appVersionHint')"
+      >
+        <template #trail>
+          <button class="about-value app-version-trigger" type="button" @click="props.onVersionClick">{{ appVersionText }}</button>
+        </template>
+      </SettingsRow>
+      <SettingsRow
+        v-if="!desktopBridge"
+        variant="two-line"
+        :label="t('settings.serverVersion')"
+        :description="t('settings.serverVersionHint')"
+      >
+        <template #trail>
+          <span class="about-value">{{ serverVersion || '-' }}</span>
           <IconButton
             v-if="serverVersion"
             size="sm"
@@ -125,17 +125,18 @@ const checkResultText = computed(() => {
             @click="copyServerVersion"
           >
             <Icon v-if="!copiedServerVersion" name="copy" size="md" />
-            <Icon v-else class="sd-check" name="check" size="md" />
+            <Icon v-else class="about-check" name="check" size="md" />
           </IconButton>
-        </span>
-      </div>
-      <div v-if="!desktopBridge" class="row">
-        <span class="rlabel">
-          {{ t('settings.serverAddress') }}
-          <span class="hint">{{ t('settings.serverAddressHint') }}</span>
-        </span>
-        <span class="rvalue-wrap">
-          <span class="rvalue">{{ daemonEndpoint }}</span>
+        </template>
+      </SettingsRow>
+      <SettingsRow
+        v-if="!desktopBridge"
+        variant="two-line"
+        :label="t('settings.serverAddress')"
+        :description="t('settings.serverAddressHint')"
+      >
+        <template #trail>
+          <span class="about-value">{{ daemonEndpoint }}</span>
           <IconButton
             size="sm"
             :label="copiedServerAddress ? t('settings.copied') : t('settings.copyServerAddress')"
@@ -143,139 +144,159 @@ const checkResultText = computed(() => {
             @click="copyServerAddress"
           >
             <Icon v-if="!copiedServerAddress" name="copy" size="md" />
-            <Icon v-else class="sd-check" name="check" size="md" />
+            <Icon v-else class="about-check" name="check" size="md" />
           </IconButton>
-        </span>
-      </div>
-      <div v-if="updateTracker.canCheck" class="row">
-        <span class="rlabel">
-          {{ t('settings.checkUpdate') }}
-          <span v-if="checkResultText" class="hint">{{ checkResultText }}</span>
-          <span v-else class="hint">{{ t('settings.checkUpdateHint') }}</span>
-        </span>
-        <Button variant="secondary" :disabled="checkingUpdate" @click="onCheckUpdate">
-          {{ checkingUpdate ? t('settings.updateChecking') : t('settings.checkUpdateBtn') }}
-        </Button>
-      </div>
-      <label v-if="updateTracker.canToggleAutoDownload" class="row">
-        <span class="rlabel">
-          {{ t('settings.autoDownloadUpdate') }}
-          <span class="hint">{{ t('settings.autoDownloadUpdateHint') }}</span>
-        </span>
-        <Switch
-          :model-value="updateTracker.autoDownload.value"
-          :label="t('settings.autoDownloadUpdate')"
-          @update:model-value="onAutoDownloadChange"
-        />
-      </label>
-      </div>
-    </section>
+        </template>
+      </SettingsRow>
+      <SettingsRow
+        v-if="updateTracker.canCheck"
+        :variant="checkResult?.outcome === 'error' ? 'two-line-error' : 'two-line'"
+        :label="t('settings.checkUpdate')"
+        :description="checkResultText || t('settings.checkUpdateHint')"
+      >
+        <template #trail>
+          <Button variant="secondary" size="xs" :disabled="checkingUpdate" @click="onCheckUpdate">
+            {{ checkingUpdate ? t('settings.updateChecking') : t('settings.checkUpdateBtn') }}
+          </Button>
+        </template>
+      </SettingsRow>
+      <SettingsRow
+        v-if="updateTracker.canToggleAutoDownload"
+        as="label"
+        variant="two-line"
+        :label="t('settings.autoDownloadUpdate')"
+        :description="t('settings.autoDownloadUpdateHint')"
+      >
+        <template #trail>
+          <Switch
+            :model-value="updateTracker.autoDownload.value"
+            :label="t('settings.autoDownloadUpdate')"
+            @update:model-value="onAutoDownloadChange"
+          />
+        </template>
+      </SettingsRow>
+    </SettingsSection>
 
-    <section class="sec">
-      <h3 class="sec-title">{{ t('settings.diagnostics') }}</h3>
-      <div class="settings-group">
-      <label class="row">
-        <span class="rlabel">
-          {{ t('settings.debugMode') }}
-          <span class="hint">{{ t('settings.debugModeHint') }}</span>
-          <span v-if="debugModeLockSource() === 'KIMI_CODE_DEBUG'" class="hint">
-            {{ t('settings.lab.lockedByEnv', { env: 'KIMI_CODE_DEBUG' }) }}
-          </span>
-          <span v-else-if="debugModeLockSource() === '?debug=1'" class="hint">
-            {{ t('settings.debugModeLockedByUrl') }}
-          </span>
-        </span>
-        <Switch
-          :model-value="isDebugModeEnabled()"
-          :disabled="debugModeLockSource() !== null"
-          :label="t('settings.debugMode')"
-          @update:model-value="setDebugModeEnabled"
-        />
-      </label>
-      <label v-if="isDebugModeEnabled()" class="row debug-context-row">
-        <span class="rlabel">
-          {{ t('settings.debugContext') }}
-          <span class="hint">{{ t('settings.debugContextHint') }}</span>
-        </span>
-        <Switch
-          :model-value="debugContextVisible"
-          :label="t('settings.debugContext')"
-          @update:model-value="setDebugContextVisible"
-        />
-      </label>
-      <div class="row">
-        <span class="rlabel">
-          {{ t('settings.exportLog') }}
-          <span class="hint">{{ t('settings.exportLogHint') }}</span>
-        </span>
-        <Button variant="secondary" @click="exportLog">{{ t('settings.exportLogBtn') }}</Button>
-      </div>
-      </div>
-    </section>
+    <SettingsSection :title="t('settings.diagnostics')">
+      <SettingsRow as="label" variant="two-line">
+        <div class="about-row-title">{{ t('settings.debugMode') }}</div>
+        <div class="about-row-hint">{{ t('settings.debugModeHint') }}</div>
+        <div v-if="debugModeLockSource() === 'KIMI_CODE_DEBUG'" class="about-row-hint">
+          {{ t('settings.lab.lockedByEnv', { env: 'KIMI_CODE_DEBUG' }) }}
+        </div>
+        <div v-else-if="debugModeLockSource() === '?debug=1'" class="about-row-hint">
+          {{ t('settings.debugModeLockedByUrl') }}
+        </div>
+        <template #trail>
+          <Switch
+            :model-value="isDebugModeEnabled()"
+            :disabled="debugModeLockSource() !== null"
+            :label="t('settings.debugMode')"
+            @update:model-value="setDebugModeEnabled"
+          />
+        </template>
+      </SettingsRow>
+      <SettingsRow
+        v-if="isDebugModeEnabled()"
+        as="label"
+        variant="two-line"
+        class="debug-context-row"
+        :label="t('settings.debugContext')"
+        :description="t('settings.debugContextHint')"
+      >
+        <template #trail>
+          <Switch
+            :model-value="debugContextVisible"
+            :label="t('settings.debugContext')"
+            @update:model-value="setDebugContextVisible"
+          />
+        </template>
+      </SettingsRow>
+      <SettingsRow
+        variant="two-line"
+        :label="t('settings.exportLog')"
+        :description="t('settings.exportLogHint')"
+      >
+        <template #trail>
+          <Button variant="secondary" size="xs" @click="exportLog">{{ t('settings.exportLogBtn') }}</Button>
+        </template>
+      </SettingsRow>
+    </SettingsSection>
 
-    <section v-if="desktopBridge" class="sec">
-      <h3 class="sec-title">{{ t('settings.accessibility') }}</h3>
-      <div class="settings-group">
-      <label class="row">
-        <span class="rlabel">
-          {{ t('settings.terminalScreenReader') }}
-          <span class="hint">{{ t('settings.terminalScreenReaderHint') }}</span>
-        </span>
-        <Switch
-          :model-value="terminalScreenReader"
-          :label="t('settings.terminalScreenReader')"
-          @update:model-value="setTerminalScreenReader"
-        />
-      </label>
-      </div>
-    </section>
+    <SettingsSection v-if="desktopBridge" :title="t('settings.accessibility')">
+      <SettingsRow
+        as="label"
+        variant="two-line"
+        :label="t('settings.terminalScreenReader')"
+        :description="t('settings.terminalScreenReaderHint')"
+      >
+        <template #trail>
+          <Switch
+            :model-value="terminalScreenReader"
+            :label="t('settings.terminalScreenReader')"
+            @update:model-value="setTerminalScreenReader"
+          />
+        </template>
+      </SettingsRow>
+    </SettingsSection>
 
-    <section class="sec">
-      <h3 class="sec-title">{{ t('settings.agreements') }}</h3>
-      <div class="settings-group">
-      <div class="row">
-        <span class="rlabel">{{ t('settings.userAgreement') }}</span>
-        <IconButton
-          size="sm"
-          :label="t('settings.userAgreement')"
-          :tooltip="t('settings.userAgreement')"
-          @click="openAgreement(USER_AGREEMENT_URL)"
-        >
-          <Icon name="external-link" size="md" />
-        </IconButton>
-      </div>
-      <div class="row">
-        <span class="rlabel">{{ t('settings.privacyPolicy') }}</span>
-        <IconButton
-          size="sm"
-          :label="t('settings.privacyPolicy')"
-          :tooltip="t('settings.privacyPolicy')"
-          @click="openAgreement(PRIVACY_POLICY_URL)"
-        >
-          <Icon name="external-link" size="md" />
-        </IconButton>
-      </div>
-      </div>
-    </section>
+    <SettingsSection :title="t('settings.agreements')">
+      <SettingsRow :label="t('settings.userAgreement')">
+        <template #trail>
+          <IconButton
+            size="sm"
+            :label="t('settings.userAgreement')"
+            :tooltip="t('settings.userAgreement')"
+            @click="openAgreement(USER_AGREEMENT_URL)"
+          >
+            <Icon name="external-link" size="md" />
+          </IconButton>
+        </template>
+      </SettingsRow>
+      <SettingsRow :label="t('settings.privacyPolicy')">
+        <template #trail>
+          <IconButton
+            size="sm"
+            :label="t('settings.privacyPolicy')"
+            :tooltip="t('settings.privacyPolicy')"
+            @click="openAgreement(PRIVACY_POLICY_URL)"
+          >
+            <Icon name="external-link" size="md" />
+          </IconButton>
+        </template>
+      </SettingsRow>
+    </SettingsSection>
   </section>
 </template>
 
-<style scoped src="../settings-common.css"></style>
-<style scoped src="./panel-common.css"></style>
-
 <style scoped>
-.settings-group > .row.debug-context-row {
-  padding-left: calc(var(--space-4) + var(--space-6));
+.about-row-title {
+  font-size: var(--text-base);
+  line-height: 20px;
+  color: var(--color-text);
 }
-.sec { padding: var(--space-4) 0; }
-.panel > .sec:first-child { padding-top: 0; }
-.rvalue.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
+.about-row-hint {
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--color-text-faint);
+}
+.debug-context-row {
+  padding-left: var(--space-6);
+}
+.about-value {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-base);
+  line-height: 20px;
+  color: var(--color-text-muted);
+}
 .app-version-trigger {
   padding: 0;
   border: none;
   background: transparent;
-  color: inherit;
-  font: inherit;
+  font-family: inherit;
   text-align: right;
   cursor: default;
 }
@@ -283,5 +304,5 @@ const checkResultText = computed(() => {
   outline: none;
   box-shadow: var(--p-focus-ring);
 }
-.sd-check { color: var(--color-success); }
+.about-check { color: var(--color-success); }
 </style>

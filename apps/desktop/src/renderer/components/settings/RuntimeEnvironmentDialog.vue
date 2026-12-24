@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Button, Dialog } from '../../ui';
+import { Badge, Button, Dialog, Icon } from '../../ui';
 import {
   formatRuntimeEnvironmentOverrides,
   parseDraftOverridesPreview,
@@ -24,16 +24,19 @@ const runtimeEnv = useRuntimeEnvironment();
 
 const jsonText = ref('');
 const errorMessage = ref<string | null>(null);
+const errorKind = ref<'load' | 'field' | null>(null);
 const savingAction = ref<'enable' | 'prod' | null>(null);
 const editorEl = ref<HTMLTextAreaElement | null>(null);
 
 async function initializeFromState(): Promise<void> {
   errorMessage.value = null;
+  errorKind.value = null;
   await runtimeEnv.refreshState();
   if (runtimeEnv.rawJsonOnError.value !== null) {
     jsonText.value = runtimeEnv.rawJsonOnError.value;
     if (runtimeEnv.loadError.value !== null) {
       errorMessage.value = t('settings.runtimeEnvironmentLoadFailed', { error: runtimeEnv.loadError.value });
+      errorKind.value = 'load';
     }
     return;
   }
@@ -51,6 +54,7 @@ watch(
 
 watch(jsonText, () => {
   errorMessage.value = null;
+  errorKind.value = null;
 });
 
 function sameOverrides(
@@ -102,6 +106,7 @@ async function runSaveAction(
   task: () => Promise<RuntimeEnvironmentSaveResult>,
 ): Promise<void> {
   errorMessage.value = null;
+  errorKind.value = null;
   savingAction.value = action;
   try {
     const result = await task();
@@ -111,6 +116,7 @@ async function runSaveAction(
     }
     if (result.status === 'cancelled') return;
     errorMessage.value = formatFailure(result);
+    errorKind.value = 'field';
   } finally {
     savingAction.value = null;
   }
@@ -137,12 +143,12 @@ async function onSwitchToProduction(): Promise<void> {
 <template>
   <Dialog
     :open="open"
+    size="md"
     :aria-label="t('settings.runtimeEnvironmentTitle')"
     :close-on-esc="!runtimeEnv.busy.value"
     :close-on-overlay="!runtimeEnv.busy.value"
     :initial-focus="() => editorEl"
     panel-class="re-dialog"
-    :panel-style="{ width: 'min(520px, 100%)' }"
     @update:open="emit('update:open', $event)"
   >
     <template #head>
@@ -171,8 +177,11 @@ async function onSwitchToProduction(): Promise<void> {
         />
       </div>
 
-      <p v-if="errorMessage !== null" class="re-error" role="alert">
-        {{ errorMessage }}
+      <p v-if="errorMessage !== null" class="re-error" :class="{ 're-error--load': errorKind === 'load' }" role="alert">
+        <span v-if="errorKind === 'load'" class="re-error-icon" aria-hidden="true">
+          <Icon name="exclamation" size="md" />
+        </span>
+        <span>{{ errorMessage }}</span>
       </p>
     </div>
 
@@ -280,6 +289,17 @@ async function onSwitchToProduction(): Promise<void> {
   margin: 0;
   color: var(--color-danger);
   font: var(--text-xs) / var(--leading-normal) var(--font-ui);
+}
+.re-error--load {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+.re-error-icon {
+  display: inline-flex;
+  align-items: center;
+  height: calc(var(--text-xs) * var(--leading-normal));
+  flex: none;
 }
 
 .re-foot {
