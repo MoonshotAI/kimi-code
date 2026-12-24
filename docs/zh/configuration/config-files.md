@@ -715,6 +715,33 @@ decision = "ask"
 pattern = "Bash"
 ```
 
+### 文件规则
+
+`Read`、`Write`、`Edit` 规则的参数模式是路径。相对路径从工作目录算起，`~` 表示用户主目录。要让 Agent 不碰某个目录，需要对每个可能访问它的工具分别写 `deny` 规则：
+
+```toml
+[[permission.rules]]
+decision = "deny"
+pattern = "Read(secrets/**)"
+
+[[permission.rules]]
+decision = "deny"
+pattern = "Write(secrets/**)"
+
+[[permission.rules]]
+decision = "deny"
+pattern = "Edit(secrets/**)"
+```
+
+- **隐藏文件**：在 `deny` 和 `ask` 规则里，`*` 和 `**` 也匹配以点开头的名字。`Read(secrets/**)` 包含 `secrets/.token`，`Write(**)` 包含 `.github/workflows/ci.yml`。在 `allow` 规则里不匹配，需要自己写出这个点，例如 `Write(.github/**)`。其他工具的规则也一样：`Bash(rm *)` 作为 `deny` 规则时也包含 `rm .env`。
+- **搜索**：被带路径的 `Read` `deny` 规则覆盖的文件，不会出现在 `Grep` 和 `Glob` 的结果里。`Glob` 的 `deny` 规则（如 `Glob(secrets/**)`）只让文件名不出现在 `Glob` 的结果里。`ask` 规则不影响搜索结果。
+- **符号链接**：`deny` 和 `ask` 规则同时检查 Agent 使用的路径和它实际指向的文件，`allow` 规则只检查 Agent 使用的路径。如果无法确定路径指向哪里（例如链接的目标不存在），所有带路径的 `deny` 和 `ask` 规则都会对它生效。如果规则里符号链接的前面有通配符，请再加一条写真实路径的规则。
+- **硬链接**：用 `ln` 等命令给同一个文件起的另一个名字不会被识别，请为那个名字也加一条规则。
+
+::: warning 注意
+文件规则管不到 `Bash`。配置了上面的规则后，`cat secrets/token` 这样的命令或脚本仍然能读到这个目录。MCP 工具、自定义工具和 hook 也不受限制。如果也要拦住命令，请对 `Bash` 设置 `deny` 或 `ask` 规则，或者在访问不到这些文件的环境里运行 Kimi Code。
+:::
+
 ::: tip
 MCP server 的声明配置写在 `~/.kimi-code/mcp.json` 或项目内 `.kimi-code/mcp.json` 中，不在 `config.toml` 里。交互式配置入口是 `/mcp-config`，详见 [Model Context Protocol](../customization/mcp.md)。
 :::

@@ -716,6 +716,33 @@ decision = "ask"
 pattern = "Bash"
 ```
 
+### Rules for files
+
+The patterns of `Read`, `Write`, and `Edit` rules are paths. Relative patterns start at the working directory, and `~` is your home folder. To keep the Agent away from a folder, deny each tool that could touch it:
+
+```toml
+[[permission.rules]]
+decision = "deny"
+pattern = "Read(secrets/**)"
+
+[[permission.rules]]
+decision = "deny"
+pattern = "Write(secrets/**)"
+
+[[permission.rules]]
+decision = "deny"
+pattern = "Edit(secrets/**)"
+```
+
+- **Hidden files**: in `deny` and `ask` rules, `*` and `**` also match names that start with a dot. `Read(secrets/**)` covers `secrets/.token`, and `Write(**)` covers `.github/workflows/ci.yml`. In `allow` rules they do not, so write the dot yourself, for example `Write(.github/**)`. The same applies to rules for other tools: `Bash(rm *)` as a `deny` rule also covers `rm .env`.
+- **Searches**: files covered by a `deny` rule for `Read` with a path are left out of `Grep` and `Glob` results. A `deny` rule for `Glob`, such as `Glob(secrets/**)`, leaves the file names out of `Glob` results only. `ask` rules do not affect search results.
+- **Symbolic links**: `deny` and `ask` rules check both the path the Agent uses and the file it leads to. `allow` rules check only the path the Agent uses. If Kimi Code cannot tell where a path leads, for example because the target of a link is missing, every `deny` or `ask` rule with a path applies to it. If a pattern has a wildcard before a symbolic link, also add a rule with the real path.
+- **Hard links**: a second name for the same file, made with a command such as `ln`, is not recognized. Add a rule for that name too.
+
+::: warning Note
+File rules do not apply to `Bash`. With the rules above, a command such as `cat secrets/token` or a script can still read the folder. MCP tools, custom tools, and hooks are not covered either. To keep files from commands as well, deny or ask about `Bash`, or run Kimi Code where those files are not accessible.
+:::
+
 ::: tip
 MCP server declarations are configured in `~/.kimi-code/mcp.json` or the project-local `.kimi-code/mcp.json`, not in `config.toml`. The interactive configuration entry point is `/mcp-config`; see [Model Context Protocol](../customization/mcp.md).
 :::

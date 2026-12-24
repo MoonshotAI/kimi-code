@@ -49,7 +49,7 @@ export class SkillTool implements ISkillTool {
         description: `Invoke skill ${args.skill}`,
         display: { kind: 'skill_call', skill_name: args.skill, args: args.args },
         approvalRule: this.name,
-        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.skill),
+        matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, args.skill, decision),
         workspaceDir: context.workspaceDir,
       },
     };
