@@ -5,6 +5,7 @@ import type {
   AppProjectFileKind,
   AppProjectOutput,
   AppProjectRole,
+  AppProjectRoleModel,
   AppProjectScriptState,
   AppProjectSummary,
   AppProjectThread,
@@ -155,6 +156,10 @@ export function projectWorktreeFixture(overrides: Partial<AppProjectWorktree> = 
   };
 }
 
+function modelsOfShortForm(model: string | undefined, thinking: string | undefined): AppProjectRoleModel[] {
+  return model === undefined ? [] : [{ model, ...(thinking === undefined ? {} : { from: thinking, to: thinking }) }];
+}
+
 export function projectDetailFixture(overrides: Partial<AppProjectDetail> = {}): AppProjectDetail {
   const id = overrides.id ?? 'project-1';
   const rootDir = `${HOME}/.kimi-code/projects/${id}`;
@@ -165,6 +170,8 @@ export function projectDetailFixture(overrides: Partial<AppProjectDetail> = {}):
     workspaceId: `ws-${id}`,
     workspacePath: `${HOME}/Developer/billing-api`,
     coordinatorSessionId: `session_${id}`,
+    coordinatorModels: modelsOfShortForm(overrides.coordinatorModel, overrides.coordinatorThinking),
+    defaultThreadModels: modelsOfShortForm(overrides.defaultThreadModel, overrides.defaultThreadThinking),
     files: [],
     threadCounts: { waitingOnYou: 0, working: 0, queued: 0, idle: 0, done: 0, failed: 0, stopped: 0, interrupted: 0 },
     lastActivityAt: overrides.updatedAt ?? ago(DAY),
@@ -1044,8 +1051,10 @@ export function atlasProjectFixture(): ProjectFixture {
     color: 'indigo',
     workspacePath,
     coordinatorSessionId: PROJECT_FIXTURE_SESSION_ID,
+    coordinatorModels: modelsOfShortForm('kimi-k2.5', 'high'),
     coordinatorModel: 'kimi-k2.5',
     coordinatorThinking: 'high',
+    defaultThreadModels: modelsOfShortForm('kimi-k2.5', 'medium'),
     defaultThreadModel: 'kimi-k2.5',
     defaultThreadThinking: 'medium',
     continueAfterLimitReset: true,

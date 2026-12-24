@@ -3,17 +3,30 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { projectsStore } from '@moonshot-ai/app-client/stores';
 import ThreadNotice from './ThreadNotice.vue';
+import { retryableWait } from './threadPresentation';
+import { useCoordinatedProject } from './useSessionProject';
 import { useThreadActions } from './useThreadActions';
 
 const props = defineProps<{ sessionId: string }>();
 const emit = defineEmits<{ freeUpSpace: [] }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const actions = useThreadActions(() => props.sessionId);
 const busy = ref(false);
+const retrying = ref(false);
+const project = useCoordinatedProject(() => props.sessionId);
+const wait = computed(() => retryableWait(t, locale.value, project.value?.waitReason));
 const threads = computed(() => projectsStore().threadsFor(props.sessionId));
 const interrupted = computed(() => threads.value.filter((thread) => thread.status === 'interrupted').length);
 const waitingForDisk = computed(() => threads.value.filter((thread) => thread.waitReason?.kind === 'disk').length);
+
+async function retryCoordinator(): Promise<void> {
+  const id = project.value?.id;
+  if (id === undefined) return;
+  retrying.value = true;
+  await actions.run('retryCoordinator', () => projectsStore().retryCoordinator(id));
+  retrying.value = false;
+}
 
 async function continueAll(): Promise<void> {
   busy.value = true;
@@ -23,6 +36,7 @@ async function continueAll(): Promise<void> {
 </script>
 
 <template>
+  <ThreadNotice v-if="wait" quiet :title="wait.title" :text="wait.text" :action="wait.action" :busy="retrying" @act="retryCoordinator" />
   <ThreadNotice
     v-if="interrupted > 0"
     :title="t('projects.notice.interruptedTitle', { n: interrupted }, interrupted)"

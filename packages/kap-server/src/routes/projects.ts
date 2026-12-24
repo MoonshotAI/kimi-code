@@ -89,6 +89,7 @@ import {
   putProjectMemoryRequestSchema,
   putProjectRoleRequestSchema,
   putProjectRoleResponseSchema,
+  retryProjectCoordinatorResponseSchema,
   revokeProjectPathAccessRequestSchema,
   searchProjectFilesQuerySchema,
   searchProjectFilesResponseSchema,
@@ -298,9 +299,11 @@ function registerProjectRoutes(app: ProjectsRouteHost, core: Scope): void {
           description: req.body.description,
           workspaceId: workspace?.id,
           workspacePath,
+          defaultThreadModels: req.body.default_thread_models,
           defaultThreadModel: req.body.default_thread_model,
           defaultThreadThinking: req.body.default_thread_thinking,
           maxConcurrentThreads: req.body.max_concurrent_threads,
+          coordinatorModels: req.body.coordinator_models,
           coordinatorModel: req.body.coordinator_model,
           coordinatorThinking: req.body.coordinator_thinking,
           instructions: req.body.instructions,
@@ -334,7 +337,7 @@ function registerProjectRoutes(app: ProjectsRouteHost, core: Scope): void {
       success: { data: projectSummarySchema },
       errors: { ...projectErrors, [ErrorCode.WORKSPACE_NOT_FOUND]: {}, [ErrorCode.SESSION_BUSY]: {} },
       description:
-        'Update Project settings. Absent fields stay as they are and null clears a field. The main folder cannot change while a thread is working. archived hides the Project from the default list',
+        'Update Project settings. Absent fields stay as they are, and null or an empty list clears a field. A single model or thinking level replaces the list by one entry. The main folder cannot change while a thread is working. archived hides the Project from the default list',
       tags: ['projects'],
     },
     (req, reply) =>
@@ -354,11 +357,13 @@ function registerProjectRoutes(app: ProjectsRouteHost, core: Scope): void {
           workspaceId: body.workspace_id,
           workspacePath,
           coordinatorSessionId: body.coordinator_session_id,
+          defaultThreadModels: body.default_thread_models,
           defaultThreadModel: body.default_thread_model,
           defaultThreadThinking: body.default_thread_thinking,
           maxConcurrentThreads: body.max_concurrent_threads,
           icon: body.icon,
           color: body.color,
+          coordinatorModels: body.coordinator_models,
           coordinatorModel: body.coordinator_model,
           coordinatorThinking: body.coordinator_thinking,
           continueAfterLimitReset: body.continue_after_limit_reset,
@@ -419,6 +424,27 @@ function registerProjectRoutes(app: ProjectsRouteHost, core: Scope): void {
       }),
   );
   app.get(usageRoute.path, usageRoute.options, usageRoute.handler as Parameters<GetRouteHost['get']>[2]);
+
+  const retryRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/projects/{project_id}/retry',
+      params: projectIdParamSchema,
+      success: { data: retryProjectCoordinatorResponseSchema },
+      errors: projectErrors,
+      description:
+        'Let the coordinator of a Project try again now while it waits for a connection (wait_reason of the Project). Does nothing when it is not waiting',
+      tags: ['projects'],
+    },
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
+        const sessionId = project.coordinatorSessionId;
+        const session = sessionId === undefined ? undefined : core.accessor.get(ISessionManager).get(sessionId);
+        return { retried: session?.accessor.get(ISessionThreadsService).retryCoordinator() === true };
+      }),
+  );
+  app.post(retryRoute.path, retryRoute.options, retryRoute.handler as Parameters<PostRouteHost['post']>[2]);
 }
 
 function registerInstructionAndMemoryRoutes(app: ProjectsRouteHost, core: Scope): void {

@@ -14,7 +14,7 @@ const { t, locale } = useI18n();
 const open = useHistoryState(`model-switch:${props.item.at}:${props.item.to}`, false);
 const model = computed(() => roleModelName(props.item.to, modelsStore().models));
 const previous = computed(() => roleModelName(props.item.from, modelsStore().models));
-const note = computed(() => t(`projects.activity.modelSwitchReason.${props.item.reason}`, { model: previous.value }));
+const note = computed(() => (props.item.reason === 'restored' ? '' : t(`projects.activity.modelSwitchReason.${props.item.reason}`, { model: previous.value })));
 const back = computed(() => {
   const { resetsAt } = props.item;
   return resetsAt === undefined ? '' : t('projects.activity.modelSwitchBack', { model: previous.value, time: clockTime(locale.value, resetsAt) });
@@ -22,7 +22,8 @@ const back = computed(() => {
 </script>
 
 <template>
-  <ActivityLine kind="model" title="projects.activity.modelSwitched" :name="model" :note="note" :open="open" @toggle="open = !open">
-    {{ [back, t('projects.activity.modelSwitchBody', { model })].filter(Boolean).join(locale.startsWith('zh') ? '' : ' ') }}
+  <ActivityLine v-if="item.reason === 'restored'" kind="model" title="projects.activity.modelRestored" :name="model" />
+  <ActivityLine v-else kind="model" title="projects.activity.modelSwitched" :name="model" :note="note" :open="open" @toggle="open = !open">
+    {{ [back, t('projects.activity.modelSwitchBody')].filter(Boolean).join(locale.startsWith('zh') ? '' : ' ') }}
   </ActivityLine>
 </template>

@@ -3,6 +3,7 @@ import { isAbsolute, join, normalize } from 'pathe';
 import { Error2, ErrorCodes } from '#/errors';
 
 import { isIconId, isProjectColor, requireIconId, requireProjectColor } from './projectRoles';
+import { changeModelChoice, readRoleModels, thinkingOfChoice, type ModelChoice } from './roleFields';
 import type { UpdateProjectInput } from './projectStore';
 import {
   PROJECT_META_VERSION,
@@ -46,10 +47,18 @@ export function patchKimiProjectMeta(
     coordinatorSessionId: patchText(existing.coordinatorSessionId, patch.coordinatorSessionId),
     icon: patchValue(existing.icon, patch.icon, requireIconId),
     color: patchValue(existing.color, patch.color, requireProjectColor),
-    coordinatorModel: patchText(existing.coordinatorModel, patch.coordinatorModel),
-    coordinatorThinking: patchText(existing.coordinatorThinking, patch.coordinatorThinking),
-    defaultThreadModel: patchText(existing.defaultThreadModel, patch.defaultThreadModel),
-    defaultThreadThinking: patchText(existing.defaultThreadThinking, patch.defaultThreadThinking),
+    ...coordinatorFields(
+      changeModelChoice(
+        { models: existing.coordinatorModels, thinking: existing.coordinatorThinking },
+        { models: patch.coordinatorModels, model: patch.coordinatorModel, thinking: patch.coordinatorThinking },
+      ),
+    ),
+    ...defaultThreadFields(
+      changeModelChoice(
+        { models: existing.defaultThreadModels, thinking: existing.defaultThreadThinking },
+        { models: patch.defaultThreadModels, model: patch.defaultThreadModel, thinking: patch.defaultThreadThinking },
+      ),
+    ),
     maxConcurrentThreads: patchValue(
       existing.maxConcurrentThreads,
       patch.maxConcurrentThreads,
@@ -96,10 +105,12 @@ export function normalizeKimiProjectMeta(
     workspaceId: text(raw['workspaceId']),
     workspacePath: text(raw['workspacePath']),
     coordinatorSessionId: text(raw['coordinatorSessionId']),
-    coordinatorModel: text(raw['coordinatorModel']),
-    coordinatorThinking: text(raw['coordinatorThinking']),
-    defaultThreadModel: text(raw['defaultThreadModel']),
-    defaultThreadThinking: text(raw['defaultThreadThinking']),
+    ...coordinatorFields(
+      readModelChoice(raw['coordinatorModels'], raw['coordinatorModel'], raw['coordinatorThinking']),
+    ),
+    ...defaultThreadFields(
+      readModelChoice(raw['defaultThreadModels'], raw['defaultThreadModel'], raw['defaultThreadThinking']),
+    ),
     maxConcurrentThreads: number(raw['maxConcurrentThreads']),
     continueAfterLimitReset:
       typeof raw['continueAfterLimitReset'] === 'boolean' ? raw['continueAfterLimitReset'] : undefined,
@@ -120,6 +131,31 @@ export function normalizeKimiProjectMeta(
     createdAt: number(raw['createdAt']) ?? 0,
     updatedAt: number(raw['updatedAt']) ?? 0,
   });
+}
+
+/** Files of earlier versions have only the short form. */
+function readModelChoice(models: unknown, model: unknown, thinking: unknown): ModelChoice {
+  return { models: readRoleModels({ models, model, thinking }), thinking: text(thinking) };
+}
+
+function coordinatorFields(
+  choice: ModelChoice,
+): Pick<KimiProjectMeta, 'coordinatorModels'> & Record<'coordinatorModel' | 'coordinatorThinking', string | undefined> {
+  return {
+    coordinatorModels: choice.models,
+    coordinatorModel: choice.models[0]?.model,
+    coordinatorThinking: thinkingOfChoice(choice),
+  };
+}
+
+function defaultThreadFields(
+  choice: ModelChoice,
+): Pick<KimiProjectMeta, 'defaultThreadModels'> & Record<'defaultThreadModel' | 'defaultThreadThinking', string | undefined> {
+  return {
+    defaultThreadModels: choice.models,
+    defaultThreadModel: choice.models[0]?.model,
+    defaultThreadThinking: thinkingOfChoice(choice),
+  };
 }
 
 function normalizeFile(item: unknown, paths: ProjectDirectoryPaths): ProjectFileEntry | undefined {

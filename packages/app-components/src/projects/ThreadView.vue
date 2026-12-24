@@ -31,7 +31,7 @@ import ThreadSteps from './ThreadSteps.vue';
 import ThreadTitle from './ThreadTitle.vue';
 import { provideLimitContinues } from './limitContinues';
 import { switchesByTurn } from './modelSwitches';
-import { readOnlyCause, threadPlace, threadRoleName, waitReasonText, waitsForUsageLimit } from './threadPresentation';
+import { readOnlyCause, retryableWait, threadPlace, threadRoleName, waitReasonText } from './threadPresentation';
 import { useThreadActions } from './useThreadActions';
 import { useThreadCommands } from './useThreadCommands';
 
@@ -74,10 +74,8 @@ const { pushOperationFailure } = useWarningActions();
 
 const threadId = computed(() => props.thread.id);
 const limitContinues = provideLimitContinues(() => props.sessionId);
-const limitText = computed(() => {
-  const text = waitReasonText(t, locale.value, props.thread, limitContinues.value);
-  return text === t('projects.wait.usageLimit') ? undefined : text;
-});
+const wait = computed(() =>
+  (props.thread.status === 'queued' ? retryableWait(t, locale.value, props.thread.waitReason, limitContinues.value) : undefined));
 const draftScope = computed(() => `project-thread:${props.sessionId}:${threadId.value}`);
 const threads = computed(() => store.threadsFor(props.sessionId));
 const roles = computed(() => props.roles ?? []);
@@ -410,7 +408,7 @@ defineExpose({ focusComposer });
       </ThreadNotice>
       <ThreadNotice v-else-if="thread.status === 'failed'" :title="t('projects.thread.failed')" :text="thread.lastTurn?.reason" :action="t('projects.thread.retry')" @act="actions.retry(thread.id)" />
       <ThreadNotice v-else-if="thread.status === 'interrupted'" :title="t('projects.thread.interruptedTitle')" :text="t('projects.thread.interruptedBody')" :action="t('projects.thread.continue')" @act="actions.continueAll([thread.id])" />
-      <ThreadNotice v-else-if="waitsForUsageLimit(thread)" quiet :title="t('projects.wait.usageLimit')" :text="limitText" :action="t('projects.thread.retry')" @act="actions.retry(thread.id)" />
+      <ThreadNotice v-else-if="wait" quiet :title="wait.title" :text="wait.text" :action="wait.action" @act="actions.retry(thread.id)" />
       <ThreadNotice v-else-if="thread.status === 'queued' && !compaction" quiet :title="t('projects.thread.waitingToStart')" :text="waitReasonText(t, locale, thread)" />
       <ThreadNotice v-else-if="setupFailed" :title="t('projects.thread.setupFailed')" :text="t('projects.thread.setupFailedBody')" />
       <ThreadNotice v-if="thread.readOnlyViolation" :title="t('projects.thread.readOnlyViolation')" :text="thread.readOnlyViolation.files.join(', ')" />

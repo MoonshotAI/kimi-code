@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { formatMessageTime } from '@moonshot-ai/app-core/lib';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { Icon } from '@moonshot-ai/app-ui';
+import PeerIcon from './PeerIcon.vue';
 import { previewText, type ProjectMessageView, type ProjectReportItem } from './projectMessageView';
 
 const props = defineProps<{
@@ -28,7 +29,8 @@ const emit = defineEmits<{
 const { t } = useI18n();
 
 const COORDINATOR = 'main';
-const REPORT_LINES = 3;
+const SHOWN_LINES = 3;
+const LINE_HEIGHT = 22;
 
 const peer = computed(() => props.message.peer);
 const peerName = computed(() => {
@@ -43,11 +45,12 @@ const peerName = computed(() => {
 });
 const peerId = computed(() => (peer.value.kind === 'coordinator' ? COORDINATOR : peer.value.kind === 'thread' ? peer.value.threadId : undefined));
 const canOpenPeer = computed(() => props.linked !== false && peerId.value !== undefined);
-const isReport = computed(() => props.message.report !== undefined && props.reports === undefined);
+const isBox = computed(() => props.message.direction === 'from');
+const isText = computed(() => isBox.value && props.reports === undefined);
 const recipientIds = computed(() => (peer.value.kind === 'threads' && props.reports === undefined ? peer.value.threadIds : []));
 const queuedIds = computed(() => new Set(props.message.queuedThreadIds ?? []));
 const time = computed(() => (props.message.createdAt ? formatMessageTime(props.message.createdAt, t('conversation.yesterday')) : ''));
-const preview = computed(() => (props.open || isReport.value || props.reports !== undefined ? '' : previewText(props.message.body)));
+const preview = computed(() => (props.open || isBox.value ? '' : previewText(props.message.body)));
 const directionLabel = computed(() => t(props.message.direction === 'to' ? 'projects.message.to' : 'projects.message.from'));
 const marks = computed(() => {
   if (props.message.report !== undefined || props.reports !== undefined) return t('projects.message.finished');
@@ -62,14 +65,17 @@ const mention = computed(() => /^@(\S[^\n]*)/.exec(props.message.body) !== null
 
 const bodyRef = ref<HTMLElement | null>(null);
 const overflows = ref(false);
+const isLong = ref(false);
 let observer: ResizeObserver | undefined;
 
 function measure(): void {
   const body = bodyRef.value;
-  if (body === null || props.open) return;
-  overflows.value = body.clientHeight === 0
-    ? props.message.body.length > 240 || props.message.body.trim().split('\n').length > REPORT_LINES
-    : body.scrollHeight > body.clientHeight + 1;
+  if (body === null) return;
+  const tall = body.clientHeight === 0
+    ? props.message.body.length > 240 || props.message.body.trim().split('\n').length > SHOWN_LINES
+    : body.scrollHeight > (props.open ? SHOWN_LINES * LINE_HEIGHT : body.clientHeight) + 1;
+  if (props.open) isLong.value = tall;
+  else overflows.value = tall;
 }
 
 watch(bodyRef, (body) => {
@@ -100,12 +106,14 @@ function openPeer(): void {
   <div
     v-else
     class="pm"
-    :class="{ 'is-open': open, 'is-report': isReport, 'is-marked': highlight && !(open && recipientIds.length > 0) }"
+    :class="{ 'is-box': isBox, 'is-open': open, 'is-report': isText && message.report, 'is-marked': highlight && !(open && recipientIds.length > 0) }"
     :data-message-id="message.id" :data-block-key="`message:${message.id}`"
     :data-side="side"
   >
     <span class="pm-dir">{{ directionLabel }}</span>
-    <div class="pm-head" :class="{ 'is-still': isReport }" @click="!isReport && emit('toggle')">
+    <div class="pm-head" :class="{ 'is-still': isText }" @click="!isText && emit('toggle')">
+      <span v-if="!isBox" class="pm-arrow"><Icon name="arrow-right" /></span>
+      <PeerIcon :agent="peerId" />
       <button v-if="canOpenPeer" type="button" class="pm-name" :title="peerName" @click.stop="openPeer">{{ peerName }}</button>
       <span v-else class="pm-name" :title="peerName">{{ peerName }}</span>
       <span v-if="marks" class="pm-state">{{ marks }}</span>
@@ -113,19 +121,20 @@ function openPeer(): void {
       <span v-if="queuedIds.size > 0 && !open" class="pm-queue">{{ t('projects.message.queuedCount', { n: queuedIds.size }) }}</span>
       <span v-else-if="message.queued" class="pm-queue">{{ t('projects.message.queued') }}<button type="button" class="pm-now" @click.stop="emit('sendNow', message.id)">{{ t('projects.message.sendNow') }}</button></span>
       <span v-if="time" class="pm-time">{{ time }}</span>
-      <button v-if="!isReport" type="button" class="pm-toggle" :aria-expanded="open" :aria-label="toggleLabel" @click.stop="emit('toggle')">
+      <button v-if="!isText" type="button" class="pm-toggle" :aria-expanded="open" :aria-label="toggleLabel" @click.stop="emit('toggle')">
         <Icon name="chevron-right" />
       </button>
     </div>
-    <template v-if="isReport">
+    <template v-if="isText">
       <div ref="bodyRef" class="pm-body pm-report-body" :class="{ 'is-cut': !open }"><Markdown :text="message.body" /></div>
-      <button v-if="overflows || open" type="button" class="pm-more" :aria-expanded="open" @click="emit('toggle')">
+      <button v-if="isLong || overflows" type="button" class="pm-more" :aria-expanded="open" @click="emit('toggle')">
         {{ t(open ? 'projects.message.showLess' : 'projects.message.showMore') }}
       </button>
     </template>
     <div v-else-if="open && reports" class="pm-body">
       <div v-for="item in reports" :key="item.id" class="pm-sub" :class="{ 'is-open': openReportIds?.includes(item.id), 'is-marked': highlightId === item.id }" :data-message-id="item.id" :data-block-key="`message:${item.id}`">
         <div class="pm-head" @click="emit('toggleReport', item.id)">
+          <PeerIcon :agent="item.threadId" />
           <button type="button" class="pm-name" :title="item.title" @click.stop="emit('openPeer', item.threadId, item.id)">{{ item.title }}</button>
           <span class="pm-text">{{ openReportIds?.includes(item.id) ? '' : previewText(item.body) }}</span>
           <button
@@ -143,6 +152,7 @@ function openPeer(): void {
       <Markdown :text="message.body" />
       <div v-if="recipientIds.length > 0" class="pm-names">
         <template v-for="id in recipientIds" :key="id">
+          <PeerIcon :agent="id" />
           <button type="button" class="pm-name" @click="emit('openPeer', id, message.id)">{{ threadTitles?.[id] ?? id }}</button>
           <span class="pm-queue">{{ queuedIds.has(id) ? t('projects.message.queued') : '' }}</span>
         </template>
@@ -153,8 +163,8 @@ function openPeer(): void {
 
 <style scoped>
 .pm {
-  display: grid;
-  grid-template-columns: 40px minmax(0, 1fr);
+  position: relative;
+  --pm-indent: 28px;
   margin: 0 -8px;
   padding: 4px 8px;
   border-radius: var(--radius-md);
@@ -162,11 +172,21 @@ function openPeer(): void {
   font-size: var(--text-base);
   line-height: 22px;
 }
+.pm.is-box {
+  --pm-indent: 0px;
+  margin: 0;
+  padding: 0 12px;
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--color-text-strong) 3%, var(--color-bg));
+}
 .pm, .pm-sub, .pm-bubble { transition: background-color .5s; }
-.is-marked { background: var(--color-accent-soft); }
-.pm-dir { color: var(--color-text-muted); white-space: nowrap; }
+.pm.is-marked, .pm-sub.is-marked { background: var(--color-accent-soft); }
+.pm-dir { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .pm-head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; cursor: pointer; }
+.is-box > .pm-head { min-height: 40px; }
 .pm-head.is-still { cursor: default; }
+.pm-arrow { flex: none; display: flex; justify-content: center; width: 20px; color: var(--color-text-muted); }
+.pm-arrow :deep(svg) { width: 16px; height: 16px; }
 .pm button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .pm-name {
   flex: 0 1 auto;
@@ -176,29 +196,30 @@ function openPeer(): void {
   white-space: nowrap;
 }
 .pm-head > .pm-name { font-weight: var(--weight-medium); }
+.is-box > .pm-head > .pm-name { max-width: none; }
 button.pm-name:hover, .pm-label:not(:disabled):hover { text-decoration: underline; text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
 .pm-state { flex: none; margin-left: -3px; color: var(--color-text-muted); }
 .pm-text { flex: 1; min-width: 0; overflow: hidden; color: var(--color-text-muted); text-overflow: ellipsis; white-space: nowrap; }
 .pm-time { display: none; flex: none; color: var(--color-text-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-.pm:is(.is-open, .is-report, :hover) > .pm-head > .pm-time { display: block; }
+.pm:is(.is-open, .is-box, :hover) > .pm-head > .pm-time { display: block; }
 .pm .pm-toggle { flex: none; display: flex; color: var(--color-text-faint); border-radius: var(--radius-xs); }
 .pm-toggle :deep(svg) { width: 12px; height: 12px; }
 .is-open > .pm-head > .pm-toggle { transform: rotate(90deg); }
-.pm-body, .pm .pm-more { grid-column: 2; }
+.pm-body, .pm .pm-more { margin-left: var(--pm-indent); }
 .pm-body { min-width: 0; padding-bottom: 2px; overflow-wrap: anywhere; }
+.is-box > .pm-body { padding-bottom: 12px; }
 .pm-body :deep(.md .node-slot.node-slot) { padding-top: 8px; }
 .pm-body :deep(.md .node-slot.node-slot:first-of-type) { padding-top: 0; }
 .pm-body :deep(p) { line-height: 22px; }
-.pm-report-body { padding: 0; }
-.pm-report-body.is-cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; max-height: 66px; overflow: hidden; }
+.is-box > .pm-report-body.is-cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; max-height: 66px; margin-bottom: 12px; padding: 0; overflow: hidden; }
 .pm-report-body.is-cut :deep(:is(.md, .markdown-renderer, .node-slot, .node-content, p)) { display: inline; }
 .pm-report-body.is-cut :deep(.node-slot + .node-slot)::before { content: " "; }
-.pm .pm-more { justify-self: start; color: var(--color-text-muted); font-size: var(--text-sm); }
+.pm .pm-more { display: block; margin-top: -8px; padding-bottom: 10px; color: var(--color-text-muted); font-size: var(--text-sm); }
 .pm .pm-more:hover { color: var(--color-text); }
 .pm-sub { padding: 2px 0; }
 .pm-sub.is-marked { margin: 0 -6px; padding: 2px 6px; border-radius: var(--radius-sm); }
 .pm-sub > .pm-head > .pm-name { font-weight: 450; }
-.pm-sub-body { padding-bottom: 6px; }
+.pm-sub-body { padding: 2px 0 6px 24px; }
 .pm-queue { flex: none; display: inline-flex; gap: 10px; color: var(--color-text-muted); font-size: var(--text-sm); }
 .pm-now { display: none; }
 :is(.pm, .pm-forwarded):is(:hover, :focus-within) .pm-now { display: inline; }
@@ -209,7 +230,7 @@ button.pm-name:hover, .pm-label:not(:disabled):hover { text-decoration: underlin
   .pm-now::before { content: ''; position: absolute; inset: -11px; }
 }
 .pm-queue .pm-now:hover { text-decoration: underline; text-underline-offset: 3px; }
-.pm-names { display: grid; grid-template-columns: minmax(0, 1fr) auto; margin-top: 8px; line-height: 26px; }
+.pm-names { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-2); margin-top: 8px; line-height: 26px; }
 .pm-names > .pm-name { justify-self: start; max-width: 100%; }
 .pm-forwarded { display: flex; flex-direction: column; align-items: flex-end; max-width: min(568px, 88%); margin-left: auto; color: var(--color-text); font-size: var(--text-base); line-height: var(--leading-normal); }
 .pm-label { margin-bottom: 5px; padding: 0; border: 0; background: none; color: var(--color-text-muted); font: inherit; font-size: var(--text-sm); line-height: 20px; cursor: pointer; }

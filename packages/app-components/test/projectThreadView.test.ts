@@ -53,6 +53,7 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import ProjectChatNotices from '../src/projects/ProjectChatNotices.vue';
 import ProjectThreadsPane from '../src/projects/ProjectThreadsPane.vue';
 import ThreadView from '../src/projects/ThreadView.vue';
+import { useCoordinatorSwitches } from '../src/projects/modelSwitches';
 import { threadDeletionRequest } from '../src/projects/threadDeletion';
 import { threadTurns } from './fixtures/projectTurns';
 
@@ -224,7 +225,7 @@ describe('thread view', () => {
     expect(host.querySelectorAll('[data-kind="model"]')).toHaveLength(1);
     line.querySelector<HTMLElement>('.act-toggle')!.click();
     await nextTick();
-    expect(words(line.querySelector('.act-body'))).toBe('This thread stays with deepseek-v4.1-flash, and new threads start with the first model of the role again.');
+    expect(words(line.querySelector('.act-body'))).toBe('The next turn starts with the first model of the list that can be used again.');
   });
 
   it('says when the model that ran out is back', async () => {
@@ -236,7 +237,26 @@ describe('thread view', () => {
     const line = host.querySelector<HTMLElement>('[data-kind="model"]')!;
     line.querySelector<HTMLElement>('.act-toggle')!.click();
     await nextTick();
-    expect(words(line.querySelector('.act-body'))).toMatch(/^kimi-k2\.5 is back at 23:58\. This thread stays with flash/);
+    expect(words(line.querySelector('.act-body'))).toMatch(/^kimi-k2\.5 is back at 23:58\. The next turn starts/);
+  });
+
+  it('says in one plain line that the preferred model is used again', () => {
+    const turns = threadTurns();
+    const at = turns.at(-1)!.createdAt ?? '2026-12-24T10:00:00.000Z';
+    const { host } = view(threadOf('tests', { modelSwitches: [{ from: 'flash', to: 'kimi-k2.5', reason: 'restored', at }] }), { turns });
+    const line = host.querySelector<HTMLElement>('[data-kind="model"]')!;
+    expect(words(line)).toBe('Back to kimi-k2.5');
+    expect(line.querySelector('button')).toBeNull();
+  });
+
+  it('waits for the network by itself, and tries again when asked', async () => {
+    const retry = vi.spyOn(projectsStore(), 'retryThread').mockResolvedValue(threadOf('tests'));
+    const { host } = view(threadOf('tests', { status: 'queued', waitReason: { kind: 'offline' } }));
+    const notice = host.querySelector('.thread-notice')!;
+    expect([...notice.querySelectorAll('b, p, button')].map(words)).toEqual(['Waiting for the network', 'Goes on by itself.', 'Retry now']);
+    notice.querySelector<HTMLElement>('button')!.click();
+    await nextTick();
+    expect(retry).toHaveBeenCalledWith(sessionId, 'tests');
   });
 
   it('shows the mode that applies, and sends a choice of its own', () => {
@@ -393,6 +413,43 @@ describe('notices in the project chat', () => {
     await nextTick();
     expect(run).toHaveBeenCalledWith(sessionId, undefined);
     expect(free).toHaveBeenCalledOnce();
+  });
+});
+
+describe('the coordinator without a model it can use', () => {
+  const store = projectsStore();
+  const project = (summary: object): void => {
+    sessionsStore().sessions = [{ id: sessionId, projectId: fixture.detail.id, cwd: '/work' }] as never;
+    store.setSessionThreads(sessionId, []);
+    store.projects = [{ id: fixture.detail.id, coordinatorSessionId: sessionId, ...summary }] as never;
+  };
+
+  it('waits for the network by itself, and tries again when asked', async () => {
+    const retry = vi.spyOn(store, 'retryCoordinator').mockResolvedValue();
+    project({ waitReason: { kind: 'offline' } });
+    const { host } = mount(ProjectChatNotices, { sessionId });
+    expect([...host.querySelectorAll('b, p, button')].map(words)).toEqual(['Waiting for the network', 'Goes on by itself.', 'Retry now']);
+    host.querySelector<HTMLElement>('.thread-notice button')!.click();
+    await nextTick();
+    expect(retry).toHaveBeenCalledWith(fixture.detail.id);
+    project({});
+    await nextTick();
+    expect(host.querySelector('.thread-notice')).toBeNull();
+  });
+
+  it('has its own switches of model beside the turns of the project chat, and no other session has them', () => {
+    const turns = threadTurns();
+    const at = turns[0]!.createdAt!;
+    project({ modelSwitches: [{ from: 'a', to: 'b', reason: 'failed', at }] });
+    const switches = (id: string) => [...useCoordinatorSwitches({ sessionId: () => id, turns: () => turns, hasEarlierTurns: () => false }).value.keys()];
+    expect(switches(sessionId)).toHaveLength(1);
+    expect(switches('another')).toEqual([]);
+  });
+
+  it('says when its usage limit resets', () => {
+    project({ continueAfterLimitReset: false, waitReason: { kind: 'usage_limit', resumeAt: new Date(new Date().setHours(23, 58, 0, 0)).toISOString() } });
+    const { host } = mount(ProjectChatNotices, { sessionId });
+    expect([...host.querySelectorAll('b, p, button')].map(words)).toEqual(['Usage limit reached', 'Continues 23:58', 'Try again']);
   });
 });
 

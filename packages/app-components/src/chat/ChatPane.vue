@@ -40,6 +40,7 @@ import LiveCompactionRow from './LiveCompactionRow.vue';
 import CronNotice from './CronNotice.vue';
 import GoalNotice from './GoalNotice.vue';
 import { projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
+import PeerIcon from './PeerIcon.vue';
 import ProjectLine from './ProjectLine.vue';
 import ProjectMessageTurn from './ProjectMessageTurn.vue';
 import { ProjectChatContextKey, createProjectChatContext } from './projectChatContext';
@@ -1604,6 +1605,7 @@ function estimateTurnHeight(turn: ChatTurn): number {
     const attachments = (turn.attachments?.length ?? 0) + (turn.inlineAttachments?.length ?? 0);
     return estimateUserTurnHeight(userTextContent(turn), attachments, expandedUserTurns.has(turn.id), USER_TEXT_CLAMP_LINES);
   }
+  if (turn.role === 'project_message' && turn.projectMessage?.forwarded !== true) return projectTranscript.groupOf(turn) === undefined ? 130 : 48;
   if (turn.role !== 'assistant') return 60;
   const fold = assistantFold(turn);
   const folded = !props.inspector && turnFolding.value && fold.folded.length > 0 && turn.id !== streamingTurnId.value;
@@ -1753,7 +1755,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             </div>
           </div>
           <div v-for="receipt in projectTranscript.receipts(turn)" :key="receipt.messageId" class="u-forward" :data-message-id="receipt.messageId" :data-block-key="`message:${receipt.messageId}`">
-            <i18n-t tag="span" keypath="projects.message.forwardedTo" scope="global"><template #name><button type="button" class="u-forward-name" :disabled="!projectChat.linked.value" @click="projectChat.openPeer(receipt.threadId, receipt.messageId)">{{ projectChat.titleOf(receipt.threadId) }}</button></template></i18n-t>
+            <Icon class="u-forward-arrow" name="arrow-right" size="sm" /><PeerIcon :agent="receipt.threadId" />
+            <i18n-t tag="span" class="u-forward-to" keypath="projects.message.forwardedTo" scope="global"><template #name><button type="button" class="u-forward-name" :disabled="!projectChat.linked.value" @click="projectChat.openPeer(receipt.threadId, receipt.messageId)">{{ projectChat.titleOf(receipt.threadId) }}</button></template></i18n-t>
             <span v-if="projectChat.queuedFor(receipt.messageId).length > 0" class="u-forward-queue">{{ t('projects.message.queued') }}<button type="button" class="u-forward-now" @click="projectChat.sendNow(receipt.messageId)">{{ t('projects.message.sendNow') }}</button></span>
           </div>
           <div v-if="turn.createdAt || canEditTurn(turn) || steerReceiptPhase(turn)" class="u-meta">
@@ -1929,7 +1932,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           :interactive="turnFilesInteractive"
         />
         <div v-if="projectTranscript.sentRef(turn)" class="a-sent" :class="{ 'is-marked': highlightMessageId === projectTranscript.sentRef(turn) }" :data-message-id="projectTranscript.sentRef(turn)" :data-block-key="`message:${projectTranscript.sentRef(turn)}`">
-          <i18n-t tag="span" keypath="projects.message.sentTo" scope="global"><template #name><button type="button" class="u-forward-name" :disabled="!projectChat.linked.value" @click="projectChat.openPeer('main', projectTranscript.sentRef(turn))">{{ t('projects.message.coordinator') }}</button></template></i18n-t>
+          <Icon class="u-forward-arrow" name="arrow-right" size="sm" /><PeerIcon agent="main" />
+          <i18n-t tag="span" class="u-forward-to" keypath="projects.message.sentTo" scope="global"><template #name><button type="button" class="u-forward-name" :disabled="!projectChat.linked.value" @click="projectChat.openPeer('main', projectTranscript.sentRef(turn))">{{ t('projects.message.coordinator') }}</button></template></i18n-t>
         </div>
         <div v-if="!inspector && !projectTranscript.onlyLines(turn) && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && turn.daemonTurnContinuation !== 'turn' && (props.turns[ti + 1]?.steered !== true || forkEntryAvailable(turn)) && (assistantRunHasOutput(ti) || forkEntryAvailable(turn)) && (assistantRunFinalText(ti).trim().length > 0 || turnTimeLabel(turn) || forkEntryAvailable(turn))" class="a-msg-ft" data-block-key="footer">
           <div class="a-msg-meta">
@@ -3216,19 +3220,22 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .u-forward {
   align-self: flex-end;
   display: flex;
-  gap: 12px;
+  align-items: center;
+  gap: 6px;
   max-width: 78%;
   margin-top: 5px;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
   line-height: 20px;
 }
-.u-forward > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.u-forward-arrow { flex: none; }
+.u-forward-to { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .u-forward-name, .u-forward-now { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
 .u-forward-name { color: var(--color-text); }
 .u-forward-name:disabled { cursor: default; }
 .u-forward-name:not(:disabled):hover { text-decoration: underline; text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
 .u-forward-queue { flex: none; display: inline-flex; gap: 10px; }
+.u-forward-to + .u-forward-queue { margin-left: 6px; }
 .u-forward-now { display: none; color: var(--color-link); }
 .u-turn:is(:hover, :focus-within) .u-forward-now { display: inline; }
 @media (hover: none) {
@@ -3237,7 +3244,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 .u-forward-now:hover { text-decoration: underline; text-underline-offset: 3px; }
 .u-forward-name:focus-visible, .u-forward-now:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; border-radius: var(--radius-xs); }
-.a-sent { width: fit-content; margin: 2px -8px 0; padding: 4px 8px; border-radius: var(--radius-md); color: var(--color-text-muted); font-size: var(--text-sm); line-height: 20px; transition: background-color .5s; }
+.a-sent { display: flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%; margin: 2px -8px 0; padding: 4px 8px; border-radius: var(--radius-md); color: var(--color-text-muted); font-size: var(--text-sm); line-height: 20px; transition: background-color .5s; }
 .a-sent.is-marked { background: var(--color-accent-soft); }
 .a-msg.is-marked { border-radius: var(--radius-md); background: var(--color-accent-soft); }
 .q-stack--project { gap: 14px; }

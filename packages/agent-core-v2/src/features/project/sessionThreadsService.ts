@@ -946,6 +946,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     return this.requireThread(threadId);
   }
 
+  retryCoordinator(): boolean {
+    return false;
+  }
+
   async setBrowserState(
     threadId: string,
     state: ProjectThreadRecord['browser'] | undefined,

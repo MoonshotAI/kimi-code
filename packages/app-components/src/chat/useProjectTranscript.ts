@@ -18,10 +18,15 @@ export interface ForwardReceipt {
   messageId: string;
 }
 
-type Edge = 'line' | 'text' | 'none';
+type Edge = 'box' | 'line' | 'text' | 'none';
 
 function toolsOf(turn: ChatTurn): readonly ToolCall[] {
   return turn.tools ?? turn.blocks?.flatMap((block) => (block.kind === 'tool' ? [block.tool] : [])) ?? [];
+}
+
+function isBoxed(turn: ChatTurn): boolean {
+  const outcome = projectMessageReportOf(turn)?.report.outcome;
+  return outcome === undefined || outcome === 'completed' || outcome === 'blocked';
 }
 
 function isForward(tool: ToolCall): boolean {
@@ -153,7 +158,7 @@ export function useProjectTranscript(options: {
 
   function linesOf(turn: ChatTurn): { top: Edge; bottom: Edge; any: boolean; only: boolean } {
     if (turn.role === 'project_message') {
-      const edge = turn.projectMessage?.forwarded === true ? 'text' : 'line';
+      const edge = turn.projectMessage?.forwarded === true ? 'text' : isBoxed(turn) ? 'box' : 'line';
       return { top: edge, bottom: edge, any: true, only: true };
     }
     if (turn.role !== 'assistant') return { top: 'none', bottom: 'none', any: false, only: false };
@@ -178,11 +183,12 @@ export function useProjectTranscript(options: {
     if (previous === undefined) return undefined;
     const top = linesOf(turn).top;
     const bottom = linesOf(previous).bottom;
-    if (top !== 'line' && bottom !== 'line') return undefined;
-    if (top === 'line' && bottom === 'line') return { paddingTop: '2px' };
-    if (top === 'line' && previous.role === 'user') return { paddingTop: '12px' };
+    const apart = (edge: Edge): boolean => edge === 'line' || edge === 'box';
+    if (!apart(top) && !apart(bottom)) return undefined;
+    if (apart(top) && apart(bottom)) return { paddingTop: top === 'box' || bottom === 'box' ? '8px' : '2px' };
+    if (apart(top) && previous.role === 'user') return { paddingTop: '12px' };
     if (turn.role === 'user') return { paddingTop: '18px' };
-    return { paddingTop: turn.role === 'assistant' && top === 'text' ? '4px' : '14px' };
+    return { paddingTop: turn.role === 'assistant' && top === 'text' && bottom === 'line' ? '4px' : '14px' };
   }
 
   function resolve(reference: string): { turnId: string; messageId: string } | undefined {

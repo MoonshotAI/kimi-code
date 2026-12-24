@@ -44,6 +44,8 @@ export * from './projects/roleIcons';
 export { default as ProjectThreadsPane } from './projects/ProjectThreadsPane.vue';
 export { default as ProjectThreadHost } from './projects/ProjectThreadHost.vue';
 export { default as ProjectChatNotices } from './projects/ProjectChatNotices.vue';
+export { default as ModelSwitchLine } from './projects/ModelSwitchLine.vue';
+export { useCoordinatorSwitches } from './projects/modelSwitches';
 export { default as ThreadList } from './projects/ThreadList.vue';
 export { default as ThreadMark } from './projects/ThreadMark.vue';
 export { default as ThreadNotice } from './projects/ThreadNotice.vue';

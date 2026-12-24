@@ -6,6 +6,7 @@ import {
   type AppProjectFileSearchHit,
   type AppProjectFolderEntry,
   type AppProjectRole,
+  type AppProjectRoleModel,
   type AppProjectSummary,
   type AppProjectThread,
   type AppProjectWorktree,
@@ -13,6 +14,7 @@ import {
   type AppWorktreeLossCheck,
   type KimiWebApi,
   type PutProjectRoleInput,
+  type UpdateProjectInput,
 } from '@moonshot-ai/app-core/api';
 import { projectThreadCountsOf } from '../lib/projectThreads';
 import {
@@ -38,6 +40,14 @@ export interface FakeProjects {
   emit(event: AppEvent): void;
   setThread(sessionId: string, threadId: string, patch: Partial<AppProjectThread>): AppProjectThread;
 }
+
+type ProjectModelField =
+  | 'coordinatorModels'
+  | 'coordinatorModel'
+  | 'coordinatorThinking'
+  | 'defaultThreadModels'
+  | 'defaultThreadModel'
+  | 'defaultThreadThinking';
 
 export interface FakeProjectsOptions {
   now?: () => string;
@@ -65,22 +75,56 @@ function baseName(path: string): string {
   return path.split('/').findLast(Boolean) ?? path;
 }
 
+interface SavedModels {
+  models: AppProjectRoleModel[];
+  model?: string;
+  thinking?: string;
+}
+
+function savedModels(
+  before: SavedModels,
+  { models, model, thinking }: { models?: AppProjectRoleModel[]; model?: string | null; thinking?: string | null },
+): SavedModels {
+  let next = models ?? before.models;
+  let level = models === undefined ? before.thinking : undefined;
+  if (models === undefined && (model !== undefined || thinking !== undefined)) {
+    const id = model === undefined ? before.model : model;
+    level = (thinking === undefined ? before.thinking : thinking) || undefined;
+    next = !id ? [] : [{ model: id, ...(level === undefined ? {} : { from: level, to: level }) }];
+  }
+  return { models: next, model: next[0]?.model, thinking: next.length === 0 ? level : (next[0]?.to ?? next[0]?.from) };
+}
+
 function savedRole(
   before: Pick<AppProjectRole, 'models' | 'model' | 'thinking'>,
   { models, model, thinking, access, ...fields }: PutProjectRoleInput,
 ): Partial<AppProjectRole> & Pick<AppProjectRole, 'models'> {
-  let next = models ?? before.models;
-  if (models === undefined && (model !== undefined || thinking !== undefined)) {
-    const id = model ?? before.model;
-    const level = (thinking ?? before.thinking) || undefined;
-    next = id === undefined || id === '' ? [] : [{ model: id, ...(level === undefined ? {} : { from: level, to: level }) }];
-  }
   return {
     ...fields,
-    models: next,
-    model: next[0]?.model,
-    thinking: next[0]?.to ?? next[0]?.from,
+    ...savedModels(before, { models, model, thinking }),
     ...(access === undefined ? {} : { access: access ?? undefined }),
+  };
+}
+
+function savedProjectModels(
+  before: Pick<AppProjectSummary, ProjectModelField>,
+  input: Pick<UpdateProjectInput, ProjectModelField>,
+): Pick<AppProjectSummary, ProjectModelField> {
+  const coordinator = savedModels(
+    { models: before.coordinatorModels, model: before.coordinatorModel, thinking: before.coordinatorThinking },
+    { models: input.coordinatorModels, model: input.coordinatorModel, thinking: input.coordinatorThinking },
+  );
+  const threads = savedModels(
+    { models: before.defaultThreadModels, model: before.defaultThreadModel, thinking: before.defaultThreadThinking },
+    { models: input.defaultThreadModels, model: input.defaultThreadModel, thinking: input.defaultThreadThinking },
+  );
+  return {
+    coordinatorModels: coordinator.models,
+    coordinatorModel: coordinator.model,
+    coordinatorThinking: coordinator.thinking,
+    defaultThreadModels: threads.models,
+    defaultThreadModel: threads.model,
+    defaultThreadThinking: threads.thinking,
   };
 }
 
@@ -258,10 +302,7 @@ export function createFakeProjects(
         description: input.description ?? '',
         instructions: input.instructions ?? '',
         workspacePath: input.workspacePath ?? `/home/user/Developer/${slug(input.name)}`,
-        coordinatorModel: input.coordinatorModel,
-        coordinatorThinking: input.coordinatorThinking,
-        defaultThreadModel: input.defaultThreadModel,
-        defaultThreadThinking: input.defaultThreadThinking,
+        ...savedProjectModels({ coordinatorModels: [], defaultThreadModels: [] }, input),
         maxConcurrentThreads: input.maxConcurrentThreads,
         coordinatorSessionId: undefined,
         createdAt: now(),
@@ -274,7 +315,7 @@ export function createFakeProjects(
     updateProject: async (projectId, input) => {
       const fixture = find(projectId);
       const { archived, worktree, ...rest } = input;
-      Object.assign(fixture.detail, withoutNulls(rest));
+      Object.assign(fixture.detail, withoutNulls(rest), savedProjectModels(fixture.detail, input));
       if (archived !== undefined) fixture.detail.archivedAt = archived ? now() : undefined;
       if (worktree !== undefined) {
         fixture.worktrees.settings = { ...fixture.worktrees.settings, ...worktree };
@@ -596,6 +637,10 @@ export function createFakeProjects(
       const fixture = findSession(sessionId);
       fixture.pendingMessages = fixture.pendingMessages.filter((message) => message.id !== messageId);
       threadsChanged(fixture);
+    },
+    retryCoordinator: async (projectId) => {
+      find(projectId).detail.waitReason = undefined;
+      changed(projectId, 'threads');
     },
     getProjectUsage: async (projectId) => {
       const fixture = find(projectId);

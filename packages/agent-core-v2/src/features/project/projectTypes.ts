@@ -209,8 +209,14 @@ export interface KimiProjectMeta {
   readonly workspaceId?: string;
   readonly workspacePath?: string;
   readonly coordinatorSessionId?: string;
+  /** Tried in order, like those of a role; empty means the app's default model. */
+  readonly coordinatorModels: readonly ProjectRoleModel[];
+  /** The first entry of `coordinatorModels`. */
   readonly coordinatorModel?: string;
+  /** The highest level of that entry, or a level without a model. */
   readonly coordinatorThinking?: string;
+  /** For threads whose role lists no models; empty means those of the coordinator. */
+  readonly defaultThreadModels: readonly ProjectRoleModel[];
   readonly defaultThreadModel?: string;
   readonly defaultThreadThinking?: string;
   readonly maxConcurrentThreads?: number;
@@ -300,7 +306,9 @@ export type ThreadWaitReason =
   | { readonly kind: 'slot' }
   | { readonly kind: 'disk'; readonly neededBytes?: number }
   | { readonly kind: 'usage_limit'; readonly resumeAt?: number }
-  | { readonly kind: 'worktree'; readonly step: 'creating' | 'setup' };
+  | { readonly kind: 'worktree'; readonly step: 'creating' | 'setup' }
+  /** No model can be reached. The turn goes on by itself when one can. */
+  | { readonly kind: 'offline'; readonly retryAt?: number };
 
 export interface ThreadTurnEnd {
   readonly outcome: 'completed' | 'failed' | 'stopped' | 'interrupted' | 'blocked';
@@ -378,6 +386,7 @@ export interface ProjectActivity {
   readonly lastActivityAt?: number;
   /** The last finished turn of each thread, newest first, at most 20. */
   readonly recentFinishes: readonly { readonly threadId: string; readonly at: number }[];
+  readonly coordinator?: Pick<CoordinatorRecord, 'modelSwitches' | 'waitReason'>;
 }
 
 export interface ProjectUsage {
@@ -425,11 +434,19 @@ export interface ModelLimit {
   readonly named?: true;
 }
 
-/** A thread went on with the next model of its role. */
+/** A model that was left because it failed. */
+export interface ModelPause {
+  /** Before that it is not tried again on the way back to the top of the list. */
+  readonly until: number;
+  /** How often it failed since it last finished a turn. */
+  readonly failures: number;
+}
+
+/** A thread or the coordinator went on with another model of its list; `restored`: back with an earlier one. */
 export interface ThreadModelSwitch {
   readonly from: string;
   readonly to: string;
-  readonly reason: 'quota' | 'unavailable' | 'failed';
+  readonly reason: 'quota' | 'unavailable' | 'failed' | 'restored';
   readonly at: number;
   /** When the first model may be used again, if its provider said so. */
   readonly resetsAt?: number;
@@ -437,7 +454,32 @@ export interface ThreadModelSwitch {
 
 export type ThreadPermissionMode = 'yolo' | 'auto';
 
-export interface ProjectThreadRecord {
+/** Which model an agent uses and how it got it. */
+export interface ModelUse {
+  readonly model?: string;
+  readonly thinking?: string;
+  /** Newest last, at most 20. */
+  readonly modelSwitches?: readonly ThreadModelSwitch[];
+
+  // The rest is only for the engine and not sent to clients.
+
+  /** The entry of the list that gave the model; null: the model was chosen otherwise. Absent in older files. */
+  readonly roleModel?: string | null;
+  /** The level that was asked for; another model of the list gets it too, if it has it. */
+  readonly requestedThinking?: string;
+  /** By model id. */
+  readonly modelLimits?: Readonly<Record<string, ModelLimit>>;
+  /** By model id: those that were left and when they may be tried again. */
+  readonly modelPauses?: Readonly<Record<string, ModelPause>>;
+}
+
+/** What is stored about the coordinator beside its conversation. */
+export interface CoordinatorRecord extends ModelUse {
+  /** Set while its turn waits for a connection. */
+  readonly waitReason?: ThreadWaitReason;
+}
+
+export interface ProjectThreadRecord extends ModelUse {
   readonly id: string;
   readonly title: string;
   readonly brief: string;
@@ -453,12 +495,8 @@ export interface ProjectThreadRecord {
   readonly lastTurn?: ThreadTurnEnd;
   readonly turnProgress?: readonly TurnProgressItem[];
   readonly wrapUp?: ThreadWrapUp;
-  readonly model?: string;
-  readonly thinking?: string;
   /** The user's own choice; absent while the thread follows the project chat. */
   readonly permissionMode?: ThreadPermissionMode;
-  /** Newest last, at most 20. */
-  readonly modelSwitches?: readonly ThreadModelSwitch[];
   readonly workspace?: ThreadWorkspace;
   readonly readOnlyViolation?: ThreadReadOnlyViolation;
   readonly usage?: ThreadUsage;
@@ -469,12 +507,6 @@ export interface ProjectThreadRecord {
 
   // The rest is only for the engine and not sent to clients.
 
-  /** The entry of the role's list that gave the model; null: the model was chosen otherwise. Absent in older files. */
-  readonly roleModel?: string | null;
-  /** The level that was asked for; another model of the role gets it too, if it has it. */
-  readonly requestedThinking?: string;
-  /** By model id. */
-  readonly modelLimits?: Readonly<Record<string, ModelLimit>>;
   /** While the thread waits for a usage limit: the models that failed in the turn it waits to go on with. */
   readonly failedModels?: readonly string[];
   /** What the role allowed at the last turn; stays when the role is deleted. */
@@ -525,6 +557,7 @@ export interface ThreadsFileV2 {
   version: typeof THREADS_FILE_VERSION;
   threads: ProjectThreadRecord[];
   coordinatorUsage?: ThreadUsage;
+  coordinator?: CoordinatorRecord;
   pendingMessages?: PendingProjectMessage[];
   queuedPrompts?: PersistedQueuedPrompt[];
 }

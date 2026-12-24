@@ -17,6 +17,7 @@ import MemoryEditor from './MemoryEditor.vue';
 import MemorySection from './MemorySection.vue';
 import MoreMenu, { type MoreMenuItem } from './MoreMenu.vue';
 import { reportFailure } from './reportFailure';
+import { firstOf, projectModelChoice } from './roleModels';
 import RoleDialog from './RoleDialog.vue';
 import RoleRow from './RoleRow.vue';
 import { useFileAdding } from './useFileAdding';
@@ -178,45 +179,28 @@ async function deleteRole(role: AppProjectRole | undefined): Promise<void> {
   }
 }
 
+const inherited = computed(() =>
+  firstOf([projectModelChoice(project.value, 'defaultThreadModels'), projectModelChoice(project.value, 'coordinatorModels')], modelsStore().defaultModel));
+
 const note = ref<{ file?: string }>();
 
-const instructions = ref<InstanceType<typeof InstructionsSection> | null>(null);
-const filesSection = ref<InstanceType<typeof FilesSection> | null>(null);
-type Request = { kind: 'files' | 'instructions' | 'new-role' } | { kind: 'edit-role'; roleId: string };
-const asked = ref<Request>();
-
+const roleAsked = ref<string>();
 watch(
-  [asked, project],
-  async () => {
-    const wanted = asked.value;
+  [roleAsked, project],
+  () => {
+    const wanted = roleAsked.value;
     if (wanted === undefined || project.value === undefined) return;
-    asked.value = undefined;
-    if (wanted.kind === 'new-role') return openRole();
-    if (wanted.kind === 'edit-role') {
-      const role = project.value.roles.find((r) => r.id === wanted.roleId);
-      if (role) openRole(role);
-      return;
-    }
-    pane.value.detailsPath = undefined;
-    await nextTick();
-    if (wanted.kind === 'instructions') {
-      scroller.value?.scrollTo?.({ top: 0 });
-      await instructions.value?.edit();
-    } else {
-      setFolded('files', false);
-      (filesSection.value?.$el as HTMLElement | undefined)?.scrollIntoView?.({ block: 'start' });
-    }
+    roleAsked.value = undefined;
+    const role = project.value.roles.find((r) => r.id === wanted);
+    if (role) openRole(role);
   },
   { flush: 'post' },
 );
 
-function focusSection(kind: 'files' | 'instructions' | 'new-role'): void {
-  asked.value = { kind };
-}
 function editRole(roleId: string): void {
-  asked.value = { kind: 'edit-role', roleId };
+  roleAsked.value = roleId;
 }
-defineExpose({ focusSection, editRole });
+defineExpose({ editRole });
 
 const failed = ref(false);
 async function load(): Promise<void> {
@@ -263,14 +247,12 @@ watch(
       />
       <div v-else ref="scroller" class="details-scroll">
         <InstructionsSection
-          ref="instructions"
           :project-id="projectId"
           :instructions="project.instructions"
           :folded="isFolded('instructions')"
           @toggle="setFolded('instructions', !isFolded('instructions'))"
         />
         <FilesSection
-          ref="filesSection"
           kind="files"
           :project-id="projectId"
           :items="added"
@@ -354,8 +336,8 @@ watch(
       :role="editedRole"
       :roles="project?.roles"
       :models="modelsStore().models"
-      :project-model="project?.defaultThreadModel ?? modelsStore().defaultModel ?? undefined"
-      :project-thinking="project?.defaultThreadThinking"
+      :project-model="inherited.model"
+      :project-thinking="inherited.thinking"
       :saving="savingRole"
       :refresh="refreshRoles"
       :load-servers="() => store.projectTools(projectId)"

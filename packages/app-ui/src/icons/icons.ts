@@ -116,6 +116,8 @@ import KimiThinking from '~icons/kimi/thinking';
 import KimiTodo from '~icons/kimi/todo';
 import KimiTranslate from '~icons/kimi/translate';
 import KimiTrash from '~icons/kimi/trash';
+import KimiCoordinator from '~icons/kimi/coordinator';
+import KimiThread from '~icons/kimi/thread';
 import KimiTowerProject from '~icons/kimi/tower-project';
 import KimiTowerProjectSelected from '~icons/kimi/tower-project-selected';
 import KimiUndo from '~icons/kimi/undo';
@@ -378,6 +380,8 @@ import RawKimiThinking from '~icons/kimi/thinking?raw';
 import RawKimiTodo from '~icons/kimi/todo?raw';
 import RawKimiTranslate from '~icons/kimi/translate?raw';
 import RawKimiTrash from '~icons/kimi/trash?raw';
+import RawKimiCoordinator from '~icons/kimi/coordinator?raw';
+import RawKimiThread from '~icons/kimi/thread?raw';
 import RawKimiTowerProject from '~icons/kimi/tower-project?raw';
 import RawKimiTowerProjectSelected from '~icons/kimi/tower-project-selected?raw';
 import RawKimiUndo from '~icons/kimi/undo?raw';
@@ -693,6 +697,8 @@ export type IconName =
   | 'sparkles'
   | 'sparkling'
   | 'tower'
+  | 'coordinator'
+  | 'thread'
   | 'tower-project'
   | 'tower-project-selected'
   | 'gen-title'
@@ -963,6 +969,8 @@ export const ICONS: Record<IconName, IconEntry> = {
   kimi: entry(KimiMark, RawKimiMark),
   sparkles: entry(KimiTask, RawKimiTask),
   tower: entry(TablerTower, RawTablerTower),
+  coordinator: entry(KimiCoordinator, RawKimiCoordinator),
+  thread: entry(KimiThread, RawKimiThread),
   'tower-project': entry(KimiTowerProject, RawKimiTowerProject),
   'tower-project-selected': entry(KimiTowerProjectSelected, RawKimiTowerProjectSelected),
   'gen-title': entry(KimiGenTitle, RawKimiGenTitle),

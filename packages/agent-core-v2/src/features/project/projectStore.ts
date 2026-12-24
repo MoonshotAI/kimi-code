@@ -37,10 +37,12 @@ export interface CreateProjectInput {
   readonly workspaceId?: string;
   readonly workspacePath: string;
   readonly coordinatorSessionId?: string;
+  readonly defaultThreadModels?: readonly ProjectRoleModel[];
   readonly defaultThreadModel?: string;
   readonly defaultThreadThinking?: string;
   readonly maxConcurrentThreads?: number;
   readonly instructions?: string;
+  readonly coordinatorModels?: readonly ProjectRoleModel[];
   readonly coordinatorModel?: string;
   readonly coordinatorThinking?: string;
   readonly locale?: string;
@@ -52,11 +54,15 @@ export interface UpdateProjectInput {
   readonly workspaceId?: string | null;
   readonly workspacePath?: string;
   readonly coordinatorSessionId?: string | null;
+  /** Replaces the whole list; empty clears it. */
+  readonly defaultThreadModels?: readonly ProjectRoleModel[];
+  /** The short form replaces the list by one entry. */
   readonly defaultThreadModel?: string | null;
   readonly defaultThreadThinking?: string | null;
   readonly maxConcurrentThreads?: number | null;
   readonly icon?: ProjectIconId | null;
   readonly color?: ProjectColor | null;
+  readonly coordinatorModels?: readonly ProjectRoleModel[];
   readonly coordinatorModel?: string | null;
   readonly coordinatorThinking?: string | null;
   readonly continueAfterLimitReset?: boolean;

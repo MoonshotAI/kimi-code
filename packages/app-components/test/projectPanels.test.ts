@@ -19,7 +19,6 @@ import { clearProjectDrafts } from '../src/projects/settings/drafts';
 const cleanups: Array<() => void> = [];
 
 interface Exposed {
-  focusSection: (kind: 'files' | 'instructions' | 'new-role') => void;
   editRole: (roleId: string) => void;
 }
 
@@ -251,19 +250,13 @@ describe('project details', () => {
     await vi.waitFor(() => expect(host.querySelector('.dt-row[title="Writer"]')).toBeNull());
   });
 
-  it('opens a section when asked, also before the project has loaded', async () => {
-    const { host, exposed } = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID });
-    exposed.value!.focusSection('instructions');
-    await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('.ins-area')));
-
+  it('opens a role when asked, also before the project has loaded', async () => {
+    const { exposed } = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID });
     const role = atlasProjectFixture().detail.roles[1]!;
     exposed.value!.editRole(role.id);
     await vi.waitFor(() => expect(dialog()?.querySelector<HTMLInputElement>('.role-name-input')?.value).toBe(role.name));
     button(dialog()!, 'Cancel').click();
     await vi.waitFor(() => expect(dialog()).toBeNull());
-
-    exposed.value!.focusSection('new-role');
-    await vi.waitFor(() => expect(dialog()?.textContent).toContain('New role'));
   });
 
   it('edits a memory note and adds one under a free name', async () => {

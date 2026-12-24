@@ -4,7 +4,7 @@ import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
 import { switchesByTurn } from '../src/projects/modelSwitches';
 import { accessKey, withServer, withTool } from '../src/projects/roleAccess';
 import { modelChangeLines, readRoleAccess, readRoleModels } from '../src/projects/roleChanges';
-import { newRoleModel, thinkingLevels } from '../src/projects/roleModels';
+import { firstOf, newRoleModel, projectModelChoice, thinkingLevels } from '../src/projects/roleModels';
 import { quotaEnd } from '../src/projects/useModelAvailability';
 
 const model = (overrides: Partial<AppModel>): AppModel => ({ id: 'm', provider: 'p', model: 'm', maxContextSize: 1, ...overrides });
@@ -21,6 +21,20 @@ describe('role models', () => {
     expect(newRoleModel(model({ capabilities: ['thinking'], supportEfforts: ['low', 'medium', 'high'], defaultEffort: 'medium' }))).toEqual({ model: 'm', from: 'low', to: 'medium' });
     expect(newRoleModel(model({ capabilities: ['thinking'] }))).toEqual({ model: 'm', from: 'off', to: 'on' });
     expect(newRoleModel(model({ capabilities: [] }))).toEqual({ model: 'm' });
+  });
+
+  it('reads the single models of a server that has no lists', () => {
+    const old = { coordinatorModel: 'a', coordinatorThinking: 'high', defaultThreadModel: 'b', defaultThreadThinking: null };
+    expect(projectModelChoice(old, 'coordinatorModels')).toEqual({ entries: [{ model: 'a', from: 'high', to: 'high' }] });
+    expect(projectModelChoice(old, 'defaultThreadModels')).toEqual({ entries: [{ model: 'b' }] });
+    expect(projectModelChoice({ coordinatorThinking: 'low' }, 'coordinatorModels')).toEqual({ entries: [], level: 'low' });
+    expect(projectModelChoice({ ...old, coordinatorModels: [{ model: 'c' }] }, 'coordinatorModels')).toEqual({ entries: [{ model: 'c' }] });
+  });
+
+  it('takes the first list that names a model, then the default model', () => {
+    const threads = { entries: [] };
+    expect(firstOf([threads, { entries: [{ model: 'a', from: 'low', to: 'high' }] }], 'z')).toEqual({ model: 'a', thinking: 'high' });
+    expect(firstOf([threads, { entries: [], level: 'low' }], 'z')).toEqual({ model: 'z', thinking: 'low' });
   });
 
   it('describes a new order, and an emptied list', () => {
