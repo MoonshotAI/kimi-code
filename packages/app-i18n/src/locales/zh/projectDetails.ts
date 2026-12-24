@@ -68,6 +68,7 @@ export default {
     today: '今天',
     file: '文件',
     missingPath: '{path} 不存在。',
+    tooLarge: '“{name}”超过了 {limit}。请在 + 菜单中选择“文件”，按路径添加，这样没有大小限制。',
     accessTitle: '允许这个项目读取吗？',
     accessBody: '{path} 在项目文件夹之外。允许后，协调者和所有线程都可以读取它。',
     accessBodyMany: '这些内容在项目文件夹之外。允许后，协调者和所有线程都可以读取它们。',

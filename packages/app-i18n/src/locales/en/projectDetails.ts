@@ -68,6 +68,7 @@ export default {
     today: 'Today',
     file: 'File',
     missingPath: 'There is nothing at {path}.',
+    tooLarge: '“{name}” is larger than {limit}. Add it by its path instead, with Files in the + menu. That has no limit.',
     accessTitle: 'Let this project read it? | Let this project read them?',
     accessBody: '{path} is outside the project folder. The coordinator and every thread will be able to read it.',
     accessBodyMany: 'These are outside the project folder. The coordinator and every thread will be able to read them.',
