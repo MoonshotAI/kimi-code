@@ -41,7 +41,8 @@ export async function git(
   if (options.signal?.aborted === true) {
     throw new GitError(args, signalReason(options.signal));
   }
-  const program = installedProgram('git', options.env?.['PATH']);
+  // Node cannot start a git.bat, such as the one of depot_tools, without a shell.
+  const program = installedProgram(process.platform === 'win32' ? 'git.exe' : 'git', options.env?.['PATH']);
   if (program === undefined) throw new GitError(args, 'git was not found on PATH');
   return new Promise((resolve, reject) => {
     const child = execFile(
