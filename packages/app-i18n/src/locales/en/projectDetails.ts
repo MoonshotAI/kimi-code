@@ -158,7 +158,6 @@ export default {
     emptyNote: 'Empty',
     title: 'Memory',
     add: 'Add a note',
-    empty: 'Nothing yet. Threads write down what they learn here.',
     newTitle: 'New note',
     name: 'Name',
     namePlaceholder: 'deploy-notes.md',

@@ -393,6 +393,7 @@ describe('memory', () => {
     start();
     await open({ tab: 'memory' });
     expect(textOf(field('[data-note="MEMORY.md"]'))).toContain(msg('projectSettings.memory.emptyNote'));
+    expect(document.body.textContent).not.toContain('Nothing yet');
     field('[data-note="MEMORY.md"]').click();
     await settle(12);
     type(field('textarea'), '# Atlas');
