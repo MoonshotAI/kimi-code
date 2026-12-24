@@ -14,6 +14,7 @@ afterEach(() => {
   app?.unmount();
   app = undefined;
   host?.remove();
+  document.querySelectorAll('.sheet-root').forEach((sheet) => sheet.remove());
   Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: originalUserAgent });
 });
 
