@@ -15,9 +15,15 @@ import { ISessionProjectService } from './projectSession';
 import { IProjectStoreService } from './projectStore';
 import {
   PROJECT_WORKSPACE_EXTRA_DIRS_SOURCE,
+  type KimiProjectMeta,
   type ProjectDirectoryPaths,
   type ProjectSnapshot,
 } from './projectTypes';
+
+interface CoordinatorSetting {
+  readonly model: string | undefined;
+  readonly thinking: string | undefined;
+}
 
 export class SessionProjectService extends Disposable implements ISessionProjectService {
   declare readonly _serviceBrand: undefined;
@@ -32,6 +38,7 @@ export class SessionProjectService extends Disposable implements ISessionProject
   private projectWatcher: IDisposable | undefined;
   private permissionPin: IDisposable | undefined;
   private permissionConstraint: IDisposable | undefined;
+  private coordinatorSetting: CoordinatorSetting | undefined;
 
   constructor(
     @ISessionMetadata private readonly metadata: ISessionMetadata,
@@ -63,6 +70,9 @@ export class SessionProjectService extends Disposable implements ISessionProject
           (event.areas.includes('meta') || event.areas.includes('files'))
         ) {
           void this.refreshExtraDirs(event.projectId);
+        }
+        if (event.projectId === this.activeProjectId && event.areas.includes('meta')) {
+          void this.followCoordinatorModel(event.projectId);
         }
       }),
     );
@@ -117,6 +127,8 @@ export class SessionProjectService extends Disposable implements ISessionProject
     const snapshot = await this.store.getSnapshot(projectId);
     if (snapshot === undefined) return false;
     const welcomeText = buildCoordinatorOpeningMessage(snapshot, opts?.locale);
+    this.coordinatorSetting = coordinatorSettingOf(snapshot.meta);
+    await this.applyCoordinatorSetting(projectId, this.coordinatorSetting);
     await loop.initializeHistory([
       {
         role: 'assistant',
@@ -205,10 +217,46 @@ export class SessionProjectService extends Disposable implements ISessionProject
   private async refreshExtraDirs(projectId: string): Promise<void> {
     const meta = await this.store.get(projectId).catch(() => undefined);
     if (this.activeProjectId !== projectId || this.activePaths === undefined) return;
+    if (meta !== undefined) this.coordinatorSetting ??= coordinatorSettingOf(meta);
     this.applyExtraDirs(projectId, this.activePaths, meta?.authorizedPaths ?? []);
   }
 
+  private async followCoordinatorModel(projectId: string): Promise<void> {
+    const meta = await this.store.get(projectId).catch(() => undefined);
+    if (meta === undefined || this.activeProjectId !== projectId) return;
+    const known = this.coordinatorSetting;
+    this.coordinatorSetting = coordinatorSettingOf(meta);
+    if (known === undefined || meta.coordinatorSessionId !== this.metadataSessionId()) return;
+    await this.applyCoordinatorSetting(projectId, {
+      model: known.model === meta.coordinatorModel ? undefined : meta.coordinatorModel,
+      thinking: known.thinking === meta.coordinatorThinking ? undefined : meta.coordinatorThinking,
+    });
+  }
+
+  private async applyCoordinatorSetting(
+    projectId: string,
+    { model, thinking }: CoordinatorSetting,
+  ): Promise<void> {
+    if (model === undefined && thinking === undefined) return;
+    const loop = this.agentLifecycle.handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService);
+    if (loop === undefined) return;
+    try {
+      if (model !== undefined && loop.data().modelAlias !== model) await loop.setModel(model);
+      if (thinking !== undefined && loop.data().thinkingLevel !== thinking) loop.setThinking(thinking);
+    } catch (error) {
+      this.log.warn('could not apply the coordinator model of the project', {
+        projectId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private metadataSessionId(): string | undefined {
+    return this.states.has(sessionMetadataDataKey) ? this.states.get(sessionMetadataDataKey)?.id : undefined;
+  }
+
   private clearBindings(): void {
+    this.coordinatorSetting = undefined;
     this.projectWatcher?.dispose();
     this.projectWatcher = undefined;
     this.permissionPin?.dispose();
@@ -218,82 +266,30 @@ export class SessionProjectService extends Disposable implements ISessionProject
   }
 }
 
+function coordinatorSettingOf(meta: KimiProjectMeta): CoordinatorSetting {
+  return { model: meta.coordinatorModel, thinking: meta.coordinatorThinking };
+}
+
 export function buildCoordinatorOpeningMessage(
   snapshot: ProjectSnapshot,
   locale?: string,
 ): string {
   const { meta, instructions } = snapshot;
-  const trimmedInstructions = instructions.trim();
-  const hasCjk = /[\u4e00-\u9fff]/.test(`${meta.name} ${meta.description} ${trimmedInstructions}`);
-  const preferZh =
-    locale !== undefined
-      ? locale.toLowerCase().startsWith('zh')
-      : hasCjk;
-  const workspaceLabel = meta.workspacePath ? basename(meta.workspacePath) || meta.workspacePath : undefined;
-
-  if (preferZh) {
-    const lines: string[] = [
-      `欢迎来到项目 **${meta.name}**。我是你的项目协调者（Coordinator），已关联${workspaceLabel ? `工作区 \`${workspaceLabel}\`` : '当前工作区'}并准备好为你统筹多任务进展。`,
-    ];
-    if (meta.description.trim().length > 0) {
-      lines.push('', `> **项目目标**：${meta.description.trim()}`);
-    }
-    if (trimmedInstructions.length > 0) {
-      const preview = summarizeFirstLines(trimmedInstructions, 120);
-      lines.push(
-        '',
-        `我已加载你在项目面板中配置的**指令**（${preview}），它会自动同步给我与所有子线程（Thread）。`,
-      );
-    } else {
-      lines.push(
-        '',
-        '你随时可以在右侧**项目面板**中补充**指令**，或将任意本地文件、链接与文本拖入**项目上下文**列表供全局共享。',
-      );
-    }
-    lines.push(
-      '',
-      '在这里我们可以这样高效协作：',
-      '- **明确方向与拆解方案**：直接告诉我你的目标，我会为你梳理计划，并按需创建并行的 **Thread** 分别推进调研、编码或验证；',
-      '- **定向沟通与原样转发**：你可以用 `@` 指定某个 Thread，我会把关键上下文同步过去，或在合适时将你的消息原样转发给对应 Thread；',
-      '- **沉淀角色与共享上下文**：需要专属分工时，点击右侧「添加角色」与我对话定制提示词、场景与偏好模型。',
-      '',
-      '你想先从哪件事开始推进？',
-    );
-    return lines.join('\n');
-  }
-
-  const lines: string[] = [
-    `Welcome to **${meta.name}**. I'm your Project Coordinator${workspaceLabel ? `, linked to workspace \`${workspaceLabel}\`` : ''} and ready to help you plan and orchestrate parallel work.`,
-  ];
-  if (meta.description.trim().length > 0) {
-    lines.push('', `> **Project focus**: ${meta.description.trim()}`);
-  }
-  if (trimmedInstructions.length > 0) {
-    const preview = summarizeFirstLines(trimmedInstructions, 140);
-    lines.push(
-      '',
-      `Your **Instructions** are active (${preview}) and shared automatically across this chat and every Thread.`,
-    );
-  } else {
-    lines.push(
-      '',
-      'You can add **Instructions** or drag files, links, and text snippets into **Project context** in the right-hand panel at any time.',
-    );
-  }
-  lines.push(
-    '',
-    'Here is how we can work together:',
-    '- **Plan & delegate**: Share your objective and I will break it down or spin up dedicated **Threads** for coding, research, and verification;',
-    '- **Direct routing**: Mention `@thread` when addressing a specific worker—I can forward your message verbatim or coordinate across threads;',
-    '- **Custom roles & context**: Pin shared references in Project context, or click **Add role** to design specialized thread presets together.',
-    '',
-    'What would you like to tackle first?',
-  );
-  return lines.join('\n');
-}
-
-function summarizeFirstLines(text: string, maxChars: number): string {
-  const flat = text.replace(/\s+/g, ' ').trim();
-  if (flat.length <= maxChars) return `“${flat}”`;
-  return `“${flat.slice(0, maxChars - 1)}…”`;
+  const chinese =
+    locale === undefined
+      ? /[\u4E00-\u9FFF]/.test(`${meta.name} ${meta.description} ${instructions}`)
+      : locale.toLowerCase().startsWith('zh');
+  const folder = meta.workspacePath ? basename(meta.workspacePath) || meta.workspacePath : undefined;
+  const paragraphs = chinese
+    ? [
+        `欢迎来到 **${meta.name}**。我是这个项目的协调者${folder === undefined ? '' : `，在 \`${folder}\` 里工作`}。`,
+        '告诉我你想完成什么。我会把工作拆成多个并行的线程。线程会在旁边打开，你也可以在这里输入 @ 和线程名称直接给它发消息。你添加的文件和指令会共享给所有线程。',
+        '我们先从哪里开始？',
+      ]
+    : [
+        `Welcome to **${meta.name}**. I'm the coordinator of this project${folder === undefined ? '' : `, and I work in \`${folder}\``}.`,
+        "Tell me what you want done. I'll split the work into threads that run in parallel. They open at the side, and you can write to one from here by typing @ and its name. Files and instructions you add are shared with every thread.",
+        'What should we work on first?',
+      ];
+  return paragraphs.join('\n\n');
 }

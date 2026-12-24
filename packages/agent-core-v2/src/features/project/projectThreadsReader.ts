@@ -1,0 +1,205 @@
+import { readdir, readFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'pathe';
+
+import { kebab } from './projectRoles';
+import {
+  type ProjectThreadCounts,
+  type ProjectThreadRecord,
+  type ProjectThreadStatus,
+  type ProjectUsage,
+  THREADS_FILE_VERSION,
+  type ThreadsFileV2,
+  type ThreadUsage,
+} from './projectTypes';
+
+const THREADS_FILE = 'threads.json';
+const SESSION_META_FILE = 'state.json';
+const READ_BATCH = 32;
+
+const EMPTY_USAGE: ThreadUsage = {
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheCreation: 0,
+  turns: 0,
+  updatedAt: 0,
+};
+
+interface SessionThreads {
+  readonly sessionId: string;
+  readonly threads: readonly ProjectThreadRecord[];
+  readonly coordinatorUsage?: ThreadUsage;
+}
+
+export class ProjectThreadsReader {
+  private readonly sessionDirs = new Map<string, string>();
+
+  constructor(
+    private readonly sessionsDir: string,
+    private readonly startedAt: number,
+  ) {}
+
+  async counts(sessionId: string | undefined): Promise<ProjectThreadCounts> {
+    const counts = { waitingOnYou: 0, working: 0, queued: 0, idle: 0, done: 0, failed: 0 };
+    const session = sessionId === undefined ? undefined : await this.readSession(sessionId);
+    for (const thread of session?.threads ?? []) counts[countOf(thread.status)] += 1;
+    return counts;
+  }
+
+  async usage(
+    projectId: string,
+    coordinatorSessionId: string | undefined,
+    filesMade: number,
+  ): Promise<ProjectUsage> {
+    const sessions = await this.sessionsOf(projectId, coordinatorSessionId);
+    const threads = sessions.flatMap((session) =>
+      session.threads.map((thread) => ({
+        sessionId: session.sessionId,
+        threadId: thread.id,
+        title: thread.title,
+        ...(thread.role === undefined ? {} : { role: thread.role }),
+        status: thread.status,
+        usage: usageOf(thread.usage),
+      })),
+    );
+    const coordinator = sum(sessions.map((session) => usageOf(session.coordinatorUsage)));
+    const byRole = new Map<string | null, ThreadUsage[]>();
+    for (const thread of threads) {
+      const role = thread.role ?? null;
+      byRole.set(role, [...(byRole.get(role) ?? []), thread.usage]);
+    }
+    return {
+      threadsDone: threads.filter((thread) => thread.status === 'done').length,
+      filesMade,
+      total: sum([coordinator, ...threads.map((thread) => thread.usage)]),
+      coordinator,
+      threads,
+      roles: [...byRole].map(([role, usages]) => ({
+        role,
+        threads: usages.length,
+        usage: sum(usages),
+      })),
+    };
+  }
+
+  private async sessionsOf(
+    projectId: string,
+    coordinatorSessionId: string | undefined,
+  ): Promise<readonly SessionThreads[]> {
+    const files: string[] = [];
+    for (const workspace of await directoryNames(this.sessionsDir)) {
+      const dir = join(this.sessionsDir, workspace);
+      for (const session of await directoryNames(dir)) files.push(join(dir, session, THREADS_FILE));
+    }
+    const found: SessionThreads[] = [];
+    for (let index = 0; index < files.length; index += READ_BATCH) {
+      const batch = await Promise.all(
+        files.slice(index, index + READ_BATCH).map(async (file) => {
+          const session = await this.readThreads(file);
+          if (session === undefined) return undefined;
+          if (session.sessionId === coordinatorSessionId) return session;
+          const meta = await readJson(join(dirname(file), SESSION_META_FILE));
+          return meta?.['kimiProjectId'] === projectId ? session : undefined;
+        }),
+      );
+      found.push(...batch.filter((session) => session !== undefined));
+    }
+    return found;
+  }
+
+  private async readSession(sessionId: string): Promise<SessionThreads | undefined> {
+    const known = this.sessionDirs.get(sessionId);
+    if (known !== undefined) {
+      const session = await this.readThreads(join(known, THREADS_FILE));
+      if (session !== undefined) return session;
+    }
+    for (const workspace of await directoryNames(this.sessionsDir)) {
+      const dir = join(this.sessionsDir, workspace, sessionId);
+      const session = await this.readThreads(join(dir, THREADS_FILE));
+      if (session === undefined) continue;
+      this.sessionDirs.set(sessionId, dir);
+      return session;
+    }
+    return undefined;
+  }
+
+  private async readThreads(file: string): Promise<SessionThreads | undefined> {
+    const parsed = (await readJson(file)) as Partial<ThreadsFileV2> | undefined;
+    if (parsed === undefined || !Array.isArray(parsed.threads)) return undefined;
+    const roleIsName = (parsed.version ?? 1) < THREADS_FILE_VERSION;
+    const threads = (parsed.threads as Partial<ProjectThreadRecord>[])
+      .filter((thread) => typeof thread?.id === 'string' && typeof thread.title === 'string')
+      .map((thread) => {
+        const record = thread as ProjectThreadRecord;
+        return {
+          ...record,
+          ...(roleIsName && record.role !== undefined ? { role: kebab(record.role) || record.role } : {}),
+          status: this.currentStatus(record),
+        };
+      });
+    return {
+      sessionId: basename(dirname(file)),
+      threads,
+      ...(parsed.coordinatorUsage === undefined ? {} : { coordinatorUsage: parsed.coordinatorUsage }),
+    };
+  }
+
+  private currentStatus(thread: ProjectThreadRecord): ProjectThreadStatus {
+    const leftByAnEarlierRun = thread.status === 'working' && thread.updatedAt < this.startedAt;
+    return leftByAnEarlierRun ? 'interrupted' : thread.status;
+  }
+}
+
+function countOf(status: ProjectThreadStatus): keyof ProjectThreadCounts {
+  switch (status) {
+    case 'waiting_on_you':
+      return 'waitingOnYou';
+    case 'failed':
+    case 'stopped':
+    case 'interrupted':
+      return 'failed';
+    case 'working':
+    case 'queued':
+    case 'done':
+    case 'idle':
+      return status;
+    default:
+      return 'idle';
+  }
+}
+
+function usageOf(usage: Partial<ThreadUsage> | undefined): ThreadUsage {
+  return { ...EMPTY_USAGE, ...usage };
+}
+
+function sum(usages: readonly ThreadUsage[]): ThreadUsage {
+  return usages.reduce(
+    (total, usage) => ({
+      input: total.input + usage.input,
+      output: total.output + usage.output,
+      cacheRead: total.cacheRead + usage.cacheRead,
+      cacheCreation: total.cacheCreation + usage.cacheCreation,
+      turns: total.turns + usage.turns,
+      updatedAt: Math.max(total.updatedAt, usage.updatedAt),
+    }),
+    EMPTY_USAGE,
+  );
+}
+
+async function directoryNames(dir: string): Promise<readonly string[]> {
+  try {
+    const entries = await readdir(dir, { withFileTypes: true });
+    return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+  } catch {
+    return [];
+  }
+}
+
+async function readJson(file: string): Promise<Record<string, unknown> | undefined> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(file, 'utf8'));
+    return parsed !== null && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
