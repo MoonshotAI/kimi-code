@@ -118,6 +118,7 @@ export interface AgentFacade {
   getTaskOutput(input: { taskId: string; tail?: number }): Promise<string>;
   getMcpServers(): Promise<readonly McpServerEntry[]>;
   compact(input?: { promptId?: string; instruction?: string }): Promise<AgentCompactResult>;
+  compactionSettled(): Promise<void>;
 }
 
 export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFacade {
@@ -216,5 +217,7 @@ export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFac
       call(scope, 'agentFullCompactionService', 'submitManual', [
         { promptId: input?.promptId, instruction: input?.instruction },
       ]) as Promise<AgentCompactResult>,
+    compactionSettled: () =>
+      call(scope, 'agentFullCompactionService', 'settled', []) as Promise<void>,
   };
 }

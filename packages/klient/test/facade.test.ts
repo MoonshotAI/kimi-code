@@ -650,6 +650,17 @@ describe('agent mcp / compaction routing', () => {
       args: [{ promptId: 'c_2', instruction: 'keep the plan' }],
     });
   });
+
+  it('compactionSettled waits for the agent compaction service', async () => {
+    const channel = new FakeChannel();
+    const klient = createKlientFromChannel(channel);
+
+    await expect(klient.session('s1').agent('main').compactionSettled()).resolves.toBeUndefined();
+
+    expect(channel.calls).toEqual([
+      { scope: { sessionId: 's1', agentId: 'main' }, service: 'agentFullCompactionService', method: 'settled', args: [] },
+    ]);
+  });
 });
 
 describe('session lifecycle routing', () => {
