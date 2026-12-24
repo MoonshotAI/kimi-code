@@ -270,16 +270,30 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
       `${baseUrl}/api/v1/plugin-assets/${acmeToken}/_runtime/host.html?pluginId=acme-board&theme=dark`,
     );
     expect(hostRes.status).toBe(200);
+    expect(hostRes.headers.get('cache-control')).toBe('no-store');
+    const hostCsp = hostRes.headers.get('content-security-policy')!;
+    const cspNonceMatch = /'nonce-([A-Za-z0-9_-]+)'/.exec(hostCsp);
+    expect(cspNonceMatch).not.toBeNull();
+    expect(hostCsp).toContain(
+      `script-src 'self' 'wasm-unsafe-eval' 'nonce-${cspNonceMatch![1]}' blob:;`,
+    );
+    expect(hostCsp).not.toContain("script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'");
     const hostHtml = await hostRes.text();
     expect(hostHtml).toContain('data-color-scheme="dark"');
-    expect(hostHtml).toContain('<link rel="stylesheet" href="./kimi-ui.css" />');
+    expect(hostHtml).not.toContain('<link rel="stylesheet" href="./kimi-ui.css" />');
+    expect(hostHtml).toContain('<style id="kimi-plugin-ui-css">');
+    expect(hostHtml).toContain('.kc-page');
     expect(hostHtml).toContain('data-plugin-id="acme-board"');
     expect(hostHtml).toContain('data-entry-src="../acme-board/dist/index.js"');
+    expect(hostHtml).toContain('id="kimi-plugin-entry-b64"');
+    expect(hostHtml).toContain(`<script type="module" nonce="${cspNonceMatch![1]}">`);
 
     const assetUrl = `${baseUrl}/api/v1/plugin-assets/${acmeToken}/acme-board/dist/index.js`;
     const assetRes1 = await fetch(assetUrl);
     expect(assetRes1.status).toBe(200);
     const csp1 = assetRes1.headers.get('content-security-policy')!;
+    expect(csp1).toContain("script-src 'self' 'wasm-unsafe-eval';");
+    expect(csp1).not.toContain('nonce-');
     expect(csp1).toContain("connect-src 'self' https://api.example.com wss://api.example.com");
     expect(csp1).toContain("frame-src 'none'");
     expect(csp1).toContain("object-src 'none'; base-uri 'none'; form-action 'none'");
@@ -1238,5 +1252,402 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
     });
     const missingBody = (await missingRes.json()) as Envelope<null>;
     expect(missingBody.code).not.toBe(0);
+  });
+
+  it('bootstraps self-contained host.html with inline .kc-* CSS, per-response CSP nonce, and zero subresource requests when Origin: null subrequests return 401', async () => {
+    await setUiPluginsFlag(true);
+
+    const quotaDir = await writePluginFixture(
+      fixturesDir,
+      'sample-quota-rc',
+      {
+        name: 'sample-quota',
+        displayName: 'Sample Quota',
+        version: '0.2.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        pages: [{ id: 'overview', title: 'Quota Overview' }],
+        sessionCards: [{ id: 'quota-card', title: 'Quota Summary' }],
+      },
+      [
+        'const literalClosingTag = "</script><script>window.__broken = true;</script>";',
+        'export async function activate(ctx) {',
+        '  ctx.ui.registerPage({',
+        '    id: "overview",',
+        '    title: "Quota Overview",',
+        '    mount(container) {',
+        '      container.textContent = "Quota 80% · 配额正常 · " + literalClosingTag.slice(0, 9);',
+        '    },',
+        '  });',
+        '  const card = ctx.ui.registerSessionCard({ id: "quota-card", title: "Quota Summary" });',
+        '  card.update({ badge: "80%", rows: [{ label: "Remaining", value: "80%" }] });',
+        '}',
+      ].join('\n'),
+    );
+
+    const multiChunkDir = await writePluginFixture(
+      fixturesDir,
+      'sample-multi-chunk-rc',
+      {
+        name: 'sample-multi-chunk',
+        displayName: 'Sample Multi Chunk',
+        version: '0.1.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        pages: [{ id: 'board', title: 'Chunk Board' }],
+      },
+      [
+        "import { formatBanner } from './chunks/banner.js';",
+        'export async function activate(ctx) {',
+        '  ctx.ui.registerPage({',
+        '    id: "board",',
+        '    title: "Chunk Board",',
+        '    mount(container) {',
+        '      container.textContent = formatBanner(ctx.pluginId);',
+        '    },',
+        '  });',
+        '}',
+      ].join('\n'),
+      {
+        'dist/chunks/banner.js':
+          'export function formatBanner(id) { return "Loaded chunk for " + id; }\n',
+      },
+    );
+
+    const installQuotaRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ source: quotaDir, grant_permissions: true }),
+    });
+    expect(installQuotaRes.status).toBe(200);
+    const quotaToken = ((await installQuotaRes.json()) as Envelope<{ asset_token?: string }>).data
+      .asset_token!;
+
+    const installMultiRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ source: multiChunkDir, grant_permissions: true }),
+    });
+    expect(installMultiRes.status).toBe(200);
+    const multiToken = ((await installMultiRes.json()) as Envelope<{ asset_token?: string }>).data
+      .asset_token!;
+
+    const unauthenticatedSubrequests: string[] = [];
+    const relayFixture = await startHttpFixture((req, res) => {
+      void (async () => {
+        const reqUrl = req.url ?? '/';
+        const cookie = req.headers.cookie ?? '';
+        if (!cookie.includes('rc_session=valid-relay-cookie')) {
+          unauthenticatedSubrequests.push(reqUrl);
+          res.writeHead(401, { 'content-type': 'text/plain; charset=utf-8' });
+          res.end('Unauthorized');
+          return;
+        }
+        const upstream = await fetch(`${baseUrl}${reqUrl}`);
+        const headersRecord: Record<string, string> = {};
+        upstream.headers.forEach((value, key) => {
+          headersRecord[key] = value;
+        });
+        res.writeHead(upstream.status, headersRecord);
+        res.end(Buffer.from(await upstream.arrayBuffer()));
+      })();
+    });
+
+    try {
+      const directSubrequestRes = await fetch(
+        `${relayFixture.origin}/api/v1/plugin-assets/${quotaToken}/sample-quota/dist/index.js`,
+      );
+      expect(directSubrequestRes.status).toBe(401);
+      unauthenticatedSubrequests.length = 0;
+
+      const firstHostRes = await fetch(
+        `${relayFixture.origin}/api/v1/plugin-assets/${quotaToken}/_runtime/host.html?pluginId=sample-quota&nonce=hs-quota-1&theme=dark&v=1`,
+        { headers: { cookie: 'rc_session=valid-relay-cookie' } },
+      );
+      const secondHostRes = await fetch(
+        `${relayFixture.origin}/api/v1/plugin-assets/${quotaToken}/_runtime/host.html?pluginId=sample-quota&nonce=hs-quota-2&theme=light&v=2`,
+        { headers: { cookie: 'rc_session=valid-relay-cookie' } },
+      );
+      expect(firstHostRes.status).toBe(200);
+      expect(secondHostRes.status).toBe(200);
+
+      const firstCsp = firstHostRes.headers.get('content-security-policy')!;
+      const secondCsp = secondHostRes.headers.get('content-security-policy')!;
+      const firstNonce = /'nonce-([A-Za-z0-9_-]+)'/.exec(firstCsp)?.[1];
+      const secondNonce = /'nonce-([A-Za-z0-9_-]+)'/.exec(secondCsp)?.[1];
+      expect(firstNonce).toBeTruthy();
+      expect(secondNonce).toBeTruthy();
+      expect(firstNonce).not.toBe(secondNonce);
+
+      const hostHtml = await firstHostRes.text();
+      expect(hostHtml).toContain('<style id="kimi-plugin-ui-css">');
+      expect(hostHtml).toContain('.kc-card');
+      expect(hostHtml).not.toContain('<link rel="stylesheet"');
+      expect(hostHtml).not.toContain('src="./bridge.js"');
+
+      const entryB64Match =
+        /<script id="kimi-plugin-entry-b64" type="application\/octet-stream" data-mime="([^"]+)">([^<]+)<\/script>/.exec(
+          hostHtml,
+        );
+      expect(entryB64Match).not.toBeNull();
+
+      const inlineBridgeMatch = new RegExp(
+        `<script type="module" nonce="${firstNonce}">([\\s\\S]*?)<\\/script>`,
+      ).exec(hostHtml);
+      expect(inlineBridgeMatch).not.toBeNull();
+      const inlineBridgeCode = inlineBridgeMatch![1]!;
+      expect(inlineBridgeCode).toContain('loadSandboxedPluginModule');
+
+      const bridgeDataUrl = `data:text/javascript;base64,${Buffer.from(inlineBridgeCode, 'utf8').toString('base64')}`;
+      const bridgeMod = (await import(bridgeDataUrl)) as {
+        createKimiBridge: (
+          port: unknown,
+          env: Record<string, unknown>,
+          rootContainer?: unknown,
+        ) => Record<string, unknown>;
+        loadSandboxedPluginModule: (opts: {
+          document: {
+            getElementById: (id: string) => {
+              textContent: string;
+              getAttribute: (name: string) => string | null;
+            } | null;
+          };
+          entrySrc: string;
+          locationHref: string;
+          bootVersion: string;
+        }) => Promise<{ activate?: (ctx: unknown) => Promise<void> }>;
+      };
+
+      const fakeDoc = {
+        getElementById(id: string) {
+          if (id === 'kimi-plugin-entry-b64') {
+            return {
+              textContent: entryB64Match![2]!,
+              getAttribute(name: string) {
+                return name === 'data-mime' ? entryB64Match![1]! : null;
+              },
+            };
+          }
+          return null;
+        },
+      };
+
+      let createdBlobCount = 0;
+      let revokedBlobCount = 0;
+      const origCreateObjectUrl = URL.createObjectURL;
+      const origRevokeObjectUrl = URL.revokeObjectURL;
+      URL.createObjectURL = ((obj: Blob) => {
+        createdBlobCount += 1;
+        return origCreateObjectUrl(obj);
+      }) as typeof URL.createObjectURL;
+      URL.revokeObjectURL = ((url: string) => {
+        revokedBlobCount += 1;
+        origRevokeObjectUrl(url);
+      }) as typeof URL.revokeObjectURL;
+
+      let loadedQuotaMod: { activate?: (ctx: unknown) => Promise<void> };
+      try {
+        loadedQuotaMod = await bridgeMod.loadSandboxedPluginModule({
+          document: fakeDoc,
+          entrySrc: '../sample-quota/dist/index.js',
+          locationHref: `${relayFixture.origin}/api/v1/plugin-assets/${quotaToken}/_runtime/host.html?pluginId=sample-quota`,
+          bootVersion: '1',
+        });
+      } finally {
+        URL.createObjectURL = origCreateObjectUrl;
+        URL.revokeObjectURL = origRevokeObjectUrl;
+      }
+
+      expect(createdBlobCount).toBe(1);
+      expect(revokedBlobCount).toBe(1);
+      expect(unauthenticatedSubrequests).toEqual([]);
+
+      const channel = new MessageChannel();
+      const registeredPages: Array<Record<string, unknown>> = [];
+      const cardUpdates: Array<Record<string, unknown>> = [];
+      const pageRegistered = deferred();
+      const cardUpdated = deferred();
+      const mountDone = deferred<unknown>();
+
+      channel.port2.on('message', (msg: Record<string, unknown>) => {
+        if (msg['type'] === 'rpc.request') {
+          const id = msg['id'] as string;
+          const method = msg['method'] as string;
+          const params = (msg['params'] ?? {}) as Record<string, unknown>;
+          if (method === 'ui.registerPage') {
+            registeredPages.push(params);
+            pageRegistered.resolve();
+          } else if (method === 'ui.updateSessionCard') {
+            cardUpdates.push(params);
+            cardUpdated.resolve();
+          }
+          channel.port2.postMessage({ type: 'rpc.response', id, ok: true, result: null });
+          return;
+        }
+        if (msg['type'] === 'callback.result' && msg['id'] === 'cb-mount-1') {
+          mountDone.resolve(msg['result']);
+        }
+      });
+      channel.port2.start();
+
+      const fakeRootContainer = {
+        textContent: '',
+        innerHTML: '',
+        replaceChildren() {
+          this.textContent = '';
+          this.innerHTML = '';
+        },
+      };
+      const adaptedPort = {
+        postMessage(payload: unknown) {
+          channel.port1.postMessage(payload);
+        },
+        addEventListener(_type: string, fn: (ev: { data: unknown }) => void) {
+          channel.port1.on('message', (data) => fn({ data }));
+        },
+        start() {
+          channel.port1.start();
+        },
+      };
+
+      try {
+        const ctx = bridgeMod.createKimiBridge(
+          adaptedPort,
+          { pluginId: 'sample-quota', version: '0.2.0', theme: 'dark' },
+          fakeRootContainer,
+        );
+        await loadedQuotaMod.activate!(ctx);
+        await pageRegistered.promise;
+        await cardUpdated.promise;
+        expect(registeredPages[0]?.['id']).toBe('overview');
+        expect((cardUpdates[0]?.['data'] as { badge?: string })?.badge).toBe('80%');
+
+        channel.port2.postMessage({
+          type: 'callback.invoke',
+          id: 'cb-mount-1',
+          kind: 'ui.mount',
+          targetId: 'overview',
+          args: { viewKind: 'page' },
+        });
+        expect(await mountDone.promise).toBe(true);
+        expect(fakeRootContainer.textContent).toBe('Quota 80% · 配额正常 · </script>');
+        expect(unauthenticatedSubrequests).toEqual([]);
+      } finally {
+        channel.port1.close();
+        channel.port2.close();
+      }
+
+      const multiHostRes = await fetch(
+        `${relayFixture.origin}/api/v1/plugin-assets/${multiToken}/_runtime/host.html?pluginId=sample-multi-chunk&theme=light`,
+        { headers: { cookie: 'rc_session=valid-relay-cookie' } },
+      );
+      expect(multiHostRes.status).toBe(200);
+      const multiHtml = await multiHostRes.text();
+      const multiEntryMatch =
+        /<script id="kimi-plugin-entry-b64" type="application\/octet-stream" data-mime="([^"]+)">([^<]+)<\/script>/.exec(
+          multiHtml,
+        );
+      const multiModulesMatch =
+        /<script id="kimi-plugin-modules-json" type="application\/json">([\s\S]*?)<\/script>/.exec(
+          multiHtml,
+        );
+      expect(multiEntryMatch).not.toBeNull();
+      expect(multiModulesMatch).not.toBeNull();
+
+      const loadedMultiMod = await bridgeMod.loadSandboxedPluginModule({
+        document: {
+          getElementById(id: string) {
+            if (id === 'kimi-plugin-entry-b64') {
+              return {
+                textContent: multiEntryMatch![2]!,
+                getAttribute: (name: string) =>
+                  name === 'data-mime' ? multiEntryMatch![1]! : null,
+              };
+            }
+            if (id === 'kimi-plugin-modules-json') {
+              return {
+                textContent: multiModulesMatch![1]!,
+                getAttribute: () => null,
+              };
+            }
+            return null;
+          },
+        },
+        entrySrc: '../sample-multi-chunk/dist/index.js',
+        locationHref: `${relayFixture.origin}/api/v1/plugin-assets/${multiToken}/_runtime/host.html?pluginId=sample-multi-chunk`,
+        bootVersion: '1',
+      });
+
+      const multiChannel = new MessageChannel();
+      const multiMountDone = deferred<unknown>();
+      multiChannel.port2.on('message', (msg: Record<string, unknown>) => {
+        if (msg['type'] === 'rpc.request') {
+          multiChannel.port2.postMessage({
+            type: 'rpc.response',
+            id: msg['id'],
+            ok: true,
+            result: null,
+          });
+          return;
+        }
+        if (msg['type'] === 'callback.result' && msg['id'] === 'cb-mount-multi') {
+          multiMountDone.resolve(msg['result']);
+        }
+      });
+      multiChannel.port2.start();
+      const multiRoot = {
+        textContent: '',
+        innerHTML: '',
+        replaceChildren() {
+          this.textContent = '';
+          this.innerHTML = '';
+        },
+      };
+      try {
+        const multiCtx = bridgeMod.createKimiBridge(
+          {
+            postMessage: (p: unknown) => multiChannel.port1.postMessage(p),
+            addEventListener: (_t: string, fn: (ev: { data: unknown }) => void) =>
+              multiChannel.port1.on('message', (d) => fn({ data: d })),
+            start: () => multiChannel.port1.start(),
+          },
+          { pluginId: 'sample-multi-chunk', version: '0.1.0' },
+          multiRoot,
+        );
+        await loadedMultiMod.activate!(multiCtx);
+        multiChannel.port2.postMessage({
+          type: 'callback.invoke',
+          id: 'cb-mount-multi',
+          kind: 'ui.mount',
+          targetId: 'board',
+          args: { viewKind: 'page' },
+        });
+        expect(await multiMountDone.promise).toBe(true);
+        expect(multiRoot.textContent).toBe('Loaded chunk for sample-multi-chunk');
+        expect(unauthenticatedSubrequests).toEqual([]);
+      } finally {
+        multiChannel.port1.close();
+        multiChannel.port2.close();
+      }
+
+      const outsideTarget = path.join(fixturesDir, 'outside-entry.js');
+      await writeFile(outsideTarget, 'export const bad = 1;\n', 'utf8');
+      const managedEntryPath = path.join(
+        homeDir,
+        'plugins',
+        'managed',
+        'sample-quota',
+        'dist',
+        'index.js',
+      );
+      await rm(managedEntryPath, { force: true });
+      await symlink(outsideTarget, managedEntryPath);
+      const escapedHostRes = await fetch(
+        `${baseUrl}/api/v1/plugin-assets/${quotaToken}/_runtime/host.html?pluginId=sample-quota`,
+      );
+      expect(escapedHostRes.status).toBe(403);
+    } finally {
+      await relayFixture.close();
+    }
   });
 });
