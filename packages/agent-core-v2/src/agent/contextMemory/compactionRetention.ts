@@ -228,9 +228,25 @@ function retainHeadTailV1(input: CompactionRetentionInput): CompactionRetentionR
   );
 
   const summarizedTotal = sumTokens(summarizedUsers, input.estimate.message);
-  const omittedSummarizedTokens = Math.max(0, summarizedTotal - headUsedTokens - tail.usedTokens);
-  const omittedCount = unsummarized.omittedCount +
-    (laterUsers.length - head.messages.length - tail.messages.length);
+  return buildRetentionResult(
+    unsummarized,
+    headMessages,
+    laterUsers.length - head.messages.length,
+    Math.max(0, summarizedTotal - headUsedTokens - tail.usedTokens),
+    tail,
+    suffixSpan.messages,
+  );
+}
+
+function buildRetentionResult(
+  unsummarized: MessageSpan,
+  headMessages: readonly ContextMessage[],
+  omittedLaterCount: number,
+  omittedSummarizedTokens: number,
+  tail: MessageSpan,
+  afterSummary: readonly ContextMessage[],
+): CompactionRetentionResult {
+  const omittedCount = unsummarized.omittedCount + omittedLaterCount - tail.messages.length;
   const selection: CompactionUserSelection<ContextMessage> = {
     head: [...unsummarized.messages, ...headMessages],
     tail: tail.messages,
@@ -239,7 +255,7 @@ function retainHeadTailV1(input: CompactionRetentionInput): CompactionRetentionR
   };
   return {
     beforeSummary: withUserElision(selection, unsummarized.omittedCount > 0),
-    afterSummary: suffixSpan.messages,
+    afterSummary,
     keptUserMessageCount: selection.head.length + selection.tail.length,
     keptHeadUserMessageCount: selection.elided ? selection.head.length : undefined,
   };
@@ -348,21 +364,15 @@ function retainHeadTailV2(input: CompactionRetentionInput): CompactionRetentionR
     estimate.message,
   );
 
-  const omittedSummarizedTokens = Math.max(0, summarizedTotal - headUsedTokens - tail.usedTokens);
-  const omittedCount = unsummarized.omittedCount +
-    (laterUsers.length - head.messages.length - tail.messages.length);
-  const selection: CompactionUserSelection<ContextMessage> = {
-    head: [...unsummarized.messages, ...headMessages],
-    tail: tail.messages,
-    elided: omittedCount > 0 || unsummarized.omittedTokens + omittedSummarizedTokens > 0,
-    omittedTokens: unsummarized.omittedTokens + omittedSummarizedTokens,
-  };
-  const beforeSummary = withUserElision(selection, unsummarized.omittedCount > 0);
   return {
-    beforeSummary,
-    afterSummary: suffixSpan.messages,
-    keptUserMessageCount: selection.head.length + selection.tail.length,
-    keptHeadUserMessageCount: selection.elided ? selection.head.length : undefined,
+    ...buildRetentionResult(
+      unsummarized,
+      headMessages,
+      laterUsers.length - head.messages.length,
+      Math.max(0, summarizedTotal - headUsedTokens - tail.usedTokens),
+      tail,
+      suffixSpan.messages,
+    ),
     suffixVerbatim: suffixSpan.verbatim,
   };
 }
@@ -489,6 +499,13 @@ function takeTrailingMessages<T extends ContextMessage>(
   };
 }
 
+function findPrimaryUnitIndex(units: readonly SuffixUnit[]): number {
+  let trailingStart = units.length;
+  while (trailingStart > 0 && !units[trailingStart - 1]!.hasAssistantOrTool) trailingStart -= 1;
+  const primaryIndex = units.slice(trailingStart).findLastIndex((unit) => unit.isRealUser);
+  return primaryIndex >= 0 ? trailingStart + primaryIndex : -1;
+}
+
 function retainSuffixMessagesV1(
   suffix: readonly ContextMessage[],
   budget: number,
@@ -500,11 +517,7 @@ function retainSuffixMessagesV1(
   }
 
   const units = groupSuffixUnits(suffix, estimate.messages, false);
-  let trailingStart = units.length;
-  while (trailingStart > 0 && !units[trailingStart - 1]!.hasAssistantOrTool) trailingStart -= 1;
-  const trailing = units.slice(trailingStart);
-  const primaryIndex = trailing.findLastIndex((unit) => unit.isRealUser);
-  const primaryUnitIndex = primaryIndex >= 0 ? trailingStart + primaryIndex : -1;
+  const primaryUnitIndex = findPrimaryUnitIndex(units);
   const order = [
     ...(primaryUnitIndex >= 0 ? [primaryUnitIndex] : []),
     ...units.map((_, index) => units.length - 1 - index).filter((index) => index !== primaryUnitIndex),
@@ -568,11 +581,7 @@ function trimSuffixMessagesV2(
 ): SuffixRetentionSpan {
   const units = groupSuffixUnits(suffix, estimate.messages, true);
   const leadingExchangeIndex = preserveLeadingExchange && units[0]?.hasAssistantOrTool === true ? 0 : -1;
-  let trailingStart = units.length;
-  while (trailingStart > 0 && !units[trailingStart - 1]!.hasAssistantOrTool) trailingStart -= 1;
-  const trailing = units.slice(trailingStart);
-  const primaryIndex = trailing.findLastIndex((unit) => unit.isRealUser);
-  const primaryUnitIndex = primaryIndex >= 0 ? trailingStart + primaryIndex : -1;
+  const primaryUnitIndex = findPrimaryUnitIndex(units);
 
   const prioritized = new Set<number>();
   const order: number[] = [];
