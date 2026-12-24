@@ -1650,4 +1650,249 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
       await relayFixture.close();
     }
   });
+
+  it('inlines circular relative ESM imports (a.js <-> b.js) and >32 submodules into single-request host.html with zero subrequests and exposes activation_events', async () => {
+    await setUiPluginsFlag(true);
+
+    const extraFiles: Record<string, string> = {
+      'dist/shared/state.js': [
+        'export let sharedInitCount = 0;',
+        'sharedInitCount += 1;',
+        'export function formatCount(tag) { return tag + "#" + sharedInitCount; }',
+      ].join('\n'),
+      'dist/cycle/a.js': [
+        "import bDefault, { bLabel, readAFromB, bumpFromB } from './b.js';",
+        "import { formatCount } from '../shared/state.js';",
+        "export let aCounter = 1;",
+        "export const aTag = 'alpha';",
+        "export function hoistedFromA() { return 'hoisted-A'; }",
+        'export function incrementA() { aCounter += 1; }',
+        'export function summarizeCycle() {',
+        '  bumpFromB();',
+        '  const shadowCheck = [aTag].map((bLabel) => bLabel.toUpperCase())[0];',
+        '  return [bDefault, bLabel, readAFromB(), aCounter, shadowCheck, formatCount("S")].join("|");',
+        '}',
+      ].join('\n'),
+      'dist/cycle/b.js': [
+        "import { aTag, aCounter, hoistedFromA, incrementA } from './a.js';",
+        "import { sharedInitCount } from '../shared/state.js';",
+        'export const bLabel = hoistedFromA() + "-beta-" + sharedInitCount;',
+        'export function bumpFromB() { incrementA(); }',
+        'export function readAFromB() { return aTag + ":" + aCounter; }',
+        "export default 'defB';",
+      ].join('\n'),
+    };
+
+    const chunkImports: string[] = [];
+    const chunkExprs: string[] = [];
+    for (let i = 1; i <= 40; i += 1) {
+      const rel = `chunks/part-${i}.js`;
+      extraFiles[`dist/${rel}`] = `export const v${i} = ${i};\n`;
+      chunkImports.push(`import { v${i} } from './${rel}';`);
+      chunkExprs.push(`v${i}`);
+    }
+
+    const entrySource = [
+      "import { summarizeCycle } from './cycle/a.js';",
+      "import { sharedInitCount } from './shared/state.js';",
+      ...chunkImports,
+      'export async function activate(ctx) {',
+      `  const sum = ${chunkExprs.join(' + ')};`,
+      '  ctx.ui.registerPage({',
+      '    id: "overview",',
+      '    title: "Cycle Overview",',
+      '    mount(el) {',
+      '      el.textContent = summarizeCycle() + "|sum=" + sum + "|init=" + sharedInitCount;',
+      '    },',
+      '  });',
+      '}',
+    ].join('\n');
+
+    const cycleDir = await writePluginFixture(
+      fixturesDir,
+      'sample-cycle-45-modules',
+      {
+        id: 'sample-cycle-graph',
+        name: 'Sample Cycle Graph',
+        version: '0.1.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        activationEvents: ['onStartup', 'onSessionOpen', 'onToolCall:Bash'],
+        pages: [{ id: 'overview', title: 'Cycle Overview' }],
+      },
+      entrySource,
+      extraFiles,
+    );
+
+    const installRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ source: cycleDir, grant_permissions: true }),
+    });
+    expect(installRes.status).toBe(200);
+    const installBody = (await installRes.json()) as Envelope<{
+      id: string;
+      asset_token?: string;
+      ui?: { activation_events?: string[] };
+    }>;
+    expect(installBody.data.ui?.activation_events).toEqual([
+      'onStartup',
+      'onSessionOpen',
+      'onToolCall:Bash',
+    ]);
+    const cycleToken = installBody.data.asset_token!;
+
+    const subrequestsWithoutCookie: string[] = [];
+    const relay = await startHttpFixture((req, res) => {
+      void (async () => {
+        const reqUrl = req.url ?? '/';
+        const cookie = req.headers.cookie ?? '';
+        if (!cookie.includes('rc_session=ok')) {
+          subrequestsWithoutCookie.push(reqUrl);
+          res.writeHead(401, { 'content-type': 'text/plain; charset=utf-8' });
+          res.end('Unauthorized');
+          return;
+        }
+        const upstream = await fetch(`${baseUrl}${reqUrl}`);
+        const headersOut: Record<string, string> = {};
+        upstream.headers.forEach((v, k) => {
+          headersOut[k] = v;
+        });
+        res.writeHead(upstream.status, headersOut);
+        res.end(Buffer.from(await upstream.arrayBuffer()));
+      })();
+    });
+
+    try {
+      const hostRes = await fetch(
+        `${relay.origin}/api/v1/plugin-assets/${cycleToken}/_runtime/host.html?pluginId=sample-cycle-graph&theme=dark`,
+        { headers: { cookie: 'rc_session=ok' } },
+      );
+      expect(hostRes.status).toBe(200);
+      const hostHtml = await hostRes.text();
+
+      const entryMatch =
+        /<script id="kimi-plugin-entry-b64" type="application\/octet-stream" data-mime="([^"]+)">([^<]+)<\/script>/.exec(
+          hostHtml,
+        );
+      const modulesMatch =
+        /<script id="kimi-plugin-modules-json" type="application\/json">([\s\S]*?)<\/script>/.exec(
+          hostHtml,
+        );
+      const bridgeMatch = /<script type="module" nonce="[^"]+">([\s\S]*?)<\/script>/.exec(
+        hostHtml,
+      );
+      expect(entryMatch).not.toBeNull();
+      expect(modulesMatch).not.toBeNull();
+      expect(bridgeMatch).not.toBeNull();
+
+      const parsedModuleMap = JSON.parse(modulesMatch![1]!) as {
+        entry: string;
+        modules: Record<string, string>;
+      };
+      expect(Object.keys(parsedModuleMap.modules).length).toBe(44);
+
+      const bridgeMod = (await import(
+        `data:text/javascript;base64,${Buffer.from(bridgeMatch![1]!, 'utf8').toString('base64')}`
+      )) as {
+        createKimiBridge: (
+          port: unknown,
+          env: Record<string, unknown>,
+          rootContainer?: unknown,
+        ) => Record<string, unknown>;
+        loadSandboxedPluginModule: (opts: {
+          document: {
+            getElementById: (id: string) => {
+              textContent: string;
+              getAttribute: (name: string) => string | null;
+            } | null;
+          };
+          entrySrc: string;
+          locationHref: string;
+          bootVersion: string;
+        }) => Promise<{ activate?: (ctx: unknown) => Promise<void> }>;
+      };
+
+      const loadedCycleMod = await bridgeMod.loadSandboxedPluginModule({
+        document: {
+          getElementById(id: string) {
+            if (id === 'kimi-plugin-entry-b64') {
+              return {
+                textContent: entryMatch![2]!,
+                getAttribute: (name: string) => (name === 'data-mime' ? entryMatch![1]! : null),
+              };
+            }
+            if (id === 'kimi-plugin-modules-json') {
+              return {
+                textContent: modulesMatch![1]!,
+                getAttribute: () => null,
+              };
+            }
+            return null;
+          },
+        },
+        entrySrc: '../sample-cycle-graph/dist/index.js',
+        locationHref: `${relay.origin}/api/v1/plugin-assets/${cycleToken}/_runtime/host.html?pluginId=sample-cycle-graph`,
+        bootVersion: '1',
+      });
+
+      const channel = new MessageChannel();
+      const mountCompleted = deferred<unknown>();
+      channel.port2.on('message', (msg: Record<string, unknown>) => {
+        if (msg['type'] === 'rpc.request') {
+          channel.port2.postMessage({
+            type: 'rpc.response',
+            id: msg['id'],
+            ok: true,
+            result: null,
+          });
+          return;
+        }
+        if (msg['type'] === 'callback.result' && msg['id'] === 'cb-mount-cycle') {
+          mountCompleted.resolve(msg['result']);
+        }
+      });
+      channel.port2.start();
+
+      const container = {
+        textContent: '',
+        innerHTML: '',
+        replaceChildren() {
+          this.textContent = '';
+          this.innerHTML = '';
+        },
+      };
+
+      try {
+        const ctx = bridgeMod.createKimiBridge(
+          {
+            postMessage: (p: unknown) => channel.port1.postMessage(p),
+            addEventListener: (_t: string, fn: (ev: { data: unknown }) => void) =>
+              channel.port1.on('message', (d) => fn({ data: d })),
+            start: () => channel.port1.start(),
+          },
+          { pluginId: 'sample-cycle-graph', version: '0.1.0' },
+          container,
+        );
+        await loadedCycleMod.activate!(ctx);
+        channel.port2.postMessage({
+          type: 'callback.invoke',
+          id: 'cb-mount-cycle',
+          kind: 'ui.mount',
+          targetId: 'overview',
+          args: { viewKind: 'page' },
+        });
+        expect(await mountCompleted.promise).toBe(true);
+        expect(container.textContent).toBe(
+          'defB|hoisted-A-beta-1|alpha:2|2|ALPHA|S#1|sum=820|init=1',
+        );
+        expect(subrequestsWithoutCookie).toEqual([]);
+      } finally {
+        channel.port1.close();
+        channel.port2.close();
+      }
+    } finally {
+      await relay.close();
+    }
+  });
 });

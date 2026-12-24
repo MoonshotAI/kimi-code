@@ -1682,6 +1682,7 @@ export interface AppPluginUiManifest {
   entryPath?: string;
   displayName?: string;
   icon?: string;
+  activationEvents?: string[];
   pages?: AppPluginContributedPage[];
   panels?: AppPluginContributedPanel[];
   sessionCards?: AppPluginContributedSessionCard[];

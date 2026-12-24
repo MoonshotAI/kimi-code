@@ -3635,6 +3635,12 @@
       "GetPluginsResponseOkUi": {
         "additionalProperties": false,
         "properties": {
+          "activation_events": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "api_version": {
             "maximum": 9007199254740991,
             "minimum": -9007199254740991,

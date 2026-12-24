@@ -46,6 +46,411 @@ export const PLUGIN_UI_SETTING_TYPES = ['string', 'number', 'boolean', 'select',
 export type PluginUiSettingType = (typeof PLUGIN_UI_SETTING_TYPES)[number];
 export const PluginUiSettingTypeSchema = z.enum(PLUGIN_UI_SETTING_TYPES);
 
+export const PLUGIN_STATIC_ACTIVATION_EVENTS = [
+  'onStartup',
+  'onSessionOpen',
+  'onToolCall',
+] as const;
+
+export type PluginActivationEvent =
+  | (typeof PLUGIN_STATIC_ACTIVATION_EVENTS)[number]
+  | `onToolCall:${string}`;
+
+const TOOL_CALL_ACTIVATION_EVENT_RE = /^onToolCall:[A-Za-z0-9_.:*-]{1,128}$/;
+
+export function isKnownPluginActivationEvent(value: string): value is PluginActivationEvent {
+  if (
+    value === 'onStartup' ||
+    value === 'onSessionOpen' ||
+    value === 'onToolCall'
+  ) {
+    return true;
+  }
+  return TOOL_CALL_ACTIVATION_EVENT_RE.test(value);
+}
+
+export const KNOWN_PLUGIN_ICON_NAMES = [
+  'activity',
+  'alert-circle',
+  'alert-triangle',
+  'archive',
+  'arrow-down',
+  'arrow-left',
+  'arrow-right',
+  'arrow-up',
+  'arrow-up-right',
+  'at',
+  'attachment',
+  'ban',
+  'bar-chart',
+  'bar-chart-2',
+  'bell',
+  'blocks',
+  'blur',
+  'bolt',
+  'book',
+  'book-open',
+  'bookmark',
+  'bot',
+  'box',
+  'browser',
+  'browser-pointer',
+  'bug',
+  'calendar',
+  'calendar-close',
+  'calendar-schedule',
+  'calendar-todo',
+  'camera',
+  'chart-bar',
+  'chat-new',
+  'check',
+  'check-check',
+  'check-circle',
+  'check-circle-2',
+  'check-list',
+  'check-square',
+  'checkbox-checked',
+  'chevron-down',
+  'chevron-left',
+  'chevron-right',
+  'chevron-up',
+  'circle-alert',
+  'circle-check',
+  'circle-check-filled',
+  'circle-empty',
+  'circle-help',
+  'clock',
+  'close',
+  'cloud',
+  'code',
+  'collapse',
+  'compass',
+  'copy',
+  'cpu',
+  'credit-card',
+  'crosshair',
+  'dark-mode',
+  'database',
+  'device-desktop',
+  'device-mobile',
+  'device-rotate',
+  'dots-horizontal',
+  'download',
+  'edit',
+  'edit-2',
+  'edit-3',
+  'emoji',
+  'eraser',
+  'exclamation',
+  'expand',
+  'external-link',
+  'eye',
+  'eye-off',
+  'file',
+  'file-diff',
+  'file-edit',
+  'file-off',
+  'file-plus',
+  'file-symlink',
+  'file-text',
+  'filter',
+  'flame',
+  'flask',
+  'folder',
+  'folder-closed',
+  'folder-jump',
+  'folder-open',
+  'folder-plus',
+  'folder-solid',
+  'folder-symlink',
+  'folder-tree',
+  'follow-system',
+  'ft-astro',
+  'ft-audio',
+  'ft-c',
+  'ft-cmake',
+  'ft-command',
+  'ft-console',
+  'ft-cpp',
+  'ft-csharp',
+  'ft-css',
+  'ft-dart',
+  'ft-database',
+  'ft-diff',
+  'ft-dll',
+  'ft-docker',
+  'ft-editorconfig',
+  'ft-eslint',
+  'ft-exe',
+  'ft-file',
+  'ft-font',
+  'ft-git',
+  'ft-go',
+  'ft-graphql',
+  'ft-h',
+  'ft-html',
+  'ft-image',
+  'ft-jar',
+  'ft-java',
+  'ft-javascript',
+  'ft-jsconfig',
+  'ft-json',
+  'ft-kotlin',
+  'ft-less',
+  'ft-license',
+  'ft-log',
+  'ft-lua',
+  'ft-makefile',
+  'ft-markdown',
+  'ft-mdx',
+  'ft-npm',
+  'ft-pdf',
+  'ft-php',
+  'ft-pnpm',
+  'ft-powershell',
+  'ft-prettier',
+  'ft-prisma',
+  'ft-proto',
+  'ft-python',
+  'ft-r',
+  'ft-readme',
+  'ft-ruby',
+  'ft-rust',
+  'ft-sass',
+  'ft-scala',
+  'ft-svelte',
+  'ft-svg',
+  'ft-swift',
+  'ft-toml',
+  'ft-tsconfig',
+  'ft-typescript',
+  'ft-video',
+  'ft-vite',
+  'ft-vitest',
+  'ft-vue',
+  'ft-webpack',
+  'ft-xml',
+  'ft-yaml',
+  'ft-yarn',
+  'ft-zig',
+  'ft-zip',
+  'full-access',
+  'gen-title',
+  'git-branch',
+  'git-branch-cloud',
+  'git-commit',
+  'git-fork',
+  'git-fork-cloud',
+  'git-fork-off',
+  'git-merge',
+  'git-pull-request',
+  'glob',
+  'globe',
+  'grid-dots',
+  'grip',
+  'hand',
+  'heart',
+  'help-circle',
+  'highlight',
+  'histogram',
+  'history',
+  'home',
+  'image',
+  'image-off',
+  'inbox',
+  'info',
+  'kanban',
+  'key',
+  'key-arrow-down',
+  'key-arrow-left',
+  'key-arrow-right',
+  'key-arrow-up',
+  'key-backspace',
+  'key-command',
+  'key-control',
+  'key-enter',
+  'key-option',
+  'key-plus',
+  'key-shift',
+  'key-tab',
+  'keyboard',
+  'kimi',
+  'layers',
+  'layout',
+  'layout-dashboard',
+  'layout-grid',
+  'light-mode',
+  'line',
+  'link',
+  'link-2',
+  'link-off',
+  'list',
+  'list-checks',
+  'list-numbers',
+  'list-todo',
+  'lock',
+  'log-in',
+  'log-out',
+  'mail',
+  'map-pin',
+  'mcp',
+  'message',
+  'message-circle',
+  'message-square',
+  'microphone',
+  'microscope',
+  'minus',
+  'model',
+  'music',
+  'package',
+  'panel-collapse',
+  'panel-collapse-right',
+  'panel-expand',
+  'panel-expand-right',
+  'pause',
+  'pen',
+  'pencil',
+  'pin',
+  'pip',
+  'play',
+  'plugin',
+  'plus',
+  'pointer',
+  'power',
+  'printer',
+  'puzzle',
+  'redo',
+  'refresh',
+  'refresh-cw',
+  'robot',
+  'rocket',
+  'rotate-cw',
+  'screenshot',
+  'search',
+  'send',
+  'server',
+  'session-admin',
+  'session-info',
+  'settings',
+  'settings-2',
+  'shape-circle',
+  'shape-square',
+  'shield',
+  'shield-check',
+  'shield-question',
+  'side-chat',
+  'skill',
+  'sliders',
+  'sliders-horizontal',
+  'sort',
+  'sparkles',
+  'sparkles-2',
+  'sparkling',
+  'star',
+  'star-outline',
+  'state-done',
+  'state-open',
+  'stop',
+  'tab-close',
+  'tab-close-others',
+  'tab-close-right',
+  'tab-new-right',
+  'tabs-close-all',
+  'tag',
+  'target',
+  'terminal',
+  'text-wrap',
+  'text-wrap-disabled',
+  'thinking',
+  'tool',
+  'tower',
+  'translate',
+  'trash',
+  'trash-2',
+  'tree-view',
+  'trending-up',
+  'typography',
+  'undo',
+  'unpin',
+  'user',
+  'users',
+  'view-switch',
+  'volume',
+  'volume-off',
+  'wand',
+  'wand-2',
+  'worktree-branch',
+  'wrench',
+  'x-circle',
+  'zap',
+  'zoom-scan',
+] as const;
+
+export type KnownPluginIconName = (typeof KNOWN_PLUGIN_ICON_NAMES)[number];
+
+export const KNOWN_PLUGIN_ICON_NAME_SET: ReadonlySet<string> = new Set(KNOWN_PLUGIN_ICON_NAMES);
+
+export function isKnownPluginIconName(name: string): boolean {
+  return KNOWN_PLUGIN_ICON_NAME_SET.has(name);
+}
+
+function editDistance(left: string, right: string): number {
+  const m = left.length;
+  const n = right.length;
+  const dp = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i += 1) {
+    let prev = dp[0]!;
+    dp[0] = i;
+    for (let j = 1; j <= n; j += 1) {
+      const temp = dp[j]!;
+      const cost = left[i - 1] === right[j - 1] ? 0 : 1;
+      dp[j] = Math.min(dp[j]! + 1, dp[j - 1]! + 1, prev + cost);
+      prev = temp;
+    }
+  }
+  return dp[n]!;
+}
+
+const FALLBACK_POPULAR_PLUGIN_ICONS = [
+  'plugin',
+  'activity',
+  'layers',
+  'terminal',
+  'globe',
+] as const;
+
+export function suggestSimilarPluginIconNames(
+  rawName: string,
+  limit = 5,
+): readonly string[] {
+  const target = rawName.trim().toLowerCase();
+  if (!target) return FALLBACK_POPULAR_PLUGIN_ICONS.slice(0, limit);
+  const tokens = target.split(/[-_]+/).filter((part) => part.length >= 2);
+  const scored: Array<{ readonly name: string; readonly score: number }> = [];
+
+  for (const candidate of KNOWN_PLUGIN_ICON_NAMES) {
+    if (candidate.startsWith('ft-') && !target.startsWith('ft-')) continue;
+    const dist = editDistance(target, candidate);
+    const substringMatch =
+      candidate.includes(target) ||
+      target.includes(candidate) ||
+      tokens.some((tok) => candidate.split('-').includes(tok));
+    const maxAllowedDist = Math.max(2, Math.min(4, Math.floor(target.length / 2)));
+    if (!substringMatch && dist > maxAllowedDist) continue;
+    const score = (substringMatch ? 0 : 10) + dist;
+    scored.push({ name: candidate, score });
+  }
+
+  if (scored.length === 0) {
+    return FALLBACK_POPULAR_PLUGIN_ICONS.slice(0, limit);
+  }
+
+  return scored
+    .toSorted((a, b) => (a.score !== b.score ? a.score - b.score : a.name.localeCompare(b.name)))
+    .slice(0, limit)
+    .map((entry) => entry.name);
+}
+
 const FORBIDDEN_ORIGIN_CHARS_RE = /[\s\x00-\x1f\x7f;,'"`\\?#@]/;
 const WILDCARD_HTTPS_ORIGIN_RE =
   /^https:\/\/\*\.([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)(?::([1-9]\d{0,4}))?$/i;
@@ -138,13 +543,34 @@ export const PluginUiNetworkOriginSchema = z
   })
   .transform((value) => normalizePluginNetworkOrigin(value)!);
 
+const REMOVED_LEGACY_PERMISSION_KEYS = [
+  'connectableOrigins',
+  'optionalScopes',
+  'optionalNetwork',
+] as const;
+
 export const PluginPermissionsSchema = z
-  .object({
+  .looseObject({
     network: z.array(PluginUiNetworkOriginSchema).optional(),
     sandbox: z.array(PluginSandboxPermissionSchema).optional(),
     scopes: z.array(PluginPermissionScopeSchema).optional(),
   })
-  .strict();
+  .superRefine((obj, ctx) => {
+    for (const removedKey of REMOVED_LEGACY_PERMISSION_KEYS) {
+      if (Object.hasOwn(obj, removedKey) && obj[removedKey] !== undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [removedKey],
+          message: `Permission field "${removedKey}" has been removed`,
+        });
+      }
+    }
+  })
+  .transform(({ network, sandbox, scopes }) => ({
+    ...(network !== undefined ? { network } : {}),
+    ...(sandbox !== undefined ? { sandbox } : {}),
+    ...(scopes !== undefined ? { scopes } : {}),
+  }));
 
 export interface PluginUiPermissions {
   readonly network?: readonly string[];
@@ -154,12 +580,10 @@ export interface PluginUiPermissions {
 
 export const PluginUiPermissionsSchema = PluginPermissionsSchema;
 
-export const PluginUiSettingOptionSchema = z
-  .object({
-    label: z.string().trim().min(1),
-    value: z.string(),
-  })
-  .strict();
+export const PluginUiSettingOptionSchema = z.object({
+  label: z.string().trim().min(1),
+  value: z.string(),
+});
 
 export type PluginUiSettingOption = z.infer<typeof PluginUiSettingOptionSchema>;
 
@@ -176,7 +600,6 @@ export const PluginUiSettingSchema = z
     default: z.union([z.string(), z.number(), z.boolean()]).optional(),
     options: z.array(PluginUiSettingOptionSchema).optional(),
   })
-  .strict()
   .superRefine((setting, ctx) => {
     if (setting.type === 'select') {
       if (setting.options === undefined || setting.options.length === 0) {
@@ -264,31 +687,27 @@ const contributionIdSchema = z
   .max(128)
   .regex(/^[A-Za-z0-9_.:-]+$/);
 
-export const PluginContributedPageSchema = z
-  .object({
-    id: contributionIdSchema,
-    title: z.string().trim().min(1),
-    icon: z.string().trim().min(1).optional(),
-    url: z.string().trim().min(1).optional(),
-  })
-  .strict();
+export const PluginContributedPageSchema = z.object({
+  id: contributionIdSchema,
+  title: z.string().trim().min(1),
+  icon: z.string().trim().min(1).optional(),
+  url: z.string().trim().min(1).optional(),
+});
 export type PluginContributedPage = z.infer<typeof PluginContributedPageSchema>;
 
 export const PluginContributedPanelSchema = PluginContributedPageSchema.extend({
   expandable: z.boolean().optional(),
   keepAlive: z.boolean().optional(),
-}).strict();
+});
 export type PluginContributedPanel = z.infer<typeof PluginContributedPanelSchema>;
 
-export const PluginContributedSessionCardSchema = z
-  .object({
-    id: contributionIdSchema,
-    title: z.string().trim().min(1),
-    url: z.string().trim().min(1).optional(),
-    order: z.number().optional(),
-    collapsed: z.boolean().optional(),
-  })
-  .strict();
+export const PluginContributedSessionCardSchema = z.object({
+  id: contributionIdSchema,
+  title: z.string().trim().min(1),
+  url: z.string().trim().min(1).optional(),
+  order: z.number().optional(),
+  collapsed: z.boolean().optional(),
+});
 export type PluginContributedSessionCard = z.infer<typeof PluginContributedSessionCardSchema>;
 
 export function isValidPluginMarketplaceUrl(raw: string): boolean {
@@ -308,20 +727,18 @@ export function isValidPluginMarketplaceUrl(raw: string): boolean {
   );
 }
 
-export const PluginContributedMarketplaceSchema = z
-  .object({
-    id: contributionIdSchema,
-    title: z.string().trim().min(1),
-    url: z
-      .string()
-      .trim()
-      .refine(isValidPluginMarketplaceUrl, {
-        error:
-          'Marketplace url must be an http:// or https:// URL without credentials, whitespace, or control characters',
-      }),
-    page: contributionIdSchema.optional(),
-  })
-  .strict();
+export const PluginContributedMarketplaceSchema = z.object({
+  id: contributionIdSchema,
+  title: z.string().trim().min(1),
+  url: z
+    .string()
+    .trim()
+    .refine(isValidPluginMarketplaceUrl, {
+      error:
+        'Marketplace url must be an http:// or https:// URL without credentials, whitespace, or control characters',
+    }),
+  page: contributionIdSchema.optional(),
+});
 export type PluginContributedMarketplace = z.infer<typeof PluginContributedMarketplaceSchema>;
 
 export const PluginMainEntrySchema = z
@@ -338,6 +755,7 @@ export interface PluginUiManifest {
   readonly entryPath?: string;
   readonly displayName?: string;
   readonly icon?: string;
+  readonly activationEvents?: readonly string[];
   readonly pages?: readonly PluginContributedPage[];
   readonly panels?: readonly PluginContributedPanel[];
   readonly sessionCards?: readonly PluginContributedSessionCard[];

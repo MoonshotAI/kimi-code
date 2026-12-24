@@ -1,3 +1,5 @@
+import { createInlineEsmLinker } from './pluginEsmLinker';
+
 export interface RenderPluginHostHtmlOptions {
   readonly bridgeSrc?: string;
   readonly inlineBridgeJs?: string;
@@ -2044,40 +2046,8 @@ function attachSessionCardAutoHeightObserver(root, cardId, reportHeight) {
   }
 }
 
-const RELATIVE_IMPORT_SPECIFIER_RE =
-  /(?:\\bfrom\\s*|\\bimport\\s*\\(\\s*|\\bimport\\s+)(['"])(\\.\\.?\\/[^'"\\r\\n]+)\\1/g;
 const retainedModuleBlobUrls = [];
-
-function normalizePosixRelPath(rawPath) {
-  const parts = String(rawPath || '').replace(/\\\\/g, '/').split('/');
-  const out = [];
-  for (const part of parts) {
-    if (!part || part === '.') continue;
-    if (part === '..') {
-      if (out.length === 0) return null;
-      out.pop();
-      continue;
-    }
-    out.push(part);
-  }
-  return out.length > 0 ? out.join('/') : null;
-}
-
-function resolveRelativeModuleSpec(fromModulePath, rawSpec) {
-  const cleanSpec = String(rawSpec || '').split('?', 1)[0].split('#', 1)[0];
-  const slashIdx = fromModulePath.lastIndexOf('/');
-  const baseParts = slashIdx >= 0 ? fromModulePath.slice(0, slashIdx).split('/') : [];
-  for (const seg of cleanSpec.split('/')) {
-    if (!seg || seg === '.') continue;
-    if (seg === '..') {
-      if (baseParts.length === 0) return null;
-      baseParts.pop();
-      continue;
-    }
-    baseParts.push(seg);
-  }
-  return baseParts.length > 0 ? baseParts.join('/') : null;
-}
+const __kimiInlineEsmLinker = (${createInlineEsmLinker.toString()})();
 
 async function importInlineModuleBytes(bytes, mime = 'text/javascript') {
   const canUseBlobUrl =
@@ -2102,69 +2072,8 @@ async function importInlineModuleBytes(bytes, mime = 'text/javascript') {
   }
 }
 
-function createSubmoduleObjectUrl(sourceText, mime = 'text/javascript') {
-  const bytes = new TextEncoder().encode(sourceText);
-  const isNodeRuntime =
-    typeof process !== 'undefined' &&
-    Boolean(process && process.versions && process.versions.node);
-  if (
-    !isNodeRuntime &&
-    typeof Blob !== 'undefined' &&
-    typeof URL !== 'undefined' &&
-    typeof URL.createObjectURL === 'function'
-  ) {
-    const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
-    retainedModuleBlobUrls.push(url);
-    return url;
-  }
-  return 'data:' + mime + ';base64,' + bytesToBase64(bytes);
-}
-
 function buildLinkedEntrySourceFromModuleMap(payload) {
-  if (!payload || typeof payload !== 'object') return null;
-  const entryKey = normalizePosixRelPath(payload.entry);
-  const rawModules = payload.modules;
-  if (!entryKey || !rawModules || typeof rawModules !== 'object') return null;
-  const decodedSources = new Map();
-  const decoder = new TextDecoder('utf-8');
-  for (const [key, b64] of Object.entries(rawModules)) {
-    const norm = normalizePosixRelPath(key);
-    if (norm && typeof b64 === 'string') {
-      decodedSources.set(norm, decoder.decode(base64ToBytes(b64)));
-    }
-  }
-  if (!decodedSources.has(entryKey)) return null;
-
-  const visiting = new Set();
-  const linkedUrls = new Map();
-
-  function linkModule(modPath, isEntry) {
-    if (!isEntry && linkedUrls.has(modPath)) return linkedUrls.get(modPath);
-    if (visiting.has(modPath)) return null;
-    const rawCode = decodedSources.get(modPath);
-    if (typeof rawCode !== 'string') return null;
-    visiting.add(modPath);
-    let cycleDetected = false;
-    const rewritten = rawCode.replace(RELATIVE_IMPORT_SPECIFIER_RE, (full, quote, spec) => {
-      const targetPath = resolveRelativeModuleSpec(modPath, spec);
-      if (!targetPath || !decodedSources.has(targetPath)) return full;
-      const childUrl = linkModule(targetPath, false);
-      if (!childUrl) {
-        cycleDetected = true;
-        return full;
-      }
-      const prefixEnd = full.indexOf(quote);
-      return full.slice(0, prefixEnd) + quote + childUrl + quote;
-    });
-    visiting.delete(modPath);
-    if (cycleDetected) return null;
-    if (isEntry) return rewritten;
-    const url = createSubmoduleObjectUrl(rewritten);
-    linkedUrls.set(modPath, url);
-    return url;
-  }
-
-  return linkModule(entryKey, true);
+  return __kimiInlineEsmLinker.buildLinkedEntrySourceFromModuleMap(payload);
 }
 
 export async function loadSandboxedPluginModule(options = {}) {

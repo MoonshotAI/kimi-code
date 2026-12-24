@@ -140,7 +140,7 @@ type PluginInspection = Pick<
 
 const INSPECTION_CACHE_LIMIT = 20;
 export const UI_PLUGIN_WATCH_DEBOUNCE_MS = 350;
-const WATCHED_UI_ASSET_EXT_RE = /\.(?:m?js|css|html|svg|png)$/i;
+const WATCHED_UI_ASSET_EXT_RE = /\.(?:m?js|css|html|json|svg|png|webp|jpe?g|gif)$/i;
 
 interface ActivePluginUiWatcher {
   readonly pluginId: string;
@@ -1344,10 +1344,18 @@ export class PluginManager {
 
   private attachFallbackSubdirWatchers(entry: ActivePluginUiWatcher): void {
     if (entry.closed || this.disposed) return;
+    const record = this.userRecords.get(entry.pluginId);
+    const customLocalesRel =
+      record?.manifest?.interface?.locales?.trim() ?? '';
     const candidates = [
       entry.rootDir,
       path.join(entry.rootDir, 'dist'),
       path.join(entry.rootDir, '.kimi-plugin'),
+      path.join(entry.rootDir, 'locales'),
+      path.join(entry.rootDir, 'assets'),
+      ...(customLocalesRel.startsWith('./')
+        ? [path.resolve(entry.rootDir, customLocalesRel)]
+        : []),
     ];
     for (const dirPath of candidates) {
       if (entry.watchedDirs.has(dirPath)) continue;
@@ -1460,6 +1468,7 @@ function hasWatchableUiDeclaration(ui: PluginUiManifest | undefined): boolean {
   if (Array.isArray(ui.pages) && ui.pages.length > 0) return true;
   if (Array.isArray(ui.panels) && ui.panels.length > 0) return true;
   if (Array.isArray(ui.sessionCards) && ui.sessionCards.length > 0) return true;
+  if (Array.isArray(ui.marketplaces) && ui.marketplaces.length > 0) return true;
   return false;
 }
 
@@ -1477,7 +1486,7 @@ function isIgnoredTempFileName(baseName: string): boolean {
   return false;
 }
 
-function isWatchedUiFileName(baseName: string): boolean {
+export function isWatchedUiFileName(baseName: string): boolean {
   if (isIgnoredTempFileName(baseName)) return false;
   return baseName === 'kimi.plugin.json' || WATCHED_UI_ASSET_EXT_RE.test(baseName);
 }
@@ -1493,10 +1502,18 @@ function shouldInspectWatchEventFilename(
   if (segments.length === 0) return true;
   for (const seg of segments) {
     if (isIgnoredWatchSegment(seg)) return false;
+    if (seg.startsWith('.') && seg !== '.kimi-plugin') return false;
   }
   const baseName = segments[segments.length - 1]!;
   if (isIgnoredTempFileName(baseName)) return false;
-  if (baseName === 'dist' || baseName === '.kimi-plugin') return true;
+  if (
+    baseName === 'dist' ||
+    baseName === '.kimi-plugin' ||
+    baseName === 'locales' ||
+    baseName === 'assets'
+  ) {
+    return true;
+  }
   return isWatchedUiFileName(baseName);
 }
 

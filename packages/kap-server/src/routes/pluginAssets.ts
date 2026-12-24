@@ -22,6 +22,10 @@ import {
   PLUGIN_BRIDGE_JS,
   renderPluginHostHtml,
 } from '../services/plugins/pluginBridgeRuntime';
+import {
+  extractRelativeEsmSpecifiers,
+  linkInlinePluginModules,
+} from '../services/plugins/pluginEsmLinker';
 import { PLUGIN_KIMI_UI_CSS } from '../services/plugins/pluginKimiUiCss';
 
 export function createPluginAssetToken(): string {
@@ -111,10 +115,8 @@ const BLOCKED_BACKEND_TOP_DIRS = new Set([
 ]);
 
 const MAX_INLINE_PLUGIN_MODULE_BYTES = 4 * 1024 * 1024;
-const MAX_INLINE_PLUGIN_MODULE_FILES = 32;
+export const MAX_INLINE_PLUGIN_MODULE_FILES = 128;
 const RELATIVE_JS_MODULE_EXT_RE = /\.(?:m?js)$/i;
-const RELATIVE_MODULE_SPECIFIER_RE =
-  /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])(\.\.?\/[^'"\r\n]+)\1/g;
 
 export function registerPluginAssetRoutes(
   app: PluginAssetsRouteHost,
@@ -474,14 +476,7 @@ function normalizePluginRelativePosixPath(rawPath: string): string | undefined {
 }
 
 function extractRelativeModuleSpecifiers(sourceText: string): string[] {
-  const specs: string[] = [];
-  for (const match of sourceText.matchAll(RELATIVE_MODULE_SPECIFIER_RE)) {
-    const spec = match[2];
-    if (spec !== undefined && !specs.includes(spec)) {
-      specs.push(spec);
-    }
-  }
-  return specs;
+  return extractRelativeEsmSpecifiers(sourceText);
 }
 
 async function loadInlinePluginEntryPayload(
@@ -528,6 +523,7 @@ async function loadInlinePluginEntryPayload(
   }
 
   const modulesRecord: Record<string, string> = { [entryRel]: entryBase64 };
+  const decodedModules = new Map<string, string>([[entryRel, entryText]]);
   const queue: Array<{ readonly relPath: string; readonly source: string }> = [
     { relPath: entryRel, source: entryText },
   ];
@@ -578,18 +574,27 @@ async function loadInlinePluginEntryPayload(
         break;
       }
       totalBytes += childBytes.byteLength;
+      const childSource = childBytes.toString('utf8');
       modulesRecord[targetRel] = childBytes.toString('base64');
-      queue.push({ relPath: targetRel, source: childBytes.toString('utf8') });
+      decodedModules.set(targetRel, childSource);
+      queue.push({ relPath: targetRel, source: childSource });
     }
   }
 
   if (!abortedGraph && Object.keys(modulesRecord).length > 1) {
+    const linkedSource = linkInlinePluginModules(entryRel, decodedModules);
     return {
       kind: 'ok',
       inlineEntryBase64: entryBase64,
       inlineEntryMime: 'text/javascript',
       ...(hasUnresolvedSpec ? { allowEntrySrcFallback: true } : {}),
-      inlineModuleMapJson: JSON.stringify({ entry: entryRel, modules: modulesRecord }),
+      inlineModuleMapJson: JSON.stringify({
+        entry: entryRel,
+        modules: modulesRecord,
+        ...(linkedSource !== null
+          ? { linkedEntryBase64: Buffer.from(linkedSource, 'utf8').toString('base64') }
+          : {}),
+      }),
     };
   }
 

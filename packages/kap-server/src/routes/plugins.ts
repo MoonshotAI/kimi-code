@@ -245,6 +245,9 @@ function toUiManifestWire(ui: PluginUiManifest | undefined): PluginUiManifestWir
     entry_path: ui.entryPath,
     display_name: ui.displayName,
     icon: ui.icon,
+    ...(ui.activationEvents !== undefined
+      ? { activation_events: [...ui.activationEvents] }
+      : {}),
     pages: ui.pages?.map((p) => ({
       id: p.id,
       title: p.title,

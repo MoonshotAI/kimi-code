@@ -11,7 +11,7 @@ import {
 } from 'vue';
 import { serializeMention, serializeQuote } from '../../editor/model';
 import { liveComposerEditorFor } from '../../editor/runtime';
-import { ICONS, type IconName } from '../../ui/icons/icons';
+import { resolveBuiltinIconName, type IconName } from '../../ui/icons/icons';
 import type {
   AppApprovalRequest,
   AppPluginCapabilities,
@@ -985,10 +985,11 @@ export function resolvePluginContributionIcon(input: {
   if (!candidate) {
     return { icon: undefined, iconName: 'plugin' };
   }
-  if (candidate in ICONS && Object.hasOwn(ICONS, candidate)) {
+  const resolvedBuiltin = resolveBuiltinIconName(candidate);
+  if (resolvedBuiltin !== null) {
     return {
       icon: candidate,
-      iconName: candidate as IconName,
+      iconName: resolvedBuiltin,
     };
   }
   if (candidate.startsWith('data:')) {
@@ -1106,6 +1107,44 @@ function hasEagerMarketplaceContribution(
   );
 }
 
+function hasDeclaredActivationEvent(
+  manifest: AppPluginUiManifest,
+  predicate: (event: string) => boolean,
+): boolean {
+  if (!manifest.main) return false;
+  const events = manifest.activationEvents;
+  if (!Array.isArray(events) || events.length === 0) return false;
+  return events.some((raw) => typeof raw === 'string' && predicate(raw.trim()));
+}
+
+export function matchesToolCallActivationEvent(event: string, toolName?: string): boolean {
+  if (event === 'onToolCall' || event === 'onToolCall:*') return true;
+  if (!event.startsWith('onToolCall:')) return false;
+  const target = event.slice('onToolCall:'.length).trim();
+  if (!target || typeof toolName !== 'string') return false;
+  const normalizedTool = toolName.trim();
+  if (!normalizedTool) return false;
+  return normalizedTool === target;
+}
+
+function hasPendingMatchingToolApproval(manifest: AppPluginUiManifest): boolean {
+  if (!hasDeclaredActivationEvent(manifest, (ev) => ev === 'onToolCall' || ev.startsWith('onToolCall:'))) {
+    return false;
+  }
+  for (const list of Object.values(approvalsStore().approvalsBySession)) {
+    for (const approval of list ?? []) {
+      if (
+        hasDeclaredActivationEvent(manifest, (ev) =>
+          matchesToolCallActivationEvent(ev, approval.toolName),
+        )
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function shouldEagerBootInstance(instance: PluginSandboxInstance): boolean {
   return (
     hasEagerBackgroundScopes(instance.effectivePermissions) ||
@@ -1113,8 +1152,34 @@ function shouldEagerBootInstance(instance: PluginSandboxInstance): boolean {
       instance.manifest,
       instance.effectivePermissions,
       instance.disabledCapabilities,
-    )
+    ) ||
+    hasDeclaredActivationEvent(instance.manifest, (ev) => ev === 'onStartup') ||
+    (Boolean(sessionsStore().activeSessionId) &&
+      hasDeclaredActivationEvent(instance.manifest, (ev) => ev === 'onSessionOpen')) ||
+    hasPendingMatchingToolApproval(instance.manifest)
   );
+}
+
+function activatePluginsForSessionOpen(): void {
+  for (const instance of Object.values(instances)) {
+    if (!instance || instance.needsPermissionApproval || instance.booted) continue;
+    if (hasDeclaredActivationEvent(instance.manifest, (ev) => ev === 'onSessionOpen')) {
+      void ensurePluginSandboxBooted(instance.pluginId);
+    }
+  }
+}
+
+export function activatePluginsForToolCall(toolName?: string): void {
+  for (const instance of Object.values(instances)) {
+    if (!instance || instance.needsPermissionApproval || instance.booted) continue;
+    if (
+      hasDeclaredActivationEvent(instance.manifest, (ev) =>
+        matchesToolCallActivationEvent(ev, toolName),
+      )
+    ) {
+      void ensurePluginSandboxBooted(instance.pluginId);
+    }
+  }
 }
 
 function fingerprintFor(summary: AppPluginSummary): string {
@@ -1141,6 +1206,7 @@ function fingerprintFor(summary: AppPluginSummary): string {
     eff.network ?? [],
     eff.sandbox ?? [],
     eff.scopes ?? [],
+    ui?.activationEvents ?? [],
     (ui?.pages ?? []).map((p) => [p.id, p.icon ?? '', p.url ?? '']),
     (ui?.panels ?? []).map((p) => [
       p.id,
@@ -1610,6 +1676,22 @@ export function handlePluginConversationFrame(
   agentId: string,
   frame: ConversationFrame,
 ): void {
+  if (
+    (frame.type === 'item.started' || frame.type === 'item.ended') &&
+    frame.item.type === 'tool_call'
+  ) {
+    activatePluginsForToolCall(frame.item.name);
+  } else if (frame.type === 'turns') {
+    const last = frame.turns[frame.turns.length - 1];
+    if (last?.status === 'running') {
+      for (const item of last.items) {
+        if (item.type === 'tool_call') {
+          activatePluginsForToolCall(item.name);
+        }
+      }
+    }
+  }
+
   if (!hasPluginSessionListener(sessionId)) {
     forgetPluginStreamSession(sessionId);
     return;
@@ -5597,6 +5679,10 @@ export function emitPluginSessionEvent(ev: {
 }): void {
   if (ev.type === 'turn.start') {
     activateSessionHookAndToolPlugins();
+  } else if (ev.type === 'session.activated') {
+    activatePluginsForSessionOpen();
+  } else if (ev.type === 'tool.call') {
+    activatePluginsForToolCall(ev.toolName);
   }
   for (const instance of Object.values(instances)) {
     if (
@@ -6133,9 +6219,32 @@ export function startUiPluginHost(options?: {
       () => sessionsStore().activeSessionId,
       (sessionId) => {
         if (sessionId) {
+          activatePluginsForSessionOpen();
           emitPluginSessionEvent({ type: 'session.activated', sessionId });
         }
       },
+      { immediate: true },
+    ),
+  );
+
+  stops.push(
+    watch(
+      () => {
+        const toolNames = new Set<string>();
+        for (const list of Object.values(approvalsStore().approvalsBySession)) {
+          for (const approval of list ?? []) {
+            if (approval.toolName) toolNames.add(approval.toolName);
+          }
+        }
+        return [...toolNames].toSorted().join('\0');
+      },
+      (digest) => {
+        if (!digest) return;
+        for (const toolName of digest.split('\0')) {
+          if (toolName) activatePluginsForToolCall(toolName);
+        }
+      },
+      { immediate: true },
     ),
   );
 

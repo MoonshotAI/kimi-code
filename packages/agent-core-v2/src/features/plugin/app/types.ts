@@ -98,6 +98,7 @@ export interface PluginManifest {
   readonly skillInstructions?: string;
   readonly systemPrompt?: string;
   readonly main?: string;
+  readonly activationEvents?: readonly string[];
   readonly pages?: readonly PluginContributedPage[];
   readonly panels?: readonly PluginContributedPanel[];
   readonly sessionCards?: readonly PluginContributedSessionCard[];

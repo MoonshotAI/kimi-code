@@ -22,6 +22,7 @@ import {
 import {
   CURRENT_PLUGIN_API_VERSION,
   isCredentialFreeHttpUrl,
+  isKnownPluginActivationEvent,
   normalizeUiPermissions,
   PluginApiVersionSchema,
   PluginContributedMarketplaceSchema,
@@ -80,6 +81,7 @@ const PluginManifestFileBaseSchema = z.object({
   homepage: z.string().optional(),
   license: z.string().optional(),
   main: PluginMainEntrySchema.optional(),
+  activationEvents: z.array(z.string().trim().min(1)).optional(),
   pages: z.array(PluginContributedPageSchema).optional(),
   panels: z.array(PluginContributedPanelSchema).optional(),
   sessionCards: z.array(PluginContributedSessionCardSchema).optional(),
@@ -139,6 +141,7 @@ const UNSUPPORTED_RUNTIME_FIELDS = [
 const TOP_LEVEL_UI_KEYS = [
   'main',
   'apiVersion',
+  'activationEvents',
   'pages',
   'panels',
   'sessionCards',
@@ -351,6 +354,7 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
     skillInstructions,
     systemPrompt,
     main: ui?.main,
+    activationEvents: ui?.activationEvents,
     pages: ui?.pages,
     panels: ui?.panels,
     sessionCards: ui?.sessionCards,
@@ -695,6 +699,24 @@ async function readExtensionManifest(input: {
     if (entryResolved === undefined) return undefined;
   }
 
+  let activationEvents: readonly string[] | undefined;
+  if (raw['activationEvents'] !== undefined) {
+    const parsedEvents = z.array(z.string().trim().min(1)).safeParse(raw['activationEvents']);
+    if (!parsedEvents.success) {
+      diagnostics.push({
+        severity: 'error',
+        message: `Invalid "activationEvents": ${parsedEvents.error.issues.map((i) => `${i.path.join('.') || 'activationEvents'}: ${i.message}`).join('; ')}`,
+      });
+      return undefined;
+    }
+    const knownEvents = [
+      ...new Set(parsedEvents.data.filter((item) => isKnownPluginActivationEvent(item))),
+    ];
+    if (knownEvents.length > 0) {
+      activationEvents = knownEvents;
+    }
+  }
+
   const pagesRes = parseTopLevelField<readonly PluginContributedPage[]>(
     raw,
     'pages',
@@ -817,6 +839,7 @@ async function readExtensionManifest(input: {
       : {}),
     ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
     ...(input.icon !== undefined ? { icon: input.icon } : {}),
+    ...(activationEvents !== undefined ? { activationEvents } : {}),
     ...(normalizedPages !== undefined ? { pages: normalizedPages } : {}),
     ...(normalizedPanels !== undefined ? { panels: normalizedPanels } : {}),
     ...(cardsRes.value !== undefined ? { sessionCards: [...cardsRes.value] } : {}),
@@ -1054,8 +1077,17 @@ function readHooks(
     return undefined;
   }
   const out: HookDefConfig[] = [];
-  raw.forEach((entry, i) => {
-    const parsed = HookDefSchema.safeParse(entry);
+  const entries: readonly unknown[] = raw;
+  entries.forEach((entry, i) => {
+    const candidate: unknown = isObject(entry)
+      ? {
+          ...(entry['event'] !== undefined ? { event: entry['event'] } : {}),
+          ...(entry['matcher'] !== undefined ? { matcher: entry['matcher'] } : {}),
+          ...(entry['command'] !== undefined ? { command: entry['command'] } : {}),
+          ...(entry['timeout'] !== undefined ? { timeout: entry['timeout'] } : {}),
+        }
+      : entry;
+    const parsed = HookDefSchema.safeParse(candidate);
     if (!parsed.success) {
       diagnostics.push({
         severity: 'warn',

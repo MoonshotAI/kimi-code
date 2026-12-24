@@ -115,6 +115,7 @@ export const pluginUiManifestWireSchema = z.object({
   entry_path: z.string().optional(),
   display_name: z.string().optional(),
   icon: z.string().optional(),
+  activation_events: z.array(z.string()).optional(),
   pages: z.array(pluginContributedPageWireSchema).optional(),
   panels: z.array(pluginContributedPanelWireSchema).optional(),
   session_cards: z.array(pluginContributedSessionCardWireSchema).optional(),

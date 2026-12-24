@@ -916,6 +916,9 @@ export function toAppPluginUiManifest(
     ...(wire.entry_path !== undefined ? { entryPath: wire.entry_path } : {}),
     ...(wire.display_name !== undefined ? { displayName: wire.display_name } : {}),
     ...(wire.icon !== undefined ? { icon: wire.icon } : {}),
+    ...(wire.activation_events !== undefined
+      ? { activationEvents: [...wire.activation_events] }
+      : {}),
     ...(wire.pages !== undefined
       ? {
           pages: wire.pages.map((p) => ({
