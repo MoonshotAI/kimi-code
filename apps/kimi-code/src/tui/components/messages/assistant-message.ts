@@ -62,6 +62,10 @@ export class AssistantMessageComponent implements DomComponent {
     this.styleMarker();
   }
 
+  getContent(): string {
+    return this.lastText;
+  }
+
   updateContent(text: string, opts?: AssistantMarkdownOptions): void {
     const displayText = text.trim();
     const transient = opts?.transient === true;

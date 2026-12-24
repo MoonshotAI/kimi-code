@@ -24,6 +24,7 @@ import {
   type TranscriptGroupInteraction,
 } from '#/tui/components/messages/transcript-group';
 import { SkillActivationComponent } from '#/tui/components/messages/skill-activation';
+import { StepSummaryComponent } from '#/tui/components/messages/step-summary';
 import { ThinkingComponent } from '#/tui/components/messages/thinking';
 import {
   countedByExpandHint,
@@ -139,6 +140,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
   addChild(child: Component): void {
     this.sourceChildren.push(child);
     this.initializeChild(child, this.sourceChildren.length - 1);
+    if (isTurnBoundaryComponent(child)) this.refreshSummaryExpansion();
     this.sourceVersion += 1;
   }
 
@@ -173,6 +175,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
 
   replaceChildren(children: readonly Component[]): void {
     this.sourceChildren.splice(0, this.sourceChildren.length, ...children);
+    this.refreshSummaryExpansion();
     this.sourceVersion += 1;
   }
 
@@ -521,6 +524,14 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
         component.setExpanded(this.globalExpanded && item.sourceIndex >= cutoff);
         if (!this.globalExpanded) this.openedMembers.delete(component);
       }
+    }
+  }
+
+  private refreshSummaryExpansion(): void {
+    if (!this.globalExpanded) return;
+    const cutoff = this.firstExpandableSourceIndex();
+    for (const [index, child] of this.sourceChildren.entries()) {
+      if (child instanceof StepSummaryComponent) child.setExpanded(index >= cutoff);
     }
   }
 
