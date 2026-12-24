@@ -14,6 +14,7 @@ import {
   type ThreadTurnEnd,
   type ThreadUsage,
 } from './projectTypes';
+import type { ThreadRest } from './threadRest';
 
 export const THREADS_FILE_NAME = 'threads.json';
 
@@ -51,6 +52,8 @@ export interface StoredThreadsFile extends ThreadsFileV2 {
   inherited?: string[];
   /** Threads that had a turn open when the file was written. */
   running?: string[];
+  /** By thread id, what a thread goes back to when nothing that woke it waits any more and its questions are answered. */
+  resting?: Record<string, ThreadRest>;
 }
 
 export interface LoadedThreadsFile {
@@ -65,6 +68,7 @@ export interface LoadedThreadsFile {
   readonly deletedUsage: Readonly<Record<string, ThreadUsage>>;
   readonly inherited: readonly string[];
   readonly running: ReadonlySet<string>;
+  readonly resting: Readonly<Record<string, ThreadRest>>;
 }
 
 const EMPTY_FILE: LoadedThreadsFile = {
@@ -77,6 +81,7 @@ const EMPTY_FILE: LoadedThreadsFile = {
   deletedUsage: {},
   inherited: [],
   running: new Set(),
+  resting: {},
 };
 
 const activeWrites = new Map<string, Promise<unknown>>();
@@ -129,7 +134,19 @@ export function parseThreadsFile(parsed: unknown): LoadedThreadsFile {
     deletedUsage: isRecord(file.deletedUsage) ? file.deletedUsage : {},
     inherited: Array.isArray(file.inherited) ? file.inherited : [],
     running: new Set(Array.isArray(file.running) ? file.running : []),
+    resting: parseResting(file.resting),
   };
+}
+
+export function parseResting(value: unknown): Readonly<Record<string, ThreadRest>> {
+  if (!isRecord(value)) return {};
+  const entries = Object.entries<Partial<ThreadRest> | null>(value);
+  return Object.fromEntries(
+    entries.flatMap(([threadId, rest]) => {
+      if (typeof rest?.status !== 'string') return [];
+      return [[threadId, { ...rest, status: rest.status, wokenBy: Array.isArray(rest.wokenBy) ? rest.wokenBy : [] }]];
+    }),
+  );
 }
 
 export async function writeThreadsFile(filePath: string, content: StoredThreadsFile): Promise<void> {

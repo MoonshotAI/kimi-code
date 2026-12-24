@@ -11,7 +11,8 @@ import {
   type ThreadUsage,
 } from './projectTypes';
 import { usageLimitResetOf } from './threadUsageLimit';
-import { THREADS_FILE_NAME as THREADS_FILE, type StoredThreadsFile } from './threadsFile';
+import { threadAfterQuit } from './threadRest';
+import { parseResting, THREADS_FILE_NAME as THREADS_FILE, type StoredThreadsFile } from './threadsFile';
 
 const SESSION_META_FILE = 'state.json';
 const READ_BATCH = 32;
@@ -165,20 +166,22 @@ export class ProjectThreadsReader {
   private async readThreads(file: string): Promise<SessionThreads | undefined> {
     const parsed = (await readJson(file)) as Partial<StoredThreadsFile> | undefined;
     if (parsed === undefined || !Array.isArray(parsed.threads)) return undefined;
+    const sessionId = basename(dirname(file));
+    // A fork that was not opened yet: the file is still a plain copy.
+    const copied = parsed.sessionId !== undefined && parsed.sessionId !== sessionId;
+    const running = new Set(parsed.running ?? []);
+    const left = { running, resting: parseResting(parsed.resting) };
     const roleIsName = (parsed.version ?? 1) < THREADS_FILE_VERSION;
     const threads = (parsed.threads as Partial<ProjectThreadRecord>[])
       .filter((thread) => typeof thread?.id === 'string' && typeof thread.title === 'string')
       .map((thread) => {
         const record = thread as ProjectThreadRecord;
         return {
-          ...record,
+          ...(copied || record.updatedAt < this.startedAt ? threadAfterQuit(record, left, copied) : record),
           ...(roleIsName && record.role !== undefined ? { role: kebab(record.role) || record.role } : {}),
-          status: this.currentStatus(record),
         };
       });
-    const sessionId = basename(dirname(file));
-    if (parsed.sessionId !== undefined && parsed.sessionId !== sessionId) {
-      // A fork that was not opened yet: the file is still a plain copy.
+    if (copied) {
       return {
         sessionId,
         threads: threads.map((thread) => ({ ...thread, usage: undefined })),
@@ -191,15 +194,10 @@ export class ProjectThreadsReader {
       sessionId,
       threads,
       ...(parsed.coordinatorUsage === undefined ? {} : { coordinatorUsage: parsed.coordinatorUsage }),
-      running: new Set(parsed.running ?? []),
+      running,
       inherited: new Set(parsed.inherited ?? []),
       deletedUsage: parsed.deletedUsage ?? {},
     };
-  }
-
-  private currentStatus(thread: ProjectThreadRecord): ProjectThreadStatus {
-    const leftByAnEarlierRun = thread.status === 'working' && thread.updatedAt < this.startedAt;
-    return leftByAnEarlierRun ? 'interrupted' : thread.status;
   }
 }
 

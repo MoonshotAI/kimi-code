@@ -100,6 +100,11 @@ export interface ISessionThreadsService {
     status: ProjectThreadStatus,
     opts?: { readonly statusNote?: string | null; readonly lastSummary?: string },
   ): Promise<void>;
+  /**
+   * Shows that the thread or one of its helpers waits for an answer. When every question is answered, the thread
+   * works on or goes back to the state it had before.
+   */
+  showQuestions(threadId: string): Promise<void>;
   /** The thread that an agent works for: the thread itself, or the one whose helper it is. */
   threadIdOf(agentId: string): string | undefined;
   getSync(threadId: string): ProjectThreadRecord | undefined;

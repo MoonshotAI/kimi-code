@@ -1,7 +1,6 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
-import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type { ApprovalDecision, ApprovalRequest } from '#/features/interaction/approval';
 import type { QuestionAnswers, QuestionRequest } from '#/features/interaction/question';
@@ -18,6 +17,7 @@ import { Error2, ErrorCodes } from '#/errors';
 import { ISessionMessagingService } from './sessionMessaging';
 import { ISessionProjectService } from './projectSession';
 import { ISessionThreadsService } from './sessionThreads';
+import { openQuestions } from './threadQuestions';
 
 export interface ResolveThreadInteractionInput {
   readonly interactionId: string;
@@ -98,12 +98,7 @@ export class SessionInteractionBridge extends Disposable implements ISessionInte
   }
 
   pendingThreadInteractions(): readonly Interaction[] {
-    return interactions.findAll({
-      resolved: false,
-      tags: { [INTERACTION_TAG_SESSION_ID]: this.sessionCtx.sessionId },
-    }).filter(
-      (item) => (item.kind === 'question' || item.kind === 'approval') && this.threadIdOf(item) !== undefined,
-    );
+    return openQuestions(this.sessionCtx.sessionId).filter((item) => this.threadIdOf(item) !== undefined);
   }
 
   private threadIdOf(interaction: Interaction): string | undefined {
@@ -233,10 +228,7 @@ export class SessionInteractionBridge extends Disposable implements ISessionInte
       if (threadId === undefined || thread === undefined) continue;
 
       this.trackedThreadByInteraction.set(item.id, threadId);
-      const statusNote = summarizeInteractionNote(item);
-      if (thread.status !== 'waiting_on_you' || thread.statusNote !== statusNote) {
-        await this.threads.updateStatus(threadId, 'waiting_on_you', { statusNote }).catch(() => undefined);
-      }
+      await this.threads.showQuestions(threadId).catch(() => undefined);
 
       if (mode === 'auto' && !this.forwardedIds.has(item.id)) {
         this.forwardedIds.add(item.id);
@@ -280,28 +272,8 @@ export class SessionInteractionBridge extends Disposable implements ISessionInte
     const threadId = this.trackedThreadByInteraction.get(interactionId);
     if (threadId === undefined) return;
     this.trackedThreadByInteraction.delete(interactionId);
-
-    if (this.pendingForThread(threadId).length > 0) return;
-    const thread = this.threads.getSync(threadId);
-    if (thread === undefined || thread.status !== 'waiting_on_you') return;
-
-    const handle = this.agentLifecycle.handleOf(threadId);
-    const isRunning = handle?.accessor.get(IAgentLoopService).snapshot().state === 'running';
-    await this.threads
-      .updateStatus(threadId, isRunning ? 'working' : 'idle', { statusNote: null })
-      .catch(() => undefined);
+    await this.threads.showQuestions(threadId).catch(() => undefined);
   }
-}
-
-function summarizeInteractionNote(interaction: Interaction): string {
-  if (interaction.kind === 'question') {
-    const payload = interaction.payload as QuestionRequest | undefined;
-    const first = payload?.questions?.[0]?.question?.trim();
-    return first && first.length > 0 ? first : 'Waiting for answer';
-  }
-  const payload = interaction.payload as ApprovalRequest | undefined;
-  const action = payload?.action?.trim() ?? payload?.toolName?.trim();
-  return action && action.length > 0 ? action : 'Waiting for approval';
 }
 
 function formatForwardedInteractionPrompt(
