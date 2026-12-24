@@ -30,8 +30,7 @@ function save(change: Partial<AppProjectNotificationSettings>): void {
 <template>
   <SettingsSection :title="t('projectSettings.notifications.title')">
     <p v-if="!appOn" class="app-off">
-      {{ t('projectSettings.notifications.appOff') }}
-      <Link @click="openAppSettings">{{ t('projectSettings.notifications.openAppSettings') }}</Link>
+      {{ t('projectSettings.notifications.appOff') }}<Link @click="openAppSettings">{{ t('projectSettings.notifications.openAppSettings') }}</Link>
     </p>
     <div class="ps-group">
       <SettingsRow :label="t('projectSettings.notifications.notifyMe')" :dim="!appOn">

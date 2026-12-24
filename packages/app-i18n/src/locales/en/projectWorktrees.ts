@@ -274,6 +274,8 @@ export default {
   },
   global: {
     managed: 'Worktrees of a project are managed in the project.',
+    total: '{n} worktree uses {size}. Those of a project are managed in the project. | {n} worktrees use {size}. Those of a project are managed in the project.',
+    reminder: ' Remove those you no longer need to free up space.',
     manageInProject: 'Manage in project',
     fromDeleted: 'From deleted projects',
     fromDeletedNote: 'You see what each one would lose before anything is removed.',

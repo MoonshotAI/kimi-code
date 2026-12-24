@@ -628,4 +628,28 @@ describe('the global page', () => {
     expect(all('[data-path]').filter((el) => el.querySelector('input[type="checkbox"]')).map((el) => el.dataset.path)).toEqual(['/wt/own']);
     expect(one('[data-orphans] [data-path="/wt/left"]').querySelector('.manage-row__delete')).not.toBeNull();
   });
+
+  it('says why each project worktree is kept, and what the ones of deleted projects would lose', async () => {
+    const records = atlas().worktrees.items;
+    const kept = records.find((record) => record.keptReason === 'uncommitted')!;
+    const spare = records.find((record) => record.state === 'spare')!;
+    const store = worktreesStore();
+    store.items = [
+      item('kept', { project: { ...project(false), worktreeId: kept.id, state: 'kept' } }),
+      item('spare', { project: { ...project(false), worktreeId: spare.id, state: 'spare' } }),
+      item('left', { project: project(true) }),
+    ];
+    store.totalSizeBytes = 3 * 1024 ** 3;
+    store.loaded = true;
+    vi.spyOn(store, 'load').mockResolvedValue(true);
+    vi.spyOn(store, 'inspect').mockResolvedValue({
+      items: [{ path: '/wt/left', uncommittedFiles: 2, unpushedCommits: 1, sessions: [] }], errors: {},
+    });
+    await mount(WorktreesPanel);
+    expect(textOf(one('[data-path="/wt/kept"]'))).toContain('5 uncommitted files');
+    expect(textOf(one('[data-path="/wt/spare"]'))).toMatch(/^Spare Last used by .* Will be removed in \d+ days/);
+    expect(textOf(one('[data-orphans] [data-path="/wt/left"]'))).toContain('2 uncommitted files');
+    expect(textOf(one('.wtp-managed'))).toBe('3 worktrees use 3 GB. Those of a project are managed in the project.');
+    expect(document.querySelector('.wtp-batch')).toBeNull();
+  });
 });

@@ -178,6 +178,8 @@ export default {
       color: '颜色',
     },
     made: '生成了 {name}',
+    changed: '修改了 {name}',
+    files: '{n} 个文件',
     work: '在线程中工作',
     browserUsing: '正在使用浏览器',
     browserTookOver: '你接管了浏览器',
