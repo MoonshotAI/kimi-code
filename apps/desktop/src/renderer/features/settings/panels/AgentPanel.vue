@@ -232,16 +232,8 @@ defineExpose({ confirmDiscard, reset, scrollToRunningSendMode });
 </template>
 
 <style scoped src="../settings-common.css"></style>
+<style scoped src="./panel-common.css"></style>
 
 <style scoped>
 .sec { padding: var(--space-4) 0; }
-.hint { font-family: var(--font-ui); font-size: var(--text-xs); line-height: var(--leading-normal); color: var(--color-text-faint); }
-
-@media (max-width: 640px) {
-  .row {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .settings-group { margin-inline: 0; }
-}
 </style>

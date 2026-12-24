@@ -402,19 +402,14 @@ function setSessionRatingPrompts(enabled: boolean): void {
 </template>
 
 <style scoped src="../settings-common.css"></style>
+<style scoped src="./panel-common.css"></style>
 
 <style scoped>
 .sec { padding: var(--space-4) 0; }
 .panel-sections > .sec:first-child { padding-top: 0; }
 .notification-settings { user-select: none; }
-.hint { font-family: var(--font-ui); font-size: var(--text-xs); line-height: var(--leading-normal); color: var(--color-text-faint); }
 
 @media (max-width: 640px) {
-  .row {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .settings-group { margin-inline: 0; }
   .select-wrap {
     width: 100%;
     max-width: none;
