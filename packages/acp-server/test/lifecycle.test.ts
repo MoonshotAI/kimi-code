@@ -669,15 +669,18 @@ describe('acp-server session lifecycle', () => {
         await c.send('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'Write the files.' }] });
       };
 
+      const writesInGitProjectNeedApproval = process.platform === 'win32';
+      const written = writesInGitProjectNeedApproval ? [] : ['main-before.txt', 'sub-before.txt'];
       await writeBoth('before');
-      expect(asked).toBe(0);
-      expect((await readdir(extra)).toSorted()).toEqual(['main-before.txt', 'sub-before.txt']);
+      expect(asked).toBe(writesInGitProjectNeedApproval ? 2 : 0);
+      expect((await readdir(extra)).toSorted()).toEqual(written);
+      asked = 0;
 
       if (state === 'closed') await c.send('session/close', { sessionId });
       await c.send('session/load', { sessionId, cwd, mcpServers: [] });
       await writeBoth('after');
       expect(asked).toBe(2);
-      expect((await readdir(extra)).toSorted()).toEqual(['main-before.txt', 'sub-before.txt']);
+      expect((await readdir(extra)).toSorted()).toEqual(written);
     },
     60_000,
   );

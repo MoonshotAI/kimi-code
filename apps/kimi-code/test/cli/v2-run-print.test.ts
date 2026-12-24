@@ -1017,7 +1017,7 @@ describe('runV2Print', () => {
 
     await runV2Print(opts({ session: 'ses_here', addDirs: ['../extra'] }) as never, '1.2.3-test', { stdout, stderr });
 
-    expect(sessions.resume).toHaveBeenCalledWith('ses_here', expect.objectContaining({ additionalDirs: [resolve(process.cwd(), '../extra')] }));
+    expect(sessions.resume).toHaveBeenCalledWith('ses_here', expect.objectContaining({ additionalDirs: [normalize(resolve(process.cwd(), '../extra'))] }));
     expect(stderr.text()).toContain('Warning: Skipped /tmp/gone.\n');
     expect(stdout.text()).not.toContain('Skipped');
   });

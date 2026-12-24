@@ -234,7 +234,7 @@ export function replayedToolTitle(name: string, args: unknown, cwd?: string): st
     case 'Glob':
       return titled('Searching ', text('pattern'));
     case 'Grep':
-      return titled('Searching for ', text('pattern') && `'${text('pattern')}' in ${text('path') ?? cwd ?? '.'}`);
+      return titled('Searching for ', text('pattern') && `'${text('pattern')}' in ${text('path') ?? (cwd === undefined ? '.' : resolve(cwd))}`);
     case 'Agent':
       return titled(`Launching ${background ? 'background ' : ''}${text('resume') === undefined ? (text('subagent_type') ?? 'coder') : 'subagent'} agent: `, text('description'));
     case 'FetchURL':
