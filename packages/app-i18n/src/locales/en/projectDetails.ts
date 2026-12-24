@@ -68,6 +68,7 @@ export default {
     today: 'Today',
     file: 'File',
     missingPath: 'There is nothing at {path}.',
+    tooLarge: '“{name}” is larger than {limit}. Add it by its path instead, with Files in the + menu. That has no limit.',
     accessTitle: 'Let this project read it? | Let this project read them?',
     accessBody: '{path} is outside the project folder. The coordinator and every thread will be able to read it.',
     accessBodyMany: 'These are outside the project folder. The coordinator and every thread will be able to read them.',
@@ -104,6 +105,18 @@ export default {
     cancel: 'Cancel',
     save: 'Save',
     iconAndColour: 'Icon and colour',
+  },
+  discard: {
+    title: 'Discard your changes?',
+    message: 'What you typed here hasn’t been saved.',
+    confirm: 'Discard',
+    keep: 'Keep editing',
+  },
+  conflict: {
+    title: 'Someone changed this while you were editing. It now says:',
+    empty: 'Nothing',
+    useTheirs: 'Use this version',
+    keepMine: 'Keep mine',
   },
   roleColors: {
     blue: 'Blue',

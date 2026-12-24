@@ -3,7 +3,7 @@ import { createApp, h, nextTick } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { projectsStore } from '@moonshot-ai/app-client/stores';
+import { projectsStore, warningsStore } from '@moonshot-ai/app-client/stores';
 import { resetProjectPanes, useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import {
   atlasProjectFixture,
@@ -11,7 +11,7 @@ import {
   PROJECT_FIXTURE_ID,
   projectFileFixture,
 } from '@moonshot-ai/app-client/testing';
-import type { AppProjectFile, KimiWebApi } from '@moonshot-ai/app-core/api';
+import { DaemonApiError, type AppProjectFile, type KimiWebApi } from '@moonshot-ai/app-core/api';
 import { formatDay, formatSize, itemOfEntry, itemOfFile, metaOf, previewKind } from '../src/projects/fileItems';
 import { previewLines } from '../src/projects/filePreviews';
 import { shortenMiddle } from '../src/projects/middleName';
@@ -171,6 +171,20 @@ describe('Associated Files in Details', () => {
     await vi.waitFor(() => expect(files(host).textContent).toContain('Nothing matches “invoice”'));
   });
 
+  it('keeps the search and the open folder when the project changes meanwhile', async () => {
+    const host = await open();
+    enter(host, 'research');
+    await vi.waitFor(() => item(host, 'figures'));
+    await search(host, 'phone');
+    await vi.waitFor(() => expect(names(host)).toContain('phone-library.png'));
+    const list = vi.spyOn(projectsStore(), 'loadFolder');
+    await projectsStore().updateProject(PROJECT_FIXTURE_ID, { description: 'new' });
+    await projectsStore().loadProject(PROJECT_FIXTURE_ID, { background: true });
+    await nextTick();
+    expect(host.querySelector<HTMLInputElement>('.files-search input')!.value).toBe('phone');
+    expect(list).not.toHaveBeenCalled();
+  });
+
   it('drops the answer to an older search', async () => {
     const answers: Array<() => void> = [];
     scripted.searchProjectFiles = (_id, q) =>
@@ -288,6 +302,20 @@ describe('adding files', () => {
     settle(true);
     await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(1));
     expect(grant).toHaveBeenCalledWith(PROJECT_FIXTURE_ID, '/other/a.md');
+  });
+
+  it('says that a file is too large to upload, and still adds the others', async () => {
+    const push = vi.spyOn(warningsStore(), 'pushWarning');
+    const upload = vi.spyOn(projectsStore(), 'uploadFile').mockImplementation(async (_id, { name }) => {
+      if (name !== 'video.mov') return projectFileFixture({ name });
+      throw new DaemonApiError({ code: 41301, msg: 'too large', requestId: 'r', details: { limit_bytes: 100 * 1024 ** 2 } });
+    });
+    const host = await open();
+    await drop(host, transfer([{ path: 'video.mov' }, { path: 'a.md' }]));
+    await vi.waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+    expect(push.mock.calls.map(([warning]) => warning.title)).toEqual([
+      expect.stringMatching(/“video\.mov” is larger than 100 MB\..*path/),
+    ]);
   });
 
   it('adds a dropped link as a link', async () => {
