@@ -236,7 +236,7 @@ function onCopy(event: ClipboardEvent): void {
     v-bind="interactiveAttrs(segment.attrs)"
     @click="onPillClick(segment, $event)"
     @keydown="onPillKeydown(segment, $event)"
-  ><span class="mention-pill-icon" aria-hidden="true" v-html="mentionIconSvg(segment.attrs.kind, segment.attrs.path, segment.attrs.name)" /><span class="mention-pill-name">{{ truncateMentionName(segment.attrs.name) }}</span></span><span
+  ><span v-if="segment.attrs.kind === 'thread'" class="mention-pill-name">@{{ segment.attrs.name }}</span><template v-else><span class="mention-pill-icon" aria-hidden="true" v-html="mentionIconSvg(segment.attrs.kind, segment.attrs.path, segment.attrs.name)" /><span class="mention-pill-name">{{ truncateMentionName(segment.attrs.name) }}</span></template></span><span
     v-else-if="segment.type === 'link'"
     class="mention-pill link-pill"
     :data-link-href="segment.attrs.href"
