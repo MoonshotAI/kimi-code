@@ -4003,6 +4003,13 @@
           "installed_at": {
             "type": "string"
           },
+          "interface_locales": {
+            "additionalProperties": {
+              "additionalProperties": {},
+              "type": "object"
+            },
+            "type": "object"
+          },
           "locally_modified": {
             "type": "boolean"
           },
@@ -14720,7 +14727,8 @@
             "schema": {
               "enum": [
                 "primary",
-                "sessionCard"
+                "sessionCard",
+                "page"
               ],
               "type": "string"
             }
@@ -14728,6 +14736,15 @@
           {
             "in": "query",
             "name": "cardId",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageId",
             "required": false,
             "schema": {
               "minLength": 1,
@@ -17355,6 +17372,13 @@
                             },
                             "installed_at": {
                               "type": "string"
+                            },
+                            "interface_locales": {
+                              "additionalProperties": {
+                                "additionalProperties": {},
+                                "type": "object"
+                              },
+                              "type": "object"
                             },
                             "locally_modified": {
                               "type": "boolean"

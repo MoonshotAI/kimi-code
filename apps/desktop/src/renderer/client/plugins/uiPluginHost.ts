@@ -179,6 +179,9 @@ export interface PluginSessionCardData {
 
 export type UiPluginHostViewKind = 'page' | 'panel' | 'marketplacePage';
 
+export type PluginLocalizedTitleMap = Readonly<Record<string, string>>;
+export type PluginTitleSpec = string | PluginLocalizedTitleMap;
+
 export interface UiPluginPageEntry {
   key: string;
   pluginId: string;
@@ -198,6 +201,8 @@ export interface UiPluginPageEntry {
   usesHostFrame: boolean;
   needsPermissionApproval: boolean;
   bootNonce: number;
+  frameSrc?: string;
+  frameBootKey?: string;
 }
 
 export interface UiPluginMarketplacePageEntry {
@@ -386,6 +391,8 @@ interface RegisteredToolInternal {
   parameters: Record<string, unknown>;
   hasPresent: boolean;
   hasTitle: boolean;
+  staticTitle?: string;
+  titleTemplate?: string;
   port: PluginMessagePortLike;
 }
 
@@ -428,6 +435,17 @@ interface SessionCardFrameState {
   portBinding: PortBinding | null;
 }
 
+interface PageFrameState {
+  pageId: string;
+  bootNonce: number;
+  bootKey: string;
+  handshakeNonce: string;
+  handshakeConsumed: boolean;
+  src: string;
+  iframeWindow: Window | null;
+  portBinding: PortBinding | null;
+}
+
 interface ActivationWaiter {
   resolve: (activated: boolean) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -449,6 +467,7 @@ interface PluginSandboxInstance {
   booted: boolean;
   directPortAttached: boolean;
   manifest: AppPluginUiManifest;
+  interfaceLocales?: Record<string, Record<string, unknown>>;
   declaredPermissions: AppPluginUiPermissions;
   effectivePermissions: AppPluginUiPermissions;
   needsPermissionApproval: boolean;
@@ -464,14 +483,21 @@ interface PluginSandboxInstance {
   mountedViewKey: string | null;
   mountedCallbackTargetId: string | null;
   mountingViewKey: string | null;
+  keptAlivePanelIds: Set<string>;
+  pendingPanelParams: Map<string, { params: unknown }>;
   sessionSubscribed: boolean;
   watchedSessionIds: Set<string>;
   pluginsSubscribed: boolean;
   pages: Map<string, UiPluginPageEntry>;
+  pageFrames: Map<string, PageFrameState>;
+  pageTitleSpecs: Map<string, PluginTitleSpec | undefined>;
   marketplacePages: Map<string, UiPluginMarketplacePageEntry>;
+  marketplaceTitleSpecs: Map<string, PluginTitleSpec | undefined>;
   panels: Map<string, UiPluginPanelEntry>;
+  panelTitleSpecs: Map<string, PluginTitleSpec | undefined>;
   sessionCards: Map<string, UiPluginSessionCardEntry>;
   sessionCardFrames: Map<string, SessionCardFrameState>;
+  sessionCardTitleSpecs: Map<string, PluginTitleSpec | undefined>;
   tools: Map<string, RegisteredToolInternal>;
   hooks: Map<string, RegisteredHookInternal>;
   commands: Map<string, RegisteredCommandInternal>;
@@ -1188,6 +1214,187 @@ function detectDefaultHostEnvironment(): {
   };
 }
 
+function normalizeHostLocaleCode(rawLocale: string): string {
+  return rawLocale.trim().replaceAll('_', '-').toLowerCase();
+}
+
+function parsePluginTitleSpec(raw: unknown): PluginTitleSpec | undefined {
+  if (typeof raw === 'string') {
+    return raw.trim().length > 0 ? raw : undefined;
+  }
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof v === 'string' && v.trim().length > 0) {
+        out[k] = v;
+      }
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  }
+  return undefined;
+}
+
+function resolveTitleFromLocaleMap(
+  titleMap: PluginLocalizedTitleMap,
+  locale: string,
+): string | undefined {
+  const entries = Object.entries(titleMap).map(
+    ([k, v]) => [normalizeHostLocaleCode(k), v] as const,
+  );
+  if (entries.length === 0) return undefined;
+  const norm = normalizeHostLocaleCode(locale);
+  const prefix = norm.split('-')[0] ?? '';
+  const exact = entries.find(([k]) => k === norm);
+  if (exact) return exact[1];
+  if (prefix) {
+    const base = entries.find(([k]) => k === prefix);
+    if (base) return base[1];
+    const samePrefix = entries
+      .filter(([k]) => k.split('-')[0] === prefix)
+      .toSorted(([a], [b]) => a.localeCompare(b))[0];
+    if (samePrefix) return samePrefix[1];
+  }
+  const enFallback =
+    entries.find(([k]) => k === 'en' || k === 'en-us') ??
+    entries.find(([k]) => k.split('-')[0] === 'en') ??
+    entries[0];
+  return enFallback?.[1];
+}
+
+function extractTitleOverrideFromSection(section: unknown, id: string): string | undefined {
+  if (!section || typeof section !== 'object' || Array.isArray(section)) return undefined;
+  if (!Object.hasOwn(section, id)) return undefined;
+  const val = (section as Record<string, unknown>)[id];
+  if (typeof val === 'string' && val.trim().length > 0) return val.trim();
+  if (val && typeof val === 'object' && !Array.isArray(val)) {
+    const nested = (val as Record<string, unknown>)['title'];
+    if (typeof nested === 'string' && nested.trim().length > 0) return nested.trim();
+  }
+  return undefined;
+}
+
+function resolveLocalizedTitleFromInterfaceLocales(
+  locales: Record<string, Record<string, unknown>> | undefined,
+  kind: 'pages' | 'panels' | 'sessionCards' | 'marketplaces',
+  id: string,
+  locale: string,
+): string | undefined {
+  if (!locales) return undefined;
+  const entries = Object.entries(locales)
+    .filter(([, dict]) => typeof dict === 'object' && dict !== null && !Array.isArray(dict))
+    .map(([k, dict]) => [normalizeHostLocaleCode(k), dict] as const);
+  if (entries.length === 0) return undefined;
+  const norm = normalizeHostLocaleCode(locale);
+  const prefix = norm.split('-')[0] ?? '';
+  const ordered: Array<Record<string, unknown>> = [];
+  const seen = new Set<Record<string, unknown>>();
+  const push = (d: Record<string, unknown> | undefined): void => {
+    if (d && !seen.has(d)) {
+      seen.add(d);
+      ordered.push(d);
+    }
+  };
+  for (const [k, d] of entries) {
+    if (k === norm) push(d);
+  }
+  if (prefix) {
+    for (const [k, d] of entries) {
+      if (k === prefix) push(d);
+    }
+    for (const [, d] of entries
+      .filter(([k]) => k.split('-')[0] === prefix)
+      .toSorted(([a], [b]) => a.localeCompare(b))) {
+      push(d);
+    }
+  }
+  for (const dict of ordered) {
+    const direct = extractTitleOverrideFromSection(dict[kind], id);
+    if (direct !== undefined) return direct;
+    const uiObj = dict['ui'];
+    if (uiObj && typeof uiObj === 'object' && !Array.isArray(uiObj)) {
+      const fromUi = extractTitleOverrideFromSection(
+        (uiObj as Record<string, unknown>)[kind],
+        id,
+      );
+      if (fromUi !== undefined) return fromUi;
+    }
+  }
+  return undefined;
+}
+
+function resolveEffectiveContributionTitle(
+  instance: PluginSandboxInstance,
+  kind: 'pages' | 'panels' | 'sessionCards' | 'marketplaces',
+  id: string,
+  titleSpec: PluginTitleSpec | undefined,
+  fallback?: string,
+): string {
+  if (typeof titleSpec === 'string') return titleSpec;
+  if (titleSpec !== undefined) {
+    const mapped = resolveTitleFromLocaleMap(titleSpec, currentLocale.value);
+    if (mapped !== undefined) return mapped;
+  }
+  const fromLocales = resolveLocalizedTitleFromInterfaceLocales(
+    instance.interfaceLocales,
+    kind,
+    id,
+    currentLocale.value,
+  );
+  if (fromLocales !== undefined) return fromLocales;
+  const manifestList = instance.manifest[kind] as
+    | ReadonlyArray<{ id: string; title: string }>
+    | undefined;
+  const matched = manifestList?.find((item) => item.id === id);
+  if (matched && matched.title.trim().length > 0) return matched.title;
+  return fallback ?? id;
+}
+
+const UNSAFE_TOOL_TEMPLATE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function lookupToolTemplateArg(
+  args: Readonly<Record<string, unknown>>,
+  rawPath: string,
+): unknown {
+  if (UNSAFE_TOOL_TEMPLATE_KEYS.has(rawPath)) return undefined;
+  if (Object.hasOwn(args, rawPath)) return args[rawPath];
+  const parts = rawPath.split('.');
+  let current: unknown = args;
+  for (const part of parts) {
+    if (
+      !part ||
+      UNSAFE_TOOL_TEMPLATE_KEYS.has(part) ||
+      typeof current !== 'object' ||
+      current === null ||
+      Array.isArray(current) ||
+      !Object.hasOwn(current, part)
+    ) {
+      return undefined;
+    }
+    current = (current as Record<string, unknown>)[part];
+  }
+  return current;
+}
+
+function renderHostToolTitleTemplate(
+  template: string,
+  args: Readonly<Record<string, unknown>>,
+): string {
+  return template
+    .replace(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g, (_match, rawPath: string) => {
+      const val = lookupToolTemplateArg(args, rawPath);
+      if (val === undefined || val === null) return '';
+      const str =
+        typeof val === 'string'
+          ? val
+          : typeof val === 'number' || typeof val === 'boolean'
+            ? String(val)
+            : (JSON.stringify(val) ?? '');
+      return str.replace(/[\u0000-\u001F\u007F]+/g, ' ').trim();
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function buildEnvPayload(instance: PluginSandboxInstance): Record<string, unknown> {
   const { state: shelfState } = usePlugins();
   return {
@@ -1201,6 +1408,9 @@ function buildEnvPayload(instance: PluginSandboxInstance): Record<string, unknow
     uriScheme: currentUriScheme.value,
     effectiveScopes: [...(instance.effectivePermissions.scopes ?? [])],
     declaredMarketplaceIds: (instance.manifest.marketplaces ?? []).map((m) => m.id),
+    ...(instance.interfaceLocales !== undefined
+      ? { interfaceLocales: instance.interfaceLocales }
+      : {}),
   };
 }
 
@@ -2304,8 +2514,12 @@ function makePageEntry(
     url?: string;
     html?: string;
     hasMount: boolean;
+    prev?: UiPluginPageEntry;
   },
 ): UiPluginPageEntry {
+  const prev = input.prev;
+  const frameCfg = buildViewFrameConfig(instance, input.url);
+  const preserveAuxFrame = prev !== undefined && prev.url === input.url;
   const resolvedIcon = resolvePluginContributionIcon({
     pluginId: instance.pluginId,
     rawIcon: input.icon,
@@ -2326,7 +2540,13 @@ function makePageEntry(
     url: input.url,
     html: input.html,
     hasMount: input.hasMount,
-    ...buildViewFrameConfig(instance, input.url),
+    ...frameCfg,
+    ...(preserveAuxFrame && !frameCfg.needsPermissionApproval && prev.frameSrc !== undefined
+      ? { frameSrc: frameCfg.resolvedUrl ?? prev.frameSrc }
+      : {}),
+    ...(preserveAuxFrame && !frameCfg.needsPermissionApproval && prev.frameBootKey !== undefined
+      ? { frameBootKey: prev.frameBootKey }
+      : {}),
   };
 }
 
@@ -2433,11 +2653,12 @@ function seedStaticContributions(instance: PluginSandboxInstance): void {
   if (!instance.disabledCapabilities.has('pages')) {
     for (const page of manifest.pages ?? []) {
       try {
+        instance.pageTitleSpecs.set(page.id, undefined);
         instance.pages.set(
           page.id,
           makePageEntry(instance, {
             id: page.id,
-            title: page.title,
+            title: resolveEffectiveContributionTitle(instance, 'pages', page.id, undefined, page.title),
             icon: page.icon,
             url: page.url,
             hasMount: page.url === undefined,
@@ -2457,11 +2678,12 @@ function seedStaticContributions(instance: PluginSandboxInstance): void {
   if (!instance.disabledCapabilities.has('panels')) {
     for (const panel of manifest.panels ?? []) {
       try {
+        instance.panelTitleSpecs.set(panel.id, undefined);
         instance.panels.set(
           panel.id,
           makePanelEntry(instance, {
             id: panel.id,
-            title: panel.title,
+            title: resolveEffectiveContributionTitle(instance, 'panels', panel.id, undefined, panel.title),
             icon: panel.icon,
             expandable: panel.expandable,
             keepAlive: panel.keepAlive,
@@ -2483,11 +2705,12 @@ function seedStaticContributions(instance: PluginSandboxInstance): void {
   if (!instance.disabledCapabilities.has('sessionCards')) {
     for (const card of manifest.sessionCards ?? []) {
       try {
+        instance.sessionCardTitleSpecs.set(card.id, undefined);
         instance.sessionCards.set(
           card.id,
           makeSessionCardEntry(instance, {
             id: card.id,
-            title: card.title,
+            title: resolveEffectiveContributionTitle(instance, 'sessionCards', card.id, undefined, card.title),
             order: card.order,
             collapsed: card.collapsed,
             url: card.url,
@@ -2667,21 +2890,23 @@ export function ensurePluginSessionCardFrame(cardKey: string): string | undefine
   return frame.src;
 }
 
-export function teardownPluginSessionCardFrame(cardKey: string): void {
-  const resolved = resolveSessionCardContext(cardKey);
-  if (!resolved) return;
-  const { pluginId, cardId, instance, card } = resolved;
-  const frame = instance.sessionCardFrames.get(cardId);
+function teardownAuxiliaryViewFrame<TFrame extends { portBinding: PortBinding | null; iframeWindow: Window | null }>(
+  instance: PluginSandboxInstance,
+  frameMap: Map<string, TFrame>,
+  viewId: string,
+  entry: { resolvedUrl?: string; frameSrc?: string; frameBootKey?: string } | undefined,
+): void {
+  const frame = frameMap.get(viewId);
   let mutated = false;
   if (frame) {
-    instance.sessionCardFrames.delete(cardId);
+    frameMap.delete(viewId);
     if (frame.portBinding) {
       try {
         frame.portBinding.port.postMessage({
           type: 'callback.invoke',
           id: nextCallbackId(),
           kind: 'sandbox.dispose',
-          targetId: pluginId,
+          targetId: instance.pluginId,
         });
       } catch {}
       instance.auxiliaryPorts.delete(frame.portBinding);
@@ -2690,14 +2915,25 @@ export function teardownPluginSessionCardFrame(cardKey: string): void {
     frame.iframeWindow = null;
     mutated = true;
   }
-  if (card && card.resolvedUrl === undefined && card.frameSrc !== undefined) {
-    card.frameSrc = undefined;
-    card.frameBootKey = undefined;
+  if (entry && entry.resolvedUrl === undefined && entry.frameSrc !== undefined) {
+    entry.frameSrc = undefined;
+    entry.frameBootKey = undefined;
     mutated = true;
   }
   if (mutated) {
     bumpRegistry();
   }
+}
+
+export function teardownPluginSessionCardFrame(cardKey: string): void {
+  const resolved = resolveSessionCardContext(cardKey);
+  if (!resolved) return;
+  teardownAuxiliaryViewFrame(
+    resolved.instance,
+    resolved.instance.sessionCardFrames,
+    resolved.cardId,
+    resolved.card,
+  );
 }
 
 export function registerSessionCardIframeWindow(
@@ -2716,6 +2952,95 @@ export function registerSessionCardIframeWindow(
   }
 }
 
+function resolvePageContext(pageKey: string): {
+  pluginId: string;
+  pageId: string;
+  instance: PluginSandboxInstance;
+  page: UiPluginPageEntry | undefined;
+} | null {
+  const sep = pageKey.indexOf(':');
+  if (sep <= 0) return null;
+  const pluginId = pageKey.slice(0, sep);
+  const pageId = pageKey.slice(sep + 1);
+  const instance = instances[pluginId];
+  if (!instance) return null;
+  return { pluginId, pageId, instance, page: instance.pages.get(pageId) };
+}
+
+export function ensurePluginPageFrame(pageKey: string): string | undefined {
+  const resolved = resolvePageContext(pageKey);
+  if (!resolved) return undefined;
+  const { pluginId, pageId, instance, page } = resolved;
+  if (
+    instance.needsPermissionApproval ||
+    instance.disabledCapabilities.has('pages') ||
+    !page
+  ) {
+    return undefined;
+  }
+
+  if (page.resolvedUrl !== undefined) {
+    if (page.frameSrc !== page.resolvedUrl) {
+      page.frameSrc = page.resolvedUrl;
+      bumpRegistry();
+    }
+    return page.resolvedUrl;
+  }
+
+  if (!instance.assetToken) return undefined;
+
+  void ensurePluginSandboxBooted(pluginId);
+
+  let frame = instance.pageFrames.get(pageId);
+  if (!frame) {
+    const bootNonce = ++bootCounter;
+    const handshakeNonce = generateHandshakeNonce();
+    const src = getClientApi().getPluginAssetUrl(
+      instance.assetToken,
+      `_runtime/host.html?pluginId=${encodeURIComponent(pluginId)}&mode=page&pageId=${encodeURIComponent(pageId)}&nonce=${encodeURIComponent(handshakeNonce)}&theme=${currentTheme.value}&v=${bootNonce}`,
+    );
+    frame = {
+      pageId,
+      bootNonce,
+      bootKey: `page:${pageKey}:${bootNonce}`,
+      handshakeNonce,
+      handshakeConsumed: false,
+      src,
+      iframeWindow: null,
+      portBinding: null,
+    };
+    instance.pageFrames.set(pageId, frame);
+    page.frameSrc = frame.src;
+    page.frameBootKey = frame.bootKey;
+    bumpRegistry();
+  }
+  return frame.src;
+}
+
+export function teardownPluginPageFrame(pageKey: string): void {
+  const resolved = resolvePageContext(pageKey);
+  if (!resolved) return;
+  teardownAuxiliaryViewFrame(
+    resolved.instance,
+    resolved.instance.pageFrames,
+    resolved.pageId,
+    resolved.page,
+  );
+}
+
+export function registerPageIframeWindow(pageKey: string, win: Window | null): void {
+  const resolved = resolvePageContext(pageKey);
+  if (!resolved) return;
+  const { pageId, instance, page } = resolved;
+  if (page?.resolvedUrl !== undefined && !page.isLocalAsset) {
+    return;
+  }
+  const frame = instance.pageFrames.get(pageId);
+  if (frame) {
+    frame.iframeWindow = win;
+  }
+}
+
 export function setSessionInfoPanelOpen(open: boolean): void {
   sessionInfoPanelOpen.value = open;
   if (open) {
@@ -2729,6 +3054,31 @@ export function activateSessionHookAndToolPlugins(): void {
     if (shouldEagerBootInstance(instance)) {
       void ensurePluginSandboxBooted(instance.pluginId);
     }
+  }
+}
+
+function unmountKeptAlivePanelKey(panelKey: string): void {
+  const sep = panelKey.indexOf(':');
+  if (sep <= 0) return;
+  const pluginId = panelKey.slice(0, sep);
+  const panelId = panelKey.slice(sep + 1);
+  const instance = instances[pluginId];
+  if (!instance) return;
+  const viewKey = `panel:${panelId}`;
+  const wasKeptAlive = instance.keptAlivePanelIds.delete(panelId);
+  const wasActiveMounted = instance.mountedViewKey === viewKey;
+  if (instance.mountingViewKey === viewKey) {
+    instance.mountingViewKey = null;
+  }
+  if (wasActiveMounted) {
+    instance.mountedViewKey = null;
+    instance.mountedCallbackTargetId = null;
+  }
+  instance.pendingPanelParams.delete(panelId);
+  if ((wasKeptAlive || wasActiveMounted) && instance.primaryPort) {
+    void invokePortCallback(instance.primaryPort, 'ui.unmount', panelId, {
+      viewKind: 'panel',
+    }).catch(() => {});
   }
 }
 
@@ -2751,6 +3101,9 @@ export function touchKeepAlivePluginPanel(panelKey: string, isActive: boolean): 
   let evicted: string | null = null;
   while (without.length > MAX_KEEP_ALIVE_PLUGIN_PANELS) {
     evicted = without.shift() ?? null;
+    if (evicted !== null) {
+      unmountKeptAlivePanelKey(evicted);
+    }
   }
   keepAliveHiddenPanelsLru.value = without;
   return evicted;
@@ -2758,6 +3111,7 @@ export function touchKeepAlivePluginPanel(panelKey: string, isActive: boolean): 
 
 export function removeKeepAlivePluginPanel(panelKey: string): void {
   keepAliveHiddenPanelsLru.value = keepAliveHiddenPanelsLru.value.filter((k) => k !== panelKey);
+  unmountKeptAlivePanelKey(panelKey);
 }
 
 export function isPluginPanelKeptAlive(panelKey: string): boolean {
@@ -2788,25 +3142,43 @@ async function handleRpcRequest(
     }
     case 'storage.set': {
       const key = typeof params['key'] === 'string' ? params['key'] : '';
-      const workspaceId =
-        params['scope'] === 'workspace' ? resolveCurrentWorkspaceIdOrThrow() : undefined;
+      const scope: 'global' | 'workspace' = params['scope'] === 'workspace' ? 'workspace' : 'global';
+      const workspaceId = scope === 'workspace' ? resolveCurrentWorkspaceIdOrThrow() : undefined;
       await api.setPluginKvValue(
         pluginId,
         key,
         params['value'],
         workspaceId !== undefined ? { workspaceId } : undefined,
       );
+      sendEventToInstance(instance, 'storage.changed', {
+        scope,
+        key,
+        value: params['value'],
+      });
       return null;
     }
     case 'storage.delete': {
       const key = typeof params['key'] === 'string' ? params['key'] : '';
-      const workspaceId =
-        params['scope'] === 'workspace' ? resolveCurrentWorkspaceIdOrThrow() : undefined;
+      const scope: 'global' | 'workspace' = params['scope'] === 'workspace' ? 'workspace' : 'global';
+      const workspaceId = scope === 'workspace' ? resolveCurrentWorkspaceIdOrThrow() : undefined;
       await api.deletePluginKvValue(
         pluginId,
         key,
         workspaceId !== undefined ? { workspaceId } : undefined,
       );
+      sendEventToInstance(instance, 'storage.changed', {
+        scope,
+        key,
+      });
+      return null;
+    }
+    case 'storage.clear': {
+      const scope: 'global' | 'workspace' = params['scope'] === 'workspace' ? 'workspace' : 'global';
+      const workspaceId = scope === 'workspace' ? resolveCurrentWorkspaceIdOrThrow() : undefined;
+      const opts = workspaceId !== undefined ? { workspaceId } : undefined;
+      const listed = await api.listPluginKvKeys(pluginId, opts);
+      await Promise.all(listed.keys.map((key) => api.deletePluginKvValue(pluginId, key, opts)));
+      sendEventToInstance(instance, 'storage.changed', { scope });
       return null;
     }
     case 'storage.listKeys': {
@@ -3046,12 +3418,21 @@ async function handleRpcRequest(
     case 'ui.registerPage': {
       if (instance.disabledCapabilities.has('pages')) return null;
       const id = typeof params['id'] === 'string' ? params['id'].trim() : '';
-      const title = typeof params['title'] === 'string' ? params['title'] : id;
       if (!id) throw new Error('ui.registerPage requires id');
+      const prev = instance.pages.get(id);
+      const titleSpec =
+        params['title'] !== undefined
+          ? parsePluginTitleSpec(params['title'])
+          : instance.pageTitleSpecs.get(id);
+      instance.pageTitleSpecs.set(id, titleSpec);
+      const title = resolveEffectiveContributionTitle(instance, 'pages', id, titleSpec);
       const rawUrl = typeof params['url'] === 'string' ? params['url'] : undefined;
       const hasMount = params['hasMount'] === true;
       const html = typeof params['html'] === 'string' ? params['html'] : undefined;
-      const prev = instance.pages.get(id);
+      const preserveMount = params['preserveMount'] === true;
+      if (prev && prev.url !== rawUrl) {
+        teardownPluginPageFrame(prev.key);
+      }
       const paramIcon =
         typeof params['icon'] === 'string' && params['icon'].trim().length > 0
           ? params['icon']
@@ -3063,6 +3444,7 @@ async function handleRpcRequest(
         url: rawUrl,
         html,
         hasMount,
+        prev,
       });
       instance.pages.set(id, entry);
       if (
@@ -3084,35 +3466,44 @@ async function handleRpcRequest(
                   hasMount,
                 }),
               );
-              if (instance.mountedViewKey === `marketplacePage:${marketplace.id}`) {
-                instance.mountedViewKey = null;
-                instance.mountedCallbackTargetId = null;
-              }
-              if (instance.mountingViewKey === `marketplacePage:${marketplace.id}`) {
-                instance.mountingViewKey = null;
+              if (!preserveMount) {
+                if (instance.mountedViewKey === `marketplacePage:${marketplace.id}`) {
+                  instance.mountedViewKey = null;
+                  instance.mountedCallbackTargetId = null;
+                }
+                if (instance.mountingViewKey === `marketplacePage:${marketplace.id}`) {
+                  instance.mountingViewKey = null;
+                }
               }
             }
           }
         }
       }
-      if (instance.mountedViewKey === `page:${id}`) {
-        instance.mountedViewKey = null;
-        instance.mountedCallbackTargetId = null;
-      }
-      if (instance.mountingViewKey === `page:${id}`) {
-        instance.mountingViewKey = null;
+      if (!preserveMount) {
+        if (instance.mountedViewKey === `page:${id}`) {
+          instance.mountedViewKey = null;
+          instance.mountedCallbackTargetId = null;
+        }
+        if (instance.mountingViewKey === `page:${id}`) {
+          instance.mountingViewKey = null;
+        }
       }
       bumpRegistry();
-      syncActiveHostFrameMount(instance);
+      if (!preserveMount || instance.mountedViewKey === null) {
+        syncActiveHostFrameMount(instance);
+      }
       return null;
     }
     case 'ui.unregisterPage': {
       const id = typeof params['id'] === 'string' ? params['id'] : '';
       const key = `${pluginId}:${id}`;
+      instance.pageTitleSpecs.delete(id);
+      teardownPluginPageFrame(key);
       instance.pages.delete(id);
       for (const [mpId, mpEntry] of Array.from(instance.marketplacePages.entries())) {
         if (mpEntry.targetViewId === id && mpId !== id) {
           instance.marketplacePages.delete(mpId);
+          instance.marketplaceTitleSpecs.delete(mpId);
           if (instance.mountedViewKey === `marketplacePage:${mpId}`) {
             instance.mountedViewKey = null;
             instance.mountedCallbackTargetId = null;
@@ -3151,10 +3542,15 @@ async function handleRpcRequest(
         recordPluginDiagnostic(pluginId, 'permission-denied', msg, method);
         throw new Error(msg);
       }
-      const title =
-        typeof params['title'] === 'string' && params['title'].trim().length > 0
-          ? params['title'].trim()
-          : declaredMarketplace.title;
+      const titleSpec = parsePluginTitleSpec(params['title']);
+      instance.marketplaceTitleSpecs.set(marketplaceId, titleSpec);
+      const title = resolveEffectiveContributionTitle(
+        instance,
+        'marketplaces',
+        marketplaceId,
+        titleSpec,
+        declaredMarketplace.title,
+      );
       const rawUrl = typeof params['url'] === 'string' ? params['url'] : undefined;
       const html = typeof params['html'] === 'string' ? params['html'] : undefined;
       const hasMount = params['hasMount'] === true;
@@ -3183,6 +3579,7 @@ async function handleRpcRequest(
         typeof params['marketplaceId'] === 'string' ? params['marketplaceId'].trim() : '';
       if (marketplaceId) {
         instance.marketplacePages.delete(marketplaceId);
+        instance.marketplaceTitleSpecs.delete(marketplaceId);
         if (instance.mountedViewKey === `marketplacePage:${marketplaceId}`) {
           instance.mountedViewKey = null;
           instance.mountedCallbackTargetId = null;
@@ -3215,12 +3612,18 @@ async function handleRpcRequest(
     case 'ui.registerPanel': {
       if (instance.disabledCapabilities.has('panels')) return null;
       const id = typeof params['id'] === 'string' ? params['id'].trim() : '';
-      const title = typeof params['title'] === 'string' ? params['title'] : id;
       if (!id) throw new Error('ui.registerPanel requires id');
+      const prev = instance.panels.get(id);
+      const titleSpec =
+        params['title'] !== undefined
+          ? parsePluginTitleSpec(params['title'])
+          : instance.panelTitleSpecs.get(id);
+      instance.panelTitleSpecs.set(id, titleSpec);
+      const title = resolveEffectiveContributionTitle(instance, 'panels', id, titleSpec);
       const rawUrl = typeof params['url'] === 'string' ? params['url'] : undefined;
       const hasMount = params['hasMount'] === true;
       const html = typeof params['html'] === 'string' ? params['html'] : undefined;
-      const prev = instance.panels.get(id);
+      const preserveMount = params['preserveMount'] === true;
       const paramIcon =
         typeof params['icon'] === 'string' && params['icon'].trim().length > 0
           ? params['icon']
@@ -3236,27 +3639,32 @@ async function handleRpcRequest(
         hasMount,
       });
       instance.panels.set(id, entry);
-      if (instance.mountedViewKey === `panel:${id}`) {
-        instance.mountedViewKey = null;
-      }
-      if (instance.mountingViewKey === `panel:${id}`) {
-        instance.mountingViewKey = null;
+      if (!preserveMount) {
+        if (instance.keptAlivePanelIds.delete(id) && instance.primaryPort) {
+          void invokePortCallback(instance.primaryPort, 'ui.unmount', id, {
+            viewKind: 'panel',
+          }).catch(() => {});
+        }
+        if (instance.mountedViewKey === `panel:${id}`) {
+          instance.mountedViewKey = null;
+          instance.mountedCallbackTargetId = null;
+        }
+        if (instance.mountingViewKey === `panel:${id}`) {
+          instance.mountingViewKey = null;
+        }
       }
       bumpRegistry();
-      syncActiveHostFrameMount(instance);
+      if (!preserveMount || instance.mountedViewKey === null) {
+        syncActiveHostFrameMount(instance);
+      }
       return null;
     }
     case 'ui.unregisterPanel': {
       const id = typeof params['id'] === 'string' ? params['id'] : '';
+      instance.panelTitleSpecs.delete(id);
       instance.panels.delete(id);
       removeKeepAlivePluginPanel(`${pluginId}:${id}`);
       delegates.closePluginPanels?.(pluginId, id);
-      if (instance.mountedViewKey === `panel:${id}`) {
-        instance.mountedViewKey = null;
-      }
-      if (instance.mountingViewKey === `panel:${id}`) {
-        instance.mountingViewKey = null;
-      }
       bumpRegistry();
       return null;
     }
@@ -3264,9 +3672,97 @@ async function handleRpcRequest(
       const id = typeof params['id'] === 'string' ? params['id'] : '';
       const panel = instance.panels.get(id);
       if (!panel) throw new Error(`Plugin panel "${id}" is not registered`);
-      activePluginPageKey.value = null;
-      sessionShellStore().mainView = 'chat';
+      const hasOpenParams = params['hasParams'] === true || params['params'] !== undefined;
+      if (hasOpenParams) {
+        if (
+          instance.mountedViewKey === `panel:${id}` ||
+          instance.keptAlivePanelIds.has(id)
+        ) {
+          if (instance.primaryPort) {
+            void invokePortCallback(instance.primaryPort, 'ui.panelParams', id, {
+              params: params['params'],
+            }).catch(() => {});
+          }
+        } else {
+          instance.pendingPanelParams.set(id, { params: params['params'] });
+        }
+      }
+      if (sessionShellStore().mainView !== 'chat') {
+        sessionShellStore().mainView = 'chat';
+      }
       delegates.openPluginPanel?.(panel);
+      return null;
+    }
+    case 'ui.closePanel': {
+      const id =
+        typeof params['id'] === 'string' && params['id'].trim().length > 0
+          ? params['id'].trim()
+          : undefined;
+      if (id !== undefined) {
+        removeKeepAlivePluginPanel(`${pluginId}:${id}`);
+        delegates.closePluginPanels?.(pluginId, id);
+      } else {
+        for (const panelId of instance.panels.keys()) {
+          removeKeepAlivePluginPanel(`${pluginId}:${panelId}`);
+        }
+        delegates.closePluginPanels?.(pluginId);
+      }
+      return null;
+    }
+    case 'ui.setViewTitle': {
+      const id = typeof params['id'] === 'string' ? params['id'].trim() : '';
+      if (!id) return null;
+      const viewKind = params['viewKind'];
+      const titleSpec = parsePluginTitleSpec(params['title']);
+      if (viewKind === 'panel') {
+        const existing = instance.panels.get(id);
+        if (!existing) return null;
+        instance.panelTitleSpecs.set(id, titleSpec);
+        const title = resolveEffectiveContributionTitle(instance, 'panels', id, titleSpec);
+        if (existing.title !== title) {
+          instance.panels.set(id, { ...existing, title });
+          bumpRegistry();
+        }
+        return null;
+      }
+      if (viewKind === 'sessionCard') {
+        const existing = instance.sessionCards.get(id);
+        if (!existing) return null;
+        instance.sessionCardTitleSpecs.set(id, titleSpec);
+        const title = resolveEffectiveContributionTitle(instance, 'sessionCards', id, titleSpec);
+        if (existing.title !== title) {
+          instance.sessionCards.set(id, { ...existing, title });
+          bumpRegistry();
+        }
+        return null;
+      }
+      if (viewKind === 'marketplacePage') {
+        const existing = instance.marketplacePages.get(id);
+        if (!existing) return null;
+        instance.marketplaceTitleSpecs.set(id, titleSpec);
+        const title = resolveEffectiveContributionTitle(instance, 'marketplaces', id, titleSpec);
+        if (existing.title !== title) {
+          instance.marketplacePages.set(id, { ...existing, title });
+          bumpRegistry();
+        }
+        return null;
+      }
+      const existingPage = instance.pages.get(id);
+      if (!existingPage) return null;
+      instance.pageTitleSpecs.set(id, titleSpec);
+      const title = resolveEffectiveContributionTitle(instance, 'pages', id, titleSpec);
+      let mutated = false;
+      if (existingPage.title !== title) {
+        instance.pages.set(id, { ...existingPage, title });
+        mutated = true;
+      }
+      for (const [mpId, mpEntry] of instance.marketplacePages) {
+        if (mpEntry.targetViewId === id && mpEntry.title !== title) {
+          instance.marketplacePages.set(mpId, { ...mpEntry, title });
+          mutated = true;
+        }
+      }
+      if (mutated) bumpRegistry();
       return null;
     }
     case 'ui.registerSessionCard': {
@@ -3274,11 +3770,18 @@ async function handleRpcRequest(
       const id = typeof params['id'] === 'string' ? params['id'].trim() : '';
       if (!id) throw new Error('ui.registerSessionCard requires id');
       const existing = instance.sessionCards.get(id);
-      const rawTitle =
-        typeof params['title'] === 'string' && params['title'].trim().length > 0
-          ? params['title'].trim()
-          : undefined;
-      const title = rawTitle ?? existing?.title ?? id;
+      const titleSpec =
+        params['title'] !== undefined
+          ? parsePluginTitleSpec(params['title'])
+          : instance.sessionCardTitleSpecs.get(id);
+      instance.sessionCardTitleSpecs.set(id, titleSpec);
+      const title = resolveEffectiveContributionTitle(
+        instance,
+        'sessionCards',
+        id,
+        titleSpec,
+        existing?.title ?? id,
+      );
       const order =
         typeof params['order'] === 'number' && Number.isFinite(params['order'])
           ? params['order']
@@ -3380,6 +3883,7 @@ async function handleRpcRequest(
     case 'ui.unregisterSessionCard': {
       const id = typeof params['id'] === 'string' ? params['id'] : '';
       teardownPluginSessionCardFrame(`${pluginId}:${id}`);
+      instance.sessionCardTitleSpecs.delete(id);
       instance.sessionCards.delete(id);
       bumpRegistry();
       return null;
@@ -3899,6 +4403,14 @@ async function handleRpcRequest(
       if (instance.tools.has(name) && !overwrite) {
         throw new Error(`Tool "${name}" is already registered; pass overwrite: true to replace it`);
       }
+      const staticTitle =
+        typeof params['title'] === 'string' && params['title'].trim().length > 0
+          ? params['title'].trim()
+          : undefined;
+      const titleTemplate =
+        typeof params['titleTemplate'] === 'string' && params['titleTemplate'].trim().length > 0
+          ? params['titleTemplate'].trim()
+          : undefined;
       const entry: RegisteredToolInternal = {
         pluginId,
         name,
@@ -3910,6 +4422,8 @@ async function handleRpcRequest(
             : { type: 'object', properties: {} },
         hasPresent: params['hasPresent'] === true,
         hasTitle: params['hasTitle'] === true,
+        ...(staticTitle !== undefined ? { staticTitle } : {}),
+        ...(titleTemplate !== undefined ? { titleTemplate } : {}),
         port: binding.port,
       };
       const conn = getEventConn();
@@ -3922,6 +4436,8 @@ async function handleRpcRequest(
           parameters: entry.parameters,
           hasPresent: entry.hasPresent,
           hasTitle: entry.hasTitle,
+          ...(entry.staticTitle !== undefined ? { title: entry.staticTitle } : {}),
+          ...(entry.titleTemplate !== undefined ? { titleTemplate: entry.titleTemplate } : {}),
         });
         if (res.code !== 0) {
           throw new Error(res.msg ?? `Tool registration rejected (${res.code})`);
@@ -4398,7 +4914,7 @@ function bindPortToInstance(
     if (!raw || typeof raw !== 'object') return;
     const msg = raw as Record<string, unknown>;
     const type = msg['type'];
-    if (type === 'kimi.plugin.card.activated') {
+    if (type === 'kimi.plugin.card.activated' || type === 'kimi.plugin.page.activated') {
       delete pluginCrashErrors[instance.pluginId];
       bumpRegistry();
       return;
@@ -4541,6 +5057,23 @@ export function teardownUiPlugin(
   }
   instance.sessionCardFrames.clear();
 
+  for (const frame of instance.pageFrames.values()) {
+    if (frame.portBinding) {
+      try {
+        frame.portBinding.port.postMessage({
+          type: 'callback.invoke',
+          id: nextCallbackId(),
+          kind: 'sandbox.dispose',
+          targetId: pluginId,
+        });
+      } catch {}
+    }
+    frame.iframeWindow = null;
+  }
+  instance.pageFrames.clear();
+  instance.keptAlivePanelIds.clear();
+  instance.pendingPanelParams.clear();
+
   if (instance.primaryPort !== null) {
     try {
       instance.primaryPort.port.postMessage({
@@ -4615,6 +5148,7 @@ function createSandboxInstanceRecord(init: {
   booted: boolean;
   directPortAttached: boolean;
   manifest: AppPluginUiManifest;
+  interfaceLocales?: Record<string, Record<string, unknown>>;
   declaredPermissions: AppPluginUiPermissions;
   effectivePermissions: AppPluginUiPermissions;
   needsPermissionApproval: boolean;
@@ -4637,6 +5171,7 @@ function createSandboxInstanceRecord(init: {
     booted: init.booted,
     directPortAttached: init.directPortAttached,
     manifest: init.manifest,
+    ...(init.interfaceLocales !== undefined ? { interfaceLocales: init.interfaceLocales } : {}),
     declaredPermissions: init.declaredPermissions,
     effectivePermissions: init.effectivePermissions,
     needsPermissionApproval: init.needsPermissionApproval,
@@ -4652,14 +5187,21 @@ function createSandboxInstanceRecord(init: {
     mountedViewKey: null,
     mountedCallbackTargetId: null,
     mountingViewKey: null,
+    keptAlivePanelIds: new Set(),
+    pendingPanelParams: new Map(),
     sessionSubscribed: false,
     watchedSessionIds: new Set(),
     pluginsSubscribed: false,
     pages: new Map(),
+    pageFrames: new Map(),
+    pageTitleSpecs: new Map(),
     marketplacePages: new Map(),
+    marketplaceTitleSpecs: new Map(),
     panels: new Map(),
+    panelTitleSpecs: new Map(),
     sessionCards: new Map(),
     sessionCardFrames: new Map(),
+    sessionCardTitleSpecs: new Map(),
     tools: new Map(),
     hooks: new Map(),
     commands: new Map(),
@@ -4700,6 +5242,7 @@ export function registerUiPluginMetadata(
     booted: false,
     directPortAttached: false,
     manifest: summary.ui,
+    interfaceLocales: summary.interfaceLocales,
     declaredPermissions,
     effectivePermissions,
     needsPermissionApproval,
@@ -4826,6 +5369,7 @@ export function attachUiPluginPort(
     assetToken?: string;
     version?: string;
     manifest?: AppPluginUiManifest;
+    interfaceLocales?: Record<string, Record<string, unknown>>;
     declaredPermissions?: AppPluginUiPermissions;
     effectivePermissions?: AppPluginUiPermissions;
   },
@@ -4833,6 +5377,7 @@ export function attachUiPluginPort(
 ): PluginSandboxInstance {
   const shelfSummary = usePlugins().state.installed.find((p) => p.id === input.pluginId);
   const resolvedAssetToken = input.assetToken ?? shelfSummary?.assetToken;
+  const resolvedInterfaceLocales = input.interfaceLocales ?? shelfSummary?.interfaceLocales;
   const resolvedPluginIcon =
     input.icon ?? input.manifest?.icon ?? shelfSummary?.icon ?? shelfSummary?.ui?.icon;
   let instance = instances[input.pluginId];
@@ -4849,6 +5394,7 @@ export function attachUiPluginPort(
       booted: false,
       directPortAttached: true,
       manifest: input.manifest ?? { main: './dist/index.js', entryPath: 'dist/index.js' },
+      interfaceLocales: resolvedInterfaceLocales,
       declaredPermissions: input.declaredPermissions ?? input.effectivePermissions ?? {},
       effectivePermissions: input.effectivePermissions ?? {},
       needsPermissionApproval: false,
@@ -4863,6 +5409,9 @@ export function attachUiPluginPort(
     instance.needsPermissionApproval = false;
     if (resolvedAssetToken !== undefined && instance.assetToken === undefined) {
       instance.assetToken = resolvedAssetToken;
+    }
+    if (resolvedInterfaceLocales !== undefined) {
+      instance.interfaceLocales = resolvedInterfaceLocales;
     }
     if (input.icon !== undefined || input.manifest?.icon !== undefined) {
       instance.pluginIcon = input.icon ?? input.manifest?.icon;
@@ -4879,9 +5428,15 @@ export function attachUiPluginPort(
       instance.declaredPermissions = input.declaredPermissions;
     }
     instance.pages.clear();
+    instance.pageTitleSpecs.clear();
     instance.marketplacePages.clear();
+    instance.marketplaceTitleSpecs.clear();
     instance.panels.clear();
+    instance.panelTitleSpecs.clear();
     instance.sessionCards.clear();
+    instance.sessionCardTitleSpecs.clear();
+    instance.keptAlivePanelIds.clear();
+    instance.pendingPanelParams.clear();
     seedStaticContributions(instance);
   }
   bindPortToInstance(instance, port, true);
@@ -4906,21 +5461,50 @@ export function registerHostIframeWindow(pluginId: string, win: Window | null): 
   instance.iframeWindow = win;
 }
 
-function handleWindowMessage(event: MessageEvent<unknown>): void {
-  const data = event.data;
-  if (!data || typeof data !== 'object') return;
-  const msg = data as Record<string, unknown>;
-  const type = msg['type'];
+interface AuxiliaryHandshakeFrameLike {
+  handshakeNonce: string;
+  handshakeConsumed: boolean;
+  iframeWindow: Window | null;
+  portBinding: PortBinding | null;
+}
 
-  if (type === 'kimi.plugin.card.ready') {
-    const sourceWindow = event.source as Window | null;
-    if (!sourceWindow || typeof MessageChannel === 'undefined') return;
-    let matchedInstance: PluginSandboxInstance | undefined;
-    let matchedFrame: SessionCardFrameState | undefined;
+function handleAuxiliaryViewReadyMessage<TFrame extends AuxiliaryHandshakeFrameLike>(options: {
+  sourceWindow: Window | null;
+  msg: Record<string, unknown>;
+  isRetry: boolean;
+  readyType: 'kimi.plugin.page.ready' | 'kimi.plugin.card.ready';
+  idField: 'pageId' | 'cardId';
+  viewMode: 'page' | 'sessionCard';
+  targetField: 'targetPageId' | 'targetCardId';
+  framesOf: (instance: PluginSandboxInstance) => Iterable<TFrame>;
+  frameIdOf: (frame: TFrame) => string;
+}): void {
+  const { sourceWindow, msg, isRetry, readyType, idField, viewMode, targetField, framesOf, frameIdOf } = options;
+  if (!sourceWindow || typeof MessageChannel === 'undefined') return;
+  const msgNonce = typeof msg['nonce'] === 'string' ? msg['nonce'] : '';
+  let matchedInstance: PluginSandboxInstance | undefined;
+  let matchedFrame: TFrame | undefined;
+  for (const candidate of Object.values(instances)) {
+    if (!candidate) continue;
+    for (const frame of framesOf(candidate)) {
+      if (frame.iframeWindow !== null && frame.iframeWindow === sourceWindow) {
+        matchedInstance = candidate;
+        matchedFrame = frame;
+        break;
+      }
+    }
+    if (matchedFrame) break;
+  }
+  if (!matchedFrame && msgNonce.length > 0) {
     for (const candidate of Object.values(instances)) {
       if (!candidate) continue;
-      for (const frame of candidate.sessionCardFrames.values()) {
-        if (frame.iframeWindow !== null && frame.iframeWindow === sourceWindow) {
+      for (const frame of framesOf(candidate)) {
+        if (
+          frame.iframeWindow === null &&
+          !frame.handshakeConsumed &&
+          frame.handshakeNonce.length > 0 &&
+          frame.handshakeNonce === msgNonce
+        ) {
           matchedInstance = candidate;
           matchedFrame = frame;
           break;
@@ -4928,63 +5512,125 @@ function handleWindowMessage(event: MessageEvent<unknown>): void {
       }
       if (matchedFrame) break;
     }
-    if (!matchedInstance || !matchedFrame) return;
-    const msgPluginId = msg['pluginId'];
-    const msgCardId = msg['cardId'];
-    if (
-      (msgPluginId !== undefined && msgPluginId !== matchedInstance.pluginId) ||
-      msgCardId !== matchedFrame.cardId
-    ) {
-      recordPluginDiagnostic(
-        matchedInstance.pluginId,
-        'handshake-denied',
-        'Rejected kimi.plugin.card.ready with mismatched pluginId or cardId',
-      );
-      return;
-    }
-    const msgNonce = typeof msg['nonce'] === 'string' ? msg['nonce'] : '';
-    if (
-      matchedFrame.handshakeConsumed ||
-      msgNonce.length === 0 ||
-      msgNonce !== matchedFrame.handshakeNonce
-    ) {
-      recordPluginDiagnostic(
-        matchedInstance.pluginId,
-        'handshake-denied',
-        'Rejected kimi.plugin.card.ready with invalid or replayed handshake nonce',
-      );
-      return;
-    }
-    matchedFrame.handshakeConsumed = true;
-    if (matchedFrame.portBinding) {
-      matchedInstance.auxiliaryPorts.delete(matchedFrame.portBinding);
-      closePortBinding(matchedFrame.portBinding);
-    }
-    const channel = new MessageChannel();
-    matchedFrame.portBinding = bindPortToInstance(matchedInstance, channel.port1, false);
-    sourceWindow.postMessage(
-      {
-        type: 'kimi.plugin.init',
-        viewMode: 'sessionCard',
-        targetCardId: matchedFrame.cardId,
-        ...buildEnvPayload(matchedInstance),
-      },
-      '*',
-      [channel.port2],
+  }
+  if (!matchedInstance || !matchedFrame) return;
+  const msgPluginId = msg['pluginId'];
+  const msgViewId = msg[idField];
+  const expectedViewId = frameIdOf(matchedFrame);
+  if (
+    (msgPluginId !== undefined && msgPluginId !== matchedInstance.pluginId) ||
+    msgViewId !== expectedViewId
+  ) {
+    recordPluginDiagnostic(
+      matchedInstance.pluginId,
+      'handshake-denied',
+      `Rejected ${readyType} with mismatched pluginId or ${idField}`,
     );
+    return;
+  }
+  if (
+    matchedFrame.handshakeConsumed &&
+    isRetry &&
+    matchedFrame.iframeWindow === sourceWindow &&
+    msgNonce.length > 0 &&
+    msgNonce === matchedFrame.handshakeNonce
+  ) {
+    return;
+  }
+  if (
+    matchedFrame.handshakeConsumed ||
+    msgNonce.length === 0 ||
+    msgNonce !== matchedFrame.handshakeNonce
+  ) {
+    recordPluginDiagnostic(
+      matchedInstance.pluginId,
+      'handshake-denied',
+      `Rejected ${readyType} with invalid or replayed handshake nonce`,
+    );
+    return;
+  }
+  if (matchedFrame.iframeWindow === null) {
+    matchedFrame.iframeWindow = sourceWindow;
+  }
+  matchedFrame.handshakeConsumed = true;
+  if (matchedFrame.portBinding) {
+    matchedInstance.auxiliaryPorts.delete(matchedFrame.portBinding);
+    closePortBinding(matchedFrame.portBinding);
+  }
+  const channel = new MessageChannel();
+  matchedFrame.portBinding = bindPortToInstance(matchedInstance, channel.port1, false);
+  sourceWindow.postMessage(
+    {
+      type: 'kimi.plugin.init',
+      viewMode,
+      [targetField]: expectedViewId,
+      ...buildEnvPayload(matchedInstance),
+    },
+    '*',
+    [channel.port2],
+  );
+}
+
+function handleWindowMessage(event: MessageEvent<unknown>): void {
+  const data = event.data;
+  if (!data || typeof data !== 'object') return;
+  const msg = data as Record<string, unknown>;
+  const type = msg['type'];
+  const isRetry = msg['retry'] === true;
+
+  if (type === 'kimi.plugin.page.ready') {
+    handleAuxiliaryViewReadyMessage({
+      sourceWindow: event.source as Window | null,
+      msg,
+      isRetry,
+      readyType: 'kimi.plugin.page.ready',
+      idField: 'pageId',
+      viewMode: 'page',
+      targetField: 'targetPageId',
+      framesOf: (candidate) => candidate.pageFrames.values(),
+      frameIdOf: (frame) => frame.pageId,
+    });
+    return;
+  }
+
+  if (type === 'kimi.plugin.card.ready') {
+    handleAuxiliaryViewReadyMessage({
+      sourceWindow: event.source as Window | null,
+      msg,
+      isRetry,
+      readyType: 'kimi.plugin.card.ready',
+      idField: 'cardId',
+      viewMode: 'sessionCard',
+      targetField: 'targetCardId',
+      framesOf: (candidate) => candidate.sessionCardFrames.values(),
+      frameIdOf: (frame) => frame.cardId,
+    });
     return;
   }
 
   if (type === 'kimi.plugin.ready') {
     const sourceWindow = event.source as Window | null;
     if (!sourceWindow || typeof MessageChannel === 'undefined') return;
-    const instance = Object.values(instances).find(
-      (candidate) =>
-        candidate !== undefined &&
-        candidate.booted &&
-        candidate.iframeWindow !== null &&
-        candidate.iframeWindow === sourceWindow,
-    );
+    const msgNonce = typeof msg['nonce'] === 'string' ? msg['nonce'] : '';
+    const instance =
+      Object.values(instances).find(
+        (candidate) =>
+          candidate !== undefined &&
+          candidate.booted &&
+          candidate.iframeWindow !== null &&
+          candidate.iframeWindow === sourceWindow,
+      ) ??
+      (msgNonce.length > 0
+        ? Object.values(instances).find(
+            (candidate) =>
+              candidate !== undefined &&
+              candidate.booted &&
+              candidate.iframeWindow === null &&
+              !candidate.handshakeConsumed &&
+              candidate.handshakeNonce.length > 0 &&
+              candidate.handshakeNonce === msgNonce,
+          )
+        : undefined);
     if (!instance) return;
     const msgPluginId = msg['pluginId'];
     if (msgPluginId !== undefined && msgPluginId !== instance.pluginId) {
@@ -4995,7 +5641,15 @@ function handleWindowMessage(event: MessageEvent<unknown>): void {
       );
       return;
     }
-    const msgNonce = typeof msg['nonce'] === 'string' ? msg['nonce'] : '';
+    if (
+      instance.handshakeConsumed &&
+      isRetry &&
+      instance.iframeWindow === sourceWindow &&
+      msgNonce.length > 0 &&
+      msgNonce === instance.handshakeNonce
+    ) {
+      return;
+    }
     if (instance.handshakeConsumed || msgNonce.length === 0 || msgNonce !== instance.handshakeNonce) {
       recordPluginDiagnostic(
         instance.pluginId,
@@ -5004,11 +5658,15 @@ function handleWindowMessage(event: MessageEvent<unknown>): void {
       );
       return;
     }
+    if (instance.iframeWindow === null) {
+      instance.iframeWindow = sourceWindow;
+    }
     instance.handshakeConsumed = true;
     instance.activated = false;
     instance.mountedViewKey = null;
     instance.mountedCallbackTargetId = null;
     instance.mountingViewKey = null;
+    instance.keptAlivePanelIds.clear();
     const channel = new MessageChannel();
     bindPortToInstance(instance, channel.port1, true);
     sourceWindow.postMessage(
@@ -5178,19 +5836,43 @@ function syncPluginsWithShelf(
   }
 }
 
-function retitleStaticEntries<E extends { title: string }>(
-  entries: Map<string, E>,
-  previous: ReadonlyArray<{ id: string; title: string }> | undefined,
-  next: ReadonlyArray<{ id: string; title: string }> | undefined,
-): boolean {
-  const previousTitles = new Map((previous ?? []).map((item) => [item.id, item.title]));
+function refreshReactiveContributionTitles(instance: PluginSandboxInstance): boolean {
   let changed = false;
-  for (const item of next ?? []) {
-    const entry = entries.get(item.id);
-    if (!entry || entry.title === item.title) continue;
-    if (entry.title !== previousTitles.get(item.id)) continue;
-    entries.set(item.id, { ...entry, title: item.title });
-    changed = true;
+  for (const [id, entry] of instance.pages) {
+    const spec = instance.pageTitleSpecs.get(id);
+    if (typeof spec === 'string') continue;
+    const nextTitle = resolveEffectiveContributionTitle(instance, 'pages', id, spec);
+    if (entry.title !== nextTitle) {
+      instance.pages.set(id, { ...entry, title: nextTitle });
+      changed = true;
+    }
+  }
+  for (const [id, entry] of instance.panels) {
+    const spec = instance.panelTitleSpecs.get(id);
+    if (typeof spec === 'string') continue;
+    const nextTitle = resolveEffectiveContributionTitle(instance, 'panels', id, spec);
+    if (entry.title !== nextTitle) {
+      instance.panels.set(id, { ...entry, title: nextTitle });
+      changed = true;
+    }
+  }
+  for (const [id, entry] of instance.sessionCards) {
+    const spec = instance.sessionCardTitleSpecs.get(id);
+    if (typeof spec === 'string') continue;
+    const nextTitle = resolveEffectiveContributionTitle(instance, 'sessionCards', id, spec);
+    if (entry.title !== nextTitle) {
+      instance.sessionCards.set(id, { ...entry, title: nextTitle });
+      changed = true;
+    }
+  }
+  for (const [id, entry] of instance.marketplacePages) {
+    const spec = instance.marketplaceTitleSpecs.get(id);
+    if (typeof spec === 'string') continue;
+    const nextTitle = resolveEffectiveContributionTitle(instance, 'marketplaces', id, spec);
+    if (entry.title !== nextTitle) {
+      instance.marketplacePages.set(id, { ...entry, title: nextTitle });
+      changed = true;
+    }
   }
   return changed;
 }
@@ -5201,7 +5883,6 @@ function applySummaryPresentation(
 ): void {
   const nextUi = summary.ui;
   if (!nextUi) return;
-  const previousUi = instance.manifest;
   let changed = false;
   const displayName = summary.displayName || summary.id;
   if (instance.displayName !== displayName) {
@@ -5214,12 +5895,13 @@ function applySummaryPresentation(
     }
     changed = true;
   }
-  if (retitleStaticEntries(instance.pages, previousUi.pages, nextUi.pages)) changed = true;
-  if (retitleStaticEntries(instance.panels, previousUi.panels, nextUi.panels)) changed = true;
-  if (retitleStaticEntries(instance.sessionCards, previousUi.sessionCards, nextUi.sessionCards)) {
+  instance.manifest = nextUi;
+  if (summary.interfaceLocales !== undefined) {
+    instance.interfaceLocales = summary.interfaceLocales;
+  }
+  if (refreshReactiveContributionTitles(instance)) {
     changed = true;
   }
-  instance.manifest = nextUi;
   if (changed) bumpRegistry();
 }
 
@@ -5239,6 +5921,8 @@ async function reRegisterAllWsExtensions(): Promise<void> {
             parameters: tool.parameters,
             hasPresent: tool.hasPresent,
             hasTitle: tool.hasTitle,
+            ...(tool.staticTitle !== undefined ? { title: tool.staticTitle } : {}),
+            ...(tool.titleTemplate !== undefined ? { titleTemplate: tool.titleTemplate } : {}),
           })
           .catch(() => {});
       }
@@ -5392,6 +6076,26 @@ function ensureWsBridgeAttached(): void {
   });
 }
 
+function deactivatePreviousMountedHostView(instance: PluginSandboxInstance): void {
+  if (instance.mountedViewKey === null) return;
+  const colon = instance.mountedViewKey.indexOf(':');
+  const prevKind = instance.mountedViewKey.slice(0, colon);
+  const prevId = instance.mountedCallbackTargetId ?? instance.mountedViewKey.slice(colon + 1);
+  instance.mountedViewKey = null;
+  instance.mountedCallbackTargetId = null;
+  if (!instance.primaryPort) return;
+  if (prevKind === 'panel' && instance.panels.get(prevId)?.keepAlive === true) {
+    instance.keptAlivePanelIds.add(prevId);
+    void invokePortCallback(instance.primaryPort, 'ui.hide', prevId, {
+      viewKind: 'panel',
+    }).catch(() => {});
+    return;
+  }
+  void invokePortCallback(instance.primaryPort, 'ui.unmount', prevId, {
+    viewKind: prevKind,
+  }).catch(() => {});
+}
+
 function syncActiveHostFrameMount(targetInstance?: PluginSandboxInstance): void {
   const target = activeHostTarget.value;
   if (!target) return;
@@ -5421,23 +6125,22 @@ function syncActiveHostFrameMount(targetInstance?: PluginSandboxInstance): void 
   const viewKey = `${target.viewKind}:${target.viewId}`;
   if (instance.mountedViewKey === viewKey || instance.mountingViewKey === viewKey) return;
   if (instance.mountedViewKey !== null) {
-    const colon = instance.mountedViewKey.indexOf(':');
-    const prevKind = instance.mountedViewKey.slice(0, colon);
-    const prevId = instance.mountedCallbackTargetId ?? instance.mountedViewKey.slice(colon + 1);
-    instance.mountedViewKey = null;
-    instance.mountedCallbackTargetId = null;
-    void invokePortCallback(instance.primaryPort, 'ui.unmount', prevId, {
-      viewKind: prevKind,
-    }).catch(() => {});
+    deactivatePreviousMountedHostView(instance);
   }
   const callbackTargetId =
     target.viewKind === 'marketplacePage' && 'targetViewId' in registered
       ? registered.targetViewId
       : target.viewId;
+  const pendingParams =
+    target.viewKind === 'panel' ? instance.pendingPanelParams.get(target.viewId) : undefined;
+  if (pendingParams !== undefined) {
+    instance.pendingPanelParams.delete(target.viewId);
+  }
   const portAtMount = instance.primaryPort;
   instance.mountingViewKey = viewKey;
   void invokePortCallback(portAtMount, 'ui.mount', callbackTargetId, {
     viewKind: target.viewKind,
+    ...(pendingParams !== undefined ? { hasParams: true, params: pendingParams.params } : {}),
   })
     .then((mounted) => {
       if (instance.primaryPort !== portAtMount || instance.mountingViewKey !== viewKey) {
@@ -5445,6 +6148,9 @@ function syncActiveHostFrameMount(targetInstance?: PluginSandboxInstance): void 
       }
       instance.mountingViewKey = null;
       if (mounted === true) {
+        if (target.viewKind === 'panel') {
+          instance.keptAlivePanelIds.delete(target.viewId);
+        }
         instance.mountedViewKey = viewKey;
         instance.mountedCallbackTargetId = callbackTargetId;
       }
@@ -5486,13 +6192,8 @@ export function setActivePluginHostTarget(
       if (prevInstance.mountingViewKey === prevKey) {
         prevInstance.mountingViewKey = null;
       }
-      if (prevInstance.mountedViewKey === prevKey && prevInstance.primaryPort) {
-        const unmountId = prevInstance.mountedCallbackTargetId ?? previous.viewId;
-        prevInstance.mountedViewKey = null;
-        prevInstance.mountedCallbackTargetId = null;
-        void invokePortCallback(prevInstance.primaryPort, 'ui.unmount', unmountId, {
-          viewKind: previous.viewKind,
-        }).catch(() => {});
+      if (prevInstance.mountedViewKey === prevKey) {
+        deactivatePreviousMountedHostView(prevInstance);
       }
     }
   }
@@ -5533,6 +6234,10 @@ function checkLocalPluginPageAvailability(pageKey: string): PluginPageAvailabili
 }
 
 export function openPluginPage(pageKey: string, options?: OpenPluginPageOptions): void {
+  const prevKey = activePluginPageKey.value;
+  if (prevKey !== null && prevKey !== pageKey) {
+    teardownPluginPageFrame(prevKey);
+  }
   const urlMode: SessionUrlMode =
     options?.fromRoute === true ? 'none' : (options?.urlMode ?? 'push');
   if (urlMode !== 'none' && sessionShellStore().mainView !== 'chat') {
@@ -5564,9 +6269,13 @@ export function openPluginPage(pageKey: string, options?: OpenPluginPageOptions)
 }
 
 export function closePluginPage(options?: ClosePluginPageOptions): void {
-  const wasActive = activePluginPageKey.value !== null;
+  const prevKey = activePluginPageKey.value;
+  const wasActive = prevKey !== null;
   const onPluginRoute = isCurrentlyOnPluginPageRoute();
   activePluginPageKey.value = null;
+  if (prevKey !== null) {
+    teardownPluginPageFrame(prevKey);
+  }
   if (options?.fromRoute === true || options?.syncUrl === false) {
     return;
   }
@@ -5829,6 +6538,33 @@ export async function resolvePluginMentionItemContext(
 
 registerPluginMentionContextResolver(resolvePluginMentionItemContext);
 
+function toolHasPresentationMeta(tool: RegisteredToolInternal): boolean {
+  return (
+    tool.hasPresent ||
+    tool.hasTitle ||
+    tool.staticTitle !== undefined ||
+    tool.titleTemplate !== undefined
+  );
+}
+
+function resolveStaticOrTemplatedToolLabel(
+  tool: RegisteredToolInternal,
+  parsedArgs: Readonly<Record<string, unknown>>,
+): string | undefined {
+  if (tool.titleTemplate !== undefined) {
+    const rendered = renderHostToolTitleTemplate(tool.titleTemplate, parsedArgs);
+    if (rendered.length > 0) return rendered;
+  }
+  if (tool.staticTitle !== undefined) {
+    if (tool.staticTitle.includes('{{') && tool.staticTitle.includes('}}')) {
+      const rendered = renderHostToolTitleTemplate(tool.staticTitle, parsedArgs);
+      if (rendered.length > 0) return rendered;
+    }
+    return tool.staticTitle;
+  }
+  return undefined;
+}
+
 function findMatchedDynamicTool(toolName: string): {
   instance: PluginSandboxInstance;
   tool: RegisteredToolInternal;
@@ -5836,14 +6572,14 @@ function findMatchedDynamicTool(toolName: string): {
   for (const instance of Object.values(instances)) {
     if (!instance) continue;
     const direct = instance.tools.get(toolName);
-    if (direct && (direct.hasPresent || direct.hasTitle)) {
+    if (direct && toolHasPresentationMeta(direct)) {
       return { instance, tool: direct };
     }
     const sanitizedPrefix = `${instance.pluginId.replace(/[^A-Za-z0-9_-]/g, '_')}__`;
     if (toolName.startsWith(sanitizedPrefix)) {
       const stripped = toolName.slice(sanitizedPrefix.length);
       const prefixed = instance.tools.get(stripped);
-      if (prefixed && (prefixed.hasPresent || prefixed.hasTitle)) {
+      if (prefixed && toolHasPresentationMeta(prefixed)) {
         return { instance, tool: prefixed };
       }
     }
@@ -5878,6 +6614,17 @@ export function resolvePluginToolPresentation(
     }
   }
 
+  const staticOrTemplated = resolveStaticOrTemplatedToolLabel(matchedTool, parsedArgs);
+  if (!matchedTool.hasPresent && !matchedTool.hasTitle) {
+    if (staticOrTemplated !== undefined) {
+      const presentation: UiPluginToolPresentation = { label: staticOrTemplated };
+      toolPresentations[cacheKey] = presentation;
+      return presentation;
+    }
+    toolPresentations[cacheKey] = null;
+    return null;
+  }
+
   const binding = bindingForPort(matchedInstance, matchedTool.port);
   if (!binding) return null;
   toolPresentationInFlight.add(cacheKey);
@@ -5885,20 +6632,31 @@ export function resolvePluginToolPresentation(
     .then((raw) => {
       if (raw && typeof raw === 'object') {
         const obj = raw as Record<string, unknown>;
-        if (typeof obj['label'] === 'string' && obj['label'].trim().length > 0) {
+        const rawLabel =
+          typeof obj['label'] === 'string' && obj['label'].trim().length > 0
+            ? obj['label'].trim()
+            : undefined;
+        const rawSummary =
+          typeof obj['summary'] === 'string' && obj['summary'].trim().length > 0
+            ? obj['summary'].trim()
+            : undefined;
+        if (rawLabel !== undefined || rawSummary !== undefined) {
           toolPresentations[cacheKey] = {
-            label: obj['label'].trim(),
-            ...(typeof obj['summary'] === 'string' && obj['summary'].trim().length > 0
-              ? { summary: obj['summary'].trim() }
-              : {}),
+            label: rawLabel ?? staticOrTemplated ?? matchedTool.name,
+            ...(rawSummary !== undefined ? { summary: rawSummary } : {}),
           };
           return;
         }
       }
+      if (staticOrTemplated !== undefined) {
+        toolPresentations[cacheKey] = { label: staticOrTemplated };
+        return;
+      }
       toolPresentations[cacheKey] = null;
     })
     .catch(() => {
-      toolPresentations[cacheKey] = null;
+      toolPresentations[cacheKey] =
+        staticOrTemplated !== undefined ? { label: staticOrTemplated } : null;
     })
     .finally(() => {
       toolPresentationInFlight.delete(cacheKey);
@@ -5936,8 +6694,12 @@ export function updateUiPluginEnvironment(env: {
     changed = true;
   }
   if (!changed) return;
+  let titlesMutated = false;
   for (const instance of Object.values(instances)) {
     if (!instance) continue;
+    if (localeChanged && refreshReactiveContributionTitles(instance)) {
+      titlesMutated = true;
+    }
     if (
       instance.booted ||
       instance.directPortAttached ||
@@ -5945,6 +6707,9 @@ export function updateUiPluginEnvironment(env: {
     ) {
       sendEventToInstance(instance, 'env.change', buildEnvPayload(instance));
     }
+  }
+  if (titlesMutated) {
+    bumpRegistry();
   }
   if (localeChanged && env.locale !== undefined) {
     refreshLocalizedPluginMetadata(env.locale);
@@ -6607,6 +7372,9 @@ export function useUiPlugins(): {
   isPluginPanelKeptAlive: typeof isPluginPanelKeptAlive;
   triggerSessionCardAction: typeof triggerPluginSessionCardAction;
   triggerSessionCardToggle: typeof triggerPluginSessionCardToggle;
+  ensurePageFrame: typeof ensurePluginPageFrame;
+  teardownPageFrame: typeof teardownPluginPageFrame;
+  registerPageIframeWindow: typeof registerPageIframeWindow;
   ensureSessionCardFrame: typeof ensurePluginSessionCardFrame;
   teardownSessionCardFrame: typeof teardownPluginSessionCardFrame;
   registerSessionCardIframeWindow: typeof registerSessionCardIframeWindow;
@@ -6653,6 +7421,9 @@ export function useUiPlugins(): {
     isPluginPanelKeptAlive,
     triggerSessionCardAction: triggerPluginSessionCardAction,
     triggerSessionCardToggle: triggerPluginSessionCardToggle,
+    ensurePageFrame: ensurePluginPageFrame,
+    teardownPageFrame: teardownPluginPageFrame,
+    registerPageIframeWindow,
     ensureSessionCardFrame: ensurePluginSessionCardFrame,
     teardownSessionCardFrame: teardownPluginSessionCardFrame,
     registerSessionCardIframeWindow,

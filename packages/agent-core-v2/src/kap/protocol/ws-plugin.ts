@@ -36,6 +36,8 @@ export const pluginToolRegisterMessageSchema = z.object({
   parameters: z.record(z.string(), z.unknown()),
   has_present: z.boolean().optional(),
   has_title: z.boolean().optional(),
+  title: z.string().optional(),
+  title_template: z.string().optional(),
 });
 
 export type PluginToolRegisterMessage = z.infer<typeof pluginToolRegisterMessageSchema>;

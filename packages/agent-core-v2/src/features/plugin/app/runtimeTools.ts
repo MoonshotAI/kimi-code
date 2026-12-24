@@ -61,6 +61,58 @@ const PROTECTED_BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 const DEFAULT_PLUGIN_TOOL_TIMEOUT_MS = 60_000;
+const MAX_TEMPLATE_ARG_TEXT_LENGTH = 240;
+const UNSAFE_TEMPLATE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function lookupTemplateArgValue(
+  args: Readonly<Record<string, unknown>>,
+  rawPath: string,
+): unknown {
+  if (UNSAFE_TEMPLATE_KEYS.has(rawPath)) return undefined;
+  if (Object.hasOwn(args, rawPath)) return args[rawPath];
+  const parts = rawPath.split('.');
+  let current: unknown = args;
+  for (const part of parts) {
+    if (!part || UNSAFE_TEMPLATE_KEYS.has(part) || !isPlainRecord(current)) {
+      return undefined;
+    }
+    if (!Object.hasOwn(current, part)) return undefined;
+    current = current[part];
+  }
+  return current;
+}
+
+function formatTemplateArgPlainText(value: unknown): string {
+  if (value === undefined || value === null) return '';
+  let text: string;
+  if (typeof value === 'string') {
+    text = value;
+  } else if (typeof value === 'number' || typeof value === 'boolean') {
+    text = String(value);
+  } else {
+    try {
+      text = JSON.stringify(value) ?? '';
+    } catch {
+      text = '';
+    }
+  }
+  const sanitized = text.replace(/[\u0000-\u001F\u007F]+/g, ' ').trim();
+  return sanitized.length > MAX_TEMPLATE_ARG_TEXT_LENGTH
+    ? `${sanitized.slice(0, MAX_TEMPLATE_ARG_TEXT_LENGTH)}…`
+    : sanitized;
+}
+
+export function renderPluginToolTitleTemplate(
+  template: string,
+  args: Readonly<Record<string, unknown>>,
+): string {
+  return template
+    .replace(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g, (_match, rawPath: string) =>
+      formatTemplateArgPlainText(lookupTemplateArgValue(args, rawPath)),
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 export interface PluginRuntimeToolResult {
   readonly output: string | readonly ContentPart[];
@@ -92,7 +144,8 @@ export interface RegisterPluginRuntimeToolInput {
   readonly disclosure?: ToolDisclosure;
   readonly hasPresent?: boolean;
   readonly hasTitle?: boolean;
-  readonly title?: (args: Record<string, unknown>) => string | undefined;
+  readonly title?: string | ((args: Record<string, unknown>) => string | undefined);
+  readonly titleTemplate?: string;
   readonly present?: (args: Record<string, unknown>) => PluginRuntimeToolPresentation | undefined;
   readonly timeoutMs?: number;
   readonly execute: (
@@ -113,6 +166,8 @@ export interface PluginRuntimeToolEntry {
   readonly disclosure: ToolDisclosure;
   readonly hasPresent: boolean;
   readonly hasTitle: boolean;
+  readonly staticTitle?: string;
+  readonly titleTemplate?: string;
   readonly title?: (args: Record<string, unknown>) => string | undefined;
   readonly present?: (args: Record<string, unknown>) => PluginRuntimeToolPresentation | undefined;
   readonly timeoutMs: number;
@@ -290,6 +345,38 @@ export class PluginRuntimeToolService extends Service implements IPluginRuntimeT
     }
 
     const registrationId = `ptool_${randomUUID()}`;
+    const staticTitle =
+      typeof input.title === 'string' && input.title.trim().length > 0
+        ? input.title.trim()
+        : undefined;
+    const titleTemplate =
+      typeof input.titleTemplate === 'string' && input.titleTemplate.trim().length > 0
+        ? input.titleTemplate.trim()
+        : undefined;
+    const titleFn: ((args: Record<string, unknown>) => string | undefined) | undefined =
+      typeof input.title === 'function'
+        ? (args) => {
+            const custom = input.title && typeof input.title === 'function' ? input.title(args) : undefined;
+            if (typeof custom === 'string' && custom.trim().length > 0) return custom.trim();
+            if (titleTemplate !== undefined) {
+              const rendered = renderPluginToolTitleTemplate(titleTemplate, args);
+              if (rendered.length > 0) return rendered;
+            }
+            return undefined;
+          }
+        : titleTemplate !== undefined
+          ? (args) => {
+              const rendered = renderPluginToolTitleTemplate(titleTemplate, args);
+              return rendered.length > 0 ? rendered : staticTitle;
+            }
+          : staticTitle !== undefined
+            ? staticTitle.includes('{{') && staticTitle.includes('}}')
+              ? (args) => {
+                  const rendered = renderPluginToolTitleTemplate(staticTitle, args);
+                  return rendered.length > 0 ? rendered : staticTitle;
+                }
+              : () => staticTitle
+            : undefined;
     const entry: PluginRuntimeToolEntry = {
       registrationId,
       connectionId: input.connectionId,
@@ -301,8 +388,10 @@ export class PluginRuntimeToolService extends Service implements IPluginRuntimeT
       parameters: normalizeParameters(input.parameters),
       disclosure: input.disclosure ?? 'deferred',
       hasPresent: input.hasPresent === true || typeof input.present === 'function',
-      hasTitle: input.hasTitle === true || typeof input.title === 'function',
-      title: input.title,
+      hasTitle: input.hasTitle === true || titleFn !== undefined,
+      ...(staticTitle !== undefined ? { staticTitle } : {}),
+      ...(titleTemplate !== undefined ? { titleTemplate } : {}),
+      ...(titleFn !== undefined ? { title: titleFn } : {}),
       present: input.present,
       timeoutMs: input.timeoutMs ?? DEFAULT_PLUGIN_TOOL_TIMEOUT_MS,
       execute: input.execute,

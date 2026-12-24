@@ -1136,6 +1136,8 @@ export interface PluginWsToolRegisterInput {
   parameters: Record<string, unknown>;
   hasPresent?: boolean;
   hasTitle?: boolean;
+  title?: string;
+  titleTemplate?: string;
 }
 
 export interface PluginWsToolUnregisterInput {
@@ -1824,6 +1826,7 @@ export interface AppPluginSummary {
   assetToken?: string;
   ui?: AppPluginUiManifest;
   uiGovernance?: AppPluginUiGovernance;
+  interfaceLocales?: Record<string, Record<string, unknown>>;
 }
 
 export interface AppPluginSkillInfo {

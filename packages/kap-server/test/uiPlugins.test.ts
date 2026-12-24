@@ -1650,4 +1650,120 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
       await relayFixture.close();
     }
   });
+
+  it('serves interface_locales, mode=page host.html with data-kimi-slot rules, and WS tool title_template rendering', async () => {
+    await setUiPluginsFlag(true);
+    const notesDir = await writePluginFixture(
+      fixturesDir,
+      'sample-notes',
+      {
+        id: 'sample-notes',
+        displayName: 'Sample Notes',
+        version: '1.0.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        locales: './locales',
+        pages: [{ id: 'overview', title: 'Overview' }],
+        panels: [{ id: 'editor', title: 'Editor', keepAlive: true }],
+        permissions: { scopes: ['tools:register'] },
+      },
+      'export async function activate(ctx) { ctx.ui.registerPage({ id: "overview", mount(el) { el.textContent = ctx.i18n.t("greeting", { name: "Ada" }); } }); }\n',
+      {
+        'locales/zh-CN.json': JSON.stringify({
+          pages: { overview: '笔记概览' },
+          panels: { editor: '笔记编辑' },
+          greeting: '你好，{name}',
+        }),
+        'locales/en-US.json': JSON.stringify({
+          pages: { overview: 'Notes Overview' },
+          panels: { editor: 'Notes Editor' },
+          greeting: 'Hello, {name}',
+        }),
+      },
+    );
+
+    const installRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({
+        source: notesDir,
+        overwrite: true,
+        grant_permissions: true,
+      }),
+    });
+    expect(installRes.status).toBe(200);
+
+    const listRes = await fetch(`${baseUrl}/api/v1/plugins?locale=zh-CN`, {
+      headers: authHeaders(server),
+    });
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as Envelope<{
+      plugins: Array<{
+        id: string;
+        asset_token?: string;
+        interface_locales?: Record<string, Record<string, unknown>>;
+      }>;
+    }>;
+    const notesSummary = listBody.data.plugins.find((item) => item.id === 'sample-notes')!;
+    expect(notesSummary).toBeDefined();
+    expect(notesSummary.interface_locales).toMatchObject({
+      'zh-CN': { greeting: '你好，{name}', pages: { overview: '笔记概览' } },
+      'en-US': { greeting: 'Hello, {name}', pages: { overview: 'Notes Overview' } },
+    });
+
+    const pageHostRes = await fetch(
+      `${baseUrl}/api/v1/plugin-assets/${notesSummary.asset_token}/_runtime/host.html?pluginId=sample-notes&mode=page&pageId=overview&theme=dark&v=1`,
+    );
+    expect(pageHostRes.status).toBe(200);
+    const pageHostHtml = await pageHostRes.text();
+    expect(pageHostHtml).toContain('[data-kimi-slot]');
+
+    const ws = new WebSocket(
+      `ws://${server.host}:${server.port}/api/v1/ws`,
+      `kimi-code.bearer.${bearerToken(server)}`,
+    );
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', reject);
+    });
+    try {
+      const ackPromise = new Promise<Record<string, unknown>>((resolve) => {
+        ws.on('message', (raw) => {
+          const text = Buffer.isBuffer(raw)
+            ? raw.toString('utf8')
+            : Array.isArray(raw)
+              ? Buffer.concat(raw).toString('utf8')
+              : Buffer.from(raw).toString('utf8');
+          const parsed = JSON.parse(text) as Record<string, unknown>;
+          if (parsed['request_id'] === 'req-tool-tpl-1') {
+            resolve(parsed);
+          }
+        });
+      });
+      ws.send(
+        JSON.stringify({
+          type: 'plugin.tool.register',
+          request_id: 'req-tool-tpl-1',
+          plugin_id: 'sample-notes',
+          name: 'compile_note',
+          overwrite: true,
+          description: 'Compile markdown note',
+          parameters: { type: 'object', properties: { path: { type: 'string' } } },
+          title: 'Compile Note',
+          title_template: 'Compile {{path}}',
+        }),
+      );
+      const ack = await ackPromise;
+      expect(ack['code']).toBe(0);
+
+      const runtimeTools = server.core.accessor.get(IPluginRuntimeToolService);
+      const registered = runtimeTools
+        .listForSession('sess-title-check')
+        .find((entry) => entry.pluginId === 'sample-notes' && entry.name === 'compile_note');
+      expect(registered).toBeDefined();
+      expect(registered?.title?.({ path: 'docs/spec.md' })).toBe('Compile docs/spec.md');
+    } finally {
+      ws.close();
+    }
+  });
 });

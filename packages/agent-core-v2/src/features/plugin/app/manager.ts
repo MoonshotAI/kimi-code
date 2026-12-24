@@ -2073,8 +2073,65 @@ function isMcpServerAllowedByLocalTrust(config: McpServerConfig, localTrusted: b
   return localTrusted;
 }
 
+function serializeInterfaceLocales(
+  locales: Readonly<Record<string, PluginLocaleEntry>> | undefined,
+): Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined {
+  if (locales === undefined) return undefined;
+  const out: Record<string, Readonly<Record<string, unknown>>> = {};
+  let hasEntries = false;
+  for (const [localeKey, entry] of Object.entries(locales)) {
+    const dict: Record<string, unknown> = { ...entry.messages };
+    if (entry.displayName !== undefined) dict['displayName'] = entry.displayName;
+    if (entry.description !== undefined) dict['description'] = entry.description;
+    if (entry.shortDescription !== undefined) dict['shortDescription'] = entry.shortDescription;
+    if (entry.longDescription !== undefined) dict['longDescription'] = entry.longDescription;
+    if (entry.ui?.pages !== undefined) {
+      dict['pages'] =
+        typeof dict['pages'] === 'object' && dict['pages'] !== null && !Array.isArray(dict['pages'])
+          ? { ...(dict['pages'] as Record<string, unknown>), ...entry.ui.pages }
+          : { ...entry.ui.pages };
+    }
+    if (entry.ui?.panels !== undefined) {
+      dict['panels'] =
+        typeof dict['panels'] === 'object' && dict['panels'] !== null && !Array.isArray(dict['panels'])
+          ? { ...(dict['panels'] as Record<string, unknown>), ...entry.ui.panels }
+          : { ...entry.ui.panels };
+    }
+    if (entry.ui?.sessionCards !== undefined) {
+      dict['sessionCards'] =
+        typeof dict['sessionCards'] === 'object' &&
+        dict['sessionCards'] !== null &&
+        !Array.isArray(dict['sessionCards'])
+          ? { ...(dict['sessionCards'] as Record<string, unknown>), ...entry.ui.sessionCards }
+          : { ...entry.ui.sessionCards };
+    }
+    if (entry.ui?.marketplaces !== undefined) {
+      dict['marketplaces'] =
+        typeof dict['marketplaces'] === 'object' &&
+        dict['marketplaces'] !== null &&
+        !Array.isArray(dict['marketplaces'])
+          ? { ...(dict['marketplaces'] as Record<string, unknown>), ...entry.ui.marketplaces }
+          : { ...entry.ui.marketplaces };
+    }
+    if (entry.ui?.settings !== undefined) {
+      dict['settings'] =
+        typeof dict['settings'] === 'object' &&
+        dict['settings'] !== null &&
+        !Array.isArray(dict['settings'])
+          ? { ...(dict['settings'] as Record<string, unknown>), ...entry.ui.settings }
+          : { ...entry.ui.settings };
+    }
+    if (Object.keys(dict).length > 0) {
+      out[localeKey] = dict;
+      hasEntries = true;
+    }
+  }
+  return hasEntries ? out : undefined;
+}
+
 function recordToSummary(record: PluginRecord, locale?: string): PluginSummary {
   const localized = pluginInterfaceForLocale(record, locale);
+  const interfaceLocales = serializeInterfaceLocales(record.interfaceLocales);
   return {
     id: record.id,
     managed: record.managed,
@@ -2114,6 +2171,7 @@ function recordToSummary(record: PluginRecord, locale?: string): PluginSummary {
     icon: record.manifest?.icon,
     trustLevel: record.manifest?.trustLevel ?? 'sandbox',
     ui: localizeUiManifest(record.manifest?.ui, localized),
+    ...(interfaceLocales !== undefined ? { interfaceLocales } : {}),
   };
 }
 

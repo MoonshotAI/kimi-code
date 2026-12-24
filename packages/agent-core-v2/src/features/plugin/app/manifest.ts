@@ -360,10 +360,12 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
     ui,
   };
 
+  const localesRef = readLocalesField(raw, manifest, diagnostics);
   const interfaceLocales = await readInterfaceLocales(
     pluginRoot,
-    readLocalesField(raw, manifest, diagnostics),
+    localesRef,
     diagnostics,
+    manifest.ui !== undefined || localesRef?.field === 'locales',
   );
   return { manifest, interfaceLocales, manifestKind, manifestPath, shadowedManifestPath, diagnostics };
 }
@@ -1244,6 +1246,7 @@ async function readInterfaceLocales(
   pluginRoot: string,
   ref: LocalesFieldRef | undefined,
   diagnostics: PluginDiagnostic[],
+  allowCustomMessages = false,
 ): Promise<Readonly<Record<string, PluginLocaleEntry>> | undefined> {
   if (ref === undefined) return undefined;
   const { field, value } = ref;
@@ -1279,7 +1282,7 @@ async function readInterfaceLocales(
     }
     try {
       const raw: unknown = JSON.parse(withoutByteOrderMark(await readFile(real, 'utf8')));
-      const localized = readLocaleEntry(raw);
+      const localized = readLocaleEntry(raw, allowCustomMessages);
       if (localized === undefined) {
         diagnostics.push({
           severity: 'warn',
@@ -1298,17 +1301,43 @@ async function readInterfaceLocales(
   return entries.length === 0 ? undefined : Object.fromEntries(entries);
 }
 
-function readLocaleEntry(raw: unknown): PluginLocaleEntry | undefined {
+const UNSAFE_LOCALE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function sanitizeLocaleMessageValue(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (depth >= 8 || !isObject(value)) return undefined;
+  const out: Record<string, unknown> = {};
+  let hasEntries = false;
+  for (const [key, item] of Object.entries(value)) {
+    if (UNSAFE_LOCALE_OBJECT_KEYS.has(key)) continue;
+    const sanitized = sanitizeLocaleMessageValue(item, depth + 1);
+    if (sanitized !== undefined) {
+      out[key] = sanitized;
+      hasEntries = true;
+    }
+  }
+  return hasEntries ? out : undefined;
+}
+
+function sanitizeLocaleMessages(raw: Record<string, unknown>): Readonly<Record<string, unknown>> | undefined {
+  const sanitized = sanitizeLocaleMessageValue(raw, 0);
+  return isObject(sanitized) ? sanitized : undefined;
+}
+
+function readLocaleEntry(raw: unknown, allowCustomMessages = false): PluginLocaleEntry | undefined {
   if (!isObject(raw)) return undefined;
   const base = readInterface(raw);
   const localizedDisplayName = stringField(raw, 'displayName') ?? stringField(raw, 'name');
   const description = stringField(raw, 'description');
   const ui = readUiLocaleOverrides(raw);
+  const messages = allowCustomMessages ? sanitizeLocaleMessages(raw) : undefined;
   if (
     base === undefined &&
     localizedDisplayName === undefined &&
     description === undefined &&
-    ui === undefined
+    ui === undefined &&
+    messages === undefined
   ) {
     return undefined;
   }
@@ -1317,6 +1346,7 @@ function readLocaleEntry(raw: unknown): PluginLocaleEntry | undefined {
     ...(localizedDisplayName !== undefined ? { displayName: localizedDisplayName } : {}),
     ...(description !== undefined ? { description } : {}),
     ...(ui !== undefined ? { ui } : {}),
+    ...(messages !== undefined ? { messages } : {}),
   };
 }
 

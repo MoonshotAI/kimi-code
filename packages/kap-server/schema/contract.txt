@@ -627,8 +627,9 @@ GET /api/v1/plugin-assets/{asset_token}/_runtime/bridge.js response 404: string
 GET /api/v1/plugin-assets/{asset_token}/_runtime/bridge.js: operation
 GET /api/v1/plugin-assets/{asset_token}/_runtime/host.html param path:asset_token: string minLength=1
 GET /api/v1/plugin-assets/{asset_token}/_runtime/host.html param query:cardId: string minLength=1 optional
-GET /api/v1/plugin-assets/{asset_token}/_runtime/host.html param query:mode: enum "primary"|"sessionCard" optional
+GET /api/v1/plugin-assets/{asset_token}/_runtime/host.html param query:mode: enum "page"|"primary"|"sessionCard" optional
 GET /api/v1/plugin-assets/{asset_token}/_runtime/host.html param query:nonce: string optional
+GET /api/v1/plugin-assets/{asset_token}/_runtime/host.html param query:pageId: string minLength=1 optional
 GET /api/v1/plugin-assets/{asset_token}/_runtime/host.html param query:pluginId: string minLength=1 optional
 GET /api/v1/plugin-assets/{asset_token}/_runtime/host.html param query:plugin_id: string minLength=1 optional
 GET /api/v1/plugin-assets/{asset_token}/_runtime/host.html param query:theme: enum "dark"|"light" optional
@@ -675,6 +676,9 @@ GET /api/v1/plugins response 200.data.plugins[].host_version: string optional
 GET /api/v1/plugins response 200.data.plugins[].icon: string optional
 GET /api/v1/plugins response 200.data.plugins[].id: string
 GET /api/v1/plugins response 200.data.plugins[].installed_at: string
+GET /api/v1/plugins response 200.data.plugins[].interface_locales: object optional
+GET /api/v1/plugins response 200.data.plugins[].interface_locales{*}: object optional
+GET /api/v1/plugins response 200.data.plugins[].interface_locales{*}{*}: any optional
 GET /api/v1/plugins response 200.data.plugins[].locally_modified: boolean optional
 GET /api/v1/plugins response 200.data.plugins[].long_description: string optional
 GET /api/v1/plugins response 200.data.plugins[].managed: boolean optional
@@ -872,6 +876,9 @@ GET /api/v1/plugins/{tail} response 200<code=0>.data.host_version: string option
 GET /api/v1/plugins/{tail} response 200<code=0>.data.icon: string optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.id: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.installed_at: string
+GET /api/v1/plugins/{tail} response 200<code=0>.data.interface_locales: object optional
+GET /api/v1/plugins/{tail} response 200<code=0>.data.interface_locales{*}: object optional
+GET /api/v1/plugins/{tail} response 200<code=0>.data.interface_locales{*}{*}: any optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.locally_modified: boolean optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.long_description: string optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.managed: boolean optional
@@ -2863,6 +2870,9 @@ POST /api/v1/plugins response 200<code=0>.data.host_version: string optional
 POST /api/v1/plugins response 200<code=0>.data.icon: string optional
 POST /api/v1/plugins response 200<code=0>.data.id: string
 POST /api/v1/plugins response 200<code=0>.data.installed_at: string
+POST /api/v1/plugins response 200<code=0>.data.interface_locales: object optional
+POST /api/v1/plugins response 200<code=0>.data.interface_locales{*}: object optional
+POST /api/v1/plugins response 200<code=0>.data.interface_locales{*}{*}: any optional
 POST /api/v1/plugins response 200<code=0>.data.locally_modified: boolean optional
 POST /api/v1/plugins response 200<code=0>.data.long_description: string optional
 POST /api/v1/plugins response 200<code=0>.data.managed: boolean optional
@@ -5178,6 +5188,8 @@ ws client message plugin_tool_register.parameters{*}: any optional
 ws client message plugin_tool_register.plugin_id: string minLength=1
 ws client message plugin_tool_register.request_id: string minLength=1
 ws client message plugin_tool_register.session_id: string minLength=1 optional
+ws client message plugin_tool_register.title: string optional
+ws client message plugin_tool_register.title_template: string optional
 ws client message plugin_tool_register.type: const "plugin.tool.register"
 ws client message plugin_tool_register: object
 ws client message plugin_tool_result.call_id: string minLength=1

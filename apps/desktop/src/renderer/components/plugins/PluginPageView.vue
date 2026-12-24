@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton } from '../../ui';
 import { PluginQuickActionsMenu, PluginSandboxStatusGate } from '../../features';
 import { usePlugins } from '../../client/composables';
 import {
   reloadPluginSandbox,
+  reportPluginSandboxCrash,
   requestPluginPermissionApproval,
   useUiPlugins,
   type UiPluginPageEntry,
@@ -18,13 +19,14 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const { state: shelfState, setEnabled, busyKey } = usePlugins();
+const uiPlugins = useUiPlugins();
 const {
   pages,
   activePluginPageKey,
   pluginCrashErrors,
   pendingRuntimePermissionRequest,
   dismissPluginCrashError,
-} = useUiPlugins();
+} = uiPlugins;
 
 const hostSlotEl = ref<HTMLElement | null>(null);
 const pluginQuickMenuRef = ref<InstanceType<typeof PluginQuickActionsMenu> | null>(null);
@@ -32,6 +34,48 @@ const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
 const activePage = computed<UiPluginPageEntry | null>(
   () => pages.value.find((entry) => entry.key === activePluginPageKey.value) ?? null,
 );
+
+function bindPageIframe(pageKey: string, el: unknown): void {
+  const nextWin = el instanceof HTMLIFrameElement ? el.contentWindow : null;
+  uiPlugins.registerPageIframeWindow?.(pageKey, nextWin);
+}
+
+function onPageFrameLoad(page: UiPluginPageEntry, event: Event): void {
+  const iframe = event.currentTarget instanceof HTMLIFrameElement ? event.currentTarget : null;
+  bindPageIframe(page.key, iframe);
+}
+
+watch(
+  () =>
+    [
+      activePage.value?.key ?? null,
+      activePage.value?.needsPermissionApproval === true,
+      activePage.value?.usesHostFrame === true,
+      activePage.value?.frameSrc === undefined,
+    ] as const,
+  ([key, needsApproval, usesHostFrame], prev) => {
+    const prevKey = prev?.[0] ?? null;
+    if (prevKey !== null && prevKey !== key) {
+      bindPageIframe(prevKey, null);
+      uiPlugins.teardownPageFrame?.(prevKey);
+    }
+    if (key !== null && !needsApproval && usesHostFrame) {
+      uiPlugins.ensurePageFrame?.(key);
+    } else if (key !== null && needsApproval) {
+      bindPageIframe(key, null);
+      uiPlugins.teardownPageFrame?.(key);
+    }
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => {
+  const currentKey = activePage.value?.key;
+  if (currentKey) {
+    bindPageIframe(currentKey, null);
+    uiPlugins.teardownPageFrame?.(currentKey);
+  }
+});
 
 const activePluginSummary = computed(() => {
   const pid = activePage.value?.pluginId;
@@ -196,8 +240,25 @@ defineExpose({ hostSlotEl, activePage });
         :allow="activePage.iframeAllow || undefined"
         :title="activePage.title"
       />
+      <iframe
+        v-else-if="activePage && activePage.frameSrc !== undefined"
+        :key="activePage.frameBootKey ?? `${activePage.key}:${activePage.bootNonce}`"
+        :ref="(el) => bindPageIframe(activePage!.key, el)"
+        class="ppv-frame"
+        :src="activePage.frameSrc"
+        :sandbox="activePage.iframeSandbox"
+        :allow="activePage.iframeAllow || undefined"
+        :title="activePage.title"
+        :data-plugin-page-frame="activePage.key"
+        @load="onPageFrameLoad(activePage, $event)"
+        @error="reportPluginSandboxCrash(activePage.pluginId, 'Failed to load extension page sandbox frame')"
+      />
       <div
-        v-show="activePage?.needsPermissionApproval !== true && activePage?.usesHostFrame === true"
+        v-show="
+          activePage?.needsPermissionApproval !== true &&
+          activePage?.usesHostFrame === true &&
+          activePage?.frameSrc === undefined
+        "
         ref="hostSlotEl"
         class="ppv-host-slot"
       />
@@ -207,7 +268,7 @@ defineExpose({ hostSlotEl, activePage });
 
 <style scoped>
 .plugin-page-view {
-  grid-column: 3 / -1;
+  grid-column: 3;
   grid-row: 1 / -1;
   display: flex;
   flex-direction: column;

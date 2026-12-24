@@ -73,6 +73,7 @@ export interface PluginUiLocaleOverrides {
 export interface PluginLocaleEntry extends PluginInterface {
   readonly description?: string;
   readonly ui?: PluginUiLocaleOverrides;
+  readonly messages?: Readonly<Record<string, unknown>>;
 }
 
 export interface PluginManifest {
@@ -264,6 +265,7 @@ export interface PluginSummary {
   readonly icon?: string;
   readonly trustLevel?: PluginTrustLevel;
   readonly ui?: PluginUiManifest;
+  readonly interfaceLocales?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
 }
 
 export interface PluginInfo extends PluginSummary, PluginCapabilities {

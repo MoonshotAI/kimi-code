@@ -1061,6 +1061,9 @@ export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
     ...(wire.ui_governance !== undefined
       ? { uiGovernance: toAppPluginUiGovernance(wire.ui_governance) }
       : {}),
+    ...(wire.interface_locales !== undefined
+      ? { interfaceLocales: wire.interface_locales }
+      : {}),
   };
 }
 

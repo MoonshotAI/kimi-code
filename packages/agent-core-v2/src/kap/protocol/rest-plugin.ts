@@ -180,6 +180,7 @@ export const pluginSummarySchema = z.object({
   asset_token: z.string().optional(),
   ui: pluginUiManifestWireSchema.optional(),
   ui_governance: pluginUiGovernanceWireSchema.optional(),
+  interface_locales: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
 });
 export type PluginSummaryWire = z.infer<typeof pluginSummarySchema>;
 

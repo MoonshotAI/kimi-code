@@ -91,6 +91,10 @@ export class PluginWsBridge {
             parameters: parsed.data.parameters,
             hasPresent: parsed.data.has_present,
             hasTitle: parsed.data.has_title,
+            ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}),
+            ...(parsed.data.title_template !== undefined
+              ? { titleTemplate: parsed.data.title_template }
+              : {}),
             execute: (req, signal) => this.invokeClientTool(req, signal),
           });
           this.sink.respond(requestId, ErrorCode.SUCCESS);

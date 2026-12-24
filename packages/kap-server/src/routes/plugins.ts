@@ -374,6 +374,9 @@ function toPluginSummaryWire(
     asset_token: perPluginToken,
     ui: toUiManifestWire(summary.ui),
     ui_governance: uiGovernance === undefined ? undefined : toUiGovernanceWire(uiGovernance),
+    ...(summary.interfaceLocales !== undefined
+      ? { interface_locales: summary.interfaceLocales }
+      : {}),
   };
 }
 
