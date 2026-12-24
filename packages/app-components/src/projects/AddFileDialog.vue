@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Dialog, Field, Input, Textarea, isImeKeyEvent } from '@moonshot-ai/app-ui';
+import { useDiscardQuestion } from './useDiscardQuestion';
 import { webLink, type AddAnswer, type AddRequest } from './useFileAdding';
 
 const props = defineProps<{ request?: AddRequest; busy?: boolean }>();
@@ -32,6 +33,11 @@ function submit(): void {
   if (ready.value && !props.busy) emit('answer', { name: name.value, value: value.value });
 }
 
+const leave = useDiscardQuestion(
+  () => form.value === 'text' && value.value.trim() !== '',
+  () => emit('close'),
+);
+
 function onEnter(event: KeyboardEvent): void {
   if (isImeKeyEvent(event)) return;
   event.preventDefault();
@@ -40,7 +46,7 @@ function onEnter(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <Dialog :open="request !== undefined" :title="title" initial-focus=".add-file-first" @close="emit('close')">
+  <Dialog :open="request !== undefined" :title="title" initial-focus=".add-file-first" @close="leave">
     <div class="add-file">
       <Field
         v-if="form === 'link'"

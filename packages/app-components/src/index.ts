@@ -199,6 +199,7 @@ export { default as WorktreesPanel } from './settings/WorktreesPanel.vue';
 export { default as ProjectSettings } from './projects/ProjectSettings.vue';
 export { default as DeleteProjectDialog } from './projects/DeleteProjectDialog.vue';
 export { default as DeleteThreadsDialog } from './projects/DeleteThreadsDialog.vue';
+export { default as DeleteThreadsDialogHost } from './projects/DeleteThreadsDialogHost.vue';
 export { default as MergeCard } from './projects/MergeCard.vue';
 export { default as DiskFullCard } from './projects/DiskFullCard.vue';
 export { default as FreeSpaceDialog } from './projects/FreeSpaceDialog.vue';

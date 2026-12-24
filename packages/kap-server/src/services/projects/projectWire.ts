@@ -5,6 +5,7 @@ import type {
   ProjectFolderEntry as CoreProjectFolderEntry,
   ProjectMemoryEntry,
   ProjectMessageRecord,
+  ProjectModelFallback as CoreProjectModelFallback,
   ProjectOutputEntry,
   ProjectRoleEntry,
   ProjectSnapshot,
@@ -25,6 +26,7 @@ import type {
   ProjectFolderEntry,
   ProjectMemoryEntry as WireProjectMemoryEntry,
   ProjectMessageReport,
+  ProjectModelFallback,
   ProjectOutput,
   ProjectRole,
   ProjectSummary,
@@ -348,5 +350,14 @@ export function toWirePendingProjectMessage(msg: CorePendingProjectMessage): Pen
     report: msg.report === undefined ? undefined : toWireMessageReport(msg.report),
     recipients: msg.recipients === undefined ? undefined : [...msg.recipients],
     created_at: iso(msg.createdAt),
+  };
+}
+
+export function toWireModelFallback(fallback: CoreProjectModelFallback): ProjectModelFallback {
+  return {
+    setting: fallback.setting,
+    requested: fallback.requested,
+    used: fallback.used,
+    dropped_thinking: fallback.droppedThinking,
   };
 }

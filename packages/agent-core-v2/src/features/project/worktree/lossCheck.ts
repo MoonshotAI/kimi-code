@@ -55,6 +55,7 @@ export interface LossCheckOptions {
   readonly mainPath?: string;
   readonly homeDir: string;
   readonly ignoreDeletions?: boolean;
+  readonly mainCopiesAreHarmless?: boolean;
 }
 
 const NO_COMMITS: CommitCheck = { unmerged: 0, orphaned: 0, branchMerged: false };
@@ -285,7 +286,9 @@ async function filesAtRisk(
     if (!file.staged && known.get(file.path) === file.sha256) continue;
     if (options.ignoreDeletions === true && file.sha256 === DELETED_FILE) continue;
     if (
-      file.ignored &&
+      (file.ignored || options.mainCopiesAreHarmless === true) &&
+      !file.staged &&
+      file.sha256 !== DELETED_FILE &&
       !file.path.endsWith('/') &&
       separateMain !== undefined &&
       (await stampOf(separateMain, file.path)) === file.sha256

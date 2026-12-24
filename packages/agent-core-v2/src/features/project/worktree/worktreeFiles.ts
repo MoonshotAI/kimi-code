@@ -76,15 +76,13 @@ export async function readChangedFiles(git: ProjectGit, root: string): Promise<r
 }
 
 async function localOnlyFiles(root: string, ignoredPath: string): Promise<readonly string[]> {
-  const isDirectory = ignoredPath.endsWith('/');
-  const segments = ignoredPath.split('/').filter((segment) => segment !== '');
-  const directories = isDirectory ? segments : segments.slice(0, -1);
-  if (directories.some((segment) => rebuildable.has(segment))) return [];
-  if (isDirectory) {
+  const name = ignoredPath.split('/').findLast((segment) => segment !== '') ?? '';
+  if (ignoredPath.endsWith('/')) {
+    if (rebuildable.has(name)) return [];
     const files = await filesUnder(root, ignoredPath.slice(0, -1), MAX_FILES_PER_IGNORED_DIR);
     return files.length > MAX_FILES_PER_IGNORED_DIR ? [ignoredPath] : files;
   }
-  if (!rebuildable.has(segments.at(-1) ?? '')) return [ignoredPath];
+  if (!rebuildable.has(name)) return [ignoredPath];
   const stat = await lstat(join(root, ignoredPath));
   return stat.isSymbolicLink() ? [] : [ignoredPath];
 }
@@ -96,8 +94,8 @@ export async function filesUnder(root: string, directory: string, limit: number)
     const current = pending.pop()!;
     for (const entry of await readdir(join(root, current), { withFileTypes: true })) {
       const path = current === '' ? entry.name : `${current}/${entry.name}`;
-      if (!entry.isDirectory()) files.push(path);
-      else if (!rebuildable.has(entry.name)) pending.push(path);
+      if (entry.isDirectory()) pending.push(path);
+      else files.push(path);
     }
   }
   return files.toSorted();

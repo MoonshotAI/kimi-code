@@ -1,6 +1,6 @@
 # Projects
 
-用户可以在侧栏进入 Projects Hub 新建项目，在右侧 Project 面板直接编辑指令、记忆与文件而不发送对话消息；Coordinator 创建的并行 Thread 会实时出现在 Overview 面板中，用户可直接点开 Thread 面板插话并作答其提问。
+用户在侧栏新建项目，在项目对话里把事情交给协调者，协调者派出并行的线程。右侧 Threads 列出每个线程的状态，用户点开线程看经过、插话、作答；Details 管说明、文件、角色和记忆；项目设置管名称、模型、通知、工作树。
 
 三类断言（契约、现状、造景）的含义见 [`tests/e2e/README.md`](../../README.md)。
 
@@ -8,15 +8,20 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
-| `project-context-edits-reach-the-model-without-chat-messages` | 从侧栏新建项目后自动进入 Coordinator 会话并固定 Project、Overview 标签；在右侧面板直接保存指令、编辑 `MEMORY.md`（无删除按钮）、新建记忆主题与添加文本文件均不发对话消息且无刷新按钮；下一次请求通过增量提醒收到更新内容，且 Project 会话不包含 `TodoList` / `AgentSwarm` / `CreateGoal` | #6506 | 契约：右侧面板所有项目编辑直连 REST，不向 Coordinator 发消息；Project 会话禁用旧模式工具。只在 Desktop、Web：TUI 和 ACP 没有 Projects Hub 与右侧面板。造景：项目名称、指令与示例笔记文本随意 |
-| `coordinator-spawns-thread-and-user-interjects-and-answers` | Coordinator 调 `ThreadCreate` 启动 Thread，Thread 调用 `TurnProgress` 与 `WrapUp` 后实时出现在 Overview 面板；点开 Thread 面板后在独立 Composer 中直接插话（无权限模式按钮）；Thread 调 `AskUserQuestion` 时 Overview 显示待处理状态，用户在 Thread 面板作答后回答原样交给 Thread 模型并恢复空闲 | #6506 | 契约：Thread 面板复用主 Composer 且隐藏权限切换，共享 `interaction_id` 在 Thread 面板作答后直接结案并续跑。只在 Desktop、Web：TUI 和 ACP 没有 Overview 与 Thread 面板。造景：线程名、问题文案与回复文本随意 |
+| `coordinator-runs-threads-and-the-user-answers-one` | 协调者一次派出两个线程：一个做完，一个提问；用户在项目对话里作答，答案交给提问的线程，结果回到协调者；点对话里的那一行打开对应的线程，在里面直接追问 | #6506（Projects 重做） | 契约：线程的结果会报告给协调者，用户的答案原样交给提问的线程。造景：线程名、问题和回复 |
+| `failed-and-interrupted-threads-are-shown-and-continue` | 模型出错的线程标成没能完成；退出时还在工作的线程重开后标成中断，点“全部继续”后接着做完，出错的线程不受影响 | #6506（Projects 重做） | 契约：重启不会让线程自己重跑，也不会丢掉它；只有用户点了才继续。造景：错误码和回复 |
+
+只在 Desktop、Web：TUI 和 ACP 没有 Projects。
 
 ## 不在这里
 
-- 后端目录守卫、只读 `files/` 写保护、`outputs/` 下载及 Auto 模式由 Coordinator 调用 `ResolveThreadInteraction` 代答：`tests/scenarios/projects-beta.test.ts`。
-- 单个组件卡片渲染（`ProjectMessageStrip`、`SendMessageTool`、`TurnProgressTool`、`WrapUpTool` 等）：`packages/app-components/test/projectRenderers.test.ts` 与 `packages/app-components/test/projectPanels.test.ts`。
+- 全部状态变化、排队次序、用量限制、重启后的投递次数：`tests/scenarios/projects-threads.test.ts`、`tests/scenarios/projects-queue.test.ts`。
+- 目录守卫、只读线程的命令分类、角色与文件接口：`tests/scenarios/projects-roles-files.test.ts`、`tests/scenarios/projects-agent-rules.test.ts`。
+- 工作树的保留与删除规则、合并冲突、清理脚本、磁盘不足：`tests/scenarios/projects-worktrees.test.ts`。
+- 单个组件的各种状态、深色主题、窄窗口和长标题：`packages/app-components/test/project*.test.ts`。
 
 ## 红了先看
 
-- Project/Overview 标签未自动打开：检查 `apps/desktop/src/renderer/App.vue` 的 `seededProjectSessions` 与 `createProjectSession` 返回的 `session.projectId`。
-- Overview 未实时刷新：检查 `packages/app-core/src/api/daemon/mappers.ts` 对 `session.threads.updated` 的解析及 `projectsStore` 的 trailing refresh。
+- 项目没打开：看侧栏那一行有没有标成当前项，欢迎语由服务端写进会话（`packages/agent-core-v2/src/features/project/projectSessionService.ts`）。
+- 线程状态不对：先看 `model-requests` 附件里那个线程的请求有没有结束，再看 `session.threads.updated` 之后客户端有没有重新取线程列表（`packages/app-client/src/stores/projects.ts`）。
+- 假模型说没有剧本：线程按首条用户文字（任务说明）分流，说明里的文字要能和别的线程区分开；协调者每收到一次报告都会多一个回合。

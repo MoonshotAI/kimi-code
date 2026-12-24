@@ -1,9 +1,10 @@
 import { ref, type Ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppProjectFile } from '@moonshot-ai/app-core/api';
+import { projectUploadLimit, type AppProjectFile } from '@moonshot-ai/app-core/api';
 import { hasDesktopBridge, partitionDroppedItems, resolveFilePath } from '@moonshot-ai/app-core/lib';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
-import { projectsStore } from '@moonshot-ai/app-client/stores';
+import { projectsStore, warningsStore } from '@moonshot-ai/app-client/stores';
+import { formatSize } from './fileItems';
 import { reportFailure } from './reportFailure';
 
 export type AddKind = 'files' | 'folder' | 'link' | 'text';
@@ -176,12 +177,23 @@ export function useFileAdding(projectId: () => string): {
     return ok;
   }
 
+  async function upload(file: File): Promise<void> {
+    try {
+      await store.uploadFile(projectId(), { file, name: file.name });
+    } catch (error) {
+      const limit = projectUploadLimit(error);
+      if (limit === undefined) throw error;
+      const title = t('projectDetails.files.tooLarge', { name: file.name, limit: formatSize(limit) });
+      warningsStore().pushWarning({ severity: 'error', title });
+    }
+  }
+
   async function addLoose(files: readonly File[]): Promise<void> {
     const paths: string[] = [];
     for (const file of files) {
       const path = resolveFilePath(file);
       if (path) paths.push(path);
-      else await store.uploadFile(projectId(), { file, name: file.name });
+      else await upload(file);
     }
     if (paths.length > 0) await addPaths(paths, 'file');
   }

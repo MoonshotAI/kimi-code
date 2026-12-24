@@ -86,6 +86,17 @@ export class ThreadCreateTool implements IThreadCreateTool {
           read_only: created.readOnly === true,
           note: 'Thread launched asynchronously; if its status is "queued" it starts by itself. It will automatically message you when finished or blocked—end your turn cleanly without polling ThreadList.',
           works_in: this.threads.folderSummary(created.id),
+          ...(created.modelFallback === undefined
+            ? {}
+            : {
+                model_fallback: {
+                  setting: created.modelFallback.setting,
+                  requested: created.modelFallback.requested,
+                  used: created.modelFallback.used,
+                  dropped_thinking: created.modelFallback.droppedThinking,
+                  note: 'The stored model or thinking effort is no longer available. The setting was kept; tell the user once so that they can change it.',
+                },
+              }),
         }),
       );
     } catch (error) {
