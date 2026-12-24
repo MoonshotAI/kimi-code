@@ -1660,6 +1660,15 @@ export interface AppPluginContributedMarketplace {
   id: string;
   title: string;
   url: string;
+  page?: string;
+}
+
+export interface AppExportedPluginPackage {
+  pluginId: string;
+  version: string;
+  fileName: string;
+  zipBase64: string;
+  sizeBytes: number;
 }
 
 export interface AppPluginStaticAgentInfo {
@@ -2275,6 +2284,7 @@ export interface KimiWebApi {
     pluginId: string,
     input: AppPluginNetFetchInput,
   ): Promise<AppPluginNetFetchResult>;
+  exportPluginPackage?(pluginId: string): Promise<AppExportedPluginPackage>;
   getPluginAssetUrl(assetToken: string, assetPath: string): string;
   reloadPlugins(): Promise<{ ok: true }>;
   getMcpAuthStatuses(options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
