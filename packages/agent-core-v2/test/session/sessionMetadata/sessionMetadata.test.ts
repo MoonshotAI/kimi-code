@@ -140,7 +140,7 @@ describe('SessionMetadata', () => {
     expect(set).not.toHaveBeenCalled();
     expect(await docs.get(META_SCOPE, 'state.json')).toBeUndefined();
     expect(await meta.read()).toMatchObject({ custom: { a: 1 }, agents: { main: { type: 'main' } } });
-    const mirroredBeforeCommit = mirror.recorded.length;
+    expect(mirror.recorded).toHaveLength(0);
 
     await meta.commitDeferredWrites();
 
@@ -150,7 +150,7 @@ describe('SessionMetadata', () => {
       custom: { a: 1 },
       agents: { main: { type: 'main' } },
     });
-    expect(mirror.recorded.length).toBe(mirroredBeforeCommit + 1);
+    expect(mirror.recorded).toHaveLength(1);
 
     await meta.update({ custom: { a: 2 } }, { touchUpdatedAt: false });
     await meta.commitDeferredWrites();

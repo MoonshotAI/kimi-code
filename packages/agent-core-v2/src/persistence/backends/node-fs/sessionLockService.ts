@@ -45,6 +45,7 @@ export class SessionLockService extends SessionLockHolds {
   private readonly clientDisplayName: string | undefined;
   private readonly disabled: boolean;
   private readonly published = new Set<string>();
+  private readonly verified = new Map<string, { readonly token: string; readonly signature: string }>();
   private lockDirReady = false;
   private exitListener: (() => void) | undefined;
 
@@ -84,11 +85,22 @@ export class SessionLockService extends SessionLockHolds {
   }
 
   protected override isCurrent(sessionId: string, token: string): boolean {
-    return !this.published.has(token) || this.readHolder(this.lockPath(sessionId))?.token === token;
+    if (!this.published.has(token)) return true;
+    const lockPath = this.lockPath(sessionId);
+    const signature = this.fileSignature(lockPath);
+    const known = this.verified.get(sessionId);
+    if (signature !== undefined && known?.token === token && known.signature === signature) return true;
+    this.verified.delete(sessionId);
+    if (this.readHolder(lockPath)?.token !== token) return false;
+    if (signature !== undefined && this.fileSignature(lockPath) === signature) {
+      this.verified.set(sessionId, { token, signature });
+    }
+    return true;
   }
 
   protected unpublish(sessionId: string, token: string): void {
     this.published.delete(token);
+    if (this.verified.get(sessionId)?.token === token) this.verified.delete(sessionId);
     try {
       const lockPath = this.lockPath(sessionId);
       if (this.readHolder(lockPath)?.token === token) this.unlinkSilent(lockPath);
@@ -257,6 +269,15 @@ export class SessionLockService extends SessionLockHolds {
       throw error;
     } finally {
       this.unlinkSilent(tmp);
+    }
+  }
+
+  private fileSignature(lockPath: string): string | undefined {
+    try {
+      const stat = fs.statSync(lockPath, { bigint: true });
+      return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.birthtimeNs}`;
+    } catch {
+      return undefined;
     }
   }
 
