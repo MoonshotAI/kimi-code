@@ -199,6 +199,7 @@ import '#/features/providerCatalog/catalog/model/errors';
 export {
   MODEL_CATALOG_SECTION,
   ModelCatalogConfigSchema,
+  refreshesModelCatalogOnStart,
   type ModelCatalogConfig,
 } from '#/features/providerCatalog/config/configSection';
 export * from '#/features/providerCatalog/config/kosongConfig';

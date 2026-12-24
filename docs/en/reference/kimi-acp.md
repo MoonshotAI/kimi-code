@@ -76,6 +76,8 @@ With `@agentclientprotocol/sdk@1.x`, the ACP method set is organized by namespac
 | `session/set_mode` | Yes | Validates `modeId`; the same underlying mode switch as `set_config_option({configId:'mode'})` |
 | `session/set_config_option` | Yes | Unified model / thinking / mode picker dispatcher |
 
+`kimi acp` refreshes the model lists of your providers in the background at startup, without delaying session creation. When a list changes, open sessions receive a `config_option_update`.
+
 In the mode picker, Auto (`auto`) can approve sensitive operations automatically and honors explicit deny rules. YOLO (`yolo`) automatically approves routine operations and can still prompt for sensitive actions.
 
 Sessions created or restored with Plan mode active report Plan in both mode pickers. Approving a plan or choosing Reject and Exit updates the pickers to the effective permission mode.
