@@ -54,11 +54,15 @@ const visiblePresets = computed(() => {
   );
 });
 
-watch(visiblePresets, (presets) => {
-  if (presets.some((p) => p.key === presetKey.value)) return;
-  if (presets.length > 0) selectPreset(presets[0]!.key);
-  else selectSource('manual');
-});
+watch(
+  visiblePresets,
+  (presets) => {
+    if (presets.some((p) => p.key === presetKey.value)) return;
+    if (presets.length > 0) selectPreset(presets[0]!.key);
+    else selectSource('manual');
+  },
+  { immediate: true },
+);
 
 function presetChipName(p: (typeof PROVIDER_PRESETS)[number]): string {
   return presetDisplayName(p, presetCatalogEntry(p, presetCatalogItems.value), t(p.nameKey));
@@ -71,6 +75,7 @@ const catalogItems = ref<AppCatalogProvider[]>([]);
 
 async function loadCatalog(): Promise<void> {
   catalogState.value = 'loading';
+  void client.loadPresetCatalog();
   const result = await client.loadCatalogProviders();
   if (result.kind === 'ok') {
     catalogItems.value = result.items;

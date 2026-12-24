@@ -321,7 +321,7 @@ describe('workspace boot cloud prefetch', () => {
     };
   }
 
-  it('holds cloud-backed reads until the app is initialized and idle', async () => {
+  it('holds cloud-backed reads until the app is initialized and idle, and never loads the provider catalog', async () => {
     const idle = captureIdle();
     try {
       const reads = spyCloudReads();
@@ -341,7 +341,7 @@ describe('workspace boot cloud prefetch', () => {
       expect(reads.effortSwitch).not.toHaveBeenCalled();
 
       idle.flush();
-      expect(reads.catalog).toHaveBeenCalledOnce();
+      expect(reads.catalog).not.toHaveBeenCalled();
       expect(reads.modelSwitch).toHaveBeenCalledExactlyOnceWith({ signal: expect.any(AbortSignal) });
       expect(reads.effortSwitch).toHaveBeenCalledExactlyOnceWith({ signal: expect.any(AbortSignal) });
     } finally {

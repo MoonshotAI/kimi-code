@@ -12,7 +12,6 @@ import { traceKeyEvent } from '../lib/trace';
 import { isMobileDeviceFamily } from '../composables/useIsMobile';
 import { authStore, type AuthCheckResult } from '../stores/auth';
 import { configStore } from '../stores/config';
-import { modelsStore } from '../stores/models';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
 import { effortSwitchStore } from '../stores/effortSwitch';
 import { sessionListStore, type FiredSessionGroupPage } from '../stores/sessionList';
@@ -358,7 +357,6 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
         if (authResolved) {
           initialized.value = true;
           whenIdle(run.signal, () => {
-            void modelsStore().loadCatalogProviders();
             void modelSwitchConfirmStore().refresh({ signal: run.signal });
             void effortSwitchStore().refresh({ signal: run.signal });
           });
