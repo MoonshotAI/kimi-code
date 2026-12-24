@@ -105,6 +105,7 @@ export default {
     folderDeletedBody: 'Commits are safe on {branch}. Uncommitted changes are gone.',
     folderDeletedNoBranch: 'Uncommitted changes are gone.',
     continueInNewWorktree: 'Continue in a new worktree',
+    continueInNewWorktreePrompt: 'The folder of this thread was deleted. Look at the files on its branch in a new worktree, then continue from there.',
     setupFailed: 'The setup script failed',
     setupFailedBody: 'The thread started without it.',
     readOnlyViolation: 'This read-only thread changed files',

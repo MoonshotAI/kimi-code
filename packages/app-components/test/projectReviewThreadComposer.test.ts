@@ -226,15 +226,21 @@ describe('review: typing in the composer of a thread', () => {
 });
 
 describe('review: a thread whose folder was deleted', () => {
-  it.fails('does something when an idle thread is continued in a new worktree', async () => {
+  it.each([
+    ['idle', 'prompt'],
+    ['done', 'prompt'],
+    ['stopped', 'retry'],
+    ['failed', 'retry'],
+    ['interrupted', 'continue'],
+  ] as const)('continues a thread that is %s in a new worktree with a %s', async (status, call) => {
     const thread = {
       ...fixture.threads.find((item) => item.id === 'tests')!,
-      status: 'idle' as const,
+      status,
       workspace: { kind: 'worktree', worktreeId: 'wt-1', path: '/tmp/wt', branch: 'kimi/x', baseRef: 'main', baseCommit: 'abc', link: 'missing' } as never,
     };
-    const engineIgnoresRetryOf = new Set(['idle', 'done', 'waiting_on_you', 'working']);
     const update = vi.spyOn(api, 'updateSessionThread').mockResolvedValue(thread);
     const submit = vi.spyOn(api, 'submitPrompt').mockResolvedValue({ acceptedAs: 'turn' } as never);
+    const resume = vi.spyOn(api, 'continueSessionThreads').mockResolvedValue([thread]);
     app = createApp({ render: () => h(ThreadView, { sessionId, thread, expanded: false, turns: [], running: false, roles: [] }) });
     app.use(createKimiI18n({ locale: 'en' }));
     app.config.warnHandler = () => {};
@@ -242,7 +248,14 @@ describe('review: a thread whose folder was deleted', () => {
     await nextTick();
     [...host.querySelectorAll('button')].find((item) => item.textContent?.includes('Continue in a new worktree'))!.click();
     await nextTick();
-    const effective = update.mock.calls.filter(([, , input]) => input.action !== 'retry' || !engineIgnoresRetryOf.has(thread.status));
-    expect(effective.length + submit.mock.calls.length).toBeGreaterThan(0);
+    expect({
+      prompt: submit.mock.calls.map(([, request]) => request.agentId),
+      retry: update.mock.calls.map(([, id, input]) => [id, input.action]),
+      continue: resume.mock.calls.map(([, ids]) => ids),
+    }).toEqual({
+      prompt: call === 'prompt' ? ['tests'] : [],
+      retry: call === 'retry' ? [['tests', 'retry']] : [],
+      continue: call === 'continue' ? [['tests']] : [],
+    });
   });
 });

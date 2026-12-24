@@ -243,6 +243,24 @@ async function send(payload: ComposerPayload, delivery: 'queue' | 'steer'): Prom
   if (title !== '') void actions.rename(target, title);
 }
 
+const reopening = ref(false);
+async function continueInNewWorktree(): Promise<void> {
+  if (reopening.value) return;
+  reopening.value = true;
+  const { id, status } = props.thread;
+  if (status === 'interrupted') await actions.continueAll([id]);
+  else if (status === 'failed' || status === 'stopped') await actions.retry(id);
+  else {
+    await actions.run('submitPrompt', () => store.submitThreadPrompt(props.sessionId, {
+      promptId: `thread_${randomUUID()}`,
+      agentId: id,
+      delivery: 'queue',
+      content: [{ type: 'text', text: t('projects.thread.continueInNewWorktreePrompt') }],
+    }));
+  }
+  reopening.value = false;
+}
+
 function titleFrom(text: string): string {
   const line = text.trim().split('\n', 1)[0] ?? '';
   const words = line.replace(/[.?!。？！].*$/, '').split(/\s+/).slice(0, 6).join(' ');
@@ -327,7 +345,7 @@ defineExpose({ focusComposer });
     <div class="thread-view-jump"><JumpToBottomPill :show="showJump" @click="panelScroll.follow()" /></div>
 
     <div ref="dockRef" class="thread-view-dock">
-      <ThreadNotice v-if="folderDeleted" :title="t('projects.thread.folderDeleted')" :action="t('projects.thread.continueInNewWorktree')" @act="actions.retry(thread.id)">
+      <ThreadNotice v-if="folderDeleted" :title="t('projects.thread.folderDeleted')" :action="working || thread.status === 'queued' ? undefined : t('projects.thread.continueInNewWorktree')" :busy="reopening" @act="continueInNewWorktree">
         <i18n-t v-if="branch" keypath="projects.thread.folderDeletedBody" scope="global"><template #branch><code>{{ branch }}</code></template></i18n-t>
         <template v-else>{{ t('projects.thread.folderDeletedNoBranch') }}</template>
       </ThreadNotice>

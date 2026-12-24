@@ -105,6 +105,7 @@ export default {
     folderDeletedBody: '提交仍在 {branch} 上。未提交的改动已丢失。',
     folderDeletedNoBranch: '未提交的改动已丢失。',
     continueInNewWorktree: '在新工作树中继续',
+    continueInNewWorktreePrompt: '这个线程的文件夹已被删除。请在新工作树中查看它分支上的文件，然后继续。',
     setupFailed: '准备脚本失败',
     setupFailedBody: '线程已在没有它的情况下开始。',
     readOnlyViolation: '这个只读线程改动了文件',
