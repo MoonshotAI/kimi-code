@@ -44,6 +44,15 @@ jobs:
           --test-reporter=dot --test-reporter-destination=stdout
           --test-reporter=lcov --test-reporter-destination="$RUNNER_TEMP/pi-tui.lcov"
           'test/*.test.ts'
+      - run: node scripts/coverage-lines.mjs .tmp/unit-coverage/coverage-final.json .tmp/coverage-lines.json && cp "$RUNNER_TEMP/pi-tui.lcov" .tmp/pi-tui.lcov
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-lines-linux
+          path: |
+            .tmp/coverage-lines.json
+            .tmp/pi-tui.lcov
+          include-hidden-files: true
+          retention-days: 7
       - name: Summarize coverage per package and list the lines no unit test ran
         run: >-
           node scripts/unit-coverage-summary.mjs
