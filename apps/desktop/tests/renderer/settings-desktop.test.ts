@@ -304,10 +304,13 @@ describe('choices for this Mac', () => {
 
   it('changes the Dock icon with the mouse and the arrow keys', async () => {
     await open();
-    const group = screen.getByRole('radiogroup', { name: msg('settings.appIcon') });
-    const icon = (key: string) => screen.getByRole('radio', { name: msg(key) });
+    const group = screen.getByRole('tablist', { name: msg('settings.appIcon') });
+    const icon = (key: string) => screen.getByRole('tab', { name: msg(key) });
     const chosen = () =>
-      screen.getAllByRole('radio').filter((item) => group.contains(item) && item.getAttribute('aria-checked') === 'true').map((item) => item.getAttribute('aria-label'));
+      screen
+        .getAllByRole('tab')
+        .filter((item) => group.contains(item) && item.getAttribute('aria-selected') === 'true')
+        .map((item) => item.textContent?.trim());
     expect(chosen()).toEqual([msg('settings.appIconDefault')]);
     icon('settings.appIconBlack').click();
     await settle();
@@ -358,6 +361,15 @@ describe('choices for this Mac', () => {
     expect(on.setNotify.mock.calls).toEqual([[false]]);
     expect(on.setNotifySound.mock.calls).toEqual([[true]]);
     expect(on.updateConfig.mock.calls).toEqual([[{ disableFeedbackSurvey: false }]]);
+  });
+
+  it('moves the blocked notification permission into the row and disables its switch', async () => {
+    await open({ notifyPermission: 'denied' });
+    const notice = screen.getByText(msg('settings.notifyDenied'));
+    expect(notice.closest('[role="status"]')?.querySelector('svg')?.getAttribute('data-icon')).toBe('alert-triangle');
+    expect(toggle('settings.notifyEnabled').matches(':disabled')).toBe(true);
+    await flip('settings.notifyEnabled');
+    expect(on.setNotify).not.toHaveBeenCalled();
   });
 });
 

@@ -8,6 +8,10 @@ defineProps<{
   disabled?: boolean;
 }>();
 
+defineSlots<{
+  icon?: (props: { option: { value: string; label: string; icon?: string; swatch?: string } }) => unknown;
+}>();
+
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 </script>
 
@@ -25,8 +29,10 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
       :disabled="disabled"
       @click="emit('update:modelValue', opt.value)"
     >
-      <Icon v-if="opt.icon" class="ui-seg__icon" :name="opt.icon" size="sm" />
-      <span v-if="opt.swatch" class="ui-seg__swatch" :style="{ backgroundColor: opt.swatch }" />
+      <slot name="icon" :option="opt">
+        <Icon v-if="opt.icon" class="ui-seg__icon" :name="opt.icon" size="sm" />
+        <span v-if="opt.swatch" class="ui-seg__swatch" :style="{ backgroundColor: opt.swatch }" />
+      </slot>
       {{ opt.label }}
     </button>
   </div>

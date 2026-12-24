@@ -22,7 +22,6 @@ import { movedOrder } from '../../client/lib';
 import { useFontMetadata, useWrapReorderDrag } from '../../client/composables';
 import { track } from '../../client/contracts';
 import {
-  Badge,
   Icon,
   IconButton,
   isImeKeyEvent,
@@ -42,6 +41,7 @@ import {
   useFontFamilyLabel,
 } from './fontSettingsLabels';
 import FontSettingsPreview from './FontSettingsPreview.vue';
+import { useFontSizePref } from './useFontSizePref';
 
 const props = withDefaults(defineProps<{ target: FontTarget; sourcePanel?: 'settings' | 'mobile_settings' }>(), {
   sourcePanel: 'settings',
@@ -279,7 +279,7 @@ function setMode(value: string): void {
   activeIndex.value = -1;
 }
 
-function addFamily(name: string): void {
+function addFamily(name: string, closeMenu = false): void {
   const typed = name.trim();
   const family =
     getBundledFont(typed)?.family ??
@@ -294,6 +294,7 @@ function addFamily(name: string): void {
   activeIndex.value = -1;
   if (family === '' || fontFamilyKind(family) === 'generic' || isSelectedFamily(family)) return;
   setFamilies([...families.value, family]);
+  if (closeMenu) comboOpen.value = false;
 }
 function removeFamily(index: number): void {
   setFamilies(families.value.filter((_, i) => i !== index));
@@ -354,7 +355,7 @@ function onDraftKeydown(event: KeyboardEvent): void {
     event.preventDefault();
     const match = familyMatches.value[activeIndex.value];
     if (match !== undefined) addFamily(match);
-    else if (draftText.value.trim() !== '') addFamily(draftText.value);
+    else if (draftText.value.trim() !== '') addFamily(draftText.value, true);
   } else if (event.key === 'Escape') {
     if (comboOpen.value) {
       event.stopPropagation();
@@ -392,17 +393,7 @@ function onChipKeydown(event: KeyboardEvent, index: number): void {
   }
 }
 
-function onSize(value: number | null): void {
-  const previous = prefs.value.size;
-  setFontPref(props.target, { size: value });
-  const size = prefs.value.size;
-  if (size === previous) return;
-  track('settings_changed', {
-    key: `font-${props.target}-size`,
-    value: size === null ? 'default' : String(size),
-    source_panel: props.sourcePanel,
-  });
-}
+const onSize = useFontSizePref(props.target, props.sourcePanel);
 
 </script>
 
@@ -471,14 +462,14 @@ function onSize(value: number | null): void {
                   <span class="fs-grip" aria-hidden="true"><Icon name="grip" /></span>
                   <span class="fs-ord" aria-hidden="true">{{ i + 1 }}</span>
                   <span class="nm">{{ displayFamily(f) }}</span>
-                  <Badge
+                  <span
                     v-if="chipOrigins[i]"
-                    size="sm"
                     class="fs-chip-origin"
-                    :variant="chipOrigins[i]?.variant"
+                    :class="`fs-chip-origin--${chipOrigins[i]?.tone}`"
+                    :data-tone="chipOrigins[i]?.tone"
                   >
                     {{ t(chipOrigins[i]?.key ?? '') }}
-                  </Badge>
+                  </span>
                   <IconButton
                     size="sm"
                     class="fs-chip-x"
@@ -560,7 +551,7 @@ function onSize(value: number | null): void {
                       :active="activeIndex === addIndex"
                       :aria-selected="false"
                       @mousedown.prevent
-                      @click="addFamily(addCandidate)"
+                      @click="addFamily(addCandidate, true)"
                       @mouseenter="activeIndex = addIndex"
                     >
                       <Icon name="plus" size="sm" />
@@ -650,16 +641,17 @@ function onSize(value: number | null): void {
   max-width: 100%;
   height: var(--space-6);
   padding: 0 var(--space-05) 0 var(--space-1);
-  background: var(--color-surface-raised);
-  border: 0.5px solid var(--color-line);
+  background: var(--color-fill-1);
   border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-xs);
   font-size: var(--text-sm);
   color: var(--color-text);
   cursor: grab;
   touch-action: none;
   user-select: none;
+  transition: background var(--duration-fast) var(--ease-out);
 }
+.fs-chip:hover,
+.fs-chip.is-dragging { background: var(--color-fill-2); }
 .fs-chip:active { cursor: grabbing; }
 .fs-chip:focus-visible {
   outline: none;
@@ -677,6 +669,7 @@ function onSize(value: number | null): void {
   cursor: grabbing;
 }
 @media (prefers-reduced-motion: reduce) {
+  .fs-chip,
   .fs-tokens.is-reordering .fs-chip { transition: none; }
 }
 .fs-grip {
@@ -689,7 +682,14 @@ function onSize(value: number | null): void {
   font-size: var(--text-xs);
   color: var(--color-text-faint);
 }
-.fs-chip-origin { flex: none; }
+.fs-chip-origin {
+  flex: none;
+  margin-inline-start: var(--space-05);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+.fs-chip-origin--muted { color: var(--color-text-faint); }
+.fs-chip-origin--warning { color: var(--color-warning); }
 .fs-chip .nm {
   overflow: hidden;
   text-overflow: ellipsis;

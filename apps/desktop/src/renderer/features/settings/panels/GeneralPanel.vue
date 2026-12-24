@@ -14,12 +14,13 @@ import { hasDesktopBridge, isLinuxDesktop, isMacosDesktop } from '../../../core/
 import { canSetDockIconChoice, useDockIconChoice, type DockIconChoice } from '../../../lib/dockIconChoice';
 import { canOpenInNative, listNativeOpenInApps, openInAppIcon } from '../../../lib/nativeOpenIn';
 import { track } from '../../../lib/track';
-import { Button, SegmentedControl, Select, Switch } from '../../../ui';
+import { Button, SegmentedControl, Select, Switch, Tooltip } from '../../../ui';
 import { isSleepPreventionMode } from '../../../../shared/prevent-sleep';
 import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '../../lib/openInTarget';
 import BrowserTabTitleSetting from '../BrowserTabTitleSetting.vue';
 import FontSettingsPage from '../FontSettingsPage.vue';
 import FontSettingsRow from '../FontSettingsRow.vue';
+import { InlineNotice, SettingsRow, SettingsSection, type SettingsRowVariant } from '../ui';
 
 const props = defineProps<{
   colorScheme: ColorScheme;
@@ -84,12 +85,17 @@ async function onPreventSystemSleepChange(mode: string): Promise<void> {
 const preventLidSleepFailed = ref(false);
 
 const lidSettingsVisible = computed(() => preventSleepState.system !== 'allow-sleep');
+const lidSleepFailed = computed(() => preventLidSleepFailed.value || lidSleepStopped.value);
 
-const preventLidSleepHint = computed(() => {
-  if (!preventSleepState.lidSupported) return t('settings.preventLidSleepUnsupported');
-  if (preventLidSleepFailed.value || lidSleepStopped.value) return t('settings.preventLidSleepFailed');
-  return t('settings.preventLidSleepDesc');
+const lidRowVariant = computed<SettingsRowVariant>(() => {
+  if (!preventSleepState.lidSupported || preventSleepState.lidNeedsRepair) return 'two-line-warning';
+  if (lidSleepFailed.value) return 'two-line-error';
+  return 'two-line';
 });
+
+const lidDisabledReason = computed(() =>
+  preventSleepState.lidSupported ? null : t('settings.preventLidSleepUnsupported'),
+);
 
 async function onPreventLidSleepChange(on: boolean): Promise<void> {
   if (preventSleepBusy.value) return;
@@ -131,6 +137,9 @@ async function onNativeTitleBarChange(on: boolean): Promise<void> {
   if (result?.status !== 'relaunching') return;
   track('settings_changed', { key: 'native-title-bar', value: on ? 'on' : 'off', source_panel: 'settings' });
 }
+
+const notifyDenied = computed(() => props.notifyPermission === 'denied');
+const notifyDisabledReason = computed(() => (notifyDenied.value ? t('settings.notifyDenied') : null));
 
 function onNotifyChange(on: boolean): void {
   emit('setNotify', on);
@@ -186,232 +195,279 @@ function setSessionRatingPrompts(enabled: boolean): void {
 <template>
   <section class="panel">
     <FontSettingsPage v-if="fontPageTarget" :key="fontPageTarget" :target="fontPageTarget" @back="emit('back')" />
-    <div v-show="!fontPageTarget" class="panel-sections">
-    <section class="sec">
-      <h3 class="sec-title">{{ t('settings.appearance') }}</h3>
-      <div class="settings-group">
-      <div class="row">
-        <span class="rlabel">
-          {{ t('theme.colorSchemeLabel') }}
-          <span class="hint">{{ t('settings.colorSchemeHint') }}</span>
-        </span>
-        <SegmentedControl
-          :model-value="colorScheme"
-          :options="[
-            { value: 'light', label: t('theme.light'), icon: 'light-mode' },
-            { value: 'dark', label: t('theme.dark'), icon: 'dark-mode' },
-            { value: 'system', label: t('theme.system') },
-          ]"
-          @update:model-value="onColorScheme($event as ColorScheme)"
-        />
-      </div>
-      <div class="row language-row">
-        <span class="rlabel">
-          {{ t('sidebar.language') }}
-          <span class="hint">{{ t('settings.languageHint') }}</span>
-        </span>
-        <LanguageSwitcher />
-      </div>
-      <BrowserTabTitleSetting v-if="!desktopBridge" source-panel="settings" />
-      <label v-if="isMacosDesktop" class="row">
-        <span class="rlabel">
-          {{ t('settings.vibrancy') }}
-          <span class="hint">{{ t('settings.vibrancyHint') }}</span>
-        </span>
-        <Switch
-          :model-value="vibrancy"
+    <div v-show="!fontPageTarget">
+      <SettingsSection :title="t('settings.appearance')">
+        <SettingsRow
+          variant="two-line"
+          :label="t('theme.colorSchemeLabel')"
+          :description="t('settings.colorSchemeHint')"
+        >
+          <template #trail>
+            <SegmentedControl
+              :model-value="colorScheme"
+              :options="[
+                { value: 'light', label: t('theme.light'), icon: 'light-mode' },
+                { value: 'dark', label: t('theme.dark'), icon: 'dark-mode' },
+                { value: 'system', label: t('theme.system'), icon: 'follow-system' },
+              ]"
+              @update:model-value="onColorScheme($event as ColorScheme)"
+            />
+          </template>
+        </SettingsRow>
+        <SettingsRow
+          variant="two-line"
+          :label="t('sidebar.language')"
+          :description="t('settings.languageHint')"
+        >
+          <template #trail>
+            <LanguageSwitcher />
+          </template>
+        </SettingsRow>
+        <div v-if="!desktopBridge" class="general-tab-title">
+          <BrowserTabTitleSetting source-panel="settings" />
+        </div>
+        <SettingsRow
+          v-if="isMacosDesktop"
+          as="label"
+          variant="two-line"
           :label="t('settings.vibrancy')"
-          @update:model-value="onVibrancyChange"
-        />
-      </label>
-      <label v-if="isLinuxDesktop" class="row">
-        <span class="rlabel">
-          {{ t('settings.nativeTitleBar') }}
-          <span class="hint">{{ t('settings.nativeTitleBarHint') }}</span>
-        </span>
-        <Switch
-          :model-value="nativeTitleBar"
+          :description="t('settings.vibrancyHint')"
+        >
+          <template #trail>
+            <Switch
+              :model-value="vibrancy"
+              :label="t('settings.vibrancy')"
+              @update:model-value="onVibrancyChange"
+            />
+          </template>
+        </SettingsRow>
+        <SettingsRow
+          v-if="isLinuxDesktop"
+          as="label"
+          variant="two-line"
           :label="t('settings.nativeTitleBar')"
-          @update:model-value="onNativeTitleBarChange"
-        />
-      </label>
-      <div v-if="showDockIconRow" class="row">
-        <span class="rlabel">
-          {{ t('settings.appIcon') }}
-          <span class="hint">{{ t('settings.appIconHint') }}</span>
-        </span>
-        <DockIconPicker :model-value="dockIconChoice" @update:model-value="onDockIconChange" />
-      </div>
-      </div>
-    </section>
+          :description="t('settings.nativeTitleBarHint')"
+        >
+          <template #trail>
+            <Switch
+              :model-value="nativeTitleBar"
+              :label="t('settings.nativeTitleBar')"
+              @update:model-value="onNativeTitleBarChange"
+            />
+          </template>
+        </SettingsRow>
+        <SettingsRow
+          v-if="showDockIconRow"
+          variant="two-line"
+          :label="t('settings.appIcon')"
+          :description="t('settings.appIconHint')"
+        >
+          <template #trail>
+            <DockIconPicker :model-value="dockIconChoice" @update:model-value="onDockIconChange" />
+          </template>
+        </SettingsRow>
+      </SettingsSection>
 
-    <section class="sec">
-      <h3 class="sec-title">{{ t('settings.fonts') }}</h3>
-      <div class="settings-group">
-      <div class="row font-size-row">
-        <span class="rlabel">
-          {{ t('settings.uiFontSize') }}
-          <span class="hint">{{ t('settings.uiFontSizeHint') }}</span>
-        </span>
-        <SegmentedControl
-          :model-value="fontScale"
-          :options="[
-            { value: 'small', label: t('settings.uiFontSizeSmall') },
-            { value: 'medium', label: t('settings.uiFontSizeMedium') },
-            { value: 'large', label: t('settings.uiFontSizeLarge') },
-            { value: 'xlarge', label: t('settings.uiFontSizeXlarge') },
-          ]"
-          :aria-label="t('settings.uiFontSize')"
-          @update:model-value="onFontScale($event as FontScale)"
-        />
-      </div>
-      <FontSettingsRow target="ui" @open="(target, origin) => emit('openFontPage', target, origin)" />
-      <FontSettingsRow target="transcript" @open="(target, origin) => emit('openFontPage', target, origin)" />
-      <FontSettingsRow target="code" @open="(target, origin) => emit('openFontPage', target, origin)" />
-      <FontSettingsRow v-if="desktopBridge" target="terminal" @open="(target, origin) => emit('openFontPage', target, origin)" />
-      </div>
-    </section>
+      <SettingsSection :title="t('settings.fonts')">
+        <SettingsRow
+          variant="two-line"
+          :label="t('settings.uiFontSize')"
+          :description="t('settings.uiFontSizeHint')"
+        >
+          <template #trail>
+            <SegmentedControl
+              :model-value="fontScale"
+              :options="[
+                { value: 'small', label: t('settings.uiFontSizeSmall') },
+                { value: 'medium', label: t('settings.uiFontSizeMedium') },
+                { value: 'large', label: t('settings.uiFontSizeLarge') },
+                { value: 'xlarge', label: t('settings.uiFontSizeXlarge') },
+              ]"
+              :aria-label="t('settings.uiFontSize')"
+              @update:model-value="onFontScale($event as FontScale)"
+            />
+          </template>
+        </SettingsRow>
+        <FontSettingsRow target="ui" @open="(target, origin) => emit('openFontPage', target, origin)" />
+        <FontSettingsRow target="transcript" @open="(target, origin) => emit('openFontPage', target, origin)" />
+        <FontSettingsRow target="code" @open="(target, origin) => emit('openFontPage', target, origin)" />
+        <FontSettingsRow v-if="desktopBridge" target="terminal" @open="(target, origin) => emit('openFontPage', target, origin)" />
+      </SettingsSection>
 
-    <section v-if="desktopBridge" class="sec">
-      <h3 class="sec-title">{{ t('settings.sleep') }}</h3>
-      <div class="settings-group">
-      <div class="row">
-        <span class="rlabel">
-          {{ t('settings.preventSystemSleep') }}
-          <span class="hint">{{ t('settings.preventSystemSleepDesc') }}</span>
-          <span v-if="preventSystemSleepFailed" class="hint" role="alert">{{ t('settings.preventSystemSleepFailed') }}</span>
-        </span>
-        <div class="select-wrap">
-          <Select
-            :model-value="preventSleepState.system"
-            :aria-label="t('settings.preventSystemSleep')"
-            :disabled="preventSleepBusy"
-            :options="[
-              { value: 'allow-sleep', label: t('settings.sleepModeAllow'), description: t('settings.sleepModeAllowDesc') },
-              { value: 'prevent-app-suspension', label: t('settings.sleepModeSystem'), description: t('settings.sleepModeSystemDesc') },
-              { value: 'prevent-display-sleep', label: t('settings.sleepModeDisplay'), description: t('settings.sleepModeDisplayDesc') },
-            ]"
-            @update:model-value="onPreventSystemSleepChange"
-          />
-        </div>
-      </div>
-      <label v-if="lidSettingsVisible" class="row">
-        <span class="rlabel">
-          {{ t('settings.preventLidSleep') }}
-          <span class="hint">{{ preventLidSleepHint }}</span>
-        </span>
-        <Switch
-          :model-value="preventSleepState.lid"
-          :label="t('settings.preventLidSleep')"
-          :disabled="!preventSleepState.lidSupported || preventSleepBusy"
-          @update:model-value="onPreventLidSleepChange"
-        />
-      </label>
-      <div v-if="lidSettingsVisible && preventSleepState.lidNeedsRepair" class="row">
-        <span class="rlabel">
-          <span class="hint">{{ t('settings.preventLidSleepNeedsRepair') }}</span>
-        </span>
-        <Button variant="secondary" :disabled="preventSleepBusy" @click="onPreventLidSleepRepair">
-          {{ t('settings.preventLidSleepRepair') }}
-        </Button>
-      </div>
-      </div>
-    </section>
+      <SettingsSection v-if="desktopBridge" :title="t('settings.sleep')">
+        <SettingsRow :variant="preventSystemSleepFailed ? 'two-line-error' : 'two-line'">
+          <div class="general-row-title">{{ t('settings.preventSystemSleep') }}</div>
+          <InlineNotice v-if="preventSystemSleepFailed" tone="error" role="alert">
+            {{ t('settings.preventSystemSleepFailed') }}
+          </InlineNotice>
+          <div v-else class="general-row-hint">{{ t('settings.preventSystemSleepDesc') }}</div>
+          <template #trail>
+            <div class="general-select">
+              <Select
+                :model-value="preventSleepState.system"
+                :aria-label="t('settings.preventSystemSleep')"
+                :disabled="preventSleepBusy"
+                :options="[
+                  { value: 'allow-sleep', label: t('settings.sleepModeAllow'), description: t('settings.sleepModeAllowDesc') },
+                  { value: 'prevent-app-suspension', label: t('settings.sleepModeSystem'), description: t('settings.sleepModeSystemDesc') },
+                  { value: 'prevent-display-sleep', label: t('settings.sleepModeDisplay'), description: t('settings.sleepModeDisplayDesc') },
+                ]"
+                @update:model-value="onPreventSystemSleepChange"
+              />
+            </div>
+          </template>
+        </SettingsRow>
+        <SettingsRow
+          v-if="lidSettingsVisible"
+          :as="preventSleepState.lidNeedsRepair ? 'div' : 'label'"
+          :variant="lidRowVariant"
+        >
+          <div class="general-row-title">{{ t('settings.preventLidSleep') }}</div>
+          <InlineNotice v-if="!preventSleepState.lidSupported" tone="warning">
+            {{ t('settings.preventLidSleepUnsupported') }}
+          </InlineNotice>
+          <template v-else-if="preventSleepState.lidNeedsRepair">
+            <InlineNotice tone="warning">{{ t('settings.preventLidSleepNeedsRepair') }}</InlineNotice>
+            <InlineNotice v-if="preventLidSleepFailed" tone="error" role="alert">
+              {{ t('settings.preventLidSleepFailed') }}
+            </InlineNotice>
+          </template>
+          <InlineNotice v-else-if="lidSleepFailed" tone="error" role="alert">
+            {{ t('settings.preventLidSleepFailed') }}
+          </InlineNotice>
+          <div v-else class="general-row-hint">{{ t('settings.preventLidSleepDesc') }}</div>
+          <template #trail>
+            <Button
+              v-if="preventSleepState.lidNeedsRepair"
+              variant="secondary"
+              size="xs"
+              :disabled="preventSleepBusy"
+              @click="onPreventLidSleepRepair"
+            >
+              {{ t('settings.preventLidSleepRepair') }}
+            </Button>
+            <Tooltip :text="lidDisabledReason">
+              <Switch
+                :model-value="preventSleepState.lid"
+                :label="t('settings.preventLidSleep')"
+                :disabled="!preventSleepState.lidSupported || preventSleepBusy"
+                @update:model-value="onPreventLidSleepChange"
+              />
+            </Tooltip>
+          </template>
+        </SettingsRow>
+      </SettingsSection>
 
-    <section class="sec notification-settings">
-      <h3 class="sec-title">{{ t('settings.notifications') }}</h3>
-      <div class="settings-group">
-      <label class="row">
-        <span class="rlabel">
-          {{ t('settings.notifyEnabled') }}
-          <span class="hint">{{ t('settings.notifyEnabledHint') }}</span>
-          <span v-if="notifyPermission === 'denied'" class="hint">{{ t('settings.notifyDenied') }}</span>
-        </span>
-        <Switch
-          :model-value="notify"
-          :disabled="notifyPermission === 'denied'"
-          :label="t('settings.notifyEnabled')"
-          @update:model-value="onNotifyChange"
-        />
-      </label>
-      <label class="row">
-        <span class="rlabel">
-          {{ t('settings.notifySound') }}
-          <span class="hint">{{ t('settings.notifySoundHint') }}</span>
-        </span>
-        <Switch
-          :model-value="notifySound"
+      <SettingsSection class="general-notifications" :title="t('settings.notifications')">
+        <SettingsRow as="label" :variant="notifyDenied ? 'two-line-warning' : 'two-line'">
+          <div class="general-row-title">{{ t('settings.notifyEnabled') }}</div>
+          <InlineNotice v-if="notifyDenied" tone="warning">{{ t('settings.notifyDenied') }}</InlineNotice>
+          <div v-else class="general-row-hint">{{ t('settings.notifyEnabledHint') }}</div>
+          <template #trail>
+            <Tooltip :text="notifyDisabledReason">
+              <Switch
+                :model-value="notify"
+                :disabled="notifyDenied"
+                :label="t('settings.notifyEnabled')"
+                @update:model-value="onNotifyChange"
+              />
+            </Tooltip>
+          </template>
+        </SettingsRow>
+        <SettingsRow
+          as="label"
+          variant="two-line"
           :label="t('settings.notifySound')"
-          @update:model-value="emit('setNotifySound', $event)"
-        />
-      </label>
-      </div>
-    </section>
+          :description="t('settings.notifySoundHint')"
+        >
+          <template #trail>
+            <Switch
+              :model-value="notifySound"
+              :label="t('settings.notifySound')"
+              @update:model-value="emit('setNotifySound', $event)"
+            />
+          </template>
+        </SettingsRow>
+      </SettingsSection>
 
-    <section v-if="openInAppOptions" class="sec">
-      <h3 class="sec-title">{{ t('settings.openWith') }}</h3>
-      <div class="settings-group">
-      <div class="row">
-        <span class="rlabel">
-          {{ t('settings.defaultOpenInApp') }}
-          <span class="hint">{{ t('settings.defaultOpenInAppHint') }}</span>
-        </span>
-        <div class="select-wrap">
-          <Select
-            :model-value="openInSelectValue"
-            :options="openInAppOptions"
-            :aria-label="t('settings.defaultOpenInApp')"
-            @update:model-value="onDefaultOpenInChange"
-          />
-        </div>
-      </div>
-      </div>
-    </section>
+      <SettingsSection v-if="openInAppOptions" :title="t('settings.openWith')">
+        <SettingsRow
+          variant="two-line"
+          :label="t('settings.defaultOpenInApp')"
+          :description="t('settings.defaultOpenInAppHint')"
+        >
+          <template #trail>
+            <div class="general-select">
+              <Select
+                :model-value="openInSelectValue"
+                :options="openInAppOptions"
+                :aria-label="t('settings.defaultOpenInApp')"
+                @update:model-value="onDefaultOpenInChange"
+              />
+            </div>
+          </template>
+        </SettingsRow>
+      </SettingsSection>
 
-    <section v-if="config" class="sec">
-      <h3 class="sec-title">{{ t('settings.privacy') }}</h3>
-      <div class="settings-group">
-      <label class="row">
-        <span class="rlabel">
-          {{ t('settings.telemetry') }}
-          <span class="hint">{{ t('settings.telemetryHint') }}</span>
-        </span>
-        <Switch
-          :model-value="config.telemetry !== false"
-          :disabled="configSaving"
+      <SettingsSection v-if="config" :title="t('settings.privacy')">
+        <SettingsRow
+          as="label"
+          variant="two-line"
           :label="t('settings.telemetry')"
-          @update:model-value="toggleTelemetry()"
-        />
-      </label>
-      <label v-if="desktopBridge" class="row">
-        <span class="rlabel">
-          {{ t('settings.sessionRatingPrompts') }}
-          <span class="hint">{{ t('settings.sessionRatingPromptsHint') }}</span>
-        </span>
-        <Switch
-          :model-value="config.disableFeedbackSurvey !== true"
-          :disabled="configSaving"
+          :description="t('settings.telemetryHint')"
+        >
+          <template #trail>
+            <Switch
+              :model-value="config.telemetry !== false"
+              :disabled="configSaving"
+              :label="t('settings.telemetry')"
+              @update:model-value="toggleTelemetry()"
+            />
+          </template>
+        </SettingsRow>
+        <SettingsRow
+          v-if="desktopBridge"
+          as="label"
+          variant="two-line"
           :label="t('settings.sessionRatingPrompts')"
-          @update:model-value="setSessionRatingPrompts"
-        />
-      </label>
-      </div>
-    </section>
+          :description="t('settings.sessionRatingPromptsHint')"
+        >
+          <template #trail>
+            <Switch
+              :model-value="config.disableFeedbackSurvey !== true"
+              :disabled="configSaving"
+              :label="t('settings.sessionRatingPrompts')"
+              @update:model-value="setSessionRatingPrompts"
+            />
+          </template>
+        </SettingsRow>
+      </SettingsSection>
     </div>
   </section>
 </template>
 
-<style scoped src="../settings-common.css"></style>
-<style scoped src="./panel-common.css"></style>
-
 <style scoped>
-.sec { padding: var(--space-4) 0; }
-.panel-sections > .sec:first-child { padding-top: 0; }
-.notification-settings { user-select: none; }
+.general-notifications { user-select: none; }
+.general-row-title {
+  font-size: var(--text-base);
+  line-height: 20px;
+  color: var(--color-text);
+}
+.general-row-hint {
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--color-text-faint);
+}
+.general-select { min-width: 220px; max-width: min(320px, 50vw); flex: none; }
+
+.general-tab-title :deep(.bt-setting) { border-top: none; }
+.general-tab-title :deep(.bt-row) { min-height: 62px; padding: var(--space-3) 0; }
+.general-tab-title :deep(.bt-preview) { padding: 0 0 var(--space-3); }
 
 @media (max-width: 640px) {
-  .select-wrap {
+  .general-select {
     width: 100%;
+    min-width: 0;
     max-width: none;
   }
 }
