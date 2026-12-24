@@ -137,7 +137,7 @@ const DELETE_SESSION = 'Delete session';
 const PERMANENTLY_DELETE = 'Permanently delete';
 const DETAIL_PANEL = 'Detail panel';
 const PROJECT_LINE = '.act, .pm, .u-forward';
-const OUTSIDE_THREADS = ':not([data-thread-view] *)';
+export const OUTSIDE_THREADS = ':not([data-thread-view] *)';
 const THREAD_STATUS: Readonly<Record<string, ThreadStatus>> = {
   'Waiting on you': 'waiting on you',
   Working: 'working',
@@ -5991,6 +5991,16 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait('the panel with the Chinese labels 线程 and 详情', async () =>
       (await this.page.getByRole('button', { name: '线程', exact: true }).isVisible()) && (await this.page.getByRole('heading', { name: '角色', exact: true }).isVisible()) ? true : undefined,
     );
+  }
+
+  async expectQueuedInThread(title: string, texts: readonly string[], control?: Control<readonly string[]>): Promise<void> {
+    const view = await this.openThreadView('expectQueuedInThread()', title);
+    await observe(`the messages that wait in the thread ${title}`, {
+      read: async () => (await view.locator('.q-stack .q-text').allInnerTexts()).map((text) => text.trim()),
+      matches: (shown) => sameRows(shown, texts),
+      alternative: control && ((shown) => sameRows(shown, control.against)),
+      difference: async (shown) => `The thread ${JSON.stringify(title)} has the messages ${JSON.stringify(shown)} waiting instead of ${JSON.stringify(texts)}.\n${await this.describe()}`,
+    });
   }
 
   private kimiProjectRow(name: string): Locator {

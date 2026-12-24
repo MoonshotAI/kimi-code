@@ -323,6 +323,7 @@
     {"file": "projects/thread-worktrees-hold-the-work-until-it-is-merged.spec.ts", "features": ["133", "137", "K198", "K199", "K201", "L29"]},
     {"file": "projects/read-only-thread-changes-no-file.spec.ts", "features": ["133", "L29"]},
     {"file": "projects/ordinary-session-beside-a-project-works-as-before.spec.ts", "features": ["55", "133", "L29"]},
-    {"file": "projects/chinese-project-has-a-chinese-welcome-and-labels.spec.ts", "features": ["133"]}
+    {"file": "projects/chinese-project-has-a-chinese-welcome-and-labels.spec.ts", "features": ["133"]},
+    {"file": "projects/notification-choices-survive-a-restart.spec.ts", "features": ["135", "K187"]}
   ]
 }

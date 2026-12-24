@@ -7,7 +7,7 @@ import type { BrowserContext, Page } from '@playwright/test';
 import type { DriverEvidence } from '../support/record-data';
 import type { ApprovalExpectation, ApproveOptions, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, InstallPluginOptions, InterfaceLanguage, KimiAccount, PermissionMode, PlanModeState, ProjectDeletion, ProjectFileRow, ProjectRole, ProjectSettings, ProjectWorktreeRow, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, RoleChange, ScriptReview, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, ThreadAnswerPlace, ThreadExpectation, TodoItem, ToolExpectation, TurnChanges, WorktreeRecovery } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
-import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
+import { OUTSIDE_THREADS, RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
 const TRUST_DIALOG = 'Trust this project';
 
@@ -288,6 +288,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   startChineseProject(name: string): Promise<void> {
     return this.window().startChineseProject(name);
+  }
+
+  expectQueuedInThread(title: string, texts: readonly string[], control?: Control<readonly string[]>): Promise<void> {
+    return this.window().expectQueuedInThread(title, texts, control);
   }
 
   quoteReply(word: string, text: string): Promise<void> {
@@ -919,7 +923,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     const size = await this.window().conversationSize();
     await page.reload({ timeout: TIMEOUTS.server });
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
-    await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    await page.getByRole('combobox', { name: 'Message input' }).and(page.locator(OUTSIDE_THREADS)).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     if (page.url() !== before) throw new Error(`reloadPage() came back at ${page.url()} instead of ${before}.\n${await this.window().describe()}`);
     await this.window().awaitConversation(size);
     if (await page.getByRole('dialog', { name: WELCOME_DIALOG }).isVisible()) {

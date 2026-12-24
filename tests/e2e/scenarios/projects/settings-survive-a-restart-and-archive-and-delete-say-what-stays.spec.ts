@@ -6,12 +6,10 @@ const SETTINGS = {
   name: 'Atlas for tablets',
   goal: 'Bring the reader to tablets.',
   threadsAtOnce: 2,
-  notifyMe: true,
-  notifyThreads: 'When they need you or finish',
 } as const;
 
 scenario(
-  'renaming, goal, threads at once and notifications survive a restart, a third thread waits its turn, and deleting says what stays',
+  'renaming, goal and threads at once survive a restart, a third thread waits its turn, and deleting says what stays',
   { onlyOn: ['desktop', 'web'], reason: 'Projects exist only in the app.' },
   async ({ product, model, workspace }) => {
     await product.startProject('Atlas Reader');

@@ -285,6 +285,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   expectProjectLine: (text) => `用户在项目对话里看到一行${quote(text)}`,
   followProjectLine: (text, thread) => `用户点开${quote(text)}这一行里的线程${quote(thread)}`,
   continueThreads: () => '用户点击“全部继续”，让中断的线程接着工作',
+  expectQueuedInThread: (title, texts) => `线程${quote(title)}里${texts.length === 0 ? '没有排队的消息' : `依次排着${texts.map(quote).join('、')}`}`,
   switchLanguage: (language) => `用户在设置里把界面语言换成${quote(language)}`,
   startChineseProject: (name) => `用户在中文界面里新建项目${quote(name)}，看到中文的欢迎语和面板标签`,
   takeOverThreadPage: (title) => `用户打开线程${quote(title)}正在用的网页并接管`,

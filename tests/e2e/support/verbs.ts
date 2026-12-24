@@ -458,6 +458,7 @@ export const VERBS = {
   handBackThreadPage: { on: ['desktop'], absentBecause: { web: 'Only the Desktop app has a built-in browser that threads can drive.', tui: ONLY_THE_APP_HAS_PROJECTS, acp: ONLY_THE_APP_HAS_PROJECTS }, checksInterface: true },
   switchLanguage: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
   startChineseProject: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  expectQueuedInThread: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
 } as const satisfies Readonly<Record<string, VerbSpec>>;
 
 export type Verb = keyof typeof VERBS;
@@ -800,6 +801,7 @@ export interface ScriptReview {
 
 export type InterfaceLanguage = 'English' | '简体中文';
 
+
 export interface Control<T> {
   readonly against: T;
 }
@@ -1009,6 +1011,7 @@ interface VerbSignatures {
   expectProjectLine(text: string, control?: Control<string>): Promise<void>;
   followProjectLine(text: string, thread: string): Promise<void>;
   continueThreads(): Promise<void>;
+  expectQueuedInThread(title: string, texts: readonly string[], control?: Control<readonly string[]>): Promise<void>;
   switchLanguage(language: InterfaceLanguage): Promise<void>;
   startChineseProject(name: string): Promise<void>;
   takeOverThreadPage(title: string): Promise<void>;

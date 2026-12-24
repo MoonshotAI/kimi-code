@@ -10,6 +10,7 @@ import { StartupFailure, type Diagnostic, type KimiAccount, type ReopenState, ty
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 import { LAN_HOSTNAME, LOOPBACK_AND_LAN_HOSTS, OFFLINE_NAMES, OFFLINE_NAMES_WITH_LAN_HOST, PageDriver, reasonOf, SERVER_TOKEN_DIALOG } from './page-driver';
+import { OUTSIDE_THREADS } from './renderer';
 import { SecondTab } from './second-tab';
 import { holdSessionSubscribe } from './session-load-lag';
 import { TerminalProcess } from './terminal-process';
@@ -312,7 +313,7 @@ class WebDriver extends PageDriver {
     if (this.reopening) {
       try {
         await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
-        await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+        await page.getByRole('combobox', { name: 'Message input' }).and(page.locator(OUTSIDE_THREADS)).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
         await this.awaitResumed(this.lastPrompt);
       } catch (error) {
         if (this.typedToken && (await page.getByRole('dialog', { name: SERVER_TOKEN_DIALOG }).isVisible())) {
@@ -382,7 +383,7 @@ class WebDriver extends PageDriver {
       await page.getByRole('button', { name: basename(this.home.workspace), exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
       if (this.workspaceTrust === 'trust') await this.trustWorkspace(page);
     }
-    await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    await page.getByRole('combobox', { name: 'Message input' }).and(page.locator(OUTSIDE_THREADS)).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
   }
 
   private async addProject(page: Page): Promise<void> {
