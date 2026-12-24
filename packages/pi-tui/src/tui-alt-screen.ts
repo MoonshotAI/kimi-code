@@ -1545,6 +1545,10 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		return this.scrollbarDrag !== undefined;
 	}
 
+	protected get insideMultiplexer(): boolean {
+		return this.modes.insideMultiplexer;
+	}
+
 	/**
 	 * @internal Whether a listener cancelled the click a host with a document of its own sent for the release being
 	 * handled, so the release opens no link and sends the components no click.

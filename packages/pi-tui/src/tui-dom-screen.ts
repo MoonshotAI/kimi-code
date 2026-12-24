@@ -613,7 +613,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	}
 
 	private syncPointerCursor(): void {
-		if (this.stopped || isMultiplexedTerminal()) return;
+		if (this.stopped || this.insideMultiplexer) return;
 		const next = this.pointer.cursor({
 			draggingSelection: this.textSelection.draggingSelection,
 			draggingScrollbar: this.draggingScrollbar,
@@ -1000,17 +1000,6 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		);
 		return this.extractCursorPosition(this.composeScreen(frame, rows), frame.height);
 	}
-}
-
-function isMultiplexedTerminal(): boolean {
-	const term = process.env["TERM"]?.toLowerCase() ?? "";
-	return (
-		process.env["TMUX"] !== undefined ||
-		process.env["ZELLIJ"] !== undefined ||
-		process.env["STY"] !== undefined ||
-		term.startsWith("tmux") ||
-		term.startsWith("screen")
-	);
 }
 
 function loneKeyPress(raw: string): string | undefined {

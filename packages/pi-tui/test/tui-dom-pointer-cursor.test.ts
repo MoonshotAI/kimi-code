@@ -958,6 +958,23 @@ describe("TuiDomScreen OSC 22 pointer cursor", () => {
 		}
 	});
 
+	it("decides when it starts whether it runs in a multiplexer, for mouse tracking and pointer shapes alike", async (t) => {
+		const harness = setup(t, 40, 10);
+		await harness.start(boxAt(30, 5, "pointer"));
+		process.env["TMUX"] = "1";
+		await harness.move(2, 1);
+		assert.deepStrictEqual(harness.oscSince(0), [osc("pointer")]);
+
+		harness.tui.stop();
+		const mark = harness.mark();
+		await harness.tui.start();
+		await harness.draw();
+		await harness.move(3, 1);
+		const restarted = harness.tui.terminal.writes.slice(mark).join("");
+		assert.ok(restarted.includes("\x1b[?1002h") && !restarted.includes("\x1b[?1003h"));
+		assert.deepStrictEqual(harness.oscSince(mark), []);
+	});
+
 	it("does not switch to text when pressing and dragging on userSelect none, Image, or Dialog backdrop", async (t) => {
 		await t.test("userSelect none box", async (sub) => {
 			const harness = setup(sub, 40, 12);
