@@ -180,12 +180,6 @@ export { default as HostsPanel } from './settings/HostsPanel.vue';
 export { default as WorktreesPanel } from './settings/WorktreesPanel.vue';
 export { default as WorktreeManageDialogHost } from './worktree/ManageDialogHost.vue';
 export { default as SecondaryModelSettings } from './settings/SecondaryModelSettings.vue';
-export { default as GeneralPanel } from './settings/panels/GeneralPanel.vue';
-export { default as AccountPanel } from './settings/panels/AccountPanel.vue';
-export { default as AgentSettingsPanel } from './settings/panels/AgentPanel.vue';
-export { default as AboutPanel } from './settings/panels/AboutPanel.vue';
-export { default as LabPanel } from './settings/panels/LabPanel.vue';
-export { default as ArchivedPanel } from './settings/panels/ArchivedPanel.vue';
 
 export * from './chatTurnRendering';
 export * from './chat/tool-calls/toolArgs';
