@@ -22,9 +22,7 @@ import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { isUserPromptSubmitHookPart } from './hookParts';
 import {
   carryPrefixToolDeclarations,
-  findAssistantStepEnd,
   isDynamicToolSchemaMessage,
-  isStepToolExchangeClosed,
 } from './toolDeclarations';
 import type { ContextMessage, PromptOrigin } from './types';
 
@@ -41,10 +39,10 @@ export const POST_COMPACT_PRESERVED_TAIL_NOTE =
 export const COMPACTION_TOOL_RESULT_STUB = '[Tool result omitted for compaction]';
 export const DEFAULT_MAX_PRESERVED_TAIL_STEPS = 1;
 export const MAX_PRESERVED_TAIL_STEP_TOKENS = 15_000;
-export const MAX_PRESERVED_TAIL_BUDGET_RATIO = 0.2;
 export const MAX_PRESERVED_TAIL_SUMMARY_RESERVE_TOKENS = 4_096;
-export const MAX_PRESERVED_TAIL_SUMMARY_RESERVE_RATIO = 0.25;
 
+const MAX_PRESERVED_TAIL_BUDGET_RATIO = 0.2;
+const MAX_PRESERVED_TAIL_SUMMARY_RESERVE_RATIO = 0.25;
 const COMPACT_USER_MESSAGE_TAIL_TOKENS = COMPACT_USER_MESSAGE_MAX_TOKENS - COMPACT_USER_MESSAGE_HEAD_TOKENS;
 const MIN_TRUNCATED_INPUT_BUDGET_TOKENS = 192;
 const TRUNCATION_NOTICE_SLACK_TOKENS = 256;
@@ -61,7 +59,7 @@ export const defaultTokenEstimate: TokenEstimate = {
   messages: estimateTokensForMessages,
 };
 
-export const keepThinkingTokenEstimate: TokenEstimate = {
+const keepThinkingTokenEstimate: TokenEstimate = {
   text: estimateTokens,
   message: (message) => estimateTokensForMessage(message, { keepThinking: true }),
   messages: (messages) => estimateTokensForMessages(messages, { keepThinking: true }),
@@ -1085,6 +1083,31 @@ function canPreserveLatestStep(
     estimate,
   }, options?.strategy ?? defaultCompactionRetention);
   return retained.suffixVerbatim === true && estimate.messages(retainedMessages) <= reservedBudget;
+}
+
+function findAssistantStepEnd(messages: readonly ContextMessage[], stepStart: number): number {
+  const anchor = messages[stepStart]!;
+  let stepEnd = stepStart + 1;
+  if (anchor.role === 'assistant' && anchor.toolCalls.length > 0) {
+    while (stepEnd < messages.length && messages[stepEnd]!.role === 'tool') stepEnd += 1;
+    while (stepEnd < messages.length && isDynamicToolSchemaMessage(messages[stepEnd]!)) stepEnd += 1;
+  }
+  return stepEnd;
+}
+
+function isStepToolExchangeClosed(
+  messages: readonly ContextMessage[],
+  stepStart: number,
+  stepEnd = messages.length,
+): boolean {
+  const stepAnchor = messages[stepStart];
+  if (stepAnchor?.role !== 'assistant' || stepAnchor.toolCalls.length === 0) return true;
+  const answeredIds = new Set<string>();
+  for (let i = stepStart + 1; i < stepEnd; i++) {
+    const entry = messages[i]!;
+    if (entry.role === 'tool') answeredIds.add(entry.toolCallId);
+  }
+  return stepAnchor.toolCalls.every((call) => answeredIds.has(call.id));
 }
 
 function isPartialAssistant(message: Message): boolean {

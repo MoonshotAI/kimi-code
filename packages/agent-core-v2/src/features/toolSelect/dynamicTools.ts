@@ -4,8 +4,7 @@ import {
   DYNAMIC_TOOL_SCHEMA_VARIANT,
   isDynamicToolSchemaMessage,
   isLoadableToolsAnnouncement,
-  isLoadableToolsSnapshotAnnouncement,
-  isToolAnnouncementDisclosureShape,
+  isToolAnnouncementDisclosure,
   LOADABLE_TOOLS_VARIANT,
   matchToolNameBlocks,
   readAnnouncementDisclosure,
@@ -17,7 +16,7 @@ import type { ToolDescription } from '@moonshot-ai/core/llm/message';
 import { isMcpToolName } from '#/tool/toolContract';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 
-import { SELECT_TOOLS_TOOL_NAME, type ToolSelectAnnouncementDisclosure } from './toolSelect';
+import { SELECT_TOOLS_TOOL_NAME } from './toolSelect';
 import { toolSelectSchemaSignature, type ToolSelectTool } from './toolSelectOps';
 
 export {
@@ -26,20 +25,13 @@ export {
   DYNAMIC_TOOL_SCHEMA_VARIANT,
   isDynamicToolSchemaMessage,
   isLoadableToolsAnnouncement,
-  isLoadableToolsSnapshotAnnouncement,
   LOADABLE_TOOLS_VARIANT,
 };
 
-export function isToolSelectAnnouncementDisclosure(
-  value: unknown,
-): value is ToolSelectAnnouncementDisclosure {
-  return isToolAnnouncementDisclosureShape(value);
-}
+export const isToolSelectAnnouncementDisclosure = isToolAnnouncementDisclosure<ToolSelectTool>;
 
-function announcementDisclosure(
-  message: ContextMessage,
-): ToolSelectAnnouncementDisclosure | undefined {
-  return readAnnouncementDisclosure(message) as ToolSelectAnnouncementDisclosure | undefined;
+export function isLoadableToolsSnapshotAnnouncement(message: ContextMessage): boolean {
+  return isLoadableToolsAnnouncement(message) && readAnnouncementDisclosure(message)?.kind === 'snapshot';
 }
 
 export function shapeUnsupportedDynamicToolContext(
@@ -61,7 +53,7 @@ export function shapeUnsupportedDynamicToolContext(
   const out: ContextMessage[] = [];
   for (const message of history) {
     if (isLoadableToolsAnnouncement(message)) {
-      const disclosure = announcementDisclosure(message);
+      const disclosure = readAnnouncementDisclosure<ToolSelectTool>(message);
       if (disclosure?.kind === 'snapshot') continue;
       const text = message.content.map((part) => part.type === 'text' ? part.text : '').join('');
       const added = disclosure?.kind === 'delta'

@@ -4,26 +4,12 @@ import type { ContextMessage } from './types';
 
 export const DYNAMIC_TOOL_SCHEMA_VARIANT = 'dynamic_tool_schema';
 export const LOADABLE_TOOLS_VARIANT = 'loadable-tools';
-
-export interface NamedToolDisclosureEntry {
-  readonly name: string;
-}
-
-export type ToolAnnouncementDisclosureShape =
-  | {
-      readonly kind: 'snapshot';
-      readonly revision: number;
-      readonly tools: readonly NamedToolDisclosureEntry[];
-    }
-  | {
-      readonly kind: 'delta';
-      readonly revision: number;
-      readonly added: readonly NamedToolDisclosureEntry[];
-      readonly removed: readonly NamedToolDisclosureEntry[];
-    };
-
 export const TOOLS_ADDED_BLOCK = /<tools_added>\n?([\s\S]*?)\n?<\/tools_added>/g;
 export const TOOLS_REMOVED_BLOCK = /<tools_removed>\n?([\s\S]*?)\n?<\/tools_removed>/g;
+
+export type ToolAnnouncementDisclosure<T extends { readonly name: string } = { readonly name: string }> =
+  | { readonly kind: 'snapshot'; readonly revision: number; readonly tools: readonly T[] }
+  | { readonly kind: 'delta'; readonly revision: number; readonly added: readonly T[]; readonly removed: readonly T[] };
 
 export function isDynamicToolSchemaMessage(
   message: ContextMessage,
@@ -37,37 +23,30 @@ export function isLoadableToolsAnnouncement(message: ContextMessage): boolean {
   return origin?.kind === 'system_trigger' && origin.name === LOADABLE_TOOLS_VARIANT;
 }
 
-export function isToolAnnouncementDisclosureShape(
+export function isToolAnnouncementDisclosure<T extends { readonly name: string } = { readonly name: string }>(
   value: unknown,
-): value is ToolAnnouncementDisclosureShape {
+): value is ToolAnnouncementDisclosure<T> {
   if (typeof value !== 'object' || value === null) return false;
-  const candidate = value as Partial<ToolAnnouncementDisclosureShape>;
+  const candidate = value as Partial<ToolAnnouncementDisclosure<T>>;
   if (typeof candidate.revision !== 'number') return false;
   if (candidate.kind === 'snapshot') return Array.isArray(candidate.tools);
-  if (candidate.kind === 'delta') {
-    return Array.isArray(candidate.added) && Array.isArray(candidate.removed);
-  }
-  return false;
+  return candidate.kind === 'delta' && Array.isArray(candidate.added) && Array.isArray(candidate.removed);
 }
 
-export function readAnnouncementDisclosure(
+export function readAnnouncementDisclosure<T extends { readonly name: string } = { readonly name: string }>(
   message: ContextMessage,
-): ToolAnnouncementDisclosureShape | undefined {
+): ToolAnnouncementDisclosure<T> | undefined {
   const origin = message.origin ?? (message.attributes?.origin as ContextMessage['origin']);
-  if (origin?.kind !== 'injection') return undefined;
-  return isToolAnnouncementDisclosureShape(origin.disclosure) ? origin.disclosure : undefined;
-}
-
-export function isLoadableToolsSnapshotAnnouncement(message: ContextMessage): boolean {
-  return isLoadableToolsAnnouncement(message) && readAnnouncementDisclosure(message)?.kind === 'snapshot';
+  return origin?.kind === 'injection' && isToolAnnouncementDisclosure<T>(origin.disclosure)
+    ? origin.disclosure
+    : undefined;
 }
 
 export function matchToolNameBlocks(text: string, pattern: RegExp): string[] {
   const names: string[] = [];
   pattern.lastIndex = 0;
   for (const match of text.matchAll(pattern)) {
-    const body = match[1] ?? '';
-    for (const line of body.split('\n')) {
+    for (const line of (match[1] ?? '').split('\n')) {
       const name = line.trim();
       if (name.length > 0) names.push(name);
     }
@@ -116,9 +95,7 @@ export function carryPrefixToolDeclarations(
   const declaredInSuffix = new Set<string>();
   const neededNames = new Set<string>();
   for (const message of suffix) {
-    for (const name of collectRemovedDynamicToolNames(message)) {
-      declaredInSuffix.delete(name);
-    }
+    for (const name of collectRemovedDynamicToolNames(message)) declaredInSuffix.delete(name);
     if (isDynamicToolSchemaMessage(message)) {
       for (const tool of message.tools ?? []) declaredInSuffix.add(tool.name);
     }
@@ -130,50 +107,8 @@ export function carryPrefixToolDeclarations(
   }
   if (neededNames.size === 0) return [];
   const visibleInPrefix = collectLoadedDynamicTools(prefix);
-  if (visibleInPrefix.size === 0) return [];
-  const tools: ToolDescription[] = [];
-  for (const [name, tool] of visibleInPrefix) {
-    if (neededNames.has(name)) tools.push(tool);
-  }
-  if (tools.length === 0) return [];
-  return [
-    {
-      role: 'system',
-      content: [],
-      tools,
-      origin: { kind: 'injection', variant: DYNAMIC_TOOL_SCHEMA_VARIANT },
-    },
-  ];
-}
-
-export function findAssistantStepEnd(
-  messages: readonly ContextMessage[],
-  stepStart: number,
-): number {
-  const anchor = messages[stepStart]!;
-  let stepEnd = stepStart + 1;
-  if (anchor.role === 'assistant' && anchor.toolCalls.length > 0) {
-    while (stepEnd < messages.length && messages[stepEnd]!.role === 'tool') {
-      stepEnd += 1;
-    }
-    while (stepEnd < messages.length && isDynamicToolSchemaMessage(messages[stepEnd]!)) {
-      stepEnd += 1;
-    }
-  }
-  return stepEnd;
-}
-
-export function isStepToolExchangeClosed(
-  messages: readonly ContextMessage[],
-  stepStart: number,
-  stepEnd = messages.length,
-): boolean {
-  const stepAnchor = messages[stepStart];
-  if (stepAnchor?.role !== 'assistant' || stepAnchor.toolCalls.length === 0) return true;
-  const answeredIds = new Set<string>();
-  for (let i = stepStart + 1; i < stepEnd; i++) {
-    const entry = messages[i]!;
-    if (entry.role === 'tool') answeredIds.add(entry.toolCallId);
-  }
-  return stepAnchor.toolCalls.every((call) => answeredIds.has(call.id));
+  const tools = [...visibleInPrefix.values()].filter((tool) => neededNames.has(tool.name));
+  return tools.length === 0
+    ? []
+    : [{ role: 'system', content: [], tools, origin: { kind: 'injection', variant: DYNAMIC_TOOL_SCHEMA_VARIANT } }];
 }

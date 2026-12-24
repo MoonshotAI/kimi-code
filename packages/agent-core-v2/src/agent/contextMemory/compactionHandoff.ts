@@ -11,12 +11,6 @@ import summaryPrefixTemplate from './compaction-summary-prefix.md?raw';
 import type { ContextMessage } from './types';
 
 export {
-  carryPrefixToolDeclarations,
-  findAssistantStepEnd,
-  isStepToolExchangeClosed,
-} from './toolDeclarations';
-
-export {
   assistantUsageOf,
   assistantUsageTotal,
   buildCompactionContinuationText,
@@ -33,9 +27,7 @@ export {
   HEAD_TAIL_RETENTION_STRATEGY_ID,
   HEAD_TAIL_V1_RETENTION_STRATEGY_ID,
   HEAD_TAIL_V2_RETENTION_STRATEGY_ID,
-  MAX_PRESERVED_TAIL_BUDGET_RATIO,
   MAX_PRESERVED_TAIL_STEP_TOKENS,
-  MAX_PRESERVED_TAIL_SUMMARY_RESERVE_RATIO,
   MAX_PRESERVED_TAIL_SUMMARY_RESERVE_TOKENS,
   POST_COMPACT_PRESERVED_TAIL_NOTE,
   buildCompactionElisionText,
@@ -48,11 +40,9 @@ export {
   headTailV1Retention,
   isCompactionSummaryMessage,
   isRealUserInput,
-  keepThinkingTokenEstimate,
   planCompactionCut,
   resolveCompactionRetentionStrategy,
   selectCompactionUserMessages,
-  tokenEstimateFor,
   truncatePendingUserMessage,
   type CompactionCut,
   type CompactionRetentionInput,
