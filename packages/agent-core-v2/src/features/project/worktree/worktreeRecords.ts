@@ -75,6 +75,7 @@ export class WorktreeRecords {
         realpath: false,
         retries: LOCK_RETRIES,
         stale: LOCK_STALE_MS,
+        onCompromised: () => {},
       });
       try {
         const file = await this.currentFile(projectId);
@@ -84,7 +85,7 @@ export class WorktreeRecords {
         await writeRecords(file, records);
         return { result, announce: visibleState(before) !== visibleState(records) };
       } finally {
-        await release();
+        await release().catch(() => {});
       }
     };
     const previous = this.queues.get(projectId) ?? Promise.resolve();

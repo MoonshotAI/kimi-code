@@ -2,6 +2,8 @@ import { writeFile } from 'node:fs/promises';
 
 import { join } from 'pathe';
 
+import { splitNul } from '#/features/worktree/app/worktreePorcelain';
+
 import type {
   ProjectWorktreeRecord,
   ProjectWorktreeRemoval,
@@ -97,7 +99,10 @@ export async function finishRemoval(host: WorktreeHost, projectId: string, claim
     if (removal === undefined) throw new Error('The removal had not started.');
     const registration = await findRegistration(host.git, claimed);
     const present = await exists(claimed.path);
-    if (present && registration !== undefined) await restoreGitFile(claimed.path, registration);
+    if (present && registration !== undefined) {
+      await restoreGitFile(claimed.path, registration);
+      await restoreIgnoreRules(host, claimed.path);
+    }
     await deleteChecked(host, claimed, removal.allow, removal.files, true);
     await dropRecord(host, projectId, claimed.id);
   } catch (error) {
@@ -195,4 +200,10 @@ async function giveUp(host: WorktreeHost, projectId: string, claimed: ProjectWor
 async function restoreGitFile(path: string, registration: WorktreeRegistration): Promise<void> {
   if (await exists(join(path, '.git'))) return;
   await writeFile(join(path, '.git'), `gitdir: ${registration.adminDir}\n`);
+}
+
+async function restoreIgnoreRules(host: WorktreeHost, path: string): Promise<void> {
+  const deleted = splitNul(await host.git.read(['ls-files', '-d', '-z', '--', ':(glob)**/.gitignore'], path));
+  if (deleted.length === 0) return;
+  await host.git.read(['checkout', '-q', 'HEAD', '--', ...deleted.map((file) => `:(literal)${file}`)], path);
 }
