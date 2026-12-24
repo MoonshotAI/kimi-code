@@ -77,6 +77,7 @@ export {
   type FakeMcpHttpServerOptions,
 } from '#/fixtures/mcp-http';
 export { startMcpIssuer, type McpIssuerOptions } from '#/fixtures/mcp-issuer';
+export { STALL_PRELOAD, stallLogs, stallWatchEnv, watchDisk, type DiskWatch } from '#/fixtures/stall';
 export { FAKE_MCP_OAUTH_APPROVE, FAKE_MCP_OAUTH_PATHS, type FakeMcpOAuthLog } from '#/fixtures/mcp-oauth';
 export { BROKEN_DATA_URLS, dataUrl, mp4Header, mp4Video, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
 export {
