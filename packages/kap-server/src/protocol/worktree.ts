@@ -114,6 +114,18 @@ export const worktreeSessionRefSchema = z.object({
 });
 export type WorktreeSessionRef = z.infer<typeof worktreeSessionRefSchema>;
 
+export const worktreeProjectRefSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  archived: z.boolean(),
+  deleted: z.boolean(),
+  worktree_id: z.string().min(1),
+  state: z.string().min(1),
+  thread_id: z.string().min(1).optional(),
+  thread_title: z.string().min(1).optional(),
+});
+export type WorktreeProjectRef = z.infer<typeof worktreeProjectRefSchema>;
+
 export const worktreeSchema = z.object({
   path: z.string().min(1),
   name: z.string().min(1),
@@ -124,6 +136,7 @@ export const worktreeSchema = z.object({
   origin: z.enum(['product', 'external']),
   size_bytes: z.number().int().nonnegative().optional(),
   sessions: z.array(worktreeSessionRefSchema),
+  project: worktreeProjectRefSchema.optional(),
 });
 export type Worktree = z.infer<typeof worktreeSchema>;
 
