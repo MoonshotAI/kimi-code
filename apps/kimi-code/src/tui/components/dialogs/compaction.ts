@@ -1,13 +1,36 @@
 import { Container, Text, Spacer } from '@moonshot-ai/pi-tui';
 import type { TUI } from '@moonshot-ai/pi-tui';
+import { Box, DOM_ELEMENT, type DomComponent, type Span, themeColor } from '@moonshot-ai/pi-tui/dom';
 
+import { indented, multiLine, span } from '#/tui/components/dialogs/dialog-elements';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
+import type { ColorToken } from '#/tui/theme';
 
 const BLINK_INTERVAL = 500;
+const BODY_INDENT = '  ';
 
-export class CompactionComponent extends Container {
+interface HeaderView {
+  readonly marker: string;
+  readonly markerTone: ColorToken | undefined;
+  readonly label: string;
+  readonly labelTone: ColorToken;
+  readonly detail: string;
+  readonly hint: string;
+  readonly tip: string;
+}
+
+interface HeaderSpans {
+  readonly marker: Span;
+  readonly label: Span;
+  readonly detail: Span;
+  readonly hint: Span;
+  readonly tip: Span;
+}
+
+export class CompactionComponent extends Box implements DomComponent {
   private readonly ui: TUI | undefined;
+  private readonly lines = new Container();
   private readonly headerText: Text;
   private instructionText: Text | undefined;
   private readonly instruction: string | undefined;
@@ -21,6 +44,9 @@ export class CompactionComponent extends Container {
   private summary: string | undefined;
   private summaryText: Text | undefined;
   private expanded = false;
+  private readonly header: HeaderSpans;
+  private readonly summaryBlock = multiLine('', { dim: true });
+  private readonly summaryRow = indented(BODY_INDENT.length, this.summaryBlock);
 
   constructor(ui?: TUI, instruction?: string, tip?: string) {
     super();
@@ -28,31 +54,47 @@ export class CompactionComponent extends Container {
     this.instruction = instruction;
     this.tip = tip;
 
-    this.addChild(new Spacer(1));
+    this.lines.addChild(new Spacer(1));
     this.headerText = new Text(this.buildHeader(), 0, 0);
-    this.addChild(this.headerText);
+    this.lines.addChild(this.headerText);
     this.addInstructionChild();
+
+    this.header = {
+      marker: span('', { userSelect: 'none' }),
+      label: span('', { bold: true }),
+      detail: span('', { dim: true }),
+      hint: span('', { dim: true, userSelect: 'none' }),
+      tip: span('', { color: themeColor('textDim'), userSelect: 'none' }),
+    };
+    const headerBlock = multiLine('');
+    const { marker, label, detail, hint, tip: tipSpan } = this.header;
+    headerBlock.append(marker, label, detail, hint, tipSpan);
+    this.style.paddingTop = 1;
+    this.append(headerBlock);
+    if (instruction !== undefined) {
+      this.append(indented(BODY_INDENT.length, multiLine(instruction, { dim: true })));
+    }
+    this.append(this.summaryRow);
+    this.showHeader();
+    this.showSummary();
 
     this.startBlink();
   }
 
   private addInstructionChild(): void {
     if (this.instruction !== undefined) {
-      this.instructionText = new Text(currentTheme.dim(`  ${this.instruction}`), 0, 0);
-      this.addChild(this.instructionText);
+      this.instructionText = new Text(currentTheme.dim(`${BODY_INDENT}${this.instruction}`), 0, 0);
+      this.lines.addChild(this.instructionText);
     }
   }
 
   private removeInstructionChild(): void {
     if (this.instructionText === undefined) return;
-    const index = this.children.indexOf(this.instructionText);
-    if (index !== -1) {
-      this.children.splice(index, 1);
-    }
+    this.lines.removeChild(this.instructionText);
     this.instructionText = undefined;
   }
 
-  override invalidate(): void {
+  invalidate(): void {
     this.headerText.setText(this.buildHeader());
     const expanded = this.expanded;
     this.removeInstructionChild();
@@ -63,7 +105,15 @@ export class CompactionComponent extends Container {
     if (expanded) {
       this.addSummaryChild();
     }
-    super.invalidate();
+    this.lines.invalidate();
+  }
+
+  render(width: number): readonly string[] {
+    return this.lines.render(width);
+  }
+
+  [DOM_ELEMENT](): Box {
+    return this;
   }
 
   markDone(tokensBefore?: number, tokensAfter?: number, summary?: string): void {
@@ -77,6 +127,8 @@ export class CompactionComponent extends Container {
     if (this.expanded) {
       this.addSummaryChild();
     }
+    this.showHeader();
+    this.showSummary();
     this.ui?.requestRender();
   }
 
@@ -85,6 +137,7 @@ export class CompactionComponent extends Container {
     this.canceled = true;
     this.stopBlink();
     this.headerText.setText(this.buildHeader());
+    this.showHeader();
     this.ui?.requestRender();
   }
 
@@ -97,6 +150,8 @@ export class CompactionComponent extends Container {
       this.removeSummaryChild();
     }
     this.headerText.setText(this.buildHeader());
+    this.showHeader();
+    this.showSummary();
     this.ui?.requestRender();
   }
 
@@ -118,18 +173,15 @@ export class CompactionComponent extends Container {
     }
     const indentedSummary = this.summary
       .split('\n')
-      .map((line) => `  ${line}`)
+      .map((line) => `${BODY_INDENT}${line}`)
       .join('\n');
     this.summaryText = new Text(currentTheme.dim(indentedSummary), 0, 0);
-    this.addChild(this.summaryText);
+    this.lines.addChild(this.summaryText);
   }
 
   private removeSummaryChild(): void {
     if (this.summaryText === undefined) return;
-    const index = this.children.indexOf(this.summaryText);
-    if (index !== -1) {
-      this.children.splice(index, 1);
-    }
+    this.lines.removeChild(this.summaryText);
     this.summaryText = undefined;
   }
 
@@ -137,35 +189,84 @@ export class CompactionComponent extends Container {
     this.stopBlink();
   }
 
-  private buildHeader(): string {
+  private headerView(): HeaderView {
     if (this.done) {
-      const bullet = currentTheme.fg('success', STATUS_BULLET);
-      const label = currentTheme.boldFg('success', 'Compaction complete');
-      const detail =
-        this.tokensBefore !== undefined && this.tokensAfter !== undefined
-          ? currentTheme.dim(` (${String(this.tokensBefore)} → ${String(this.tokensAfter)} tokens)`)
-          : '';
-      const shortcutHint =
-        this.summary !== undefined && this.summary.length > 0
-          ? currentTheme.dim(` (Ctrl-O to ${this.expanded ? 'hide' : 'show'} compaction summary)`)
-          : '';
-      return `${bullet}${label}${detail}${shortcutHint}`;
+      const summaryShown = this.summary !== undefined && this.summary.length > 0;
+      return {
+        marker: STATUS_BULLET,
+        markerTone: 'success',
+        label: 'Compaction complete',
+        labelTone: 'success',
+        detail:
+          this.tokensBefore !== undefined && this.tokensAfter !== undefined
+            ? ` (${String(this.tokensBefore)} → ${String(this.tokensAfter)} tokens)`
+            : '',
+        hint: summaryShown
+          ? ` (Ctrl-O to ${this.expanded ? 'hide' : 'show'} compaction summary)`
+          : '',
+        tip: '',
+      };
     }
     if (this.canceled) {
-      const bullet = currentTheme.fg('warning', STATUS_BULLET);
-      const label = currentTheme.boldFg('warning', 'Compaction cancelled');
-      return `${bullet}${label}`;
+      return {
+        marker: STATUS_BULLET,
+        markerTone: 'warning',
+        label: 'Compaction cancelled',
+        labelTone: 'warning',
+        detail: '',
+        hint: '',
+        tip: '',
+      };
     }
-    const bullet = this.blinkOn ? currentTheme.fg('text', STATUS_BULLET) : '  ';
-    const label = currentTheme.boldFg('primary', 'Compacting context…');
-    const tip = this.tip ? currentTheme.fg('textDim', ` · Tip: ${this.tip}`) : '';
-    return `${bullet}${label}${tip}`;
+    return {
+      marker: this.blinkOn ? STATUS_BULLET : '  ',
+      markerTone: this.blinkOn ? 'text' : undefined,
+      label: 'Compacting context…',
+      labelTone: 'primary',
+      detail: '',
+      hint: '',
+      tip: this.tip ? ` · Tip: ${this.tip}` : '',
+    };
+  }
+
+  private buildHeader(): string {
+    const view = this.headerView();
+    const marker =
+      view.markerTone === undefined ? view.marker : currentTheme.fg(view.markerTone, view.marker);
+    const detail = view.detail === '' ? '' : currentTheme.dim(view.detail);
+    const hint = view.hint === '' ? '' : currentTheme.dim(view.hint);
+    const tip = view.tip === '' ? '' : currentTheme.fg('textDim', view.tip);
+    return `${marker}${currentTheme.boldFg(view.labelTone, view.label)}${detail}${hint}${tip}`;
+  }
+
+  private showHeader(): void {
+    const view = this.headerView();
+    const { marker, label, detail, hint, tip } = this.header;
+    marker.textContent = view.marker;
+    marker.style.color = view.markerTone === undefined ? undefined : themeColor(view.markerTone);
+    label.textContent = view.label;
+    label.style.color = themeColor(view.labelTone);
+    for (const [node, text] of [
+      [detail, view.detail],
+      [hint, view.hint],
+      [tip, view.tip],
+    ] as const) {
+      node.textContent = text;
+      node.hidden = text === '';
+    }
+  }
+
+  private showSummary(): void {
+    const summary = this.summary ?? '';
+    this.summaryBlock.textContent = summary;
+    this.summaryRow.hidden = !this.expanded || summary.length === 0;
   }
 
   private startBlink(): void {
     this.blinkTimer = setInterval(() => {
       this.blinkOn = !this.blinkOn;
       this.headerText.setText(this.buildHeader());
+      this.showHeader();
       this.ui?.requestRender();
     }, BLINK_INTERVAL);
   }
