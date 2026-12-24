@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, shallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectRoleAccess, AppProjectToolServer } from '@moonshot-ai/app-core/api';
-import { Button, Spinner, Switch } from '@moonshot-ai/app-ui';
+import { Button, Icon, Spinner, Switch } from '@moonshot-ai/app-ui';
 import RoleServer from './RoleServer.vue';
 import SettingsRow from './settings/SettingsRow.vue';
 import SettingsSection from './settings/SettingsSection.vue';
@@ -12,6 +12,7 @@ const props = defineProps<{
   access: AppProjectRoleAccess;
   newServersChosen: boolean;
   fileLimits: boolean;
+  unreadable: boolean;
   loadServers?: () => Promise<AppProjectToolServer[]>;
 }>();
 const emit = defineEmits<{ change: [access: AppProjectRoleAccess]; newServersChosen: [] }>();
@@ -53,6 +54,7 @@ function setNewServers(allowed: boolean): void {
 
 <template>
   <SettingsSection :title="t('projectDetails.roleTools.title')">
+    <p v-if="unreadable" class="unreadable" role="alert"><Icon name="alert-triangle" size="sm" /><span>{{ t('projectDetails.roleTools.unreadable') }}</span></p>
     <div class="group groups">
       <SettingsRow v-for="group in TOOL_GROUPS" :key="group" :label="t(`projectDetails.roleTools.groups.${group}`)">
         <Switch
@@ -64,8 +66,8 @@ function setNewServers(allowed: boolean): void {
       </SettingsRow>
     </div>
     <p class="under" role="status">
-      <template v-if="isReadOnlyAccess(access)"><b>{{ t('projectDetails.roleTools.readOnly') }}</b>{{ locale.startsWith('zh') ? '' : ' ' }}{{ t('projectDetails.roleTools.readOnlyDetail') }}</template>
-      <template v-else-if="!isOn('edit')">{{ t('projectDetails.roleTools.commandsCanEdit') }}</template>
+      <template v-if="isReadOnlyAccess(access) && !(unreadable && access.off.length === TOOL_GROUPS.length)"><b>{{ t('projectDetails.roleTools.readOnly') }}</b>{{ locale.startsWith('zh') ? '' : ' ' }}{{ t('projectDetails.roleTools.readOnlyDetail') }}</template>
+      <template v-else-if="!isOn('edit') && isOn('commands')">{{ t('projectDetails.roleTools.commandsCanEdit') }}</template>
     </p>
     <p v-if="fileLimits" class="under is-file">{{ t('projectDetails.roleTools.fileLimits') }}</p>
   </SettingsSection>
@@ -111,6 +113,8 @@ function setNewServers(allowed: boolean): void {
 .groups > * { min-height: 36px; padding-block: var(--space-1); }
 .servers { padding: var(--space-1) 0; }
 .new-servers { min-height: 42px; padding-block: 6px; border-top: var(--p-hairline) solid var(--color-line); }
+.unreadable { display: flex; align-items: flex-start; gap: var(--space-2); margin: 0 0 var(--space-3); line-height: 20px; color: var(--color-warning); }
+.unreadable :deep(svg) { flex: none; margin-top: 3px; }
 .under { margin: var(--space-2) var(--space-4) 0; font-size: var(--text-xs); line-height: 18px; color: var(--color-text-muted); }
 .under:empty { display: none; }
 .under b { font-weight: var(--weight-medium); color: var(--color-text); }
