@@ -135,6 +135,24 @@ describe('SessionIndexMirror', () => {
     expect(await queryStore.count(SESSION_COLLECTION, { projectId: WORKSPACE })).toBe(2);
   });
 
+  it('writes one dirty marker at a time per session, and one more for records that arrive meanwhile', async () => {
+    const append = vi.spyOn(FileStorageService.prototype, 'append');
+    build();
+
+    for (let updatedAt = 1; updatedAt <= 5; updatedAt += 1) mirror.record(summary('a', { updatedAt }));
+    mirror.record(summary('b', { updatedAt: 1 }));
+    disposeHost?.();
+    disposeHost = undefined;
+    await drainSessionIndexMirror();
+
+    const marks = append.mock.calls
+      .filter(([scope]) => scope.endsWith('/.index-dirty'))
+      .map(([, key]) => key.slice(0, key.lastIndexOf('.')));
+    expect(marks.filter((id) => id === 'a')).toHaveLength(2);
+    expect(marks.filter((id) => id === 'b')).toHaveLength(1);
+    expect((await fsp.readdir(join(homeDir, 'sessions/.index-dirty'))).some((name) => name.startsWith('a.'))).toBe(true);
+  });
+
   it('tracks archive transitions against the stored summary', async () => {
     build();
     await publishGeneration();

@@ -34,6 +34,7 @@ export class SessionIndexMirror extends Disposable implements ISessionIndexMirro
 
   private readonly pendingMap = new Map<string, SessionSummary>();
   private readonly pendingMarks = new Set<Promise<void>>();
+  private readonly markingSessions = new Map<string, { again: boolean }>();
   private readonly timer = this._register(new TimeoutTimer());
   private flushing: Promise<void> | undefined;
   private flushRequested = false;
@@ -66,11 +67,7 @@ export class SessionIndexMirror extends Disposable implements ISessionIndexMirro
 
   record(summary: SessionSummary): void {
     if (this.disposed) return;
-    const mark = markSessionDirty(this.storage, this.sessionsScope, summary.id).catch((error) => {
-      this.log.debug('session index dirty mark failed', { error: String(error) });
-    });
-    this.pendingMarks.add(mark);
-    void mark.finally(() => this.pendingMarks.delete(mark));
+    this.markDirty(summary.id);
     if (!databaseBaseEnabled(this.config)) return;
     if (this.pendingMap.size >= MAX_PENDING && !this.pendingMap.has(summary.id)) {
       if (!this.overflowLogged) {
@@ -91,6 +88,32 @@ export class SessionIndexMirror extends Disposable implements ISessionIndexMirro
       void this.flush();
     } else {
       this.scheduleFlush();
+    }
+  }
+
+  private markDirty(sessionId: string): void {
+    const marking = this.markingSessions.get(sessionId);
+    if (marking !== undefined) {
+      marking.again = true;
+      return;
+    }
+    const entry = { again: false };
+    this.markingSessions.set(sessionId, entry);
+    const mark = this.writeMarks(sessionId, entry);
+    this.pendingMarks.add(mark);
+    void mark.finally(() => this.pendingMarks.delete(mark));
+  }
+
+  private async writeMarks(sessionId: string, entry: { again: boolean }): Promise<void> {
+    try {
+      do {
+        entry.again = false;
+        await markSessionDirty(this.storage, this.sessionsScope, sessionId).catch((error) => {
+          this.log.debug('session index dirty mark failed', { error: String(error) });
+        });
+      } while (entry.again);
+    } finally {
+      this.markingSessions.delete(sessionId);
     }
   }
 

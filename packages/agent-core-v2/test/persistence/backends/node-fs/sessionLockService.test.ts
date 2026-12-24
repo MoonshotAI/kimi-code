@@ -86,6 +86,46 @@ describe('SessionLockService', () => {
     expect(existsSync(lockPath(homeDir, SID))).toBe(false);
   });
 
+  it('reads the lock file once, then confirms ownership from its file attributes while it is unchanged', () => {
+    serviceA.hold(SID);
+    const path = lockPath(homeDir, SID);
+    const read = vi.spyOn(fs, 'readFileSync');
+    try {
+      for (let i = 0; i < 5; i += 1) expect(serviceA.held(SID)).toBe(true);
+      serviceA.hold(SID);
+      serviceA.lease(SID).release();
+      expect(serviceA.tryHold(SID)).toBe(true);
+      expect(read.mock.calls.filter(([file]) => file === path)).toHaveLength(1);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it('notices a lock file replaced by another holder after ownership was confirmed', () => {
+    serviceA.hold(SID);
+    expect(serviceA.held(SID)).toBe(true);
+    const path = lockPath(homeDir, SID);
+    const mine = readLockFile(homeDir, SID);
+    const other = { ...mine, token: mine.token.replace(/.$/, (last) => (last === '0' ? '1' : '0')) };
+    rmSync(path);
+    writeFileSync(path, JSON.stringify(other));
+
+    expect(serviceA.held(SID)).toBe(false);
+    expect(readLockFile(homeDir, SID).token).toBe(other.token);
+  });
+
+  it('notices a deleted lock file after ownership was confirmed and publishes a new one on the next hold', () => {
+    serviceA.hold(SID);
+    expect(serviceA.held(SID)).toBe(true);
+    const before = readLockFile(homeDir, SID).token;
+    rmSync(lockPath(homeDir, SID));
+
+    expect(serviceA.held(SID)).toBe(false);
+    serviceA.hold(SID);
+    expect(serviceA.held(SID)).toBe(true);
+    expect(readLockFile(homeDir, SID).token).not.toBe(before);
+  });
+
   it('throws session.occupied with holder details when another client holds the lock', () => {
     serviceA.hold(SID);
     let caught: unknown;
