@@ -56,7 +56,7 @@ scenario(
     await product.archiveProject('Borealis');
     await product.expectProjects(['Atlas for tablets']);
     await product.deleteProject('Atlas for tablets', {
-      deleted: ['4 roles Implementer, Researcher, Reviewer and 1 more'],
+      deleted: ['4 roles Implementer, Reviewer, Researcher and 1 more'],
       stays: [`Your folder ${workspace.path('.')} and its code`, 'Its worktrees and branches', 'This project’s chat, which moves to Sessions'],
     });
     await product.expectProjects([]);
