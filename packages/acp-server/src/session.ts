@@ -37,6 +37,7 @@ import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInput
 
 import type { AcpClient } from './acp-client';
 import type { AcpTerminalCreatedEvent, IAcpConnection } from './acp-fs';
+import { switchFromRemovedModel, type ModelSwitch } from './available-model';
 import {
   ACP_BUILTIN_SLASH_COMMAND_NAMES,
   ACP_BUILTIN_SLASH_COMMANDS,
@@ -207,6 +208,8 @@ export class AcpSession {
   private currentModelId: string = '';
   private knownToClient = false;
   private modelCatalogStale = false;
+  private unreportedModelSwitch: ModelSwitch | undefined;
+  private modelChange: Promise<unknown> = Promise.resolve();
   private currentThinkingLevel: string = 'off';
   private currentModeId: AcpModeId = DEFAULT_MODE_ID;
   private readMode: (() => AcpModeId | undefined) | undefined;
@@ -325,19 +328,7 @@ export class AcpSession {
       }),
       events.on('warning', (event) => {
         if (event.code !== 'auto_review_unavailable') return;
-        if (this.notices) {
-          this.emit({
-            sessionId: this.sessionId,
-            update: {
-              sessionUpdate: 'notice',
-              severity: 'warning',
-              title: 'Tool approval review unavailable',
-              description: event.message,
-            },
-          });
-          return;
-        }
-        this.emitLocalChunk(`\n\nWarning: ${event.message}\n\n`);
+        this.emitWarning('Tool approval review unavailable', event.message);
       }),
     );
     const bus = this.resolveMainAgentBus(this.sessionId);
@@ -420,6 +411,12 @@ export class AcpSession {
       this.klient.events.on('kosong.changed', () => {
         void this.modelCatalogChanged();
       }),
+      this.klient.events.on('kosong.models.changed', () => {
+        void this.modelsConfigured();
+      }),
+      this.klient.events.on('config.sectionChanged', ({ domain }) => {
+        if (domain === 'defaultModel') void this.modelsConfigured();
+      }),
     );
     const unsubscribeTerminal = this.acpConnection.onTerminalCreated((event) => {
       this.dispatchUnscoped(() => {
@@ -427,6 +424,7 @@ export class AcpSession {
       });
     });
     this.subscriptions.push({ dispose: unsubscribeTerminal });
+    await this.leaveRemovedModel();
     await this.readModelSelection();
     await this.refreshSkills();
   }
@@ -546,14 +544,69 @@ export class AcpSession {
   async announced(): Promise<void> {
     this.knownToClient = true;
     await this.emitAvailableCommandsUpdate();
+    this.reportModelSwitch();
     if (this.modelCatalogStale) await this.modelCatalogChanged();
   }
 
   private async modelCatalogChanged(): Promise<void> {
     this.modelCatalogStale = !this.knownToClient;
     if (this.modelCatalogStale) return;
+    await this.leaveRemovedModel();
     await this.readModelSelection();
     await this.emitConfigOptionUpdate();
+    this.reportModelSwitch();
+  }
+
+  private async leaveRemovedModel(): Promise<void> {
+    try {
+      const switched = await this.changeModel(() => switchFromRemovedModel(this.klient, this.agent));
+      if (switched !== undefined) this.unreportedModelSwitch = switched;
+    } catch (error) {
+      log.warn('acp: could not switch from a removed model', {
+        sessionId: this.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private changeModel<T>(change: () => Promise<T>): Promise<T> {
+    const run = this.modelChange.then(change);
+    this.modelChange = run.catch(() => {});
+    return run;
+  }
+
+  private async modelsConfigured(): Promise<void> {
+    if (!this.knownToClient) {
+      this.modelCatalogStale = true;
+      return;
+    }
+    await this.leaveRemovedModel();
+    if (this.unreportedModelSwitch === undefined) return;
+    await this.readModelSelection();
+    await this.emitConfigOptionUpdate();
+    this.reportModelSwitch();
+  }
+
+  private reportModelSwitch(): void {
+    const switched = this.unreportedModelSwitch;
+    if (switched === undefined) return;
+    if (!this.notices && this.driver !== undefined && !this.driver.settled) return;
+    this.unreportedModelSwitch = undefined;
+    this.emitWarning(
+      'Model switched',
+      `Model "${switched.from}" is no longer available. This session now uses "${switched.to}".`,
+    );
+  }
+
+  private emitWarning(title: string, description: string): void {
+    if (this.notices) {
+      this.emit({
+        sessionId: this.sessionId,
+        update: { sessionUpdate: 'notice', severity: 'warning', title, description },
+      });
+      return;
+    }
+    this.emitLocalChunk(`\n\nWarning: ${description}\n\n`);
   }
 
   async emitAvailableCommandsUpdate({ onlyIfChanged = false } = {}): Promise<void> {
@@ -954,6 +1007,7 @@ export class AcpSession {
     for (const early of driver.early.splice(0)) {
       if (early.kind !== 'turnEvent') early.dispatch();
     }
+    this.reportModelSwitch();
     action();
   }
 
@@ -1363,7 +1417,8 @@ export class AcpSession {
     const suffix = ',thinking';
     const hasSuffix = id.endsWith(suffix);
     const baseId = hasSuffix ? id.slice(0, -suffix.length) : id;
-    await this.agent.setModel(baseId);
+    await this.changeModel(() => this.agent.setModel(baseId));
+    this.unreportedModelSwitch = undefined;
     this.currentModelId = baseId;
     this.currentThinkingLevel = await this.agent.getThinking();
     if (hasSuffix) {
