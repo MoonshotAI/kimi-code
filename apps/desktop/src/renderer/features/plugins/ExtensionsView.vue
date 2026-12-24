@@ -655,6 +655,7 @@ function onPluginInstalledInView(row: PluginViewModel): void {
       :open="mcpDialogOpen"
       :entry="editingMcpEntry"
       :delete-busy="editingMcpEntry !== null && mcp.busy[mcpEntryKey(editingMcpEntry)] === true"
+      :project-id="mcpProjectId"
       @close="mcpDialogOpen = false"
       @saved="onMcpSaved"
       @delete="onMcpDelete"

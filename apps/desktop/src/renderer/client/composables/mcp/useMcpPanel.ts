@@ -3,7 +3,7 @@ import { useKimiI18n } from '../../../i18n';
 import type { AppMcpEntry, AppMcpEntryTransport } from '../../../core/api';
 import { customMcpAuthStateKey, type McpAuthorizationTarget, type McpAuthorizationViewState, type useMcpAuthorization } from './useMcpAuthorization';
 import { mcpEntryKey, mcpTargetOf } from './useMcpEntries';
-import { isMcpAuthAuthorized, isMcpAuthCancellable, isMcpAuthVisible } from './mcpAuthPresentation';
+import { isMcpAuthAuthorized, isMcpAuthVisible } from './mcpAuthPresentation';
 import { useMcpAuthFlow, type McpAuthOutcome } from './useMcpAuthFlow';
 import { itemProjectLabel, matchesItemQuery } from '../plugins/itemUtils';
 import { useDeleteConfirm } from '../plugins/useDeleteConfirm';
@@ -143,8 +143,6 @@ export function useMcpPanel(options: {
     }
     if (canResetAuth(entry)) {
       items.push({ key: 'reset-auth', label: t('plugins.cancelAuthorization'), icon: 'log-out', danger: true });
-    } else if (isMcpAuthCancellable(authState(entry))) {
-      items.push({ key: 'cancel-auth', label: t('plugins.cancelAuthorization'), icon: 'log-out', danger: true });
     }
     if (custom) {
       items.push({ key: 'delete', label: t('plugins.delete'), icon: 'trash', danger: true });
@@ -228,6 +226,7 @@ export function useMcpPanel(options: {
     onRowSelect,
     onMenuSelect,
     startAuthorize,
+    cancelAuth,
     deleteTarget,
     deleteBusy,
     closeDelete,

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import type { AppMcpEntry } from '../../../core/api';
+import { Icon, IconButton } from '../../../ui';
 import {
   isMcpAuthInProgress,
   mcpEntryKey,
@@ -73,6 +74,7 @@ const {
   onRowSelect,
   onMenuSelect,
   startAuthorize,
+  cancelAuth,
   deleteTarget,
   deleteBusy,
   closeDelete,
@@ -90,6 +92,11 @@ const {
   onManagePlugin: (pluginId) => emit('managePlugin', pluginId),
   onAuthorized: (entry, result, error) => emit('authorized', entry, result, error),
 });
+
+function openAuthorizationLink(entry: AppMcpEntry): void {
+  const url = authState(entry)?.authorizationUrl;
+  if (url !== undefined) window.open(url, '_blank', 'noopener,noreferrer');
+}
 </script>
 <template>
   <ListState
@@ -158,11 +165,21 @@ const {
               reveal-on-hover
               @select="onMenuSelect(entry, $event)"
             />
+            <IconButton
+              v-if="authState(entry)?.phase === 'waiting' && authState(entry)?.authorizationUrl"
+              size="sm"
+              :label="t('plugins.openAuthorizationLink')"
+              :tooltip="t('plugins.openAuthorizationLink')"
+              @click="openAuthorizationLink(entry)"
+            >
+              <Icon name="external-link" size="sm" />
+            </IconButton>
             <McpAuthActions
               v-if="authVisible(entry) && !isMcpAuthAuthorized(authState(entry))"
               :action-label="authState(entry)?.phase === 'idle' ? t('plugins.authorize') : undefined"
-              :authorization-url="authState(entry)?.phase === 'waiting' ? authState(entry)?.authorizationUrl : undefined"
+              :show-cancel="authState(entry)?.phase === 'waiting'"
               @action="startAuthorize(entry)"
+              @cancel="cancelAuth(entry)"
             />
             <EnableSwitch
               v-if="entry.editable && !entry.overriddenBy"

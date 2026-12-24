@@ -5,6 +5,7 @@ import { Button, Checkbox, Dialog, Icon, IconButton, Link, Spinner, Textarea } f
 import type { AppMcpEntry } from '../../../core/api';
 import { copyTextToClipboard } from '../../../core/lib';
 import { toast } from '../../../client/client';
+import { getClientApi } from '../../../client/client/api';
 import {
   useMcpEntryEditor,
   type McpEditorFailure,
@@ -23,8 +24,10 @@ const props = withDefaults(defineProps<{
   open: boolean;
   entry: AppMcpEntry | null;
   deleteBusy?: boolean;
+  projectId?: string | null;
 }>(), {
   deleteBusy: false,
+  projectId: null,
 });
 
 const emit = defineEmits<{
@@ -117,7 +120,6 @@ const {
 const isEdit = computed(() => props.entry !== null);
 const canDelete = computed(() => props.entry !== null && props.entry.source === 'custom' && props.entry.editable);
 const hasMultipleRecognized = computed(() => !isEdit.value && recognizedServers.value.length > 1);
-const showBatchNotice = computed(() => hasMultipleRecognized.value && recognizedServers.value.length >= 10);
 const testedMultiple = computed(() => {
   const result = testResult.value;
   return result !== null && result.failures.length + result.successCount > 1;
@@ -141,6 +143,34 @@ onBeforeUnmount(() => {
 
 const title = computed(() =>
   props.entry === null ? t('plugins.mcp.addTitle') : t('plugins.mcp.editTitle', { name: props.entry.name }),
+);
+
+const shadowedByProject = ref<string[]>([]);
+let shadowCheckGeneration = 0;
+watch([() => props.open, () => props.projectId, recognizedServers], async ([isOpen, projectId, servers]) => {
+  const generation = ++shadowCheckGeneration;
+  const names = servers.map(({ name }) => name);
+  if (!isOpen || !projectId || props.entry !== null || names.length === 0) {
+    shadowedByProject.value = [];
+    return;
+  }
+  try {
+    const [projectEntries, globalEntries] = await Promise.all([
+      getClientApi().listMcpEntries({ sources: ['custom'], scopes: ['project'], projectId }),
+      getClientApi().listMcpEntries({ sources: ['custom'], scopes: ['global'] }),
+    ]);
+    if (generation !== shadowCheckGeneration) return;
+    const globalNames = new Set(globalEntries.map(({ name }) => name));
+    const projectNames = new Set(projectEntries.filter(({ enabled }) => enabled).map(({ name }) => name));
+    shadowedByProject.value = names.filter((name) => projectNames.has(name) && !globalNames.has(name));
+  } catch {
+    if (generation === shadowCheckGeneration) shadowedByProject.value = [];
+  }
+});
+const projectNotice = computed(() =>
+  shadowedByProject.value.length === 0
+    ? ''
+    : t('plugins.mcp.projectShadowedNotice', { names: shadowedByProject.value.map((name) => `「${name}」`).join('、') }),
 );
 
 const structureMessage = computed(() => {
@@ -304,10 +334,6 @@ async function copyTestError(): Promise<void> {
           </IconButton>
         </div>
 
-        <p v-if="showBatchNotice" class="mcp-form__batch-notice" role="status">
-          {{ t('plugins.mcp.largeBatchHint', { count: recognizedServers.length }) }}
-        </p>
-
         <div v-if="hasMultipleRecognized" class="mcp-form__recognized">
           <div class="mcp-form__recognized-head">
             <span>{{ t('plugins.mcp.recognized', { count: recognizedServers.length }) }}</span>
@@ -322,6 +348,7 @@ async function copyTestError(): Promise<void> {
               <span>{{ testing ? t('plugins.mcp.testing') : t('plugins.mcp.testConnection') }}</span>
             </button>
           </div>
+          <p v-if="projectNotice" class="mcp-form__project-notice">{{ projectNotice }}</p>
           <div class="mcp-form__server-list" role="group" :aria-label="t('plugins.mcp.recognized', { count: recognizedServers.length })">
             <div v-for="server in recognizedServers" :key="server.name" class="mcp-form__server-row">
               <Checkbox
@@ -360,6 +387,7 @@ async function copyTestError(): Promise<void> {
             <span>{{ testing ? t('plugins.mcp.testing') : t('plugins.mcp.testConnection') }}</span>
           </button>
         </div>
+        <p v-if="projectNotice && !hasMultipleRecognized" class="mcp-form__project-notice">{{ projectNotice }}</p>
       </template>
 
       <div v-if="visibleError !== undefined" class="mcp-form__error" role="alert">
@@ -547,7 +575,7 @@ async function copyTestError(): Promise<void> {
   color: var(--color-text-muted);
 }
 
-.mcp-form__batch-notice {
+.mcp-form__project-notice {
   margin: 0;
   color: var(--color-text-faint);
   font-size: var(--text-xs);

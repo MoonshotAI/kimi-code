@@ -464,7 +464,8 @@ describe('ExtensionsView MCP tab', () => {
     await settle();
     expect(apiMock.beginMcpAuth).toHaveBeenCalledWith({ source: 'plugin', pluginId: 'acme', serverName: 'tools' });
     expect(rowByTitle('tools').querySelector('.ext-status-badge--muted')?.textContent).toContain('等待授权');
-    expect(actionButtons('tools')).toEqual(['打开授权链接']);
+    expect(actionButtons('tools')).toEqual(['取消授权']);
+    expect(rowByTitle('tools').querySelector('[aria-label="打开授权链接"]')).not.toBeNull();
 
     authByName = { linear: 'oauth-authorized', 'plugin-acme:tools': 'oauth-required' };
     apiMock.getMcpAuthStatuses.mockImplementation(async () =>
@@ -621,7 +622,7 @@ describe('ExtensionsView MCP tab', () => {
     expect(hintText()).toBe(exampleHint);
   });
 
-  it('shows the batch notice at ten or more servers and keeps every recognized row in the scroll list', async () => {
+  it('keeps every recognized row in the scroll list without a batch notice', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await mountView();
     await openMcpTab();
@@ -643,7 +644,7 @@ describe('ExtensionsView MCP tab', () => {
 
     await typeJson(jsonFor(10));
     expect(dialog()!.querySelectorAll('.mcp-form__server-row')).toHaveLength(10);
-    expect(notice()?.textContent?.trim()).toBe('一次添加较多 MCP（10 个），建议分批测试连接；未测或失败的也可先保存。');
+    expect(notice()).toBeNull();
     expect(dialogButton('测试连接').disabled).toBe(false);
     expect(dialogButton('保存').disabled).toBe(false);
   });
@@ -745,7 +746,25 @@ describe('ExtensionsView MCP tab', () => {
     expect(fakes.track).not.toHaveBeenCalledWith('extension_manage_custom_add_finished', expect.objectContaining({ outcome: 'ok' }));
   });
 
-  it('asks to overwrite on a same-name global conflict and keeps the input when cancelled', async () => {
+  it('explains when a project configuration shadows a new global server', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await mountView();
+    await openMcpTab();
+    host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')][1]!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][0]!.click();
+    await settle();
+    await openAddMcpDialog();
+
+    await typeJson('{"mcpServers":{"proj-pg":{"command":"npx"}}}');
+
+    expect(dialog()?.querySelector('.mcp-form__project-notice')?.textContent)
+      .toContain('当前项目已有同名配置，仍使用项目里的「proj-pg」；其他项目如无同名配置，将使用全局配置。');
+  });
+
+  it('asks to replace a same-name global conflict and keeps the input when cancelled', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     apiMock.saveMcpEntries
       .mockRejectedValueOnce(new DaemonApiError({
@@ -774,8 +793,9 @@ describe('ExtensionsView MCP tab', () => {
 
     expect(dialog()).toBeNull();
     const confirm = () => [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')]
-      .find((item) => item.textContent?.includes('覆盖同名 MCP 服务器'));
+      .find((item) => item.textContent?.includes('替换同名 MCP 服务器'));
     expect(confirm()?.textContent).toContain('pg');
+    expect(confirm()?.textContent).toContain('替换只更新全局中的同名配置，项目里的同名配置不会改动。');
 
     [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '取消')!.click();
     await settle();
@@ -785,7 +805,7 @@ describe('ExtensionsView MCP tab', () => {
     dialogButton('保存').click();
     await vi.advanceTimersByTimeAsync(10);
     await settle();
-    [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '覆盖')!.click();
+    [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '替换')!.click();
     await settle();
 
     expect(apiMock.saveMcpEntries).toHaveBeenLastCalledWith(
@@ -1050,7 +1070,7 @@ describe('ExtensionsView MCP tab', () => {
     });
   });
 
-  it('cancels a pending authorization from the row menu without showing an error toast', async () => {
+  it('cancels a pending authorization from the row actions without showing an error toast', async () => {
     authByName = { linear: 'oauth-required' };
     await mountView();
     await openMcpTab();
@@ -1064,9 +1084,7 @@ describe('ExtensionsView MCP tab', () => {
     await settle();
     fakes.toast.mockClear();
 
-    rowByTitle('linear').querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
-    await settle();
-    [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
+    [...rowByTitle('linear').querySelectorAll<HTMLButtonElement>('.ext-item__actions button')]
       .find((item) => item.textContent?.trim() === '取消授权')!
       .click();
     await settle();
