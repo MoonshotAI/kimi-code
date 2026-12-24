@@ -74,7 +74,7 @@ PR 标题由 `pr-title-checker` 工作流强制校验——不合规的标题会
 
 ## Pull Requests
 
-PR 会自动套用 [PR 模板](.github/pull_request_template.md)。PR 标题必须遵循 [Conventional Commits](#提交规范)；每个 PR 的 CI 会运行 `pnpm lint`、`pnpm typecheck` 和 `pnpm test`。行为变更时请同步更新 `docs/` 下的用户文档——使用编程 agent 时使用 [gen-docs 技能](contributing/skills/gen-docs/SKILL.md)。
+PR 会自动套用 [PR 模板](.github/pull_request_template.md)。PR 标题必须遵循 [Conventional Commits](#提交规范)；PR 可以评审后，CI 会运行 lint、类型检查和受影响的测试，提 PR 前不用在本地完整跑 `pnpm lint`、`pnpm typecheck` 和 `pnpm test`，只跑覆盖本次改动的测试即可。行为变更时请同步更新 `docs/` 下的用户文档——使用编程 agent 时使用 [gen-docs 技能](contributing/skills/gen-docs/SKILL.md)。
 
 ## 代码风格
 
