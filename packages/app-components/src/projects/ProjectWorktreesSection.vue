@@ -112,7 +112,7 @@ function can(capability: 'merge' | 'space'): boolean {
 }
 
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
-const { open: menuOpen, menuStyle, showAnchored, close: closeMenu } = useAnchoredMenu(menuRef);
+const { open: menuOpen, menuStyle, toggleMenu, close: closeMenu, restoreFocus, onMenuKeydown } = useAnchoredMenu(menuRef);
 const menuFor = ref<string | null>(null);
 const target = computed(() => items.value.find((item) => item.id === menuFor.value));
 const removable = computed(() => {
@@ -121,12 +121,8 @@ const removable = computed(() => {
 });
 
 function openMenu(event: MouseEvent, worktree: AppProjectWorktree): void {
-  if (menuOpen.value && menuFor.value === worktree.id) {
-    closeMenu();
-    return;
-  }
   menuFor.value = worktree.id;
-  void showAnchored(event, 'right');
+  void toggleMenu(event);
 }
 
 function openThreadOf(worktree: AppProjectWorktree): void {
@@ -137,6 +133,7 @@ function openThreadOf(worktree: AppProjectWorktree): void {
 function act(what: 'thread' | 'reveal' | 'merge' | 'remove' | 'forget'): void {
   const worktree = target.value;
   closeMenu();
+  restoreFocus();
   if (worktree === undefined) return;
   if (what === 'thread') openThreadOf(worktree);
   else if (what === 'reveal') void reveal?.(worktree.path);
@@ -221,7 +218,7 @@ function leaveTo(where: 'openThread' | 'viewChanges', threadId: string): void {
   </SettingsSection>
 
   <Teleport to="body">
-    <Menu v-if="menuOpen && target" ref="menuRef" class="ui-menu-floating project-worktree-menu" :style="menuStyle">
+    <Menu v-if="menuOpen && target" ref="menuRef" class="ui-menu-floating project-worktree-menu" :style="menuStyle" @keydown="onMenuKeydown">
       <MenuItem
         data-item="thread"
         :disabled="target.state === 'spare' || threadOf(target) === undefined"

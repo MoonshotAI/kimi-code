@@ -164,10 +164,6 @@ const leave = useDiscardQuestion(
   () => changed.value,
   () => emit('close'),
 );
-
-function keepEscapeInSelect(event: KeyboardEvent): void {
-  if (event.defaultPrevented) event.stopPropagation();
-}
 </script>
 
 <template>
@@ -216,7 +212,7 @@ function keepEscapeInSelect(event: KeyboardEvent): void {
           @mine="resolve('whenToUse', 'mine')"
         />
       </Field>
-      <div class="role-two" @keydown.esc="keepEscapeInSelect">
+      <div class="role-two">
         <Field :label="t('projectDetails.roleDialog.model')">
           <Select
             :model-value="draft.model"

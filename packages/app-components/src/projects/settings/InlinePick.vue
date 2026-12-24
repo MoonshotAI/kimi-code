@@ -1,30 +1,63 @@
 <script setup lang="ts">
-import { Icon } from '@moonshot-ai/app-ui';
+import { ref } from 'vue';
+import { Icon, Menu, MenuItem } from '@moonshot-ai/app-ui';
+import { useAnchoredMenu } from '../../composables/useAnchoredMenu';
 
 defineProps<{ modelValue: number; options: { value: number; label: string }[]; label: string; disabled?: boolean }>();
 const emit = defineEmits<{ 'update:modelValue': [value: number] }>();
+
+const menuRef = ref<InstanceType<typeof Menu> | null>(null);
+const { open, menuStyle, toggleMenu, close, restoreFocus, onMenuKeydown } = useAnchoredMenu(menuRef);
+
+function pick(value: number): void {
+  close();
+  restoreFocus();
+  emit('update:modelValue', value);
+}
 </script>
 
 <template>
-  <span class="pick" :class="{ 'is-disabled': disabled }">
-    <select
-      :value="modelValue"
-      :aria-label="label"
-      :disabled="disabled"
-      @change="emit('update:modelValue', Number(($event.target as HTMLSelectElement).value))"
-    >
-      <option v-for="option in options" :key="option.value" :value="option.value">{{ option.label }}</option>
-    </select>
+  <button
+    type="button"
+    class="pick"
+    :aria-label="`${label}: ${options.find((option) => option.value === modelValue)?.label ?? modelValue}`"
+    aria-haspopup="menu"
+    :aria-expanded="open"
+    :disabled="disabled"
+    @click="toggleMenu"
+  >
+    {{ options.find((option) => option.value === modelValue)?.label ?? modelValue }}
     <Icon name="chevron-down" size="sm" />
-  </span>
+  </button>
+  <Teleport to="body">
+    <Menu
+      v-if="open"
+      ref="menuRef"
+      class="ui-menu-floating project-inline-pick"
+      :aria-label="label"
+      :style="menuStyle"
+      @keydown="onMenuKeydown"
+    >
+      <MenuItem
+        v-for="option in options"
+        :key="option.value"
+        role="menuitemradio"
+        :selected="option.value === modelValue"
+        @click="pick(option.value)"
+      >
+        {{ option.label }}
+      </MenuItem>
+    </Menu>
+  </Teleport>
 </template>
 
 <style scoped>
-.pick { position: relative; display: inline-flex; align-items: center; margin: 0 1px; padding: 0 var(--space-1) 0 6px; border-radius: 5px; background: var(--color-fill-2); color: var(--color-text); }
-.pick:focus-within { box-shadow: var(--p-focus-ring); }
-.pick.is-disabled { opacity: 0.5; }
-select { appearance: none; field-sizing: content; padding: 0 var(--space-1) 0 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
-select:disabled { cursor: not-allowed; }
-option { background: var(--color-surface-raised); color: var(--color-text); }
-.pick :deep(svg) { width: 10px; height: 10px; color: var(--color-text-muted); pointer-events: none; }
+.pick { display: inline-flex; align-items: center; gap: var(--space-1); margin: 0 1px; padding: 0 var(--space-1) 0 6px; border: 0; border-radius: 5px; background: var(--color-fill-2); color: var(--color-text); font: inherit; cursor: pointer; }
+.pick:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
+.pick:disabled { opacity: 0.5; cursor: not-allowed; }
+.pick :deep(svg) { width: 10px; height: 10px; color: var(--color-text-muted); }
+</style>
+
+<style>
+.ui-menu.project-inline-pick { min-width: 96px; z-index: var(--z-modal-dropdown); }
 </style>
