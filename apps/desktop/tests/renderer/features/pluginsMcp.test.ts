@@ -676,7 +676,7 @@ describe('ExtensionsView MCP tab', () => {
     expect(hintText()).toBe(exampleHint);
   });
 
-  it('shows a quiet notice for duplicate names in one pasted JSON object', async () => {
+  it('does not show a notice for duplicate names in one pasted JSON object', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     apiMock.parseMcpEntries.mockResolvedValue({
       servers: [{ name: 'docs', transport: 'http', entry: { url: 'https://last.example.com/mcp' } }],
@@ -690,8 +690,7 @@ describe('ExtensionsView MCP tab', () => {
 
     await typeJson('{"mcpServers":{"docs":{"url":"https://first.example.com/mcp"},"docs":{"url":"https://last.example.com/mcp"}}}');
 
-    expect(dialog()?.querySelector('.mcp-form__project-notice')?.textContent)
-      .toBe('发现重复名称「docs」，已只保留最后一个');
+    expect(dialog()?.querySelector('.mcp-form__project-notice')).toBeNull();
     expect(dialogButton('保存').disabled).toBe(false);
   });
 
@@ -833,8 +832,20 @@ describe('ExtensionsView MCP tab', () => {
 
     await typeJson('{"mcpServers":{"proj-pg":{"command":"npx"}}}');
 
-    expect(dialog()?.querySelector('.mcp-form__project-notice')?.textContent)
-      .toContain('已存在同名，在项目对话中会被项目覆盖。');
+    const confirm = [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')]
+      .find((item) => item.textContent?.includes('已存在同名 MCP 服务器'));
+    expect(confirm?.textContent).toContain('「KC 项目 1」项目中存在同名扩展，在该项目会话中本全局扩展将被项目扩展覆盖');
+    [...confirm!.querySelectorAll<HTMLButtonElement>('button')]
+      .find((item) => item.textContent?.trim() === '继续添加')!
+      .click();
+    await settle();
+    expect(apiMock.saveMcpEntries).toHaveBeenCalledWith(
+      { scope: 'global' },
+      'create',
+      [{ name: 'proj-pg', entry: { command: 'npx' } }],
+      undefined,
+    );
+    expect(dialog()).toBeNull();
   });
 
   it('asks to replace a same-name global conflict and keeps the input when cancelled', async () => {

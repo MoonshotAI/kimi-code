@@ -82,7 +82,7 @@ const { refreshAuthorizations, attentionFor } = usePluginRowStates(installedRows
 
 const skills = useSkills({ locale });
 const mcp = useMcpEntries();
-const { workspacesView } = useWorkspaceViews();
+const { workspacesView, activeWorkspaceId, isLocalWorkspace } = useWorkspaceViews();
 const localProjects = computed(() =>
   workspacesView.value
     .filter((workspace) => workspace.hostId === undefined)
@@ -131,6 +131,7 @@ const {
   refreshAuthorizations,
   connectEvents: connectEventsIfNeeded,
 });
+const mcpDialogProjectId = computed(() => mcpProjectId.value ?? (isLocalWorkspace?.value ? activeWorkspaceId?.value ?? null : null));
 
 const {
   dialogOpen: mcpDialogOpen,
@@ -656,7 +657,8 @@ function onPluginInstalledInView(row: PluginViewModel): void {
       :open="mcpDialogOpen"
       :entry="editingMcpEntry"
       :delete-busy="editingMcpEntry !== null && mcp.busy[mcpEntryKey(editingMcpEntry)] === true"
-      :project-id="mcpProjectId"
+      :project-id="mcpDialogProjectId"
+      :project-name="mcpDialogProjectId ? projectNameById.get(mcpDialogProjectId) : undefined"
       @close="mcpDialogOpen = false"
       @saved="onMcpSaved"
       @delete="onMcpDelete"

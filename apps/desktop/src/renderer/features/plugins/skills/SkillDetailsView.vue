@@ -43,6 +43,7 @@ function onMenuSelect(key: string): void {
 }
 
 const { t } = useI18n();
+const isGlobalCustomOverride = computed(() => props.skill.overriddenBy?.source === 'custom' && props.skill.overriddenBy.scope === 'global');
 const overriddenTooltip = computed(() => {
   const override = props.skill.overriddenBy;
   if (override === undefined) return undefined;
@@ -106,9 +107,9 @@ const {
           <ScopeHint
             v-if="skill.shadowedByProject"
             :text="t('plugins.skills.shadowedByProject', { name: props.shadowedProjectName ?? skill.shadowedByProject.projectId })"
-            :tooltip="t('plugins.skills.shadowedByProjectTooltip')"
+            :tooltip="t('plugins.skills.shadowedByProjectTooltip', { name: props.shadowedProjectName ?? skill.shadowedByProject.projectId })"
           />
-          <StatusBadge v-else-if="skill.overriddenBy" tone="muted" :text="t('plugins.skills.overridden')" :tooltip="overriddenTooltip" />
+          <StatusBadge v-else-if="skill.overriddenBy && !isGlobalCustomOverride" tone="muted" :text="t('plugins.skills.overridden')" :tooltip="overriddenTooltip" />
         </div>
         <p v-if="skill.description" class="skill-details__description">{{ skill.description }}</p>
         <p v-if="skill.source === 'plugin'" class="skill-details__note">

@@ -818,7 +818,7 @@ describe('ExtensionsView skills tab', () => {
       vi.useRealTimers();
     }
     await settle();
-    expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe('当前项目使用项目里的同名配置；其他项目如无同名配置，将使用这份全局配置。');
+    expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe('「KC 项目 1」项目中存在同名扩展，在该项目会话中本全局扩展将被项目扩展覆盖');
 
     row.querySelector<HTMLButtonElement>('.ext-item__main')!.click();
     await settle();
@@ -852,7 +852,7 @@ describe('ExtensionsView skills tab', () => {
     const rowByDesc = (desc: string) =>
       [...host.querySelectorAll<HTMLElement>('.ext-item')]
         .find((item) => item.querySelector('.ext-item__desc')?.textContent?.trim() === desc)!;
-    expect(rowByDesc('Extra deploy').querySelector('.ext-status-badge--muted')?.textContent?.trim()).toBe('已被覆盖');
+    expect(rowByDesc('Extra deploy').querySelector('.ext-status-badge--muted')).toBeNull();
     expect(rowByDesc('Extra deploy').querySelector<HTMLButtonElement>('[role="switch"]')!.disabled).toBe(true);
 
     rowByDesc('User deploy').querySelector<HTMLButtonElement>('[role="switch"]')!.click();

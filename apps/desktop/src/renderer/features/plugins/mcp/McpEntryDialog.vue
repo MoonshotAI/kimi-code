@@ -25,9 +25,11 @@ const props = withDefaults(defineProps<{
   entry: AppMcpEntry | null;
   deleteBusy?: boolean;
   projectId?: string | null;
+  projectName?: string;
 }>(), {
   deleteBusy: false,
   projectId: null,
+  projectName: '',
 });
 
 const emit = defineEmits<{
@@ -107,7 +109,6 @@ const {
   selectedServers,
   testing,
   testResult,
-  duplicateNames,
   canTest,
   canSave,
   cancel,
@@ -168,16 +169,28 @@ watch([() => props.open, () => props.projectId, recognizedServers], async ([isOp
     if (generation === shadowCheckGeneration) shadowedByProject.value = [];
   }
 });
-const projectNotice = computed(() =>
-  shadowedByProject.value.length === 0
-    ? ''
-    : t('plugins.mcp.projectShadowedNotice', { names: shadowedByProject.value.map((name) => `「${name}」`).join('、') }),
-);
-const duplicateNotice = computed(() =>
-  duplicateNames.value.length === 0
-    ? ''
-    : t('plugins.mcp.duplicateNamesNotice', { names: duplicateNames.value.map((name) => `「${name}」`).join('、') }),
-);
+const showProjectConflict = ref(false);
+const projectConflictAcknowledged = ref(false);
+watch(shadowedByProject, (names) => {
+  if (names.length === 0) {
+    projectConflictAcknowledged.value = false;
+    showProjectConflict.value = false;
+    return;
+  }
+  if (!projectConflictAcknowledged.value) showProjectConflict.value = true;
+});
+const projectConflictMessage = computed(() => t('plugins.mcp.projectShadowedNotice', { name: props.projectName || props.projectId }));
+
+function cancelProjectConflict(): void {
+  showProjectConflict.value = false;
+  onCancel();
+}
+
+function confirmProjectConflict(): void {
+  showProjectConflict.value = false;
+  projectConflictAcknowledged.value = true;
+  void onSubmit();
+}
 
 const structureMessage = computed(() => {
   if (editStructureError.value === 'multiple') return t('plugins.mcp.singleServerOnly');
@@ -270,7 +283,7 @@ async function copyTestError(): Promise<void> {
 
 <template>
   <Dialog
-    v-if="open && !showOverwrite"
+    v-if="open && !showOverwrite && !showProjectConflict"
     :open="true"
     :title="title"
     size="md"
@@ -354,7 +367,6 @@ async function copyTestError(): Promise<void> {
               <span>{{ testing ? t('plugins.mcp.testing') : t('plugins.mcp.testConnection') }}</span>
             </button>
           </div>
-          <p v-if="projectNotice" class="mcp-form__project-notice">{{ projectNotice }}</p>
           <div class="mcp-form__server-list" role="group" :aria-label="t('plugins.mcp.recognized', { count: recognizedServers.length })">
             <div v-for="server in recognizedServers" :key="server.name" class="mcp-form__server-row">
               <Checkbox
@@ -376,7 +388,6 @@ async function copyTestError(): Promise<void> {
               <span class="mcp-form__server-transport">{{ t(`plugins.mcp.transport${server.transport === 'stdio' ? 'Stdio' : server.transport === 'http' ? 'Http' : 'Sse'}`) }}</span>
             </div>
           </div>
-          <p v-if="duplicateNotice" class="mcp-form__project-notice">{{ duplicateNotice }}</p>
         </div>
 
         <div v-else class="mcp-form__hint-row">
@@ -394,8 +405,6 @@ async function copyTestError(): Promise<void> {
             <span>{{ testing ? t('plugins.mcp.testing') : t('plugins.mcp.testConnection') }}</span>
           </button>
         </div>
-        <p v-if="duplicateNotice && !hasMultipleRecognized" class="mcp-form__project-notice">{{ duplicateNotice }}</p>
-        <p v-if="projectNotice && !hasMultipleRecognized" class="mcp-form__project-notice">{{ projectNotice }}</p>
       </template>
 
       <div v-if="visibleError !== undefined" class="mcp-form__error" role="alert">
@@ -436,6 +445,20 @@ async function copyTestError(): Promise<void> {
       </Button>
     </template>
   </Dialog>
+  <ConfirmDialog
+    :open="open && showProjectConflict"
+    :title="t('plugins.mcp.projectConflictTitle')"
+    :message="projectConflictMessage"
+    :confirm-label="t('plugins.mcp.continueAdd')"
+    :loading="submitting"
+    variant="primary"
+    size="sm"
+    panel-class="ext-dialog"
+    initial-focus="cancel"
+    @update:open="(value) => { if (!value) cancelProjectConflict(); }"
+    @confirm="confirmProjectConflict"
+    @cancel="cancelProjectConflict"
+  />
   <ConfirmDialog
     :open="open && showOverwrite"
     :title="t('plugins.mcp.overwriteConfirmTitle')"

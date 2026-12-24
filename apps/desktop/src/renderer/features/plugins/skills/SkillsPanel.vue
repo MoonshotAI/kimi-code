@@ -73,6 +73,10 @@ function scopeProjectName(entry: AppSkillEntry): string {
   const projectId = entry.shadowedByProject?.projectId ?? entry.projectId;
   return props.projectNameOf?.(projectId) ?? projectId ?? '';
 }
+
+function isGlobalCustomOverride(entry: AppSkillEntry): boolean {
+  return entry.overriddenBy?.source === 'custom' && entry.overriddenBy.scope === 'global';
+}
 </script>
 <template>
   <ListState
@@ -106,15 +110,14 @@ function scopeProjectName(entry: AppSkillEntry): string {
               :project-name="entry.scope === 'project' ? projectLabel(entry) : undefined"
               :project-dir="entry.scope === 'project' ? entry.projectDir : undefined"
               :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
-              :plugin-tooltip="entry.source === 'plugin' ? t('plugins.pluginCoexist') : undefined"
             />
             <ScopeHint
               v-if="entry.shadowedByProject"
               :text="t('plugins.skills.shadowedByProject', { name: scopeProjectName(entry) })"
-              :tooltip="t('plugins.skills.shadowedByProjectTooltip')"
+              :tooltip="t('plugins.skills.shadowedByProjectTooltip', { name: scopeProjectName(entry) })"
             />
             <StatusBadge
-              v-else-if="entry.overriddenBy"
+              v-else-if="entry.overriddenBy && !isGlobalCustomOverride(entry)"
               tone="muted"
               :text="t('plugins.skills.overridden')"
               :tooltip="overriddenTooltip(entry)"

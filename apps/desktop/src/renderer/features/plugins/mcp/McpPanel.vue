@@ -145,7 +145,7 @@ function scopeProjectName(entry: AppMcpEntry): string {
             <ScopeHint
               v-if="entry.shadowedByProject"
               :text="t('plugins.mcp.shadowedByProject', { name: scopeProjectName(entry) })"
-              :tooltip="t('plugins.mcp.shadowedByProjectTooltip')"
+              :tooltip="t('plugins.mcp.shadowedByProjectTooltip', { name: scopeProjectName(entry) })"
             />
             <ScopeHint
               v-else-if="entry.coversGlobal"
@@ -166,7 +166,6 @@ function scopeProjectName(entry: AppMcpEntry): string {
               :project-name="entry.scope === 'project' ? projectLabel(entry) : undefined"
               :project-dir="entry.scope === 'project' ? entry.projectDir : undefined"
               :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
-              :plugin-tooltip="entry.source === 'plugin' ? t('plugins.pluginCoexist') : undefined"
             />
           </template>
           <template v-if="isMcpAuthInProgress(authState(entry)) || !entry.description" #detail>
