@@ -1,10 +1,7 @@
 import {
-  DEFAULT_EFFORT_SWITCH_CONFIG,
   EFFORT_SWITCH_CONFIG_NAME,
   type ClientConfigFetchOptions,
   type EffortSwitchConfig,
-  type EffortSwitchRule,
-  type ModelSwitchSessionType,
 } from '@moonshot-ai/kimi-code-product/client-configs/node';
 
 import {
@@ -13,14 +10,14 @@ import {
   refreshClientConfigs,
   resetClientConfigCache,
 } from '#/utils/switch-confirm-configs';
-import { matchModelSwitchRule } from './model-switch-confirm-config';
 
 export {
   DEFAULT_EFFORT_SWITCH_CONFIG,
   EFFORT_SWITCH_CONFIG_NAME,
+  matchEffortSwitchRule,
   type EffortSwitchConfig,
   type EffortSwitchRule,
-};
+} from '@moonshot-ai/kimi-code-product/client-configs/node';
 
 export async function refreshEffortSwitchConfig(
   options: ClientConfigFetchOptions = {},
@@ -39,16 +36,6 @@ export function peekEffortSwitchConfig(): EffortSwitchConfig | undefined {
 
 export function resetEffortSwitchConfigCache(): void {
   resetClientConfigCache(EFFORT_SWITCH_CONFIG_NAME);
-}
-
-export function matchEffortSwitchRule(
-  config: EffortSwitchConfig | undefined,
-  fromEffort: string,
-  toEffort: string,
-  sessionType: Exclude<ModelSwitchSessionType, 'all'>,
-  modelId?: string,
-): EffortSwitchRule | undefined {
-  return matchModelSwitchRule(config?.confirm, fromEffort, toEffort, sessionType, modelId);
 }
 
 export function resolveEffortDescription(

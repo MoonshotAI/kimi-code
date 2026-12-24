@@ -136,6 +136,16 @@ export const effortSwitchConfigSchema = z
   .unknown()
   .transform((raw): EffortSwitchConfig => parseEffortSwitchConfig(raw));
 
+export function matchEffortSwitchRule(
+  config: EffortSwitchConfig | undefined,
+  fromEffort: string,
+  toEffort: string,
+  sessionType: Exclude<ModelSwitchSessionType, 'all'>,
+  modelId?: string,
+): EffortSwitchRule | undefined {
+  return matchModelSwitchRule(config?.confirm, fromEffort, toEffort, sessionType, modelId);
+}
+
 const recommendedEffortEntrySchema = z.object({
   version: z.number().int().min(0),
   recommended_default_effort: z.string(),
