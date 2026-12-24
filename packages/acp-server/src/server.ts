@@ -53,7 +53,7 @@ import { RPCError } from '@moonshot-ai/klient';
 import type { AcpClient } from './acp-client';
 import type { IAcpConnection } from './acp-fs';
 import { buildTerminalAuthMethod, TERMINAL_AUTH_METHOD } from './auth-methods';
-import { bindFirst, hasDefaultModel, usableModels } from './available-model';
+import { bindListedDefaultModel, couldPickModel } from './available-model';
 import { acpMcpServersToConfigRecord } from './convert';
 import { log } from './log';
 import { isAcpModeId, type AcpModeId } from './modes';
@@ -511,7 +511,7 @@ export class AcpServer {
   private async bindDefaultModel(agent: AgentHandle): Promise<void> {
     try {
       if ((await agent.getModel()).length > 0) return;
-      await bindFirst(agent, usableModels(this.klient));
+      await bindListedDefaultModel(this.klient, agent);
     } catch (error) {
       log.warn('acp: default model binding skipped', {
         error: error instanceof Error ? error.message : String(error),
@@ -529,19 +529,12 @@ export class AcpServer {
         error: error instanceof Error ? error.message : String(error),
       });
     }
-    if (await this.canSubstituteDefaultModel()) return;
+    if (await couldPickModel(this.klient)) return;
     const summaries = await this.klient.global.auth.summarize();
     if (!summaries.some((s) => s.loggedIn)) {
       throw RequestError.authRequired();
     }
   }
-
-  private async canSubstituteDefaultModel(): Promise<boolean> {
-    if (await hasDefaultModel(this.klient)) return false;
-    const { done } = await usableModels(this.klient).next();
-    return done !== true;
-  }
-
 }
 
 const SET_SESSION_MODEL_METHOD = 'session/set_model';
