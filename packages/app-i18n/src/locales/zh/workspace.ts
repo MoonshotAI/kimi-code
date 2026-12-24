@@ -17,6 +17,7 @@ export default {
   goalStartConfirm: '「{objective}」——Agent 将自主执行。',
   newInGroup: '在此文件夹新建会话',
   addTitle: '添加文件夹',
+  pickTitle: '选择文件夹',
   remotePickerTitle: '选择远程目录',
   remotePickerTitleWithHost: '选择远程目录 · {device}',
   pathLabel: '路径或目录搜索',

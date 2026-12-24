@@ -469,7 +469,7 @@ const frameAttrs = computed<Record<string, unknown>>(() => {
     },
     title: isRemote.value
       ? (hostName.value ? t('workspace.remotePickerTitleWithHost', { device: hostName.value }) : t('workspace.remotePickerTitle'))
-      : t('workspace.addTitle'),
+      : t('workspace.pickTitle'),
     size: 'lg',
     padded: false,
     initialFocus: () => pathField.value?.el ?? null,
