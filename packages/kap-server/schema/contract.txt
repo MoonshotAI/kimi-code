@@ -127,6 +127,10 @@ DELETE /api/v1/sessions/{session_id}/threads/{thread_id} response 200: oneOf
 DELETE /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.code: enum 0
 DELETE /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.data.deleted: enum true
 DELETE /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.data.thread_id: string minLength=1
+DELETE /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.data.worktree.id: string minLength=1
+DELETE /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.data.worktree.kept_reason: enum "merge_in_progress"|"submodule"|"unchecked"|"uncommitted"|"unmerged" optional
+DELETE /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.data.worktree.state: enum "attention"|"in_use"|"kept"|"preparing"|"removing"|"spare"
+DELETE /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.data.worktree: object closed optional
 DELETE /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.data: object closed
 DELETE /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.details: any optional
 DELETE /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.msg: string
@@ -957,7 +961,7 @@ GET /api/v1/plugins/{tail}: operation
 GET /api/v1/plugins: operation
 GET /api/v1/projects response 200.code: enum 0
 GET /api/v1/projects response 200.data.projects: array
-GET /api/v1/projects response 200.data.projects[]: shape 82d85ba8
+GET /api/v1/projects response 200.data.projects[]: shape 43ed8dae
 GET /api/v1/projects response 200.data: object closed
 GET /api/v1/projects response 200.details: any optional
 GET /api/v1/projects response 200.msg: string
@@ -966,21 +970,28 @@ GET /api/v1/projects response 200: object closed
 GET /api/v1/projects/{project_id} param path:project_id: string minLength=1
 GET /api/v1/projects/{project_id} response 200: oneOf
 GET /api/v1/projects/{project_id} response 200<code=0>.code: enum 0
+GET /api/v1/projects/{project_id} response 200<code=0>.data.archived_at: any optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.authorized_paths: array optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.authorized_paths[]: string
+GET /api/v1/projects/{project_id} response 200<code=0>.data.color: enum "blue"|"green"|"grey"|"indigo"|"pink"|"rose"|"teal"|"violet" optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.continue_after_limit_reset: boolean optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.coordinator_model: string optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.coordinator_session_id: string optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.coordinator_thinking: string optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.created_at: any
 GET /api/v1/projects/{project_id} response 200<code=0>.data.default_thread_model: string optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.default_thread_thinking: string optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.description: string
 GET /api/v1/projects/{project_id} response 200<code=0>.data.files: array
-GET /api/v1/projects/{project_id} response 200<code=0>.data.files[]: shape 56789c60
+GET /api/v1/projects/{project_id} response 200<code=0>.data.files[]: shape b5a1ed53
+GET /api/v1/projects/{project_id} response 200<code=0>.data.icon: string pattern="^[a-z0-9-]{1,40}$" optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.id: string minLength=1
 GET /api/v1/projects/{project_id} response 200<code=0>.data.instructions: string
 GET /api/v1/projects/{project_id} response 200<code=0>.data.max_concurrent_threads: integer maximum=9007199254740991 exclusiveMinimum=true optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.memory: array
 GET /api/v1/projects/{project_id} response 200<code=0>.data.memory[]: shape 6d8e347e
 GET /api/v1/projects/{project_id} response 200<code=0>.data.name: string minLength=1
+GET /api/v1/projects/{project_id} response 200<code=0>.data.notifications: shape 9c186737 optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.outputs: array
 GET /api/v1/projects/{project_id} response 200<code=0>.data.outputs[].id: string minLength=1
 GET /api/v1/projects/{project_id} response 200<code=0>.data.outputs[].mime_type: string optional
@@ -996,10 +1007,12 @@ GET /api/v1/projects/{project_id} response 200<code=0>.data.paths.roles_dir: str
 GET /api/v1/projects/{project_id} response 200<code=0>.data.paths.root_dir: string minLength=1
 GET /api/v1/projects/{project_id} response 200<code=0>.data.paths: object closed
 GET /api/v1/projects/{project_id} response 200<code=0>.data.roles: array
-GET /api/v1/projects/{project_id} response 200<code=0>.data.roles[]: shape 302d19bc
+GET /api/v1/projects/{project_id} response 200<code=0>.data.roles[]: shape 3183558f
+GET /api/v1/projects/{project_id} response 200<code=0>.data.thread_counts: shape 342a0747 optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.updated_at: any
 GET /api/v1/projects/{project_id} response 200<code=0>.data.workspace_id: string minLength=1 optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.workspace_path: string optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.worktree: shape 5f50ac0f optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data: object closed
 GET /api/v1/projects/{project_id} response 200<code=0>.details: any optional
 GET /api/v1/projects/{project_id} response 200<code=0>.msg: string
@@ -1031,7 +1044,7 @@ GET /api/v1/projects/{project_id}/roles/{role} param path:project_id: string min
 GET /api/v1/projects/{project_id}/roles/{role} param path:role: string minLength=1
 GET /api/v1/projects/{project_id}/roles/{role} response 200: oneOf
 GET /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.code: enum 0
-GET /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data: shape 302d19bc
+GET /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data: shape 3183558f
 GET /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.details: any optional
 GET /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.msg: string
 GET /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.request_id: string
@@ -1392,6 +1405,15 @@ GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.d
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.kind: enum "project_message"
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.message_id: string
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.note: string optional
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.recipients: array optional
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.recipients[]: string minLength=1
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.branch: string optional
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.outcome: enum "blocked"|"completed"|"failed"|"interrupted"|"stopped"
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.reason: string optional
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.status: enum "done"|"failed"|"idle"|"interrupted"|"queued"|"stopped"|"waiting_on_you"|"working"
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.step_count: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.step_index: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report: object closed optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.summary: string
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>: object closed
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#8>.kind: enum "system"
@@ -1734,6 +1756,10 @@ GET /api/v1/sessions/{session_id}/skills: operation
 GET /api/v1/sessions/{session_id}/threads param path:session_id: string minLength=1
 GET /api/v1/sessions/{session_id}/threads response 200: oneOf
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.code: enum 0
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.main_folder_users: array optional
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.main_folder_users[].thread_id: string minLength=1
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.main_folder_users[].title: string
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.main_folder_users[]: object closed
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages: array optional
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].content: string
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].created_at: any
@@ -1743,13 +1769,22 @@ GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_mess
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].from_label: string minLength=1
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].id: string minLength=1
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].note: string optional
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].recipients: array optional
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].recipients[]: string minLength=1
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.branch: string optional
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.outcome: enum "blocked"|"completed"|"failed"|"interrupted"|"stopped"
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.reason: string optional
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.status: enum "done"|"failed"|"idle"|"interrupted"|"queued"|"stopped"|"waiting_on_you"|"working"
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.step_count: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.step_index: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report: object closed optional
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].summary: string minLength=1
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].target_label: string minLength=1
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].to: string minLength=1
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[]: object closed
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.session_id: string minLength=1
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.threads: array
-GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.threads[]: shape 993be2cd
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.threads[]: shape 74a27514
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data: object closed
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.details: any optional
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.msg: string
@@ -2022,6 +2057,15 @@ GET /api/v1/worktrees response 200.data.items[].branch: string minLength=1 optio
 GET /api/v1/worktrees response 200.data.items[].name: string minLength=1
 GET /api/v1/worktrees response 200.data.items[].origin: enum "external"|"product"
 GET /api/v1/worktrees response 200.data.items[].path: string minLength=1
+GET /api/v1/worktrees response 200.data.items[].project.archived: boolean
+GET /api/v1/worktrees response 200.data.items[].project.deleted: boolean
+GET /api/v1/worktrees response 200.data.items[].project.id: string minLength=1
+GET /api/v1/worktrees response 200.data.items[].project.name: string
+GET /api/v1/worktrees response 200.data.items[].project.state: enum "attention"|"in_use"|"kept"|"preparing"|"removing"|"spare"
+GET /api/v1/worktrees response 200.data.items[].project.thread_id: string minLength=1 optional
+GET /api/v1/worktrees response 200.data.items[].project.thread_title: string optional
+GET /api/v1/worktrees response 200.data.items[].project.worktree_id: string minLength=1
+GET /api/v1/worktrees response 200.data.items[].project: object closed optional
 GET /api/v1/worktrees response 200.data.items[].repo_root: string minLength=1
 GET /api/v1/worktrees response 200.data.items[].sessions: array
 GET /api/v1/worktrees response 200.data.items[].sessions[].archived: boolean
@@ -2084,9 +2128,20 @@ PATCH /api/v1/hosts/{id}/proxy/{*} response 200: any
 PATCH /api/v1/hosts/{id}/proxy/{*}: operation
 PATCH /api/v1/hosts/{id}/proxy: operation
 PATCH /api/v1/projects/{project_id} param path:project_id: string minLength=1
+PATCH /api/v1/projects/{project_id} request.archived: boolean optional
+PATCH /api/v1/projects/{project_id} request.color: anyOf optional
+PATCH /api/v1/projects/{project_id} request.color<#0>: enum "blue"|"green"|"grey"|"indigo"|"pink"|"rose"|"teal"|"violet"
+PATCH /api/v1/projects/{project_id} request.color<#1>: null
+PATCH /api/v1/projects/{project_id} request.continue_after_limit_reset: boolean optional
+PATCH /api/v1/projects/{project_id} request.coordinator_model: anyOf optional
+PATCH /api/v1/projects/{project_id} request.coordinator_model<#0>: string
+PATCH /api/v1/projects/{project_id} request.coordinator_model<#1>: null
 PATCH /api/v1/projects/{project_id} request.coordinator_session_id: anyOf optional
 PATCH /api/v1/projects/{project_id} request.coordinator_session_id<#0>: string
 PATCH /api/v1/projects/{project_id} request.coordinator_session_id<#1>: null
+PATCH /api/v1/projects/{project_id} request.coordinator_thinking: anyOf optional
+PATCH /api/v1/projects/{project_id} request.coordinator_thinking<#0>: string
+PATCH /api/v1/projects/{project_id} request.coordinator_thinking<#1>: null
 PATCH /api/v1/projects/{project_id} request.default_thread_model: anyOf optional
 PATCH /api/v1/projects/{project_id} request.default_thread_model<#0>: string
 PATCH /api/v1/projects/{project_id} request.default_thread_model<#1>: null
@@ -2094,18 +2149,31 @@ PATCH /api/v1/projects/{project_id} request.default_thread_thinking: anyOf optio
 PATCH /api/v1/projects/{project_id} request.default_thread_thinking<#0>: string
 PATCH /api/v1/projects/{project_id} request.default_thread_thinking<#1>: null
 PATCH /api/v1/projects/{project_id} request.description: string maxLength=2000 optional
+PATCH /api/v1/projects/{project_id} request.icon: anyOf optional
+PATCH /api/v1/projects/{project_id} request.icon<#0>: string pattern="^[a-z0-9-]{1,40}$"
+PATCH /api/v1/projects/{project_id} request.icon<#1>: null
 PATCH /api/v1/projects/{project_id} request.max_concurrent_threads: anyOf optional
 PATCH /api/v1/projects/{project_id} request.max_concurrent_threads<#0>: integer minimum=1 maximum=20
 PATCH /api/v1/projects/{project_id} request.max_concurrent_threads<#1>: null
 PATCH /api/v1/projects/{project_id} request.name: string minLength=1 maxLength=160 optional
+PATCH /api/v1/projects/{project_id} request.notifications.coordinator: boolean
+PATCH /api/v1/projects/{project_id} request.notifications.enabled: boolean
+PATCH /api/v1/projects/{project_id} request.notifications.threads: enum "needs_you"|"needs_you_or_finished"|"never"
+PATCH /api/v1/projects/{project_id} request.notifications: object optional
 PATCH /api/v1/projects/{project_id} request.workspace_id: anyOf optional
 PATCH /api/v1/projects/{project_id} request.workspace_id<#0>: string
 PATCH /api/v1/projects/{project_id} request.workspace_id<#1>: null
 PATCH /api/v1/projects/{project_id} request.workspace_path: string minLength=1 optional
+PATCH /api/v1/projects/{project_id} request.worktree.dir: string minLength=1 optional
+PATCH /api/v1/projects/{project_id} request.worktree.max_spares: integer minimum=0 maximum=20 optional
+PATCH /api/v1/projects/{project_id} request.worktree.mode: enum "always"|"coordinator"|"never" optional
+PATCH /api/v1/projects/{project_id} request.worktree.reuse: boolean optional
+PATCH /api/v1/projects/{project_id} request.worktree.spare_ttl_days: integer minimum=1 maximum=90 optional
+PATCH /api/v1/projects/{project_id} request.worktree: object optional
 PATCH /api/v1/projects/{project_id} request: object
 PATCH /api/v1/projects/{project_id} response 200: oneOf
 PATCH /api/v1/projects/{project_id} response 200<code=0>.code: enum 0
-PATCH /api/v1/projects/{project_id} response 200<code=0>.data: shape 82d85ba8
+PATCH /api/v1/projects/{project_id} response 200<code=0>.data: shape 43ed8dae
 PATCH /api/v1/projects/{project_id} response 200<code=0>.details: any optional
 PATCH /api/v1/projects/{project_id} response 200<code=0>.msg: string
 PATCH /api/v1/projects/{project_id} response 200<code=0>.request_id: string
@@ -2124,15 +2192,23 @@ PATCH /api/v1/remote-control/devices/{id} response 200<code=50001>: shape c8fef5
 PATCH /api/v1/remote-control/devices/{id}: operation
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} param path:session_id: string minLength=1
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} param path:thread_id: string minLength=1
-PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.action: enum "stop" optional
+PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.action: enum "retry"|"stop" optional
+PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.browser: anyOf optional
+PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.browser<#0>.activity: string optional
+PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.browser<#0>.browser_id: string minLength=1
+PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.browser<#0>.control: enum "thread"|"user"
+PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.browser<#0>.url: string optional
+PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.browser<#0>: object
+PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.browser<#1>: null
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.disallowed_tools: array optional
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.disallowed_tools[]: string minLength=1
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.mark_done: boolean optional
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.model: string minLength=1 optional
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.read_only: boolean optional
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.reason: string optional
+PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.role: string minLength=1 optional
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.role_prompt: string optional
-PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.status: enum "done"|"idle"|"waiting_on_you"|"working" optional
+PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.status: enum "done"|"failed"|"idle"|"interrupted"|"queued"|"stopped"|"waiting_on_you"|"working" optional
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.status_note: anyOf optional
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.status_note<#0>: string
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.status_note<#1>: null
@@ -2141,7 +2217,7 @@ PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.title: string mi
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request: object
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200: oneOf
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.code: enum 0
-PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.data: shape 993be2cd
+PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.data: shape 74a27514
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.details: any optional
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.msg: string
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.request_id: string
@@ -3368,10 +3444,13 @@ POST /api/v1/plugins{reload} response 200: oneOf
 POST /api/v1/plugins{reload} response 200<code=0>: shape 9526339b
 POST /api/v1/plugins{reload} response 200<code=40001>: shape a642160a
 POST /api/v1/plugins{reload}: operation
+POST /api/v1/projects request.coordinator_model: string minLength=1 optional
+POST /api/v1/projects request.coordinator_thinking: string minLength=1 optional
 POST /api/v1/projects request.default_thread_model: string minLength=1 optional
 POST /api/v1/projects request.default_thread_thinking: string minLength=1 optional
 POST /api/v1/projects request.description: string maxLength=2000 optional
 POST /api/v1/projects request.instructions: string optional
+POST /api/v1/projects request.locale: string minLength=1 optional
 POST /api/v1/projects request.max_concurrent_threads: integer minimum=1 maximum=20 optional
 POST /api/v1/projects request.name: string minLength=1 maxLength=160
 POST /api/v1/projects request.workspace_id: string minLength=1 optional
@@ -3379,21 +3458,28 @@ POST /api/v1/projects request.workspace_path: string minLength=1 optional
 POST /api/v1/projects request: object
 POST /api/v1/projects response 200: oneOf
 POST /api/v1/projects response 200<code=0>.code: enum 0
+POST /api/v1/projects response 200<code=0>.data.archived_at: any optional
 POST /api/v1/projects response 200<code=0>.data.authorized_paths: array optional
 POST /api/v1/projects response 200<code=0>.data.authorized_paths[]: string
+POST /api/v1/projects response 200<code=0>.data.color: enum "blue"|"green"|"grey"|"indigo"|"pink"|"rose"|"teal"|"violet" optional
+POST /api/v1/projects response 200<code=0>.data.continue_after_limit_reset: boolean optional
+POST /api/v1/projects response 200<code=0>.data.coordinator_model: string optional
 POST /api/v1/projects response 200<code=0>.data.coordinator_session_id: string optional
+POST /api/v1/projects response 200<code=0>.data.coordinator_thinking: string optional
 POST /api/v1/projects response 200<code=0>.data.created_at: any
 POST /api/v1/projects response 200<code=0>.data.default_thread_model: string optional
 POST /api/v1/projects response 200<code=0>.data.default_thread_thinking: string optional
 POST /api/v1/projects response 200<code=0>.data.description: string
 POST /api/v1/projects response 200<code=0>.data.files: array
-POST /api/v1/projects response 200<code=0>.data.files[]: shape 56789c60
+POST /api/v1/projects response 200<code=0>.data.files[]: shape b5a1ed53
+POST /api/v1/projects response 200<code=0>.data.icon: string pattern="^[a-z0-9-]{1,40}$" optional
 POST /api/v1/projects response 200<code=0>.data.id: string minLength=1
 POST /api/v1/projects response 200<code=0>.data.instructions: string
 POST /api/v1/projects response 200<code=0>.data.max_concurrent_threads: integer maximum=9007199254740991 exclusiveMinimum=true optional
 POST /api/v1/projects response 200<code=0>.data.memory: array
 POST /api/v1/projects response 200<code=0>.data.memory[]: shape 6d8e347e
 POST /api/v1/projects response 200<code=0>.data.name: string minLength=1
+POST /api/v1/projects response 200<code=0>.data.notifications: shape 9c186737 optional
 POST /api/v1/projects response 200<code=0>.data.outputs: array
 POST /api/v1/projects response 200<code=0>.data.outputs[].id: string minLength=1
 POST /api/v1/projects response 200<code=0>.data.outputs[].mime_type: string optional
@@ -3409,10 +3495,12 @@ POST /api/v1/projects response 200<code=0>.data.paths.roles_dir: string minLengt
 POST /api/v1/projects response 200<code=0>.data.paths.root_dir: string minLength=1
 POST /api/v1/projects response 200<code=0>.data.paths: object closed
 POST /api/v1/projects response 200<code=0>.data.roles: array
-POST /api/v1/projects response 200<code=0>.data.roles[]: shape 302d19bc
+POST /api/v1/projects response 200<code=0>.data.roles[]: shape 3183558f
+POST /api/v1/projects response 200<code=0>.data.thread_counts: shape 342a0747 optional
 POST /api/v1/projects response 200<code=0>.data.updated_at: any
 POST /api/v1/projects response 200<code=0>.data.workspace_id: string minLength=1 optional
 POST /api/v1/projects response 200<code=0>.data.workspace_path: string optional
+POST /api/v1/projects response 200<code=0>.data.worktree: shape 5f50ac0f optional
 POST /api/v1/projects response 200<code=0>.data: object closed
 POST /api/v1/projects response 200<code=0>.details: any optional
 POST /api/v1/projects response 200<code=0>.msg: string
@@ -3442,7 +3530,7 @@ POST /api/v1/projects/{project_id}/access/grant request.path: string minLength=1
 POST /api/v1/projects/{project_id}/access/grant request: object
 POST /api/v1/projects/{project_id}/access/grant response 200: oneOf
 POST /api/v1/projects/{project_id}/access/grant response 200<code=0>.code: enum 0
-POST /api/v1/projects/{project_id}/access/grant response 200<code=0>.data: shape 82d85ba8
+POST /api/v1/projects/{project_id}/access/grant response 200<code=0>.data: shape 43ed8dae
 POST /api/v1/projects/{project_id}/access/grant response 200<code=0>.details: any optional
 POST /api/v1/projects/{project_id}/access/grant response 200<code=0>.msg: string
 POST /api/v1/projects/{project_id}/access/grant response 200<code=0>.request_id: string
@@ -3453,7 +3541,7 @@ POST /api/v1/projects/{project_id}/access/grant: operation
 POST /api/v1/projects/{project_id}/files param path:project_id: string minLength=1
 POST /api/v1/projects/{project_id}/files response 200: oneOf
 POST /api/v1/projects/{project_id}/files response 200<code=0>.code: enum 0
-POST /api/v1/projects/{project_id}/files response 200<code=0>.data: shape 56789c60
+POST /api/v1/projects/{project_id}/files response 200<code=0>.data: shape b5a1ed53
 POST /api/v1/projects/{project_id}/files response 200<code=0>.details: any optional
 POST /api/v1/projects/{project_id}/files response 200<code=0>.msg: string
 POST /api/v1/projects/{project_id}/files response 200<code=0>.request_id: string
@@ -3470,7 +3558,7 @@ POST /api/v1/projects/{project_id}/sessions request.workspace_root: string minLe
 POST /api/v1/projects/{project_id}/sessions request: object
 POST /api/v1/projects/{project_id}/sessions response 200: oneOf
 POST /api/v1/projects/{project_id}/sessions response 200<code=0>.code: enum 0
-POST /api/v1/projects/{project_id}/sessions response 200<code=0>.data.project: shape 82d85ba8
+POST /api/v1/projects/{project_id}/sessions response 200<code=0>.data.project: shape 43ed8dae
 POST /api/v1/projects/{project_id}/sessions response 200<code=0>.data.session: shape c2e449e0
 POST /api/v1/projects/{project_id}/sessions response 200<code=0>.data: object closed
 POST /api/v1/projects/{project_id}/sessions response 200<code=0>.details: any optional
@@ -3487,7 +3575,7 @@ POST /api/v1/projects/{project_id}/sessions{attach} request.set_as_primary: bool
 POST /api/v1/projects/{project_id}/sessions{attach} request: object
 POST /api/v1/projects/{project_id}/sessions{attach} response 200: oneOf
 POST /api/v1/projects/{project_id}/sessions{attach} response 200<code=0>.code: enum 0
-POST /api/v1/projects/{project_id}/sessions{attach} response 200<code=0>.data.project: shape 82d85ba8
+POST /api/v1/projects/{project_id}/sessions{attach} response 200<code=0>.data.project: shape 43ed8dae
 POST /api/v1/projects/{project_id}/sessions{attach} response 200<code=0>.data.session: shape c2e449e0
 POST /api/v1/projects/{project_id}/sessions{attach} response 200<code=0>.data: object closed
 POST /api/v1/projects/{project_id}/sessions{attach} response 200<code=0>.details: any optional
@@ -4180,19 +4268,23 @@ POST /api/v1/sessions/{session_id}/steer response 200<code=41307>: shape 85fd33f
 POST /api/v1/sessions/{session_id}/steer: operation
 POST /api/v1/sessions/{session_id}/threads param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}/threads request.auto_start: boolean optional
+POST /api/v1/sessions/{session_id}/threads request.base: string minLength=1 optional
+POST /api/v1/sessions/{session_id}/threads request.branch: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/threads request.brief: string minLength=1
 POST /api/v1/sessions/{session_id}/threads request.disallowed_tools: array optional
 POST /api/v1/sessions/{session_id}/threads request.disallowed_tools[]: string minLength=1
+POST /api/v1/sessions/{session_id}/threads request.include_uncommitted: boolean optional
 POST /api/v1/sessions/{session_id}/threads request.model: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/threads request.read_only: boolean optional
 POST /api/v1/sessions/{session_id}/threads request.role: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/threads request.role_prompt: string optional
 POST /api/v1/sessions/{session_id}/threads request.thinking: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/threads request.title: string minLength=1 maxLength=120
+POST /api/v1/sessions/{session_id}/threads request.worktree: boolean optional
 POST /api/v1/sessions/{session_id}/threads request: object
 POST /api/v1/sessions/{session_id}/threads response 200: oneOf
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.code: enum 0
-POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data: shape 993be2cd
+POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data: shape 74a27514
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.details: any optional
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.msg: string
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.request_id: string
@@ -4352,12 +4444,14 @@ POST /api/v1/sessions/{session_id}/{tail} request<#7>.max_total_matches: integer
 POST /api/v1/sessions/{session_id}/{tail} request<#7>.pattern: string minLength=1
 POST /api/v1/sessions/{session_id}/{tail} request<#7>.regex: boolean default=false optional
 POST /api/v1/sessions/{session_id}/{tail} request<#7>: object
+POST /api/v1/sessions/{session_id}/{tail} request<#8>.agent_id: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/{tail} request<#8>.include_pull_request: boolean optional
 POST /api/v1/sessions/{session_id}/{tail} request<#8>.include_untracked: boolean optional
 POST /api/v1/sessions/{session_id}/{tail} request<#8>.paths: array optional
 POST /api/v1/sessions/{session_id}/{tail} request<#8>.paths[]: string minLength=1
 POST /api/v1/sessions/{session_id}/{tail} request<#8>.root: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/{tail} request<#8>: object
+POST /api/v1/sessions/{session_id}/{tail} request<#9>.agent_id: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/{tail} request<#9>.path: string minLength=1
 POST /api/v1/sessions/{session_id}/{tail} request<#9>.root: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/{tail} request<#9>: object
@@ -5348,10 +5442,13 @@ PUT /api/v1/projects/{project_id}/memory/{file} response 200<code=40424>: shape 
 PUT /api/v1/projects/{project_id}/memory/{file}: operation
 PUT /api/v1/projects/{project_id}/roles/{role} param path:project_id: string minLength=1
 PUT /api/v1/projects/{project_id}/roles/{role} param path:role: string minLength=1
+PUT /api/v1/projects/{project_id}/roles/{role} request.color: enum "blue"|"green"|"grey"|"indigo"|"pink"|"rose"|"teal"|"violet" optional
 PUT /api/v1/projects/{project_id}/roles/{role} request.description: string minLength=1 optional
 PUT /api/v1/projects/{project_id}/roles/{role} request.disallowed_tools: array optional
 PUT /api/v1/projects/{project_id}/roles/{role} request.disallowed_tools[]: string minLength=1
+PUT /api/v1/projects/{project_id}/roles/{role} request.icon: string pattern="^[a-z0-9-]{1,40}$" optional
 PUT /api/v1/projects/{project_id}/roles/{role} request.model: string minLength=1 optional
+PUT /api/v1/projects/{project_id}/roles/{role} request.name: string minLength=1 maxLength=60 optional
 PUT /api/v1/projects/{project_id}/roles/{role} request.prompt: string minLength=1 optional
 PUT /api/v1/projects/{project_id}/roles/{role} request.raw: string minLength=1 optional
 PUT /api/v1/projects/{project_id}/roles/{role} request.thinking: string minLength=1 optional
@@ -5361,7 +5458,7 @@ PUT /api/v1/projects/{project_id}/roles/{role} request.when_to_use: string optio
 PUT /api/v1/projects/{project_id}/roles/{role} request: object
 PUT /api/v1/projects/{project_id}/roles/{role} response 200: oneOf
 PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.code: enum 0
-PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data: shape 302d19bc
+PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data: shape 3183558f
 PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.details: any optional
 PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.msg: string
 PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.request_id: string
@@ -5823,6 +5920,15 @@ ws server message item.item<user_message>.origin<#7>.from_label: string
 ws server message item.item<user_message>.origin<#7>.kind: const "project_message"
 ws server message item.item<user_message>.origin<#7>.message_id: string
 ws server message item.item<user_message>.origin<#7>.note: string optional
+ws server message item.item<user_message>.origin<#7>.recipients: array optional
+ws server message item.item<user_message>.origin<#7>.recipients[]: string minLength=1
+ws server message item.item<user_message>.origin<#7>.report.branch: string optional
+ws server message item.item<user_message>.origin<#7>.report.outcome: enum "blocked"|"completed"|"failed"|"interrupted"|"stopped"
+ws server message item.item<user_message>.origin<#7>.report.reason: string optional
+ws server message item.item<user_message>.origin<#7>.report.status: enum "done"|"failed"|"idle"|"interrupted"|"queued"|"stopped"|"waiting_on_you"|"working"
+ws server message item.item<user_message>.origin<#7>.report.step_count: integer minimum=0 maximum=9007199254740991 optional
+ws server message item.item<user_message>.origin<#7>.report.step_index: integer minimum=0 maximum=9007199254740991 optional
+ws server message item.item<user_message>.origin<#7>.report: object optional
 ws server message item.item<user_message>.origin<#7>.summary: string
 ws server message item.item<user_message>.origin<#7>: object
 ws server message item.item<user_message>.origin<#8>.kind: const "system"
@@ -6100,7 +6206,7 @@ ws server message session_event<invalidated>.kind: enum "models"|"plugins"
 ws server message session_event<invalidated>.type: const "invalidated"
 ws server message session_event<invalidated>: object
 ws server message session_event<project.updated>.areas: array
-ws server message session_event<project.updated>.areas[]: enum "created"|"deleted"|"files"|"instructions"|"memory"|"meta"|"outputs"|"roles"
+ws server message session_event<project.updated>.areas[]: enum "created"|"deleted"|"files"|"instructions"|"memory"|"meta"|"outputs"|"roles"|"scripts"|"threads"|"usage"|"worktrees"
 ws server message session_event<project.updated>.event_created_at: string
 ws server message session_event<project.updated>.project_id: string minLength=1
 ws server message session_event<project.updated>.type: const "project.updated"
@@ -6526,6 +6632,15 @@ ws server message turns.turns[].items[]<user_message>.origin<#7>.from_label: str
 ws server message turns.turns[].items[]<user_message>.origin<#7>.kind: const "project_message"
 ws server message turns.turns[].items[]<user_message>.origin<#7>.message_id: string
 ws server message turns.turns[].items[]<user_message>.origin<#7>.note: string optional
+ws server message turns.turns[].items[]<user_message>.origin<#7>.recipients: array optional
+ws server message turns.turns[].items[]<user_message>.origin<#7>.recipients[]: string minLength=1
+ws server message turns.turns[].items[]<user_message>.origin<#7>.report.branch: string optional
+ws server message turns.turns[].items[]<user_message>.origin<#7>.report.outcome: enum "blocked"|"completed"|"failed"|"interrupted"|"stopped"
+ws server message turns.turns[].items[]<user_message>.origin<#7>.report.reason: string optional
+ws server message turns.turns[].items[]<user_message>.origin<#7>.report.status: enum "done"|"failed"|"idle"|"interrupted"|"queued"|"stopped"|"waiting_on_you"|"working"
+ws server message turns.turns[].items[]<user_message>.origin<#7>.report.step_count: integer minimum=0 maximum=9007199254740991 optional
+ws server message turns.turns[].items[]<user_message>.origin<#7>.report.step_index: integer minimum=0 maximum=9007199254740991 optional
+ws server message turns.turns[].items[]<user_message>.origin<#7>.report: object optional
 ws server message turns.turns[].items[]<user_message>.origin<#7>.summary: string
 ws server message turns.turns[].items[]<user_message>.origin<#7>: object
 ws server message turns.turns[].items[]<user_message>.origin<#8>.kind: const "system"
@@ -6724,19 +6839,22 @@ shape 2bda561c.data: enum null nullable
 shape 2bda561c.details: any optional
 shape 2bda561c.msg: string
 shape 2bda561c.request_id: string
-shape 302d19bc.description: string
-shape 302d19bc.disallowed_tools: array optional
-shape 302d19bc.disallowed_tools[]: string
-shape 302d19bc.file: string minLength=1
-shape 302d19bc.model: string optional
-shape 302d19bc.name: string minLength=1
-shape 302d19bc.prompt: string
-shape 302d19bc.raw: string
-shape 302d19bc.thinking: string optional
-shape 302d19bc.tools: array optional
-shape 302d19bc.tools[]: string
-shape 302d19bc.updated_at: any
-shape 302d19bc.when_to_use: string optional
+shape 3183558f.color: enum "blue"|"green"|"grey"|"indigo"|"pink"|"rose"|"teal"|"violet" optional
+shape 3183558f.description: string
+shape 3183558f.disallowed_tools: array optional
+shape 3183558f.disallowed_tools[]: string
+shape 3183558f.file: string minLength=1
+shape 3183558f.icon: string pattern="^[a-z0-9-]{1,40}$" optional
+shape 3183558f.id: string minLength=1
+shape 3183558f.model: string optional
+shape 3183558f.name: string minLength=1
+shape 3183558f.prompt: string
+shape 3183558f.raw: string
+shape 3183558f.thinking: string optional
+shape 3183558f.tools: array optional
+shape 3183558f.tools[]: string
+shape 3183558f.updated_at: any
+shape 3183558f.when_to_use: string optional
 shape 334778dd.content: array
 shape 334778dd.content[]: oneOf
 shape 334778dd.content[]<file>: shape 89bafe20
@@ -6754,6 +6872,12 @@ shape 334778dd.metadata{*}: any optional
 shape 334778dd.prompt_id: string minLength=1
 shape 334778dd.status: enum "blocked"|"failed"|"queued"|"running"
 shape 334778dd.user_message_id: string minLength=1
+shape 342a0747.done: integer minimum=0 maximum=9007199254740991
+shape 342a0747.failed: integer minimum=0 maximum=9007199254740991
+shape 342a0747.idle: integer minimum=0 maximum=9007199254740991
+shape 342a0747.queued: integer minimum=0 maximum=9007199254740991
+shape 342a0747.waiting_on_you: integer minimum=0 maximum=9007199254740991
+shape 342a0747.working: integer minimum=0 maximum=9007199254740991
 shape 3941565c.ended_at: string optional
 shape 3941565c.finish_reason: string optional
 shape 3941565c.index: integer maximum=9007199254740991 exclusiveMinimum=0
@@ -6783,6 +6907,10 @@ shape 40b360cd.status: enum "failed"|"local"|"ready"|"running"|"stopped"
 shape 40b360cd.steps: array
 shape 40b360cd.steps[]: shape effe1903
 shape 40b360cd.stopped_step: enum "changes"|"create"|"fetch"|"include"|"prune" optional
+shape 40d70560.activity: string optional
+shape 40d70560.browser_id: string minLength=1
+shape 40d70560.control: enum "thread"|"user"
+shape 40d70560.url: string optional
 shape 4235e1c4.message: string
 shape 4235e1c4.name: string
 shape 4235e1c4.status_code: integer minimum=-9007199254740991 maximum=9007199254740991 optional
@@ -6796,6 +6924,30 @@ shape 43a7e66e.id: string
 shape 43a7e66e.order: number optional
 shape 43a7e66e.title: string
 shape 43a7e66e.url: string optional
+shape 43ed8dae.archived_at: any optional
+shape 43ed8dae.authorized_paths: array optional
+shape 43ed8dae.authorized_paths[]: string
+shape 43ed8dae.color: enum "blue"|"green"|"grey"|"indigo"|"pink"|"rose"|"teal"|"violet" optional
+shape 43ed8dae.continue_after_limit_reset: boolean optional
+shape 43ed8dae.coordinator_model: string optional
+shape 43ed8dae.coordinator_session_id: string optional
+shape 43ed8dae.coordinator_thinking: string optional
+shape 43ed8dae.created_at: any
+shape 43ed8dae.default_thread_model: string optional
+shape 43ed8dae.default_thread_thinking: string optional
+shape 43ed8dae.description: string
+shape 43ed8dae.files: array
+shape 43ed8dae.files[]: shape b5a1ed53
+shape 43ed8dae.icon: string pattern="^[a-z0-9-]{1,40}$" optional
+shape 43ed8dae.id: string minLength=1
+shape 43ed8dae.max_concurrent_threads: integer maximum=9007199254740991 exclusiveMinimum=true optional
+shape 43ed8dae.name: string minLength=1
+shape 43ed8dae.notifications: shape 9c186737 optional
+shape 43ed8dae.thread_counts: shape 342a0747 optional
+shape 43ed8dae.updated_at: any
+shape 43ed8dae.workspace_id: string minLength=1 optional
+shape 43ed8dae.workspace_path: string optional
+shape 43ed8dae.worktree: shape 5f50ac0f optional
 shape 446012ca.plugin_id: string minLength=1
 shape 446012ca.server_name: string minLength=1
 shape 446012ca.source: enum "plugin"
@@ -6831,16 +6983,6 @@ shape 52034522.scopes[]: enum "commands:register"|"hooks:register"|"mentions:reg
 shape 54fae70b.id: string minLength=1 optional
 shape 54fae70b.kind: enum "url"
 shape 54fae70b.url: string minLength=1
-shape 56789c60.content: string optional
-shape 56789c60.created_at: any
-shape 56789c60.id: string minLength=1
-shape 56789c60.kind: enum "file"|"link"|"text"
-shape 56789c60.mime_type: string optional
-shape 56789c60.name: string minLength=1
-shape 56789c60.note: string optional
-shape 56789c60.path: string
-shape 56789c60.size: integer minimum=0 maximum=9007199254740991 optional
-shape 56789c60.updated_at: any
 shape 5a5da7e1.code: enum 40418
 shape 5a5da7e1.data: enum null nullable
 shape 5a5da7e1.details: any optional
@@ -6853,6 +6995,17 @@ shape 5d55ce77.is_error: boolean optional
 shape 5d55ce77.output: any
 shape 5d55ce77.tool_call_id: string minLength=1
 shape 5d55ce77.type: enum "tool_result"
+shape 5e28b27b.at: any
+shape 5e28b27b.by: enum "app"|"coordinator"|"user" optional
+shape 5e28b27b.outcome: enum "blocked"|"completed"|"failed"|"interrupted"|"stopped"
+shape 5e28b27b.reason: string optional
+shape 5e28b27b.step_count: integer minimum=0 maximum=9007199254740991 optional
+shape 5e28b27b.step_index: integer minimum=0 maximum=9007199254740991 optional
+shape 5f50ac0f.dir: string minLength=1 optional
+shape 5f50ac0f.max_spares: integer minimum=0 maximum=20
+shape 5f50ac0f.mode: enum "always"|"coordinator"|"never"
+shape 5f50ac0f.reuse: boolean
+shape 5f50ac0f.spare_ttl_days: integer minimum=1 maximum=90
 shape 62230501.id: string
 shape 62230501.title: string
 shape 62230501.url: string
@@ -6915,6 +7068,51 @@ shape 73b4450c.data: enum null nullable
 shape 73b4450c.details: any optional
 shape 73b4450c.msg: string
 shape 73b4450c.request_id: string
+shape 74a27514.brief: string
+shape 74a27514.browser: shape 40d70560 optional
+shape 74a27514.created_at: any
+shape 74a27514.disallowed_tools: array optional
+shape 74a27514.disallowed_tools[]: string
+shape 74a27514.id: string minLength=1
+shape 74a27514.last_summary: string optional
+shape 74a27514.last_turn: shape 5e28b27b optional
+shape 74a27514.model: string optional
+shape 74a27514.read_only: boolean optional
+shape 74a27514.read_only_violation.at: any
+shape 74a27514.read_only_violation.files: array
+shape 74a27514.read_only_violation.files[]: string
+shape 74a27514.read_only_violation: object closed optional
+shape 74a27514.role: string optional
+shape 74a27514.role_name: string optional
+shape 74a27514.role_prompt: string optional
+shape 74a27514.status: enum "done"|"failed"|"idle"|"interrupted"|"queued"|"stopped"|"waiting_on_you"|"working"
+shape 74a27514.status_note: string optional
+shape 74a27514.thinking: string optional
+shape 74a27514.title: string minLength=1
+shape 74a27514.turn_progress: array optional
+shape 74a27514.turn_progress[].content: string minLength=1
+shape 74a27514.turn_progress[].status: enum "completed"|"in_progress"|"pending"
+shape 74a27514.turn_progress[]: object closed
+shape 74a27514.updated_at: any
+shape 74a27514.usage: shape d9a78454 optional
+shape 74a27514.wait_reason: oneOf optional
+shape 74a27514.wait_reason<#0>.kind: enum "slot"
+shape 74a27514.wait_reason<#0>: object closed
+shape 74a27514.wait_reason<#1>.kind: enum "disk"
+shape 74a27514.wait_reason<#1>.needed_bytes: integer minimum=0 maximum=9007199254740991 optional
+shape 74a27514.wait_reason<#1>: object closed
+shape 74a27514.wait_reason<#2>.kind: enum "usage_limit"
+shape 74a27514.wait_reason<#2>.resume_at: any optional
+shape 74a27514.wait_reason<#2>: object closed
+shape 74a27514.wait_reason<#3>.kind: enum "worktree"
+shape 74a27514.wait_reason<#3>.step: enum "creating"|"setup"
+shape 74a27514.wait_reason<#3>: object closed
+shape 74a27514.workspace: oneOf optional
+shape 74a27514.workspace<#0>.kind: enum "main"
+shape 74a27514.workspace<#0>.path: string minLength=1
+shape 74a27514.workspace<#0>: object closed
+shape 74a27514.workspace<#1>: shape de2962f9
+shape 74a27514.wrap_up: shape a45f4eea optional
 shape 76b31cc5.code: enum 40412
 shape 76b31cc5.data: enum null nullable
 shape 76b31cc5.details: any optional
@@ -6949,21 +7147,6 @@ shape 7f82b9f5.source<#4>.kind: enum "path"
 shape 7f82b9f5.source<#4>.path: string minLength=1
 shape 7f82b9f5.source<#4>: object
 shape 7f82b9f5.type: enum "image"
-shape 82d85ba8.authorized_paths: array optional
-shape 82d85ba8.authorized_paths[]: string
-shape 82d85ba8.coordinator_session_id: string optional
-shape 82d85ba8.created_at: any
-shape 82d85ba8.default_thread_model: string optional
-shape 82d85ba8.default_thread_thinking: string optional
-shape 82d85ba8.description: string
-shape 82d85ba8.files: array
-shape 82d85ba8.files[]: shape 56789c60
-shape 82d85ba8.id: string minLength=1
-shape 82d85ba8.max_concurrent_threads: integer maximum=9007199254740991 exclusiveMinimum=true optional
-shape 82d85ba8.name: string minLength=1
-shape 82d85ba8.updated_at: any
-shape 82d85ba8.workspace_id: string minLength=1 optional
-shape 82d85ba8.workspace_path: string optional
 shape 835243b5.icon: string optional
 shape 835243b5.id: string
 shape 835243b5.title: string
@@ -7030,31 +7213,14 @@ shape 9526339b.data: object closed
 shape 9526339b.details: any optional
 shape 9526339b.msg: string
 shape 9526339b.request_id: string
-shape 993be2cd.brief: string
-shape 993be2cd.created_at: any
-shape 993be2cd.disallowed_tools: array optional
-shape 993be2cd.disallowed_tools[]: string
-shape 993be2cd.id: string minLength=1
-shape 993be2cd.last_summary: string optional
-shape 993be2cd.model: string optional
-shape 993be2cd.read_only: boolean optional
-shape 993be2cd.role: string optional
-shape 993be2cd.role_prompt: string optional
-shape 993be2cd.status: enum "done"|"idle"|"waiting_on_you"|"working"
-shape 993be2cd.status_note: string optional
-shape 993be2cd.thinking: string optional
-shape 993be2cd.title: string minLength=1
-shape 993be2cd.turn_progress: array optional
-shape 993be2cd.turn_progress[].content: string minLength=1
-shape 993be2cd.turn_progress[].status: enum "completed"|"in_progress"|"pending"
-shape 993be2cd.turn_progress[]: object closed
-shape 993be2cd.updated_at: any
-shape 993be2cd.wrap_up: shape a45f4eea optional
 shape 9bd41b04.code: enum 40936
 shape 9bd41b04.data: enum null nullable
 shape 9bd41b04.details: any optional
 shape 9bd41b04.msg: string
 shape 9bd41b04.request_id: string
+shape 9c186737.coordinator: boolean
+shape 9c186737.enabled: boolean
+shape 9c186737.threads: enum "needs_you"|"needs_you_or_finished"|"never"
 shape 9d70335c.code: enum 40930
 shape 9d70335c.data: enum null nullable
 shape 9d70335c.details: any optional
@@ -7183,6 +7349,18 @@ shape b2ce4116.data: enum null nullable
 shape b2ce4116.details: any optional
 shape b2ce4116.msg: string
 shape b2ce4116.request_id: string
+shape b5a1ed53.child_count: integer minimum=0 maximum=9007199254740991 optional
+shape b5a1ed53.content: string optional
+shape b5a1ed53.created_at: any
+shape b5a1ed53.id: string minLength=1
+shape b5a1ed53.kind: enum "file"|"folder"|"link"|"text"
+shape b5a1ed53.mime_type: string optional
+shape b5a1ed53.missing: boolean optional
+shape b5a1ed53.name: string minLength=1
+shape b5a1ed53.note: string optional
+shape b5a1ed53.path: string
+shape b5a1ed53.size: integer minimum=0 maximum=9007199254740991 optional
+shape b5a1ed53.updated_at: any
 shape b5b46253.default: anyOf optional
 shape b5b46253.default<#0>: string
 shape b5b46253.default<#1>: number
@@ -7338,6 +7516,19 @@ shape d86bb85a.match_positions[]: integer minimum=0 maximum=9007199254740991
 shape d86bb85a.name: string
 shape d86bb85a.path: string
 shape d86bb85a.score: number minimum=0 maximum=1
+shape d9a78454.cache_creation: number minimum=0
+shape d9a78454.cache_read: number minimum=0
+shape d9a78454.input: number minimum=0
+shape d9a78454.output: number minimum=0
+shape d9a78454.turns: integer minimum=0 maximum=9007199254740991
+shape d9a78454.updated_at: any
+shape de2962f9.base_commit: string
+shape de2962f9.base_ref: string
+shape de2962f9.branch: string minLength=1 optional
+shape de2962f9.kind: enum "worktree"
+shape de2962f9.link: enum "attached"|"missing"|"released"
+shape de2962f9.path: string minLength=1
+shape de2962f9.worktree_id: string minLength=1
 shape e27efb54.code: enum 40424
 shape e27efb54.data: enum null nullable
 shape e27efb54.details: any optional

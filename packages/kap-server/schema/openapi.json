@@ -4046,13 +4046,26 @@
       "GetProjectsResponseProject": {
         "additionalProperties": false,
         "properties": {
+          "archived_at": {},
           "authorized_paths": {
             "items": {
               "type": "string"
             },
             "type": "array"
           },
+          "color": {
+            "$ref": "#/components/schemas/PatchProjectsRequestColor"
+          },
+          "continue_after_limit_reset": {
+            "type": "boolean"
+          },
+          "coordinator_model": {
+            "type": "string"
+          },
           "coordinator_session_id": {
+            "type": "string"
+          },
+          "coordinator_thinking": {
             "type": "string"
           },
           "created_at": {},
@@ -4071,6 +4084,10 @@
             },
             "type": "array"
           },
+          "icon": {
+            "pattern": "^[a-z0-9-]{1,40}$",
+            "type": "string"
+          },
           "id": {
             "minLength": 1,
             "type": "string"
@@ -4084,6 +4101,12 @@
             "minLength": 1,
             "type": "string"
           },
+          "notifications": {
+            "$ref": "#/components/schemas/GetProjectsResponseProjectNotifications"
+          },
+          "thread_counts": {
+            "$ref": "#/components/schemas/GetProjectsResponseProjectThreadCounts"
+          },
           "updated_at": {},
           "workspace_id": {
             "minLength": 1,
@@ -4091,6 +4114,9 @@
           },
           "workspace_path": {
             "type": "string"
+          },
+          "worktree": {
+            "$ref": "#/components/schemas/GetProjectsResponseProjectWorktree"
           }
         },
         "required": [
@@ -4100,6 +4126,112 @@
           "files",
           "created_at",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "GetProjectsResponseProjectNotifications": {
+        "additionalProperties": false,
+        "properties": {
+          "coordinator": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "threads": {
+            "enum": [
+              "needs_you",
+              "needs_you_or_finished",
+              "never"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "coordinator",
+          "threads"
+        ],
+        "type": "object"
+      },
+      "GetProjectsResponseProjectThreadCounts": {
+        "additionalProperties": false,
+        "properties": {
+          "done": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "failed": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "idle": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "queued": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "waiting_on_you": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "working": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "waiting_on_you",
+          "working",
+          "queued",
+          "idle",
+          "done",
+          "failed"
+        ],
+        "type": "object"
+      },
+      "GetProjectsResponseProjectWorktree": {
+        "additionalProperties": false,
+        "properties": {
+          "dir": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "max_spares": {
+            "maximum": 20,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "never",
+              "coordinator",
+              "always"
+            ],
+            "type": "string"
+          },
+          "reuse": {
+            "type": "boolean"
+          },
+          "spare_ttl_days": {
+            "maximum": 90,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mode",
+          "reuse",
+          "max_spares",
+          "spare_ttl_days"
         ],
         "type": "object"
       },
@@ -4892,11 +5024,70 @@
         ],
         "type": "object"
       },
+      "GetSessionsThreadsResponseOkPendingMessageReport": {
+        "additionalProperties": false,
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/GetSessionsThreadsResponseOkThreadLastTurnOutcome"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PatchSessionsThreadsRequestStatus"
+          },
+          "step_count": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "step_index": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "outcome"
+        ],
+        "type": "object"
+      },
       "GetSessionsThreadsResponseOkThread": {
         "additionalProperties": false,
         "properties": {
           "brief": {
             "type": "string"
+          },
+          "browser": {
+            "additionalProperties": false,
+            "properties": {
+              "activity": {
+                "type": "string"
+              },
+              "browser_id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "control": {
+                "enum": [
+                  "thread",
+                  "user"
+                ],
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "browser_id",
+              "control"
+            ],
+            "type": "object"
           },
           "created_at": {},
           "disallowed_tools": {
@@ -4912,26 +5103,75 @@
           "last_summary": {
             "type": "string"
           },
+          "last_turn": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {},
+              "by": {
+                "enum": [
+                  "user",
+                  "coordinator",
+                  "app"
+                ],
+                "type": "string"
+              },
+              "outcome": {
+                "$ref": "#/components/schemas/GetSessionsThreadsResponseOkThreadLastTurnOutcome"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "step_count": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "step_index": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "outcome",
+              "at"
+            ],
+            "type": "object"
+          },
           "model": {
             "type": "string"
           },
           "read_only": {
             "type": "boolean"
           },
+          "read_only_violation": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {},
+              "files": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "files",
+              "at"
+            ],
+            "type": "object"
+          },
           "role": {
+            "type": "string"
+          },
+          "role_name": {
             "type": "string"
           },
           "role_prompt": {
             "type": "string"
           },
           "status": {
-            "enum": [
-              "working",
-              "waiting_on_you",
-              "idle",
-              "done"
-            ],
-            "type": "string"
+            "$ref": "#/components/schemas/PatchSessionsThreadsRequestStatus"
           },
           "status_note": {
             "type": "string"
@@ -4969,6 +5209,190 @@
             "type": "array"
           },
           "updated_at": {},
+          "usage": {
+            "additionalProperties": false,
+            "properties": {
+              "cache_creation": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "cache_read": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "input": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "output": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "turns": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "updated_at": {}
+            },
+            "required": [
+              "input",
+              "output",
+              "cache_read",
+              "cache_creation",
+              "turns",
+              "updated_at"
+            ],
+            "type": "object"
+          },
+          "wait_reason": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "slot"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "disk"
+                    ],
+                    "type": "string"
+                  },
+                  "needed_bytes": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "usage_limit"
+                    ],
+                    "type": "string"
+                  },
+                  "resume_at": {}
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "worktree"
+                    ],
+                    "type": "string"
+                  },
+                  "step": {
+                    "enum": [
+                      "creating",
+                      "setup"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "step"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "workspace": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "main"
+                    ],
+                    "type": "string"
+                  },
+                  "path": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "path"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "base_commit": {
+                    "type": "string"
+                  },
+                  "base_ref": {
+                    "type": "string"
+                  },
+                  "branch": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "worktree"
+                    ],
+                    "type": "string"
+                  },
+                  "link": {
+                    "enum": [
+                      "attached",
+                      "released",
+                      "missing"
+                    ],
+                    "type": "string"
+                  },
+                  "path": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "worktree_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "worktree_id",
+                  "path",
+                  "base_ref",
+                  "base_commit",
+                  "link"
+                ],
+                "type": "object"
+              }
+            ]
+          },
           "wrap_up": {
             "additionalProperties": false,
             "properties": {
@@ -4997,6 +5421,16 @@
           "updated_at"
         ],
         "type": "object"
+      },
+      "GetSessionsThreadsResponseOkThreadLastTurnOutcome": {
+        "enum": [
+          "completed",
+          "failed",
+          "stopped",
+          "interrupted",
+          "blocked"
+        ],
+        "type": "string"
       },
       "GetSkillsParamScope": {
         "anyOf": [
@@ -5178,6 +5612,17 @@
             "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
           }
         ]
+      },
+      "GetWorktreesResponseItemProjectState": {
+        "enum": [
+          "preparing",
+          "in_use",
+          "kept",
+          "spare",
+          "attention",
+          "removing"
+        ],
+        "type": "string"
       },
       "GetWorktreesResponseItemSessions": {
         "items": {
@@ -5585,6 +6030,19 @@
           }
         ]
       },
+      "PatchProjectsRequestColor": {
+        "enum": [
+          "blue",
+          "indigo",
+          "violet",
+          "pink",
+          "rose",
+          "green",
+          "teal",
+          "grey"
+        ],
+        "type": "string"
+      },
       "PatchProjectsRequestWorkspaceId": {
         "anyOf": [
           {
@@ -5635,6 +6093,19 @@
             "$ref": "#/components/schemas/ErrorInternalError"
           }
         ]
+      },
+      "PatchSessionsThreadsRequestStatus": {
+        "enum": [
+          "working",
+          "waiting_on_you",
+          "idle",
+          "done",
+          "failed",
+          "stopped",
+          "interrupted",
+          "queued"
+        ],
+        "type": "string"
       },
       "PostCapabilitiesInstallResponse": {
         "oneOf": [
@@ -6528,6 +6999,11 @@
       "PostProjectsFilesResponseOk": {
         "additionalProperties": false,
         "properties": {
+          "child_count": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "content": {
             "type": "string"
           },
@@ -6539,6 +7015,7 @@
           "kind": {
             "enum": [
               "file",
+              "folder",
               "link",
               "text"
             ],
@@ -6546,6 +7023,9 @@
           },
           "mime_type": {
             "type": "string"
+          },
+          "missing": {
+            "type": "boolean"
           },
           "name": {
             "minLength": 1,
@@ -6586,13 +7066,26 @@
           "data": {
             "additionalProperties": false,
             "properties": {
+              "archived_at": {},
               "authorized_paths": {
                 "items": {
                   "type": "string"
                 },
                 "type": "array"
               },
+              "color": {
+                "$ref": "#/components/schemas/PatchProjectsRequestColor"
+              },
+              "continue_after_limit_reset": {
+                "type": "boolean"
+              },
+              "coordinator_model": {
+                "type": "string"
+              },
               "coordinator_session_id": {
+                "type": "string"
+              },
+              "coordinator_thinking": {
                 "type": "string"
               },
               "created_at": {},
@@ -6610,6 +7103,10 @@
                   "$ref": "#/components/schemas/PostProjectsFilesResponseOk"
                 },
                 "type": "array"
+              },
+              "icon": {
+                "pattern": "^[a-z0-9-]{1,40}$",
+                "type": "string"
               },
               "id": {
                 "minLength": 1,
@@ -6632,6 +7129,9 @@
               "name": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "notifications": {
+                "$ref": "#/components/schemas/GetProjectsResponseProjectNotifications"
               },
               "outputs": {
                 "items": {
@@ -6709,6 +7209,9 @@
                 },
                 "type": "array"
               },
+              "thread_counts": {
+                "$ref": "#/components/schemas/GetProjectsResponseProjectThreadCounts"
+              },
               "updated_at": {},
               "workspace_id": {
                 "minLength": 1,
@@ -6716,6 +7219,9 @@
               },
               "workspace_path": {
                 "type": "string"
+              },
+              "worktree": {
+                "$ref": "#/components/schemas/GetProjectsResponseProjectWorktree"
               }
             },
             "required": [
@@ -6752,6 +7258,9 @@
       "PostProjectsResponseOkDataRole": {
         "additionalProperties": false,
         "properties": {
+          "color": {
+            "$ref": "#/components/schemas/PatchProjectsRequestColor"
+          },
           "description": {
             "type": "string"
           },
@@ -6762,6 +7271,14 @@
             "type": "array"
           },
           "file": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "icon": {
+            "pattern": "^[a-z0-9-]{1,40}$",
+            "type": "string"
+          },
+          "id": {
             "minLength": 1,
             "type": "string"
           },
@@ -6793,6 +7310,7 @@
           }
         },
         "required": [
+          "id",
           "name",
           "file",
           "description",
@@ -17998,6 +18516,14 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "coordinator_model": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "coordinator_thinking": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "default_thread_model": {
                     "minLength": 1,
                     "type": "string"
@@ -18011,6 +18537,10 @@
                     "type": "string"
                   },
                   "instructions": {
+                    "type": "string"
+                  },
+                  "locale": {
+                    "minLength": 1,
                     "type": "string"
                   },
                   "max_concurrent_threads": {
@@ -18207,7 +18737,29 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "archived": {
+                    "type": "boolean"
+                  },
+                  "color": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/PatchProjectsRequestColor"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "continue_after_limit_reset": {
+                    "type": "boolean"
+                  },
+                  "coordinator_model": {
+                    "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
+                  },
                   "coordinator_session_id": {
+                    "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
+                  },
+                  "coordinator_thinking": {
                     "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
                   },
                   "default_thread_model": {
@@ -18219,6 +18771,17 @@
                   "description": {
                     "maxLength": 2000,
                     "type": "string"
+                  },
+                  "icon": {
+                    "anyOf": [
+                      {
+                        "pattern": "^[a-z0-9-]{1,40}$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "max_concurrent_threads": {
                     "anyOf": [
@@ -18237,12 +18800,66 @@
                     "minLength": 1,
                     "type": "string"
                   },
+                  "notifications": {
+                    "properties": {
+                      "coordinator": {
+                        "type": "boolean"
+                      },
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "threads": {
+                        "enum": [
+                          "needs_you",
+                          "needs_you_or_finished",
+                          "never"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "enabled",
+                      "coordinator",
+                      "threads"
+                    ],
+                    "type": "object"
+                  },
                   "workspace_id": {
                     "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
                   },
                   "workspace_path": {
                     "minLength": 1,
                     "type": "string"
+                  },
+                  "worktree": {
+                    "properties": {
+                      "dir": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "max_spares": {
+                        "maximum": 20,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "mode": {
+                        "enum": [
+                          "never",
+                          "coordinator",
+                          "always"
+                        ],
+                        "type": "string"
+                      },
+                      "reuse": {
+                        "type": "boolean"
+                      },
+                      "spare_ttl_days": {
+                        "maximum": 90,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "type": "object"
                   }
                 },
                 "type": "object"
@@ -19147,6 +19764,9 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "color": {
+                    "$ref": "#/components/schemas/PatchProjectsRequestColor"
+                  },
                   "description": {
                     "minLength": 1,
                     "type": "string"
@@ -19158,7 +19778,16 @@
                     },
                     "type": "array"
                   },
+                  "icon": {
+                    "pattern": "^[a-z0-9-]{1,40}$",
+                    "type": "string"
+                  },
                   "model": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "name": {
+                    "maxLength": 60,
                     "minLength": 1,
                     "type": "string"
                   },
@@ -21684,6 +22313,16 @@
                                                     },
                                                     "note": {
                                                       "type": "string"
+                                                    },
+                                                    "recipients": {
+                                                      "items": {
+                                                        "minLength": 1,
+                                                        "type": "string"
+                                                      },
+                                                      "type": "array"
+                                                    },
+                                                    "report": {
+                                                      "$ref": "#/components/schemas/GetSessionsThreadsResponseOkPendingMessageReport"
                                                     },
                                                     "summary": {
                                                       "type": "string"
@@ -25411,6 +26050,26 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "main_folder_users": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "thread_id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "thread_id",
+                                  "title"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
                             "pending_messages": {
                               "items": {
                                 "additionalProperties": false,
@@ -25443,6 +26102,16 @@
                                   },
                                   "note": {
                                     "type": "string"
+                                  },
+                                  "recipients": {
+                                    "items": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "report": {
+                                    "$ref": "#/components/schemas/GetSessionsThreadsResponseOkPendingMessageReport"
                                   },
                                   "summary": {
                                     "minLength": 1,
@@ -25540,6 +26209,14 @@
                   "auto_start": {
                     "type": "boolean"
                   },
+                  "base": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "branch": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "brief": {
                     "minLength": 1,
                     "type": "string"
@@ -25550,6 +26227,9 @@
                       "type": "string"
                     },
                     "type": "array"
+                  },
+                  "include_uncommitted": {
+                    "type": "boolean"
                   },
                   "model": {
                     "minLength": 1,
@@ -25573,6 +26253,9 @@
                     "maxLength": 120,
                     "minLength": 1,
                     "type": "string"
+                  },
+                  "worktree": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -25662,6 +26345,33 @@
                             "thread_id": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "worktree": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "id": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "kept_reason": {
+                                  "enum": [
+                                    "uncommitted",
+                                    "unmerged",
+                                    "unchecked",
+                                    "merge_in_progress",
+                                    "submodule"
+                                  ],
+                                  "type": "string"
+                                },
+                                "state": {
+                                  "$ref": "#/components/schemas/GetWorktreesResponseItemProjectState"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "state"
+                              ],
+                              "type": "object"
                             }
                           },
                           "required": [
@@ -25732,9 +26442,43 @@
                 "properties": {
                   "action": {
                     "enum": [
-                      "stop"
+                      "stop",
+                      "retry"
                     ],
                     "type": "string"
+                  },
+                  "browser": {
+                    "anyOf": [
+                      {
+                        "properties": {
+                          "activity": {
+                            "type": "string"
+                          },
+                          "browser_id": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "control": {
+                            "enum": [
+                              "thread",
+                              "user"
+                            ],
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "browser_id",
+                          "control"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "disallowed_tools": {
                     "items": {
@@ -25756,17 +26500,15 @@
                   "reason": {
                     "type": "string"
                   },
+                  "role": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "role_prompt": {
                     "type": "string"
                   },
                   "status": {
-                    "enum": [
-                      "working",
-                      "waiting_on_you",
-                      "idle",
-                      "done"
-                    ],
-                    "type": "string"
+                    "$ref": "#/components/schemas/PatchSessionsThreadsRequestStatus"
                   },
                   "status_note": {
                     "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
@@ -26503,6 +27245,10 @@
                   },
                   {
                     "properties": {
+                      "agent_id": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
                       "include_pull_request": {
                         "type": "boolean"
                       },
@@ -26525,6 +27271,10 @@
                   },
                   {
                     "properties": {
+                      "agent_id": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
                       "path": {
                         "minLength": 1,
                         "type": "string"
@@ -31083,6 +31833,47 @@
                               "path": {
                                 "minLength": 1,
                                 "type": "string"
+                              },
+                              "project": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "archived": {
+                                    "type": "boolean"
+                                  },
+                                  "deleted": {
+                                    "type": "boolean"
+                                  },
+                                  "id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "state": {
+                                    "$ref": "#/components/schemas/GetWorktreesResponseItemProjectState"
+                                  },
+                                  "thread_id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "thread_title": {
+                                    "type": "string"
+                                  },
+                                  "worktree_id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name",
+                                  "archived",
+                                  "deleted",
+                                  "worktree_id",
+                                  "state"
+                                ],
+                                "type": "object"
                               },
                               "repo_root": {
                                 "minLength": 1,
