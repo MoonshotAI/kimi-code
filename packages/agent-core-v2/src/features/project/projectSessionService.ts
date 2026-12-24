@@ -14,7 +14,7 @@ import { sessionMetadataDataKey } from '#/session/sessionMetadata/sessionMetadat
 import { ISessionStateService } from '#/session/state/sessionState';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 
-import { makeOrdinaryAgent } from './ordinarySession';
+import { makeOrdinaryAgent, narrowCoordinatorTools } from './ordinarySession';
 import { ISessionProjectService } from './projectSession';
 import { IProjectStoreService } from './projectStore';
 import {
@@ -89,14 +89,19 @@ export class SessionProjectService extends Disposable implements ISessionProject
       this.sync();
       await this.leaveDeletedProject();
     });
-    void this.ready.then(() => this.becomeOrdinarySession());
+    const settleMainAgent = (): void => {
+      void this.becomeOrdinarySession();
+      void this.narrowTools();
+    };
+    void this.ready.then(settleMainAgent);
     if (this.agentLifecycle.onDidCreateScope !== undefined) {
       this._register(
         this.agentLifecycle.onDidCreateScope((event) => {
-          if (event.context.agentId === MAIN_AGENT_ID) void this.becomeOrdinarySession();
+          if (event.context.agentId === MAIN_AGENT_ID) settleMainAgent();
         }),
       );
     }
+    this._register(this.onDidChangeProjectBinding(() => void this.narrowTools()));
   }
 
   get projectId(): string | undefined {
@@ -269,6 +274,16 @@ export class SessionProjectService extends Disposable implements ISessionProject
     } finally {
       this.becomingOrdinary = false;
     }
+  }
+
+  private async narrowTools(): Promise<void> {
+    const main = this.projectId === undefined ? undefined : this.agentLifecycle.handleOf(MAIN_AGENT_ID);
+    if (main === undefined) return;
+    await narrowCoordinatorTools(main, () => this.projectId !== undefined).catch((error: unknown) => {
+      this.log.warn('could not take back tools from the coordinator', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
   }
 
   private customMetadata(): Readonly<Record<string, unknown>> {

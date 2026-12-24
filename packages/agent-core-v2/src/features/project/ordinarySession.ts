@@ -10,6 +10,8 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { ToolSelectToolsChanged, toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
+import { COORDINATOR_TOOLS } from './coordinatorTools';
+
 export async function makeOrdinaryAgent(agent: IAgentScopeHandle, mode: PermissionMode): Promise<void> {
   const { accessor } = agent;
   const service = accessor.get(IAgentLoopService);
@@ -17,7 +19,23 @@ export async function makeOrdinaryAgent(agent: IAgentScopeHandle, mode: Permissi
   await service.loop.waitForIdle();
   const permission = accessor.get(IAgentPermissionModeService);
   if (permission.mode !== mode) permission.setMode(mode);
+  await offerActiveTools(agent);
+}
 
+/** Ends what an earlier version or an ordinary session offered to the coordinator beyond the tools it may use. */
+export async function narrowCoordinatorTools(agent: IAgentScopeHandle, isCoordinator: () => boolean): Promise<void> {
+  const service = agent.accessor.get(IAgentLoopService);
+  await service.ready();
+  await service.loop.waitForIdle();
+  const isTooMuch = ({ name }: { readonly name: string }): boolean => !COORDINATOR_TOOLS.has(name);
+  const selected = agent.accessor.get(IAgentStateService).get(toolSelectKey);
+  const offered = [...(service.loop.state.profile.tools ?? []), ...(selected.initial === undefined ? [] : selected.current)];
+  if (isCoordinator() && offered.some(isTooMuch)) await offerActiveTools(agent);
+}
+
+async function offerActiveTools(agent: IAgentScopeHandle): Promise<void> {
+  const { accessor } = agent;
+  const service = accessor.get(IAgentLoopService);
   const dispatcher = accessor.get(IEventDispatcher);
   const registered = accessor.get(IAgentToolRegistryService).list();
   const tools = toActiveToolDescriptions(registered, accessor.get(IAgentToolPolicyService));
