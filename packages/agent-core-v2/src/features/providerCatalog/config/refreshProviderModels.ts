@@ -57,6 +57,7 @@ export interface RefreshProviderHost {
   removeProvider(providerId: string): Promise<ManagedKimiConfigShape>;
   setConfig(patch: ManagedKimiConfigShape): Promise<ManagedKimiConfigShape>;
   resolveOAuthToken(providerName: string, oauthRef?: ManagedKimiOAuthRef): Promise<string>;
+  onDefaultRetired?(retired: { readonly from: string; readonly to: string }): void;
   readonly userAgent?: string;
   readonly staticProviderIds?: ReadonlySet<string>;
 }
@@ -477,8 +478,11 @@ export async function refreshProviderModels(
           defaultModel: next.defaultModel,
           thinking: next.thinking,
         });
-        retiredDefault = retired ?? retiredDefault;
         changed.push(...changedProviders);
+        if (retired !== undefined) {
+          retiredDefault = retired;
+          host.onDefaultRetired?.(retired);
+        }
       }
     } catch (error) {
       const reportedIds = targetId !== undefined ? [targetId] : providerIds;

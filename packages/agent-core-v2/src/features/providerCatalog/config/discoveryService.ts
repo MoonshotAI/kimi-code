@@ -117,19 +117,19 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
       scope: options.scope,
       providerId: options.providerId,
     });
-    const retired = result.retiredDefault;
-    if (retired !== undefined) {
-      for (const [alias, replacement] of this.retiredModels) {
-        if (replacement === retired.from) this.retiredModels.set(alias, retired.to);
-      }
-      this.retiredModels.set(retired.from, retired.to);
-      this._onDidRetireModel.fire({ from: retired.from, to: retired.to });
-    }
     const response = mapRefreshResult(result);
     if (response.changed.length > 0) {
       this.events.publish(new ModelCatalogChanged({ payload: response }));
     }
     return response;
+  }
+
+  private retireModel({ from, to }: RetiredModel): void {
+    for (const [alias, replacement] of this.retiredModels) {
+      if (replacement === from) this.retiredModels.set(alias, to);
+    }
+    this.retiredModels.set(from, to);
+    this._onDidRetireModel.fire({ from, to });
   }
 
   private effectiveModelSource(provider: ProviderConfig): ModelSource | undefined {
@@ -179,6 +179,9 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
       getConfig: async () => this.readUserConfigShape(exclusion),
       removeProvider: (providerId) => this.shapeWithoutProvider(providerId),
       setConfig: (patch) => this.applyRefreshPatch(patch, exclusion),
+      onDefaultRetired: (retired) => {
+        this.retireModel(retired);
+      },
       staticProviderIds: new Set(Object.keys(exclusion.providers)),
       resolveOAuthToken: (providerName, oauthRef) => this.resolveOAuthToken(providerName, oauthRef),
       userAgent,

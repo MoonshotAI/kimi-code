@@ -426,6 +426,54 @@ describe('refreshProviderModels modelSource short-circuit', () => {
       }
     });
 
+    it('reports the retirement before it asks the next registry', async () => {
+      const { host, config, discovery, events } = await createHost({
+        ...retiringSections,
+        providerRegistries: {
+          reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' },
+          later: { url: 'https://later.example.test/api.json', apiKey: 'sk-registry' },
+        },
+        providers: {
+          ...(retiringSections['providers'] as Record<string, unknown>),
+          other: { type: 'openai', registry: 'later' },
+        },
+      });
+      const retirements: RetiredModel[] = [];
+      discovery.onDidRetireModel((event) => retirements.push(event));
+      let whenLaterAsked: unknown;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: unknown) => {
+          const later = String(input).startsWith('https://later.');
+          if (later) {
+            whenLaterAsked = {
+              retirements: [...retirements],
+              defaultModel: config.get<string>('defaultModel'),
+              replacement: discovery.retiredModelReplacement('acme/current'),
+              published: events.published.length,
+            };
+          }
+          const id = later ? 'other' : 'acme';
+          const models = later ? { one: { id: 'one' } } : { next: { id: 'next', default_effort: 'high' } };
+          return Response.json({ [id]: { id, name: id, api: `https://${id}.example.test/v1`, type: 'openai', models } });
+        }),
+      );
+      try {
+        const result = await discovery.refreshProviderModels({ scope: 'all' });
+        expect(whenLaterAsked).toEqual({
+          retirements: [{ from: 'acme/current', to: 'acme/next' }],
+          defaultModel: 'acme/next',
+          replacement: 'acme/next',
+          published: 0,
+        });
+        expect(result.retired_default).toMatchObject({ from: 'acme/current', to: 'acme/next' });
+        expect(retirements).toHaveLength(1);
+        expect(events.published).toHaveLength(1);
+      } finally {
+        host.dispose();
+      }
+    });
+
     it('clears the default without reporting a retirement when the replacement is gone too', async () => {
       stubRegistryModels({ other: { id: 'other' } });
       const { host, config, discovery } = await createHost(retiringSections);

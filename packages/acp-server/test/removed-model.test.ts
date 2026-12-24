@@ -385,6 +385,55 @@ describe('when a provider registry removes a model', () => {
     expect(JSON.stringify(acp.sessionUpdates()).split('is no longer').length - 1).toBe(1);
   });
 
+  it('moves to the replacement without waiting for the other registries', async () => {
+    let ask = (): void => {};
+    let release = (): void => {};
+    const asked = new Promise<void>((resolve) => { ask = resolve; });
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    let hold = false;
+    const slow = await startHttpFixture((_request, response) => {
+      if (hold) ask();
+      void (hold ? released : Promise.resolve()).then(() => {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ other: { id: 'other', name: 'other', api: llm.baseUrl, type: 'openai', models: { one: { id: 'one' } } } }));
+      });
+    });
+    try {
+      const acp = await boot({
+        providers: { ...registryProvider(), other: { type: 'openai', baseUrl: llm.baseUrl, extra: { registry: 'slow' } } },
+        models: { ...registryModels(), 'other/one': model('other', 'one') },
+        extra: {
+          provider_registries: {
+            reg: { url: `${registry.origin}/api.json`, api_key: 'sk-test' },
+            slow: { url: `${slow.origin}/api.json`, api_key: 'sk-test' },
+          },
+          model_catalog: { refresh_on_start: false },
+        },
+      });
+      await nameReplacement(acp);
+      const { sessionId } = await open(acp);
+      await acp.waitForSessionUpdate('available_commands_update');
+
+      hold = true;
+      const removed = removeModel(acp);
+      await asked;
+      llm.script(answer('hello'));
+      await expect(say(acp, sessionId)).resolves.toMatchObject({ stopReason: 'end_turn' });
+      expect(askedModels()).toEqual(['remaining']);
+
+      release();
+      await removed;
+      expect(await pushedPicker(acp)).toMatchObject({ currentValue: REMAINING });
+      await vi.waitFor(() => {
+        expect(JSON.stringify(acp.sessionUpdates())).toContain('the replacement the provider chose');
+      }, EXTERNAL_CHANGE);
+      expect(warnings(acp)).toBe(0);
+    } finally {
+      release();
+      await slow.close();
+    }
+  });
+
   it('shows the replacement as a notice in editors that show notices', async () => {
     const acp = await boot({}, { session: { notices: {} } });
     await nameReplacement(acp);
