@@ -1,6 +1,6 @@
 import { batch, call, say } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { scenario } from '../../support/scenario';
 
 scenario(
   'the coordinator starts two threads, the user answers one, and each result leads back to its thread',
@@ -38,7 +38,7 @@ scenario(
 
     await product.answerThread('Write the report', 'A table', 'project chat');
     await product.expectProjectLine('Write the report finished');
-    expect(model.requests('main').at(-1)?.texts('user').join('\n'), '协调者收到了线程的结果').toContain('The report is a table now.');
+    await model.waitForRequest((request) => request.lane === 'main' && request.texts('user').join('\n').includes('The report is a table now.'));
 
     await product.followProjectLine('All nine routes answer.', 'Check the routes');
     await product.sendInThread('Check the routes', 'Which one is slowest?', 'The slowest route is search.');
@@ -46,5 +46,6 @@ scenario(
       { title: 'Check the routes', status: 'idle' },
       { title: 'Write the report', status: 'idle' },
     ]);
+    await product.waitIdle();
   },
 );
