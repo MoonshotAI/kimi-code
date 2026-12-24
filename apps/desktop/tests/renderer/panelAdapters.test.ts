@@ -193,6 +193,25 @@ describe('desktop file preview panel adapter workspace roots', () => {
 });
 
 describe('diff panel adapter workspace roots', () => {
+  it.each([undefined, '/b'])('tells the panel how reading the git status is going (root %s)', (root) => {
+    const tab = { id: 'diff-1', type: 'diff', payload: root === undefined ? {} : { root } } as PanelTab;
+    const ctx = {
+      panel: { detailDiffMode: ref('list'), detailDiffPath: ref(null) },
+      client: { ...storeBackedClient(), changes: ref([]), gitInfo: ref(null) },
+      diffStale: ref(false),
+    } as unknown as PanelAdapterCtx;
+    const reading = (): unknown => (panelTabProps(tab, ctx) as { reading: string }).reading;
+    const key = root === undefined ? 's1' : `s1\0${root}`;
+    filesStore().clearSessionGitStatus('s1');
+
+    expect(reading()).toBe('loading');
+    filesStore().setGitStatusProblem(key, 'failed');
+    expect(reading()).toBe('failed');
+    filesStore().setGitStatusProblem(key, 'unavailable');
+    expect(reading()).toBe('unavailable');
+    filesStore().clearSessionGitStatus('s1');
+  });
+
   it('uses the selected root for status, file diff, refresh and file preview', () => {
     const adapter = panelTabProps;
     const status = { branch: 'feature', ahead: 2, behind: 1, entries: { 'src/a.ts': 'modified' }, additions: 3, deletions: 1, pullRequest: null };

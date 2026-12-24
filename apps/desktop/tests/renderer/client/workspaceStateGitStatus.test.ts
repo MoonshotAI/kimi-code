@@ -173,6 +173,13 @@ describe('loadGitStatus, what the Changes view can say', () => {
     expect(filesStore().gitStatusReading('s1')).toBe('unavailable');
   });
 
+  it('calls it a failure when git cannot read the repository', async () => {
+    const error = new DaemonApiError({ code: FS_GIT_UNAVAILABLE_CODE, msg: 'index file corrupt', requestId: 'r1', details: { reason: 'git_failed' } });
+    initClientApi(createFakeKimiWebApi({ getGitStatus: vi.fn().mockRejectedValue(error) } as never));
+    await loadGitStatus('s1');
+    expect(filesStore().gitStatusReading('s1')).toBe('failed');
+  });
+
   it('ignores the failure of a request a newer one replaced', async () => {
     const older = Promise.withResolvers<GitStatusResult>();
     initClientApi(createFakeKimiWebApi({ getGitStatus: vi.fn().mockReturnValueOnce(older.promise).mockResolvedValueOnce(answered) } as never));
