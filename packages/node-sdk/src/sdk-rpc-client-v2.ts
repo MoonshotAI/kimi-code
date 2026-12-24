@@ -266,6 +266,7 @@ import {
   ISessionTakeoverService,
   type SessionTakeoverMode,
   type SessionTakeoverResult,
+  sessionWarnings,
 } from '@moonshot-ai/agent-core-v2';
 import {
   RPCError,
@@ -2854,7 +2855,6 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     const agent = await this.agentScope(input.sessionId, 'inspect');
     const loop = agent.accessor.get(IAgentLoopService);
     const session = this.requireLiveSession(input.sessionId);
-    const missingDirs = session.accessor.get(ISessionAdditionalDirs).missingWarning;
     let warning = loop.getAgentsMdWarning();
     if (warning === undefined) {
       const prepared = await prepareSystemPromptContext(
@@ -2868,19 +2868,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       );
       warning = prepared.agentsMdWarning;
     }
-    return [
-      ...(warning === undefined
-        ? []
-        : [{ code: 'agents-md-oversized', message: warning, severity: 'warning' as const }]),
-      ...(missingDirs === undefined
-        ? []
-        : [{ code: 'additional-dirs-missing', message: missingDirs, severity: 'warning' as const }]),
-      ...loop.getManagedFallbackWarnings().map((message) => ({
-        code: 'managed-policy-fallback',
-        message,
-        severity: 'warning' as const,
-      })),
-    ];
+    return sessionWarnings({
+      agentsMd: warning,
+      missingDirs: session.accessor.get(ISessionAdditionalDirs).missingWarning,
+      managedFallbacks: loop.getManagedFallbackWarnings(),
+    });
   }
 
   /**
