@@ -14,7 +14,6 @@ const PINIA_STORE = 'apps/desktop/src/renderer/client/stores/pinia.ts';
 const MENU = 'apps/desktop/src/main/shell/menu.ts';
 const BROWSER_TAB = 'apps/desktop/src/renderer/components/browser/PanelBrowserTab.vue';
 const CONVERSATION = 'apps/desktop/src/renderer/components/chat/ConversationPane.vue';
-const CLIENT_FACADE = 'apps/desktop/src/renderer/client/client/useKimiWebClient.ts';
 
 function measure(sources) {
   const files = Object.keys(sources).toSorted();
@@ -173,8 +172,8 @@ await test('lower-level packages and main/shared processes cannot import upper-l
     [MENU]: 'import { Composer } from "../../renderer/features";',
     'apps/desktop/src/renderer/features/index.ts': 'export const Composer = 1;',
     'apps/desktop/src/shared/browser-panel-state.ts': 'import type { BrowserPanelSession } from "../renderer/core/client/browserPanelState";',
-    [CHAT_PANE]: '<script setup lang="ts">import { useKimiWebClient } from "../../client/client";\nimport { formatTokens } from "../../core/lib";</script>',
-    'apps/desktop/src/renderer/client/client/index.ts': 'export const useKimiWebClient = 1;',
+    [CHAT_PANE]: '<script setup lang="ts">import { useWorkspaceViews } from "../../client/client";\nimport { formatTokens } from "../../core/lib";</script>',
+    'apps/desktop/src/renderer/client/client/index.ts': 'export const useWorkspaceViews = 1;',
   });
   assert.deepEqual(counts, {
     'upward-package-import': {
@@ -263,29 +262,6 @@ await test('runtime cycles only count cross-package cycles and ignore type-only 
     'apps/desktop/src/renderer/client/client/index.ts': 'export type * from "../../core/lib/a"; export const b = () => 1;',
   });
   assert.deepEqual(typeStar, {});
-});
-
-await test('the legacy client facade counts its lines and the fields useKimiWebClient returns', () => {
-  const counts = measure({
-    [CLIENT_FACADE]: [
-      'const shared = { d: 4 };',
-      'function helper() {',
-      '  return { ignored: true };',
-      '}',
-      'export function useKimiWebClient() {',
-      '  return { a: 1, b, c() {}, ...shared };',
-      '}',
-      '',
-    ].join('\n'),
-    'apps/desktop/src/renderer/client/client/other.ts': 'export function useKimiWebClient() {\n  return { a: 1 };\n}\n',
-  });
-  assert.deepEqual(counts, {
-    'facade-lines': { [CLIENT_FACADE]: 7 },
-    'facade-fields': { [CLIENT_FACADE]: 4 },
-  });
-  const report = formatReport(compareCounts(counts, { ...counts, 'facade-fields': { [CLIENT_FACADE]: 5 } })).join('\n');
-  assert.match(report, /facade-fields in apps\/desktop\/src\/renderer\/client\/client\/useKimiWebClient\.ts: 4 → 5/);
-  assert.match(report, /let components destructure that hook/);
 });
 
 await test('findRuntimeCycles sorts cycles by size and breaks ties deterministically', () => {

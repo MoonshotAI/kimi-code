@@ -12,13 +12,15 @@ import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import Fastify from 'fastify';
-import { FileTokenStorage, KIMI_CODE_PROVIDER_NAME, KIMI_REGION_MARKER_FILENAME } from '@moonshot-ai/kimi-code-account';
+import { FileTokenStorage, KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
+import { KIMI_REGION_MARKER_FILENAME } from '@moonshot-ai/agent-core-v2/features/serviceRegion/resolve';
 import { IConfigService, IOAuthService, hostIdSchema, hostsSectionSchema } from '@moonshot-ai/agent-core-v2';
 import { describe, expect, it, vi } from 'vitest';
 import WebSocketClient, { WebSocketServer, type WebSocket as NodeWebSocket } from 'ws';
 
 import { HOST_API_LEVEL, HOST_PROTOCOL_VERSION } from '../src/services/hosts/hostProtocol';
 import { matchHostProxyPath, proxyHostWebSocket, registerHostProxyRoutes, upstreamHeaders } from '../src/services/hosts/hostProxy';
+import { sshMultiplexArgs } from '../src/services/hosts/sshOptions';
 import { HostBridgeManager } from '../src/services/hosts/hostBridgeManager';
 import { hostWireSchema } from '../src/services/hosts/hostsConfig';
 import { HostRequestError, type HostHttpRequest, type HostHttpResponse, type HostSession } from '../src/services/hosts/hostSession';
@@ -192,7 +194,7 @@ describe('ssh bootstrap', () => {
     expect(remoteBinCommand(undefined)).toBe(`"$HOME"/'.kimi-code/bin/kimi'`);
     expect(remoteBinCommand('kimi')).toBe('kimi');
     expect(remoteBinCommand('/opt/my kimi')).toBe(`'/opt/my kimi'`);
-    expect(remoteKimiCommand('kimi', 'server ensure-daemon')).toBe('kimi --version; kimi server ensure-daemon');
+    expect(remoteKimiCommand('kimi', 'server ensure-daemon')).toBe('kimi server ensure-daemon');
   });
 
   it('finds the marker line among shell startup noise', () => {
@@ -241,10 +243,12 @@ describe('ssh bootstrap', () => {
 
   it('reports an older kimi without the probe as outdated with its version', () =>
     withFakeSsh(`
-console.log('motd line');
-console.log('0.40.0');
-console.error("error: unknown option '--probe'");
-process.exitCode = 1;
+const commands = process.argv[process.argv.length - 1].split('; ');
+for (const cmd of commands) {
+  if (cmd.endsWith('--version')) console.log('0.40.0');
+  else console.error("error: unknown option '--probe'");
+}
+if (process.exitCode === undefined) process.exitCode = 1;
 `, async (ssh) => {
       const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
       const error = await bridge.probe().catch((error: unknown) => error);
@@ -253,6 +257,70 @@ process.exitCode = 1;
       expect((error as HostConnectError).remoteVersion).toBe('0.40.0');
     }),
   );
+
+  it('runs ensure-daemon and probe without a separate --version command', () =>
+    withFakeSsh(
+      (dir) => `
+import { appendFileSync } from 'node:fs';
+appendFileSync(${JSON.stringify(join(dir, 'cmds'))}, process.argv[process.argv.length - 1] + '\\n');
+process.stdout.write('__KIMI_ENSURE_DAEMON__' + JSON.stringify({ protocol: ${String(HOST_PROTOCOL_VERSION)}, api_level: ${String(HOST_API_LEVEL)}, version: '1.2.3' }) + '\\n');
+if (!process.argv.some((arg) => arg.includes('--probe'))) process.stdin.resume();
+`,
+      async (ssh, dir) => {
+        const bridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi-test' }, { sshProgram: ssh });
+        try {
+          await bridge.probe();
+          await bridge.connect();
+          const cmds = readFileSync(join(dir, 'cmds'), 'utf8').trim().split('\n');
+          expect(cmds).toEqual(['kimi-test server ensure-daemon --probe', 'kimi-test server ensure-daemon']);
+        } finally {
+          bridge.dispose();
+        }
+      },
+    ),
+  );
+
+  it('passes multiplexing options to ssh probes on POSIX hosts and omits them on Windows', () =>
+    withFakeSsh('process.exitCode = 1;', async (ssh) => {
+      const posixBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, platform: 'darwin' });
+      try {
+        await posixBridge.probe().catch(() => {});
+      } finally {
+        posixBridge.dispose();
+      }
+      const posixArgs = fakeSshChildren.get(ssh)!.at(-1)!.child.spawnargs.slice(2);
+      expect(posixArgs).toContain('ControlMaster=auto');
+      expect(posixArgs).toContain('ControlPersist=60');
+      expect(posixArgs.some((arg) => arg.startsWith(`ControlPath=${join(tmpdir(), 'kimi-ssh-mux-')}`) && arg.endsWith('/cm-%C'))).toBe(true);
+
+      const winBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, platform: 'win32' });
+      try {
+        await winBridge.probe().catch(() => {});
+      } finally {
+        winBridge.dispose();
+      }
+      const winArgs = fakeSshChildren.get(ssh)!.at(-1)!.child.spawnargs.slice(2);
+      expect(winArgs.some((arg) => arg.includes('ControlMaster') || arg.includes('ControlPath'))).toBe(false);
+    }),
+  );
+
+  it('keeps multiplex ControlPath short enough for OpenSSH socket limits under long TMPDIR', () => {
+    vi.stubEnv('TMPDIR', '/var/folders/ym/5rgmxr0d60lgw4409pzqs39m0000gn/T/');
+    try {
+      for (const platform of ['darwin', 'linux'] as const) {
+        const args = sshMultiplexArgs({ platform });
+        const controlPath = args.find((arg) => arg.startsWith('ControlPath='))?.slice('ControlPath='.length);
+        expect(controlPath).toBeDefined();
+        const expandedBytes = Buffer.byteLength(controlPath!.replace('%C', '0'.repeat(40)), 'utf8');
+        const sunPathBytes = platform === 'darwin' ? 104 : 108;
+        expect(expandedBytes + 17).toBeLessThan(sunPathBytes);
+      }
+      const shortTmpArgs = sshMultiplexArgs({ platform: 'darwin', directory: '/tmp' });
+      expect(shortTmpArgs).toContain('ControlPath=/tmp/cm-%C');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it.each([
     ['ssh: Could not resolve hostname dev: Name or service not known', 255, 'host_not_found'],

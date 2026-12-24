@@ -55,7 +55,6 @@
     "apps/vscode/test/webview/useDebouncedValue.test.ts": 2,
     "apps/vscode/test/webview/useFilePicker.test.tsx": 1,
     "packages/account/test/oauth-manager-multi-process.test.ts": 1,
-    "packages/acp-server/test/e2e-turn.test.ts": 1,
     "packages/acp-server/test/interaction-bridge.test.ts": 1,
     "packages/acp-server/test/lifecycle.test.ts": 1,
     "packages/agent-core-v2/src/human/test/utils/watch.test.ts": 1,

@@ -1,4 +1,3 @@
-import react from '@vitejs/plugin-react';
 import { resolve } from 'node:path';
 
 const appRoot = import.meta.dirname;
@@ -23,7 +22,6 @@ export const vscodeProjects = [
   },
   {
     root: appRoot,
-    plugins: [react()],
     resolve: { alias },
     test: {
       name: 'webview',

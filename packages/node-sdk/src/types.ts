@@ -605,12 +605,15 @@ export interface SessionSummary {
   readonly archived?: boolean | undefined;
   readonly metadata?: JsonObject | undefined;
   readonly additionalDirs?: readonly string[];
+  /** The part of `additionalDirs` that belongs to this session alone; the rest is shared by the project. */
+  readonly sessionAdditionalDirs?: readonly string[];
   /** Terminal outcome of the session's latest main turn, when one ended. */
   readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
 }
 
 export interface AddAdditionalDirResult {
   readonly additionalDirs: readonly string[];
+  readonly sessionAdditionalDirs: readonly string[];
   readonly persisted: boolean;
 }
 

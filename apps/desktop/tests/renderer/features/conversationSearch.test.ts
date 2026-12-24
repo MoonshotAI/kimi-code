@@ -5,6 +5,7 @@ vi.mock('../../../src/renderer/markdown', () => import('./helpers/plainMarkdown'
 
 import { collectMatchRanges, isApplePlatform } from '../../../src/renderer/core/lib';
 import { openDialogCount } from '../../../src/renderer/ui';
+import { useSessionSelection } from '../../../src/renderer/client/composables/useSessionSelection';
 import { cleanup, msg, nextMillisecond, press, screen, settle, typeInto } from './helpers/dom';
 import { addSession, eventually, exchange, openConversation, reply, restoreLayout, stackMessages, stubBrowser, type ConversationRig, userMessage, watchSizes } from './helpers/conversationRig';
 
@@ -459,9 +460,9 @@ describe('searching in the open conversation', () => {
   });
 
   it('closes when the user moves on to an empty conversation, where there is nothing to search', async () => {
-    const { rig } = await openSearch();
+    await openSearch();
     await searchFor('port');
-    await rig.client.selectSession(addSession([]));
+    await useSessionSelection().selectSession(addSession([]));
     await eventually(() => expect(screen.queryByRole('search')).toBeNull());
 
     expect(pressFind().defaultPrevented).toBe(false);

@@ -158,7 +158,7 @@ import type {
   SuggestFilesResult,
 } from '../types';
 import type { RcDeviceList } from '../../lib/rcDevicesApi';
-import { DaemonHttpClient, FORK_TIMEOUT_MS, type RestQuery } from './http';
+import { DaemonHttpClient, FORK_TIMEOUT_MS, type DaemonRequestOptions, type RestQuery } from './http';
 import { DaemonApiError, FileTooLargeError, isDaemonApiError } from '../errors';
 
 const HOST_READ_MAX_BYTES = 10_485_760;
@@ -359,6 +359,10 @@ import type {
 import { DaemonEventSocket } from './ws';
 import type { ConversationTurnsPage } from '../../conversation/types';
 
+function cloudRead(options?: ReadRequestOptions): DaemonRequestOptions {
+  return { signal: options?.signal, cloud: options?.background ?? true };
+}
+
 function nonEmpty(value: string | undefined): string | undefined {
   return value === undefined || value.length === 0 ? undefined : value;
 }
@@ -458,6 +462,7 @@ export interface DaemonKimiWebApiOptions {
   tracer?: Tracer;
   credentialStore?: CredentialStore;
   includeHosts?: boolean;
+  reachable?: Promise<void>;
 }
 
 export class DaemonKimiWebApi implements KimiWebApi {
@@ -471,6 +476,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       identity: opts.identity,
       tracer: this.tracer,
       credentialStore: opts.credentialStore,
+      reachable: opts.reachable,
     });
   }
 
@@ -2849,7 +2855,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     const data = await this.http.get<{ name: string; config: unknown }>(
       `/client-configs/${encodeURIComponent(name)}`,
       undefined,
-      { ...options, background: options?.background ?? true },
+      cloudRead(options),
     );
     return data.config ?? null;
   }
@@ -2862,7 +2868,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     const data = await this.http.get<{ name: string; item: AppResourceConfigItem | null }>(
       `/resource-configs/${encodeURIComponent(name)}`,
       { client_version: clientVersion },
-      { ...options, background: options?.background ?? true },
+      cloudRead(options),
     );
     return data.item ?? null;
   }

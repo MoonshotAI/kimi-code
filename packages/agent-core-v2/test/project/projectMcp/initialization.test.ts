@@ -83,7 +83,6 @@ describe('Workspace MCP initialization', () => {
           ready: Promise.resolve(),
           primary: cwd,
           additionalDirs: [],
-          sharedAdditionalDirs: [],
           primaryByWorkspace: {},
           onDidChange: Event.None as Event<void>,
         });

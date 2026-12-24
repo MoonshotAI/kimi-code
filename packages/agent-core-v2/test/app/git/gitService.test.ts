@@ -272,6 +272,23 @@ describe('GitService', () => {
     ])('throws FS_GIT_UNAVAILABLE for $where', async ({ cwd }) => {
       await expect(service.status(cwd())).rejects.toMatchObject({
         code: ErrorCodes.FS_GIT_UNAVAILABLE,
+        details: { reason: 'not_a_repository' },
+      });
+    });
+
+    it.each([
+      { broken: 'index', scopeToCwd: false },
+      { broken: 'index', scopeToCwd: true },
+      { broken: 'config', scopeToCwd: true },
+    ])('says git failed when the $broken of a repository is broken (scopeToCwd $scopeToCwd)', async ({ broken, scopeToCwd }) => {
+      mkdirSync(join(repo, 'sub'));
+      writeFileSync(join(repo, 'sub', 'a.txt'), 'hello\n');
+      commitAll('init');
+      writeFileSync(join(repo, '.git', broken), '[broken');
+
+      await expect(service.status(join(repo, 'sub'), { scopeToCwd })).rejects.toMatchObject({
+        code: ErrorCodes.FS_GIT_UNAVAILABLE,
+        details: { reason: 'git_failed' },
       });
     });
 
@@ -787,7 +804,10 @@ describe('GitService', () => {
     it('releases the lease when git is missing and status reports git unavailable', async () => {
       const remote = remoteGitService(new Set(['git', 'gh']));
 
-      await expect(remote.service.status(repo)).rejects.toMatchObject({ code: ErrorCodes.FS_GIT_UNAVAILABLE });
+      await expect(remote.service.status(repo)).rejects.toMatchObject({
+        code: ErrorCodes.FS_GIT_UNAVAILABLE,
+        details: { reason: 'git_failed' },
+      });
       expect(remote.activeLeases()).toBe(0);
     });
 

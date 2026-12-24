@@ -243,10 +243,13 @@ export const turnKey = defineState(
     if (e.turnId < s.nextTurnId) return;
     return advanceTurnClock(s, s.nextTurnId, [...s.cancelledTurnIds, e.turnId]);
   })
-  .on(TurnEnded, (s, e) => ({
-    ...s,
-    lastEnded: { turnId: e.turnId, reason: e.reason, durationMs: e.durationMs, endedAt: e.time },
-  }));
+  .on(TurnEnded, (s, e) => {
+    if (e.promptIds !== undefined) return;
+    return {
+      ...s,
+      lastEnded: { turnId: e.turnId, reason: e.reason, durationMs: e.durationMs, endedAt: e.time },
+    };
+  });
 
 export interface TurnEndedEvent {
   readonly type: 'turn.ended';

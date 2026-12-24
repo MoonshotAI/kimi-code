@@ -31,6 +31,7 @@ interface RunStyle {
 	readonly bg: number;
 	readonly attrs: number;
 	readonly link: string;
+	readonly href: string;
 	readonly userSelect: BoxStyle["userSelect"];
 }
 
@@ -97,7 +98,7 @@ class BlockContent implements CanvasHooks {
 	}
 }
 
-const UNSTYLED: RunStyle = { fg: 0, bg: 0, attrs: 0, link: "", userSelect: undefined };
+const UNSTYLED: RunStyle = { fg: 0, bg: 0, attrs: 0, link: "", href: "", userSelect: undefined };
 
 export const TEXT_ATTRIBUTES: readonly (readonly [keyof TextAttributes, number])[] = [
 	["bold", CellAttr.Bold],
@@ -125,17 +126,19 @@ function resolveStyle(
 	const bg =
 		style.backgroundColor === undefined ? outer.bg : backgroundOver(cellColor(style.backgroundColor), outer.bg);
 	const link = href ? linkOpening(href) : outer.link;
+	const url = href || outer.href;
 	const userSelect = style.userSelect ?? outer.userSelect;
 	if (
 		fg === outer.fg &&
 		bg === outer.bg &&
 		attrs === outer.attrs &&
 		link === outer.link &&
+		url === outer.href &&
 		userSelect === outer.userSelect
 	) {
 		return outer;
 	}
-	return { fg, bg, attrs, link, userSelect };
+	return { fg, bg, attrs, link, href: url, userSelect };
 }
 
 function linkOpening(url: string): string {
@@ -444,6 +447,7 @@ class RowCells implements ParsedLine {
 	bg = new Uint32Array(0);
 	attrs = new Uint8Array(0);
 	readonly links: string[] = [];
+	readonly hrefs: string[] = [];
 	readonly cursorColumn = null;
 
 	reserve(width: number): void {
@@ -454,17 +458,19 @@ class RowCells implements ParsedLine {
 		this.attrs = new Uint8Array(size);
 	}
 
-	set(x: number, char: string, fg: number, bg: number, attrs: number, link: string): void {
+	set(x: number, char: string, fg: number, bg: number, attrs: number, link: string, href: string): void {
 		this.chars[x] = char;
 		this.fg[x] = fg;
 		this.bg[x] = bg;
 		this.attrs[x] = attrs;
 		this.links[x] = link;
+		this.hrefs[x] = href;
 	}
 
 	setGrapheme(x: number, grapheme: string, width: number, style: RunStyle): void {
-		this.set(x, grapheme, style.fg, style.bg, style.attrs, style.link);
-		for (let cell = 1; cell < width; cell++) this.set(x + cell, CONTINUATION, style.fg, style.bg, style.attrs, style.link);
+		const { fg, bg, attrs, link, href } = style;
+		this.set(x, grapheme, fg, bg, attrs, link, href);
+		for (let cell = 1; cell < width; cell++) this.set(x + cell, CONTINUATION, fg, bg, attrs, link, href);
 	}
 }
 
@@ -512,7 +518,7 @@ function paintText(content: BlockContent, layout: TextLayout, context: PaintCont
 			}
 		}
 		row.width = fill === 0 ? x : Math.max(x, context.width);
-		for (let cell = x; cell < row.width; cell++) row.set(cell, SPACE, 0, fill, 0, "");
+		for (let cell = x; cell < row.width; cell++) row.set(cell, SPACE, 0, fill, 0, "", "");
 		context.writeLine(row, 0, y);
 	}
 }

@@ -190,7 +190,7 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
     }));
     toolExecutor.registerHook({
       observe: (event) => {
-        if (event.type !== 'created') return;
+        if (event.type !== 'created' || event.context.origin === 'shellCommand') return;
         const parsed = parseToolCallArguments(event.call.arguments);
         this.checkToolCall(
           event.call.id,

@@ -6,7 +6,7 @@ import { useI18n } from 'vue-i18n';
 import type { ApprovalBlock, TaskItem, TodoView, TurnAttachment, UIQuestion } from '../../types';
 import type { GlobalShortcutFailureReason } from '../../../shared/global-shortcut';
 import type { QuestionResponse, SessionPlan } from '../../api/types';
-import { useKimiWebClient, reloadSessionAccessForSession, takeOverReadOnlySession } from '../../client/client';
+import { reloadSessionAccessForSession, takeOverReadOnlySession } from '../../client/client';
 import { useAppearance } from '../../core/composables';
 import type { AttachmentEntry } from '../../editor/features/attachment';
 import { Composer, SessionAccessBanner, type ComposerEmits } from '../../features';
@@ -21,8 +21,8 @@ import { TodoCard } from '../../features';
 import { WorkPill } from '../../features';
 import { WorkPanelHead } from '../../features';
 import { Icon, IconButton, isImeKeyEvent, StatusDot } from '../../ui';
-import { useApprovalActions, useConfirmDialog, useTaskActions } from '../../client/composables';
-import { sessionAccessStore, tasksStore, warningsStore } from '../../client/stores';
+import { useApprovalActions, useConfirmDialog, useTaskActions, useGoalActions, useConversationViews, useActiveSession } from '../../client/composables';
+import { modeStore, sessionAccessStore, tasksStore, warningsStore } from '../../client/stores';
 import { panelApiKey } from '../../client/panel';
 import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '../../client/lib';
 import type { DockPillKey } from '../../client/lib';
@@ -69,19 +69,19 @@ const emit = defineEmits<ComposerEmits & {
 const { t, locale } = useI18n();
 const { confirm, isConfirmOpen } = useConfirmDialog();
 const { fontScale } = useAppearance();
-
-const client = useKimiWebClient();
+const { activeSessionId } = useActiveSession();
+const { goal } = useConversationViews();
+const { controlGoal } = useGoalActions();
+const { planMode, planArmed } = storeToRefs(modeStore());
+const { togglePlanMode } = modeStore();
 const { anyOverlayOpen } = useAppDialogs();
 const { dismissQuestion } = useApprovalActions();
 const { cancelTask } = useTaskActions();
 const { pendingTaskCancellations } = storeToRefs(tasksStore());
-const goal = client.goal;
 const goalEditing = ref(false);
 watch(() => props.dockPanel, (panel) => {
   if (panel !== 'goal') goalEditing.value = false;
 });
-const planMode = client.planMode;
-const planArmed = client.planArmed;
 
 const panelApi = inject(panelApiKey, undefined);
 const focusComposer = computed(
@@ -97,7 +97,7 @@ const hasPendingCard = computed(() => props.pendingQuestion != null || props.pen
 const { card: worktreeCard, busyAction: worktreeBusyAction, run: runWorktreeAction } = useCreateCardActions();
 const composerHidden = computed(() => hasPendingCard.value || worktreeCard.value !== null);
 const readOnlyInfo = computed(() => {
-  const sid = client.activeSessionId.value;
+  const sid = activeSessionId.value;
   return sid ? sessionAccessStore().readOnlyBySession[sid] : undefined;
 });
 const isSessionReadOnly = computed(() => readOnlyInfo.value !== undefined);
@@ -115,7 +115,7 @@ const readOnlyBannerText = computed(() => {
 const readOnlyBannerBusy = ref(false);
 
 async function onReloadReadOnlySession(): Promise<void> {
-  const sid = client.activeSessionId.value;
+  const sid = activeSessionId.value;
   if (!sid || readOnlyBannerBusy.value) return;
   readOnlyBannerBusy.value = true;
   try {
@@ -132,7 +132,7 @@ async function onReloadReadOnlySession(): Promise<void> {
 }
 
 async function onTakeOverReadOnlySession(): Promise<void> {
-  const sid = client.activeSessionId.value;
+  const sid = activeSessionId.value;
   if (!sid || readOnlyBannerBusy.value) return;
   readOnlyBannerBusy.value = true;
   try {
@@ -164,7 +164,7 @@ async function onGoalCancel(): Promise<void> {
     cancelLabel: t('status.goalCancelConfirmNo'),
     variant: 'danger',
   });
-  if (confirmed) client.controlGoal('cancel');
+  if (confirmed) controlGoal('cancel');
 }
 
 const todoAllDone = computed(
@@ -541,7 +541,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
                   size="sm"
                   :label="t('status.goalPause')"
                   :tooltip="t('status.goalPause')"
-                  @click.stop="client.controlGoal('pause')"
+                  @click.stop="controlGoal('pause')"
                 >
                   <Icon name="pause" size="md" />
                 </IconButton>
@@ -550,7 +550,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
                   size="sm"
                   :label="t('status.goalResume')"
                   :tooltip="t('status.goalResume')"
-                  @click.stop="client.controlGoal('resume')"
+                  @click.stop="controlGoal('resume')"
                 >
                   <Icon name="play" size="md" />
                 </IconButton>
@@ -594,7 +594,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
                 size="sm"
                 :label="t('status.workModeDismiss')"
                 :tooltip="t('status.workModeDismiss')"
-                @click.stop="client.togglePlanMode()"
+                @click.stop="togglePlanMode()"
               >
                 <Icon name="power" size="md" />
               </IconButton>
