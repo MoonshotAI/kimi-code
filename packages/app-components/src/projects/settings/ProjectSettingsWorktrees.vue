@@ -10,6 +10,7 @@ import type {
 } from '@moonshot-ai/app-core/api';
 import { RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
 import { projectWorktreesStore, projectsStore } from '@moonshot-ai/app-client/stores';
+import ProjectEmpty from '../empty/ProjectEmpty.vue';
 import ProjectWorktreesSection from '../ProjectWorktreesSection.vue';
 import ScriptEditDialog from '../ScriptEditDialog.vue';
 import ScriptReviewDialog from '../ScriptReviewDialog.vue';
@@ -23,7 +24,7 @@ type ScriptRow = Pick<AppProjectScriptState, 'kind' | 'status' | 'path' | 'chang
 const MODES: readonly AppProjectWorktreeMode[] = ['never', 'coordinator', 'always'];
 const SPARES = [1, 3, 5, 10];
 const DAYS = [1, 7, 14, 30];
-const WITH_BUTTON = new Set(['not_a_repo', 'nested_in_repo', 'git_missing', 'folder_missing']);
+const WITH_BUTTON = new Set(['nested_in_repo', 'git_missing', 'folder_missing']);
 
 const { t } = useI18n();
 const settings = useProjectSettings();
@@ -159,7 +160,8 @@ onMounted(load);
   </div>
   <template v-else>
     <div v-if="off" class="ps-group off" :data-off="off">
-      <div class="line">
+      <ProjectEmpty v-if="off === 'not_a_repo'" class="ps-empty" kind="norepo" :busy="busy" @act="fix" />
+      <div v-else class="line">
         <div class="ps-main">
           <div class="label">{{ t(`projectWorktrees.off.${off}`) }}</div>
           <i18n-t :keypath="`projectWorktrees.off.${off}Text`" tag="div" class="ps-hint" scope="global">

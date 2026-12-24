@@ -39,6 +39,10 @@ export function threadGroupOf(status: AppProjectThreadStatus): ThreadGroup {
   return GROUP_OF_STATUS[status] ?? 'idle';
 }
 
+export function threadMark(thread: Pick<AppProjectThread, 'status'>, news: boolean): AppProjectThreadStatus | 'news' {
+  return news && (thread.status === 'idle' || thread.status === 'done') ? 'news' : thread.status;
+}
+
 export function threadStatusLabel(t: ThreadTranslator, status: AppProjectThreadStatus): string {
   return t(STATUS_KEY[status] ?? STATUS_KEY.idle);
 }

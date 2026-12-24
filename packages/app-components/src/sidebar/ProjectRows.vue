@@ -1,11 +1,17 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectColor } from '@moonshot-ai/app-core/api';
-import { Icon, IconButton, isImeKeyEvent, Tooltip } from '@moonshot-ai/app-ui';
+import type { DropPosition } from '@moonshot-ai/app-core/lib';
+import type { ProjectOrder } from '@moonshot-ai/app-client/stores';
+import { Icon, IconButton, isImeKeyEvent, Menu, StatusDot } from '@moonshot-ai/app-ui';
+import { useAnchoredMenu } from '../composables/useAnchoredMenu';
+import { startProjectDrag, useRowReorder } from '../composables/useSessionDrag';
+import ProjectEmpty from '../projects/empty/ProjectEmpty.vue';
 import { isRoleIconId, roleColorVar, roleIconName } from '../projects/roleIcons';
 import ProjectMenu from './ProjectMenu.vue';
 import SidebarSectionHeader from './SidebarSectionHeader.vue';
+import SortMenuItems from './SortMenuItems.vue';
 
 export interface SidebarProject {
   id: string;
@@ -13,17 +19,18 @@ export interface SidebarProject {
   icon?: string;
   color?: AppProjectColor;
   waiting: number;
-  interrupted?: number;
+  finished?: number;
   archived: boolean;
   coordinatorSessionId?: string;
 }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   projects: readonly SidebarProject[];
+  order?: ProjectOrder;
   activeProjectId?: string;
   renamingId?: string | null;
   collapsed?: boolean;
-}>();
+}>(), { order: 'recent', activeProjectId: undefined, renamingId: undefined });
 
 const emit = defineEmits<{
   open: [projectId: string];
@@ -32,6 +39,8 @@ const emit = defineEmits<{
   rename: [projectId: string, name: string];
   archive: [projectId: string];
   delete: [projectId: string];
+  sort: [order: ProjectOrder];
+  move: [projectId: string, targetId: string, position: DropPosition];
   'update:renamingId': [projectId: string | null];
   'update:collapsed': [collapsed: boolean];
 }>();
@@ -42,6 +51,34 @@ const openMenuId = ref<string | null>(null);
 const localRenamingId = ref<string | null>(null);
 const renameValue = ref('');
 const listRef = ref<HTMLElement | null>(null);
+
+const sortMenuRef = ref<InstanceType<typeof Menu> | null>(null);
+const {
+  open: sortOpen,
+  menuStyle: sortStyle,
+  toggleMenu: toggleSort,
+  close: closeSort,
+  restoreFocus: focusSort,
+  onMenuKeydown: onSortKeydown,
+} = useAnchoredMenu(sortMenuRef);
+
+function chooseOrder(order: ProjectOrder): void {
+  closeSort();
+  focusSort();
+  emit('sort', order);
+}
+
+const ids = computed(() => props.projects.map((project) => project.id));
+const { over, dragId, onDragOver, onDrop, onDragLeave } = useRowReorder({
+  list: 'projects',
+  getOrder: () => ids.value,
+  onMove: (id, targetId, position) => emit('move', id, targetId, position),
+});
+
+function moveByKey(id: string, step: -1 | 1): void {
+  const targetId = ids.value[ids.value.indexOf(id) + step];
+  if (targetId !== undefined) emit('move', id, targetId, step < 0 ? 'before' : 'after');
+}
 
 function startRename(id: string): void {
   const project = props.projects.find((item) => item.id === id);
@@ -78,16 +115,16 @@ function onRowKeydown(event: KeyboardEvent, id: string): void {
   } else if (event.key === 'F2') {
     event.preventDefault();
     startRename(id);
+  } else if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+    event.preventDefault();
+    moveByKey(id, event.key === 'ArrowUp' ? -1 : 1);
   }
 }
 
-const attention = (project: SidebarProject): number => project.waiting + (project.interrupted ?? 0);
-
-function attentionText(project: SidebarProject): string {
-  const interrupted = project.interrupted ?? 0;
+function newsText({ waiting, finished = 0 }: SidebarProject): string {
   return [
-    project.waiting > 0 ? t('projects.sidebar.waiting', project.waiting) : '',
-    interrupted > 0 ? t('projects.sidebar.interrupted', interrupted) : '',
+    waiting > 0 ? t('projects.sidebar.waiting', waiting) : '',
+    finished > 0 ? t('projects.sidebar.finished', finished) : '',
   ].filter(Boolean).join('\n');
 }
 
@@ -126,14 +163,40 @@ defineExpose({ startRename });
         >
           <Icon name="plus" size="sm" />
         </IconButton>
+        <IconButton
+          v-if="projects.length > 0"
+          class="project-sort"
+          size="sm"
+          :label="t('sidebar.sortProjects')"
+          :tooltip="t('sidebar.sortProjects')"
+          aria-haspopup="menu"
+          :aria-expanded="sortOpen"
+          @click.stop="toggleSort"
+        >
+          <Icon name="view-switch" size="sm" />
+        </IconButton>
       </template>
     </SidebarSectionHeader>
-    <div v-if="collapsed !== true" ref="listRef" class="project-list">
-      <div v-if="projects.length === 0" class="project-none">{{ t('projects.sidebar.empty') }}</div>
+    <div
+      v-if="collapsed !== true"
+      ref="listRef"
+      class="project-list"
+      @dragover="onDragOver"
+      @drop="onDrop"
+      @dragleave="onDragLeave"
+    >
+      <ProjectEmpty v-if="projects.length === 0" class="project-none" kind="projects" @act="emit('new')" />
       <template v-for="project in projects" :key="project.id">
       <div
         class="project-row"
-        :class="{ on: project.id === activeProjectId, 'menu-open': openMenuId === project.id }"
+        :class="{
+          on: project.id === activeProjectId,
+          'menu-open': openMenuId === project.id,
+          'is-dragged': dragId === project.id,
+          'drop-before': over?.id === project.id && over.position === 'before',
+          'drop-after': over?.id === project.id && over.position === 'after',
+        }"
+        :draggable="localRenamingId !== project.id"
         role="button"
         tabindex="0"
         :aria-current="project.id === activeProjectId ? 'page' : undefined"
@@ -141,6 +204,7 @@ defineExpose({ startRename });
         :data-session-id="project.coordinatorSessionId"
         @click="openRow(project.id)"
         @keydown="onRowKeydown($event, project.id)"
+        @dragstart="startProjectDrag(project.id, $event)"
         @contextmenu.prevent.stop="menuRef?.openContext($event, project.id)"
       >
         <Icon
@@ -158,17 +222,11 @@ defineExpose({ startRename });
           @keydown.esc.stop.prevent="finishRename(false)"
           @blur="finishRename(true)"
         >
-        <span v-else class="project-name" @dblclick.stop="startRename(project.id)">{{ project.name }}</span>
-        <Tooltip v-if="attention(project) > 0" :text="attentionText(project)">
-          <span class="project-waiting" :aria-label="attentionText(project)">
-            <svg viewBox="0 0 14 14" aria-hidden="true">
-              <circle cx="7" cy="7" r="7" fill="currentColor" />
-              <path class="q" d="M5.2 5.5A1.85 1.85 0 1 1 7.7 7.2C7.2 7.4 7 7.65 7 8.15" fill="none" stroke-width="1.3" stroke-linecap="round" />
-              <circle class="qd" cx="7" cy="10.35" r=".85" />
-            </svg>
-            {{ attention(project) }}
-          </span>
-        </Tooltip>
+        <span v-else class="project-name" :title="newsText(project) || undefined" @dblclick.stop="startRename(project.id)">{{ project.name }}</span>
+        <span v-if="newsText(project)" class="project-news" role="img" :aria-label="newsText(project)">
+          <span v-if="project.waiting > 1" class="project-news-count">{{ project.waiting }}</span>
+          <span class="project-news-dot"><StatusDot status="unread" /></span>
+        </span>
         <span v-if="localRenamingId !== project.id" class="project-acts">
           <IconButton
             size="sm"
@@ -194,6 +252,13 @@ defineExpose({ startRename });
       @archive="emit('archive', $event)"
       @delete="emit('delete', $event)"
     />
+    <Teleport to="body">
+      <Transition name="ui-menu-pop">
+        <Menu v-if="sortOpen" ref="sortMenuRef" class="ui-menu-floating project-sort-menu" :style="sortStyle" @click.stop @keydown="onSortKeydown">
+          <SortMenuItems :title="t('sidebar.sortProjects')" :order="order" @choose="chooseOrder" />
+        </Menu>
+      </Transition>
+    </Teleport>
   </section>
 </template>
 
@@ -201,7 +266,8 @@ defineExpose({ startRename });
 .project-section {
   padding-bottom: var(--space-3);
 }
-.project-new {
+.project-new,
+.project-sort {
   color: var(--color-text-muted);
 }
 .project-list {
@@ -212,12 +278,7 @@ defineExpose({ startRename });
 .project-list::-webkit-scrollbar {
   display: none;
 }
-.project-none {
-  padding: var(--space-1-5) calc(var(--sb-pad-x) - var(--sb-inset));
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  line-height: var(--leading-tight);
-}
+.project-none { --figure-behind: var(--color-sidebar-bg); padding: 6px calc(var(--sb-pad-x) - var(--sb-inset)) 4px; }
 .project-row {
   position: relative;
   box-sizing: border-box;
@@ -233,7 +294,12 @@ defineExpose({ startRename });
   font-weight: var(--weight-medium);
   line-height: var(--leading-tight);
   cursor: pointer;
+  content-visibility: auto;
+  contain-intrinsic-block-size: 32px;
 }
+.project-row.is-dragged { opacity: .5; }
+.project-row.drop-before { box-shadow: inset 0 2px 0 var(--color-accent); }
+.project-row.drop-after { box-shadow: inset 0 -2px 0 var(--color-accent); }
 .project-row + .project-row {
   margin-top: 1px;
 }
@@ -260,26 +326,17 @@ defineExpose({ startRename });
   -webkit-mask-image: linear-gradient(to right, var(--color-text-strong) calc(100% - 16px), transparent);
   mask-image: linear-gradient(to right, var(--color-text-strong) calc(100% - 16px), transparent);
 }
-.project-waiting {
+.project-news {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  color: var(--color-warning);
+  gap: 2px;
+  color: var(--color-text-muted);
   font-size: var(--text-xs);
-  font-weight: 450;
+  font-weight: var(--weight-regular);
   font-variant-numeric: tabular-nums;
 }
-.project-waiting svg {
-  width: 14px;
-  height: 14px;
-}
-.project-waiting .q {
-  stroke: var(--color-bg);
-}
-.project-waiting .qd {
-  fill: var(--color-bg);
-}
+.project-news-dot { display: flex; align-items: center; justify-content: center; width: 14px; height: 14px; }
 .project-acts {
   display: none;
   flex: none;
@@ -291,8 +348,11 @@ defineExpose({ startRename });
 .project-acts:focus-within {
   display: flex;
 }
+.project-row:is(:hover, .menu-open, :focus-visible) .project-news,
+.project-row:has(.project-acts:focus-within) .project-news { display: none; }
 @media (hover: none) {
   .project-acts { display: flex; }
+  .project-row:is(:hover, .menu-open, :focus-visible) .project-news { display: inline-flex; }
 }
 .project-acts :deep(.open) {
   background: var(--color-well);
@@ -313,4 +373,8 @@ defineExpose({ startRename });
   outline: none;
   box-shadow: 0 0 0 3px var(--color-accent-soft);
 }
+</style>
+
+<style>
+.ui-menu.project-sort-menu { width: 208px; }
 </style>

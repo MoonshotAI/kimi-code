@@ -1,0 +1,32 @@
+export default {
+  tower: 'Give a larger piece of work to one agent. It splits the work into threads and coordinates them.',
+  towerMode:
+    'Tower mode is for one task inside a session. A Tower Project lasts: it keeps its threads, roles, files and memory.',
+  projects: 'A Tower Project keeps the threads, files and instructions of one piece of work together.',
+  projectsSearch: 'No projects match “{query}”.',
+  threads: 'The agent splits your work into threads that run side by side. Say what you want done, and they show up here.',
+  search: 'No threads match “{query}”. Search looks at titles and roles.',
+  filesSearch: 'Nothing matches “{query}”. Search looks at names, also inside folders.',
+  worktreesSearch: 'No worktrees match “{query}”. Search looks at threads and branches.',
+  instructions: 'Every thread reads these before it starts. Write down what you would otherwise repeat.',
+  files: 'Files here are shared with every thread. Drop some in, or ask the agent to add them.',
+  made: 'Plans, reports and pictures that threads make are collected here, so you don’t have to look for them.',
+  roles: 'A role gives a thread its own instructions, models and tools, for example to review or to write.',
+  memory: 'What the agent learns about this project is noted here, so the next thread already knows it.',
+  worktrees:
+    'A worktree is a thread’s own copy of the code, so that threads don’t get in each other’s way. They are listed here once threads start.',
+  norepo:
+    'Worktrees need a Git repository, and this folder isn’t one yet. Until then, every thread works in the main folder.',
+  usage: 'See which threads and roles use the most tokens. The numbers start when the first turn ends.',
+  archive: 'Archived projects keep their threads and files. Bring one back whenever you need it.',
+  folder: 'This folder is empty. What you put into it on your Mac shows up here.',
+  folderElsewhere: 'This folder is empty. What you put into it on your computer shows up here.',
+  newProject: 'New Tower Project',
+  newThread: 'New thread',
+  writeInstructions: 'Write instructions',
+  addFiles: 'Add files',
+  addRole: 'Add a role',
+  addNote: 'Add a note',
+  createRepository: 'Create a repository',
+  clearSearch: 'Clear search',
+};

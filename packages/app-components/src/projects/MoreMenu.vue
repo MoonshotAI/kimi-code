@@ -12,7 +12,7 @@ export interface MoreMenuItem {
 }
 
 withDefaults(
-  defineProps<{ items: readonly MoreMenuItem[]; label: string; icon?: string; wide?: boolean; large?: boolean }>(),
+  defineProps<{ items: readonly MoreMenuItem[]; label: string; icon?: string; wide?: boolean; large?: boolean; text?: string }>(),
   { icon: 'dots-horizontal' },
 );
 const emit = defineEmits<{ select: [id: string]; toggle: [open: boolean] }>();
@@ -31,7 +31,9 @@ watch(open, (isOpen) => emit('toggle', isOpen));
 
 <template>
   <span class="more-menu-anchor">
+    <button v-if="text" type="button" class="more-menu-text" aria-haspopup="menu" :aria-expanded="open" @click.stop="toggleMenu">{{ text }}</button>
     <IconButton
+      v-else
       class="more-menu-trigger"
       :class="{ 'is-open': open, 'is-large': large }"
       size="sm"
@@ -71,6 +73,9 @@ watch(open, (isOpen) => emit('toggle', isOpen));
 .more-menu-trigger:not(.is-large) { width: 24px; height: 24px; }
 .more-menu-trigger:not(.is-large) :deep(svg) { width: 14px; height: 14px; }
 .more-menu-trigger.is-open { background: var(--color-selected); color: var(--color-text); }
+.more-menu-text { padding: 0; border: 0; background: none; color: var(--color-text); font: inherit; font-weight: var(--weight-medium); cursor: pointer; }
+.more-menu-text:hover { text-decoration: underline; text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
+.more-menu-text:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 2px; }
 .more-menu { width: 180px; }
 .more-menu.is-wide { width: 210px; }
 .more-menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -2,14 +2,13 @@ export default {
   sidebar: {
     title: '项目',
     new: '新建项目',
-    empty: '还没有项目',
     settings: '项目设置',
     rename: '重命名',
     archive: '归档',
     delete: '删除',
     more: '更多',
     waiting: '{n} 个线程在等你',
-    interrupted: '{n} 个线程被中断了',
+    finished: '{n} 个线程已完成，还没打开过',
   },
   pane: {
     threads: '线程',
@@ -28,7 +27,6 @@ export default {
     showAll: '显示全部 {n} 个',
     results: '{n} 个线程',
     noMatch: '没有匹配“{query}”的线程',
-    empty: '还没有线程',
     new: '新建线程',
     newTitle: '新线程',
     goTo: '前往线程',
@@ -46,6 +44,7 @@ export default {
     stopped: '已停止',
     interrupted: '已中断',
     queued: '等待开始',
+    news: '已完成，还没打开过',
   },
   wait: {
     slot: '排队中',

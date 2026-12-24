@@ -7,7 +7,7 @@ import { serverEndpointLabel } from '../../api/config';
 import { useDialogFocus } from '@moonshot-ai/app-components';
 import { useConfirmDialog, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import LanguageSwitcher from './LanguageSwitcher.vue';
-import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, useSettingsSubpage } from '@moonshot-ai/app-components';
+import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, ProjectEmpty, useSettingsSubpage } from '@moonshot-ai/app-components';
 import type { FontTarget } from '@moonshot-ai/app-core/composables';
 import ShortcutsPanel from './ShortcutsPanel.vue';
 import type { ShortcutActionId } from '../../../shared/action-ids';
@@ -1688,6 +1688,7 @@ defineExpose({ confirmDiscard });
                 </div>
               </section>
             </div>
+            <ProjectEmpty v-else-if="nothingArchived && projectsStore().projects.length > 0" kind="archive" size="lg" />
             <div v-else-if="archivedProjects.length === 0" class="archive-empty">
               {{ nothingArchived ? t('settings.archivedEmpty') : t('settings.archivedNoMatch') }}
             </div>

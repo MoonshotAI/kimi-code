@@ -2,14 +2,13 @@ export default {
   sidebar: {
     title: 'Projects',
     new: 'New project',
-    empty: 'No projects yet',
     settings: 'Project settings',
     rename: 'Rename',
     archive: 'Archive',
     delete: 'Delete',
     more: 'More',
     waiting: '{n} thread is waiting on you | {n} threads are waiting on you',
-    interrupted: '{n} thread was interrupted | {n} threads were interrupted',
+    finished: '{n} finished, not opened yet',
   },
   pane: {
     threads: 'Threads',
@@ -28,7 +27,6 @@ export default {
     showAll: 'Show all {n}',
     results: '{n} thread | {n} threads',
     noMatch: 'No threads match “{query}”',
-    empty: 'No threads yet',
     new: 'New thread',
     newTitle: 'New thread',
     goTo: 'Go to a thread',
@@ -46,6 +44,7 @@ export default {
     stopped: 'Stopped',
     interrupted: 'Interrupted',
     queued: 'Waiting to start',
+    news: 'Finished, not opened yet',
   },
   wait: {
     slot: 'Waiting its turn',

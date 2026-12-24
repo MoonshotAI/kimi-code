@@ -26,9 +26,6 @@ export default {
     many: '它们同时工作，能看到彼此的改动：{names}。',
   },
   off: {
-    not_a_repo: '工作树需要 Git 仓库',
-    not_a_repoText: '这个文件夹不是仓库，所以每个线程都在主文件夹中工作。',
-    not_a_repoButton: '创建仓库',
     no_commits: '第一次提交后才能使用工作树',
     no_commitsText: '在那之前，每个线程都在主文件夹中工作。',
     nested_in_repo: '项目文件夹位于一个仓库内部',
@@ -103,8 +100,6 @@ export default {
     freeUp: '释放空间',
     search: '搜索 {n} 个工作树',
     searchLabel: '搜索工作树',
-    noMatch: '没有匹配“{q}”的工作树',
-    empty: '还没有工作树。线程启动后会显示在这里。',
     showAll: '显示全部 {n} 个',
     more: '更多',
     attention: '等你处理',

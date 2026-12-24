@@ -2,12 +2,13 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectRole, AppProjectThread, AppProjectWorktree } from '@moonshot-ai/app-core/api';
+import { projectNewsStore } from '@moonshot-ai/app-client/stores';
 import { Icon } from '@moonshot-ai/app-ui';
 import MatchText from './MatchText.vue';
 import RoleIcon from './RoleIcon.vue';
 import ThreadMark from './ThreadMark.vue';
 import { useLimitContinues } from './limitContinues';
-import { threadNote, threadRole, threadRoleName, threadStatusLabel, threadTime } from './threadPresentation';
+import { threadMark, threadNote, threadRole, threadRoleName, threadStatusLabel, threadTime } from './threadPresentation';
 
 const props = withDefaults(defineProps<{
   thread: AppProjectThread;
@@ -33,6 +34,8 @@ const emit = defineEmits<{
 const { t, locale } = useI18n();
 const limitContinues = useLimitContinues();
 
+const news = computed(() => projectNewsStore().threadHasNews(props.thread));
+const mark = computed(() => threadMark(props.thread, news.value));
 const role = computed(() => threadRole(props.thread, props.roles));
 const roleName = computed(() => threadRoleName(props.thread, props.roles));
 const note = computed(() => threadNote(t, locale.value, props.thread, props.worktree, limitContinues?.value));
@@ -51,7 +54,7 @@ const browserLabel = computed(() => {
 });
 const sharedLabel = computed(() => t('projects.place.sharedWith', { n: props.sharedCount }));
 const name = computed(() =>
-  [props.thread.title, threadStatusLabel(t, props.thread.status), note.value?.text, roleName.value, time.value]
+  [props.thread.title, threadStatusLabel(t, props.thread.status), news.value ? t('projects.status.news') : '', note.value?.text, roleName.value, time.value]
     .filter((part, index, all) => part && all.indexOf(part) === index)
     .join(', '));
 </script>
@@ -59,7 +62,7 @@ const name = computed(() =>
 <template>
   <div
     class="thread-row"
-    :class="{ 'is-active': active, 'is-waiting': thread.status === 'waiting_on_you', 'is-compact': compact, 'is-menu-open': menuOpen, 'is-long-time': locale.startsWith('zh') }"
+    :class="{ 'is-active': active, 'is-compact': compact, 'is-menu-open': menuOpen, 'is-long-time': locale.startsWith('zh') }"
     :title="thread.title"
     @contextmenu="!compact && emit('menu', $event)"
   >
@@ -76,7 +79,7 @@ const name = computed(() =>
       :data-thread-row="option ? undefined : thread.id"
       @click="emit('open')"
     />
-    <ThreadMark :status="thread.status" />
+    <ThreadMark :status="mark" />
     <MatchText class="thread-row-title" aria-hidden="true" :text="thread.title" :query="query" />
     <template v-if="!compact">
       <button
@@ -149,7 +152,6 @@ const name = computed(() =>
   white-space: nowrap;
   font-weight: 450;
 }
-.is-waiting > .thread-row-title { font-weight: var(--weight-medium); }
 .thread-row-side {
   position: relative;
   display: flex;

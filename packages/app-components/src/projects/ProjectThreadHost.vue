@@ -9,6 +9,7 @@ import { useProjectPane } from '@moonshot-ai/app-client/composables';
 import { projectsStore, projectWorktreesStore } from '@moonshot-ai/app-client/stores';
 import ThreadView from './ThreadView.vue';
 import { useThreadConversation } from './useThreadConversation';
+import { useThreadSeen } from './useThreadSeen';
 
 const props = defineProps<{ sessionId: string; projectId: string; threadId: string; expanded: boolean }>();
 const emit = defineEmits<{
@@ -34,6 +35,7 @@ provide(panelApiKey, panelApi && {
 const viewRef = ref<InstanceType<typeof ThreadView>>();
 
 const thread = computed(() => store.threadsFor(props.sessionId).find((item) => item.id === props.threadId));
+useThreadSeen(() => thread.value, () => viewRef.value?.$el as HTMLElement | undefined);
 const project = computed(() => store.detailById[props.projectId]);
 const worktree = computed(() => {
   const workspace = thread.value?.workspace;
