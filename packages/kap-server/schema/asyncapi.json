@@ -2777,6 +2777,9 @@
                 "error": {
                   "$ref": "#/components/schemas/TurnsTurnError"
                 },
+                "hooks": {
+                  "$ref": "#/components/schemas/TurnsTurnHooks"
+                },
                 "kind": {
                   "enum": [
                     "agent",
@@ -2875,6 +2878,9 @@
             "event_created_at": {
               "type": "string"
             },
+            "hooks": {
+              "$ref": "#/components/schemas/TurnsTurnHooks"
+            },
             "retry": {
               "$ref": "#/components/schemas/TurnsTurnRetry"
             },
@@ -2948,6 +2954,9 @@
                   },
                   "error": {
                     "$ref": "#/components/schemas/TurnsTurnError"
+                  },
+                  "hooks": {
+                    "$ref": "#/components/schemas/TurnsTurnHooks"
                   },
                   "items": {
                     "items": {
@@ -3853,6 +3862,44 @@
           "message"
         ],
         "type": "object"
+      },
+      "TurnsTurnHooks": {
+        "items": {
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "count": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "event": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "matcher": {
+              "type": "string"
+            },
+            "plugin_id": {
+              "type": "string"
+            },
+            "source": {
+              "enum": [
+                "command",
+                "plugin"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "source",
+            "count"
+          ],
+          "type": "object"
+        },
+        "type": "array"
       },
       "TurnsTurnItem": {
         "anyOf": [

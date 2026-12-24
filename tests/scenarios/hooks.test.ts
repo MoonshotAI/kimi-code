@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { until } from '@moonshot-ai/testkit/fixtures';
-import { held, say } from '@moonshot-ai/testkit/model';
+import { bash, held, say } from '@moonshot-ai/testkit/model';
 import { test as base, describe, expect } from 'vitest';
 
 import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
@@ -50,7 +50,61 @@ const gateTest = base.extend<ScenarioFixtures>(
   }),
 );
 
+const QUIET_HOOK = `"${process.execPath}" -e "process.exit(0)"`;
+const OTHER_QUIET_HOOK = `"${process.execPath}" -e "process.exitCode = 0"`;
+const NEVER_MATCHED_HOOK = `"${process.execPath}" -e "process.exit(1)"`;
+
+const countedTest = base.extend<ScenarioFixtures>(
+  scenarioFixtures({
+    config: {
+      hooks: [
+        { event: 'PreToolUse', matcher: '^Bash$', command: QUIET_HOOK },
+        { event: 'PreToolUse', matcher: '^Bash$', command: OTHER_QUIET_HOOK },
+        { event: 'PreToolUse', matcher: '^Write$', command: NEVER_MATCHED_HOOK },
+        { event: 'Stop', command: QUIET_HOOK },
+      ],
+    },
+  }),
+);
+
 describe('hooks over KAP', () => {
+  countedTest('lists on each turn the hooks it ran with how often, keeping hooks that differ only by command apart, streams them as turn updates also after the turn ended, and keeps them across a restart', async ({ kap, model }) => {
+    model.script(bash('echo one'), bash('echo two'), say('done'), say('nothing to run'));
+    const socket = await kap.connect();
+    const session = await kap.createSession();
+    await socket.subscribe(session.id);
+    const preToolUse = { event: 'PreToolUse', source: 'command', command: QUIET_HOOK, matcher: '^Bash$' };
+    const otherPreToolUse = { ...preToolUse, command: OTHER_QUIET_HOOK };
+    const stop = { event: 'Stop', source: 'command', command: QUIET_HOOK };
+    const hooksOf = (frame: Readonly<Record<string, unknown>>): unknown => frame['hooks'];
+
+    await kap.prompt(session.id, 'run two commands');
+    const stopped = await socket.waitFor((frame) => frame.type === 'turn.updated' && JSON.stringify(hooksOf(frame) ?? []).includes('"Stop"'));
+    await kap.waitIdle(session.id);
+    expect(hooksOf(stopped)).toEqual([{ ...preToolUse, count: 2 }, { ...otherPreToolUse, count: 2 }, { ...stop, count: 1 }]);
+    const frames = socket.conversation(session.id);
+    expect(frames.filter((frame) => frame.type === 'turn.updated' && hooksOf(frame) !== undefined).map(hooksOf)).toEqual([
+      [{ ...preToolUse, count: 1 }, { ...otherPreToolUse, count: 1 }],
+      [{ ...preToolUse, count: 2 }, { ...otherPreToolUse, count: 2 }],
+      [{ ...preToolUse, count: 2 }, { ...otherPreToolUse, count: 2 }, { ...stop, count: 1 }],
+    ]);
+    expect(frames.filter((frame) => frame.type === 'turn.ended')).toHaveLength(1);
+    expect(frames.findIndex((frame) => frame.type === 'turn.ended')).toBeLessThan(frames.indexOf(stopped));
+
+    await kap.prompt(session.id, 'just answer');
+    await socket.waitFor((frame) => frame.type === 'turn.updated' && JSON.stringify(hooksOf(frame) ?? []).includes('"Stop"'), { after: socket.frames.indexOf(stopped) + 1 });
+    await kap.waitIdle(session.id);
+    const turns = await kap.turns(session.id);
+    expect(turns.map((turn) => turn['hooks'])).toEqual([
+      [{ ...preToolUse, count: 2 }, { ...otherPreToolUse, count: 2 }, { ...stop, count: 1 }],
+      [{ ...stop, count: 1 }],
+    ]);
+
+    await kap.restart();
+    expect(await kap.turns(session.id)).toEqual(turns);
+  });
+
+
   test('ends a prompt that a UserPromptSubmit hook blocks as a failed turn with the reason, without asking the model, and runs the next prompt', async ({ kap, model }) => {
     model.script(say('allowed answer'));
     const socket = await kap.connect();
