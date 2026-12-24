@@ -172,6 +172,8 @@ export default {
     recognized: '{count} MCP server recognized | {count} MCP servers recognized',
     projectShadowedNotice: 'An MCP with the same name already exists in project "{name}". The same-named global MCP will be overridden by the project MCP in project conversations',
     projectConflictTitle: 'MCP server with the same name already exists',
+    projectConflictExisting: 'Will override the one above in project conversations',
+    scopeProject: 'Project · {name}',
     continueAdd: 'Continue adding',
     testConnection: 'Test connection',
     testing: 'Connecting…',

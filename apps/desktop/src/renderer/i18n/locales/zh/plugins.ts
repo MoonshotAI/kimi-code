@@ -172,6 +172,8 @@ export default {
     recognized: '已识别 {count} 个 MCP 服务器',
     projectShadowedNotice: '「{name}」项目中存在同名 MCP，在该项目会话中当前同名全局 MCP 将被项目 MCP 覆盖',
     projectConflictTitle: '已存在同名 MCP 服务器',
+    projectConflictExisting: '将在项目会话中覆盖上面这份',
+    scopeProject: '项目 · {name}',
     continueAdd: '继续添加',
     testConnection: '测试连接',
     testing: '连接中…',

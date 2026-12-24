@@ -149,12 +149,14 @@ const title = computed(() =>
 );
 
 const shadowedByProject = ref<string[]>([]);
+const shadowedProjectEntries = ref<AppMcpEntry[]>([]);
 let shadowCheckGeneration = 0;
 watch([() => props.open, () => props.projectId, recognizedServers], async ([isOpen, projectId, servers]) => {
   const generation = ++shadowCheckGeneration;
   const names = servers.map(({ name }) => name);
   if (!isOpen || !projectId || props.entry !== null || names.length === 0) {
     shadowedByProject.value = [];
+    shadowedProjectEntries.value = [];
     return;
   }
   try {
@@ -164,12 +166,23 @@ watch([() => props.open, () => props.projectId, recognizedServers], async ([isOp
     ]);
     if (generation !== shadowCheckGeneration) return;
     const globalNames = new Set(globalEntries.map(({ name }) => name));
-    const projectNames = new Set(projectEntries.filter(({ enabled }) => enabled).map(({ name }) => name));
-    shadowedByProject.value = names.filter((name) => projectNames.has(name) && !globalNames.has(name));
+    const enabledProjectEntries = projectEntries.filter(({ enabled }) => enabled);
+    const projectNames = new Set(enabledProjectEntries.map(({ name }) => name));
+    const shadowed = names.filter((name) => projectNames.has(name) && !globalNames.has(name));
+    shadowedByProject.value = shadowed;
+    shadowedProjectEntries.value = shadowed
+      .map((name) => enabledProjectEntries.find((entry) => entry.name === name))
+      .filter((entry): entry is AppMcpEntry => entry !== undefined);
   } catch {
-    if (generation === shadowCheckGeneration) shadowedByProject.value = [];
+    if (generation === shadowCheckGeneration) {
+      shadowedByProject.value = [];
+      shadowedProjectEntries.value = [];
+    }
   }
 });
+const shadowedIncomingServers = computed(() =>
+  recognizedServers.value.filter((server) => shadowedByProject.value.includes(server.name)),
+);
 const showProjectConflict = ref(false);
 const projectConflictAcknowledged = ref(false);
 watch(shadowedByProject, (names) => {
@@ -247,6 +260,11 @@ function connectionText(entry: AppMcpParsedServer['entry']): string {
 function existingConnectionText(conflictName: string): string {
   const content = existingContents.value[conflictName];
   return content === undefined ? '…' : connectionText(content.entry);
+}
+
+function entryConnectionText(entry: AppMcpEntry): string {
+  const transport = entry.transport === 'http' ? 'HTTP' : entry.transport === 'sse' ? 'SSE' : 'stdio';
+  return `${transport}｜${entry.summary}`;
 }
 const testFailureTitle = computed(() => {
   const count = testResult.value?.failures.length ?? 0;
@@ -492,7 +510,30 @@ async function copyTestError(): Promise<void> {
     @update:open="(value) => { if (!value) cancelProjectConflict(); }"
     @confirm="confirmProjectConflict"
     @cancel="cancelProjectConflict"
-  />
+  >
+    <div class="mcp-overwrite">
+      <div class="mcp-overwrite__item">
+        <span class="mcp-overwrite__label">{{ t('plugins.mcp.overwriteIncoming') }}</span>
+        <div v-for="server in shadowedIncomingServers" :key="`project-incoming-${server.name}`" class="mcp-overwrite__row">
+          <ItemIcon icon="mcp" size="sm" />
+          <span class="mcp-overwrite__text">
+            <span class="mcp-overwrite__name">{{ server.name }}</span>
+            <span class="mcp-overwrite__meta">{{ t('plugins.scopeGlobal') }}｜{{ t('plugins.custom') }}｜{{ connectionText(server.entry) }}</span>
+          </span>
+        </div>
+      </div>
+      <div class="mcp-overwrite__item">
+        <span class="mcp-overwrite__label">{{ t('plugins.mcp.projectConflictExisting') }}</span>
+        <div v-for="projectEntry in shadowedProjectEntries" :key="`project-existing-${projectEntry.name}`" class="mcp-overwrite__row">
+          <ItemIcon icon="mcp" size="sm" />
+          <span class="mcp-overwrite__text">
+            <span class="mcp-overwrite__name">{{ projectEntry.name }}</span>
+            <span class="mcp-overwrite__meta">{{ t('plugins.mcp.scopeProject', { name: props.projectName || props.projectId }) }}｜{{ t('plugins.custom') }}｜{{ entryConnectionText(projectEntry) }}</span>
+          </span>
+        </div>
+      </div>
+    </div>
+  </ConfirmDialog>
   <ConfirmDialog
     :open="open && showOverwrite"
     :title="t('plugins.mcp.overwriteConfirmTitle')"
