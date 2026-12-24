@@ -7,10 +7,10 @@ import { composerSnapshotFromMetadata, rebindComposerSnapshotMedia } from '../..
 import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
-import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, UIQuestion } from '../../core/client/types';
+import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, TurnHookRun, UIQuestion } from '../../core/client/types';
 import type { ModelContextSnapshot } from '../../core/conversation';
 import type { AppSessionRatingResponse, AppSessionWorktree, CompactionStatus } from '../../core/api';
-import { collectTurnImages, formatProviderErrorMessage, turnAttachmentToMedia } from '../../core/client';
+import { collectTurnImages, formatProviderErrorMessage, mergeTurnHookRuns, turnAttachmentToMedia } from '../../core/client';
 import ToolCall from './ToolCall.vue';
 import { BrowserToolContextKey } from './tool-calls/browserToolContext';
 import { browserToolContexts } from './tool-calls/browserToolPresentation';
@@ -26,6 +26,7 @@ import RequestDebugRow from './RequestDebugRow.vue';
 import ContextCueRow from './ContextCueRow.vue';
 import SessionContextPrelude from './SessionContextPrelude.vue';
 import TurnFilesSummary from './TurnFilesSummary.vue';
+import TurnHooksIndicator from './TurnHooksIndicator.vue';
 import BrowserSources from './tool-calls/browser/BrowserSources.vue';
 import NotificationCard from './NotificationCard.vue';
 import { createHistoryImageCache, HistoryImageCacheKey, Markdown, tableSelectionContextText } from '../../markdown';
@@ -1153,6 +1154,18 @@ function stableAssistantRun(index: number): ChatTurn[] {
   return run;
 }
 
+const assistantRunHooksCache = new WeakMap<ChatTurn[], { sources: readonly (readonly TurnHookRun[] | undefined)[]; hooks: readonly TurnHookRun[] }>();
+
+function assistantRunHooks(index: number): readonly TurnHookRun[] {
+  const run = stableAssistantRun(index);
+  const sources = run.map((turn) => turn.hooks);
+  const known = assistantRunHooksCache.get(run);
+  if (known !== undefined && known.sources.every((source, position) => source === sources[position])) return known.hooks;
+  const hooks = mergeTurnHookRuns(sources);
+  assistantRunHooksCache.set(run, { sources, hooks });
+  return hooks;
+}
+
 function assistantRunFinal(index: number): { turn: ChatTurn; text: string } | undefined {
   for (let position = index; position >= 0; position -= 1) {
     const turn = props.turns[position];
@@ -1834,6 +1847,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             <div v-if="$slots['assistant-reply-actions']" class="a-reply-actions">
               <slot name="assistant-reply-actions" :turn="assistantRunFinalTurn(ti)" />
             </div>
+            <TurnHooksIndicator v-if="assistantRunHooks(ti).length > 0" :hooks="assistantRunHooks(ti)" />
             <span v-if="turnTimeLabel(turn)" class="a-time">{{ turnTimeLabel(turn) }}</span>
             <slot v-if="$slots['assistant-reply-status']" name="assistant-reply-status" :turn="assistantRunFinalTurn(ti)" />
           </div>

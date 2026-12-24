@@ -256,6 +256,15 @@ export type ConversationItem =
   | SystemItem
   | ModelContextItem;
 
+export interface ConversationTurnHook {
+  readonly event: string;
+  readonly source: 'command' | 'plugin';
+  readonly command?: string;
+  readonly plugin_id?: string;
+  readonly matcher?: string;
+  readonly count: number;
+}
+
 export interface ConversationTurnHeader {
   readonly turn_id: string;
   readonly ordinal: number;
@@ -273,6 +282,7 @@ export interface ConversationTurnHeader {
   readonly duration_ms?: number;
   readonly usage?: ConversationUsage;
   readonly steps: readonly ConversationStep[];
+  readonly hooks?: readonly ConversationTurnHook[];
 }
 
 export interface ConversationTurn extends ConversationTurnHeader {
@@ -288,7 +298,13 @@ export type ItemDeltaField = 'text' | 'input_text' | 'output';
 
 export type ConversationEventFrame =
   | { readonly type: 'turn.started' | 'turn.ended'; readonly turn: ConversationTurnHeader }
-  | { readonly type: 'turn.updated'; readonly turn_id: string; readonly step?: ConversationStep; readonly retry?: ConversationRetry }
+  | {
+      readonly type: 'turn.updated';
+      readonly turn_id: string;
+      readonly step?: ConversationStep;
+      readonly retry?: ConversationRetry;
+      readonly hooks?: readonly ConversationTurnHook[];
+    }
   | { readonly type: 'item.started' | 'item.ended'; readonly turn_id: string; readonly item: ConversationItem }
   | { readonly type: 'item.updated'; readonly turn_id: string; readonly item_id: string; readonly set: Partial<ToolCallItem> }
   | {
