@@ -42,7 +42,7 @@ export async function press(target: ElementHandle): Promise<void> {
       await target.click({ trial: true, scroll: 'none', timeout: TRIAL_MS });
       break;
     } catch (error) {
-      if (Date.now() >= deadline) throw error;
+      if (Date.now() >= deadline || !(await target.evaluate((node) => node.isConnected).catch(() => false))) throw error;
       await target.evaluate(bringIntoView, { event: DRIVER_SCROLL, tries: TRIES, center: true }).catch(() => undefined);
     }
   }

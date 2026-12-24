@@ -1,3 +1,4 @@
+import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { expect, test, type Page } from '@playwright/test';
 
 import { PageObserver } from './page-observer';
@@ -547,4 +548,13 @@ test('pressing something under the input area brings it out and announces the sc
   await page.goto(`data:text/html,${encodeURIComponent(COVERED_BUTTON)}`);
   await press((await page.locator('#target').elementHandle())!);
   await expect(page.locator('output')).toHaveText('pressed after 1 announced scroll');
+});
+
+test('pressing something that is gone from the page fails at once', async ({ page }) => {
+  await page.goto(`data:text/html,${encodeURIComponent(COVERED_BUTTON)}`);
+  const button = (await page.locator('#target').elementHandle())!;
+  await button.evaluate((node) => { (node as HTMLElement).remove(); });
+  const started = Date.now();
+  await expect(press(button)).rejects.toThrow('not attached');
+  expect(Date.now() - started).toBeLessThan(TIMEOUTS.wait / 2);
 });
