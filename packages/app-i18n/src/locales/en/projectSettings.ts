@@ -63,7 +63,7 @@ export default {
   },
   notifications: {
     title: 'Notifications',
-    appOff: 'System notifications are off for the whole app.',
+    appOff: 'System notifications are off for the whole app. ',
     openAppSettings: 'Open app settings',
     notifyMe: 'Notify me about this project',
     coordinator: 'Coordinator',
