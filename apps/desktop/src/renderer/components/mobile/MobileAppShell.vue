@@ -1027,6 +1027,9 @@ defineExpose({ openAddProject });
   left: 280px;
   right: 64px;
 }
+.ms-chrome--wide .ms-rail-avatar {
+  margin-bottom: var(--space-1);
+}
 
 @media (max-height: 700px) {
   .ms-sidebar .ms-big-title {
@@ -1055,9 +1058,15 @@ body.m-disable-zoom {
   z-index: 1;
 }
 
+body.m-duo-wide {
+  --safe-bottom: min(env(safe-area-inset-bottom, 0px), 20px);
+}
 body.m-duo-wide .app.mobile > .con {
   left: 280px;
   right: 64px;
+}
+body.m-duo-wide .app.mobile :is(.con.mobile, .global-preview.mobile) .composer {
+  padding-bottom: var(--safe-bottom, 0px);
 }
 
 .app.mobile .con.mobile .panes:not(.is-transcript) .content-wrap {
@@ -1102,7 +1111,7 @@ body.m-duo-wide .app.mobile > .con {
 .app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card {
   display: grid;
   grid-template-columns: 50px minmax(0, 1fr) 50px;
-  grid-template-rows: auto auto auto;
+  grid-template-rows: auto auto auto auto;
   column-gap: 0;
   row-gap: 0;
   align-items: center;
@@ -1120,7 +1129,7 @@ body.m-duo-wide .app.mobile > .con {
   content: "";
   position: static;
   grid-column: 1 / -1;
-  grid-row: 1 / span 2;
+  grid-row: 1 / span 3;
   align-self: stretch;
   justify-self: stretch;
   width: auto;
@@ -1241,7 +1250,7 @@ body.m-duo-wide .app.mobile > .con {
 }
 .app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .model-pill {
   grid-column: 1 / 3;
-  grid-row: 3;
+  grid-row: 4;
   position: relative;
   z-index: 1;
   justify-self: start;
@@ -1263,7 +1272,7 @@ body.m-duo-wide .app.mobile > .con {
 }
 .app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .ctx-group {
   grid-column: 3;
-  grid-row: 3;
+  grid-row: 4;
   position: relative;
   z-index: 1;
   justify-self: center;
@@ -1278,12 +1287,17 @@ body.m-duo-wide .app.mobile > .con {
   margin: 0;
   padding: var(--space-2) var(--space-2) 0;
 }
-.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .swarm-chip,
-.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .tower-chip {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .mode-chips {
   grid-column: 1 / -1;
-  grid-row: 4;
-  justify-self: start;
-  margin: 4px 0 0 6px;
+  grid-row: 3;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: 0 var(--space-3) var(--space-2);
 }
 .app.mobile .global-preview.mobile .sc-composer .ph,
 .app.mobile .global-preview.mobile .sc-composer .ph .ProseMirror {
