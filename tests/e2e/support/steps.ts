@@ -250,7 +250,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   expectSessions: (titles) => `检查会话列表：${titles.map((title) => quote(title)).join('、')}`,
   startCompaction: () => '用户手动压缩上下文（/compact），压缩还在进行',
   compact: (instruction) => (instruction === undefined ? '用户手动压缩上下文（/compact）' : `用户手动压缩上下文，附加要求${quote(instruction)}`),
-  resize: (size) => (size === 'narrow' ? '用户把窗口拉窄' : size === 'tall' ? '用户把窗口拉高' : '用户把窗口拉回原来的大小'),
+  resize: (size) => (size === 'narrow' ? '用户把窗口拉窄' : size === 'tall' ? '用户把窗口拉高' : size === 'small' ? '用户把窗口缩到小屏幕那么大' : '用户把窗口拉回原来的大小'),
   reloadPage: () => '用户刷新页面',
   expectTranscript: (text, expectedCount) => expectedCount === 0 ? `检查整段对话里没有${quote(text)}` : `检查整段对话里有${quote(text)}`,
   expectNotice: (text) => `检查有一条提示写着${quote(text)}`,
