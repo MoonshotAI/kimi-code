@@ -513,7 +513,7 @@ describe('usage', () => {
     spy('getProjectUsage', async () => ({ threadsDone: 0, filesMade: 0, total: zero, coordinator: zero, threads: [], roles: [] }));
     start();
     await open({ tab: 'usage' });
-    expect(screen.queryByText(msg('projectSettings.usage.empty'))).not.toBeNull();
+    expect(document.querySelector('[data-empty="usage"]')).not.toBeNull();
     expect(document.querySelector('[role="table"]')).toBeNull();
   });
 });

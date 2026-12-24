@@ -25,7 +25,7 @@ import {
 import { useSidebarTabs, useAppearance } from '@moonshot-ai/app-core/composables';
 import { SESSIONS_EXPAND_BATCH, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { usePinnedOrdering, useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
-import { cliSessionImportStore, hostsStore, projectsStore, sessionViewsStore, sessionsStore, sidebarOrderStore, sortProjects, workspacesStore, type ProjectOrder } from '@moonshot-ai/app-client/stores';
+import { cliSessionImportStore, hostsStore, projectNewsStore, projectsStore, sessionViewsStore, sessionsStore, sidebarOrderStore, sortProjects, workspacesStore, type ProjectOrder } from '@moonshot-ai/app-client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { Icon, IconButton, Menu, MenuItem, Tooltip, useOverlayScrollbar } from '@moonshot-ai/app-ui';
@@ -99,7 +99,9 @@ const projects = projectsStore();
 const sidebarOrder = sidebarOrderStore();
 const sidebarProjects = computed(() =>
   sortProjects(
-    projects.sidebarProjects.filter((project) => !project.archived),
+    projects.sidebarProjects
+      .filter((project) => !project.archived)
+      .map((project) => ({ ...project, ...projectNewsStore().projectNews(project) })),
     sidebarOrder.projectOrder,
     sidebarOrder.projectIds,
     locale.value,
@@ -917,6 +919,8 @@ defineExpose({
         ref="projectRowsRef"
         :projects="sidebarProjects"
         :order="sidebarOrder.projectOrder"
+        :hint-dismissed="sidebarOrder.projectsHintDismissed"
+        @dismiss-hint="sidebarOrder.dismissProjectsHint()"
         :active-project-id="activeProjectId"
         :collapsed="projectsSectionCollapsed"
         @update:collapsed="projectsSectionCollapsed = $event"

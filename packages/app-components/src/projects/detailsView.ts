@@ -12,11 +12,19 @@ interface ProjectDetailsView {
   lists?: FilesKind[];
 }
 
+const SECTIONS: readonly DetailsSectionName[] = ['instructions', 'files', 'made', 'roles', 'memory'];
+const KINDS: readonly FilesKind[] = ['files', 'made'];
+
+function known<T extends string>(value: unknown, names: readonly T[]): T[] {
+  return Array.isArray(value) ? names.filter((name) => value.includes(name)) : [];
+}
+
 function read(): Record<string, ProjectDetailsView> {
-  const stored = safeGetJson<unknown>(DETAILS_VIEW_KEY);
-  return typeof stored === 'object' && stored !== null && !Array.isArray(stored)
-    ? (stored as Record<string, ProjectDetailsView>)
-    : {};
+  const stored = safeGetJson<Record<string, Partial<Record<keyof ProjectDetailsView, unknown>> | null> | null>(DETAILS_VIEW_KEY);
+  if (typeof stored !== 'object' || stored === null) return {};
+  return Object.fromEntries(
+    Object.entries(stored).map(([id, view]) => [id, { folded: known(view?.folded, SECTIONS), lists: known(view?.lists, KINDS) }]),
+  );
 }
 
 const views = ref(read());
@@ -26,7 +34,7 @@ export function reloadDetailsViews(): void {
 }
 
 function toggled<T>(list: readonly T[] | undefined, item: T, on: boolean): T[] {
-  const others = (Array.isArray(list) ? list : []).filter((known) => known !== item);
+  const others = (list ?? []).filter((known) => known !== item);
   return on ? [...others, item] : others;
 }
 
@@ -36,7 +44,7 @@ export function useDetailsView(projectId: () => string): {
   viewOf: (kind: FilesKind) => FilesView;
   setView: (kind: FilesKind, view: FilesView) => void;
 } {
-  const has = <T>(list: readonly T[] | undefined, item: T): boolean => Array.isArray(list) && list.includes(item);
+  const has = <T>(list: readonly T[] | undefined, item: T): boolean => list?.includes(item) === true;
   const mine = (): ProjectDetailsView => views.value[projectId()] ?? {};
 
   function save(change: ProjectDetailsView): void {

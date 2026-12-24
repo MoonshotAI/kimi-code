@@ -29,7 +29,7 @@ const rows = computed(() =>
 
 <template>
   <DetailsSection :title="t('projectDetails.memory.title')" :count="rows.length" :folded="folded" @toggle="emit('toggle')">
-    <template #add>
+    <template #action>
       <IconButton
         class="dt-icon"
         size="sm"

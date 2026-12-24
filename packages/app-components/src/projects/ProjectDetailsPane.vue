@@ -308,7 +308,7 @@ watch(
           :folded="isFolded('roles')"
           @toggle="setFolded('roles', !isFolded('roles'))"
         >
-          <template #add>
+          <template #action>
             <MoreMenu
               class="dt-icon"
               icon="plus"

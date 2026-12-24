@@ -139,15 +139,15 @@ describe('review: notes and instructions', () => {
 
   it('keeps instructions being typed when the panel shows Threads and comes back', async () => {
     const first = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID });
-    await vi.waitFor(() => expect(first.host.querySelector('.dt-section')).not.toBeNull());
-    button('Edit', first.host).click();
+    await vi.waitFor(() => expect(first.host.querySelector('.ds')).not.toBeNull());
+    button('Edit instructions', first.host).click();
     await settle();
     type(first.host.querySelector<HTMLTextAreaElement>('textarea')!, 'half a page of new instructions');
     await settle();
     cleanups.pop()!();
     const second = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID });
-    await vi.waitFor(() => expect(second.host.querySelector('.dt-section')).not.toBeNull());
-    if (second.host.querySelector('textarea') === null) button('Edit', second.host).click();
+    await vi.waitFor(() => expect(second.host.querySelector('.ds')).not.toBeNull());
+    if (second.host.querySelector('textarea') === null) button('Edit instructions', second.host).click();
     await settle();
     expect(second.host.querySelector('textarea')!.value).toBe('half a page of new instructions');
   });
@@ -156,7 +156,7 @@ describe('review: notes and instructions', () => {
 describe('review: roles', () => {
   it('saves only what the user changed, so a newer prompt written by the coordinator survives', async () => {
     const { host, exposed } = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID });
-    await vi.waitFor(() => expect(host.querySelector('.dt-section')).not.toBeNull());
+    await vi.waitFor(() => expect(host.querySelector('.ds')).not.toBeNull());
     const role: AppProjectRole = projectsStore().detailById[PROJECT_FIXTURE_ID]!.roles[0]!;
     exposed.value!['editRole']!(role.id as never);
     await settle();
@@ -175,7 +175,7 @@ describe('review: roles', () => {
 describe('review: text being typed in a dialog', () => {
   it('is not thrown away by one press of Escape', async () => {
     const { host, exposed } = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID });
-    await vi.waitFor(() => expect(host.querySelector('.dt-section')).not.toBeNull());
+    await vi.waitFor(() => expect(host.querySelector('.ds')).not.toBeNull());
     exposed.value!['focusSection']!('new-role' as never);
     await settle();
     type(document.querySelector<HTMLTextAreaElement>('.role-text textarea, textarea.role-text')!, 'a page of instructions for a new role');

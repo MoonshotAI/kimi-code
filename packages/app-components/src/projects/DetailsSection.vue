@@ -4,7 +4,7 @@ import { Icon } from '@moonshot-ai/app-ui';
 
 defineProps<{ title: string; count?: number; folded?: boolean }>();
 const emit = defineEmits<{ toggle: [] }>();
-defineSlots<{ default?: () => unknown; tools?: () => unknown; add?: () => unknown; after?: () => unknown }>();
+defineSlots<{ default?: () => unknown; tools?: () => unknown; action?: () => unknown; after?: () => unknown }>();
 
 const bodyId = useId();
 </script>
@@ -14,13 +14,13 @@ const bodyId = useId();
     <div class="ds-head">
       <h3 class="ds-title">
         <button type="button" class="ds-fold" :aria-expanded="!folded" :aria-controls="bodyId" @click="emit('toggle')">
-          <span>{{ title }}</span>
+          <span>{{ `${title} ` }}</span>
           <span v-if="count" class="ds-count">{{ count }}</span>
           <Icon class="ds-chevron" name="chevron-right" size="sm" />
         </button>
       </h3>
       <span v-if="$slots.tools && !folded" class="ds-tools"><slot name="tools" /></span>
-      <slot name="add" />
+      <slot name="action" />
     </div>
     <div v-show="!folded" :id="bodyId" class="ds-body">
       <slot v-if="!folded" />

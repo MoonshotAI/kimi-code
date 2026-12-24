@@ -68,7 +68,7 @@ function onEscape(event: KeyboardEvent): void {
 
 <template>
   <DetailsSection ref="root" :title="t('projectDetails.instructions.title')" :folded="folded" @toggle="emit('toggle')">
-    <template v-if="instructions && !editing" #add>
+    <template v-if="instructions && !editing" #action>
       <IconButton
         class="dt-icon"
         size="sm"

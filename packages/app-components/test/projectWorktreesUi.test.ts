@@ -146,7 +146,7 @@ describe('worktree page', () => {
     expect(one<HTMLButtonElement>('[data-mode="never"]').disabled).toBe(false);
   });
 
-  it.each(['not_a_repo', 'no_commits', 'nested_in_repo', 'git_missing', 'folder_missing'] as const)(
+  it.each(['no_commits', 'nested_in_repo', 'git_missing', 'folder_missing'] as const)(
     'greys the page out and says why: %s',
     async (reason) => {
       atlas().worktrees.repo = { isRepo: false, dirtyFiles: 0, repoRoot: '/Users/me/Developer/atlas', unavailableReason: reason };
@@ -162,7 +162,9 @@ describe('worktree page', () => {
     atlas().worktrees.items = [];
     const init = spy('initProjectRepo');
     await page();
-    await press('[data-off] .ui-button');
+    expect(textOf(one('[data-off]'))).toContain(msg('projectEmpty.norepo'));
+    expect(all('.sections').every((section) => section.hasAttribute('inert'))).toBe(true);
+    await press('[data-off] .project-empty-action');
     expect(init).toHaveBeenCalledWith('atlas');
     expect(one('[data-off]').dataset.off).toBe('no_commits');
   });

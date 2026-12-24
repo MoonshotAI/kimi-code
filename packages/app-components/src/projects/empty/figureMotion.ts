@@ -37,13 +37,13 @@ function endRound(): void {
 }
 
 export function useFigureMotion(
-  root: Readonly<Ref<HTMLElement | null>>,
+  root: Readonly<Ref<Element | null>>,
   takesTurns: () => boolean,
 ): { moving: Readonly<Ref<boolean>>; onLoopEnd: () => void } {
   const moving = ref(false);
   let visible = false;
   let pointed = false;
-  let area: HTMLElement | null = null;
+  let area: Element | null = null;
   let observer: IntersectionObserver | undefined;
   let still: MediaQueryList | undefined;
   const figure: Figure = {

@@ -31,8 +31,8 @@ export { default as SessionAdminPagination } from './admin/SessionAdminPaginatio
 export { default as SessionAdminTable } from './admin/SessionAdminTable.vue';
 export { default as SessionAdminView } from './admin/SessionAdminView.vue';
 export { default as ProjectEmpty, type ProjectEmptyKind } from './projects/empty/ProjectEmpty.vue';
-export { default as ProjectFigure } from './projects/empty/ProjectFigure.vue';
-export { FIGURE_NAMES, type FigureName } from './projects/empty/figures';
+export { default as EmptyFigure } from './projects/empty/EmptyFigure.vue';
+export { FIGURE_NAMES, type EmptyKind, type FigureName } from './projects/empty/figures';
 export { default as ProjectDetailsPane } from './projects/ProjectDetailsPane.vue';
 export { default as NewProjectDialog } from './projects/NewProjectDialog.vue';
 export { default as RoleDialog } from './projects/RoleDialog.vue';

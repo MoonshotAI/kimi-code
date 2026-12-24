@@ -92,6 +92,7 @@ const label = computed(() => extensionOf(props.item.name).toUpperCase() || t('pr
 
 <style scoped>
 .thumb {
+  --thumb-inset: 10px;
   position: relative;
   display: block;
   height: 84px;
@@ -99,7 +100,8 @@ const label = computed(() => extensionOf(props.item.name).toUpperCase() || t('pr
   overflow: hidden;
   background: var(--color-bg);
 }
-.thumb.is-mini { height: 100%; border-radius: 0; }
+.thumb.is-mini { --thumb-inset: 0px; height: 100%; border-radius: 0; }
+.is-mini .thumb-image { border-radius: 0; box-shadow: none; }
 .thumb:not(.is-mini)::after {
   content: '';
   position: absolute;
@@ -108,14 +110,23 @@ const label = computed(() => extensionOf(props.item.name).toUpperCase() || t('pr
   border-radius: inherit;
   pointer-events: none;
 }
-.thumb-image { display: block; width: 100%; height: 100%; object-fit: cover; }
+.thumb-image {
+  position: absolute;
+  inset: var(--thumb-inset);
+  display: block;
+  width: calc(100% - 2 * var(--thumb-inset));
+  height: calc(100% - 2 * var(--thumb-inset));
+  border-radius: 3px;
+  box-shadow: 0 0 0 var(--p-hairline) var(--color-line);
+  object-fit: cover;
+}
 
 .thumb-text {
   position: absolute;
-  left: 10px;
-  right: 8px;
-  top: 8px;
-  height: 72px;
+  left: var(--thumb-inset);
+  right: var(--thumb-inset);
+  top: var(--thumb-inset);
+  height: 60px;
   overflow: hidden;
   display: block;
   font-size: 9px;
@@ -140,20 +151,18 @@ const label = computed(() => extensionOf(props.item.name).toUpperCase() || t('pr
   line-height: 15px;
   color: var(--color-text-muted);
 }
+.thumb-link { justify-content: flex-start; padding: var(--thumb-inset); }
 .thumb-link b { max-height: 30px; overflow: hidden; font-weight: var(--weight-medium); color: var(--color-text); }
 .thumb-link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thumb-plain { align-items: center; gap: 5px; }
 
-.thumb-pdf { position: absolute; inset: 0; background: var(--color-well); }
+.thumb-pdf { position: absolute; inset: 0; background: var(--thumb-back, var(--color-well)); }
 .thumb-pdf > span {
   position: absolute;
-  left: 50%;
-  top: 10px;
-  width: 78px;
-  height: 104px;
-  margin-left: -39px;
-  padding: 9px 8px;
+  inset: var(--thumb-inset);
+  padding: 7px 8px;
   overflow: hidden;
+  border-radius: 3px;
   background: white;
   box-shadow: 0 0 0 var(--p-hairline) color-mix(in srgb, black 25%, transparent);
   color: color-mix(in srgb, black 85%, transparent);
@@ -173,13 +182,13 @@ const label = computed(() => extensionOf(props.item.name).toUpperCase() || t('pr
   --thumb-folder: color-mix(in srgb, color-mix(in srgb, var(--color-role-blue) 35%, var(--color-role-grey)) 25%, var(--color-bg));
   position: absolute;
   inset: 0;
-  background: var(--color-well);
+  background: var(--thumb-back, var(--color-well));
 }
 .thumb-folder::before {
   content: '';
   position: absolute;
-  left: 12px;
-  top: 9px;
+  left: var(--thumb-inset);
+  top: var(--thumb-inset);
   width: 38%;
   height: 14px;
   border-radius: 5px 5px 0 0;
@@ -187,7 +196,7 @@ const label = computed(() => extensionOf(props.item.name).toUpperCase() || t('pr
 }
 .thumb-folder-in {
   position: absolute;
-  inset: 16px 12px 9px;
+  inset: 17px var(--thumb-inset) var(--thumb-inset);
   display: grid;
   grid-template: 1fr 1fr / 1fr 1fr;
   gap: 4px;
@@ -197,7 +206,7 @@ const label = computed(() => extensionOf(props.item.name).toUpperCase() || t('pr
 }
 .thumb-slot { position: relative; min-height: 0; overflow: hidden; border-radius: 2px; background: var(--color-bg); }
 
-.is-mini .thumb-pdf > span { top: 4px; width: 26px; height: 40px; margin-left: -13px; padding: 4px 3px; }
+.is-mini .thumb-pdf > span { padding: 4px 3px; border-radius: 0; box-shadow: none; }
 .is-mini .thumb-pdf b { display: none; }
 .thumb-mini-text { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 0 6px; background: white; }
 .thumb-mini-text i { height: 2px; background: color-mix(in srgb, black 16%, white); }
