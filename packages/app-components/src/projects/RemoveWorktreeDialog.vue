@@ -91,7 +91,7 @@ onMounted(() => load([props.worktree.id]));
       <template v-else>
         <template v-if="files.length > 0">
           <p class="ps-para">{{ t('projectWorktrees.remove.files', { n: files.length }, files.length) }}</p>
-          <div class="ps-group files">
+          <div class="ps-group ps-gap files">
             <code v-for="file in files" :key="file" class="ps-code">{{ file }}</code>
           </div>
         </template>

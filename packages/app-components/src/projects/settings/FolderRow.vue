@@ -9,7 +9,7 @@ const text = computed(() => (props.path ? pathText(props.path) : props.empty ?? 
 
 <template>
   <div class="folder-row">
-    <Icon name="folder" size="md" />
+    <Icon name="folder-closed" size="md" />
     <span class="path" :title="path">{{ text }}</span>
     <slot />
   </div>

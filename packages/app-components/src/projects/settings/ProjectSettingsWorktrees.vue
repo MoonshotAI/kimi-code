@@ -331,8 +331,8 @@ onMounted(load);
 .line { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 52px; padding: 10px var(--space-4); }
 .label { display: block; font-size: var(--text-sm); font-weight: var(--weight-option-label); line-height: 20px; color: var(--color-text); }
 .named { display: flex; align-items: center; gap: 10px; }
-.modes > * + * { border-top: var(--p-hairline) solid var(--color-line); }
-.mode { border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.mode { border-width: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.mode + .mode { border-top: var(--p-hairline) solid var(--color-line); }
 .mode:hover { background: var(--color-hover); }
 .mode:first-child { border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
 .mode:focus-visible { outline: none; box-shadow: inset var(--p-focus-ring); }
@@ -341,4 +341,5 @@ onMounted(load);
 .radio.is-on { border: 5px solid var(--color-accent); }
 .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .icons { flex: none; display: flex; margin-right: -6px; }
+.icons :deep(.ui-icon-button svg) { width: 14px; height: 14px; }
 </style>

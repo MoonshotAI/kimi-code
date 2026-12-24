@@ -165,8 +165,11 @@ onMounted(async () => {
             </IconButton>
           </div>
           <div v-if="item.blockedBy === 'conflict' && can(item)" class="inside">
-            <span class="files"><code v-for="file in item.conflictFiles ?? []" :key="file" class="ps-code">{{ file }}</code></span>
-            {{ t('projectWorktrees.merge.conflictText', { branch }) }}
+            <template v-if="item.conflictFiles?.length">
+              <span class="files"><code v-for="file in item.conflictFiles" :key="file" class="ps-code">{{ file }}</code></span>
+              {{ t('projectWorktrees.merge.conflictFilesText', { branch }) }}
+            </template>
+            <template v-else>{{ t('projectWorktrees.merge.conflictText', { branch }) }}</template>
           </div>
           <div v-if="open === item.threadId" class="inside">
             <div v-for="commit in item.log ?? []" :key="commit.sha" class="commit">
@@ -211,6 +214,7 @@ onMounted(async () => {
 <style scoped src="./settings/settings.css"></style>
 <style scoped>
 .busy { display: flex; align-items: center; gap: var(--space-2); }
+.head :deep(.ui-icon-button svg) { width: 14px; height: 14px; }
 .head { display: flex; align-items: center; gap: var(--space-3); min-height: 52px; padding: 10px var(--space-4); }
 .name, .ps-disclosure .ps-hint { display: block; }
 .inside { padding: 0 var(--space-4) var(--space-3) 45px; font-size: var(--text-xs); line-height: 18px; color: var(--color-text-muted); }
