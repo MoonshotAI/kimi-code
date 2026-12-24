@@ -249,6 +249,15 @@ function toWireWorktree(record: ProjectWorktreeRecord, titles: ReadonlyMap<strin
     kept_reason: record.keptReason,
     left_on_branch: record.leftOnBranch,
     attention: record.attention,
+    cleanup:
+      record.cleanup === undefined || record.cleanup.status === 'skipped'
+        ? undefined
+        : {
+            status: record.cleanup.status,
+            exit_code: record.cleanup.exitCode,
+            output_tail: record.cleanup.outputTail,
+            at: iso(record.cleanup.at),
+          },
     setup:
       record.setup === undefined
         ? undefined
@@ -293,6 +302,8 @@ function toWireMergePreview(preview: CoreMergePreview): ProjectMergePreview {
       files_changed: item.filesChanged,
       ready: item.ready,
       blocked_by: item.blockedBy,
+      conflict_files: item.conflictFiles === undefined ? undefined : [...item.conflictFiles],
+      log: item.log?.map(({ sha, subject }) => ({ sha, subject })),
     })),
   };
 }

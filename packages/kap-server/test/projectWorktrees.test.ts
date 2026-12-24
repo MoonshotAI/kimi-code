@@ -107,6 +107,7 @@ describe('server-v2 project worktrees', () => {
           id: 'wt-2',
           state: 'kept',
           keptReason: 'unmerged',
+          cleanup: { status: 'failed', exitCode: 4, outputTail: 'busy', at: Date.UTC(2026, 0, 2) },
           lastThreadId: 'thread-gone',
           lastThreadTitle: 'Old work',
           releasedAt: Date.UTC(2026, 0, 2),
@@ -149,6 +150,7 @@ describe('server-v2 project worktrees', () => {
         id: 'wt-2',
         state: 'kept',
         kept_reason: 'unmerged',
+        cleanup: { status: 'failed', exit_code: 4, output_tail: 'busy', at: '2026-01-02T00:00:00.000Z' },
         thread_title: 'Old work',
         size_bytes: 42,
         released_at: '2026-01-02T00:00:00.000Z',
@@ -241,7 +243,11 @@ describe('server-v2 project worktrees', () => {
       fake.preview = {
         targetBranch: 'main',
         mainFolderDirtyFiles: ['x.txt'],
-        items: [{ ...item, threadId: 'thread-1' }, { ...item, threadId: 'thread-2' }, { ...item, threadId: 'thread-3' }],
+        items: [
+          { ...item, threadId: 'thread-1', log: [{ sha: 'abc1234', subject: 'Fix login' }] },
+          { ...item, threadId: 'thread-2' },
+          { ...item, threadId: 'thread-3', ready: false, blockedBy: 'conflict', conflictFiles: ['a.txt'] },
+        ],
       };
       fake.mergeResults = [
         { threadId: 'thread-1', status: 'merged', branchDeleted: true },
@@ -255,8 +261,15 @@ describe('server-v2 project worktrees', () => {
         target_branch: 'main',
         main_folder_dirty_files: ['x.txt'],
         items: [
-          { thread_id: 'thread-1', worktree_id: 'wt-1', commits: 3, files_changed: 2, ready: true },
-          { thread_id: 'thread-3' },
+          {
+            thread_id: 'thread-1',
+            worktree_id: 'wt-1',
+            commits: 3,
+            files_changed: 2,
+            ready: true,
+            log: [{ sha: 'abc1234', subject: 'Fix login' }],
+          },
+          { thread_id: 'thread-3', ready: false, blocked_by: 'conflict', conflict_files: ['a.txt'] },
         ],
       });
       const merged = await post(`/projects/${id}/worktrees:merge`, { thread_ids: ['thread-1', 'thread-2'] });
