@@ -13,6 +13,7 @@ import type {
   TurnDiffTabPayload,
 } from '../../client/panel';
 import type { PromptAttachment, SideChatTurnError } from '../../client/client';
+import type { SelectionActionPayload } from '../../client/lib';
 import type { OpenMediaRequest } from '../../types';
 import { isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '../../core/lib';
 import { useWorkspaceTrust, useWorkspaceViews } from '../../client/composables';
@@ -40,6 +41,7 @@ export interface PanelAdapterCtx {
   previewStale: Ref<boolean>;
   diffStale: Ref<boolean>;
   onOpenMedia: (payload: OpenMediaRequest) => void;
+  onQuoteAction?: (payload: SelectionActionPayload, source?: string) => void;
   openFile: (target: FilePreviewRequest) => void;
 }
 
@@ -139,6 +141,13 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         onSelectRoot: (nextRoot: string) => panel.openDiffDetail(nextRoot),
         onOpenFile: (path: string) => panel.openFilePreview({ path: root === undefined ? path : resolveLocalPath(root, path) }),
         onOpenFileTab: (path: string) => panel.openFilePreview({ path: root === undefined ? path : resolveLocalPath(root, path) }),
+        onAttachComment: (payload: { path: string; line: number; side: 'old' | 'new'; code: string; comment: string }) => {
+          const absPath = resolveLocalPath(root ?? panelRoot, payload.path);
+          ctx.onQuoteAction?.(
+            { action: 'comment', quote: payload.code, comment: payload.comment },
+            `${absPath}:L${payload.line}`,
+          );
+        },
       };
     }
     case 'turn-diff': {

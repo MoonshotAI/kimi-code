@@ -187,6 +187,31 @@ describe('desktop file preview panel adapter workspace roots', () => {
 });
 
 describe('diff panel adapter workspace roots', () => {
+  it('forwards inline diff comments to the composer quote action with file and line provenance', () => {
+    const onQuoteAction = vi.fn();
+    const tab = { id: 'diff-1', type: 'diff', payload: { root: '/b' } } as PanelTab;
+    const ctx = {
+      panel: { openDiffDetail: vi.fn(), openFilePreview: vi.fn() },
+      client: { ...storeBackedClient(), turns: ref([]) },
+      filePreview: {},
+      previewStale: ref(false),
+      diffStale: ref(false),
+      onOpenMedia: vi.fn(),
+      onQuoteAction,
+      openFile: vi.fn(),
+    } as unknown as PanelAdapterCtx;
+
+    const props = panelTabProps(tab, ctx) as {
+      onAttachComment: (payload: { path: string; line: number; side: 'old' | 'new'; code: string; comment: string }) => void;
+    };
+    props.onAttachComment({ path: 'src/a.ts', line: 12, side: 'new', code: 'const x = 1;', comment: 'rename this' });
+
+    expect(onQuoteAction).toHaveBeenCalledExactlyOnceWith(
+      { action: 'comment', quote: 'const x = 1;', comment: 'rename this' },
+      '/b/src/a.ts:L12',
+    );
+  });
+
   it('passes the selected root, latest assistant turn and file preview opener to the Changes panel', () => {
     const adapter = panelTabProps;
     const tab = { id: 'diff-1', type: 'diff', payload: { root: '/b' } } as PanelTab;
