@@ -9,6 +9,7 @@ import {
   AgentProjectContextInjectionService,
   IAgentProjectContextInjectionService,
 } from './projectContextInjection';
+import { AgentOutputAuthorService, IAgentOutputAuthorService } from './outputAuthors';
 import { IProjectDeletionService, ProjectDeletionService } from './projectDeletion';
 import { IProjectLimitResumeService, ProjectLimitResumeService } from './projectLimitResume';
 import {
@@ -111,6 +112,9 @@ export class ProjectFeature extends Feature {
       AgentProjectGuardService,
       { activation: ScopeActivation.OnScopeCreated },
     );
+    this.contributeService(LifecycleScope.Agent, IAgentOutputAuthorService, AgentOutputAuthorService, {
+      activation: ScopeActivation.OnScopeCreated,
+    });
     this.contributeService(
       LifecycleScope.Agent,
       IAgentProjectContextInjectionService,
