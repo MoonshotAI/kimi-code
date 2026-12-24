@@ -4,6 +4,7 @@ import type { ToolDescription as KosongTool } from '@moonshot-ai/core/llm/messag
 
 import { type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
+import { ILogService } from '#/_base/log/log';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { ErrorCodes, makeErrorPayload } from '#/errors';
 import { abortable } from '#/_base/utils/abort';
@@ -68,6 +69,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionMediaStore private readonly attachmentStore: ISessionMediaStore,
+    @ILogService private readonly log: ILogService,
   ) {
     super();
     this.states.contributeState(mcpDiscoveryKey);
@@ -366,6 +368,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
             serverName,
             attachmentStore: this.attachmentStore,
             telemetry: this.telemetry,
+            log: this.log,
             providerType: () => this.loop.getModelProviderType(),
             reconnect: (signal) => this.reconnectForToolCall(serverName, client, signal),
             isRemoved: () =>

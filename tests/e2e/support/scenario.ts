@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -29,6 +29,7 @@ import {
   productRecords,
   snapshotDirectory,
   stopLeftoverProcesses,
+  stallLogs,
   startFakeMcpHttpServer,
   startBrowserSite,
   fakeMcpServer,
@@ -48,6 +49,8 @@ import {
   runGit,
   type TestHome,
   until,
+  watchDisk,
+  type DiskWatch,
 } from '@moonshot-ai/testkit/fixtures';
 import { fakeModelConfig, historyFeatures, startFakeModel, type BuiltInLaneName, type FakeModel, type FakeProviderOptions, type RequestFacts } from '@moonshot-ai/testkit/model';
 import { startKimiServices, type KimiServices, type KimiServicesOptions } from '@moonshot-ai/testkit/services';
@@ -123,7 +126,7 @@ export { expectCompactionChain, expectSummary, expectTrailingStub } from './comp
 export { KIMI, PROTOCOLS, RESPONSES, type ProtocolCase } from './protocols';
 export type { SecondTerminal };
 
-export { mp4Video, solidPng } from '@moonshot-ai/testkit/fixtures';
+export { mp4Video, solidPng, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 export { offersPluginSkill, publishPlugin, type MarketplacePlugin } from './plugins';
 export const localPageUrl = (path: string): string => pathToFileURL(path).href;
 
@@ -166,6 +169,7 @@ export interface ScenarioOptions {
   readonly ripgrep?: true;
   readonly signedOutGh?: true;
   readonly workspace?: Readonly<Record<string, string | Uint8Array>>;
+  readonly folderLinks?: Readonly<Record<string, string>>;
   readonly homeFiles?: Readonly<Record<string, string>>;
   readonly releasedSession?: true | string;
   readonly newerReleaseSession?: string;
@@ -864,6 +868,7 @@ class ScenarioSession {
   private desktopCommands = 0;
   private readonly declared = new Map<string, string | undefined>();
   private home: TestHome | undefined;
+  private diskWatch: DiskWatch | undefined;
   private model: FakeModel | undefined;
   private kimi: KimiServices | undefined;
   private site: BrowserSite | undefined;
@@ -943,6 +948,7 @@ class ScenarioSession {
     this.workspaceTrust = options.workspaceTrust;
     const home = await createTestHome(`e2e-${this.surface}`);
     this.home = home;
+    this.diskWatch = watchDisk(home.root);
     if (this.surface === 'desktop' && process.platform === 'win32') this.windowsDesktop = new WindowsDesktop(home.root);
     const site = options.browserSite === true ? await startBrowserSite() : undefined;
     this.site = site;
@@ -952,6 +958,9 @@ class ScenarioSession {
       seedFiles(home.home, options.homeFiles ?? {}),
       seedFiles(join(home.root, OUTSIDE_FOLDER), options.outsideFiles ?? {}),
     ]);
+    for (const [link, folder] of Object.entries(options.folderLinks ?? {})) {
+      await symlink(join(home.workspace, workspaceKey(folder)), join(home.workspace, workspaceKey(link)), 'junction');
+    }
     if (options.ripgrep) {
       const { rgPath } = await import('@vscode/ripgrep');
       const bin = userBinOf(home);
@@ -1243,6 +1252,7 @@ class ScenarioSession {
       }
       clean = passed;
     } finally {
+      this.diskWatch?.stop();
       let left: string[] = [];
       try {
         const { driver } = this;
@@ -1850,6 +1860,7 @@ class ScenarioSession {
       requests: this.model === undefined ? [] : requestSummaries(this.model),
       setup: {
         workspace: Object.keys(options.workspace ?? {}),
+        folderLinks: options.folderLinks ?? {},
         homeFiles: Object.keys(options.homeFiles ?? {}),
         outsideFiles: Object.keys(options.outsideFiles ?? {}),
         git: options.git === undefined ? null : { branches: Object.keys(options.git.branches ?? {}) },
@@ -2031,6 +2042,7 @@ class ScenarioSession {
       await this.diagnostics.attach(testInfo, 'network-guard', { body: violations.join('\n'), contentType: 'text/plain' });
     }
     if (home === undefined) return;
+    for (const { name, path } of await stallLogs(home.root)) await this.diagnostics.attach(testInfo, `${PRODUCT_LOG}${name}`, { path, contentType: 'text/plain' });
     for (const record of await productRecords(home)) {
       if ('path' in record) await this.diagnostics.attach(testInfo, record.name, { path: record.path, contentType: 'text/plain' });
       else await this.diagnostics.attach(testInfo, record.name, { body: record.body, contentType: 'text/plain' });
