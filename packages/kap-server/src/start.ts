@@ -1,20 +1,13 @@
 import {
   bootstrap,
-  drainQueryStoreDisposals,
-  drainSessionMetadataWrites,
-  drainSessionIndexMirror,
-  drainLogCloses,
   ConfigWarning,
   CapabilityChanged,
-  IAppendLogStore,
   IConfigService,
   IEventService,
   IFeatureManager,
   IFlagService,
-  IMcpOAuthService,
   IProviderDiscoveryService,
   ISessionIndex,
-  ISessionIndexMirror,
   ISessionManager,
   ICapabilityService,
   IPluginService,
@@ -28,9 +21,11 @@ import {
   NOTIFY_USER_UI_CAPABILITY,
   PluginChanged,
   logSeed,
+  prepareAppShutdown,
   resolveConfigPath,
   resolveKimiHome,
   resolveLoggingConfig,
+  shutdownApp,
   type Scope,
   type ScopeSeed,
   type ClientKind,
@@ -406,9 +401,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
 
   let rpcServer: { close(): Promise<void> } | undefined;
   let remoteEnvironmentProvider: { dispose(): Promise<void> } | undefined;
-  const sessionIndexMirror = core.accessor.get(ISessionIndexMirror);
-  const mcpOAuth = core.accessor.get(IMcpOAuthService);
-  const appendLogStore = core.accessor.get(IAppendLogStore);
+  prepareAppShutdown(core);
 
   const close = async (): Promise<void> => {
     await rpcServer?.close();
@@ -441,18 +434,12 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       );
     }
     try {
-      await drainSessionMetadataWrites();
-      await sessionIndexMirror.drain();
-      await mcpOAuth.shutdown();
-      legacyAcpBindingSubscription?.dispose();
-      await remoteEnvironmentProvider?.dispose();
-      core.dispose();
-      await core.instantiation.disposeAsync();
-      await appendLogStore.drainRetirements();
-      await drainSessionIndexMirror();
-      await drainQueryStoreDisposals();
-      await drainSessionMetadataWrites();
-      await drainLogCloses();
+      await shutdownApp(core, {
+        beforeDispose: async () => {
+          legacyAcpBindingSubscription?.dispose();
+          await remoteEnvironmentProvider?.dispose();
+        },
+      });
     } finally {
       try {
         await registration.release();

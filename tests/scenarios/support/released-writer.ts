@@ -1,9 +1,9 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { kimiCliEnv, kimiServiceStubs, RELEASED_ANSWER, RELEASED_PROMPT, RELEASED_WORKSPACE, RICH_FINAL_ANSWER, RICH_FIRST_PROMPT, solidPng, TestProcess, TIMEOUTS, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { kimiCliEnv, kimiServiceStubs, startHttpFixture, RELEASED_ANSWER, RELEASED_PROMPT, RELEASED_WORKSPACE, RICH_FINAL_ANSWER, RICH_FIRST_PROMPT, solidPng, TOOL_INTERACTIVE_APPROVAL_ANSWER, TOOL_INTERACTIVE_APPROVAL_PROMPT, TOOL_INTERACTIVE_FIRST_ANSWER, TOOL_INTERACTIVE_FIRST_PROMPT, TOOL_INTERACTIVE_LAST_ANSWER, TOOL_INTERACTIVE_LAST_PROMPT, TOOL_INTERACTIVE_MID_ANSWER, TOOL_INTERACTIVE_MID_PROMPT, TOOL_INTERACTIVE_PLAN_ANSWER, TOOL_INTERACTIVE_PLAN_PROMPT, TestProcess, TIMEOUTS, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { KapProcess, type KapTurn } from '@moonshot-ai/testkit/kap';
-import { agent, batch, bash, call, edit, fakeModelConfig, httpError, read, say, todoList, updateGoal, write, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
+import { agent, askUserQuestion, batch, bash, call, edit, exitPlanMode, fakeModelConfig, glob, grep, httpError, read, say, skill, taskOutput, taskStop, todoList, updateGoal, write, writePlan, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
 
 import { contextOf, type ContextMessage } from './released-corpus';
 
@@ -202,6 +202,135 @@ export async function writeToolSession({ spec, entry, work, model, env }: Releas
   if (state.lastTurnReason !== 'completed') throw new Error(`${spec} ended the turn with ${String(state.lastTurnReason)}`);
   if (state.title !== RELEASED_PROMPT || state.lastPrompt !== RELEASED_PROMPT) throw new Error(`${spec} did not persist the session title and last prompt`);
   return { session: written, workspace };
+}
+
+function lastBashTaskId(request: ModelRequest): string {
+  const texts = request.texts('tool').toReversed();
+  for (const text of texts) {
+    const match = /task_id:\s*(bash-[a-z0-9]+)/i.exec(text) ?? /\b(bash-[a-z0-9]{6,})\b/.exec(text);
+    if (match !== null) return match[1]!;
+  }
+  throw new Error('Could not find any Bash task id in tool results of this request');
+}
+
+function lastCronId(request: ModelRequest): string {
+  for (const text of request.texts('tool').toReversed()) {
+    const match = /^id:\s*([a-zA-Z0-9_-]+)/m.exec(text);
+    if (match !== null) return match[1]!;
+  }
+  throw new Error('Could not find a cron job id in tool results of this request');
+}
+
+async function autoAnswerPending(server: KapProcess, sessionId: string, interaction: { readonly interaction_id: string; readonly kind: string; readonly request: Readonly<Record<string, unknown>> }): Promise<void> {
+  if (interaction.kind === 'approval') {
+    await server.answer(sessionId, interaction.interaction_id, { kind: 'approval', decision: 'approved' });
+    return;
+  }
+  const questions = (interaction.request as { readonly questions: readonly { readonly id: string; readonly options: readonly { readonly id: string }[] }[] }).questions;
+  const answers = Object.fromEntries(questions.map((question) => [question.id, { kind: 'single', option_id: question.options[0]!.id }]));
+  await server.answer(sessionId, interaction.interaction_id, { kind: 'question', answers });
+}
+
+export async function writeToolInteractiveSession({ spec, entry, work, model, env }: ReleasedWriterOptions): Promise<{ session: CapturedSession; workspace: string }> {
+  const workspace = join(work.root, RELEASED_WORKSPACE);
+  await prepareReleasedWriter(work, model, workspace);
+  await writeKimiConfig(work.dataDir, {
+    ...fakeModelConfig(model, { type: 'openai', capabilities: ['tool_use', 'image_in'] }),
+    defaultPermissionMode: 'yolo',
+  });
+  await writeFile(join(workspace, 'pixel.png'), solidPng(1, 1, [30, 30, 200, 255]));
+  const skillDir = join(workspace, '.agents', 'skills', 'compat-skill');
+  await mkdir(skillDir, { recursive: true });
+  await writeFile(join(skillDir, 'SKILL.md'), '---\nname: compat-skill\ndescription: Compatibility smoke skill.\n---\n\nCompatibility skill body.\n');
+
+  const localHttp = await startHttpFixture((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<html><body><article><h1>Compat Fixture Page</h1><p>Local loopback document body.</p></article></body></html>');
+  });
+  const localUrl = `${localHttp.origin}/doc`;
+
+  const subagentPrompt = 'Summarise notes.txt.';
+  model.lane('main').unscripted({ reply: say('Background notification handled.') });
+  model.route('compat-subagent', (request) => request.firstUserText === subagentPrompt || request.firstUserText.includes(subagentPrompt)).script(say('Subagent summary of notes.')).unscripted({ reply: say('Subagent fallback summary.') });
+
+  const server = await KapProcess.start({ home: work, command: { entry }, env: { ...writerEnv(work), KIMI_CODE_EXPERIMENTAL_WAIT_FOR: '1', ...env } });
+  let id = '';
+  try {
+    const session = await server.createSession({ cwd: workspace, title: TOOL_INTERACTIVE_FIRST_PROMPT });
+    id = session.id;
+    const waitOk = async (label: string): Promise<void> => {
+      const settled = await server.waitIdle(id, { onInteraction: (interaction) => autoAnswerPending(server, id, interaction) });
+      if (settled.last_turn_outcome !== 'completed') throw new Error(`${spec} did not complete ${label}: ${String(settled.last_turn_outcome)}`);
+    };
+
+    model.script(
+      call('Bash', { command: 'sleep 30', run_in_background: true, disable_timeout: true, description: 'long task to stop' }),
+      (request: ModelRequest) => taskStop(lastBashTaskId(request)),
+      call('Bash', { command: 'printf "legacy-task-payload-4242\\n"', run_in_background: true, disable_timeout: true, description: 'release smoke task' }),
+      (request: ModelRequest) => call('WaitFor', { timeout: 30, task_id: lastBashTaskId(request) }),
+      (request: ModelRequest) => taskOutput(lastBashTaskId(request)),
+      call('TaskList', {}),
+      say(TOOL_INTERACTIVE_FIRST_ANSWER),
+    );
+    await server.prompt(id, TOOL_INTERACTIVE_FIRST_PROMPT);
+    await waitOk('the background task turn');
+
+    model.script(
+      bash({ command: 'echo approved-in-manual', timeout: 30 }),
+      say(TOOL_INTERACTIVE_APPROVAL_ANSWER),
+    );
+    await server.prompt(id, TOOL_INTERACTIVE_APPROVAL_PROMPT, { permissionMode: 'manual' });
+    await waitOk('the manually approved command turn');
+
+    model.script(
+      write({ path: 'notes.txt', content: 'alpha line\nbeta line\n' }),
+      read('notes.txt'),
+      edit({ path: 'notes.txt', old_string: 'alpha line', new_string: 'edited alpha' }),
+      grep('beta'),
+      glob('*.txt'),
+      todoList([{ title: 'Update notes', status: 'done' }, { title: 'Verify workspace', status: 'in_progress' }]),
+      skill('compat-skill'),
+      call('CronCreate', { cron: '0 9 * * *', prompt: 'compat cron check', recurring: true }),
+      (request: ModelRequest) => call('CronDelete', { id: lastCronId(request) }),
+      say(TOOL_INTERACTIVE_MID_ANSWER),
+    );
+    await server.prompt(id, TOOL_INTERACTIVE_MID_PROMPT);
+    await waitOk('the workspace and skill turn');
+
+    await server.rest.post(`/api/v1/sessions/${id}/profile`, { agent_config: { plan_mode: true } });
+    model.script(
+      writePlan('Inspect notes.txt and report the findings.'),
+      exitPlanMode(),
+      say(TOOL_INTERACTIVE_PLAN_ANSWER),
+    );
+    await server.prompt(id, TOOL_INTERACTIVE_PLAN_PROMPT);
+    await waitOk('the plan review turn');
+    await server.rest.post(`/api/v1/sessions/${id}/profile`, { agent_config: { plan_mode: false, permission_mode: 'yolo' } });
+
+    model.script(
+      call('ReadMediaFile', { path: 'pixel.png', full_resolution: true }),
+      call('Bash', { command: 'ls', timeout: 45, disable_timeout: false }),
+      call('FetchURL', { url: localUrl }),
+      agent({ prompt: subagentPrompt, description: 'Summarise notes' }),
+      askUserQuestion({ questions: [{ question: 'Which colour label?', header: 'label', options: [{ label: 'Blue' }, { label: 'Green' }] }] }),
+      call('GetGoal', {}),
+      say(TOOL_INTERACTIVE_LAST_ANSWER),
+    );
+    await server.prompt(id, TOOL_INTERACTIVE_LAST_PROMPT);
+    await waitOk('the final media and workspace turn');
+
+    await server.rest.post(`/api/v1/sessions/${id}/profile`, { title: TOOL_INTERACTIVE_FIRST_PROMPT });
+  } finally {
+    await server.close();
+    await localHttp.close();
+  }
+  model.verify();
+
+  const sessions = join(work.dataDir, 'sessions');
+  const workspaceKey = await onlyEntry(sessions, (name) => name.startsWith('wd_'));
+  const sessionDir = await onlyEntry(join(sessions, workspaceKey), (name) => name.startsWith('session_'));
+  if (sessionDir !== id) throw new Error(`${spec} wrote session ${sessionDir} instead of KAP session ${id}`);
+  return { session: { workspaceKey, id }, workspace };
 }
 
 export async function writeRichSession({ spec, entry, work, model, env }: ReleasedWriterOptions): Promise<{ session: CapturedSession; workspace: string }> {

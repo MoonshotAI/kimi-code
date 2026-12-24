@@ -21,6 +21,7 @@ import { normalizeDir, sameDir, toAbsoluteDir } from '#/_base/utils/workdir-slug
 import {
   type CreateChildSessionOptions,
   type ForkSessionOptions,
+  requestsDirs,
   type ResumeSessionOptions,
   type SessionArchivedEvent,
   type SessionClosedEvent,
@@ -260,7 +261,9 @@ export class SessionManager implements ISessionManager {
 
   async resume(sessionId: string, options?: ResumeSessionOptions): Promise<ISessionScopeHandle | undefined> {
     const inflight = this.pendingResumes.get(sessionId);
-    if (inflight !== undefined) return inflight;
+    if (inflight !== undefined) {
+      return requestsDirs(options) ? inflight.then(() => this.resume(sessionId, options)) : inflight;
+    }
     this.resumeFailures.delete(sessionId);
     const promise = this.serializeLifecycle(sessionId, async () => {
       const entry = await this.controllerForSession(sessionId);
@@ -325,6 +328,7 @@ export class SessionManager implements ISessionManager {
       work({
         archive: () => this.archiveInner(sessionId),
         restore: () => this.restoreInner(sessionId),
+        closeForHandoff: () => this.closeForHandoffInner(sessionId),
       }),
     );
   }
@@ -386,6 +390,14 @@ export class SessionManager implements ISessionManager {
       await this.runControllerOperation(entry, (controller) => controller.archive(sessionId));
     }
     this.reclaimed.delete(sessionId);
+  }
+
+  private async closeForHandoffInner(sessionId: string): Promise<void> {
+    const entry = this.owners.get(sessionId);
+    if (entry === undefined) return;
+    await this.runControllerOperation(this.retainController(entry), (controller) =>
+      controller.closeForHandoff(sessionId),
+    );
   }
 
   async archive(sessionId: string): Promise<void> {

@@ -1,9 +1,9 @@
-import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import type { ComposerDocumentSnapshot } from '../../editor/model';
 
 import type { Ref } from 'vue';
-import type { ChatTurn, FilePreviewRequest } from '@moonshot-ai/app-core/client';
-import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/composables';
-import type { PanelTab } from '@moonshot-ai/app-client/composables';
+import type { ChatTurn, FilePreviewRequest } from '../../core/client';
+import type { useFilePreview, usePanelTabs } from '../../client/composables';
+import type { PanelTab } from '../../client/composables';
 import type {
   AgentTabPayload,
   BtwTabPayload,
@@ -11,12 +11,13 @@ import type {
   DiffTabPayload,
   FileTabPayload,
   TurnDiffTabPayload,
-} from '@moonshot-ai/app-client/panel';
-import type { PromptAttachment, SideChatTurnError } from '@moonshot-ai/app-client/client';
+} from '../../client/panel';
+import type { PromptAttachment, SideChatTurnError } from '../../client/client';
+import type { SelectionActionPayload } from '../../client/lib';
 import type { OpenMediaRequest } from '../../types';
-import { isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
-import { useFileDiffs, useWorkspaceTrust, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
-import { filesStore } from '@moonshot-ai/app-client/stores';
+import { isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '../../core/lib';
+import { useWorkspaceTrust, useWorkspaceViews } from '../../client/composables';
+import { filesStore } from '../../client/stores';
 import { focusAfterTabClose } from './tabCloseFocus';
 
 export interface PanelAdapterClient {
@@ -40,13 +41,45 @@ export interface PanelAdapterCtx {
   previewStale: Ref<boolean>;
   diffStale: Ref<boolean>;
   onOpenMedia: (payload: OpenMediaRequest) => void;
+  onQuoteAction?: (payload: SelectionActionPayload, source?: string) => void;
   openFile: (target: FilePreviewRequest) => void;
+}
+
+type LineSpan = readonly [from: number, to: number];
+
+interface DiffCommentPayload {
+  path: string;
+  line: number;
+  side: 'old' | 'new';
+  code: string;
+  comment: string;
+  range?: { side: 'old' | 'new' | 'both'; oldLines?: LineSpan; newLines?: LineSpan };
+  outdated?: boolean;
+}
+
+function spanText([from, to]: LineSpan): string {
+  return from === to ? `L${from}` : `L${from}-L${to}`;
+}
+
+function diffCommentPlace({ line, side, range, outdated }: DiffCommentPayload): string {
+  const notes: string[] = [];
+  let place = `L${line}`;
+  if (range === undefined) {
+    if (side === 'old') notes.push('deleted line; the number is from the old side of the diff, not the current file');
+  } else {
+    place = spanText(range.newLines ?? range.oldLines ?? [line, line]);
+    if (range.side === 'old') notes.push('old side of the diff; the numbers are from before the change, not the current file');
+    if (range.side === 'both' && range.oldLines) {
+      notes.push(`quoted as a diff: "-" lines are deleted and were ${spanText(range.oldLines)} before the change, "+" lines are added`);
+    }
+  }
+  if (outdated) notes.push(`the file changed since; ${range === undefined ? 'this line is' : 'these lines are'} no longer in the diff`);
+  return `${place}${notes.length > 0 ? ` (${notes.join('; ')})` : ''}`;
 }
 
 export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<string, unknown> | null {
   const { panel, client, filePreview } = ctx;
   const { activeWorkspaceId, activePanelRoots } = useWorkspaceViews();
-  const { loadFileDiff } = useFileDiffs();
   const closeThis = () => {
     panel.closeTab(tab.id);
     focusAfterTabClose();
@@ -122,37 +155,29 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
       const root = (tab.payload as DiffTabPayload | undefined)?.root;
       const sessionId = client.activeSessionId.value;
       const { root: panelRoot, roots } = activePanelRoots.value;
-      const status = root === undefined || sessionId === null ? undefined : filesStore().gitStatusForRoot(sessionId, root);
-      const changes = root === undefined
-        ? client.changes.value
-        : Object.entries(status?.entries ?? {}).map(([path, state]) => ({ path, status: state })).sort((a, b) => a.path.localeCompare(b.path));
-      const gitInfo = root === undefined
-        ? client.gitInfo.value
-        : status === undefined ? null : { branch: status.branch, ahead: status.ahead, behind: status.behind };
+      const turns = client.turns?.value ?? [];
+      let latestTurnNumber: number | null = null;
+      for (let i = turns.length - 1; i >= 0; i -= 1) {
+        const turn = turns[i];
+        if (turn?.role === 'assistant' && typeof turn.daemonTurnId === 'number') {
+          latestTurnNumber = turn.daemonTurnId;
+          break;
+        }
+      }
       return {
-        mode: panel.detailDiffMode.value,
-        changes,
-        gitInfo,
-        roots,
-        fileDiff: filesStore().fileDiffLines,
-        fullTexts: filesStore().fileDiffTexts,
-        emptyFile: filesStore().fileDiffEmptyFile,
-        selectedDiffPath: filesStore().selectedDiffPath,
-        fileDiffLoading: filesStore().fileDiffLoading,
-        stale: ctx.diffStale.value,
-        refreshing: filesStore().fileDiffRefreshing,
+        sessionId,
         cwd: root ?? panelRoot,
+        root: root ?? panelRoot,
+        roots,
+        turnNumber: latestTurnNumber,
         onSelectRoot: (nextRoot: string) => panel.openDiffDetail(nextRoot),
-        onOpen: (path: string) => void panel.selectDiffFile(path, root),
         onOpenFile: (path: string) => panel.openFilePreview({ path: root === undefined ? path : resolveLocalPath(root, path) }),
-        onBack: () => {
-          panel.detailDiffMode.value = 'list';
-          panel.detailDiffPath.value = null;
-          filesStore().clearFileDiff();
-        },
-        onRefresh: () => {
-          const path = filesStore().selectedDiffPath;
-          if (path) void loadFileDiff(path, root === undefined ? { preserveCurrent: true } : { preserveCurrent: true, root });
+        onOpenFileTab: (path: string) => panel.openFilePreview({ path: root === undefined ? path : resolveLocalPath(root, path) }),
+        onAttachComment: (payload: DiffCommentPayload) => {
+          ctx.onQuoteAction?.(
+            { action: 'comment', quote: payload.code, comment: payload.comment },
+            `${resolveLocalPath(root ?? panelRoot, payload.path)}:${diffCommentPlace(payload)}`,
+          );
         },
       };
     }

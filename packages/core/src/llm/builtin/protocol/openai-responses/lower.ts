@@ -12,7 +12,11 @@ import { resolveReasoningEffort } from '../openai/lower';
 
 import { sanitizeOpenAIResponsesCallId } from '../tool-call-id';
 import { convertToolResultToPlainText } from '../tool-result-text';
-import type { ResponsesInputContentItem, ResponsesInputItem } from './contract';
+import {
+  RESPONSES_REASONING_TEXT_KEY,
+  type ResponsesInputContentItem,
+  type ResponsesInputItem,
+} from './contract';
 import { asRawObject } from './decode';
 import { openAIResponsesModelLegality } from './legalize';
 import type { OpenAIResponsesOptions } from './index';
@@ -181,27 +185,30 @@ function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMe
       const part = message.content[i];
       if (part === undefined) break;
       if (part.type === 'think') {
-        if (part.encrypted === undefined || part.encrypted.length === 0) {
+        const plaintext = part.reasoningKey === RESPONSES_REASONING_TEXT_KEY;
+        if (!plaintext && (part.encrypted === undefined || part.encrypted.length === 0)) {
           i += 1;
           continue;
         }
         flushPendingParts();
         const encryptedValue = part.encrypted;
-        const summaries: { type: 'summary_text'; text: string }[] = [
-          { type: 'summary_text', text: part.think },
-        ];
+        const texts = [part.think];
         i += 1;
         while (i < n) {
           const nextPart = message.content[i];
           if (nextPart === undefined) break;
           if (nextPart.type !== 'think') break;
           if (nextPart.encrypted !== encryptedValue) break;
-          summaries.push({ type: 'summary_text', text: nextPart.think });
+          if ((nextPart.reasoningKey === RESPONSES_REASONING_TEXT_KEY) !== plaintext) break;
+          texts.push(nextPart.think);
           i += 1;
         }
         result.push({
-          summary: summaries,
           type: 'reasoning',
+          ...(plaintext
+            ? { content: texts.map((text) => ({ type: 'reasoning_text' as const, text })) }
+            : {}),
+          summary: plaintext ? [] : texts.map((text) => ({ type: 'summary_text' as const, text })),
           encrypted_content: encryptedValue,
         });
       } else {

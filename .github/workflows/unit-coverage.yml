@@ -1,14 +1,16 @@
 name: Unit test coverage
 
-# 在一台 Linux runner 上把 Vitest 全量单测跑一遍并收集 v8 覆盖率，E2E 的每晚运行调用它。
+# 在一台 Linux runner 上把 Vitest 全量单测跑一遍并收集 v8 覆盖率。E2E 的每晚运行调用它，也可以在分支上手动跑。
+# pi-tui 自己的测试用 node --test 跑，Vitest 看不到，另跑一遍，按行合并进来。
 # 不分片：Vitest 4.1.4 合并多个项目的分片 blob 时会崩（deserializeEnvironmentModuleGraph），
 # 带 --project 过滤时又不补没被加载的文件，所以只能整套跑一次。
 # 覆盖率只看缺口和趋势，不设目标、不挡 PR；这里的测试结果也不算数（插桩让计时敏感的测试变慢，
 # 单测通不通过以 CI 为准），没通过的条数照样记进指标。没写出覆盖率摘要时作业才变红。
 # 首跑上传 nightly-metrics-unit-coverage（指标，通知作业汇总进每晚记分卡）和
-# unit-coverage-report（json-summary 报告和「一行都没执行过的文件」清单，保留 30 天）。
+# unit-coverage-report（json-summary 报告、「一行都没执行过的文件」和「没执行到的行」两份清单，保留 30 天）。
 on:
   workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,7 +19,7 @@ jobs:
   coverage:
     name: Linux
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -31,14 +33,24 @@ jobs:
         id: instrumented
         continue-on-error: true
         run: >-
-          pnpm exec vitest run --exclude='**/test/reconnect/**'
-          --coverage --coverage.reportOnFailure --coverage.reporter=json-summary --coverage.reportsDirectory=.tmp/unit-coverage
+          pnpm exec vitest run --exclude='**/tests/renderer/core/reconnect/**'
+          --coverage --coverage.reportOnFailure --coverage.reporter=json-summary --coverage.reporter=json --coverage.reportsDirectory=.tmp/unit-coverage
           --reporter=default --reporter=json --outputFile.json=.tmp/unit-tests/vitest.json
-      - name: Summarize coverage per package and list the files where no line ran
+      - name: Run the pi-tui suite, which Vitest cannot run, with coverage
+        continue-on-error: true
+        working-directory: packages/pi-tui
+        run: >-
+          node --test --experimental-test-coverage --test-coverage-include='src/**/*.ts'
+          --test-reporter=dot --test-reporter-destination=stdout
+          --test-reporter=lcov --test-reporter-destination="$RUNNER_TEMP/pi-tui.lcov"
+          'test/*.test.ts'
+      - name: Summarize coverage per package and list the lines no unit test ran
         run: >-
           node scripts/unit-coverage-summary.mjs
           --summary .tmp/unit-coverage/coverage-summary.json --tests .tmp/unit-tests/vitest.json
+          --detail .tmp/unit-coverage/coverage-final.json --node-lcov "packages/pi-tui=$RUNNER_TEMP/pi-tui.lcov"
           --metrics-out .tmp/nightly-metrics/metrics.json --list-out .tmp/unit-coverage/never-executed.tsv
+          --uncovered-out .tmp/unit-coverage/uncovered-lines.tsv
       - uses: actions/upload-artifact@v7
         with:
           name: nightly-metrics-unit-coverage
@@ -52,6 +64,7 @@ jobs:
           path: |
             .tmp/unit-coverage/coverage-summary.json
             .tmp/unit-coverage/never-executed.tsv
+            .tmp/unit-coverage/uncovered-lines.tsv
           if-no-files-found: warn
           retention-days: 30
       - name: Compare failing files on the same runner without instrumentation

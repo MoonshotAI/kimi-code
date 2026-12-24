@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton, isImeKeyEvent, Spinner } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, isImeKeyEvent, Spinner } from '../../ui';
 import {
   clearSearchHighlights,
   collectMatchRanges,
   setSearchHighlights,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { track } from '../../lib/track';
 
 const props = withDefaults(
@@ -349,7 +349,7 @@ onUnmounted(() => {
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-2xl);
   box-shadow: var(--shadow-menu);
-  animation: kimi-card-in var(--duration-slow) var(--ease-out);
+  animation: kimi-card-in var(--duration-slow) var(--ease-out) backwards;
 }
 .tsearch.mobile {
   top: var(--space-3);

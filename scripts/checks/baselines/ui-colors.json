@@ -25,11 +25,10 @@
     "apps/desktop/tests/renderer/screenshot-loupe.test.ts": 11,
     "apps/desktop/tests/renderer/screenshot-overlay.test.ts": 7,
     "apps/desktop/tests/renderer/sessionInfoPanel.test.ts": 1,
-    "packages/app-client/src/composables/usePageTitle.ts": 1,
-    "packages/app-components/src/chat/DiffView.vue": 2,
-    "packages/app-markdown/src/MarkdownLinkStyles.test.ts": 2,
-    "packages/app-markdown/src/lib/codeSelection.test.ts": 14,
-    "packages/app-markdown/src/lib/inlineMath.test.ts": 3,
-    "packages/app-ui/src/components/ui/Dialog.vue": 1
+    "apps/desktop/src/renderer/client/composables/usePageTitle.ts": 1,
+    "apps/desktop/src/renderer/markdown/MarkdownLinkStyles.test.ts": 2,
+    "apps/desktop/src/renderer/markdown/lib/codeSelection.test.ts": 14,
+    "apps/desktop/src/renderer/markdown/lib/inlineMath.test.ts": 3,
+    "apps/desktop/src/renderer/ui/components/ui/Dialog.vue": 1
   }
 }

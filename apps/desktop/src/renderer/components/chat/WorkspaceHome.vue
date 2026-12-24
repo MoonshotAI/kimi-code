@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Icon } from '@moonshot-ai/app-ui';
-import { WorkspaceIcon } from '@moonshot-ai/app-components/support';
-import { OpenInMenu } from '@moonshot-ai/app-components';
-import { hostsStore } from '@moonshot-ai/app-client/stores';
-import { nativePath } from '@moonshot-ai/app-core/lib';
+import { Badge, Icon } from '../../ui';
+import { WorkspaceIcon } from '../../features/support';
+import { OpenInMenu } from '../../features';
+import { hostsStore } from '../../client/stores';
+import { nativePath } from '../../core/lib';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 
 const props = defineProps<{
@@ -18,6 +18,14 @@ const props = defineProps<{
 const { t } = useI18n();
 
 const remote = computed(() => props.workspaceHostId !== undefined);
+const remoteSshHost = computed(() =>
+  props.workspaceHostId === undefined ? undefined : hostsStore().hostFor(props.workspaceHostId)?.host?.trim() || undefined,
+);
+const showOpenInMenu = computed(
+  () =>
+    Boolean(props.workspaceRoot) &&
+    (!remote.value || (remoteSshHost.value !== undefined && props.workspaceRoot!.startsWith('/'))),
+);
 const hostLabel = computed(() => props.workspaceHostId === undefined ? '' : hostsStore().hostLabel(props.workspaceHostId, t));
 const dirs = computed(() => {
   if (props.workspaceDirs && props.workspaceDirs.length > 0) return props.workspaceDirs;
@@ -47,7 +55,12 @@ function toggleTerminalPanel(): void {
       </div>
     </div>
     <div class="ws-home-actions">
-      <OpenInMenu v-if="workspaceRoot && !remote" :work-dir="workspaceRoot" />
+      <OpenInMenu
+        v-if="showOpenInMenu"
+        :key="remote ? `remote:${remoteSshHost ?? ''}` : 'local'"
+        :work-dir="workspaceRoot"
+        :is-directory="remote"
+      />
       <button
         v-if="terminalStore.available"
         type="button"

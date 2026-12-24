@@ -1,9 +1,12 @@
 import assert from "node:assert";
 import { after, before, describe, it, type TestContext } from "node:test";
+import { rgbColor } from "../src/colors.ts";
 import { ScrollView as LegacyScrollView } from "../src/components/scroll-view.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
+import { Theme } from "../src/dom/color.ts";
 import { Dialog } from "../src/dom/dialog.ts";
+import { setTerminalColors } from "../src/dom/document.ts";
 import { Box, type Element, ScrollView } from "../src/dom/element.ts";
 import type { TuiPointerEvent, TuiWheelEvent } from "../src/dom/events.ts";
 import { Popover } from "../src/dom/popover.ts";
@@ -449,6 +452,37 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		}
 	});
 
+	it("lights up the search's previous and next buttons under the pointer, and more while it presses them", async () => {
+		const tui = new TestTui(60, 8);
+		tui.host.setLayoutRoot(page(column(...lines(3))));
+		await tui.start();
+		setTerminalColors(tui.document, { background: { r: 0, g: 0, b: 0 } });
+		tui.document.theme = new Theme({ text: rgbColor(200, 200, 200) });
+		tui.host.openSearch("line");
+		const rows = await tui.draw();
+		const y = rows.findIndex((row) => row.includes("Next"));
+		const cells = ["Prev", "Next"].map((label): Cell => [rows[y]!.indexOf(label), y]);
+		const looks = async (...inputs: string[]) => {
+			for (const input of inputs) tui.terminal.sendInput(input);
+			await tui.draw();
+			return cells.map(([x]) => tui.cell(x, y).bg.toString(16));
+		};
+		const [idle] = await looks();
+		const [hovered, pressed] = ["101010", "1c1c1c"];
+		const [previous, next] = cells as [Cell, Cell];
+
+		assert.deepStrictEqual(await looks(move(previous)), [hovered, idle]);
+		assert.deepStrictEqual(await looks(move(next)), [idle, hovered]);
+		assert.deepStrictEqual(await looks(press(next)), [idle, pressed]);
+		assert.deepStrictEqual(await looks(release(next)), [idle, hovered]);
+		assert.deepStrictEqual(await looks(press(next), drag([1, 6])), [idle, idle]);
+		assert.deepStrictEqual(await looks(release([1, 6])), [idle, idle]);
+
+		tui.document.theme = null;
+		assert.deepStrictEqual(await looks(move(previous)), [idle, idle]);
+		tui.stop();
+	});
+
 	it("drags the scroll bar down a view in the rest of the document from its thumb, and selects no text", async () => {
 		const screen = new Screen(20, 8);
 		const view = list(20, 5);
@@ -524,39 +558,6 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 			}
 			await screen.input(release([5, 0]), move([19, 4]));
 			assert.deepStrictEqual([...tops, view.scrollTop, screen.copied], [10, 15, 0, 0, []]);
-		} finally {
-			screen.stop();
-		}
-	});
-
-	it("sends the pointer events over a legacy overlay to the root, and gives them to the overlay only when pointerdown was not cancelled", async () => {
-		const screen = new Screen(20, 4);
-		const under = block("under the overlay");
-		const names = new Map<Element, string>([[under, "under"]]);
-		const events: string[] = [];
-		const overlay = new Legacy(["menu"], (event) => (event.type === "press" ? { capture: true } : { handled: true }));
-		try {
-			await screen.show(new VStack([{ component: mounted(column(under)), basis: 4, shrink: 0 }]));
-			screen.tui.host.showOverlay(overlay, { row: 0, col: 0, width: 4, nonCapturing: true });
-			await screen.tui.draw();
-			names.set(screen.root, "root");
-			record(events, "root", screen.root, names, { types: ["pointerdown", "click"] });
-			const hover = hovers(under);
-			await screen.input(move([6, 0]), move([1, 0]));
-			assert.deepStrictEqual(hover, ["enter", "leave"]);
-
-			const uncancel = cancel(screen.root, "pointerdown");
-			await screen.click([1, 0]);
-			assert.deepStrictEqual(overlay.mouse, ["move 1,0"]);
-			uncancel();
-			await screen.click([1, 0]);
-			assert.deepStrictEqual(overlay.mouse, ["move 1,0", "press 1,0", "release 1,0", "click 1,0 1"]);
-			assert.deepStrictEqual(events, [
-				"root pointerdown root 1,0",
-				"root click root 1,0 1",
-				"root pointerdown root 1,0",
-				"root click root 1,0 2",
-			]);
 		} finally {
 			screen.stop();
 		}
@@ -667,35 +668,6 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 			await screen.tui.host.copyActiveSelectionToClipboard();
 			assert.deepStrictEqual(details, [1, 2, 3]);
 			assert.deepStrictEqual(screen.copied, ["beta", "alpha beta gamma"]);
-		} finally {
-			screen.stop();
-		}
-	});
-
-	it("puts the pointer in document rows while an overlay pushes the content up, and finds the overlay in screen rows", async () => {
-		const screen = new Screen(20, 4);
-		const content = column(...lines(4));
-		const names = new Map<Element, string>(content.children.map((child, index) => [child, `line ${index}`]));
-		const events: string[] = [];
-		try {
-			await screen.show(new VStack([{ component: mounted(content), basis: 4, shrink: 0 }]));
-			screen.tui.host.showOverlay(new Legacy(["o0", "o1", "o2", "o3", "o4"], () => undefined), {
-				row: 0,
-				col: 10,
-				width: 2,
-				nonCapturing: true,
-			});
-			assert.deepStrictEqual(await screen.tui.draw(), ["line 1    o0", "line 2    o1", "line 3    o2", "          o3"]);
-			names.set(screen.root, "root");
-			record(events, "root", screen.root, names, { types: ["pointerdown"] });
-			await screen.click([1, 0]);
-			await screen.click([11, 0]);
-			await screen.click([1, 2]);
-			assert.deepStrictEqual(events, [
-				"root pointerdown line 1 1,1",
-				"root pointerdown root 11,1",
-				"root pointerdown line 3 1,3",
-			]);
 		} finally {
 			screen.stop();
 		}
@@ -984,28 +956,6 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 			time.tick(16);
 			await swipeTermy({ angleDeg: 85, speedPtPerSec: 600, durationMs: 200 });
 			assert.strictEqual(scrolling.scrollTop, 15);
-		} finally {
-			screen.stop();
-		}
-	});
-
-	it("takes the wheel with Shift held over a legacy overlay as a turn up or down, though a view under the overlay scrolls sideways", async (t) => {
-		const time = clock(t);
-		const screen = new Screen(20, 6);
-		const view = strip(40);
-		const overlay = new Legacy(["menu"], (event) => (event.type === "wheel" ? { handled: true } : undefined));
-		try {
-			await screen.show(page(column(view, ...lines(10))));
-			screen.tui.host.showOverlay(overlay, { row: 0, col: 0, width: 4, nonCapturing: true });
-			await screen.tui.draw();
-			time.tick(16);
-			await screen.input(turn(69, [1, 0]));
-			assert.deepStrictEqual([view.scrollLeft, overlay.mouse], [0, ["wheel 1,0"]]);
-
-			// Beside the overlay, after the wheel rests, the same turn scrolls the view sideways.
-			time.tick(250);
-			await screen.input(turn(69, [8, 0]));
-			assert.deepStrictEqual([view.scrollLeft, overlay.mouse], [2, ["wheel 1,0"]]);
 		} finally {
 			screen.stop();
 		}

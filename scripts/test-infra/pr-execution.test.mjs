@@ -20,14 +20,18 @@ function temp(t) {
   return dir;
 }
 
-function evaluate(expression, github) {
-  const code = expression.replaceAll(/\b(github|inputs)((?:\.\w+)+)/g, (_, root, path) => root + path.replaceAll('.', '?.'));
-  return runInNewContext(code, { github, inputs: { notify_run_id: '' } });
+function evaluate(expression, github, { inputs = {}, needs = {} } = {}) {
+  const code = expression
+    .replaceAll('needs.*.result', 'results')
+    .replaceAll(/!cancelled\(\)/g, 'true')
+    .replaceAll(/\b(github|inputs|needs)((?:\.\w+)+)/g, (_, root, path) => root + path.replaceAll('.', '?.'));
+  const results = Object.values(needs).map(({ result }) => result);
+  return runInNewContext(code, { github, inputs: { notify_run_id: '', ...inputs }, needs, results, contains: (all, item) => all.includes(item) });
 }
 
 function pullRequestRun(action, { number = 7, draft = false, label } = {}) {
   assert.ok(workflow.on.pull_request.types.includes(action), `E2E does not start on ${action}`);
-  const github = { event_name: 'pull_request', ref: `refs/pull/${number}/merge`, sha: 'merge', run_id: action, event: { action, label: label && { name: label }, pull_request: { number, draft } } };
+  const github = { event_name: 'pull_request', ref: `refs/pull/${number}/merge`, ref_name: `${number}/merge`, sha: 'merge', run_id: action, event: { action, label: label && { name: label }, pull_request: { number, draft, head: { ref: `pr-${number}` } } } };
   const { group, 'cancel-in-progress': cancels } = workflow.concurrency;
   return {
     group: group.replaceAll(/\$\{\{(.+?)\}\}/g, (_, expression) => evaluate(expression, github)),
@@ -53,16 +57,15 @@ await test('no job runs without the gate, so a run that only stops others takes 
   const github = { event_name: 'pull_request', event };
   const ignoresSkippedNeeds = Object.entries(jobs).filter(([id, { needs, if: condition }]) => id !== 'gate' && (needs === undefined || /always\(\)|!cancelled\(\)/.test(condition ?? '')));
   for (const [id, { if: condition }] of ignoresSkippedNeeds) {
-    const expression = /^\$\{\{(.+)\}\}$/.exec(condition)[1].replaceAll(/always\(\)|!cancelled\(\)/g, 'true').replaceAll(/needs\.\w+\.(?:outputs\.\w+|result)/g, "'skipped'");
+    const expression = /^\$\{\{([\s\S]+)\}\}$/.exec(condition.trim())[1].replaceAll(/always\(\)/g, 'true').replaceAll(/needs\.\w+\.(?:outputs\.\w+|result)/g, "'skipped'");
     assert.equal(Boolean(evaluate(expression, github)), false, id);
   }
   assert.ok(ignoresSkippedNeeds.length > 0);
 });
 
 await test('the actual gate distinguishes zero execution, suite selection and labels without changing its outputs', t => {
-  const gate = jobs.gate.steps.find(step => step.id === 'decide');
   for (const [files, label, run, macos, message] of [
-    ['packages/app-client/src/index.ts', '', false, false, /仅选测，实际执行 0 项/],
+    ['apps/desktop/src/renderer/client/index.ts', '', false, false, /仅选测，实际执行 0 项/],
     ['packages/testkit/test/fixture.test.ts', '', false, false, /实际执行 0 项/],
     ['.github/workflows/e2e.yml', '', true, false, /已选中.*工作流/],
     ['tests/e2e/old.spec.ts', '', true, false, /已选中/],
@@ -71,92 +74,262 @@ await test('the actual gate distinguishes zero execution, suite selection and la
     ['', 'e2e-macos', true, true, /标签 e2e-macos/],
     ['', 'e2e-recordings', true, false, /标签 e2e-recordings/],
   ]) {
-    const dir = temp(t);
-    const output = join(dir, 'output');
-    const summary = join(dir, 'summary');
-    execFileSync('bash', ['-c', 'gh() { echo "$FILES"; }\n' + gate.run], {
-      env: {
-        PATH: process.env.PATH, REPO: 'example/repo', EVENT: 'pull_request', PR: '1', FILES: files,
-        GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, NOTIFY_RUN_ID: '', MACOS_INPUT: '',
-        HAS_LABEL: String(label === 'e2e'), HAS_MACOS_LABEL: String(label === 'e2e-macos'),
-        HAS_RECORDINGS_LABEL: String(label === 'e2e-recordings'),
-      },
-    });
-    const values = Object.fromEntries(readFileSync(output, 'utf8').trim().split('\n').map(line => line.split('=')));
+    const values = gateRun(t, { event: 'pull_request', files: files === '' ? [] : [files], labels: label === '' ? [] : [label] });
     assert.equal(values.run, String(run));
     assert.equal(values.macos, String(macos));
-    assert.match(readFileSync(summary, 'utf8'), message);
+    assert.match(values.summary, message);
   }
 });
 
-function pushGate(t, compare) {
-  const dir = temp(t);
-  const output = join(dir, 'output');
-  const summary = join(dir, 'summary');
-  writeFileSync(summary, '');
-  const answer = join(dir, 'compare.json');
-  if (compare !== undefined) writeFileSync(answer, JSON.stringify(compare));
-  const gate = jobs.gate.steps.find(step => step.id === 'decide');
-  execFileSync('bash', ['-c', 'gh() { [[ "$2" == repos/example/repo/compare/before...after ]] && jq -r "$4" "$ANSWER"; }\n' + gate.run], {
-    stdio: ['ignore', 'ignore', 'ignore'],
-    env: {
-      PATH: process.env.PATH, REPO: 'example/repo', EVENT: 'push', PR: '', BEFORE: 'before', SHA: 'after', ANSWER: answer,
-      GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, NOTIFY_RUN_ID: '', MACOS_INPUT: '',
-      HAS_LABEL: 'false', HAS_MACOS_LABEL: 'false', HAS_RECORDINGS_LABEL: 'false',
-    },
+function readOutputs(file) {
+  const text = readFileSync(file, 'utf8').trim();
+  if (text === '') return {};
+  const entries = text.split('\n').map(line => {
+    const at = line.indexOf('=');
+    return [line.slice(0, at), line.slice(at + 1)];
   });
-  return { ...Object.fromEntries(readFileSync(output, 'utf8').trim().split('\n').map(line => line.split('='))), summary: readFileSync(summary, 'utf8') };
+  assert.equal(new Set(entries.map(([key]) => key)).size, entries.length);
+  return Object.fromEntries(entries);
 }
 
-await test('a push to main runs the self-tests only when it changes the suite, or when its changes cannot be read in full', t => {
-  const changed = (...files) => ({ status: 'ahead', files: files.map(file => (typeof file === 'string' ? { filename: file } : file)) });
-  const product = 'packages/agent-core-v2/src/index.ts';
-  const many = Array.from({ length: 299 }, (_, index) => `apps/kimi-code/src/file-${index}.ts`);
-  for (const [name, compare, selfTests] of [
-    ['product only', changed(product), 'false'],
-    ['just under the limit', changed(...many), 'false'],
-    ['testkit parts the suite never loads', changed('packages/testkit/test/a.test.ts', 'packages/testkit/README.md'), 'false'],
-    ['a driver', changed(product, 'tests/e2e/surfaces/tui.ts'), 'true'],
-    ['a deleted self-test', changed({ filename: 'tests/e2e/self-test/send.spec.ts', status: 'removed' }), 'true'],
-    ['a file moved out of the suite', changed({ filename: 'packages/shared/terminal.ts', previous_filename: 'tests/e2e/surfaces/terminal-lag.ts', status: 'renamed' }), 'true'],
-    ['testkit', changed('packages/testkit/src/model/fake-model.ts'), 'true'],
-    ['the workflow', changed('.github/workflows/e2e.yml'), 'true'],
-    ['a suite file listed before many others', changed('.github/workflows/e2e.yml', ...many.slice(1)), 'true'],
-    ['scenarios', changed(product, 'tests/e2e/scenarios/turn/stop-running-command.spec.ts'), 'false'],
-    ['the documents of the suite', changed('tests/e2e/README.md', 'tests/e2e/feature-map/features/engine.json'), 'false'],
-    ['a scenario and a driver', changed('tests/e2e/scenarios/turn/stop-running-command.spec.ts', 'tests/e2e/surfaces/tui.ts'), 'true'],
-    ['a list GitHub may have cut', changed(...many, product), 'true'],
-    ['no files', changed(), 'true'],
-    ['a force push', { ...changed(product), status: 'diverged' }, 'true'],
-    ['no answer', undefined, 'true'],
-  ]) {
-    const decision = pushGate(t, compare);
-    assert.equal(decision.run, 'true', name);
-    assert.equal(decision.self_tests, selfTests, name);
-    assert.equal(/全部执行/.test(decision.summary), selfTests === 'true', name);
+function envOf(step, { github, inputs, steps = {}, labelNames = [] }) {
+  const result = {};
+  for (const [name, value] of Object.entries(step.env ?? {})) {
+    const match = typeof value === 'string' ? /^\$\{\{([\s\S]+)\}\}$/.exec(value.trim()) : null;
+    if (match === null) {
+      result[name] = String(value);
+      continue;
+    }
+    const code = match[1]
+      .replaceAll('github.event.pull_request.labels.*.name', 'labelNames')
+      .replaceAll(/\b(github|inputs|steps)((?:\.\w+)+)/g, (_, root, path) => `${root}${path.replaceAll('.', '?.')}`);
+    const out = runInNewContext(code, { github, inputs, steps, labelNames, contains: (all, item) => (all ?? []).includes(item) });
+    result[name] = String(out ?? '');
   }
-});
+  return result;
+}
+
+function gateRun(t, { event, schedule = '', sha = 'current-sha', inputs = {}, files = [], labels = [], draft = false, action = 'synchronize', recentRuns = [], ghFails = false, badJson = false } = {}) {
+  const dir = temp(t);
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  const ghPath = join(bin, 'gh');
+  writeFileSync(ghPath, [
+    '#!/usr/bin/env bash',
+    'if [[ "$*" == *"actions/workflows/e2e.yml/runs"* ]]; then',
+    '  if [[ "${GH_FAILS:-0}" == 1 ]]; then exit 1; fi',
+    '  if [[ "${GH_BAD_JSON:-0}" == 1 ]]; then echo "not json"; exit 0; fi',
+    '  prev=""',
+    '  for arg in "$@"; do',
+    '    if [[ "$prev" == "--jq" ]]; then jq -r "$arg" "$HISTORY_JSON"; exit $?; fi',
+    '    prev="$arg"',
+    '  done',
+    '  exit 1',
+    'fi',
+    'if [[ "$*" == *"/pulls/"*"/files"* ]]; then cat "$PR_FILES"; exit 0; fi',
+    'exit 1',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  const history = join(dir, 'history.json');
+  const prFiles = join(dir, 'pr-files');
+  writeFileSync(history, JSON.stringify({ workflow_runs: recentRuns }));
+  writeFileSync(prFiles, `${files.join('\n')}\n`);
+  const outFiles = { decide: join(dir, 'out-decide'), scope: join(dir, 'out-scope') };
+  for (const file of Object.values(outFiles)) writeFileSync(file, '');
+  const summary = join(dir, 'summary');
+  writeFileSync(summary, '');
+
+  const labelNames = labels;
+  const defaults = Object.fromEntries(Object.entries(workflow.on.workflow_dispatch.inputs).map(([name, { default: value }]) => [name, value]));
+  const inputValues = event === 'workflow_dispatch' ? { ...defaults, ...inputs } : inputs;
+  const github = {
+    event_name: event,
+    repository: 'example/repo',
+    sha,
+    token: '',
+    event: {
+      schedule: schedule || undefined,
+      action,
+      label: labels.length === 1 ? { name: labels[0] } : undefined,
+      pull_request: event === 'pull_request' ? { number: 7, draft, labels: labels.map(name => ({ name })), head: { ref: 'pr-branch' } } : undefined,
+    },
+  };
+  const baseEnv = {
+    PATH: `${bin}:${process.env.PATH}`,
+    GITHUB_STEP_SUMMARY: summary,
+    HISTORY_JSON: history,
+    PR_FILES: prFiles,
+    GH_FAILS: ghFails ? '1' : '0',
+    GH_BAD_JSON: badJson ? '1' : '0',
+  };
+  const decide = jobs.gate.steps.find(step => step.id === 'decide');
+  execFileSync('bash', ['-c', decide.run], {
+    env: { ...baseEnv, GITHUB_OUTPUT: outFiles.decide, ...envOf(decide, { github, inputs: inputValues, labelNames }) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const decideOutputs = readOutputs(outFiles.decide);
+  let scopeOutputs = {};
+  const scopeStep = jobs.gate.steps.find(step => step.id === 'scope');
+  if (runInNewContext(scopeStep.if, { steps: { decide: { outputs: decideOutputs } } })) {
+    execFileSync('bash', ['-c', scopeStep.run], {
+      env: { ...baseEnv, GITHUB_OUTPUT: outFiles.scope, ...envOf(scopeStep, { github, inputs: inputValues, steps: { decide: { outputs: decideOutputs } } }) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    scopeOutputs = readOutputs(outFiles.scope);
+  }
+  const stepsCtx = { decide: { outputs: decideOutputs }, scope: { outputs: scopeOutputs } };
+  const gateOutputs = Object.fromEntries(Object.entries(jobs.gate.outputs).map(([name, expression]) => {
+    const inner = /^\$\{\{(.+)\}\}$/.exec(expression)[1].trim();
+    return [name, runInNewContext(inner.replaceAll(/\bsteps((?:\.\w+)+)/g, (_, path) => `steps${path.replaceAll('.', '?.')}`), { steps: stepsCtx })];
+  }));
+  return { ...gateOutputs, summary: readFileSync(summary, 'utf8') };
+}
 
 function pullRequestGate(t, files, labels = {}) {
-  const dir = temp(t);
-  const output = join(dir, 'output');
-  const summary = join(dir, 'summary');
-  const list = join(dir, 'files');
-  writeFileSync(summary, '');
-  writeFileSync(list, `${files.join('\n')}\n`);
-  const gate = jobs.gate.steps.find(step => step.id === 'decide');
-  execFileSync('bash', ['-c', 'gh() { [[ "$3" == repos/example/repo/pulls/7/files* ]] && cat "$FILES"; }\n' + gate.run], {
-    stdio: ['ignore', 'ignore', 'ignore'],
-    env: {
-      PATH: process.env.PATH, REPO: 'example/repo', EVENT: 'pull_request', PR: '7', BEFORE: '', SHA: 'merge', FILES: list,
-      GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, NOTIFY_RUN_ID: '', MACOS_INPUT: '',
-      HAS_LABEL: 'false', HAS_MACOS_LABEL: 'false', HAS_RECORDINGS_LABEL: 'false', ...labels,
-    },
+  const tag = Object.keys(labels).find(key => labels[key] === 'true');
+  return gateRun(t, {
+    event: 'pull_request',
+    files,
+    labels: tag === 'HAS_LABEL' ? ['e2e'] : tag === 'HAS_MACOS_LABEL' ? ['e2e-macos'] : tag === 'HAS_RECORDINGS_LABEL' ? ['e2e-recordings'] : [],
   });
-  const lines = readFileSync(output, 'utf8').trim().split('\n').map(line => line.split('='));
-  assert.equal(new Set(lines.map(([key]) => key)).size, lines.length);
-  return { ...Object.fromEntries(lines), summary: readFileSync(summary, 'utf8') };
 }
+
+function scope(t, event, options = {}) {
+  const { schedule, ...inputs } = options;
+  const outputs = gateRun(t, { event, schedule: schedule ?? (event === 'schedule' ? '7 20 * * *' : ''), inputs });
+  const names = list => JSON.parse(list).map(({ surface, shard, shards }) => `${surface} ${shard}/${shards}`);
+  return { ...outputs, windows: names(outputs.windows), macos_jobs: names(outputs.macos_jobs) };
+}
+
+const ALL_SURFACES = 'tui acp desktop web';
+const ALL_WINDOWS = ['tui 1/1', 'acp 1/1', ...['desktop', 'web'].flatMap(surface => [1, 2, 3, 4].map(shard => `${surface} ${shard}/4`))];
+
+await test('a manual run takes the user scenarios on Linux unless its inputs ask for more or for less', t => {
+  const file = 'scenarios/turn/stop-running-command.spec.ts';
+  for (const [name, [inputs, expected]] of Object.entries({
+    'no inputs': [{}, { linux: ALL_SURFACES, windows: [], self_tests: 'false', extras: 'false', filter: '' }],
+    'one surface': [{ surface: 'web' }, { linux: 'web', windows: [], self_tests: 'false', extras: 'false' }],
+    'Windows only': [{ system: 'windows' }, { linux: '', windows: ALL_WINDOWS, self_tests: 'false' }],
+    'one surface on both': [{ surface: 'tui', system: 'both' }, { linux: 'tui', windows: ['tui 1/1'] }],
+    everything: [{ system: 'both', full: true }, { linux: ALL_SURFACES, windows: ALL_WINDOWS, self_tests: 'true', extras: 'true' }],
+    'one surface with its self-tests': [{ surface: 'acp', full: true }, { linux: 'acp', self_tests: 'true', extras: 'false' }],
+    'chosen cases': [{ cases: ` ${file}  self-test/send.spec.ts:12 `, system: 'both' }, {
+      linux: ALL_SURFACES, windows: ['tui 1/1', 'acp 1/1', 'desktop 1/1', 'web 1/1'], self_tests: 'true', extras: 'false',
+      cases: `${file} self-test/send.spec.ts:12`, filter: `--pass-with-no-tests ${file} self-test/send.spec.ts:12`,
+    }],
+    'one surface on macOS': [{ surface: 'web', macos: true }, { macos: 'true', macos_jobs: ['web 1/2', 'web 2/2'] }],
+    'the nightly checks': [{ notify: true, surface: 'web', cases: file }, { linux: ALL_SURFACES, windows: ALL_WINDOWS, self_tests: 'true', extras: 'true', filter: '' }],
+  })) {
+    const actual = scope(t, 'workflow_dispatch', inputs);
+    for (const [key, value] of Object.entries(expected)) assert.deepEqual(actual[key], value, `${name}: ${key}`);
+  }
+  const night = scope(t, 'schedule', { schedule: '7 20 * * *' });
+  assert.deepEqual([night.linux, night.windows, night.extras, night.self_tests, night.macos, night.nightly, night.daytime], [ALL_SURFACES, ALL_WINDOWS, 'true', 'true', 'true', 'true', 'false']);
+  for (const schedule of ['35 5 * * *', '35 10 * * *']) {
+    const day = scope(t, 'schedule', { schedule });
+    assert.deepEqual([day.linux, day.windows, day.extras, day.self_tests, day.macos, day.nightly, day.daytime, day.run], [ALL_SURFACES, [], 'false', 'false', 'false', 'false', 'true', 'true'], schedule);
+  }
+  for (const cases of ['$(id)', 'a.spec.ts;id', '--grep=x', "a'b", '*']) assert.throws(() => scope(t, 'workflow_dispatch', { cases }), cases);
+});
+
+
+const DAYTIME_CRONS = ['35 5 * * *', '35 10 * * *'];
+
+function historyRun(id, sha, conclusion, event = 'schedule') {
+  return { id, head_sha: sha, status: 'completed', conclusion, event };
+}
+
+await test('main push is not a trigger and daytime schedules dedupe against the last finished non-cancelled run of the same commit', t => {
+  assert.equal(workflow.on.push, undefined);
+  assert.deepEqual(workflow.on.schedule.map(row => row.cron), ['7 20 * * *', ...DAYTIME_CRONS]);
+  assert.equal(jobs.gate.permissions.actions, 'read');
+  assert.ok(jobs.gate['timeout-minutes'] > 0);
+
+  for (const schedule of DAYTIME_CRONS) {
+    const sha = 'b'.repeat(40);
+    const runs = [
+      { ...historyRun(13, sha, 'cancelled'), status: 'completed' },
+      { ...historyRun(12, 'a'.repeat(40), 'skipped') },
+      historyRun(11, sha, 'failure'),
+      historyRun(10, sha, 'success'),
+    ];
+    const sameHead = gateRun(t, { event: 'schedule', schedule, sha, recentRuns: runs });
+    assert.equal(sameHead.run, 'false', schedule);
+    assert.match(sameHead.summary, /跳过/);
+
+    const moved = gateRun(t, { event: 'schedule', schedule, sha, recentRuns: [runs[0], runs[1], historyRun(11, 'c'.repeat(40), 'success')] });
+    assert.equal(moved.run, 'true');
+
+    const noHistory = gateRun(t, { event: 'schedule', schedule, sha, recentRuns: [] });
+    assert.equal(noHistory.run, 'true');
+
+    const refused = gateRun(t, { event: 'schedule', schedule, sha, recentRuns: [historyRun(10, sha, 'success')], ghFails: true });
+    assert.equal(refused.run, 'true');
+
+    const badPayload = gateRun(t, { event: 'schedule', schedule, sha, recentRuns: [historyRun(10, sha, 'success')], badJson: true });
+    assert.equal(badPayload.run, 'true');
+  }
+});
+
+await test('the nightly schedule never dedupes away a full run, and manual notify keeps the full nightly scope', t => {
+  const sha = 'd'.repeat(40);
+  const night = scope(t, 'schedule', { schedule: '7 20 * * *' });
+  assert.deepEqual([night.run, night.nightly, night.daytime, night.self_tests], ['true', 'true', 'false', 'true']);
+
+  const directNight = gateRun(t, { event: 'schedule', schedule: '7 20 * * *', sha, recentRuns: [historyRun(50, sha, 'success')] });
+  assert.equal(directNight.run, 'true');
+
+  const manualNotify = scope(t, 'workflow_dispatch', { notify: true });
+  assert.deepEqual([manualNotify.linux, manualNotify.windows.length > 0, manualNotify.extras, manualNotify.self_tests, manualNotify.nightly, manualNotify.daytime], [ALL_SURFACES, true, 'true', 'true', 'true', 'false']);
+  assert.equal(gateRun(t, { event: 'workflow_dispatch', inputs: { notify: true, notify_run_id: '123' } }).run, 'false');
+});
+
+await test('every surface follows the choice of the gate, and a mistyped case fails before the build', () => {
+  for (const name of ALL_SURFACES.split(' ')) {
+    assert.equal(jobs[name].if, `contains(needs.gate.outputs.linux, '${name}')`);
+  }
+  for (const name of [...ALL_SURFACES.split(' '), 'windows', 'macos']) {
+    assert.match(jobs[name].steps.find(step => step.id === 'suite').run, /playwright test \$\{\{ needs\.gate\.outputs\.filter \}\} (?:--project=|\$\{\{ matrix\.projects \}\}$)/, name);
+  }
+  for (const name of ['desktop', 'web']) assert.match(jobs[name].strategy.matrix.shard, /fromJSON\(needs\.gate\.outputs\.cases != '' && '\[1\]' \|\| /);
+  const { steps } = jobs.build;
+  const check = steps.findIndex(step => step.name === 'Check that each chosen case exists');
+  assert.ok(check > 0 && check < steps.findIndex(step => step.run === 'pnpm run build'));
+  assert.doesNotMatch(steps[check].run, /pass-with-no-tests/);
+});
+
+await test('Windows waits for Linux to pass, while nightly runs start it right after the build with the same steps', () => {
+  const linux = ALL_SURFACES.split(' ');
+  assert.deepEqual(jobs.windows.needs, ['gate', 'build', ...linux]);
+  assert.deepEqual(jobs['windows-nightly'].needs, ['gate', 'build']);
+  for (const key of ['runs-on', 'timeout-minutes', 'env', 'strategy', 'steps']) assert.deepEqual(jobs['windows-nightly'][key], jobs.windows[key], key);
+  function starts(event, { build = 'success', windows = '[{}]', inputs, nightly, ...changed } = {}) {
+    const nightlyOut = nightly ?? (event === 'schedule' || inputs?.notify === true ? 'true' : 'false');
+    const needs = { gate: { result: 'success', outputs: { windows, nightly: nightlyOut } }, build: { result: build } };
+    for (const name of linux) needs[name] = { result: changed[name] ?? (build === 'success' ? 'success' : 'skipped') };
+    const allowed = name => evaluate(/^\$\{\{([\s\S]+)\}\}$/.exec(jobs[name].if.trim())[1], { event_name: event, event: {} }, { inputs, needs });
+    return [allowed('windows'), Boolean(allowed('windows-nightly')) && build === 'success'];
+  }
+  const leftOut = Object.fromEntries(linux.map(name => [name, 'skipped']));
+  const neither = [false, false];
+  const afterLinux = [true, false];
+  const atOnce = [false, true];
+  for (const [name, expected, ...run] of [
+    ['a green pull request', afterLinux, 'pull_request'],
+    ['a red Linux job', neither, 'pull_request', { desktop: 'failure' }],
+    ['a Linux job out of time', neither, 'pull_request', { web: 'cancelled' }],
+    ['a failed build', neither, 'pull_request', { build: 'failure' }],
+    ['nothing selected', neither, 'pull_request', { build: 'skipped', windows: '' }],
+    ['a red manual run', neither, 'workflow_dispatch', { tui: 'failure' }],
+    ['a manual run on Windows only', afterLinux, 'workflow_dispatch', leftOut],
+    ['a manual run on Linux only', neither, 'workflow_dispatch', { windows: '[]' }],
+    ['a green night', atOnce, 'schedule'],
+    ['a red night', atOnce, 'schedule', { acp: 'failure' }],
+    ['a red manual run of the nightly checks', atOnce, 'workflow_dispatch', { acp: 'failure', inputs: { notify: true } }],
+    ['a night without a build', neither, 'schedule', { build: 'failure' }],
+    ['a daytime schedule with no Windows matrix', neither, 'schedule', { windows: '[]', nightly: 'false' }],
+  ]) assert.deepEqual(starts(...run), expected, name);
+});
 
 await test('a pull request runs only the part of the suite its files can break, and its label runs everything', t => {
   const scenario = 'tests/e2e/scenarios/turn/stop-running-command.spec.ts';
@@ -201,7 +374,7 @@ await test('a run without self-tests keeps every surface, takes fewer shards and
   assert.equal(jobs.gate.outputs.self_tests, '${{ steps.decide.outputs.self_tests }}');
   const flag = "${{ needs.gate.outputs.self_tests == 'false' && '1' || '' }}";
   const flagged = Object.entries(jobs).filter(([, { steps }]) => steps?.some(step => step.env?.E2E_SCENARIOS_ONLY !== undefined));
-  assert.deepEqual(flagged.map(([name]) => name), ['build', 'tui', 'acp', 'desktop', 'web', 'windows']);
+  assert.deepEqual(flagged.map(([name]) => name), ['build', 'tui', 'acp', 'desktop', 'web', 'windows', 'windows-nightly']);
   for (const [name, { needs, steps }] of flagged) {
     assert.ok([needs].flat().includes('gate'), name);
     assert.ok(steps.every(step => (step.env?.E2E_SCENARIOS_ONLY ?? flag) === flag), name);
@@ -250,7 +423,7 @@ await test('a PR summary counts first results, rejects stale reports and disting
     status: 'passed', errors: [], failures: [], cases, shard: null,
   };
   const command = jobs['pr-summary'].steps.at(-1).run;
-  function read(report, download = 'success', upstreamFailed = false) {
+  function read(report, download = 'success', upstreamFailed = false, windows = 'success') {
     const summary = join(dir, 'summary');
     writeFileSync(summary, '');
     const path = join(reportDir, 'e2e-results.json');
@@ -258,7 +431,7 @@ await test('a PR summary counts first results, rejects stale reports and disting
     else writeFileSync(path, JSON.stringify(report));
     execFileSync('bash', ['-c', command], {
       cwd: new URL('../../', import.meta.url),
-      env: { ...process.env, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary, RESULTS_DOWNLOAD: download, UPSTREAM_FAILED: String(upstreamFailed),
+      env: { ...process.env, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary, RESULTS_DOWNLOAD: download, UPSTREAM_FAILED: String(upstreamFailed), WINDOWS_RESULT: windows,
         GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '1', E2E_COMMIT: 'head' },
     });
     return readFileSync(summary, 'utf8');
@@ -268,6 +441,13 @@ await test('a PR summary counts first results, rejects stale reports and disting
   assert.match(read(result), /全部通过[\s\S]*适用 2 项，已核实结束 2 项/);
   assert.match(jobs['pr-summary'].steps.at(-1).env.UPSTREAM_FAILED, /needs\.\*\.result/);
   assert.match(read(result, 'success', true), /用例通过，作业未成功/);
+  const withWindows = { ...catalog, reports: [...catalog.reports, { source: 'e2e-results-windows-acp', platform: 'win32', projects: ['acp'], shard: null }] };
+  writeFileSync(join(catalogDir, 'catalog.json'), JSON.stringify(withWindows));
+  assert.match(jobs['pr-summary'].steps.at(-1).env.WINDOWS_RESULT, /needs\.windows\.result/);
+  assert.match(read(result), /证据不足[\s\S]*适用 4 项[\s\S]*缺报 1 片/);
+  const linuxRed = { ...result, status: 'failed', failures: [{ ...cases[0], status: 'failed' }], cases: [{ ...cases[0], status: 'failed' }, cases[1]] };
+  assert.match(read(linuxRed, 'success', true, 'skipped'), /有失败[\s\S]*适用 2 项[\s\S]*缺报 0 片[\s\S]*Windows 没有启动/);
+  writeFileSync(join(catalogDir, 'catalog.json'), JSON.stringify(catalog));
   const excluded = { ...cases[0], title: 'other platform', status: 'skipped' };
   assert.match(read({ ...result, cases: [...cases, excluded] }), /意外跳过 0 项.*1 条适用范围外/);
   assert.match(read({ ...result, cases: [...cases, cases[0]] }), /证据不足/);

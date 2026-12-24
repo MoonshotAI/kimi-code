@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, open } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
+import { withoutByteOrderMark } from '@moonshot-ai/agent-core-v2/_base/text/encoding';
 import { loopControlToToml } from '@moonshot-ai/agent-core-v2/agent/loop/loopControlConfig';
 import {
   permissionFromToml,
@@ -145,7 +146,7 @@ export function loadRuntimeConfigSafe(
   if (text !== undefined && text.trim().length > 0) {
     let data: Record<string, unknown> | undefined;
     try {
-      data = parseToml(text) as Record<string, unknown>;
+      data = parseToml(withoutByteOrderMark(text)) as Record<string, unknown>;
     } catch (error) {
       fileError = new KimiError(
         ErrorCodes.CONFIG_INVALID,
@@ -252,7 +253,7 @@ export function parseConfigString(tomlText: string, filePath = 'config.toml'): K
 
   let data: Record<string, unknown>;
   try {
-    data = parseToml(tomlText) as Record<string, unknown>;
+    data = parseToml(withoutByteOrderMark(tomlText)) as Record<string, unknown>;
   } catch (error) {
     throw new KimiError(ErrorCodes.CONFIG_INVALID, `Invalid TOML in ${filePath}: ${error instanceof Error ? error.message : String(error)}`, {
       cause: error,
@@ -376,7 +377,7 @@ export async function writeConfigFile(filePath: string, config: KimiConfig): Pro
     await atomicWrite(filePath, `${stringifyToml(nextData)}\n`);
     return;
   }
-  const originalText = readFileSync(filePath, 'utf-8');
+  const originalText = withoutByteOrderMark(readFileSync(filePath, 'utf-8'));
   if (originalText.trim().length === 0) {
     const rendered = stringifyToml(nextData);
     await atomicWrite(filePath, rendered.length > 0 ? `${rendered}\n` : rendered);

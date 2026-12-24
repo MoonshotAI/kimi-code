@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
 import type { ConversationStatus, PinnedEntry, Session, WorkspaceGroup } from '../../src/renderer/types';
-import type { MainView, RcDevice } from '@moonshot-ai/app-core/lib';
+import type { MainView, RcDevice } from '../../src/renderer/core/lib';
 import { parseMobileLocation } from '../../src/renderer/components/mobile/mobileRoute';
 
-vi.mock('@moonshot-ai/app-components', () => ({
+vi.mock('../../src/renderer/features', () => ({
   BottomSheet: defineComponent({
     props: { modelValue: Boolean },
     setup(props, { slots }) {
@@ -284,6 +284,16 @@ describe('Mobile session navigation and fixed project pagination', () => {
     app.provide(IconResolverKey, () => defineComponent({ setup: () => () => h('svg') }));
     app.mount(host);
   }
+
+  it('strips local /devices/<id> prefix from the address bar on mount outside RC mode', async () => {
+    setupViewportForShell(false);
+    window.history.replaceState(null, '', '/devices/dev-remote-1/?mTab=devices');
+    const activeIdRef = ref('');
+    mountShell(activeIdRef);
+    await nextTick();
+    expect(window.location.pathname).toBe('/');
+    expect(window.location.search).toContain('mTab=devices');
+  });
 
   it('updates the URL to the created session path after the first message in a draft chat', async () => {
     setupViewportForShell(false);

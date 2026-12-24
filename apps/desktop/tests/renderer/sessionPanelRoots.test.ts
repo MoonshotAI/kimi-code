@@ -1,29 +1,39 @@
 // @vitest-environment jsdom
 import { computed, createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
-import type { ConversationStatus } from '@moonshot-ai/app-core/client/types';
-import type { PanelTab } from '@moonshot-ai/app-client/composables';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
-import { filesStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { initClientApi, resetClientApi } from '../../../../packages/app-client/src/client/api';
-import { createFakeKimiWebApi } from '../../../../packages/app-client/src/testing/fakeKimiWebApi';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { useSidebarTabs } from '../../src/renderer/core/composables';
+import type { AppSession, AppWorkspace } from '../../src/renderer/core/api';
+import type { ConversationStatus } from '../../src/renderer/core/client/types';
+import type { PanelTab } from '../../src/renderer/client/composables';
+import { panelApiKey } from '../../src/renderer/client/panel';
+import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '../../src/renderer/client/contracts';
+import { filesStore, sessionsStore, workspacesStore } from '../../src/renderer/client/stores';
+import { initClientApi, resetClientApi } from '../../src/renderer/client/client/api';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing/fakeKimiWebApi';
 import ChatHeader from '../../src/renderer/components/chat/ChatHeader.vue';
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
 import { panelTabProps, type PanelAdapterCtx } from '../../src/renderer/components/panel/panelAdapters';
 
 const mocks = vi.hoisted(() => ({
-  client: null as unknown,
+  client: {} as Record<string, unknown>,
   terminalToggle: null as unknown as ReturnType<typeof vi.fn>,
 }));
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
+vi.mock('../../src/renderer/client/composables/useOnboarding', () => ({
+  useOnboarding: () => ({ onboarded: ref(true), setOnboarded: vi.fn() }),
+}));
+vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
+    sessionShellStore: () => vue.reactive({ sessionLoading: mocks.client.sessionLoading }),
+    promptStore: () => vue.reactive({ draftEntryNonce: mocks.client.draftEntryNonce, draftEntry: mocks.client.draftEntry }),
+  };
+});
+vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
-  useKimiWebClient: () => mocks.client,
 }));
 vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
   registerBrowserOverlayMenu: () => ({ available: false, open: ref(false), close() {}, refresh() {}, toggle() {} }),
@@ -31,8 +41,8 @@ vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
 vi.mock('../../src/renderer/composables/useNativeTerminal', () => ({
   useNativeTerminal: () => ({ available: true, open: ref(false), toggle: mocks.terminalToggle }),
 }));
-vi.mock('@moonshot-ai/app-components', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-components')>()),
+vi.mock('../../src/renderer/features', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/features')>()),
   ChatPane: { render: () => null },
   Composer: { render: () => null },
   ConversationToc: { render: () => null },
@@ -46,8 +56,8 @@ vi.mock('@moonshot-ai/app-components', async (importOriginal) => ({
   WorkspaceRecentSessions: { render: () => null },
   WorkspaceTrustDialog: { render: () => null },
 }));
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/client/composables')>()),
   useComposerAutoFocus: vi.fn(),
   useEscInterrupt: () => ({ armed: ref(false), reset: vi.fn() }),
   useWorkspaceTrust: () => ({
@@ -60,9 +70,36 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
     rejectTrust: vi.fn(),
     gateSubmitForTrust: () => true,
   }),
+  useSidebarSessionLists: () => ({ recentSessionsForWorkspace: mocks.client.recentSessionsForWorkspace }),
+  useSessionViews: () => ({ activeSessionArchived: mocks.client.activeSessionArchived }),
+  useConversationStatus: () => ({
+      changes: mocks.client.changes,
+      gitInfo: mocks.client.gitInfo,
+      status: mocks.client.status,
+    }),
+  useCompactionStatus: () => ({ compaction: mocks.client.compaction }),
+  useConversationViews: () => ({
+      loadingMoreMessages: mocks.client.loadingMoreMessages,
+      loadOlderMessages: mocks.client.loadOlderMessages,
+      sessionPlans: mocks.client.sessionPlans,
+      todos: mocks.client.todos,
+      goal: mocks.client.goal,
+      hasMoreMessages: mocks.client.hasMoreMessages,
+    }),
+  usePendingInteractions: () => ({ questions: mocks.client.questions, pendingApprovals: mocks.client.pendingApprovals }),
+  useMainTranscript: () => ({ turns: mocks.client.turns }),
+  useSessionActivity: () => ({
+      turnActive: mocks.client.turnActive,
+      activeTurnEnd: mocks.client.activeTurnEnd,
+      isStartingFirstPrompt: mocks.client.isStartingFirstPrompt,
+      activeTurnRetry: mocks.client.activeTurnRetry,
+      activeTurnError: mocks.client.activeTurnError,
+    }),
+  useTaskViews: () => ({ tasks: mocks.client.tasks }),
+  useActiveSession: () => ({ activeSessionEnvironment: mocks.client.activeSessionEnvironment, activeSessionId: mocks.client.activeSessionId }),
 }));
-vi.mock('@moonshot-ai/app-ui', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-ui')>()),
+vi.mock('../../src/renderer/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/ui')>()),
   Icon: { render: () => null },
   IconButton: {
     render(this: { $slots: { default?: () => ReturnType<typeof h>[] } }) {
@@ -118,8 +155,6 @@ function mountEmptyConversation(): void {
     cwd: sessionsStore().sessions.find((item) => item.id === sessionsStore().activeSessionId)?.cwd ?? '',
   }) as ConversationStatus);
   mocks.client = {
-    onboarded: ref(true),
-    dangerousBypassAuth: ref(false),
     turns: ref([]),
     pendingApprovals: ref([]),
     tasks: ref([]),

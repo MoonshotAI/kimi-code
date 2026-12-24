@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { useConfirmDialog } from '../../../../packages/app-client/src/composables/useConfirmDialog';
+import { useConfirmDialog } from '../../src/renderer/client/composables/useConfirmDialog';
 
 const openDialog = vi.fn();
 const closeDialog = vi.fn();

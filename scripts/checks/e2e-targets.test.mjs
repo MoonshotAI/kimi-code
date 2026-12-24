@@ -15,8 +15,8 @@ const goal = 'apps/kimi-code/src/tui/commands/goal.ts';
 const config = 'apps/kimi-code/src/tui/commands/config.ts';
 const menu = 'apps/kimi-code/src/tui/components/editor/completion-menu.ts';
 const editor = 'apps/kimi-code/src/tui/components/editor/custom-editor.ts';
-const picker = 'packages/app-components/src/settings/SecondaryModelPicker.vue';
-const settings = 'packages/app-components/src/settings/SecondaryModelSettings.vue';
+const picker = 'apps/desktop/src/renderer/features/settings/SecondaryModelPicker.vue';
+const settings = 'apps/desktop/src/renderer/features/settings/SecondaryModelSettings.vue';
 const workflow = parse(readFileSync(new URL('../../.github/workflows/e2e.yml', import.meta.url), 'utf8'));
 
 await test('a product diff selects distinct project/file pairs without selecting infrastructure jobs', () => {
@@ -114,7 +114,7 @@ await test('preview cannot set gate outputs and reports unavailable checkouts as
   assert.equal(checkout.with['fetch-depth'], 2);
   assert.equal(checkout.with['persist-credentials'], false);
   assert.ok(checkout['continue-on-error'] && report['continue-on-error']);
-  for (const output of Object.values(gate.outputs)) assert.match(output, /steps\.decide\.outputs\./);
+  for (const output of Object.values(gate.outputs)) assert.match(output, /steps\.(?:decide|scope)\.outputs\./);
   const dir = mkdtempSync(join(tmpdir(), 'preview-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const summary = join(dir, 'summary');

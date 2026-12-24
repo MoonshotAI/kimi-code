@@ -6,6 +6,29 @@ outline: 2
 
 This page documents the changes in each Kimi Code CLI release.
 
+## 2.11.0 (2026-12-23)
+
+### Polish
+
+- Polish subagent model configuration rules and interactions via the `/secondary-model` command
+- Add `--stdin` and `--file` flags to `kimi -p` to read prompts from stdin or a UTF-8 file
+- Support installing plugins from Git repository URLs or GitHub and GitLab monorepo subdirectories with `/plugins install`
+- Support receiving and inserting follow-up messages during a turn in `kimi acp`
+- Remove the default 10-minute timeout for background Bash tasks
+- Switch terminal theme automatically with terminal light/dark mode when `theme = auto` is set
+- Support running `/goal resume` during a turn or foreground `!` command to continue the goal once it finishes
+- Support `[model_overrides] stream = false` in `config.toml` for non-streaming model requests
+- Reduce memory usage from heavy streaming tool output in long sessions
+- Experimental: add Tool approval review, where a separate model reviews Bash and MCP tool calls in Ask When Needed and Never Ask modes
+- Experimental: enable New fullscreen renderer (Beta) in `/lab` for modal model and status panels and improved mouse interaction and image previews
+
+### Bug Fixes
+
+- Fix incomplete MCP tool pagination and duplicate tool calls after dropped responses or malformed results
+- Fix losing the latest instruction when reopening or forking a session compacted after an interrupted tool call
+- Fix empty error messages on non-JSON gateway error pages and auto-compact oversized images before retrying
+- Fix occasional crashes when exiting CLI right after a reply and pixel misalignment when pasting images with `Alt+V` on Windows
+- Make various refinements and fix known issues. See the full changelog on [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)
 ## 2.10.2 (2026-12-21)
 
 ### Bug Fixes

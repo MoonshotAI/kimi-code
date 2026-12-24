@@ -1,22 +1,24 @@
 <script setup lang="ts">
 import { ref } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog } from '@moonshot-ai/app-ui';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { Button, Dialog } from '../ui';
+import { authStore } from '../client/stores';
 
 const emit = defineEmits<{
   relogin: [];
 }>();
 
 const { t } = useI18n();
-const client = useKimiWebClient();
+const { businessMembershipRevokedOpen } = storeToRefs(authStore());
+const { acknowledgeBusinessMembershipRevoked } = authStore();
 const acknowledging = ref(false);
 
 async function onConfirm(): Promise<void> {
   if (acknowledging.value) return;
   acknowledging.value = true;
   try {
-    const cleared = await client.acknowledgeBusinessMembershipRevoked();
+    const cleared = await acknowledgeBusinessMembershipRevoked();
     if (cleared) {
       emit('relogin');
     }
@@ -28,7 +30,7 @@ async function onConfirm(): Promise<void> {
 
 <template>
   <Dialog
-    :open="client.businessMembershipRevokedOpen.value"
+    :open="businessMembershipRevokedOpen"
     :title="t('account.membershipRevokedTitle')"
     :close-on-overlay="false"
     :close-on-esc="false"

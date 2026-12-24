@@ -840,7 +840,7 @@ export class SessionEventHandler {
       resultData,
       event.isError === true,
     );
-    this.host.patchLivePane({ mode: 'waiting' });
+    if (this.host.state.appState.streamingPhase !== 'idle') this.host.patchLivePane({ mode: 'waiting' });
   }
 
   private handleStatusUpdate(event: AgentStatusUpdatedEvent): void {

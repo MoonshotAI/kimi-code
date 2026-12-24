@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, Icon } from '@moonshot-ai/app-ui';
-import type { DesktopAnnouncement, DesktopAnnouncementButton } from '@moonshot-ai/app-core/api';
+import { Button, Dialog, Icon } from '../ui';
+import type { DesktopAnnouncement, DesktopAnnouncementButton } from '../core/api';
+import { useInternalPage } from '../internal-page/useInternalPage';
 import { announcementText, visibleAnnouncementButtons } from '../lib/desktopAnnouncement';
 
 const props = defineProps<{ announcement: DesktopAnnouncement }>();
@@ -12,7 +13,8 @@ const { t, locale } = useI18n();
 const muted = ref(true);
 const title = computed(() => announcementText(props.announcement.title, locale.value));
 const body = computed(() => announcementText(props.announcement.maintext, locale.value));
-const buttons = computed(() => visibleAnnouncementButtons(props.announcement));
+const { canOpen } = useInternalPage();
+const buttons = computed(() => visibleAnnouncementButtons(props.announcement, canOpen));
 const panelStyle = computed(() => ({ width: props.announcement.size === 'large' ? 'min(560px, 100%)' : 'min(360px, 100%)' }));
 </script>
 

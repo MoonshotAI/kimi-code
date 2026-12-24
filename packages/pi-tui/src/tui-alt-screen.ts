@@ -19,7 +19,7 @@ import { AltScreenFlashContainer } from "./components/alt-screen-flash.ts";
 import { ScrollView } from "./components/scroll-view.ts";
 import type { PointerRoute } from "./dom/pointer.ts";
 import { getKeybindings } from "./keybindings.ts";
-import { isKeyRelease } from "./keys.ts";
+import { isKeyRelease, matchesKey } from "./keys.ts";
 import {
 	getLayoutBoxesAt,
 	getScrollbarGeometry,
@@ -207,6 +207,8 @@ export interface SearchBox {
 	hide(): void;
 	/** Where the box is on screen, when the host gives the pointer events over it to the search; undefined otherwise. */
 	getBounds(): OverlayBounds | undefined;
+	/** Syncs a programmatic query update into a host-managed search input. */
+	setQuery?(query: string): void;
 	/**
 	 * Shows what the search found after it ran in a layout pass, and returns whether the frame has to be laid out again
 	 * for that. A box that renders its lines with the frame, as an overlay does, has none.
@@ -531,7 +533,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	private readonly openUrl?: (url: string) => void;
 	private readonly onRightClickPaste?: () => void;
 	private copyOnSelect: boolean;
-	private readonly copySelection?: (text: string) => Promise<boolean | string>;
+	protected readonly copySelection?: (text: string) => Promise<boolean | string>;
 
 	constructor(
 		terminal: Terminal,
@@ -882,12 +884,14 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	openSearch(query?: string): void {
+		if (this.isTranscriptInert()) return;
 		const sanitized = query === undefined ? undefined : sanitizeSearchQuery(query);
 		const existing = this.activeSearch;
 		if (existing) {
 			existing.box?.focus();
 			if (sanitized !== undefined) {
 				existing.component.setQuery(sanitized);
+				existing.box?.setQuery?.(sanitized);
 				if (sanitized !== existing.query) {
 					existing.query = sanitized;
 					existing.component.setResult(-1, 0);
@@ -962,7 +966,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.openSearch();
 	}
 
-	private closeSearch(): void {
+	protected closeSearch(): void {
 		const search = this.activeSearch;
 		if (!search) return;
 		this.activeSearch = undefined;
@@ -970,7 +974,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.requestRender();
 	}
 
-	private updateSearchQuery(query: string): void {
+	protected updateSearchQuery(query: string): void {
 		const search = this.activeSearch;
 		if (!search || query === search.query) return;
 		const selected = search.matches[search.selectedIndex];
@@ -1088,8 +1092,21 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.flashes.flash(message, durationMs);
 	}
 
+	protected isTranscriptInert(): boolean {
+		return false;
+	}
+
+	protected handlesSearchCloseInKeyboardPipeline(): boolean {
+		return false;
+	}
+
+	protected jumpsBetweenPrompts(): boolean {
+		return true;
+	}
+
 	/** Focused overlays and components that capture viewport input receive viewport keys instead of the transcript. */
-	private shouldDeferViewportInput(): boolean {
+	protected shouldDeferViewportInput(): boolean {
+		if (this.isTranscriptInert()) return true;
 		if (this.getFocusedComponent()?.capturesViewportInput) return true;
 		return this.isOverlayFocused() && this.activeSearch?.box?.isFocused() !== true;
 	}
@@ -1162,11 +1179,15 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		// full-screen component mounted as the layout root), let navigation keys
 		// fall through to the focused component instead of consuming them.
 		const primaryScrollable = this.getPrimaryScrollView().canScroll;
-		if (keybindings.matches(data, "tui.altScreen.search") && (this.activeSearch || this.hasSearchableScrollView())) {
+		if (
+			!this.isTranscriptInert() &&
+			keybindings.matches(data, "tui.altScreen.search") &&
+			(this.activeSearch || this.hasSearchableScrollView())
+		) {
 			if (!isRelease) this.toggleSearch();
 			return { consume: true };
 		}
-		if (this.activeSearch?.box?.isFocused()) {
+		if (!this.isTranscriptInert() && this.activeSearch?.box?.isFocused()) {
 			if (keybindings.matches(data, "tui.altScreen.searchNext")) {
 				if (!isRelease) this.navigateSearch(1);
 				return { consume: true };
@@ -1175,7 +1196,10 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 				if (!isRelease) this.navigateSearch(-1);
 				return { consume: true };
 			}
-			if (keybindings.matches(data, "tui.altScreen.searchClose")) {
+			if (
+				keybindings.matches(data, "tui.altScreen.searchClose") &&
+				!(this.handlesSearchCloseInKeyboardPipeline() && matchesKey(data, "escape"))
+			) {
 				if (!isRelease) this.closeSearch();
 				return { consume: true };
 			}
@@ -1210,10 +1234,12 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			return { consume: true };
 		}
 		if (primaryScrollable && keybindings.matches(data, "tui.altScreen.previousPrompt")) {
+			if (!this.jumpsBetweenPrompts()) return undefined;
 			if (!isRelease) this.scrollToPrompt(-1);
 			return { consume: true };
 		}
 		if (primaryScrollable && keybindings.matches(data, "tui.altScreen.nextPrompt")) {
+			if (!this.jumpsBetweenPrompts()) return undefined;
 			if (!isRelease) this.scrollToPrompt(1);
 			return { consume: true };
 		}
@@ -1546,7 +1572,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	 * Pastes the clipboard into the focused component for a press of the right button without modifiers, on Windows,
 	 * in terminals that do not paste on a right click themselves. Returns whether it pasted.
 	 */
-	private pasteOnRightClick(): boolean {
+	protected pasteOnRightClick(): boolean {
 		if (!this.onRightClickPaste || process.platform !== "win32" || terminalPastesOnRightClick()) return false;
 		try {
 			this.onRightClickPaste();
@@ -1759,7 +1785,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		return this.copyTextToClipboard(text);
 	}
 
-	private async copyTextToClipboard(text: string): Promise<boolean> {
+	protected async copyTextToClipboard(text: string): Promise<boolean> {
 		// Prefer an injected clipboard implementation (native clipboard + platform tools with a
 		// verified success path) when the host app provides one. A bare OSC 52 write can show
 		// "Copied!" while leaving the system clipboard untouched (e.g. macOS Terminal.app, tmux

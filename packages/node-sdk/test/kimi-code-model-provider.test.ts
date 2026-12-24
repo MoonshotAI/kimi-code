@@ -12,6 +12,7 @@ import {
   RetryableRefreshError,
 } from '@moonshot-ai/kimi-code-account';
 import { errorFromLlmMessage } from '@moonshot-ai/agent-core-v2';
+import { APIStatusError } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/errors';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ErrorCodes, KimiError, KimiForCodingProvider } from '#/index';
@@ -67,6 +68,39 @@ describe('KimiForCodingProvider OAuth error mapping', () => {
 
       vi.restoreAllMocks();
     }
+  });
+
+  it('retries once with a renewed token when the model refuses the first one', async () => {
+    vi.spyOn(KimiOAuthToolkit.prototype, 'ensureFresh').mockImplementation(async (_name, options) => (options?.force === true ? 'renewed' : 'stale'));
+    const used: Array<string | undefined> = [];
+
+    const answer = await resolveAuth()(async ({ apiKey }) => {
+      used.push(apiKey);
+      if (apiKey === 'stale') throw new APIStatusError(401, 'token expired', false);
+      return 'ok';
+    });
+
+    expect(answer).toBe('ok');
+    expect(used).toEqual(['stale', 'renewed']);
+  });
+
+  it('asks to sign in again when the renewed token is refused too', async () => {
+    vi.spyOn(KimiOAuthToolkit.prototype, 'ensureFresh').mockResolvedValue('refused');
+    const refusal = new APIStatusError(401, 'token revoked', false);
+    const request = vi.fn<() => Promise<string>>().mockRejectedValue(refusal);
+
+    await expect(resolveAuth()(request)).rejects.toMatchObject({ name: 'KimiError', code: ErrorCodes.AUTH_LOGIN_REQUIRED, cause: refusal });
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('serves the coding model with its cache key and refuses any other model', () => {
+    const provider = new KimiForCodingProvider({ homeDir, ...TEST_IDENTITY, promptCacheKey: 'session-1', defaultHeaders: { 'X-Team': 'core' } });
+
+    expect(provider.resolveProviderConfig(provider.defaultModel)).toMatchObject({
+      type: 'kimi',
+      provider: { type: 'kimi', model: provider.defaultModel, generationKwargs: { prompt_cache_key: 'session-1' }, defaultHeaders: { 'X-Team': 'core' } },
+    });
+    expect(() => provider.resolveProviderConfig('another-model')).toThrow(expect.objectContaining({ code: ErrorCodes.CONFIG_INVALID }));
   });
 
   it('rethrows unrecognized OAuth errors raw instead of guessing a category', async () => {

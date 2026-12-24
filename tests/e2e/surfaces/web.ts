@@ -11,7 +11,8 @@ import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 import { LAN_HOSTNAME, LOOPBACK_AND_LAN_HOSTS, OFFLINE_NAMES, OFFLINE_NAMES_WITH_LAN_HOST, PageDriver, reasonOf, SERVER_TOKEN_DIALOG } from './page-driver';
 import { SecondTab } from './second-tab';
-import { holdSessionSubscribe } from './session-load-lag';
+import { PageObserver } from './page-observer';
+import { slowDownSocket } from './session-load-lag';
 import { TerminalProcess } from './terminal-process';
 import { dynamicPorts, workerWebPorts, type PortRange } from './web-port';
 
@@ -21,6 +22,7 @@ const SERVER_TERMINAL = { columns: 400, rows: 50 };
 const VIEWPORTS: Readonly<Record<WindowSize, { readonly width: number; readonly height: number }>> = {
   normal: { width: 1440, height: 900 },
   narrow: { width: 390, height: 844 },
+  tall: { width: 1440, height: 1200 },
 };
 
 interface WebLaunch {
@@ -104,8 +106,8 @@ class WebDriver extends PageDriver {
   private open = true;
   private size: WindowSize;
 
-  constructor(server: TerminalProcess, context: BrowserContext, private readonly filter: Diagnostics, { size, home, account, port, launch, lastPrompt, workspaceTrust, overLan, typedToken, withoutProject }: WebLaunch) {
-    super(context, home.root, 'web', launch, account, overLan ? LOOPBACK_AND_LAN_HOSTS : undefined);
+  constructor(server: TerminalProcess, context: BrowserContext, private readonly filter: Diagnostics, picture: PageObserver, { size, home, account, port, launch, lastPrompt, workspaceTrust, overLan, typedToken, withoutProject }: WebLaunch) {
+    super(context, home.root, 'web', launch, account, overLan ? LOOPBACK_AND_LAN_HOSTS : undefined, picture);
     this.size = size;
     this.server = server;
     this.home = home;
@@ -415,7 +417,7 @@ function launchPort(reopen: SurfaceLaunch['reopen'], ownPorts: PortRange): strin
   return String(ownPorts.low + ((Number(previous) - ownPorts.low + 1) % count));
 }
 
-export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, variant, serverToken, withoutProject, sessionLoadLagMs }: SurfaceLaunch, diagnostics: Diagnostics, desktop = false): Promise<WebDriver> {
+export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, variant, serverToken, withoutProject, sessionLoadLagMs, serverMessageGapMs }: SurfaceLaunch, diagnostics: Diagnostics, desktop = false): Promise<WebDriver> {
   const installed = installedKimiCliEntry();
   const root = installed === undefined ? repoPath('apps', 'kimi-code') : dirname(dirname(installed));
   const assets = join(root, 'web-dist', 'index.html');
@@ -452,8 +454,9 @@ export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, vari
       viewport: VIEWPORTS[size],
       ...(recordMode() === 'on' ? { recordVideo: { dir: join(home.root, `web-${reopen?.launch ?? 1}-video`), size: VIEWPORTS[size] } } : {}),
     });
-    holdSessionSubscribe(context, sessionLoadLagMs);
-    driver = new WebDriver(server, context, diagnostics, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, overLan, typedToken: serverToken, withoutProject: withoutProject === true });
+    slowDownSocket(context, { subscribeLagMs: sessionLoadLagMs, serverMessageGapMs });
+    const picture = await PageObserver.attach(context);
+    driver = new WebDriver(server, context, diagnostics, picture, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, overLan, typedToken: serverToken, withoutProject: withoutProject === true });
     await driver.ready(overLan ? onLanHost(address) : address);
     return driver;
   } catch (error) {

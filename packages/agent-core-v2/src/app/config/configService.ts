@@ -6,6 +6,7 @@ import { parse as parseToml } from 'smol-toml';
 import { type CollectionView } from '#/_base/di/collection';
 import { Disposable } from '#/_base/di/lifecycle';
 import { Emitter, type Event } from '#/_base/event';
+import { withoutByteOrderMark } from '#/_base/text/encoding';
 import { TimeoutTimer } from '#/_base/utils/timer';
 import { BugIndicatingError, Error2, ErrorCodes, onUnexpectedError } from '#/errors';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -703,7 +704,7 @@ export class ConfigService extends Disposable implements IConfigService {
   private seedInitialLoad(): void {
     let fileData: ResolvedConfig;
     try {
-      const text = readFileSync(this.bootstrap.configPath, 'utf8');
+      const text = withoutByteOrderMark(readFileSync(this.bootstrap.configPath, 'utf8'));
       const data: unknown = text.trim().length === 0 ? {} : parseToml(text);
       if (!isPlainObject(data)) return;
       fileData = data;
@@ -734,6 +735,13 @@ export class ConfigService extends Disposable implements IConfigService {
     }
   }
 
+  private describeReadError(error: unknown): string {
+    const cause = error instanceof Error ? error.cause : undefined;
+    return cause instanceof TomlError
+      ? `Failed to parse ${this.bootstrap.configPath}: ${describeTomlSyntaxError(cause)}`
+      : describeUnknownError(error);
+  }
+
   private async load(source: ConfigChangeSource): Promise<void> {
     this.diagnosticsList.length = 0;
     let fileData: ResolvedConfig = {};
@@ -743,11 +751,7 @@ export class ConfigService extends Disposable implements IConfigService {
       this.readError = undefined;
     } catch (error) {
       this.readError = error;
-      const message =
-        error instanceof TomlError
-          ? `Failed to parse ${this.bootstrap.configPath}: ${describeTomlSyntaxError(error)}`
-          : describeUnknownError(error);
-      this.pushDiagnostic({ severity: 'error', message });
+      this.pushDiagnostic({ severity: 'error', message: this.describeReadError(error) });
       this.log.warn('config load failed', { error: describeUnknownError(error) });
       if (source !== 'load') {
         this.emitDiagnosticsIfChanged();
@@ -1014,11 +1018,7 @@ export class ConfigService extends Disposable implements IConfigService {
       const data = await this.documentStore.get<ResolvedConfig>(CONFIG_SCOPE, this.configKey);
       onDisk = data !== undefined && isPlainObject(data) ? data : {};
     } catch (error) {
-      const message =
-        error instanceof TomlError
-          ? `Failed to parse ${this.bootstrap.configPath}: ${describeTomlSyntaxError(error)}`
-          : describeUnknownError(error);
-      this.pushDiagnostic({ severity: 'error', message });
+      this.pushDiagnostic({ severity: 'error', message: this.describeReadError(error) });
       this.emitDiagnosticsIfChanged();
       this.log.warn('config persist aborted: re-read failed', {
         error: describeUnknownError(error),

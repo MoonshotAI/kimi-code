@@ -3,6 +3,7 @@ name: Windows Desktop Bash runtime
 on:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '.github/workflows/desktop-windows-bash.yml'
       - '.github/workflows/desktop-build.yml'
@@ -12,10 +13,11 @@ on:
       - 'apps/desktop/build/windows-bash-licenses/**'
       - 'apps/desktop/scripts/prepare-windows-bash.mjs'
       - 'apps/desktop/scripts/verify-windows-bash.sh'
-      - 'apps/desktop/src/main/server/windows-bash-runtime.ts'
-      - 'apps/desktop/tests/main/server/windows-bash-runtime.test.ts'
+      - 'apps/desktop/src/engine/windows-bash-runtime.ts'
+      - 'apps/desktop/tests/engine/windows-bash-runtime.test.ts'
       - 'apps/desktop/tests/main/release/windows-bash-prepare.test.ts'
       - 'apps/desktop/src/main/server/embedded-server.ts'
+      - 'apps/desktop/src/engine/engine-host.ts'
       - 'tests/e2e/scenarios/conversation/continues-after-restart.spec.ts'
       - 'tests/e2e/scenarios/shell/read-workspace-and-home.spec.ts'
       - 'tests/e2e/surfaces/desktop.ts'
@@ -33,6 +35,7 @@ concurrency:
 
 jobs:
   clean-build:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
@@ -50,7 +53,7 @@ jobs:
       - name: Verify the runtime produced by the build
         run: node apps/desktop/scripts/prepare-windows-bash.mjs --verify apps/desktop/resources-stage/windows-bash
       - name: Check Windows Bash packaging, source archives and concurrent mounts
-        run: pnpm --filter kimi-code-app exec vitest run tests/main/release/windows-bash-prepare.test.ts tests/main/server/windows-bash-runtime.test.ts
+        run: pnpm --filter kimi-code-app exec vitest run tests/main/release/windows-bash-prepare.test.ts tests/engine/windows-bash-runtime.test.ts
       - name: Reject a runtime missing awk
         run: |
           $broken = Join-Path $env:RUNNER_TEMP 'incomplete Bash runtime'

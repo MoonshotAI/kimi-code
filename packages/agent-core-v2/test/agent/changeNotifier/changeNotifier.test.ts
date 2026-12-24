@@ -756,22 +756,18 @@ describe('seedBeliefs', () => {
     expect(h.reminders[0]?.variant).toBe('skills_change');
   });
 
-  it('anchors subagent names and the model pool at seed time', async () => {
+  it('does not emit subagent change reminders when the profile catalog changes', async () => {
     const h = createHarness({
       profile: makeProfileData({ profileName: 'default' }),
     });
-    h.secondaryModel.value = { models: { k1: '' } };
 
     await h.notifier.seedBeliefs({ agentsMd: '', agentsMdPaths: [], skillsListing: '' });
 
     h.profileNames.value = ['default', 'deploy'];
     h.agentCatalogChange.fire('workspace');
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(h.reminders).toHaveLength(1);
-    expect(h.reminders[0]?.content).toContain('Profiles added: deploy');
-
-    await h.notifier.notifySubagentChanges();
-    expect(h.reminders).toHaveLength(1);
+    await flushWatch();
+    await h.notifier.notifyAllChanges();
+    expect(h.reminders).toHaveLength(0);
   });
 
   it('re-detects content matching a stale overall hash after a reseed', async () => {
@@ -1339,165 +1335,6 @@ describe('skills_change reminder', () => {
   });
 });
 
-describe('notifySubagentChanges', () => {
-  it('diffs profile additions through the watch channel and dedups', async () => {
-    const h = createHarness({
-      profile: makeProfileData({ profileName: 'default' }),
-    });
-
-    await h.notifier.notifySubagentChanges();
-    expect(h.reminders).toHaveLength(0);
-
-    h.profileNames.value = ['default', 'deploy'];
-    h.agentCatalogChange.fire('workspace');
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(h.reminders).toHaveLength(1);
-    expect(h.reminders[0]?.variant).toBe('subagents_change');
-    expect(h.reminders[0]?.content).toContain('Profiles added: deploy');
-
-    h.agentCatalogChange.fire('workspace');
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(h.reminders).toHaveLength(1);
-  });
-
-  it('diffs against the pre-reload input on the reload channel', async () => {
-    const h = createHarness({
-      profile: makeProfileData({ profileName: 'default' }),
-    });
-    h.profileNames.value = ['default', 'deploy'];
-
-    await h.notifier.notifySubagentChanges({ previousSubagentNames: ['default'] });
-    expect(h.reminders).toHaveLength(1);
-    expect(h.reminders[0]?.content).toContain('Profiles added: deploy');
-  });
-
-  it('does not repeat a notification the watch channel already delivered before reload', async () => {
-    const h = createHarness({
-      profile: makeProfileData({ profileName: 'default' }),
-    });
-
-    await h.notifier.notifySubagentChanges();
-    h.profileNames.value = ['default', 'deploy'];
-    h.agentCatalogChange.fire('workspace');
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(h.reminders).toHaveLength(1);
-
-    await h.notifier.notifySubagentChanges({ previousSubagentNames: ['default'] });
-    expect(h.reminders).toHaveLength(1);
-  });
-
-  it('diffs profiles against persisted beliefs when the pre-reload capture is already current', async () => {
-    const h = createHarness({
-      profile: makeProfileData({ profileName: 'default' }),
-    });
-    await h.notifier.notifySubagentChanges();
-    expect(h.reminders).toHaveLength(0);
-
-    h.profileNames.value = ['default', 'deploy'];
-    await h.notifier.notifySubagentChanges({ previousSubagentNames: ['default', 'deploy'] });
-    expect(h.reminders).toHaveLength(1);
-    expect(h.reminders[0]?.content).toContain('Profiles added: deploy');
-  });
-
-  it('inlines description and whenToUse for added profiles when available', async () => {
-    const h = createHarness({
-      profile: makeProfileData({ profileName: 'default' }),
-    });
-    await h.notifier.notifySubagentChanges();
-
-    h.profileNames.value = ['default', 'deploy', 'reviewer', 'silent'];
-    h.profileMeta.value = {
-      deploy: { description: '部署服务', whenToUse: '发布到生产环境时' },
-      reviewer: { description: '只做代码评审' },
-    };
-    h.agentCatalogChange.fire('workspace');
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(h.reminders).toHaveLength(1);
-    expect(h.reminders[0]?.content).toContain(
-      'Profiles added: deploy (部署服务; 发布到生产环境时), reviewer (只做代码评审), silent',
-    );
-  });
-
-  it('ignores non-main agents and unbound profiles', async () => {
-    const sub = createHarness({
-      agentId: 'sub-1',
-      profile: makeProfileData({ profileName: 'default' }),
-    });
-    sub.profileNames.value = ['default', 'deploy'];
-    await sub.notifier.notifySubagentChanges({ previousSubagentNames: ['default'] });
-    expect(sub.reminders).toHaveLength(0);
-
-    const unbound = createHarness({
-      profile: makeProfileData({ profileName: undefined }),
-    });
-    unbound.profileNames.value = ['default', 'deploy'];
-    await unbound.notifier.notifySubagentChanges({ previousSubagentNames: ['default'] });
-    expect(unbound.reminders).toHaveLength(0);
-  });
-
-  it('advances beliefs without reminding while the Agent tool is disabled', async () => {
-    const h = createHarness({
-      profile: makeProfileData({ profileName: 'default' }),
-    });
-    await h.notifier.notifySubagentChanges();
-
-    h.sessionDisabledTools.value = ['Agent', 'AgentSwarm'];
-    h.profileNames.value = ['default', 'deploy'];
-    await h.notifier.notifySubagentChanges();
-    expect(h.reminders).toHaveLength(0);
-
-    h.sessionDisabledTools.value = [];
-    await h.notifier.notifySubagentChanges();
-    expect(h.reminders).toHaveLength(0);
-
-    h.profileNames.value = ['default', 'deploy', 'reviewer'];
-    await h.notifier.notifySubagentChanges();
-    expect(h.reminders).toHaveLength(1);
-    expect(h.reminders[0]?.content).toContain('Profiles added: reviewer');
-  });
-
-  it('still reminds when only AgentSwarm remains available', async () => {
-    const h = createHarness({
-      profile: makeProfileData({ profileName: 'default' }),
-    });
-    await h.notifier.notifySubagentChanges();
-
-    h.sessionDisabledTools.value = ['Agent'];
-    h.profileNames.value = ['default', 'deploy'];
-    await h.notifier.notifySubagentChanges();
-    expect(h.reminders).toHaveLength(1);
-    expect(h.reminders[0]?.content).toContain('Profiles added: deploy');
-  });
-
-  it('filters reminders through the bound explicit subagent allowlist', async () => {
-    const h = createHarness({
-      profile: makeProfileData({ profileName: 'custom-main', subagents: ['coder'] }),
-    });
-    h.profileNames.value = ['default', 'custom-main'];
-    await h.notifier.notifySubagentChanges();
-
-    h.profileNames.value = ['default', 'custom-main', 'coder', 'deploy'];
-    h.agentCatalogChange.fire('workspace');
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(h.reminders).toHaveLength(1);
-    expect(h.reminders[0]?.content).toContain('Profiles added: coder');
-    expect(h.reminders[0]?.content).not.toContain('deploy');
-  });
-
-  it('diffs the first watch profile change against the startup baseline of a legacy session', async () => {
-    const h = createHarness({
-      profile: makeProfileData({ profileName: 'default' }),
-    });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    h.profileNames.value = ['default', 'deploy'];
-    h.agentCatalogChange.fire('workspace');
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(h.reminders).toHaveLength(1);
-    expect(h.reminders[0]?.content).toContain('Profiles added: deploy');
-  });
-});
-
 describe('notifyWorkspaceDirsChanges', () => {
   it('establishes a baseline, reports additions and removals, and deduplicates equivalent paths', async () => {
     const h = createHarness({ profile: makeProfileData({ profileName: 'default' }) });
@@ -1765,20 +1602,16 @@ describe('mute', () => {
 
     await h.notifier.notifyAgentsMdChanges();
     await h.beginStep();
-    await h.notifier.notifySubagentChanges();
     expect(h.reminders).toHaveLength(0);
 
     h.notifier.mute();
 
     await writeFile(agentsMdPath, 'v2 content');
     h.skillListing.value = LISTING_AB;
-    h.profileNames.value = ['default', 'deploy'];
     await h.notifier.notifyAgentsMdChanges();
     await h.beginStep();
-    await h.notifier.notifySubagentChanges();
     h.instructionsChange.fire([{ path: agentsMdPath, action: 'modified', kind: 'file' }]);
     h.skillCatalogChange.fire('user');
-    h.agentCatalogChange.fire('workspace');
     await flushWatch();
     expect(h.reminders).toHaveLength(0);
   });
@@ -1839,7 +1672,6 @@ describe('mute', () => {
     expect(h.reminders).toHaveLength(0);
 
     const guard = h.notifier.prepareForReload();
-    expect(guard.previousSubagentNames).toEqual(['default']);
 
     h.skillListing.value = LISTING_AB;
     await h.notifier.notifyAllChanges();

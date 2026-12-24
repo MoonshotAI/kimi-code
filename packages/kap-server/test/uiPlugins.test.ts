@@ -543,11 +543,12 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
     expect(((await removeRes.json()) as Envelope<{ ok: boolean }>).code).toBe(0);
     await expect(stat(path.join(homeDir, 'plugin-data', 'acme-board'))).rejects.toThrow();
 
-    await fetch(`${baseUrl}/api/v1/plugins`, {
+    const reinstallRes = await fetch(`${baseUrl}/api/v1/plugins`, {
       method: 'POST',
       headers: authHeaders(server, { 'content-type': 'application/json' }),
       body: JSON.stringify({ source: acmeDir, grant_permissions: true }),
     });
+    expect(await reinstallRes.json()).toMatchObject({ code: 0 });
     const postReinstallGovRes = await fetch(`${baseUrl}/api/v1/plugins/acme-board/governance`, {
       headers: authHeaders(server),
     });

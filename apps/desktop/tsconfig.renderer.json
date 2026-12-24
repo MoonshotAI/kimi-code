@@ -15,5 +15,17 @@
   },
   // tests/renderer holds the renderer unit tests (DOM composables); they need
   // the same DOM libs and therefore live in this program, not the Node one.
-  "include": ["src/renderer", "src/renderer/env.d.ts", "tests/renderer", "tests/web"]
+  "include": ["src/renderer", "src/renderer/env.d.ts", "tests/renderer", "tests/web"],
+  "exclude": [
+    "tests/renderer/features",
+    "tests/renderer/client",
+    "tests/renderer/markdown",
+    "src/renderer/markdown/**/*.test.ts",
+    "tests/renderer/editor",
+    "tests/renderer/ui",
+    "src/renderer/ui/**/*.test.ts",
+    "tests/renderer/i18n",
+    "tests/renderer/core",
+    "src/renderer/core/**/*.test.ts"
+  ]
 }

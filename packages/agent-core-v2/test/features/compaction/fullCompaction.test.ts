@@ -4997,6 +4997,38 @@ describe('turn-boundary manual compaction', () => {
     }
   });
 
+  it('is settled only once a cancelled compaction no longer blocks the next prompt', async () => {
+    model().script(say('reply A'));
+    model().lane('compaction').script(say('unused summary'));
+    const ctx = await openConfiguredAgent();
+    const compaction = ctx.get(IAgentFullCompactionService);
+    const loop = ctx.get(IAgentLoopService);
+    const wire = ctx.get(IWireService);
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt A' }] });
+    await loop.settled();
+    let finishWriting = (): void => {};
+    const written = new Promise<void>((resolve) => { finishWriting = resolve; });
+    const flush = vi.spyOn(wire, 'flush').mockImplementationOnce(() => written);
+    const settled = vi.fn();
+    try {
+      compaction.submitManual();
+      await vi.waitFor(() => { expect(flush).toHaveBeenCalled(); });
+
+      compaction.cancel();
+      const waiting = compaction.settled().then(settled);
+      await Promise.resolve();
+
+      expect(loop.canDispatchImmediately()).toBe(false);
+      expect(settled).not.toHaveBeenCalled();
+      finishWriting();
+      await waiting;
+      expect(loop.canDispatchImmediately()).toBe(true);
+    } finally {
+      finishWriting();
+      flush.mockRestore();
+    }
+  });
+
   it('skips a scheduled plain compaction when the active turn already auto-compacted', async () => {
     model().script(
       withUsage({ input: 140_000, output: 10 }, held('hold-auto', say('reply A'))),

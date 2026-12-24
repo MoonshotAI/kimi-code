@@ -1,4 +1,4 @@
-import { visibleWidth, wrapTextWithAnsi, type Component } from '@moonshot-ai/pi-tui';
+import { visibleWidth, wrapTextWithAnsi } from '@moonshot-ai/pi-tui';
 import {
   AnsiComponentElement,
   Box,
@@ -188,9 +188,19 @@ function normalizeSkillTokenName(name: string): string {
   return name.startsWith('skill:') ? name.slice('skill:'.length) : name;
 }
 
-export class ReplayTurnBoundaryComponent implements Component {
+export class ReplayTurnBoundaryComponent extends Box implements DomComponent {
+  constructor() {
+    super();
+    this.hidden = true;
+  }
+
   invalidate(): void {}
+
   render(_width: number): string[] {
     return [];
+  }
+
+  [DOM_ELEMENT](): Box {
+    return this;
   }
 }

@@ -46,7 +46,7 @@ await test('ordinary Web jobs leave room to upload after the 1197s test finish i
 await test('every surface suite stops itself early enough for its job to keep the results', () => {
   const setupAndUploads = 15;
   const suites = Object.entries(jobs).filter(([, { steps }]) => steps?.some(step => step.env?.E2E_PROGRESS_SOURCE));
-  assert.deepEqual(suites.map(([id]) => id), ['tui', 'acp', 'desktop', 'web', 'windows', 'macos', 'repeat']);
+  assert.deepEqual(suites.map(([id]) => id), ['tui', 'acp', 'desktop', 'web', 'windows', 'windows-nightly', 'macos', 'repeat']);
   for (const [id, { steps, 'timeout-minutes': limit }] of suites) {
     const minutes = Number(steps.find(step => step.env?.E2E_PROGRESS_SOURCE).env.E2E_SUITE_MINUTES);
     const rerun = steps.find(step => step.run?.includes('e2e-rerun-failures.mjs'))?.['timeout-minutes'] ?? 0;

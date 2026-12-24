@@ -1,61 +1,45 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
-import type { AppSessionWorktree } from '@moonshot-ai/app-core/api';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
+import type { AppSessionWorktree } from '../../src/renderer/core/api';
 
 const worktree = ref<AppSessionWorktree | undefined>(undefined);
-const actions = {
-  retrySessionWorktree: vi.fn(async () => true),
-  cancelSessionWorktree: vi.fn(async () => true),
-  useLocalForSessionWorktree: vi.fn(async () => true),
-  recreateSessionWorktree: vi.fn(async () => true),
-};
+const runSessionWorktreeAction = vi.fn(async () => true);
 
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
+  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
-    useKimiWebClient: () => ({
-      goal: ref(null),
-      planMode: ref(false),
-      planArmed: ref(false),
-      status: ref({ cwd: '/workspace' }),
-      activeSessionId: ref('s1'),
-      activeSessionWorktree: worktree,
-      controlGoal: vi.fn(),
-      togglePlanMode: vi.fn(),
-      ...actions,
-    }),
-  };
-});
-
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
-  return {
-    ...actual,
+    useSessionModes: () => ({ planMode: vue.ref(false), planArmed: vue.ref(false), togglePlanMode: vi.fn() }),
     useConfirmDialog: () => ({ confirm: vi.fn(), isConfirmOpen: ref(false) }),
     useAppDialogs: () => ({ anyOverlayOpen: ref(false) }),
+    useConversationStatus: () => ({ status: ref({ cwd: '/workspace' }) }),
+    useGoalActions: () => ({ controlGoal: vi.fn() }),
+    useConversationViews: () => ({ goal: vue.ref(null) }),
+    usePromptPipeline: () => ({ runSessionWorktreeAction }),
+    useActiveSession: () => ({ activeSessionWorktree: worktree, activeSessionId: ref('s1') }),
   };
 });
 
-vi.mock('@moonshot-ai/app-core', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-core')>();
+vi.mock('../../src/renderer/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/core')>();
   return { ...actual, useAppearance: () => ({ fontScale: ref('medium') }) };
 });
 
-vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-components')>();
+vi.mock('../../src/renderer/features', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/features')>();
   const vue = await import('vue');
   return { ...actual, Composer: { render: () => vue.h('div', { class: 'composer-stub' }) } };
 });
 
-vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { render: () => null } }));
+vi.mock('../../src/renderer/markdown', () => ({ Markdown: { render: () => null } }));
 
-import { registerWorktreeSettingsOpener } from '@moonshot-ai/app-client/composables';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { worktreeSetup } from '@moonshot-ai/app-client/testing';
+import { registerWorktreeSettingsOpener } from '../../src/renderer/client/composables';
+import { panelApiKey } from '../../src/renderer/client/panel';
+import { worktreeSetup } from '../../src/renderer/client/testing';
 import DesktopChatDock from '../../src/renderer/components/chat/ChatDock.vue';
 
 let app: App | null = null;
@@ -101,7 +85,7 @@ const composer = () => host.querySelector<HTMLElement>('.composer-stub')!;
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-  for (const mock of Object.values(actions)) mock.mockClear();
+  runSessionWorktreeAction.mockClear();
   worktree.value = undefined;
   host = document.createElement('div');
   document.body.append(host);
@@ -122,15 +106,15 @@ describe('desktop ChatDock worktree cards', () => {
     expect(composer().style.display).toBe('none');
 
     await press('retry');
-    expect(actions.retrySessionWorktree).toHaveBeenLastCalledWith('s1');
+    expect(runSessionWorktreeAction).toHaveBeenLastCalledWith('s1', 'retry');
     await press('createFromLocal');
-    expect(actions.retrySessionWorktree).toHaveBeenLastCalledWith('s1', { useRemote: false });
+    expect(runSessionWorktreeAction).toHaveBeenLastCalledWith('s1', 'retry', { useRemote: false });
 
     await show({
       setup: worktreeSetup({ status: 'failed', failure: { kind: 'conflict', remoteRef: 'origin/main', conflictFiles: ['a.ts'] } }),
     });
     await press('createFromRemote');
-    expect(actions.retrySessionWorktree).toHaveBeenLastCalledWith('s1', { useRemote: true, includeLocalChanges: false });
+    expect(runSessionWorktreeAction).toHaveBeenLastCalledWith('s1', 'retry', { useRemote: true, includeLocalChanges: false });
 
     const openSettings = vi.fn();
     registerWorktreeSettingsOpener(openSettings);
@@ -138,7 +122,7 @@ describe('desktop ChatDock worktree cards', () => {
     await press('manage');
     expect(openSettings).toHaveBeenCalledTimes(1);
     await press('useLocal');
-    expect(actions.useLocalForSessionWorktree).toHaveBeenCalledWith('s1');
+    expect(runSessionWorktreeAction).toHaveBeenLastCalledWith('s1', 'useLocal');
 
     await show({ setup: worktreeSetup({ status: 'local' }) });
     expect(host.querySelector('[data-worktree-card]')).toBeNull();
@@ -153,7 +137,7 @@ describe('desktop ChatDock worktree cards', () => {
     expect(host.querySelector('[data-worktree-card]')).toBeNull();
     expect(composer().style.display).toBe('none');
     await press('recreate');
-    expect(actions.recreateSessionWorktree).toHaveBeenCalledWith('s1');
+    expect(runSessionWorktreeAction).toHaveBeenLastCalledWith('s1', 'recreate');
 
     await show({
       branch: 'kimi/1',
@@ -163,12 +147,12 @@ describe('desktop ChatDock worktree cards', () => {
     expect(host.querySelector('[data-worktree-invalid="recreating"] .wcc-command')?.textContent).toBe('git worktree add /w kimi/1');
     expect(composer().style.display).toBe('none');
     await press('stop');
-    expect(actions.cancelSessionWorktree).toHaveBeenCalledWith('s1');
+    expect(runSessionWorktreeAction).toHaveBeenLastCalledWith('s1', 'cancel');
 
     await show({ branch: 'kimi/1', missing: true, setup: worktreeSetup({ purpose: 'recreate', status: 'stopped', stoppedStep: 'create' }) });
     expect(host.querySelector('[data-worktree-invalid="stopped"]')).not.toBeNull();
     await press('retry');
-    expect(actions.retrySessionWorktree).toHaveBeenLastCalledWith('s1');
+    expect(runSessionWorktreeAction).toHaveBeenLastCalledWith('s1', 'retry');
 
     await show({ path: '/w', branch: 'kimi/1', setup: worktreeSetup({ purpose: 'recreate' }) });
     expect(host.querySelector('[data-worktree-invalid]')).toBeNull();

@@ -14,6 +14,7 @@
 | `rejected-key-fails-without-retrying` | key 被拒（401）时立即失败，不重试 | #5623，迁自旧 Desktop journey | 契约：只发一次请求 |
 | `empty-replies-are-retried` | 模型回了空内容、只有思考，或思考时用完了输出额度，产品各自动重问一次，最后给出答复；重启后历史里没有这些半截内容 | 延伸 #5373 的自动重试 | 契约：重问带着同一个问题，没有正文的回复不进历史。造景：三种空回复排在同一回合 |
 | `output-cut-near-the-window-compacts-and-answers` | 上下文快满时模型还没写出正文就用完额度，产品先压缩再回答，不停在失败上 | 修 bug #6707 | 契约：压缩一次，原问题保留一次。造景：模型报告的用量离窗口上限 100 个 token |
+| `failed-compaction-keeps-the-conversation` | 对话太长要压缩，压缩又因余额用完失败：写明原因，原来的对话还在；再问一句时压缩成功，两个问题都交给模型 | #5478（压缩失败要显示在对话里）。以前只有重试后成功的场景 | 契约：失败不重试，没得到回答的问题不丢。造景：上一条回复报告用了 18 万 token。报得太小，产品会以为窗口只有那么大，压缩后留不下原来的问题 |
 | `reply-cut-by-the-output-limit-leaves-a-usable-conversation` | 工具调用写到一半被输出上限截断后，半截参数不执行、磁盘上没有半截文件，模型得知参数不完整，重新调用并完成；重启后继续对话，请求仍被服务接受。Kimi 和 Anthropic 各一遍 | 延伸 #5288 的坏参数历史 | 契约：第二次写之前文件不存在，每个请求都被接受。造景：参数停在 JSON 字符串中间 |
 | `image-the-service-refuses-is-left-out-of-later-requests` | 模型服务一直拒绝某张图片时，产品去掉图片后回答，后面几问和重启之后也不再卡住 | #4863 | 契约：每个问题都得到回答，原问题还在。造景：假服务只要看到图片就拒绝，错误是产品能认出的图片解码失败 |
 | `gateway-error-page-shows-its-status` | 中间的网关返回 HTML 错误页时，界面写明状态，不贴网页源码；下一条消息正常。Kimi、Anthropic 和 Google 各一遍 | 守 #6760 | 契约：看得到 `403 Forbidden`，不重试。选 403 是因为 5xx 会重试，跑得久 |
@@ -22,7 +23,7 @@
 | `reply-broken-off-midway-is-asked-again` | 回复写到一半，服务报过载、连接断开或流直接结束，产品各重问一次；半截内容不留在界面和历史里，重启后也没有。三种协议各一遍 | 延伸 #5460、#3734 | 契约：重试带着同一个问题，历史只留完整答复。ACP 单独一条：协议收不回已经发出的文字，编辑器要到重新打开会话才只剩完整答复 |
 | `reply-broken-off-in-a-tool-call-runs-the-tool-once` | 要求执行命令的回复中途断开，重试后命令只执行一次；参数没写完的命令不执行。三种协议各一遍 | 延伸 #5460 | 契约：看磁盘上的文件，追加的内容只有一行。Google 的参数总是整段到达，没有写到一半的情况 |
 | `blocked-content-says-so-and-lets-the-conversation-go-on` | 内容被服务拦下时回合失败、写明原因、不重试，下一条消息正常 | 守 #3101、#456 | 契约：只发一次请求。ACP 把 Claude 和 Gemini 的拦截报成停止原因 `refusal`，不是错误，所以单独一条。Gemini 直接拦下提问的那种（`promptFeedback`）产品现在会反复重试，没有收进来 |
-| `conversation-too-long-for-the-model-is-compacted` | 服务说对话太长时，产品压缩一次再回答原来的问题。三种协议各用一句真实报错 | 守 #207、#213 | 契约：压缩一次，原问题保留一次 |
+| `conversation-too-long-for-the-model-is-compacted` | 服务说对话太长时，产品压缩一次再回答原来的问题。四种协议各用一句真实报错 | 守 #207、#213 | 契约：压缩一次，原问题保留一次 |
 | `gateway-failures-are-asked-again` | 网关超时、在成功的响应里返回错误、流到一半报错，产品各重问一次，最后只留完整答复 | 延伸 #6760 的网关错误 | 契约：历史里没有半截内容。ACP 单独一条，不查界面上的半截文字 |
 | `fatal-error-fails-the-turn-visibly` | 400 让回合失败、界面上看得到原因；下一条消息带着上一句一起发出 | #5373 | 契约：下一次请求的用户消息是失败的那句加新的一句 |
 | `cut-reply-fails-after-retrying` | 回复每次都被截断就判失败；下一条消息里原问题只出现一次 | #5623 | 契约：原问题只出现一次。造景：`max_attempts_per_step: 2` 只为缩短场景 |
@@ -37,8 +38,8 @@
 
 - 哪些状态码重试、退避多久、最多试几次：引擎的单元测试（`packages/agent-core-v2/test/agent/stepRetry/`）。E2E 的用例限时 120 秒，而默认重试最多约 128 秒，所以这里每个场景只造一两次可重试的失败。
 - 错误文案的分类（例如超限、限流）：`tests/e2e/AGENTS.md` 要求场景里的错误消息用中性文字，避免改变产品的分类。
-- 发送失败提示的详情（操作名、会话 ID、连接状态、失败阶段）：`packages/app-client/test/warnings-store.test.ts`。「Copy diagnostics」复制出的文字要读剪贴板，E2E 读不到。
-- 页面在服务停着时刷新，启动画面上的「Connecting…」和「(retry N)」：组件测试 `packages/app-components/test/globalLoading.test.ts` 和启动流程的单元测试 `packages/app-client/test/workspace-boot.test.ts`。刷新时 kimi web 停着，浏览器连页面都打不开，E2E 走不到这个画面。
+- 发送失败提示的详情（操作名、会话 ID、连接状态、失败阶段）：`apps/desktop/tests/renderer/client/warnings-store.test.ts`。「Copy diagnostics」复制出的文字要读剪贴板，E2E 读不到。
+- 页面在服务停着时刷新，启动画面上的「Connecting…」和「(retry N)」：组件测试 `apps/desktop/tests/renderer/features/globalLoading.test.ts` 和启动流程的单元测试 `apps/desktop/tests/renderer/client/workspace-boot.test.ts`。刷新时 kimi web 停着，浏览器连页面都打不开，E2E 走不到这个画面。
 - Desktop 菜单里的「Retry Connection」：主进程单元测试 `apps/desktop/tests/main/shell/menu.test.ts`。它是 Electron 原生菜单，E2E 点不到。
 
 ## 红了先看

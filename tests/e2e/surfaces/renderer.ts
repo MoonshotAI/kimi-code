@@ -3,6 +3,7 @@ import { basename, isAbsolute, join } from 'node:path';
 
 import { usingClipboard } from './clipboard';
 import { dropFile } from './drop-file';
+import { Notices, type NoticeWindows } from './notices';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
 
@@ -34,6 +35,7 @@ import {
   type SubagentExpectation,
   type SwarmMemberStatus,
   type SwarmModeState,
+  type TakeOverAnswer,
   type TaskExpectation,
   type TaskPanelExpectation,
   type WaitExpectation,
@@ -50,6 +52,7 @@ import {
   type SignInEnding,
   type PermissionMode,
   type GoalAction,
+  type GoalControl,
   type GoalState,
   type InstallPluginOptions,
   type PlanModeState,
@@ -61,6 +64,12 @@ import {
   type ProviderEdit,
   type FeedbackOptions,
   type FileChange,
+  type ChangesBaseAnswer,
+  type ChangesCommentLines,
+  type ChangesCommentPlace,
+  type ChangesFreshness,
+  type ChangesScope,
+  type ChangesWidth,
   type GitChanges,
   type GitFileStatus,
   type ReplyFeedback,
@@ -70,6 +79,7 @@ import {
 } from '../support/verbs';
 import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
 import { MissingPlugin, PLUGIN_ROW, PLUGIN_ROW_NAME, readPlugins, type PluginView } from './plugin-list';
+import { reach } from './reach';
 import { terminalPrompt, waitForTerminalEcho } from './terminal-echo';
 import { visibleTexts } from './visible-text';
 import { type SessionRowReading, type SessionTarget, waitForSessionBadge, waitForSessionTitles, waitForSidebarSessions } from './session-list';
@@ -202,14 +212,53 @@ const TURN_FILE_STATS = '.tf-add, .tf-del';
 const TURN_DIFF_TAB = 'Turn Diff';
 const CHANGES_TAB = 'Changes';
 const CHANGES_SHORTCUT = 'Control+Shift+G';
-const CHANGES_LIST_MODE = 'List';
-const CHANGES_COUNT = '.dv-change-count';
-const CHANGES_ROW = 'button.ch-row';
-const CHANGES_BADGE = '.badge';
-const CHANGES_PATH = '.fpath';
-const CHANGES_CLEAN = 'Working tree clean, no changes';
-const CHANGES_BACK = 'Back';
-const GIT_BADGES: { readonly [S in GitFileStatus]: string } = { added: '+', modified: 'M', deleted: '−' };
+const CHANGES_COUNT = '.chdr-fc';
+const CHANGES_FILE = '.cfc[data-path]';
+const CHANGES_STATUS = '.cfc-stg';
+const CHANGES_EXPAND = 'Expand';
+const CHANGES_ADDED = '.cdl-row.is-add .cdl-code, .cdl-code.is-add';
+const CHANGES_REMOVED = '.cdl-row.is-del .cdl-code, .cdl-code.is-del';
+const CHANGES_CLEAN = 'Working tree clean';
+const CHANGES_TOTALS = '.chdr-tot';
+const CHANGES_SCOPE_BUTTON = '.chdr-scope';
+const CHANGES_SCOPES: { readonly [S in ChangesScope]: string } = { uncommitted: 'Uncommitted', staged: 'Staged', unstaged: 'Unstaged', branch: 'Branch' };
+const CHANGES_CONTEXT = '.cdl-row.is-context .cdl-code, .cdl-code.is-context.cdl-left';
+const CHANGES_SPLIT_ROW = '.cdl-srow';
+const CHANGES_UNIFIED_ROW = '.cdl-row';
+const CHANGES_ROW = '.cdl-row, .cdl-srow';
+const CHANGES_GAP = /^\d+ unchanged lines?$/;
+const CHANGES_REFRESH = 'Refresh';
+const CHANGES_REFRESHING = '.ctb-spin';
+const CHANGES_REFRESHED = 'Changes refreshed';
+const CHANGES_LIST = '.cp-list';
+const CHANGES_CARD_GAP = 12;
+const JUMP_TO_FILE = 'Jump to file';
+const JUMP_LIST = '#changes-jump-list';
+const CHANGES_OUTDATED = 'Could not update. These changes may be out of date.';
+const COMMENT_ON_LINE = /^Comment on (?:deleted )?line \d+$/;
+const COMMENT_BOX = '.ccb';
+const COMMENT_RANGE = /(?:Lines|Old lines) \S+/;
+const ADD_COMMENT = /^Comment/;
+const CHANGES_BASE_BUTTON = '.chdr-base';
+const CHANGES_BASE_SEARCH = 'Search branches or type a ref';
+const OPEN_FILE_IN_TAB = 'Open in a tab';
+const COMMENTED_CODE = ':is(.cdl-row, .cdl-srow):has(+ .ccb) .cdl-code:not(.cdl-left)';
+const COMMENT_LINE_GONE = 'This line is no longer in the diff. Your comment is kept.';
+const CHANGES_TREE = 'File tree';
+const CHANGES_BODY = '.cp-body';
+const CHANGES_TREE_OVERLAY = '.cp-tree-frame.is-overlay';
+const CHANGES_OPTIONS = 'Display options';
+const CHANGES_OPTIONS_MENU = '.ctb-display-menu';
+const CHANGES_LAYOUTS = /^Auto by width/;
+const PICK_COMMIT = 'Commit…';
+const COMMIT_CARD = '.ccm';
+const COPY_COMMIT_SHA = 'Copy SHA';
+const SHOW_FILE_TREE = 'Show file tree';
+const WORD_WRAP = 'Word wrap';
+const DETAIL_PANEL_DIVIDER = 'Resize preview panel width';
+const EXPAND_DETAIL_PANEL = 'Expand panel';
+const COLLAPSE_DETAIL_PANEL = 'Restore panel';
+const GIT_BADGES: { readonly [S in GitFileStatus]: string } = { added: 'A', modified: 'M', deleted: 'D' };
 const ARCHIVED_TITLE = 'Archived sessions';
 const ARCHIVED_ROW = '.archive-row';
 const ARCHIVED_NAME = '.archive-name';
@@ -220,6 +269,7 @@ const SEARCH_DIALOG = 'Search sessions and projects';
 const SEARCH_RESULT_TITLE = '.sd-title';
 const COMPACT_COMMAND = '/compact';
 const COMPACTED = /^Context compacted/;
+const COMPACTING = 'Compacting context…';
 const COMPACTION_FAILED = 'Context compaction failed';
 const RELOAD_COMMAND = '/reload';
 const RELOAD_LABEL = 'reload';
@@ -244,6 +294,7 @@ const COMMITTED_BUBBLE = '[data-turn-id]:not([data-turn-id=""], [data-turn-id^="
 const RUNNING_STEER_TIP = 'Messages sent while running now steer into the current turn by default.';
 const QUESTION_MAIN = /^(?:Submit|Next question)$/;
 const QUESTION_STEPS = /^(?:Next question|Back)$/;
+const NEXT_QUESTION = 'Next question';
 const SUBMIT = 'Submit';
 const SEND = 'Send ↵';
 const UNDO_MESSAGE = 'Undo message';
@@ -268,6 +319,8 @@ const CLOSE_TERMINAL = 'Close terminal';
 const CLOSE_RUNNING_TERMINALS = 'Close running terminals?';
 const TERMINAL_CLOSE_CHOICES: { readonly [A in TerminalCloseAnswer]: string } = { cancel: 'Cancel', terminate: 'Terminate and close' };
 const ADD_TO_CHAT = 'Add to chat';
+const COMMENT = 'Comment';
+const SWITCH_PROJECT = 'Switch project';
 const BROWSER_OVERLAY = 'app://renderer/browser-overlay.html';
 const BROWSER_REGION = 'Browser';
 const SITE_INFORMATION = 'Site information';
@@ -336,6 +389,12 @@ const PICK_MODEL_DIALOG = 'Choose a model';
 const SIGN_IN_REQUIRED_DIALOG = 'Sign in required';
 const SESSION_IN_USE_DIALOG = 'Session in use';
 const SESSION_STILL_IN_USE_DIALOG = 'Session still in use';
+const STOP_TASKS_DIALOG = 'Stop background tasks and take over?';
+const TAKE_OVER = 'Take over';
+const STOP_TASKS_AND_TAKE_OVER = 'Stop tasks and take over';
+const TAKE_OVER_HERE = 'Take over here';
+const TAKEOVER_FAILED = /^(?:Takeover didn't complete|Takeover cancelled to protect data|Takeover request timed out)/;
+const READ_ONLY = 'Read-only';
 const SESSION_UPDATED = 'Session updated';
 const WORKSPACE_REQUIRED_DIALOG = 'Choose a workspace first';
 const CANNOT_CONNECT = 'Cannot connect';
@@ -475,6 +534,16 @@ function quoted(value: string): string {
   return `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
 }
 
+function coveredControls(controls: Locator): Promise<string[]> {
+  return controls.evaluateAll((items) =>
+    items
+      .filter((item) => {
+        const box = item.getBoundingClientRect();
+        return !item.contains(item.ownerDocument.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      })
+      .map((item) => item.getAttribute('aria-label') ?? item.textContent?.trim() ?? ''));
+}
+
 function startingWith(text: string): RegExp {
   return new RegExp(`^${containing(text).source}`);
 }
@@ -565,6 +634,10 @@ export async function diffChanges(scope: Locator): Promise<ChangedLines | undefi
     }
     return added.length || removed.length ? { added, removed } : undefined;
   });
+}
+
+async function cardChangesShown(card: Locator): Promise<ChangedLines> {
+  return { added: await card.locator(CHANGES_ADDED).allTextContents(), removed: await card.locator(CHANGES_REMOVED).allTextContents() };
 }
 
 function occurrences(texts: readonly string[], text: string): number {
@@ -671,6 +744,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     kimi: RendererSignIn | undefined,
     browser: RendererBrowser | undefined,
     private readonly originalTab?: RendererSurface,
+    private readonly noticeWindows: NoticeWindows = () => Promise.resolve([]),
   ) {
     this.page = page;
     this.workspace = workspace;
@@ -790,7 +864,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.assertEmptyInput(verb);
     const target = this.replies().getByText(word, { exact: true });
     if ((await target.count()) !== 1) throw new Error(`${verb} needs one matching reply paragraph.`);
-    await target.dblclick({ position: { x: 5, y: 8 }, timeout: TIMEOUTS.wait });
+    await (await reach(target)).dblclick({ position: { x: 5, y: 8 }, timeout: TIMEOUTS.wait });
     await this.press(verb, ADD_TO_CHAT, this.page.getByRole('menuitem', { name: ADD_TO_CHAT, exact: true }));
     await this.expectComposer(word);
     const before = await this.conversationSize();
@@ -798,6 +872,28 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.page.keyboard.press('End');
     await this.page.keyboard.type(text);
     await this.enter(`${word} ${text}`, before);
+    this.steered = [];
+  }
+
+  async commentOnReply(word: string, comment: string): Promise<void> {
+    const verb = 'commentOnReply()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product.`);
+    await this.assertEmptyInput(verb);
+    const target = this.replies().getByText(word, { exact: true });
+    if ((await target.count()) !== 1) throw new Error(`${verb} needs one matching reply paragraph.`);
+    await target.dblclick({ position: { x: 5, y: 8 }, timeout: TIMEOUTS.wait });
+    await this.press(verb, COMMENT, this.page.getByRole('menuitem', { name: COMMENT, exact: true }));
+    const box = this.page.getByRole('dialog', { name: COMMENT, exact: true });
+    await this.press(verb, 'the comment box', box.getByRole('textbox'));
+    await this.page.keyboard.type(comment);
+    await this.press(verb, ADD_TO_CHAT, box.getByRole('button', { name: startingWith(ADD_TO_CHAT) }));
+    await this.wait(`the message input to quote ${JSON.stringify(word)}`, async () => ((await this.composer().locator('.quote-pill').filter({ hasText: word }).count()) === 1 ? true : undefined));
+    const before = await this.conversationSize();
+    await this.focusComposer(verb);
+    await this.pressSend();
+    await this.wait(`the message that quotes ${JSON.stringify(word)} to appear in the conversation`, async () =>
+      (await this.conversationSize()) > before && (await this.userRows().last().locator('.quote-pill').filter({ hasText: word }).isVisible()) && (await this.composerText()) === '' ? true : undefined,
+    );
     this.steered = [];
   }
 
@@ -965,7 +1061,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (prompt !== undefined && (await target.count()) !== 1) {
       throw new Error(`undo() needs the message ${JSON.stringify(prompt)} in the conversation once, but found it ${await target.count()} times.\n${await this.describe()}`);
     }
-    await target.hover({ timeout: TIMEOUTS.wait });
+    await (await reach(target)).hover({ timeout: TIMEOUTS.wait });
     await this.press('undo()', UNDO_MESSAGE, target.getByRole('button', { name: UNDO_MESSAGE, exact: true }));
     await this.press('undo()', CONFIRM, this.page.getByRole('dialog', { name: UNDO_DIALOG, exact: true }).getByRole('button', { name: CONFIRM, exact: true }));
     await this.wait('the withdrawn message to leave the conversation and come back to the message input', async () =>
@@ -1037,7 +1133,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.page.keyboard.type(text);
     await this.page.keyboard.press('ControlOrMeta+Enter');
     if (evidence) evidence.input = 'queue-key';
-    if ((await this.settle(`the message ${JSON.stringify(text)} to wait in the queue`, async () => (await this.queuedMessage(text).count()) > 0)) === 'over') {
+    if ((await this.settle(`the message ${JSON.stringify(text)} to wait in the queue`, async () => (await this.queuedMessage(text).and(this.page.locator(':not([aria-busy="true"] *)')).count()) > 0)) === 'over') {
       throw new Error(`queue() did not see ${JSON.stringify(text)} in the queue before the turn ended.\n${await this.describe()}`);
     }
     if (evidence) evidence.observed = 'queued';
@@ -1058,6 +1154,33 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.waitForSteer('steer()', latest, text);
   }
 
+  async steerOffline(text: string, attachment?: string): Promise<void> {
+    const verb = 'steerOffline()';
+    await this.assertTurnRunning(verb);
+    await this.assertEmptyInput(verb);
+    const latest = await this.latestUserPosition();
+    const failures = this.notices(CANNOT_CONNECT).filter({ hasText: NO_SERVICE });
+    const earlier = await failures.count();
+    if (attachment !== undefined && (await this.pickAttachment(verb, attachment)) === 'inline') {
+      throw new Error(`${verb} picked ${JSON.stringify(attachment)}, but the product put it into the message text instead of the ${MEDIA_RAIL}.\n${await this.describe()}`);
+    }
+    await this.typeMessage(verb, text);
+    await this.page.context().setOffline(true);
+    try {
+      await this.page.keyboard.press('Enter');
+      await this.wait(`a ${JSON.stringify(CANNOT_CONNECT)} notice about ${JSON.stringify(text)}`, async () => ((await failures.count()) > earlier ? true : undefined));
+      await this.wait(`${JSON.stringify(text)} to leave the conversation and come back to the message input`, async () =>
+        (await this.userMessages(latest + 1, text).count()) === 0 && (await this.composerText()) === text ? true : undefined,
+      );
+      if (attachment !== undefined) {
+        const railed = this.railedAttachment(basename(attachment));
+        await this.wait(`${JSON.stringify(attachment)} to come back to the ${MEDIA_RAIL}`, async () => ((await railed.count()) === 1 ? true : undefined));
+      }
+    } finally {
+      await this.page.context().setOffline(false);
+    }
+  }
+
   async expectComposerLayout(): Promise<void> {
     const workbar = this.page.locator(`.dock-workbar${SHOWN}`).first();
     if (!(await workbar.isVisible())) {
@@ -1075,7 +1198,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       const cardBox = await card.boundingBox();
       if (workbarBox === null || cardBox === null) return undefined;
       const tipShown = await tip.isVisible();
-      if (tipShown) await tip.hover({ trial: true });
+      if (tipShown) await (await reach(tip)).hover({ trial: true });
       const tipBox = tipShown ? await tip.boundingBox() : null;
       const reading = JSON.stringify({ workbarBox, cardBox, tipBox });
       if (reading !== previous) {
@@ -1135,35 +1258,415 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   async expectGitChanges(files: GitChanges, control?: Control<GitChanges>): Promise<void> {
     const verb = 'expectGitChanges()';
+    const panel = await this.openChanges(verb);
+    const wanted = wantedGitList(files);
+    const alternative = control && wantedGitList(control.against);
+    await observe(`the Changes view to show ${describeGitList(wanted)}`, {
+      read: () => this.gitListReading(panel),
+      matches: list => JSON.stringify(list) === JSON.stringify(wanted),
+      alternative: control && (list => JSON.stringify(list) === JSON.stringify(alternative)),
+      waitForRefresh: true,
+      difference: async list => `${verb} wanted the Changes view to show ${describeGitList(wanted)}, but it shows ${describeGitList(list)}.\n${await this.describe()}`,
+    });
+    for (const [path, change] of Object.entries(files)) {
+      const card = panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(path)}]`);
+      await card.scrollIntoViewIfNeeded({ timeout: TIMEOUTS.wait });
+      const expand = card.getByRole('button', { name: `${CHANGES_EXPAND} ${path.split('/').at(-1) ?? path}`, exact: true, expanded: false });
+      if ((await expand.count()) > 0) await this.press(verb, CHANGES_EXPAND, expand);
+      await this.expectDiff(verb, `the Changes diff of ${JSON.stringify(path)}`, card, path, change, control?.against[path], true, cardChangesShown);
+    }
+    if (!wanted.clean) {
+      const lines = Object.values(files).map(changedLinesOf);
+      const total = (side: keyof ChangedLines): number => lines.reduce((sum, change) => sum + change[side].length, 0);
+      const totals = `+${total('added')} −${total('removed')}`;
+      await this.wait(`the Changes view to count ${totals} in all`, async () =>
+        squashed((await panel.locator(CHANGES_TOTALS).locator('span').allTextContents()).join(' ')) === squashed(totals) ? true : undefined);
+    }
+  }
+
+  async selectChangesScope(scope: ChangesScope): Promise<void> {
+    const verb = 'selectChangesScope()';
+    const panel = await this.openChanges(verb);
+    const name = CHANGES_SCOPES[scope];
+    const button = panel.locator(CHANGES_SCOPE_BUTTON);
+    await this.press(verb, 'the scope button', button);
+    await this.press(verb, name, this.page.getByRole('menuitemradio', { name: startingWith(name) }));
+    await this.wait(`the Changes view to switch to ${name}`, async () => (squashed((await button.textContent()) ?? '').startsWith(name) ? true : undefined));
+  }
+
+  async expandUnchangedLines(path: string, lines: readonly string[]): Promise<void> {
+    const verb = 'expandUnchangedLines()';
+    const panel = await this.openChanges(verb);
+    const card = panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(path)}]`);
+    const label = lines.length === 1 ? '1 unchanged line' : `${lines.length} unchanged lines`;
+    const context = async (): Promise<string[]> => card.locator(CHANGES_CONTEXT).allTextContents();
+    const button = card.getByRole('button', { name: label, exact: true });
+    const gaps = async (): Promise<string[]> => (await card.getByRole('button', { name: CHANGES_GAP }).allTextContents()).map(squashed);
+    const before = await gaps();
+    await this.press(verb, JSON.stringify(label), button);
+    let shown: string[] = [];
+    try {
+      await until(
+        `the diff of ${JSON.stringify(path)} to show its ${label}`,
+        async () => {
+          shown = await context();
+          return (await button.count()) === 0 && lines.every((line) => shown.includes(line)) ? true : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      const missing = lines.filter((line) => !shown.includes(line));
+      throw new Error(`${verb} pressed ${JSON.stringify(label)} in ${JSON.stringify(path)}, but it still hides ${JSON.stringify(missing)}.\n${await this.describe()}`, { cause });
+    }
+    const others = before.filter((gap) => gap !== label);
+    const left = await gaps();
+    if (JSON.stringify(left) !== JSON.stringify(others)) {
+      throw new Error(`${verb} pressed ${JSON.stringify(label)} in ${JSON.stringify(path)}, and the other folded parts changed from ${JSON.stringify(others)} to ${JSON.stringify(left)}.\n${await this.describe()}`);
+    }
+  }
+
+  async startChangesComment(path: string, lines: ChangesCommentLines, text: string): Promise<void> {
+    const verb = 'startChangesComment()';
+    const panel = await this.openChanges(verb);
+    const line = typeof lines === 'string' ? lines : lines.from;
+    const row = this.changesRow(panel, path, line);
+    const box = panel.locator(COMMENT_BOX);
+    try {
+      await row.hover({ timeout: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`${verb} found no line ${JSON.stringify(line)} in the diff of ${JSON.stringify(path)}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
+    const button = row.getByRole('button', { name: COMMENT_ON_LINE }).last();
+    if (typeof lines === 'string') await this.press(verb, `the comment button on ${JSON.stringify(line)}`, button);
+    else await this.dragCommentButton(verb, button, this.changesRow(panel, path, lines.to), lines.to);
+    await this.wait('the comment box to open', async () => ((await box.getByRole('textbox').isVisible()) ? true : undefined));
+    await box.getByRole('textbox').pressSequentially(text, { timeout: TIMEOUTS.wait });
+  }
+
+  private async dragCommentButton(verb: string, button: Locator, last: Locator, to: string): Promise<void> {
+    const [from, end] = [await button.boundingBox(), (await last.count()) === 0 ? null : await last.boundingBox()];
+    if (from === null || end === null) throw new Error(`${verb} found no line ${JSON.stringify(to)} on the screen to drag the comment button to.\n${await this.describe()}`);
+    await this.page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await this.page.mouse.down();
+    await this.page.mouse.move(from.x + from.width / 2, end.y + end.height / 2, { steps: 8 });
+    await this.page.mouse.up();
+    await this.wait('the comment box to name a range of lines', async () => ((await this.page.locator(COMMENT_BOX).getByText(COMMENT_RANGE).count()) > 0 ? true : undefined));
+  }
+
+  async sendChangesComment(message: string): Promise<void> {
+    const verb = 'sendChangesComment()';
+    const panel = await this.openChanges(verb);
+    const box = panel.locator(COMMENT_BOX);
+    if ((await box.count()) === 0) throw new Error(`${verb} found no comment to send in the Changes view.\n${await this.describe()}`);
+    await this.assertEmptyInput(verb);
+    await this.press(verb, 'the button that attaches the comment', box.getByRole('button', { name: ADD_COMMENT }));
+    await this.wait('the message input to hold the comment', async () => ((await this.composerText()) !== '' && (await box.count()) === 0 ? true : undefined));
+    const before = await this.conversationSize();
+    await this.press(verb, 'the message input', this.composer());
+    await this.page.keyboard.press('End');
+    await this.page.keyboard.type(message);
+    await this.pressSend();
+    await this.wait('the comment and its message to appear in the conversation', async () => ((await this.conversationSize()) > before ? true : undefined));
+    this.steered = [];
+  }
+
+  async compareChangesWith(ref: string, answer: ChangesBaseAnswer): Promise<void> {
+    const verb = 'compareChangesWith()';
+    const panel = await this.openChanges(verb);
+    const button = panel.locator(CHANGES_BASE_BUTTON);
+    if ((await button.count()) === 0) throw new Error(`${verb} needs the branch scope: the Changes view shows no base to change.\n${await this.describe()}`);
+    const base = async (): Promise<string> => squashed((await button.textContent()) ?? '');
+    const before = await base();
+    await this.press(verb, 'the base button', button);
+    const search = this.page.getByPlaceholder(CHANGES_BASE_SEARCH, { exact: true });
+    await search.fill(ref, { timeout: TIMEOUTS.wait });
+    await search.press('Enter');
+    const problem = this.page.getByRole('status').getByText(`No branch, tag or commit named “${ref}”.`, { exact: true });
+    const said = await this.wait(`the Changes view to answer whether ${JSON.stringify(ref)} exists`, async () => {
+      if ((await problem.count()) > 0) return 'not found' as const;
+      return (await search.count()) === 0 ? ('found' as const) : undefined;
+    });
+    if (said !== answer) throw new Error(`${verb} wanted ${JSON.stringify(ref)} to be ${answer}, but the Changes view says it is ${said}.\n${await this.describe()}`);
+    if (answer === 'not found') {
+      const kept = await search.inputValue();
+      if (kept !== ref) throw new Error(`${verb} wanted the menu to keep ${JSON.stringify(ref)}, but it holds ${JSON.stringify(kept)}.\n${await this.describe()}`);
+      await search.press('Escape');
+      await search.press('Escape');
+      await this.wait('the base menu to close', async () => ((await search.count()) === 0 ? true : undefined));
+    }
+    const wanted = answer === 'found' ? ref : before;
+    await this.wait(`the Changes view to compare with ${wanted}`, async () => ((await base()).endsWith(wanted) ? true : undefined));
+  }
+
+  async expectChangesKeptAcrossTabs(path: string): Promise<void> {
+    const verb = 'expectChangesKeptAcrossTabs()';
+    const panel = await this.openChanges(verb);
+    const card = panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(path)}]`);
+    if ((await card.count()) === 0) throw new Error(`${verb} found no ${JSON.stringify(path)} in the Changes view.\n${await this.describe()}`);
+    const name = path.split('/').at(-1) ?? path;
+    const tree = panel.getByRole('complementary', { name: CHANGES_TREE, exact: true });
+    const filter = tree.getByRole('textbox');
+    const toggleTree = panel.getByRole('button', { name: CHANGES_TREE, exact: true });
+    const box = panel.locator(COMMENT_BOX).getByRole('textbox');
+    const fold = card.getByRole('button', { name: `Collapse ${name}`, exact: true });
+    const other = panel.getByRole('tab', { name, exact: true });
+    const fileShown = async (): Promise<true | undefined> => ((await panel.locator(CHANGES_LIST).count()) === 0 ? true : undefined);
+
+    await this.press(verb, OPEN_FILE_IN_TAB, card.getByRole('button', { name: OPEN_FILE_IN_TAB, exact: true }));
+    await this.wait(`the tab of ${JSON.stringify(path)} to open`, fileShown);
+    await this.openChanges(verb);
+    await this.press(verb, `Collapse ${name}`, fold);
+    const treeWasOpen = await tree.isVisible();
+    if (!treeWasOpen) await this.press(verb, CHANGES_TREE, toggleTree);
+    await filter.fill(name, { timeout: TIMEOUTS.wait });
+    const reading = async (): Promise<string> =>
+      JSON.stringify({
+        tree: await tree.boundingBox(),
+        filter: (await filter.count()) > 0 ? await filter.inputValue() : null,
+        folded: (await fold.count()) === 0,
+        card: await card.boundingBox(),
+        comment: (await box.count()) > 0 ? await box.inputValue() : null,
+      });
+    let before = '';
+    await this.wait('the file tree to stop moving', async () => {
+      const last = before;
+      before = await reading();
+      return before === last ? true : undefined;
+    });
+
+    await this.press(verb, `the tab of ${JSON.stringify(path)}`, other);
+    await this.wait(`the tab of ${JSON.stringify(path)} to show`, fileShown);
+    await this.openChanges(verb);
+    const after = await reading();
+    if (after !== before) throw new Error(`${verb} left the Changes view as ${before}, but it came back as ${after}.\n${await this.describe()}`);
+
+    await filter.fill('', { timeout: TIMEOUTS.wait });
+    if (!treeWasOpen) await this.press(verb, CHANGES_TREE, toggleTree);
+    await this.press(verb, `Expand ${name}`, card.getByRole('button', { name: `Expand ${name}`, exact: true }));
+    await this.press(verb, CLOSE_TAB, this.panelTabClose(other));
+  }
+
+  async expectChangesComment(text: string, place: ChangesCommentPlace): Promise<void> {
+    const verb = 'expectChangesComment()';
+    const panel = await this.openChanges(verb);
+    const box = panel.locator(COMMENT_BOX);
+    const wanted = place === 'line gone' ? `a note that the line is gone` : `the line ${JSON.stringify(place.line)} of ${JSON.stringify(place.path)}`;
+    let shown = 'no comment box';
+    try {
+      await until(
+        `the comment ${JSON.stringify(text)} to stay open with ${wanted}`,
+        async () => {
+          if ((await box.count()) !== 1) {
+            shown = 'no comment box';
+            return undefined;
+          }
+          const held = await box.getByRole('textbox').inputValue({ timeout: TIMEOUTS.wait });
+          const gone = (await box.getByText(COMMENT_LINE_GONE, { exact: true }).count()) > 0;
+          const above = (await panel.locator(COMMENTED_CODE).allTextContents()).at(-1) ?? null;
+          shown = `${JSON.stringify(held)} ${gone ? 'with a note that the line is gone' : `under ${JSON.stringify(above)}`}`;
+          if (held !== text) return undefined;
+          if (place === 'line gone') return gone ? true : undefined;
+          return !gone && above === place.line && (await panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(place.path)}]`).locator(COMMENT_BOX).count()) === 1 ? true : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(`${verb} wanted the comment ${JSON.stringify(text)} with ${wanted}, but the Changes view shows ${shown}.\n${await this.describe()}`, { cause });
+    }
+  }
+
+  async refreshChanges(outcome: ChangesFreshness): Promise<void> {
+    const verb = 'refreshChanges()';
+    const panel = await this.openChanges(verb);
+    const refreshed = panel.getByRole('status').getByText(CHANGES_REFRESHED, { exact: true });
+    if ((await refreshed.count()) > 0) await this.wait('the check mark of the last refresh to go away', async () => ((await refreshed.count()) === 0 ? true : undefined));
+    await this.press(verb, CHANGES_REFRESH, panel.getByRole('button', { name: CHANGES_REFRESH, exact: true }));
+    const said = await this.wait('the refresh of the Changes view to end', async () => {
+      if ((await refreshed.count()) > 0) return 'current' as const;
+      return (await panel.locator(CHANGES_REFRESHING).count()) === 0 && (await this.changesOutdated(panel)) ? ('outdated' as const) : undefined;
+    });
+    if (said !== outcome || (await this.changesOutdated(panel)) !== (outcome === 'outdated')) {
+      throw new Error(`${verb} wanted the refresh to end ${outcome}, but it ended ${said}.\n${await this.describe()}`);
+    }
+  }
+
+  async expectChangesFreshness(state: ChangesFreshness): Promise<void> {
+    const verb = 'expectChangesFreshness()';
+    const panel = await this.openChanges(verb);
+    const wanted = state === 'outdated';
+    try {
+      await until(`the Changes view to be ${state}`, async () => ((await this.changesOutdated(panel)) === wanted ? true : undefined), { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(`${verb} wanted the Changes view to ${wanted ? 'warn' : 'stop warning'} that it may be out of date, but it ${wanted ? 'shows no warning' : 'still warns'}.\n${await this.describe()}`, { cause });
+    }
+  }
+
+  private async changesOutdated(panel: Locator): Promise<boolean> {
+    return (await panel.getByRole('alert').getByText(CHANGES_OUTDATED, { exact: true }).count()) > 0;
+  }
+
+  private changesRow(panel: Locator, path: string, line: string): Locator {
+    const code = this.page.locator('.cdl-code').filter({ hasText: new RegExp(`^${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) });
+    return panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(path)}]`).locator(CHANGES_ROW).filter({ has: code }).first();
+  }
+
+  async expectChangesLayout(width: ChangesWidth): Promise<void> {
+    const verb = 'expectChangesLayout()';
+    const panel = await this.openChanges(verb);
+    if ((await panel.locator(CHANGES_FILE).count()) === 0) {
+      throw new Error(`${verb} needs a changed file with an open diff in the Changes view.\n${await this.describe()}`);
+    }
+    if (width === 'wide') await this.expectWideChanges(verb, panel);
+    else await this.expectNarrowChanges(verb, panel);
+  }
+
+  private async expectWideChanges(verb: string, panel: Locator): Promise<void> {
+    await this.press(verb, EXPAND_DETAIL_PANEL, panel.getByRole('button', { name: EXPAND_DETAIL_PANEL, exact: true }));
+    const tree = panel.getByRole('complementary', { name: CHANGES_TREE, exact: true });
+    await this.wait('the wide Changes view to show both sides of the diff beside the file tree', async () =>
+      (await panel.locator(CHANGES_SPLIT_ROW).count()) > 0 && (await tree.isVisible()) && (await panel.locator(CHANGES_TREE_OVERLAY).count()) === 0 ? true : undefined);
+    await this.wait('the wide Changes toolbar to show the layout and word wrap controls', async () =>
+      (await panel.getByRole('tablist', { name: CHANGES_LAYOUTS }).isVisible()) && (await panel.getByRole('button', { name: WORD_WRAP, exact: true }).isVisible()) ? true : undefined);
+    const menu = await this.openChangesOptions(verb, panel);
+    const repeated = await menu.getByRole('menuitemcheckbox', { name: new RegExp(`^(?:${WORD_WRAP}|${SHOW_FILE_TREE})$`) }).allTextContents();
+    if (repeated.length > 0) throw new Error(`${verb} found options in the display menu that the wide toolbar already shows: ${JSON.stringify(repeated.map(squashed))}.\n${await this.describe()}`);
+    await this.closeChangesOptions(panel);
+    await this.pickFileInTree(verb, panel, tree, panel.locator(CHANGES_FILE).first());
+    await this.pickFileInTree(verb, panel, tree, panel.locator(CHANGES_FILE).last());
+    await this.expectExactFindShortcut(verb, panel);
+    await this.press(verb, COLLAPSE_DETAIL_PANEL, panel.getByRole('button', { name: COLLAPSE_DETAIL_PANEL, exact: true }));
+  }
+
+  private async pickFileInTree(verb: string, panel: Locator, tree: Locator, card: Locator): Promise<void> {
+    const list = panel.locator(CHANGES_LIST);
+    const path = (await card.getAttribute('data-path')) ?? '';
+    const place = async (): Promise<{ top: number; bottom: number; height: number } | undefined> => {
+      const [view, at] = [await list.boundingBox(), await card.boundingBox()];
+      return view === null || at === null ? undefined : { top: at.y - view.y, bottom: at.y + at.height - view.y, height: view.height };
+    };
+    await this.press(verb, `${path} in the file tree`, tree.locator(`[data-tip="${path}"]`));
+    await this.wait(`the card of ${path} to stop at the top of the Changes view, or whole at its end`, async () => {
+      const now = await place();
+      if (now === undefined) return undefined;
+      return Math.abs(now.top - CHANGES_CARD_GAP) <= 1 || (now.top > CHANGES_CARD_GAP && now.bottom <= now.height) ? true : undefined;
+    });
+  }
+
+  private async expectExactFindShortcut(verb: string, panel: Locator): Promise<void> {
+    const matches = panel.locator(JUMP_LIST);
+    const input = panel.getByRole('combobox', { name: JUMP_TO_FILE, exact: true });
+    await this.page.keyboard.press('ControlOrMeta+F');
+    await this.wait('Jump to file to open', async () => ((await matches.isVisible()) ? true : undefined));
+    await input.press('Escape', { timeout: TIMEOUTS.wait });
+    await this.wait('Jump to file to close', async () => ((await matches.count()) === 0 ? true : undefined));
+    await panel.locator(CHANGES_FILE).last().hover({ timeout: TIMEOUTS.wait });
+    await this.page.keyboard.press('ControlOrMeta+Shift+F');
+    if ((await matches.count()) > 0) throw new Error(`${verb} pressed the find shortcut together with Shift, and it opened Jump to file.\n${await this.describe()}`);
+  }
+
+  private async expectNarrowChanges(verb: string, panel: Locator): Promise<void> {
+    await this.narrowDetailPanel(panel);
+    const tree = panel.locator(CHANGES_TREE_OVERLAY);
+    await this.wait('the narrow Changes view to show a unified diff without the file tree', async () =>
+      (await panel.locator(CHANGES_UNIFIED_ROW).count()) > 0 && (await panel.locator(CHANGES_SPLIT_ROW).count()) === 0 && (await panel.getByRole('complementary', { name: CHANGES_TREE, exact: true }).count()) === 0 ? true : undefined);
+
+    const openTree = (): Promise<void> => this.openTreeOverlay(verb, panel);
+    const treeGone = (how: string): Promise<true> => this.wait(`the file tree to close after ${how}`, async () => ((await tree.count()) === 0 ? true : undefined));
+
+    await openTree();
+    const menu = await this.openChangesOptions(verb, panel);
+    const covered = await coveredControls(menu.getByRole('menuitemcheckbox'));
+    if (covered.length > 0) throw new Error(`${verb} found display options covered by the file tree: ${JSON.stringify(covered)}.\n${await this.describe()}`);
+    await this.closeChangesOptions(panel);
+    if ((await tree.count()) === 0) throw new Error(`${verb} opened and closed the display options, and the file tree closed with them.\n${await this.describe()}`);
+    await tree.getByRole('textbox').press('Escape', { timeout: TIMEOUTS.wait });
+    await treeGone('Esc');
+    await openTree();
+    await this.press(verb, 'the first file of the tree', tree.locator('button:not([aria-expanded])').first());
+    await treeGone('picking a file');
+
+    await this.pickCommit(verb, panel, this.page.getByRole('option').first());
+    await this.wait('the commit card to show', async () => ((await panel.locator(COMMIT_CARD).isVisible()) ? true : undefined));
+    await openTree();
+    await this.wait('the file tree to start at the top of the Changes view, over the commit card', async () => {
+      const [body, over, card] = [await panel.locator(CHANGES_BODY).boundingBox(), await tree.boundingBox(), await panel.locator(COMMIT_CARD).boundingBox()];
+      if (body === null || over === null || card === null) return undefined;
+      return Math.abs(over.y - body.y) <= 1 && Math.abs(over.height - body.height) <= 1 && over.x < card.x + card.width ? true : undefined;
+    });
+    await tree.getByRole('textbox').press('Escape', { timeout: TIMEOUTS.wait });
+    await treeGone('Esc');
+    await this.selectChangesScope('uncommitted');
+  }
+
+  async expectCommitButtonsBesideTree(subject: string): Promise<void> {
+    const verb = 'expectCommitButtonsBesideTree()';
+    const panel = await this.openChanges(verb);
+    await this.narrowDetailPanel(panel);
+    await this.pickCommit(verb, panel, this.page.getByRole('option').filter({ hasText: subject }), JSON.stringify(subject));
+    const card = panel.locator(COMMIT_CARD);
+    await this.press(verb, 'the commit card', card.getByRole('button', { name: subject, exact: true }));
+    const copy = card.getByRole('button', { name: COPY_COMMIT_SHA, exact: true });
+    await this.wait('the commit card to expand', async () => ((await copy.isVisible()) ? true : undefined));
+    await this.openTreeOverlay(verb, panel);
+    const tree = panel.locator(CHANGES_TREE_OVERLAY);
+    const covered = await coveredControls(card.getByRole('button'));
+    if (covered.length > 0) throw new Error(`${verb} found commit card buttons covered by the file tree: ${JSON.stringify(covered)}.\n${await this.describe()}`);
+    for (const button of await card.getByRole('button').all()) await button.click({ trial: true, timeout: TIMEOUTS.wait });
+    await tree.getByRole('textbox').press('Escape', { timeout: TIMEOUTS.wait });
+    await this.wait('the file tree to close after Esc', async () => ((await tree.count()) === 0 ? true : undefined));
+  }
+
+  private async pickCommit(verb: string, panel: Locator, option: Locator, name = 'at the top of the list'): Promise<void> {
+    await this.press(verb, 'the scope button', panel.locator(CHANGES_SCOPE_BUTTON));
+    await this.press(verb, PICK_COMMIT, this.page.getByRole('menuitemradio', { name: startingWith(PICK_COMMIT) }));
+    await this.press(verb, `the commit ${name}`, option);
+  }
+
+  private async narrowDetailPanel(panel: Locator): Promise<void> {
+    const divider = panel.getByRole('separator', { name: DETAIL_PANEL_DIVIDER, exact: true });
+    await divider.focus({ timeout: TIMEOUTS.wait });
+    await this.wait('the right panel to shrink to its narrowest width', async () => {
+      if ((await divider.getAttribute('aria-valuenow')) === (await divider.getAttribute('aria-valuemin'))) return true;
+      await this.page.keyboard.press('Shift+ArrowRight');
+      return undefined;
+    });
+  }
+
+  private async openTreeOverlay(verb: string, panel: Locator): Promise<void> {
+    const menu = await this.openChangesOptions(verb, panel);
+    await this.press(verb, SHOW_FILE_TREE, menu.getByRole('menuitemcheckbox', { name: SHOW_FILE_TREE, exact: true }));
+    await this.wait('the file tree to open over the diff', async () => ((await panel.locator(CHANGES_TREE_OVERLAY).isVisible()) ? true : undefined));
+  }
+
+  private async openChangesOptions(verb: string, panel: Locator): Promise<Locator> {
+    await this.press(verb, CHANGES_OPTIONS, panel.getByRole('button', { name: CHANGES_OPTIONS, exact: true }));
+    const menu = this.page.locator(CHANGES_OPTIONS_MENU);
+    await this.wait('the display options to open', async () => ((await menu.isVisible()) ? true : undefined));
+    return menu;
+  }
+
+  private async closeChangesOptions(panel: Locator): Promise<void> {
+    await panel.getByRole('button', { name: CHANGES_OPTIONS, exact: true }).click({ timeout: TIMEOUTS.wait });
+    await this.wait('the display options to close', async () => ((await this.page.locator(CHANGES_OPTIONS_MENU).count()) === 0 ? true : undefined));
+  }
+
+  private async openChanges(verb: string): Promise<Locator> {
     const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
     const tab = panel.getByRole('tab', { name: CHANGES_TAB, exact: true });
-    if ((await tab.count()) > 0) {
-      throw new Error(`${verb} opens the Changes view itself to make it read the working tree again, but a Changes tab is already open.\n${await this.describe()}`);
-    }
-    await this.focusComposer(verb);
-    await this.page.keyboard.press(CHANGES_SHORTCUT);
-    try {
-      await this.wait('the Changes tab to open', async () => ((await panel.getByRole('tab', { name: CHANGES_TAB, exact: true, selected: true }).count()) > 0 ? true : undefined));
-      const listMode = panel.getByRole('tab', { name: CHANGES_LIST_MODE, exact: true });
-      if ((await listMode.getAttribute('aria-selected', { timeout: TIMEOUTS.wait })) !== 'true') await this.press(verb, CHANGES_LIST_MODE, listMode);
-      const wanted = wantedGitList(files);
-      const alternative = control && wantedGitList(control.against);
-      await observe(`the Changes view to show ${describeGitList(wanted)}`, {
-        read: () => this.gitListReading(panel),
-        matches: list => JSON.stringify(list) === JSON.stringify(wanted),
-        alternative: control && (list => JSON.stringify(list) === JSON.stringify(alternative)),
-        waitForRefresh: true,
-        difference: async list => `${verb} wanted the Changes view to show ${describeGitList(wanted)}, but it shows ${describeGitList(list)}.\n${await this.describe()}`,
-      });
-      for (const [path, change] of Object.entries(files)) {
-        await this.press(verb, path, panel.locator(CHANGES_ROW).filter({ has: this.page.getByText(path, { exact: true }) }));
-        await this.expectDiff(verb, `the Changes diff of ${JSON.stringify(path)}`, panel, path, change, control?.against[path], true);
-        await this.press(verb, CHANGES_BACK, panel.getByRole('button', { name: CHANGES_BACK, exact: true }));
-        await this.wait('the Changes list to come back', async () => ((await panel.locator(CHANGES_ROW).count()) > 0 ? true : undefined));
+    const selected = panel.getByRole('tab', { name: CHANGES_TAB, exact: true, selected: true });
+    if ((await selected.count()) === 0) {
+      if ((await tab.count()) > 0) {
+        await this.press(verb, CHANGES_TAB, tab.first());
+      } else {
+        await this.focusComposer(verb);
+        await this.page.keyboard.press(CHANGES_SHORTCUT);
       }
-    } finally {
-      if ((await tab.count()) > 0) await this.press(verb, CLOSE_TAB, this.panelTabClose(tab.first()));
+      await this.wait('the Changes tab to open', async () => ((await selected.count()) > 0 ? true : undefined));
     }
+    return panel;
   }
 
   private async turnCardReading(): Promise<TurnCardReading | null> {
@@ -1181,12 +1684,10 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   private async gitListReading(panel: Locator): Promise<GitListReading> {
-    const files: string[] = [];
-    for (const row of await panel.locator(CHANGES_ROW).all()) {
-      const badge = (await row.locator(CHANGES_BADGE).allTextContents()).join('');
-      const path = (await row.locator(CHANGES_PATH).allTextContents()).join('');
-      files.push(`${badge} ${path}`);
-    }
+    const files = await panel.locator(CHANGES_FILE).evaluateAll(
+      (cards, status) => cards.map((card) => `${[...card.querySelectorAll(status)].map((badge) => badge.textContent ?? '').join('')} ${card.getAttribute('data-path') ?? '?'}`),
+      CHANGES_STATUS,
+    );
     return {
       count: squashed((await panel.locator(CHANGES_COUNT).allTextContents()).join('')),
       files: files.toSorted(),
@@ -1196,13 +1697,14 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   private async expectDiff(
     verb: string, label: string, panel: Locator, path: string, change: FileChange, alternative: FileChange | undefined, waitForRefresh: boolean,
+    read: (scope: Locator) => Promise<ChangedLines | undefined> = diffChanges,
   ): Promise<void> {
     const wanted = changedLinesOf(change);
     const matches = (lines: ChangedLines, expected: ChangedLines) => sameRows(lines.added, expected.added) && sameRows(lines.removed, expected.removed);
     await observe(`${label} to show its changed lines`, {
       read: async () => {
         if ((await panel.getByText(endingInPath(path)).count()) === 0) return undefined;
-        return diffChanges(panel);
+        return read(panel);
       },
       matches: lines => matches(lines, wanted),
       alternative: alternative && (lines => matches(lines, changedLinesOf(alternative))),
@@ -1463,7 +1965,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait(`the feedback box to hold ${JSON.stringify(feedback)}`, async () => ((await box.inputValue({ timeout: TIMEOUTS.wait })) === feedback ? true : undefined));
     const submit = await this.page.getByRole('button', { name: 'Reject with feedback', exact: true }).elementHandle({ timeout: TIMEOUTS.wait });
     if (submit === null) throw new Error(`rejectWithFeedback() lost the approval before it could send the reason.\n${await this.describe()}`);
-    await submit.click({ timeout: TIMEOUTS.wait });
+    await (await reach(submit)).click({ timeout: TIMEOUTS.wait });
     await submit.waitForElementState('hidden', { timeout: TIMEOUTS.server });
   }
 
@@ -1546,6 +2048,30 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.submitAnswer('answer()', card, option, recorded);
   }
 
+  async answerEach(options: readonly string[]): Promise<void> {
+    const card = await this.pendingQuestion('answerEach()');
+    const last = options.at(-1)!;
+    const recorded = await Promise.all(options.map((option) => this.collectedAnswers(option)));
+    for (const [index, option] of options.entries()) {
+      const next = card.getByRole('button', { name: NEXT_QUESTION, exact: true });
+      if ((await next.count()) !== (option === last ? 0 : 1)) {
+        throw new Error(`answerEach() got ${options.length} answers, but at question ${index + 1} the card shows ${option === last ? 'more' : 'no more'} questions; give one answer for each question.\n${await this.describe()}`);
+      }
+      const choice = card.getByText(option, { exact: true });
+      if ((await choice.count()) !== 1) {
+        throw new Error(`answerEach() found no option ${JSON.stringify(option)} at question ${index + 1}. The card shows:\n${await this.cardLines(card)}\n${await this.describe()}`);
+      }
+      await this.press('answerEach()', option, choice);
+      if (option === last) break;
+      await this.press('answerEach()', NEXT_QUESTION, next);
+      await this.wait(`the card to go on from the question answered with ${JSON.stringify(option)}`, async () => ((await choice.count()) === 0 ? true : undefined));
+    }
+    await this.submitAnswer('answerEach()', card, last, recorded.at(-1)!);
+    for (const [index, option] of options.entries()) {
+      await this.wait(`the conversation to record the answer ${JSON.stringify(option)}`, async () => ((await this.collectedAnswers(option)) > recorded[index]! ? true : undefined));
+    }
+  }
+
   async answerSeveral(options: readonly string[]): Promise<void> {
     const card = await this.singleQuestion('answerSeveral()');
     for (const option of options) {
@@ -1578,7 +2104,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const dismissed = await this.dismissedQuestions();
     const pressed = await card.getByRole('button', { name: DISMISS, exact: true }).last().elementHandle({ timeout: TIMEOUTS.wait });
     if (pressed === null) throw new Error(`dismissQuestion() lost the question before it could dismiss it.\n${await this.describe()}`);
-    await pressed.click({ timeout: TIMEOUTS.wait });
+    await (await reach(pressed)).click({ timeout: TIMEOUTS.wait });
     await pressed.waitForElementState('hidden', { timeout: TIMEOUTS.server });
     await this.wait('the conversation to record that the question was dismissed', async () => ((await this.dismissedQuestions()) > dismissed ? true : undefined));
   }
@@ -1704,7 +2230,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       if ((await install.count()) === 0) {
         throw new Error(`installPlugin() found ${JSON.stringify(name)} already installed: the row has no ${JSON.stringify(INSTALL_PLUGIN)} button and reads ${JSON.stringify(squashed((await row.textContent()) ?? ''))}.\n${await this.describe()}`);
       }
-      await row.hover({ timeout: TIMEOUTS.wait });
+      await (await reach(row)).hover({ timeout: TIMEOUTS.wait });
       await this.press('installPlugin()', `${INSTALL_PLUGIN} on ${name}`, install);
       const failure = await this.wait(`${name} to finish installing`, async () => {
         if (await extensions.getByRole('tab', { name: MCP_TAB, exact: true, selected: true }).isVisible()) return [];
@@ -1747,7 +2273,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const confirm = this.page.getByRole('dialog', { name: UNINSTALL_PLUGIN_CONFIRM, exact: true });
     try {
       const row = await this.pluginRow(verb, extensions, name, 'installed');
-      await row.hover({ timeout: TIMEOUTS.wait });
+      await (await reach(row)).hover({ timeout: TIMEOUTS.wait });
       await this.press(verb, `${JSON.stringify(PLUGIN_MORE_ACTIONS)} on ${name}`, row.getByRole('button', { name: PLUGIN_MORE_ACTIONS, exact: true }));
       await this.press(verb, `${JSON.stringify(UNINSTALL_PLUGIN_MENU_ITEM)} in the menu of ${name}`, this.page.getByRole('menuitem', { name: UNINSTALL_PLUGIN_MENU_ITEM, exact: true }));
       await this.wait(`the ${JSON.stringify(UNINSTALL_PLUGIN_CONFIRM)} confirmation`, async () => ((await confirm.isVisible()) ? true : undefined));
@@ -1935,7 +2461,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       throw new Error(`setThinkingEffort() asked for ${JSON.stringify(effort)}, but ${problem}.\n${await this.describe()}`);
     }
     try {
-      await row.hover({ timeout: TIMEOUTS.wait });
+      await (await reach(row)).hover({ timeout: TIMEOUTS.wait });
     } catch (cause) {
       throw new Error(`setThinkingEffort() could not point at the ${THINKING_ROW} row: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
@@ -2079,7 +2605,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (!prompt) throw new Error(`continue() could not identify the failed turn.\n${await this.describe()}`);
     const replies = await this.replyTexts();
     const stops = await this.stoppedMarks();
-    await pressed.click({ timeout: TIMEOUTS.wait });
+    await (await reach(pressed)).click({ timeout: TIMEOUTS.wait });
     await card.waitForElementState('hidden', { timeout: TIMEOUTS.server });
     this.continuation = { session, prompt, replies, stops };
   }
@@ -2134,8 +2660,13 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   async expectNotice(text: string): Promise<void> {
-    const shown = this.page.getByRole('status').and(this.page.locator(SHOWN));
-    const settled = await this.settle(`a notice showing ${JSON.stringify(text)}`, () => this.shows(shown, text, text), [shown]);
+    const shown = this.notices();
+    const settled = await this.settle(
+      `a notice showing ${JSON.stringify(text)}`,
+      () => this.shows(shown, text, text),
+      [shown],
+      async () => (await this.idle()) && (await shown.settled()),
+    );
     if (settled === 'over' && !(await this.revealed('expectNotice()', shown, text, text))) {
       throw new Error(`expectNotice() found no notice showing ${JSON.stringify(text)}; the notices on screen are ${JSON.stringify(await shown.allTextContents())}.\n${await this.describe()}`);
     }
@@ -2172,28 +2703,52 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (this.page.isClosed()) return 'The page is closed.';
     try {
       const tree = await this.page.locator('body').ariaSnapshot();
-      return `Page:\n${tree.split('\n').slice(-DESCRIBED_LINES).join('\n')}`;
+      const page = `Page:\n${tree.split('\n').slice(-DESCRIBED_LINES).join('\n')}`;
+      const elsewhere = (await this.noticeWindows()).filter(({ shown }) => shown);
+      if (elsewhere.length === 0) return page;
+      const notices = await Promise.all(elsewhere.map((window) => window.page.locator('body').ariaSnapshot()));
+      return `${page}\nNotices in a window of their own:\n${notices.join('\n')}`;
     } catch (error) {
       return `The page could not be read: ${reasonOf(error)}`;
     }
   }
 
-  async compact(instruction?: string): Promise<void> {
+  async startCompaction(): Promise<void> {
+    const { ended } = await this.submitCompact('startCompaction()');
+    const outcome = await this.wait('the conversation to show Compacting context…', async () => {
+      const over = await ended();
+      if (over !== undefined) return over;
+      return (await this.page.getByRole('status').filter({ hasText: COMPACTING }).isVisible()) && !(await this.idle()) ? ('running' as const) : undefined;
+    });
+    if (outcome !== 'running') throw new Error(`startCompaction() found the compaction already ${outcome}; hold the reply of the compaction lane so it is still running.\n${await this.describe()}`);
+  }
+
+  private async submitCompact(verb: string, instruction?: string): Promise<{ readonly ended: () => Promise<'failed' | 'compacted' | undefined> }> {
     if (!(await this.idle())) {
-      throw new Error(`compact() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+      throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
     const compacted = this.conversation().getByText(COMPACTED);
     const before = await compacted.count();
     const failed = this.conversation().getByText(COMPACTION_FAILED);
     const failedBefore = await failed.count();
-    await this.press('compact()', 'the message input', this.composer());
+    await this.press(verb, 'the message input', this.composer());
     await this.page.keyboard.type(COMPACT_COMMAND);
     await this.page.keyboard.press('Enter');
     if (instruction !== undefined) await this.page.keyboard.type(instruction);
     await this.page.keyboard.press('Enter');
+    return {
+      ended: async () => {
+        if ((await failed.count()) > failedBefore) return 'failed';
+        return (await compacted.count()) > before ? 'compacted' : undefined;
+      },
+    };
+  }
+
+  async compact(instruction?: string): Promise<void> {
+    const { ended } = await this.submitCompact('compact()', instruction);
     const outcome = await this.wait(`the conversation to show Context compacted, or a ${COMPACTION_FAILED} divider`, async () => {
-      if ((await failed.count()) > failedBefore) return 'failed' as const;
-      return (await compacted.count()) > before && (await this.idle()) ? ('compacted' as const) : undefined;
+      const over = await ended();
+      return over === 'compacted' && !(await this.idle()) ? undefined : over;
     });
     if (outcome === 'failed') throw new Error(`compact() saw the compaction fail.\n${await this.describe()}`);
   }
@@ -2207,7 +2762,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (size === 0) throw new Error(`reload() reloads the open conversation, but it shows no message yet; send one first.\n${await this.describe()}`);
     const reloaded = this.notices(SESSION_RELOADED);
     const failed = this.notices(REQUEST_FAILED);
-    await this.closeNotices(`the ${SESSION_RELOADED} and failure notices left from earlier`, reloaded.or(failed));
+    await this.closeNotices(`the ${SESSION_RELOADED} and failure notices left from earlier`, reloaded, failed);
     await this.pickCommand('reload()', RELOAD_COMMAND, RELOAD_LABEL);
     let noticed = false;
     const outcome = await this.wait(`a ${SESSION_RELOADED} notice, with the conversation still there`, async () => {
@@ -2294,7 +2849,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       throw new Error(`removeAttachment() needs ${JSON.stringify(name)} in the message input once, but found it ${String(found)} times. The ${MEDIA_RAIL} shows ${JSON.stringify(shown)}.\n${await this.describe()}`);
     }
     try {
-      await item.hover({ timeout: TIMEOUTS.wait });
+      await (await reach(item)).hover({ timeout: TIMEOUTS.wait });
     } catch (cause) {
       throw new Error(`removeAttachment() could not point at ${JSON.stringify(name)} in the ${MEDIA_RAIL}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
@@ -2331,7 +2886,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       .filter({ has: this.page.getByRole('button', { name, exact: true }) });
   }
 
-  async startGoal(objective: string): Promise<void> {
+  async startGoal(objective: string, by: GoalControl = 'button'): Promise<void> {
     if (!(await this.idle())) {
       throw new Error(`startGoal() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
@@ -2339,15 +2894,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const current = await this.goalPillName();
     if (current !== undefined) throw new Error(`startGoal() needs a session without a goal, but it shows ${JSON.stringify(current)}.\n${await this.describe()}`);
     const before = await this.conversationSize();
-    const add = this.page.getByRole('button', { name: ADD_MENU, exact: true });
-    const composerArea = this.composer().locator('xpath=ancestor::*').filter({ has: add }).last();
-    await this.press('startGoal()', ADD_MENU, composerArea.getByRole('button', { name: ADD_MENU, exact: true }));
-    await this.press('startGoal()', 'Goal in the Add menu', composerArea.getByRole('menuitem', { name: GOAL_ITEM }));
-    await this.wait('the message input to ask for the goal objective', async () =>
-      (await this.composer().getAttribute('aria-placeholder', { timeout: TIMEOUTS.wait })) === GOAL_PLACEHOLDER ? true : undefined,
-    );
+    if (by === 'button') await this.chooseGoalMode();
     await this.focusComposer('startGoal()');
-    await this.page.keyboard.type(objective);
+    await this.page.keyboard.type(by === 'command' ? `/goal ${objective}` : objective);
     const send = this.page.getByRole('button', { name: SEND, exact: true, disabled: false });
     await this.wait('the Send button to become enabled', async () => (await send.isVisible()) || undefined);
     await this.page.keyboard.press('Enter');
@@ -2364,9 +2913,29 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
-  async controlGoal(action: GoalAction): Promise<void> {
+  private async chooseGoalMode(): Promise<void> {
+    const add = this.page.getByRole('button', { name: ADD_MENU, exact: true });
+    const composerArea = this.composer().locator('xpath=ancestor::*').filter({ has: add }).last();
+    await this.press('startGoal()', ADD_MENU, composerArea.getByRole('button', { name: ADD_MENU, exact: true }));
+    await this.press('startGoal()', 'Goal in the Add menu', composerArea.getByRole('menuitem', { name: GOAL_ITEM }));
+    await this.wait('the message input to ask for the goal objective', async () =>
+      (await this.composer().getAttribute('aria-placeholder', { timeout: TIMEOUTS.wait })) === GOAL_PLACEHOLDER ? true : undefined,
+    );
+  }
+
+  async controlGoal(action: GoalAction, by: GoalControl = 'button'): Promise<void> {
     const before = await this.goalPillName();
     if (before === undefined) throw new Error(`controlGoal() found no goal to ${action}.\n${await this.describe()}`);
+    if (by === 'command') {
+      await this.assertEmptyInput('controlGoal()');
+      await this.typeMessage('controlGoal()', `/goal ${action}`);
+      await this.page.keyboard.press('Enter');
+      await this.wait(`the goal pill to stop reading ${JSON.stringify(before)} and the command to leave the message input`, async () =>
+        (await this.goalPillName()) !== before && (await this.composerText()) === '' ? true : undefined,
+      );
+      if (action === 'pause') await this.expectGoal('paused');
+      return;
+    }
     const panel = this.page.locator(`${GOAL_PANEL}${SHOWN}`);
     if (!(await panel.isVisible())) await this.press('controlGoal()', `the ${JSON.stringify(before)} pill`, this.goalPill());
     await this.wait('the goal panel to open', async () => ((await panel.isVisible()) ? true : undefined));
@@ -2400,7 +2969,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       const button = buttons[0];
       if (button) {
         try {
-          await button.click({ timeout: TIMEOUTS.wait });
+          await (await reach(button)).click({ timeout: TIMEOUTS.wait });
         } catch (error) {
           if (this.page.isClosed() || (await pressed.count()) > 0) throw error;
         } finally {
@@ -2740,7 +3309,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       const rows = this.conversation().locator(`:scope > ${ROW}`).filter({ has: this.page.locator(REPLY_LIST) }).filter({ hasText: containing(reply) });
       const found = await rows.count();
       if (found !== 1) throw new Error(`forkAfter() needs the reply ${JSON.stringify(reply)} in the conversation once, but found it ${found} times.\n${await this.describe()}`);
-      await rows.hover({ timeout: TIMEOUTS.wait });
+      await (await reach(rows)).hover({ timeout: TIMEOUTS.wait });
       await this.press('forkAfter()', FORK_FROM_HERE, rows.getByRole('button', { name: FORK_FROM_HERE, exact: true }));
     });
   }
@@ -2863,7 +3432,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if ((await group.count()) !== 1) throw new Error(`${verb} needs one project named ${JSON.stringify(name)} in the sidebar.\n${await this.describe()}`);
     const id = await group.getAttribute(PROJECT_ID, { timeout: TIMEOUTS.wait });
     if (!id) throw new Error(`${verb} could not identify the project ${JSON.stringify(name)}.`);
-    await group.getByText(name, { exact: true }).first().hover({ timeout: TIMEOUTS.wait });
+    await (await reach(group.getByText(name, { exact: true }).first())).hover({ timeout: TIMEOUTS.wait });
     await this.press(verb, 'the project options', group.getByRole('button', { name: 'Options', exact: true }).first());
     return this.sidebar().locator(`[${PROJECT_ID}=${quoted(id)}]`);
   }
@@ -2988,7 +3557,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const file = this.filesPanel().locator(`[data-file-path=${quoted(path)}].is-selected`);
     if (!(await file.isVisible())) throw new Error(`${verb} needs ${path} selected in the file tree.`);
     const before = await this.conversationSize();
-    await file.hover({ timeout: TIMEOUTS.wait });
+    await (await reach(file)).hover({ timeout: TIMEOUTS.wait });
     await this.press(verb, 'More actions', file.getByRole('button', { name: 'More actions' }));
     await this.press(verb, 'Add to chat', this.page.getByRole('menuitem', { name: 'Add to chat', exact: true }));
     const name = basename(path);
@@ -3003,7 +3572,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const name = this.workspaceName();
     const group = this.projectGroup(name);
     if ((await group.count()) !== 1) throw new Error(`removeWorkspace() found no project ${JSON.stringify(name)} in the sidebar.\n${await this.describe()}`);
-    await group.getByText(name, { exact: true }).first().hover({ timeout: TIMEOUTS.wait });
+    await (await reach(group.getByText(name, { exact: true }).first())).hover({ timeout: TIMEOUTS.wait });
     await this.press('removeWorkspace()', 'the project options', group.getByRole('button', { name: 'Options', exact: true }).first());
     await this.press('removeWorkspace()', REMOVE_PROJECT, this.page.getByRole('menuitem', { name: REMOVE_PROJECT, exact: true }));
     const confirm = this.page.getByRole('dialog').filter({ hasText: `Remove "${name}" from the sidebar?` });
@@ -3018,8 +3587,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.createProject('addWorkspace()', this.workspace);
   }
 
-  private async createProject(verb: string, folder: string): Promise<void> {
+  private async createProject(verb: string, folder: string, ...more: readonly string[]): Promise<void> {
     const name = basename(folder);
+    const folders = [folder, ...more];
     const dialog = this.page.getByRole('dialog', { name: NEW_PROJECT_DIALOG });
     await this.press(verb, ADD_FOLDERS, dialog.getByRole('button', { name: ADD_FOLDERS, exact: true }));
     const picker = this.page.getByRole('dialog', { name: ADD_PROJECT_DIALOG });
@@ -3028,16 +3598,19 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait(`${ADD_PROJECT_DIALOG} to open its first folder`, async () =>
       (await path.inputValue({ timeout: TIMEOUTS.wait }).catch(() => '')) !== '' && (await picker.getByText(LOADING_FOLDERS, { exact: true }).count()) === 0 ? true : undefined,
     );
-    try {
-      await path.fill(folder, { timeout: TIMEOUTS.wait });
-    } catch (cause) {
-      throw new Error(`${verb} could not type the folder into ${ADD_PROJECT_DIALOG}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    for (const one of folders) {
+      try {
+        await path.fill(one, { timeout: TIMEOUTS.wait });
+      } catch (cause) {
+        throw new Error(`${verb} could not type the folder into ${ADD_PROJECT_DIALOG}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+      }
+      await this.wait(`${ADD_PROJECT_DIALOG} to accept the typed folder`, async () =>
+        (await path.inputValue({ timeout: TIMEOUTS.wait }).catch(() => '')) === one && (await add.isVisible()) ? true : undefined,
+      );
+      await this.press(verb, 'Add', add);
     }
-    await this.wait(`${ADD_PROJECT_DIALOG} to accept the typed folder`, async () =>
-      (await path.inputValue({ timeout: TIMEOUTS.wait }).catch(() => '')) === folder && (await add.isVisible()) ? true : undefined,
-    );
-    await this.press(verb, 'Add', add);
-    await this.press(verb, ADD_ONE_FOLDER, picker.getByRole('button', { name: ADD_ONE_FOLDER, exact: true }));
+    const addAll = folders.length === 1 ? ADD_ONE_FOLDER : `Add folders (${String(folders.length)})`;
+    await this.press(verb, addAll, picker.getByRole('button', { name: addAll, exact: true }));
     await this.wait(`${ADD_PROJECT_DIALOG} to hand the folder to ${NEW_PROJECT_DIALOG}`, async () => ((await picker.count()) === 0 ? true : undefined));
     await this.press(verb, 'Create', dialog.getByRole('button', { name: 'Create', exact: true }));
     await this.wait(`the sidebar to list the project ${JSON.stringify(name)}`, async () => ((await this.projectGroup(name).count()) === 1 && !(await dialog.isVisible()) ? true : undefined));
@@ -3107,7 +3680,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async sessionMenu(verb: string, id: string): Promise<Locator> {
     const row = this.sessionRow(id);
     try {
-      await row.locator(SESSION_TITLE).click({ button: 'right', timeout: TIMEOUTS.wait });
+      await (await reach(row.locator(SESSION_TITLE))).click({ button: 'right', timeout: TIMEOUTS.wait });
     } catch (cause) {
       throw new Error(`${verb} could not open the menu of the session ${id}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
@@ -3143,7 +3716,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.closeNotices(`the notices showing ${JSON.stringify(problem)} left from earlier`, this.notices(problem));
     await this.checkSessionTarget('openBrokenSession()', target);
     await this.press('openBrokenSession()', `the session ${JSON.stringify(title)} in the sidebar`, this.sessionRow(target.id).locator(SESSION_TITLE));
-    const shown = this.page.getByRole('status').and(this.page.locator(SHOWN));
+    const shown = this.notices();
     const prompt = firstPromptOf(title);
     let outcome: 'told' | 'opened';
     try {
@@ -3270,7 +3843,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   async takeOverBrowser(pages: () => readonly Page[]): Promise<void> {
     const toolbar = await this.browserPrompt(pages, 'browser-control', 'toolbar', 'Agent is in control', 'takeOverBrowser(): the agent is not in control; no toolbar is shown');
-    await toolbar.getByRole('button', { name: 'Take over', exact: true }).click({ timeout: TIMEOUTS.wait });
+    await (await reach(toolbar.getByRole('button', { name: 'Take over', exact: true }))).click({ timeout: TIMEOUTS.wait });
     await toolbar.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
   }
 
@@ -3411,7 +3984,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (files.length !== 1 || files[0] !== file) {
       throw new Error(`answerUpload() expected ${JSON.stringify(file)}, but the dialog names ${JSON.stringify(files)}; nothing was pressed.`);
     }
-    await dialog.getByRole('button', { name: choice === 'allow' ? 'Allow once' : 'Deny', exact: true }).click({ timeout: TIMEOUTS.wait });
+    await (await reach(dialog.getByRole('button', { name: choice === 'allow' ? 'Allow once' : 'Deny', exact: true }))).click({ timeout: TIMEOUTS.wait });
     await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
   }
 
@@ -3543,7 +4116,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press(verb, SITE_INFORMATION, button);
     return this.wait('the site information menu to open', async () => {
       for (const page of pages()) {
-        if (page.isClosed() || !page.url().startsWith(BROWSER_OVERLAY)) continue;
+        if (page.isClosed() || page.url() !== BROWSER_OVERLAY) continue;
         const menu = page.getByRole('menu');
         if ((await menu.count()) === 1 && (await menu.isVisible())) return menu;
       }
@@ -3559,7 +4132,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   private async pageDialog(pages: () => readonly Page[], message: string): Promise<Locator | undefined> {
     for (const page of pages()) {
-      if (page.isClosed() || !page.url().startsWith(BROWSER_OVERLAY)) continue;
+      if (page.isClosed() || page.url() !== BROWSER_OVERLAY) continue;
       const dialog = page.getByRole('dialog').filter({ hasText: message });
       if ((await dialog.count()) === 1 && (await dialog.isVisible())) return dialog;
     }
@@ -3570,7 +4143,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (this.page.isClosed()) throw cause;
     const dialogs: { text: string; agent: boolean }[] = [];
     for (const page of pages()) {
-      if (page.isClosed() || !page.url().startsWith(BROWSER_OVERLAY)) continue;
+      if (page.isClosed() || page.url() !== BROWSER_OVERLAY) continue;
       for (const dialog of await page.getByRole('dialog').all()) {
         const text = (await dialog.innerText({ timeout: TIMEOUTS.wait })).replace(/\s+/g, ' ').trim();
         dialogs.push({ text, agent: (await dialog.getByRole('note', { name: AGENT_MARK }).count()) > 0 });
@@ -3584,7 +4157,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async browserPrompt(pages: () => readonly Page[], surface: 'browser-control' | 'browser-overlay', role: 'toolbar' | 'dialog', name: string, missing: string): Promise<Locator> {
     let prompt: Locator | undefined;
     await this.settle(`the browser ${role} ${JSON.stringify(name)} to appear or the turn to end`, async () => {
-      const page = pages().find((candidate) => !candidate.isClosed() && candidate.url().startsWith(`app://renderer/${surface}.html`));
+      const page = pages().find((candidate) => !candidate.isClosed() && candidate.url() === `app://renderer/${surface}.html`);
       const candidate = page?.getByRole(role, { name, exact: true });
       if (candidate === undefined || !(await candidate.isVisible())) return false;
       prompt = candidate;
@@ -3727,9 +4300,13 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (!(await this.idle())) {
       throw new Error(`sendWhileInUse() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
-    await this.assertEmptyInput('sendWhileInUse()');
+    if ((await this.composerText()) === text) {
+      await this.focusComposer('sendWhileInUse()');
+    } else {
+      await this.assertEmptyInput('sendWhileInUse()');
+      await this.typeMessage('sendWhileInUse()', text);
+    }
     const before = await this.conversationSize();
-    await this.typeMessage('sendWhileInUse()', text);
     await this.pressSend();
     const ask = this.page.getByRole('dialog', { name: SESSION_IN_USE_DIALOG, exact: true });
     const outcome = await this.wait(`the product to say the session is in use by another ${holder} instead of sending ${JSON.stringify(text)}`, async () => {
@@ -3764,6 +4341,128 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (outcome === 'still') throw new Error(`retrySend() chose Retry, but the session was still in use: the product asked whether to take it over.\n${await this.describe()}`);
     if (outcome === 'updated') throw new Error(`retrySend() chose Retry, but the product gave up with ${JSON.stringify(SESSION_UPDATED)} instead of loading the other process's updates and sending.\n${await this.describe()}`);
     this.steered = [];
+  }
+
+  async retryStillInUse(): Promise<void> {
+    if (this.inUse === undefined) throw new Error('retryStillInUse() answers the "Session in use" prompt that sendWhileInUse() left open; call sendWhileInUse() first.');
+    const { text, before } = this.inUse;
+    const ask = this.page.getByRole('dialog', { name: SESSION_IN_USE_DIALOG, exact: true });
+    if (!(await ask.isVisible())) throw new Error(`retryStillInUse() found no ${JSON.stringify(SESSION_IN_USE_DIALOG)} dialog to answer.\n${await this.describe()}`);
+    await this.press('retryStillInUse()', 'Retry', ask.getByRole('button', { name: 'Retry', exact: true }));
+    const outcome = await this.wait('the product to say the session is still in use and offer to take it over', async () => {
+      if (await this.stillInUse().getByRole('button', { name: TAKE_OVER, exact: true }).isVisible()) return 'still' as const;
+      if (await ask.isVisible()) return undefined;
+      return (await this.messageAfter(before, text)) !== undefined && (await this.turnItems().count()) > 0 ? ('sent' as const) : undefined;
+    });
+    if (outcome === 'sent') {
+      this.inUse = undefined;
+      throw new Error(`retryStillInUse() chose Retry and the product sent ${JSON.stringify(text)}: the session was no longer in use.\n${await this.describe()}`);
+    }
+  }
+
+  async takeOver(answer?: TakeOverAnswer): Promise<void> {
+    const held = this.inUse;
+    if (held === undefined || !(await this.stillInUse().isVisible())) {
+      throw new Error(`takeOver() answers the ${JSON.stringify(SESSION_STILL_IN_USE_DIALOG)} prompt; call sendWhileInUse() and retryStillInUse() first.\n${await this.describe()}`);
+    }
+    const failures = this.notices(TAKEOVER_FAILED);
+    const failed = await failures.count();
+    await this.press('takeOver()', TAKE_OVER, this.stillInUse().getByRole('button', { name: TAKE_OVER, exact: true }));
+    this.inUse = undefined;
+    const stopping = this.page.getByRole('dialog', { name: STOP_TASKS_DIALOG, exact: true });
+    const settled = (label: string, asking: Locator): Promise<'sent' | 'refused' | 'tasks'> =>
+      this.wait(label, async () => {
+        if (await asking.isVisible()) return undefined;
+        if (await stopping.isVisible()) return 'tasks' as const;
+        if ((await failures.count()) > failed) return 'refused' as const;
+        return (await this.messageAfter(held.before, held.text)) !== undefined && (await this.turnItems().count()) > 0 ? ('sent' as const) : undefined;
+      });
+    let outcome = await settled(`the other client to answer the request to take the session over`, this.stillInUse());
+    const tasks = answer === undefined || 'refusedBecause' in answer ? undefined : 'stopsTasks' in answer ? answer.stopsTasks : answer.keepsTasks;
+    if (outcome === 'tasks') {
+      const listed = (await stopping.getByRole('listitem').allInnerTexts()).map(squashed);
+      if (tasks === undefined || listed.length !== tasks.length || !tasks.every((task) => listed.some((line) => line.startsWith(`Bash · ${task} (running `)))) {
+        const page = await this.describe();
+        await this.press('takeOver()', CANCEL, stopping.getByRole('button', { name: CANCEL, exact: true }));
+        throw new Error(`takeOver() expected the product to list ${JSON.stringify(tasks ?? [])} as background tasks to stop, but it lists ${JSON.stringify(listed)}.\n${page}`);
+      }
+      if (answer !== undefined && 'keepsTasks' in answer) {
+        await this.press('takeOver()', CANCEL, stopping.getByRole('button', { name: CANCEL, exact: true }));
+        await stopping.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+        await this.expectUnsent('takeOver()', held);
+        return;
+      }
+      await this.press('takeOver()', STOP_TASKS_AND_TAKE_OVER, stopping.getByRole('button', { name: STOP_TASKS_AND_TAKE_OVER, exact: true }));
+      outcome = await settled('the other client to stop its background tasks and hand the session over', stopping);
+    } else if (tasks !== undefined) {
+      throw new Error(`takeOver() expected the product to ask before it stops ${JSON.stringify(tasks)}, but it did not: ${outcome}.\n${await this.describe()}`);
+    }
+    if (answer !== undefined && 'refusedBecause' in answer) {
+      const said = (await failures.allTextContents()).map(squashed);
+      if (outcome !== 'refused' || !said.some((notice) => notice.includes(answer.refusedBecause))) {
+        throw new Error(`takeOver() expected the other client to refuse because ${JSON.stringify(answer.refusedBecause)}, but the outcome was ${JSON.stringify(outcome)} and the product says ${JSON.stringify(said)}.\n${await this.describe()}`);
+      }
+      await this.expectUnsent('takeOver()', held);
+      await this.closeNotices('the notice about the refused takeover', failures);
+      return;
+    }
+    if (outcome !== 'sent') throw new Error(`takeOver() did not get the session, so ${JSON.stringify(held.text)} was not sent.\n${await this.describe()}`);
+    this.steered = [];
+  }
+
+  private stillInUse(): Locator {
+    return this.page.getByRole('dialog', { name: SESSION_STILL_IN_USE_DIALOG, exact: true });
+  }
+
+  private async expectUnsent(verb: string, held: { readonly text: string; readonly before: number }): Promise<void> {
+    await this.wait(`${verb} to leave ${JSON.stringify(held.text)} in the message input and out of the conversation`, async () =>
+      (await this.composerText()) === held.text && (await this.messageAfter(held.before, held.text)) === undefined ? true : undefined,
+    );
+  }
+
+  private readOnlyBanner(): Locator {
+    return this.page.getByRole('status').and(this.page.locator(SHOWN)).filter({ has: this.page.getByRole('button', { name: TAKE_OVER_HERE, exact: true }) });
+  }
+
+  private readOnlyBadge(): Locator {
+    return this.page.getByText(READ_ONLY, { exact: true }).and(this.page.locator(SHOWN));
+  }
+
+  async expectTakenOver(owner: string, draft: string): Promise<void> {
+    const verb = 'expectTakenOver()';
+    let said = '';
+    await this.wait(`the window to say ${owner} took the session over and that it is read-only`, async () => {
+      if ((await this.readOnlyBadge().count()) !== 1 || (await this.readOnlyBanner().count()) !== 1) return undefined;
+      said = squashed(await this.readOnlyBanner().innerText({ timeout: TIMEOUTS.wait }));
+      return true;
+    });
+    if (!said.startsWith(`Taken over by ${owner} (PID `)) throw new Error(`${verb} expected the window to name ${owner}, but it says ${JSON.stringify(said)}.\n${await this.describe()}`);
+    await this.assertEmptyInput(verb);
+    const before = await this.conversationSize();
+    await this.typeMessage(verb, draft);
+    await this.page.keyboard.press('Enter');
+    const settled = await this.settle(`the read-only window to send ${JSON.stringify(draft)} or ask about it`, async () =>
+      (await this.composerText()) !== draft || (await this.messageAfter(before, draft)) !== undefined || (await this.page.getByRole('dialog').and(this.page.locator(SHOWN)).count()) > 0,
+      [this.composer()],
+    );
+    if (settled === 'found') throw new Error(`${verb} pressed Enter in a read-only window, but ${JSON.stringify(draft)} did not simply stay in the message input.\n${await this.describe()}`);
+  }
+
+  async takeOverHere(): Promise<void> {
+    const verb = 'takeOverHere()';
+    const banner = this.readOnlyBanner();
+    if ((await banner.count()) !== 1) throw new Error(`${verb} needs a window that another client made read-only.\n${await this.describe()}`);
+    const draft = await this.composerText();
+    const failures = this.notices(TAKEOVER_FAILED);
+    const failed = await failures.count();
+    await this.press(verb, TAKE_OVER_HERE, banner.getByRole('button', { name: TAKE_OVER_HERE, exact: true }));
+    const outcome = await this.wait('the window to take the session back', async () => {
+      if ((await failures.count()) > failed) return 'refused' as const;
+      return (await banner.count()) === 0 && (await this.readOnlyBadge().count()) === 0 ? ('writable' as const) : undefined;
+    });
+    if (outcome === 'refused') throw new Error(`${verb} pressed ${JSON.stringify(TAKE_OVER_HERE)}, but the other client did not hand the session over.\n${await this.describe()}`);
+    const kept = await this.composerText();
+    if (kept !== draft) throw new Error(`${verb} took the session back, but the message input holds ${JSON.stringify(kept)} instead of the draft ${JSON.stringify(draft)}.\n${await this.describe()}`);
   }
 
   private async cancelGate(verb: string, text: string, dialog: string, wanted: string): Promise<void> {
@@ -3979,7 +4678,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     );
     await this.wait('the restored draft and connection error to be visible without overlapping', async () => {
       if ((await failures.count()) <= earlier) return undefined;
-      const [draft, error] = await Promise.all([this.composer().boundingBox(), failures.last().boundingBox()]);
+      const [draft, error] = await Promise.all([this.composer().boundingBox(), failures.lastBox()]);
       if (!draft || !error) return undefined;
       return error.y + error.height <= draft.y || draft.y + draft.height <= error.y ||
         error.x + error.width <= draft.x || draft.x + draft.width <= error.x || undefined;
@@ -4024,15 +4723,16 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const area = await this.inputArea();
     const before = await area.boundingBox({ timeout: TIMEOUTS.wait }).catch(() => null);
     if (before === null) throw new Error(`resize() needs the message input, an approval or a question on screen to tell when the page has laid itself out again.\n${await this.describe()}`);
+    const widened = this.page.viewportSize()?.width !== viewport.width;
     await this.page.setViewportSize(viewport);
     let previous: string | undefined;
-    await this.wait(`the message input, approval or question to settle inside a window ${viewport.width} pixels wide`, async () => {
+    await this.wait(`the message input, approval or question to settle inside a window of ${viewport.width}×${viewport.height} pixels`, async () => {
       if (!(await area.isVisible())) {
         previous = undefined;
         return undefined;
       }
       const box = await area.boundingBox({ timeout: TIMEOUTS.wait }).catch(() => null);
-      if (box === null || box.width <= 0 || box.height <= 0 || box.width === before.width || box.x < 0 || box.x + box.width > viewport.width) {
+      if (box === null || box.width <= 0 || box.height <= 0 || (widened ? box.width === before.width : box.y === before.y) || box.x < 0 || box.x + box.width > viewport.width) {
         previous = undefined;
         return undefined;
       }
@@ -4054,16 +4754,18 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press(verb, `${typed} in the slash menu`, option.first());
   }
 
-  private notices(text: string | RegExp): Locator {
-    return this.page.getByRole('status').and(this.page.locator(SHOWN)).filter({ hasText: text });
+  private notices(text?: string | RegExp): Notices {
+    const shown = new Notices(this.page, this.noticeWindows, (page) => page.getByRole('status').and(page.locator(SHOWN)));
+    return text === undefined ? shown : shown.filter({ hasText: text });
   }
 
-  private async closeNotices(label: string, notices: Locator): Promise<void> {
+  private async closeNotices(label: string, ...notices: readonly Notices[]): Promise<void> {
     await this.wait(`${label} to close`, async () => {
-      if ((await notices.count()) === 0) return true;
-      const [close] = await notices.first().getByRole('button', { name: CLOSE_NOTICE, exact: true }).elementHandles();
+      const [notice] = (await Promise.all(notices.map((each) => each.first()))).filter((each) => each !== undefined);
+      if (notice === undefined) return true;
+      const [close] = await notice.getByRole('button', { name: CLOSE_NOTICE, exact: true }).elementHandles();
       if (close === undefined) return undefined;
-      await close.click({ timeout: TIMEOUTS.wait });
+      await (await reach(close)).click({ timeout: TIMEOUTS.wait });
       await close.waitForElementState('hidden', { timeout: TIMEOUTS.server });
       return undefined;
     });
@@ -4242,7 +4944,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const switcher = menu.getByRole('menuitem', { name: startingWith(PROVIDER_SWITCH) });
     if ((await switcher.count()) === 0) return [];
     try {
-      await switcher.hover({ timeout: TIMEOUTS.wait });
+      await (await reach(switcher)).hover({ timeout: TIMEOUTS.wait });
     } catch (cause) {
       throw new Error(`switchModel() could not point at the ${PROVIDER_SWITCH} row: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
@@ -4448,7 +5150,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       if (view.first === undefined) return;
       if (view.earlier === 'none' && view.first.position === 1 && view.first.top >= top) return;
       const button = view.earlier === 'button' ? await this.earlierButton().boundingBox({ timeout: TIMEOUTS.wait }).catch(() => null) : null;
-      if (button !== null && button.y >= top) await this.earlierButton().click({ timeout: TIMEOUTS.wait }).catch(() => undefined);
+      if (button !== null && button.y >= top) await (await reach(this.earlierButton())).click({ timeout: TIMEOUTS.wait }).catch(() => undefined);
       else await this.wheel(verb, -1);
       view = await this.steadyView(`the conversation to scroll up toward its first message for ${verb}, or to load earlier messages`, view);
     }
@@ -4651,7 +5353,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async setDetails(details: CardHandle, open: boolean): Promise<void> {
     const wanted = String(open);
     if ((await details.getAttribute('aria-expanded')) === wanted) return;
-    await details.click({ timeout: TIMEOUTS.wait });
+    await (await reach(details)).click({ timeout: TIMEOUTS.wait });
     await until(`the details of a command to ${open ? 'open' : 'close'}`, async () => ((await details.getAttribute('aria-expanded')) === wanted ? true : undefined), {
       timeoutMs: TIMEOUTS.wait,
     });
@@ -4673,7 +5375,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const failures: string[] = [];
     for (const head of await folded.elementHandles()) {
       try {
-        await head.click({ timeout: TIMEOUTS.wait });
+        await (await reach(head)).click({ timeout: TIMEOUTS.wait });
       } catch (error) {
         failures.push(`expanding a tool group: ${reasonOf(error)}`);
       }
@@ -4779,7 +5481,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async answerPlanReview(verb: string, button: Locator): Promise<void> {
     const pressed = await button.elementHandle({ timeout: TIMEOUTS.wait });
     if (pressed === null) throw new Error(`${verb} lost the plan review before it could answer it.\n${await this.describe()}`);
-    await pressed.click({ timeout: TIMEOUTS.wait });
+    await (await reach(pressed)).click({ timeout: TIMEOUTS.wait });
     await pressed.waitForElementState('hidden', { timeout: TIMEOUTS.server });
   }
 
@@ -4801,7 +5503,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async submitAnswer(verb: string, card: Locator, answer: string, recorded: number): Promise<void> {
     const submit = await card.getByRole('button', { name: SUBMIT, exact: true }).elementHandle({ timeout: TIMEOUTS.wait });
     if (submit === null) throw new Error(`${verb} lost the question before it could submit the answer.\n${await this.describe()}`);
-    await submit.click({ timeout: TIMEOUTS.wait });
+    await (await reach(submit)).click({ timeout: TIMEOUTS.wait });
     await submit.waitForElementState('hidden', { timeout: TIMEOUTS.server });
     await this.wait(`the conversation to record the answer ${JSON.stringify(answer)}`, async () => ((await this.collectedAnswers(answer)) > recorded ? true : undefined));
   }
@@ -4817,7 +5519,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const pressed = await button.elementHandle({ timeout: TIMEOUTS.wait });
     if (pressed === null) throw new Error(`${verb} lost the approval before it could answer it.\n${await this.describe()}`);
     const answer = async () => {
-      await pressed.click({ timeout: TIMEOUTS.wait });
+      await (await reach(pressed)).click({ timeout: TIMEOUTS.wait });
       await pressed.waitForElementState('hidden', { timeout: TIMEOUTS.server });
     };
     try {
@@ -4828,18 +5530,32 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
-  async newProject(folder: string): Promise<void> {
+  async newProject(folder: string, ...more: readonly string[]): Promise<void> {
     const verb = 'newProject()';
     if ((await this.projectGroup(folder).count()) > 0) throw new Error(`${verb} found the project ${JSON.stringify(folder)} already in the sidebar.\n${await this.describe()}`);
     await this.press(verb, NEW_PROJECT, this.sidebar().getByRole('button', { name: NEW_PROJECT, exact: true }));
-    await this.createProject(verb, join(this.workspace, folder));
+    await this.createProject(verb, join(this.workspace, folder), ...more.map((one) => join(this.workspace, one)));
+  }
+
+  async chooseDraftProject(project: string): Promise<void> {
+    const verb = 'chooseDraftProject()';
+    if ((await this.conversationSize()) !== 0) throw new Error(`${verb} needs a new, empty conversation; the project of a conversation that has messages is fixed.\n${await this.describe()}`);
+    const chosen = this.page.locator(`button.ws-chip${SHOWN}`);
+    const current = (await chosen.innerText({ timeout: TIMEOUTS.wait })).trim();
+    if (current === project) throw new Error(`${verb} asked for ${JSON.stringify(project)}, but the new conversation is already in that project.\n${await this.describe()}`);
+    await this.press(verb, `the project button ${JSON.stringify(current)}`, chosen);
+    const projects = this.page.getByRole('dialog', { name: SWITCH_PROJECT, exact: true });
+    await this.press(verb, project, projects.getByRole('option').filter({ has: this.page.getByText(project, { exact: true }) }));
+    await this.wait(`the new conversation to be in the project ${JSON.stringify(project)}`, async () =>
+      !(await projects.isVisible()) && (await chosen.innerText({ timeout: TIMEOUTS.wait })).trim() === project && (await this.emptyConversationReady()) ? true : undefined,
+    );
   }
 
   async newSessionIn(project: string): Promise<void> {
     const verb = 'newSessionIn()';
     const group = this.projectGroup(project);
     if ((await group.count()) !== 1) throw new Error(`${verb} needs one project named ${JSON.stringify(project)} in the sidebar.\n${await this.describe()}`);
-    await group.getByText(project, { exact: true }).first().hover({ timeout: TIMEOUTS.wait });
+    await (await reach(group.getByText(project, { exact: true }).first())).hover({ timeout: TIMEOUTS.wait });
     await this.press(verb, 'New session in this project', group.getByRole('button', { name: 'New session in this project', exact: true }));
     await this.wait('a new, empty conversation', async () => ((await this.conversationSize()) === 0 && (await this.emptyConversationReady()) ? true : undefined));
   }
@@ -4936,6 +5652,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   async dragPinnedSession(title: string, place: 'above' | 'below', other: string): Promise<void> {
     const verb = 'dragPinnedSession()';
+    await this.titledRows(title);
     const order = await this.pinnedTitles();
     if (!order.includes(title) || !order.includes(other)) throw new Error(`${verb} needs both sessions pinned, but the Pinned section lists ${JSON.stringify(order)}.\n${await this.describe()}`);
     const row = (wanted: string) => this.pinnedRows().filter({ has: this.page.locator(SESSION_TITLE).getByText(wanted, { exact: true }) });
@@ -5174,6 +5891,21 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait(`the file behind ${JSON.stringify(link)} to open beside the conversation with the line ${JSON.stringify(line)}`, async () => ((await lines.allInnerTexts()).includes(line) ? true : undefined));
   }
 
+  async openSentAttachment(name: string, line: string): Promise<void> {
+    const verb = 'openSentAttachment()';
+    const sent = this.userRows().locator(`[data-attachment-name=${quoted(name)}]`);
+    if ((await sent.count()) !== 1) throw new Error(`${verb} needs one attachment ${JSON.stringify(name)} in the sent messages, but found ${String(await sent.count())}.\n${await this.describe()}`);
+    const opened = this.page.waitForEvent('popup', { timeout: TIMEOUTS.wait }).catch((cause: unknown) => reasonOf(cause));
+    await this.press(verb, `the attachment ${JSON.stringify(name)}`, sent);
+    const file = await opened;
+    if (typeof file === 'string') throw new Error(`${verb} pressed the attachment ${JSON.stringify(name)}, but nothing opened: ${file}\n${await this.describe()}`);
+    try {
+      await this.wait(`the opened attachment to show ${JSON.stringify(line)}`, async () => ((await file.locator('body').innerText({ timeout: TIMEOUTS.wait }).catch(() => '')).includes(line) ? true : undefined));
+    } finally {
+      await file.close();
+    }
+  }
+
   private async followApproval(other: RendererSurface, answer: () => Promise<void>): Promise<void> {
     const session = this.openSessionId();
     const prompt = await this.latestPromptId();
@@ -5209,18 +5941,19 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   private async press(verb: string, name: string, control: Locator): Promise<void> {
     try {
-      await control.click({ timeout: TIMEOUTS.wait });
+      await (await reach(control)).click({ timeout: TIMEOUTS.wait });
     } catch (cause) {
       throw new Error(`${verb} could not press ${name}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
   }
 
-  private async shows(areas: Locator, hasText: string | RegExp, text: string): Promise<boolean> {
+  private async shows(areas: Locator | Notices, hasText: string | RegExp, text: string): Promise<boolean> {
     const wanted = squashed(text).toLowerCase();
-    return (await visibleTexts(areas.filter({ hasText }))).some((shown) => squashed(shown).toLowerCase().includes(wanted));
+    const matching = areas.filter({ hasText });
+    return (await (matching instanceof Notices ? matching.visibleTexts() : visibleTexts(matching))).some((shown) => squashed(shown).toLowerCase().includes(wanted));
   }
 
-  private async revealed(verb: string, areas: Locator, hasText: string | RegExp, text: string, evidence?: DriverEvidence): Promise<boolean> {
+  private async revealed(verb: string, areas: Locator | Notices, hasText: string | RegExp, text: string, evidence?: DriverEvidence): Promise<boolean> {
     if ((await areas.filter({ hasText }).count()) === 0) return false;
     try {
       return await until(`${JSON.stringify(text)} to become visible`, () => this.shows(areas, hasText, text), { timeoutMs: REVEAL_MS });
@@ -5261,7 +5994,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private settle(
     label: string,
     evidence: () => Promise<boolean>,
-    watched: readonly Locator[] = [],
+    watched: readonly Pick<Locator, 'allTextContents'>[] = [],
     quiet: (reports: BackgroundReports) => Promise<boolean> = () => this.idle(),
   ): Promise<'found' | 'over'> {
     let settled: string | undefined;

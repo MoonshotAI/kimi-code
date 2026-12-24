@@ -113,7 +113,6 @@ interface ActiveCompaction extends FullCompactionTask {
   readonly originTurnId?: number;
   readonly quiescence?: IDisposable;
   readonly promptId?: string;
-  readonly holdsGate?: boolean;
   trace?: LLMRequestTrace;
   blockedByTurn: boolean;
   historyChanged: boolean;
@@ -639,9 +638,8 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         data.source === 'auto' ? this.activeTurnId : undefined,
         quiescence,
         promptId,
-        gate !== undefined,
       );
-      if (gate !== undefined) this.heldCompactionGates += 1;
+      if (quiescence !== undefined) this.heldCompactionGates += 1;
       this._compacting = active.task;
       active.task.abortController.signal.addEventListener(
         'abort',
@@ -652,7 +650,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       void active.task.promise.catch(() => undefined);
       return active.task;
     } catch (error) {
-      if (gate !== undefined) this.heldCompactionGates = Math.max(0, this.heldCompactionGates - 1);
+      if (quiescence !== undefined) this.heldCompactionGates = Math.max(0, this.heldCompactionGates - 1);
       quiescence?.dispose();
       throw error;
     }
@@ -687,7 +685,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     originTurnId: number | undefined,
     quiescence: IDisposable | undefined,
     promptId?: string,
-    holdsGate?: boolean,
   ): {
     readonly task: ActiveCompaction;
     readonly resolve: (result: CompactionResult) => void;
@@ -710,7 +707,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         originTurnId,
         quiescence,
         promptId,
-        holdsGate,
         get requestId() {
           return this.trace?.requestId;
         },
@@ -958,7 +954,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         this._onDidFinishCompaction.fire(active);
       } finally {
         active.quiescence?.dispose();
-        if (active.holdsGate === true) this.heldCompactionGates = Math.max(0, this.heldCompactionGates - 1);
+        if (active.quiescence !== undefined) this.heldCompactionGates = Math.max(0, this.heldCompactionGates - 1);
         this.notifySettled();
       }
     }

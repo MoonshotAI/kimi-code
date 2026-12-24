@@ -59,7 +59,6 @@ function options(onSelect: (choice: UndoChoice) => void = vi.fn()): UndoSelector
 async function expectSameAsLines(steps: readonly Step[] = []): Promise<readonly string[]> {
   await expectDrawnByElements(new UndoSelectorComponent(options()), [
     'Select messages to undo',
-    '↑↓ navigate · Enter select · Esc cancel',
     'Message 4',
     'Message 8',
   ]);

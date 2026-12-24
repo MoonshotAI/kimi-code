@@ -2,9 +2,9 @@
 import { browserApprovalBrowserIds } from '../../lib/browserPageDialogs';
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Favicon, Icon, IconButton, Kbd, Menu, MenuItem, Spinner, Tooltip } from '@moonshot-ai/app-ui';
-import { ICONS, type IconName } from '@moonshot-ai/app-ui/icons';
-import { panelRegistry, type BrowserTabPayload, type PanelLauncherType, type PluginTabPayload, type TermTabPayload } from '@moonshot-ai/app-client/panel';
+import { Favicon, Icon, IconButton, Kbd, Menu, MenuItem, Spinner, Tooltip } from '../../ui';
+import { ICONS, type IconName } from '../../ui/icons/icons';
+import { panelRegistry, type BrowserTabPayload, type PanelLauncherType, type PluginTabPayload, type TermTabPayload } from '../../client/panel';
 import {
   openAllPluginsManager,
   openPluginSettings,
@@ -12,7 +12,7 @@ import {
   usePanelTabDrag,
   usePlugins,
   type PanelTab,
-} from '@moonshot-ai/app-client/composables';
+} from '../../client/composables';
 import {
   doesPluginNeedPermissionApproval,
   openPluginDebugWindow,
@@ -20,8 +20,8 @@ import {
   requestPluginPermissionApproval,
   useUiPlugins,
   type UiPluginPanelEntry,
-} from '@moonshot-ai/app-client/plugins';
-import { PanelContextMenu, PanelTabLabel } from '@moonshot-ai/app-components';
+} from '../../client/plugins';
+import { PanelContextMenu, PanelTabLabel } from '../../features';
 import { panelLauncherItems } from '../../lib/panelLauncher';
 import { registerBrowserOverlayMenu } from '../../lib/browserOverlayMenu';
 import { browserTabMenuItems, isBrowserTabAction, type BrowserTabAction } from '../../lib/browserTabMenu';

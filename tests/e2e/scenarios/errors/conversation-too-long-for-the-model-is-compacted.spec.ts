@@ -1,14 +1,15 @@
 import { httpError, say } from '@moonshot-ai/testkit/model';
 
-import { expect, KIMI, PROTOCOLS, scenario } from '../../support/scenario';
+import { expect, KIMI, PROTOCOLS, RESPONSES, scenario } from '../../support/scenario';
 
 const REFUSALS: Readonly<Record<string, { readonly type: string; readonly message: string }>> = {
   Kimi: { type: 'invalid_request_error', message: 'Invalid request: Your request exceeded model token limit: 262144 (requested: 270312)' },
   Anthropic: { type: 'invalid_request_error', message: 'prompt is too long: 214315 tokens > 200000 maximum' },
   Google: { type: 'INVALID_ARGUMENT', message: 'The input token count (1048999) exceeds the maximum number of tokens allowed (1048576).' },
+  'OpenAI Responses': { type: 'invalid_request_error', message: 'Your input exceeds the context window of this model. Please adjust your input and try again.' },
 };
 
-for (const { name, provider, answer } of [KIMI, ...PROTOCOLS]) {
+for (const { name, provider, answer } of [KIMI, ...PROTOCOLS, RESPONSES]) {
   scenario(`shortens the conversation and answers when the service finds it too long, on a model with the ${name} protocol`, { provider }, async ({ product, model }) => {
     const { type, message } = REFUSALS[name]!;
     const summary = 'The harbour visit is planned for Friday.';

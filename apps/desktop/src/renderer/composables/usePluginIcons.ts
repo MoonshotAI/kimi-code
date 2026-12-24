@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import { ICONS, type IconName } from '@moonshot-ai/app-ui/icons';
+import { ICONS, type IconName } from '../ui/icons/icons';
 
 export function resolvePluginIcon(raw: string | undefined, iconName?: IconName): IconName {
   if (iconName && iconName in ICONS && Object.hasOwn(ICONS, iconName)) return iconName;

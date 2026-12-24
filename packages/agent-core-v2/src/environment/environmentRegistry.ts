@@ -1,4 +1,6 @@
+import type { IDisposable } from '#/_base/di/lifecycle';
 import { Emitter, type Event } from '#/_base/event';
+import type { ProcessTree } from '#/os/interface/processTree';
 
 import type { Environment, EnvironmentBinding, EnvironmentCapability, EnvironmentLease, TrackOptions } from './environment';
 
@@ -12,6 +14,7 @@ export class EnvironmentError extends Error {
 }
 
 export interface EnvironmentResource {
+  readonly processTree?: ProcessTree;
   dispose(): void | Promise<void>;
   forceKillSync?(): void;
   wait?(): Promise<unknown>;
@@ -19,8 +22,16 @@ export interface EnvironmentResource {
 }
 
 interface Leftovers {
+  readonly tree: ProcessTree | undefined;
   readonly sessionId: string | undefined;
   readonly signal: NonNullable<EnvironmentResource['signalLeftovers']>;
+}
+
+interface KillableProcess {
+  readonly kill: () => void;
+  readonly tree: ProcessTree | undefined;
+  readonly keepOnExit?: () => boolean;
+  readonly keepChanges?: IDisposable;
 }
 
 interface TrackedResource {
@@ -67,7 +78,7 @@ export interface EnvironmentRegistrationHandle {
 
 export class EnvironmentRegistry {
   private readonly entries = new Map<string, Entry>();
-  private readonly killable = new Map<TrackedResource | Leftovers, () => void>();
+  private readonly killable = new Map<TrackedResource | Leftovers, KillableProcess>();
   private readonly leftovers = new Set<Leftovers>();
   private leftoverWatch: NodeJS.Timeout | undefined;
   private readonly killOnExit = (): void => {
@@ -75,6 +86,8 @@ export class EnvironmentRegistry {
   };
   private readonly changeEmitter = new Emitter<EnvironmentRegistryChange>();
   readonly onDidChange: Event<EnvironmentRegistryChange> = this.changeEmitter.event;
+  private readonly trackedProcessesEmitter = new Emitter<void>();
+  readonly onDidChangeTrackedProcesses: Event<void> = this.trackedProcessesEmitter.event;
   private disposing = false;
 
   private list(): readonly Environment[] {
@@ -159,6 +172,7 @@ export class EnvironmentRegistry {
         if (!active || entry.closed) throw new EnvironmentError('environment.unavailable', `environment ${binding.environmentId} is unavailable`);
         const originalDispose = resource.dispose.bind(resource);
         const forceKillSync = resource.forceKillSync?.bind(resource);
+        const tree = resource.processTree;
         const signalLeftovers = options?.endLeftovers === true ? resource.signalLeftovers?.bind(resource) : undefined;
         const exited = forceKillSync === undefined ? undefined : resource.wait?.();
         let disposed = false;
@@ -174,12 +188,15 @@ export class EnvironmentRegistry {
         };
         entry.resources.add(record);
         if (forceKillSync !== undefined) {
-          this.rememberKillable(record, () => {
-            if (options?.keepOnExit?.() !== true) forceKillSync();
+          this.rememberKillable(record, {
+            kill: forceKillSync,
+            tree,
+            keepOnExit: options?.keepOnExit,
+            keepChanges: tree === undefined ? undefined : options?.onDidChangeKeepOnExit?.(() => this.trackedProcessesEmitter.fire()),
           });
           const release = (): void => {
             this.forgetKillable(record);
-            if (signalLeftovers !== undefined) this.adoptLeftovers({ sessionId, signal: signalLeftovers });
+            if (signalLeftovers !== undefined) this.adoptLeftovers({ sessionId, tree: tree === undefined ? undefined : { ...tree, leaderExited: true }, signal: signalLeftovers });
           };
           void exited?.then(release, release);
         }
@@ -209,28 +226,38 @@ export class EnvironmentRegistry {
   }
 
   killTrackedProcessesSync(): void {
-    for (const forceKillSync of this.killable.values()) {
+    for (const { kill, keepOnExit } of this.killable.values()) {
       try {
-        forceKillSync();
+        if (keepOnExit?.() !== true) kill();
       } catch {}
     }
   }
 
-  private rememberKillable(record: TrackedResource | Leftovers, forceKillSync: () => void): void {
+  trackedProcesses(): readonly ProcessTree[] {
+    return [...this.killable.values()].flatMap(({ tree, keepOnExit }) => (tree === undefined || keepOnExit?.() === true ? [] : [tree]));
+  }
+
+  private rememberKillable(record: TrackedResource | Leftovers, killable: KillableProcess): void {
     if (this.killable.size === 0) process.on('exit', this.killOnExit);
-    this.killable.set(record, forceKillSync);
+    this.killable.set(record, killable);
+    if (killable.tree !== undefined) this.trackedProcessesEmitter.fire();
   }
 
   private forgetKillable(record: TrackedResource | Leftovers): void {
-    if (!this.killable.delete(record)) return;
+    const killable = this.killable.get(record);
+    if (killable === undefined) return;
+    this.killable.delete(record);
+    killable.keepChanges?.dispose();
     if (this.killable.size === 0) process.off('exit', this.killOnExit);
+    if (killable.tree !== undefined) this.trackedProcessesEmitter.fire();
   }
 
   private adoptLeftovers(leftovers: Leftovers): void {
     if (!leftovers.signal(0)) return;
     this.leftovers.add(leftovers);
-    this.rememberKillable(leftovers, () => {
-      leftovers.signal('SIGKILL');
+    this.rememberKillable(leftovers, {
+      kill: () => leftovers.signal('SIGKILL'),
+      tree: leftovers.tree,
     });
     // Let go of a group as soon as it empties, before the system can hand out its id again.
     this.leftoverWatch ??= setInterval(() => {
