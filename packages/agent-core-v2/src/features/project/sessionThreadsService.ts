@@ -182,6 +182,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private readonly folderWork = new Map<string, Promise<unknown>>();
   private readonly deleting = new Set<string>();
   private owedReports: OwedReport[] = [];
+  private inherited: ReadonlySet<string> = new Set();
   private readonly threadsFilePath: string;
 
   private project: KimiProjectMeta | undefined;
@@ -816,7 +817,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private async load(): Promise<void> {
     const file = await readThreadsFile(this.threadsFilePath);
     const copied = file.sessionId !== undefined && file.sessionId !== this.sessionCtx.sessionId;
-    this.coordinatorUsage = file.coordinatorUsage;
+    // What a copied thread used is counted in the session it was copied from.
+    this.coordinatorUsage = copied ? undefined : file.coordinatorUsage;
+    this.inherited = new Set(copied ? file.threads.map((thread) => thread.id) : file.inherited);
     for (const stored of file.threads) {
       const wasOpen = !copied && (stored.status === 'working' || file.running.has(stored.id));
       const cannotGoOn = copied && ['working', 'queued'].includes(stored.status);
@@ -838,6 +841,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
             }
           : {}),
         ...(copied && workspace?.kind === 'worktree' ? { workspace: { ...workspace, link: 'released' } } : {}),
+        ...(copied ? { usage: undefined } : {}),
         turnProgress: undefined,
         browser: undefined,
       });
@@ -2070,6 +2074,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       queueOrder: this.queues.order(),
       placements: [...this.placements.values()],
       owedReports: this.owedReports,
+      inherited: [...this.inherited],
       running: [...this.runtimes]
         .filter(([, runtime]) => runtime.phase === 'running' && runtime.promptOnly !== true && runtime.stop === undefined)
         .map(([threadId]) => threadId),

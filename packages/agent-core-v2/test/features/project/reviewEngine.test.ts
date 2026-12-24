@@ -76,7 +76,7 @@ test('A2: a message of the coordinator that waited at a stop goes before a later
   await idle(engine);
 });
 
-test.fails('B: forking the project chat does not count its usage twice', async ({ open, model }) => {
+test('B: forking the project chat does not count its usage twice', async ({ open, model }) => {
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });
   engine.lane('Alpha').script(withUsage({ input: 1000, output: 100 }, say('Done.')));
@@ -89,6 +89,13 @@ test.fails('B: forking the project chat does not count its usage twice', async (
   await engine.get(ISessionManager).fork({ sourceSessionId: engine.sessionId });
   const after = await store.usage(engine.projectId);
   expect(after.total.output).toBe(before.total.output);
+  const fork = await engine.get(ISessionManager).fork({ sourceSessionId: engine.sessionId });
+  await engine.get(ISessionManager).close(engine.sessionId);
+  engine.session = (await engine.get(ISessionManager).resume(fork.id))!;
+  await engine.threads.list();
+  await engine.threads.configure(id, { title: 'Alpha of the fork' });
+  expect((await store.usage(engine.projectId)).total.output).toBe(before.total.output);
+  expect((await store.usage(engine.projectId)).threads).toHaveLength(1);
 });
 
 test('C: model steps of a thread do not each rewrite threads.json', async ({ open, model }) => {

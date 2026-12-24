@@ -45,6 +45,8 @@ export interface StoredThreadsFile extends ThreadsFileV2 {
   queueOrder?: Record<string, string[]>;
   placements?: ThreadPlacement[];
   owedReports?: OwedReport[];
+  /** Threads copied from the session this one was forked from. */
+  inherited?: string[];
   /** Threads that had a turn open when the file was written. */
   running?: string[];
 }
@@ -58,6 +60,7 @@ export interface LoadedThreadsFile {
   readonly queueOrder: Readonly<Record<string, readonly string[]>>;
   readonly placements: readonly ThreadPlacement[];
   readonly owedReports: readonly OwedReport[];
+  readonly inherited: readonly string[];
   readonly running: ReadonlySet<string>;
 }
 
@@ -68,6 +71,7 @@ const EMPTY_FILE: LoadedThreadsFile = {
   queueOrder: {},
   placements: [],
   owedReports: [],
+  inherited: [],
   running: new Set(),
 };
 
@@ -118,6 +122,7 @@ export function parseThreadsFile(parsed: unknown): LoadedThreadsFile {
     queueOrder: isRecord(file.queueOrder) ? file.queueOrder : {},
     placements: (listOf(file.placements, (entry) => typeof entry['threadId'] === 'string') as readonly ThreadPlacement[]),
     owedReports: (listOf(file.owedReports, (entry) => typeof entry['threadId'] === 'string' && typeof entry['messageId'] === 'string' && isRecord(entry['turn'])) as readonly OwedReport[]),
+    inherited: Array.isArray(file.inherited) ? file.inherited : [],
     running: new Set(Array.isArray(file.running) ? file.running : []),
   };
 }

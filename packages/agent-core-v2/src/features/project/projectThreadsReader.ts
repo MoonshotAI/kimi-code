@@ -8,11 +8,10 @@ import {
   type ProjectThreadStatus,
   type ProjectUsage,
   THREADS_FILE_VERSION,
-  type ThreadsFileV2,
   type ThreadUsage,
 } from './projectTypes';
+import { THREADS_FILE_NAME as THREADS_FILE, type StoredThreadsFile } from './threadsFile';
 
-const THREADS_FILE = 'threads.json';
 const SESSION_META_FILE = 'state.json';
 const READ_BATCH = 32;
 
@@ -29,6 +28,8 @@ interface SessionThreads {
   readonly sessionId: string;
   readonly threads: readonly ProjectThreadRecord[];
   readonly coordinatorUsage?: ThreadUsage;
+  /** Threads copied by a fork; what they did before is counted in the session they came from. */
+  readonly inherited: ReadonlySet<string>;
 }
 
 export class ProjectThreadsReader {
@@ -53,7 +54,7 @@ export class ProjectThreadsReader {
   ): Promise<ProjectUsage> {
     const sessions = await this.sessionsOf(projectId, coordinatorSessionId);
     const threads = sessions.flatMap((session) =>
-      session.threads.map((thread) => ({
+      session.threads.filter((thread) => !isUntouchedCopy(session, thread)).map((thread) => ({
         sessionId: session.sessionId,
         threadId: thread.id,
         title: thread.title,
@@ -124,7 +125,7 @@ export class ProjectThreadsReader {
   }
 
   private async readThreads(file: string): Promise<SessionThreads | undefined> {
-    const parsed = (await readJson(file)) as Partial<ThreadsFileV2> | undefined;
+    const parsed = (await readJson(file)) as Partial<StoredThreadsFile> | undefined;
     if (parsed === undefined || !Array.isArray(parsed.threads)) return undefined;
     const roleIsName = (parsed.version ?? 1) < THREADS_FILE_VERSION;
     const threads = (parsed.threads as Partial<ProjectThreadRecord>[])
@@ -137,10 +138,20 @@ export class ProjectThreadsReader {
           status: this.currentStatus(record),
         };
       });
+    const sessionId = basename(dirname(file));
+    if (parsed.sessionId !== undefined && parsed.sessionId !== sessionId) {
+      // A fork that was not opened yet: the file is still a plain copy.
+      return {
+        sessionId,
+        threads: threads.map((thread) => ({ ...thread, usage: undefined })),
+        inherited: new Set(threads.map((thread) => thread.id)),
+      };
+    }
     return {
-      sessionId: basename(dirname(file)),
+      sessionId,
       threads,
       ...(parsed.coordinatorUsage === undefined ? {} : { coordinatorUsage: parsed.coordinatorUsage }),
+      inherited: new Set(parsed.inherited ?? []),
     };
   }
 
@@ -148,6 +159,10 @@ export class ProjectThreadsReader {
     const leftByAnEarlierRun = thread.status === 'working' && thread.updatedAt < this.startedAt;
     return leftByAnEarlierRun ? 'interrupted' : thread.status;
   }
+}
+
+function isUntouchedCopy(session: SessionThreads, thread: ProjectThreadRecord): boolean {
+  return session.inherited.has(thread.id) && (thread.usage?.turns ?? 0) === 0;
 }
 
 function countOf(status: ProjectThreadStatus): keyof ProjectThreadCounts {

@@ -112,7 +112,7 @@ function newest(entries: readonly string[], prefix = ''): readonly string[] {
   if (hidden <= 0) return entries;
   const step = hidden < 10 ? 1 : hidden < 100 ? 10 : 100;
   const count = Math.floor(hidden / step) * step;
-  const amount = step === 1 ? String(count) : `more than ${String(count - 1)}`;
+  const amount = step === 1 ? String(count) : `at least ${String(count)}`;
   return [`${prefix}${amount} older ones, see ThreadList`, ...entries.slice(-MAX_LISTED_THREADS)];
 }
 
