@@ -77,6 +77,7 @@ import KimiLeftPanelExpand from '~icons/kimi/left-panel-expand';
 import KimiRightPanel from '~icons/kimi/right-panel';
 import KimiRightPanelExpand from '~icons/kimi/right-panel-expand';
 import KimiLightMode from '~icons/kimi/light-mode';
+import KimiHook from '~icons/kimi/hook';
 import KimiLink from '~icons/kimi/link';
 import KimiList from '~icons/kimi/list';
 import KimiMail from '~icons/kimi/mail';
@@ -335,6 +336,7 @@ import RawKimiLeftPanelExpand from '~icons/kimi/left-panel-expand?raw';
 import RawKimiRightPanel from '~icons/kimi/right-panel?raw';
 import RawKimiRightPanelExpand from '~icons/kimi/right-panel-expand?raw';
 import RawKimiLightMode from '~icons/kimi/light-mode?raw';
+import RawKimiHook from '~icons/kimi/hook?raw';
 import RawKimiLink from '~icons/kimi/link?raw';
 import RawKimiList from '~icons/kimi/list?raw';
 import RawKimiMail from '~icons/kimi/mail?raw';
@@ -653,6 +655,7 @@ export type IconName =
   | 'mcp'
   | 'plugin'
   | 'skill'
+  | 'hook'
   | 'blocks'
   | 'database'
   | 'layout-grid'
@@ -920,6 +923,7 @@ export const ICONS: Record<IconName, IconEntry> = {
   mcp: entry(KimiMcp, RawKimiMcp),
   plugin: entry(KimiPlugin, RawKimiPlugin),
   skill: entry(KimiSkill, RawKimiSkill),
+  hook: entry(KimiHook, RawKimiHook),
   blocks: entry(TablerBlocks, RawTablerBlocks),
   database: entry(TablerDatabase, RawTablerDatabase),
   'layout-grid': entry(TablerLayoutGrid, RawTablerLayoutGrid),

@@ -547,6 +547,30 @@ describe('server-v2 /api/v1 plugins', () => {
     expect(installed.body.data.plugins).toEqual([]);
   });
 
+  it('returns declared hooks in installed details and source preview', async () => {
+    type HookDetails = {
+      hooks?: Array<{ event: string; matcher?: string; command: string; timeout?: number }>;
+    };
+    const source = await makePluginDir('hooks-plugin', '1.0.0');
+    const manifestPath = join(source, 'kimi.plugin.json');
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as Record<string, unknown>;
+    const hooks = [
+      { event: 'PreToolUse', matcher: 'Bash', command: 'node ./hooks/check.mjs', timeout: 5 },
+      { event: 'SessionStart', command: './hooks/context.sh' },
+    ];
+    await writeFile(manifestPath, JSON.stringify({ ...manifest, hooks }), 'utf8');
+
+    const preview = await call<HookDetails>('POST', '/api/v1/plugins/preview', { source });
+    expect(preview.body.code).toBe(0);
+    expect(preview.body.data.hooks).toEqual(hooks);
+
+    await call('POST', '/api/v1/plugins', { source });
+    const info = await call<HookDetails>('GET', '/api/v1/plugins/hooks-plugin');
+    expect(info.body.code).toBe(0);
+    expect(info.body.data.hooks).toEqual(hooks);
+    await call('POST', '/api/v1/plugins/hooks-plugin:remove');
+  });
+
   it('omits raw plugin manifests and MCP secrets from detail responses', async () => {
     const source = await makePluginDir('demo-plugin', '1.0.0', true);
     const manifestPath = join(source, 'kimi.plugin.json');
