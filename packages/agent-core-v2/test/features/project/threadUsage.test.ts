@@ -1,0 +1,40 @@
+import { until } from '@moonshot-ai/testkit/fixtures';
+import { agent as subagent, say, withUsage } from '@moonshot-ai/testkit/model';
+import { expect, test as base } from 'vitest';
+
+import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { IProjectStoreService } from '#/features/project/projectStore';
+
+import { projectEngineFixtures, type ProjectEngineFixtures } from './projectEngine';
+
+const test = base.extend<ProjectEngineFixtures>(projectEngineFixtures());
+
+const usage = (input: number, output: number, cacheRead = 0) => ({ input, output, cacheRead });
+
+test('usage of a thread includes its subagents and survives a restart; the coordinator has its own', async ({ open, model }) => {
+  const engine = await open();
+  const areas: string[] = [];
+  engine.get(IProjectStoreService).onDidChangeProject((event) => areas.push(...event.areas));
+  engine.lane('Alpha').script(
+    withUsage(usage(100, 10), subagent({ description: 'Look', prompt: 'subagent-task: look around' })),
+    withUsage(usage(300, 30, 50), say('Done.')),
+  );
+  model
+    .route('helper', (request) => request.firstUserText.includes('subagent-task') || request.userTextsSinceReply.join('\n').includes('subagent-task'))
+    .script(withUsage(usage(1000, 100), say('It is a parser with one entry point and three small helpers, all in one file, covered by tests.')));
+  model.lane('main').unscripted({ reply: withUsage(usage(7, 1), say('Noted.')) });
+  const { id } = await engine.create('Alpha');
+  await engine.untilStatus(id, 'idle');
+  await model.lane('main').waitForRequest(0);
+  await until('the coordinator is idle', async () => (await engine.loop(MAIN_AGENT_ID)).canDispatchImmediately());
+
+  const expected = { output: 140, cacheRead: 50, turns: 1 };
+  expect(engine.thread(id).usage).toMatchObject(expected);
+  const input = engine.thread(id).usage!.input;
+  expect([1350, 1400]).toContain(input);
+  await engine.restart();
+  expect((await engine.threads.get(id))?.usage).toMatchObject({ ...expected, input });
+  await until('the coordinator usage is stored', async () => (await engine.stored()).coordinatorUsage?.turns === 1);
+  expect((await engine.stored()).coordinatorUsage).toMatchObject({ input: 7, output: 1, turns: 1 });
+  expect(areas).toContain('threads');
+});

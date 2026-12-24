@@ -448,14 +448,16 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, _conver
         tail: z.string().min(1),
       }),
       body: queueMoveRequestSchema.default({}),
-      success: { data: promptAbortResponseSchema.partial() },
+      success: { data: queueActionResponseSchema },
       errors: {
         [ErrorCode.VALIDATION_FAILED]: {},
         [ErrorCode.SESSION_NOT_FOUND]: {},
         [ErrorCode.PROMPT_NOT_FOUND]: {},
+        [ErrorCode.SESSION_BUSY]: {},
         ...sessionConflictErrors,
       },
-      description: 'Move or abort a queued prompt by prompt_id',
+      description:
+        'Move, abort or send_now a queued prompt by prompt_id. send_now hands it to the running turn; without a running turn it fails and the prompt stays queued',
       tags: ['prompts'],
       operationId: 'queueAction',
     },
@@ -496,9 +498,12 @@ const promptActions: ActionTable<'abort', PromptActionExtra> = {
   abort: { handle: abortPromptAction },
 };
 
-const queueActions: ActionTable<'move' | 'abort', PromptActionExtra> = {
+const queueActionResponseSchema = promptAbortResponseSchema.partial().extend({ sent: z.literal(true).optional() });
+
+const queueActions: ActionTable<'move' | 'abort' | 'send_now', PromptActionExtra> = {
   move: { body: queueMoveRequestSchema, handle: moveQueuedAction },
   abort: { handle: abortQueuedAction },
+  send_now: { handle: sendQueuedNowAction },
 };
 
 function moveQueuedAction(ctx: PromptActionCtx): void {
@@ -517,6 +522,26 @@ function abortQueuedAction(ctx: PromptActionCtx): void {
   }
   requestLog(req)?.info({ session_id, agent_id: resolved.agentId, prompt_id: id }, 'queued prompt aborted');
   reply.send(okEnvelope({ aborted: true }, req.id));
+}
+
+async function sendQueuedNowAction(ctx: PromptActionCtx): Promise<void> {
+  const { resolved, session_id, req, reply, id } = ctx;
+  const loop = resolved.prompt;
+  const isQueued = () => loop.snapshot().queue.some((item) => item.attributes?.promptId === id);
+  if (!isQueued()) throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${id} is not queued`);
+  if (loop.snapshot().activeTurnId === undefined) throw noRunningTurn();
+  try {
+    await loop.sendNow([id]);
+  } catch (error) {
+    const kept = isError2(error) && error.code === ErrorCodes.PROMPT_NOT_FOUND && isQueued();
+    throw kept ? noRunningTurn() : error;
+  }
+  requestLog(req)?.info({ session_id, agent_id: resolved.agentId, prompt_id: id }, 'queued prompt sent now');
+  reply.send(okEnvelope({ sent: true }, req.id));
+}
+
+function noRunningTurn(): Error2 {
+  return new Error2(ErrorCodes.SESSION_BUSY, 'no turn is running; the prompt stays queued');
 }
 
 async function abortPromptAction(ctx: PromptActionCtx): Promise<void> {
