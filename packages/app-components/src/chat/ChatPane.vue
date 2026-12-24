@@ -39,7 +39,11 @@ import ActivityNotice from './ActivityNotice.vue';
 import LiveCompactionRow from './LiveCompactionRow.vue';
 import CronNotice from './CronNotice.vue';
 import GoalNotice from './GoalNotice.vue';
-import ProjectMessageStrip from './ProjectMessageStrip.vue';
+import { projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
+import ProjectLine from './ProjectLine.vue';
+import ProjectMessageTurn from './ProjectMessageTurn.vue';
+import { ProjectChatContextKey, createProjectChatContext } from './projectChatContext';
+import { useProjectTranscript } from './useProjectTranscript';
 import MessageTime from './MessageTime.vue';
 import MediaLightbox from './MediaLightbox.vue';
 import { openFileContextMenu } from './fileContextMenu';
@@ -123,6 +127,7 @@ const props = withDefaults(
   defineProps<{
     turns: ChatTurn[];
     sessionId?: string | null;
+    threadId?: string;
     forkEnabled?: boolean;
     forkPending?: boolean;
     cwd?: string;
@@ -200,6 +205,7 @@ const worktreeHoldsPrompts = computed(() =>
 );
 
 defineSlots<{
+  'after-turns'?: () => unknown;
   'assistant-reply-actions'?: (props: { turn: ChatTurn | undefined }) => unknown;
   'assistant-reply-status'?: (props: { turn: ChatTurn | undefined }) => unknown;
 }>();
@@ -1203,6 +1209,37 @@ function copyFinalSummary(onCopied?: (ok: boolean) => void): void {
   });
 }
 
+const projectSessionId = computed(() => props.sessionId ?? sessionsStore().activeSessionId ?? undefined);
+const isProjectChat = computed(() => props.threadId !== undefined
+  || Boolean(sessionsStore().sessions.find((session) => session.id === projectSessionId.value)?.projectId));
+const highlightMessageId = ref<string>();
+let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+const projectChat = createProjectChatContext({
+  sessionId: () => projectSessionId.value,
+  threadId: () => props.threadId,
+  highlightId: () => highlightMessageId.value,
+});
+provide(ProjectChatContextKey, projectChat);
+const projectTranscript = useProjectTranscript({
+  turns: () => props.turns,
+  threadId: () => props.threadId,
+  visibleBlocks: assistantVisibleBlocks,
+});
+
+function sendQueuedNow(promptId: string): void {
+  const sessionId = projectSessionId.value;
+  if (sessionId !== undefined) void projectsStore().sendQueuedNow(sessionId, props.threadId ?? 'main', promptId).catch(() => {});
+}
+
+function removeQueued(promptId: string): void {
+  const sessionId = projectSessionId.value;
+  if (props.threadId !== undefined && sessionId !== undefined) {
+    void projectsStore().removeQueuedThreadPrompt(sessionId, props.threadId, promptId).catch(() => {});
+  } else {
+    void client.unqueue(promptId);
+  }
+}
+
 if (props.windowHistory) provide(HistoryImageCacheKey, createHistoryImageCache());
 const historyState = props.historyState ?? new Map<string, unknown>();
 const transcriptHost = inject(TranscriptScrollKey, null);
@@ -1227,6 +1264,7 @@ function historyTurnKind(turn: ChatTurn): string {
   return turn.role;
 }
 function historyTurnEstimate(turn: ChatTurn): number {
+  if (projectTranscript.isHidden(turn)) return 1;
   return estimateTurnHeight(turn) + (turn.role === 'assistant' ? 10 : 16);
 }
 const historyList = computed<{ is: Component; key: string; props: Record<string, unknown> }>(() => transcriptList
@@ -1244,7 +1282,27 @@ const historyRef = ref<{ reveal: (key: string) => Promise<HTMLElement | null>; r
 async function revealTurn(id: string): Promise<HTMLElement | null> {
   return await historyRef.value?.reveal(id) ?? null;
 }
-defineExpose({ copyConversation, copyFinalSummary, revealTurn });
+
+async function revealMessage(reference: string): Promise<boolean> {
+  const found = projectTranscript.resolve(reference);
+  if (found === undefined) return false;
+  highlightMessageId.value = found.messageId;
+  if (highlightTimer !== undefined) clearTimeout(highlightTimer);
+  highlightTimer = setTimeout(() => {
+    highlightTimer = undefined;
+    highlightMessageId.value = undefined;
+  }, 2200);
+  if (transcriptList) await revealTurn(found.turnId);
+  await nextTick();
+  const rows = [...(chatRootRef.value?.querySelectorAll<HTMLElement>('[data-message-id], [data-turn-id]') ?? [])];
+  const row = rows.find((element) => element.dataset['messageId'] === found.messageId) ?? rows.find((element) => element.dataset['turnId'] === found.turnId);
+  row?.scrollIntoView?.({ block: 'center' });
+  return true;
+}
+onUnmounted(() => {
+  if (highlightTimer !== undefined) clearTimeout(highlightTimer);
+});
+defineExpose({ copyConversation, copyFinalSummary, revealTurn, revealMessage });
 
 function isAssistantRunEnd(index: number): boolean {
   const turn = props.turns[index];
@@ -1512,7 +1570,7 @@ function estimateTurnHeight(turn: ChatTurn): number {
   for (const block of visible) {
     if (block.kind === 'text' && block.text) height += Math.max(24, Math.ceil(block.text.length / 50) * 24);
     else if (block.kind === 'activity-run') height += (props.inspector || !activityRunFolding.value ? block.items.length : 1) * 28;
-    else if (block.kind === 'thinking' || block.kind === 'tool' || block.kind === 'notification' || block.kind === 'context') height += 28;
+    else if (block.kind === 'project' || block.kind === 'thinking' || block.kind === 'tool' || block.kind === 'notification' || block.kind === 'context') height += 28;
   }
   return height;
 }
@@ -1524,7 +1582,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 </script>
 
 <template>
-  <div class="chat" :class="{ 'chat-unwindowed': !windowHistory }" :data-first-kind="turns[0]?.role" ref="chatRootRef" tabindex="-1" @mouseup="onChatMouseup" @keyup="onChatKeyup" @pointerdown="onChatPointerdown" @contextmenu="onChatContextMenu">
+  <div class="chat" :class="{ 'chat-unwindowed': !windowHistory, 'chat--project': isProjectChat }" :data-first-kind="turns[0]?.role" ref="chatRootRef" tabindex="-1" @mouseup="onChatMouseup" @keyup="onChatKeyup" @pointerdown="onChatPointerdown" @contextmenu="onChatContextMenu">
     <BrowserReferenceDetails :state="browserDetails.state.value" @resolve="browserDetails.finish" />
     <div v-if="sessionLoadingVisible" :ref="transcriptAux('loading')" class="chat-loading">
       <Spinner size="sm" />
@@ -1565,14 +1623,20 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         :started-at="compaction?.startedAt"
         @cancel="void client.cancelScheduledCompaction()"
       />
-      <div class="chat-row" :data-row-kind="turn.role" :data-row-key="windowHistory ? undefined : turn.id">
+      <div
+        class="chat-row"
+        :class="{ 'chat-row--none': projectTranscript.isHidden(turn), 'chat-row--lines': projectTranscript.hasLines(turn) }"
+        :style="projectTranscript.gapStyle(turn, ti)"
+        :data-row-kind="turn.role"
+        :data-row-key="windowHistory ? undefined : turn.id"
+      >
       <SessionContextPrelude v-if="ti === 0 && !hasMoreMessages && contextPrelude" :snapshot="contextPrelude" />
       <div v-if="turn.contextBefore?.length" class="context-cues context-cues--before">
         <ContextCueRow v-for="cue in turn.contextBefore" :key="cue.id" :cue="cue" />
       </div>
       <template v-if="turn.role === 'user'">
         <div class="u-turn">
-          <div class="u-bub turn-anchor" :class="{ undoing: undoingTurnId === turn.id }" :data-turn-id="turn.id">
+          <div class="u-bub turn-anchor" :class="{ undoing: undoingTurnId === turn.id, 'is-marked': projectTranscript.receipts(turn).some((receipt) => receipt.messageId === highlightMessageId) }" :data-turn-id="turn.id">
             <MediaRail
               v-if="mediaAttachments(turn).length > 0"
               class="u-media-rail"
@@ -1645,6 +1709,10 @@ function streamingTailIndex(turn: ChatTurn): number | null {
                 <Icon class="u-text-toggle-car" name="chevron-down" size="sm" aria-hidden="true" />
               </button>
             </div>
+          </div>
+          <div v-for="receipt in projectTranscript.receipts(turn)" :key="receipt.messageId" class="u-forward" :data-message-id="receipt.messageId">
+            <i18n-t tag="span" keypath="projects.message.forwardedTo" scope="global"><template #name><button type="button" class="u-forward-name" :disabled="!projectChat.linked.value" @click="projectChat.openPeer(receipt.threadId, receipt.messageId)">{{ projectChat.titleOf(receipt.threadId) }}</button></template></i18n-t>
+            <span v-if="projectChat.queuedFor(receipt.messageId).length > 0" class="u-forward-queue">{{ t('projects.message.queued') }}<button type="button" class="u-forward-now" @click="projectChat.sendNow(receipt.messageId)">{{ t('projects.message.sendNow') }}</button></span>
           </div>
           <div v-if="turn.createdAt || canEditTurn(turn) || steerReceiptPhase(turn)" class="u-meta">
             <Tooltip v-if="steerReceiptPhase(turn)" :text="steerReceiptTooltip(turn)">
@@ -1745,13 +1813,14 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 
       <GoalNotice v-else-if="turn.role === 'goal'" :text="turn.text" :turn-id="turn.id" :created-at="turn.createdAt" />
 
-      <ProjectMessageStrip
-        v-else-if="turn.role === 'project_message'"
-        :text="turn.text"
-        :message="turn.projectMessage"
-        :turn-id="turn.id"
-        :created-at="turn.createdAt"
+      <ProjectMessageTurn
+        v-else-if="turn.role === 'project_message' && !projectTranscript.isMerged(turn)"
+        :turn="turn"
+        :group="projectTranscript.groupOf(turn)"
+        :brief="projectTranscript.isBrief(turn)"
+        :refs="projectTranscript.reportRefs.value"
       />
+      <template v-else-if="turn.role === 'project_message'" />
 
       <!-- Assistant turn → left-aligned, no name/role label. Everything before
            the final text block folds into a TurnFold row once the turn
@@ -1795,6 +1864,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             <ToolCall :data-block-key="renderBlockKey(blk, bi)" :tool="blk.tool" mobile :resolve-file-path="turnFilePathResolver(turn)" :resolve-image="turnImageResolver(turn)" @open-media="onOpenMedia" @detach="onDetach" />
             <ContextCueRow v-if="showDebugContext && blk.tool.note" :cue="toolNoteCue(blk.tool)!" />
           </template>
+          <ProjectLine v-else-if="blk.kind === 'project'" :data-block-key="renderBlockKey(blk, bi)" :tools="blk.tools" />
           <NotificationCard v-else-if="blk.kind === 'notification'" :data-block-key="renderBlockKey(blk, bi)" :items="blk.items" />
           <ContextCueRow v-else-if="blk.kind === 'context'" :data-block-key="renderBlockKey(blk, bi)" :cue="blk.cue" />
           <template v-if="debugModeEnabled && (blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool')"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>
@@ -1816,7 +1886,10 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           :cwd="props.cwd"
           :interactive="turnFilesInteractive"
         />
-        <div v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && turn.daemonTurnContinuation !== 'turn' && (props.turns[ti + 1]?.steered !== true || forkEntryAvailable(turn)) && (assistantRunHasOutput(ti) || forkEntryAvailable(turn)) && (assistantRunFinalText(ti).trim().length > 0 || turnTimeLabel(turn) || forkEntryAvailable(turn))" class="a-msg-ft" data-block-key="footer">
+        <div v-if="projectTranscript.sentRef(turn)" class="a-sent" :class="{ 'is-marked': highlightMessageId === projectTranscript.sentRef(turn) }" :data-message-id="projectTranscript.sentRef(turn)">
+          <i18n-t tag="span" keypath="projects.message.sentTo" scope="global"><template #name><button type="button" class="u-forward-name" :disabled="!projectChat.linked.value" @click="projectChat.openPeer('main', projectTranscript.sentRef(turn))">{{ t('projects.message.coordinator') }}</button></template></i18n-t>
+        </div>
+        <div v-if="!inspector && !projectTranscript.onlyLines(turn) && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && turn.daemonTurnContinuation !== 'turn' && (props.turns[ti + 1]?.steered !== true || forkEntryAvailable(turn)) && (assistantRunHasOutput(ti) || forkEntryAvailable(turn)) && (assistantRunFinalText(ti).trim().length > 0 || turnTimeLabel(turn) || forkEntryAvailable(turn))" class="a-msg-ft" data-block-key="footer">
           <div class="a-msg-meta">
             <Tooltip :text="t('filePreview.copy')">
             <button
@@ -1874,6 +1947,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       </div>
       </template>
     </component>
+    <slot name="after-turns" />
 
     <!-- Model-request failure (e.g. provider 429 after retry exhaustion): the
          turn died and nothing resumes it on its own — a persistent card, since
@@ -1933,8 +2007,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
     <!-- Inline queue — pending user messages shown after the running turn.
          The head row steers into the running turn; click to edit, × to
          remove, drag the grip to reorder. -->
-    <div v-if="queued.length > 0" :ref="transcriptAux('queue')" class="q-stack">
-      <div class="q-head">
+    <div v-if="queued.length > 0" :ref="transcriptAux('queue')" class="q-stack" :class="{ 'q-stack--project': isProjectChat }">
+      <div v-if="!isProjectChat" class="q-head">
         <span class="q-title">
           <Icon name="mail" size="sm" />
           {{ t('composer.queueLabel') }} · <b>{{ t('composer.queuePending', { n: queued.length }) }}</b>
@@ -1952,7 +2026,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         @dragover="onQueueDragOver(qi, $event)"
         @drop="onQueueDrop(qi, $event)"
       >
-        <Tooltip v-if="qi === 0 && !worktreeHoldsPrompts" :text="queueSteerLabel">
+        <Tooltip v-if="qi === 0 && !worktreeHoldsPrompts && !isProjectChat" :text="queueSteerLabel">
           <button
             type="button"
             class="q-send"
@@ -2037,11 +2111,14 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             size="xs"
             tone="danger"
             :label="t('composer.remove')"
-            @click.stop="void client.unqueue(item.id)"
+            @click.stop="removeQueued(item.id)"
           >
             <Icon name="close" size="sm" />
           </IconButton>
           </Tooltip>
+        </div>
+        <div v-if="isProjectChat" class="u-forward">
+          <span class="u-forward-queue">{{ t('projects.message.queued') }}<button v-if="!worktreeHoldsPrompts" type="button" class="u-forward-now" @click="sendQueuedNow(item.id)">{{ t('projects.message.sendNow') }}</button></span>
         </div>
       </div>
     </div>
@@ -3070,6 +3147,57 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   bottom: -5px;
 }
 
+.chat-row--none { display: none; }
+.chat-row--lines > .a-msg { width: 100%; max-width: 100%; }
+.a-msg :deep(.project-line) { margin-top: 10px; }
+.a-msg > :deep(.project-line:first-child),
+.a-msg > :deep(.block-list > .history-row:first-child > .project-line) { margin-top: 0; }
+.a-msg > :deep(.project-line + .project-line),
+.a-msg > :deep(.block-list > .history-row:has(> .project-line) + .history-row > .project-line) { margin-top: 2px; }
+.chat--project .a-msg { position: relative; }
+@media (hover: hover) {
+  .chat--project .chat-row:has(~ .chat-row) .a-msg-ft,
+  .chat--project :deep(.history-row:has(~ .history-row)) .a-msg-ft {
+    position: absolute;
+    z-index: 1;
+    top: 100%;
+    margin-top: -2px;
+    border-radius: var(--radius-sm);
+    background: var(--color-bg);
+    opacity: 0;
+  }
+  .chat--project .a-msg:is(:hover, :focus-within) .a-msg-ft { opacity: 1; }
+}
+.u-bub { transition: background-color .5s; }
+.u-bub.is-marked { background: var(--color-accent-soft); }
+.u-forward {
+  align-self: flex-end;
+  display: flex;
+  gap: 12px;
+  max-width: 78%;
+  margin-top: 5px;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: 20px;
+}
+.u-forward > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.u-forward-name, .u-forward-now { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
+.u-forward-name { color: var(--color-text); }
+.u-forward-name:disabled { cursor: default; }
+.u-forward-name:not(:disabled):hover { text-decoration: underline; text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
+.u-forward-queue { flex: none; display: inline-flex; gap: 10px; }
+.u-forward-now { display: none; color: var(--color-link); }
+.u-turn:is(:hover, :focus-within) .u-forward-now { display: inline; }
+.u-forward-now:hover { text-decoration: underline; text-underline-offset: 3px; }
+.u-forward-name:focus-visible, .u-forward-now:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; border-radius: var(--radius-xs); }
+.a-sent { width: fit-content; margin: 2px -8px 0; padding: 4px 8px; border-radius: var(--radius-md); color: var(--color-text-muted); font-size: var(--text-sm); line-height: 20px; transition: background-color .5s; }
+.a-sent.is-marked { background: var(--color-accent-soft); }
+.q-stack--project { gap: 14px; }
+.q-stack--project .q-turn { flex-direction: column; align-items: flex-end; gap: 0; }
+@media (hover: hover) {
+  .q-stack--project .q-grip { opacity: 0; }
+  .q-stack--project .q-bub:hover .q-grip { opacity: 1; }
+}
 </style>
 
 <style scoped src="./clamp-toggle.css"></style>

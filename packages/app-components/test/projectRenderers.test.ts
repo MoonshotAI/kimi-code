@@ -1,344 +1,338 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type Component } from 'vue';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
-import { modelsStore, projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
-import type { ToolCall } from '@moonshot-ai/app-core/client/types';
-import ProjectMessageStrip from '../src/chat/ProjectMessageStrip.vue';
-import ForwardMessageTool from '../src/chat/tool-calls/ForwardMessageTool.vue';
-import SendMessageTool from '../src/chat/tool-calls/SendMessageTool.vue';
-import TurnProgressTool from '../src/chat/tool-calls/TurnProgressTool.vue';
-import WrapUpTool from '../src/chat/tool-calls/WrapUpTool.vue';
-import ProjectThreadTool from '../src/chat/tool-calls/ProjectThreadTool.vue';
-import QuestionCard from '../src/chat/QuestionCard.vue';
+import { createApp, defineComponent, h, nextTick, ref, type Component } from 'vue';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const unqueue = vi.hoisted(() => vi.fn(async () => true));
 
 vi.mock('@moonshot-ai/app-markdown', () => ({
-  Markdown: {
-    props: ['text'],
-    template: '<div class="md-stub">{{ text }}</div>',
-  },
+  Markdown: { props: ['text'], template: '<div class="md">{{ text }}</div>' },
+  createHistoryImageCache: () => ({}),
+  HistoryImageCacheKey: Symbol('historyImageCache'),
 }));
 
-const mountedApps: Array<{ unmount: () => void; host: HTMLElement }> = [];
+vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    useKimiWebClient: () => ({
+      experimentalFlags: vue.ref({}),
+      activeSessionId: vue.ref('s1'),
+      resolveImageUrl: (src: string) => src,
+      skills: vue.ref([]),
+      notify: vi.fn(),
+      unqueue,
+    }),
+  };
+});
 
-function mountComponent(
-  component: Component,
-  props: Record<string, unknown>,
-  options?: { locale?: 'en' | 'zh'; onOpenThread?: (id: string) => void },
-): HTMLElement {
+import { ICONS } from '@moonshot-ai/app-ui/icons';
+import type { ChatTurn, ToolCall } from '@moonshot-ai/app-core/client/types';
+import { OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
+import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
+import { projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
+import { atlasProjectFixture, createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import ChatPane from '../src/chat/ChatPane.vue';
+import QuestionCard from '../src/chat/QuestionCard.vue';
+import RoleWriteTool from '../src/chat/tool-calls/RoleWriteTool.vue';
+import { EditProjectRoleKey } from '../src/chat/projectChatContext';
+import { previewText, projectMessageReportOf } from '../src/chat/projectMessageView';
+import { assistantRenderBlocks, splitAssistantFold } from '../src/chatTurnRendering';
+import { assistant, chatTurns, forward, incoming, manyReports, reported, send, TEXT, threadTurns, tool, TWELVE, user } from './fixtures/projectTurns';
+
+const mounted: (() => void)[] = [];
+const links: [string, string | undefined][] = [];
+const edited: string[] = [];
+
+function mount(component: Component, props: Record<string, unknown>, locale: 'en' | 'zh' = 'en') {
   const host = document.createElement('div');
-  document.body.appendChild(host);
-  const app = createApp({ render: () => h(component, props) });
-  app.use(createKimiI18n({ locale: options?.locale ?? 'en' }));
-  if (options?.onOpenThread) {
-    app.provide(OpenThreadLinkKey, () => options.onOpenThread);
-  }
+  document.body.append(host);
+  const instance = ref();
+  const app = createApp(defineComponent({ setup: () => () => h(component, { ref: instance, ...props }) }));
+  app.use(createKimiI18n({ locale }));
+  app.provide(OpenThreadLinkKey, () => (threadId: string, messageId?: string) => links.push([threadId, messageId]));
+  app.provide(EditProjectRoleKey, (roleId: string) => edited.push(roleId));
   app.mount(host);
-  mountedApps.push({ unmount: () => app.unmount(), host });
-  return host;
+  mounted.push(() => {
+    app.unmount();
+    host.remove();
+  });
+  return { host, instance };
 }
+
+const chat = (turns: ChatTurn[], props: Record<string, unknown> = {}) => mount(ChatPane, { turns, sessionId: 's1', ...props });
+const words = (element: Element | null | undefined): string => (element?.textContent ?? '').replaceAll(/\s+/g, ' ').trim();
+const lines = (host: HTMLElement): string[] => [...host.querySelectorAll('.pm-head, .act-line')].map(words);
+const clickText = (host: HTMLElement, text: string): void => {
+  [...host.querySelectorAll<HTMLElement>('button')].find((item) => words(item) === text || item.getAttribute('aria-label')?.startsWith(text))!.click();
+};
+
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} }));
+  initClientApi(createFakeKimiWebApi({}, { projects: true }));
+  links.length = 0;
+  edited.length = 0;
+  sessionsStore().activeSessionId = 's1';
+  projectsStore().setSessionThreads('s1', atlasProjectFixture().threads);
+});
 
 afterEach(() => {
-  while (mountedApps.length > 0) {
-    const entry = mountedApps.pop()!;
-    entry.unmount();
-    entry.host.remove();
-  }
+  while (mounted.length > 0) mounted.pop()!();
   projectsStore().resetProjects();
   sessionsStore().activeSessionId = null;
+  resetClientApi();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
-describe('Projects Beta renderers', () => {
-  it('renders incoming project_message as collapsible strip with clickable sender', async () => {
-    sessionsStore().activeSessionId = 's1';
-    projectsStore().setSessionThreads('s1', [
-      {
-        id: 'thread_fe',
-        title: 'Frontend UI',
-        brief: 'Build UI',
-        status: 'working',
-        createdAt: '2026-01-01T00:00:00.000Z',
-        updatedAt: '2026-01-01T00:00:00.000Z',
-      },
-    ]);
-    const opened: string[] = [];
-    const host = mountComponent(
-      ProjectMessageStrip,
-      {
-        text: '[Message from Frontend UI]\nDone building panels',
-        message: {
-          fromAgentId: 'thread_fe',
-          fromLabel: 'Frontend UI',
-          summary: 'Panels ready',
-          delivery: 'steer',
-        },
-      },
-      { locale: 'zh', onOpenThread: (id) => opened.push(id) },
-    );
-    await nextTick();
-
-    expect(host.textContent).toContain('来自 · Frontend UI');
-    expect(host.textContent).toContain('插话');
-    expect(host.textContent).toContain('Panels ready');
-    host.querySelector<HTMLButtonElement>('.pms-sender-link')?.click();
-    expect(opened).toEqual(['thread_fe']);
+describe('messages in the project chat', () => {
+  it('shows who wrote to whom, one line each', () => {
+    const { host } = chat(chatTurns());
+    const text = lines(host);
+    expect(text[0]).toBe('Started 3 threads');
+    expect(text[1]).toMatch(/^Fix checkout tests ?CI runs in UTC/);
+    expect(text[2]).toMatch(/^Fix checkout tests ?Gift cards have the same end date problem/);
+    expect(text[3]).toMatch(/^Faster library search ?finished/);
+    expect(text[4]).toMatch(/^Fix checkout tests ?with your message ?The mock is test\/mocks\/payment.ts/);
+    expect(text[5]).toMatch(/^12 threads ?Node 24 lands on Friday/);
+    expect(text[6]).toMatch(/^6 threads ?finished/);
+    expect([...host.querySelectorAll('.pm-dir')].map(words)).toEqual(['From', 'To', 'From', 'To', 'To', 'From']);
   });
 
-  it('renders SendMessage, TurnProgress, WrapUp, and ThreadCreate with display names', async () => {
-    sessionsStore().activeSessionId = 's1';
-    projectsStore().setSessionThreads('s1', [
-      {
-        id: 'thread_fe',
-        title: 'Frontend UI',
-        brief: 'Build UI',
-        status: 'working',
-        createdAt: '2026-01-01T00:00:00.000Z',
-        updatedAt: '2026-01-01T00:00:00.000Z',
-      },
-    ]);
-    modelsStore().models = [
-      {
-        id: 'kimi-k2.5',
-        provider: 'managed:kimi-code',
-        model: 'kimi-k2.5',
-        displayName: 'Kimi K2.5',
-        maxContextSize: 200000,
-        supportEfforts: ['low', 'medium', 'high'],
-      },
-    ];
-    const opened: string[] = [];
-
-    const sendTool: ToolCall = {
-      id: 'tc_1',
-      name: 'SendMessage',
-      arg: JSON.stringify({ to: 'thread_fe', summary: 'Check layout', message: 'Please align header', delivery: 'steer' }),
-      status: 'ok',
-    };
-    const sendHost = mountComponent(
-      SendMessageTool,
-      { tool: sendTool },
-      { locale: 'en', onOpenThread: (id) => opened.push(id) },
-    );
-    await nextTick();
-    expect(sendHost.textContent).toContain('Frontend UI');
-    expect(sendHost.textContent).toContain('Steer');
-    expect(sendHost.textContent).toContain('Check layout');
-    sendHost.querySelector<HTMLButtonElement>('.sm-target-link')?.click();
-    expect(opened).toEqual(['thread_fe']);
-
-    const progressTool: ToolCall = {
-      id: 'tc_2',
-      name: 'TurnProgress',
-      arg: JSON.stringify({
-        steps: [
-          { content: 'Read schema', status: 'completed' },
-          { content: 'Write routes', status: 'in_progress' },
-        ],
-      }),
-      status: 'running',
-    };
-    const progressHost = mountComponent(TurnProgressTool, { tool: progressTool }, { locale: 'en' });
-    await nextTick();
-    expect(progressHost.textContent).toContain('1/2 steps');
-    expect(progressHost.textContent).toContain('Write routes');
-
-    const wrapTool: ToolCall = {
-      id: 'tc_3',
-      name: 'WrapUp',
-      arg: JSON.stringify({ recap: 'Finished API routes', ask: 'Should we run migration?' }),
-      status: 'ok',
-    };
-    const wrapHost = mountComponent(WrapUpTool, { tool: wrapTool }, { locale: 'en' });
-    await nextTick();
-    expect(wrapHost.textContent).toContain('Finished API routes');
-    expect(wrapHost.textContent).toContain('Should we run migration?');
-
-    const createTool: ToolCall = {
-      id: 'tc_4',
-      name: 'ThreadCreate',
-      arg: JSON.stringify({ title: 'API Worker', brief: 'Build endpoints', model: 'kimi-k2.5', thinking: 'high' }),
-      resultText: JSON.stringify({ thread_id: 'thread_api', title: 'API Worker' }),
-      status: 'ok',
-    };
-    const createHost = mountComponent(
-      ProjectThreadTool,
-      { tool: createTool },
-      { locale: 'en', onOpenThread: (id) => opened.push(id) },
-    );
-    await nextTick();
-    expect(createHost.textContent).toContain('API Worker');
-    expect(createHost.textContent).toContain('Kimi K2.5');
-    expect(createHost.textContent).not.toContain('kimi-k2.5');
+  it('opens the other side at the same message', () => {
+    const { host } = chat(chatTurns());
+    host.querySelector<HTMLElement>('[data-message-id="m4"] .pm-name')!.click();
+    host.querySelector<HTMLElement>('[data-message-id="r1"] .pm-name')!.click();
+    host.querySelector<HTMLElement>('.u-forward-name')!.click();
+    clickText(host, 'Upgrade to Node 24');
+    expect(links).toEqual([['tests', 'm4'], ['search', 'report:search:0'], ['tests', 'f1'], ['node', 'brief']]);
   });
 
-  it('renders recommended badge and source thread badge on QuestionCard', async () => {
-    const host = mountComponent(
-      QuestionCard,
-      {
-        sourceThreadTitle: 'Database Schema',
-        question: {
-          questionId: 'q_1',
-          sessionId: 's1',
-          agentId: 'thread_db',
-          questions: [
-            {
-              id: 'db',
-              question: 'Choose migration strategy?',
-              options: [
-                { id: 'a', label: 'Online zero-downtime', recommended: true },
-                { id: 'b', label: 'Maintenance window' },
-              ],
-            },
-          ],
-        },
-      },
-      { locale: 'zh' },
-    );
-    await nextTick();
-
-    expect(host.textContent).toContain('来自线程 · Database Schema');
-    expect(host.textContent).toContain('推荐');
+  it('keeps the words you forwarded in your own bubble and the note apart from them', () => {
+    const { host } = chat([user(`@Fix checkout tests ${TEXT.forward}`), assistant([forward('f1', 'tests', TEXT.mock)])]);
+    const bubble = host.querySelector('.u-turn')!;
+    expect(words(bubble)).toContain(TEXT.forward);
+    expect(words(bubble)).toContain('Forwarded to Fix checkout tests');
+    expect(words(bubble)).not.toContain('The mock is');
+    expect(words(host.querySelector('.pm-state'))).toBe('with your message');
   });
 
-  it('renders ForwardMessageTool and forwarded/pending ProjectMessageStrip variants distinctly', async () => {
-    sessionsStore().activeSessionId = 's1';
-    projectsStore().setSessionThreads('s1', [
-      {
-        id: 'thread_api',
-        title: 'API Worker',
-        brief: 'Build API',
-        status: 'working',
-        createdAt: '2026-01-01T00:00:00.000Z',
-        updatedAt: '2026-01-01T00:00:00.000Z',
-      },
+  it('adds nothing to the chat when a message is forwarded without a note', () => {
+    const { host } = chat([user('Hi'), assistant([forward('f1', 'tests')]), user('Next')]);
+    expect(host.querySelector('.pm')).toBeNull();
+    expect(host.querySelectorAll('.chat-row--none')).toHaveLength(1);
+  });
+
+  it('lists the receivers of one message to many, with what is still queued', async () => {
+    projectsStore().setSessionPendingMessages('s1', ['node', 'queue'].map((to) => ({
+      id: 'g12', from: 'main', fromLabel: 'Coordinator', to, targetLabel: to, summary: '', content: TEXT.friday, delivery: 'turn' as const, createdAt: '2026-12-24T10:52:00.000Z',
+    })));
+    const { host } = chat([assistant([send('g12', TWELVE, TEXT.friday)])]);
+    expect(words(host.querySelector('.pm-head'))).toContain('2 queued');
+    host.querySelector<HTMLElement>('.pm-toggle')!.click();
+    await nextTick();
+    expect(host.querySelectorAll('.pm-names .pm-name')).toHaveLength(12);
+    expect([...host.querySelectorAll('.pm-names .pm-queue')].filter((item) => words(item) === 'Queued')).toHaveLength(2);
+  });
+
+  it('sends a queued message now', () => {
+    const sendNow = vi.spyOn(projectsStore(), 'sendPendingNow').mockResolvedValue(undefined);
+    projectsStore().setSessionPendingMessages('s1', [{
+      id: 'm4', from: 'main', fromLabel: 'Coordinator', to: 'tests', targetLabel: 'tests', summary: '', content: TEXT.gift, delivery: 'turn', createdAt: '2026-12-24T10:12:00.000Z',
+    }]);
+    const { host } = chat([assistant([send('m4', 'tests', TEXT.gift)])]);
+    clickText(host, 'Send now');
+    expect(sendNow).toHaveBeenCalledWith('s1', 'm4');
+  });
+
+  it('folds three or more reports into one line, and opens the one asked for', async () => {
+    const { host, instance } = chat([user('Go'), ...manyReports()]);
+    expect(host.querySelectorAll('.pm')).toHaveLength(1);
+    expect(host.querySelector('.md')).toBeNull();
+    expect(await instance.value.revealMessage('report:i2:0')).toBe(true);
+    await nextTick();
+    expect(host.querySelectorAll('.pm-sub')).toHaveLength(6);
+    expect(words(host.querySelector('.pm-sub.is-marked'))).toContain('Reminders were sent once per device.');
+    expect(chat(manyReports().slice(0, 2)).host.querySelectorAll('.pm.is-report')).toHaveLength(2);
+  });
+
+  it('shows a report open and cut, and the rest on demand', async () => {
+    const { host } = chat([reported('r1', 'search', 'Faster library search', TEXT.search)]);
+    expect(host.querySelector('.pm-report-body.is-cut')).not.toBeNull();
+    expect(words(host.querySelector('.md'))).not.toContain('finished its turn');
+    await nextTick();
+    clickText(host, 'Show more');
+    await nextTick();
+    expect(host.querySelector('.pm-report-body.is-cut')).toBeNull();
+    expect(host.textContent).toContain('Show less');
+  });
+
+  it('shows a stop and a failure as one line with the reason inside', async () => {
+    const { host } = chat([
+      reported('a', 'tests', 'Fix checkout tests', '', { outcome: 'stopped', status: 'stopped', stepIndex: 3, stepCount: 5, branch: 'checkout-tests' }),
+      reported('b', 'node', 'Upgrade to Node 24', '', { outcome: 'failed', status: 'failed', reason: 'The test database didn’t start after three tries.' }),
     ]);
-    const opened: string[] = [];
-
-    const forwardCall: ToolCall = {
-      id: 'tc_fwd',
-      name: 'ForwardMessage',
-      arg: JSON.stringify({
-        to: 'thread_api',
-        note: 'Focus on pagination params',
-        delivery: 'queue',
-      }),
-      resultText: JSON.stringify({
-        forwarded: true,
-        summary: 'Forwarded user message: Add cursor pagination to /api/v1/items',
-      }),
-      status: 'ok',
-    };
-    const forwardHost = mountComponent(
-      ForwardMessageTool,
-      { tool: forwardCall },
-      { locale: 'zh', onOpenThread: (id) => opened.push(id) },
-    );
+    expect(lines(host)).toEqual(['Fix checkout tests stopped', 'Upgrade to Node 24 couldn’t finish']);
+    for (const toggle of host.querySelectorAll<HTMLElement>('.act-toggle')) toggle.click();
     await nextTick();
-    expect(forwardHost.textContent).toContain('原样转发');
-    expect(forwardHost.textContent).toContain('API Worker');
-    expect(forwardHost.textContent).toContain('Focus on pagination params');
-    forwardHost.querySelector<HTMLButtonElement>('.fm-target-link')?.click();
-    expect(opened).toEqual(['thread_api']);
+    expect([...host.querySelectorAll('.act-body')].map(words)).toEqual([
+      'You stopped it at step 3 of 5. Its changes are on checkout-tests.',
+      'The test database didn’t start after three tries.',
+    ]);
+  });
 
-    const stripHost = mountComponent(
-      ProjectMessageStrip,
-      {
-        text: '[Forwarded user message from Coordinator]\n[Coordinator note: Focus on pagination params]\nAdd cursor pagination to /api/v1/items',
-        message: {
-          fromAgentId: 'main',
-          fromLabel: 'Coordinator',
-          summary: 'Add cursor pagination',
-          delivery: 'queue',
-          forwarded: true,
-          note: 'Focus on pagination params',
-          pending: true,
-        },
-      },
-      { locale: 'zh' },
-    );
-    await nextTick();
-    expect(stripHost.querySelector('.pms-strip.pms-strip--forwarded.pms-strip--pending')).not.toBeNull();
-    expect(stripHost.textContent).toContain('原样转发');
-    expect(stripHost.textContent).toContain('待处理');
-    expect(stripHost.textContent).toContain('Focus on pagination params');
+  it('reads reports of older conversations that carry only the headline', () => {
+    const old = incoming('x', 'Thread "A \\"b\\"" (t1) finished its turn (status: done).\n\nAll good.', { fromAgentId: 't1' });
+    expect(projectMessageReportOf(old)).toEqual({ report: { status: 'done', outcome: 'completed' }, body: 'All good.' });
+    expect(projectMessageReportOf(incoming('y', 'Hello', { fromAgentId: 't1' }))).toBeUndefined();
+  });
+
+  it('is Chinese when the app is', () => {
+    const { host } = mount(ChatPane, { turns: chatTurns(), sessionId: 's1' }, 'zh');
+    expect([...host.querySelectorAll('.pm-dir')].map(words).slice(0, 2)).toEqual(['来自', '发给']);
+    expect(lines(host)[0]).toBe('已启动 3 个线程');
   });
 });
 
-const AGENT_CORE_THREAD_REPORT_HEADLINES = {
-  working: 'Thread "Frontend UI" (thread_fe) finished its turn (status: working).',
-  waiting_on_you: 'Thread "Frontend UI" (thread_fe) finished its turn (status: waiting_on_you).',
-  idle: 'Thread "Frontend UI" (thread_fe) finished its turn (status: idle).',
-  done: 'Thread "Frontend UI" (thread_fe) finished its turn (status: done).',
-} as const;
+describe('the same messages in the thread', () => {
+  const thread = (turns = threadTurns(), props: Record<string, unknown> = {}) => chat(turns, { threadId: 'tests', ...props });
 
-function threadReportProps(headline: string, fromAgentId = 'thread_fe'): Record<string, unknown> {
-  return {
-    text: `[Message from Frontend UI — Panels ready]\n\n${headline}\n\nPanels ready and tested.`,
-    message: { fromAgentId, fromLabel: 'Frontend UI', summary: 'Panels ready', delivery: 'turn' },
-  };
-}
-
-describe('Projects Beta thread auto-report', () => {
-  const zhStatus = { working: '进行中', waiting_on_you: '等待你处理', idle: '空闲', done: '已完成' } as const;
-  const enStatus = { working: 'Working', waiting_on_you: 'Waiting on you', idle: 'Idle', done: 'Done' } as const;
-
-  for (const status of Object.keys(AGENT_CORE_THREAD_REPORT_HEADLINES) as Array<keyof typeof AGENT_CORE_THREAD_REPORT_HEADLINES>) {
-    it(`shows the ${status} report in Chinese and English`, async () => {
-      const zhHost = mountComponent(ProjectMessageStrip, threadReportProps(AGENT_CORE_THREAD_REPORT_HEADLINES[status]), {
-        locale: 'zh',
-      });
-      const enHost = mountComponent(ProjectMessageStrip, threadReportProps(AGENT_CORE_THREAD_REPORT_HEADLINES[status]), {
-        locale: 'en',
-      });
-      await nextTick();
-
-      expect(zhHost.querySelector('.pms-report')?.textContent).toBe(
-        `线程「Frontend UI」（thread_fe）已结束本轮（状态：${zhStatus[status]}）。`,
-      );
-      expect(zhHost.textContent).not.toContain('finished its turn');
-      expect(zhHost.querySelector('.md-stub')?.textContent).toBe('Panels ready and tested.');
-      expect(enHost.querySelector('.pms-report')?.textContent).toBe(
-        `Thread "Frontend UI" (thread_fe) finished its turn (status: ${enStatus[status]}).`,
-      );
-    });
-  }
-
-  it('updates a report already on screen when the language changes', async () => {
-    const host = document.createElement('div');
-    document.body.appendChild(host);
-    const i18n = createKimiI18n({ locale: 'en' });
-    const app = createApp({ render: () => h(ProjectMessageStrip, threadReportProps(AGENT_CORE_THREAD_REPORT_HEADLINES.idle)) });
-    app.use(i18n);
-    app.mount(host);
-    mountedApps.push({ unmount: () => app.unmount(), host });
-    await nextTick();
-    expect(host.querySelector('.pms-report')?.textContent).toContain('finished its turn (status: Idle)');
-
-    (i18n.global.locale as unknown as { value: string }).value = 'zh';
-    await nextTick();
-    expect(host.querySelector('.pms-report')?.textContent).toBe('线程「Frontend UI」（thread_fe）已结束本轮（状态：空闲）。');
+  it('opens the brief, keeps the rest closed, and shows your forwarded words as yours', () => {
+    const { host } = thread();
+    const heads = lines(host);
+    expect(heads[0]).toMatch(/^Coordinator/);
+    expect(words(host.querySelector('.pm.is-open .pm-body'))).toBe(TEXT.brief);
+    expect(words(host.querySelector('.pm-label'))).toBe('Forwarded from the project chat');
+    expect(words(host.querySelector('.pm-bubble'))).toBe(`@Fix checkout tests ${TEXT.forward}`);
+    expect(words(host.querySelector('.pm-bubble b'))).toBe('@Fix checkout tests');
+    expect(words(host.querySelector('.project-message-note .pm-state'))).toBe('with your message');
+    expect(words(host.querySelector('.pm-bubble'))).not.toContain('The mock is');
   });
 
-  it('shows unrecognised or mismatched text unchanged', async () => {
-    const unknownStatus = mountComponent(
-      ProjectMessageStrip,
-      threadReportProps('Thread "Frontend UI" (thread_fe) finished its turn (status: paused).'),
-      { locale: 'zh' },
-    );
-    const otherThread = mountComponent(
-      ProjectMessageStrip,
-      threadReportProps(AGENT_CORE_THREAD_REPORT_HEADLINES.idle, 'thread_other'),
-      { locale: 'zh' },
-    );
-    const plain = mountComponent(ProjectMessageStrip, threadReportProps('Thread "Frontend UI" is still running.'), {
-      locale: 'zh',
-    });
-    await nextTick();
+  it('says which answer went to the coordinator, except when the thread wrote itself', () => {
+    const { host } = thread();
+    const sent = [...host.querySelectorAll('.a-sent')];
+    expect(sent.map(words)).toEqual(['Sent to Coordinator']);
+    expect(words(sent[0]!.closest('.a-msg'))).toContain('Gift cards now end at midnight');
+    sent[0]!.querySelector('button')!.click();
+    expect(links).toEqual([['main', 'report:tests:0']]);
+  });
 
-    for (const host of [unknownStatus, otherThread, plain]) {
-      expect(host.querySelector('.pms-report')).toBeNull();
-      expect(host.querySelector('.md-stub')?.textContent).toContain('Thread "Frontend UI"');
-    }
+  it('scrolls to a message and marks it for a moment', async () => {
+    vi.useFakeTimers();
+    const { host, instance } = thread();
+    const found = instance.value.revealMessage('m4');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(await found).toBe(true);
+    const row = host.querySelector('[data-message-id="m4"]')!;
+    expect(row.className).toContain('is-marked');
+    expect(row.className).toContain('is-open');
+    await vi.advanceTimersByTimeAsync(2300);
+    expect(row.className).not.toContain('is-marked');
+    expect(await instance.value.revealMessage('nowhere')).toBe(false);
+  });
+
+  it('gives every queued message its own Send now, and removes it from the thread', () => {
+    const sendNow = vi.spyOn(projectsStore(), 'sendQueuedNow').mockResolvedValue(undefined);
+    const remove = vi.spyOn(projectsStore(), 'removeQueuedThreadPrompt').mockResolvedValue(undefined);
+    const { host } = thread(threadTurns(), { queued: [{ id: 'q1', text: 'One' }, { id: 'q2', text: 'Two' }] });
+    const buttons = [...host.querySelectorAll<HTMLElement>('.q-stack .u-forward-now')];
+    expect(buttons).toHaveLength(2);
+    buttons[1]!.click();
+    host.querySelector<HTMLElement>('.q-rm')!.click();
+    expect(sendNow).toHaveBeenCalledWith('s1', 'tests', 'q2');
+    expect(remove).toHaveBeenCalledWith('s1', 'tests', 'q1');
+    expect(unqueue).not.toHaveBeenCalled();
+  });
+});
+
+describe('ordinary sessions', () => {
+  it('keep their queue: only the first message can be sent ahead', () => {
+    const { host } = chat([user('Hi')], { queued: [{ id: 'q1', text: 'One' }, { id: 'q2', text: 'Two' }] });
+    expect(host.querySelector('.q-head')).not.toBeNull();
+    expect(host.querySelectorAll('.q-send')).toHaveLength(1);
+    expect(host.querySelector('.u-forward-now')).toBeNull();
+    host.querySelector<HTMLElement>('.q-rm')!.click();
+    expect(unqueue).toHaveBeenCalledWith('q1');
+  });
+
+  it('keep folding their tools as before', () => {
+    const turn = assistant(['Looking.', tool('Bash', { command: 'ls' }), tool('Write', { path: '/work/outputs/a.md', content: 'x' }), 'Done.']);
+    const fold = splitAssistantFold(turn);
+    expect(fold.folded.map((block) => block.kind)).toEqual(['text', 'activity-run']);
+    expect(fold.visible.map((block) => block.kind)).toEqual(['text']);
+  });
+});
+
+describe('what the coordinator did', () => {
+  const kinds = (parts: (string | ToolCall)[]) => assistantRenderBlocks(assistant(parts)).map((block) => block.kind);
+
+  it('never hides messages and starts behind the fold', () => {
+    const fold = splitAssistantFold(assistant(['First.', tool('Bash', { command: 'ls' }), send('m', 'tests', 'Hi'), 'Last.']));
+    expect(fold.folded.map((block) => block.kind)).toEqual(['text', 'tool']);
+    expect(fold.visible.map((block) => block.kind)).toEqual(['project', 'text']);
+  });
+
+  it('folds starts that follow each other, and shows a failed call as an ordinary tool', () => {
+    const start = (title: string, status: ToolCall['status'] = 'ok') => tool('ThreadCreate', { title, brief: 'b' }, { thread_id: title }, { status });
+    expect(kinds([start('a'), start('b'), 'Text', start('c')])).toEqual(['project', 'text', 'project']);
+    expect(kinds([start('a', 'error')])).toEqual(['tool']);
+  });
+
+  it('shows a recap only when the turn has no text of its own', () => {
+    const recap = tool('WrapUp', { recap: 'All done.' });
+    expect(kinds(['The answer.', recap])).toEqual(['text']);
+    expect(kinds([recap])).toEqual(['project']);
+  });
+
+  it('names a file made for the project', () => {
+    const { host } = chat([assistant([tool('Write', { path: '/home/projects/atlas/outputs/plan.md', content: '# Plan\n\nUploads return at once.' })])]);
+    expect(lines(host)).toEqual(['Made plan.md']);
+  });
+
+  it('shows a changed role with the text before and after, and leads to editing it', async () => {
+    const call = tool('RoleWrite', { role: 'writer' }, {
+      role_id: 'writer',
+      name: 'Writer',
+      created: false,
+      changes: [{ field: 'prompt', before: 'One idea in each sentence.', after: 'One idea in each sentence. Leave out words like simply and just.' }],
+    });
+    const { host } = mount(RoleWriteTool, { tool: call });
+    expect(lines(host)).toEqual(['Changed the role Writer']);
+    host.querySelector<HTMLElement>('.act-toggle')!.click();
+    await nextTick();
+    expect([...host.querySelectorAll('.role-change p, .role-change-grid > *')].map(words)).toEqual([
+      'Instructions', 'Before', 'One idea in each sentence.', 'After', 'One idea in each sentence. Leave out words like simply and just.',
+    ]);
+    expect(words(host.querySelector('b'))).toBe('Leave out words like simply and just.');
+    clickText(host, 'Edit');
+    expect(edited).toEqual(['writer']);
+  });
+});
+
+describe('helpers', () => {
+  it('reduces Markdown to one plain line', () => {
+    expect(previewText('**Bold** and `code` in [a link](https://x.y).\nSecond line\n\nNext paragraph')).toBe('Bold and code in a link. Second line');
+    expect(previewText('## 标题\n\n正文')).toBe('标题');
+  });
+
+  it('uses only icons the app has', async () => {
+    const files = import.meta.glob(['../src/projects/Thread*.vue', '../src/projects/Project*.vue', '../src/projects/thread*.ts', '../src/chat/{ActivityLine,ProjectMessage,QuestionStrip,ThreadQuestion}.vue', '../src/chat/tool-calls/ProjectThreadTool.vue'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    const names = Object.values(files).flatMap((source) => [...source.matchAll(/(?:<Icon [^>]*?\bname="|\bicon: ')([a-z-]+)["']/g)].map((match) => match[1]!));
+    expect(names.length).toBeGreaterThan(20);
+    expect(names.filter((name) => !(name in ICONS))).toEqual([]);
+  });
+
+  it('marks a recommended option on the question card', () => {
+    const { host } = mount(QuestionCard, {
+      question: { questionId: 'q', sessionId: 's1', questions: [{ id: 'i', question: 'Which?', options: [{ id: 'a', label: 'A', recommended: true }, { id: 'b', label: 'B' }] }] },
+    });
+    expect(host.querySelectorAll('.qopt-recommended')).toHaveLength(1);
   });
 });

@@ -1,4 +1,7 @@
 export default {
+  projectOpenFailed: "Couldn't open the project",
+  projectRenameFailed: "Couldn't rename the project",
+  projectArchiveFailed: "Couldn't archive the project",
   sessionsHeader: 'sessions',
   workspaces: 'Projects',
   viewSwitcher: 'List options',

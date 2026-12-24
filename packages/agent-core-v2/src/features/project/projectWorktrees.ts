@@ -177,6 +177,13 @@ export interface ProjectWorktreeRemoval {
   readonly error?: string;
 }
 
+export interface ProjectWorktreeForgotten {
+  readonly worktreeId: string;
+  readonly forgotten: boolean;
+  readonly path?: string;
+  readonly error?: string;
+}
+
 export interface ProjectMergePreview {
   readonly targetBranch: string;
   readonly mainFolderDirtyFiles: readonly string[];
@@ -244,6 +251,7 @@ export interface IProjectWorktreeService {
     worktreeIds: readonly string[],
     opts: { readonly allow: WorktreeRemovalAllowance; readonly saveCopies?: boolean },
   ): Promise<readonly ProjectWorktreeRemoval[]>;
+  forget(projectId: string, worktreeIds: readonly string[]): Promise<readonly ProjectWorktreeForgotten[]>;
   leaveOnBranch(projectId: string, worktreeIds: readonly string[]): Promise<void>;
   mergePreview(projectId: string, threadIds?: readonly string[]): Promise<ProjectMergePreview>;
   merge(projectId: string, threadIds: readonly string[]): Promise<readonly ProjectMergeResult[]>;

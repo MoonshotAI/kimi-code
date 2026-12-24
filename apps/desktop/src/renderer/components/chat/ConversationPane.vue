@@ -47,7 +47,7 @@ import { sessionObservationOptions, toast, turnFileChangesFetcher } from '@moons
 import { track } from '../../lib/track';
 import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useMainTranscript, useWorkspaceTrust, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { sessionRuntimeStore, sessionsStore } from '@moonshot-ai/app-client/stores';
+import { approvalsStore, sessionRuntimeStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import { useAppDialogs } from '@moonshot-ai/app-client/composables';
 import { restoreSendDraftAtOrigin, seedEntriesForTurnAttachments, type SelectionActionPayload } from '@moonshot-ai/app-client/lib';
 import type { PanelTab } from '@moonshot-ai/app-client/composables';
@@ -62,6 +62,10 @@ import type {
 } from '@moonshot-ai/app-components';
 import type { SlashCommand } from '@moonshot-ai/app-core/lib';
 import { feedbackTurnTarget } from '../../composables/useDesktopFeedback';
+import ProjectChatHeader from '../projects/ProjectChatHeader.vue';
+import ProjectDock from '../projects/ProjectDock.vue';
+import ProjectStartActions from '../projects/ProjectStartActions.vue';
+import { ProjectShellKey } from '../projects/useProjectShell';
 import TurnFeedbackActions from '../feedback/TurnFeedbackActions.vue';
 import TurnFeedbackStatus from '../feedback/TurnFeedbackStatus.vue';
 
@@ -84,6 +88,7 @@ const props = defineProps<{
   mainView?: MainView;
   panelTabs?: PanelTab[];
   availableTabs?: PanelLauncherItem[];
+  covered?: boolean;
 }>();
 
 const feedbackCommands: readonly SlashCommand[] = [{ name: '/feedback', desc: 'feedback.send', noArgs: true }];
@@ -127,6 +132,8 @@ const screenshotProps = computed(() => ({
   onConfigureScreenshotShortcut: configureScreenshotShortcut,
 }));
 
+const projectShell = inject(ProjectShellKey, null);
+const isProjectSession = computed(() => projectShell?.projectId.value !== undefined);
 const client = useKimiWebClient();
 const { respondQuestion, respondApproval } = useApprovalActions();
 const { anyOverlayOpen } = useAppDialogs();
@@ -198,7 +205,7 @@ const showTrustDialog = computed(
 
 const sessionInfoSessionId = computed(() => props.sessionId ?? '');
 const sessionInfoEligible = computed(() =>
-  !props.mobile && (props.mainView ?? 'chat') === 'chat' && !isEmptyDraft.value,
+  !props.mobile && (props.mainView ?? 'chat') === 'chat' && !isEmptyDraft.value && !isProjectSession.value,
 );
 const conversationWidth = computed(() => props.conversationWidth ?? 0);
 const activeSessionId = computed(() => props.sessionId);
@@ -512,7 +519,9 @@ const sessionInfoAnimated = useSessionInfoMotion({
 });
 
 const pendingQuestion = computed<UIQuestion | undefined>(() =>
-  questions.value.length > 0 ? questions.value[0] : undefined,
+  isProjectSession.value
+    ? questions.value.find((question) => question.agentId === undefined || question.agentId === 'main')
+    : questions.value[0],
 );
 
 const questionBusyKind = computed<'answer' | 'dismiss' | undefined>(() => {
@@ -521,9 +530,15 @@ const questionBusyKind = computed<'answer' | 'dismiss' | undefined>(() => {
   return props.pendingQuestionActions?.[q.questionId];
 });
 
-const pendingApproval = computed(() =>
-  approvals.value.length > 0 ? approvals.value[0] : undefined,
-);
+const pendingApproval = computed(() => {
+  if (!isProjectSession.value) return approvals.value[0];
+  const own = new Set(
+    (approvalsStore().approvalsBySession[props.sessionId ?? ''] ?? [])
+      .filter((request) => request.agentId === undefined || request.agentId === 'main')
+      .map((request) => request.approvalId),
+  );
+  return approvals.value.find((approval) => own.has(approval.approvalId));
+});
 
 const approvalBusy = computed<boolean>(() => {
   const a = pendingApproval.value;
@@ -790,10 +805,6 @@ function handleResumeTurn(): void {
   emit('continue');
 }
 
-const isProjectSession = computed(() =>
-  Boolean(props.sessionId && sessionsStore().sessions.find((s) => s.id === props.sessionId)?.projectId),
-);
-
 function handleForkTurn(payload: { turnIndex: number }): void {
   if (!props.sessionId || isProjectSession.value) return;
   void client.forkSession(props.sessionId, payload.turnIndex);
@@ -843,8 +854,22 @@ async function selectAllRegion(target: EventTarget | null): Promise<void> {
   if (chat) selectContentsOf(chat);
 }
 
+function projectThreadViewFor(event: KeyboardEvent): Element | null {
+  if (!isProjectSession.value) return null;
+  const inside = event.target instanceof Element ? event.target.closest('[data-thread-view]') : null;
+  return inside ?? (props.covered === true ? document.querySelector('.project-left [data-thread-view], .project-left') : null);
+}
+
 function onKeyDown(event: KeyboardEvent): void {
   if (event.target instanceof Element && event.target.closest('.terminal-host') !== null) {
+    return;
+  }
+  const threadView = projectThreadViewFor(event);
+  if (threadView !== null) {
+    if (isSelectAllKeyEvent(event) && !anyOverlayOpen.value && !isEditableTarget(event.target)) {
+      event.preventDefault();
+      selectContentsOf(threadView);
+    }
     return;
   }
   onTranscriptKeyDown(event);
@@ -904,7 +929,7 @@ function fillComposerDraft(value: string, mode: 'replace' | 'append' = 'replace'
 
 useComposerAutoFocus({
   sessionId: () => props.sessionId,
-  mobile: () => props.mobile === true,
+  mobile: () => props.mobile === true || props.covered === true,
   starting: () => starting.value,
   dockedComposer: dockedComposerRef,
   emptyComposer: emptyComposerRef,
@@ -918,13 +943,18 @@ const showEmptyToggles = computed(
   () => !props.mobile && turns.value.length === 0 && !sessionLoading.value,
 );
 
-defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
+function revealMessage(messageId: string): void {
+  void nextTick(() => (chatPaneRef.value as { revealMessage?: (id: string) => void } | null)?.revealMessage?.(messageId));
+}
+
+defineExpose({ revealMessage, loadComposerForEdit, fillComposerDraft, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
 </script>
 
 <template>
-  <section class="con" :class="{ mobile }">
+  <section class="con" :class="{ mobile, 'is-project': isProjectSession }">
+    <ProjectChatHeader v-if="!mobile && isProjectSession" />
     <ChatHeader
-      v-if="!mobile && !(turns.length === 0 && !sessionLoading)"
+      v-else-if="!mobile && !(turns.length === 0 && !sessionLoading)"
       :session-info-enabled="sessionInfoVisible"
       :debug-context-enabled="debugModeEnabled && Boolean(sessionId)"
       :debug-context-active="showDebugContext"
@@ -1134,6 +1164,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
               @reorder-queue="handleReorderQueue"
               @steer-queued="emit('steerQueued', $event)"
             >
+              <template v-if="isProjectSession" #after-turns><ProjectStartActions /></template>
               <template v-if="supportsReplyFeedback" #assistant-reply-actions="{ turn }">
                 <TurnFeedbackActions :target="feedbackTurnTarget(sessionId, turn)" />
               </template>
@@ -1185,6 +1216,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
       >
         <template #notice>
           <HostNotice class="dock-host-notice" :host-id="activeHostId" />
+          <ProjectDock v-if="isProjectSession" />
         </template>
       </ChatDock>
       <JumpToBottomPill
@@ -1300,6 +1332,10 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
   height: 100%;
   position: relative;
   container-type: inline-size;
+}
+
+.con.is-project {
+  --transcript-gutter: 0px;
 }
 
 .empty-drag {

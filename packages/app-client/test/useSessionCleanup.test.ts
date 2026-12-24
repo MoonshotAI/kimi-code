@@ -6,6 +6,7 @@ import { useInteractionNotifications } from '../src/composables/useInteractionNo
 import { useSessionCleanup } from '../src/composables/useSessionCleanup';
 import { approvalsStore } from '../src/stores/approvals';
 import { modeStore } from '../src/stores/mode';
+import { projectsStore } from '../src/stores/projects';
 import { promptStore } from '../src/stores/prompt';
 import { sessionsStore } from '../src/stores/sessions';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
@@ -35,6 +36,8 @@ describe('useSessionCleanup', () => {
     promptStore().setInFlight('s1', true);
     modeStore().planModeBySession['s1'] = true;
     markInteractionNotified('s1', 'a-s1');
+    projectsStore().setSessionThreads('s1', []);
+    projectsStore().setSessionThreads('s2', []);
     const { forgetSession } = useSessionCleanup();
 
     forgetSession('s1');
@@ -45,5 +48,6 @@ describe('useSessionCleanup', () => {
     expect(promptStore().inFlightBySession['s1']).toBeUndefined();
     expect(modeStore().planModeBySession['s1']).toBeUndefined();
     expect(markInteractionNotified('s1', 'a-s1')).toBe(true);
+    expect(Object.keys(projectsStore().threadsBySession)).toEqual(['s2']);
   });
 });

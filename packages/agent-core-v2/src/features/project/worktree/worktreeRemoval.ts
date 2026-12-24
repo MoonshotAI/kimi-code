@@ -111,7 +111,7 @@ export async function finishRemoval(host: WorktreeHost, projectId: string, claim
   }
 }
 
-const IN_USE = 'This worktree is in use.';
+export const IN_USE = 'This worktree is in use.';
 
 export function refusalOf(
   record: ProjectWorktreeRecord,

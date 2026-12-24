@@ -72,21 +72,24 @@ withDefaults(
     collapsed?: boolean;
     dragging?: boolean;
     moving?: boolean;
-    projectsActive?: boolean;
   }>(),
   {
     colWidth: 220,
     collapsed: false,
     dragging: false,
     moving: false,
-    projectsActive: false,
   },
 );
 
 const emit = defineEmits<{
   select: [selection: { sessionId: string; source: SessionCreatedSource }];
   create: [];
-  openProjects: [];
+  openProject: [projectId: string];
+  newProject: [];
+  projectSettings: [projectId: string];
+  renameProject: [projectId: string, name: string];
+  archiveProject: [projectId: string];
+  deleteProject: [projectId: string];
   createInWorkspace: [workspaceId: string];
   addWorkspace: [];
   editWorkspace: [workspace: WorkspaceView];
@@ -475,15 +478,6 @@ function onLogoClick(): void {
           <span class="search-input">{{ t('sidebar.search') }}</span>
           <Kbd :keys="sessionSearchKeys" />
         </button>
-        <button
-          class="sidebar-projects-btn"
-          :class="{ active: projectsActive }"
-          type="button"
-          @click="emit('openProjects')"
-        >
-          <Icon class="search-icon" name="folder-tree" />
-          <span class="search-input">{{ t('projects.navTitle') }}</span>
-        </button>
         <div
           v-for="page in pluginPages"
           :key="page.key"
@@ -556,6 +550,12 @@ function onLogoClick(): void {
         @edit-workspace="emit('editWorkspace', $event)"
         @generate-title="(id, done) => emit('generateTitle', id, done)"
         @delete-workspace="(id) => emit('deleteWorkspace', id)"
+        @open-project="(id) => { closePluginPage({ syncUrl: false }); emit('openProject', id); }"
+        @new-project="emit('newProject')"
+        @project-settings="emit('projectSettings', $event)"
+        @rename-project="(id, name) => emit('renameProject', id, name)"
+        @archive-project="emit('archiveProject', $event)"
+        @delete-project="emit('deleteProject', $event)"
       />
 
       <!-- Footer: account area (user menu) pinned under the session list, with
@@ -897,31 +897,6 @@ function onLogoClick(): void {
 .search { font: inherit; }
 .extensions-entry.is-active { background: var(--sb-active, var(--color-selected)); }
 .search:focus-visible {
-  background: var(--sb-hover);
-  color: var(--color-text);
-  outline: 2px solid var(--color-accent-bd);
-  outline-offset: -2px;
-}
-.sidebar-projects-btn {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: var(--sb-gap);
-  width: 100%;
-  margin: 0;
-  padding: 8px calc(var(--sb-pad-x) - var(--sb-inset));
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-out);
-}
-.sidebar-projects-btn:hover { background: var(--sb-hover); }
-.sidebar-projects-btn.active { background: var(--sb-selected); }
-.sidebar-projects-btn:focus-visible {
   background: var(--sb-hover);
   color: var(--color-text);
   outline: 2px solid var(--color-accent-bd);

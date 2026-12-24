@@ -41,6 +41,7 @@ export type ComposerEmits = {
   submit: [payload: ComposerSubmitPayload];
   steer: [payload: ComposerSteerPayload];
   steerQueued: [promptId: string];
+  'update:readOnly': [readOnly: boolean];
   command: [payload: ComposerCommandPayload];
   interrupt: [];
   focusGoal: [];
@@ -154,6 +155,7 @@ import { resolveComposerBinding } from '@moonshot-ai/app-client/contracts';
 import BottomSheet from '../dialogs/BottomSheet.vue';
 import MediaLightbox from '../chat/MediaLightbox.vue';
 import ComposerMediaRail from './ComposerMediaRail.vue';
+import ComposerThreadAccess from './ComposerThreadAccess.vue';
 import ComposerScreenshotShortcut from './ComposerScreenshotShortcut.vue';
 import MentionMenu from './MentionMenu.vue';
 import SlashMenu from './SlashMenu.vue';
@@ -171,6 +173,8 @@ const props = defineProps<{
   compactingOverride?: boolean;
   onSelectModelOverride?: (modelId: string, thinking?: ThinkingLevel) => void;
   workingOverride?: boolean;
+  queuedOverride?: readonly { id: string }[];
+  readOnly?: boolean;
   interruptArmed?: boolean;
   hideContext?: boolean;
   submitDisabled?: boolean;
@@ -217,7 +221,7 @@ const stopButtonVisible = computed(() =>
 );
 const starting = client.isStartingFirstPrompt;
 const sending = computed(() => !isSecondary.value && client.inFlight.value);
-const queued = client.queued;
+const queued = computed<readonly { id: string }[]>(() => (isThread.value ? props.queuedOverride ?? [] : client.queued.value));
 const compacting = computed(() =>
   isThread.value ? props.compactingOverride === true : client.compaction?.value?.status === 'running',
 );
@@ -258,6 +262,12 @@ function openRunningSendSettings(): void {
 
 const modKeyLabel = computed(() => formatShortcutText(['mod'])[0] ?? 'Ctrl');
 
+const projectName = computed(() => {
+  const id = activeSession.value?.projectId;
+  if (id === undefined) return undefined;
+  return projectsStore().detailById[id]?.name ?? projectsStore().projects.find((project) => project.id === id)?.name;
+});
+
 const placeholder = computed(() =>
   props.placeholderText !== undefined
     ? props.placeholderText
@@ -273,7 +283,9 @@ const placeholder = computed(() =>
           ? t('status.goalPlaceholder')
           : planArmed.value || planMode.value
             ? t('status.planPlaceholder')
-            : t(isMobile.value || isSecondary.value ? 'composer.placeholder' : 'composer.placeholderHints')
+            : projectName.value !== undefined && !isSecondary.value
+              ? t('composer.messageProject', { name: projectName.value })
+              : t(isMobile.value || isSecondary.value ? 'composer.placeholder' : 'composer.placeholderHints')
 );
 
 const emit = defineEmits<ComposerEmits>();
@@ -3913,6 +3925,13 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
           >
             <Icon name="plus" />
           </IconButton>
+
+          <ComposerThreadAccess
+            v-if="isThread"
+            :read-only="readOnly === true"
+            :collapsed="toolbarLabelsCollapsed"
+            @update:read-only="emit('update:readOnly', $event)"
+          />
 
           <Tooltip v-if="status && !isSecondary" :text="toolbarLabelsCollapsed ? permLabel : null">
             <span

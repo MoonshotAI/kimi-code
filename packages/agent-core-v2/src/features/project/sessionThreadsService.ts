@@ -106,6 +106,8 @@ const STORED_PROMPT_ORIGINS: ReadonlySet<PromptOrigin['kind']> = new Set([
   'plugin_command',
 ]);
 
+/** How long creating a thread waits for its folder before it answers with the thread still queued. */
+const CREATE_WAIT_MS = 15_000;
 const DISK_RETRY_MS = 60_000;
 const USAGE_FLUSH_MS = 5_000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -147,6 +149,9 @@ interface ThreadRuntime {
   preparing?: AbortController;
   started?: Promise<void>;
   startError?: unknown;
+  /** Set while `create()` waits; a failed start is then its error, not a report. */
+  creating?: boolean;
+  onSetup?: () => void;
   live?: Promise<IAgentScopeHandle>;
   notes: string[];
   folderNotes?: readonly string[];
@@ -181,6 +186,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private opening: Promise<void> | undefined;
   private closing = false;
   private disposed = false;
+  /** The agent that gets its old queue back right now; that is no new work and unparks nothing. */
+  private replaying: string | undefined;
   private saveRequested = false;
   /** False while another process has the session open; its threads.json is not ours to write then. */
   private ownsSession = false;
@@ -269,7 +276,11 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         }
       },
     });
-    if (this.agentLifecycle.handleOf(MAIN_AGENT_ID) !== undefined) this.opening = this.openQueues();
+    const main = this.agentLifecycle.handleOf(MAIN_AGENT_ID);
+    if (main !== undefined) {
+      this.followQueueOrder(MAIN_AGENT_ID, main);
+      this.opening = this.openQueues();
+    }
   }
 
   hasThread(threadId: string): boolean {
@@ -282,6 +293,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
 
   async list(): Promise<readonly ProjectThreadRecord[]> {
     await this.ready;
+    // Counts and usage of the project are read from the file; it must not lag behind what is returned here.
+    await this.saving?.catch(() => undefined);
     return [...this.threadsById.values()].toSorted((a, b) => b.updatedAt - a.updatedAt);
   }
 
@@ -345,6 +358,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       ...(input.includeUncommitted === undefined ? {} : { includeUncommitted: input.includeUncommitted }),
     });
     const runtime = this.runtimeOf(threadId);
+    runtime.creating = true;
     try {
       if (autoStart) {
         await this.requireMessaging().sendMessage({
@@ -355,19 +369,42 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
           delivery: 'turn',
           isThreadBrief: true,
         });
-        await runtime.started;
-        if (runtime.startError !== undefined) throw toError(runtime.startError);
       } else {
-        await this.prepareThread(threadId, runtime.epoch);
+        runtime.started = this.prepareThread(threadId, runtime.epoch).then(
+          () => undefined,
+          (error: unknown) => {
+            runtime.startError = error;
+            this.failToStart(threadId, error);
+          },
+        );
       }
+      await this.untilStartedOrSetup(runtime);
+      if (runtime.startError !== undefined) throw toError(runtime.startError);
     } catch (error) {
       await this.forget(threadId);
       await this.save();
       throw error;
+    } finally {
+      runtime.creating = false;
     }
     this.touch(threadId);
     await this.save();
     return this.requireThread(threadId);
+  }
+
+  /** Setup scripts may take minutes; the caller gets the thread as soon as its folder exists. */
+  private async untilStartedOrSetup(runtime: ThreadRuntime): Promise<void> {
+    if (runtime.started === undefined) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      runtime.started,
+      new Promise<void>((resolve) => {
+        runtime.onSetup = resolve;
+        timer = setTimeout(resolve, CREATE_WAIT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    runtime.onSetup = undefined;
   }
 
   async configure(
@@ -667,6 +704,14 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     }
   }
 
+  startsByItself(): boolean {
+    return [...this.threadsById.values()].some(
+      ({ status, waitReason }) =>
+        status === 'queued' &&
+        (waitReason?.kind !== 'usage_limit' || this.project?.continueAfterLimitReset === true),
+    );
+  }
+
   folderSummary(threadId: string): string {
     const thread = this.threadsById.get(threadId);
     if (thread === undefined) return '';
@@ -674,7 +719,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     const suffix = notes.length === 0 ? '' : ` ${notes.join(' ')}`;
     const workspace = thread.workspace;
     if (this.placements.get(threadId)?.lazy !== true && this.placements.has(threadId)) {
-      return 'not decided yet, chosen when the thread starts';
+      return thread.waitReason?.kind === 'worktree'
+        ? 'a new folder that is still being prepared'
+        : 'not decided yet, chosen when the thread starts';
     }
     if (workspace?.kind === 'worktree') {
       const branch = workspace.branch === undefined ? 'no branch' : workspace.branch;
@@ -802,8 +849,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (agentId === MAIN_AGENT_ID) {
       this.closing = false;
       this.opening = this.openQueues();
-      return;
     }
+    if (this.isProjectAgent(agentId)) this.followQueueOrder(agentId, handle);
+    if (agentId === MAIN_AGENT_ID) return;
     if (this.sessionProject.projectId === undefined || !this.threadsById.has(agentId)) return;
     this.closing = false;
     const runtime = this.runtimeOf(agentId);
@@ -826,38 +874,35 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     });
   }
 
+  private followQueueOrder(agentId: string, handle: IAgentScopeHandle): void {
+    const { loop } = handle.accessor.get(IAgentLoopService);
+    loop.onDidChangeQueue(() => {
+      if (this.isClosing(agentId)) return;
+      const { normal, notify } = loop.state.inbox;
+      const ids = [...notify, ...normal].flatMap((entry) => entry.attributes?.promptId ?? []);
+      if (this.queues.reorder(agentId, ids)) this.noteQueueChange();
+    });
+  }
+
   private handleLoopEvent(agentId: string, event: LoopEmitted): void {
     if (!this.isProjectAgent(agentId) || this.isClosing(agentId)) return;
     const mayComeFromClosing =
       event.type === 'prompt.canceled' || (event.type === 'turn.ended' && event.outcome.type === 'aborted');
     if (mayComeFromClosing && this.isLoopClosing(agentId)) return;
-    switch (event.type) {
-      case 'prompt.submitted':
-      case 'prompt.notified':
-        this.trackPrompt(agentId, event.message);
-        this.noteWork(agentId);
-        return;
-      case 'prompt.steered':
-        this.noteQueueChange();
-        return;
-      case 'prompt.canceled':
-        if (!event.canceled) return;
-        this.removeFromQueue(agentId, [event.promptId]);
-        if (event.startingTurnId !== undefined) this.afterRetractedTurn(agentId);
-        return;
-      case 'message.appended':
-        if (event.promptId !== undefined) this.removeFromQueue(agentId, [event.promptId]);
-        return;
-      case 'turn.started':
-        this.removeFromQueue(agentId, event.promptIds);
-        if (agentId !== MAIN_AGENT_ID) this.handleTurnStarted(agentId, event.turnId, event.promptOnly === true);
-        return;
-      case 'turn.ended':
-        if (agentId === MAIN_AGENT_ID) this.handleCoordinatorTurnEnded();
-        else this.handleTurnEnded(agentId, event.turnId, event.outcome);
-        return;
-      default:
-        return;
+    if (event.type === 'prompt.submitted' || event.type === 'prompt.notified') {
+      this.trackPrompt(agentId, event.message);
+      this.noteWork(agentId);
+    } else if (event.type === 'prompt.canceled' && event.canceled) {
+      this.removeFromQueue(agentId, [event.promptId]);
+      if (event.startingTurnId !== undefined) this.afterRetractedTurn(agentId);
+    } else if (event.type === 'message.appended' && event.promptId !== undefined) {
+      this.removeFromQueue(agentId, [event.promptId]);
+    } else if (event.type === 'turn.started') {
+      this.removeFromQueue(agentId, event.promptIds);
+      if (agentId !== MAIN_AGENT_ID) this.handleTurnStarted(agentId, event.turnId, event.promptOnly === true);
+    } else if (event.type === 'turn.ended') {
+      if (agentId === MAIN_AGENT_ID) this.handleCoordinatorTurnEnded();
+      else this.handleTurnEnded(agentId, event.turnId, event.outcome);
     }
   }
 
@@ -1072,12 +1117,11 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     );
     if (own === -1 || report === -1 || own < report) return;
     loop?.moveQueued(promptId, waiting[report]!.attributes!.promptId);
-    this.noteQueueChange();
   }
 
   /** A prompt reached a thread's loop. With its gate open the turn starts right now and takes a slot. */
   private noteWork(agentId: string): void {
-    if (agentId === MAIN_AGENT_ID) return;
+    if (agentId === MAIN_AGENT_ID || agentId === this.replaying) return;
     const runtime = this.runtimeOf(agentId);
     if (runtime.phase !== 'idle') {
       if (runtime.stop !== undefined) runtime.parked = false;
@@ -1137,10 +1181,15 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     );
     if (turn !== undefined) known.add(loop.snapshot().activePromptId);
     const done = new Set<string | undefined>(loop.history().map((message) => message.id));
-    for (const item of this.queues.of(agentId)) {
-      if (known.has(item.id)) continue;
-      if (done.has(item.id)) this.removeFromQueue(agentId, [item.id]);
-      else loop.submit(item.entry);
+    this.replaying = agentId;
+    try {
+      for (const item of this.queues.of(agentId)) {
+        if (known.has(item.id)) continue;
+        if (done.has(item.id)) this.removeFromQueue(agentId, [item.id]);
+        else loop.submit(item.entry);
+      }
+    } finally {
+      this.replaying = undefined;
     }
   }
 
@@ -1341,8 +1390,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       waitReason: undefined,
       lastTurn: turn,
     }));
-    const isNew = this.placementPending(threadId);
-    if (!isNew) void this.report(threadId, turn);
+    if (this.runtimeOf(threadId).creating !== true) void this.report(threadId, turn);
     this.pump();
     void this.save();
   }
@@ -1353,6 +1401,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (this.placementPending(threadId)) {
       const { status } = this.requireThread(threadId);
       const showStep = (step: 'creating' | 'setup'): void => {
+        if (step === 'setup') runtime.onSetup?.();
         if (runtime.epoch !== epoch || status === 'idle') return;
         this.update(threadId, (current) => ({
           ...current,
@@ -1530,16 +1579,19 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     await this.ready;
     await this.opening;
     const record = this.requireThread(threadId);
+    const binding = {
+      profile: PROJECT_THREAD_PROFILE,
+      ...(record.model === undefined ? {} : { model: record.model }),
+      ...(record.thinking === undefined ? {} : { thinking: record.thinking }),
+    };
+    // Binding again would write a new system prompt and lose the prompt cache of the whole conversation.
+    const ranBefore = (await this.sessionMetadata.read()).agents?.[threadId] !== undefined;
     if (this.agentLifecycle.handleOf(threadId) === undefined) {
       await this.agentLifecycle.create({
         agentId: threadId,
         type: 'independent',
         parentAgentId: null,
-        binding: {
-          profile: PROJECT_THREAD_PROFILE,
-          ...(record.model === undefined ? {} : { model: record.model }),
-          ...(record.thinking === undefined ? {} : { thinking: record.thinking }),
-        },
+        ...(ranBefore ? {} : { binding }),
         labels: {
           [PROJECT_THREAD_LABEL_KEY]: PROJECT_THREAD_LABEL_VALUE,
           [PROJECT_THREAD_TITLE_LABEL_KEY]: record.title,
@@ -1555,6 +1607,15 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `Failed to restore thread agent "${threadId}"`);
     }
     const loop = handle.accessor.get(IAgentLoopService);
+    if (ranBefore) {
+      const restored = loop.data();
+      if (restored.profileName === undefined) {
+        await loop.bindProfile(binding);
+      } else {
+        if (record.model !== undefined && record.model !== restored.modelAlias) await loop.setModel(record.model);
+        if (record.thinking !== undefined && record.thinking !== restored.thinkingLevel) loop.setThinking(record.thinking);
+      }
+    }
     if (record.disallowedTools !== undefined && record.disallowedTools.length > 0) {
       loop.update({ disallowedTools: [...record.disallowedTools] });
     }
@@ -1661,9 +1722,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (this.usageTimer !== undefined || this.disposed) return;
     this.usageTimer = setTimeout(() => {
       this.usageTimer = undefined;
-      void this.save();
-      this.scheduleAnnounce();
-      this.announceProject('usage');
+      void this.save().then(
+        () => this.announceProject('usage'),
+        () => undefined,
+      );
     }, USAGE_FLUSH_MS);
     this.usageTimer.unref?.();
   }
@@ -1839,6 +1901,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private touch(threadId: string): void {
     this.changedThreads.add(threadId);
     this.scheduleAnnounce();
+    void this.save();
   }
 
   private scheduleAnnounce(): void {
@@ -1858,7 +1921,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       const counts = [...this.threadsById.values()].map((thread) => thread.status).toSorted().join();
       if (counts === this.lastCounts) return;
       this.lastCounts = counts;
-      this.announceProject('threads');
+      void this.save().then(
+        () => this.announceProject('threads'),
+        () => undefined,
+      );
     });
   }
 
@@ -1901,12 +1967,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   }
 
   private fileContent(): StoredThreadsFile {
-    for (const agentId of this.disposed ? [] : [MAIN_AGENT_ID, ...this.threadsById.keys()]) {
-      const inbox = this.readyLoopOf(agentId)?.loop.state.inbox;
-      if (inbox === undefined) continue;
-      const ids = [...inbox.notify, ...inbox.normal].flatMap((entry) => entry.attributes?.promptId ?? []);
-      this.queues.reorder(agentId, ids);
-    }
     return {
       version: THREADS_FILE_VERSION,
       sessionId: this.sessionCtx.sessionId,

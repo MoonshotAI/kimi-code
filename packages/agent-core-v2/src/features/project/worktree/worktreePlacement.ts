@@ -327,7 +327,7 @@ async function continueInPlace(
       belongsTo(current, input) ? {} : worktreeBusy(current),
     );
     const report = await host.report(claimed);
-    if (report.folder === 'offline') {
+    if (report.folder === 'offline' || !report.folderKnown) {
       throw new Error2(ErrorCodes.WORKTREE_GIT_FAILED, `The folder ${claimed.path} is not available right now.`, {
         details: { path: claimed.path },
       });

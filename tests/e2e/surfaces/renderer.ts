@@ -44,10 +44,6 @@ import {
   type TodoItem,
   type ApprovalToolName,
   type ApproveOptions,
-  type BetaProjectEdit,
-  type BetaProjectSpec,
-  type BetaProjectThreadExpectation,
-  type BetaProjectThreadStatus,
   type DriverActionsOn,
   type KimiAccount,
   type KimiSignIn,
@@ -58,6 +54,9 @@ import {
   type InstallPluginOptions,
   type PlanModeState,
   type WorktreeRecovery,
+  type ThreadAnswerPlace,
+  type ThreadExpectation,
+  type ThreadStatus,
   type ToolExpectation,
   type ToolName,
   type ToolStatus,
@@ -129,6 +128,16 @@ const FORK_FROM_HERE = 'Fork from here';
 const DELETE_SESSION = 'Delete session';
 const PERMANENTLY_DELETE = 'Permanently delete';
 const DETAIL_PANEL = 'Detail panel';
+const THREAD_STATUS: Readonly<Record<string, ThreadStatus>> = {
+  'Waiting on you': 'waiting on you',
+  Working: 'working',
+  Idle: 'idle',
+  Done: 'done',
+  'Couldn’t finish': 'failed',
+  Stopped: 'stopped',
+  Interrupted: 'interrupted',
+  'Waiting to start': 'queued',
+};
 const STOP_TASK = 'stop';
 const RENDERER_TASK_STATUS: { readonly [S in TaskStatus]: string } = { running: 'running', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
 const TASKS_PILL = /^(?:Bash|Background tasks)\b/;
@@ -5262,206 +5271,152 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     return this.conversation().locator(STATE).filter({ hasText: BACKGROUND_NOTICE });
   }
 
-  async createBetaProject(spec: BetaProjectSpec): Promise<void> {
-    const verb = 'createBetaProject()';
-    const navButton = this.page.getByRole('button', { name: 'Projects', exact: true });
-    await this.press(verb, 'Projects', navButton);
-    await this.wait('Projects Hub to open', async () =>
-      (await this.page.getByRole('heading', { name: 'Projects', exact: true }).isVisible()) ? true : undefined,
+  async startProject(name: string): Promise<void> {
+    const verb = 'startProject()';
+    if ((await this.kimiProjectRow(name).count()) > 0) throw new Error(`${verb} found the project ${JSON.stringify(name)} already in the sidebar.\n${await this.describe()}`);
+    await this.press(verb, 'New project', this.sidebar().getByRole('button', { name: 'New project', exact: true }));
+    const dialog = this.page.getByRole('dialog', { name: 'New project', exact: true });
+    const create = dialog.getByRole('button', { name: 'Create', exact: true });
+    await this.wait('the New project dialog', async () => ((await create.isVisible()) ? true : undefined));
+    if (await create.isEnabled()) throw new Error(`${verb} could create a project without a name.\n${await this.describe()}`);
+    await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(name, { timeout: TIMEOUTS.wait });
+    await this.press(verb, 'Create', create);
+    await this.wait(`the project ${JSON.stringify(name)} to open with its welcome message`, async () =>
+      !(await dialog.isVisible()) && (await this.projectIsOpen(name)) && (await this.conversation().getByText('What should we work on first?').isVisible()) ? true : undefined,
     );
-    await this.press(verb, 'New project', this.page.getByRole('button', { name: 'New project', exact: true }).first());
-    const dialog = this.page.getByRole('dialog', { name: 'New project' });
-    await this.wait('New project dialog to open', async () => ((await dialog.isVisible()) ? true : undefined));
-    await dialog.getByPlaceholder('e.g. Q3 Product Launch').fill(spec.name, { timeout: TIMEOUTS.wait });
-    const createButton = dialog.getByRole('button', { name: 'Create project', exact: true });
-    if (await createButton.isEnabled()) {
-      throw new Error(`${verb} allowed creating a project before choosing a working project directory.`);
-    }
-    const workspaceCombo = dialog.getByRole('combobox', { name: 'Working project', exact: true });
-    await this.press(verb, 'Working project selector', workspaceCombo);
-    const firstWorkspaceOption = this.page.getByRole('listbox').getByRole('option').first();
-    await this.wait('Existing project option to appear in selector', async () =>
-      (await firstWorkspaceOption.isVisible()) ? true : undefined,
-    );
-    await this.press(verb, 'Existing project option', firstWorkspaceOption);
-    if (spec.description !== undefined) {
-      await dialog.getByPlaceholder('What is this project about?').fill(spec.description, { timeout: TIMEOUTS.wait });
-    }
-    if (spec.instructions !== undefined) {
-      await dialog.getByPlaceholder(/Guidelines, tone/).fill(spec.instructions, { timeout: TIMEOUTS.wait });
-    }
-    await this.press(verb, 'Create project', createButton);
-    const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
-    await this.wait('Project and Overview tabs to be auto-pinned and chat composer to be ready', async () => {
-      const projectTab = panel.getByRole('tab', { name: 'Project', exact: true, selected: true });
-      const overviewTab = panel.getByRole('tab', { name: 'Overview', exact: true });
-      const ready =
-        (await projectTab.isVisible()) &&
-        (await overviewTab.isVisible()) &&
-        (await this.composer().isVisible()) &&
-        (await panel.locator('.pp-title').filter({ hasText: spec.name }).isVisible());
-      return ready ? true : undefined;
+  }
+
+  async openProject(name: string): Promise<void> {
+    const verb = 'openProject()';
+    const row = this.kimiProjectRow(name);
+    if ((await row.count()) !== 1) throw new Error(`${verb} needs one project named ${JSON.stringify(name)} in the sidebar.\n${await this.describe()}`);
+    await this.press(verb, name, row);
+    await this.wait(`the project ${JSON.stringify(name)} to open`, async () => ((await this.projectIsOpen(name)) ? true : undefined));
+  }
+
+  async expectThreads(threads: readonly ThreadExpectation[]): Promise<void> {
+    const verb = 'expectThreads()';
+    await this.showThreadList(verb);
+    const wanted = threads.map(({ title, status }) => `${title}: ${status}`).toSorted();
+    await observe('the threads in the list', {
+      read: async () => (await this.listedThreads()).toSorted(),
+      matches: (shown) => sameRows(shown, wanted),
+      difference: async (shown) => `The Threads view lists ${JSON.stringify(shown)} instead of ${JSON.stringify(wanted)}.\n${await this.describe()}`,
+      timeoutMs: TIMEOUTS.server,
     });
   }
 
-  async editProjectPanel(edit: BetaProjectEdit): Promise<void> {
-    const verb = 'editProjectPanel()';
-    const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
-    await this.press(verb, 'Project tab', panel.getByRole('tab', { name: 'Project', exact: true }));
-    await this.wait('Project panel to show', async () => ((await panel.locator('.pp-root').isVisible()) ? true : undefined));
-    if ((await panel.getByRole('button', { name: /Refresh/i }).count()) > 0) {
-      throw new Error(`${verb} found an unexpected manual Refresh button in ProjectPanel.`);
-    }
-    if (edit.instructions !== undefined) {
-      await this.press(verb, 'Edit instructions', panel.getByRole('button', { name: 'Edit', exact: true }));
-      const area = panel.locator('.pp-subview textarea');
-      await this.wait('Instructions editor to appear', async () => ((await area.isVisible()) ? true : undefined));
-      await area.fill(edit.instructions, { timeout: TIMEOUTS.wait });
-      await this.press(verb, 'Save instructions', panel.getByRole('button', { name: 'Save', exact: true }));
-      await this.wait('Updated instructions preview to show', async () =>
-        (await panel.locator('.pp-instr-text').filter({ hasText: edit.instructions! }).isVisible()) ? true : undefined,
-      );
-    }
-    if (edit.memory !== undefined) {
-      if (edit.memory.file === 'MEMORY.md') {
-        const indexRow = panel.locator('.pp-row').filter({ hasText: 'MEMORY.md' }).first();
-        await this.wait('MEMORY.md row to appear', async () => ((await indexRow.isVisible()) ? true : undefined));
-        if ((await indexRow.getByRole('button', { name: 'Delete note' }).count()) > 0) {
-          throw new Error(`${verb} found a delete button on protected MEMORY.md.`);
-        }
-        await this.press(verb, 'MEMORY.md', indexRow);
-        const area = panel.locator('.pp-subview textarea');
-        await this.wait('MEMORY.md editor to be ready', async () =>
-          (await area.isVisible()) && (await area.isEnabled()) ? true : undefined,
-        );
-        await area.fill(edit.memory.content, { timeout: TIMEOUTS.wait });
-        await this.press(verb, 'Save memory', panel.getByRole('button', { name: 'Save', exact: true }));
-        await this.wait('Project panel main view to return after saving MEMORY.md', async () =>
-          (await panel.locator('.pp-instr-card').isVisible()) ? true : undefined,
-        );
-      } else {
-        await this.press(verb, 'New note', panel.getByRole('button', { name: 'New note', exact: true }));
-        const nameInput = panel.getByPlaceholder('topic-name.md');
-        await this.wait('New memory note editor to open', async () => ((await nameInput.isVisible()) ? true : undefined));
-        await nameInput.fill(edit.memory.file, { timeout: TIMEOUTS.wait });
-        await panel.locator('.pp-subview textarea').fill(edit.memory.content, { timeout: TIMEOUTS.wait });
-        await this.press(verb, 'Save memory note', panel.getByRole('button', { name: 'Save', exact: true }));
-        await this.wait(`Memory note ${edit.memory.file} to appear`, async () =>
-          (await panel.locator('.pp-row').filter({ hasText: edit.memory!.file }).isVisible()) ? true : undefined,
-        );
-      }
-    }
-    if (edit.textFile !== undefined) {
-      await this.press(verb, 'Add text', panel.getByRole('button', { name: 'Add text', exact: true }));
-      const dialog = this.page.getByRole('dialog', { name: 'Add text note' });
-      await this.wait('Add text note dialog to open', async () => ((await dialog.isVisible()) ? true : undefined));
-      await dialog.getByPlaceholder('notes.md').fill(edit.textFile.name, { timeout: TIMEOUTS.wait });
-      await dialog.locator('textarea').fill(edit.textFile.content, { timeout: TIMEOUTS.wait });
-      await this.press(verb, 'Save text note', dialog.getByRole('button', { name: 'Save', exact: true }));
-      await this.wait(`Project file ${edit.textFile.name} to appear`, async () =>
-        (await panel.locator('.pp-row').filter({ hasText: edit.textFile!.name }).isVisible()) ? true : undefined,
-      );
-    }
-  }
-
-  async expectProjectOverview(threads: readonly BetaProjectThreadExpectation[]): Promise<void> {
-    const verb = 'expectProjectOverview()';
-    const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
-    await this.press(verb, 'Overview tab', panel.getByRole('tab', { name: 'Overview', exact: true }));
-    const labels: Readonly<Record<BetaProjectThreadStatus, string>> = {
-      waiting_on_you: 'Waiting on you',
-      working: 'Working',
-      idle: 'Idle',
-      done: 'Done',
-    };
-    await this.wait(
-      `Overview panel to list ${threads.map((item) => `${item.title} (${item.status})`).join(', ')}`,
-      async () => {
-        for (const expected of threads) {
-          const group = panel
-            .locator('.ov-group')
-            .filter({ has: this.page.locator('.ov-group-label').filter({ hasText: exactly(labels[expected.status]) }) });
-          const card = group
-            .locator('.ov-card')
-            .filter({ has: this.page.locator('.ov-card-title').filter({ hasText: exactly(expected.title) }) })
-            .first();
-          if (!(await card.isVisible())) return undefined;
-          if (expected.summary !== undefined) {
-            const text = await card.innerText();
-            if (!text.includes(expected.summary)) return undefined;
-          }
-        }
-        return true;
-      },
-    );
-  }
-
-  private async openProjectThreadPanel(verb: string, title: string): Promise<Locator> {
-    const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
-    const existingTab = panel.getByRole('tab', { name: title, exact: true });
-    if (await existingTab.isVisible()) {
-      await this.press(verb, `Thread tab ${title}`, existingTab);
-    } else {
-      await this.press(verb, 'Overview tab', panel.getByRole('tab', { name: 'Overview', exact: true }));
-      const card = panel
-        .locator('.ov-card')
-        .filter({ has: this.page.locator('.ov-card-title').filter({ hasText: exactly(title) }) })
-        .first();
-      await this.wait(`Overview card ${title} to appear`, async () => ((await card.isVisible()) ? true : undefined));
-      await this.press(verb, `Thread card ${title}`, card);
-    }
-    await this.wait(`Thread panel ${title} to open`, async () => {
-      const selected = panel.getByRole('tab', { name: title, exact: true, selected: true });
-      return (await selected.isVisible()) && (await panel.locator('.ptp-root').isVisible()) ? true : undefined;
-    });
-    return panel.locator('.ptp-root');
-  }
-
-  async sendInProjectThread(title: string, text: string, expectedReply: string): Promise<void> {
-    const verb = 'sendInProjectThread()';
-    const root = await this.openProjectThreadPanel(verb, title);
-    const dock = root.locator('.ptp-dock');
-    for (const modeLabel of Object.values(PERMISSION_MODE_NAMES)) {
-      if ((await dock.getByRole('button', { name: modeLabel, exact: true }).count()) > 0) {
-        throw new Error(`${verb} found unexpected permission selector ${JSON.stringify(modeLabel)} inside Thread composer.`);
-      }
-    }
-    const input = dock.locator('[contenteditable="true"]').first();
-    await this.wait('Thread composer input to be ready', async () => ((await input.isVisible()) ? true : undefined));
+  async sendInThread(title: string, text: string, reply: string): Promise<void> {
+    const verb = 'sendInThread()';
+    const view = await this.openThreadView(verb, title);
+    const input = view.locator('[contenteditable="true"]').first();
     await input.click({ timeout: TIMEOUTS.wait });
     await this.page.keyboard.type(text);
-    const sendButton = dock.getByRole('button', { name: SEND, exact: true, disabled: false });
-    await this.wait('Thread Send button to enable', async () => ((await sendButton.isVisible()) ? true : undefined));
+    await this.wait(`the message to be ready in the thread ${title}`, async () => ((await view.getByRole('button', { name: SEND, exact: true, disabled: false }).isVisible()) ? true : undefined));
     await this.page.keyboard.press('Enter');
-    const working = dock.getByRole('button', { name: INTERRUPT });
-    await this.wait(`Thread ${title} to reply with ${JSON.stringify(expectedReply)}`, async () => {
-      const shown = await root.innerText();
-      return shown.includes(expectedReply) && !(await working.isVisible()) ? true : undefined;
+    await this.wait(`the thread ${title} to answer ${JSON.stringify(reply)}`, async () =>
+      (await view.getByText(reply, { exact: false }).first().isVisible()) && !(await view.getByRole('button', { name: INTERRUPT }).isVisible()) ? true : undefined,
+    );
+  }
+
+  async answerThread(title: string, option: string, from: ThreadAnswerPlace): Promise<void> {
+    const verb = 'answerThread()';
+    if (from === 'thread') {
+      const view = await this.openThreadView(verb, title);
+      const card = view.getByRole('group', { name: 'Waiting on you', exact: true });
+      await this.press(verb, option, this.questionOption(card, option));
+      await this.wait(`the question of ${title} to close`, async () => ((await card.count()) === 0 ? true : undefined));
+      return;
+    }
+    await this.showThreadList(verb);
+    const card = this.page.locator('.project-dock').getByRole('group', { name: title, exact: true });
+    if (!(await card.isVisible())) {
+      const waiting = this.page.locator('.project-dock').getByRole('button', { name: /waiting on you/ });
+      await this.press(verb, 'waiting on you', waiting);
+      const next = this.page.locator('.project-dock').getByRole('button', { name: 'Next question', exact: true });
+      while (!(await card.isVisible()) && (await next.isVisible()) && (await next.isEnabled())) await this.press(verb, 'Next question', next);
+    }
+    await this.press(verb, option, this.questionOption(card, option));
+    await this.wait(`the question of ${title} to leave the project chat`, async () => ((await card.count()) === 0 ? true : undefined));
+  }
+
+  async expectProjectLine(text: string): Promise<void> {
+    await this.wait(`the project chat to show the line ${JSON.stringify(text)}`, async () => ((await this.projectLines()).some((line) => line.includes(text)) ? true : undefined));
+  }
+
+  async followProjectLine(text: string, thread: string): Promise<void> {
+    const verb = 'followProjectLine()';
+    const line = this.conversation().locator('.act, .pm').filter({ hasText: text }).last();
+    if ((await line.count()) === 0) throw new Error(`${verb} found no line with ${JSON.stringify(text)}. Lines: ${JSON.stringify(await this.projectLines())}\n${await this.describe()}`);
+    await this.press(verb, thread, line.getByRole('button', { name: thread, exact: true }).first());
+    await this.wait(`the thread ${thread} to open`, async () => ((await this.threadView(thread).isVisible()) ? true : undefined));
+  }
+
+  async continueThreads(): Promise<void> {
+    const verb = 'continueThreads()';
+    const button = this.page.locator('.project-dock').getByRole('button', { name: 'Continue all', exact: true });
+    await this.wait('the notice about interrupted threads', async () => ((await button.isVisible()) ? true : undefined));
+    await this.press(verb, 'Continue all', button);
+    await this.wait('the notice about interrupted threads to close', async () => ((await button.count()) === 0 ? true : undefined));
+  }
+
+  private kimiProjectRow(name: string): Locator {
+    return this.sidebar().getByRole('region', { name: 'Projects', exact: true }).locator('.project-row').filter({ has: this.page.locator('.project-name').filter({ hasText: exactly(name) }) });
+  }
+
+  private async projectIsOpen(name: string): Promise<boolean> {
+    return (await this.kimiProjectRow(name).getAttribute('aria-current', { timeout: TIMEOUTS.wait }).catch(() => null)) === 'page' && (await this.composer().isVisible());
+  }
+
+  private threadView(title: string): Locator {
+    return this.page.locator('[data-thread-view]').and(this.page.getByRole('region', { name: title, exact: true }));
+  }
+
+  private async showThreadList(verb: string): Promise<void> {
+    const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
+    const find = panel.getByRole('textbox', { name: 'Search threads', exact: true });
+    await this.wait('the Threads view', async () => {
+      if (await find.isVisible()) return true;
+      const back = panel.getByRole('button', { name: 'Back to threads', exact: true });
+      if (await back.isVisible()) await this.press(verb, 'Back to threads', back);
+      else if (await panel.getByRole('button', { name: 'Threads', exact: true }).isVisible()) await this.press(verb, 'Threads', panel.getByRole('button', { name: 'Threads', exact: true }));
+      return undefined;
+    });
+    if ((await find.inputValue({ timeout: TIMEOUTS.wait })) !== '') await find.fill('', { timeout: TIMEOUTS.wait });
+    for (const group of ['Working', 'Idle', 'Done']) {
+      const head = panel.getByRole('region', { name: group, exact: true }).locator('.thread-group-label');
+      if ((await head.count()) === 1 && (await head.getAttribute('aria-expanded')) === 'false') await this.press(verb, group, head);
+    }
+  }
+
+  private async listedThreads(): Promise<string[]> {
+    const names = await this.page.locator('[data-thread-row]').evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label') ?? ''));
+    return names.map((name) => {
+      const [title = '', status = ''] = name.split(', ');
+      return `${title}: ${THREAD_STATUS[status] ?? status}`;
     });
   }
 
-  async answerInProjectThread(title: string, option: string): Promise<void> {
-    const verb = 'answerInProjectThread()';
-    const root = await this.openProjectThreadPanel(verb, title);
-    const dock = root.locator('.ptp-dock');
-    const optionRow = dock
-      .locator('.qopt')
-      .filter({ has: this.page.locator('.qopt-label').filter({ hasText: exactly(option) }) })
-      .first();
-    await this.wait(`Thread question option ${JSON.stringify(option)} to appear`, async () =>
-      (await optionRow.isVisible()) ? true : undefined,
-    );
-    const className = (await optionRow.getAttribute('class')) ?? '';
-    if (!/\bselected\b/.test(className)) {
-      await this.press(verb, option, optionRow);
+  private async openThreadView(verb: string, title: string): Promise<Locator> {
+    const view = this.threadView(title);
+    if (!(await view.isVisible())) {
+      await this.showThreadList(verb);
+      const rows = this.page.locator('[data-thread-row]');
+      const at = (await rows.evaluateAll((all) => all.map((row) => row.getAttribute('aria-label') ?? ''))).findIndex((name) => name.startsWith(`${title}, `));
+      if (at < 0) throw new Error(`${verb} found no thread ${JSON.stringify(title)}; the list shows ${JSON.stringify(await this.listedThreads())}.\n${await this.describe()}`);
+      await this.press(verb, title, rows.nth(at));
     }
-    const submit = dock.getByRole('button', { name: SUBMIT, exact: true, disabled: false });
-    await this.wait('Thread question Submit button to enable', async () => ((await submit.isVisible()) ? true : undefined));
-    await this.press(verb, SUBMIT, submit);
-    const coordinatorBridgeBadge = this.page.getByRole('button', { name: `From thread · ${title}`, exact: true });
-    await this.wait('Thread and Coordinator question cards to close after submission', async () =>
-      (await submit.isVisible()) || (await coordinatorBridgeBadge.isVisible()) ? undefined : true,
-    );
+    await this.wait(`the thread ${title} to open`, async () => ((await view.locator('[contenteditable="true"]').first().isVisible()) ? true : undefined));
+    return view;
+  }
+
+  private questionOption(card: Locator, option: string): Locator {
+    return card.locator('.tq-option').filter({ has: this.page.getByText(option, { exact: true }) });
+  }
+
+  private async projectLines(): Promise<string[]> {
+    const texts = await this.conversation().locator('.act, .pm').allInnerTexts();
+    return texts.map((text) => text.replaceAll(/\s+/g, ' ').trim());
   }
 
   private settle(

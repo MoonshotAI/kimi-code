@@ -2,6 +2,7 @@ import type { TurnFileHistoryChange } from '@moonshot-ai/app-core/api';
 import type { ChatTurn, ContextCue, TaskNotification, ToolCall, TurnBlock, TurnFileChange } from '@moonshot-ai/app-core/client/types';
 import type { ConversationRequestDebug } from '@moonshot-ai/app-core/conversation';
 import { isNotifyUserTool, normalizeToolName } from '@moonshot-ai/app-core/lib';
+import { isProjectLineTool, projectToolKind, sentMessage } from './chat/projectTools';
 import { stripAttachmentLinks } from '@moonshot-ai/app-composer/model';
 import { skillActivationsBubbleText } from '@moonshot-ai/app-composer/features/mention';
 
@@ -166,6 +167,7 @@ export type AssistantRenderBlock =
   | ({ kind: 'text'; text: string; final?: boolean; sourceIndex: number } & RequestDebugs)
   | ({ kind: 'tool'; tool: ToolStackItem['tool']; sourceIndex: number } & RequestDebugs)
   | { kind: 'activity-run'; items: ActivityItem[] }
+  | { kind: 'project'; tools: ToolCall[]; sourceIndex: number }
   | { kind: 'notification'; items: TaskNotification[]; sourceIndex: number }
   | { kind: 'context'; cue: ContextCue; sourceIndex: number };
 
@@ -208,7 +210,23 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnab
     pending = null;
   };
 
+  const hasText = blocks.some((block) => block.kind === 'text' && block.text.trim().length > 0);
+
   blocks.forEach((block, sourceIndex) => {
+    if (block.kind === 'tool' && isProjectLineTool(block.tool)) {
+      const kind = projectToolKind(block.tool);
+      if (kind === 'wrapup' && hasText) return;
+      if (kind === 'forwardmessage' && sentMessage(block.tool).note === undefined) return;
+      flushRun();
+      flushNotifications();
+      const previous = rendered.at(-1);
+      if (kind === 'threadcreate' && previous?.kind === 'project' && projectToolKind(previous.tools[0]!) === kind) {
+        previous.tools.push(block.tool);
+      } else {
+        rendered.push({ kind: 'project', tools: [block.tool], sourceIndex });
+      }
+      return;
+    }
     if (block.kind === 'notification') {
       flushRun();
       if (pending) pending.items.push(block.notification);
@@ -277,6 +295,13 @@ export function splitAssistantFold(turn: ChatTurn, options?: { notifyUserEnabled
 }
 
 function computeAssistantFold(turn: ChatTurn, notifyUserEnabled: boolean): AssistantFold {
+  const fold = foldBeforeFinalText(turn, notifyUserEnabled);
+  const lines = fold.folded.filter((block) => block.kind === 'project');
+  if (lines.length === 0) return fold;
+  return { folded: fold.folded.filter((block) => block.kind !== 'project'), visible: [...lines, ...fold.visible] };
+}
+
+function foldBeforeFinalText(turn: ChatTurn, notifyUserEnabled: boolean): AssistantFold {
   const rendered = assistantRenderBlocks(turn, { notifyUserEnabled });
   let splitAt = rendered.findIndex(
     (block) => block.kind === 'text' && block.final === true && block.text.trim().length > 0,

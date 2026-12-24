@@ -37,10 +37,11 @@ const fakes = vi.hoisted(() => ({
 
 vi.mock('@moonshot-ai/app-client/stores', () => ({
   sessionViewsStore: () => fakes.views,
-  sessionsStore: () => fakes.sessions,
+  sessionsStore: () => Object.assign(fakes.sessions, { sessions: [] }),
   workspacesStore: () => fakes.workspaces,
   hostsStore: () => ({ displayState: () => 'local', unavailable: () => false, blocked: () => false }),
   cliSessionImportStore: () => fakes.cliImport,
+  projectsStore: () => ({ sidebarProjects: [], loadProjects: async () => [] }),
 }));
 
 vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
@@ -236,9 +237,9 @@ describe('SessionListPanel re-render scope', () => {
     expect(editItem !== undefined).toBe(expected);
   });
 
-  it('uses the project title in grouped view and the session title in flat view', async () => {
+  it('titles the list Sessions in both views, because Projects has its own section above', async () => {
     const title = () => host.querySelector('.side-section-title')?.textContent?.trim();
-    expect(title()).toBe('Projects');
+    expect(title()).toBe('sessions');
 
     host.querySelector<HTMLButtonElement>('.side-section-view')!.click();
     await vi.waitFor(() => expect(host.querySelector('.view-menu')).not.toBeNull());

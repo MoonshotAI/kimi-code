@@ -30,10 +30,31 @@ export { default as SessionAdminMenu } from './admin/SessionAdminMenu.vue';
 export { default as SessionAdminPagination } from './admin/SessionAdminPagination.vue';
 export { default as SessionAdminTable } from './admin/SessionAdminTable.vue';
 export { default as SessionAdminView } from './admin/SessionAdminView.vue';
-export { default as ProjectsHub } from './projects/ProjectsHub.vue';
-export { default as ProjectPanel } from './projects/ProjectPanel.vue';
-export { default as ProjectOverviewPanel } from './projects/ProjectOverviewPanel.vue';
-export { default as ProjectThreadPanel } from './projects/ProjectThreadPanel.vue';
+export { default as ProjectDetailsPane } from './projects/ProjectDetailsPane.vue';
+export { default as NewProjectDialog } from './projects/NewProjectDialog.vue';
+export { default as RoleDialog } from './projects/RoleDialog.vue';
+export { default as RoleIcon } from './projects/RoleIcon.vue';
+export { default as IconColorPicker } from './projects/IconColorPicker.vue';
+export { default as IconColorButton } from './projects/IconColorButton.vue';
+export * from './projects/roleIcons';
+export { default as ProjectThreadsPane } from './projects/ProjectThreadsPane.vue';
+export { default as ProjectThreadHost } from './projects/ProjectThreadHost.vue';
+export { default as ProjectChatNotices } from './projects/ProjectChatNotices.vue';
+export { default as ThreadList } from './projects/ThreadList.vue';
+export { default as ThreadMark } from './projects/ThreadMark.vue';
+export { default as ThreadNotice } from './projects/ThreadNotice.vue';
+export { default as ThreadRow } from './projects/ThreadRow.vue';
+export { default as ThreadSwitcher } from './projects/ThreadSwitcher.vue';
+export { default as ThreadView } from './projects/ThreadView.vue';
+export { default as QuestionStrip } from './chat/QuestionStrip.vue';
+export {
+  ThreadApprovalCardKey,
+  toUiQuestion,
+  type ThreadApprovalResponse,
+  type ThreadInteraction,
+  type WaitingThreadQuestion,
+} from './chat/threadInteraction';
+export { EditProjectRoleKey } from './chat/projectChatContext';
 export { default as ActivityNotice } from './chat/ActivityNotice.vue';
 export { default as ActivityRun } from './chat/ActivityRun.vue';
 export { default as AgentDetailPanel } from './chat/AgentDetailPanel.vue';
@@ -175,6 +196,12 @@ export { usePluginCapabilityGuides, usePluginDetails, type PluginSourceView } fr
 export { pluginErrorMessage } from './plugins/pluginErrorMessage';
 export { default as HostsPanel } from './settings/HostsPanel.vue';
 export { default as WorktreesPanel } from './settings/WorktreesPanel.vue';
+export { default as ProjectSettings } from './projects/ProjectSettings.vue';
+export { default as DeleteProjectDialog } from './projects/DeleteProjectDialog.vue';
+export { default as DeleteThreadsDialog } from './projects/DeleteThreadsDialog.vue';
+export { default as MergeCard } from './projects/MergeCard.vue';
+export { default as DiskFullCard } from './projects/DiskFullCard.vue';
+export { default as FreeSpaceDialog } from './projects/FreeSpaceDialog.vue';
 export { default as WorktreeManageDialogHost } from './worktree/ManageDialogHost.vue';
 export { default as SecondaryModelSettings } from './settings/SecondaryModelSettings.vue';
 
@@ -206,6 +233,7 @@ export {
 } from './composables/useSessionDrag';
 export { default as WorkspaceMenu } from './sidebar/WorkspaceMenu.vue';
 export { default as SessionListPanel } from './sidebar/SessionListPanel.vue';
+export { default as ProjectMenu } from './sidebar/ProjectMenu.vue';
 export { default as WorkspaceDirectory } from './sidebar/WorkspaceDirectory.vue';
 export { default as WorkspaceHoverCard } from './sidebar/WorkspaceHoverCard.vue';
 export { useWorkspaceHoverCard } from './sidebar/useWorkspaceHoverCard';

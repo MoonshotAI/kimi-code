@@ -134,6 +134,10 @@ html[data-color-scheme="dark"] {
   --color-role-green: #3d8050;
   --color-role-teal: #1b8282;
   --color-role-grey: #6f7680;
+  --color-usage-input: #366bd3;
+  --color-usage-output: #ab4a7d;
+  --color-usage-cache-write: #54b66e;
+  --color-usage-cache-read: #bc98f9;
   --color-orange: #bc4c00;
   --color-danger: #c0392b;
   --color-danger-soft: #fbeaea;
@@ -812,6 +816,10 @@ html[data-color-scheme="dark"] {
   --color-role-green: #6dba80;
   --color-role-teal: #4db3ae;
   --color-role-grey: #9aa1ab;
+  --color-usage-input: #6a9af2;
+  --color-usage-output: #cd689b;
+  --color-usage-cache-write: #2b7440;
+  --color-usage-cache-read: #7444b4;
   --color-orange: #f0883e;
   --color-danger: #f85149;
   --color-danger-soft: rgba(248, 81, 73, 0.14);
@@ -934,6 +942,10 @@ html[data-color-scheme="dark"] {
     --color-role-green: #6dba80;
     --color-role-teal: #4db3ae;
     --color-role-grey: #9aa1ab;
+    --color-usage-input: #6a9af2;
+    --color-usage-output: #cd689b;
+    --color-usage-cache-write: #2b7440;
+    --color-usage-cache-read: #7444b4;
     --color-orange: #f0883e;
     --color-danger: #f85149;
     --color-danger-soft: rgba(248, 81, 73, 0.14);

@@ -9,7 +9,7 @@ import {
   setKimiClientDeps, initClientApi, resetClientApi, getClientApi,
 } from '@moonshot-ai/app-client/client';
 import { checkOperationFailures, createFakeKimiWebApi, createWorkspaceRig } from '@moonshot-ai/app-client/testing';
-import { useExtensionsNavigation, useProjectsHubNavigation, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useExtensionsNavigation, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import appSource from '../../src/renderer/App.vue?raw';
 
 
@@ -803,73 +803,31 @@ describe('extensions main view', () => {
   });
 });
 
-describe('one main-area page at a time (Projects hub, Extensions, sessions)', () => {
-  function pages() {
-    const { projectsHubOpen } = useProjectsHubNavigation();
-    const view = sessionShellStore().mainView;
-    return { view, projectsHubOpen: projectsHubOpen.value, extensions: view === 'extensions' };
-  }
-
-  it('Extensions then Projects shows only the Projects hub, without a history entry of its own', () => {
-    const { url } = createState({
-      initialPath: '/sessions/s1',
-      sessions: [pooledSession('s1')],
-      activeSessionId: 's1',
-    });
-    const { openExtensions } = useExtensionsNavigation();
-    const { openProjectsHub } = useProjectsHubNavigation();
-
-    openExtensions();
-    openProjectsHub();
-
-    expect(pages()).toEqual({ view: 'projects', projectsHubOpen: true, extensions: false });
-    expect(url.path()).toBe('/extensions');
-    expect(url.added()).toBe(1);
-  });
-
-  it('Projects then Extensions shows only Extensions', () => {
-    const { url } = createState({
-      initialPath: '/sessions/s1',
-      sessions: [pooledSession('s1')],
-      activeSessionId: 's1',
-    });
-    const { openExtensions } = useExtensionsNavigation();
-    const { openProjectsHub } = useProjectsHubNavigation();
-
-    openProjectsHub();
-    expect(pages()).toEqual({ view: 'projects', projectsHubOpen: true, extensions: false });
-    expect(url.path()).toBe('/sessions/s1');
-    expect(url.added()).toBe(0);
-
-    openExtensions();
-    expect(pages()).toEqual({ view: 'extensions', projectsHubOpen: false, extensions: true });
-    expect(url.path()).toBe('/extensions');
-  });
-
-  it.each(['extensions', 'projects'] as const)('leaving %s for a session or a new session shows only the chat', async (from) => {
+describe('one main-area page at a time (Extensions, sessions)', () => {
+  it('leaving Extensions for a session or a new session shows only the chat', async () => {
     const { url, ws } = createState({
       initialPath: '/sessions/s1',
       sessions: [pooledSession('s1'), pooledSession('s2')],
       activeSessionId: 's1',
     });
-    const open = () => from === 'extensions' ? useExtensionsNavigation().openExtensions() : useProjectsHubNavigation().openProjectsHub();
+    const { openExtensions } = useExtensionsNavigation();
 
-    open();
+    openExtensions();
     await ws.selectSession('s2');
-    expect(pages()).toEqual({ view: 'chat', projectsHubOpen: false, extensions: false });
+    expect(sessionShellStore().mainView).toBe('chat');
     expect(url.path()).toBe('/sessions/s2');
 
-    open();
+    openExtensions();
     await ws.selectSession('s2');
-    expect(pages()).toEqual({ view: 'chat', projectsHubOpen: false, extensions: false });
+    expect(sessionShellStore().mainView).toBe('chat');
 
-    open();
+    openExtensions();
     ws.openDraft();
-    expect(pages()).toEqual({ view: 'chat', projectsHubOpen: false, extensions: false });
+    expect(sessionShellStore().mainView).toBe('chat');
     expect(url.path()).toBe('/');
   });
 
-  it('back from the Projects hub lands on the page before it, and forward returns to the page it covered', async () => {
+  it('back and forward go through the Extensions page', async () => {
     const { url, ws } = await createBoundState({
       initialPath: '/sessions/s1',
       sessions: [pooledSession('s1'), pooledSession('s2')],
@@ -877,26 +835,17 @@ describe('one main-area page at a time (Projects hub, Extensions, sessions)', ()
     });
     await ws.selectSession('s2');
     useExtensionsNavigation().openExtensions();
-    useProjectsHubNavigation().openProjectsHub();
 
     await goBack();
     await vi.waitFor(() => expect(sessionShellStore().mainView).toBe('chat'));
     expect(sessionsStore().activeSessionId).toBe('s2');
-    expect(pages()).toEqual({ view: 'chat', projectsHubOpen: false, extensions: false });
     expect(url.path()).toBe('/sessions/s2');
 
     await goForward();
     await vi.waitFor(() => expect(sessionShellStore().mainView).toBe('extensions'));
-    expect(pages()).toEqual({ view: 'extensions', projectsHubOpen: false, extensions: true });
-
-    useProjectsHubNavigation().openProjectsHub();
-    await goBack();
-    await goBack();
-    await vi.waitFor(() => expect(sessionsStore().activeSessionId).toBe('s1'));
-    expect(pages()).toEqual({ view: 'chat', projectsHubOpen: false, extensions: false });
   });
 
-  it('App.vue shows each main-area page only for its own main view', () => {
+  it('App.vue shows each main-area page only for its own main view, and has no Projects page', () => {
     const shownWhen = (tagOrClass: string) => {
       const start = appSource.indexOf(tagOrClass);
       expect(start).toBeGreaterThan(-1);
@@ -905,7 +854,6 @@ describe('one main-area page at a time (Projects hub, Extensions, sessions)', ()
     expect(shownWhen('<ConversationPane')).toContain("v-show=\"mainView === 'chat'");
     expect(shownWhen('<SessionAdminView')).toContain("v-show=\"mainView === 'sessionAdmin'");
     expect(shownWhen('<ExtensionsView')).toContain("v-show=\"mainView === 'extensions'");
-    expect(shownWhen('class="projects-hub-pane"')).toContain("v-if=\"mainView === 'projects'\"");
-    expect(appSource).not.toMatch(/projectsHubOpen\s*=\s*ref\(/);
+    expect(appSource).not.toContain("mainView === 'projects'");
   });
 });

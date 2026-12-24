@@ -79,6 +79,7 @@ export class ProjectEngine {
       mainAgentBinding: { profile: DEFAULT_AGENT_PROFILE_NAME, model: 'testkit' },
     });
     engine.sessionId = engine.session.id;
+    await engine.get(IProjectStoreService).update(project.id, { coordinatorSessionId: engine.sessionId });
     return engine;
   }
 

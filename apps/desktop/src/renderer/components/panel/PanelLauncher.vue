@@ -14,8 +14,6 @@ const props = defineProps<{
   canOpenTerm: boolean;
   canOpenBrowser: boolean;
   canOpenBtw: boolean;
-  canOpenProject?: boolean;
-  canOpenProjectOverview?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -36,8 +34,6 @@ const items = computed(() =>
       browser: props.canOpenBrowser,
       term: props.canOpenTerm,
       btw: props.canOpenBtw,
-      project: props.canOpenProject,
-      'project-overview': props.canOpenProjectOverview,
     },
     t,
   ),
