@@ -98,6 +98,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   queue: (text) => `用户趁回合还在进行，把${quote(text)}排进队列`,
   steer: (text) => `用户趁回合还在进行，插话${quote(text)}`,
   steerQueued: () => '用户把排队的那条消息改成插进当前回合（Ctrl+S）',
+  expectQueued: (text) => `检查${quote(text)}在排队区里，并且只有这一条，对话里没有它`,
   background: () => '用户把正在跑的命令转到后台',
   expectTask: ({ description, status, output }) => `检查后台任务：${quote(description)}${TASK_STATUS_WORDS[status]}${output === undefined ? '' : `，输出里有${quote(output)}`}`,
   openTask: (description) => `用户在任务列表里点开${quote(description)}，详情面板一直开着`,

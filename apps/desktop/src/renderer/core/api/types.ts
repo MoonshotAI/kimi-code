@@ -741,6 +741,7 @@ export interface AppQueuedInput {
   skills?: AppSkillRef[];
   clientMetadata?: Record<string, unknown>;
   createdAt: string;
+  steer?: 'checking' | 'refused';
 }
 
 export type ApprovalDecision = 'approved' | 'rejected' | 'cancelled';

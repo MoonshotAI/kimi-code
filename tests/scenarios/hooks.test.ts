@@ -21,6 +21,14 @@ const GATE_HOOK_SOURCE = [
   'done();',
 ].join('');
 
+const VERDICT_HOOK_SOURCE = [
+  "const fs=require('fs');",
+  "if(!JSON.parse(fs.readFileSync(0,'utf8')).is_steer)process.exit(0);",
+  "const done=()=>{const code=fs.existsSync('verdict')?fs.readFileSync('verdict','utf8'):'';if(code)process.exit(Number(code));};",
+  "fs.watchFile('verdict',{interval:20},done);",
+  "fs.stat('verdict',done);",
+].join('');
+
 const STOPPED_TEXT = 'hold-at-gate and stop me while I am prepared';
 const STOPPED_SKILL = 'stopped-early';
 const STOPPED_EARLY: ReadonlyArray<readonly [string, (kap: ScenarioFixtures['kap'], sessionId: string) => Promise<unknown>]> = [
@@ -50,7 +58,42 @@ const gateTest = base.extend<ScenarioFixtures>(
   }),
 );
 
+const verdictTest = base.extend<ScenarioFixtures>(
+  scenarioFixtures({
+    config: {
+      hooks: [{ event: 'UserPromptSubmit', command: `"${process.execPath}" -e ${JSON.stringify(VERDICT_HOOK_SOURCE)}`, timeout: 60 }],
+    },
+  }),
+);
+
 describe('hooks over KAP', () => {
+  for (const [code, left] of [['0', []], ['2', [{ prompt_id: 'p_steer', steer: 'refused' }]]] as const) {
+    verdictTest(`tells every client, also one that connects later, that a script checks a steered message, and what became of it (exit code ${code})`, async ({ kap, model }) => {
+      model.script(held('stream', say(['part one ', 'part two']), 1), ...(code === '0' ? [say('steered reply')] : []));
+      const session = await kap.createSession();
+      const early = await kap.connect();
+      await early.subscribe(session.id);
+      const queueWith = (inputs: readonly object[]) => (frame: { readonly type: string; readonly [key: string]: unknown }) =>
+        frame.type === 'queue' && frame['session_id'] === session.id && JSON.stringify((frame['inputs'] as Record<string, unknown>[]).map(({ prompt_id, steer }) => ({ prompt_id, steer }))) === JSON.stringify(inputs);
+      await kap.prompt(session.id, 'question', { promptId: 'p_question' });
+      await model.hold('stream').reached();
+      try {
+        await kap.steer(session.id, 'steer it', { promptId: 'p_steer' });
+        await early.waitFor(queueWith([{ prompt_id: 'p_steer', steer: 'checking' }]));
+        const late = await kap.connect();
+        await late.subscribe(session.id);
+        await late.waitFor(queueWith([{ prompt_id: 'p_steer', steer: 'checking' }]));
+        const marks = [early, late].map((socket) => ({ socket, after: socket.mark() }));
+        await writeFile(join(kap.home.workspace, 'verdict'), code);
+        for (const { socket, after } of marks) await socket.waitFor(queueWith(left), { after });
+      } finally {
+        model.hold('stream').release();
+      }
+      await kap.waitIdle(session.id);
+      expect(model.requests('main').length).toBe(code === '0' ? 2 : 1);
+    });
+  }
+
   test('ends a prompt that a UserPromptSubmit hook blocks as a failed turn with the reason, without asking the model, and runs the next prompt', async ({ kap, model }) => {
     model.script(say('allowed answer'));
     const socket = await kap.connect();
