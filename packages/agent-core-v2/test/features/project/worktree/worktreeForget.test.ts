@@ -125,12 +125,12 @@ describe('forgetting a worktree', () => {
   });
 
   it('does not call a folder broken only because git could not answer', async () => {
-    const { worktreeId } = await finished('t1');
+    const { worktreeId } = await finished('t1', (dir) => commit(dir, 'a.txt', 'a\n'));
     const git = vi.spyOn(h.service.git, 'run').mockRejectedValue(new Error('git did not start'));
     await h.service.recover(PROJECT_ID);
     git.mockRestore();
     expect(await h.record(worktreeId)).toMatchObject({ state: 'kept', keptReason: 'unchecked' });
     await h.service.recover(PROJECT_ID);
-    expect(await h.record(worktreeId)).toMatchObject({ state: 'spare' });
+    expect(await h.record(worktreeId)).toMatchObject({ state: 'kept', keptReason: 'unmerged' });
   });
 });

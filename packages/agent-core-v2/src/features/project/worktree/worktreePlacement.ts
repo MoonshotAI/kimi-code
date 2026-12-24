@@ -425,6 +425,8 @@ async function continueInPlace(
       attention: undefined,
       leftOnBranch: undefined,
       leftCommits: undefined,
+      rescuedCommits: [...(claimed.rescuedCommits ?? []), ...(claimed.landedCommits ?? [])],
+      landedCommits: undefined,
       releasedAt: undefined,
     });
     return { record: attached, notes: [] };
@@ -516,8 +518,9 @@ async function reopenedStartPoint(
     return fromTarget('Your earlier worktree and its branch are gone; its commits were merged, or the branch was deleted.');
   }
   const { baseRef, baseCommit } = previous;
-  const commits = await checkCommits(git, { repoRoot, branch, targetBranch, baseCommit });
-  if (commits.branchMerged) return fromTarget(`Your earlier work on ${branch} is merged.`);
+  const landedCommits = record?.landedCommits ?? [];
+  const commits = await checkCommits(git, { repoRoot, branch, targetBranch, baseCommit, landedCommits });
+  if (commits.unmerged === 0) return fromTarget(`Your earlier work on ${branch} is merged.`);
   const kept = { baseRef, baseCommit, targetBranch, commit: tip, carry: false };
   const holder = await checkoutOfBranch(git, repoRoot, branch);
   if (holder === undefined) {

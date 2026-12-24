@@ -1,4 +1,7 @@
+import { existsSync } from 'node:fs';
 import { devNull } from 'node:os';
+
+import { isAbsolute, resolve } from 'pathe';
 
 import { IEnvironmentService } from '#/app/environment/environment';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
@@ -16,6 +19,8 @@ export interface GitRunOptions {
 }
 
 export class ProjectGit {
+  private readonly commonDirs = new Map<string, string>();
+
   constructor(
     private readonly environments: IEnvironmentService,
     private readonly globalArgs: readonly string[] = [...SAFE_CONFIG, ...NO_HOOKS],
@@ -27,6 +32,15 @@ export class ProjectGit {
 
   with(...args: readonly string[]): ProjectGit {
     return new ProjectGit(this.environments, [...this.globalArgs, ...args]);
+  }
+
+  async commonDir(repoRoot: string): Promise<string> {
+    const known = this.commonDirs.get(repoRoot);
+    if (known !== undefined && existsSync(known)) return known;
+    const found = (await this.read(['rev-parse', '--git-common-dir'], repoRoot)).trim();
+    const absolute = isAbsolute(found) ? found : resolve(repoRoot, found);
+    this.commonDirs.set(repoRoot, absolute);
+    return absolute;
   }
 
   available(cwd: string): boolean {
