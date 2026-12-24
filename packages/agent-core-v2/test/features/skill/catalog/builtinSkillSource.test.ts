@@ -151,3 +151,25 @@ describe('create-kimi-plugin prompt rendering', () => {
     expect(CREATE_KIMI_PLUGIN_SKILL.content).not.toContain('kc-plugin-');
   });
 });
+
+describe('create-kimi-plugin execution model guidance', () => {
+  it('documents the 3-tier background and local Node.js execution model and forbids manual 127.0.0.1 HTTP workarounds', () => {
+    const catalog = new InMemorySkillCatalog();
+    const rendered = catalog.renderSkillPrompt(CREATE_KIMI_PLUGIN_SKILL, '', {
+      sessionId: 'session-plugin',
+    });
+
+    expect(rendered).toBe(CREATE_KIMI_PLUGIN_SKILL.content);
+    expect(rendered).toContain('Background & Local Node.js Execution Model (3 Tiers)');
+    expect(rendered).toContain('tools:register');
+    expect(rendered).toContain('hooks:register');
+    expect(rendered).toContain('commands:register');
+    expect(rendered).toContain('mentions:register');
+    expect(rendered).toContain('KIMI_BUNDLED_NODE_PATH');
+    expect(rendered).toContain('KIMI_PLUGIN_DATA_DIR');
+    expect(rendered).toContain('ctx.mcp.callTool');
+    expect(rendered).toContain('"hooks"');
+    expect(rendered).toContain('trustLevel: "local-process"');
+    expect(rendered).toContain('127.0.0.1:<port>');
+  });
+});

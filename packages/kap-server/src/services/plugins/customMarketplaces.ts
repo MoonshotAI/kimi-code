@@ -1,3 +1,8 @@
+import {
+  hasAsciiControlCharacter,
+  isCredentialFreeHttpUrl,
+} from '@moonshot-ai/agent-core-v2';
+
 import type {
   PluginCustomMarketplaceEntryWire,
   PluginCustomMarketplaceWire,
@@ -29,14 +34,6 @@ function isRecord(value: unknown): value is RawRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function hasControlCharacter(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-}
-
 function firstString(raw: RawRecord, keys: readonly string[]): string | undefined {
   for (const key of keys) {
     const value = raw[key];
@@ -45,27 +42,10 @@ function firstString(raw: RawRecord, keys: readonly string[]): string | undefine
   return undefined;
 }
 
-function isHttpUrl(value: string): boolean {
-  if (value.includes('\\') || hasControlCharacter(value) || !/^https?:\/\/[^/?#\s]/i.test(value)) {
-    return false;
-  }
-  try {
-    const parsed = new URL(value);
-    return (
-      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
-      parsed.hostname !== '' &&
-      parsed.username === '' &&
-      parsed.password === ''
-    );
-  } catch {
-    return false;
-  }
-}
-
 export function isAllowedRemoteInstallSource(source: string): boolean {
   if (source.length === 0 || source.length > INSTALL_SOURCE_MAX_LENGTH) return false;
-  if (hasControlCharacter(source) || source.trim() !== source) return false;
-  if (isHttpUrl(source)) return true;
+  if (hasAsciiControlCharacter(source) || source.trim() !== source) return false;
+  if (isCredentialFreeHttpUrl(source)) return true;
   if (!SSH_GIT_SOURCE_RE.test(source)) return false;
   const repoPath = source.slice(source.indexOf(':') + 1);
   return repoPath.split(/[/:#]/).every((segment) => segment !== '.' && segment !== '..');
@@ -89,12 +69,12 @@ function resolveIcon(raw: string | undefined, marketplaceUrl: string): string | 
   if (raw.startsWith('./') || raw.startsWith('../')) {
     try {
       const resolved = new URL(raw, marketplaceUrl).href;
-      return isHttpUrl(resolved) ? resolved : undefined;
+      return isCredentialFreeHttpUrl(resolved) ? resolved : undefined;
     } catch {
       return undefined;
     }
   }
-  return isHttpUrl(raw) ? raw : undefined;
+  return isCredentialFreeHttpUrl(raw) ? raw : undefined;
 }
 
 function localizedText(raw: RawRecord, locale: string | undefined): RawRecord | undefined {
@@ -157,8 +137,8 @@ export function normalizeCustomMarketplaceEntry(
     ...(longDescription !== undefined ? { long_description: longDescription } : {}),
     ...(version !== undefined ? { version } : {}),
     ...(iconUrl !== undefined ? { icon_url: iconUrl } : {}),
-    ...(homepage !== undefined && isHttpUrl(homepage) ? { homepage } : {}),
-    ...(shareUrl !== undefined && isHttpUrl(shareUrl) ? { share_url: shareUrl } : {}),
+    ...(homepage !== undefined && isCredentialFreeHttpUrl(homepage) ? { homepage } : {}),
+    ...(shareUrl !== undefined && isCredentialFreeHttpUrl(shareUrl) ? { share_url: shareUrl } : {}),
     ...(sha256sum !== undefined && SHA256_RE.test(sha256sum) ? { sha256sum } : {}),
     install_source: installSource,
   };

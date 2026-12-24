@@ -2158,7 +2158,13 @@ describe('KimiTUI startup', () => {
 
     await (driver as unknown as { createNewSession(): Promise<void> }).createNewSession();
     expect(driver.state.appState.sessionId).toBe('ses-current');
-    driver.state.appState.additionalDirs = ['/tmp/live-extra'];
+    driver.state.appState.additionalDirs = ['/tmp/project-shared', '/tmp/live-extra'];
+    Object.assign(session, {
+      summary: {
+        additionalDirs: ['/tmp/project-shared', '/tmp/live-extra'],
+        sessionAdditionalDirs: ['/tmp/live-extra'],
+      },
+    });
     vi.spyOn(driver as unknown as { hasSessionContent(): boolean }, 'hasSessionContent')
       .mockReturnValue(true);
 

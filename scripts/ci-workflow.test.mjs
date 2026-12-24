@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 
 import { parse } from 'yaml';
@@ -39,4 +40,40 @@ await test('every job that starts on pull requests or pushes gives its runner ba
     const unlimited = Object.entries(jobsOf(file)).filter(([, job]) => job.uses === undefined && job['timeout-minutes'] === undefined);
     assert.deepEqual(unlimited.map(([name]) => name), [], file);
   }
+});
+
+function workflowOf(file) {
+  return parse(readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), 'utf8'));
+}
+
+function evalExpr(expression, context) {
+  const inner = expression.replace(/^\$\{\{([\s\S]+)\}\}$/, '$1');
+  const code = inner
+    .replaceAll(/!cancelled\(\)/g, 'true')
+    .replaceAll(/\balways\(\)/g, 'true')
+    .replaceAll(/\b(github|inputs|needs)((?:\.\w+)+)/g, (_, root, path) => root + path.replaceAll('.', '?.'));
+  return runInNewContext(code, {
+    startsWith: (value, prefix) => String(value).startsWith(prefix),
+    ...context,
+  });
+}
+
+function ciConcurrency(eventName, ref) {
+  const { concurrency } = workflowOf('ci.yml');
+  const github = { event_name: eventName, ref, sha: 'abc1234' };
+  const group = concurrency.group.replaceAll(/\$\{\{(.+?)\}\}/g, (_, expr) => evalExpr(expr, { github }));
+  return { group, cancels: evalExpr(concurrency['cancel-in-progress'], { github }) };
+}
+
+await test('CI concurrency cancels superseded pull request and main push runs but leaves manual and release runs alone', () => {
+  const prA = ciConcurrency('pull_request', 'refs/pull/7/merge');
+  const mainA = ciConcurrency('push', 'refs/heads/main');
+  const mainB = ciConcurrency('push', 'refs/heads/main');
+  assert.equal(prA.cancels, true);
+  assert.equal(mainA.cancels, true);
+  assert.equal(mainB.group, mainA.group);
+  const relA = ciConcurrency('push', 'refs/heads/release/1.0');
+  assert.equal(relA.cancels, false);
+  const manualMain = ciConcurrency('workflow_dispatch', 'refs/heads/main');
+  assert.equal(manualMain.cancels, false);
 });
