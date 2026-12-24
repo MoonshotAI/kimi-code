@@ -387,3 +387,24 @@ test.fails('U: deleting a thread keeps what it used in the total of the project'
   await engine.threads.delete(id);
   expect((await store.usage(engine.projectId)).total.output).toBe(before.total.output);
 });
+
+test.fails('W: quitting right after a thread finished does not lose its report', async ({ open, model }) => {
+  const engine = await open();
+  model.lane('main').unscripted({ reply: say('Noted.') });
+  engine.lane('Alpha').script(held('alpha', say('The answer is 42.')));
+  const { id } = await engine.create('Alpha');
+  await model.hold('alpha').reached();
+  const finished = new Promise<void>((resolve) => {
+    engine.threads.onDidChangeThreads(() => {
+      if (engine.threads.getSync(id)?.status === 'idle') resolve();
+    });
+  });
+  model.hold('alpha').release();
+  await finished;
+  await engine.restart();
+  await engine.threads.list();
+  await new Promise((r) => setTimeout(r, 1500));
+  expect(engine.thread(id).status).toBe('idle');
+  const told = model.lane('main').requests().filter((r) => r.rawBody.includes('The answer is 42.'));
+  expect(told).toHaveLength(1);
+});
