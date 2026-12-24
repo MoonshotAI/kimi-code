@@ -9,7 +9,9 @@ vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { props: ['text'], templ
 
 import QuestionStrip from '../src/chat/QuestionStrip.vue';
 import ThreadList from '../src/projects/ThreadList.vue';
+import MoreMenu from '../src/projects/MoreMenu.vue';
 import ThreadSwitcher from '../src/projects/ThreadSwitcher.vue';
+import ThreadTitle from '../src/projects/ThreadTitle.vue';
 import { threadNote, threadPlace, threadTime } from '../src/projects/threadPresentation';
 
 const fixture = atlasProjectFixture();
@@ -264,6 +266,96 @@ describe('thread switcher', () => {
     expect(expected).toBe(1);
     press(input, 'Enter');
     expect(picked).toHaveLength(1);
+  });
+});
+
+describe('thread title menus', () => {
+  const tap = async (target: Element): Promise<void> => {
+    target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    (target as HTMLElement).click();
+    await nextTick();
+    await nextTick();
+  };
+  const switcher = () => document.querySelector<HTMLElement>('.thread-switcher');
+  const threadMenu = () => document.querySelector<HTMLElement>('.thread-menu');
+
+  function mountTitle() {
+    const switched: string[] = [];
+    const host = mount(defineComponent({
+      setup: () => () => h('div', [
+        h(ThreadTitle, { thread: threads[0], threads, roles, onSwitch: (id: string) => switched.push(id) }),
+        h(MoreMenu, { items: [{ id: 'a', label: 'Other' }], label: 'Other menu' }),
+      ]),
+    }), {});
+    return { host, switched, pick: host.querySelector<HTMLElement>('.thread-title-pick')!, more: button(host, 'More'), other: button(host, 'Other menu') };
+  }
+
+  it('opens the switcher above the page, and never together with another menu', async () => {
+    const { host, pick, more, other } = mountTitle();
+    await tap(pick);
+    expect(switcher()).not.toBeNull();
+    expect(host.contains(switcher())).toBe(false);
+    expect(switcher()!.classList).toContain('ui-menu-floating');
+    expect(pick.getAttribute('aria-expanded')).toBe('true');
+
+    await tap(more);
+    await vi.waitFor(() => expect(switcher()).toBeNull());
+    expect(threadMenu()).not.toBeNull();
+
+    await tap(pick);
+    await vi.waitFor(() => expect(threadMenu()).toBeNull());
+    expect(switcher()).not.toBeNull();
+
+    await tap(other);
+    await vi.waitFor(() => expect(switcher()).toBeNull());
+    expect(document.querySelector('.more-menu')).not.toBeNull();
+
+    await tap(pick);
+    await vi.waitFor(() => expect(document.querySelector('.more-menu')).toBeNull());
+    expect(switcher()).not.toBeNull();
+
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await nextTick();
+    await vi.waitFor(() => expect(switcher()).toBeNull());
+  });
+
+  it('keeps a click inside the switcher open, and closes it with its own button', async () => {
+    const { pick } = mountTitle();
+    await tap(pick);
+    switcher()!.querySelector('input')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await nextTick();
+    expect(switcher()).not.toBeNull();
+    await tap(pick);
+    await vi.waitFor(() => expect(switcher()).toBeNull());
+  });
+
+  it('closes only the switcher on Escape and gives the focus back to its button', async () => {
+    const { pick } = mountTitle();
+    await tap(pick);
+    const input = switcher()!.querySelector('input')!;
+    expect(document.activeElement).toBe(input);
+    let passedOn = false;
+    const listen = () => (passedOn = true);
+    document.addEventListener('keydown', listen);
+    press(input, 'Escape');
+    document.removeEventListener('keydown', listen);
+    await nextTick();
+    await vi.waitFor(() => expect(switcher()).toBeNull());
+    expect(passedOn).toBe(false);
+    expect(document.activeElement).toBe(pick);
+  });
+
+  it('goes to the chosen thread with Enter and closes', async () => {
+    const { pick, switched } = mountTitle();
+    await tap(pick);
+    const input = switcher()!.querySelector('input')!;
+    press(input, 'ArrowDown');
+    press(input, 'Enter');
+    await nextTick();
+    expect(switched).toHaveLength(1);
+    expect(switched[0]).not.toBe(threads[0]!.id);
+    await vi.waitFor(() => expect(switcher()).toBeNull());
+    expect(document.activeElement).toBe(pick);
   });
 });
 

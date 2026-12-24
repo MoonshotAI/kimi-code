@@ -24,6 +24,8 @@ const inputRef = ref<HTMLInputElement>();
 const listRef = ref<HTMLElement>();
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
 
+defineExpose({ el: computed(() => menuRef.value?.el ?? null) });
+
 const rows = computed(() => searchThreads(props.threads, props.roles, query.value).slice(0, LIMIT));
 const selected = computed(() => rows.value[index.value]);
 
@@ -44,6 +46,10 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
     event.preventDefault();
     event.stopPropagation();
+    emit('close');
+    return;
+  }
+  if (event.key === 'Tab') {
     emit('close');
     return;
   }

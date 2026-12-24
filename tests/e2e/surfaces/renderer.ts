@@ -5455,7 +5455,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.fill(verb, 'Name', dialog.getByRole('textbox', { name: 'Name', exact: true }), role.name);
     const look = dialog.getByRole('button', { name: 'Icon and colour', exact: true });
     await this.press(verb, 'Icon and colour', look);
-    const picker = dialog.getByRole('group', { name: 'Icon and colour', exact: true });
+    const picker = this.page.getByRole('group', { name: 'Icon and colour', exact: true });
     await this.press(verb, role.colour, picker.getByRole('button', { name: role.colour, exact: true }));
     await this.press(verb, role.icon, picker.getByRole('button', { name: role.icon, exact: true }));
     await this.pictureDialog('图标和颜色选择器');
@@ -5477,7 +5477,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const text = (name: string): Promise<string> => dialog.getByRole('textbox', { name, exact: true }).inputValue({ timeout: TIMEOUTS.wait });
     const look = dialog.getByRole('button', { name: 'Icon and colour', exact: true });
     await this.press(verb, 'Icon and colour', look);
-    const chosen = dialog.getByRole('group', { name: 'Icon and colour', exact: true }).locator('button[aria-pressed="true"]');
+    const chosen = this.page.getByRole('group', { name: 'Icon and colour', exact: true }).locator('button[aria-pressed="true"]');
     const same = (shown: ProjectRole, wanted: ProjectRole): boolean => (Object.keys(wanted) as (keyof ProjectRole)[]).every((key) => shown[key] === wanted[key]);
     try {
       await observe(`the role ${JSON.stringify(role.name)}`, {
