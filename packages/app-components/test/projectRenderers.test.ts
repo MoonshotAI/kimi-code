@@ -463,6 +463,30 @@ describe('what the coordinator did', () => {
     expect(fold.visible.map((block) => block.kind)).toEqual(['project', 'text']);
   });
 
+  it('shows a message and the steps after it in the order of the calls, while the turn runs and when it is done', () => {
+    const calls = [send('m', 'tests', 'Check the routes'), tool('Read', { path: '/work/plan.md' })];
+    const position = (host: HTMLElement) => {
+      const step = host.querySelector('.tool-line')!;
+      expect(step.closest('.turn-fold')).toBeNull();
+      return host.querySelector('.pm')!.compareDocumentPosition(step) & Node.DOCUMENT_POSITION_FOLLOWING;
+    };
+    expect(position(chat([user('Go'), assistant(calls)], { working: true, turnActive: true }).host)).toBeTruthy();
+    expect(position(chat([user('Go'), assistant(['First.', ...calls])]).host)).toBeTruthy();
+    expect(position(chat([user('Go'), assistant([...calls, 'Done.'])]).host)).toBeTruthy();
+  });
+
+  it('still folds what came before the first message, and thoughts', () => {
+    const turn = assistant([tool('Read', { path: 'a' }), send('m', 'tests', 'Hi'), tool('Read', { path: 'b' }), 'Done.']);
+    turn.blocks!.splice(2, 0, { kind: 'thinking', thinking: 'Hm' });
+    turn.blocks!.splice(4, 0, { kind: 'text', text: 'Now the next.' });
+    const fold = splitAssistantFold(turn, { project: {}, keepOrderAfterLines: true });
+    expect(fold.folded.map((block) => block.kind)).toEqual(['tool']);
+    expect(fold.visible.map((block) => block.kind)).toEqual(['project', 'activity-run', 'text', 'text']);
+    const thought = assistant([send('m', 'tests', 'Hi'), 'Done.']);
+    thought.blocks!.splice(1, 0, { kind: 'thinking', thinking: 'Hm' });
+    expect(splitAssistantFold(thought, { project: {}, keepOrderAfterLines: true })).toMatchObject({ folded: [{ kind: 'thinking' }], visible: [{ kind: 'project' }, { kind: 'text' }] });
+  });
+
   it('folds starts that follow each other, and shows a failed call as an ordinary tool', () => {
     const start = (title: string, status: ToolCall['status'] = 'ok') => tool('ThreadCreate', { title, brief: 'b' }, { thread_id: title }, { status });
     expect(kinds([start('a'), start('b'), 'Text', start('c')])).toEqual(['project', 'text', 'project']);
