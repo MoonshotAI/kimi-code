@@ -28,6 +28,9 @@ import SendMessageTool from './SendMessageTool.vue';
 import TurnProgressTool from './TurnProgressTool.vue';
 import WrapUpTool from './WrapUpTool.vue';
 import ProjectThreadTool from './ProjectThreadTool.vue';
+import ProjectFileTool from './ProjectFileTool.vue';
+import RoleWriteTool from './RoleWriteTool.vue';
+import { isProjectLineTool, projectOutputName } from '../projectTools';
 
 type ToolRenderer = Component;
 
@@ -39,8 +42,9 @@ export function resolveToolRenderer(tool: ToolCall, options?: { notifyUserEnable
       return BashTool;
     case 'read':
       return ReadTool;
-    case 'edit':
     case 'write':
+      return isProjectLineTool(tool) && projectOutputName(tool) !== undefined ? ProjectFileTool : EditTool;
+    case 'edit':
     case 'multi_edit':
       return EditTool;
     case 'grep':
@@ -83,20 +87,24 @@ export function resolveToolRenderer(tool: ToolCall, options?: { notifyUserEnable
     case 'select_tools':
       return SelectToolsTool;
     case 'forwardmessage':
-      return ForwardMessageTool as ToolRenderer;
+      return isProjectLineTool(tool) ? ForwardMessageTool : GenericTool;
     case 'sendmessage':
-      return SendMessageTool as ToolRenderer;
+      return isProjectLineTool(tool) ? SendMessageTool : GenericTool;
     case 'turnprogress':
-      return TurnProgressTool as ToolRenderer;
+      return TurnProgressTool;
     case 'wrapup':
-      return WrapUpTool as ToolRenderer;
+      return isProjectLineTool(tool) ? WrapUpTool : GenericTool;
+    case 'rolewrite':
+    case 'roledelete':
+      return isProjectLineTool(tool) ? RoleWriteTool : GenericTool;
     case 'threadcreate':
+    case 'threadstop':
+    case 'resolvethreadinteraction':
+      return isProjectLineTool(tool) ? ProjectThreadTool : GenericTool;
     case 'threadconfigure':
     case 'threadlist':
-    case 'threadstop':
     case 'listmodels':
-    case 'resolvethreadinteraction':
-      return ProjectThreadTool as ToolRenderer;
+      return tool.status === 'error' ? GenericTool : ProjectThreadTool;
     default:
       return GenericTool;
   }

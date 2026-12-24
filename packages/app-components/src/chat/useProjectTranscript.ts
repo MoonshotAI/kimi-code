@@ -1,0 +1,191 @@
+import { computed, type ComputedRef } from 'vue';
+import type { ChatTurn, ToolCall } from '@moonshot-ai/app-core/client/types';
+import type { AssistantRenderBlock } from '../chatTurnRendering';
+import {
+  isCoordinatorAgent,
+  isFinishedReport,
+  parseReportRef,
+  projectMessageReportOf,
+  reportRef,
+  THREAD_BRIEF_REF,
+} from './projectMessageView';
+import { projectToolKind, sentMessage, toolMessageId } from './projectTools';
+
+const REPORTS_TO_MERGE = 3;
+
+export interface ForwardReceipt {
+  threadId: string;
+  messageId: string;
+}
+
+type Edge = 'line' | 'text' | 'none';
+
+function toolsOf(turn: ChatTurn): readonly ToolCall[] {
+  return turn.tools ?? turn.blocks?.flatMap((block) => (block.kind === 'tool' ? [block.tool] : [])) ?? [];
+}
+
+function isForward(tool: ToolCall): boolean {
+  return tool.status !== 'error' && projectToolKind(tool) === 'forwardmessage';
+}
+
+function reportsToCoordinator(tool: ToolCall): boolean {
+  return tool.status !== 'error' && projectToolKind(tool) === 'sendmessage' && isCoordinatorAgent(sentMessage(tool).to[0]);
+}
+
+export function useProjectTranscript(options: {
+  turns: () => readonly ChatTurn[];
+  threadId: () => string | undefined;
+  visibleBlocks: (turn: ChatTurn) => readonly AssistantRenderBlock[];
+}) {
+  const relevant = computed(() => options.threadId() !== undefined || options.turns().some((turn) =>
+    turn.role === 'project_message' || toolsOf(turn).some((tool) => /^(?:thread|forwardmessage|sendmessage|role(?:write|delete))/.test(projectToolKind(tool)))));
+
+  const groups = computed(() => {
+    const leaders = new Map<ChatTurn, ChatTurn[]>();
+    const merged = new Set<ChatTurn>();
+    if (!relevant.value || options.threadId() !== undefined) return { leaders, merged };
+    let run: ChatTurn[] = [];
+    const flush = (): void => {
+      if (run.length >= REPORTS_TO_MERGE) {
+        leaders.set(run[0]!, run);
+        for (const turn of run.slice(1)) merged.add(turn);
+      }
+      run = [];
+    };
+    for (const turn of options.turns()) {
+      if (isFinishedReport(turn)) run.push(turn);
+      else flush();
+    }
+    flush();
+    return { leaders, merged };
+  });
+
+  const forwards = computed(() => {
+    const receipts = new Map<ChatTurn, ForwardReceipt[]>();
+    if (!relevant.value) return receipts;
+    let user: ChatTurn | undefined;
+    for (const turn of options.turns()) {
+      if (turn.role === 'user') user = turn;
+      if (turn.role !== 'assistant' || user === undefined) continue;
+      for (const tool of toolsOf(turn).filter(isForward)) {
+        const sent = sentMessage(tool);
+        const [threadId] = sent.to;
+        const list = receipts.get(user) ?? [];
+        if (threadId !== undefined) receipts.set(user, [...list, { threadId, messageId: sent.id }]);
+      }
+    }
+    return receipts;
+  });
+
+  const reportRefs: ComputedRef<Record<string, string>> = computed(() => {
+    const refs: Record<string, string> = {};
+    const counts = new Map<string, number>();
+    if (!relevant.value) return refs;
+    for (const turn of options.turns().toReversed()) {
+      if (turn.role !== 'project_message' || projectMessageReportOf(turn) === undefined) continue;
+      const threadId = turn.projectMessage!.fromAgentId;
+      const fromEnd = counts.get(threadId) ?? 0;
+      counts.set(threadId, fromEnd + 1);
+      refs[turn.projectMessage!.messageId ?? turn.id] = reportRef(threadId, fromEnd);
+    }
+    return refs;
+  });
+
+  const sent = computed(() => {
+    const refs = new Map<string, string>();
+    const threadId = options.threadId();
+    if (threadId === undefined) return refs;
+    const byDaemonTurn = new Map<string, ChatTurn[]>();
+    for (const turn of options.turns()) {
+      if (turn.role !== 'assistant') continue;
+      const key = turn.daemonTurnId === undefined ? turn.id : String(turn.daemonTurnId);
+      const list = byDaemonTurn.get(key);
+      if (list === undefined) byDaemonTurn.set(key, [turn]);
+      else list.push(turn);
+    }
+    let fromEnd = 0;
+    for (const turns of [...byDaemonTurn.values()].toReversed()) {
+      const last = turns.at(-1)!;
+      if (last.daemonTurnState !== 'completed' || last.daemonTurnContinuation === 'turn') continue;
+      const tools = turns.flatMap(toolsOf);
+      if (tools.some(reportsToCoordinator)) continue;
+      if (!turns.some((turn) => turn.text.trim() !== '') && !tools.some((tool) => projectToolKind(tool) === 'wrapup')) continue;
+      refs.set(last.id, reportRef(threadId, fromEnd));
+      fromEnd += 1;
+    }
+    return refs;
+  });
+
+  const isMerged = (turn: ChatTurn): boolean => groups.value.merged.has(turn);
+
+  function linesOf(turn: ChatTurn): { top: Edge; bottom: Edge; any: boolean; only: boolean } {
+    if (turn.role === 'project_message') {
+      const edge = turn.projectMessage?.forwarded === true ? 'text' : 'line';
+      return { top: edge, bottom: edge, any: true, only: true };
+    }
+    if (turn.role !== 'assistant') return { top: 'none', bottom: 'none', any: false, only: false };
+    const blocks = options.visibleBlocks(turn);
+    const edge = (block: AssistantRenderBlock | undefined): Edge => (block?.kind === 'project' ? 'line' : 'text');
+    const any = blocks.some((block) => block.kind === 'project');
+    return { top: edge(blocks[0]), bottom: edge(blocks.at(-1)), any, only: any && blocks.every((block) => block.kind === 'project') };
+  }
+
+  function isEmptyForward(turn: ChatTurn): boolean {
+    return turn.role === 'assistant' && toolsOf(turn).some(isForward) && options.visibleBlocks(turn).length === 0;
+  }
+
+  const isHidden = (turn: ChatTurn): boolean => relevant.value && (isMerged(turn) || isEmptyForward(turn));
+
+  function gapStyle(turn: ChatTurn, index: number): { paddingTop: string } | undefined {
+    if (!relevant.value || index === 0) return undefined;
+    const turns = options.turns();
+    let before = index - 1;
+    while (before > 0 && isHidden(turns[before]!)) before -= 1;
+    const previous = turns[before];
+    if (previous === undefined) return undefined;
+    const top = linesOf(turn).top;
+    const bottom = linesOf(previous).bottom;
+    if (top !== 'line' && bottom !== 'line') return undefined;
+    if (top === 'line' && bottom === 'line') return { paddingTop: '2px' };
+    if (top === 'line' && previous.role === 'user') return { paddingTop: '12px' };
+    return { paddingTop: turn.role === 'user' ? '18px' : '14px' };
+  }
+
+  function resolve(reference: string): { turnId: string; messageId: string } | undefined {
+    const turns = options.turns();
+    if (reference === THREAD_BRIEF_REF) {
+      const first = turns.find((turn) => turn.role === 'project_message') ?? turns[0];
+      return first === undefined ? undefined : { turnId: first.id, messageId: first.projectMessage?.messageId ?? first.id };
+    }
+    const report = parseReportRef(reference);
+    if (report !== undefined && report.threadId === options.threadId()) {
+      const turnId = [...sent.value].find(([, ref]) => ref === reference)?.[0];
+      return turnId === undefined ? undefined : { turnId, messageId: reference };
+    }
+    const id = report === undefined ? reference : Object.entries(reportRefs.value).find(([, ref]) => ref === reference)?.[0];
+    if (id === undefined) return undefined;
+    for (const turn of turns) {
+      if (turn.projectMessage?.messageId === id || turn.id === id) {
+        const leader = [...groups.value.leaders].find(([, group]) => group.includes(turn))?.[0] ?? turn;
+        return { turnId: leader.id, messageId: id };
+      }
+      if (forwards.value.get(turn)?.some((item) => item.messageId === id)) return { turnId: turn.id, messageId: id };
+      if (toolsOf(turn).some((tool) => projectToolKind(tool) === 'sendmessage' && toolMessageId(tool) === id)) return { turnId: turn.id, messageId: id };
+    }
+    return undefined;
+  }
+
+  return {
+    reportRefs,
+    isMerged,
+    isHidden,
+    gapStyle,
+    resolve,
+    groupOf: (turn: ChatTurn): readonly ChatTurn[] | undefined => groups.value.leaders.get(turn),
+    isBrief: (turn: ChatTurn): boolean => options.threadId() !== undefined && options.turns()[0] === turn,
+    hasLines: (turn: ChatTurn): boolean => relevant.value && linesOf(turn).any,
+    onlyLines: (turn: ChatTurn): boolean => relevant.value && turn.role === 'assistant' && linesOf(turn).only,
+    receipts: (turn: ChatTurn): readonly ForwardReceipt[] => forwards.value.get(turn) ?? [],
+    sentRef: (turn: ChatTurn): string | undefined => sent.value.get(turn.id),
+  };
+}

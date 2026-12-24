@@ -1,0 +1,214 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { formatMessageTime } from '@moonshot-ai/app-core/lib';
+import { Markdown } from '@moonshot-ai/app-markdown';
+import { Icon } from '@moonshot-ai/app-ui';
+import { previewText, type ProjectMessageView, type ProjectReportItem } from './projectMessageView';
+
+const props = defineProps<{
+  message: ProjectMessageView;
+  open: boolean;
+  side: 'chat' | 'thread';
+  reports?: readonly ProjectReportItem[];
+  openReportIds?: readonly string[];
+  threadTitles?: Readonly<Record<string, string>>;
+  highlight?: boolean;
+  highlightId?: string;
+  linked?: boolean;
+}>();
+
+const emit = defineEmits<{
+  toggle: [];
+  toggleReport: [id: string];
+  openPeer: [threadId: string, messageId?: string];
+  sendNow: [messageId: string];
+}>();
+
+const { t } = useI18n();
+
+const COORDINATOR = 'main';
+const REPORT_LINES = 3;
+
+const peer = computed(() => props.message.peer);
+const peerName = computed(() => {
+  switch (peer.value.kind) {
+    case 'coordinator':
+      return t('projects.message.coordinator');
+    case 'thread':
+      return peer.value.title;
+    default:
+      return t('projects.message.threads', { n: peer.value.count }, peer.value.count);
+  }
+});
+const peerId = computed(() => (peer.value.kind === 'coordinator' ? COORDINATOR : peer.value.kind === 'thread' ? peer.value.threadId : undefined));
+const canOpenPeer = computed(() => props.linked !== false && peerId.value !== undefined);
+const isReport = computed(() => props.message.report !== undefined && props.reports === undefined);
+const recipientIds = computed(() => (peer.value.kind === 'threads' && props.reports === undefined ? peer.value.threadIds : []));
+const queuedIds = computed(() => new Set(props.message.queuedThreadIds ?? []));
+const time = computed(() => (props.message.createdAt ? formatMessageTime(props.message.createdAt, t('conversation.yesterday')) : ''));
+const preview = computed(() => (props.open || props.reports !== undefined ? '' : previewText(props.message.body)));
+const directionLabel = computed(() => t(props.message.direction === 'to' ? 'projects.message.to' : 'projects.message.from'));
+const marks = computed(() => {
+  if (props.message.report !== undefined || props.reports !== undefined) return t('projects.message.finished');
+  return props.message.withYourMessage ? t('projects.message.withYourMessage') : '';
+});
+const toggleLabel = computed(() => `${t(props.open ? 'projects.message.close' : 'projects.message.open')}: ${directionLabel.value} ${peerName.value}`);
+const mention = computed(() => /^@(\S[^\n]*)/.exec(props.message.body) !== null
+  ? Object.values(props.threadTitles ?? {})
+      .filter((title) => title !== '' && props.message.body.startsWith(`@${title}`))
+      .toSorted((a, b) => b.length - a.length)[0]
+  : undefined);
+
+const bodyRef = ref<HTMLElement>();
+const overflows = ref(false);
+let observer: ResizeObserver | undefined;
+
+function measure(): void {
+  const body = bodyRef.value;
+  if (body === undefined || props.open) return;
+  overflows.value = body.clientHeight === 0
+    ? props.message.body.length > 240 || props.message.body.trim().split('\n').length > REPORT_LINES
+    : body.scrollHeight > body.clientHeight + 1;
+}
+
+onMounted(() => {
+  if (!isReport.value) return;
+  measure();
+  if (typeof ResizeObserver === 'undefined' || bodyRef.value === undefined) return;
+  observer = new ResizeObserver(measure);
+  observer.observe(bodyRef.value);
+});
+onBeforeUnmount(() => observer?.disconnect());
+watch(() => [props.message.body, props.open], () => void nextTick(measure));
+
+function openPeer(): void {
+  if (peerId.value !== undefined) emit('openPeer', peerId.value, props.message.id);
+}
+</script>
+
+<template>
+  <div v-if="message.forwarded" class="pm-forwarded" :data-message-id="message.id">
+    <button type="button" class="pm-label" :disabled="linked === false" @click="emit('openPeer', COORDINATOR, message.id)">{{ t('projects.message.forwardedFrom') }}</button>
+    <div class="pm-bubble" :class="{ 'is-marked': highlight }"><template v-if="mention"><b>@{{ mention }}</b>{{ message.body.slice(mention.length + 1) }}</template><template v-else>{{ message.body }}</template></div>
+    <div v-if="message.queued" class="pm-receipt">
+      <span class="pm-queue">{{ t('projects.message.queued') }}<button type="button" class="pm-now" @click="emit('sendNow', message.id)">{{ t('projects.message.sendNow') }}</button></span>
+    </div>
+  </div>
+  <div
+    v-else
+    class="pm"
+    :class="{ 'is-open': open, 'is-report': isReport, 'is-marked': highlight && !(open && recipientIds.length > 0) }"
+    :data-message-id="message.id"
+    :data-side="side"
+  >
+    <span class="pm-dir">{{ directionLabel }}</span>
+    <div class="pm-head" :class="{ 'is-still': isReport }" @click="!isReport && emit('toggle')">
+      <button v-if="canOpenPeer" type="button" class="pm-name" :title="peerName" @click.stop="openPeer">{{ peerName }}</button>
+      <span v-else class="pm-name" :title="peerName">{{ peerName }}</span>
+      <span v-if="marks" class="pm-state">{{ marks }}</span>
+      <span class="pm-text">{{ preview }}</span>
+      <span v-if="queuedIds.size > 0 && !open" class="pm-queue">{{ t('projects.message.queuedCount', { n: queuedIds.size }) }}</span>
+      <span v-else-if="message.queued" class="pm-queue">{{ t('projects.message.queued') }}<button type="button" class="pm-now" @click.stop="emit('sendNow', message.id)">{{ t('projects.message.sendNow') }}</button></span>
+      <span v-if="time" class="pm-time">{{ time }}</span>
+      <button v-if="!isReport" type="button" class="pm-toggle" :aria-expanded="open" :aria-label="toggleLabel" @click.stop="emit('toggle')">
+        <Icon name="chevron-right" />
+      </button>
+    </div>
+    <template v-if="isReport">
+      <div ref="bodyRef" class="pm-body pm-report-body" :class="{ 'is-cut': !open }"><Markdown :text="message.body" /></div>
+      <button v-if="overflows || open" type="button" class="pm-more" :aria-expanded="open" @click="emit('toggle')">
+        {{ t(open ? 'projects.message.showLess' : 'projects.message.showMore') }}
+      </button>
+    </template>
+    <div v-else-if="open && reports" class="pm-body">
+      <div v-for="item in reports" :key="item.id" class="pm-sub" :class="{ 'is-open': openReportIds?.includes(item.id), 'is-marked': highlightId === item.id }" :data-message-id="item.id">
+        <div class="pm-head" @click="emit('toggleReport', item.id)">
+          <button type="button" class="pm-name" :title="item.title" @click.stop="emit('openPeer', item.threadId, item.id)">{{ item.title }}</button>
+          <span class="pm-text">{{ openReportIds?.includes(item.id) ? '' : previewText(item.body) }}</span>
+          <button
+            type="button"
+            class="pm-toggle"
+            :aria-expanded="openReportIds?.includes(item.id) === true"
+            :aria-label="`${t(openReportIds?.includes(item.id) ? 'projects.message.close' : 'projects.message.open')}: ${item.title}`"
+            @click.stop="emit('toggleReport', item.id)"
+          ><Icon name="chevron-right" /></button>
+        </div>
+        <div v-if="openReportIds?.includes(item.id)" class="pm-sub-body"><Markdown :text="item.body" /></div>
+      </div>
+    </div>
+    <div v-else-if="open" class="pm-body">
+      <Markdown :text="message.body" />
+      <div v-if="recipientIds.length > 0" class="pm-names">
+        <template v-for="id in recipientIds" :key="id">
+          <button type="button" class="pm-name" @click="emit('openPeer', id, message.id)">{{ threadTitles?.[id] ?? id }}</button>
+          <span class="pm-queue">{{ queuedIds.has(id) ? t('projects.message.queued') : '' }}</span>
+        </template>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.pm {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  margin: 0 -8px;
+  padding: 4px 8px;
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  font-size: var(--text-base);
+  line-height: 22px;
+}
+.pm, .pm-sub, .pm-bubble { transition: background-color .5s; }
+.is-marked { background: var(--color-accent-soft); }
+.pm-dir { color: var(--color-text-muted); white-space: nowrap; }
+.pm-head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; cursor: pointer; }
+.pm-head.is-still { cursor: default; }
+.pm button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pm-name {
+  flex: 0 1 auto;
+  max-width: 62%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pm-head > .pm-name { font-weight: var(--weight-medium); }
+button.pm-name:hover, .pm-label:not(:disabled):hover { text-decoration: underline; text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
+.pm-state { flex: none; margin-left: -3px; color: var(--color-text-muted); }
+.pm-text { flex: 1; min-width: 0; overflow: hidden; color: var(--color-text-muted); text-overflow: ellipsis; white-space: nowrap; }
+.pm-time { display: none; flex: none; color: var(--color-text-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.pm:is(.is-open, .is-report, :hover) > .pm-head > .pm-time { display: block; }
+.pm .pm-toggle { flex: none; display: flex; color: var(--color-text-faint); border-radius: var(--radius-xs); }
+.pm-toggle :deep(svg) { width: 12px; height: 12px; }
+.is-open > .pm-head > .pm-toggle { transform: rotate(90deg); }
+.pm-body, .pm .pm-more { grid-column: 2; }
+.pm-body { min-width: 0; padding-bottom: 2px; overflow-wrap: anywhere; }
+.pm :deep(.markdown-body), .pm-body :deep(p) { line-height: 22px; }
+.pm-report-body { padding: 0; }
+.pm-report-body.is-cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.pm-report-body.is-cut :deep(p) { display: inline; }
+.pm-report-body.is-cut :deep(p + p)::before { content: " "; }
+.pm .pm-more { justify-self: start; color: var(--color-text-muted); font-size: var(--text-sm); }
+.pm .pm-more:hover { color: var(--color-text); }
+.pm-sub { padding: 2px 0; }
+.pm-sub.is-marked { margin: 0 -6px; padding: 2px 6px; border-radius: var(--radius-sm); }
+.pm-sub > .pm-head > .pm-name { font-weight: 450; }
+.pm-sub-body { padding-bottom: 6px; }
+.pm-queue { flex: none; display: inline-flex; gap: 10px; color: var(--color-text-muted); font-size: var(--text-sm); }
+.pm-now { display: none; }
+:is(.pm, .pm-forwarded):is(:hover, :focus-within) .pm-now { display: inline; }
+.pm-queue .pm-now { padding: 0; border: 0; background: none; color: var(--color-link); font: inherit; cursor: pointer; }
+.pm-queue .pm-now:hover { text-decoration: underline; text-underline-offset: 3px; }
+.pm-names { display: grid; grid-template-columns: minmax(0, 1fr) auto; margin-top: 8px; line-height: 26px; }
+.pm-names > .pm-name { justify-self: start; max-width: 100%; }
+.pm-forwarded { display: flex; flex-direction: column; align-items: flex-end; max-width: min(568px, 88%); margin-left: auto; color: var(--color-text); font-size: var(--text-base); line-height: var(--leading-normal); }
+.pm-label { margin-bottom: 5px; padding: 0; border: 0; background: none; color: var(--color-text-muted); font: inherit; font-size: var(--text-sm); line-height: 20px; cursor: pointer; }
+.pm-label:disabled { cursor: default; }
+.pm-label:not(:disabled):hover { color: var(--color-text); }
+.pm-bubble { padding: 10px 12px; border-radius: var(--radius-lg); background: var(--color-user-bubble-bg); overflow-wrap: anywhere; white-space: pre-wrap; }
+.pm-bubble.is-marked { background: var(--color-accent-soft); }
+.pm-bubble b { font-weight: var(--weight-medium); }
+.pm-receipt { margin-top: 5px; line-height: 20px; }
+.pm button:focus-visible, .pm-label:focus-visible, .pm-now:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; border-radius: var(--radius-xs); }
+</style>
