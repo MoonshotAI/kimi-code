@@ -1255,6 +1255,9 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.29.0
         version: 1.29.0(zod@4.3.6)
+      '@vscode/ripgrep':
+        specifier: 1.18.0
+        version: 1.18.0
       ajv:
         specifier: ^8.18.0
         version: 8.18.0
