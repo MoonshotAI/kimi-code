@@ -3,6 +3,7 @@ import { onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import { copyTextToClipboard } from '../../core/lib';
+import { InlineNotice } from '../../features/settings/ui';
 import { Icon, Link } from '../../ui';
 
 import { createRemoteControlQrDataUrl } from '../../lib/remoteControlQr';
@@ -73,7 +74,9 @@ onBeforeUnmount(() => {
         <span>{{ t('remoteControl.openLink') }}</span>
       </Link>
     </div>
-    <span v-if="copyFailed" class="rc-share__error">{{ t('remoteControl.copyFailed') }}</span>
+    <InlineNotice v-if="copyFailed" tone="error" class="rc-share__error">
+      {{ t('remoteControl.copyFailed') }}
+    </InlineNotice>
   </div>
 </template>
 
@@ -116,7 +119,5 @@ onBeforeUnmount(() => {
 }
 .rc-share__error {
   margin-top: var(--space-2);
-  color: var(--color-danger);
-  font-size: var(--text-xs);
 }
 </style>
