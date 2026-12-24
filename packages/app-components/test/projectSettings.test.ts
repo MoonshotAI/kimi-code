@@ -3,12 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import {
-  handleProjectPushEvent,
   modelsStore,
   notificationsStore,
   projectWorktreesStore,
   projectsStore,
 } from '@moonshot-ai/app-client/stores';
+import { handleProjectPushEvent } from '@moonshot-ai/app-client/composables';
 import { createFakeKimiWebApi, createFakeProjects, type FakeProjects } from '@moonshot-ai/app-client/testing';
 import DeleteProjectDialog from '../src/projects/DeleteProjectDialog.vue';
 import ProjectSettings from '../src/projects/ProjectSettings.vue';

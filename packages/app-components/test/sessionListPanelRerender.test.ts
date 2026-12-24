@@ -237,9 +237,9 @@ describe('SessionListPanel re-render scope', () => {
     expect(editItem !== undefined).toBe(expected);
   });
 
-  it('uses the project title in grouped view and the session title in flat view', async () => {
+  it('titles the list Sessions in both views, because Projects has its own section above', async () => {
     const title = () => host.querySelector('.side-section-title')?.textContent?.trim();
-    expect(title()).toBe('Projects');
+    expect(title()).toBe('sessions');
 
     host.querySelector<HTMLButtonElement>('.side-section-view')!.click();
     await vi.waitFor(() => expect(host.querySelector('.view-menu')).not.toBeNull());

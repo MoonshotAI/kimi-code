@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppProjectWorktree, AppWorktree, KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
-import { handleProjectPushEvent, projectWorktreesStore, projectsStore, worktreesStore } from '@moonshot-ai/app-client/stores';
+import { handleProjectPushEvent } from '@moonshot-ai/app-client/composables';
+import { projectWorktreesStore, projectsStore, worktreesStore } from '@moonshot-ai/app-client/stores';
 import {
   appWorktree,
   createFakeKimiWebApi,
