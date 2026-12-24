@@ -224,8 +224,12 @@ describe('permissionRules/linkedPaths', () => {
     expect(hits('allow', args)).toBe(false);
   });
 
-  it.each(['src/**', 'D:/data/app/src/**', 'data/**', '!**'])('leaves a Windows path alone when %s covers neither name', (args) => {
+  it.each(['src/**', 'D:/data/app/src/**', 'data/**'])('leaves a Windows path alone when %s covers neither name', (args) => {
     expect(hits('deny', args)).toBe(false);
+  });
+
+  it.each([['notes.txt', false], ['.token', true]])('deny !** on the Windows path of %s gives %s', (name, denied) => {
+    expect(matchesPathRuleSubject('!**', `C:/work/app/link/${name}`, { cwd: linked.cwd, pathClass: 'win32' }, 'deny')).toBe(denied);
   });
 
   it('denies a path whose link target cannot be told, but never allows it for that', () => {
