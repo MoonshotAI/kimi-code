@@ -235,6 +235,7 @@ export default {
         "SNAPSHOT_EXPIRED": "The snapshot expired. The page has to be read again.",
         "OUTPUT_LIMIT": "The result exceeded the output limit.",
         "BROWSER_USER_TAKEOVER": "You took over the browser, so automation stopped for this turn.",
+        "BROWSER_HANDED_BACK": "The page was handed back, so this step was not repeated automatically.",
         "INVALID_REQUEST": "The request does not match the browser protocol.",
         "BROWSER_UNAVAILABLE": "The built-in browser is not available right now.",
         "TAB_NOT_FOUND": "This tab could not be found. It may have been closed.",

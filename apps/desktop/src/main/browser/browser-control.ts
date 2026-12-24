@@ -2,7 +2,7 @@ import { WebContentsView, type Rectangle, type WebContents } from 'electron';
 import type { MainWindow } from '../window/main-window';
 import { join } from 'node:path';
 import { release } from 'node:os';
-import { browserValidators, type BrowserControlActivity, type BrowserControlConfig, type BrowserControlDialogs, type BrowserControlPresentation, type BrowserControlPointer, type BrowserControlSurface } from '../../shared/browser-control';
+import { browserValidators, type BrowserAgentActivity, type BrowserControlActivity, type BrowserControlConfig, type BrowserControlDialogs, type BrowserControlPresentation, type BrowserControlPointer, type BrowserControlSurface } from '../../shared/browser-control';
 import type { BrowserActivity } from './browser-activity';
 import { browserControllerLabel, sameBrowserSubagentRun, type BrowserSubagentRun } from '../../shared/browser-run';
 import { browserControlOwnership, BrowserControlError } from './browser-control-ownership';
@@ -115,11 +115,24 @@ function notifyControls(): void {
 
 export function isBrowserAgentControlled(browserId: string): boolean {
   const control = config?.controls.find(candidate => candidate.browserId === browserId && candidate.status === 'running');
-  return control !== undefined && !browserControlOwnership.isBlocked(control.sessionId, control.controller?.run);
+  return control !== undefined && !isControlBlocked(control);
+}
+
+function isControlBlocked(control: BrowserControlPresentation): boolean {
+  return browserControlOwnership.isBlocked(control.sessionId, control.controller?.run, control.agentId);
+}
+
+function activeControl(browserId: string): BrowserControlPresentation | undefined {
+  return config?.controls.find(control => control.browserId === browserId && control.status !== 'idle');
 }
 
 function controlFor(page: ControlPage) {
-  return config?.controls.find(control => control.browserId === page.browserId && control.status !== 'idle');
+  return activeControl(page.browserId);
+}
+
+function isPageBlocked(browserId: string): boolean {
+  const control = activeControl(browserId);
+  return control?.agentId === undefined ? browserControlOwnership.isBlocked(browserControlOwnership.sessionFor(browserId)) : isControlBlocked(control);
 }
 
 function publishOwnership(): void {
@@ -131,10 +144,10 @@ function publishOwnership(): void {
   host.webContents.send(IPC.browserControlOwnership, snapshot);
 }
 
-function takeOverControls(controls: readonly BrowserControlPresentation[], trigger: BrowserControlTrigger): void {
+function takeOverControls(controls: readonly BrowserControlPresentation[], trigger: BrowserControlTrigger, hold = true): void {
   let changed = false;
   for (const control of controls) {
-    if (control.status === 'idle' || !browserControlOwnership.takeOver(control.browserId)) continue;
+    if (control.status === 'idle' || !browserControlOwnership.takeOver(control.browserId, hold)) continue;
     changed = true;
     const sessionId = browserControlOwnership.sessionFor(control.browserId);
     trySendDesktopEvent('browser_control_changed', { action: trigger === 'overlay_failure' ? 'auto_takeover' : 'user_takeover', trigger, ...(sessionId === undefined ? {} : { session_id: sessionId }) });
@@ -152,11 +165,29 @@ export function takeOverBrowser(browserId: string, trigger: BrowserControlTrigge
 }
 
 export function takeOverClosedBrowser(browserId: string): void {
-  if (!browserControlOwnership.isAgentClosing(browserId)) takeOverBrowser(browserId);
+  if (browserControlOwnership.isAgentClosing(browserId)) return;
+  notifyUserAction(browserId);
+  takeOverControls(config?.controls.filter(control => control.browserId === browserId) ?? [], 'ipc', false);
+}
+
+export function handBackBrowser(browserId: string): void {
+  const control = activeControl(browserId);
+  if (!browserControlOwnership.handBack(browserId)) return;
+  trySendDesktopEvent('browser_control_changed', { action: 'handback', trigger: 'control_ui', ...(control === undefined ? {} : { session_id: control.sessionId }) });
+  refreshBrowserControlSurface();
+  publishOwnership();
+  notifyControls();
+}
+
+export function finishBrowserAgentTurn(sessionId: string, agentId: string): void {
+  if (!browserControlOwnership.finishAgentTurn(sessionId, agentId)) return;
+  refreshBrowserControlSurface();
+  publishOwnership();
+  notifyControls();
 }
 
 export function takeOverAllBrowsers(): void {
-  takeOverControls(config?.controls ?? [], 'ipc');
+  takeOverControls(config?.controls ?? [], 'ipc', false);
 }
 
 export function revokeBrowserSubagentRun(sessionId: string, run: BrowserSubagentRun, trigger?: BrowserControlTrigger): void {
@@ -175,13 +206,14 @@ export function restoreBrowserSubagentRuns(): void {
   notifyControls();
 }
 
-export function observeBrowserMainTurn(sessionId: string, turnId: number): void {
-  if (browserControlOwnership.observeTurn(sessionId, turnId)) publishOwnership();
+export function observeBrowserMainTurn(sessionId: string, turnId: number, agentId?: string): void {
+  if (browserControlOwnership.observeTurn(sessionId, turnId, agentId)) publishOwnership();
 }
 
 export interface BrowserInputScope {
   run: BrowserSubagentRun | undefined;
   revision: number;
+  agentId?: string;
 }
 
 function sameInputController(a: BrowserSubagentRun | undefined, b: BrowserSubagentRun | undefined): boolean {
@@ -194,22 +226,24 @@ export function assertBrowserInputAllowed(contents: WebContents, scope?: Browser
   const sessionId = browserControlOwnership.sessionFor(page.browserId);
   const control = controlFor(page);
   const run = control?.controller?.run;
-  browserControlOwnership.assertAllowed(sessionId, scope?.revision, scope === undefined ? run : scope.run);
+  browserControlOwnership.assertAllowed(sessionId, scope?.revision, scope === undefined ? run : scope.run, false, scope === undefined ? control?.agentId : scope.agentId);
   if (!control || control.status !== 'running') throw new BrowserControlError('PAGE_NOT_READY', 'Browser control is no longer running. Wait for the current interaction to finish before controlling the browser.');
-  if (scope !== undefined && !sameInputController(run, scope.run)) throw new BrowserControlError('TAB_NOT_ACTIVE', 'Browser control changed; request a new operation under the current control.');
+  if (scope !== undefined && (!sameInputController(run, scope.run) || control.agentId !== scope.agentId)) throw new BrowserControlError('TAB_NOT_ACTIVE', 'Browser control changed; request a new operation under the current control.');
 }
 
 export function browserInputScope(contents: WebContents): BrowserInputScope | undefined {
   const page = contentsPages.get(contents);
   if (!page) return undefined;
-  const run = controlFor(page)?.controller?.run;
-  return { run, revision: browserControlOwnership.revision(browserControlOwnership.sessionFor(page.browserId), run) };
+  const control = controlFor(page);
+  const run = control?.controller?.run;
+  const agentId = control?.agentId;
+  return { run, revision: browserControlOwnership.revision(browserControlOwnership.sessionFor(page.browserId), run, agentId), ...(agentId === undefined ? {} : { agentId }) };
 }
 
 export function isBrowserInputScopeCurrent(contents: WebContents, scope: BrowserInputScope | undefined): boolean {
   const current = browserInputScope(contents);
   if (current === undefined || scope === undefined) return current === scope;
-  return current.revision === scope.revision && sameInputController(current.run, scope.run);
+  return current.revision === scope.revision && current.agentId === scope.agentId && sameInputController(current.run, scope.run);
 }
 
 function ensureOverlay(): WebContentsView | null {
@@ -293,7 +327,7 @@ export function setBrowserControls(next: BrowserControlConfig | null): void {
 export function refreshBrowserControlSurface(): void {
   const page = [...pages.values()].find(page => {
     const control = controlFor(page);
-    return page.geometry().visible && control?.status === 'running' && !browserControlOwnership.isBlocked(control.sessionId, control.controller?.run);
+    return page.geometry().visible && control?.status === 'running' && !isControlBlocked(control);
   });
   if (!page || !config) {
     current = null;
@@ -310,7 +344,7 @@ export function refreshBrowserControlSurface(): void {
   const control = controlFor(page)!;
   const run = control.controller?.run;
   const controller = control.controller === undefined ? undefined : browserControllerLabel(control.controller);
-  const startedAt = browserControlOwnership.startedAt(control.sessionId, run);
+  const startedAt = browserControlOwnership.startedAt(control.sessionId, run, control.agentId);
   const changed = current?.browserId !== page.browserId || current.startedAt !== startedAt || current.controller !== controller;
   if (changed) {
     revision++;
@@ -328,6 +362,7 @@ export function refreshBrowserControlSurface(): void {
     startedAt,
     labels: config.labels,
     ...(controller === undefined ? {} : { controller }),
+    ...(control.agentId === undefined ? {} : { toolbar: false }),
     colorScheme: config.colorScheme,
     reducedMotion: config.reducedMotion,
     ...edge,
@@ -353,6 +388,11 @@ export function handleBrowserControlTakeover(sender: WebContents, payload: unkno
   if (sender !== overlay?.webContents || !current || !browserValidators.takeover.Check(payload)) return;
   const request = payload;
   if (request['browserId'] === current.browserId && request['revision'] === current.revision) takeOverBrowser(current.browserId, 'control_ui');
+}
+
+export function handleBrowserControlRefused(sender: WebContents, payload: unknown): void {
+  if (sender !== overlay?.webContents || !current || !browserValidators.takeover.Check(payload)) return;
+  if (payload.browserId === current.browserId && payload.revision === current.revision) publishAgentActivity(payload.browserId, true);
 }
 
 export function attachBrowserUserInput(browserId: string, contents: WebContents): void {
@@ -393,7 +433,7 @@ export function attachBrowserControlPage(browserId: string, contents: WebContent
     const status = controlFor(page)?.status;
     if (input.type === 'keyDown' && !isBrowserAgentControlled(browserId) && !isBrowserInputActive(contents)) notifyUserAction(browserId);
     if ((status === 'paused' || status === 'unknown') && input.type === 'keyDown' && !isBrowserInputActive(contents)) takeOverBrowser(browserId, 'input');
-    if (status === 'running' && !browserControlOwnership.isBlocked(browserControlOwnership.sessionFor(browserId)) && !isBrowserInputActive(contents)) {
+    if (status === 'running' && !isPageBlocked(browserId) && !isBrowserInputActive(contents)) {
       event.preventDefault();
       if (input.type === 'keyDown' && current?.browserId === browserId) overlay?.webContents.send(IPC.browserControlPointer, { browserId, revision: current.revision, kind: 'blocked' } satisfies BrowserControlPointer);
     }
@@ -410,9 +450,20 @@ export function attachBrowserControlPage(browserId: string, contents: WebContent
   });
 }
 
+function publishAgentActivity(browserId: string, refused = false): void {
+  if (activeControl(browserId)?.agentId === undefined || !host || host.isDestroyed()) return;
+  const top = activities.get(browserId)?.at(-1);
+  host.webContents.send(IPC.browserAgentActivity, {
+    browserId, activity: top?.activity ?? null,
+    ...(top?.target ? { target: top.target } : {}),
+    ...(refused ? { refused } : {}),
+  } satisfies BrowserAgentActivity);
+}
+
 function publishBrowserActivity(browserId: string): void {
+  publishAgentActivity(browserId);
   if (!current || current.browserId !== browserId || !ready || !overlay || overlay.webContents.isDestroyed()) return;
-  if (browserControlOwnership.isBlocked(browserControlOwnership.sessionFor(browserId))) return;
+  if (isPageBlocked(browserId)) return;
   const top = activities.get(browserId)?.at(-1);
   const scale = pages.get(browserId)?.geometry().focusScale ?? 1;
   overlay.webContents.send(IPC.browserControlActivity, {
@@ -465,7 +516,7 @@ export function beginBrowserActivity(browserId: string, next: BrowserActivity): 
 
 export async function showBrowserInputFeedback(contents: WebContents, method: string, params: Record<string, unknown> | undefined, before: boolean): Promise<void> {
   const page = contentsPages.get(contents);
-  if (!page || !current || current.browserId !== page.browserId || !ready || !overlay || browserControlOwnership.isBlocked(browserControlOwnership.sessionFor(page.browserId))) return;
+  if (!page || !current || current.browserId !== page.browserId || !ready || !overlay || isPageBlocked(page.browserId)) return;
   const mouse = method === 'Input.dispatchMouseEvent';
   const down = mouse && params?.['type'] === 'mousePressed';
   if (before && !down) return;
@@ -488,7 +539,7 @@ export async function showBrowserInputFeedback(contents: WebContents, method: st
       })()` }]).catch(() => null),
       new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 200); }),
     ]).finally(() => clearTimeout(timer));
-    if (current !== activeSurface || browserControlOwnership.isBlocked(browserControlOwnership.sessionFor(page.browserId))) return;
+    if (current !== activeSurface || isPageBlocked(page.browserId)) return;
     if (focus && typeof focus.x === 'number' && typeof focus.y === 'number') point = { x: focus.x * page.geometry().focusScale, y: focus.y * page.geometry().focusScale };
   }
   const moved = point && page.pointer && (page.pointer.x !== point.x || page.pointer.y !== point.y);
