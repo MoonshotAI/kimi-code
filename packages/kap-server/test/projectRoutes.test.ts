@@ -28,6 +28,7 @@ import {
   updateProjectRequestSchema,
   updateSessionThreadRequestSchema,
 } from '../src/protocol/rest-project';
+import { PROJECT_UPLOAD_MAX_BYTES } from '../src/routes/projects';
 import { userMessageOriginOf } from '../src/services/conversation/conversationItems';
 import { type RunningServer, startServer } from '../src/start';
 import { authHeaders } from './helpers/auth';
@@ -337,14 +338,72 @@ describe('project routes', () => {
       const session = getLiveSessionById(server.core.accessor, created.data.session.id)!;
       const agent = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
       expect(agent.accessor.get(IAgentLoopService).data()).toMatchObject({ modelAlias: 'planner', thinkingLevel: 'high' });
+    });
+  });
 
-      store.metas = [projectMeta({ id: data.id, workspacePath: folder, coordinatorModel: 'retired' })];
-      const count = async () => (await call<{ items: unknown[] }>('GET', '/sessions')).data.items.length;
-      const before = await count();
-      const refused = await call('POST', `/projects/${data.id}/sessions`, {});
-      expect(refused.code).toBe(ErrorCode.VALIDATION_FAILED);
-      expect(refused.msg).toContain('retired');
-      expect(await count()).toBe(before);
+  describe('stored models that are gone', () => {
+    async function projectWith(settings: Record<string, unknown>): Promise<string> {
+      const { data } = await call<{ id: string }>('POST', '/projects', { name: 'Old models', workspace_path: folder });
+      expect((await call('PATCH', `/projects/${data.id}`, settings)).code).toBe(0);
+      return data.id;
+    }
+
+    interface Opened {
+      session: { id: string };
+      project: Record<string, unknown>;
+      model_fallback?: unknown;
+    }
+
+    it.each([
+      ['a retired model', { coordinator_model: 'retired' }, { requested: 'retired', used: 'x' }, { modelAlias: 'x' }],
+      [
+        'a retired model with its level',
+        { coordinator_model: 'retired', coordinator_thinking: 'extreme' },
+        { requested: 'retired', used: 'x', dropped_thinking: 'extreme' },
+        { modelAlias: 'x' },
+      ],
+      [
+        'a level its model no longer has',
+        { coordinator_model: 'planner', coordinator_thinking: 'extreme' },
+        { requested: 'planner', used: 'planner', dropped_thinking: 'extreme' },
+        { modelAlias: 'planner' },
+      ],
+      ['a model that still exists', { coordinator_model: 'planner', coordinator_thinking: 'low' }, undefined, { modelAlias: 'planner', thinkingLevel: 'low' }],
+      ['thinking switched off', { coordinator_thinking: 'off' }, undefined, { modelAlias: 'x', thinkingLevel: 'off' }],
+    ])('opens a project with %s and keeps the setting', async (_name, settings, fallback, bound) => {
+      const id = await projectWith(settings);
+      const opened = await call<Opened>('POST', `/projects/${id}/sessions`, {});
+      expect(opened.code, opened.msg).toBe(0);
+      expect(opened.data.model_fallback).toEqual(fallback === undefined ? undefined : { setting: 'coordinator_model', ...fallback });
+      expect(opened.data.project).toMatchObject(settings);
+      const session = getLiveSessionById(server.core.accessor, opened.data.session.id)!;
+      const agent = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+      expect(agent.accessor.get(IAgentLoopService).data()).toMatchObject(bound);
+    });
+
+    it('creates threads with the default model, and still refuses an unknown model in the request', async () => {
+      const id = await projectWith({ default_thread_model: 'retired', default_thread_thinking: 'extreme' });
+      expect((await call('PUT', `/projects/${id}/roles/reviewer`, { model: 'gone' })).code).toBe(0);
+      const opened = await call<Opened>('POST', `/projects/${id}/sessions`, {});
+      const path = `/sessions/${opened.data.session.id}/threads`;
+      const create = (body: object) =>
+        call<{ model?: string; model_fallback?: unknown }>('POST', path, { title: 'T', brief: 'B', auto_start: false, ...body });
+      expect((await create({})).data).toMatchObject({
+        model: 'x',
+        model_fallback: { setting: 'default_thread_model', requested: 'retired', used: 'x', dropped_thinking: 'extreme' },
+      });
+      expect((await create({ role: 'reviewer' })).data).toMatchObject({
+        model: 'x',
+        model_fallback: { setting: 'role_model', requested: 'gone', used: 'x' },
+      });
+      const chosen = await create({ model: 'planner', thinking: 'low' });
+      expect(chosen.data).toMatchObject({ model: 'planner' });
+      expect(chosen.data).not.toHaveProperty('model_fallback');
+      expect((await create({ model: 'retired' })).code).toBe(ErrorCode.VALIDATION_FAILED);
+      const listed = await call<{ threads: object[] }>('GET', path);
+      for (const thread of listed.data.threads) expect(thread).not.toHaveProperty('model_fallback');
+      expect((await call('GET', `/projects/${id}`)).data).toMatchObject({ default_thread_model: 'retired', default_thread_thinking: 'extreme' });
+      expect((await call('GET', `/projects/${id}/roles/reviewer`)).data).toMatchObject({ model: 'gone' });
     });
   });
 
@@ -465,6 +524,23 @@ describe('project routes', () => {
       expect(Buffer.from(store.uploads[0]!.bytes).equals(Buffer.from(bytes))).toBe(true);
       expect(store.uploads[0]).toMatchObject({ name: 'evil.png', mimeType: 'image/png', note: 'After the file' });
       expect((await call('POST', '/projects/p/files', new FormData())).code).toBe(ErrorCode.VALIDATION_FAILED);
+    });
+
+    it('refuses an upload above 100 MB, stores nothing and says what to do instead', async () => {
+      const store = useFakeProjectStore(server);
+      store.metas = [projectMeta({ id: 'p' })];
+      const upload = async (size: number) => {
+        const form = new FormData();
+        form.append('file', new Blob([new Uint8Array(size)]), 'video.mov');
+        return (await (await raw('POST', '/projects/p/files', form)).json()) as Envelope<unknown> & { details?: unknown };
+      };
+      const refused = await upload(PROJECT_UPLOAD_MAX_BYTES + 5_000_000);
+      expect(refused).toMatchObject({ code: ErrorCode.FILE_TOO_LARGE, details: { limit_bytes: 100 * 1024 * 1024 } });
+      expect(refused.msg).toContain('by its path');
+      expect(store.uploads).toEqual([]);
+      expect((await upload(PROJECT_UPLOAD_MAX_BYTES + 1)).code).toBe(ErrorCode.FILE_TOO_LARGE);
+      expect((await upload(PROJECT_UPLOAD_MAX_BYTES)).code).toBe(0);
+      expect(store.uploads.map((item) => item.bytes.byteLength)).toEqual([PROJECT_UPLOAD_MAX_BYTES]);
     });
 
     it('relocates, renames and annotates a file', async () => {

@@ -14,16 +14,22 @@ import {
   LOCAL_ENVIRONMENT_ID,
   SessionCreated,
   isError2,
+  resolveProjectModel,
   resumeSessionById,
+  type BindAgentInput,
   type ConfigureProjectThreadInput,
   type ISessionScopeHandle,
   type KimiProjectMeta,
   type ProjectFileEntry,
+  type ProjectModelFallback,
   type ProjectRoleEntry,
   type ProjectThreadCounts,
   type ProjectThreadRecord,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
+
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
+import { z } from 'zod';
 
 import { okEnvelope } from '../envelope';
 import { buildContentDisposition } from '../lib/contentDisposition';
@@ -50,6 +56,7 @@ import {
   createProjectRequestSchema,
   createProjectSessionRequestSchema,
   createSessionThreadRequestSchema,
+  createSessionThreadResponseSchema,
   deleteProjectFileResponseSchema,
   deleteProjectMemoryResponseSchema,
   deleteProjectRequestSchema,
@@ -109,6 +116,7 @@ import {
 } from '../services/projects/projectFiles';
 import {
   fromWireBrowserState,
+  toWireModelFallback,
   toWirePendingProjectMessage,
   toWireProjectDetail,
   toWireProjectFile,
@@ -138,7 +146,7 @@ interface Reply {
 }
 
 interface MultipartFileLike {
-  readonly file: NodeJS.ReadableStream & { readonly truncated?: boolean };
+  readonly file: NodeJS.ReadableStream;
   readonly filename: string;
   readonly mimetype: string;
   readonly fields: Record<string, unknown>;
@@ -160,6 +168,7 @@ interface StreamReplyLike {
 const NEW_ROLE = 'new';
 const OUTPUT_FILE_ID_PREFIX = 'output:';
 const DEFAULT_SEARCH_LIMIT = 200;
+export const PROJECT_UPLOAD_MAX_BYTES = 100 * 1024 * 1024;
 const ACTIVE_CONTENT_TYPES = /^(text\/html|image\/svg\+xml|application\/xml|application\/xhtml\+xml)\b/;
 const SANDBOXED_CONTENT_POLICY =
   "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
@@ -603,9 +612,12 @@ function registerFileRoutes(app: ProjectsRouteHost, core: Scope): void {
       params: projectIdParamSchema,
       success: { data: projectFileSchema },
       consumes: ['multipart/form-data', 'application/json'],
-      errors: projectErrors,
+      errors: {
+        ...projectErrors,
+        [ErrorCode.FILE_TOO_LARGE]: { detailsSchema: z.object({ limit_bytes: z.number().int() }) },
+      },
       description:
-        'Add to the files of a Project: a file or folder on this computer by path, a link, or a text snippet as JSON, or an uploaded file as multipart, which is stored unchanged',
+        'Add to the files of a Project: a file or folder on this computer by path, a link, or a text snippet as JSON, or an uploaded file of at most 100 MB as multipart, which is stored unchanged',
       tags: ['projects'],
     },
     (req, reply) =>
@@ -857,7 +869,7 @@ function registerProjectSessionRoutes(app: ProjectsRouteHost, core: Scope): void
         [ErrorCode.AUTH_MODEL_NOT_RESOLVED]: {},
       },
       description:
-        "Create a new Coordinator session linked to this Project, with the Project's coordinator model and thinking level and a short welcome",
+        "Create a new Coordinator session linked to this Project, with the Project's coordinator model and thinking level and a short welcome. When that model or level is no longer available the app's default is used, the setting stays, and model_fallback says so",
       tags: ['projects'],
     },
     (req, reply) =>
@@ -880,14 +892,12 @@ function registerProjectSessionRoutes(app: ProjectsRouteHost, core: Scope): void
             'Project requires a local workspace directory before starting a session',
           );
         }
+        const { binding, fallback } = await coordinatorBinding(core, project);
         const handle = await core.accessor.get(ISessionManager).create({
           workspaceId: workspace?.id,
           workDir,
           environmentId: LOCAL_ENVIRONMENT_ID,
-          mainAgentBinding: await creationMainAgentBinding(core, {
-            model: project.coordinatorModel,
-            thinking: project.coordinatorThinking,
-          }),
+          mainAgentBinding: binding,
           kimiProjectId: project.id,
           ensureMainAgent: true,
           clientKind: requestClientKind(core, req),
@@ -909,7 +919,11 @@ function registerProjectSessionRoutes(app: ProjectsRouteHost, core: Scope): void
         core.accessor.get(IEventService).publish(
           new SessionCreated({ payload: { agentId: 'main', sessionId: session.id, session } }),
         );
-        return { project: await summaryOf(store(), updated, req), session };
+        return {
+          project: await summaryOf(store(), updated, req),
+          session,
+          model_fallback: fallback === undefined ? undefined : toWireModelFallback(fallback),
+        };
       }),
   );
   app.post(createRoute.path, createRoute.options, createRoute.handler as Parameters<PostRouteHost['post']>[2]);
@@ -976,10 +990,10 @@ function registerThreadRoutes(app: ProjectsRouteHost, core: Scope): void {
       path: '/sessions/{session_id}/threads',
       params: sessionThreadsParamSchema,
       body: createSessionThreadRequestSchema,
-      success: { data: projectThreadSchema },
+      success: { data: createSessionThreadResponseSchema },
       errors: sessionErrors,
       description:
-        'Create and optionally start a Project Thread in a session. worktree asks for a worktree of its own; base, branch and include_uncommitted say how that worktree starts',
+        'Create and optionally start a Project Thread in a session. worktree asks for a worktree of its own; base, branch and include_uncommitted say how that worktree starts. When the stored model of the role or the Project is no longer available the app\'s default is used and model_fallback says so',
       tags: ['projects'],
     },
     (req, reply) =>
@@ -1000,7 +1014,11 @@ function registerThreadRoutes(app: ProjectsRouteHost, core: Scope): void {
           branch: req.body.branch,
           includeUncommitted: req.body.include_uncommitted,
         });
-        return toWireProjectThread(created);
+        return {
+          ...toWireProjectThread(created),
+          model_fallback:
+            created.modelFallback === undefined ? undefined : toWireModelFallback(created.modelFallback),
+        };
       }),
   );
   app.post(createRoute.path, createRoute.options, createRoute.handler as Parameters<PostRouteHost['post']>[2]);
@@ -1143,6 +1161,28 @@ const messageActions: ActionTable<'send_now', { readonly session: ISessionScopeH
     },
   },
 };
+
+async function coordinatorBinding(
+  core: Scope,
+  project: KimiProjectMeta,
+): Promise<{ readonly binding: BindAgentInput | undefined; readonly fallback?: ProjectModelFallback }> {
+  const catalog = core.accessor.get(IProviderCatalogService);
+  await catalog.ready;
+  const { modelId, thinking, fallback } = await resolveProjectModel(catalog, {
+    model: project.coordinatorModel ?? catalog.getDefaultModelId(),
+    modelSetting: 'coordinator_model',
+    thinking: project.coordinatorThinking,
+    thinkingIsStored: true,
+    mayHaveNoModel: true,
+  });
+  const keepsThinking = project.coordinatorThinking !== undefined && fallback?.droppedThinking === undefined;
+  if (modelId === undefined) return { binding: await creationMainAgentBinding(core, {}), fallback };
+  const binding = await creationMainAgentBinding(core, {
+    model: modelId,
+    thinking: keepsThinking ? thinking : undefined,
+  });
+  return { binding: binding === undefined ? undefined : { ...binding, strictThinking: false }, fallback };
+}
 
 async function requireProject(store: IProjectStoreService, projectId: string): Promise<KimiProjectMeta> {
   const project = await store.get(projectId);
@@ -1330,14 +1370,11 @@ async function addUpload(
   projectId: string,
   request: MultipartRequestLike,
 ): Promise<ProjectFileEntry> {
-  const part = await request.file?.();
+  const part = await request.file?.({ limits: { fileSize: PROJECT_UPLOAD_MAX_BYTES + 1 } });
   if (part === undefined) {
     throw new Error2(ErrorCodes.VALIDATION_FAILED, 'missing `file` field');
   }
-  const bytes = await streamToBuffer(part.file);
-  if (part.file.truncated === true) {
-    throw new ProtocolError(ErrorCode.FILE_TOO_LARGE, 'the uploaded file is too large');
-  }
+  const bytes = await readUpload(part.file);
   return store.addUploadedFile(projectId, {
     name: uploadName(readMultipartField(part.fields['name']) ?? part.filename),
     bytes,
@@ -1358,10 +1395,20 @@ function readMultipartField(field: unknown): string | undefined {
   return text === '' ? undefined : text;
 }
 
-async function streamToBuffer(stream: NodeJS.ReadableStream): Promise<Buffer> {
-  const chunks: Buffer[] = [];
+async function readUpload(stream: NodeJS.ReadableStream): Promise<Buffer> {
+  let chunks: Buffer[] = [];
+  let size = 0;
   for await (const chunk of stream) {
-    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk));
+    size += chunk.length;
+    if (size > PROJECT_UPLOAD_MAX_BYTES) chunks = [];
+    else chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk));
+  }
+  if (size > PROJECT_UPLOAD_MAX_BYTES) {
+    throw new ProtocolError(
+      ErrorCode.FILE_TOO_LARGE,
+      'Uploads are limited to 100 MB. Add a larger file by its path instead; files and folders added by path have no size limit',
+      { limit_bytes: PROJECT_UPLOAD_MAX_BYTES },
+    );
   }
   return Buffer.concat(chunks);
 }
