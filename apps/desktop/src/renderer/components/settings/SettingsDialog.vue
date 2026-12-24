@@ -404,7 +404,6 @@ defineExpose({ confirmDiscard });
   </Dialog>
 </template>
 
-<style scoped src="../../features/settings/settings-common.css"></style>
 <style scoped src="../../features/settings/settings-heading.css"></style>
 
 <style scoped>

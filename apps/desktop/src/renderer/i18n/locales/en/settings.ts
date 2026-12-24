@@ -624,7 +624,6 @@ export default {
   debugContext: 'Show hidden context',
   debugContextHint: 'Shows hidden model context inline in chat, such as reminders, skill and hook text, and tool notes, with the system prompt and tool definitions at the top of the session. Step timing stays visible either way. Also available from the chat "…" menu and its shortcut',
   exportLogBtn: 'Export log',
-  archivedTitle: 'Archived sessions',
   archivedDesc: 'Browse archived sessions, see their project path, name, and archive time, and restore them to the session list.',
   archivedSearch: 'Search archived sessions',
   archivedAllWorkspaces: 'All projects',

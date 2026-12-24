@@ -138,7 +138,6 @@ export default {
     registryUrlLabel: 'api.json 源 URL',
     registryImported: '已导入 {count} 个供应商',
     searchPlaceholder: '搜索供应商',
-    loading: '加载目录中…',
     loadError: '目录加载失败，请检查网络后重试',
     retry: '重试',
     empty: '没有匹配的供应商',

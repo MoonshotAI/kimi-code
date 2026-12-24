@@ -624,7 +624,6 @@ export default {
   debugContext: '显示隐藏上下文',
   debugContextHint: '在对话流中显示提醒、技能与 Hook 原文、工具附注等平时隐藏的模型上下文，并在会话顶部显示系统提示词和工具定义；每步请求耗时不受影响。也可在会话「…」菜单或用快捷键切换',
   exportLogBtn: '导出日志',
-  archivedTitle: '已归档的会话',
   archivedDesc: '查看已归档会话，确认其所属项目路径、会话名称和归档时间，并可恢复到会话列表。',
   archivedSearch: '搜索已归档会话',
   archivedAllWorkspaces: '所有项目',

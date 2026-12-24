@@ -138,7 +138,6 @@ export default {
     registryUrlLabel: 'Registry URL',
     registryImported: '{count} providers imported',
     searchPlaceholder: 'Search providers',
-    loading: 'Loading directory…',
     loadError: 'Failed to load the directory. Check your network and retry.',
     retry: 'Retry',
     empty: 'No matching providers',
