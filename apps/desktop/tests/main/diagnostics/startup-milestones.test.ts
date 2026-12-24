@@ -18,6 +18,8 @@ describe('asRendererMilestone', () => {
   it('accepts the known milestones and boot stages only', async () => {
     const { asRendererMilestone } = await import('../../../src/main/diagnostics/startup-milestones');
     expect(asRendererMilestone({ milestone: 'ui-mounted' })).toEqual({ milestone: 'ui-mounted' });
+    expect(asRendererMilestone({ milestone: 'ui-visible' })).toEqual({ milestone: 'ui-visible' });
+    expect(asRendererMilestone({ milestone: 'ui-usable' })).toEqual({ milestone: 'ui-usable' });
     expect(asRendererMilestone({ milestone: 'boot-stage', stage: 'sessions' })).toEqual({ milestone: 'boot-stage', stage: 'sessions' });
     expect(asRendererMilestone({ milestone: 'boot-stage', stage: '../../etc' })).toBeNull();
     expect(asRendererMilestone({ milestone: 'boot-stage' })).toBeNull();
@@ -28,6 +30,16 @@ describe('asRendererMilestone', () => {
 });
 
 describe('recordRendererMilestone', () => {
+  it('logs the visible and usable milestones without reporting a telemetry phase', async () => {
+    const { recordRendererMilestone } = await import('../../../src/main/diagnostics/startup-milestones');
+    recordRendererMilestone({ milestone: 'ui-visible' });
+    recordRendererMilestone({ milestone: 'ui-usable' });
+
+    expect(mocks.logStartup.mock.calls).toEqual([['ui-visible'], ['ui-usable']]);
+    expect(mocks.track).not.toHaveBeenCalled();
+  });
+
+
   it('logs every milestone as a startup step and reports each UI phase once', async () => {
     const { recordRendererMilestone } = await import('../../../src/main/diagnostics/startup-milestones');
     recordRendererMilestone({ milestone: 'ui-mounted' });

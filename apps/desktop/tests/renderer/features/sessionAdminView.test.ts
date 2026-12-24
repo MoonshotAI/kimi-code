@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { h } from 'vue';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { setKimiClientDeps } from '../../../src/renderer/client/client/deps';
-import { startKimiClient, useKimiWebClient } from '../../../src/renderer/client/client/useKimiWebClient';
-import { warningsStore, workspacesStore } from '../../../src/renderer/client/stores';
+import { startKimiClient } from '../../../src/renderer/client/client/startKimiClient';
+import { useSessionAdmin, useSessionRoute } from '../../../src/renderer/client/composables';
+import { sessionShellStore, warningsStore, workspacesStore } from '../../../src/renderer/client/stores';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { appSession, appWorkspace } from '../../../src/renderer/client/testing/worktreeFixtures';
 import { DaemonApiError, type AppSession, type KimiWebApi } from '../../../src/renderer/core/api';
@@ -56,10 +57,9 @@ async function openPage(): Promise<void> {
 }
 
 afterEach(() => {
-  const client = useKimiWebClient();
-  client.clearSessionAdminSelection();
-  client.setSessionAdminPageSize(20);
-  client.closeSessionAdmin();
+  useSessionAdmin().clearSelection();
+  useSessionAdmin().setPageSize(20);
+  useSessionRoute().closeSessionAdmin();
   cleanup();
   resetClientApi();
   vi.useRealTimers();
@@ -244,8 +244,7 @@ describe('filtering in the session management page', () => {
   });
 
   it('forgets choices that were never applied when the page is opened again', async () => {
-    const client = useKimiWebClient();
-    client.openSessionAdmin();
+    useSessionAdmin().openSessionAdmin();
     within(await openProjects()).getByRole('button', { name: 'docs' }).click();
     press(document.body, 'Escape');
     await eventually(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -258,8 +257,8 @@ describe('filtering in the session management page', () => {
     await click('Remove docs');
 
     await click('Back');
-    expect(client.mainView.value).toBe('chat');
-    client.openSessionAdmin();
+    expect(sessionShellStore().mainView).toBe('chat');
+    useSessionAdmin().openSessionAdmin();
     await settle();
     expect(filters()).toEqual(['docs', 'Done', '30 days ago']);
 

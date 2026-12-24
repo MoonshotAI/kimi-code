@@ -20,6 +20,10 @@
     "./protocol/*": {
       "types": "./src/protocol/*.ts",
       "default": "./src/protocol/*.ts"
+    },
+    "./ssh-options": {
+      "types": "./src/services/hosts/sshOptions.ts",
+      "default": "./src/services/hosts/sshOptions.ts"
     }
   },
   "scripts": {

@@ -138,9 +138,9 @@ describe('file patterns of Grep and Glob (real ripgrep)', () => {
     expect((await glob({ pattern: 'main/*.js', path: 'migrations' })).output).toBe('main/a.js');
   });
 
-  it.skipIf(isWindows)('reads the pattern relative to a search path that is a symbolic link', async () => {
+  it('reads the pattern relative to a search path that is a link', async () => {
     await write(needles(TREE.map((name) => `real/${name}`)));
-    await fs.symlink(path.join(root, 'real'), path.join(root, 'link'));
+    await fs.symlink(path.join(root, 'real'), path.join(root, 'link'), 'junction');
 
     expect((await grep({ pattern: 'needle', path: 'link', glob: 'migrations/main/*.js' })).output)
       .toBe('link/migrations/main/a.js');

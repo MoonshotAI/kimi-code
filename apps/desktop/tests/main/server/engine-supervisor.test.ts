@@ -55,6 +55,7 @@ function supervisor(overrides: Partial<EngineSupervisorDeps> = {}) {
   });
   const deps: EngineSupervisorDeps = {
     start,
+    port: 0,
     keptBrowserSessions: () => ['session-kept'],
     reportExit,
     workingSetBytes: () => 200 * 1024 * 1024,
@@ -97,6 +98,19 @@ describe('startSupervisedEngine', () => {
     expect(harness.start).toHaveBeenLastCalledWith({ port: first.port, keptBrowserSessions: ['session-kept'] });
     expect(harness.reportExit).toHaveBeenCalledWith({ reason: 'oom', exit_code: 134, uptime_ms: 30_000, restart_count: 0, will_restart: true });
     expect(engine.port).toBe(first.port);
+  });
+
+  it('starts the first engine on the port the caller reserved and keeps that port after a crash', async () => {
+    const harness = supervisor({ port: 61234 });
+    const engine = await startSupervisedEngine(harness.deps);
+
+    expect(harness.start).toHaveBeenCalledWith({ port: 61234, keptBrowserSessions: ['session-kept'] });
+    expect(engine.port).toBe(61234);
+
+    const restarted = nextRestart(engine);
+    harness.engines[0]!.crash();
+
+    await expect(restarted).resolves.toEqual({ host: '127.0.0.1', port: 61234, deviceId: 'device-1' });
   });
 
   it('starts on a new port when the old port is taken', async () => {

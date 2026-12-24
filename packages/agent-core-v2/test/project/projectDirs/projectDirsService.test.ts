@@ -145,26 +145,26 @@ describe('WorkspaceDirsService (registry source)', () => {
     const primary = createDirs(dirA, project.id, 'managed');
     await primary.ready;
     expect(primary.additionalDirs).toEqual([dirB]);
-    expect(primary.sessionInfo().primaryByWorkspace).toEqual({ [project.id]: dirA });
+    expect(primary.primaryByWorkspace).toEqual({ [project.id]: dirA });
 
     const managedMember = createDirs(dirB, 'wd_other_000000000000');
     await managedMember.ready;
     expect(managedMember.additionalDirs).toEqual([]);
-    expect(managedMember.sessionInfo().primaryByWorkspace).toEqual({});
+    expect(managedMember.primaryByWorkspace).toEqual({});
 
     const implicitProject = await workspaces.resolveImplicit(dirC);
     await workspaces.update(implicitProject.id, { additionalDirs: [dirB] });
     const implicitMember = createDirs(dirB, 'wd_member_000000000000');
     await implicitMember.ready;
     expect(implicitMember.additionalDirs).toEqual([dirC]);
-    expect(implicitMember.sessionInfo().primaryByWorkspace).toEqual({ [implicitProject.id]: dirC });
+    expect(implicitMember.primaryByWorkspace).toEqual({ [implicitProject.id]: dirC });
 
     const outsiderDir = mkdtempSync(join(tmpdir(), 'ws-dirs-outsider-'));
     try {
       const outsider = createDirs(outsiderDir, 'wd_else_000000000000');
       await outsider.ready;
       expect(outsider.additionalDirs).toEqual([]);
-      expect(outsider.sessionInfo().primaryByWorkspace).toEqual({});
+      expect(outsider.primaryByWorkspace).toEqual({});
     } finally {
       await rm(outsiderDir, { recursive: true, force: true });
     }
@@ -178,9 +178,9 @@ describe('WorkspaceDirsService (registry source)', () => {
     await Promise.all([firstDirs.ready, secondDirs.ready]);
 
     expect(firstDirs.additionalDirs).toEqual([dirB]);
-    expect(firstDirs.sessionInfo().primaryByWorkspace).toEqual({ [first.id]: dirA });
+    expect(firstDirs.primaryByWorkspace).toEqual({ [first.id]: dirA });
     expect(secondDirs.additionalDirs).toEqual([dirC]);
-    expect(secondDirs.sessionInfo().primaryByWorkspace).toEqual({ [second.id]: dirA });
+    expect(secondDirs.primaryByWorkspace).toEqual({ [second.id]: dirA });
 
     await workspaces.update(first.id, { additionalDirs: [] });
     await vi.waitFor(() => {
@@ -205,9 +205,6 @@ describe('WorkspaceDirsService (registry source)', () => {
     try {
       const dirs = createDirs(dirA, implicit.id, 'implicit');
       await dirs.ready;
-      expect(dirs.additionalDirs).toEqual([dirC, dirB]);
-
-      await dirs.addDir({ path: dirB, persist: false });
       expect(dirs.additionalDirs).toEqual([dirC, dirB]);
     } finally {
       await rm(managedDir, { recursive: true, force: true });
@@ -281,10 +278,6 @@ describe('WorkspaceDirsService (registry source)', () => {
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(dirs.additionalDirs).toEqual([dirB]);
     expect(fired).toBe(0);
-
-    await dirs.addDir({ path: dirC, persist: false });
-    expect(dirs.additionalDirs).toEqual([dirB, dirC]);
-    expect(dirs.sharedAdditionalDirs).toEqual([dirB]);
   });
 
   it('pushes registry updates live through the persistence change event', async () => {
@@ -309,7 +302,7 @@ describe('WorkspaceDirsService (registry source)', () => {
     const dirs = createDirs(dirA, project.id, 'managed');
     await dirs.ready;
 
-    const result = await dirs.addDir({ path: dirB, persist: true });
+    const result = await dirs.addDir({ path: dirB });
     expect(result.persisted).toBe(true);
     expect(result.projectRoot).toBe(dirA);
     expect(result.configPath).toBe(join(dirA, '.kimi-code', 'local.toml'));
@@ -319,7 +312,7 @@ describe('WorkspaceDirsService (registry source)', () => {
     expect(entry?.additionalDirs).toEqual([dirB]);
     await expect(stat(join(dirA, '.kimi-code', 'local.toml'))).rejects.toThrow();
 
-    const again = await dirs.addDir({ path: dirB, persist: true });
+    const again = await dirs.addDir({ path: dirB });
     expect(again.additionalDirs).toEqual([dirB]);
     expect((await workspaces.get(project.id))?.additionalDirs).toEqual([dirB]);
   });
@@ -328,7 +321,7 @@ describe('WorkspaceDirsService (registry source)', () => {
     const dirs = createDirs(dirA, encodeWorkDirKey(dirA));
     await dirs.ready;
 
-    await dirs.addDir({ path: dirB, persist: true });
+    await dirs.addDir({ path: dirB });
 
     const entry = await workspaces.get(encodeWorkDirKey(dirA));
     expect(entry?.additionalDirs).toEqual([dirB]);
@@ -352,14 +345,14 @@ describe('WorkspaceDirsService (registry source)', () => {
     const dirs = createDirs(hiddenRoot, hiddenId);
     await dirs.ready;
 
-    const result = await dirs.addDir({ path: dirB, persist: true });
+    const result = await dirs.addDir({ path: dirB });
 
     expect(result.additionalDirs).toContain(dirB);
     expect(dirs.additionalDirs).toContain(dirB);
     expect((await workspaces.get(hiddenId))?.additionalDirs).toEqual([dirB]);
   });
 
-  it('adds the primary to a view pinned away from it for this session only, because a project cannot register it', async () => {
+  it('leaves the primary to the session that asked for it when its view is pinned elsewhere, because a project cannot register it', async () => {
     const project = await workspaces.create({ root: dirA, additionalDirs: [dirB], name: 'proj' });
     const pinned = createDirs(dirC, project.id, 'managed', 'local', false);
     await pinned.ready;
@@ -368,15 +361,14 @@ describe('WorkspaceDirsService (registry source)', () => {
       fired += 1;
     });
 
-    const result = await pinned.addDir({ path: dirA, persist: true });
+    const result = await pinned.addDir({ path: dirA });
 
     expect(result.persisted).toBe(false);
-    expect(result.additionalDirs).toEqual([dirA]);
-    expect(pinned.additionalDirs).toEqual([dirA]);
-    expect(pinned.sharedAdditionalDirs).toEqual([]);
-    expect(fired).toBe(1);
+    expect(result.unshared).toEqual([dirA]);
+    expect(pinned.additionalDirs).toEqual([]);
+    expect(fired).toBe(0);
     expect((await workspaces.get(project.id))?.additionalDirs).toEqual([dirB]);
-    expect((await pinned.addDir({ path: dirA, persist: true })).persisted).toBe(false);
+    expect((await pinned.addDir({ path: dirA })).persisted).toBe(false);
   });
 
   it('keeps reporting the primary as remembered to views the project already gives it', async () => {
@@ -385,69 +377,27 @@ describe('WorkspaceDirsService (registry source)', () => {
     const atRegistered = createDirs(dirB, project.id, 'managed', 'local', false);
     await Promise.all([atRoot.ready, atRegistered.ready]);
 
-    expect(await atRoot.addDir({ path: dirA, persist: true })).toMatchObject({ persisted: true, additionalDirs: [dirB] });
-    expect(await atRegistered.addDir({ path: dirA, persist: true })).toMatchObject({ persisted: true, additionalDirs: [dirA] });
+    expect(await atRoot.addDir({ path: dirA })).toMatchObject({ persisted: true, additionalDirs: [dirB] });
+    expect(await atRegistered.addDir({ path: dirA })).toMatchObject({ persisted: true, additionalDirs: [dirA] });
     expect((await workspaces.get(project.id))?.additionalDirs).toEqual([dirB]);
   });
 
-  it('opens a remembered directory to the view that added it even when project dirs do not reach it', async () => {
+  it('reports a remembered directory that project dirs do not bring to the view that added it', async () => {
     const project = await workspaces.create({ root: dirA, additionalDirs: [dirB], name: 'proj' });
     const pinned = createDirs(dirC, project.id, 'managed', 'local', false);
     await pinned.ready;
     const dirD = mkdtempSync(join(tmpdir(), 'ws-dirs-d-'));
     try {
-      const added = await pinned.addDir({ path: dirD, persist: true });
-      expect(added).toMatchObject({ persisted: true, additionalDirs: [dirD] });
+      const added = await pinned.addDir({ path: dirD });
+      expect(added).toMatchObject({ persisted: true, additionalDirs: [], unshared: [dirD] });
       expect((await workspaces.get(project.id))?.additionalDirs).toEqual([dirB, dirD]);
 
-      const known = await pinned.addDir({ path: dirB, persist: true });
-      expect(known).toMatchObject({ persisted: true, additionalDirs: [dirD, dirB] });
+      const known = await pinned.addDir({ path: dirB });
+      expect(known).toMatchObject({ persisted: true, additionalDirs: [], unshared: [dirB] });
       expect((await workspaces.get(project.id))?.additionalDirs).toEqual([dirB, dirD]);
     } finally {
       await rm(dirD, { recursive: true, force: true });
     }
-  });
-
-  it('keeps persist:false dirs in memory only', async () => {
-    const project = await workspaces.create({ root: dirA, name: 'proj' });
-    const dirs = createDirs(dirA, project.id, 'managed');
-    await dirs.ready;
-    let fired = 0;
-    dirs.onDidChange(() => {
-      fired += 1;
-    });
-
-    const result = await dirs.addDir({ path: dirB, persist: false });
-
-    expect(result.persisted).toBe(false);
-    expect(result.projectRoot).toBe(dirA);
-    expect(result.configPath).toBe(join(dirA, '.kimi-code', 'local.toml'));
-    expect(result.additionalDirs).toEqual([dirB]);
-    expect((await workspaces.get(project.id))?.additionalDirs).toEqual([]);
-    expect(fired).toBe(1);
-    await dirs.reload();
-    expect(fired).toBe(1);
-  });
-
-  it('emits when a directory moves between ephemeral and shared sets', async () => {
-    const project = await workspaces.create({ root: dirA, name: 'proj' });
-    const dirs = createDirs(dirA, project.id, 'managed');
-    await dirs.ready;
-    await dirs.addDir({ path: dirB, persist: false });
-    let fired = 0;
-    dirs.onDidChange(() => {
-      fired += 1;
-    });
-
-    await dirs.addDir({ path: dirB, persist: true });
-    await vi.waitFor(() => expect(fired).toBeGreaterThan(0));
-    expect(dirs.sharedAdditionalDirs).toEqual([dirB]);
-
-    fired = 0;
-    await workspaces.update(project.id, { additionalDirs: [] });
-    await vi.waitFor(() => expect(fired).toBeGreaterThan(0));
-    expect(dirs.sharedAdditionalDirs).toEqual([]);
-    expect(dirs.additionalDirs).toEqual([dirB]);
   });
 
   it('observes a primary swap of an absorbed implicit project from a member cwd', async () => {
@@ -458,7 +408,7 @@ describe('WorkspaceDirsService (registry source)', () => {
     await Promise.all([dirs.ready, oldPrimaryMember.ready]);
     expect(dirs.additionalDirs).toEqual([dirA]);
     expect(oldPrimaryMember.additionalDirs).toEqual([dirB]);
-    expect(dirs.sessionInfo().primaryByWorkspace).toEqual({ [project.id]: dirA });
+    expect(dirs.primaryByWorkspace).toEqual({ [project.id]: dirA });
     let fired = 0;
     dirs.onDidChange(() => {
       fired += 1;
@@ -471,7 +421,7 @@ describe('WorkspaceDirsService (registry source)', () => {
       ),
     }));
     await vi.waitFor(() => {
-      expect(dirs.sessionInfo().primaryByWorkspace).toEqual({ [project.id]: dirB });
+      expect(dirs.primaryByWorkspace).toEqual({ [project.id]: dirB });
     });
 
     expect(dirs.additionalDirs).toEqual([dirA]);
@@ -489,7 +439,7 @@ describe('WorkspaceDirsService (registry source)', () => {
 
     expect(pinned.primary).toBe(dirC);
     expect(pinned.additionalDirs).toEqual([]);
-    expect(pinned.sessionInfo().primaryByWorkspace).toEqual({});
+    expect(pinned.primaryByWorkspace).toEqual({});
     expect(following.primary).toBe(dirA);
     expect(following.additionalDirs).toEqual([dirB]);
 
@@ -500,7 +450,7 @@ describe('WorkspaceDirsService (registry source)', () => {
     await pinned.reload();
     expect(pinned.primary).toBe(dirC);
     expect(pinned.additionalDirs).toEqual([]);
-    expect(pinned.sessionInfo().primaryByWorkspace).toEqual({});
+    expect(pinned.primaryByWorkspace).toEqual({});
     expect(following.additionalDirs).toEqual([dirA]);
   });
 
@@ -520,7 +470,7 @@ describe('WorkspaceDirsService (registry source)', () => {
       await Promise.all(views.map((view) => view.ready));
 
       expect(views.map((view) => view.additionalDirs)).toEqual([[dirC], [dirC], []]);
-      expect(views.map((view) => view.sessionInfo().primaryByWorkspace)).toEqual([{}, {}, {}]);
+      expect(views.map((view) => view.primaryByWorkspace)).toEqual([{}, {}, {}]);
 
       await workspaces.update(project.id, { additionalDirs: [] });
       await vi.waitFor(() => {
@@ -541,13 +491,13 @@ describe('WorkspaceDirsService (registry source)', () => {
       const view = createDirs(worktree, project.id, kind, 'local', false);
       await view.ready;
 
-      expect(await view.addDir({ path: worktree, persist: true })).toMatchObject({ persisted: true, additionalDirs: [dirC] });
+      expect(await view.addDir({ path: worktree })).toMatchObject({ persisted: true, additionalDirs: [dirC] });
       expect((await workspaces.get(project.id))?.additionalDirs).toEqual([dirC]);
 
       await workspaces.update(project.id, { additionalDirs: [dirC, worktree] });
       await view.reload();
       expect(view.additionalDirs).toEqual([dirC]);
-      expect(view.sessionInfo().primaryByWorkspace).toEqual({});
+      expect(view.primaryByWorkspace).toEqual({});
     },
   );
 
@@ -566,7 +516,7 @@ describe('WorkspaceDirsService (registry source)', () => {
     });
 
     expect(dirs.additionalDirs).toEqual([dirA]);
-    expect(dirs.sessionInfo().primaryByWorkspace).toEqual({ [project.id]: dirB });
+    expect(dirs.primaryByWorkspace).toEqual({ [project.id]: dirB });
 
     await workspaces.update(project.id, { additionalDirs: [dirA, dirC] });
     await vi.waitFor(() => {
@@ -587,7 +537,7 @@ describe('WorkspaceDirsService (registry source)', () => {
 
     expect(dirs.primary).toBe(remoteCwd);
     expect(dirs.additionalDirs).toEqual([]);
-    expect(dirs.sessionInfo().primaryByWorkspace).toEqual({});
+    expect(dirs.primaryByWorkspace).toEqual({});
   });
 
   it('does not fire for project rename or touch', async () => {
@@ -610,7 +560,7 @@ describe('WorkspaceDirsService (registry source)', () => {
 
     expect(fired).toBe(0);
     expect(dirs.additionalDirs).toEqual([dirB]);
-    expect(dirs.sessionInfo().primaryByWorkspace).toEqual({ [project.id]: dirA });
+    expect(dirs.primaryByWorkspace).toEqual({ [project.id]: dirA });
   });
 
   it('coalesces local config and registry changes into one explicit reload event', async () => {
@@ -692,7 +642,7 @@ describe('WorkspaceDirsService (registry source)', () => {
       expect(dirs.additionalDirs).toEqual([]);
     });
 
-    expect(dirs.sessionInfo().primaryByWorkspace).toEqual({});
+    expect(dirs.primaryByWorkspace).toEqual({});
   });
 
   it('keeps an initial local config failure on ready without an unhandled watcher rejection', async () => {

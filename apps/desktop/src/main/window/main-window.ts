@@ -5,7 +5,7 @@ import { app, BaseWindow, dialog, nativeImage, nativeTheme, screen, shell, webCo
 import type { AppDetailsOptions, BaseWindowConstructorOptions, WebPreferences } from 'electron';
 
 import { DESKTOP_DISPLAY_NAME } from '../../shared/identity';
-import { connect } from '../server/connect';
+import { connect, showWhenServerStalls } from '../server/connect';
 import { e2eWindowMode } from '../app/e2e-mode';
 import { deepLinkSchemeAvailable } from '../app/deep-link';
 import { installEditableContextMenu } from '../shell/context-menu';
@@ -483,11 +483,11 @@ function startupIcon(): string | null {
 
 let stopStartupScreen: (() => void) | null = null;
 
-export function showStartupScreen(win: MainWindow): void {
+export function showStartupScreen(win: MainWindow, initial: { stage?: StartupStage; slowAfterMs?: number } = {}): void {
   stopStartupScreen?.();
   if (win.isDestroyed()) return;
-  let stage: StartupStage = 'preparing';
-  const url = dataUrl(startupHtml({ icon: startupIcon(), stage, slowAfterMs: STARTUP_STALL_MS }));
+  let stage: StartupStage = initial.stage ?? 'preparing';
+  const url = dataUrl(startupHtml({ icon: startupIcon(), stage, slowAfterMs: initial.slowAfterMs ?? STARTUP_STALL_MS }));
   const applyStage = (): void => {
     if (win.isDestroyed() || win.webContents.getURL() !== url) return;
     void win.webContents
@@ -800,3 +800,5 @@ export function createWindow(): void {
   showStartupScreen(win);
   void connect(win);
 }
+
+showWhenServerStalls(STARTUP_STALL_MS, (win) => showStartupScreen(win, { stage: 'server', slowAfterMs: 0 }));

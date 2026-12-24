@@ -12,6 +12,7 @@ import {
   tryHandleDanceCommand,
 } from '#/tui/easter-eggs/dance';
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
+import type { StatusPart } from '#/tui/components/messages/status-message';
 import { darkColors } from '#/tui/theme/colors';
 
 const TRUECOLOR_PATTERN = /\[38;2;(\d+);(\d+);(\d+)m/g;
@@ -187,9 +188,11 @@ interface DanceCall {
   hold?: boolean;
 }
 
-function makeHost(): { host: SlashCommandHost; calls: DanceCall[]; status: string[] } {
+type Status = string | readonly StatusPart[];
+
+function makeHost(): { host: SlashCommandHost; calls: DanceCall[]; status: Status[] } {
   const calls: DanceCall[] = [];
-  const status: string[] = [];
+  const status: Status[] = [];
   const rainbowDance = {
     colored: false,
     phase: 0,
@@ -199,7 +202,7 @@ function makeHost(): { host: SlashCommandHost; calls: DanceCall[]; status: strin
   };
   setRainbowDance(rainbowDance);
   const host = {
-    showStatus: (msg: string) => status.push(msg),
+    showStatus: (content: Status) => status.push(content),
     state: { theme: { palette: darkColors } },
   } as unknown as SlashCommandHost;
   return { host, calls, status };
@@ -208,7 +211,7 @@ function makeHost(): { host: SlashCommandHost; calls: DanceCall[]; status: strin
 describe('tryHandleDanceCommand', () => {
   let host: SlashCommandHost;
   let calls: DanceCall[];
-  let status: string[];
+  let status: Status[];
 
   beforeEach(() => {
     ({ host, calls, status } = makeHost());
@@ -223,7 +226,7 @@ describe('tryHandleDanceCommand', () => {
 
     expect(handled).toBe(true);
     expect(calls).toEqual([{ fn: 'start', hold: false }]);
-    expect(status.join(' ')).toContain('/dance on');
+    expect(status.flat()).toContainEqual({ command: '/dance on' });
   });
 
   it('holds the rainbow for /dance on and hints at /dance off', () => {
@@ -231,7 +234,7 @@ describe('tryHandleDanceCommand', () => {
 
     expect(handled).toBe(true);
     expect(calls).toEqual([{ fn: 'start', hold: true }]);
-    expect(status.join(' ')).toContain('/dance off');
+    expect(status.flat()).toContainEqual({ command: '/dance off' });
   });
 
   it('turns the rainbow off for /dance off', () => {

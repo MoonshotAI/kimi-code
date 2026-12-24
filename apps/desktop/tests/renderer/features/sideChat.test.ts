@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { storeToRefs } from 'pinia';
 import { effectScope, h, ref, type EffectScope } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,8 +9,10 @@ vi.mock('../../../src/renderer/markdown', () => import('./helpers/plainMarkdown'
 import type { KimiWebApi, PromptSubmission, PromptSubmitResult } from '../../../src/renderer/core/api';
 import type { ConversationItem, ToolCallItem, UserMessageItem } from '../../../src/renderer/core/conversation';
 import { DaemonApiError } from '../../../src/renderer/core/api/errors';
-import { usePanelTabs, type PanelTab } from '../../../src/renderer/client/composables';
+import { getDraftPromotion } from '../../../src/renderer/client/client';
+import { useActiveSession, useConversations, useConversationStatus, useKimiConnection, useMainTranscript, usePanelTabs, usePromptPipeline, useSessionSelection, useSideChat, useTaskViews, type PanelTab } from '../../../src/renderer/client/composables';
 import type { BtwTabPayload } from '../../../src/renderer/client/panel';
+import { agentStatesStore, sessionShellStore } from '../../../src/renderer/client/stores';
 import { panelTabProps, type PanelAdapterCtx } from '../../../src/renderer/components/panel/panelAdapters';
 import { liveComposerEditorFor } from '../../../src/renderer/editor/runtime';
 import { AppToasts, SideChatPanel } from '../../../src/renderer/features';
@@ -42,12 +45,43 @@ async function openPanel(options: ConversationOptions = {}, question?: string) {
     ...options.api,
   };
   const opened = await enterConversation({ turns: talk, ...options, api });
-  const { client, sessionId } = opened;
+  const { sessionId } = opened;
   scope = effectScope();
-  const panel = scope.run(() => usePanelTabs({ client, sideWidth: ref(240), t: msg, storage: undefined }))!;
+  const { activeSessionId } = useActiveSession();
+  const { mainView } = storeToRefs(sessionShellStore());
+  const sideChat = useSideChat();
+  const { startSessionAndOpenSideChat } = usePromptPipeline();
+  const { turns, getFileUrl, getSessionMediaUrl } = useMainTranscript();
+  const { activeAppTasks, findBashCommandForTask } = useTaskViews();
+  const { auxiliaryConversations } = useConversations();
+  const { watchTaskOutput, unwatchTaskOutput, taskOutputOf } = useKimiConnection();
+  const { running: agentRunningOf } = agentStatesStore();
+  const panel = scope.run(() => usePanelTabs({
+    client: {
+      activeSessionId,
+      mainView,
+      ...sideChat,
+      turns,
+      activeAppTasks,
+      findBashCommandForTask,
+      auxiliaryConversations,
+      getFileUrl,
+      getSessionMediaUrl,
+      agentRunningOf,
+      watchTaskOutput,
+      unwatchTaskOutput,
+      taskOutputOf,
+      startSessionAndOpenSideChat,
+      getDraftPromotion,
+    },
+    sideWidth: ref(240),
+    t: msg,
+    storage: undefined,
+  }))!;
   const instance = ref<{ focusInput: () => void } | null>(null);
   const onOpenMedia = vi.fn();
-  const context = { client, panel, onOpenMedia } as unknown as PanelAdapterCtx;
+  const { status, changes, gitInfo } = scope.run(() => useConversationStatus())!;
+  const context = { client: { activeSessionId, ...sideChat, turns, status, changes, gitInfo }, panel, onOpenMedia } as unknown as PanelAdapterCtx;
   render({
     render: () => {
       const tab = panel.activeTab.value as PanelTab | undefined;
@@ -82,8 +116,8 @@ async function openPanel(options: ConversationOptions = {}, question?: string) {
       await settle();
     },
     visit: async (to: string) => {
-      await client.selectSession(to);
-      await eventually(() => { if (client.sessionLoading.value) throw new Error('Conversation is still loading'); });
+      await useSessionSelection().selectSession(to);
+      await eventually(() => { if (sessionShellStore().sessionLoading) throw new Error('Conversation is still loading'); });
       await settle();
     },
     begin: async (ordinal: number, question: string, promptId = submitPrompt.mock.calls.at(-1)![1].promptId, extra: Partial<UserMessageItem> = {}) => {
@@ -99,7 +133,7 @@ async function openPanel(options: ConversationOptions = {}, question?: string) {
       const { items: _items, ...turn } = turnOf(ordinal, []);
       for (const type of ['item.started', 'item.ended'] as const) opened.frame({ type, turn_id: turn.turn_id, item: reply(`r${ordinal}`, text) }, sessionId, agentId());
       opened.frame({ type: 'turn.ended', turn }, sessionId, agentId());
-      await eventually(() => expect([occurrences(text), client.sideChatRunningOf(agentId())]).toEqual([1, false]));
+      await eventually(() => expect([occurrences(text), sideChat.sideChatRunningOf(agentId())]).toEqual([1, false]));
       await settle();
     },
   };

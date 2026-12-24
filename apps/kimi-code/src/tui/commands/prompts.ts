@@ -1,8 +1,6 @@
 import {
-  catalogModelToAlias,
   resolveCatalogImport,
   type Catalog,
-  type CatalogModel,
   type ModelAlias,
   type ThinkingEffort,
 } from '@moonshot-ai/kimi-code-sdk/lite';
@@ -11,11 +9,11 @@ import { pathToFileURL } from 'node:url';
 
 import { TuiDomScreen } from '@moonshot-ai/pi-tui';
 import { Span } from '@moonshot-ai/pi-tui/dom';
-import { capabilitiesForModel } from '@moonshot-ai/kimi-code-account';
-import type {
-  ManagedKimiCodeModelInfo,
-  OpenPlatformDefinition,
-} from '@moonshot-ai/kimi-code-account';
+import {
+  capabilitiesForModel,
+  type OpenPlatformDefinition,
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/open-platform';
+import type { ManagedKimiCodeModelInfo } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/managedModels';
 
 import { ApiKeyInputDialogComponent, type ApiKeyInputResult } from '../components/dialogs/api-key-input-dialog';
 import {
@@ -364,21 +362,6 @@ export async function promptModelSelectionForOpenPlatform(
   const selection = await runModelSelector(host, modelDict);
   if (selection === undefined) return undefined;
   const model = models.find((m) => `${platform.id}/${m.id}` === selection.alias);
-  return model ? { model, thinking: selection.thinking } : undefined;
-}
-
-export async function promptModelSelectionForCatalog(
-  host: SlashCommandHost,
-  providerId: string,
-  models: CatalogModel[],
-): Promise<{ model: CatalogModel; thinking: ThinkingEffort } | undefined> {
-  const modelDict: Record<string, ModelAlias> = {};
-  for (const m of models) {
-    modelDict[`${providerId}/${m.id}`] = catalogModelToAlias(providerId, m);
-  }
-  const selection = await runModelSelector(host, modelDict);
-  if (selection === undefined) return undefined;
-  const model = models.find((m) => `${providerId}/${m.id}` === selection.alias);
   return model ? { model, thinking: selection.thinking } : undefined;
 }
 

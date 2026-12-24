@@ -44,14 +44,102 @@ test('tells the user an automatic compaction started and finished without asking
 
 test('tells the user why a requested compaction failed', { timeout: 30_000 }, async ({ session, model }) => {
   model.lane('compaction').script(httpError(400, { message: 'The summary request was refused.' }));
-  model.script(say('The parser reads tokens.'));
+  model.script(say('The parser reads tokens.'), say('Still here.'));
   await session.prompt('Explain the parser.');
 
-  await session.prompt('/compact');
+  expect(await session.prompt('/compact')).toEqual({ stopReason: 'end_turn' });
 
-  await vi.waitFor(() => {
-    expect(session.shownTexts().at(-1)).toMatch(/^Compaction failed: .*The summary request was refused\./);
-  }, { timeout: 10_000 });
+  expect(session.shownTexts().at(-1)).toMatch(/^Compaction failed: .*The summary request was refused\./);
+  expect(await session.prompt('Go on.')).toEqual({ stopReason: 'end_turn' });
+});
+
+test('answers /compact when the compaction is done, so the next prompt is accepted', { timeout: 30_000 }, async ({ session, model }) => {
+  model.lane('compaction').script(held('summary', say('Summary: the parser was read.')));
+  model.script(say('The parser reads tokens.'), say('It returns a tree.'));
+  await session.prompt('Explain the parser.');
+  const answered = vi.fn();
+  const compacted = session.prompt('/compact').then(answered);
+  await model.hold('summary').reached();
+  await session.prompt('/status');
+  expect(answered).not.toHaveBeenCalled();
+
+  model.hold('summary').release();
+  await compacted;
+
+  expect(answered).toHaveBeenCalledWith({ stopReason: 'end_turn' });
+  expect(session.shownTexts().at(-1)).toMatch(/^Compaction completed\.\n/);
+  expect(await session.prompt('What does it return?')).toEqual({ stopReason: 'end_turn' });
+});
+
+test('stops a requested compaction when the user cancels, and accepts the next prompt', { timeout: 30_000 }, async ({ session, model }) => {
+  model.lane('compaction').script(held('summary', say('Summary: the parser was read.')));
+  model.script(say('The parser reads tokens.'), say('It returns a tree.'));
+  await session.prompt('Explain the parser.');
+  const compacted = session.prompt('/compact');
+  await model.hold('summary').reached();
+
+  session.cancel();
+
+  expect(await compacted).toEqual({ stopReason: 'cancelled' });
+  expect(session.shownTexts().slice(-2)).toEqual(['Compacting conversation context…', 'Compaction cancelled.']);
+  expect(await session.prompt('What does it return?')).toEqual({ stopReason: 'end_turn' });
+});
+
+test('stops a compaction cancelled in the same moment it was requested', { timeout: 30_000 }, async ({ session, model }) => {
+  model.script(say('The parser reads tokens.'), say('It returns a tree.'));
+  await session.prompt('Explain the parser.');
+  const compacted = session.prompt('/compact');
+
+  session.cancel();
+
+  expect(await compacted).toEqual({ stopReason: 'cancelled' });
+  expect(session.shownTexts().join('\n')).not.toContain('Compaction completed.');
+  expect(await session.prompt('What does it return?')).toEqual({ stopReason: 'end_turn' });
+});
+
+test('runs a compaction requested during a turn after that turn, and answers it then', { timeout: 30_000 }, async ({ session, model }) => {
+  model.lane('compaction').script(say('Summary: the parser was read.'));
+  model.script(held('reply', say('The parser reads tokens.')));
+  const answer = session.prompt('Explain the parser.');
+  await model.hold('reply').reached();
+  const compacted = session.prompt('/compact');
+  await vi.waitFor(() => { expect(session.shownTexts()).toContainEqual(expect.stringContaining('Context compaction scheduled')); });
+
+  model.hold('reply').release();
+
+  expect(await answer).toEqual({ stopReason: 'end_turn' });
+  expect(await compacted).toEqual({ stopReason: 'end_turn' });
+  expect(session.shownTexts().at(-1)).toMatch(/^Compaction completed\.\n/);
+});
+
+test('cancels both the turn and the compaction waiting for it', { timeout: 30_000 }, async ({ session, model }) => {
+  model.script(held('reply', say('The parser reads tokens.')));
+  const answer = session.prompt('Explain the parser.');
+  await model.hold('reply').reached();
+  const compacted = session.prompt('/compact');
+  await vi.waitFor(() => { expect(session.shownTexts()).toContainEqual(expect.stringContaining('Context compaction scheduled')); });
+
+  session.cancel();
+
+  expect(await answer).toEqual({ stopReason: 'cancelled' });
+  expect(await compacted).toEqual({ stopReason: 'cancelled' });
+});
+
+test('cancels an automatic compaction that a requested one is waiting for', { timeout: 30_000 }, async ({ session, model }) => {
+  model.lane('compaction').script(held('automatic', say('Summary: the parser was read.')), say('Summary: the parser was read.'));
+  model.script(withUsage({ input: 30_000, output: 10 }, held('reply', say('The parser reads tokens.'))), say('It returns a tree.'));
+  const answer = session.prompt('Explain the parser.');
+  await model.hold('reply').reached();
+  const compacted = session.prompt('/compact');
+  await vi.waitFor(() => { expect(session.shownTexts()).toContainEqual(expect.stringContaining('Context compaction scheduled')); });
+  model.hold('reply').release();
+  expect(await answer).toEqual({ stopReason: 'end_turn' });
+  await model.hold('automatic').reached();
+
+  session.cancel();
+
+  expect(await compacted).toEqual({ stopReason: 'cancelled' });
+  expect(await session.prompt('What does it return?')).toEqual({ stopReason: 'end_turn' });
 });
 
 test('reports a compaction the user stopped as cancelled, not failed', { timeout: 30_000 }, async ({ session, model }) => {

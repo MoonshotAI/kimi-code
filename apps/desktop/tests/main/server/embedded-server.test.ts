@@ -162,6 +162,15 @@ describe('startDesktopServer', () => {
     if (step === 'telemetry') expect(registrationDisposeMock).toHaveBeenCalledOnce();
   });
 
+  it('starts the server on the port the caller reserved', async () => {
+    startServerMock.mockResolvedValue({ host: '127.0.0.1', port: 61234, core: core(), close: vi.fn().mockResolvedValue(undefined) });
+
+    const handle = await startDesktopServer({ port: 61234 });
+
+    expect(startServerMock.mock.calls[0]![0].port).toBe(61234);
+    expect(handle.origin).toBe('http://127.0.0.1:61234');
+  });
+
   it('wires startServer with loopback, ephemeral port, hostIdentity, serverVersion, corsOrigins, webAssetsDir; calls installGlobalProxyDispatcher; returns origin/port/close', async () => {
     const close = vi.fn().mockResolvedValue(undefined);
     const appCore = core();
@@ -481,7 +490,7 @@ describe('startDesktopServer', () => {
       onDidExit: () => ({ dispose: () => {} }),
     });
 
-    const handle = await startDesktopServer({ webAssetsDir: '/app/web-dist', extraCorsOrigins: ['http://localhost:5173'] });
+    const handle = await startDesktopServer({ webAssetsDir: '/app/web-dist', extraCorsOrigins: ['http://localhost:5173'], port: 61234 });
 
     expect(handle.origin).toBe('http://127.0.0.1:61234');
     expect(startUtilityEngineMock).toHaveBeenCalledWith({
@@ -489,7 +498,7 @@ describe('startDesktopServer', () => {
       authSecret: desktopServerSecret(),
       webAssetsDir: '/app/web-dist',
       corsOrigins: ['app://renderer', 'http://localhost:5173'],
-      port: 0,
+      port: 61234,
       keptBrowserSessions: [],
       deps: expect.objectContaining({ browser: browserHost, onSessionDeleted: forgetSessionBrowserDialogsMock }),
     });

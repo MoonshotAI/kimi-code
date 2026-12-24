@@ -1,6 +1,7 @@
 import {
   ErrorCodes,
   IAgentChangeNotifierService,
+  ISessionAdditionalDirs,
   IAgentLoopService,
   IAgentFullCompactionService,
   IAgentLifecycleService,
@@ -24,13 +25,13 @@ import {
   IHostFileSystem,
   IProjectService,
   IWireService,
-  closeSessionById,
   drainSessionMetadataWrites,
   followSessionLifecycles,
   getLiveSessionById,
   getOrRestoreAgent,
   programForSession,
   reloadOnStale,
+  reopenSessionById,
   reloadProgramForSession,
   resumeSessionById,
   setSessionArchived,
@@ -42,6 +43,7 @@ import {
   type ISessionScopeHandle,
   type Scope,
   type SessionSummary,
+  sessionWarnings,
 } from '@moonshot-ai/agent-core-v2';
 import type { ServerResponse } from 'node:http';
 import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
@@ -405,7 +407,7 @@ export function registerSessionsRoutes(
         );
         return;
       }
-      reply.send(okEnvelope({ ...session, session_access: sessionAccessWire(core, session_id) }, req.id));
+      reply.send(okEnvelope({ ...session, session_access: session.session_access ?? sessionAccessWire(core, session_id) }, req.id));
     },
   );
   app.get(
@@ -617,17 +619,11 @@ export function registerSessionsRoutes(
       try {
         const agent = await ensureMainAgent(session);
         const loop = agent.accessor.get(IAgentLoopService);
-        const agentsMdWarning = loop.getAgentsMdWarning();
-        const warnings = [
-          ...(agentsMdWarning === undefined
-            ? []
-            : [{ code: 'agents-md-oversized', message: agentsMdWarning, severity: 'warning' as const }]),
-          ...loop.getManagedFallbackWarnings().map((message) => ({
-            code: 'managed-policy-fallback',
-            message,
-            severity: 'warning' as const,
-          })),
-        ];
+        const warnings = sessionWarnings({
+          agentsMd: loop.getAgentsMdWarning(),
+          missingDirs: session.accessor.get(ISessionAdditionalDirs).missingWarning,
+          managedFallbacks: loop.getManagedFallbackWarnings(),
+        });
         reply.send(okEnvelope({ warnings }, req.id));
       } catch (error) {
         sendMappedError(reply, req, error);
@@ -1282,10 +1278,7 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
     await reloadGuard?.restoreAfterFailure();
     throw error;
   }
-  if (live !== undefined) {
-    await closeSessionById(core.accessor, id);
-  }
-  const handle = await resumeSessionById(core.accessor, id);
+  const handle = await reopenSessionById(core.accessor, id);
   if (handle === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
   }

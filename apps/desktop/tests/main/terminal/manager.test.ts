@@ -220,6 +220,12 @@ describe('createTerminalManager', () => {
       'ServerAliveCountMax=3',
       '-o',
       'StrictHostKeyChecking=accept-new',
+      '-o',
+      'ControlMaster=auto',
+      '-o',
+      expect.stringMatching(/ControlPath=.*\/cm-%C$/),
+      '-o',
+      'ControlPersist=60',
       '-i',
       '/home/u/.ssh/id_ed25519',
       '-o',
@@ -228,6 +234,17 @@ describe('createTerminalManager', () => {
       'dev@example.com',
       `cd '/remote/it'\\''s/app'; exec "\${SHELL:-/bin/sh}" -l`,
     ]);
+  });
+
+  it('omits ssh connection multiplexing options on Windows', async () => {
+    const { deps, spawns } = makeDeps({
+      platform: 'win32',
+      env: { SystemRoot: 'C:\\Windows', ProgramFiles: 'C:\\Program Files' },
+    });
+    const manager = createTerminalManager(deps);
+    await manager.create({ ssh: { host: 'dev@example.com', identityFile: 'C:\\keys\\id_ed25519' } });
+    const args = spawns[0]!.args;
+    expect(args.some((arg) => arg.includes('ControlMaster') || arg.includes('ControlPath') || arg.includes('ControlPersist'))).toBe(false);
   });
 
   it('routes pty output and exit to the push callbacks', async () => {

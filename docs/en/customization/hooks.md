@@ -128,7 +128,7 @@ Only **blockable events** (`PreToolUse`, `Stop`, `UserPromptSubmit`) can block t
 
 | Event | Matcher matches | Supports blocking? | Description |
 | --- | --- | --- | --- |
-| `UserPromptSubmit` | The text submitted by the user | ✓ | Triggered when the user sends a message; returned text is appended to context; blocking skips the model call this turn |
+| `UserPromptSubmit` | The text submitted by the user | ✓ | Triggered when the user sends a message, including one steered into a running turn (`is_steer` is then `true` in the payload, and the message waits in the queue until the script returns); returned text is appended to context; a blocked message is not sent to the model, and a turn that is already running continues |
 | `UserPromptQueued` | The queued prompt text | — | Triggered when a message is queued while a turn is still running; payload includes `prompt_id`, `prompt`, `queue_length` |
 | `PreToolUse` | Tool name | ✓ | Triggered before a tool call (before permission checks); the tool will not execute if blocked; `updatedInput` can replace the tool input |
 | `Stop` | Empty string | ✓ | Triggered after a turn completes; payload includes `turn_id`, `step`, `first_step_of_turn`, `finish_reason`, `usage` (token usage for the final step), `response_text` (the turn's final answer text, `null` when there is none), `transcript_path` (the session transcript file path), and `stop_hook_active` (whether this is a Stop continuation turn); if blocked, a message starts a new continuation turn; the continuation turn also triggers Stop (with `stop_hook_active` set to `true`), but its block is ignored to prevent loops |
@@ -147,7 +147,7 @@ Only **blockable events** (`PreToolUse`, `Stop`, `UserPromptSubmit`) can block t
 | `Interrupt` | Empty string | — | Triggered when the user interrupts the turn (e.g. pressing Esc); not fired for timeouts or programmatic aborts; fires in place of `Stop`; payload includes `reason` |
 | `PreCompact` | `manual` or `auto` | — | Triggered before context compaction begins; return values are completely ignored |
 | `PostCompact` | `manual` or `auto` | — | Triggered after context compaction completes |
-| `Notification` | Notification type (e.g. `task.completed`) | — | Triggered when a background task status changes |
+| `Notification` | Notification type (e.g. `task.completed`) | — | Triggered once when a background task ends and the agent is notified, for example when it completes, fails, times out, or is stopped; payload includes `notification_type`, `title`, `body`, `severity`, `source_kind`, `source_id` |
 
 ## Example: Blocking Dangerous Shell Commands
 

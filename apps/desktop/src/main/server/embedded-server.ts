@@ -39,6 +39,7 @@ export interface StartDesktopServerOptions {
   readonly webAssetsDir?: string;
   readonly extraCorsOrigins?: readonly string[];
   readonly logger?: ReturnType<typeof createEngineServerLogger>;
+  readonly port?: number;
 }
 
 export function desktopEngineHostInfo(): EngineHostInfo {
@@ -92,6 +93,7 @@ export async function startDesktopServer(
           keptBrowserSessions,
           deps: { browser: browserHost, log, resolveProxy, onSessionDeleted: forgetSessionBrowserDialogs, serverLog },
         }),
+        port: opts.port ?? 0,
         keptBrowserSessions: () => [...browserHost.kept],
         reportExit: reportEngineExit,
         workingSetBytes: (pid) => {
@@ -109,6 +111,7 @@ export async function startDesktopServer(
         logger: opts.logger,
         webAssetsDir: opts.webAssetsDir,
         corsOrigins,
+        port: opts.port,
         browser: browserHost,
         resolveProxy,
         onSessionDeleted: forgetSessionBrowserDialogs,
