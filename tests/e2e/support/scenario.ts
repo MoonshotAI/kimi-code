@@ -1258,6 +1258,7 @@ class ScenarioSession {
           }
           this.browserSignal?.throwIfAborted();
           call.phase = 'dispatch';
+          if (this.frames === 'every-step' && client === undefined) this.driver?.keepDialogPictures?.();
           await this.dispatch(verb, args, client, call);
           call.outcome = 'returned';
         } catch (error) {
@@ -1267,6 +1268,7 @@ class ScenarioSession {
           throw error;
         } finally {
           this.stepRequests.push({ step: number, before, after: this.requestCount() });
+          await this.showDialogs(number);
         }
         if (rebuildsHistory(verb, args)) this.rebuilds.push({ step: `${number} ${title}`, before, after: this.requestCount() });
         const checksAbsence = verb === 'expectTranscript' && args[1] === 0;
@@ -1632,6 +1634,13 @@ class ScenarioSession {
   private nextStep(): string {
     this.steps += 1;
     return String(this.steps).padStart(2, '0');
+  }
+
+  private async showDialogs(step: string): Promise<void> {
+    if (this.testInfo === undefined) return;
+    for (const [index, { name, png }] of (this.driver?.takeDialogPictures?.() ?? []).entries()) {
+      await this.diagnostics.attach(this.testInfo, `${step}.${index + 1} 打开着的${name}.png`, { body: png, contentType: 'image/png' });
+    }
   }
 
   private async show(name: string, client?: OtherClient): Promise<void> {

@@ -54,6 +54,7 @@ import {
   type InstallPluginOptions,
   type PlanModeState,
   type WorktreeRecovery,
+  type DialogPicture,
   type ProjectFileRow,
   type ProjectRole,
   type ProjectSettings,
@@ -674,6 +675,7 @@ interface BackgroundReports {
 }
 
 export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>, 'stopServer' | 'startServer'> {
+  dialogPictures: DialogPicture[] | undefined;
   private readonly page: Page;
   private readonly workspace: string;
   private readonly menus: MenuPage;
@@ -5295,6 +5297,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait('the New project dialog', async () => ((await create.isVisible()) ? true : undefined));
     if (await create.isEnabled()) throw new Error(`${verb} could create a project without a name.\n${await this.describe()}`);
     await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(name, { timeout: TIMEOUTS.wait });
+    await this.pictureDialog('新建项目对话框');
     await this.press(verb, 'Create', create);
     await this.wait(`the project ${JSON.stringify(name)} to open with its welcome message`, async () =>
       !(await dialog.isVisible()) && (await this.projectIsOpen(name)) && (await this.conversation().getByText('What should we work on first?').isVisible()) ? true : undefined,
@@ -5371,7 +5374,12 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async followProjectLine(text: string, thread: string): Promise<void> {
     const verb = 'followProjectLine()';
     const line = this.conversation().locator(PROJECT_LINE).filter({ hasText: text }).last();
-    if ((await line.count()) === 0) throw new Error(`${verb} found no line with ${JSON.stringify(text)}. Lines: ${JSON.stringify(await this.projectLines())}\n${await this.describe()}`);
+    while ((await line.count()) === 0) {
+      const view = await this.steadyView('the project chat to stop moving');
+      if ((await line.count()) > 0) break;
+      if (view.earlier === 'none' && view.first?.position === 1) throw new Error(`${verb} found no line with ${JSON.stringify(text)}, also after scrolling up to the start. Lines: ${JSON.stringify(await this.projectLines())}\n${await this.describe()}`);
+      await this.wheel(verb, -1);
+    }
     await this.press(verb, thread, line.getByRole('button', { name: thread, exact: true }).first());
     await this.wait(`the thread ${thread} to open`, async () => ((await this.threadView(thread).isVisible()) ? true : undefined));
   }
@@ -5401,11 +5409,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const outcome = await this.wait(`the folder ${JSON.stringify(folder)} to be added, or the question whether the project may read it`, async () =>
       (await ask.isVisible()) ? 'asked' as const : (await listed.isVisible()) ? 'added' as const : undefined,
     );
-    if (outcome === 'added') return;
+    if (outcome === 'asked') await this.allowFolder(verb, folder, ask);
+    await this.wait(`the folder ${JSON.stringify(folder)} in Associated Files`, async () => ((await listed.isVisible()) ? true : undefined));
+  }
+
+  private async allowFolder(verb: string, folder: string, ask: Locator): Promise<void> {
     const said = await ask.innerText({ timeout: TIMEOUTS.wait });
     if (!said.includes(`${folder} is outside the project folder.`)) throw new Error(`${verb} was asked to let the project read something else than ${folder}:\n${said}`);
+    await this.pictureDialog('读取文件夹的提问');
     await this.press(verb, 'Allow', ask.getByRole('button', { name: 'Allow', exact: true }));
-    await this.wait(`the folder ${JSON.stringify(folder)} in Associated Files`, async () => ((await listed.isVisible()) ? true : undefined));
   }
 
   async expectProjectFiles(files: readonly ProjectFileRow[], control?: Control<readonly ProjectFileRow[]>): Promise<void> {
@@ -5445,9 +5457,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const picker = dialog.getByRole('group', { name: 'Icon and colour', exact: true });
     await this.press(verb, role.colour, picker.getByRole('button', { name: role.colour, exact: true }));
     await this.press(verb, role.icon, picker.getByRole('button', { name: role.icon, exact: true }));
+    await this.pictureDialog('图标和颜色选择器');
     await this.press(verb, 'Icon and colour', look);
     await this.fill(verb, 'When to use it', dialog.getByRole('textbox', { name: 'When to use it', exact: true }), role.whenToUse);
     await this.fill(verb, 'Instructions', dialog.getByRole('textbox', { name: 'Instructions', exact: true }), role.instructions);
+    await this.pictureDialog('角色对话框');
     await this.press(verb, 'Save', dialog.getByRole('button', { name: 'Save', exact: true }));
     await this.wait(`the role ${JSON.stringify(role.name)} in the list`, async () => (!(await dialog.isVisible()) && (await row.isVisible()) ? true : undefined));
   }
@@ -5533,6 +5547,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await this.fill(verb, 'Note', settings.getByRole('textbox', { name: 'Note', exact: true }), text);
     }
     const save = settings.getByRole('button', { name: 'Save', exact: true });
+    await this.pictureDialog('项目设置的 Memory 页');
     await this.press(verb, 'Save', save);
     const saved = settings.getByRole('textbox', { name: file, exact: true });
     await this.wait(`the note ${JSON.stringify(file)} to be saved`, async () =>
@@ -5554,6 +5569,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (change.threadsAtOnce !== undefined) await this.pickSetting(verb, settings, 'Threads at once', String(change.threadsAtOnce));
     if (change.notifyMe !== undefined || change.notifyThreads !== undefined) await this.press(verb, 'Notifications', settings.getByRole('button', { name: 'Notifications', exact: true }));
     if (change.notifyThreads !== undefined) await this.pickSetting(verb, settings, 'Threads', change.notifyThreads);
+    if (change.notifyMe !== undefined || change.notifyThreads !== undefined) await this.pictureDialog('项目设置的 Notifications 页');
     if (change.notifyMe !== undefined) {
       const notify = settings.getByRole('switch', { name: 'Notify me about this project', exact: true });
       if ((await notify.getAttribute('aria-checked', { timeout: TIMEOUTS.wait })) !== String(change.notifyMe)) await this.press(verb, 'Notify me about this project', notify);
@@ -5577,6 +5593,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
             goal: await settings.getByRole('textbox', { name: 'Goal', exact: true }).inputValue({ timeout: TIMEOUTS.wait }),
             threadsAtOnce: limit === 'No limit' ? limit : Number(limit),
           };
+          await this.pictureOnce('项目设置的 General 页');
           if (!notifies) return general;
           await this.press(verb, 'Notifications', settings.getByRole('button', { name: 'Notifications', exact: true }));
           return {
@@ -5626,6 +5643,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await this.press(verb, 'Cancel', dialog.getByRole('button', { name: 'Cancel', exact: true }));
       throw new Error(`${verb} read ${JSON.stringify(shown)} in the dialog instead of ${JSON.stringify(says)}, so it cancelled.`);
     }
+    await this.pictureDialog('删除项目对话框');
     await this.press(verb, 'Delete project', remove);
     await this.wait(`the project ${JSON.stringify(name)} to leave the sidebar`, async () => (!(await dialog.isVisible()) && (await this.kimiProjectRow(name).count()) === 0 ? true : undefined));
   }
@@ -5646,7 +5664,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if ((await row.count()) !== 1) throw new Error(`${verb} needs one project named ${JSON.stringify(name)} in the sidebar.\n${await this.describe()}`);
     await row.hover({ timeout: TIMEOUTS.wait });
     await this.press(verb, `the menu of ${name}`, row.getByRole('button', { name: 'More', exact: true }));
-    await this.press(verb, item, this.page.getByRole('menuitem', { name: item, exact: true }));
+    const choice = this.page.getByRole('menuitem', { name: item, exact: true });
+    if (item !== 'Project settings') await this.pictureDialog('项目菜单');
+    await this.press(verb, item, choice);
   }
 
   private async openProjectSettings(verb: string, tab: 'General' | 'Notifications' | 'Memory' | 'Worktrees'): Promise<Locator> {
@@ -5692,6 +5712,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       const offered = await this.page.getByRole('option').and(this.page.locator(SHOWN)).allTextContents();
       throw new Error(`${verb} typed @${typed}, but the @ menu does not offer the thread ${JSON.stringify(title)}. It offers: ${JSON.stringify(offered)}.`, { cause });
     }
+    await this.pictureDialog('@ 菜单');
     await this.press(verb, `${title} in the @ menu`, option);
     await this.wait(`the message input to hold the thread ${JSON.stringify(title)}`, async () => ((await this.composerText()).includes(title) ? true : undefined));
     await this.page.keyboard.type(text);
@@ -5771,6 +5792,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
         alternative: control && ((shown) => sameRows(shown, texts(control.against))),
         difference: async (shown) => `The Worktrees page of the project lists ${JSON.stringify(shown)} instead of ${JSON.stringify(wanted)}.\n${await this.describe()}`,
       });
+      await this.pictureDialog('项目设置的 Worktrees 页');
     } finally {
       await this.closeProjectSettings(verb, settings);
     }
@@ -5784,6 +5806,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       const manage = section.getByRole('button', { name: 'Manage in project', exact: true });
       await this.wait(`the worktrees of the project ${JSON.stringify(project)}`, async () => ((await manage.isVisible()) ? true : undefined));
       const shown = await section.innerText({ timeout: TIMEOUTS.wait });
+      await this.pictureDialog('应用设置的 Worktrees 页');
       const missing = titles.filter((title) => !shown.includes(title));
       if (missing.length > 0) throw new Error(`${verb} did not find ${JSON.stringify(missing)} under the project ${JSON.stringify(project)}; it shows:\n${shown}`);
       const others = (await section.getByRole('button').allTextContents()).map((text) => text.trim()).filter((text) => text !== 'Manage in project');
@@ -5813,11 +5836,13 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       const pick = dialog.getByRole('checkbox', { name: `Merge ${title}`, exact: true });
       await this.wait(`${JSON.stringify(title)} to be picked for the merge`, async () => ((await pick.count()) === 1 && (await pick.isChecked()) ? true : undefined));
     }
+    await this.pictureDialog('合并对话框');
     await this.press(verb, `Merge ${count}`, dialog.getByRole('button', { name: `Merge ${count}`, exact: true }));
     const done = dialog.getByRole('button', { name: 'Done', exact: true });
     await this.wait('the merge to finish', async () => ((await done.isVisible()) ? true : undefined));
     const merged = await dialog.getByText('Merged', { exact: true }).count();
     if (merged !== count) throw new Error(`${verb} merged ${merged} of ${count} threads:\n${await dialog.innerText({ timeout: TIMEOUTS.wait })}`);
+    await this.pictureDialog('合并完成的对话框');
     await this.press(verb, 'Done', done);
     await this.wait('the merge dialog to close', async () => ((await dialog.count()) === 0 ? true : undefined));
   }
@@ -5860,6 +5885,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press(verb, 'the setup script', script.getByRole('button', { name: /^(?:Write a setup script|Edit)/ }));
     const dialog = this.page.getByRole('dialog', { name: 'Setup script', exact: true });
     await this.fill(verb, 'Script', dialog.getByRole('textbox', { name: 'Script', exact: true }), text);
+    await this.pictureDialog('准备脚本对话框');
     await this.press(verb, 'Save', dialog.getByRole('button', { name: 'Save', exact: true }));
     await this.wait('the setup script to be approved', async () => (!(await dialog.isVisible()) && (await script.getByText('Approved', { exact: true }).isVisible()) ? true : undefined));
     await this.closeProjectSettings(verb, settings);
@@ -5893,6 +5919,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       const lines = async (kind: 'del' | 'add'): Promise<string[]> => (await changes.locator(`.line.is-${kind} > span`).allInnerTexts()).map((line) => line.trim());
       const shown = { removed: await lines('del'), added: await lines('add') };
       const said = await dialog.innerText({ timeout: TIMEOUTS.wait });
+      await this.pictureDialog('脚本审阅对话框');
       if (!sameRows(shown.removed, review.removed) || !sameRows(shown.added, review.added) || !said.includes(review.changedBy)) {
         await this.page.keyboard.press('Escape');
         await this.wait('the review to close', async () => ((await dialog.count()) === 0 ? true : undefined));
@@ -5911,6 +5938,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const confirm = dialog.getByRole('button', { name: /^(?:Delete|Remove|Save copies and remove)$/ });
     await this.wait('the dialog to say what would be lost', async () => ((await confirm.isVisible()) && (await confirm.isEnabled()) ? true : undefined));
     const shown = (await dialog.locator('.files code').allInnerTexts()).map((file) => file.trim());
+    await this.pictureDialog('会丢什么的对话框');
     if (!sameRows(shown.toSorted(), files.toSorted())) {
       await this.press(verb, 'Cancel', dialog.getByRole('button', { name: 'Cancel', exact: true }));
       throw new Error(`${verb} was told about the uncommitted files ${JSON.stringify(shown)} instead of ${JSON.stringify(files)}, so it cancelled.`);
@@ -5922,7 +5950,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async chooseInThreadMenu(verb: string, title: string, item: string): Promise<void> {
     const view = await this.openThreadView(verb, title);
     await this.press(verb, `the menu of ${title}`, view.locator('.thread-title').getByRole('button', { name: 'More', exact: true }));
-    await this.press(verb, item, this.page.getByRole('menuitem', { name: item, exact: true }));
+    const choice = this.page.getByRole('menuitem', { name: item, exact: true });
+    await this.pictureDialog('线程菜单');
+    await this.press(verb, item, choice);
   }
 
   async takeOverThreadPage(title: string): Promise<void> {
@@ -6001,6 +6031,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       alternative: control && ((shown) => sameRows(shown, control.against)),
       difference: async (shown) => `The thread ${JSON.stringify(title)} has the messages ${JSON.stringify(shown)} waiting instead of ${JSON.stringify(texts)}.\n${await this.describe()}`,
     });
+  }
+
+  private async pictureOnce(name: string): Promise<void> {
+    if (this.dialogPictures?.some((picture) => picture.name === name) !== true) await this.pictureDialog(name);
+  }
+
+  private async pictureDialog(name: string): Promise<void> {
+    if (this.dialogPictures === undefined) return;
+    this.dialogPictures.push({ name, png: await this.page.screenshot({ scale: 'css', caret: 'initial', animations: 'disabled', timeout: TIMEOUTS.wait }) });
   }
 
   private kimiProjectRow(name: string): Locator {
