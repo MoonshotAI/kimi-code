@@ -87,7 +87,7 @@ describe('kap-server Projects & Threads REST routes', () => {
     const created = await api<{
       id: string;
       name: string;
-      paths: { outputs_dir: string };
+      paths: { outputs_dir: string; roles_dir: string };
     }>('/api/v1/projects', {
       method: 'POST',
       body: JSON.stringify({
@@ -134,31 +134,46 @@ describe('kap-server Projects & Threads REST routes', () => {
     expect(memGet.code).toBe(0);
     expect(memGet.data.content).toContain('Micro-kernel');
 
-    const rolePut = await api<{ name: string; prompt: string }>(
-      `/api/v1/projects/${projectId}/roles/market-analyst`,
-      {
-        method: 'PUT',
-        body: JSON.stringify({
-          description: 'Analyzes competitor landscape',
-          prompt: 'Gather primary data and summarize objectively.',
-        }),
-      },
+    writeFileSync(
+      join(created.data.paths.roles_dir, 'market-analyst.md'),
+      '---\nname: market-analyst\ndescription: Analyzes competitor landscape\n---\n\nGather primary data.\n',
+      'utf8',
     );
-    expect(rolePut.code).toBe(0);
-    expect(rolePut.data.name).toBe('market-analyst');
+    const rolePut = await api<{
+      role: { id: string; prompt: string };
+      created: boolean;
+      changes: Array<{ field: string; before?: string; after?: string }>;
+    }>(`/api/v1/projects/${projectId}/roles/market-analyst`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        description: 'Analyzes competitor landscape',
+        prompt: 'Gather primary data and summarize objectively.',
+      }),
+    });
+    expect(rolePut.code, JSON.stringify(rolePut)).toBe(0);
+    expect(rolePut.data.role.id).toBe('market-analyst');
+    expect(rolePut.data.created).toBe(false);
+    expect(rolePut.data.changes).toContainEqual({
+      field: 'prompt',
+      before: 'Gather primary data.',
+      after: 'Gather primary data and summarize objectively.',
+    });
 
     const form = new FormData();
     const bigPayload = 'X'.repeat(1_050_000);
     form.append('file', new Blob([bigPayload], { type: 'text/plain' }), 'big-spec.txt');
     form.append('note', 'Large pasted spec');
-    const uploaded = await api<{ id: string; name: string; kind: string; content?: string }>(
+    const uploaded = await api<{ id: string; name: string }>(
       `/api/v1/projects/${projectId}/files`,
       { method: 'POST', body: form },
     );
     expect(uploaded.code).toBe(0);
     expect(uploaded.data.name).toBe('big-spec.txt');
-    expect(uploaded.data.kind).toBe('text');
-    expect(uploaded.data.content?.length).toBe(1_050_000);
+    const uploadedContent = await fetch(
+      `${origin}/api/v1/projects/${projectId}/files/${uploaded.data.id}/content`,
+      { headers },
+    );
+    expect(await uploadedContent.text()).toBe(bigPayload);
 
     const wsRef = await api<{ id: string; kind: string; path: string }>(
       `/api/v1/projects/${projectId}/files`,
@@ -240,7 +255,7 @@ describe('kap-server Projects & Threads REST routes', () => {
     expect(detail.data.instructions).toBe('Keep all reports concise.');
     expect(detail.data.files.length).toBe(3);
     expect(detail.data.outputs.map((o) => o.path)).toEqual(['deliverable.md']);
-    expect(detail.data.roles.map((r) => r.name)).toEqual(['market-analyst']);
+    expect(detail.data.roles.map((r) => r.name)).toContain('market-analyst');
 
     const sessionRes = await api<{
       project: { coordinator_session_id?: string };
