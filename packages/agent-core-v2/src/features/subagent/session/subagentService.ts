@@ -8,9 +8,8 @@ import {
 import { Emitter } from '#/_base/event';
 import { applyProfilePromptPrefix } from '#/app/agentProfileCatalog/promptPrefix';
 import {
-  subagentAllowlistFor,
+  delegatableSubagentAllowlist,
   subagentTypeNotAllowedMessage,
-  withoutDelegatingTargets,
 } from '#/app/agentProfileCatalog/profile-shared';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -97,10 +96,7 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
       input.profileName !== undefined && input.profileName.length > 0
         ? input.profileName
         : DEFAULT_PROFILE_NAME;
-    let allowlist = subagentAllowlistFor(this.catalog, own);
-    if (allowlist !== undefined && own.subagents === undefined) {
-      allowlist = withoutDelegatingTargets(this.catalog, allowlist);
-    }
+    const allowlist = delegatableSubagentAllowlist(this.catalog, own);
     if (allowlist !== undefined && !allowlist.includes(requestedProfileName)) {
       throw new Error2(
         ErrorCodes.AGENT_TYPE_NOT_ALLOWED,

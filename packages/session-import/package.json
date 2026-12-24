@@ -5,9 +5,18 @@
   "description": "Convert external coding sessions into portable textual history and attachments.",
   "license": "MIT",
   "type": "module",
-  "files": ["dist"],
-  "imports": { "#/*": "./src/*.ts" },
-  "exports": { ".": { "types": "./src/index.ts", "default": "./src/index.ts" } },
+  "files": [
+    "dist"
+  ],
+  "imports": {
+    "#/*": "./src/*.ts"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc -p tsconfig.json --noEmit",

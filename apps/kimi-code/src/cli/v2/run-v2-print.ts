@@ -803,7 +803,8 @@ async function runNativeGoalTurn(
       } else {
         stderr.write(`${formatGoalSummaryText(snapshot)}\n`);
       }
-      if (snapshot !== null && snapshot.status !== 'complete') {
+      const failedWhileActive = turnError !== undefined && snapshot?.status === 'active';
+      if (snapshot !== null && snapshot.status !== 'complete' && !failedWhileActive) {
         process.exitCode = goalExitCode(snapshot.status);
       }
     }

@@ -12,7 +12,7 @@ export async function recentRuns({ get, repo, workflow, event, status, currentRu
   return runs
     .filter(entry => String(entry.id) !== String(currentRunId))
     .slice(0, most)
-    .map(entry => ({ id: entry.id, attempt: entry.run_attempt, sha: entry.head_sha, url: entry.html_url, event: entry.event, createdAt: entry.created_at, completed: entry.status === 'completed' }));
+    .map(entry => ({ id: entry.id, attempt: entry.run_attempt, sha: entry.head_sha, url: entry.html_url, event: entry.event, createdAt: entry.created_at, completed: entry.status === 'completed', conclusion: entry.conclusion }));
 }
 
 export async function commitsBetween({ get, repo, base, head }) {

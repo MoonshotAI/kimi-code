@@ -77,6 +77,7 @@ vi.mock('../../../src/main/window/window-registry', () => ({ getMainWindow: mock
 import {
   bitmapStats,
   capturePageStats,
+  collectDiagnosticsSnapshot,
   describeDescendantProcesses,
   describeDisplay,
   gpuFeatureSummary,
@@ -314,5 +315,66 @@ describe('describeDescendantProcesses', () => {
   it('reports why the list is missing instead of failing the export', async () => {
     mocks.readDescendantProcesses.mockRejectedValueOnce(new Error('unsupported on win32'));
     expect(await describeDescendantProcesses()).toEqual({ error: 'unsupported on win32' });
+  });
+});
+
+describe('collectDiagnosticsSnapshot', () => {
+  function mainWindow(overrides: Record<string, unknown>): unknown {
+    const contents = {
+      isDestroyed: () => false,
+      isCrashed: () => false,
+      isLoading: () => false,
+      getURL: () => 'app://renderer/index.html?kimi_desktop=1#token=SECRET',
+      getOSProcessId: () => 77,
+      getZoomFactor: () => 1.25,
+      executeJavaScript: async () => ({ readyState: 'complete', appChildren: 3 }),
+      capturePage: async () => { throw new Error('no surface'); },
+      ...overrides,
+    };
+    return {
+      isDestroyed: () => false,
+      isVisible: () => true,
+      isMinimized: () => false,
+      isFocused: () => false,
+      isFullScreen: () => true,
+      getBounds: () => ({ x: 1, y: 2, width: 800, height: 600 }),
+      webContents: contents,
+    };
+  }
+
+  it('describes the app, the computer and the window for an exported report, without the access token', async () => {
+    mocks.getMainWindow.mockReturnValue(mainWindow({}));
+    const report = await collectDiagnosticsSnapshot();
+    expect(report).toMatchObject({
+      app: { version: '1.2.3', channel: 'stable', packaged: true, uptimeMs: 5000, locale: 'zh-CN' },
+      os: { platform: 'darwin', systemVersion: '26.1' },
+      gpu: { hardwareAcceleration: true, info: { machineModelName: 'MacBookAir' } },
+      displays: [{ size: { width: 1710, height: 1112 }, scaleFactor: 2 }],
+      settings: { theme: 'light', vibrancy: true, linuxNativeTitleBar: null },
+      mainWindow: { visible: true, fullScreen: true, bounds: { width: 800, height: 600 }, url: 'app://renderer/index.html', loading: false, crashed: false, rendererPid: 77, zoomFactor: 1.25 },
+      page: { readyState: 'complete', appChildren: 3 },
+      screenshot: { error: 'no surface' },
+      descendantProcesses: [],
+    });
+    expect((report['processes'] as unknown[]).slice(0, 2)).toMatchObject([
+      { type: 'Browser', pid: 1, cpuPercent: 1, workingSetKb: 100_000, name: null },
+      { type: 'Tab', pid: 77, cpuPercent: 2, workingSetKb: 300 * 1024 },
+    ]);
+    expect(JSON.stringify(report)).not.toContain('SECRET');
+  });
+
+  it.each<[string, unknown, unknown]>([
+    ['there is no window', null, null],
+    ['the page of the window is gone', mainWindow({ isDestroyed: () => true }), expect.objectContaining({ visible: true, url: null, rendererPid: null, zoomFactor: null })],
+  ])('still produces a report when %s and the graphics card does not answer', async (_name, win, described) => {
+    mocks.getMainWindow.mockReturnValue(win);
+    mocks.getGPUInfo.mockRejectedValueOnce(new Error('GPU process gone'));
+    expect(await collectDiagnosticsSnapshot()).toMatchObject({
+      app: { version: '1.2.3' },
+      gpu: { info: { error: 'GPU process gone' } },
+      mainWindow: described,
+      page: { error: 'no-window' },
+      screenshot: { error: 'no-window' },
+    });
   });
 });
