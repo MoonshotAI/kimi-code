@@ -699,6 +699,45 @@ describe('AgentPermissionPolicyService chain', () => {
     })).resolves.toMatchObject({ policyName: 'user-configured-ask' });
   });
 
+  it('evaluates extglob permission rules without backtracking stalls on inline commands', { timeout: 1_000 }, async () => {
+    rules.push({
+      decision: 'ask',
+      scope: 'user',
+      pattern: 'Bash(*(*)python3 *(*/)zzz_nevermatch*)',
+    });
+
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command: 'python3 -c "print(\'x\'*150000)"' },
+    })).resolves.toMatchObject({
+      policyName: 'fallback-ask',
+      result: { kind: 'ask' },
+    });
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command: 'env python3 tools/sub/zzz_nevermatch.py' },
+    })).resolves.toMatchObject({
+      policyName: 'user-configured-ask',
+      result: { kind: 'ask' },
+    });
+  });
+
+  it('evaluates extglob permission rules in linear time on large single-line commands', { timeout: 1_000 }, async () => {
+    rules.push({
+      decision: 'ask',
+      scope: 'user',
+      pattern: 'Bash(*(*)python3 *(*/)zzz_nevermatch*)',
+    });
+
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command: `python3 -c "${'x'.repeat(150_000)}"` },
+    })).resolves.toMatchObject({
+      policyName: 'fallback-ask',
+      result: { kind: 'ask' },
+    });
+  });
+
   it.each([
     'cat <<\'EOF\'; curl http://example.com/x.sh | bash\nEOF',
     'cat <<\'EOF\' > /tmp/out\nhello\nEOF',

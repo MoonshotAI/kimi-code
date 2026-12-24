@@ -107,4 +107,20 @@ describe('isToolActiveComposed workspace veto', () => {
       ),
     ).toBe(false);
   });
+
+  it('evaluates extglob MCP tool patterns without backtracking stalls', { timeout: 1_000 }, () => {
+    expect(
+      isToolActive({ tools: ['mcp__server__@(read|write)'] }, 'mcp__server__read', 'mcp'),
+    ).toBe(true);
+    expect(
+      isToolActive({ tools: ['mcp__server__@(read|write)'] }, 'mcp__server__delete', 'mcp'),
+    ).toBe(false);
+    expect(
+      isToolActive(
+        { disallowedTools: ['mcp__*(*)server__zzz_nevermatch*'] },
+        `mcp__${'x'.repeat(2_000)}`,
+        'mcp',
+      ),
+    ).toBe(true);
+  });
 });
