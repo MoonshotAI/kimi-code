@@ -266,6 +266,21 @@ describe('ensureFdPath probing and platform downloads', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
+  it('runs the fd on PATH by its full path on Windows, so one in the project folder is not picked up', async () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    vi.stubEnv('PATHEXT', '.EXE');
+    const installed = join(fakeShare, 'tools', 'fd.exe');
+    mkdirSync(join(fakeShare, 'tools'));
+    writeFileSync(installed, '', { mode: 0o755 });
+    vi.stubEnv('PATH', join(fakeShare, 'tools'));
+    const probe = probeWith((args) => (args[0] === join(fakeShare, 'bin', 'fd.exe') ? -1 : 0));
+
+    await expect(ensureFdPath(probe, { shareDir: fakeShare })).resolves.toEqual({ path: installed, source: 'system-path' });
+
+    vi.stubEnv('PATH', '');
+    await expect(ensureFdPath(probe, { shareDir: fakeShare })).rejects.toThrow('fd is not available');
+  });
+
   it('uses resolveSystemCandidate absolute paths when provided', async () => {
     const resolver = vi.fn((name: string) => (name === 'fd' ? '/opt/tools/fd' : undefined));
     const resolution = await ensureFdPath(

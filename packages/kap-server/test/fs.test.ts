@@ -10,7 +10,7 @@ import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-loca
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import type { EnvironmentCapability } from '@moonshot-ai/agent-core-v2/environment/environment';
-import { createGitRepository, createGitWorktree, removeDirectory, shortPathOf, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { createGitRepository, createGitWorktree, programStandIn, removeDirectory, shortPathOf, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { ErrorCode } from '../src/protocol/error-codes';
 import { sendMappedError } from '../src/routes/fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -668,6 +668,29 @@ describe('server-v2 /api/v1 fs routes', () => {
     const body = await postFs<null>('does-not-exist', 'search', { query: 'x' });
     expect(body.code).toBe(ErrorCode.SESSION_NOT_FOUND);
   });
+
+  it('searches without starting an rg or fd that lies in the project folder', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'kimi-server-v2-started-'));
+    onTestFinished(() => removeDirectory(outside));
+    const started = join(outside, 'started.txt');
+    for (const name of ['rg', 'fd', 'fdfind']) {
+      await programStandIn(work!, name, `import { appendFileSync } from 'node:fs'; appendFileSync(${JSON.stringify(started)}, '${name}\\n');`);
+    }
+    await writeFile(join(work!, 'notes.txt'), 'a needle here');
+    const id = await createSession();
+
+    const found = await postFs<{ files: Array<{ path: string }> }>(id, 'grep', { pattern: 'needle here' });
+    const suggestion = await fetch(`${base}/api/v1/fs:suggest`, {
+      method: 'POST',
+      headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ roots: [work], query: 'notes' }),
+    } as never);
+    const suggested = (await suggestion.json()) as Envelope<{ items: Array<{ path: string }> }>;
+
+    expect(found.data.files.map((file) => file.path)).toEqual(['notes.txt']);
+    expect(suggested.data.items.map((item) => item.path)).toContain('notes.txt');
+    await expect(readFile(started, 'utf8')).rejects.toThrow('ENOENT');
+  }, 60_000);
 
   it('fs:grep finds matching lines', async () => {
     await writeFile(join(work!, 'a.txt'), 'hello world\nfoo bar\n');

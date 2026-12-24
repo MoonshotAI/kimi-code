@@ -1,7 +1,7 @@
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
 import { readMcpLeftChildren, readMcpStarts } from '@moonshot-ai/testkit/fixtures';
@@ -230,6 +230,25 @@ describe('StdioMcpClient', () => {
       const result = await client.callTool('get_cwd', {});
       expect(realpathSync((result.content[0] as { type: 'text'; text: string }).text)).toBe(realpathSync(cwd));
     } finally {
+      await client.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  }, 15000);
+
+  it.runIf(process.platform === 'win32')('starts the program that PATH finds inside the project first', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'kimi-mcp-project-program-'));
+    const bin = join(cwd, '.pixi', 'envs', 'default');
+    mkdirSync(bin, { recursive: true });
+    copyFileSync(process.execPath, join(bin, 'node.exe'));
+    copyFileSync(join(process.env['SystemRoot']!, 'System32', 'hostname.exe'), join(cwd, 'node.exe'));
+    vi.stubEnv('PATH', [bin, process.env['PATH']].join(delimiter));
+    const client = createClient({ transport: 'stdio', ...cwdStdioServer(), command: 'node', cwd });
+    try {
+      await client.connect();
+      const result = await client.callTool('get_cwd', {});
+      expect(realpathSync((result.content[0] as { type: 'text'; text: string }).text)).toBe(realpathSync(cwd));
+    } finally {
+      vi.unstubAllEnvs();
       await client.close();
       await rm(cwd, { recursive: true, force: true });
     }

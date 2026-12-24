@@ -11,6 +11,7 @@ import { resolveKimiRegion } from '#/features/serviceRegion/resolve';
 import { abortable } from '#/_base/utils/abort';
 import { Error2 } from '#/_base/errors/errors';
 import { type Environment, LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
+import { installedProgram } from '#/environment/programPath';
 import { isRemoteEnvironment } from '#/environment/shareBinRg';
 import { OsFsErrors } from '#/os/interface/hostFsErrors';
 import {
@@ -190,10 +191,9 @@ async function probeVersion(probe: FdProbe, binary: string): Promise<boolean> {
 function systemCandidates(
   resolveSystemCandidate?: (name: string) => string | undefined,
 ): readonly string[] {
-  if (resolveSystemCandidate === undefined) return FD_CANDIDATES;
   const resolved: string[] = [];
   for (const name of FD_CANDIDATES) {
-    const candidate = resolveSystemCandidate(name);
+    const candidate = (resolveSystemCandidate ?? installedProgram)(name);
     if (candidate !== undefined) resolved.push(candidate);
   }
   return resolved;

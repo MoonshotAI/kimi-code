@@ -47,9 +47,7 @@ export function resolveProgramPath(
     }
     return program;
   }
-  const pathEnv = options?.pathEnv ?? process.env['PATH'] ?? '';
-  const pathExt = process.platform === 'win32' ? (process.env['PATHEXT'] ?? '.EXE;.CMD;.BAT;.COM') : '';
-  const found = findOnPath(program, pathEnv, pathExt);
+  const found = findOnPath(program, options?.pathEnv);
   if (found === undefined) {
     throw new Error(`launcher command "${program}" was not found on PATH`);
   }
@@ -59,7 +57,14 @@ export function resolveProgramPath(
   return found;
 }
 
-function findOnPath(program: string, pathEnv: string, pathExt: string): string | undefined {
+// Given a bare name, Windows starts a file in the working directory before it looks at PATH.
+// Other systems search only PATH, so there the name itself is enough.
+export function installedProgram(program: string, pathEnv?: string): string | undefined {
+  return process.platform === 'win32' ? findOnPath(program, pathEnv) : program;
+}
+
+function findOnPath(program: string, pathEnv = process.env['PATH'] ?? ''): string | undefined {
+  const pathExt = process.platform === 'win32' ? (process.env['PATHEXT'] ?? '.EXE;.CMD;.BAT;.COM') : '';
   const key = `${program}\0${pathExt}\0${pathEnv}`;
   const remembered = rememberedPrograms.get(key);
   if (remembered !== undefined && isExecutableFile(remembered)) return remembered;
