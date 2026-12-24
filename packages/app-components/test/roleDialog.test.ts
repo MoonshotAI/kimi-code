@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, ref, type Component } from 'vue';
+import { createApp, h, nextTick, ref, unref, type Component, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { defaultProjectRolesFixture } from '@moonshot-ai/app-client/testing';
@@ -122,11 +122,12 @@ const MODELS: AppModel[] = [
   { id: 'plain', provider: 'p', model: 'plain', maxContextSize: 1, capabilities: [] },
 ];
 
-function mountDialog(role?: AppProjectRole) {
+function mountDialog(given?: AppProjectRole | Ref<AppProjectRole>, extra: Record<string, unknown> = {}) {
   const events: unknown[][] = [];
   mount(RoleDialog, () => ({
     open: true,
-    role,
+    ...extra,
+    role: unref(given),
     roles: defaultProjectRolesFixture(),
     models: MODELS,
     onSave: (input: unknown) => events.push(['save', input]),
@@ -171,6 +172,51 @@ describe('role dialog', () => {
     expect(field<HTMLTextAreaElement>('Instructions').value).toBe(role.prompt);
     button('Delete role').click();
     expect(events).toEqual([['delete']]);
+  });
+
+  it('sends only what was changed, and closes when nothing was', () => {
+    const role = defaultProjectRolesFixture()[1]!;
+    const { events, button } = mountDialog(role);
+    button('Save').click();
+    expect(events).toEqual([['close']]);
+  });
+
+  it('shows both versions of a field that was also changed elsewhere, and waits for a choice', async () => {
+    const start = defaultProjectRolesFixture()[1]!;
+    const role = ref<AppProjectRole>(start);
+    const remote = vi.fn(async () => {
+      role.value = { ...start, prompt: 'theirs', whenToUse: 'newer' };
+    });
+    const { events, button, field, dialog, type } = mountDialog(role, { refresh: remote });
+    await type('Instructions', 'mine');
+    await type('Name', 'Critic');
+    button('Save').click();
+    await vi.waitFor(() => expect(dialog.querySelector('.conflict-text')?.textContent?.trim()).toBe('theirs'));
+    expect(field<HTMLTextAreaElement>('Instructions').value).toBe('mine');
+    expect(field<HTMLTextAreaElement>('When to use it').value).toBe('newer');
+    expect(button('Save').disabled).toBe(true);
+    expect(events).toEqual([]);
+
+    button('Keep mine').click();
+    await nextTick();
+    expect(dialog.querySelector('.conflict')).toBeNull();
+    button('Save').click();
+    await vi.waitFor(() => expect(events).toEqual([['save', { name: 'Critic', prompt: 'mine' }]]));
+  });
+
+  it('takes the other version when that is chosen', async () => {
+    const start = defaultProjectRolesFixture()[1]!;
+    const role = ref<AppProjectRole>(start);
+    const { events, button, field, type } = mountDialog(role);
+    await type('Instructions', 'mine');
+    await type('Name', 'Critic');
+    role.value = { ...start, prompt: 'theirs' };
+    await nextTick();
+    button('Use this version').click();
+    await nextTick();
+    expect(field<HTMLTextAreaElement>('Instructions').value).toBe('theirs');
+    button('Save').click();
+    await vi.waitFor(() => expect(events).toEqual([['save', { name: 'Critic' }]]));
   });
 
   it('drops an effort that the chosen model does not have', async () => {

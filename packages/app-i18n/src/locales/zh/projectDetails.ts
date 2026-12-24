@@ -105,6 +105,12 @@ export default {
     save: '保存',
     iconAndColour: '图标和颜色',
   },
+  conflict: {
+    title: '在你编辑时，这里被修改了。现在的内容是：',
+    empty: '没有内容',
+    useTheirs: '使用这个版本',
+    keepMine: '保留我的',
+  },
   roleColors: {
     blue: '蓝色',
     indigo: '靛蓝',

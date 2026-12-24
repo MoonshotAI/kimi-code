@@ -154,7 +154,7 @@ describe('review: notes and instructions', () => {
 });
 
 describe('review: roles', () => {
-  it.fails('saves only what the user changed, so a newer prompt written by the coordinator survives', async () => {
+  it('saves only what the user changed, so a newer prompt written by the coordinator survives', async () => {
     const { host, exposed } = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID });
     await vi.waitFor(() => expect(host.querySelector('.dt-section')).not.toBeNull());
     const role: AppProjectRole = projectsStore().detailById[PROJECT_FIXTURE_ID]!.roles[0]!;

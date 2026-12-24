@@ -105,6 +105,12 @@ export default {
     save: 'Save',
     iconAndColour: 'Icon and colour',
   },
+  conflict: {
+    title: 'Someone changed this while you were editing. It now says:',
+    empty: 'Nothing',
+    useTheirs: 'Use this version',
+    keepMine: 'Keep mine',
+  },
   roleColors: {
     blue: 'Blue',
     indigo: 'Indigo',
