@@ -2,7 +2,13 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { RcDevice } from '../../core/lib';
-import { copyTextToClipboard, deviceUrl, readDeviceIdFromLocation, withRcQuery } from '../../core/lib';
+import {
+  buildOfficialRcDeviceUrl,
+  copyTextToClipboard,
+  deviceSwitchUrl,
+  isRcLocation,
+  readDeviceIdFromLocation,
+} from '../../core/lib';
 import { useConfirmDialog } from '../../client/composables';
 import { Button, Icon, Input, isImeKeyEvent, Spinner } from '../../ui';
 import { remoteControlErrorText, type RemoteControlController } from '../../composables/useRemoteControl';
@@ -22,23 +28,26 @@ const { t } = useI18n();
 const { confirm } = useConfirmDialog();
 
 const status = computed(() => props.controller.status.value);
+const rcMode = isRcLocation(window.location);
 const urlDeviceId = readDeviceIdFromLocation(window.location);
+
+void props.controller.loadRelayOrigin();
 
 const device = computed<RcDevice | undefined>(() =>
   (props.controller.devices.value ?? []).find((d) => d.device_id === props.deviceId),
 );
 
 function isCurrent(d: RcDevice): boolean {
-  return d.device_id === status.value?.device_id || d.device_id === urlDeviceId;
+  return d.device_id === status.value?.device_id || (rcMode && d.device_id === urlDeviceId);
 }
 
 const shareUrl = computed(() => {
   const d = device.value;
   if (!d) return '';
-  if (status.value?.url && (status.value.device_id === d.device_id || isCurrent(d))) {
+  if (status.value?.url && status.value.device_id === d.device_id) {
     return status.value.url;
   }
-  return new URL(withRcQuery(deviceUrl(d.device_id), '?rc=1'), window.location.origin).toString();
+  return buildOfficialRcDeviceUrl(d.device_id, props.controller.relayOrigin.value);
 });
 
 const qrDataUrl = ref<string | undefined>(undefined);
@@ -138,10 +147,11 @@ async function requestDangerAction(): Promise<void> {
   }
 }
 
-function switchHere(): void {
+async function switchHere(): Promise<void> {
   const d = device.value;
   if (!d || d.status !== 'online') return;
-  window.location.assign(withRcQuery(deviceUrl(d.device_id), window.location.search));
+  const relayOrigin = await props.controller.loadRelayOrigin();
+  window.location.assign(deviceSwitchUrl(d.device_id, window.location, relayOrigin));
 }
 
 function formatTime(iso: string): string {
@@ -240,7 +250,7 @@ function formatTime(iso: string): string {
       </div>
 
       <div v-if="!isCurrent(device) && device.status === 'online'" class="mdd-footer">
-        <Button variant="primary" size="lg" class="mdd-switch-btn" @click="switchHere">
+        <Button variant="primary" size="lg" class="mdd-switch-btn" @click="void switchHere()">
           {{ t('mobile.switchToThisDevice') }}
         </Button>
       </div>

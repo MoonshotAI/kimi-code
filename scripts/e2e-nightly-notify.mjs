@@ -48,6 +48,8 @@ const SELF_TEST_ACTION = /^(\w+) (?:positive|negative): /;
 const SHARD = /, \d+\/\d+\)$/;
 const PULL_REQUEST = /^(.*?)\s*\(#(\d+)\)$/;
 
+const NEVER_AT_NIGHT = /^(?:Check PR E2E execution|Windows .+ after Linux) \(/;
+
 function settled(conclusion) {
   return conclusion === 'success' || conclusion === 'skipped';
 }
@@ -59,7 +61,7 @@ function brokenStep(job) {
 export function jobReport(jobs) {
   const finished = jobs.filter(job => job.status === 'completed');
   const broken = finished.filter(job => !settled(job.conclusion)).map(job => ({ name: job.name, conclusion: job.conclusion, step: brokenStep(job) }));
-  return { broken, skipped: finished.filter(job => job.conclusion === 'skipped').length };
+  return { broken, skipped: finished.filter(job => job.conclusion === 'skipped' && !NEVER_AT_NIGHT.test(job.name)).length };
 }
 
 export function readResults(dir) {

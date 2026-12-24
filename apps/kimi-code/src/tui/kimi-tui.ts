@@ -4983,10 +4983,6 @@ export class KimiTUI {
     this.state.transcriptContainer.toggleToolOutputExpansion();
   }
 
-  openTasksBrowser(): void {
-    void this.tasksBrowserController.show();
-  }
-
   focusNotifyPanel(): boolean {
     return this.sessionEventHandler.notifications.focusPanel();
   }
