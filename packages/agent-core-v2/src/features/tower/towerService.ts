@@ -126,8 +126,16 @@ import {
   isHumanPromptOrigin,
   handoverDeadlineMs,
   handoverProgressFingerprint,
+  handoverScheduleMaxLateMs,
+  handoverDeliveryLevel,
+  handoverDeliveryLevelLabel,
+  writeHandoverJournalSeed,
 } from './handover';
-import { emitHandoverReport, HANDOVER_REPORT_FILE } from './handoverReport';
+import {
+  emitHandoverReport,
+  HANDOVER_REPORT_FILE,
+  HANDOVER_STARTED_WARNING_CODE,
+} from './handoverReport';
 
 export const TOWER_MODE_TOOLS: readonly string[] = TOWER_TOOL_NAMES;
 const TOWER_FLAG_VETO_TOOLS: ReadonlySet<string> = new Set(TOWER_TOOL_NAMES);
@@ -260,6 +268,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         }),
       );
     }
+    this._register(toDisposable(() => this.clearScheduledHandoverTimer()));
     this._register(
       onCoreTurnLifecycle(
         eventBus,
@@ -1001,6 +1010,12 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         if (ownsWorkspace && (state.handover !== undefined || state.handoverNeedsUserRestart === true)) {
           await store.stopHandover('human message received', { byUser: true });
         }
+        if (ownsWorkspace) {
+          await this.cancelScheduledHandoverWithNotice(
+            store,
+            '开始之前收到你的新消息（定时预约在开始前被人发消息取消）',
+          );
+        }
         if (active !== undefined) {
           await emitHandoverReport({
             store,
@@ -1044,21 +1059,197 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
 
   private async restorePersistedHandoverState(): Promise<void> {
     if (this.agentCtx.agentId !== 'main' || !this.isActive) return;
-    const state = await newTowerStore(this.sessionCtx)
-      .load()
-      .catch(() => undefined);
+    const store = newTowerStore(this.sessionCtx);
+    const state = await store.load().catch(() => undefined);
     const ownsWorkspace =
       state !== undefined &&
       (state.sessionId === undefined || state.sessionId === this.sessionCtx.sessionId);
     this.syncHandoverState(ownsWorkspace ? state.handover : undefined);
+    if (ownsWorkspace) await this.tryActivateScheduledHandover(store, state);
+  }
+
+  private scheduledHandoverTimer: ReturnType<typeof setTimeout> | undefined;
+  private scheduledHandoverTimerForMs: number | undefined;
+  private scheduledHandoverActivating = false;
+
+  private clearScheduledHandoverTimer(): void {
+    if (this.scheduledHandoverTimer !== undefined) clearTimeout(this.scheduledHandoverTimer);
+    this.scheduledHandoverTimer = undefined;
+    this.scheduledHandoverTimerForMs = undefined;
+  }
+
+  private armScheduledHandoverTimer(startAtMs: number): void {
+    if (!Number.isFinite(startAtMs)) return;
+    if (this.scheduledHandoverTimer !== undefined && this.scheduledHandoverTimerForMs === startAtMs) {
+      return;
+    }
+    this.clearScheduledHandoverTimer();
+    this.scheduledHandoverTimerForMs = startAtMs;
+    this.scheduledHandoverTimer = setTimeout(
+      () => {
+        this.scheduledHandoverTimer = undefined;
+        this.scheduledHandoverTimerForMs = undefined;
+        void this.tryActivateScheduledHandover().catch((error: unknown) => {
+          this.log.warn(
+            `tower: scheduled handover activation failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        });
+      },
+      Math.min(Math.max(0, startAtMs - Date.now()), 2_147_000_000),
+    );
+    this.scheduledHandoverTimer.unref?.();
+  }
+
+  private async cancelScheduledHandoverWithNotice(store: TowerStore, reason: string): Promise<boolean> {
+    const cancelled = await store.cancelScheduledHandover(reason).catch(() => undefined);
+    if (cancelled === undefined) return false;
+    this.clearScheduledHandoverTimer();
+    await this.dispatcher
+      .dispatch(
+        new WarningIssued({
+          agentId: this.agentCtx.agentId,
+          code: 'tower.handover_schedule_cancelled',
+          message: `已取消定时交接（原定开始 ${cancelled.startAt}）：${reason}。如需交接请重新执行 /tower handover。`,
+        }),
+      )
+      .catch(() => undefined);
+    return true;
+  }
+
+  private notifyHandoverLoop(text: string): void {
+    this.handoverWakePending = true;
+    this.handoverWakeHandle = this.loop.notify({
+      message: {
+        role: 'user',
+        content: [{ type: 'text', text }],
+        origin: { kind: 'system_trigger', name: TOWER_HANDOVER_ORIGIN_NAME },
+      },
+      onConsume: () => {
+        this.handoverWakeHandle = undefined;
+        this.handoverWakePending = false;
+      },
+      onDrop: () => {
+        this.handoverWakeHandle = undefined;
+        this.handoverWakePending = false;
+      },
+    });
+  }
+
+  private async tryActivateScheduledHandover(
+    knownStore?: TowerStore,
+    knownState?: TowerState,
+  ): Promise<boolean> {
+    if (this.agentCtx.agentId !== 'main' || !this.isActive || this.scheduledHandoverActivating) {
+      return false;
+    }
+    const store = knownStore ?? newTowerStore(this.sessionCtx);
+    const state = knownState ?? (await store.load().catch(() => undefined));
+    if (
+      state === undefined ||
+      (state.sessionId !== undefined && state.sessionId !== this.sessionCtx.sessionId)
+    ) {
+      return false;
+    }
+    const scheduled = state.scheduledHandover;
+    if (scheduled === undefined) {
+      this.clearScheduledHandoverTimer();
+      return false;
+    }
+    const startMs = Date.parse(scheduled.startAt);
+    if (!Number.isFinite(startMs)) {
+      return this.cancelScheduledHandoverWithNotice(store, '预约开始时间格式无效');
+    }
+    const now = Date.now();
+    if (now < startMs) {
+      this.armScheduledHandoverTimer(startMs);
+      return false;
+    }
+
+    this.scheduledHandoverActivating = true;
+    try {
+      if (now - startMs > handoverScheduleMaxLateMs(scheduled.hours)) {
+        return await this.cancelScheduledHandoverWithNotice(
+          store,
+          '到点时进程未运行，恢复时已超过允许迟到窗口（最多 30 分钟或时长一半），为避免在不当时段误启动已取消',
+        );
+      }
+      try {
+        if (this.permissionMode.mode !== 'auto') this.permissionMode.setMode('auto');
+      } catch (error) {
+        return await this.cancelScheduledHandoverWithNotice(
+          store,
+          `到点启动时无法切换到 Never Ask (auto) 权限：${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      const openMissions = state.missions.filter(
+        (mission) => mission.status !== 'merged' && mission.status !== 'abandoned',
+      );
+      const liveAgents = state.roster.agents.filter((agent) => agent.diedAt === undefined);
+      const inbox = await store.inboxCounts(TOWER_NAME).catch(() => ({ unread: 0, total: 0 }));
+      const baseTipAtStart = (await tryGit(store.repoRoot, ['rev-parse', state.base])) ?? undefined;
+      const handover: TowerHandoverState = {
+        vision: scheduled.vision,
+        deliveryLevel: scheduled.deliveryLevel ?? 'demo',
+        boundaries: scheduled.boundaries,
+        directions: scheduled.directions,
+        forbiddenScopes: scheduled.forbiddenScopes ?? [],
+        verifyCommands: scheduled.verifyCommands ?? [],
+        ...(baseTipAtStart === undefined ? {} : { baseTipAtStart }),
+        inheritedMissionIds: openMissions.map((mission) => mission.id),
+        preexistingMissionIds: state.missions.map((mission) => mission.id),
+        startedAt: new Date(now).toISOString(),
+        deadlineAt: new Date(now + scheduled.hours * 3_600_000).toISOString(),
+        permissionModeBefore: scheduled.permissionModeBefore,
+      };
+      const promoted = await store.promoteScheduledHandover(handover, scheduled.scheduledAt);
+      if (promoted === undefined) {
+        if (this.permissionMode.mode === 'auto' && scheduled.permissionModeBefore !== 'auto') {
+          try {
+            this.permissionMode.setMode(scheduled.permissionModeBefore);
+          } catch {}
+        }
+        this.clearScheduledHandoverTimer();
+        return false;
+      }
+      this.clearScheduledHandoverTimer();
+      this.syncHandoverState(promoted);
+      await writeHandoverJournalSeed(store, promoted, {
+        base: state.base,
+        openMissions,
+        liveAgents,
+        unreadInbox: inbox.unread,
+      });
+      await this.dispatcher
+        .dispatch(
+          new WarningIssued({
+            agentId: this.agentCtx.agentId,
+            code: HANDOVER_STARTED_WARNING_CODE,
+            message: [
+              `定时交接已到点启动（交付级：${handoverDeliveryLevelLabel(handoverDeliveryLevel(promoted))}），原定开始 ${scheduled.startAt}，本次截止 ${promoted.deadlineAt}（约 ${String(Math.round(scheduled.hours * 10) / 10)} 小时），主控权限已切到 Never Ask。`,
+              '后续你发来的任何一条消息（任何交互）都会立即退出交接状态、恢复原权限并给出交接班报告。',
+            ].join('\n'),
+          }),
+        )
+        .catch(() => undefined);
+      this.notifyHandoverLoop(
+        `[Scheduled handover started — system trigger, not a human message] The scheduled start time (${scheduled.startAt}) has arrived and handover mode is now active until ${promoted.deadlineAt}. The charter is active and main permission is Never Ask (auto). Begin the handover loop now: refresh tower.status/missions/unread inbox and .tower/HANDOVER.md Inherited Live Board, respect the charter delivery level, and take over in-flight work first. This is a system trigger, not a human message — do NOT exit handover.`,
+      );
+      return true;
+    } finally {
+      this.scheduledHandoverActivating = false;
+    }
   }
 
   private async stopPersistedHandover(reason: string): Promise<void> {
     const store = newTowerStore(this.sessionCtx);
     const state = await store.load().catch(() => undefined);
+    const ownsWorkspace =
+      state !== undefined &&
+      (state.sessionId === undefined || state.sessionId === this.sessionCtx.sessionId);
+    if (ownsWorkspace) await this.cancelScheduledHandoverWithNotice(store, `Tower 模式退出（${reason}）`);
     if (
       state === undefined ||
-      (state.sessionId !== undefined && state.sessionId !== this.sessionCtx.sessionId) ||
+      !ownsWorkspace ||
       (state.handover === undefined && state.handoverNeedsUserRestart !== true)
     ) {
       this.syncHandoverState(undefined);
@@ -1188,24 +1379,9 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
           'If the domain standard is now met with evidence or no worthwhile bet remains within charter boundaries, call tower.handover.stop and give your handoff summary.',
         ].join(' ');
 
-    this.handoverWakePending = true;
     this.handoverLastWakeFingerprint = fingerprint;
     this.handoverIdleSince = now;
-    this.handoverWakeHandle = this.loop.notify({
-      message: {
-        role: 'user',
-        content: [{ type: 'text', text }],
-        origin: { kind: 'system_trigger', name: TOWER_HANDOVER_ORIGIN_NAME },
-      },
-      onConsume: () => {
-        this.handoverWakeHandle = undefined;
-        this.handoverWakePending = false;
-      },
-      onDrop: () => {
-        this.handoverWakeHandle = undefined;
-        this.handoverWakePending = false;
-      },
-    });
+    this.notifyHandoverLoop(text);
   }
 
   private settleWakeTurnOutcome(ended: TurnEnded): void {
@@ -1307,6 +1483,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         this.reconcilePending.clear();
         return;
       }
+      if (await this.tryActivateScheduledHandover(store, state)) return;
       this.syncHandoverState(state.handover);
       const activeHandover = this.handover;
       if (activeHandover !== undefined && Date.now() >= handoverAutoStopAtMs(activeHandover)) {

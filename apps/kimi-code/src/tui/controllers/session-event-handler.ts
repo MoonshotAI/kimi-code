@@ -1149,6 +1149,14 @@ export class SessionEventHandler {
       this.host.showNotice('交接状态已开启（Handover active）', event.message);
       return;
     }
+    if (event.code === 'tower.handover_scheduled') {
+      this.host.showNotice('已预约定时交接（Handover scheduled）', event.message);
+      return;
+    }
+    if (event.code === 'tower.handover_schedule_cancelled') {
+      this.host.showNotice('定时交接已取消（Handover schedule cancelled）', event.message);
+      return;
+    }
     if (event.code === 'tower.handover_report' || event.message.includes('<!-- handover-report -->')) {
       this.host.setAppState({ towerHandoverActive: false });
       this.host.streamingUI.timeline.outputEnded();

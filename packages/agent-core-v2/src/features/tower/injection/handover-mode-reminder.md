@@ -16,6 +16,9 @@ Current phase: {{PHASE}} (~{{REMAINING_MINUTES}} min left before deadline).
 Vision:
 {{VISION}}
 
+Delivery level expectation (产物交付级 — target deliverable thoroughness and cost budget set by the human; governs scope sizing, acceptance depth, reviewer focus, and Final Handoff Summary maturity claims):
+{{DELIVERY_LEVEL}}
+
 Red lines:
 {{BOUNDARIES}}
 

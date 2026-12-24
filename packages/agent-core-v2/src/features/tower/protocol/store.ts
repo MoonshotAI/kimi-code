@@ -86,6 +86,7 @@ import type {
   TowerRosterEntry,
   TowerState,
   TowerHandoverState,
+  ScheduledTowerHandover,
 } from './types';
 import {
   allowsHandoverMinorNotesMerge,
@@ -1253,6 +1254,75 @@ export class TowerStore {
       const next: TowerState = { ...state, handover };
       await this.save(next);
       await this.appendLog(TOWER_NAME, 'handover.start', { deadline_at: handover.deadlineAt }, STATE_FILE);
+      return handover;
+    });
+  }
+
+  async scheduleHandover(scheduled: ScheduledTowerHandover): Promise<ScheduledTowerHandover> {
+    return this.withStateLock(async () => {
+      const state = await this.load();
+      if (state.handover !== undefined) {
+        throw new TowerProtocolError(
+          'handover mode is already active — cannot schedule a new handover while one is running',
+        );
+      }
+      if (state.handoverNeedsUserRestart === true) {
+        throw new TowerProtocolError(
+          'handover already ended in this workspace without a new human message — only a new human message unlocks scheduling or starting handover again',
+        );
+      }
+      if (state.scheduledHandover !== undefined) {
+        throw new TowerProtocolError(
+          `a scheduled handover is already pending for ${state.scheduledHandover.startAt} — cancel it or send a human message before scheduling another`,
+        );
+      }
+      await this.save({ ...state, scheduledHandover: scheduled });
+      await this.appendLog(
+        TOWER_NAME,
+        'handover.schedule',
+        { start_at: scheduled.startAt, hours: scheduled.hours },
+        STATE_FILE,
+      );
+      return scheduled;
+    });
+  }
+
+  async cancelScheduledHandover(reason?: string): Promise<ScheduledTowerHandover | undefined> {
+    return this.withStateLock(async () => {
+      const state = await this.load();
+      const scheduled = state.scheduledHandover;
+      if (scheduled === undefined) return undefined;
+      const next = { ...state };
+      delete next.scheduledHandover;
+      await this.save(next);
+      await this.appendLog(
+        TOWER_NAME,
+        'handover.schedule_cancel',
+        reason === undefined ? {} : { reason: reason.slice(0, 200) },
+        STATE_FILE,
+      );
+      return scheduled;
+    });
+  }
+
+  async promoteScheduledHandover(
+    handover: TowerHandoverState,
+    expectedScheduledAt: string,
+  ): Promise<TowerHandoverState | undefined> {
+    return this.withStateLock(async () => {
+      const state = await this.load();
+      if (state.handover !== undefined || state.scheduledHandover?.scheduledAt !== expectedScheduledAt) {
+        return undefined;
+      }
+      state.handover = handover;
+      delete state.scheduledHandover;
+      await this.save(state);
+      await this.appendLog(
+        TOWER_NAME,
+        'handover.start',
+        { deadline_at: handover.deadlineAt, scheduled_for: expectedScheduledAt },
+        STATE_FILE,
+      );
       return handover;
     });
   }

@@ -75,6 +75,27 @@ describe('handover structured report session warning rendering', () => {
     expect(appendTranscriptEntry).not.toHaveBeenCalled();
   });
 
+  it('renders scheduled and schedule-cancelled handover warnings as notice cards without marking active', () => {
+    const { handler, showNotice, setAppState } = makeHarness();
+    handler.handleSessionWarning({
+      type: 'warning',
+      code: 'tower.handover_scheduled',
+      message: '已预约定时交接（尚未开始），开始时间 2031-01-01T23:00:00+08:00。',
+    });
+    expect(showNotice).toHaveBeenCalledWith(
+      '已预约定时交接（Handover scheduled）',
+      '已预约定时交接（尚未开始），开始时间 2031-01-01T23:00:00+08:00。',
+    );
+
+    handler.handleSessionWarning({
+      type: 'warning',
+      code: 'tower.handover_schedule_cancelled',
+      message: '已取消定时交接。',
+    });
+    expect(showNotice).toHaveBeenCalledWith('定时交接已取消（Handover schedule cancelled）', '已取消定时交接。');
+    expect(setAppState).not.toHaveBeenCalled();
+  });
+
   it('keeps ordinary warnings on the status toast path', () => {
     const { handler, appendTranscriptEntry, showStatus, showNotice, setAppState } = makeHarness();
     handler.handleSessionWarning({ type: 'warning', code: 'other', message: 'some warning' });

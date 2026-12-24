@@ -189,6 +189,17 @@ export type TowerTeardownInput = z.infer<typeof TowerTeardownInputSchema>;
 export const TowerHandoverStartInputSchema = z
   .object({
     vision: z.string().trim().min(1).max(20_000),
+    deliveryLevel: z
+      .enum(['poc', 'demo', 'commercial'])
+      .optional()
+      .describe('Deliverable thoroughness/cost bar; defaults to "demo".'),
+    startAt: z
+      .string()
+      .trim()
+      .min(1)
+      .max(80)
+      .optional()
+      .describe('Future ISO 8601 start timestamp with timezone offset for delayed start; omit to start immediately.'),
     boundaries: z.string().trim().max(20_000).optional(),
     directions: z.array(z.string().trim().min(1).max(4_000)).max(50).optional(),
     forbiddenScopes: z.array(z.string().trim().min(1).max(500)).max(50).optional(),

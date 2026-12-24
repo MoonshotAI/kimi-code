@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { promisify } from 'node:util';
 
 import { say, type FakeModel } from '@moonshot-ai/testkit/model';
@@ -16,6 +16,7 @@ import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMo
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { restoreTaskCompletions } from '#/features/task/agent/completionRestore';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
+import { isTaskOutputFilePath } from '#/features/task/agent/persist';
 import { TaskStarted, TaskTerminatedNotice } from '#/features/task/agent/taskOps';
 import type { AgentTaskInfo } from '#/features/task/agent/types';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
@@ -1161,6 +1162,49 @@ describe('TowerExecTool', () => {
     });
   });
 
+  it('spills truncated TowerExec output to a readable file on disk and keeps small output inline', async (context) => {
+    await withTowerAgent(context, async (agent) => {
+      const execTool = agent.get(ITowerExecTool);
+      const large = await executeTool(execTool, {
+        args: {
+          code: `
+            for (let i = 0; i < 40; i++) console.log('row-' + i + '-' + 'x'.repeat(400));
+            return 'FINAL-MARKER-' + 'y'.repeat(500);
+          `,
+        },
+        ...execContext('exec_spill_large'),
+      });
+      const text = outputText(large);
+      expect(large.isError).toBe(false);
+      expect(large.truncated).toBe(true);
+      expect(text).toContain('row-0-');
+      expect(text).not.toContain('row-39-');
+      expect(text).not.toContain('FINAL-MARKER-');
+      const match = /saved to: (\S+) — use Read or Grep/.exec(text);
+      expect(match).not.toBeNull();
+      const outputPath = match![1]!;
+      const session = agent.get(ISessionContext);
+      expect(
+        isTaskOutputFilePath(
+          posix.normalize(outputPath),
+          posix.join(session.sessionDir, 'agents', agent.get(IAgentScopeContext).agentId),
+          posix,
+        ),
+      ).toBe(true);
+      const saved = await readFile(outputPath, 'utf8');
+      expect(saved).toContain(`row-0-${'x'.repeat(400)}`);
+      expect(saved).toContain(`row-39-${'x'.repeat(400)}`);
+      expect(saved).toContain(`return: FINAL-MARKER-${'y'.repeat(500)}`);
+
+      const small = await executeTool(execTool, {
+        args: { code: "console.log('short summary');" },
+        ...execContext('exec_spill_small'),
+      });
+      expect(small.truncated).toBeUndefined();
+      expect(outputText(small)).toBe('short summary');
+    });
+  });
+
   it('allows handover.start and handover.stop via TowerExec under the default agent profile tool policy', async (context) => {
     await withTowerAgent(context, async (agent, repo) => {
       const execTool = agent.get(ITowerExecTool);
@@ -1182,7 +1226,7 @@ describe('TowerExecTool', () => {
       });
       const started = await executeTool(execTool, {
         args: {
-          code: 'const r = await tower.handover.start({ vision: "Co-op combat polish", boundaries: "Never push or touch schema", forbiddenScopes: ["env/**"], verifyCommands: ["pnpm run lint"], hours: 2 }); console.log(JSON.stringify({ ok: r.ok, out: r.output }));',
+          code: 'const r = await tower.handover.start({ vision: "Co-op combat polish", deliveryLevel: "commercial", boundaries: "Never push or touch schema", forbiddenScopes: ["env/**"], verifyCommands: ["pnpm run lint"], hours: 2 }); console.log(JSON.stringify({ ok: r.ok, out: r.output }));',
         },
         ...execContext('handover_start_policy'),
       });
@@ -1203,6 +1247,7 @@ describe('TowerExecTool', () => {
       expect(outputText(stopped)).toContain('"ok":true');
       expect((await store.load()).handover).toBeUndefined();
       const savedLast = (await store.load()).lastHandover;
+      expect(savedLast?.deliveryLevel).toBe('commercial');
       expect(savedLast?.boundaries).toBe('Never push or touch schema');
       expect(savedLast?.forbiddenScopes).toEqual(['env/**']);
       expect(savedLast?.verifyCommands).toEqual(['pnpm run lint']);
@@ -1222,6 +1267,7 @@ describe('TowerExecTool', () => {
         ),
       ) as {
         lastHandover: {
+          deliveryLevel?: string;
           boundaries?: string;
           forbiddenScopes?: string[];
           verifyCommands?: string[];
@@ -1230,6 +1276,7 @@ describe('TowerExecTool', () => {
           inheritedMissionIds?: string[];
         } | null;
       };
+      expect(lastPayload.lastHandover?.deliveryLevel).toBe('commercial');
       expect(lastPayload.lastHandover?.boundaries).toBe('Never push or touch schema');
       expect(lastPayload.lastHandover?.forbiddenScopes).toEqual(['env/**']);
       expect(lastPayload.lastHandover?.verifyCommands).toEqual(['pnpm run lint']);

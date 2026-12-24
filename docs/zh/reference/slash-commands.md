@@ -64,7 +64,7 @@
 | `/tower off` | — | 退出 Tower 模式，不停止运行中的后台 Agent，也不删除 `.tower/` 状态 | 是 |
 | `/tower <base-branch>` | — | 开启 Tower，并设定或重新锚定 mission 要合并到的本地 base branch；不会发送任务目标 | 是 |
 | `/tower teardown` | — | 要求 Agent 移除符合条件的 mission worktree，同时保护有未提交改动或有存活 Agent 的 worktree；保留 branch 和 `.tower/comms/`，Tower 模式保持开启 | 是 |
-| `/tower handover` | 可选初始备注 | 开启普通 Tower（若未开启），通过 `AskUserQuestion` 收集愿景、红线和时长并确认后进入[交接状态](../guides/tower.md)（复用已有 `tower` 实验开关）；交接开始后发送任何消息（包括再次执行 `/tower handover`）都会立即退出交接并给出交接简报 | 是 |
+| `/tower handover` | 可选初始备注 | 开启普通 Tower（若未开启），通过 `AskUserQuestion` 收集愿景、红线、交付级和时长并确认后进入[交接状态](../guides/tower.md)（复用已有 `tower` 实验开关）；支持备注或确认卡片指定延后/深夜错峰开始（到点前任何消息会取消预约），进入交接后发送任何消息都会立即退出交接并给出交接简报 | 是 |
 | `/goal [...]` | — | 开始或管理目标模式 | 见下文 |
 
 Tower 是实验功能。开启方式、工作流程、安全边界和清理边界见 [Tower 多 Agent 协作](../guides/tower.md)。

@@ -82,11 +82,28 @@ export interface TowerState {
   missions: TowerMission[];
   handover?: TowerHandoverState;
   lastHandover?: TowerHandoverState;
+  scheduledHandover?: ScheduledTowerHandover;
   handoverNeedsUserRestart?: boolean;
 }
 
+export interface ScheduledTowerHandover {
+  readonly vision: string;
+  readonly deliveryLevel?: TowerDeliveryLevel;
+  readonly boundaries: string;
+  readonly directions: readonly string[];
+  readonly forbiddenScopes?: readonly string[];
+  readonly verifyCommands?: readonly string[];
+  readonly startAt: string;
+  readonly hours: number;
+  readonly permissionModeBefore: PermissionMode;
+  readonly scheduledAt: string;
+}
+
+export type TowerDeliveryLevel = 'poc' | 'demo' | 'commercial';
+
 export interface TowerHandoverState {
   readonly vision: string;
+  readonly deliveryLevel?: TowerDeliveryLevel;
   readonly boundaries: string;
   readonly directions: readonly string[];
   readonly forbiddenScopes?: readonly string[];
