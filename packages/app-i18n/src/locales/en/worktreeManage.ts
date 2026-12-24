@@ -85,12 +85,12 @@ export default {
   toastDeletedBatchWithBranches: '{n} Worktrees and local branches deleted',
   toastSessionDirectoryKept: 'Session deleted. The Worktree directory is in use and could not be deleted',
   manage: 'Manage',
-  existingProjectTitle: 'This directory belongs to an existing project',
+  existingProjectTitle: 'This directory belongs to a folder you already added',
   existingProjectBody: 'This directory is a worktree of {project} ({branch}).',
   existingProjectBodyNoBranch: 'This directory is a worktree of {project}.',
   existingProjectSessions:
     '{n} session is already using this worktree. Concurrent changes may overwrite one another. | {n} sessions are already using this worktree. Concurrent changes may overwrite one another.',
-  existingProjectCreate: 'Create New Project Anyway',
-  existingProjectSwitch: 'Switch to Existing Project',
+  existingProjectCreate: 'Add It Anyway',
+  existingProjectSwitch: 'Switch to That Folder',
   switchedToProject: 'Switched to {project}.',
 };
