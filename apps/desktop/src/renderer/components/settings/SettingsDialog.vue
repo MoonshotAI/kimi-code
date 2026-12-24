@@ -16,13 +16,7 @@ import { useRuntimeEnvironment } from '../../composables/useRuntimeEnvironment';
 import type { FontTarget } from '../../core/composables';
 import { hasDesktopBridge } from '../../core/lib';
 import {
-  AboutPanel,
-  AccountPanel,
-  AgentSettingsPanel,
-  ArchivedPanel,
-  GeneralPanel,
   HostsPanel,
-  LabPanel,
   ProvidersPanel,
   SettingsPageActionsKey,
   SettingsSubpageDepthKey,
@@ -30,6 +24,12 @@ import {
   useSettingsSubpage,
   WorktreesPanel,
 } from '../../features';
+import AboutPanel from '../../features/settings/panels/AboutPanel.vue';
+import AccountPanel from '../../features/settings/panels/AccountPanel.vue';
+import AgentPanel from '../../features/settings/panels/AgentPanel.vue';
+import ArchivedPanel from '../../features/settings/panels/ArchivedPanel.vue';
+import GeneralPanel from '../../features/settings/panels/GeneralPanel.vue';
+import LabPanel from '../../features/settings/panels/LabPanel.vue';
 import { canOpenInNative, openTextFileInNative } from '../../lib/nativeOpenIn';
 import { canPickWorkspaceDirectory, pickNativeFile } from '../../lib/nativeWorkspacePicker';
 import { createRuntimeEnvironmentVersionTrigger } from '../../lib/runtimeEnvironment';
@@ -89,7 +89,7 @@ const signedIn = computed(() => props.managedProviderStatus === 'authenticated')
 const activeTab = ref<SettingsTab>(
   props.initialTab ?? (props.highlightKey === 'running-send-mode' ? 'agent' : 'general'),
 );
-const agentPanelRef = ref<InstanceType<typeof AgentSettingsPanel> | null>(null);
+const agentPanelRef = ref<InstanceType<typeof AgentPanel> | null>(null);
 const highlightedSetting = ref<SettingsHighlightKey | null>(null);
 let highlightTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -356,7 +356,7 @@ defineExpose({ confirmDiscard });
           @back="settingsSubpage.back()"
         />
 
-        <AgentSettingsPanel
+        <AgentPanel
           v-show="activeTab === 'agent'"
           ref="agentPanelRef"
           :config="config"
