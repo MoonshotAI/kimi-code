@@ -2,6 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { startFakeMcpHttpServer, type FakeMcpHttpServerOptions } from '@moonshot-ai/testkit/fixtures';
 import { expect, onTestFinished, test, vi } from 'vitest';
 
+import { createMcpTool } from '#/features/mcp/agent/tools/mcp';
 import { HttpMcpClient } from '#/mcpCore/client-http';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
@@ -90,4 +91,29 @@ test('gives each later page only what is left of the startup timeout', async () 
     ['second', 18_000],
     ['third', 6_000],
   ]);
+});
+
+test('tells a tool that its server marks read-only from the others', async () => {
+  const listed = [
+    { name: 'read', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
+    { name: 'write', inputSchema: { type: 'object' }, annotations: { readOnlyHint: false } },
+    { name: 'plain', inputSchema: { type: 'object' } },
+  ];
+  const server = await serve({ intercept: answerLists(() => ({ result: { tools: listed } })) });
+  const { manager } = await connect({ transport: 'http', url: server.url });
+  const resolved = manager.resolved('docs')!;
+
+  const prepared = resolved.tools.map((tool) =>
+    createMcpTool(`mcp__docs__${tool.name}`, tool, resolved.client, {
+      attachmentStore: undefined as never,
+    }).prepare?.({ args: {} } as never),
+  );
+  expect(prepared).toEqual([
+    { type: 'execute', prepared: { approvalRule: 'mcp__docs__read', readOnlyHint: true } },
+    { type: 'execute', prepared: { approvalRule: 'mcp__docs__write' } },
+    { type: 'execute', prepared: { approvalRule: 'mcp__docs__plain' } },
+  ]);
+  expect(resolved.rawTools.map((tool) => Object.keys(tool))).toEqual(
+    listed.map(() => ['name', 'description', 'inputSchema']),
+  );
 });
