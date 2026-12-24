@@ -633,6 +633,7 @@ const addMenuItems = computed(() =>
       <span class="ptb-drag-fill" aria-hidden="true" />
     </div>
     <div class="ptb-tail">
+      <slot name="tail-leading" />
       <IconButton
         ref="addBtnRef"
         size="sm"

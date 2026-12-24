@@ -412,4 +412,30 @@ describe('DaemonKimiWebApi MCP OAuth', () => {
     });
     expect(result).toBeNull();
   });
+
+  it('exportPluginPackage GETs the sanitized zip archive payload for an installed plugin', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      envelope({
+        plugin_id: 'team-helper',
+        version: '1.2.0',
+        file_name: 'team-helper-1.2.0.zip',
+        zip_base64: 'UEsFBgAAAAAAAAAAAAAAAA==',
+        size_bytes: 22,
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await makeApi().exportPluginPackage('team-helper');
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://test.local/api/v1/plugins/team-helper/package');
+    expect(init.method).toBe('GET');
+    expect(result).toEqual({
+      pluginId: 'team-helper',
+      version: '1.2.0',
+      fileName: 'team-helper-1.2.0.zip',
+      zipBase64: 'UEsFBgAAAAAAAAAAAAAAAA==',
+      sizeBytes: 22,
+    });
+  });
 });
