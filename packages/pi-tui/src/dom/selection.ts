@@ -1155,6 +1155,9 @@ export class PageSelection extends TextSelection<ElementPoint> implements Select
 		this.clear();
 	}
 
+	// The DOM standard moves a live range end to (parent, index) as soon as its node is removed. Here an end moves in a
+	// microtask, or at a frame or a release that comes first, and stays where it was when its node is put back
+	// synchronously, because updates still move elements by taking them out and putting them back.
 	[removingChildrenSymbol](parent: Element, leaves: (child: Element) => boolean): void {
 		inDocumentFrame(this.document[textSweepSymbol], () => {
 			for (const point of this.points()) {
