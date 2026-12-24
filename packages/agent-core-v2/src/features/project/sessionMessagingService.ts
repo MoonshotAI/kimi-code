@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'pathe';
 
@@ -12,6 +11,7 @@ import { Error2, ErrorCodes } from '#/errors';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
+import { newProjectMessageId } from './projectMessages';
 import type { PendingProjectMessage, ProjectMessageRecord } from './projectTypes';
 import {
   ISessionMessagingService,
@@ -109,7 +109,7 @@ export class SessionMessagingService extends Disposable implements ISessionMessa
     if (input.isSystemFallback !== true && input.isThreadBrief !== true) this.countBounce(forwarded);
 
     const record: ProjectMessageRecord = {
-      id: `msg_${randomUUID().slice(0, 12)}`,
+      id: input.id ?? newProjectMessageId(),
       from: fromAgentId,
       to: targets[0]!.targetAgentId,
       summary,

@@ -9,7 +9,9 @@ import {
   type PendingProjectMessage,
   type PersistedQueuedPrompt,
   type ProjectThreadRecord,
+  type ProjectThreadStatus,
   type ThreadsFileV2,
+  type ThreadTurnEnd,
   type ThreadUsage,
 } from './projectTypes';
 
@@ -26,6 +28,15 @@ export interface ThreadPlacement {
   readonly lazy?: boolean;
 }
 
+/** A turn that ended and that the coordinator has not been told about yet. */
+export interface OwedReport {
+  readonly messageId: string;
+  readonly threadId: string;
+  readonly turn: ThreadTurnEnd;
+  readonly status: ProjectThreadStatus;
+  readonly recap?: string;
+}
+
 /** `threads.json` as written; the fields added here are private to the thread service. */
 export interface StoredThreadsFile extends ThreadsFileV2 {
   /** Owner of the file. A forked session starts with a copy that names the source session. */
@@ -33,6 +44,7 @@ export interface StoredThreadsFile extends ThreadsFileV2 {
   /** Delivery order of queued prompts and messages, per agent. */
   queueOrder?: Record<string, string[]>;
   placements?: ThreadPlacement[];
+  owedReports?: OwedReport[];
   /** Threads that had a turn open when the file was written. */
   running?: string[];
 }
@@ -45,6 +57,7 @@ export interface LoadedThreadsFile {
   readonly queuedPrompts: readonly PersistedQueuedPrompt[];
   readonly queueOrder: Readonly<Record<string, readonly string[]>>;
   readonly placements: readonly ThreadPlacement[];
+  readonly owedReports: readonly OwedReport[];
   readonly running: ReadonlySet<string>;
 }
 
@@ -54,6 +67,7 @@ const EMPTY_FILE: LoadedThreadsFile = {
   queuedPrompts: [],
   queueOrder: {},
   placements: [],
+  owedReports: [],
   running: new Set(),
 };
 
@@ -103,6 +117,7 @@ export function parseThreadsFile(parsed: unknown): LoadedThreadsFile {
     queuedPrompts: (listOf(file.queuedPrompts, (entry) => typeof entry['promptId'] === 'string' && typeof entry['agentId'] === 'string') as readonly PersistedQueuedPrompt[]),
     queueOrder: isRecord(file.queueOrder) ? file.queueOrder : {},
     placements: (listOf(file.placements, (entry) => typeof entry['threadId'] === 'string') as readonly ThreadPlacement[]),
+    owedReports: (listOf(file.owedReports, (entry) => typeof entry['threadId'] === 'string' && typeof entry['messageId'] === 'string' && isRecord(entry['turn'])) as readonly OwedReport[]),
     running: new Set(Array.isArray(file.running) ? file.running : []),
   };
 }

@@ -386,7 +386,7 @@ test.fails('U: deleting a thread keeps what it used in the total of the project'
   expect((await store.usage(engine.projectId)).total.output).toBe(before.total.output);
 });
 
-test.fails('W: quitting right after a thread finished does not lose its report', async ({ open, model }) => {
+test('W: quitting right after a thread finished does not lose its report', async ({ open, model }) => {
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });
   engine.lane('Alpha').script(held('alpha', say('The answer is 42.')));
