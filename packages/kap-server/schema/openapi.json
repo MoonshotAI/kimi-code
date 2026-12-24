@@ -4334,6 +4334,9 @@
           "coordinator_model": {
             "type": "string"
           },
+          "coordinator_models": {
+            "$ref": "#/components/schemas/GetProjectsResponseOkProjectCoordinatorModels"
+          },
           "coordinator_session_id": {
             "type": "string"
           },
@@ -4343,6 +4346,9 @@
           "created_at": {},
           "default_thread_model": {
             "type": "string"
+          },
+          "default_thread_models": {
+            "$ref": "#/components/schemas/GetProjectsResponseOkProjectDefaultThreadModels"
           },
           "default_thread_thinking": {
             "type": "string"
@@ -4370,6 +4376,9 @@
             "maximum": 9007199254740991,
             "type": "integer"
           },
+          "model_switches": {
+            "$ref": "#/components/schemas/GetProjectsResponseOkProjectModelSwitches"
+          },
           "name": {
             "minLength": 1,
             "type": "string"
@@ -4384,6 +4393,9 @@
             "$ref": "#/components/schemas/GetProjectsResponseOkProjectThreadCounts"
           },
           "updated_at": {},
+          "wait_reason": {
+            "$ref": "#/components/schemas/GetProjectsResponseOkProjectWaitReason"
+          },
           "workspace_id": {
             "minLength": 1,
             "type": "string"
@@ -4399,6 +4411,8 @@
           "id",
           "name",
           "description",
+          "coordinator_models",
+          "default_thread_models",
           "last_activity_at",
           "recent_finishes",
           "files",
@@ -4407,9 +4421,30 @@
         ],
         "type": "object"
       },
+      "GetProjectsResponseOkProjectCoordinatorModels": {
+        "description": "Tried in order. Empty means the app's default model. coordinator_model and coordinator_thinking repeat the first entry.",
+        "items": {
+          "$ref": "#/components/schemas/GetProjectsRolesResponseOkModel"
+        },
+        "type": "array"
+      },
+      "GetProjectsResponseOkProjectDefaultThreadModels": {
+        "description": "For threads whose role lists no models. Empty means those of the coordinator. default_thread_model and default_thread_thinking repeat the first entry.",
+        "items": {
+          "$ref": "#/components/schemas/GetProjectsRolesResponseOkModel"
+        },
+        "type": "array"
+      },
       "GetProjectsResponseOkProjectFiles": {
         "items": {
           "$ref": "#/components/schemas/PostProjectsFilesResponseOkData"
+        },
+        "type": "array"
+      },
+      "GetProjectsResponseOkProjectModelSwitches": {
+        "description": "When the coordinator went on with another model of its list, newest last.",
+        "items": {
+          "$ref": "#/components/schemas/PostSessionsThreadsResponseOkModelSwitche"
         },
         "type": "array"
       },
@@ -4513,6 +4548,26 @@
         ],
         "type": "object"
       },
+      "GetProjectsResponseOkProjectWaitReason": {
+        "description": "Only while the coordinator waits.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkWaitReason2"
+          },
+          {
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkWaitReason3"
+          },
+          {
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkWaitReason4"
+          },
+          {
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkWaitReason5"
+          },
+          {
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkWaitReason6"
+          }
+        ]
+      },
       "GetProjectsRolesResponseOk": {
         "additionalProperties": false,
         "properties": {
@@ -4576,25 +4631,7 @@
           "models": {
             "description": "Tried in order. Empty means the same model as the project. model and thinking repeat the first entry.",
             "items": {
-              "additionalProperties": false,
-              "properties": {
-                "from": {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "model": {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "to": {
-                  "minLength": 1,
-                  "type": "string"
-                }
-              },
-              "required": [
-                "model"
-              ],
-              "type": "object"
+              "$ref": "#/components/schemas/GetProjectsRolesResponseOkModel"
             },
             "type": "array"
           },
@@ -4631,6 +4668,27 @@
           "prompt",
           "raw",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "GetProjectsRolesResponseOkModel": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "model": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "to": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "model"
         ],
         "type": "object"
       },
@@ -7574,6 +7632,30 @@
         ],
         "type": "object"
       },
+      "PostProjectsRequestDefaultThreadModels": {
+        "items": {
+          "properties": {
+            "from": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "model": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "to": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "model"
+          ],
+          "type": "object"
+        },
+        "maxItems": 20,
+        "type": "array"
+      },
       "PostProjectsResponseOk": {
         "additionalProperties": false,
         "properties": {
@@ -7602,6 +7684,9 @@
               "coordinator_model": {
                 "type": "string"
               },
+              "coordinator_models": {
+                "$ref": "#/components/schemas/GetProjectsResponseOkProjectCoordinatorModels"
+              },
               "coordinator_session_id": {
                 "type": "string"
               },
@@ -7611,6 +7696,9 @@
               "created_at": {},
               "default_thread_model": {
                 "type": "string"
+              },
+              "default_thread_models": {
+                "$ref": "#/components/schemas/GetProjectsResponseOkProjectDefaultThreadModels"
               },
               "default_thread_thinking": {
                 "type": "string"
@@ -7643,6 +7731,9 @@
               },
               "memory": {
                 "$ref": "#/components/schemas/GetProjectsMemoryResponseOkEntries"
+              },
+              "model_switches": {
+                "$ref": "#/components/schemas/GetProjectsResponseOkProjectModelSwitches"
               },
               "name": {
                 "minLength": 1,
@@ -7739,6 +7830,9 @@
                 "$ref": "#/components/schemas/GetProjectsResponseOkProjectThreadCounts"
               },
               "updated_at": {},
+              "wait_reason": {
+                "$ref": "#/components/schemas/GetProjectsResponseOkProjectWaitReason"
+              },
               "workspace_id": {
                 "minLength": 1,
                 "type": "string"
@@ -7754,6 +7848,8 @@
               "id",
               "name",
               "description",
+              "coordinator_models",
+              "default_thread_models",
               "last_activity_at",
               "recent_finishes",
               "files",
@@ -9054,39 +9150,44 @@
         ],
         "type": "object"
       },
+      "PostSessionsThreadsResponseOkModelSwitche": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {},
+          "from": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why the first model was left; restored: an earlier model of the list can be used again.",
+            "enum": [
+              "quota",
+              "unavailable",
+              "failed",
+              "restored"
+            ],
+            "type": "string"
+          },
+          "resets_at": {
+            "description": "For quota: when the first model may be used again, if known."
+          },
+          "to": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "reason",
+          "at"
+        ],
+        "type": "object"
+      },
       "PostSessionsThreadsResponseOkModelSwitches": {
         "description": "When the thread went on with the next model of its role, newest last.",
         "items": {
-          "additionalProperties": false,
-          "properties": {
-            "at": {},
-            "from": {
-              "minLength": 1,
-              "type": "string"
-            },
-            "reason": {
-              "enum": [
-                "quota",
-                "unavailable",
-                "failed"
-              ],
-              "type": "string"
-            },
-            "resets_at": {
-              "description": "For quota: when the first model may be used again, if known."
-            },
-            "to": {
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          "required": [
-            "from",
-            "to",
-            "reason",
-            "at"
-          ],
-          "type": "object"
+          "$ref": "#/components/schemas/PostSessionsThreadsResponseOkModelSwitche"
         },
         "type": "array"
       },
@@ -9135,80 +9236,111 @@
       "PostSessionsThreadsResponseOkWaitReason": {
         "oneOf": [
           {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "enum": [
-                  "slot"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkWaitReason2"
           },
           {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "enum": [
-                  "disk"
-                ],
-                "type": "string"
-              },
-              "needed_bytes": {
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkWaitReason3"
           },
           {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "enum": [
-                  "usage_limit"
-                ],
-                "type": "string"
-              },
-              "resume_at": {}
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkWaitReason4"
           },
           {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "enum": [
-                  "worktree"
-                ],
-                "type": "string"
-              },
-              "step": {
-                "enum": [
-                  "creating",
-                  "setup"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind",
-              "step"
-            ],
-            "type": "object"
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkWaitReason5"
+          },
+          {
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkWaitReason6"
           }
         ]
+      },
+      "PostSessionsThreadsResponseOkWaitReason2": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "slot"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "PostSessionsThreadsResponseOkWaitReason3": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "disk"
+            ],
+            "type": "string"
+          },
+          "needed_bytes": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "PostSessionsThreadsResponseOkWaitReason4": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "usage_limit"
+            ],
+            "type": "string"
+          },
+          "resume_at": {}
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "PostSessionsThreadsResponseOkWaitReason5": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "worktree"
+            ],
+            "type": "string"
+          },
+          "step": {
+            "enum": [
+              "creating",
+              "setup"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "step"
+        ],
+        "type": "object"
+      },
+      "PostSessionsThreadsResponseOkWaitReason6": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "offline"
+            ],
+            "type": "string"
+          },
+          "retry_at": {}
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
       },
       "PostSessionsThreadsResponseOkWorkspace": {
         "oneOf": [
@@ -19493,6 +19625,9 @@
                     "minLength": 1,
                     "type": "string"
                   },
+                  "coordinator_models": {
+                    "$ref": "#/components/schemas/PostProjectsRequestDefaultThreadModels"
+                  },
                   "coordinator_thinking": {
                     "minLength": 1,
                     "type": "string"
@@ -19500,6 +19635,9 @@
                   "default_thread_model": {
                     "minLength": 1,
                     "type": "string"
+                  },
+                  "default_thread_models": {
+                    "$ref": "#/components/schemas/PostProjectsRequestDefaultThreadModels"
                   },
                   "default_thread_thinking": {
                     "minLength": 1,
@@ -19735,7 +19873,7 @@
         ]
       },
       "patch": {
-        "description": "Update Project settings. Absent fields stay as they are and null clears a field. The main folder cannot change while a thread is working. archived hides the Project from the default list",
+        "description": "Update Project settings. Absent fields stay as they are, and null or an empty list clears a field. A single model or thinking level replaces the list by one entry. The main folder cannot change while a thread is working. archived hides the Project from the default list",
         "parameters": [
           {
             "in": "path",
@@ -19771,6 +19909,9 @@
                   "coordinator_model": {
                     "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
                   },
+                  "coordinator_models": {
+                    "$ref": "#/components/schemas/PostProjectsRequestDefaultThreadModels"
+                  },
                   "coordinator_session_id": {
                     "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
                   },
@@ -19779,6 +19920,9 @@
                   },
                   "default_thread_model": {
                     "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
+                  },
+                  "default_thread_models": {
+                    "$ref": "#/components/schemas/PostProjectsRequestDefaultThreadModels"
                   },
                   "default_thread_thinking": {
                     "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
@@ -21221,6 +21365,85 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/retry": {
+      "post": {
+        "description": "Let the coordinator of a Project try again now while it waits for a connection (wait_reason of the Project). Does nothing when it is not waiting",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "retried": {
+                              "description": "False when the coordinator was not waiting.",
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "retried"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/roles/{role}": {
       "delete": {
         "description": "Delete a role of a Project by its id",
@@ -21479,28 +21702,7 @@
                     "type": "string"
                   },
                   "models": {
-                    "items": {
-                      "properties": {
-                        "from": {
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "model": {
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "to": {
-                          "minLength": 1,
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "model"
-                      ],
-                      "type": "object"
-                    },
-                    "maxItems": 20,
-                    "type": "array"
+                    "$ref": "#/components/schemas/PostProjectsRequestDefaultThreadModels"
                   },
                   "name": {
                     "maxLength": 60,

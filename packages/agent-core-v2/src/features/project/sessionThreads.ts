@@ -99,6 +99,8 @@ export interface ISessionThreadsService {
   isCompacting(threadId: string): boolean;
   continueInterrupted(threadIds?: readonly string[]): Promise<readonly ProjectThreadRecord[]>;
   retry(threadId: string): Promise<ProjectThreadRecord>;
+  /** Lets a coordinator that waits for a connection try again now; false when it does not wait. */
+  retryCoordinator(): boolean;
   setBrowserState(threadId: string, state: ProjectThreadRecord['browser'] | undefined): Promise<void>;
   delete(threadId: string): Promise<void>;
   /** For a project that is being deleted: ends all work of the chat, tells nobody, and empties every queue. */

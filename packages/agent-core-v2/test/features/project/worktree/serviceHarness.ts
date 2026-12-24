@@ -69,6 +69,8 @@ export class ServiceHarness {
   meta(): KimiProjectMeta {
     return {
       version: 2,
+      coordinatorModels: [],
+      defaultThreadModels: [],
       id: PROJECT_ID,
       name: 'Demo',
       description: '',

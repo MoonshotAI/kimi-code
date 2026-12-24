@@ -974,7 +974,7 @@ GET /api/v1/projects param query:archived: enum "all"|"false"|"true" optional
 GET /api/v1/projects response 200: oneOf
 GET /api/v1/projects response 200<code=0>.code: enum 0
 GET /api/v1/projects response 200<code=0>.data.projects: array
-GET /api/v1/projects response 200<code=0>.data.projects[]: shape 7834cc97
+GET /api/v1/projects response 200<code=0>.data.projects[]: shape 8c631757
 GET /api/v1/projects response 200<code=0>.data: object closed
 GET /api/v1/projects response 200<code=0>.details: any optional
 GET /api/v1/projects response 200<code=0>.msg: string
@@ -990,10 +990,14 @@ GET /api/v1/projects/{project_id} response 200<code=0>.data.authorized_paths[]: 
 GET /api/v1/projects/{project_id} response 200<code=0>.data.color: enum "blue"|"green"|"grey"|"indigo"|"pink"|"rose"|"teal"|"violet" optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.continue_after_limit_reset: boolean optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.coordinator_model: string optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.coordinator_models: array
+GET /api/v1/projects/{project_id} response 200<code=0>.data.coordinator_models[]: shape 222fd3e5
 GET /api/v1/projects/{project_id} response 200<code=0>.data.coordinator_session_id: string optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.coordinator_thinking: string optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.created_at: any
 GET /api/v1/projects/{project_id} response 200<code=0>.data.default_thread_model: string optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.default_thread_models: array
+GET /api/v1/projects/{project_id} response 200<code=0>.data.default_thread_models[]: shape 222fd3e5
 GET /api/v1/projects/{project_id} response 200<code=0>.data.default_thread_thinking: string optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.description: string
 GET /api/v1/projects/{project_id} response 200<code=0>.data.files: array
@@ -1006,6 +1010,8 @@ GET /api/v1/projects/{project_id} response 200<code=0>.data.last_activity_at: an
 GET /api/v1/projects/{project_id} response 200<code=0>.data.max_concurrent_threads: integer maximum=9007199254740991 exclusiveMinimum=true optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.memory: array
 GET /api/v1/projects/{project_id} response 200<code=0>.data.memory[]: shape 6d8e347e
+GET /api/v1/projects/{project_id} response 200<code=0>.data.model_switches: array optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.model_switches[]: shape fe7bc1e4
 GET /api/v1/projects/{project_id} response 200<code=0>.data.name: string minLength=1
 GET /api/v1/projects/{project_id} response 200<code=0>.data.notifications: shape 9c186737 optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.outputs: array
@@ -1031,6 +1037,21 @@ GET /api/v1/projects/{project_id} response 200<code=0>.data.roles: array
 GET /api/v1/projects/{project_id} response 200<code=0>.data.roles[]: shape 80eea1a5
 GET /api/v1/projects/{project_id} response 200<code=0>.data.thread_counts: shape d776993f optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.updated_at: any
+GET /api/v1/projects/{project_id} response 200<code=0>.data.wait_reason: oneOf optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.wait_reason<#0>.kind: enum "slot"
+GET /api/v1/projects/{project_id} response 200<code=0>.data.wait_reason<#0>: object closed
+GET /api/v1/projects/{project_id} response 200<code=0>.data.wait_reason<#1>.kind: enum "disk"
+GET /api/v1/projects/{project_id} response 200<code=0>.data.wait_reason<#1>.needed_bytes: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.wait_reason<#1>: object closed
+GET /api/v1/projects/{project_id} response 200<code=0>.data.wait_reason<#2>.kind: enum "usage_limit"
+GET /api/v1/projects/{project_id} response 200<code=0>.data.wait_reason<#2>.resume_at: any optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.wait_reason<#2>: object closed
+GET /api/v1/projects/{project_id} response 200<code=0>.data.wait_reason<#3>.kind: enum "worktree"
+GET /api/v1/projects/{project_id} response 200<code=0>.data.wait_reason<#3>.step: enum "creating"|"setup"
+GET /api/v1/projects/{project_id} response 200<code=0>.data.wait_reason<#3>: object closed
+GET /api/v1/projects/{project_id} response 200<code=0>.data.wait_reason<#4>.kind: enum "offline"
+GET /api/v1/projects/{project_id} response 200<code=0>.data.wait_reason<#4>.retry_at: any optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.wait_reason<#4>: object closed
 GET /api/v1/projects/{project_id} response 200<code=0>.data.workspace_id: string minLength=1 optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.workspace_path: string optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.worktree: shape 5f50ac0f optional
@@ -2079,7 +2100,7 @@ GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_mess
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[]: object closed
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.session_id: string minLength=1
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.threads: array
-GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.threads[]: shape 2789920b
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.threads[]: shape 59d94d6a
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data: object closed
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.details: any optional
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.msg: string
@@ -2436,6 +2457,8 @@ PATCH /api/v1/projects/{project_id} request.continue_after_limit_reset: boolean 
 PATCH /api/v1/projects/{project_id} request.coordinator_model: anyOf optional
 PATCH /api/v1/projects/{project_id} request.coordinator_model<#0>: string
 PATCH /api/v1/projects/{project_id} request.coordinator_model<#1>: null
+PATCH /api/v1/projects/{project_id} request.coordinator_models: array maxItems=20 optional
+PATCH /api/v1/projects/{project_id} request.coordinator_models[]: shape 02a68374
 PATCH /api/v1/projects/{project_id} request.coordinator_session_id: anyOf optional
 PATCH /api/v1/projects/{project_id} request.coordinator_session_id<#0>: string
 PATCH /api/v1/projects/{project_id} request.coordinator_session_id<#1>: null
@@ -2445,6 +2468,8 @@ PATCH /api/v1/projects/{project_id} request.coordinator_thinking<#1>: null
 PATCH /api/v1/projects/{project_id} request.default_thread_model: anyOf optional
 PATCH /api/v1/projects/{project_id} request.default_thread_model<#0>: string
 PATCH /api/v1/projects/{project_id} request.default_thread_model<#1>: null
+PATCH /api/v1/projects/{project_id} request.default_thread_models: array maxItems=20 optional
+PATCH /api/v1/projects/{project_id} request.default_thread_models[]: shape 02a68374
 PATCH /api/v1/projects/{project_id} request.default_thread_thinking: anyOf optional
 PATCH /api/v1/projects/{project_id} request.default_thread_thinking<#0>: string
 PATCH /api/v1/projects/{project_id} request.default_thread_thinking<#1>: null
@@ -2472,7 +2497,7 @@ PATCH /api/v1/projects/{project_id} request.worktree.spare_ttl_days: integer min
 PATCH /api/v1/projects/{project_id} request.worktree: object optional
 PATCH /api/v1/projects/{project_id} request: object
 PATCH /api/v1/projects/{project_id} response 200: oneOf
-PATCH /api/v1/projects/{project_id} response 200<code=0>: shape 7311e797
+PATCH /api/v1/projects/{project_id} response 200<code=0>: shape 7c2987fb
 PATCH /api/v1/projects/{project_id} response 200<code=40001>: shape a642160a
 PATCH /api/v1/projects/{project_id} response 200<code=40410>: shape 3fb7704d
 PATCH /api/v1/projects/{project_id} response 200<code=40424>: shape e27efb54
@@ -2535,7 +2560,7 @@ PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.title: string mi
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request: object
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200: oneOf
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.code: enum 0
-PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.data: shape 2789920b
+PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.data: shape 59d94d6a
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.details: any optional
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.msg: string
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.request_id: string
@@ -3757,8 +3782,12 @@ POST /api/v1/plugins{reload} response 200<code=0>: shape 9526339b
 POST /api/v1/plugins{reload} response 200<code=40001>: shape a642160a
 POST /api/v1/plugins{reload}: operation
 POST /api/v1/projects request.coordinator_model: string minLength=1 optional
+POST /api/v1/projects request.coordinator_models: array maxItems=20 optional
+POST /api/v1/projects request.coordinator_models[]: shape 02a68374
 POST /api/v1/projects request.coordinator_thinking: string minLength=1 optional
 POST /api/v1/projects request.default_thread_model: string minLength=1 optional
+POST /api/v1/projects request.default_thread_models: array maxItems=20 optional
+POST /api/v1/projects request.default_thread_models[]: shape 02a68374
 POST /api/v1/projects request.default_thread_thinking: string minLength=1 optional
 POST /api/v1/projects request.description: string maxLength=2000 optional
 POST /api/v1/projects request.instructions: string optional
@@ -3776,10 +3805,14 @@ POST /api/v1/projects response 200<code=0>.data.authorized_paths[]: string
 POST /api/v1/projects response 200<code=0>.data.color: enum "blue"|"green"|"grey"|"indigo"|"pink"|"rose"|"teal"|"violet" optional
 POST /api/v1/projects response 200<code=0>.data.continue_after_limit_reset: boolean optional
 POST /api/v1/projects response 200<code=0>.data.coordinator_model: string optional
+POST /api/v1/projects response 200<code=0>.data.coordinator_models: array
+POST /api/v1/projects response 200<code=0>.data.coordinator_models[]: shape 222fd3e5
 POST /api/v1/projects response 200<code=0>.data.coordinator_session_id: string optional
 POST /api/v1/projects response 200<code=0>.data.coordinator_thinking: string optional
 POST /api/v1/projects response 200<code=0>.data.created_at: any
 POST /api/v1/projects response 200<code=0>.data.default_thread_model: string optional
+POST /api/v1/projects response 200<code=0>.data.default_thread_models: array
+POST /api/v1/projects response 200<code=0>.data.default_thread_models[]: shape 222fd3e5
 POST /api/v1/projects response 200<code=0>.data.default_thread_thinking: string optional
 POST /api/v1/projects response 200<code=0>.data.description: string
 POST /api/v1/projects response 200<code=0>.data.files: array
@@ -3792,6 +3825,8 @@ POST /api/v1/projects response 200<code=0>.data.last_activity_at: any
 POST /api/v1/projects response 200<code=0>.data.max_concurrent_threads: integer maximum=9007199254740991 exclusiveMinimum=true optional
 POST /api/v1/projects response 200<code=0>.data.memory: array
 POST /api/v1/projects response 200<code=0>.data.memory[]: shape 6d8e347e
+POST /api/v1/projects response 200<code=0>.data.model_switches: array optional
+POST /api/v1/projects response 200<code=0>.data.model_switches[]: shape fe7bc1e4
 POST /api/v1/projects response 200<code=0>.data.name: string minLength=1
 POST /api/v1/projects response 200<code=0>.data.notifications: shape 9c186737 optional
 POST /api/v1/projects response 200<code=0>.data.outputs: array
@@ -3817,6 +3852,21 @@ POST /api/v1/projects response 200<code=0>.data.roles: array
 POST /api/v1/projects response 200<code=0>.data.roles[]: shape 80eea1a5
 POST /api/v1/projects response 200<code=0>.data.thread_counts: shape d776993f optional
 POST /api/v1/projects response 200<code=0>.data.updated_at: any
+POST /api/v1/projects response 200<code=0>.data.wait_reason: oneOf optional
+POST /api/v1/projects response 200<code=0>.data.wait_reason<#0>.kind: enum "slot"
+POST /api/v1/projects response 200<code=0>.data.wait_reason<#0>: object closed
+POST /api/v1/projects response 200<code=0>.data.wait_reason<#1>.kind: enum "disk"
+POST /api/v1/projects response 200<code=0>.data.wait_reason<#1>.needed_bytes: integer minimum=0 maximum=9007199254740991 optional
+POST /api/v1/projects response 200<code=0>.data.wait_reason<#1>: object closed
+POST /api/v1/projects response 200<code=0>.data.wait_reason<#2>.kind: enum "usage_limit"
+POST /api/v1/projects response 200<code=0>.data.wait_reason<#2>.resume_at: any optional
+POST /api/v1/projects response 200<code=0>.data.wait_reason<#2>: object closed
+POST /api/v1/projects response 200<code=0>.data.wait_reason<#3>.kind: enum "worktree"
+POST /api/v1/projects response 200<code=0>.data.wait_reason<#3>.step: enum "creating"|"setup"
+POST /api/v1/projects response 200<code=0>.data.wait_reason<#3>: object closed
+POST /api/v1/projects response 200<code=0>.data.wait_reason<#4>.kind: enum "offline"
+POST /api/v1/projects response 200<code=0>.data.wait_reason<#4>.retry_at: any optional
+POST /api/v1/projects response 200<code=0>.data.wait_reason<#4>: object closed
 POST /api/v1/projects response 200<code=0>.data.workspace_id: string minLength=1 optional
 POST /api/v1/projects response 200<code=0>.data.workspace_path: string optional
 POST /api/v1/projects response 200<code=0>.data.worktree: shape 5f50ac0f optional
@@ -3849,7 +3899,7 @@ POST /api/v1/projects/{project_id}/access/grant param path:project_id: string mi
 POST /api/v1/projects/{project_id}/access/grant request.path: string minLength=1
 POST /api/v1/projects/{project_id}/access/grant request: object
 POST /api/v1/projects/{project_id}/access/grant response 200: oneOf
-POST /api/v1/projects/{project_id}/access/grant response 200<code=0>: shape 7311e797
+POST /api/v1/projects/{project_id}/access/grant response 200<code=0>: shape 7c2987fb
 POST /api/v1/projects/{project_id}/access/grant response 200<code=40001>: shape a642160a
 POST /api/v1/projects/{project_id}/access/grant response 200<code=40424>: shape e27efb54
 POST /api/v1/projects/{project_id}/access/grant response 200<code=40948>: shape 58732f86
@@ -3858,7 +3908,7 @@ POST /api/v1/projects/{project_id}/access/revoke param path:project_id: string m
 POST /api/v1/projects/{project_id}/access/revoke request.path: string minLength=1
 POST /api/v1/projects/{project_id}/access/revoke request: object
 POST /api/v1/projects/{project_id}/access/revoke response 200: oneOf
-POST /api/v1/projects/{project_id}/access/revoke response 200<code=0>: shape 7311e797
+POST /api/v1/projects/{project_id}/access/revoke response 200<code=0>: shape 7c2987fb
 POST /api/v1/projects/{project_id}/access/revoke response 200<code=40001>: shape a642160a
 POST /api/v1/projects/{project_id}/access/revoke response 200<code=40424>: shape e27efb54
 POST /api/v1/projects/{project_id}/access/revoke response 200<code=40948>: shape 58732f86
@@ -3882,6 +3932,19 @@ POST /api/v1/projects/{project_id}/files response 200<code=41301>.msg: string
 POST /api/v1/projects/{project_id}/files response 200<code=41301>.request_id: string
 POST /api/v1/projects/{project_id}/files response 200<code=41301>: object closed
 POST /api/v1/projects/{project_id}/files: operation
+POST /api/v1/projects/{project_id}/retry param path:project_id: string minLength=1
+POST /api/v1/projects/{project_id}/retry response 200: oneOf
+POST /api/v1/projects/{project_id}/retry response 200<code=0>.code: enum 0
+POST /api/v1/projects/{project_id}/retry response 200<code=0>.data.retried: boolean
+POST /api/v1/projects/{project_id}/retry response 200<code=0>.data: object closed
+POST /api/v1/projects/{project_id}/retry response 200<code=0>.details: any optional
+POST /api/v1/projects/{project_id}/retry response 200<code=0>.msg: string
+POST /api/v1/projects/{project_id}/retry response 200<code=0>.request_id: string
+POST /api/v1/projects/{project_id}/retry response 200<code=0>: object closed
+POST /api/v1/projects/{project_id}/retry response 200<code=40001>: shape a642160a
+POST /api/v1/projects/{project_id}/retry response 200<code=40424>: shape e27efb54
+POST /api/v1/projects/{project_id}/retry response 200<code=40948>: shape 58732f86
+POST /api/v1/projects/{project_id}/retry: operation
 POST /api/v1/projects/{project_id}/scripts/cleanup:approve param path:project_id: string minLength=1
 POST /api/v1/projects/{project_id}/scripts/cleanup:approve request.sha256: string minLength=1
 POST /api/v1/projects/{project_id}/scripts/cleanup:approve request: object
@@ -3920,7 +3983,7 @@ POST /api/v1/projects/{project_id}/sessions request: object
 POST /api/v1/projects/{project_id}/sessions response 200: oneOf
 POST /api/v1/projects/{project_id}/sessions response 200<code=0>.code: enum 0
 POST /api/v1/projects/{project_id}/sessions response 200<code=0>.data.model_fallback: shape 2363ebbb optional
-POST /api/v1/projects/{project_id}/sessions response 200<code=0>.data.project: shape 7834cc97
+POST /api/v1/projects/{project_id}/sessions response 200<code=0>.data.project: shape 8c631757
 POST /api/v1/projects/{project_id}/sessions response 200<code=0>.data.session: shape c2e449e0
 POST /api/v1/projects/{project_id}/sessions response 200<code=0>.data: object closed
 POST /api/v1/projects/{project_id}/sessions response 200<code=0>.details: any optional
@@ -3940,7 +4003,7 @@ POST /api/v1/projects/{project_id}/sessions:attach request: object
 POST /api/v1/projects/{project_id}/sessions:attach response 200: oneOf
 POST /api/v1/projects/{project_id}/sessions:attach response 200<code=0>.code: enum 0
 POST /api/v1/projects/{project_id}/sessions:attach response 200<code=0>.data.model_fallback: shape 2363ebbb optional
-POST /api/v1/projects/{project_id}/sessions:attach response 200<code=0>.data.project: shape 7834cc97
+POST /api/v1/projects/{project_id}/sessions:attach response 200<code=0>.data.project: shape 8c631757
 POST /api/v1/projects/{project_id}/sessions:attach response 200<code=0>.data.session: shape c2e449e0
 POST /api/v1/projects/{project_id}/sessions:attach response 200<code=0>.data: object closed
 POST /api/v1/projects/{project_id}/sessions:attach response 200<code=0>.details: any optional
@@ -4860,7 +4923,7 @@ POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.last_turn: 
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.model: string optional
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.model_fallback: shape 2363ebbb optional
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.model_switches: array optional
-POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.model_switches[]: shape 3b6259ee
+POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.model_switches[]: shape fe7bc1e4
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.permission_mode: enum "auto"|"yolo" optional
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.read_only: boolean optional
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.read_only_violation.at: any
@@ -4892,6 +4955,9 @@ POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.wait_reason
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.wait_reason<#3>.kind: enum "worktree"
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.wait_reason<#3>.step: enum "creating"|"setup"
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.wait_reason<#3>: object closed
+POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.wait_reason<#4>.kind: enum "offline"
+POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.wait_reason<#4>.retry_at: any optional
+POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.wait_reason<#4>: object closed
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.workspace: oneOf optional
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.workspace<#0>.kind: enum "main"
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.workspace<#0>.path: string minLength=1
@@ -4917,7 +4983,7 @@ POST /api/v1/sessions/{session_id}/threads:continue request: object
 POST /api/v1/sessions/{session_id}/threads:continue response 200: oneOf
 POST /api/v1/sessions/{session_id}/threads:continue response 200<code=0>.code: enum 0
 POST /api/v1/sessions/{session_id}/threads:continue response 200<code=0>.data.threads: array
-POST /api/v1/sessions/{session_id}/threads:continue response 200<code=0>.data.threads[]: shape 2789920b
+POST /api/v1/sessions/{session_id}/threads:continue response 200<code=0>.data.threads[]: shape 59d94d6a
 POST /api/v1/sessions/{session_id}/threads:continue response 200<code=0>.data: object closed
 POST /api/v1/sessions/{session_id}/threads:continue response 200<code=0>.details: any optional
 POST /api/v1/sessions/{session_id}/threads:continue response 200<code=0>.msg: string
@@ -6100,10 +6166,7 @@ PUT /api/v1/projects/{project_id}/roles/{role} request.disallowed_tools[]: strin
 PUT /api/v1/projects/{project_id}/roles/{role} request.icon: string pattern="^[a-z0-9-]{1,40}$" optional
 PUT /api/v1/projects/{project_id}/roles/{role} request.model: string optional
 PUT /api/v1/projects/{project_id}/roles/{role} request.models: array maxItems=20 optional
-PUT /api/v1/projects/{project_id}/roles/{role} request.models[].from: string minLength=1 optional
-PUT /api/v1/projects/{project_id}/roles/{role} request.models[].model: string minLength=1
-PUT /api/v1/projects/{project_id}/roles/{role} request.models[].to: string minLength=1 optional
-PUT /api/v1/projects/{project_id}/roles/{role} request.models[]: object
+PUT /api/v1/projects/{project_id}/roles/{role} request.models[]: shape 02a68374
 PUT /api/v1/projects/{project_id}/roles/{role} request.name: string minLength=1 maxLength=60 optional
 PUT /api/v1/projects/{project_id}/roles/{role} request.prompt: string optional
 PUT /api/v1/projects/{project_id}/roles/{role} request.raw: string minLength=1 optional
@@ -7372,6 +7435,9 @@ shape 00776ba9.data: enum null nullable
 shape 00776ba9.details: any optional
 shape 00776ba9.msg: string
 shape 00776ba9.request_id: string
+shape 02a68374.from: string minLength=1 optional
+shape 02a68374.model: string minLength=1
+shape 02a68374.to: string minLength=1 optional
 shape 044701ab.data: string minLength=1
 shape 044701ab.kind: const "base64"
 shape 044701ab.media_type: string minLength=1
@@ -7521,57 +7587,6 @@ shape 2363ebbb.dropped_thinking: string optional
 shape 2363ebbb.requested: string
 shape 2363ebbb.setting: enum "coordinator_model"|"default_thread_model"|"role_model"
 shape 2363ebbb.used: string optional
-shape 2789920b.brief: string
-shape 2789920b.browser: shape 40d70560 optional
-shape 2789920b.compactions: array optional
-shape 2789920b.compactions[]: shape 8f1f4450
-shape 2789920b.created_at: any
-shape 2789920b.disallowed_tools: array optional
-shape 2789920b.disallowed_tools[]: string
-shape 2789920b.effective_permission_mode: enum "auto"|"yolo"
-shape 2789920b.id: string minLength=1
-shape 2789920b.last_summary: string optional
-shape 2789920b.last_turn: shape 5e28b27b optional
-shape 2789920b.model: string optional
-shape 2789920b.model_switches: array optional
-shape 2789920b.model_switches[]: shape 3b6259ee
-shape 2789920b.permission_mode: enum "auto"|"yolo" optional
-shape 2789920b.read_only: boolean optional
-shape 2789920b.read_only_violation.at: any
-shape 2789920b.read_only_violation.files: array
-shape 2789920b.read_only_violation.files[]: string
-shape 2789920b.read_only_violation: object closed optional
-shape 2789920b.role: string optional
-shape 2789920b.role_name: string optional
-shape 2789920b.role_prompt: string optional
-shape 2789920b.status: enum "done"|"failed"|"idle"|"interrupted"|"queued"|"stopped"|"waiting_on_you"|"working"
-shape 2789920b.status_note: string optional
-shape 2789920b.thinking: string optional
-shape 2789920b.title: string minLength=1
-shape 2789920b.turn_progress: array optional
-shape 2789920b.turn_progress[].content: string minLength=1
-shape 2789920b.turn_progress[].status: enum "completed"|"in_progress"|"pending"
-shape 2789920b.turn_progress[]: object closed
-shape 2789920b.updated_at: any
-shape 2789920b.usage: shape d9a78454 optional
-shape 2789920b.wait_reason: oneOf optional
-shape 2789920b.wait_reason<#0>.kind: enum "slot"
-shape 2789920b.wait_reason<#0>: object closed
-shape 2789920b.wait_reason<#1>.kind: enum "disk"
-shape 2789920b.wait_reason<#1>.needed_bytes: integer minimum=0 maximum=9007199254740991 optional
-shape 2789920b.wait_reason<#1>: object closed
-shape 2789920b.wait_reason<#2>.kind: enum "usage_limit"
-shape 2789920b.wait_reason<#2>.resume_at: any optional
-shape 2789920b.wait_reason<#2>: object closed
-shape 2789920b.wait_reason<#3>.kind: enum "worktree"
-shape 2789920b.wait_reason<#3>.step: enum "creating"|"setup"
-shape 2789920b.wait_reason<#3>: object closed
-shape 2789920b.workspace: oneOf optional
-shape 2789920b.workspace<#0>.kind: enum "main"
-shape 2789920b.workspace<#0>.path: string minLength=1
-shape 2789920b.workspace<#0>: object closed
-shape 2789920b.workspace<#1>: shape de2962f9
-shape 2789920b.wrap_up: shape a45f4eea optional
 shape 2a2cb87a.input: any
 shape 2a2cb87a.tool_call_id: string minLength=1
 shape 2a2cb87a.tool_name: string minLength=1
@@ -7613,11 +7628,6 @@ shape 3a0bc7bd.data: enum null nullable
 shape 3a0bc7bd.details: any optional
 shape 3a0bc7bd.msg: string
 shape 3a0bc7bd.request_id: string
-shape 3b6259ee.at: any
-shape 3b6259ee.from: string minLength=1
-shape 3b6259ee.reason: enum "failed"|"quota"|"unavailable"
-shape 3b6259ee.resets_at: any optional
-shape 3b6259ee.to: string minLength=1
 shape 3c3e0d22.data: string minLength=1
 shape 3c3e0d22.kind: enum "base64"
 shape 3c3e0d22.media_type: string minLength=1
@@ -7698,6 +7708,60 @@ shape 58732f86.data: enum null nullable
 shape 58732f86.details: any optional
 shape 58732f86.msg: string
 shape 58732f86.request_id: string
+shape 59d94d6a.brief: string
+shape 59d94d6a.browser: shape 40d70560 optional
+shape 59d94d6a.compactions: array optional
+shape 59d94d6a.compactions[]: shape 8f1f4450
+shape 59d94d6a.created_at: any
+shape 59d94d6a.disallowed_tools: array optional
+shape 59d94d6a.disallowed_tools[]: string
+shape 59d94d6a.effective_permission_mode: enum "auto"|"yolo"
+shape 59d94d6a.id: string minLength=1
+shape 59d94d6a.last_summary: string optional
+shape 59d94d6a.last_turn: shape 5e28b27b optional
+shape 59d94d6a.model: string optional
+shape 59d94d6a.model_switches: array optional
+shape 59d94d6a.model_switches[]: shape fe7bc1e4
+shape 59d94d6a.permission_mode: enum "auto"|"yolo" optional
+shape 59d94d6a.read_only: boolean optional
+shape 59d94d6a.read_only_violation.at: any
+shape 59d94d6a.read_only_violation.files: array
+shape 59d94d6a.read_only_violation.files[]: string
+shape 59d94d6a.read_only_violation: object closed optional
+shape 59d94d6a.role: string optional
+shape 59d94d6a.role_name: string optional
+shape 59d94d6a.role_prompt: string optional
+shape 59d94d6a.status: enum "done"|"failed"|"idle"|"interrupted"|"queued"|"stopped"|"waiting_on_you"|"working"
+shape 59d94d6a.status_note: string optional
+shape 59d94d6a.thinking: string optional
+shape 59d94d6a.title: string minLength=1
+shape 59d94d6a.turn_progress: array optional
+shape 59d94d6a.turn_progress[].content: string minLength=1
+shape 59d94d6a.turn_progress[].status: enum "completed"|"in_progress"|"pending"
+shape 59d94d6a.turn_progress[]: object closed
+shape 59d94d6a.updated_at: any
+shape 59d94d6a.usage: shape d9a78454 optional
+shape 59d94d6a.wait_reason: oneOf optional
+shape 59d94d6a.wait_reason<#0>.kind: enum "slot"
+shape 59d94d6a.wait_reason<#0>: object closed
+shape 59d94d6a.wait_reason<#1>.kind: enum "disk"
+shape 59d94d6a.wait_reason<#1>.needed_bytes: integer minimum=0 maximum=9007199254740991 optional
+shape 59d94d6a.wait_reason<#1>: object closed
+shape 59d94d6a.wait_reason<#2>.kind: enum "usage_limit"
+shape 59d94d6a.wait_reason<#2>.resume_at: any optional
+shape 59d94d6a.wait_reason<#2>: object closed
+shape 59d94d6a.wait_reason<#3>.kind: enum "worktree"
+shape 59d94d6a.wait_reason<#3>.step: enum "creating"|"setup"
+shape 59d94d6a.wait_reason<#3>: object closed
+shape 59d94d6a.wait_reason<#4>.kind: enum "offline"
+shape 59d94d6a.wait_reason<#4>.retry_at: any optional
+shape 59d94d6a.wait_reason<#4>: object closed
+shape 59d94d6a.workspace: oneOf optional
+shape 59d94d6a.workspace<#0>.kind: enum "main"
+shape 59d94d6a.workspace<#0>.path: string minLength=1
+shape 59d94d6a.workspace<#0>: object closed
+shape 59d94d6a.workspace<#1>: shape de2962f9
+shape 59d94d6a.wrap_up: shape a45f4eea optional
 shape 5a5da7e1.code: enum 40418
 shape 5a5da7e1.data: enum null nullable
 shape 5a5da7e1.details: any optional
@@ -7790,11 +7854,6 @@ shape 6f527ec7.data: shape 1ee3e4b4
 shape 6f527ec7.details: any optional
 shape 6f527ec7.msg: string
 shape 6f527ec7.request_id: string
-shape 7311e797.code: enum 0
-shape 7311e797.data: shape 7834cc97
-shape 7311e797.details: any optional
-shape 7311e797.msg: string
-shape 7311e797.request_id: string
 shape 73b4450c.code: enum 40927
 shape 73b4450c.data: enum null nullable
 shape 73b4450c.details: any optional
@@ -7810,36 +7869,11 @@ shape 77edd9d5.data: enum null nullable
 shape 77edd9d5.details: any optional
 shape 77edd9d5.msg: string
 shape 77edd9d5.request_id: string
-shape 7834cc97.archived_at: any optional
-shape 7834cc97.authorized_paths: array optional
-shape 7834cc97.authorized_paths[]: string
-shape 7834cc97.color: enum "blue"|"green"|"grey"|"indigo"|"pink"|"rose"|"teal"|"violet" optional
-shape 7834cc97.continue_after_limit_reset: boolean optional
-shape 7834cc97.coordinator_model: string optional
-shape 7834cc97.coordinator_session_id: string optional
-shape 7834cc97.coordinator_thinking: string optional
-shape 7834cc97.created_at: any
-shape 7834cc97.default_thread_model: string optional
-shape 7834cc97.default_thread_thinking: string optional
-shape 7834cc97.description: string
-shape 7834cc97.files: array
-shape 7834cc97.files[]: shape b5a1ed53
-shape 7834cc97.folder_missing: boolean optional
-shape 7834cc97.icon: string pattern="^[a-z0-9-]{1,40}$" optional
-shape 7834cc97.id: string minLength=1
-shape 7834cc97.last_activity_at: any
-shape 7834cc97.max_concurrent_threads: integer maximum=9007199254740991 exclusiveMinimum=true optional
-shape 7834cc97.name: string minLength=1
-shape 7834cc97.notifications: shape 9c186737 optional
-shape 7834cc97.recent_finishes: array
-shape 7834cc97.recent_finishes[].at: any
-shape 7834cc97.recent_finishes[].thread_id: string minLength=1
-shape 7834cc97.recent_finishes[]: object closed
-shape 7834cc97.thread_counts: shape d776993f optional
-shape 7834cc97.updated_at: any
-shape 7834cc97.workspace_id: string minLength=1 optional
-shape 7834cc97.workspace_path: string optional
-shape 7834cc97.worktree: shape 5f50ac0f optional
+shape 7c2987fb.code: enum 0
+shape 7c2987fb.data: shape 8c631757
+shape 7c2987fb.details: any optional
+shape 7c2987fb.msg: string
+shape 7c2987fb.request_id: string
 shape 7d120d0e.code: enum 40003
 shape 7d120d0e.data: enum null nullable
 shape 7d120d0e.details: any optional
@@ -7926,6 +7960,57 @@ shape 8b962d1c.request_build_ms: number optional
 shape 8b962d1c.server_decode_ms: number optional
 shape 8b962d1c.server_first_token_ms: number optional
 shape 8b962d1c.stream_ms: number optional
+shape 8c631757.archived_at: any optional
+shape 8c631757.authorized_paths: array optional
+shape 8c631757.authorized_paths[]: string
+shape 8c631757.color: enum "blue"|"green"|"grey"|"indigo"|"pink"|"rose"|"teal"|"violet" optional
+shape 8c631757.continue_after_limit_reset: boolean optional
+shape 8c631757.coordinator_model: string optional
+shape 8c631757.coordinator_models: array
+shape 8c631757.coordinator_models[]: shape 222fd3e5
+shape 8c631757.coordinator_session_id: string optional
+shape 8c631757.coordinator_thinking: string optional
+shape 8c631757.created_at: any
+shape 8c631757.default_thread_model: string optional
+shape 8c631757.default_thread_models: array
+shape 8c631757.default_thread_models[]: shape 222fd3e5
+shape 8c631757.default_thread_thinking: string optional
+shape 8c631757.description: string
+shape 8c631757.files: array
+shape 8c631757.files[]: shape b5a1ed53
+shape 8c631757.folder_missing: boolean optional
+shape 8c631757.icon: string pattern="^[a-z0-9-]{1,40}$" optional
+shape 8c631757.id: string minLength=1
+shape 8c631757.last_activity_at: any
+shape 8c631757.max_concurrent_threads: integer maximum=9007199254740991 exclusiveMinimum=true optional
+shape 8c631757.model_switches: array optional
+shape 8c631757.model_switches[]: shape fe7bc1e4
+shape 8c631757.name: string minLength=1
+shape 8c631757.notifications: shape 9c186737 optional
+shape 8c631757.recent_finishes: array
+shape 8c631757.recent_finishes[].at: any
+shape 8c631757.recent_finishes[].thread_id: string minLength=1
+shape 8c631757.recent_finishes[]: object closed
+shape 8c631757.thread_counts: shape d776993f optional
+shape 8c631757.updated_at: any
+shape 8c631757.wait_reason: oneOf optional
+shape 8c631757.wait_reason<#0>.kind: enum "slot"
+shape 8c631757.wait_reason<#0>: object closed
+shape 8c631757.wait_reason<#1>.kind: enum "disk"
+shape 8c631757.wait_reason<#1>.needed_bytes: integer minimum=0 maximum=9007199254740991 optional
+shape 8c631757.wait_reason<#1>: object closed
+shape 8c631757.wait_reason<#2>.kind: enum "usage_limit"
+shape 8c631757.wait_reason<#2>.resume_at: any optional
+shape 8c631757.wait_reason<#2>: object closed
+shape 8c631757.wait_reason<#3>.kind: enum "worktree"
+shape 8c631757.wait_reason<#3>.step: enum "creating"|"setup"
+shape 8c631757.wait_reason<#3>: object closed
+shape 8c631757.wait_reason<#4>.kind: enum "offline"
+shape 8c631757.wait_reason<#4>.retry_at: any optional
+shape 8c631757.wait_reason<#4>: object closed
+shape 8c631757.workspace_id: string minLength=1 optional
+shape 8c631757.workspace_path: string optional
+shape 8c631757.worktree: shape 5f50ac0f optional
 shape 8f0b0f10.base: shape baf5c2fe optional
 shape 8f0b0f10.branch: string minLength=1 optional
 shape 8f0b0f10.branch_missing: boolean optional
@@ -8414,6 +8499,11 @@ shape faf07186.data: enum null nullable
 shape faf07186.details: any optional
 shape faf07186.msg: string
 shape faf07186.request_id: string
+shape fe7bc1e4.at: any
+shape fe7bc1e4.from: string minLength=1
+shape fe7bc1e4.reason: enum "failed"|"quota"|"restored"|"unavailable"
+shape fe7bc1e4.resets_at: any optional
+shape fe7bc1e4.to: string minLength=1
 shape fea0ab4f.code: enum 0
 shape fea0ab4f.data.items: array
 shape fea0ab4f.data.items[]: shape d86bb85a

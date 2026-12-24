@@ -15,6 +15,7 @@ import type {
   ProjectThreadRecord,
   ProjectUsage as CoreProjectUsage,
   RoleFieldChange as CoreRoleFieldChange,
+  ThreadModelSwitch as CoreThreadModelSwitch,
   ThreadTurnEnd as CoreThreadTurnEnd,
   ThreadUsage as CoreThreadUsage,
   ThreadWaitReason as CoreThreadWaitReason,
@@ -38,6 +39,7 @@ import type {
   ProjectUsage,
   RoleFieldChange,
   ThreadBrowserState,
+  ThreadModelSwitch,
   ThreadPermissionMode,
   ThreadTurnEnd,
   ThreadUsage,
@@ -47,6 +49,10 @@ import type {
 
 function iso(at: number): string {
   return new Date(at).toISOString();
+}
+
+function optional<T, R>(value: T | undefined, convert: (value: T) => R): R | undefined {
+  return value === undefined ? undefined : convert(value);
 }
 
 export function toWireProjectFile(file: ProjectFileEntry): ProjectFile {
@@ -175,10 +181,14 @@ export function toWireProjectSummary(
     workspace_id: meta.workspaceId,
     workspace_path: meta.workspacePath,
     coordinator_session_id: meta.coordinatorSessionId,
+    coordinator_models: meta.coordinatorModels.map((entry) => ({ ...entry })),
     coordinator_model: meta.coordinatorModel,
     coordinator_thinking: meta.coordinatorThinking,
+    default_thread_models: meta.defaultThreadModels.map((entry) => ({ ...entry })),
     default_thread_model: meta.defaultThreadModel,
     default_thread_thinking: meta.defaultThreadThinking,
+    model_switches: activity?.coordinator?.modelSwitches?.map(toWireModelSwitch),
+    wait_reason: optional(activity?.coordinator?.waitReason, toWireWaitReason),
     max_concurrent_threads: meta.maxConcurrentThreads,
     continue_after_limit_reset: meta.continueAfterLimitReset,
     authorized_paths:
@@ -275,7 +285,13 @@ function toWireWaitReason(reason: CoreThreadWaitReason): ThreadWaitReason {
       };
     case 'worktree':
       return { kind: 'worktree', step: reason.step };
+    case 'offline':
+      return { kind: 'offline', retry_at: optional(reason.retryAt, iso) };
   }
+}
+
+function toWireModelSwitch({ from, to, reason, at, resetsAt }: CoreThreadModelSwitch): ThreadModelSwitch {
+  return { from, to, reason, at: iso(at), resets_at: optional(resetsAt, iso) };
 }
 
 function toWireTurnEnd(turn: CoreThreadTurnEnd): ThreadTurnEnd {
@@ -353,13 +369,7 @@ export function toWireProjectThread(
         : { recap: thread.wrapUp.recap, ask: thread.wrapUp.ask, updated_at: iso(thread.wrapUp.updatedAt) },
     model: thread.model,
     thinking: thread.thinking,
-    model_switches: thread.modelSwitches?.map(({ from, to, reason, at, resetsAt }) => ({
-      from,
-      to,
-      reason,
-      at: iso(at),
-      resets_at: resetsAt === undefined ? undefined : iso(resetsAt),
-    })),
+    model_switches: thread.modelSwitches?.map(toWireModelSwitch),
     permission_mode: thread.permissionMode,
     effective_permission_mode: effectivePermissionMode,
     workspace: thread.workspace === undefined ? undefined : toWireWorkspace(thread.workspace),

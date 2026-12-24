@@ -236,6 +236,7 @@ const ROUTES = {
   searchProjectFiles: 'local',
   revokeProjectFileAccess: 'local',
   getProjectUsage: 'local',
+  retryCoordinator: 'local',
   getProjectWorktrees: 'local',
   inspectProjectWorktrees: 'local',
   removeProjectWorktrees: 'local',

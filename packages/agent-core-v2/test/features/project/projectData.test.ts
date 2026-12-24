@@ -90,6 +90,8 @@ describe('stored project data', () => {
         ...old,
         version: 2,
         continueAfterLimitReset: true,
+        coordinatorModels: [],
+        defaultThreadModels: [{ model: 'kimi-k2.5', from: 'high', to: 'high' }],
         updatedAt: saved['updatedAt'],
         files: (old['files'] as { kind: string }[]).map((entry) => ({
           ...entry,
@@ -110,6 +112,41 @@ describe('stored project data', () => {
       });
       expect((await store.list()).map((project) => project.id)).toEqual([good.id]);
       expect(await readFile(file, 'utf8')).toBe(content);
+    });
+  });
+
+  describe('models of the coordinator and of threads', () => {
+    it('loads the short form of an earlier version as one entry with one level', async () => {
+      const { id } = await store.create({ name: 'Old', workspacePath: workspace });
+      const file = store.pathsOf(id).projectFile;
+      const { coordinatorModels: _c, defaultThreadModels: _t, ...old } = JSON.parse(await readFile(file, 'utf8'));
+      await writeFile(file, JSON.stringify({ ...old, coordinatorModel: 'a', coordinatorThinking: 'low', defaultThreadThinking: 'high' }));
+      expect(await store.get(id)).toMatchObject({
+        coordinatorModels: [{ model: 'a', from: 'low', to: 'low' }],
+        defaultThreadModels: [],
+        defaultThreadThinking: 'high',
+      });
+    });
+
+    it('keeps lists, and the short form repeats and replaces them', async () => {
+      const models = [{ model: 'a', from: 'low', to: 'high' }, { model: 'b' }];
+      const { id } = await store.create({ name: 'Lists', workspacePath: workspace, coordinatorModels: models });
+      await store.update(id, { defaultThreadModels: [{ model: 'c' }, { model: 'c', to: 'low' }] });
+      expect(await store.get(id)).toMatchObject({
+        coordinatorModels: models,
+        coordinatorModel: 'a',
+        coordinatorThinking: 'high',
+        defaultThreadModels: [{ model: 'c' }],
+        defaultThreadModel: 'c',
+      });
+      expect(await store.update(id, { name: 'Same lists' })).toMatchObject({ coordinatorModels: models });
+      expect(await store.update(id, { coordinatorThinking: 'low' })).toMatchObject({
+        coordinatorModels: [{ model: 'a', from: 'low', to: 'low' }],
+      });
+      const cleared = await store.update(id, { coordinatorModels: [], defaultThreadModel: null });
+      expect(cleared).toMatchObject({ coordinatorModels: [], defaultThreadModels: [] });
+      expect(cleared).not.toHaveProperty('coordinatorModel');
+      expect(cleared).not.toHaveProperty('defaultThreadModel');
     });
   });
 

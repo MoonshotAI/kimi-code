@@ -41,6 +41,33 @@ export function fixedModel(model: string, thinking: string | undefined): Project
   return thinking === undefined ? { model } : { model, from: thinking, to: thinking };
 }
 
+/** A list of models; `thinking` is the level of a setting that names no model. */
+export interface ModelChoice {
+  readonly models: readonly ProjectRoleModel[];
+  readonly thinking?: string;
+}
+
+export interface ModelChoiceChange {
+  readonly models?: readonly ProjectRoleModel[] | null;
+  readonly model?: string | null;
+  readonly thinking?: string | null;
+}
+
+/** `model` and `thinking` are the short form: they replace the list by one entry with one level. */
+export function changeModelChoice(present: ModelChoice, change: ModelChoiceChange): ModelChoice {
+  if (change.models !== undefined) return { models: requireRoleModels(change.models ?? []) };
+  if (change.model === undefined && change.thinking === undefined) return present;
+  const model = change.model === undefined ? present.models[0]?.model : textOf(change.model);
+  const thinking = change.thinking === undefined ? thinkingOfChoice(present) : textOf(change.thinking);
+  if (model !== undefined) return { models: [fixedModel(model, thinking)] };
+  return { models: [], ...(thinking === undefined ? {} : { thinking }) };
+}
+
+/** What the short form `thinking` says: the highest level of the first entry. */
+export function thinkingOfChoice({ models, thinking }: ModelChoice): string | undefined {
+  return models.length === 0 ? thinking : (models[0]!.to ?? models[0]!.from);
+}
+
 export function requireRoleModels(models: readonly ProjectRoleModel[]): readonly ProjectRoleModel[] {
   const read = models.map((entry) => {
     const [model] = readModel(entry);

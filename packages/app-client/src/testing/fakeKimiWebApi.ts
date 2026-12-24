@@ -278,6 +278,7 @@ function emptyDaemon(): KimiWebApi {
     listProjectFileEntries: async () => [],
     searchProjectFiles: async () => [],
     revokeProjectFileAccess: () => notScripted('revokeProjectFileAccess'),
+    retryCoordinator: async () => {},
     getProjectUsage: async () => ({
       threadsDone: 0,
       filesMade: 0,

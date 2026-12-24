@@ -86,10 +86,14 @@ const detail: z.input<typeof projectDetailSchema> = {
   workspace_id: 'ws',
   workspace_path: '/repo',
   coordinator_session_id: 's1',
+  coordinator_models: [{ model: 'm1', from: 'low', to: 'high' }, { model: 'm3' }],
   coordinator_model: 'm1',
   coordinator_thinking: 'high',
+  default_thread_models: [{ model: 'm2', from: 'low', to: 'low' }],
   default_thread_model: 'm2',
   default_thread_thinking: 'low',
+  model_switches: [{ from: 'm3', to: 'm1', reason: 'restored', at: AT }],
+  wait_reason: { kind: 'offline', retry_at: AT },
   max_concurrent_threads: 4,
   continue_after_limit_reset: true,
   authorized_paths: ['/other'],
@@ -148,10 +152,14 @@ describe('project responses', () => {
       workspaceId: 'ws',
       workspacePath: '/repo',
       coordinatorSessionId: 's1',
+      coordinatorModels: [{ model: 'm1', from: 'low', to: 'high' }, { model: 'm3' }],
       coordinatorModel: 'm1',
       coordinatorThinking: 'high',
+      defaultThreadModels: [{ model: 'm2', from: 'low', to: 'low' }],
       defaultThreadModel: 'm2',
       defaultThreadThinking: 'low',
+      modelSwitches: [{ from: 'm3', to: 'm1', reason: 'restored', at: AT }],
+      waitReason: { kind: 'offline', retryAt: AT },
       maxConcurrentThreads: 4,
       continueAfterLimitReset: true,
       authorizedPaths: ['/other'],
@@ -443,6 +451,7 @@ describe('project requests', () => {
       name: 'A', description: 'd', workspaceId: null, workspacePath: '/w', coordinatorSessionId: null,
       defaultThreadModel: null, defaultThreadThinking: null, maxConcurrentThreads: null, icon: null, color: 'rose',
       coordinatorModel: 'm', coordinatorThinking: 'high', continueAfterLimitReset: true,
+      coordinatorModels: [{ model: 'm', to: 'high' }], defaultThreadModels: [],
       notifications: { enabled: true, coordinator: true, threads: 'never' }, worktree: { maxSpares: 1 }, archived: true,
     };
     await api().updateProject('p1', update);
@@ -458,6 +467,8 @@ describe('project requests', () => {
 
     await api().listProjects({ archived: 'all' }).catch(() => undefined);
     expect(lastRequest().path).toBe('/projects?archived=all');
+    await api().retryCoordinator('p1').catch(() => undefined);
+    expect(lastRequest()).toEqual({ method: 'POST', path: '/projects/p1/retry', body: {} });
     await api().revokeProjectFileAccess('p1', '/other');
     expect(lastRequest()).toEqual({ method: 'POST', path: '/projects/p1/access/revoke', body: { path: '/other' } });
   });

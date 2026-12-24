@@ -2350,6 +2350,7 @@ export interface KimiWebApi {
   searchProjectFiles(projectId: string, q: string, options?: ReadRequestOptions & { limit?: number }): Promise<AppProjectFileSearchHit[]>;
   revokeProjectFileAccess(projectId: string, path: string): Promise<AppProjectSummary>;
   getProjectUsage(projectId: string, options?: ReadRequestOptions): Promise<AppProjectUsage>;
+  retryCoordinator(projectId: string): Promise<void>;
   continueSessionThreads(sessionId: string, threadIds?: string[]): Promise<AppProjectThread[]>;
   sendQueuedPromptNow(sessionId: string, agentId: string, promptId: string): Promise<void>;
   sendPendingProjectMessageNow(sessionId: string, messageId: string): Promise<void>;
@@ -2811,10 +2812,14 @@ export interface AppProjectSummary {
   workspaceId?: string;
   workspacePath?: string;
   coordinatorSessionId?: string;
+  coordinatorModels: AppProjectRoleModel[];
   coordinatorModel?: string;
   coordinatorThinking?: string;
+  defaultThreadModels: AppProjectRoleModel[];
   defaultThreadModel?: string;
   defaultThreadThinking?: string;
+  modelSwitches?: AppThreadModelSwitch[];
+  waitReason?: AppThreadWaitReason;
   maxConcurrentThreads?: number;
   continueAfterLimitReset?: boolean;
   authorizedPaths?: string[];
@@ -2857,9 +2862,11 @@ export interface CreateProjectInput {
   description?: string;
   workspaceId?: string;
   workspacePath?: string;
+  defaultThreadModels?: AppProjectRoleModel[];
   defaultThreadModel?: string;
   defaultThreadThinking?: string;
   maxConcurrentThreads?: number;
+  coordinatorModels?: AppProjectRoleModel[];
   coordinatorModel?: string;
   coordinatorThinking?: string;
   instructions?: string;
@@ -2872,11 +2879,13 @@ export interface UpdateProjectInput {
   workspaceId?: string | null;
   workspacePath?: string;
   coordinatorSessionId?: string | null;
+  defaultThreadModels?: AppProjectRoleModel[];
   defaultThreadModel?: string | null;
   defaultThreadThinking?: string | null;
   maxConcurrentThreads?: number | null;
   icon?: AppProjectIconId | null;
   color?: AppProjectColor | null;
+  coordinatorModels?: AppProjectRoleModel[];
   coordinatorModel?: string | null;
   coordinatorThinking?: string | null;
   continueAfterLimitReset?: boolean;
@@ -2980,7 +2989,8 @@ export type AppThreadWaitReason =
   | { kind: 'slot' }
   | { kind: 'disk'; neededBytes?: number }
   | { kind: 'usage_limit'; resumeAt?: string }
-  | { kind: 'worktree'; step: 'creating' | 'setup' };
+  | { kind: 'worktree'; step: 'creating' | 'setup' }
+  | { kind: 'offline'; retryAt?: string };
 
 export interface AppThreadTurnEnd {
   outcome: 'completed' | 'failed' | 'stopped' | 'interrupted' | 'blocked';
@@ -3062,7 +3072,7 @@ export interface AppThreadWrapUp {
 export interface AppThreadModelSwitch {
   from: string;
   to: string;
-  reason: 'quota' | 'unavailable' | 'failed';
+  reason: 'quota' | 'unavailable' | 'failed' | 'restored';
   at: string;
   resetsAt?: string;
 }

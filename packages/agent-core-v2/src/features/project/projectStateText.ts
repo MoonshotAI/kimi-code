@@ -123,10 +123,11 @@ function unfinishedText(thread: ProjectThreadRecord, continuesAfterLimit: boolea
   }
 }
 
-const SWITCH_TEXT: Readonly<Record<ThreadModelSwitch['reason'], string>> = {
+const SWITCH_TEXT: Readonly<Record<ThreadModelSwitch['reason'], string | undefined>> = {
   quota: 'is out of quota',
   unavailable: 'is not available',
   failed: 'did not answer',
+  restored: undefined,
 };
 
 function otherModelText(
@@ -137,7 +138,8 @@ function otherModelText(
   const first = role === undefined ? undefined : firstModels?.get(role);
   if (status === 'done' || typeof roleModel !== 'string' || first === undefined || roleModel === first) return [];
   const last = thread.modelSwitches?.at(-1);
-  const why = last !== undefined && last.to === model ? ` (${last.from} ${SWITCH_TEXT[last.reason]})` : '';
+  const reason = last?.to === model ? SWITCH_TEXT[last!.reason] : undefined;
+  const why = reason === undefined ? '' : ` (${last!.from} ${reason})`;
   return [`- ${nameOf(thread)}: ${model ?? roleModel}${why}`];
 }
 
@@ -186,6 +188,8 @@ function waitText(reason: ThreadWaitReason | undefined): string {
       }`;
     case 'worktree':
       return 'until its folder is ready';
+    case 'offline':
+      return 'for a connection to its models, and goes on by itself';
     case undefined:
       return 'to start';
   }
