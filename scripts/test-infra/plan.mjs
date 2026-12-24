@@ -16,7 +16,7 @@ export function repeatPlan(day) {
   };
 }
 
-const extendedRun = "(github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings'))";
+const extendedRun = "(needs.gate.outputs.nightly == 'true' || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings'))";
 const tuiVariant = "${{ matrix.variant && format(' {0}', matrix.variant) || '' }}";
 
 function jobLimit(job) {
