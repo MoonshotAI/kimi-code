@@ -242,6 +242,7 @@ export * from '#/features/plugin/app/types';
 export * from '#/features/plugin/app/availability';
 export * from '#/features/plugin/app/commands';
 export * from '#/features/plugin/app/manifest';
+export * from '#/features/plugin/app/mcpModuleRunner';
 export * from '#/features/plugin/app/store';
 export * from '#/features/plugin/app/subpath';
 export * from '#/features/plugin/app/source';
@@ -253,6 +254,7 @@ export * from '#/features/plugin/app/marketplace';
 export * from '#/features/plugin/app/marketplaceService';
 export * from '#/features/plugin/app/plugin';
 export * from '#/features/plugin/app/pluginEvents';
+export * from '#/features/plugin/app/pluginMcpService';
 export * from '#/features/plugin/app/pluginService';
 export * from '#/app/capability/capability';
 export * from '#/app/capability/capabilityEvents';
@@ -670,6 +672,13 @@ export * from '#/features/mcp/agent/mcpDiscoveryOps';
 export * from '#/features/mcp/agent/mcpFailureOps';
 export * from '#/mcpCore/config-schema';
 export * from '#/mcpCore/config-override';
+export {
+  withKimiMcpMeta,
+  type KimiMcpCallContext,
+  type MCPContentBlock,
+  type MCPToolDefinition,
+  type MCPToolResult,
+} from '#/mcpCore/types';
 export * from '#/agent/media/mediaTools';
 export * from '#/agent/media/mediaToolsRegistrar';
 export * from '#/agent/media/readMediaMode';

@@ -10,6 +10,7 @@ import type { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
 import type { IMcpConfigStore } from '#/features/mcp/app/mcpConfig/configStore';
 import type { IPluginService } from '#/features/plugin/app/plugin';
+import type { IPluginMcpService } from '#/features/plugin/app/pluginMcpService';
 import type { ISessionManager } from '#/app/sessionManager/sessionManager';
 import type { IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
 import type { IUserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
@@ -49,6 +50,7 @@ export interface ProgramDependencies {
   readonly oauth: McpOAuthService;
   readonly configStore: IMcpConfigStore;
   readonly plugins: IPluginService;
+  readonly pluginMcp?: LiveRef<IPluginMcpService>;
   readonly sessionManager: LiveRef<ISessionManager>;
   readonly agentProfiles: IAgentProfileRegistry;
   readonly builtinAgentProfiles: IBuiltinAgentProfileLoader;

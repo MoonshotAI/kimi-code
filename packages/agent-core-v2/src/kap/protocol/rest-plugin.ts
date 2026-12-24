@@ -190,8 +190,10 @@ export const pluginMcpServerInfoSchema = z.object({
   icon_url: z.string().optional(),
   runtime_name: z.string(),
   enabled: z.boolean(),
+  expose_to_agent: z.boolean().optional(),
   transport: z.enum(['stdio', 'http', 'sse']),
   command: z.string().optional(),
+  module: z.string().optional(),
   args: z.array(z.string()).optional(),
   cwd: z.string().optional(),
   url: z.string().optional(),
@@ -565,6 +567,7 @@ export const pluginMcpToolCallRequestSchema = z
   .object({
     arguments: z.record(z.string(), z.unknown()).optional(),
     args: z.record(z.string(), z.unknown()).optional(),
+    session_id: z.string().min(1).optional(),
   })
   .strict()
   .optional();

@@ -1,11 +1,15 @@
+import { type LiveRef, ref } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { MANAGED_PLUGIN_MCP_SOURCE_ID } from '#/app/managedPolicy/managedPolicy';
 import { mergeMcpServerEntries } from '#/features/mcp/app/mcpConfig/configLoader';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
+import { IPluginMcpService } from '#/features/plugin/app/pluginMcpService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { McpConnectionManager } from '#/mcpCore/connection-manager';
+import { McpConnectionManager, type McpConnectionView } from '#/mcpCore/connection-manager';
+import type { McpServerConfig } from '#/mcpCore/config-schema';
 import { subscribeMcpOAuthEvents } from '#/mcpCore/oauth/connectionBinding';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
 import { RefCountedMcpServerPool } from '#/mcpCore/refCountedPool';
@@ -25,9 +29,14 @@ import { IProjectMcpService } from './projectMcp';
 interface ProjectMcpSourceRuntime {
   readonly source: McpSource & {
     readonly id: McpProjectSourceId;
-    readonly view: McpConnectionManager;
+    readonly view: McpConnectionView & { rescheduleRetries(): void };
   };
-  readonly pool: RefCountedMcpServerPool;
+  readonly acquirePool: (
+    ownerId: string,
+    servers: Readonly<Record<string, McpServerConfig>>,
+  ) => Promise<void>;
+  readonly releasePool: (ownerId: string) => Promise<void>;
+  readonly disposeRuntime: () => Promise<void>;
   readonly emitter: Emitter<void>;
 }
 
@@ -53,36 +62,58 @@ export class ProjectMcpService extends Disposable implements IProjectMcpService 
     @ILogService private readonly log: ILogService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IAgentIdentity private readonly identity: IAgentIdentity,
+    @ref(IPluginMcpService) pluginMcpRef?: LiveRef<IPluginMcpService>,
   ) {
     super();
     this._register(this.combined);
     this.ready = this.initialize().catch((error: unknown) => {
       this.log.error('mcp initial load failed', { error });
     });
+    const sharedPluginMcp = pluginMcpRef?.current;
     for (const id of MCP_PROJECT_SOURCE_IDS) {
-      const manager = new McpConnectionManager({
-        log: this.log,
-        oauthService,
-        stdioCwd: () => this.dirs.primary,
-        environmentResolver: this.environmentResolver,
-        environmentId: 'local',
-        reconnectRetryEnabled: true,
-        resolveDefaults: () => this.mcpConfig.tunables(),
-        resolveClientName: this.resolveClientName,
-      });
-      const pool = new RefCountedMcpServerPool(manager);
       const emitter = this._register(new Emitter<void>());
+      const isPluginLayer = id === 'plugin' || id === MANAGED_PLUGIN_MCP_SOURCE_ID;
+      let view: McpConnectionView & { rescheduleRetries(): void };
+      let acquirePool: ProjectMcpSourceRuntime['acquirePool'];
+      let releasePool: ProjectMcpSourceRuntime['releasePool'];
+      let disposeRuntime: ProjectMcpSourceRuntime['disposeRuntime'];
+
+      if (isPluginLayer && sharedPluginMcp !== undefined) {
+        const binding = sharedPluginMcp.createBinding({ stdioCwd: () => this.dirs.primary });
+        view = binding.view;
+        acquirePool = (ownerId, servers) => binding.acquire(ownerId, servers);
+        releasePool = (ownerId) => binding.release(ownerId);
+        disposeRuntime = () => binding.dispose();
+      } else {
+        const manager = new McpConnectionManager({
+          log: this.log,
+          oauthService,
+          stdioCwd: () => this.dirs.primary,
+          environmentResolver: this.environmentResolver,
+          environmentId: 'local',
+          reconnectRetryEnabled: true,
+          resolveDefaults: () => this.mcpConfig.tunables(),
+          resolveClientName: this.resolveClientName,
+        });
+        const pool = new RefCountedMcpServerPool(manager);
+        view = manager;
+        acquirePool = (ownerId, servers) => pool.acquire(ownerId, servers);
+        releasePool = (ownerId) => pool.release(ownerId);
+        disposeRuntime = () => manager.dispose();
+        this._register({ dispose: subscribeMcpOAuthEvents(oauthService, this.log, manager) });
+      }
+
       const source: ProjectMcpSourceRuntime['source'] = {
         id,
         priority: MCP_SOURCE_PRIORITY[id],
         ready: this.ready,
-        view: manager,
+        view,
         entries: () => this.mcpConfig.sourceEntries(id),
         onDidChangeEntries: emitter.event,
         stdioCwd: () => this.dirs.primary,
         acquire: async (ownerId, servers) => {
           await this.ready;
-          await pool.acquire(ownerId, servers);
+          await acquirePool(ownerId, servers);
           const completed = this.completedInitialSourcesByOwner.get(ownerId) ?? new Set<string>();
           completed.add(id);
           this.completedInitialSourcesByOwner.set(ownerId, completed);
@@ -90,11 +121,10 @@ export class ProjectMcpService extends Disposable implements IProjectMcpService 
           this.completedInitialSourcesByOwner.delete(ownerId);
           this.trackMcpInitialLoadOnce();
         },
-        release: (ownerId) => pool.release(ownerId),
+        release: (ownerId) => releasePool(ownerId),
       };
-      this.projectSources.push({ source, pool, emitter });
+      this.projectSources.push({ source, acquirePool, releasePool, disposeRuntime, emitter });
       this.combined.addLayer(source);
-      this._register({ dispose: subscribeMcpOAuthEvents(oauthService, this.log, manager) });
     }
     this._register(
       this.mcpConfig.onDidChange((change) => {
@@ -133,7 +163,7 @@ export class ProjectMcpService extends Disposable implements IProjectMcpService 
         disposalError = error;
       }
       const results = await Promise.allSettled(
-        this.projectSources.map(({ source }) => source.view.dispose()),
+        this.projectSources.map(({ disposeRuntime }) => disposeRuntime()),
       );
       const managerError: unknown = results.find(
         (result): result is PromiseRejectedResult => result.status === 'rejected',
@@ -162,8 +192,8 @@ export class ProjectMcpService extends Disposable implements IProjectMcpService 
     const ownerId = `project-${++this.projectOwnerSeq}`;
     const winners = arbitrateMcpSources(this.sources());
     await Promise.allSettled(
-      this.projectSources.map(({ source, pool }) =>
-        pool.acquire(ownerId, winners.get(source.id) ?? {}),
+      this.projectSources.map(({ source, acquirePool }) =>
+        acquirePool(ownerId, winners.get(source.id) ?? {}),
       ),
     );
     let released = false;
@@ -171,7 +201,7 @@ export class ProjectMcpService extends Disposable implements IProjectMcpService 
       if (released) return;
       released = true;
       await Promise.allSettled(
-        this.projectSources.map(({ pool }) => pool.release(ownerId)),
+        this.projectSources.map(({ releasePool }) => releasePool(ownerId)),
       );
     };
   }

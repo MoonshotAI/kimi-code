@@ -1749,10 +1749,15 @@ export class DaemonKimiWebApi implements KimiWebApi {
     serverName: string,
     toolName: string,
     args?: Record<string, unknown>,
+    options?: { sessionId?: string },
   ): Promise<AppPluginMcpToolCallResult> {
+    const sessionId = options?.sessionId?.trim();
     const data = await this.http.post<WirePluginMcpToolCallResponse>(
       `/plugins/${encodeURIComponent(pluginId)}/mcp/${encodeURIComponent(serverName)}/tools/${encodeURIComponent(toolName)}:call`,
-      { arguments: args ?? {} },
+      {
+        arguments: args ?? {},
+        ...(sessionId ? { session_id: sessionId } : {}),
+      },
     );
     return {
       content: data.content,

@@ -14,6 +14,7 @@ import { IAgentPluginCommandService } from './agent/pluginCommand/pluginCommand'
 import { AgentPluginCommandService } from './agent/pluginCommand/pluginCommandService';
 import { IPluginMarketplaceService, PluginMarketplaceService } from './app/marketplaceService';
 import { IPluginService } from './app/plugin';
+import { IPluginMcpService, PluginMcpService } from './app/pluginMcpService';
 import { PluginService } from './app/pluginService';
 import {
   AgentPluginRuntimeToolService,
@@ -41,6 +42,9 @@ export class PluginFeature extends Feature {
       { activation: ScopeActivation.OnScopeCreated },
     );
     this.contributeService(LifecycleScope.App, IPluginService, PluginService, {
+      activation: ScopeActivation.OnScopeCreated,
+    });
+    this.contributeService(LifecycleScope.App, IPluginMcpService, PluginMcpService, {
       activation: ScopeActivation.OnScopeCreated,
     });
     this.contributeService(

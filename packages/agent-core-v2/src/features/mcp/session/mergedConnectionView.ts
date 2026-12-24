@@ -118,6 +118,13 @@ export class MergedMcpConnectionView implements McpConnectionView, IDisposable {
     return this.projectedEntry(name);
   }
 
+  ownerIdOf(name: string): string | undefined {
+    for (const layer of this.layers) {
+      if (layer.view.get(name) !== undefined) return layer.id;
+    }
+    return undefined;
+  }
+
   deferredOf(name: string): boolean {
     const effective = this.effectiveEntries?.[name];
     if (effective?.deferred !== undefined) return effective.deferred;

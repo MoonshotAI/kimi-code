@@ -95,6 +95,7 @@ export class McpRegistryService implements IMcpRegistryService {
     }
 
     for (const entry of await this.plugins.mcpServerEntries()) {
+      if (entry.exposeToAgent === false) continue;
       if (!isMcpServerAllowedByPolicy(policy, entry.name, entry.managed === true)) continue;
       out.push({
         name: entry.name,

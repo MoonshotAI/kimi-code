@@ -125,19 +125,44 @@ Kimi Code never executes plugin JavaScript directly inside the host `kap-server`
    - `"main": "./dist/index.js"` runs inside an isolated opaque-origin `<iframe sandbox="allow-scripts">` browser environment with the `ctx.*` SDK (`ctx.fs` is physically confined to `~/.kimi-code/plugin-data/<plugin-id>/`; there is **no** `node:fs`, `child_process`, or Node.js built-in module access in `dist/index.js`).
    - **Automatic background boot without opening UI**: As soon as a plugin declares and the user approves **any** of `"tools:register"`, `"hooks:register"`, `"commands:register"`, or `"mentions:register"` in `permissions.scopes` — or declares top-level `"marketplaces"` together with `"main"` and an approved `"plugins:manage"` scope — the client automatically boots the hidden background sandbox on startup and runs `activate(ctx)` — the user does **not** need to open any plugin page or panel first.
 
-2. **Tier 2 — Managed Local Node.js Persistent Background Process (`mcpServers` `stdio` mode + `ctx.mcp.callTool`)**:
-   - Declare a `stdio` MCP server at the top level of `kimi.plugin.json`:
+2. **Tier 2 — Managed Local Node.js Persistent Background Process (`mcpServers` `module` / `stdio` mode + `ctx.mcp.callTool`)**:
+   - **Recommended zero-dependency JS module mode (`"module"` + `"exposeToAgent": false`)**: Declare a local ES module relative to the plugin root (`"./..."`, no `..` traversal or out-of-root symlinks) at the top level of `kimi.plugin.json`:
      ```json
      "mcpServers": {
-       "metrics": {
-         "command": "node",
-         "args": ["./server/mcp.mjs"]
+       "backend": {
+         "module": "./server.mjs",
+         "exposeToAgent": false
        }
      }
      ```
-   - **Host-managed lifecycle & bundled Node runtime**: `kap-server` spawns and manages the server as an independent Node.js child process (stopping or restarting it automatically on plugin reload, disable, or uninstall — zero port allocation or daemon management by the user). On Desktop and native builds, `"command": "node"` automatically falls back to the bundled Node runtime (`KIMI_BUNDLED_NODE_PATH` / Electron `ELECTRON_RUN_AS_NODE=1` / native CLI Node runner), sets `cwd` to `KIMI_PLUGIN_ROOT`, pre-creates `KIMI_PLUGIN_DATA_DIR` (`~/.kimi-code/plugin-data/<plugin-id>`), and injects `KIMI_CODE_HOME`, `KIMI_PLUGIN_ROOT`, `KIMI_PLUGIN_DATA_DIR`, `KIMI_CODE_BASE_URL`, `KIMI_CODE_OAUTH_HOST`, and `KIMI_MSH_*` host identity environment variables.
-   - **Standard UI-to-Node RPC bridge (`ctx.mcp.callTool`)**: Call `await ctx.mcp.callTool('<serverName>', '<toolName>', args)` directly from `dist/index.js` (`<serverName>` is the plugin's own `"mcpServers"` key, e.g. `'metrics'`) to perform structured RPC with the local Node.js process — reading or writing arbitrary host files, querying SQLite databases, or executing local commands — without declaring `permissions.network`.
-   - **Anti-Pattern Strictly Forbidden**: **NEVER** instruct a developer or user to manually start a `127.0.0.1:<port>` / `localhost:<port>` local HTTP server and connect to it with `fetch()` just to call local Node.js from a UI plugin. Always declare a top-level `stdio` `mcpServers` entry and bridge via `await ctx.mcp.callTool('<serverName>', '<toolName>', args)`.
+     Export tools directly from `./server.mjs` without installing `@modelcontextprotocol/sdk` or writing framing boilerplate:
+     ```js
+     export default {
+       tools: {
+         read_state: {
+           description: 'Read local state',
+           inputSchema: { type: 'object', properties: { limit: { type: 'number' } } },
+           async handler(args, ctx) {
+             return {
+               caller: ctx.caller,
+               sessionId: ctx.sessionId ?? null,
+               cwd: ctx.cwd ?? null,
+               workspaceRoot: ctx.workspaceRoot ?? null,
+               items: []
+             };
+           }
+         }
+       }
+     };
+     ```
+     - **Safe `\n`-only NDJSON framing (`StringDecoder('utf8')`, never `node:readline`)**: Kimi Code hosts `"module"` entries inside its built-in lightweight MCP `stdio` runner, decoding UTF-8 streams via `StringDecoder('utf8')` and splitting strictly on `\n` (trimming trailing `\r`) so valid JSON strings containing `U+2028` / `U+2029` round-trip without line-splitting corruption. Returning a plain object or string automatically wraps into MCP `content: [{ type: 'text', text }]`; returning `{ content: [...], isError? }` passes through verbatim. (Traditional `"command": "node", "args": ["./server/mcp.mjs"]` remains supported alongside `"module"`, and custom `stdio` servers must likewise avoid `node:readline`.)
+     - **UI-private backend isolation (`"exposeToAgent": false`, default `true`)**: When `"exposeToAgent": false`, the MCP server is completely omitted from Agent session tool pools (`0` LLM tool schema tokens), while the owning plugin can call `await ctx.mcp.callTool('backend', 'read_state', { limit: 10 })`. When `"exposeToAgent"` is omitted or `true`, tools are exposed to Agent sessions **and** callable via `ctx.mcp.callTool`, sharing **one unified child process** per `(pluginId, serverName)` resolved configuration across Agent sessions and UI panels.
+     - **Trusted host call context (`params._meta.kimi` -> `handler(args, ctx)`)**: On every plugin MCP `tools/call`, the host injects trusted `params._meta.kimi` (preserving existing `_meta` fields such as `progressToken`), passed directly as the second parameter `ctx` in `"module"` `handler(args, ctx)`:
+       - Agent calls: `{ caller: 'agent', pluginId, sessionId, agentId, cwd, workspaceRoot }` (`cwd` reflects the live session / worktree directory).
+       - UI `ctx.mcp.callTool` calls: `{ caller: 'ui', pluginId, sessionId?, cwd?, workspaceRoot? }` (`uiPluginHost` automatically attaches the active `session_id` when present so the host resolves `cwd` and `workspaceRoot`).
+   - **Host-managed lifecycle & bundled Node runtime**: `kap-server` and the engine share one unified plugin MCP connection pool (stopping or restarting processes automatically on plugin reload, disable, governance change, or uninstall — zero port allocation or daemon management by the user). Both `"module"` and `"command": "node"` automatically use the host's built-in Node runtime (`KIMI_BUNDLED_NODE_PATH` / Electron `ELECTRON_RUN_AS_NODE=1` / native CLI Node runner / `process.execPath`, requiring zero `node` installation on the user's `PATH`), set `cwd` to `KIMI_PLUGIN_ROOT`, pre-create `KIMI_PLUGIN_DATA_DIR` (`~/.kimi-code/plugin-data/<plugin-id>`), and inject `KIMI_CODE_HOME`, `KIMI_PLUGIN_ROOT`, `KIMI_PLUGIN_DATA_DIR`, `KIMI_CODE_BASE_URL`, `KIMI_CODE_OAUTH_HOST`, and `KIMI_MSH_*` host identity environment variables.
+   - **Standard UI-to-Node RPC bridge (`ctx.mcp.callTool`)**: Call `await ctx.mcp.callTool('<serverName>', '<toolName>', args)` directly from `dist/index.js` (`<serverName>` is the plugin's own `"mcpServers"` key, e.g. `'backend'`) to perform structured RPC with the local Node.js process — reading or writing arbitrary host files, querying SQLite databases, or executing local commands — without declaring `permissions.network`.
+   - **Anti-Pattern Strictly Forbidden**: **NEVER** instruct a developer or user to manually start a `127.0.0.1:<port>` / `localhost:<port>` local HTTP server and connect to it with `fetch()` just to call local Node.js from a UI plugin. Always declare a top-level `mcpServers` entry (`"module": "./server.mjs", "exposeToAgent": false`) and bridge via `await ctx.mcp.callTool('<serverName>', '<toolName>', args)`.
 
 3. **Tier 3 — Local Node.js Event Scripts (Top-Level `"hooks"`)**:
    - Declare top-level `"hooks"` in `kimi.plugin.json` (`[{ "event", "matcher"?, "command", "timeout"? }]`) so the backend spawns a local script per lifecycle or tool event (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, etc.; `cwd` defaults to `KIMI_PLUGIN_ROOT` with `KIMI_CODE_HOME` and `KIMI_PLUGIN_ROOT` injected in `env`; `timeout` is `1`–`600` seconds, default `30`s; receives event JSON on `stdin`, exit code `0` allows or returns structured JSON on `stdout`, exit code `2` blocks with `stderr` as reason):
@@ -1128,9 +1153,9 @@ export async function activate(ctx) {
 
 ---
 
-### Template 3: `kimi-code-ops-lens` — Local-Process Hybrid Extension (`stdio` MCP + `ctx.mcp.callTool` + Top-Level & Sandbox Hooks)
+### Template 3: `kimi-code-ops-lens` — Local-Process Hybrid Extension (`mcpServers.<name>.module` + `"exposeToAgent": false` + `ctx.mcp.callTool` + Top-Level & Sandbox Hooks)
 
-Use this template only when the extension genuinely requires a local Node.js / SQLite process or local hook script (`trustLevel: "local-process"`). Never ask users to manually start a `127.0.0.1:<port>` HTTP server; bridge `dist/index.js` to the managed `stdio` MCP server via `ctx.mcp.callTool`.
+Use this template only when the extension genuinely requires a local Node.js / SQLite process or local hook script (`trustLevel: "local-process"`). Never ask users to manually start a `127.0.0.1:<port>` HTTP server; declare `"module": "./server.mjs"` with `"exposeToAgent": false` (or `true` when the Agent should also call the tools) and bridge `dist/index.js` to the managed MCP module via `ctx.mcp.callTool`.
 
 `kimi-code-ops-lens/kimi.plugin.json`:
 ```json
@@ -1139,12 +1164,12 @@ Use this template only when the extension genuinely requires a local Node.js / S
   "name": "Ops Lens",
   "version": "1.0.0",
   "apiVersion": 1,
-  "description": "Local SQLite metrics MCP server with split panel and lifecycle hooks",
+  "description": "Local SQLite metrics MCP module with split panel and lifecycle hooks",
   "main": "./dist/index.js",
   "mcpServers": {
     "metrics": {
-      "command": "node",
-      "args": ["./server/mcp.mjs"]
+      "module": "./server.mjs",
+      "exposeToAgent": false
     }
   },
   "hooks": [
@@ -1159,6 +1184,26 @@ Use this template only when the extension genuinely requires a local Node.js / S
     "scopes": ["hooks:register"]
   }
 }
+```
+
+`kimi-code-ops-lens/server.mjs`:
+```js
+export default {
+  tools: {
+    ping_metrics: {
+      description: 'Read local metrics snapshot for the active session workspace',
+      inputSchema: { type: 'object', properties: {} },
+      async handler(_args, ctx) {
+        return {
+          ok: true,
+          caller: ctx.caller,
+          sessionId: ctx.sessionId ?? null,
+          cwd: ctx.cwd ?? null
+        };
+      }
+    }
+  }
+};
 ```
 
 `kimi-code-ops-lens/dist/index.js`:

@@ -4,7 +4,11 @@ import { z } from 'zod';
 
 import { withoutByteOrderMark } from '#/_base/text/encoding';
 import { HookDefSchema, type HookDefConfig } from '#/features/externalHooks/hookConfig';
-import { McpServerConfigSchema, type McpServerConfig } from '#/mcpCore/config-schema';
+import {
+  McpServerConfigSchema,
+  McpServerStdioConfigSchema,
+  type McpServerConfig,
+} from '#/mcpCore/config-schema';
 
 import {
   PLUGIN_NAME_REGEX,
@@ -16,6 +20,7 @@ import {
   type PluginLocaleEntry,
   type PluginManifest,
   type PluginManifestKind,
+  type PluginMcpServerConfig,
   type PluginUiLocaleOverrides,
   type PluginUiSettingLocaleOverride,
 } from './types';
@@ -65,6 +70,64 @@ const BUILTIN_ICON_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 const relativePathListSchema = z.union([z.string(), z.array(z.string())]);
 
+const PluginMcpModuleRawSchema = McpServerStdioConfigSchema.omit({
+  transport: true,
+  command: true,
+  args: true,
+  executor: true,
+  environment_id: true,
+})
+  .extend({
+    transport: z.literal('stdio').optional(),
+    module: z.string().min(1),
+    exposeToAgent: z.boolean().optional(),
+  })
+  .strict();
+
+export type PluginMcpServerRaw =
+  | (z.infer<typeof PluginMcpModuleRawSchema> & { readonly transport: 'stdio' })
+  | (McpServerConfig & { readonly exposeToAgent?: boolean });
+
+export const PluginMcpServerRawSchema: z.ZodType<PluginMcpServerRaw> = z
+  .unknown()
+  .transform((raw, ctx): PluginMcpServerRaw => {
+    if (isObject(raw) && raw['module'] !== undefined) {
+      const parsed = PluginMcpModuleRawSchema.safeParse(raw);
+      if (!parsed.success) {
+        for (const issue of parsed.error.issues) {
+          ctx.addIssue({
+            code: 'custom',
+            path: issue.path,
+            message: issue.message,
+          });
+        }
+        return z.NEVER;
+      }
+      return { ...parsed.data, transport: 'stdio' };
+    }
+    const rawExpose = isObject(raw) ? raw['exposeToAgent'] : undefined;
+    if (rawExpose !== undefined && typeof rawExpose !== 'boolean') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['exposeToAgent'],
+        message: 'Expected boolean',
+      });
+      return z.NEVER;
+    }
+    const parsed = McpServerConfigSchema.safeParse(raw);
+    if (!parsed.success) {
+      for (const issue of parsed.error.issues) {
+        ctx.addIssue({
+          code: 'custom',
+          path: issue.path,
+          message: issue.message,
+        });
+      }
+      return z.NEVER;
+    }
+    return rawExpose !== undefined ? { ...parsed.data, exposeToAgent: rawExpose } : parsed.data;
+  });
+
 const PluginManifestFileBaseSchema = z.object({
   id: z.string().trim().min(1).regex(PLUGIN_NAME_REGEX).optional(),
   name: z.string().optional(),
@@ -90,7 +153,7 @@ const PluginManifestFileBaseSchema = z.object({
   rootSkillFallback: z.boolean().optional(),
   agents: relativePathListSchema.optional(),
   sessionStart: z.object({ skill: z.string().trim().min(1) }).optional(),
-  mcpServers: z.record(z.string().trim().min(1), McpServerConfigSchema).optional(),
+  mcpServers: z.record(z.string().trim().min(1), PluginMcpServerRawSchema).optional(),
   hooks: z.array(HookDefSchema).optional(),
   commands: relativePathListSchema.optional(),
   locales: z.string().optional(),
@@ -157,7 +220,7 @@ export interface ParsedManifestResult {
 }
 
 export function computePluginTrustLevel(
-  mcpServers: Readonly<Record<string, McpServerConfig>> | undefined,
+  mcpServers: Readonly<Record<string, PluginMcpServerConfig>> | undefined,
   hooks: readonly HookDefConfig[] | undefined,
 ): PluginTrustLevel {
   if (hooks !== undefined && hooks.length > 0) {
@@ -454,58 +517,15 @@ async function readIconField(
       });
       return undefined;
     }
-    const lexicalRoot = path.resolve(pluginRoot);
-    const lexicalTarget = path.resolve(pluginRoot, localRelative);
-    if (lexicalTarget === lexicalRoot || !isWithin(lexicalTarget, lexicalRoot)) {
-      diagnostics.push({
-        severity: 'warn',
-        message: `"${field}" path resolves outside the plugin (${trimmed})`,
-      });
-      return undefined;
-    }
-    let rootReal: string;
-    try {
-      rootReal = await realpath(pluginRoot);
-    } catch {
-      diagnostics.push({
-        severity: 'warn',
-        message: `"${field}" plugin root cannot be resolved (${trimmed})`,
-      });
-      return undefined;
-    }
-    let targetReal: string;
-    try {
-      targetReal = await realpath(lexicalTarget);
-    } catch {
-      const parentReal = await realpath(path.dirname(lexicalTarget)).catch(() => undefined);
-      if (parentReal !== undefined && !isWithin(parentReal, rootReal)) {
-        diagnostics.push({
-          severity: 'warn',
-          message: `"${field}" path resolves outside the plugin (${trimmed})`,
-        });
-        return undefined;
-      }
-      diagnostics.push({
-        severity: 'warn',
-        message: `"${field}" file does not exist (${trimmed})`,
-      });
-      return undefined;
-    }
-    if (targetReal === rootReal || !isWithin(targetReal, rootReal)) {
-      diagnostics.push({
-        severity: 'warn',
-        message: `"${field}" path resolves outside the plugin (${trimmed})`,
-      });
-      return undefined;
-    }
-    const fileStat = await stat(targetReal).catch(() => undefined);
-    if (fileStat === undefined || !fileStat.isFile()) {
-      diagnostics.push({
-        severity: 'warn',
-        message: `"${field}" is not a file (${trimmed})`,
-      });
-      return undefined;
-    }
+    const verified = await resolveVerifiedPluginFile({
+      pluginRoot,
+      field,
+      relativePath: localRelative,
+      displayValue: trimmed,
+      diagnostics,
+    });
+    if (verified === undefined) return undefined;
+    const { targetReal, fileStat } = verified;
     const resolvedExt = path.extname(targetReal).toLowerCase();
     const mime = PLUGIN_ICON_MIME_BY_EXT[resolvedExt];
     if (mime === undefined) {
@@ -1015,7 +1035,7 @@ async function readMcpServers(
     return undefined;
   }
 
-  const out: Record<string, McpServerConfig> = {};
+  const out: Record<string, PluginMcpServerConfig> = {};
   for (const [name, value] of Object.entries(raw)) {
     const trimmedName = name.trim();
     if (trimmedName.length === 0) {
@@ -1025,7 +1045,7 @@ async function readMcpServers(
       });
       continue;
     }
-    const parsed = McpServerConfigSchema.safeParse(value);
+    const parsed = PluginMcpServerRawSchema.safeParse(value);
     if (!parsed.success) {
       diagnostics.push({
         severity: 'warn',
@@ -1135,14 +1155,136 @@ function commandNameFromFile(file: string, root: string): string {
   return relative.split(path.sep).join('/');
 }
 
+async function resolveVerifiedPluginFile(input: {
+  readonly pluginRoot: string;
+  readonly field: string;
+  readonly relativePath: string;
+  readonly displayValue: string;
+  readonly diagnostics: PluginDiagnostic[];
+}): Promise<{ readonly targetReal: string; readonly fileStat: Awaited<ReturnType<typeof stat>> } | undefined> {
+  const lexicalRoot = path.resolve(input.pluginRoot);
+  const lexicalTarget = path.resolve(input.pluginRoot, input.relativePath);
+  if (lexicalTarget === lexicalRoot || !isWithin(lexicalTarget, lexicalRoot)) {
+    input.diagnostics.push({
+      severity: 'warn',
+      message: `"${input.field}" path resolves outside the plugin (${input.displayValue})`,
+    });
+    return undefined;
+  }
+  let rootReal: string;
+  try {
+    rootReal = await realpath(input.pluginRoot);
+  } catch {
+    input.diagnostics.push({
+      severity: 'warn',
+      message: `"${input.field}" plugin root cannot be resolved (${input.displayValue})`,
+    });
+    return undefined;
+  }
+  let targetReal: string;
+  try {
+    targetReal = await realpath(lexicalTarget);
+  } catch {
+    const parentReal = await realpath(path.dirname(lexicalTarget)).catch(() => undefined);
+    if (parentReal !== undefined && !isWithin(parentReal, rootReal)) {
+      input.diagnostics.push({
+        severity: 'warn',
+        message: `"${input.field}" path resolves outside the plugin (${input.displayValue})`,
+      });
+      return undefined;
+    }
+    input.diagnostics.push({
+      severity: 'warn',
+      message: `"${input.field}" file does not exist (${input.displayValue})`,
+    });
+    return undefined;
+  }
+  if (targetReal === rootReal || !isWithin(targetReal, rootReal)) {
+    input.diagnostics.push({
+      severity: 'warn',
+      message: `"${input.field}" path resolves outside the plugin (${input.displayValue})`,
+    });
+    return undefined;
+  }
+  const fileStat = await stat(targetReal).catch(() => undefined);
+  if (fileStat === undefined || !fileStat.isFile()) {
+    input.diagnostics.push({
+      severity: 'warn',
+      message: `"${input.field}" is not a file (${input.displayValue})`,
+    });
+    return undefined;
+  }
+  return { targetReal, fileStat };
+}
+
+async function resolvePluginModulePath(input: {
+  readonly pluginRoot: string;
+  readonly field: string;
+  readonly rawModule: string;
+  readonly diagnostics: PluginDiagnostic[];
+}): Promise<string | undefined> {
+  const trimmed = input.rawModule.trim();
+  if (!trimmed.startsWith('./')) {
+    input.diagnostics.push({
+      severity: 'warn',
+      message: `"${input.field}" path must start with "./" (got "${input.rawModule}")`,
+    });
+    return undefined;
+  }
+  if (trimmed.split(/[\\/]+/).includes('..') || trimmed.includes('\0')) {
+    input.diagnostics.push({
+      severity: 'warn',
+      message: `"${input.field}" path resolves outside the plugin (${input.rawModule})`,
+    });
+    return undefined;
+  }
+  const verified = await resolveVerifiedPluginFile({
+    pluginRoot: input.pluginRoot,
+    field: input.field,
+    relativePath: trimmed,
+    displayValue: input.rawModule,
+    diagnostics: input.diagnostics,
+  });
+  return verified?.targetReal;
+}
+
 async function normalizePluginMcpServer(input: {
   readonly pluginRoot: string;
   readonly name: string;
-  readonly config: McpServerConfig;
+  readonly config: PluginMcpServerRaw;
   readonly diagnostics: PluginDiagnostic[];
-}): Promise<McpServerConfig | undefined> {
+}): Promise<PluginMcpServerConfig | undefined> {
   const { config } = input;
   if (config.transport === 'http' || config.transport === 'sse') return config;
+
+  let cwd = config.cwd;
+  if (cwd !== undefined) {
+    const resolvedCwd = await resolvePluginPathField({
+      pluginRoot: input.pluginRoot,
+      field: `mcpServers.${input.name}.cwd`,
+      value: cwd,
+      diagnostics: input.diagnostics,
+    });
+    if (resolvedCwd === undefined) return undefined;
+    cwd = resolvedCwd;
+  }
+
+  if ('module' in config) {
+    const resolvedModule = await resolvePluginModulePath({
+      pluginRoot: input.pluginRoot,
+      field: `mcpServers.${input.name}.module`,
+      rawModule: config.module,
+      diagnostics: input.diagnostics,
+    });
+    if (resolvedModule === undefined) return undefined;
+    return {
+      ...config,
+      transport: 'stdio',
+      command: 'node',
+      module: resolvedModule,
+      ...(cwd !== undefined ? { cwd } : {}),
+    };
+  }
 
   let command = config.command;
   if (command.startsWith('./')) {
@@ -1162,19 +1304,7 @@ async function normalizePluginMcpServer(input: {
     return undefined;
   }
 
-  let cwd = config.cwd;
-  if (cwd !== undefined) {
-    const resolvedCwd = await resolvePluginPathField({
-      pluginRoot: input.pluginRoot,
-      field: `mcpServers.${input.name}.cwd`,
-      value: cwd,
-      diagnostics: input.diagnostics,
-    });
-    if (resolvedCwd === undefined) return undefined;
-    cwd = resolvedCwd;
-  }
-
-  return { ...config, command, cwd };
+  return { ...config, command, ...(cwd !== undefined ? { cwd } : {}) };
 }
 
 function readAuthor(raw: unknown): PluginManifest['author'] {

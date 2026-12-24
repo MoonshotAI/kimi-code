@@ -3555,6 +3555,9 @@
               },
               "type": "array"
             },
+            "expose_to_agent": {
+              "type": "boolean"
+            },
             "header_keys": {
               "items": {
                 "type": "string"
@@ -3562,6 +3565,9 @@
               "type": "array"
             },
             "icon_url": {
+              "type": "string"
+            },
+            "module": {
               "type": "string"
             },
             "name": {
@@ -16641,6 +16647,10 @@
                       "type": "string"
                     },
                     "type": "object"
+                  },
+                  "session_id": {
+                    "minLength": 1,
+                    "type": "string"
                   }
                 },
                 "type": "object"

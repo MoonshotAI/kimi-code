@@ -888,9 +888,11 @@ GET /api/v1/plugins/{tail} response 200<code=0>.data.mcp_servers[].display_name:
 GET /api/v1/plugins/{tail} response 200<code=0>.data.mcp_servers[].enabled: boolean
 GET /api/v1/plugins/{tail} response 200<code=0>.data.mcp_servers[].env_keys: array optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.mcp_servers[].env_keys[]: string
+GET /api/v1/plugins/{tail} response 200<code=0>.data.mcp_servers[].expose_to_agent: boolean optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.mcp_servers[].header_keys: array optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.mcp_servers[].header_keys[]: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.mcp_servers[].icon_url: string optional
+GET /api/v1/plugins/{tail} response 200<code=0>.data.mcp_servers[].module: string optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.mcp_servers[].name: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.mcp_servers[].runtime_name: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.mcp_servers[].transport: enum "http"|"sse"|"stdio"
@@ -2927,9 +2929,11 @@ POST /api/v1/plugins/preview response 200<code=0>.data.mcp_servers[].display_nam
 POST /api/v1/plugins/preview response 200<code=0>.data.mcp_servers[].enabled: boolean
 POST /api/v1/plugins/preview response 200<code=0>.data.mcp_servers[].env_keys: array optional
 POST /api/v1/plugins/preview response 200<code=0>.data.mcp_servers[].env_keys[]: string
+POST /api/v1/plugins/preview response 200<code=0>.data.mcp_servers[].expose_to_agent: boolean optional
 POST /api/v1/plugins/preview response 200<code=0>.data.mcp_servers[].header_keys: array optional
 POST /api/v1/plugins/preview response 200<code=0>.data.mcp_servers[].header_keys[]: string
 POST /api/v1/plugins/preview response 200<code=0>.data.mcp_servers[].icon_url: string optional
+POST /api/v1/plugins/preview response 200<code=0>.data.mcp_servers[].module: string optional
 POST /api/v1/plugins/preview response 200<code=0>.data.mcp_servers[].name: string
 POST /api/v1/plugins/preview response 200<code=0>.data.mcp_servers[].runtime_name: string
 POST /api/v1/plugins/preview response 200<code=0>.data.mcp_servers[].transport: enum "http"|"sse"|"stdio"
@@ -3059,6 +3063,7 @@ POST /api/v1/plugins/{plugin_id}/mcp/{server_name}/tools/{tool_name}:call reques
 POST /api/v1/plugins/{plugin_id}/mcp/{server_name}/tools/{tool_name}:call request.args{*}: any optional
 POST /api/v1/plugins/{plugin_id}/mcp/{server_name}/tools/{tool_name}:call request.arguments: object optional
 POST /api/v1/plugins/{plugin_id}/mcp/{server_name}/tools/{tool_name}:call request.arguments{*}: any optional
+POST /api/v1/plugins/{plugin_id}/mcp/{server_name}/tools/{tool_name}:call request.session_id: string minLength=1 optional
 POST /api/v1/plugins/{plugin_id}/mcp/{server_name}/tools/{tool_name}:call request: object closed
 POST /api/v1/plugins/{plugin_id}/mcp/{server_name}/tools/{tool_name}:call response 200: oneOf
 POST /api/v1/plugins/{plugin_id}/mcp/{server_name}/tools/{tool_name}:call response 200<code=0>.code: enum 0

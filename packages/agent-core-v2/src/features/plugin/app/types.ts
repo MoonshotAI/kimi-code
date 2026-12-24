@@ -91,7 +91,7 @@ export interface PluginManifest {
   readonly rootSkillFallback?: boolean;
   readonly agents?: readonly string[];
   readonly sessionStart?: PluginSessionStart;
-  readonly mcpServers?: Readonly<Record<string, McpServerConfig>>;
+  readonly mcpServers?: Readonly<Record<string, PluginMcpServerConfig>>;
   readonly hooks?: readonly HookDefConfig[];
   readonly commands?: readonly PluginCommandEntry[];
   readonly interface?: PluginInterface;
@@ -106,6 +106,11 @@ export interface PluginManifest {
   readonly trustLevel?: PluginTrustLevel;
   readonly ui?: PluginUiManifest;
 }
+
+export type PluginMcpServerConfig = McpServerConfig & {
+  readonly exposeToAgent?: boolean;
+  readonly module?: string;
+};
 
 export interface PluginMcpServerState {
   readonly enabled: boolean;
@@ -150,8 +155,10 @@ export interface PluginMcpServerInfo {
   readonly iconUrl?: string;
   readonly runtimeName: string;
   readonly enabled: boolean;
+  readonly exposeToAgent?: boolean;
   readonly transport: 'stdio' | 'http' | 'sse';
   readonly command?: string;
+  readonly module?: string;
   readonly args?: readonly string[];
   readonly cwd?: string;
   readonly url?: string;
@@ -164,6 +171,8 @@ export interface PluginMcpServerEntry {
   readonly config: McpServerConfig;
   readonly pluginId: string;
   readonly serverName: string;
+  readonly exposeToAgent?: boolean;
+  readonly module?: string;
   readonly description?: string;
   readonly managed?: boolean;
 }

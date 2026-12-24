@@ -239,6 +239,7 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
       (await this.plugins.listPlugins()).map((plugin) => [plugin.id, plugin.displayName]),
     );
     for (const server of await this.plugins.mcpServerEntries()) {
+      if (server.exposeToAgent === false) continue;
       if (!isMcpServerAllowedByPolicy(policy, server.name, server.managed === true)) continue;
       entries.push(
         toEntry(server.name, server.config, {

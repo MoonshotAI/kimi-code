@@ -15,6 +15,7 @@ import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
 import { IMcpConfigStore } from '#/features/mcp/app/mcpConfig/configStore';
 import { IPluginService } from '#/features/plugin/app/plugin';
+import { IPluginMcpService } from '#/features/plugin/app/pluginMcpService';
 import { ISessionIndex, ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
@@ -88,6 +89,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
     @IProjectTrustStore private readonly trustStore: IProjectTrustStore,
     @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
     @IBusinessSystemPromptService private readonly businessSystemPrompt?: IBusinessSystemPromptService,
+    @ref(IPluginMcpService) private readonly pluginMcp?: LiveRef<IPluginMcpService>,
   ) {
     this.workspaceStoreSubscription = this.projectStore.onDidChange(() => {
       for (const instance of this.instances.values()) {
@@ -262,6 +264,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
         oauth: this.oauth,
         configStore: this.configStore,
         plugins: this.plugins,
+        pluginMcp: this.pluginMcp,
         sessionManager: this.sessionManager,
         agentProfiles: this.agentProfiles,
         builtinAgentProfiles: this.builtinAgentProfiles,

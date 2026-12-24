@@ -29,6 +29,7 @@ interface McpToolOptions {
   readonly reconnect?: (signal?: AbortSignal) => Promise<MCPClient | undefined>;
   readonly isRemoved?: () => boolean;
   readonly onUnauthorized?: (error: unknown, client: MCPClient) => Promise<boolean>;
+  readonly resolveCallMeta?: () => Record<string, unknown> | undefined;
 }
 
 export function mcpToolRemovedMessage(qualifiedName: string): string {
@@ -44,8 +45,13 @@ export function createMcpTool(
   client: MCPClient,
   options: McpToolOptions,
 ): AgentCoreTool {
-  const callTool = (activeClient: MCPClient, args: unknown, signal: AbortSignal) =>
-    activeClient.callTool(tool.name, (args ?? {}) as Record<string, unknown>, signal);
+  const callTool = (activeClient: MCPClient, args: unknown, signal: AbortSignal) => {
+    const meta = options.resolveCallMeta?.();
+    const normalizedArgs = (args ?? {}) as Record<string, unknown>;
+    return meta === undefined
+      ? activeClient.callTool(tool.name, normalizedArgs, signal)
+      : activeClient.callTool(tool.name, normalizedArgs, signal, meta);
+  };
   const mcpTool: AgentCoreTool = {
     name: qualifiedName,
     description: tool.description,

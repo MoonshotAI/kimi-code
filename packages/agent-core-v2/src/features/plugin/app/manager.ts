@@ -38,6 +38,13 @@ import {
 } from './git-resolver';
 import { resolveGithubCommitSha, resolveGithubSource } from './github-resolver';
 import { parseManifest, type ParsedManifestResult } from './manifest';
+import {
+  ensurePluginMcpRunnerScriptSync,
+  KIMI_PLUGIN_MCP_MODULE_ENTRY_ENV,
+  KIMI_PLUGIN_MCP_MODULE_ENV,
+  KIMI_PLUGIN_MCP_RUNNER_STANDALONE_ENV,
+  resolvePluginMcpRunnerScriptPath,
+} from './mcpModuleRunner';
 import { PluginPackageCache } from './packageCache';
 import {
   isBareGitRepoCandidateUrl,
@@ -60,6 +67,7 @@ import {
   type PluginInfo,
   type PluginInterface,
   type PluginLocaleEntry,
+  type PluginMcpServerConfig,
   type PluginMcpServerEntry,
   type PluginMcpServerInfo,
   type PluginOrigin,
@@ -865,6 +873,7 @@ export class PluginManager {
       if (!isPluginApiVersionSupported(record.manifest.apiVersion)) continue;
       const localTrusted = managed || this.isLocalProcessAllowed(record);
       for (const [name, config] of Object.entries(record.manifest.mcpServers ?? {})) {
+        if (config.exposeToAgent === false) continue;
         if (!isMcpServerEnabled(record, name, config)) continue;
         if (!isMcpServerAllowedByLocalTrust(config, localTrusted)) continue;
         out[pluginMcpRuntimeName(record.id, name)] = withPluginMcpRuntime({
@@ -908,6 +917,8 @@ export class PluginManager {
           config: effective,
           pluginId: record.id,
           serverName: name,
+          ...(config.exposeToAgent !== undefined ? { exposeToAgent: config.exposeToAgent } : {}),
+          ...(config.module !== undefined ? { module: config.module } : {}),
           ...(description === undefined ? {} : { description }),
           managed: record.managed === true,
         });
@@ -2271,7 +2282,7 @@ function pluginMcpServersInfo(record: PluginInspection, locale?: string): readon
 function pluginMcpServerInfo(
   record: PluginInspection,
   name: string,
-  config: McpServerConfig,
+  config: PluginMcpServerConfig,
   localized?: PluginInterface,
 ): PluginMcpServerInfo {
   const baseOverride = record.manifest?.interface?.mcpOverrides?.[name];
@@ -2287,6 +2298,7 @@ function pluginMcpServerInfo(
       ...presentation,
       runtimeName: pluginMcpRuntimeName(record.id, name),
       enabled: isMcpServerEnabled(record, name, config),
+      ...(config.exposeToAgent !== undefined ? { exposeToAgent: config.exposeToAgent } : {}),
       transport: config.transport,
       url: config.url,
       headerKeys: config.headers === undefined ? undefined : Object.keys(config.headers).toSorted(),
@@ -2297,26 +2309,49 @@ function pluginMcpServerInfo(
     ...presentation,
     runtimeName: pluginMcpRuntimeName(record.id, name),
     enabled: isMcpServerEnabled(record, name, config),
+    ...(config.exposeToAgent !== undefined ? { exposeToAgent: config.exposeToAgent } : {}),
     transport: 'stdio',
     command: config.command,
+    ...(config.module !== undefined ? { module: config.module } : {}),
     args: config.args,
     cwd: config.cwd,
     envKeys: config.env === undefined ? undefined : Object.keys(config.env).toSorted(),
   };
 }
 
-function pluginMcpRuntimeName(pluginId: string, serverName: string): string {
+export function pluginMcpRuntimeName(pluginId: string, serverName: string): string {
   return `plugin-${pluginId}:${serverName}`;
+}
+
+export function parsePluginMcpRuntimeName(
+  runtimeName: string,
+): { readonly pluginId: string; readonly serverName: string } | undefined {
+  if (!runtimeName.startsWith('plugin-')) return undefined;
+  const rest = runtimeName.slice('plugin-'.length);
+  const sep = rest.indexOf(':');
+  if (sep <= 0 || sep >= rest.length - 1) return undefined;
+  return {
+    pluginId: rest.slice(0, sep),
+    serverName: rest.slice(sep + 1),
+  };
 }
 
 const KIMI_NODE_FALLBACK_SUBCOMMAND = '__plugin_run_node';
 
-function withMcpServerEnabled(config: McpServerConfig, enabled: boolean): McpServerConfig {
+function withMcpServerEnabled(
+  config: PluginMcpServerConfig,
+  enabled: boolean,
+): PluginMcpServerConfig {
   return { ...config, enabled };
 }
 
+function stripPluginOnlyMcpFields(config: PluginMcpServerConfig): McpServerConfig {
+  const { exposeToAgent: _exposeToAgent, module: _module, ...base } = config;
+  return base;
+}
+
 function withPluginMcpRuntime(input: {
-  readonly config: McpServerConfig;
+  readonly config: PluginMcpServerConfig;
   readonly pluginId: string;
   readonly pluginRoot: string;
   readonly kimiHomeDir: string;
@@ -2325,7 +2360,8 @@ function withPluginMcpRuntime(input: {
   readonly allowBundledNode: boolean;
 }): McpServerConfig {
   const { config, pluginId, pluginRoot, kimiHomeDir } = input;
-  if (config.transport === 'http' || config.transport === 'sse') return config;
+  const baseConfig = stripPluginOnlyMcpFields(config);
+  if (baseConfig.transport === 'http' || baseConfig.transport === 'sse') return baseConfig;
 
   const pluginDataDir = resolvePluginDataDirPath(kimiHomeDir, pluginId);
   if (input.ensureDataDir) {
@@ -2333,49 +2369,121 @@ function withPluginMcpRuntime(input: {
   }
 
   const env = {
-    ...config.env,
+    ...baseConfig.env,
     KIMI_CODE_HOME: kimiHomeDir,
     KIMI_PLUGIN_ROOT: pluginRoot,
     KIMI_PLUGIN_DATA_DIR: pluginDataDir,
   };
 
   const trimmedBundledNode = input.bundledNodePath?.trim();
+
+  if (config.module !== undefined) {
+    if (
+      input.allowBundledNode &&
+      trimmedBundledNode !== undefined &&
+      trimmedBundledNode.length > 0
+    ) {
+      const runnerPath = input.ensureDataDir
+        ? ensurePluginMcpRunnerScriptSync(kimiHomeDir)
+        : resolvePluginMcpRunnerScriptPath(kimiHomeDir);
+      return {
+        ...baseConfig,
+        command: trimmedBundledNode,
+        args: [runnerPath, config.module],
+        cwd: baseConfig.cwd ?? pluginRoot,
+        env: {
+          ...env,
+          ELECTRON_RUN_AS_NODE: '1',
+          [KIMI_PLUGIN_MCP_RUNNER_STANDALONE_ENV]: '1',
+          [KIMI_PLUGIN_MCP_MODULE_ENTRY_ENV]: config.module,
+        },
+      };
+    }
+
+    if (input.allowBundledNode && isElectron()) {
+      const runnerPath = input.ensureDataDir
+        ? ensurePluginMcpRunnerScriptSync(kimiHomeDir)
+        : resolvePluginMcpRunnerScriptPath(kimiHomeDir);
+      return {
+        ...baseConfig,
+        command: process.execPath,
+        args: [runnerPath, config.module],
+        cwd: baseConfig.cwd ?? pluginRoot,
+        env: {
+          ...env,
+          ELECTRON_RUN_AS_NODE: '1',
+          [KIMI_PLUGIN_MCP_RUNNER_STANDALONE_ENV]: '1',
+          [KIMI_PLUGIN_MCP_MODULE_ENTRY_ENV]: config.module,
+        },
+      };
+    }
+
+    if (input.allowBundledNode && isKimiNativeBinary()) {
+      return {
+        ...baseConfig,
+        command: process.execPath,
+        args: [KIMI_NODE_FALLBACK_SUBCOMMAND, config.module],
+        cwd: baseConfig.cwd ?? pluginRoot,
+        env: {
+          ...env,
+          [KIMI_PLUGIN_MCP_MODULE_ENV]: '1',
+          [KIMI_PLUGIN_MCP_MODULE_ENTRY_ENV]: config.module,
+        },
+      };
+    }
+
+    const runnerPath = input.ensureDataDir
+      ? ensurePluginMcpRunnerScriptSync(kimiHomeDir)
+      : resolvePluginMcpRunnerScriptPath(kimiHomeDir);
+    return {
+      ...baseConfig,
+      command: process.execPath,
+      args: [runnerPath, config.module],
+      cwd: baseConfig.cwd ?? pluginRoot,
+      env: {
+        ...env,
+        [KIMI_PLUGIN_MCP_RUNNER_STANDALONE_ENV]: '1',
+        [KIMI_PLUGIN_MCP_MODULE_ENTRY_ENV]: config.module,
+      },
+    };
+  }
+
   if (
-    config.command === 'node' &&
+    baseConfig.command === 'node' &&
     input.allowBundledNode &&
     trimmedBundledNode !== undefined &&
     trimmedBundledNode.length > 0
   ) {
     return {
-      ...config,
+      ...baseConfig,
       command: trimmedBundledNode,
-      args: config.args ?? [],
-      cwd: config.cwd ?? pluginRoot,
+      args: baseConfig.args ?? [],
+      cwd: baseConfig.cwd ?? pluginRoot,
       env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
     };
   }
 
-  if (config.command === 'node' && input.allowBundledNode && isElectron()) {
+  if (baseConfig.command === 'node' && input.allowBundledNode && isElectron()) {
     return {
-      ...config,
+      ...baseConfig,
       command: process.execPath,
-      args: config.args ?? [],
-      cwd: config.cwd ?? pluginRoot,
+      args: baseConfig.args ?? [],
+      cwd: baseConfig.cwd ?? pluginRoot,
       env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
     };
   }
 
-  if (config.command === 'node' && input.allowBundledNode && isKimiNativeBinary()) {
+  if (baseConfig.command === 'node' && input.allowBundledNode && isKimiNativeBinary()) {
     return {
-      ...config,
+      ...baseConfig,
       command: process.execPath,
-      args: [KIMI_NODE_FALLBACK_SUBCOMMAND, ...(config.args ?? [])],
-      cwd: config.cwd ?? pluginRoot,
+      args: [KIMI_NODE_FALLBACK_SUBCOMMAND, ...(baseConfig.args ?? [])],
+      cwd: baseConfig.cwd ?? pluginRoot,
       env,
     };
   }
 
-  return { ...config, cwd: config.cwd ?? pluginRoot, env };
+  return { ...baseConfig, cwd: baseConfig.cwd ?? pluginRoot, env };
 }
 
 function ensurePluginDataDirSync(kimiHomeDir: string, pluginDataDir: string): void {

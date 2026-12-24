@@ -20,6 +20,7 @@ import {
   useUiPlugins,
 } from '../../../src/renderer/client/plugins';
 import { workspacesStore } from '../../../src/renderer/client/stores/workspaces';
+import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import {
   closePluginBench,
   connectPlugin,
@@ -185,6 +186,38 @@ describe('a plugin cannot act for another plugin', () => {
     expect(written.mock.calls).toEqual([['thief', { path: 'notes.txt', content: 'x', encoding: 'utf8' }]]);
     expect(called.mock.calls).toEqual([['thief', 'tracker', 'list', { a: 1 }]]);
     expect(usePlugins().state.installed.map((item) => item.uiGovernance?.dataDirBytes)).toEqual([0, 9]);
+  });
+
+  it('attaches the active sessionId to mcp.callTool only when a session is active and ignores spoofed sessionId from sandbox params', async () => {
+    const called = vi.fn(async () => ({ content: [], isError: false }));
+    bench({
+      callPluginMcpTool: called as never,
+    });
+    const { request } = await connectPlugin({
+      id: 'sample-notes',
+      summary: { mcpServerCount: 1, enabledMcpServerCount: 1 },
+    });
+
+    sessionsStore().activeSessionId = null;
+    await request('mcp.callTool', {
+      serverName: 'backend',
+      toolName: 'read_state',
+      args: { limit: 5 },
+      sessionId: 'spoofed-session-id',
+    });
+
+    sessionsStore().activeSessionId = 'session-active-42';
+    await request('mcp.callTool', {
+      serverName: 'backend',
+      toolName: 'read_state',
+      args: { limit: 10 },
+      sessionId: 'spoofed-session-id',
+    });
+
+    expect(called.mock.calls).toEqual([
+      ['sample-notes', 'backend', 'read_state', { limit: 5 }],
+      ['sample-notes', 'backend', 'read_state', { limit: 10 }, { sessionId: 'session-active-42' }],
+    ]);
   });
 
   it('cannot remove the tools, hooks, commands and cards another plugin registered', async () => {

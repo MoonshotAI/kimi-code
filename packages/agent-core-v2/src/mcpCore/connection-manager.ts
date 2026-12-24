@@ -67,6 +67,7 @@ export interface McpConnectionView {
   readonly oauthService: McpOAuthService | undefined;
   list(): readonly McpServerEntry[];
   get(name: string): McpServerEntry | undefined;
+  ownerIdOf?(name: string): string | undefined;
   deferredOf(name: string): boolean;
   resolved(
     name: string,
@@ -1134,7 +1135,7 @@ export function mcpServerConfigsEqual(a: McpServerConfig, b: McpServerConfig): b
   return stableConfigJson(a) === stableConfigJson(b);
 }
 
-function stableConfigJson(value: unknown): string {
+export function stableConfigJson(value: unknown): string {
   if (Array.isArray(value)) {
     return `[${value.map(stableConfigJson).join(',')}]`;
   }

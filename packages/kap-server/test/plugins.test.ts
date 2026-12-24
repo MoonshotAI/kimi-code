@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -2223,6 +2223,188 @@ describe('server-v2 /api/v1 plugins', () => {
       await call('POST', '/api/v1/config', { experimental: { cli: { ui_plugins: false } } });
       await teamCatalog.close();
       await downCatalog.close();
+    }
+  });
+
+  it('supports module MCP servers with exposeToAgent: false isolation and single-process _meta.kimi sharing across REST mcp:call and sessions', async () => {
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-kap-plugin-mcp-ws-'));
+    const pluginSource = await mkdtemp(join(tmpdir(), 'kimi-kap-plugin-mcp-src-'));
+    createdDirs.push(workDir, pluginSource);
+    const realWorkDir = await realpath(workDir);
+
+    await mkdir(join(pluginSource, 'dist'), { recursive: true });
+    await writeFile(join(pluginSource, 'dist', 'index.js'), 'export async function activate() {}\n', 'utf8');
+    await writeFile(
+      join(pluginSource, 'private.mjs'),
+      [
+        'export default {',
+        '  tools: {',
+        '    ui_echo: {',
+        '      description: "Echo private UI note",',
+        '      inputSchema: { type: "object", properties: { text: { type: "string" } } },',
+        '      async handler(args, ctx) {',
+        '        return { pid: process.pid, text: args.text, ctx };',
+        '      }',
+        '    }',
+        '  }',
+        '};',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    await writeFile(
+      join(pluginSource, 'shared.mjs'),
+      [
+        'export default {',
+        '  tools: {',
+        '    shared_info: {',
+        '      description: "Return shared PID and caller metadata",',
+        '      inputSchema: { type: "object", properties: {} },',
+        '      async handler(_args, ctx) {',
+        '        return { pid: process.pid, ctx };',
+        '      }',
+        '    }',
+        '  }',
+        '};',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    await writeFile(
+      join(pluginSource, 'kimi.plugin.json'),
+      JSON.stringify({
+        id: 'sample-notes',
+        name: 'Sample Notes',
+        version: '1.0.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        pages: [{ id: 'notes', title: 'Notes' }],
+        mcpServers: {
+          privateStore: { module: './private.mjs', exposeToAgent: false },
+          sharedStore: { module: './shared.mjs' },
+        },
+      }),
+      'utf8',
+    );
+
+    try {
+      expect(
+        (await call('POST', '/api/v1/config', { experimental: { cli: { ui_plugins: true } } })).body.code,
+      ).toBe(0);
+      expect(
+        (
+          await call('POST', '/api/v1/plugins', {
+            source: pluginSource,
+            grant_permissions: true,
+            trust_local_process: true,
+          })
+        ).body.code,
+      ).toBe(0);
+
+      const detail = await call<{
+        mcp_servers: Array<{
+          name: string;
+          expose_to_agent?: boolean;
+          module?: string;
+          transport: string;
+        }>;
+      }>('GET', '/api/v1/plugins/sample-notes');
+      expect(detail.body.code).toBe(0);
+      expect(detail.body.data.mcp_servers).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            name: 'privateStore',
+            expose_to_agent: false,
+            transport: 'stdio',
+            module: expect.stringContaining('private.mjs'),
+          }),
+          expect.objectContaining({
+            name: 'sharedStore',
+            transport: 'stdio',
+            module: expect.stringContaining('shared.mjs'),
+          }),
+        ]),
+      );
+
+      const createdWorkspace = await call<{ id: string }>('POST', '/api/v1/workspaces', {
+        root: realWorkDir,
+      });
+      expect(createdWorkspace.body.code).toBe(0);
+
+      const createdSession = await call<{ id: string }>('POST', '/api/v1/sessions', {
+        workspace_id: createdWorkspace.body.data.id,
+      });
+      expect(createdSession.body.code).toBe(0);
+      const sessionId = createdSession.body.data.id;
+
+      const sessionTools = await call<{ tools: Array<{ name: string }> }>(
+        'GET',
+        `/api/v1/tools?session_id=${encodeURIComponent(sessionId)}`,
+      );
+      expect(sessionTools.body.code).toBe(0);
+      const toolNames = sessionTools.body.data.tools.map((t) => t.name);
+      expect(toolNames.some((n) => n.includes('privateStore'))).toBe(false);
+      expect(toolNames).toContain('mcp__plugin-sample-notes_sharedStore__shared_info');
+
+      const tricky = `hello\u2028world\u2029notes`;
+      const privateCall = await call<{
+        content: Array<{ type: string; text: string }>;
+        is_error: boolean;
+      }>('POST', '/api/v1/plugins/sample-notes/mcp/privateStore/tools/ui_echo:call', {
+        arguments: { text: tricky },
+        session_id: sessionId,
+      });
+      expect(privateCall.body.code).toBe(0);
+      expect(privateCall.body.data.is_error).toBe(false);
+      const privatePayload = JSON.parse(privateCall.body.data.content[0]?.text ?? '{}') as {
+        text: string;
+        ctx: Record<string, unknown>;
+      };
+      expect(privatePayload.text).toBe(tricky);
+      expect(privatePayload.ctx).toEqual({
+        caller: 'ui',
+        pluginId: 'sample-notes',
+        sessionId,
+        cwd: realWorkDir,
+        workspaceRoot: realWorkDir,
+      });
+
+      const sharedNoSession = await call<{
+        content: Array<{ type: string; text: string }>;
+        is_error: boolean;
+      }>('POST', '/api/v1/plugins/sample-notes/mcp/sharedStore/tools/shared_info:call', {
+        arguments: {},
+      });
+      expect(sharedNoSession.body.code).toBe(0);
+      const sharedNoSessionPayload = JSON.parse(
+        sharedNoSession.body.data.content[0]?.text ?? '{}',
+      ) as { pid: number; ctx: Record<string, unknown> };
+      expect(sharedNoSessionPayload.ctx).toEqual({
+        caller: 'ui',
+        pluginId: 'sample-notes',
+      });
+
+      const sharedWithSession = await call<{
+        content: Array<{ type: string; text: string }>;
+        is_error: boolean;
+      }>('POST', '/api/v1/plugins/sample-notes/mcp/sharedStore/tools/shared_info:call', {
+        arguments: {},
+        session_id: sessionId,
+      });
+      const sharedWithSessionPayload = JSON.parse(
+        sharedWithSession.body.data.content[0]?.text ?? '{}',
+      ) as { pid: number; ctx: Record<string, unknown> };
+      expect(sharedWithSessionPayload.pid).toBe(sharedNoSessionPayload.pid);
+      expect(sharedWithSessionPayload.ctx).toEqual({
+        caller: 'ui',
+        pluginId: 'sample-notes',
+        sessionId,
+        cwd: realWorkDir,
+        workspaceRoot: realWorkDir,
+      });
+    } finally {
+      await call('POST', '/api/v1/plugins/sample-notes:remove');
+      await call('POST', '/api/v1/config', { experimental: { cli: { ui_plugins: false } } });
     }
   });
 });

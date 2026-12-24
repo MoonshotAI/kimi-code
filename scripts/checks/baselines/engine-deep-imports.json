@@ -72,7 +72,6 @@
     "packages/kap-server/src/services/hosts/hostProviders.ts": 1,
     "packages/kap-server/src/services/legacyStatus/legacyStatus.ts": 1,
     "packages/kap-server/src/services/messages/messageProjection.ts": 1,
-    "packages/kap-server/src/services/plugins/pluginMcpCaller.ts": 2,
     "packages/kap-server/src/services/resourceConfigs.ts": 1,
     "packages/kap-server/src/services/uiPreferences/uiPreferencesStore.ts": 2,
     "packages/kap-server/src/services/worktrees/command.ts": 1,

@@ -393,8 +393,10 @@ function toPluginMcpServerInfoWire(server: PluginMcpServerInfo): PluginMcpServer
     icon_url: server.iconUrl,
     runtime_name: server.runtimeName,
     enabled: server.enabled,
+    expose_to_agent: server.exposeToAgent,
     transport: server.transport,
     command: server.command,
+    module: server.module,
     args: server.args === undefined ? undefined : [...server.args],
     cwd: server.cwd,
     url: server.url,
@@ -1295,6 +1297,7 @@ export function registerPluginsRoutes(
           serverName: req.params.server_name,
           toolName: parsed.id,
           args,
+          ...(req.body?.session_id !== undefined ? { sessionId: req.body.session_id } : {}),
         });
         reply.send(
           okEnvelope(

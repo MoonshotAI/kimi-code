@@ -31,12 +31,40 @@ export interface MCPToolDefinition {
   inputSchema: unknown;
 }
 
+export interface KimiMcpCallContext {
+  readonly caller: 'ui' | 'agent';
+  readonly pluginId: string;
+  readonly sessionId?: string;
+  readonly agentId?: string;
+  readonly cwd?: string;
+  readonly workspaceRoot?: string;
+}
+
+export function withKimiMcpMeta(
+  existingMeta: Record<string, unknown> | undefined,
+  kimi: KimiMcpCallContext,
+): Record<string, unknown> {
+  const kimiRecord: Record<string, unknown> = {
+    caller: kimi.caller,
+    pluginId: kimi.pluginId,
+    ...(kimi.sessionId !== undefined ? { sessionId: kimi.sessionId } : {}),
+    ...(kimi.agentId !== undefined ? { agentId: kimi.agentId } : {}),
+    ...(kimi.cwd !== undefined ? { cwd: kimi.cwd } : {}),
+    ...(kimi.workspaceRoot !== undefined ? { workspaceRoot: kimi.workspaceRoot } : {}),
+  };
+  return {
+    ...existingMeta,
+    kimi: kimiRecord,
+  };
+}
+
 export interface MCPClient {
   listTools(): Promise<MCPToolDefinition[]>;
   callTool(
     name: string,
     args: Record<string, unknown>,
     signal?: AbortSignal,
+    meta?: Record<string, unknown>,
   ): Promise<MCPToolResult>;
   ping(signal?: AbortSignal): Promise<void>;
 }

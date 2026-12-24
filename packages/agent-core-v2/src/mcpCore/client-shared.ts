@@ -23,16 +23,87 @@ export type SessionEvidence =
 
 export type SessionEvidenceListener = (evidence: SessionEvidence) => void;
 
-export abstract class McpToolListChangeSource {
+export abstract class McpToolListChangeSource implements MCPClient {
   protected abstract readonly client: Client;
-  protected abstract readonly closed: boolean;
-  protected abstract readonly ready: boolean;
+  protected abstract readonly startupTimeoutMs?: number;
+  protected abstract readonly toolCallTimeoutMs?: number;
+  protected started = false;
+  protected closed = false;
+  protected ready = false;
+  protected hooksInstalled = false;
+  protected lastTransportError: Error | undefined;
+  private sessionEvidenceListener: SessionEvidenceListener | undefined;
+  private pendingSessionEvidence: SessionEvidence | undefined;
 
   onToolsChanged(listener: () => void): void {
     this.client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
       if (this.closed || !this.ready) return;
       listener();
     });
+  }
+
+  onSessionEvidence(listener: SessionEvidenceListener): void {
+    this.sessionEvidenceListener = listener;
+    const pending = this.pendingSessionEvidence;
+    if (pending !== undefined) {
+      this.pendingSessionEvidence = undefined;
+      listener(pending);
+    }
+  }
+
+  protected deliverSessionEvidence(evidence: SessionEvidence): void {
+    const listener = this.sessionEvidenceListener;
+    if (listener !== undefined) {
+      listener(evidence);
+    } else {
+      this.pendingSessionEvidence = evidence;
+    }
+  }
+
+  protected installClientHooks(
+    onUnexpectedClose: () => void,
+    onReadyTransportError?: (error: Error) => void,
+  ): void {
+    if (this.hooksInstalled) return;
+    this.hooksInstalled = true;
+    this.client.onclose = () => {
+      if (this.closed || !this.ready) return;
+      onUnexpectedClose();
+    };
+    this.client.onerror = (error) => {
+      this.lastTransportError = error;
+      if (this.closed || !this.ready) return;
+      onReadyTransportError?.(error);
+    };
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    await this.closeStartedClient();
+  }
+
+  protected async closeStartedClient(): Promise<void> {
+    if (!this.started) return;
+    this.started = false;
+    await this.client.close();
+  }
+
+  listTools(): Promise<MCPToolDefinition[]> {
+    return listMcpTools(this.client, this.startupTimeoutMs);
+  }
+
+  callTool(
+    name: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+    meta?: Record<string, unknown>,
+  ): Promise<MCPToolResult> {
+    return callMcpSdkTool(this.client, name, args, this.toolCallTimeoutMs, signal, meta);
+  }
+
+  async ping(signal?: AbortSignal): Promise<void> {
+    await this.client.ping(buildRequestOptions(MCP_LIVENESS_PROBE_TIMEOUT_MS, signal));
   }
 }
 
@@ -159,6 +230,23 @@ export class McpReplacedConnectionTimeoutError extends McpError {
     super(ErrorCode.ConnectionClosed, 'MCP connection was replaced before the server answered');
     this.name = 'McpReplacedConnectionTimeoutError';
   }
+}
+
+export async function callMcpSdkTool(
+  client: Pick<Client, 'callTool'>,
+  name: string,
+  args: Record<string, unknown>,
+  timeoutMs: number | undefined,
+  signal?: AbortSignal,
+  meta?: Record<string, unknown>,
+): Promise<MCPToolResult> {
+  const requestOptions = buildRequestOptions(timeoutMs, signal);
+  const result = await client.callTool(
+    meta === undefined ? { name, arguments: args } : { name, arguments: args, _meta: meta },
+    undefined,
+    requestOptions,
+  );
+  return toMcpToolResult(result);
 }
 
 export function toMcpToolResult(result: unknown): MCPToolResult {

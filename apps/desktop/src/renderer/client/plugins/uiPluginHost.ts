@@ -2083,7 +2083,7 @@ function buildPreviewExtraSummaryItems(
         icon: 'mcp',
         code:
           server.transport === 'stdio'
-            ? (server.command ?? 'stdio')
+            ? (server.module ?? server.command ?? 'stdio')
             : (server.url ?? server.transport),
       });
     }
@@ -2978,7 +2978,17 @@ async function handleRpcRequest(
         typeof params['args'] === 'object' && params['args'] !== null
           ? (params['args'] as Record<string, unknown>)
           : {};
-      return api.callPluginMcpTool(pluginId, serverName, toolName, args);
+      const installedSummary = shelfState.installed.find((item) => item.id === pluginId);
+      const canForwardSession =
+        (installedSummary?.mcpServerCount ?? 0) > 0 ||
+        hasScopePermission(instance.effectivePermissions, 'session:read') ||
+        hasScopePermission(instance.effectivePermissions, 'workspace:read');
+      const activeSessionId = canForwardSession
+        ? sessionsStore().activeSessionId?.trim() || undefined
+        : undefined;
+      return activeSessionId !== undefined
+        ? api.callPluginMcpTool(pluginId, serverName, toolName, args, { sessionId: activeSessionId })
+        : api.callPluginMcpTool(pluginId, serverName, toolName, args);
     }
     case 'net.fetch': {
       const url = typeof params['url'] === 'string' ? params['url'].trim() : '';

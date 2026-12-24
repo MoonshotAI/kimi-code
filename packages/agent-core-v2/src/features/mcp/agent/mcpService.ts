@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { defineState } from '#/state/state';
 import type { ToolDescription as KosongTool } from '@moonshot-ai/core/llm/message';
 
+import { type LiveRef, ref } from '#/_base/di/instantiation';
 import { type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
 import { ILogService } from '#/_base/log/log';
@@ -10,6 +11,7 @@ import { ErrorCodes, makeErrorPayload } from '#/errors';
 import { abortable } from '#/_base/utils/abort';
 import { timeoutOutcome } from '#/_base/utils/promise';
 import { IConfigService } from '#/app/config/config';
+import { MANAGED_PLUGIN_MCP_SOURCE_ID } from '#/app/managedPolicy/managedPolicy';
 import { DEFAULT_MCP_STARTUP_WAIT_MS, MCP_SECTION, type McpSection } from '#/features/mcp/app/mcpConfig/configSection';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -20,10 +22,14 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { createMcpAuthTool } from '#/features/mcp/agent/tools/auth';
 import { createMcpTool } from '#/features/mcp/agent/tools/mcp';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
+import { parsePluginMcpRuntimeName } from '#/features/plugin/app/manager';
 import type { McpServerEntry } from '#/mcpCore/connection-manager';
 import { IAgentMcpService } from './mcp';
 import { qualifyMcpToolName } from '#/mcpCore/tool-naming';
-import type { MCPClient, MCPToolDefinition } from '#/mcpCore/types';
+import { withKimiMcpMeta, type MCPClient, type MCPToolDefinition } from '#/mcpCore/types';
+import { IProjectContext } from '#/project/projectContext/projectContext';
+import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import {
   mcpDiscoveryKey,
@@ -70,6 +76,10 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionMediaStore private readonly attachmentStore: ISessionMediaStore,
     @ILogService private readonly log: ILogService,
+    @ref(ISessionContext) private readonly sessionContextRef?: LiveRef<ISessionContext>,
+    @ref(ISessionWorkspaceContext)
+    private readonly workspaceContextRef?: LiveRef<ISessionWorkspaceContext>,
+    @ref(IProjectContext) private readonly projectContextRef?: LiveRef<IProjectContext>,
   ) {
     super();
     this.states.contributeState(mcpDiscoveryKey);
@@ -375,6 +385,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
               this.mcpHandle.connectionManager.get(serverName)?.status === 'removed',
             onUnauthorized: (error, failedClient) =>
               this.mcpHandle.connectionManager.markNeedsAuth(serverName, error, failedClient),
+            resolveCallMeta: () => this.resolvePluginToolCallMeta(serverName),
           }),
           { source: 'mcp', disclosure: deferred ? 'deferred' : 'inline' },
         ),
@@ -389,6 +400,28 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     }
     this.mcpToolsByServer.set(serverName, qualifiedNames);
     return { registered: qualifiedNames, collisions };
+  }
+
+  private resolvePluginToolCallMeta(serverName: string): Record<string, unknown> | undefined {
+    const ownerId = this.mcpHandle.connectionManager.ownerIdOf?.(serverName);
+    if (ownerId !== 'plugin' && ownerId !== MANAGED_PLUGIN_MCP_SOURCE_ID) {
+      return undefined;
+    }
+    const parsed = parsePluginMcpRuntimeName(serverName);
+    if (parsed === undefined) return undefined;
+    const sessionCtx = this.sessionContextRef?.current;
+    const workspaceCtx = this.workspaceContextRef?.current;
+    const projectCtx = this.projectContextRef?.current;
+    const cwd = workspaceCtx?.workDir ?? sessionCtx?.cwd;
+    const workspaceRoot = projectCtx?.meta.root ?? projectCtx?.cwd ?? sessionCtx?.cwd;
+    return withKimiMcpMeta(undefined, {
+      caller: 'agent',
+      pluginId: parsed.pluginId,
+      sessionId: sessionCtx?.sessionId,
+      agentId: this.scopeContext.agentId,
+      cwd,
+      workspaceRoot,
+    });
   }
 
   private unregisterMcpServer(serverName: string): boolean {

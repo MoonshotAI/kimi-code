@@ -178,7 +178,7 @@ const PLUGIN_DEV_FULL_REMINDER = [
 ].join('\n');
 
 const PLUGIN_DEV_SPARSE_REMINDER =
-  'Plugin Dev mode remains active. Use `plugin_read_diagnostics` first (`[permission-unapproved]`, `[permission-undeclared]`, `[network-blocked]`, `[runtime-error]` — never search Kimi Code host source code), `plugin_validate` before reloading, and `plugin_install_or_reload({ pluginId })` for in-place hot reload of installed plugins (or `{ pluginDir }` for external dev directories). Architecture anchor: `"main"` runs in a Web `<iframe sandbox="allow-scripts">` (auto-booted in background when `tools:register` / `hooks:register` / `commands:register` / `mentions:register` is approved); for local Node.js or host file access, declare top-level `stdio` `mcpServers` + `ctx.mcp.callTool` or top-level `hooks` (`trustLevel: "local-process"`) — never self-host a `127.0.0.1` HTTP server.';
+  'Plugin Dev mode remains active. Use `plugin_read_diagnostics` first (`[permission-unapproved]`, `[permission-undeclared]`, `[network-blocked]`, `[runtime-error]` — never search Kimi Code host source code), `plugin_validate` before reloading, and `plugin_install_or_reload({ pluginId })` for in-place hot reload of installed plugins (or `{ pluginDir }` for external dev directories). Architecture anchor: `"main"` runs in a Web `<iframe sandbox="allow-scripts">` (auto-booted in background when `tools:register` / `hooks:register` / `commands:register` / `mentions:register` is approved); for local Node.js or host file access, prefer managed `stdio` `mcpServers.<name>: { "module": "./server.mjs", "exposeToAgent": false }` + `ctx.mcp.callTool` (where `handler(args, ctx)` reads trusted `ctx.caller / ctx.sessionId / ctx.cwd`) or top-level `hooks` (`trustLevel: "local-process"`) — never self-host a `127.0.0.1` HTTP server.';
 
 const PLUGIN_DEV_EXIT_REMINDER =
   'Plugin Dev mode is now off, and the `plugin_scaffold`, `plugin_validate`, `plugin_install_or_reload`, and `plugin_read_diagnostics` tools have been unmounted.';
@@ -443,6 +443,11 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
             type: 'boolean',
             description: 'Include an @ mention source and ctx.composer.insertReference button.',
           },
+          includeBackend: {
+            type: 'boolean',
+            description:
+              'Include a zero-dependency managed local Node.js MCP module (./server.mjs with mcpServers.backend = { module: "./server.mjs", exposeToAgent: false }) wired to ctx.mcp.callTool.',
+          },
           overwrite: {
             type: 'boolean',
             description: 'Overwrite existing files when true (defaults to false).',
@@ -529,14 +534,23 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
           const slots: ReadonlyArray<'page' | 'panel' | 'sessionCard'> =
             rawSlots.length > 0 ? [...new Set(rawSlots)] : ['page'];
           const includeMention = args['includeMention'] === true;
+          const includeBackend = args['includeBackend'] === true;
           const overwrite = args['overwrite'] === true;
 
           const manifestPath = path.join(targetDir, KIMI_PLUGIN_ROOT_PATH);
           const entryPath = path.join(targetDir, 'dist', 'index.js');
+          const backendModulePath = path.join(targetDir, 'server.mjs');
           if (!overwrite) {
             const existingManifest = await stat(manifestPath).catch(() => undefined);
             const existingEntry = await stat(entryPath).catch(() => undefined);
-            if (existingManifest !== undefined || existingEntry !== undefined) {
+            const existingBackend = includeBackend
+              ? await stat(backendModulePath).catch(() => undefined)
+              : undefined;
+            if (
+              existingManifest !== undefined ||
+              existingEntry !== undefined ||
+              existingBackend !== undefined
+            ) {
               return failedToolReturn(
                 `Target directory "${targetDir}" already contains extension files. Pass overwrite: true to replace them.`,
               );
@@ -554,6 +568,16 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
             description,
             icon: 'plugin',
             main: './dist/index.js',
+            ...(includeBackend
+              ? {
+                  mcpServers: {
+                    backend: {
+                      module: './server.mjs',
+                      exposeToAgent: false,
+                    },
+                  },
+                }
+              : {}),
             ...(slots.includes('page')
               ? { pages: [{ id: 'home', title: displayName, icon: 'plugin' }] }
               : {}),
@@ -578,11 +602,17 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
             displayName,
             slots,
             includeMention,
+            includeBackend,
           });
 
           await mkdir(path.join(targetDir, 'dist'), { recursive: true });
           await writeFile(manifestPath, `${JSON.stringify(manifestObj, null, 2)}\n`, 'utf8');
           await writeFile(entryPath, entryCode, 'utf8');
+          const files = [manifestPath, entryPath];
+          if (includeBackend) {
+            await writeFile(backendModulePath, buildScaffoldBackendMjs(), 'utf8');
+            files.push(backendModulePath);
+          }
 
           return textToolReturn(
             JSON.stringify(
@@ -590,7 +620,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
                 ok: true,
                 pluginId,
                 targetDir,
-                files: [manifestPath, entryPath],
+                files,
               },
               null,
               2,
@@ -1051,11 +1081,42 @@ async function runStaticPluginValidation(pluginDir: string): Promise<StaticPlugi
   };
 }
 
+function buildScaffoldBackendMjs(): string {
+  return [
+    `export default {`,
+    `  tools: {`,
+    `    read_state: {`,
+    `      description: 'Read local plugin state with trusted host metadata',`,
+    `      inputSchema: {`,
+    `        type: 'object',`,
+    `        properties: {`,
+    `          limit: { type: 'number' }`,
+    `        }`,
+    `      },`,
+    `      async handler(args, ctx) {`,
+    `        const limit = typeof args.limit === 'number' ? args.limit : 10;`,
+    `        return {`,
+    `          caller: ctx.caller ?? 'ui',`,
+    `          sessionId: ctx.sessionId ?? null,`,
+    `          cwd: ctx.cwd ?? null,`,
+    `          workspaceRoot: ctx.workspaceRoot ?? null,`,
+    `          limit,`,
+    `          items: []`,
+    `        };`,
+    `      }`,
+    `    }`,
+    `  }`,
+    `};`,
+    ``,
+  ].join('\n');
+}
+
 function buildScaffoldEntryJs(input: {
   readonly pluginId: string;
   readonly displayName: string;
   readonly slots: ReadonlyArray<'page' | 'panel' | 'sessionCard'>;
   readonly includeMention: boolean;
+  readonly includeBackend?: boolean;
 }): string {
   const lines: string[] = [
     `const SAMPLE_ITEMS = [`,
@@ -1156,6 +1217,18 @@ function buildScaffoldEntryJs(input: {
       `        inputEl.addEventListener('input', (ev) => { query = ev.target.value; render(); });`,
       `        searchWrap.appendChild(inputEl);`,
       `        toolbar.appendChild(searchWrap);`,
+      ...(input.includeBackend === true
+        ? [
+            `        const syncBtn = document.createElement('button');`,
+            `        syncBtn.type = 'button';`,
+            `        syncBtn.className = 'kc-btn';`,
+            `        syncBtn.textContent = tr('同步本地状态', 'Sync Local State');`,
+            `        syncBtn.addEventListener('click', () => {`,
+            `          void ctx.mcp.callTool('backend', 'read_state', { limit: 10 });`,
+            `        });`,
+            `        toolbar.appendChild(syncBtn);`,
+          ]
+        : []),
       ``,
       `        const list = document.createElement('div');`,
       `        list.className = 'kc-row-list';`,

@@ -15,13 +15,8 @@ import {
   buildRequestOptions,
   KIMI_MCP_CLIENT_NAME,
   KIMI_MCP_CLIENT_VERSION,
-  listMcpTools,
-  MCP_LIVENESS_PROBE_TIMEOUT_MS,
   McpClassifiedStartupError,
   McpToolListChangeSource,
-  toMcpToolResult,
-  type SessionEvidence,
-  type SessionEvidenceListener,
 } from './client-shared';
 import type { McpServerStdioConfig } from './config-schema';
 import {
@@ -29,7 +24,7 @@ import {
   StdioMessageTooLargeError,
   StdioReadBuffer,
 } from './stdio-read-buffer';
-import type { MCPClient, MCPToolDefinition, MCPToolResult } from './types';
+import type { MCPClient } from './types';
 
 export interface StdioMcpClientOptions {
   readonly clientName?: string;
@@ -51,16 +46,9 @@ const PROCESS_GROUP_POLL_MS = 50;
 export class StdioMcpClient extends McpToolListChangeSource implements MCPClient {
   protected readonly client: Client;
   private readonly transport: EnvironmentStdioTransport;
-  private readonly startupTimeoutMs?: number;
-  private readonly toolCallTimeoutMs?: number;
+  protected readonly startupTimeoutMs?: number;
+  protected readonly toolCallTimeoutMs?: number;
   private readonly stderrBuffer = new BoundedTail(STDERR_BUFFER_CAPACITY);
-  private started = false;
-  protected closed = false;
-  protected ready = false;
-  private hooksInstalled = false;
-  private sessionEvidenceListener: SessionEvidenceListener | undefined;
-  private lastTransportError: Error | undefined;
-  private pendingSessionEvidence: SessionEvidence | undefined;
 
   static readonly stderrBufferCapacity = STDERR_BUFFER_CAPACITY;
   static readonly maxMessageBytes = DEFAULT_MAX_STDIO_MESSAGE_BYTES;
@@ -100,74 +88,27 @@ export class StdioMcpClient extends McpToolListChangeSource implements MCPClient
     this.ready = true;
   }
 
-  async close(): Promise<void> {
+  override async close(): Promise<void> {
     if (this.closed) return;
-    this.closed = true;
-    await this.closeStartedClient();
+    await super.close();
     await this.transport.close();
-  }
-
-  onSessionEvidence(listener: SessionEvidenceListener): void {
-    this.sessionEvidenceListener = listener;
-    const pending = this.pendingSessionEvidence;
-    if (pending !== undefined) {
-      this.pendingSessionEvidence = undefined;
-      listener(pending);
-    }
   }
 
   stderrSnapshot(): string {
     return this.stderrBuffer.snapshot();
   }
 
-  listTools(): Promise<MCPToolDefinition[]> {
-    return listMcpTools(this.client, this.startupTimeoutMs);
-  }
-
-  async callTool(
-    name: string,
-    args: Record<string, unknown>,
-    signal?: AbortSignal,
-  ): Promise<MCPToolResult> {
-    const requestOptions = buildRequestOptions(this.toolCallTimeoutMs, signal);
-    const result = await this.client.callTool({ name, arguments: args }, undefined, requestOptions);
-    return toMcpToolResult(result);
-  }
-
-  async ping(signal?: AbortSignal): Promise<void> {
-    await this.client.ping(buildRequestOptions(MCP_LIVENESS_PROBE_TIMEOUT_MS, signal));
-  }
-
-  private async closeStartedClient(): Promise<void> {
-    if (!this.started) return;
-    this.started = false;
-    await this.client.close();
-  }
-
   private installTransportHooks(): void {
-    if (this.hooksInstalled) return;
-    this.hooksInstalled = true;
-    this.client.onclose = () => {
-      if (this.closed) return;
-      if (!this.ready) return;
+    this.installClientHooks(() => {
       const stderr = this.stderrBuffer.snapshot();
-      const evidence: SessionEvidence = {
+      this.deliverSessionEvidence({
         kind: 'hard',
         reason: {
           error: this.lastTransportError,
           stderr: stderr.length > 0 ? stderr : undefined,
         },
-      };
-      const listener = this.sessionEvidenceListener;
-      if (listener !== undefined) {
-        listener(evidence);
-      } else {
-        this.pendingSessionEvidence = evidence;
-      }
-    };
-    this.client.onerror = (error) => {
-      this.lastTransportError = error;
-    };
+      });
+    });
   }
 }
 

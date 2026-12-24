@@ -157,7 +157,22 @@ function validateManifestPaths(
   for (const [name, config] of Object.entries(manifest.mcpServers ?? {})) {
     if (config.transport !== 'stdio') continue;
     const field = `mcpServers.${name}`;
-    if (config.command.startsWith('./')) {
+    if ('module' in config) {
+      if (config.module.split(/[\\/]+/).includes('..')) {
+        throw invalidPlugin(
+          manifestPath,
+          `"${field}.module" path resolves outside the plugin (${config.module})`,
+        );
+      }
+      resolveContainedPath({
+        pluginRoot,
+        pluginRootReal,
+        manifestPath,
+        field: `${field}.module`,
+        value: config.module,
+        expect: 'file',
+      });
+    } else if (config.command.startsWith('./')) {
       resolveContainedPath({
         pluginRoot,
         pluginRootReal,

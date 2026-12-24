@@ -42,9 +42,13 @@ export class ReplaceableHttpMcpClient extends HttpMcpClient {
     name: string,
     args: Record<string, unknown>,
     signal?: AbortSignal,
+    meta?: Record<string, unknown>,
   ): Promise<MCPToolResult> {
     if (this.retired) throw new McpError(ErrorCode.ConnectionClosed, 'MCP connection was replaced');
-    const call = super.callTool(name, args, signal);
+    const call =
+      meta === undefined
+        ? super.callTool(name, args, signal)
+        : super.callTool(name, args, signal, meta);
     this.activeCalls.add(call);
     try {
       return await call;

@@ -1839,8 +1839,10 @@ export interface AppPluginMcpServerInfo {
   iconUrl?: string;
   runtimeName: string;
   enabled: boolean;
+  exposeToAgent?: boolean;
   transport: 'stdio' | 'http' | 'sse';
   command?: string;
+  module?: string;
   args?: string[];
   cwd?: string;
   url?: string;
@@ -2279,6 +2281,7 @@ export interface KimiWebApi {
     serverName: string,
     toolName: string,
     args?: Record<string, unknown>,
+    options?: { sessionId?: string },
   ): Promise<AppPluginMcpToolCallResult>;
   pluginNetFetch(
     pluginId: string,
