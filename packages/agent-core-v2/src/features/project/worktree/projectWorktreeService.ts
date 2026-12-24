@@ -32,6 +32,7 @@ import type {
   ProjectScriptKind,
   ProjectScriptState,
   ProjectWorktreeCapability,
+  ProjectWorktreeForgotten,
   ProjectWorktreeRecord,
   ProjectWorktreeRemoval,
   WorktreeLossCheck,
@@ -44,6 +45,7 @@ import { ProjectWorktreeOwners } from './ownership';
 import { ProjectGit } from './projectGit';
 import { PROJECT_SCRIPT_KINDS, ProjectScripts } from './projectScripts';
 import { readRepoInfo } from './repoInfo';
+import { forgetWorktree } from './worktreeForget';
 import {
   claimRecord,
   endOperation,
@@ -395,6 +397,13 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
         }),
       );
     }
+    return results;
+  }
+
+  async forget(projectId: string, worktreeIds: readonly string[]): Promise<readonly ProjectWorktreeForgotten[]> {
+    await this.requireProject(projectId);
+    const results: ProjectWorktreeForgotten[] = [];
+    for (const worktreeId of new Set(worktreeIds)) results.push(await forgetWorktree(this, projectId, worktreeId));
     return results;
   }
 
