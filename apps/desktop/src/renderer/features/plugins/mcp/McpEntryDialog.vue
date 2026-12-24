@@ -513,7 +513,7 @@ async function copyTestError(): Promise<void> {
   >
     <div class="mcp-overwrite">
       <div class="mcp-overwrite__item">
-        <span class="mcp-overwrite__label">{{ t('plugins.mcp.overwriteIncoming') }}</span>
+        <span class="mcp-overwrite__label">{{ t('plugins.mcp.projectConflictIncoming') }}</span>
         <div v-for="server in shadowedIncomingServers" :key="`project-incoming-${server.name}`" class="mcp-overwrite__row">
           <ItemIcon icon="mcp" size="sm" />
           <span class="mcp-overwrite__text">

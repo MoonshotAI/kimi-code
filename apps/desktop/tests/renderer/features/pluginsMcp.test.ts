@@ -848,9 +848,9 @@ describe('ExtensionsView MCP tab', () => {
     const confirm = [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')]
       .find((item) => item.textContent?.includes('已存在同名 MCP 服务器'));
     expect(confirm?.textContent).toContain('「KC 项目 1」项目中存在同名 MCP，在该项目会话中当前同名全局 MCP 将被项目 MCP 覆盖');
-    expect(confirm?.textContent).toContain('将添加');
+    expect(confirm?.textContent).toContain('将添加（在该项目会话中将被覆盖）');
     expect(confirm?.textContent).toContain('全局｜自定义｜stdio｜npx');
-    expect(confirm?.textContent).toContain('将在项目会话中覆盖上面这份');
+    expect(confirm?.textContent).toContain('项目已有（在该项目会话中生效）');
     expect(confirm?.textContent).toContain('项目 · KC 项目 1｜自定义｜stdio｜npx -y proj-pg');
     expect(confirm?.textContent).not.toContain('将被替换');
     [...confirm!.querySelectorAll<HTMLButtonElement>('button')]
