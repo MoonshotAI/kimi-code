@@ -15,7 +15,7 @@ import type {
 import type { PromptAttachment, SideChatTurnError } from '../../client/client';
 import type { OpenMediaRequest } from '../../types';
 import { isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '../../core/lib';
-import { useFileDiffs, useWorkspaceTrust, useWorkspaceViews } from '../../client/composables';
+import { useFileDiffs, useWorkspaceFiles, useWorkspaceTrust, useWorkspaceViews } from '../../client/composables';
 import { filesStore } from '../../client/stores';
 import { focusAfterTabClose } from './tabCloseFocus';
 
@@ -47,6 +47,7 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
   const { panel, client, filePreview } = ctx;
   const { activeWorkspaceId, activePanelRoots } = useWorkspaceViews();
   const { loadFileDiff } = useFileDiffs();
+  const { loadGitStatus } = useWorkspaceFiles();
   const closeThis = () => {
     panel.closeTab(tab.id);
     focusAfterTabClose();
@@ -133,6 +134,7 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         mode: panel.detailDiffMode.value,
         changes,
         gitInfo,
+        reading: sessionId === null ? 'unavailable' : filesStore().gitStatusReading(sessionId, root),
         roots,
         fileDiff: filesStore().fileDiffLines,
         fullTexts: filesStore().fileDiffTexts,
@@ -149,6 +151,9 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
           panel.detailDiffMode.value = 'list';
           panel.detailDiffPath.value = null;
           filesStore().clearFileDiff();
+        },
+        onReload: () => {
+          if (sessionId !== null) void loadGitStatus(sessionId, root === undefined ? undefined : { root });
         },
         onRefresh: () => {
           const path = filesStore().selectedDiffPath;

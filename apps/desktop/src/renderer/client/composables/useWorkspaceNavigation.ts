@@ -3,6 +3,7 @@ import { sortWorkspacesByRecent, workspaceRootKey } from '../../core/lib';
 import { hostsStore } from '../stores/hosts';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';
+import { useSessionNavigation } from './useSessionSelection';
 import { useWorkspaceViews } from './useWorkspaceViews';
 
 export interface WorkspaceNavigation {
@@ -11,7 +12,7 @@ export interface WorkspaceNavigation {
   leaveToDraft: () => void;
 }
 
-export function useWorkspaceNavigation(navigation: WorkspaceNavigation) {
+export function createWorkspaceNavigation(navigation: WorkspaceNavigation) {
   const store = workspacesStore();
   const { activeWorkspaceId, mergedWorkspaces, workspacesView, workspaceRecencyKeys } = useWorkspaceViews();
 
@@ -57,4 +58,11 @@ export function useWorkspaceNavigation(navigation: WorkspaceNavigation) {
     openNewSessionDraft,
     openMostRecentWorkspaceByRoot,
   };
+}
+
+let sharedNavigation: ReturnType<typeof createWorkspaceNavigation> | undefined;
+
+export function useWorkspaceNavigation() {
+  sharedNavigation ??= createWorkspaceNavigation(useSessionNavigation());
+  return sharedNavigation;
 }

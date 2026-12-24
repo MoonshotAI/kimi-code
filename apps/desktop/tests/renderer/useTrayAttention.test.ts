@@ -11,7 +11,7 @@ import {
   type TrayAttentionCounts,
 } from '../../src/renderer/composables/useTrayAttention';
 import { initClientApi, resetClientApi } from '../../src/renderer/client/client';
-import { sessionsStore } from '../../src/renderer/client/stores';
+import { sessionsStore, sessionViewsStore } from '../../src/renderer/client/stores';
 import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
 import { showOnlyWorkspace } from '../../src/renderer/client/testing/workspaceViews';
 import { appSession } from '../../src/renderer/client/testing/worktreeFixtures';
@@ -351,6 +351,8 @@ describe('tray menu of the desktop app', () => {
 
   afterEach(() => {
     scope.stop();
+    sessionViewsStore().clearUnread('unread');
+    sessionViewsStore().clearUnread('side');
     sessionsStore().setSessions([]);
     showOnlyWorkspace(null);
     resetClientApi();
@@ -370,11 +372,11 @@ describe('tray menu of the desktop app', () => {
       appSession({ id: 'unread', title: 'Unread', workspaceId: 'ws' }),
       appSession({ id: 'side', title: 'Side question', workspaceId: 'ws', parentSessionId: 'read' }),
     ]);
+    sessionViewsStore().markUnread('unread');
+    sessionViewsStore().markUnread('side');
     const initialized = ref(false);
     const selectSession = vi.fn().mockRejectedValueOnce(new Error('deleted')).mockResolvedValue(undefined);
     scope.run(() => useTrayAttention({
-      sessions: computed(() => sessionsStore().sessions),
-      unreadBySession: computed(() => ({ unread: true, side: true })),
       initialized,
       selectSession,
     }));
@@ -403,7 +405,7 @@ describe('tray menu of the desktop app', () => {
     const setTrayAttention = vi.fn();
     vi.stubGlobal('window', { kimiDesktop: { setTrayAttention } });
     scope.run(() => useTrayAttention({
-      sessions: computed(() => []), unreadBySession: computed(() => ({})), initialized: ref(true), selectSession: vi.fn(),
+      initialized: ref(true), selectSession: vi.fn(),
     }));
     expect(setTrayAttention).not.toHaveBeenCalled();
   });

@@ -14,6 +14,7 @@ import {
   type FsGitRevisionResponse,
   type GitScopedDiffOptions,
   type GitStatusOptions,
+  type GitUnavailableReason,
   IGitService,
   READ_ONLY_GIT_ENV,
 } from './git';
@@ -77,7 +78,7 @@ export class GitService implements IGitService {
     if (scopeToCwd) statusArgs.push('--', '.');
     const porc = await this.runCommand('git', statusArgs, cwd);
     if (porc.exitCode !== 0) {
-      throw this.gitUnavailable(cwd, porc.stderr.trim() || `git status exit ${porc.exitCode}`);
+      throw await this.statusUnavailable(cwd, porc.stderr.trim() || `git status exit ${porc.exitCode}`);
     }
 
     let result: FsGitStatusResponse;
@@ -541,7 +542,7 @@ export class GitService implements IGitService {
     if (scopeToCwd !== true) return '';
     const prefix = await this.runCommand('git', ['rev-parse', '--show-prefix'], cwd);
     if (prefix.exitCode !== 0) {
-      throw this.gitUnavailable(cwd, prefix.stderr.trim() || `git rev-parse exit ${prefix.exitCode}`);
+      throw await this.statusUnavailable(cwd, prefix.stderr.trim() || `git rev-parse exit ${prefix.exitCode}`);
     }
     return prefix.stdout.replace(/\r?\n$/, '');
   }
@@ -794,10 +795,18 @@ export class GitService implements IGitService {
     }
   }
 
-  private gitUnavailable(cwd: string, detail: string): Error2 {
+  private gitUnavailable(cwd: string, detail: string, reason?: GitUnavailableReason): Error2 {
     return new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, `git unavailable at ${cwd}: ${detail}`, {
-      details: { cwd, detail },
+      details: { cwd, detail, ...(reason === undefined ? {} : { reason }) },
     });
+  }
+
+  private async statusUnavailable(cwd: string, detail: string): Promise<Error2> {
+    const resolved = normalize(await this.fs.realpath(cwd).catch(() => cwd));
+    const workTree = await findGitWorkTree(this.fs, resolved);
+    const inWorkTree =
+      workTree !== null && resolved !== workTree.dotGitPath && !resolved.startsWith(`${workTree.dotGitPath}/`);
+    return this.gitUnavailable(cwd, detail, inWorkTree ? 'git_failed' : 'not_a_repository');
   }
 }
 

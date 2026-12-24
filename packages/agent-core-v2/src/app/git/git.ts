@@ -146,6 +146,8 @@ export interface GitStatusOptions {
   includeStats?: boolean;
 }
 
+export type GitUnavailableReason = 'not_a_repository' | 'git_failed';
+
 export interface FsGitStatusResponse {
   branch: string;
   ahead: number;

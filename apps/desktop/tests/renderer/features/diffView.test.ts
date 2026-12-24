@@ -82,3 +82,60 @@ describe('DiffView mobile word wrap default', () => {
     expect(host.querySelector('.dv-lines-wrap .hl-code')?.classList.contains('wrap')).toBe(false);
   });
 });
+
+describe('DiffView without a git status', () => {
+  const git = { branch: 'main', ahead: 0, behind: 0 };
+
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  async function mountList(props: Record<string, unknown>) {
+    const reload = vi.fn();
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp(DiffView, { changes: [], gitInfo: null, ...props, onReload: reload });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await nextTick();
+    return { reload, text: host.textContent ?? '', button: [...host.querySelectorAll('button')].find((item) => item.textContent?.trim() === 'Retry') };
+  }
+
+  it.each([
+    { name: 'still reading', props: { reading: 'loading' }, shows: 'Reading git changes…' },
+    { name: 'the read failed', props: { reading: 'failed' }, shows: 'Couldn’t read git changes' },
+  ])('says so instead of claiming no changes when $name', async ({ props, shows }) => {
+    const { text } = await mountList(props);
+    expect(text).toContain(shows);
+    expect(text).not.toContain('No git changes');
+    expect(text).not.toContain('0 files');
+  });
+
+  it('reads again from the failed state', async () => {
+    const { reload, button } = await mountList({ reading: 'failed' });
+    button!.click();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the last list and offers a retry when a refresh failed', async () => {
+    const { reload, button, text } = await mountList({ reading: 'failed', gitInfo: git, changes: [{ path: 'src/a.ts', status: 'modified' }] });
+    expect(text).toContain('src/a.ts');
+    expect(text).toContain('Couldn’t refresh, showing the last result');
+    button!.click();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { name: 'a clean working tree', props: { reading: 'ready', gitInfo: git }, shows: 'Working tree clean, no changes' },
+    { name: 'a folder without git', props: { reading: 'unavailable' }, shows: 'No git changes' },
+  ])('still says there are no changes for $name', async ({ props, shows }) => {
+    const { text, button } = await mountList(props);
+    expect(text).toContain(shows);
+    expect(text).toContain('0 files');
+    expect(button).toBeUndefined();
+  });
+});

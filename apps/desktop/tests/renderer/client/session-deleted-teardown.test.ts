@@ -72,7 +72,7 @@ const initialSnapshot: AppSessionSnapshot = {
   pendingQuestions: [],
 };
 
-describe('useKimiWebClient — remote sessionDeleted teardown', () => {
+describe('Kimi client — remote sessionDeleted teardown', () => {
   it('cleans session state and lists after a sessionDeleted event', async () => {
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../../../src/renderer/client/client/api');
@@ -145,15 +145,15 @@ describe('useKimiWebClient — remote sessionDeleted teardown', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+      const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
       startKimiClient();
-      const client = useKimiWebClient();
-      await client.load();
+      const hooks = await import('../../../src/renderer/client/composables');
+      await hooks.useWorkspaceBoot().load();
       expect(handlers).toBeDefined();
 
-      await client.openSideChat();
-      expect(client.sideChatVisible.value).toBe(true);
-      expect(client.auxiliaryConversations.getEntry(sessionId, 'agent-btw-1')).toBeDefined();
+      await hooks.useSideChat().openSideChat();
+      expect(hooks.useSideChat().sideChatVisible.value).toBe(true);
+      expect(hooks.useConversations().auxiliaryConversations.getEntry(sessionId, 'agent-btw-1')).toBeDefined();
       handlers!.onConversation?.(sessionId, 'agent-btw-1', {
         type: 'turns',
         turns: [{
@@ -181,7 +181,7 @@ describe('useKimiWebClient — remote sessionDeleted teardown', () => {
         }],
         has_more: false,
       });
-      await vi.waitFor(() => expect(client.sideChatTurns.value).toHaveLength(1));
+      await vi.waitFor(() => expect(hooks.useSideChat().sideChatTurns.value).toHaveLength(1));
 
       const { sessionListStore } = await import('../../../src/renderer/client/stores/sessionList');
       const { approvalsStore } = await import('../../../src/renderer/client/stores/approvals');
@@ -236,12 +236,12 @@ describe('useKimiWebClient — remote sessionDeleted teardown', () => {
       sessionRuntimeStore().noteLastTurnReasonChange(survivorId);
 
       sessionListStore().doneSessions = [{ ...session, archived: true }];
-      client.sessionAdminItems.value.push(listedOf(session));
-      client.sessionAdminSelectedIds.value.add(sessionId);
+      hooks.useSessionAdmin().state.items.push(listedOf(session));
+      hooks.useSessionAdmin().state.selectedIds.add(sessionId);
       handlers!.onEvent({ type: 'sessionDeleted', sessionId }, { sessionId });
       expect(sessionListStore().doneSessions).toEqual([]);
-      expect(client.sessionAdminItems.value).toEqual([]);
-      expect(client.sessionAdminSelectedIds.value.has(sessionId)).toBe(false);
+      expect(hooks.useSessionAdmin().state.items).toEqual([]);
+      expect(hooks.useSessionAdmin().state.selectedIds.has(sessionId)).toBe(false);
 
       expect(approvalsStore().approvalsBySession[sessionId]).toBeUndefined();
       expect(approvalsStore().questionsBySession[sessionId]).toBeUndefined();
@@ -262,11 +262,11 @@ describe('useKimiWebClient — remote sessionDeleted teardown', () => {
       expect(sessionRuntimeStore().peekRuntime(survivorId)).toBeDefined();
       expect(sessionRuntimeStore().lastTurnReasonChangeBySession[survivorId]).toBe(1);
 
-      expect(client.sessions.value.some((s) => s.id === sessionId)).toBe(false);
+      expect(hooks.useSessionViews().sessions.value.some((s) => s.id === sessionId)).toBe(false);
       expect(unsubscribeConversationMock).toHaveBeenCalledWith(sessionId, ['agent-btw-1']);
-      expect(client.sideChatVisible.value).toBe(false);
-      expect(client.sideChatTurns.value).toEqual([]);
-      expect(client.auxiliaryConversations.getEntry(sessionId, 'agent-btw-1')).toBeUndefined();
+      expect(hooks.useSideChat().sideChatVisible.value).toBe(false);
+      expect(hooks.useSideChat().sideChatTurns.value).toEqual([]);
+      expect(hooks.useConversations().auxiliaryConversations.getEntry(sessionId, 'agent-btw-1')).toBeUndefined();
     } finally {
       connection.close();
     }

@@ -1333,7 +1333,7 @@ describe('autoReview cloud config', () => {
       const auth = { getRegion: () => 'global', getRegionAsync, getCachedAccessToken } as unknown as IOAuthService;
       const client = () => new ClientConfigClient({
         region: () => 'global',
-        baseUrlOverride: () => services.baseUrl,
+        baseUrlFor: () => services.baseUrl,
         cacheDir: () => undefined,
       });
 

@@ -222,20 +222,27 @@ describe('usePinnedOrdering — facade lifecycle integration', () => {
     const { setKimiClientDeps: setFreshKimiClientDeps } = await import('../../../src/renderer/client/client/deps');
     initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
     setFreshKimiClientDeps({ t: (key) => key });
-    const { startKimiClient, useKimiWebClient, connectEventsIfNeeded } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
     const { loadPinnedOrder: loadFreshPinnedOrder, loadPinnedWorkspaces: loadFreshPinnedWorkspaces } = await import('../../../src/renderer/core/lib');
     const { usePinnedOrdering: useFreshPinnedOrdering } = await import('../../../src/renderer/client/composables/usePinnedOrdering');
     const { sessionsStore: freshSessionsStore } = await import('../../../src/renderer/client/stores/sessions');
     const { workspacesStore: freshWorkspacesStore } = await import('../../../src/renderer/client/stores/workspaces');
     const { pinnedOrderStore: freshPinnedOrderStore } = await import('../../../src/renderer/client/stores/pinnedOrder');
+    const { useWorkspaceLifecycle } = await import('../../../src/renderer/client/composables/useWorkspaceLifecycle');
+    const { useKimiConnection } = await import('../../../src/renderer/client/composables/useKimiConnection');
+    const { sessionListStore } = await import('../../../src/renderer/client/stores/sessionList');
+    const { deleteWorkspace } = useWorkspaceLifecycle();
+    const { connectEventsIfNeeded } = useKimiConnection();
+    const { archiveSession } = sessionListStore();
     const { pinSession, pinWorkspace } = useFreshPinnedOrdering();
     freshSessionsStore().setPinnedSessionIds([]);
     freshWorkspacesStore().setPinnedWorkspaceIds([]);
     freshPinnedOrderStore().commitOrder([]);
     return {
-      client: useKimiWebClient(),
+      archiveSession,
       connectEventsIfNeeded,
+      deleteWorkspace,
       loadPinnedOrder: loadFreshPinnedOrder,
       loadPinnedWorkspaces: loadFreshPinnedWorkspaces,
       pinSession,
@@ -247,12 +254,12 @@ describe('usePinnedOrdering — facade lifecycle integration', () => {
   }
 
   it('unpins an archived session through forgetSession', async () => {
-    const { client, pinSession, sessions, order, loadPinnedOrder: loadFreshOrder } = await freshFacade();
+    const { archiveSession, pinSession, sessions, order, loadPinnedOrder: loadFreshOrder } = await freshFacade();
     sessions.setSessions([makeSession('s1'), makeSession('s2')]);
     pinSession('s1');
     pinSession('s2');
 
-    await client.archiveSession('s1');
+    await archiveSession('s1');
 
     expect(sessions.pinnedSessionIds).toEqual(['s2']);
     expect(order.pinnedOrder).toEqual(['session:s2']);
@@ -264,12 +271,12 @@ describe('usePinnedOrdering — facade lifecycle integration', () => {
     (clientApiMock.deleteWorkspace as ReturnType<typeof vi.fn>).mockReturnValue(
       new Promise<void>((resolve) => { resolveDelete = resolve; }),
     );
-    const { client, pinWorkspace, workspaces, order, loadPinnedOrder: loadFreshOrder, loadPinnedWorkspaces: loadFreshWorkspaces } = await freshFacade();
+    const { deleteWorkspace, pinWorkspace, workspaces, order, loadPinnedOrder: loadFreshOrder, loadPinnedWorkspaces: loadFreshWorkspaces } = await freshFacade();
     workspaces.workspaces = [makeWorkspace('w1'), makeWorkspace('w2')];
     pinWorkspace('w1');
     pinWorkspace('w2');
 
-    const pending = client.deleteWorkspace('w1');
+    const pending = deleteWorkspace('w1');
     expect(workspaces.pinnedWorkspaceIds).toEqual(['w2']);
     expect(order.pinnedOrder).toEqual(['ws:w2']);
     expect(loadFreshWorkspaces()).toEqual(['w2']);
@@ -286,12 +293,12 @@ describe('usePinnedOrdering — facade lifecycle integration', () => {
     (clientApiMock.deleteWorkspace as ReturnType<typeof vi.fn>).mockReturnValue(
       new Promise<void>((resolve) => { resolveDelete = resolve; }),
     );
-    const { client, pinWorkspace, workspaces, order, loadPinnedOrder: loadFreshOrder, loadPinnedWorkspaces: loadFreshWorkspaces } = await freshFacade();
+    const { deleteWorkspace, pinWorkspace, workspaces, order, loadPinnedOrder: loadFreshOrder, loadPinnedWorkspaces: loadFreshWorkspaces } = await freshFacade();
     workspaces.workspaces = [makeWorkspace('w1'), makeWorkspace('w2')];
     pinWorkspace('w1');
     pinWorkspace('w2');
 
-    const pending = client.deleteWorkspace('w1');
+    const pending = deleteWorkspace('w1');
     pinWorkspace('w1');
     expect(order.pinnedOrder).toEqual(['ws:w2', 'ws:w1']);
 

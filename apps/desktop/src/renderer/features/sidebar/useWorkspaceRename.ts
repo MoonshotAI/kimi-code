@@ -1,5 +1,5 @@
 import { nextTick, ref } from 'vue';
-import { useKimiWebClient } from '../../client/client';
+import { useWorkspaceActions } from '../../client/composables';
 
 const renamingId = ref<string | null>(null);
 const renameValue = ref('');
@@ -7,6 +7,8 @@ const renameOriginal = ref('');
 const renameInputRef = ref<HTMLInputElement | null>(null);
 
 export function useWorkspaceRename() {
+  const { renameWorkspace } = useWorkspaceActions();
+
   function startRenameWorkspace(id: string, name: string): void {
     renamingId.value = id;
     renameOriginal.value = name;
@@ -18,7 +20,7 @@ export function useWorkspaceRename() {
     const id = renamingId.value;
     const name = renameValue.value.trim();
     if (id && name && name !== renameOriginal.value) {
-      void useKimiWebClient().renameWorkspace(id, name);
+      void renameWorkspace(id, name);
     }
     renamingId.value = null;
   }
