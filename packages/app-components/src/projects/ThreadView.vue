@@ -11,7 +11,7 @@ import { useI18n } from 'vue-i18n';
 import type { AppProjectRole, AppProjectWorktree, QuestionResponse, ThinkingLevel, AppProjectThread } from '@moonshot-ai/app-core/api';
 import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
 import type { ChatTurn, OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
-import { OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
+import { OpenThreadLinkKey, RevealScrollKey } from '@moonshot-ai/app-core/contracts';
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import type { PromptAttachment } from '@moonshot-ai/app-client/client';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
@@ -150,6 +150,7 @@ const panelScroll = usePanelScroll({
 const scrollRef = panelScroll.scroller;
 const dockRef = panelScroll.dock;
 const showJump = panelScroll.showJump;
+provide(RevealScrollKey, panelScroll);
 
 async function reveal(messageId: string | undefined): Promise<boolean> {
   if (messageId === undefined) return true;
@@ -157,13 +158,18 @@ async function reveal(messageId: string | undefined): Promise<boolean> {
   return (await chatRef.value?.revealMessage(messageId)) === true;
 }
 
-let revealing: string | undefined;
+let request: { messageId: string; scrolls: number; busy: boolean } | undefined;
 watch(() => [props.highlightMessageId, turns.value] as const, async ([messageId]) => {
-  if (messageId === undefined || revealing === messageId) return;
-  revealing = messageId;
-  const found = await reveal(messageId);
-  revealing = undefined;
-  if (found) emit('revealed');
+  if (messageId !== request?.messageId) {
+    request = messageId === undefined ? undefined : { messageId, scrolls: panelScroll.userScrolls(), busy: false };
+  }
+  const current = request;
+  if (current === undefined || current.busy) return;
+  const movedOn = (): boolean => panelScroll.userScrolls() !== current.scrolls;
+  current.busy = true;
+  const found = !movedOn() && (await reveal(current.messageId));
+  current.busy = false;
+  if (current === request && (found || movedOn())) emit('revealed');
 }, { immediate: true, flush: 'post' });
 
 const { armed: escArmed, press: pressEsc, reset: resetEsc } = useEscInterrupt({

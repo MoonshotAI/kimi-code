@@ -11,6 +11,7 @@ export interface PanelApi {
     turnId: string;
     daemonTurnId?: number;
     sessionId?: string;
+    agentId?: string;
     cwd?: string;
     change: TurnFileChange;
   }) => void;

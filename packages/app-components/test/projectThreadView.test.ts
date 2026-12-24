@@ -45,8 +45,8 @@ vi.mock('../src/composer/Composer.vue', async () => {
 import type { AppProjectThread } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { useProjectPane } from '@moonshot-ai/app-client/composables';
-import { approvalsStore, projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
-import { atlasProjectFixture, createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { approvalsStore, projectsStore, projectWorktreesStore, sessionsStore } from '@moonshot-ai/app-client/stores';
+import { atlasProjectFixture, createFakeKimiWebApi, projectWorktreeFixture } from '@moonshot-ai/app-client/testing';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import ProjectChatNotices from '../src/projects/ProjectChatNotices.vue';
 import ProjectThreadsPane from '../src/projects/ProjectThreadsPane.vue';
@@ -249,6 +249,22 @@ describe('threads pane', () => {
     expect(host.querySelector<HTMLInputElement>('.thread-find input')!.value).toBe('checkout');
   });
 
+  it('counts the files left in the worktree of a finished thread', async () => {
+    const store = projectWorktreesStore();
+    const inspect = vi.spyOn(store, 'inspect').mockImplementation(async (_id, ids) => ids.map((worktreeId) => ({
+      worktreeId, checked: true, uncommittedFiles: ['a.md', 'b.md'], unmergedCommits: 0, mergeInProgress: false, submoduleWork: false, inUse: false,
+    })));
+    const thread = fixture.threads.find((item) => item.workspace?.kind === 'worktree')!;
+    const worktreeId = thread.workspace?.kind === 'worktree' ? thread.workspace.worktreeId : '';
+    projectsStore().setSessionThreads(sessionId, [{ ...thread, status: 'idle' }]);
+    store.inventoryById = { [fixture.detail.id]: { ...fixture.worktrees, items: [projectWorktreeFixture({ id: worktreeId, state: 'kept', keptReason: 'uncommitted' })] } };
+    const { host } = mount(ProjectThreadsPane, { sessionId, projectId: fixture.detail.id });
+    expect(words(host.querySelector('.thread-row'))).toContain('Files left');
+    await vi.waitFor(() => expect(words(host.querySelector('.thread-row'))).toContain('2 files left'));
+    expect(inspect).toHaveBeenCalledExactlyOnceWith(fixture.detail.id, [worktreeId]);
+    store.inventoryById = {};
+  });
+
   it('starts an empty thread and puts the cursor in its composer', async () => {
     const { host } = mount(ProjectThreadsPane, { sessionId, projectId: fixture.detail.id });
     byLabel(host, 'New thread').click();
@@ -309,5 +325,40 @@ describe('notices in the project chat', () => {
     await nextTick();
     expect(run).toHaveBeenCalledWith(sessionId, undefined);
     expect(free).toHaveBeenCalledOnce();
+  });
+});
+
+describe('opening a thread at a message', () => {
+  const [brief, ...rest] = threadTurns();
+
+  function openAt(messageId: string) {
+    const revealed = vi.fn();
+    const { host, live } = mount(ThreadView, {
+      sessionId, thread: threadOf('tests'), expanded: false, turns: [brief!], running: false, roles: [], highlightMessageId: messageId, onRevealed: revealed,
+    });
+    const settle = async (): Promise<void> => { for (let i = 0; i < 8; i++) await nextTick(); };
+    const arrive = async (): Promise<void> => {
+      live.value = { ...live.value, turns: [brief!, ...rest] };
+      await settle();
+    };
+    return { host, revealed, settle, arrive };
+  }
+
+  it('waits for the message', async () => {
+    const { host, revealed, settle, arrive } = openAt('m4');
+    await settle();
+    expect(revealed).not.toHaveBeenCalled();
+    await arrive();
+    expect(revealed).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[data-message-id="m4"]')!.className).toContain('is-marked');
+  });
+
+  it('gives up once the user scrolls', async () => {
+    const { host, revealed, settle, arrive } = openAt('m4');
+    await settle();
+    host.querySelector('.thread-view-scroll')!.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 }));
+    await arrive();
+    expect(revealed).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('.is-marked')).toBeNull();
   });
 });

@@ -26,6 +26,7 @@ import { entryRoot, inferMimeType, listFolder, resolveInEntry, withDiskState } f
 import { normalizeKimiProjectMeta, patchKimiProjectMeta } from './projectMeta';
 import { canonicalPath, isInsideDir, isSameOrInsidePath } from './projectPaths';
 import {
+  compareRoles,
   defaultRoleFiles,
   diffRole,
   findRole,
@@ -1279,7 +1280,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       const parsed = await this.parseRoleFile(fullPath);
       if (parsed !== undefined) roles.push(parsed);
     }
-    roles.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    roles.sort(compareRoles);
     return roles;
   }
 

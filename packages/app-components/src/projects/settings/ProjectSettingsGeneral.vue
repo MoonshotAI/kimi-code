@@ -8,6 +8,7 @@ import IconColorButton from '../IconColorButton.vue';
 import DraftFoot from './DraftFoot.vue';
 import FolderRow from './FolderRow.vue';
 import ModelChoice from './ModelChoice.vue';
+import ProjectIcon from './ProjectIcon.vue';
 import SettingsRow from './SettingsRow.vue';
 import SettingsSection from './SettingsSection.vue';
 import { useProjectSettings } from './context';
@@ -112,7 +113,7 @@ function setArchived(archived: boolean): Promise<void> {
           :color="project.color ?? 'grey'"
           @update:icon="setIcon"
           @update:color="patch({ color: $event })"
-        />
+        ><ProjectIcon :icon="project.icon" :color="project.color" :size="18" /></IconColorButton>
         <span class="name">
           <Input
             size="sm"

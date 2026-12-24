@@ -1,11 +1,11 @@
-import { ref } from 'vue';
+import { ref, toValue, type MaybeRefOrGetter } from 'vue';
 import type { AppWorktreeLossCheck } from '@moonshot-ai/app-core/api';
 import { projectWorktreesStore } from '@moonshot-ai/app-client/stores';
 import { sameLoss } from './worktreeView';
 
 const BATCH = 256;
 
-export function useLossChecks(projectId: string) {
+export function useLossChecks(projectId: MaybeRefOrGetter<string>) {
   const checks = ref<Record<string, AppWorktreeLossCheck>>({});
   const loading = ref(false);
   const failure = ref<unknown>(null);
@@ -14,7 +14,7 @@ export function useLossChecks(projectId: string) {
   async function inspect(ids: readonly string[]): Promise<Record<string, AppWorktreeLossCheck>> {
     const found: Record<string, AppWorktreeLossCheck> = {};
     for (let start = 0; start < ids.length; start += BATCH) {
-      const batch = await projectWorktreesStore().inspect(projectId, ids.slice(start, start + BATCH));
+      const batch = await projectWorktreesStore().inspect(toValue(projectId), ids.slice(start, start + BATCH));
       for (const check of batch) found[check.worktreeId] = check;
     }
     return found;

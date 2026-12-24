@@ -1022,6 +1022,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     turnId: string;
     daemonTurnId?: number;
     sessionId?: string;
+    agentId?: string;
     cwd?: string;
     change: TurnFileChange;
   }): void {
@@ -1031,6 +1032,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
       turnId: target.turnId,
       daemonTurnId: target.daemonTurnId,
       sessionId,
+      ...(target.agentId === undefined ? {} : { agentId: target.agentId }),
       cwd: target.cwd,
       change: target.change,
     };

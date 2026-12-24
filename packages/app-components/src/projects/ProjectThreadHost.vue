@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, ref, watch } from 'vue';
+import { computed, inject, nextTick, provide, ref, watch } from 'vue';
 import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 import { OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
+import { sessionObservationOptions, turnFileChangesFetcher } from '@moonshot-ai/app-client/client';
+import { FetchTurnFileChangesKey } from '@moonshot-ai/app-client/contracts';
+import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { useProjectPane } from '@moonshot-ai/app-client/composables';
 import { projectsStore, projectWorktreesStore } from '@moonshot-ai/app-client/stores';
 import ThreadView from './ThreadView.vue';
@@ -18,6 +21,16 @@ const store = projectsStore();
 const pane = useProjectPane(computed(() => props.sessionId));
 const conversation = useThreadConversation(() => props.sessionId, () => props.threadId);
 const resolveThreadLink = inject(OpenThreadLinkKey, undefined);
+provide(FetchTurnFileChangesKey, turnFileChangesFetcher(
+  () => props.sessionId,
+  () => sessionObservationOptions(props.sessionId),
+  () => props.threadId,
+));
+const panelApi = inject(panelApiKey, undefined);
+provide(panelApiKey, panelApi && {
+  ...panelApi,
+  openTurnDiff: (payload) => panelApi.openTurnDiff({ ...payload, sessionId: props.sessionId, agentId: props.threadId }),
+});
 const viewRef = ref<InstanceType<typeof ThreadView>>();
 
 const thread = computed(() => store.threadsFor(props.sessionId).find((item) => item.id === props.threadId));

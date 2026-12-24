@@ -182,6 +182,7 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         change: payload.change,
         daemonTurnId: payload.daemonTurnId,
         sessionId: payload.sessionId,
+        agentId: payload.agentId,
         cwd: payload.cwd ?? client.status.value.cwd,
         onOpenFile: (path: string) => panel.openFilePreview({ path }),
       };

@@ -158,7 +158,6 @@ export default {
     emptyNote: '空',
     title: '记忆',
     add: '添加笔记',
-    empty: '还没有内容。线程会把学到的东西记在这里。',
     newTitle: '新建笔记',
     name: '名称',
     namePlaceholder: 'deploy-notes.md',

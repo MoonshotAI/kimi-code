@@ -288,6 +288,18 @@ function onDrop(event: DragEvent): void {
   emit('dropItems', event);
 }
 
+const DRAG_END_EVENTS = ['dragend', 'pointermove'] as const;
+function endDrag(): void {
+  dragDepth.value = 0;
+}
+watch(dropping, (now, _before, onCleanup) => {
+  if (!now) return;
+  for (const type of DRAG_END_EVENTS) document.addEventListener(type, endDrag, true);
+  onCleanup(() => {
+    for (const type of DRAG_END_EVENTS) document.removeEventListener(type, endDrag, true);
+  });
+});
+
 function onSearchEscape(event: KeyboardEvent): void {
   if (query.value === '') return;
   event.stopPropagation();

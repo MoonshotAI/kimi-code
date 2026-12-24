@@ -14,7 +14,10 @@ import { isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IEventBus } from '#/app/event/eventBus';
 import { IBlobStore } from '#/persistence/interface/blobStore';
+import { PROJECT_THREAD_LABEL_KEY, PROJECT_THREAD_LABEL_VALUE } from '#/features/project/projectTypes';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { subagentParentAgentId } from '#/session/agentLifecycle/subagentMetadata';
+import type { AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
@@ -50,6 +53,10 @@ import { touchFileHistorySession } from './fileHistoryRetention';
 export const FILE_HISTORY_MAX_FILE_BYTES = 4 * 1024 * 1024;
 export { FILE_HISTORY_BLOB_PREFIX } from './fileHistory';
 
+function recordsOwnTurns(agentId: string, meta: AgentMeta | undefined): boolean {
+  return agentId === MAIN_AGENT_ID || meta?.labels?.[PROJECT_THREAD_LABEL_KEY] === PROJECT_THREAD_LABEL_VALUE;
+}
+
 export class AgentFileHistoryService extends Service implements IAgentFileHistoryService {
   declare readonly _serviceBrand: undefined;
 
@@ -75,7 +82,7 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
   ) {
     super();
     this.agentState.contributeState(fileHistoryKey);
-    if (this.agentCtx.agentId !== MAIN_AGENT_ID) {
+    if (!recordsOwnTurns(this.agentCtx.agentId, this.agentCtx.meta)) {
       this._register(toolExecutor.registerHook({
         beforeExecute: (context) => this.captureSubagentBeforeExecute(context),
       }));
@@ -268,9 +275,21 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
   private captureSubagentBeforeExecute(context: AgentToolDecisionContext): Promise<void> | undefined {
     const path = editTargetPath(toolExecutionMetadata(context.prepared, context.call.name)?.display);
     if (path === undefined) return undefined;
-    const main = this.agentLifecycle.handleOf(MAIN_AGENT_ID);
-    if (main === undefined) return undefined;
-    return main.accessor.get(IAgentFileHistoryService).captureForActiveTurn(path);
+    const recorder = this.agentLifecycle.handleOf(this.recorderId());
+    if (recorder === undefined) return undefined;
+    return recorder.accessor.get(IAgentFileHistoryService).captureForActiveTurn(path);
+  }
+
+  private recorderId(): string {
+    const seen = new Set<string>();
+    let meta = this.agentCtx.meta;
+    for (;;) {
+      const parentId = subagentParentAgentId(meta);
+      if (parentId === undefined || seen.has(parentId)) return MAIN_AGENT_ID;
+      seen.add(parentId);
+      meta = this.agentLifecycle.handleOf(parentId)?.accessor.get(IAgentScopeContext).meta;
+      if (recordsOwnTurns(parentId, meta)) return parentId;
+    }
   }
 
   captureForActiveTurn(path: string): Promise<void> {

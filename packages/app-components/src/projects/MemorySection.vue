@@ -41,7 +41,6 @@ const rows = computed(() =>
       </button>
       <span class="dt-meta">{{ row.meta }}</span>
     </div>
-    <p v-if="entries.every((entry) => entry.size === 0)" class="dt-empty">{{ t('projectDetails.memory.empty') }}</p>
   </section>
 </template>
 

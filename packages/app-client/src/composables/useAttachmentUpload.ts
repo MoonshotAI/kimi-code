@@ -52,6 +52,17 @@ type PersistedAttachmentDraft = Pick<PromptAttachment, 'fileId' | 'kind' | 'name
   seq?: number;
 };
 
+const DRAG_END_EVENTS = ['drop', 'dragend', 'pointermove'] as const;
+
+const acceptedDrags = new WeakSet<Event>();
+
+function acceptDrag(event: DragEvent): boolean {
+  const claimed = event.defaultPrevented && !acceptedDrags.has(event);
+  event.preventDefault();
+  acceptedDrags.add(event);
+  return !claimed;
+}
+
 const dragOverResetters = new Set<() => void>();
 
 function resetAllDragOver(): void {
@@ -279,20 +290,23 @@ export function useAttachmentUpload(deps: AttachmentUploadDeps) {
 
   function handleWindowDragEnter(e: DragEvent): void {
     if (dropSurfaceHidden() || !uploadImage() || !windowDragHasFiles(e)) return;
-    e.preventDefault();
     windowDragDepth += 1;
-    isDragOver.value = true;
+    isDragOver.value = acceptDrag(e);
   }
 
   function handleWindowDragOver(e: DragEvent): void {
     if (dropSurfaceHidden() || !uploadImage() || !windowDragHasFiles(e)) return;
-    e.preventDefault();
+    if (!acceptDrag(e)) isDragOver.value = false;
   }
 
   function handleWindowDragLeave(e: DragEvent): void {
     if (!uploadImage() || !windowDragHasFiles(e)) return;
     windowDragDepth = Math.max(0, windowDragDepth - 1);
     if (windowDragDepth === 0) isDragOver.value = false;
+  }
+
+  function handleWindowDragEnd(): void {
+    if (windowDragDepth > 0 || isDragOver.value) resetAllDragOver();
   }
 
   function handleWindowDrop(e: DragEvent): void {
@@ -325,6 +339,7 @@ export function useAttachmentUpload(deps: AttachmentUploadDeps) {
     document.addEventListener('dragover', handleWindowDragOver);
     document.addEventListener('dragleave', handleWindowDragLeave);
     document.addEventListener('drop', handleWindowDrop);
+    for (const type of DRAG_END_EVENTS) document.addEventListener(type, handleWindowDragEnd, true);
   });
 
   onUnmounted(() => {
@@ -335,6 +350,7 @@ export function useAttachmentUpload(deps: AttachmentUploadDeps) {
     document.removeEventListener('dragover', handleWindowDragOver);
     document.removeEventListener('dragleave', handleWindowDragLeave);
     document.removeEventListener('drop', handleWindowDrop);
+    for (const type of DRAG_END_EVENTS) document.removeEventListener(type, handleWindowDragEnd, true);
   });
 
   return {
