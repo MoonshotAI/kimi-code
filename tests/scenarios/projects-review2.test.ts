@@ -50,7 +50,7 @@ describe('Projects, second review', () => {
     }
   });
 
-  test.for(['main', 'thread'])('a prompt sent again with the same id after a restart does not run twice (%s)', { fails: true, timeout: 90_000 }, async (where, { model }) => {
+  test.for(['main', 'thread'])('a prompt sent again with the same id after a restart does not run twice (%s)', { timeout: 90_000 }, async (where, { model }) => {
     const home = await createTestHome('projects-review2');
     await model.listen();
     await writeKimiConfig(home.dataDir, fakeModelConfig(model));
