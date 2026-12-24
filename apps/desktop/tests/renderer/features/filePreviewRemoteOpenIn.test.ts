@@ -50,7 +50,7 @@ let app: App | null = null;
 let root: HTMLDivElement;
 let localService: OpenInService & { open: ReturnType<typeof vi.fn> };
 let bridge: {
-  listOpenInApps: ReturnType<typeof vi.fn>;
+  listOpenInApps: ReturnType<typeof vi.fn<(filePath?: string) => Promise<{ id: string; label: string }[]>>>;
   openInApp: ReturnType<typeof vi.fn>;
   openRemoteInApp: ReturnType<typeof vi.fn>;
 };
@@ -159,8 +159,10 @@ describe('FilePreview Open in for SSH workspaces', () => {
   });
 
   it('hides Open in for PDFs, non-POSIX paths and when no whitelisted editor is installed', async () => {
-    bridge.listOpenInApps.mockImplementation(async (filePath?: string) =>
-      filePath?.endsWith('.pdf') ? [{ id: 'preview', label: 'Preview' }] : [{ id: 'vscode', label: 'VS Code' }],
+    bridge.listOpenInApps.mockImplementation((filePath?: string) =>
+      Promise.resolve(
+        filePath?.endsWith('.pdf') ? [{ id: 'preview', label: 'Preview' }] : [{ id: 'vscode', label: 'VS Code' }],
+      ),
     );
     const displayPath = ref('/srv/docs/manual.pdf');
     await mountPreview({ file: null, displayPath });
