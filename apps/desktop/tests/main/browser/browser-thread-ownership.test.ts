@@ -175,23 +175,19 @@ describe('a browser call while the user is in control', () => {
     expect(text(result)).toContain('not carried out');
   });
 
-  for (const early of [false, true]) {
-    it(`reports an operation cut off by the takeover, with Hand back ${early ? 'before' : 'after'} it fails`, async () => {
-      browserControlOwnership.reset();
-      browserControlOwnership.sync(everyone);
-      const refused = { content: [{ type: 'text' as const, text: browserUserTakeoverError().message }], isError: true, takenOver: true };
-      const call = runHeldBrowserTool(request('page.visual.click'), async () => {
-        browserControlOwnership.takeOver('page-t1');
-        if (early) browserControlOwnership.handBack('page-t1');
-        return refused;
-      });
-      if (!early) {
-        await vi.waitFor(() => expect(browserControlOwnership.isHeld('page-t1')).toBe(true));
-        browserControlOwnership.handBack('page-t1');
-      }
-      expect(text(await call)).toContain('may have been carried out');
+  it.each([['after', false], ['before', true]])('reports an operation cut off by the takeover, with Hand back %s it fails', async (_when, early) => {
+    browserControlOwnership.reset();
+    browserControlOwnership.sync(everyone);
+    const refused = { content: [{ type: 'text' as const, text: browserUserTakeoverError().message }], isError: true, takenOver: true };
+    const call = runHeldBrowserTool(request('page.visual.click'), async () => {
+      browserControlOwnership.takeOver('page-t1');
+      if (early) browserControlOwnership.handBack('page-t1');
+      return refused;
     });
-  }
+    await vi.waitFor(() => expect(browserControlOwnership.isHeld('page-t1')).toBe(!early));
+    browserControlOwnership.handBack('page-t1');
+    expect(text(await call)).toContain('may have been carried out');
+  });
 
   it('tells the thread to stop when the user closed the page', async () => {
     hold();

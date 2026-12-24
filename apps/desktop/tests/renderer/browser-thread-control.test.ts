@@ -265,7 +265,7 @@ describe('several agents of one project use the browser', () => {
     await ui.endTurn('t1', 1);
     await ui.startTurn('t1', 2);
     await ui.create('t1');
-    expect(ui.controlled().sort()).toEqual(['t1', 't2']);
+    expect(ui.controlled().toSorted()).toEqual(['t1', 't2']);
   });
 
   it('shows what the thread is doing and opens the thread from its name', async () => {
