@@ -80,10 +80,11 @@ watch(
       return;
     }
     loading.value = true;
+    const owner = agentId === undefined ? [sessionId] as const : [sessionId, agentId] as const;
     try {
       const [start, end] = await Promise.all([
-        fetchTurnFileContent(turnId, change.path, 'start', sessionId, agentId),
-        fetchTurnFileContent(turnId, change.path, 'end', sessionId, agentId),
+        fetchTurnFileContent(turnId, change.path, 'start', ...owner),
+        fetchTurnFileContent(turnId, change.path, 'end', ...owner),
       ]);
       if (!active) return;
       if (start === undefined || end === undefined) {
