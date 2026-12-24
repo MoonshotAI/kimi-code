@@ -493,6 +493,21 @@ describe('usage', () => {
     expect(document.querySelector('[data-row="coordinator"]')).not.toBeNull();
   });
 
+  it('names a role that was deleted since', async () => {
+    const usage = { input: 5, output: 5, cacheRead: 0, cacheCreation: 0, turns: 1, updatedAt: '2026-12-24T00:00:00.000Z' };
+    spy('getProjectUsage', async () => ({
+      threadsDone: 1, filesMade: 0, total: usage, coordinator: usage,
+      threads: [{ sessionId: 's', threadId: 't', title: 'Old', role: 'copy-editor-2', roleName: 'Copy editor', status: 'done' as const, usage }],
+      roles: [{ role: 'copy-editor-2', roleName: 'Copy editor', threads: 1, usage }],
+    }));
+    start();
+    await open({ tab: 'usage' });
+    expect(textOf(field('[data-row="s:t"]'))).toContain('Copy editor');
+    screen.getByRole('tab', { name: msg('projectSettings.usage.byRole') }).click();
+    await settle();
+    expect(textOf(field('[data-row="role:copy-editor-2"]'))).toContain('Copy editor');
+  });
+
   it('says so when nothing was used yet', async () => {
     const zero = { input: 0, output: 0, cacheRead: 0, cacheCreation: 0, turns: 0, updatedAt: '2026-12-24T00:00:00.000Z' };
     spy('getProjectUsage', async () => ({ threadsDone: 0, filesMade: 0, total: zero, coordinator: zero, threads: [], roles: [] }));

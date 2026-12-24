@@ -762,7 +762,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       'provider-model catalog auto-refresh failed to start',
     );
   });
-  void core.accessor.get(IProjectLimitResumeService).start().catch((error) => {
+  void core.accessor.get(IProjectLimitResumeService).start().catch((error: unknown) => {
     logger.warn(
       { err: error instanceof Error ? error.message : String(error) },
       'threads that wait for a usage limit will only go on when their project is opened',
