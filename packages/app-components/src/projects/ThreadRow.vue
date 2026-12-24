@@ -89,7 +89,7 @@ const name = computed(() =>
       <span v-else-if="sharedCount > 1" class="thread-row-side is-still" :title="sharedLabel"><Icon name="folder" size="sm" /></span>
       <span v-else />
     </template>
-    <span v-if="note" class="thread-row-role" :class="{ 'is-warning': note.tone === 'warning' }" :title="note.text" aria-hidden="true"><span>{{ note.text }}</span></span>
+    <span v-if="note" class="thread-row-role is-note" :class="{ 'is-warning': note.tone === 'warning' }" :title="note.text" aria-hidden="true"><span>{{ note.text }}</span></span>
     <span v-else class="thread-row-role" aria-hidden="true">
       <RoleIcon v-if="role" :icon="role.icon" :color="role.color" />
       <MatchText v-if="roleName" :text="roleName" :query="query" />
@@ -105,7 +105,7 @@ const name = computed(() =>
         aria-haspopup="menu"
         :tabindex="focusable ? 0 : -1"
         @click="emit('menu', $event)"
-      ><Icon name="more" size="sm" /></button>
+      ><Icon name="dots-horizontal" size="sm" /></button>
     </span>
   </div>
 </template>
@@ -169,6 +169,7 @@ button.thread-row-side:hover, .is-menu-open .thread-row-more { background: var(-
   min-width: 0;
   color: var(--color-text-muted);
 }
+.thread-row-role.is-note { margin-left: -8px; }
 .thread-row-role.is-warning { color: var(--color-warning); }
 .thread-row-role > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-row-end { display: flex; align-items: center; justify-content: flex-end; }

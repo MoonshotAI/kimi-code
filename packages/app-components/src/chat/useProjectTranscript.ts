@@ -148,7 +148,8 @@ export function useProjectTranscript(options: {
     if (top !== 'line' && bottom !== 'line') return undefined;
     if (top === 'line' && bottom === 'line') return { paddingTop: '2px' };
     if (top === 'line' && previous.role === 'user') return { paddingTop: '12px' };
-    return { paddingTop: turn.role === 'user' ? '18px' : '14px' };
+    if (turn.role === 'user') return { paddingTop: '18px' };
+    return { paddingTop: turn.role === 'assistant' && top === 'text' ? '4px' : '14px' };
   }
 
   function resolve(reference: string): { turnId: string; messageId: string } | undefined {

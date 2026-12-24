@@ -174,7 +174,7 @@ function onMenuAct(action: ThreadMenuAction, thread: AppProjectThread): void {
         />
       </label>
       <IconButton size="sm" :label="t('projects.list.new')" :tooltip="t('projects.list.new')" :disabled="creating" @click="emit('new')">
-        <Icon name="add" />
+        <Icon name="plus" />
       </IconButton>
     </div>
     <div ref="listRef" class="thread-list-scroll" @keydown="onListKeydown" @focusin="onListFocus">

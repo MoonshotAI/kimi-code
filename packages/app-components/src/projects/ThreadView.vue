@@ -272,9 +272,12 @@ defineExpose({ focusComposer });
           @open-media="emit('openMedia', $event)"
           @load-older-messages="emit('loadOlder')"
           @reorder-queue="({ from, to }) => store.reorderQueuedThreadPrompt(sessionId, thread.id, from, to)"
-        />
-        <ActivityLine v-if="browserLine" class="thread-view-line" kind="browser" :title="browserLine.title" :suffix="browserLine.host" :target="browserLine.id" @open="emit('openBrowserTab', $event)" />
-        <ActivityLine v-if="stoppedLine" class="thread-view-line" kind="stopped" :title="stoppedLine" />
+        >
+          <template #after-turns>
+            <ActivityLine v-if="browserLine" class="thread-view-line" kind="browser" :title="browserLine.title" :suffix="browserLine.host" :target="browserLine.id" @open="emit('openBrowserTab', $event)" />
+            <ActivityLine v-if="stoppedLine" class="thread-view-line" kind="stopped" :title="stoppedLine" />
+          </template>
+        </ChatPane>
       </div>
     </div>
 
@@ -365,7 +368,7 @@ defineExpose({ focusComposer });
 .thread-view-place > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-view-scroll { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: none; overscroll-behavior: contain; mask-image: linear-gradient(#000 calc(100% - 20px), transparent); }
 .thread-view-log { max-width: 776px; margin: 0 auto; padding: 8px 10px 24px; }
-.thread-view-line { margin: 14px 14px 0; }
+.thread-view-line { margin-top: 14px; }
 .thread-view-empty { margin: 16px 14px; color: var(--color-text-muted); }
 .thread-view-jump { position: relative; display: flex; justify-content: center; height: 0; }
 .thread-view-dock { flex: none; width: 100%; max-width: 792px; margin: 0 auto; padding: 0 16px 16px; }
