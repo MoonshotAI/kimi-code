@@ -4,6 +4,7 @@ import type { ToolCall } from '@moonshot-ai/app-core/client/types';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import ActivityLine from '../ActivityLine.vue';
 import { useHistoryState } from '../historyState';
+import { useProjectChatContext } from '../projectChatContext';
 import { previewText } from '../projectMessageView';
 import { projectOutputName } from '../projectTools';
 import { argFilePath, parseArgRecord, str } from './toolArgs';
@@ -11,8 +12,9 @@ import { argFilePath, parseArgRecord, str } from './toolArgs';
 const props = defineProps<{ tool: ToolCall }>();
 
 const panelApi = inject(panelApiKey, undefined);
+const context = useProjectChatContext();
 const args = computed(() => parseArgRecord(props.tool.arg));
-const name = computed(() => projectOutputName(props.tool) ?? '');
+const name = computed(() => projectOutputName(props.tool, context.scope.value) ?? '');
 const path = computed(() => argFilePath(args.value));
 const summary = computed(() => {
   if (!/\.(?:md|markdown|txt)$/i.test(name.value)) return '';

@@ -224,7 +224,7 @@ describe('review: questions of threads above the chat', () => {
 });
 
 describe('review: ordinary sessions', () => {
-  it.fails('shows a file written under ~/projects/<repo>/outputs/ as an ordinary Write call', () => {
+  it('shows a file written under ~/projects/<repo>/outputs/ as an ordinary Write call', () => {
     const turn = {
       id: 't1', sessionId: 's1', role: 'assistant', no: 1, text: '',
       blocks: [{
@@ -235,6 +235,10 @@ describe('review: ordinary sessions', () => {
         },
       }],
     } as unknown as ChatTurn;
-    expect(assistantRenderBlocks(turn).map((block) => block.kind)).not.toContain('project');
+    const kinds = (project?: { outputsDir?: string }) => assistantRenderBlocks(turn, { project }).map((block) => block.kind);
+    expect(kinds()).toEqual(['tool']);
+    expect(kinds({})).toEqual(['tool']);
+    expect(kinds({ outputsDir: '/Users/me/.kimi-code/projects/atlas/outputs' })).toEqual(['tool']);
+    expect(kinds({ outputsDir: '/Users/me/projects/model/outputs' })).toEqual(['project']);
   });
 });

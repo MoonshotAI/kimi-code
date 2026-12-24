@@ -78,6 +78,7 @@ beforeEach(() => {
   links.length = 0;
   edited.length = 0;
   sessionsStore().activeSessionId = 's1';
+  sessionsStore().sessions = [{ id: 's1', projectId: 'atlas', cwd: '/work' }, { id: 'plain', cwd: '/work' }] as never;
   projectsStore().setSessionThreads('s1', atlasProjectFixture().threads);
 });
 
@@ -85,6 +86,7 @@ afterEach(() => {
   while (mounted.length > 0) mounted.pop()!();
   projectsStore().resetProjects();
   sessionsStore().activeSessionId = null;
+  sessionsStore().sessions = [];
   resetClientApi();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -261,7 +263,7 @@ describe('the same messages in the thread', () => {
 
 describe('ordinary sessions', () => {
   it('keep their queue: only the first message can be sent ahead', () => {
-    const { host } = chat([user('Hi')], { queued: [{ id: 'q1', text: 'One' }, { id: 'q2', text: 'Two' }] });
+    const { host } = chat([user('Hi')], { sessionId: 'plain', queued: [{ id: 'q1', text: 'One' }, { id: 'q2', text: 'Two' }] });
     expect(host.querySelector('.q-head')).not.toBeNull();
     expect(host.querySelectorAll('.q-send')).toHaveLength(1);
     expect(host.querySelector('.u-forward-now')).toBeNull();
@@ -278,10 +280,10 @@ describe('ordinary sessions', () => {
 });
 
 describe('what the coordinator did', () => {
-  const kinds = (parts: (string | ToolCall)[]) => assistantRenderBlocks(assistant(parts)).map((block) => block.kind);
+  const kinds = (parts: (string | ToolCall)[]) => assistantRenderBlocks(assistant(parts), { project: {} }).map((block) => block.kind);
 
   it('never hides messages and starts behind the fold', () => {
-    const fold = splitAssistantFold(assistant(['First.', tool('Bash', { command: 'ls' }), send('m', 'tests', 'Hi'), 'Last.']));
+    const fold = splitAssistantFold(assistant(['First.', tool('Bash', { command: 'ls' }), send('m', 'tests', 'Hi'), 'Last.']), { project: {} });
     expect(fold.folded.map((block) => block.kind)).toEqual(['text', 'tool']);
     expect(fold.visible.map((block) => block.kind)).toEqual(['project', 'text']);
   });
@@ -299,8 +301,11 @@ describe('what the coordinator did', () => {
   });
 
   it('names a file made for the project', () => {
-    const { host } = chat([assistant([tool('Write', { path: '/home/projects/atlas/outputs/plan.md', content: '# Plan\n\nUploads return at once.' })])]);
-    expect(lines(host)).toEqual(['Made plan.md']);
+    const { detail } = atlasProjectFixture();
+    projectsStore().detailById = { [detail.id]: detail };
+    const turns = [assistant([tool('Write', { path: `${detail.paths.outputsDir}/plan.md`, content: '# Plan\n\nUploads return at once.' })])];
+    expect(lines(chat(turns).host)).toEqual(['Made plan.md']);
+    expect(lines(chat(turns, { sessionId: 'plain' }).host)).toEqual([]);
   });
 
   it('shows a changed role with the text before and after, and leads to editing it', async () => {
