@@ -67,9 +67,9 @@ With `@agentclientprotocol/sdk@1.x`, the ACP method set is organized by namespac
 | Method | Implemented | Description |
 | --- | --- | --- |
 | `session/new` | Yes | Accepts `cwd` / `mcpServers` / `additionalDirectories`; returns `sessionId` + `configOptions[]` + `modes`. A `cwd` that is not an absolute path to an existing directory returns `invalidParams (-32602)` |
-| `session/load` | Yes | Restores a session from disk with the `additionalDirectories` in the request, and replays history via `session/update` before the response settles, including the images of user messages, the diffs of edits and the current to-do list as a `plan`. `cwd` must be the session's directory, as returned by `session/list`; any other directory returns `invalidParams (-32602)` |
+| `session/load` | Yes | Restores a session from disk with the `additionalDirectories` in the request, and replays the whole conversation via `session/update` before the response settles, including the messages from before a compaction, the images of user messages, the diffs of edits and the current to-do list as a `plan`. `cwd` must be the session's directory, as returned by `session/list`; any other directory returns `invalidParams (-32602)` |
 | `session/resume` | Yes | Lightweight sibling of `session/load`; takes `additionalDirectories` the same way and skips history replay. `cwd` is checked the same way |
-| `session/list` | Yes | Enumerates sessions on disk, filterable by `cwd`; sessions with saved extra directories return them as `additionalDirectories` |
+| `session/list` | Yes | Enumerates sessions on disk, filterable by `cwd`, where a path and the symbolic links to it count as the same directory; sessions with saved extra directories return them as `additionalDirectories` |
 | `session/fork` | Yes | Branches a source session; opens the `additionalDirectories` in the request and does not inherit those of the source. `cwd` / `mcpServers` on the request are ignored |
 | `session/close` | Yes | Best-effort teardown: cancels any in-flight turn, disposes per-session resources, and closes the live session; an unknown id is not an error |
 | `session/delete` | Yes | Permanently removes a session and its persisted data. Subsequent `session/list` calls omit the deleted session. An unknown ID returns `invalidParams (-32602)`. |
@@ -90,11 +90,11 @@ Sessions created or restored with Plan mode active report Plan in both mode pick
 
 | Method | Implemented | Description |
 | --- | --- | --- |
-| `session/update` | Yes | Streams `agent_message_chunk` / `tool_call*` / `plan` / `config_option_update` / `available_commands_update`; `user_message_chunk` / `agent_message_chunk` / `agent_thought_chunk` carry stable `messageId` values. Retry progress is sent as a warning `notice` when the client advertises `clientCapabilities.session.notices`; other clients receive the same status in an `agent_message_chunk`. Synthetic retry updates are not added to model history |
+| `session/update` | Yes | Streams `agent_message_chunk` / `tool_call*` / `plan` / `config_option_update` / `available_commands_update`; `user_message_chunk` / `agent_message_chunk` / `agent_thought_chunk` carry stable `messageId` values. Retry progress is sent as a warning `notice` when the client advertises `clientCapabilities.session.notices`; other clients receive the same status in an `agent_message_chunk`. The reason a `UserPromptSubmit` hook blocks a prompt and the one-time warning about a hook that cannot run are sent the same way. None of these updates is added to model history |
 | `session/request_permission` | Yes | Shared channel for tool approvals and questions. Bash approvals include the complete command and working directory, file writes the content, and MCP calls the arguments. When a subagent asks, `toolCall.content` includes a `sub agent · <description>` line that names it. Resolved absolute file targets appear in `toolCall.locations` |
 | `fs/read_text_file` | Yes | Engine file reads are routed to the client when it advertises `fsCapabilities`. A file the client reports as not found is read from disk. Kimi's own session files, such as the plan, are always read from and written to disk |
 | `fs/write_text_file` | Yes | Engine file writes are routed to the client |
-| `terminal/create` · `output` · `release` · `kill` · `wait_for_exit` | Yes | Shell executions reverse-RPC to the client when it advertises `clientCapabilities.terminal`. Otherwise the command runs locally, and what it has printed so far is sent as `tool_call_update` text content while it runs |
+| `terminal/create` · `output` · `release` · `kill` · `wait_for_exit` | Yes | Shell executions reverse-RPC to the client when it advertises `clientCapabilities.terminal`. Otherwise the command runs locally, and what it has printed so far is sent as `tool_call_update` text content while it runs. A terminal is released after the last `tool_call_update` that shows it |
 | `elicitation/create` | Yes | Ask-user questions go through the native form when the client advertises `elicitation.form`; RPC failures fall back to `session/request_permission` |
 | `elicitation/complete` | No | |
 

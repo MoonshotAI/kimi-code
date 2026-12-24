@@ -67,9 +67,9 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | 方法 | 状态 | 说明 |
 | --- | --- | --- |
 | `session/new` | 是 | 接受 `cwd` / `mcpServers` / `additionalDirectories`，返回 `sessionId` + `configOptions[]` + `modes`。`cwd` 不是绝对路径或目录不存在时，返回 `invalidParams (-32602)` |
-| `session/load` | 是 | 恢复磁盘会话，使用请求中的 `additionalDirectories`，在响应返回前把历史以 `session/update` 同步回放，包括用户消息里的图片、编辑的 diff，以及以 `plan` 发送的当前待办清单。`cwd` 必须是该会话的目录，与 `session/list` 返回的一致；传入其他目录会返回 `invalidParams (-32602)` |
+| `session/load` | 是 | 恢复磁盘会话，使用请求中的 `additionalDirectories`，在响应返回前把整段对话以 `session/update` 同步回放，包括压缩之前的消息、用户消息里的图片、编辑的 diff，以及以 `plan` 发送的当前待办清单。`cwd` 必须是该会话的目录，与 `session/list` 返回的一致；传入其他目录会返回 `invalidParams (-32602)` |
 | `session/resume` | 是 | `session/load` 的轻量兄弟方法，以同样方式使用 `additionalDirectories`，跳过历史回放。`cwd` 的检查方式相同 |
-| `session/list` | 是 | 枚举磁盘会话，可按 `cwd` 过滤；保存过额外目录的会话会在 `additionalDirectories` 中返回这些目录 |
+| `session/list` | 是 | 枚举磁盘会话，可按 `cwd` 过滤，路径和指向它的符号链接视为同一个目录；保存过额外目录的会话会在 `additionalDirectories` 中返回这些目录 |
 | `session/fork` | 是 | 从源会话分叉；打开请求中的 `additionalDirectories`，不继承源会话的额外目录。请求上的 `cwd` / `mcpServers` 会被忽略 |
 | `session/close` | 是 | 尽力拆除：中断进行中的 turn、释放会话级资源并关闭存活会话；未知 id 不算错误 |
 | `session/delete` | 是 | 永久删除会话及其持久化数据。后续的 `session/list` 调用会从列表中排除该会话。未知 ID 返回 `invalidParams (-32602)`。 |
@@ -90,11 +90,11 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 
 | 方法 | 状态 | 说明 |
 | --- | --- | --- |
-| `session/update` | 是 | 流式推送 `agent_message_chunk` / `tool_call*` / `plan` / `config_option_update` / `available_commands_update`；`user_message_chunk` / `agent_message_chunk` / `agent_thought_chunk` 携带稳定的 `messageId`。客户端声明 `clientCapabilities.session.notices` 时，重试进度以 warning 级别的 `notice` 推送；其他客户端通过 `agent_message_chunk` 收到同样的状态。合成的重试状态不会写入模型历史 |
+| `session/update` | 是 | 流式推送 `agent_message_chunk` / `tool_call*` / `plan` / `config_option_update` / `available_commands_update`；`user_message_chunk` / `agent_message_chunk` / `agent_thought_chunk` 携带稳定的 `messageId`。客户端声明 `clientCapabilities.session.notices` 时，重试进度以 warning 级别的 `notice` 推送；其他客户端通过 `agent_message_chunk` 收到同样的状态。`UserPromptSubmit` hook 拦截消息的原因，以及 hook 无法执行时的一次性警告，也以同样方式发送。这些更新都不会写入模型历史 |
 | `session/request_permission` | 是 | 工具审批和提问共用此通道。Bash 审批包含完整命令和工作目录，写文件的审批包含内容，MCP 调用的审批包含参数。subagent 发起审批时，`toolCall.content` 里有一行 `sub agent · <描述>` 标明来源。已解析的绝对文件路径通过 `toolCall.locations` 提供 |
 | `fs/read_text_file` | 是 | 客户端声明 `fsCapabilities` 时，引擎的文件读取路由到客户端。客户端报告找不到的文件改从磁盘读取。Kimi 自己的会话文件（例如计划）始终直接读写磁盘 |
 | `fs/write_text_file` | 是 | 引擎的文件写入路由到客户端 |
-| `terminal/create` · `output` · `release` · `kill` · `wait_for_exit` | 是 | 客户端声明 `clientCapabilities.terminal` 时，shell 执行通过 reverse-RPC 交给客户端；否则命令在本机运行，运行中已打印的内容以 `tool_call_update` 的文字内容发给客户端 |
+| `terminal/create` · `output` · `release` · `kill` · `wait_for_exit` | 是 | 客户端声明 `clientCapabilities.terminal` 时，shell 执行通过 reverse-RPC 交给客户端；否则命令在本机运行，运行中已打印的内容以 `tool_call_update` 的文字内容发给客户端。发完最后一条展示该终端的 `tool_call_update` 之后才释放终端 |
 | `elicitation/create` | 是 | 客户端声明 `elicitation.form` 时，ask-user 问题走原生表单；RPC 失败回退 `session/request_permission` |
 | `elicitation/complete` | 否 | |
 
