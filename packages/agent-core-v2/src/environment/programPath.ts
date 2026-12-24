@@ -1,5 +1,5 @@
 import { accessSync, constants as fsConstants, statSync } from 'node:fs';
-import { delimiter, isAbsolute, join, resolve, sep, win32 } from 'node:path';
+import { delimiter, isAbsolute, join, resolve, sep } from 'node:path';
 
 const MAX_REMEMBERED_PROGRAMS = 64;
 const rememberedPrograms = new Map<string, string>();
@@ -19,12 +19,6 @@ function isInsideCwd(path: string, cwd: string): boolean {
   const relativeCwd = fold(resolve(cwd));
   const resolved = fold(resolve(path));
   return resolved === relativeCwd || resolved.startsWith(relativeCwd + sep);
-}
-
-export function windowsSystemProgram(...segments: readonly string[]): string {
-  const systemRoot = process.env['SystemRoot'];
-  const root = systemRoot !== undefined && win32.isAbsolute(systemRoot) ? systemRoot : 'C:\\Windows';
-  return win32.join(root, 'System32', ...segments);
 }
 
 export function resolveProgramPath(

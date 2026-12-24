@@ -7,7 +7,6 @@ import { Readable, type Writable } from 'node:stream';
 import spawn from 'cross-spawn';
 
 import { BufferedReadable } from '#/_base/execEnv/bufferedReadable';
-import { windowsSystemProgram } from '#/environment/programPath';
 
 import {
   HostProcessError,
@@ -321,7 +320,7 @@ class HostProcess implements IHostProcess {
       if (this._exitCode !== null) return;
       const taskkillArgs = ['/T', '/F', '/PID', String(this.pid)];
       if (this._shell === undefined) {
-        await runBounded(windowsSystemProgram('taskkill.exe'), taskkillArgs);
+        await runBounded('taskkill', taskkillArgs);
         return;
       }
       let output = '';
@@ -330,9 +329,9 @@ class HostProcess implements IHostProcess {
       };
       const { args, env } = stopShellCommand(this._shell, this.pid);
       if ((await runBounded(this._shell.path, args, onOutput, env)) !== 0) {
-        await runBounded(windowsSystemProgram('taskkill.exe'), taskkillArgs, onOutput);
+        await runBounded('taskkill', taskkillArgs, onOutput);
       }
-      await runBounded(windowsSystemProgram('WindowsPowerShell', 'v1.0', 'powershell.exe'), orphanSweepArgs(killedPidsFrom(output, this.pid), this._startedAtMs));
+      await runBounded('powershell.exe', orphanSweepArgs(killedPidsFrom(output, this.pid), this._startedAtMs));
       return;
     }
 
@@ -365,15 +364,15 @@ class HostProcess implements IHostProcess {
       const taskkillArgs = ['/T', '/F', '/PID', String(this.pid)];
       const options: SpawnSyncOptions = { windowsHide: true, timeout: TASKKILL_TIMEOUT_MS };
       if (this._shell === undefined) {
-        spawnSync(windowsSystemProgram('taskkill.exe'), taskkillArgs, { ...options, stdio: 'ignore' });
+        spawnSync('taskkill', taskkillArgs, { ...options, stdio: 'ignore' });
         return;
       }
       const captured: SpawnSyncOptions = { ...options, stdio: ['ignore', 'pipe', 'ignore'] };
       const { args, env } = stopShellCommand(this._shell, this.pid);
       const stopped = spawnSync(this._shell.path, args, { ...captured, env });
       let output = String(stopped.stdout ?? '');
-      if (stopped.status !== 0) output += String(spawnSync(windowsSystemProgram('taskkill.exe'), taskkillArgs, captured).stdout ?? '');
-      spawnSync(windowsSystemProgram('WindowsPowerShell', 'v1.0', 'powershell.exe'), orphanSweepArgs(killedPidsFrom(output, this.pid), this._startedAtMs), {
+      if (stopped.status !== 0) output += String(spawnSync('taskkill', taskkillArgs, captured).stdout ?? '');
+      spawnSync('powershell.exe', orphanSweepArgs(killedPidsFrom(output, this.pid), this._startedAtMs), {
         ...options,
         stdio: 'ignore',
       });

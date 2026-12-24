@@ -1,6 +1,3 @@
-import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
-import { resolveProgramPath } from '#/environment/programPath';
-
 import { collectGitContext } from './gitContext';
 import { registerAgentProfile } from '#/app/agentProfileCatalog/contribution';
 import {
@@ -118,10 +115,9 @@ registerAgentProfile({
       skillActive: skillActiveFor(EXPLORE_TOOLS),
       readOnly: true,
     }),
-  promptPrefix: async ({ cwd, process, environmentId, log }) => {
+  promptPrefix: async ({ cwd, process, log }) => {
     try {
-      const git = environmentId === LOCAL_ENVIRONMENT_ID ? resolveProgramPath('git', { cwd }) : 'git';
-      return await collectGitContext(process, cwd, log, git);
+      return await collectGitContext(process, cwd, log);
     } catch {
       return '';
     }
