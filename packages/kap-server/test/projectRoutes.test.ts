@@ -685,6 +685,7 @@ describe('project routes', () => {
       workspace: { kind: 'worktree', worktreeId: 'wt-1', path: '/w', branch: 'kimi/a', baseRef: 'main', baseCommit: 'abc', link: 'attached' },
       readOnlyViolation: { files: ['a.ts'], at: AT },
       usage: USAGE,
+      compactions: [{ id: 'c', state: 'failed', reason: 'R', at: AT }],
       browser: { browserId: 'b', url: 'https://x', activity: 'Clicking', control: 'user' },
       createdAt: AT, updatedAt: AT,
     };
@@ -718,6 +719,7 @@ describe('project routes', () => {
         read_only_violation: { files: ['a.ts'], at: AT_ISO },
         usage: WIRE_USAGE,
         browser: { browser_id: 'b', url: 'https://x', activity: 'Clicking', control: 'user' },
+        compactions: [{ id: 'c', state: 'failed', reason: 'R', at: AT_ISO }],
       });
       expect(data.threads.slice(1).map((thread) => thread['wait_reason'])).toEqual([
         { kind: 'slot' }, { kind: 'disk', needed_bytes: 5 }, { kind: 'worktree', step: 'setup' },
