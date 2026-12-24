@@ -106,7 +106,7 @@ describe('review: requests shown above the project chat', () => {
     expect(host!.querySelector('.qs')).not.toBeNull();
   });
 
-  it.fails('shows an approval asked for by a helper of a thread, which would otherwise wait forever', async () => {
+  it('shows an approval asked for by a helper of a thread, which would otherwise wait forever', async () => {
     dock({ agentId: 'agent-helper-of-tests' });
     await settle();
     expect(host!.querySelector('.qs')).not.toBeNull();
