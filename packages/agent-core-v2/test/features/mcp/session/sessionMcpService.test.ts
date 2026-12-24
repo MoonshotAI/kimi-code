@@ -991,6 +991,18 @@ describe('MergedMcpConnectionView', () => {
     return view;
   }
 
+  it('says which source a server comes from', () => {
+    const layer = {
+      list: () => [{ name: 'docs' }],
+      get: () => ({ name: 'docs' }),
+      deferredOf: () => false,
+      onStatusChange: () => () => {},
+      resolved: () => ({ client: {}, tools: [], rawTools: [], enabledNames: new Set(), deferred: false }),
+    } as unknown as McpConnectionView;
+    expect(createView(['plugin', 0, layer], ['user', 10, layer]).resolved('docs')?.source).toBe('user');
+    expect(createView(['plugin', 0, layer]).resolved('docs')?.source).toBe('plugin');
+  });
+
   it('shadows same-named base entries with overlay entries and filters their statuses', async () => {
     await base.connect('shared', disabledStdio('base-cmd'));
     await base.connect('base-only', disabledStdio('base-cmd'));

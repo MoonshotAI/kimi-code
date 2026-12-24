@@ -224,9 +224,15 @@ export interface NewerReleaseSession {
   readonly problem: string;
 }
 
+export interface OutsideFolder {
+  readonly path: string;
+  remove(): Promise<void>;
+}
+
 export interface ScenarioContext<S extends Surface> {
   readonly site: BrowserSite;
   readonly outsideFile: (path: string) => string;
+  readonly outsideFolder: (path: string) => OutsideFolder;
   readonly product: ProductOn<S>;
   readonly model: FakeModel;
   readonly kimi: KimiServices;
@@ -247,6 +253,7 @@ export type ScenarioBody<S extends Surface> = (context: ScenarioContext<S>) => P
 interface RunningContext {
   readonly site: BrowserSite;
   readonly outsideFile: (path: string) => string;
+  readonly outsideFolder: (path: string) => OutsideFolder;
   readonly product: Actions;
   readonly model: FakeModel;
   readonly kimi: KimiServices;
@@ -955,6 +962,15 @@ class ScenarioSession {
         const key = workspaceKey(path);
         if (!Object.hasOwn(options.outsideFiles ?? {}, key)) throw new Error(`outsideFile() needs a file declared in outsideFiles, got ${JSON.stringify(path)}`);
         return join(home.root, OUTSIDE_FOLDER, key);
+      },
+      outsideFolder: (path) => {
+        const key = workspaceKey(path);
+        if (!Object.keys(options.outsideFiles ?? {}).some((file) => file.startsWith(`${key}/`))) throw new Error(`outsideFolder() needs a folder of a file declared in outsideFiles, got ${JSON.stringify(path)}`);
+        const folder = join(home.root, OUTSIDE_FOLDER, key);
+        return {
+          path: folder,
+          remove: () => base.step(`工作区外的文件夹 ${path} 在磁盘上被删掉`, () => rm(folder, { recursive: true }), stepOptions({ action: 'outsideFolder.remove', args: [path] }, callerLocation())),
+        };
       },
       product: this.userActions(),
       model,

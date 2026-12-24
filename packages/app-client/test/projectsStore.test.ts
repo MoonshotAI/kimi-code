@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { nextTick, ref } from 'vue';
+import { nextTick, ref, watch } from 'vue';
 import type { AppProjectDetail, AppProjectSummary, AppProjectThread, AppSession } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
@@ -118,6 +118,26 @@ describe('projectsStore and thread references', () => {
     ).toBe(true);
     expect(projectsStore().projects).toHaveLength(0);
     expect(projectsStore().detailById['proj_1']).toBeUndefined();
+  });
+
+  it('takes over many continued threads in one change and keeps newer ones', async () => {
+    const thread = (index: number, status: AppProjectThread['status'], updatedAt: string): AppProjectThread =>
+      ({ id: `t${index}`, title: `T${index}`, brief: '', status, createdAt: updatedAt, updatedAt });
+    const before = Array.from({ length: 1000 }, (_, index) => thread(index, 'interrupted', '2026-01-01T00:00:00.000Z'));
+    before[7] = thread(7, 'done', '2026-03-01T00:00:00.000Z');
+    initClientApi(createFakeKimiWebApi({
+      continueSessionThreads: async () => before.map((_, index) => thread(index, 'working', '2026-02-01T00:00:00.000Z')),
+    }));
+    const store = projectsStore();
+    store.setSessionThreads('sess_many', before);
+    let changes = 0;
+    const stop = watch(() => store.threadsBySession['sess_many'], () => { changes += 1; }, { flush: 'sync' });
+    await store.continueInterrupted('sess_many');
+    stop();
+    expect(changes).toBe(1);
+    const statuses = store.threadsFor('sess_many').map((item) => item.status);
+    expect(statuses.filter((status) => status === 'working')).toHaveLength(999);
+    expect(statuses[7]).toBe('done');
   });
 
   it('sorts thread mention candidates by priority and renders <referenced_threads>', () => {

@@ -164,6 +164,43 @@ describe('project threads and messages', () => {
     await until('the coordinator is idle', async () => (await engine.loop(MAIN_AGENT_ID)).canDispatchImmediately());
   });
 
+  test('a forwarded message names threads as @Title, however the composer wrote the link', async ({ open, model }) => {
+    const engine = await open();
+    engine.lane('Routes').script(say('Built.'), say('GET /search.'));
+    model.lane('main').unscripted({ reply: say('Noted.') });
+    const { id } = await engine.create('Routes');
+    await model.lane('main').waitForRequest(0);
+    await until('the report is read', async () => (await engine.loop(MAIN_AGENT_ID)).canDispatchImmediately());
+    // The links are written as `serializeMention` of app-composer writes them, the blocks as the client adds them.
+    const typed = [
+      `[Check the routes](kimi-code://threads/${id}) which route is the slowest?`,
+      'Ask [Fix \\[auth\\] \\\\ login](kimi-code://threads/thread-检查%20%281%29-ab12) and',
+      '[检查路由 (二)](kimi-code://threads/thread-2), [A %26 B %3C50%25%3E](kimi-code://threads/thread-3), [Old](mention://thread/thread-4).',
+      'See [Notes](kimi-code://sessions/s-1), [docs](https://example.test/a) and [routes.ts](src/routes.ts).',
+    ].join('\n');
+    const added = `\n\n<referenced_threads>\n<thread id="${id}" title="Check the routes" />\n</referenced_threads>`;
+    model.script(call('ForwardMessage', { to: id }));
+    (await engine.loop(MAIN_AGENT_ID)).submit({
+      role: 'user',
+      content: [{ type: 'text', text: `${typed}${added}\n\n<referenced_plugins>x</referenced_plugins>` }],
+      attributes: { promptId: 'forward', origin: { kind: 'user' } },
+    });
+    const received = (await engine.lane('Routes').waitForRequest(1)).userTextsSinceReply.join('\n');
+    const expected = [
+      '@Check the routes which route is the slowest?',
+      'Ask @Fix [auth] \\ login and',
+      '@检查路由 (二), @A & B <50%>, @Old.',
+      'See [Notes](kimi-code://sessions/s-1), [docs](https://example.test/a) and [routes.ts](src/routes.ts).',
+    ].join('\n');
+    expect(received).toContain(expected);
+    expect(received).not.toContain('referenced_threads');
+    const forwarded = (await engine.messaging.listMessages()).find((message) => message.forwarded === true);
+    expect(forwarded?.summary).toBe('@Check the routes which route is the slowest?');
+    expect(forwarded?.content).toContain(expected);
+    await engine.untilStatus(id, 'idle');
+    await until('the coordinator is idle', async () => (await engine.loop(MAIN_AGENT_ID)).canDispatchImmediately());
+  });
+
   test('ForwardMessage passes the user text on word for word and ends the turn', async ({ open, model }) => {
     const engine = await open();
     engine.lane('Api').script(held('api', say('Built.')), say('Limited.'));

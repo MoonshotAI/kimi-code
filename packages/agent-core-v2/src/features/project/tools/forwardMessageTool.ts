@@ -22,6 +22,7 @@ import {
 import { toInputJsonSchema } from '#/tool/input-schema';
 
 import { ISessionMessagingService } from '../sessionMessaging';
+import { userTextWithoutThreadReferences } from '../threadMentions';
 
 export const ForwardMessageInputSchema = z.object({
   to: z
@@ -137,10 +138,7 @@ export function extractLatestUserMessageText(loop: Pick<IAgentLoopService, 'hist
 }
 
 export function cleanForwardedUserText(raw: string): string {
-  return raw
-    .replace(/\n*<referenced_threads>[\s\S]*?<\/referenced_threads>\s*$/g, '')
-    .replace(/\[([^\]]+)\]\(mention:\/\/thread\/[^)]+\)/g, '@$1')
-    .trim();
+  return userTextWithoutThreadReferences(raw);
 }
 
 function summarizeForwardedText(text: string): string {

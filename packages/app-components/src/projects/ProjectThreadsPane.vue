@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppProjectThread } from '@moonshot-ai/app-core/api';
+import type { AppProjectModelFallback, AppProjectThread } from '@moonshot-ai/app-core/api';
 import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
+import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { useProjectPane } from '@moonshot-ai/app-client/composables';
-import { projectsStore, projectWorktreesStore } from '@moonshot-ai/app-client/stores';
+import { modelsStore, projectsStore, projectWorktreesStore } from '@moonshot-ai/app-client/stores';
 import ProjectThreadHost from './ProjectThreadHost.vue';
 import ThreadList from './ThreadList.vue';
 import type { ThreadMenuAction } from './ThreadMenu.vue';
@@ -22,6 +23,7 @@ const store = projectsStore();
 const worktreesStore = projectWorktreesStore();
 const pane = useProjectPane(computed(() => props.sessionId));
 const actions = useThreadActions(() => props.sessionId);
+const client = useKimiWebClient();
 const creating = ref(false);
 
 const threads = computed(() => store.threadsFor(props.sessionId));
@@ -48,12 +50,28 @@ function act(action: ThreadMenuAction, threadId: string): void {
   if (thread !== undefined) void actions.act(action, thread);
 }
 
+function modelName(id: string): string {
+  const model = modelsStore().models.find((item) => item.id === id || item.model === id);
+  return model?.displayName ?? model?.model ?? id;
+}
+
+function reportFallback(fallback: AppProjectModelFallback): void {
+  const { requested, used, droppedThinking } = fallback;
+  const text = used === undefined
+    ? t('projects.thread.modelGone', { model: modelName(requested) })
+    : used !== requested
+      ? t('projects.thread.modelReplaced', { model: modelName(requested), used: modelName(used) })
+      : droppedThinking === undefined ? '' : t('projects.thread.effortDropped', { model: modelName(used), effort: droppedThinking });
+  if (text !== '') client.notify({ severity: 'warning', title: text });
+}
+
 async function create(): Promise<void> {
   if (creating.value) return;
   creating.value = true;
   await actions.run('createThread', async () => {
     const title = t('projects.list.newTitle');
     const created = await store.createThread(props.sessionId, { title, brief: title, autoStart: false });
+    if (created.modelFallback !== undefined) reportFallback(created.modelFallback);
     pane.openThread(created.id, { focus: true });
   });
   creating.value = false;

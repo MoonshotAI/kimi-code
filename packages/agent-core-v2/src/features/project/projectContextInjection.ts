@@ -27,6 +27,12 @@ import {
 
 export const KIMI_PROJECT_CONTEXT_REMINDER_VARIANT = 'kimi_project_context';
 
+const PROJECT_DELETED_TEXT = [
+  '<project_updates>',
+  'The user deleted the project of this conversation. It is an ordinary conversation now: you are no longer a Project Coordinator, there are no threads, roles, project memory or outputs, and the earlier project rules no longer apply. You may work on files yourself with the tools you have now, within the present permission mode.',
+  '</project_updates>',
+].join('\n');
+
 interface ProjectContextDisclosure {
   readonly projectId: string;
   readonly fingerprint: ProjectContentFingerprint;
@@ -69,7 +75,14 @@ export class AgentProjectContextInjectionService
   ): Promise<ContextInjectionResult<ProjectContextDisclosure> | undefined> {
     await this.sessionProject.ready;
     const projectId = this.sessionProject.projectId;
-    if (projectId === undefined) return undefined;
+    if (projectId === undefined) {
+      const former = context.lastDisclosure?.projectId;
+      if (context.lastInjectedAt === null || former === undefined || former === '') return undefined;
+      return {
+        content: PROJECT_DELETED_TEXT,
+        disclosure: { projectId: '', fingerprint: context.lastDisclosure!.fingerprint },
+      };
+    }
 
     const isCoordinator = this.scopeContext.agentId === MAIN_AGENT_ID;
     const previous = context.lastDisclosure;

@@ -14,8 +14,9 @@ import type { ChatTurn, OpenMediaRequest } from '@moonshot-ai/app-core/client/ty
 import { OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import type { PromptAttachment } from '@moonshot-ai/app-client/client';
-import { buildPromptContent, type SelectionActionPayload } from '@moonshot-ai/app-client/lib';
-import { useApprovalActions, useEscInterrupt, usePanelScroll } from '@moonshot-ai/app-client/composables';
+import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
+import { buildPromptContent, restoreSendDraftAtOrigin, type SelectionActionPayload } from '@moonshot-ai/app-client/lib';
+import { useApprovalActions, useEscInterrupt, usePanelScroll, useWarningActions } from '@moonshot-ai/app-client/composables';
 import { agentStatesStore, approvalsStore, projectsStore } from '@moonshot-ai/app-client/stores';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import ActivityLine from '../chat/ActivityLine.vue';
@@ -65,8 +66,10 @@ const approvals = approvalsStore();
 const approvalCard = inject(ThreadApprovalCardKey, undefined);
 const { respondQuestion, respondApproval, dismissQuestion } = useApprovalActions();
 const actions = useThreadActions(() => props.sessionId);
+const { pushOperationFailure } = useWarningActions();
 
 const threadId = computed(() => props.thread.id);
+const draftScope = computed(() => `project-thread:${props.sessionId}:${threadId.value}`);
 const threads = computed(() => store.threadsFor(props.sessionId));
 const roles = computed(() => props.roles ?? []);
 const agentState = computed(() => agentStatesStore().stateOf(props.sessionId, threadId.value));
@@ -181,28 +184,86 @@ function onKeydown(event: KeyboardEvent): void {
   pressEsc();
 }
 
-type ComposerPayload = { text: string; attachments: PromptAttachment[]; snapshot?: ComposerDocumentSnapshot };
+type ComposerPayload = {
+  text: string;
+  attachments: PromptAttachment[];
+  restoreText?: string;
+  restoreEntries?: AttachmentEntry[];
+  snapshot?: ComposerDocumentSnapshot;
+};
+
+function giveBack(scope: string, payload: ComposerPayload): void {
+  const composer = composerRef.value;
+  const text = payload.restoreText ?? payload.text;
+  if (composer && scope === draftScope.value && !composer.isEmpty() && payload.attachments.length === 0) {
+    composer.fillDraft(`\n\n${text}`, 'append');
+    return;
+  }
+  restoreSendDraftAtOrigin(scope, { text, attachments: payload.attachments, restoreEntries: payload.restoreEntries, snapshot: payload.snapshot }, {
+    activeSessionId: () => (composerRef.value ? draftScope.value : undefined),
+    composer: () => {
+      const current = composerRef.value;
+      if (!current) return null;
+      return {
+        isComposerEmpty: () => current.isEmpty(),
+        loadRecoveredDraft: (draft) => {
+          current.loadForEdit(draft.text, draft.snapshot);
+          if (draft.snapshot === undefined && draft.restoreEntries !== undefined) current.restoreDraftEntries(draft.restoreEntries);
+          return true;
+        },
+      };
+    },
+  });
+}
 
 async function send(payload: ComposerPayload, delivery: 'queue' | 'steer'): Promise<void> {
   const asked = question.value;
   if (asked !== undefined && acceptsOwnAnswer.value && payload.attachments.length === 0 && payload.text.trim() !== '') {
-    await respondQuestion(asked.questionId, { answers: { [asked.questions[0]!.id]: { kind: 'other', text: payload.text.trim() } }, method: 'enter' });
-    return;
+    const scope = draftScope.value;
+    const outcome = await respondQuestion(asked.questionId, { answers: { [asked.questions[0]!.id]: { kind: 'other', text: payload.text.trim() } }, method: 'enter' });
+    if (outcome === 'failed') giveBack(scope, payload);
+    if (outcome !== 'already-resolved') return;
   }
   const content = buildPromptContent(payload);
   if (content.length === 0) return;
   panelScroll.follow();
   const untouched = props.turns.length === 0 && props.thread.title === t('projects.list.newTitle');
+  const { sessionId } = props;
   const target = threadId.value;
-  await store.submitThreadPrompt(props.sessionId, {
-    promptId: `thread_${randomUUID()}`,
-    agentId: target,
-    delivery,
-    content,
-    ...(payload.snapshot !== undefined ? { metadata: { kimi_code_composer: payload.snapshot } } : {}),
-  });
+  const scope = draftScope.value;
+  try {
+    await store.submitThreadPrompt(sessionId, {
+      promptId: `thread_${randomUUID()}`,
+      agentId: target,
+      delivery,
+      content,
+      ...(payload.snapshot !== undefined ? { metadata: { kimi_code_composer: payload.snapshot } } : {}),
+    });
+  } catch (error) {
+    giveBack(scope, payload);
+    pushOperationFailure('submitPrompt', error, { sessionId });
+    return;
+  }
   const title = untouched ? titleFrom(payload.text) : '';
   if (title !== '') void actions.rename(target, title);
+}
+
+const reopening = ref(false);
+async function continueInNewWorktree(): Promise<void> {
+  if (reopening.value) return;
+  reopening.value = true;
+  const { id, status } = props.thread;
+  if (status === 'interrupted') await actions.continueAll([id]);
+  else if (status === 'failed' || status === 'stopped') await actions.retry(id);
+  else {
+    await actions.run('submitPrompt', () => store.submitThreadPrompt(props.sessionId, {
+      promptId: `thread_${randomUUID()}`,
+      agentId: id,
+      delivery: 'queue',
+      content: [{ type: 'text', text: t('projects.thread.continueInNewWorktreePrompt') }],
+    }));
+  }
+  reopening.value = false;
 }
 
 function titleFrom(text: string): string {
@@ -290,7 +351,7 @@ defineExpose({ focusComposer });
     <div class="thread-view-jump"><JumpToBottomPill :show="showJump" @click="panelScroll.follow()" /></div>
 
     <div ref="dockRef" class="thread-view-dock">
-      <ThreadNotice v-if="folderDeleted" :title="t('projects.thread.folderDeleted')" :action="t('projects.thread.continueInNewWorktree')" @act="actions.retry(thread.id)">
+      <ThreadNotice v-if="folderDeleted" :title="t('projects.thread.folderDeleted')" :action="working || thread.status === 'queued' ? undefined : t('projects.thread.continueInNewWorktree')" :busy="reopening" @act="continueInNewWorktree">
         <i18n-t v-if="branch" keypath="projects.thread.folderDeletedBody" scope="global"><template #branch><code>{{ branch }}</code></template></i18n-t>
         <template v-else>{{ t('projects.thread.folderDeletedNoBranch') }}</template>
       </ThreadNotice>
@@ -309,7 +370,7 @@ defineExpose({ focusComposer });
         ref="composerRef"
         variant="thread"
         :target-agent-id="thread.id"
-        :draft-scope-key="`project-thread:${sessionId}:${thread.id}`"
+        :draft-scope-key="draftScope"
         :placeholder-text="question && acceptsOwnAnswer ? t('projects.thread.ownAnswer') : t('projects.thread.message', { title: thread.title })"
         :working-override="working"
         :interrupt-armed="escArmed"

@@ -4,6 +4,8 @@ import type { Event } from '#/_base/event';
 import type { PendingProjectMessage, ProjectMessageRecord, ProjectMessageReport } from './projectTypes';
 
 export interface SendProjectMessageInput {
+  /** Chosen by the app for a message it may have to send again; made up when absent. */
+  readonly id?: string;
   readonly fromAgentId: string;
   /** 'coordinator', a thread id, or several thread ids (coordinator only). */
   readonly to: string | readonly string[];

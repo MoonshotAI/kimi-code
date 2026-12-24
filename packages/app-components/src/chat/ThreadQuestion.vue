@@ -7,7 +7,7 @@ import { Markdown } from '@moonshot-ai/app-markdown';
 import { Button, Icon } from '@moonshot-ai/app-ui';
 import ThreadMark from '../projects/ThreadMark.vue';
 
-const props = defineProps<{ question: UIQuestion; own?: boolean; busy?: boolean }>();
+const props = defineProps<{ question: UIQuestion; own?: boolean; busy?: boolean; locked?: boolean }>();
 const emit = defineEmits<{
   answer: [questionId: string, response: QuestionResponse];
   ownAnswer: [];
@@ -43,7 +43,7 @@ function advance(method: QuestionResponse['method']): void {
 
 function pick(optionId: string, method: QuestionResponse['method']): void {
   const question = current.value;
-  if (question === undefined || props.busy) return;
+  if (question === undefined || props.busy || props.locked) return;
   if (question.multiSelect === true) {
     const next = chosen.value.includes(optionId) ? chosen.value.filter((id) => id !== optionId) : [...chosen.value, optionId];
     answers.value = { ...answers.value, [question.id]: { kind: 'multi', optionIds: next } };

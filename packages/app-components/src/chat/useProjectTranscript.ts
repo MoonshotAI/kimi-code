@@ -35,10 +35,10 @@ function reportsToCoordinator(tool: ToolCall): boolean {
 export function useProjectTranscript(options: {
   turns: () => readonly ChatTurn[];
   threadId: () => string | undefined;
+  enabled: () => boolean;
   visibleBlocks: (turn: ChatTurn) => readonly AssistantRenderBlock[];
 }) {
-  const relevant = computed(() => options.threadId() !== undefined || options.turns().some((turn) =>
-    turn.role === 'project_message' || toolsOf(turn).some((tool) => /^(?:thread|forwardmessage|sendmessage|role(?:write|delete))/.test(projectToolKind(tool)))));
+  const relevant = computed(options.enabled);
 
   const groups = computed(() => {
     const leaders = new Map<ChatTurn, ChatTurn[]>();
