@@ -62,7 +62,7 @@ onBeforeUnmount(() => observer?.disconnect());
     :style="{ height: `${chunk.threads.length * ROW_HEIGHT}px` }"
   >
     <template v-if="whole || near.has(chunk.index)">
-      <slot v-for="thread in chunk.threads" :key="thread.id" :thread="thread" />
+      <template v-for="thread in chunk.threads" :key="thread.id"><slot :thread="thread" /></template>
     </template>
   </div>
 </template>
