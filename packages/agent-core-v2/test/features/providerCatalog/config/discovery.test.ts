@@ -418,7 +418,7 @@ describe('refreshProviderModels modelSource short-circuit', () => {
         expect(events.published).toEqual([
           expect.objectContaining({ type: 'event.model_catalog.changed', payload: result }),
         ]);
-        expect(retirements).toEqual([{ from: 'acme/current', to: 'acme/next' }]);
+        expect(retirements).toEqual([{ from: 'acme/current', to: 'acme/next', fromDisplayName: 'Pinned Current' }]);
         expect(discovery.retiredModelReplacement('acme/current')).toBe('acme/next');
         expect(discovery.retiredModelReplacement('acme/next')).toBeUndefined();
       } finally {
@@ -461,7 +461,7 @@ describe('refreshProviderModels modelSource short-circuit', () => {
       try {
         const result = await discovery.refreshProviderModels({ scope: 'all' });
         expect(whenLaterAsked).toEqual({
-          retirements: [{ from: 'acme/current', to: 'acme/next' }],
+          retirements: [{ from: 'acme/current', to: 'acme/next', fromDisplayName: 'Pinned Current' }],
           defaultModel: 'acme/next',
           replacement: 'acme/next',
           published: 0,

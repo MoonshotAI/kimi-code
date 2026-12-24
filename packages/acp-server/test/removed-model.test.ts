@@ -421,12 +421,17 @@ describe('when a provider registry removes a model', () => {
       await expect(say(acp, sessionId)).resolves.toMatchObject({ stopReason: 'end_turn' });
       expect(askedModels()).toEqual(['remaining']);
 
+      const replacements = () => JSON.stringify(acp.sessionUpdates()).split('the replacement the provider chose').length - 1;
+      await vi.waitFor(() => {
+        expect(replacements()).toBe(1);
+      }, EXTERNAL_CHANGE);
+      expect(await pushedPicker(acp)).toMatchObject({ currentValue: REMAINING });
+
       release();
       await removed;
-      expect(await pushedPicker(acp)).toMatchObject({ currentValue: REMAINING });
-      await vi.waitFor(() => {
-        expect(JSON.stringify(acp.sessionUpdates())).toContain('the replacement the provider chose');
-      }, EXTERNAL_CHANGE);
+      llm.script(answer('hello again'));
+      await expect(say(acp, sessionId)).resolves.toMatchObject({ stopReason: 'end_turn' });
+      expect(replacements()).toBe(1);
       expect(warnings(acp)).toBe(0);
     } finally {
       release();

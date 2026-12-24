@@ -2,6 +2,7 @@ import type { ManagedKimiOAuthRef } from '@moonshot-ai/kimi-code-account';
 import {
   refreshProviderModels,
   type RefreshProviderHost,
+  type RetiredDefaultModel,
   type RefreshResult,
 } from './refreshProviderModels';
 import type { ManagedKimiConfigShape } from './managedModels';
@@ -124,12 +125,13 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
     return response;
   }
 
-  private retireModel({ from, to }: RetiredModel): void {
+  private retireModel(retired: RetiredDefaultModel): void {
+    const { from, to } = retired;
     for (const [alias, replacement] of this.retiredModels) {
       if (replacement === from) this.retiredModels.set(alias, to);
     }
     this.retiredModels.set(from, to);
-    this._onDidRetireModel.fire({ from, to });
+    this._onDidRetireModel.fire({ from, to, fromDisplayName: retiredDisplayName(retired) });
   }
 
   private effectiveModelSource(provider: ProviderConfig): ModelSource | undefined {
@@ -313,10 +315,13 @@ function withoutKeys<T>(
   return Object.fromEntries(Object.entries(record).filter(([key]) => !(key in excluded)));
 }
 
+function retiredDisplayName({ from, fromModel }: RetiredDefaultModel): string {
+  const model = effectiveModelConfig(fromModel as ModelRecord);
+  return model.displayName ?? model.model ?? from;
+}
+
 function mapRefreshResult(result: RefreshResult): RefreshProviderModelsResponse {
   const retired = result.retiredDefault;
-  const retiredModel =
-    retired === undefined ? undefined : effectiveModelConfig(retired.fromModel as ModelRecord);
   return {
     changed: result.changed.map((change) => ({
       provider_id: change.providerId,
@@ -335,7 +340,7 @@ function mapRefreshResult(result: RefreshResult): RefreshProviderModelsResponse 
         : {
             from: retired.from,
             to: retired.to,
-            from_display_name: retiredModel?.displayName ?? retiredModel?.model ?? retired.from,
+            from_display_name: retiredDisplayName(retired),
           },
   };
 }

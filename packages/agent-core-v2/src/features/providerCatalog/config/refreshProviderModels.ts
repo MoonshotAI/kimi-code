@@ -57,7 +57,7 @@ export interface RefreshProviderHost {
   removeProvider(providerId: string): Promise<ManagedKimiConfigShape>;
   setConfig(patch: ManagedKimiConfigShape): Promise<ManagedKimiConfigShape>;
   resolveOAuthToken(providerName: string, oauthRef?: ManagedKimiOAuthRef): Promise<string>;
-  onDefaultRetired?(retired: { readonly from: string; readonly to: string }): void;
+  onDefaultRetired?(retired: RetiredDefaultModel): void;
   readonly userAgent?: string;
   readonly staticProviderIds?: ReadonlySet<string>;
 }
@@ -73,11 +73,13 @@ export interface RefreshResult {
   readonly changed: readonly ProviderChange[];
   readonly unchanged: readonly string[];
   readonly failed: ReadonlyArray<{ readonly provider: string; readonly reason: string }>;
-  readonly retiredDefault?: {
-    readonly from: string;
-    readonly to: string;
-    readonly fromModel: ManagedKimiModelAlias;
-  };
+  readonly retiredDefault?: RetiredDefaultModel;
+}
+
+export interface RetiredDefaultModel {
+  readonly from: string;
+  readonly to: string;
+  readonly fromModel: ManagedKimiModelAlias;
 }
 
 export type RefreshProviderScope = 'all' | 'oauth';
