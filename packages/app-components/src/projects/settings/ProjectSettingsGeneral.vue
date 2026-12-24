@@ -6,7 +6,7 @@ import type { AppProjectColor } from '@moonshot-ai/app-core/api';
 import { modelsStore, projectsStore } from '@moonshot-ai/app-client/stores';
 import IconColorButton from '../IconColorButton.vue';
 import RoleModels from '../RoleModels.vue';
-import { firstOf, projectModelChoice } from '../roleModels';
+import { firstOf, projectModelChoice, type ProjectModelList, type RoleModelChoice } from '../roleModels';
 import DraftFoot from './DraftFoot.vue';
 import FolderRow from './FolderRow.vue';
 import ProjectIcon from './ProjectIcon.vue';
@@ -25,8 +25,12 @@ const { projectId, patch, pickFolder } = settings;
 const project = computed(() => ({ ...settings.project.value!, ...settings.overlay.value }));
 
 const models = modelsStore();
-const coordinatorModels = computed(() => projectModelChoice(project.value, 'coordinatorModels'));
-const threadModels = computed(() => projectModelChoice(project.value, 'defaultThreadModels'));
+function choiceOf(list: ProjectModelList): RoleModelChoice {
+  const saving = settings.overlay.value[list];
+  return saving === undefined ? projectModelChoice(settings.project.value, list) : { entries: saving };
+}
+const coordinatorModels = computed(() => choiceOf('coordinatorModels'));
+const threadModels = computed(() => choiceOf('defaultThreadModels'));
 const ofCoordinator = computed(() => firstOf([coordinatorModels.value], models.defaultModel));
 
 const GOAL_DELAY_MS = 600;

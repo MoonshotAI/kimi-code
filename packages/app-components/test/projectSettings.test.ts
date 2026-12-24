@@ -210,7 +210,7 @@ describe('general', () => {
   }
   const addModel = (element: HTMLElement, id: string) => fromMenu(element, 'Add a model', () => field(`[data-model="${id}"]`));
 
-  it('shows the single models of an older project as lists, and saves what is added, moved and removed', async () => {
+  it('shows a project with one model each as lists, and saves what is added, moved and removed', async () => {
     const save = spy('updateProject');
     start();
     await open();
