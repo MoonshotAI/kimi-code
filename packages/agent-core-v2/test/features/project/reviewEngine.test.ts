@@ -364,7 +364,7 @@ test('P: a thread cannot rewrite roles or the project file with the shell', asyn
   expect([await readFile(role, 'utf8'), await readFile(paths.projectFile, 'utf8')]).toEqual(before);
 });
 
-test.fails('R: a call that still waits its turn is refused once the thread is read-only', async ({ open, model }) => {
+test('R: a call that still waits its turn is refused once the thread is read-only', async ({ open, model }) => {
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });
   const started = join(engine.home.workspace, 'started');

@@ -402,6 +402,10 @@ class CallControl<TContext> {
       await this.decide('permitting', (ctx) => this.host.hook?.permitting?.(ctx));
       this.enter('before-execute');
       await this.host.hook?.beforeExecute?.(this.decisionContext());
+      if (this.host.hook?.confirming !== undefined) {
+        await this.decide('permitting', (ctx) => this.host.hook?.confirming?.(ctx));
+        this.enter('before-execute');
+      }
       this.signal.throwIfAborted();
       this.startExecution();
       this.use(tool);

@@ -80,7 +80,9 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
     super();
     this.bashReadOnly = instantiation.createInstance(BashReadOnlyApprovePermissionPolicyService);
     this._register(
-      permissionGate.registerAuthorization((context) => this.authorizeToolExecution(context)),
+      permissionGate.registerAuthorization((context) => this.authorizeToolExecution(context), {
+        repeatBeforeExecution: true,
+      }),
     );
   }
 
