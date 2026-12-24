@@ -131,8 +131,8 @@ class DesktopDriver extends PageDriver {
       outcome = await until(
         'the Desktop app to load its main window or show the failure page again',
         async () => {
-          if (page.url().startsWith(MAIN_PAGE)) return 'started' as const;
-          return navigations > 0 && (await this.showsServerFailure(page)) ? ('failed' as const) : undefined;
+          if (navigations > 0 && (await this.showsServerFailure(page))) return 'failed' as const;
+          return page.url().startsWith(MAIN_PAGE) && (await this.serverStarted()) ? ('started' as const) : undefined;
         },
         { timeoutMs: TIMEOUTS.server },
       );
