@@ -226,6 +226,7 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
     return applyProfilePromptPrefix(profile, prompt, {
       cwd: view.workDir,
       process: environment.process!,
+      environmentId: environment.identity.environmentId,
       log: this.log,
     });
   }

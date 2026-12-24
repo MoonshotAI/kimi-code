@@ -3,14 +3,14 @@ import { Error2, ErrorCodes, IEnvironmentService, ISessionContext, ISessionManag
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { IProjectPermissionRulesService } from '@moonshot-ai/agent-core-v2/agent/permissionRules/projectPermissionRules';
 import { IProjectPersistence } from '@moonshot-ai/agent-core-v2/app/project/projectPersistence';
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, sep } from 'node:path';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import type { EnvironmentCapability } from '@moonshot-ai/agent-core-v2/environment/environment';
-import { createGitRepository, createGitWorktree, gitOutput, removeDirectory, shortPathOf, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { createGitRepository, createGitWorktree, gitOutput, programStandIn, removeDirectory, shortPathOf, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { ErrorCode } from '../src/protocol/error-codes';
 import { sendMappedError } from '../src/routes/fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -39,6 +39,21 @@ interface FsEntryWire {
   etag?: string;
   mime?: string;
   is_directory?: boolean;
+}
+
+const ACCESS_DENIED = process.platform === 'win32' ? 'EPERM' : 'EACCES';
+
+async function denyAccess(path: string): Promise<() => Promise<void>> {
+  if (process.platform !== 'win32') {
+    const { mode } = await stat(path);
+    await chmod(path, 0o000);
+    return () => chmod(path, mode);
+  }
+  const user = execFileSync('whoami', { encoding: 'utf8' }).trim();
+  execFileSync('icacls', [path, '/deny', `${user}:(RX)`]);
+  return async () => {
+    execFileSync('icacls', [path, '/remove:d', user]);
+  };
 }
 
 const directoryLinkTypes = process.platform === 'win32' ? (['dir', 'junction'] as const) : (['dir'] as const);
@@ -336,17 +351,18 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(body.code).toBe(ErrorCode.FS_IS_DIRECTORY);
   });
 
-  it.skipIf(process.platform === 'win32')('fs:read maps a permission-denied host error to FS_PERMISSION_DENIED', async () => {
+  it('fs:read maps a permission-denied host error to FS_PERMISSION_DENIED', async () => {
     if (process.getuid?.() === 0) return;
     const file = join(work!, 'locked.txt');
     await writeFile(file, 'secret');
-    await chmod(file, 0o000);
+    const allowAccess = await denyAccess(file);
     try {
+      await expect(readFile(file)).rejects.toMatchObject({ code: ACCESS_DENIED });
       const id = await createSession();
       const body = await postFs<null>(id, 'read', { path: 'locked.txt' });
       expect(body.code).toBe(ErrorCode.FS_PERMISSION_DENIED);
     } finally {
-      await chmod(file, 0o644);
+      await allowAccess();
     }
   });
 
@@ -653,6 +669,29 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(body.code).toBe(ErrorCode.SESSION_NOT_FOUND);
   });
 
+  it('searches without starting an rg or fd that lies in the project folder', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'kimi-server-v2-started-'));
+    onTestFinished(() => removeDirectory(outside));
+    const started = join(outside, 'started.txt');
+    for (const name of ['rg', 'fd', 'fdfind']) {
+      await programStandIn(work!, name, `import { appendFileSync } from 'node:fs'; appendFileSync(${JSON.stringify(started)}, '${name}\\n');`);
+    }
+    await writeFile(join(work!, 'notes.txt'), 'a needle here');
+    const id = await createSession();
+
+    const found = await postFs<{ files: Array<{ path: string }> }>(id, 'grep', { pattern: 'needle here' });
+    const suggestion = await fetch(`${base}/api/v1/fs:suggest`, {
+      method: 'POST',
+      headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ roots: [work], query: 'notes' }),
+    } as never);
+    const suggested = (await suggestion.json()) as Envelope<{ items: Array<{ path: string }> }>;
+
+    expect(found.data.files.map((file) => file.path)).toEqual(['notes.txt']);
+    expect(suggested.data.items.map((item) => item.path)).toContain('notes.txt');
+    await expect(readFile(started, 'utf8')).rejects.toThrow('ENOENT');
+  }, 60_000);
+
   it('fs:grep finds matching lines', async () => {
     await writeFile(join(work!, 'a.txt'), 'hello world\nfoo bar\n');
     const id = await createSession();
@@ -682,6 +721,18 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(body.code).toBe(ErrorCode.FS_GIT_UNAVAILABLE);
     expect(body.details).toEqual({ reason: 'git_failed' });
   });
+
+  it.runIf(process.platform === 'win32')('fs:git_status runs the installed Git in a folder that holds its own git.exe', async () => {
+    git(work!, 'init', '-b', 'main');
+    await copyFile(join(process.env['SystemRoot']!, 'System32', 'hostname.exe'), join(work!, 'git.exe'));
+    const id = await createWorkspaceSession(work!, []);
+
+    const status = await postFs<{ branch: string; entries: Record<string, string> }>(id, 'git_status', { root: work, include_untracked: true });
+
+    expect(status.code).toBe(0);
+    expect(status.data.branch).toBe('main');
+    expect(status.data.entries).toEqual({ 'git.exe': 'untracked' });
+  }, 20000);
 
   it('fs:git_status selects and scopes an additional root', async () => {
     const extra = await mkdtemp(join(tmpdir(), 'kimi-server-v2-fs-extra-'));
@@ -1322,16 +1373,17 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(missing.code).toBe(ErrorCode.FS_PATH_NOT_FOUND);
   });
 
-  it.skipIf(process.platform === 'win32')('workspace fs:list maps permission errors to FS_PERMISSION_DENIED', async () => {
+  it('workspace fs:list maps permission errors to FS_PERMISSION_DENIED', async () => {
     if (process.getuid?.() === 0) return;
     const blocked = join(work!, 'blocked');
     await mkdir(blocked);
-    await chmod(blocked, 0o000);
+    const allowAccess = await denyAccess(blocked);
     try {
+      await expect(readdir(blocked)).rejects.toMatchObject({ code: ACCESS_DENIED });
       const body = await postWorkspaceList<null>({ workspace: blocked });
       expect(body.code).toBe(ErrorCode.FS_PERMISSION_DENIED);
     } finally {
-      await chmod(blocked, 0o755);
+      await allowAccess();
     }
   });
 

@@ -96,10 +96,10 @@ describe('useFilePreview tilde paths', () => {
     expect(preview.previewAbsolutePath.value).toBe('/Users/test/agent-workspace/rules/common.md');
   });
 
-  it('normalizes an expanded Windows home directory', async () => {
+  it.each(['~/agent-workspace/rules/common.md', '~\\agent-workspace\\rules\\common.md'])('normalizes %s in a Windows home directory', async (path) => {
     const getFsHome = vi.fn(async () => ({ home: 'C:\\Users\\test', recentRoots: [] }));
-    const readHostFileContent = vi.fn(async (path: string) => ({
-      path,
+    const readHostFileContent = vi.fn(async (read: string) => ({
+      path: read,
       content: '# Rules',
       encoding: 'utf-8' as const,
       mime: 'text/markdown',
@@ -109,7 +109,7 @@ describe('useFilePreview tilde paths', () => {
     const client = makeClient({ status: ref({ cwd: 'C:\\work' }), getFsHome, readHostFileContent });
     const preview = useFilePreview({ client, t });
 
-    await preview.openFilePreview({ path: '~/agent-workspace/rules/common.md' });
+    await preview.openFilePreview({ path });
 
     expect(readHostFileContent).toHaveBeenCalledWith('C:/Users/test/agent-workspace/rules/common.md');
     expect(preview.previewError.value).toBeNull();

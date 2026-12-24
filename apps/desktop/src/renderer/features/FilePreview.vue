@@ -3,7 +3,7 @@ import { computed, inject, nextTick, onUnmounted, provide, ref, watch } from 'vu
 import { useI18n } from 'vue-i18n';
 import { Markdown } from '../markdown';
 import type { FileData, FilePreviewRequest } from '../core/client/types';
-import { copyTextToClipboard, fileTypeIcon, pathDirname, resolveRelativePath } from '../core/lib';
+import { copyTextToClipboard, fileTypeIcon, isHomePathInput, pathDirname, resolveRelativePath } from '../core/lib';
 import { MAX_HIGHLIGHT_CHARS, FILE_PREVIEW_MAX_BYTES } from '../core/client';
 import { OpenFileLinkKey, OpenMarkdownImageKey, ResolveImageKey } from '../core/contracts';
 import { OpenInServiceKey, OpenWithDefaultAppKey, type OpenInAppEntry, type OpenInService } from '../client/contracts';
@@ -45,7 +45,7 @@ provide(
 provide(OpenFileLinkKey, undefined);
 
 function resolveMarkdownLinkDir(href: string): string {
-  if (href === '~' || href.startsWith('~/') || href.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(href) || href.startsWith('\\\\')) {
+  if (isHomePathInput(href) || href.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(href) || href.startsWith('\\\\')) {
     return href;
   }
   return resolveRelativePath(href, markdownBaseDir.value);

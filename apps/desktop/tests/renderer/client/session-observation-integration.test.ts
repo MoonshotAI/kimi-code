@@ -690,6 +690,24 @@ it('rejects /compact locally while a compaction is running and sends it once idl
   await vi.waitFor(() => expect(api.compactSession).toHaveBeenLastCalledWith('a', 'shorter'));
 });
 
+it('shows a compacting session as busy in both sidebar layouts until compaction ends', async () => {
+  const h = await setup();
+  await h.hooks.useSessionSelection().selectSession('a');
+  await vi.waitFor(() => expect(h.stores.sessionShellStore().sessionLoading).toBe(false));
+  const groupedRow = () => h.workspaceGroups.value[0]?.sessions.find((s) => s.id === 'a');
+  const flatRow = () => h.hooks.useSidebarSessionLists().sidebarFlatSessions.value.find((s) => s.id === 'a');
+
+  h.compaction('a', 'started');
+  expect(groupedRow()).toMatchObject({ busy: true });
+  expect(flatRow()).toMatchObject({ busy: true });
+
+  await h.hooks.useSessionSelection().selectSession('b');
+  expect(groupedRow()).toMatchObject({ busy: true });
+  h.compaction('a', 'completed');
+  expect(groupedRow()).toMatchObject({ busy: false });
+  expect(flatRow()).toMatchObject({ busy: false });
+});
+
 it('reports compaction as running immediately while compactSession is in flight, then clears and reports a failure', async () => {
   const h = await setup();
   let rejectCompact!: (error: Error) => void;
@@ -707,6 +725,8 @@ it('reports compaction as running immediately while compactSession is in flight,
   expect(h.hooks.usePromptPipeline().wouldEnqueuePrompt()).toBe(false);
   expect(h.hooks.useSessionActions().compact()).toBe('sent');
   expect(h.hooks.useCompactionStatus().compaction.value).toEqual({ status: 'running' });
+  const sidebarRow = () => h.hooks.useSidebarSessionLists().sidebarFlatSessions.value.find((s) => s.id === 'a');
+  expect(sidebarRow()).toMatchObject({ busy: true });
   expect(h.hooks.usePromptPipeline().wouldEnqueuePrompt()).toBe(true);
   expect(h.hooks.useSessionActions().compact()).toBe('compacting');
   expect(api.compactSession).toHaveBeenCalledTimes(1);
@@ -714,6 +734,7 @@ it('reports compaction as running immediately while compactSession is in flight,
   const failure = new Error('network down');
   rejectCompact(failure);
   await vi.waitFor(() => expect(h.hooks.useCompactionStatus().compaction.value).toBeNull());
+  expect(sidebarRow()).toMatchObject({ busy: false });
   expect(h.hooks.usePromptPipeline().wouldEnqueuePrompt()).toBe(false);
   expect(vi.mocked(h.warningsStore().pushOperationFailure).mock.calls.map(([operation, error]) => [operation, error])).toEqual([['compact', failure]]);
 });

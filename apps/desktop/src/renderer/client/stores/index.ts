@@ -40,7 +40,7 @@ export { useSessionShellStore, sessionShellStore } from './sessionShell';
 export { useSessionAccessStore, sessionAccessStore, type SessionReadOnlyInfo } from './sessionAccess';
 export { useSessionViewsStore, sessionViewsStore, formatTime } from './sessionViews';
 export { useSessionListStore, sessionListStore, setSessionListHooks, type SessionListHooks } from './sessionList';
-export { useModeStore, modeStore, setModeHooks, type ModeHooks } from './mode';
+export { useModeStore, modeStore } from './mode';
 export { useGoalStore, goalStore } from './goal';
 export { useWarningsStore, warningsStore, operationFailureNotice, warningDetail, warningKey } from './warnings';
 export { useSessionRatingStore, sessionRatingStore, enableSessionRating, SESSION_RATING_EVALUATION_DELAY_MS, SESSION_RATING_THANKS_VISIBLE_MS, SESSION_RATING_UNDO_WINDOW_MS, type SessionRatingOptions } from './sessionRating';

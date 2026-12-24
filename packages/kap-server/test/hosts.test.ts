@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import Fastify from 'fastify';
+import Fastify, { type FastifyInstance } from 'fastify';
 import { FileTokenStorage, KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
 import { KIMI_REGION_MARKER_FILENAME } from '@moonshot-ai/agent-core-v2/features/serviceRegion/resolve';
 import { IConfigService, IOAuthService, hostIdSchema, hostsSectionSchema } from '@moonshot-ai/agent-core-v2';
@@ -1456,6 +1456,14 @@ interface ManagedHostPair {
   readonly paths: string[];
 }
 
+const HAS_UNIX_SOCKETS = process.platform !== 'win32';
+
+function streamTo(app: FastifyInstance): Duplex {
+  const [caller, stream] = duplexPair();
+  attachRpcStream(stream, { app, wssV1: new WebSocketServer({ noServer: true }) });
+  return caller;
+}
+
 async function withManagedHostPair(
   fetchImpl: (input: unknown, init?: RequestInit) => Promise<Response>,
   run: (pair: ManagedHostPair) => Promise<void>,
@@ -1468,9 +1476,9 @@ async function withManagedHostPair(
   const local = await startServer({ hostIdentity: TEST_HOST_IDENTITY, host: '127.0.0.1', port: 0, homeDir: localHome, logLevel: 'silent', env });
   const remote = await startServer({
     hostIdentity: TEST_HOST_IDENTITY, host: '127.0.0.1', port: 0, homeDir: remoteHome, logLevel: 'silent',
-    socketPath: join(remoteHome, 'daemon.sock'), managedBy: 'ensure-daemon', env,
+    ...(HAS_UNIX_SOCKETS ? { socketPath: join(remoteHome, 'daemon.sock') } : { disableAuth: true }), managedBy: 'ensure-daemon', env,
   });
-  const client = createConnection(join(remoteHome, 'daemon.sock'));
+  const client = HAS_UNIX_SOCKETS ? createConnection(join(remoteHome, 'daemon.sock')) : streamTo(remote.app);
   const pending = new Map<string, (response: HostHttpResponse) => void>();
   createInterface({ input: client, crlfDelay: Infinity }).on('line', (line) => {
     const frame = JSON.parse(line) as { id?: string; status?: number; headers?: OutgoingHttpHeaders; body?: string };
@@ -1506,7 +1514,7 @@ async function withManagedHostPair(
 }
 
 describe('host account', () => {
-  it.skipIf(process.platform === 'win32')('lets a managed host sign in and renew with its own Kimi login', async () => {
+  it('lets a managed host sign in and renew with its own Kimi login', async () => {
     const now = Math.floor(Date.now() / 1000);
     const account = createKimiServices({
       accessToken: 'remote-access',
@@ -1570,7 +1578,7 @@ describe('host account', () => {
 });
 
 describe('host model providers', () => {
-  it.skipIf(process.platform === 'win32')('copies portable providers with their models and replaces same-name ones whole', async () => {
+  it('copies portable providers with their models and replaces same-name ones whole', async () => {
     await withManagedHostPair(
       async () => new Response(null, { status: 404 }),
       async ({ local, remote }) => {
@@ -1636,6 +1644,34 @@ function rpcClient(connection: string | Duplex) {
         expect(frames.length).toBeGreaterThan(0);
       });
       return frames.shift()!;
+    },
+  };
+}
+
+type RpcTransport = 'stream' | 'unix domain socket';
+const RPC_TRANSPORTS: readonly RpcTransport[] = HAS_UNIX_SOCKETS ? ['stream', 'unix domain socket'] : ['stream'];
+
+async function connectRpc(transport: RpcTransport, app: FastifyInstance) {
+  if (transport === 'stream') {
+    const client = rpcClient(streamTo(app));
+    return {
+      client,
+      close: async () => {
+        client.socket.destroy();
+        await app.close();
+      },
+    };
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'kimi-rpc-'));
+  const rpcServer = await startUnixRpcServer(join(dir, 'daemon.sock'), { app, wssV1: new WebSocketServer({ noServer: true }) });
+  const client = rpcClient(join(dir, 'daemon.sock'));
+  return {
+    client,
+    close: async () => {
+      client.socket.destroy();
+      await rpcServer.close();
+      await app.close();
+      rmSync(dir, { recursive: true, force: true });
     },
   };
 }
@@ -1776,8 +1812,7 @@ describe('stdio rpc transport', () => {
     }
   });
 
-  it.skipIf(process.platform === 'win32')('drops a cancelled response and keeps serving later requests', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'kimi-rpc-cancel-'));
+  it.each(RPC_TRANSPORTS)('drops a cancelled response and keeps serving later requests over a %s', async (transport) => {
     const app = Fastify();
     let started!: () => void;
     const requestStarted = new Promise<void>((resolve) => { started = resolve; });
@@ -1787,11 +1822,7 @@ describe('stdio rpc transport', () => {
       return { done: true };
     });
     app.get('/next', async () => ({ done: true }));
-    const rpcServer = await startUnixRpcServer(join(dir, 'daemon.sock'), {
-      app,
-      wssV1: new WebSocketServer({ noServer: true }),
-    });
-    const client = rpcClient(join(dir, 'daemon.sock'));
+    const { client, close } = await connectRpc(transport, app);
     try {
       client.send({ type: 'http.req', id: 'cancel', method: 'GET', path: '/held', headers: {} });
       await requestStarted;
@@ -1801,30 +1832,19 @@ describe('stdio rpc transport', () => {
       await sleep(150);
       expect(client.frames.some((frame) => frame['id'] === 'cancel')).toBe(false);
     } finally {
-      client.socket.destroy();
-      await rpcServer.close();
-      await app.close();
-      rmSync(dir, { recursive: true, force: true });
+      await close();
     }
   });
 
-  it.skipIf(process.platform === 'win32')('stops reading an oversized response and returns 413', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'kimi-rpc-limit-'));
+  it.each(RPC_TRANSPORTS)('stops reading an oversized response and returns 413 over a %s', async (transport) => {
     const app = Fastify();
     app.get('/large', async () => Buffer.alloc(HOST_RPC_MAX_BODY_BYTES + 1));
-    const rpcServer = await startUnixRpcServer(join(dir, 'daemon.sock'), {
-      app,
-      wssV1: new WebSocketServer({ noServer: true }),
-    });
-    const client = rpcClient(join(dir, 'daemon.sock'));
+    const { client, close } = await connectRpc(transport, app);
     try {
       client.send({ type: 'http.req', id: 'large', method: 'GET', path: '/large', headers: {} });
       expect((await client.next())['status']).toBe(413);
     } finally {
-      client.socket.destroy();
-      await rpcServer.close();
-      await app.close();
-      rmSync(dir, { recursive: true, force: true });
+      await close();
     }
   });
 

@@ -1,4 +1,4 @@
-const PATH_LIKE = /^(?:\/|~(?:\/|$)|[A-Za-z]:[\\/]|\\\\)/;
+const PATH_LIKE = /^(?:\/|~(?:[\\/]|$)|[A-Za-z]:[\\/]|\\\\)/;
 const WINDOWS_DRIVE = /^[A-Za-z]:[\\/]/;
 const FORWARD_UNC = /^\/\/(?!\/)/;
 
@@ -15,9 +15,14 @@ export function isWorkspacePathInput(raw: string): boolean {
   return PATH_LIKE.test(raw.trim());
 }
 
+export function isHomePathInput(path: string): boolean {
+  return /^~(?:[\\/]|$)/.test(path);
+}
+
 export function expandWorkspacePathTilde(raw: string, homePath: string): string {
   if (raw === '~') return homePath || raw;
   if (raw.startsWith('~/')) return (homePath || '~') + raw.slice(1);
+  if (raw.startsWith('~\\') && isWindowsPath(homePath)) return homePath + raw.slice(1);
   return raw;
 }
 
