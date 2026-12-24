@@ -3238,6 +3238,7 @@ export interface AppProjectWorktreeForgetResult {
 export interface AppProjectMergePreview {
   targetBranch: string;
   mainFolderDirtyFiles: string[];
+  skippedHooks?: string[];
   items: {
     threadId: string;
     title: string;

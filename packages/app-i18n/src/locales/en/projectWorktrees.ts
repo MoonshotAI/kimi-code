@@ -211,6 +211,7 @@ export default {
     openThread: 'Open thread',
     leave: 'Leave on its branch',
     note: 'Merged branches that the app made are deleted, and their worktrees become spares. Threads you leave out stay as they are.',
+    hooks: 'Git hooks are not run for this merge: {hooks}.',
     notNow: 'Not now',
     mergeN: 'Merge {n}',
     merge: 'Merge',

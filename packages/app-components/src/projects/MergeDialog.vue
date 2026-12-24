@@ -26,6 +26,7 @@ const chosen = computed(() => items.value.filter((item) => can(item) && !skipped
 const finished = computed(() => Object.keys(results.value).length > 0);
 const branch = computed(() => preview.value?.targetBranch ?? '');
 const dirtyFiles = computed(() => preview.value?.mainFolderDirtyFiles ?? []);
+const skippedHooks = computed(() => preview.value?.skippedHooks ?? []);
 const blockedByUser = computed(() => items.value.some((item) => item.blockedBy === 'main_dirty' || results.value[item.threadId]?.blockedBy === 'main_dirty'));
 
 function can(item: Item): boolean {
@@ -193,6 +194,9 @@ onMounted(async () => {
         {{ t('projectWorktrees.merge.waitingText', { files: dirtyFiles.join(', ') }) }}
       </p>
       <p v-if="items.length > 0 && !finished" class="ps-para is-muted">{{ t('projectWorktrees.merge.note') }}</p>
+      <p v-if="items.length > 0 && !finished && skippedHooks.length > 0" class="ps-para is-muted" data-hooks>
+        {{ t('projectWorktrees.merge.hooks', { hooks: skippedHooks.join(', ') }) }}
+      </p>
     </template>
     <p v-if="problem" class="ps-error problem" role="alert">{{ problem }}</p>
     <template #foot>
