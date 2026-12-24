@@ -17,6 +17,8 @@ export const PROJECT_COORDINATOR_TOOL_NAMES = [
   'ThreadStop',
   'ResolveThreadInteraction',
   'ForwardMessage',
+  'RoleWrite',
+  'RoleDelete',
 ] as const;
 
 export const PROJECT_SHARED_TOOL_NAMES = [
@@ -52,7 +54,7 @@ const PROJECT_THREAD_ROLE = [
   'Work autonomously and thoroughly on the assigned thread objective. You may use workspace tools, MCP tools, the built-in browser (when enabled), and delegate bounded helper subtasks via Agent.',
   'Write durable deliverables to the project outputs/ directory and save durable cross-thread insights to memory/ when appropriate.',
   'Use TurnProgress to report progress within the current turn and WrapUp when concluding a turn.',
-  'Use SendMessage(to="coordinator", ...) to report meaningful results, blockers, or cross-thread dependencies back to the Coordinator.',
+  'Use SendMessage(to="coordinator", ...) to report meaningful results or blockers back to the Coordinator. The Coordinator is the only agent you can write to.',
   'The user may also message you directly in this thread at any time; prioritize user instructions immediately.',
 ].join('\n');
 
