@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { useConfirmDialog } from '../../../src/renderer/client/composables';
 import { hostsStore } from '../../../src/renderer/client/stores';
-import type { AppConfig, SecondaryModelConfigPatch } from '../../../src/renderer/core/api';
+import type { AppCloudSecondaryModel, AppConfig, SecondaryModelConfigPatch } from '../../../src/renderer/core/api';
 import SecondaryModelSettings from '../../../src/renderer/features/settings/SecondaryModelSettings.vue';
 import ConfirmDialogHost from '../../../src/renderer/features/dialogs/ConfirmDialogHost.vue';
 
@@ -65,6 +65,7 @@ function applyPatch(
 function mount(
   initialConfig?: AppConfig['secondaryModel'],
   onPatch?: (patch: SecondaryModelConfigPatch | null, apply: () => void) => void,
+  cloudDefault?: AppCloudSecondaryModel | null,
 ) {
   app?.unmount();
   document.body.innerHTML = '';
@@ -91,6 +92,7 @@ function mount(
     render: () => [
       h(SecondaryModelSettings, {
         config: config.value,
+        cloudDefault,
         groups: groups.value,
         modelInfoById: {
           'kimi/highspeed': {
@@ -317,6 +319,21 @@ describe('SecondaryModelSettings', () => {
     hostsStore().byId = { devbox: { id: 'devbox', host: 'dev.example.test', name: 'Build box', status: 'ready' } };
     mount(undefined);
     expect(host.querySelector('.sm-scope-hint')?.textContent?.trim()).toBe('子智能体设置仅对本机项目生效');
+  });
+
+  it('shows a read-only cloud default hint only when a cloud default is active', () => {
+    mount(undefined, undefined, {
+      version: 1,
+      models: { 'kimi/highspeed': { description: 'fast' } },
+      followMain: true,
+    });
+    const hint = host.querySelector('[data-testid="secondary-model-cloud-hint"]');
+    expect(hint?.textContent?.trim()).toBe(
+      '当前使用云端默认：跟随当前会话 · Kimi Highspeed。修改下方设置将保存为你的本地配置。',
+    );
+
+    mount(undefined, undefined, null);
+    expect(host.querySelector('[data-testid="secondary-model-cloud-hint"]')).toBeNull();
   });
 
   it('supports mixed follow-main + concrete models, listing them in group order whatever the check order, and unchecking follow', async () => {

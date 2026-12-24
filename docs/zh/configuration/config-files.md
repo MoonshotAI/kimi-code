@@ -235,6 +235,8 @@ subagent 默认继承 main agent 正在运行的模型。`[secondary_model]` 节
 
 模型池始终可用，无需任何开启动作；未配置 `[secondary_model]` 时，subagent 继承调用方模型。
 
+已登录 Kimi Code 账号时，如果本地没有配置 `[secondary_model]`，云端可能会下发一个默认模型池（仅包含 Kimi Code 托管模型，且受[受管策略](./managed-policy.md)约束；不可用时静默回退为继承调用方模型）。此时 `/secondary-model` 选择器标题与桌面端设置页会提示当前使用云端默认。只要在本节配置任意 `models` 或 `providers`，就以本地配置为准；执行 `/secondary-model follow` 或在设置页清空候选则停用当前版本的云端默认，云端后续发布新版本时会重新生效。直接手动删除 `config.toml` 中的本节不会记录停用。
+
 最小配置只在 `[secondary_model.models]` 中写一个条目，所有 subagent 都会固定运行在这个模型上：
 
 ```toml

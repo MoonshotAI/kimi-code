@@ -12,6 +12,7 @@ import {
   ESTIMATED_CACHE_DURATION_CONFIG_NAME,
   MODEL_SWITCH_CONFIRM_CONFIG_NAME,
   RECOMMENDED_EFFORT_CONFIG_NAME,
+  SECONDARY_MODEL_CLIENT_CONFIG_NAME,
   type RegisteredClientConfigName,
   type RegisteredClientConfigValue,
 } from '../common';
@@ -38,6 +39,11 @@ export const CLIENT_CONFIG_REGISTRY = {
   [CLIENT_UPGRADE_POLICY_CONFIG_NAME]: {
     schema: CLIENT_CONFIG_SCHEMAS[CLIENT_UPGRADE_POLICY_CONFIG_NAME],
     cache: 'none',
+  },
+  [SECONDARY_MODEL_CLIENT_CONFIG_NAME]: {
+    schema: CLIENT_CONFIG_SCHEMAS[SECONDARY_MODEL_CLIENT_CONFIG_NAME],
+    cache: 'memory',
+    refresh: true,
   },
 } as const satisfies Record<RegisteredClientConfigName, Omit<ClientConfigQuery, 'name'>>;
 

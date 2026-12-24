@@ -33,6 +33,7 @@ import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalo
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { SECONDARY_MODEL_SECTION } from '#/features/subagent/session/configSection';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';
+import { ICloudSecondaryModelService } from '#/features/subagent/session/cloudSecondaryModel';
 import { SessionSubagentService } from '#/features/subagent/session/subagentService';
 import {
   type SpawnedSubagent,
@@ -236,6 +237,9 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       },
     } as unknown as IProviderCatalogService);
     ix.stub(ISessionContext, { _serviceBrand: undefined, cwd: '/repo', workspaceId: 'w1' } as unknown as ISessionContext);
+    ix.stub(ICloudSecondaryModelService, {
+      resolvePool: () => undefined,
+    } as unknown as ICloudSecondaryModelService);
     ix.stub(ILogService, stubLog());
     ix.stub(IEnvironmentService, new EnvironmentRegistry() as unknown as IEnvironmentService);
     ix.stub(IHostFileSystem, {} as IHostFileSystem);

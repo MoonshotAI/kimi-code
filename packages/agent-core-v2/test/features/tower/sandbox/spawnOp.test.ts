@@ -46,6 +46,7 @@ import {
   ISessionSubagentService,
   type AgentRunHandle,
 } from '#/features/subagent/session/subagent';
+import { ICloudSecondaryModelService } from '#/features/subagent/session/cloudSecondaryModel';
 import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 import { stubAgentContext } from '../../../agent/agentContext/stubs';
@@ -229,6 +230,9 @@ describe('TowerSpawnOp', () => {
       remove: removeAgent,
     } as unknown as IAgentLifecycleService);
     ix.stub(ISessionSubagentService, { run: runAgent } as unknown as ISessionSubagentService);
+    ix.stub(ICloudSecondaryModelService, {
+      resolvePool: () => undefined,
+    } as unknown as ICloudSecondaryModelService);
     ix.stub(IAgentToolExecutorService, {
       _serviceBrand: undefined,
       handlers: () =>

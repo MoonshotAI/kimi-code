@@ -485,6 +485,7 @@ export default {
   secondaryModelHintSelectAtLeastOne: 'Select at least one candidate model',
   secondaryModelHintFollowOnly: 'Subagents use the same model as the current session',
   secondaryModelHintLocalOnly: 'Subagent settings apply to projects on this machine only',
+  secondaryModelCloudHint: 'Using cloud default: {models}. Changing the settings below saves your own local configuration.',
   secondaryModelHintMulti: 'The main agent picks a model for each subagent using the descriptions and selection rule',
   secondaryModelHintFixedSingle: 'Subagents always use {model}',
   secondaryModelEffort: 'Thinking effort',

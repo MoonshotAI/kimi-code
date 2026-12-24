@@ -33,6 +33,7 @@ import {
   type RunAgentOptions,
 } from './subagent';
 import { runAgentTurn } from './runAgentTurn';
+import { ICloudSecondaryModelService } from './cloudSecondaryModel';
 import { resolveSubagentBinding, wrapSubagentModelError } from './configSection';
 import { trackSubagentSpawnFailed } from './secondaryModelTelemetry';
 import {
@@ -72,6 +73,7 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
     @ISessionAgentProfileCatalog private readonly catalog: ISessionAgentProfileCatalog,
     @IConfigService private readonly configService: IConfigService,
     @IProviderCatalogService private readonly modelCatalog: IProviderCatalogService,
+    @ICloudSecondaryModelService private readonly cloudSecondaryModel: ICloudSecondaryModelService,
     @ISessionContext private readonly sessionContext: ISessionContext,
     @ILogService private readonly log: ILogService,
   ) {
@@ -115,6 +117,7 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
         details: { agentId: input.callerAgentId },
       });
     }
+    const cloudPool = this.cloudSecondaryModel.resolvePool(this.modelCatalog)?.pool;
     let binding: ReturnType<typeof resolveSubagentBinding>;
     try {
       binding = resolveSubagentBinding(
@@ -122,6 +125,7 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
         this.modelCatalog,
         { modelAlias: own.modelAlias, thinkingLevel: own.thinkingLevel },
         input.model,
+        cloudPool,
       );
     } catch (error) {
       trackSubagentSpawnFailed(
@@ -130,6 +134,7 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
         this.modelCatalog,
         { profileName: requestedProfileName, callerModel: own.modelAlias, requestedModel: input.model },
         error,
+        cloudPool,
       );
       throw error;
     }
@@ -143,6 +148,7 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
         this.modelCatalog,
         { profileName: requestedProfileName, callerModel: own.modelAlias, boundModel: binding.model },
         error,
+        cloudPool,
       );
       throw wrapped;
     }
@@ -181,6 +187,7 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
           this.modelCatalog,
           { profileName: plan.profileName, callerModel, boundModel: plan.model },
           error,
+          this.cloudSecondaryModel.resolvePool(this.modelCatalog)?.pool,
         );
         throw wrapSubagentModelError(error, plan.model, callerModel);
       }

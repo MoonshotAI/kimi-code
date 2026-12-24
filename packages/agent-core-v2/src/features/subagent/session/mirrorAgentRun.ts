@@ -19,6 +19,7 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
 import { type AgentRunCompletion, type AgentRunHandle, ISessionSubagentService } from './subagent';
+import { ICloudSecondaryModelService } from './cloudSecondaryModel';
 import { resolveSubagentModelPool, type SubagentModelSource } from './configSection';
 import { isSubagentModelInPool, subagentPoolTelemetry } from './secondaryModelTelemetry';
 
@@ -202,7 +203,11 @@ export function emitAgentRunSpawned(
     const catalog = requester.accessor.get(IProviderCatalogService);
     const pool =
       config !== undefined && catalog !== undefined
-        ? resolveSubagentModelPool(config, catalog)
+        ? resolveSubagentModelPool(
+            config,
+            catalog,
+            requester.accessor.get(ICloudSecondaryModelService)?.resolvePool(catalog)?.pool,
+          )
         : undefined;
     poolProps = {
       caller_model: requester.accessor.get(IAgentLoopService)?.data?.().modelAlias,

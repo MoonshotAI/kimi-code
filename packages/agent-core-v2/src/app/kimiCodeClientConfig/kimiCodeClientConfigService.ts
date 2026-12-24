@@ -67,7 +67,7 @@ export class KimiCodeClientConfigService implements IKimiCodeClientConfigService
 
   track<T>(options: KimiCodeClientConfigOptions<T>): KimiCodeClientConfig<T> {
     if (!ENABLED_HOST_PLATFORMS.has(this.deps.bootstrap.clientIdentity.platform)) {
-      return { get: async () => undefined, dispose: () => {} };
+      return { get: async () => undefined, peek: () => undefined, dispose: () => {} };
     }
     return new TrackedClientConfig(options, this.deps);
   }
@@ -103,6 +103,10 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
 
   async get(): Promise<T | undefined> {
     await this.startup;
+    return this.peek();
+  }
+
+  peek(): T | undefined {
     if (this.disposed || this.options.enabled?.() === false) return undefined;
     const currentIdentityKey = resolveManagedAuth(this.deps)?.identityKey;
     if (

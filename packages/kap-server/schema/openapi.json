@@ -2946,6 +2946,46 @@
                 "type": "object"
               },
               "secondary_model": {},
+              "secondary_model_cloud": {
+                "additionalProperties": false,
+                "nullable": true,
+                "properties": {
+                  "follow_main": {
+                    "type": "boolean"
+                  },
+                  "models": {
+                    "additionalProperties": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "description": {
+                          "type": "string"
+                        },
+                        "effort": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "description"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "object"
+                  },
+                  "rule": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "version",
+                  "models"
+                ],
+                "type": "object"
+              },
               "services": {},
               "subagent": {},
               "telemetry": {

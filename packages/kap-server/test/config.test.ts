@@ -21,6 +21,7 @@ import {
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
+import { ICloudSecondaryModelService } from '@moonshot-ai/agent-core-v2/features/subagent/session/cloudSecondaryModel';
 import { configResponseSchema, type ConfigResponse } from '../src/protocol/rest-config';
 import { ErrorCode } from '../src/protocol/error-codes';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -219,6 +220,36 @@ describe('server-v2 /api/v1/config', () => {
     const after = await getConfig();
     expect(after.secondary_model).toBeUndefined();
     expect(after.default_model).toBe('provider/main');
+  });
+
+  it('exposes secondary_model_cloud only while no local pool is configured', async () => {
+    await boot();
+    const cloud = (server as RunningServer).core.accessor.get(ICloudSecondaryModelService);
+    const spy = vi.spyOn(cloud, 'resolvePool').mockReturnValue({
+      version: 4,
+      pool: {
+        models: { 'kimi-code/fast': { description: 'fast', effort: 'high' } },
+        followMain: true,
+        rule: 'prefer fast',
+      },
+    });
+    try {
+      expect((await getConfig()).secondary_model_cloud).toEqual({
+        version: 4,
+        models: { 'kimi-code/fast': { description: 'fast', effort: 'high' } },
+        follow_main: true,
+        rule: 'prefer fast',
+      });
+
+      const saved = await patchConfig({
+        secondary_model: { models: { 'kimi-code/fast': '' } },
+      });
+      expect(saved.secondary_model_cloud).toBeNull();
+    } finally {
+      spy.mockRestore();
+      await patchConfig({ secondary_model: null });
+    }
+    expect((await getConfig()).secondary_model_cloud).toBeNull();
   });
 
   it('POST { secondary_model } maps snake_case patches, preserves provider ids, drops the removed default_model and default_effort keys, and deletes null keys', async () => {

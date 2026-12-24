@@ -1,9 +1,11 @@
 import type { ModelAlias } from '@moonshot-ai/kimi-code-sdk';
-import { describe, expect, it, vi } from 'vitest';
+import { SECONDARY_MODEL_CLIENT_CONFIG_NAME } from '@moonshot-ai/kimi-code-product/client-configs/node';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { SlashCommandHost } from '#/tui/commands';
 import { handleSecondaryModelCommand } from '#/tui/commands/config';
 import { TabbedModelSelectorComponent } from '#/tui/components/dialogs/tabbed-model-selector';
+import { clientConfigs } from '#/utils/client-configs';
 
 interface PickerOptions {
   readonly models: Record<string, ModelAlias>;
@@ -85,6 +87,11 @@ function mountedPicker(host: { mountEditorReplacement: ReturnType<typeof vi.fn> 
 }
 
 describe('handleSecondaryModelCommand', () => {
+  afterEach(() => {
+    clientConfigs.reset(SECONDARY_MODEL_CLIENT_CONFIG_NAME);
+    vi.unstubAllGlobals();
+  });
+
   async function pick(host: ReturnType<typeof makeHost>['host'], alias: string): Promise<void> {
     await handleSecondaryModelCommand(host, '');
     mountedPicker(host).onSelect({ alias });
@@ -111,6 +118,37 @@ describe('handleSecondaryModelCommand', () => {
       currentValue: '',
       title: ' Select a subagent model (replaces current pool)',
     });
+  });
+
+  it('labels the picker with the cloud default when no local pool is set, and notes turning it off on follow', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            name: SECONDARY_MODEL_CLIENT_CONFIG_NAME,
+            config: { version: 1, models: { cheap: 'fast' } },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      ),
+    );
+    const { host } = makeHost();
+    (host.harness as unknown as { auth: unknown }).auth = {
+      getCachedAccessToken: vi.fn(async () => 'token'),
+    };
+
+    await handleSecondaryModelCommand(host, '');
+    expect(mountedPicker(host)).toMatchObject({
+      currentValue: '',
+      title: ' Select a secondary model (cloud default: cheap)',
+    });
+
+    await handleSecondaryModelCommand(host, 'follow');
+    expect(host.showStatus).toHaveBeenLastCalledWith(
+      'Subagents now follow the primary model (cloud default turned off).',
+      'success',
+    );
   });
 
   it('persists a single entry in models when no pool exists', async () => {

@@ -189,6 +189,19 @@ describe('KimiCodeClientConfigService', () => {
     });
   });
 
+  it('peek() returns undefined before the first commit and serves the held value afterwards', async () => {
+    services.clientConfig(NAME, 'V1');
+    const startup = services.holdNext('client-configs');
+    const config = create();
+
+    await startup.reached();
+    expect(config.peek()).toBeUndefined();
+    startup.release();
+    await vi.waitFor(() => {
+      expect(config.peek()).toBe('V1');
+    });
+  });
+
   it('shares one background refresh across concurrent reads', async () => {
     services.clientConfig(NAME, 'V1');
     const startup = services.holdNext('client-configs');

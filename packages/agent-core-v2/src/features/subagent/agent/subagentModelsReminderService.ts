@@ -5,6 +5,7 @@ import { IConfigService } from '#/app/config/config';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+import { ICloudSecondaryModelService } from '#/features/subagent/session/cloudSecondaryModel';
 import {
   INHERIT_SUBAGENT_MODEL,
   resolveSubagentModelPool,
@@ -32,6 +33,7 @@ export class AgentSubagentModelsReminderService
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
     @IConfigService private readonly config: IConfigService,
     @IProviderCatalogService private readonly modelCatalog: IProviderCatalogService,
+    @ICloudSecondaryModelService private readonly cloudSecondaryModel: ICloudSecondaryModelService,
   ) {
     super();
     this._register(
@@ -51,7 +53,11 @@ export class AgentSubagentModelsReminderService
     if (loopData.profileName === undefined) return undefined;
     if (!this.hasActiveSubagentTool()) return undefined;
     const current = currentDisclosure(
-      resolveSubagentModelPool(this.config, this.modelCatalog),
+      resolveSubagentModelPool(
+        this.config,
+        this.modelCatalog,
+        this.cloudSecondaryModel.resolvePool(this.modelCatalog)?.pool,
+      ),
       loopData.modelAlias,
     );
     if (sameDisclosure(lastDisclosure ?? INHERITING, current)) return undefined;

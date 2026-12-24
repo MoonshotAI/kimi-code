@@ -1,6 +1,17 @@
 import { z } from 'zod';
 
+import {
+  cloudSecondaryModelConfigSchema,
+  SECONDARY_MODEL_CLIENT_CONFIG_NAME,
+} from '@moonshot-ai/agent-core-v2/features/subagent/session/cloudSecondaryModelSchema';
+
 import { CLIENT_UPGRADE_POLICY_CONFIG_NAME, clientUpgradePolicySchema } from './upgrade-policy';
+
+export {
+  SECONDARY_MODEL_CLIENT_CONFIG_NAME,
+  type CloudSecondaryModelConfig,
+  type CloudSecondaryModelEntry,
+} from '@moonshot-ai/agent-core-v2/features/subagent/session/cloudSecondaryModelSchema';
 
 export const MODEL_SWITCH_CONFIRM_CONFIG_NAME = 'model_switch_confirm';
 export const EFFORT_SWITCH_CONFIG_NAME = 'effort_switch_confirm';
@@ -181,6 +192,7 @@ export const CLIENT_CONFIG_SCHEMAS = {
   [RECOMMENDED_EFFORT_CONFIG_NAME]: recommendedEffortConfigSchema,
   [ESTIMATED_CACHE_DURATION_CONFIG_NAME]: cacheHintConfigSchema,
   [CLIENT_UPGRADE_POLICY_CONFIG_NAME]: clientUpgradePolicySchema,
+  [SECONDARY_MODEL_CLIENT_CONFIG_NAME]: cloudSecondaryModelConfigSchema,
 } as const;
 
 export type RegisteredClientConfigName = keyof typeof CLIENT_CONFIG_SCHEMAS;

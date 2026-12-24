@@ -1395,6 +1395,17 @@ export function toAppConfig(wire: WireConfig): AppConfig {
     defaultProvider: wire.default_provider,
     defaultModel: wire.default_model,
     secondaryModel: wire.secondary_model as AppConfig['secondaryModel'],
+    secondaryModelCloud:
+      wire.secondary_model_cloud === null || wire.secondary_model_cloud === undefined
+        ? null
+        : {
+            version: wire.secondary_model_cloud.version,
+            models: wire.secondary_model_cloud.models,
+            ...(wire.secondary_model_cloud.follow_main === true ? { followMain: true } : {}),
+            ...(wire.secondary_model_cloud.rule === undefined
+              ? {}
+              : { rule: wire.secondary_model_cloud.rule }),
+          },
     autoReview: isPlainAutoReview(wire['auto_review']),
     models: wire.models,
     thinking: wire.thinking as { enabled?: boolean; effort?: string } | undefined,

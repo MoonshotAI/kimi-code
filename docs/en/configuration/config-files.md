@@ -235,6 +235,8 @@ Subagents inherit the model the main agent is running by default. The `[secondar
 
 The pool is always available and needs no opt-in; with no `[secondary_model]` keys configured, subagents simply inherit the caller's model.
 
+When you are signed in to a Kimi Code account and have no local `[secondary_model]` pool, the cloud may provide a default pool (limited to Kimi Code managed models and subject to [managed policy](./managed-policy.md); if it is unavailable, subagents silently fall back to inheriting the caller's model). While a cloud default is active, the `/secondary-model` picker title and the Desktop settings page say so. Configuring any `models` or `providers` in this section overrides the cloud default; running `/secondary-model follow` or clearing the candidates in settings turns off the current cloud config version, and a newer cloud version applies again. Deleting this section from `config.toml` by hand does not record an opt-out.
+
 The minimal configuration lists a single entry in `[secondary_model.models]`, pinning every subagent to that model:
 
 ```toml

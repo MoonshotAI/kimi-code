@@ -3,6 +3,8 @@ import { applySectionToToml } from '@moonshot-ai/agent-core-v2/app/config/toml';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 import { PROVIDER_REGISTRIES_SECTION } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/configSection';
 import { IKosongConfigService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/kosongConfig';
+import { ICloudSecondaryModelService } from '@moonshot-ai/agent-core-v2/features/subagent/session/cloudSecondaryModel';
+import type { SecondaryModelConfig } from '@moonshot-ai/agent-core-v2/features/subagent/session/configSection';
 import { secondaryModelConfigSavedProperties } from '@moonshot-ai/agent-core-v2/features/subagent/session/secondaryModelTelemetry';
 import { declaredProviderCredential } from '@moonshot-ai/kimi-code-account/provider-credential';
 
@@ -47,7 +49,12 @@ export function registerConfigRoutes(app: ConfigRouteHost, core: Scope): void {
     async (req, reply) => {
       const config = core.accessor.get(IConfigService);
       await config.ready;
-      reply.send(okEnvelope(toConfigResponse(config.getAll(), registry, config.diagnostics()), req.id));
+      reply.send(
+        okEnvelope(
+          withCloudSecondaryModel(core, toConfigResponse(config.getAll(), registry, config.diagnostics())),
+          req.id,
+        ),
+      );
     },
   );
   app.get(getRoute.path, getRoute.options, getRoute.handler as Parameters<ConfigRouteHost['get']>[2]);
@@ -95,7 +102,10 @@ export function registerConfigRoutes(app: ConfigRouteHost, core: Scope): void {
             secondaryModelConfigSavedProperties(config, catalog, 'ok'),
           );
         }
-        const response = toConfigResponse(config.getAll(), registry, config.diagnostics());
+        const response = withCloudSecondaryModel(
+          core,
+          toConfigResponse(config.getAll(), registry, config.diagnostics()),
+        );
         const changedFields = Object.keys(req.body as Record<string, unknown>);
         requestLog(req)?.info({ changedFields }, 'config updated');
         reply.send(okEnvelope(response, req.id));
@@ -107,6 +117,29 @@ export function registerConfigRoutes(app: ConfigRouteHost, core: Scope): void {
     },
   );
   app.post(setRoute.path, setRoute.options, setRoute.handler as Parameters<ConfigRouteHost['post']>[2]);
+}
+
+function withCloudSecondaryModel(core: Scope, response: ConfigResponse): ConfigResponse {
+  const local = response['secondary_model'] as SecondaryModelConfig | null | undefined;
+  const hasLocalPool =
+    Object.keys(local?.models ?? {}).length > 0 || (local?.providers?.length ?? 0) > 0;
+  const cloud = hasLocalPool
+    ? undefined
+    : core.accessor
+        .get(ICloudSecondaryModelService)
+        .resolvePool(core.accessor.get(IProviderCatalogService));
+  return {
+    ...response,
+    secondary_model_cloud:
+      cloud === undefined
+        ? null
+        : {
+            version: cloud.version,
+            models: cloud.pool.models,
+            ...(cloud.pool.followMain === true ? { follow_main: true } : {}),
+            ...(cloud.pool.rule !== undefined ? { rule: cloud.pool.rule } : {}),
+          },
+  };
 }
 
 export function toConfigResponse(

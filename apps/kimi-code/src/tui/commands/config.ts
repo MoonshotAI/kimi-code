@@ -11,6 +11,11 @@ import {
   type ThinkingEffort,
 } from '@moonshot-ai/kimi-code-sdk/lite';
 import { isKittyProtocolActive, isViewportTUI, TuiDomScreen } from '@moonshot-ai/pi-tui';
+import {
+  getClientConfig,
+  peekClientConfig,
+  SECONDARY_MODEL_CLIENT_CONFIG_NAME,
+} from '@moonshot-ai/kimi-code-product/client-configs/node';
 
 import { EditorSelectorComponent } from '../components/dialogs/editor-selector';
 import { EffortSelectorComponent } from '../components/dialogs/effort-selector';
@@ -77,6 +82,7 @@ import {
   refreshClientConfigs,
   type SwitchConfirmConfigName,
 } from '#/utils/switch-confirm-configs';
+import { clientConfigs } from '#/utils/client-configs';
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '#/constant/app';
 import {
   MAIN_AGENT_ID,
@@ -285,6 +291,30 @@ function currentSecondarySelection(secondary: KimiConfig['secondaryModel']): {
   return { isPool, alias: isPool ? '' : (aliases[0] ?? '') };
 }
 
+const CLOUD_SECONDARY_MODEL_TIMEOUT_MS = 2000;
+
+async function cloudSecondaryDefaultLabel(
+  host: SlashCommandHost,
+  models: Record<string, ModelAlias>,
+): Promise<string | undefined> {
+  try {
+    const accessToken = await host.harness.auth.getCachedAccessToken();
+    const cloud = await getClientConfig(clientConfigs, SECONDARY_MODEL_CLIENT_CONFIG_NAME, {
+      accessToken,
+      timeoutMs: CLOUD_SECONDARY_MODEL_TIMEOUT_MS,
+    });
+    const names = Object.keys(cloud?.models ?? {});
+    if (names.length === 0) return undefined;
+    const shown = names
+      .slice(0, 2)
+      .map((name) => modelDisplayName(name, models[name]))
+      .join(', ');
+    return names.length > 2 ? `${shown} +${names.length - 2}` : shown;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function handleSecondaryModelCommand(host: SlashCommandHost, args: string): Promise<void> {
   const alias = args.trim();
   const normalized = alias.toLowerCase();
@@ -299,6 +329,10 @@ export async function handleSecondaryModelCommand(host: SlashCommandHost, args: 
       has_rule: false,
       mode: 'follow' as const,
     };
+    const hadCloudDefault =
+      Object.keys(
+        peekClientConfig(clientConfigs, SECONDARY_MODEL_CLIENT_CONFIG_NAME)?.models ?? {},
+      ).length > 0;
     try {
       await host.harness.setConfig({ secondaryModel: null });
     } catch (error) {
@@ -307,7 +341,12 @@ export async function handleSecondaryModelCommand(host: SlashCommandHost, args: 
       return;
     }
     trackSecondaryModelSaved(host, props);
-    host.showStatus('Subagents now follow the primary model.', 'success');
+    host.showStatus(
+      hadCloudDefault
+        ? 'Subagents now follow the primary model (cloud default turned off).'
+        : 'Subagents now follow the primary model.',
+      'success',
+    );
     return;
   }
   if (Object.keys(models).length === 0) {
@@ -324,9 +363,13 @@ export async function handleSecondaryModelCommand(host: SlashCommandHost, args: 
   const { isPool, alias: current } = currentSecondarySelection(
     (await host.harness.getConfig()).secondaryModel,
   );
+  const cloudLabel =
+    current.length > 0 || isPool ? undefined : await cloudSecondaryDefaultLabel(host, models);
   const title = isPool
     ? ' Select a subagent model (replaces current pool)'
-    : ' Select a secondary model (subagents)';
+    : cloudLabel !== undefined
+      ? ` Select a secondary model (cloud default: ${cloudLabel})`
+      : ' Select a secondary model (subagents)';
   showSecondaryModelPicker(host, models, current, alias.length > 0 ? alias : undefined, title);
 }
 

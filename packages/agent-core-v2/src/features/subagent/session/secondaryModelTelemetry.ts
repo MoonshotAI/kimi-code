@@ -109,8 +109,9 @@ export function trackSubagentSpawnFailed(
     readonly boundModel?: string;
   },
   error: unknown,
+  cloudPool?: SubagentModelPool,
 ): void {
-  const pool = resolveSubagentModelPool(config, modelCatalog);
+  const pool = resolveSubagentModelPool(config, modelCatalog, cloudPool);
   const event: SubagentSpawnFailedEvent = {
     subagent_name: meta.profileName,
     parent_agent_id: requester.id,
