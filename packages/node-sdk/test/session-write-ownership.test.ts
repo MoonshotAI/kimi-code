@@ -3,7 +3,6 @@ import { join } from 'node:path';
 
 import {
   getLiveSessionById,
-  IAgentChangeNotifierService,
   IAgentLifecycleService,
   IAppendLogStore,
   IFileSystemStorageService,
@@ -73,11 +72,9 @@ async function clients() {
 
 function mainScope(client: SDKRpcClientV2, sessionId: string) {
   const live = getLiveSessionById(client.engineAccessor, sessionId)!;
-  const main = live.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
   const scope = live.accessor.get(ISessionContext).scope('agents/main');
   const storage = client.engineAccessor.get(IFileSystemStorageService);
   return {
-    changes: main.accessor.get(IAgentChangeNotifierService),
     async read() {
       const bytes = await storage.read(scope, AGENT_WIRE_RECORD_KEY);
       return new TextDecoder().decode(bytes).trim().split('\n');
@@ -242,11 +239,11 @@ it.each(['reload', 'move', 'passive close'] as const)(
     expect(next.workDir).toBe(cwd);
     const requests = model.requests('main');
     expect(requests).toHaveLength(2);
-    expect(requests[0]!.texts('system').join('')).toContain('Global instructions v1.');
+    expect(requests[0]!.texts('system').join('')).not.toContain('Global instructions v1.');
     expect(requests[1]!.texts('system')).toEqual(requests[0]!.texts('system'));
     const user = requests[1]!.texts('user');
     expect(user.filter((text) => text.includes('has moved from'))).toHaveLength(scenario === 'move' ? 1 : 0);
-    expect(user.filter((text) => text.includes(slashPathOf(globalFile)))).toHaveLength(1);
+    expect(user.filter((text) => text.includes('Global instructions v2.'))).toHaveLength(1);
     expect(user.join('\n')).not.toContain('AGENTS.md (deleted)');
     expect(requests[1]!.texts('assistant')).toContain('First reply.');
     model.verify();
@@ -274,14 +271,15 @@ it('retains the model selected after the writer releases a stale session, even o
   model.verify();
 });
 
-it('rebuilds the first binding after a reader becomes the writer even if the file never changed', async () => {
+it('rebuilds the first binding after a reader becomes the writer and discloses latest AGENTS.md via reminder', async () => {
   const { a, observer, model, globalFile, closeOwner } = await clients();
   const b = await observer.resumeSession({ id: a.id });
   await writeFile(globalFile, 'Latest instructions.\n');
   await closeOwner();
   model.lane('main').script(say('Reply.'));
   await prompt(b, 'Start.');
-  expect(model.requests('main')[0]!.texts('system').join('')).toContain('Latest instructions.');
+  expect(model.requests('main')[0]!.texts('system').join('')).not.toContain('Latest instructions.');
+  expect(model.requests('main')[0]!.texts('user').join('\n')).toContain('Latest instructions.');
   model.verify();
 });
 
@@ -331,56 +329,71 @@ it('persists each accepted change once before returning and retains it across an
   model.verify();
 });
 
-it('discloses a file change exactly once after two idle clients restored the same session', async () => {
-  const { a, owner, observer, rpc, reader, globalFile, model, closeOwner } = await clients();
+it('discloses a changed global AGENTS.md exactly once across resume and subsequent turns', async () => {
+  const { a, observer, connect, model, globalFile, closeOwner } = await clients();
   model.lane('main').script(say('First.'), say('Second.'), say('Third.'));
   await prompt(a, 'Start.');
   await closeOwner();
-  const writer = await owner.resumeSession({ id: a.id });
-  const b = await observer.resumeSession({ id: a.id });
   await writeFile(globalFile, 'Updated instructions.\n');
-  for (const client of [rpc, reader]) {
-    await mainScope(client, a.id).changes.notifyAgentsMdChanges();
-    await client.engineAccessor.get(IAppendLogStore).flush();
-  }
-  rpc.engineAccessor.get(ISessionLockService).release(a.id);
+
+  const b = await observer.resumeSession({ id: a.id });
   await prompt(b, 'Continue.');
   await b.close();
-  await prompt(writer, 'Finish.');
+
+  const c = await (await connect()).harness.resumeSession({ id: a.id });
+  await prompt(c, 'Finish.');
+
   const requests = model.requests('main');
   expect(requests).toHaveLength(3);
-  for (const request of requests.slice(1)) {
-    expect(request.texts('user').filter((text) => text.includes(slashPathOf(globalFile)))).toHaveLength(1);
-  }
+  const updatedCounts = requests.map(
+    (request) =>
+      request.texts('user').join('\n').split('Updated instructions.').length - 1,
+  );
+  expect(updatedCounts).toEqual([0, 1, 1]);
+  const initialCounts = requests.map(
+    (request) =>
+      request.texts('user').join('\n').split('Global instructions v1.').length - 1,
+  );
+  expect(initialCounts).toEqual([1, 1, 1]);
   model.verify();
 });
 
-it('recovers a snapshot cut before delivery without swallowing a later change with identical reminder text', async () => {
-  const { a, observer, connect, rpc, reader, model, globalFile, closeOwner } = await clients();
-  model.lane('main').script(say('First.'), say('Second.'), say('Third.'));
-  await prompt(a, 'Start.');
+it('recovers a journal cut before reminder delivery and discloses a later change without loss or duplication', async () => {
+  const { a, rpc, observer, connect, reader, model, globalFile, closeOwner } = await clients();
+  await a.getStatus();
+  await rpc.engineAccessor.get(IAppendLogStore).flush();
   const journal = mainScope(rpc, a.id);
+  model.lane('main').script(say('First.'), say('Second.'), say('After cut.'), say('After later edit.'));
+  await prompt(a, 'Start.');
+  await rpc.engineAccessor.get(IAppendLogStore).flush();
+  const afterFirstLines = await journal.read();
   await writeFile(globalFile, 'Updated instructions.\n');
-  await journal.changes.notifyAgentsMdChanges();
+  await prompt(a, 'Second.');
+
   await closeOwner();
-  const lines = await journal.read();
-  const cut = lines.findIndex((line) => {
-    const event = JSON.parse(line) as { pendingChange?: { variant: string } };
-    return event.pendingChange?.variant === 'agents_md_change';
-  });
-  expect(cut).toBeGreaterThan(0);
-  await journal.replace(lines.slice(0, cut + 1));
+  await journal.replace(afterFirstLines);
+  model.expectCacheBreak('journal cut rewinds history', { at: 'history' });
+
   const b = await observer.resumeSession({ id: a.id });
   await prompt(b, 'Continue.');
-  await writeFile(globalFile, 'Changed again.\n');
-  await mainScope(reader, a.id).changes.notifyAgentsMdChanges();
+  await reader.engineAccessor.get(IAppendLogStore).flush();
   await b.close();
+  await reader.engineAccessor.get(IAppendLogStore).flush();
+
+  await writeFile(globalFile, 'Changed again.\n');
   const c = await (await connect()).harness.resumeSession({ id: a.id });
   await prompt(c, 'Finish.');
-  const counts = model.requests('main').map((request) =>
-    request.texts('user').filter((text) => text.includes(slashPathOf(globalFile))).length,
-  );
-  expect(counts).toEqual([0, 1, 2]);
+
+  const requests = model.requests('main');
+  expect(requests).toHaveLength(4);
+  const occurrences = (index: number, needle: string) =>
+    requests[index]!.texts('user').join('\n').split(needle).length - 1;
+  expect(occurrences(0, 'Global instructions v1.')).toBe(1);
+  expect(occurrences(1, 'Updated instructions.')).toBe(1);
+  expect(occurrences(2, 'Updated instructions.')).toBe(1);
+  expect(occurrences(2, 'Changed again.')).toBe(0);
+  expect(occurrences(3, 'Changed again.')).toBe(1);
+  expect(occurrences(3, 'Updated instructions.')).toBe(1);
   model.verify();
 });
 

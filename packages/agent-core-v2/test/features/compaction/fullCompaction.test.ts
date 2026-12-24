@@ -1,4 +1,29 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+
+vi.mock('#/agent/profile/context', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('#/agent/profile/context')>();
+  return {
+    ...actual,
+    loadAgentsMdDetailed: async () => ({ content: '', warning: undefined, paths: [], files: new Map() }),
+  };
+});
+
+function isAgentsMdContextReminder(message: { role?: string; text?: string; content?: unknown }): boolean {
+  if (message.role !== 'user') return false;
+  const text = typeof message.text === 'string' ? message.text : '';
+  return text.startsWith('<system-reminder>') && text.includes('# Project information');
+}
+
+function stripAgentsMdContextReminders<T extends { role?: string; text?: string; content?: unknown }>(items: readonly T[]): T[] {
+  return items.filter((item) => !isAgentsMdContextReminder(item));
+}
+
+function userPromptTexts(messages: readonly { role: string; text?: string }[]): string[] {
+  return messages
+    .filter((m) => m.role === 'user' && !isAgentsMdContextReminder(m))
+    .map((m) => m.text ?? '');
+}
+
 import { appendContext } from '../../agent/contextMemory/stubs';
 import { hostPathClass } from '../../mcpCore/stubs';
 import { tmpdir } from 'node:os';
@@ -119,17 +144,10 @@ const SNAPSHOT_VISIBLE_TOOLS = [
   'ExitPlanMode',
 ] as const;
 const LARGE_MCP_TOOL = 'mcp__srv__large';
+const EXACT_COMPACTION_PROMPT = 'exact-compaction-prompt';
 const EXACT_COMPACTION_PROFILE: ResolvedAgentProfile = normalizeAgentProfile({
   name: 'exact-compaction-refresh',
-  systemPrompt: (context) =>
-    [
-      `cwd:${context.cwd ?? ''}`,
-      `os:${context.osKind ?? ''}`,
-      `shell:${context.shellName ?? ''}:${context.shellPath ?? ''}`,
-      `agents:${context.agentsMd ?? ''}`,
-      `ls:${context.cwdListing ?? ''}`,
-      `extra:${context.additionalDirsInfo ?? ''}`,
-    ].join('\n'),
+  systemPrompt: () => EXACT_COMPACTION_PROMPT,
   tools: ['Read', 'Write', 'Skill'],
 });
 
@@ -777,7 +795,7 @@ describe('FullCompaction', () => {
       profile.update({ activeToolNames: ['Read'] });
 
       const before = profile.data().systemPrompt;
-      expect(before).toBe(exactCompactionPrompt(workDir, 'old project instructions'));
+      expect(before).toBe(EXACT_COMPACTION_PROMPT);
 
       writeFileSync(join(workDir, 'AGENTS.md'), 'new project instructions', 'utf-8');
       ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
@@ -4391,17 +4409,6 @@ function countEvents(events: ReturnType<TestAgentContext['newEvents']>, type: st
     if (typeof event !== 'object' || event === null) return false;
     return (event as { readonly event?: unknown }).event === type;
   }).length;
-}
-
-function exactCompactionPrompt(workDir: string, agentsMd: string): string {
-  return [
-    `cwd:${nativeResolve(workDir)}`,
-    'os:Linux',
-    'shell:bash:/bin/bash',
-    `agents:<!-- From: ${join(workDir, 'AGENTS.md')} -->\n${agentsMd}`,
-    'ls:\u2514\u2500\u2500 AGENTS.md',
-    'extra:',
-  ].join('\n');
 }
 
 function oauthTestAgentOptions(

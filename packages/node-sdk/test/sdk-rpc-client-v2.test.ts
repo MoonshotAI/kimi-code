@@ -32,6 +32,9 @@ import {
   type ClientKind,
   type WorktreeCreateEvent,
 } from '#/index';
+import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
+import type { LoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
+import type { Message as LoopMessage } from '@moonshot-ai/core/llm/message';
 import { foldAgentWireReplay } from '#/v2/resume-replay';
 import {
   drainQueryStoreDisposals,
@@ -708,7 +711,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     }
   });
 
-  it('keeps remote AGENTS.md change notifications on the session workdir across reloads', async () => {
+  it('keeps remote AGENTS.md context reminders on the session workdir across reloads', async () => {
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-agents-local-'));
     const remoteDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-agents-remote-'));
     const remoteHome = await mkdtemp(join(tmpdir(), 'kimi-sdk-agents-home-'));
@@ -727,27 +730,42 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const main = () => getLiveSessionById(client.engineAccessor, session.id)!.accessor
         .get(IAgentLifecycleService)
         .handleOf(MAIN_AGENT_ID)!;
-      const changeMessages = () => main().accessor.get(IAgentLoopService).history()
-        .filter((message) => message.origin?.kind === 'injection' && message.origin.variant === 'agents_md_change')
-        .map((message) => message.content.map((part) => part.type === 'text' ? part.text : '').join(''));
+      const contextMessages = () => main().accessor.get(IAgentLoopService).history()
+        .filter((message) => message.origin?.kind === 'injection' && message.origin.variant === 'agents_md_context')
+        .map((message) => message.content.map((part) => (part.type === 'text' ? part.text : '')).join(''));
       const prompt = main().accessor.get(IAgentLoopService).getSystemPrompt();
-      expect(prompt).toContain('remote v1');
-      expect(prompt).toContain('local personal');
+      expect(prompt).not.toContain('remote v1');
+      expect(prompt).not.toContain('local personal');
       expect(prompt).not.toContain('local project');
       expect(prompt).not.toContain('remote personal');
 
+      await runLoopStepHooks(main().accessor.get(IAgentLoopService));
+      const initialContext = contextMessages();
+      expect(initialContext).toHaveLength(1);
+      expect(initialContext[0]).toContain('remote v1');
+      expect(initialContext[0]).not.toContain('local project');
+
       await harness.reloadSession({ id: session.id });
-      expect(changeMessages()).toEqual([]);
+      expect(
+        main().accessor.get(IAgentLoopService).history()
+          .filter((m) => m.origin?.kind === 'injection' && m.origin.variant === 'agents_md_change'),
+      ).toHaveLength(0);
 
       await writeFile(remoteAgentsMd, 'remote v2');
       await harness.reloadSession({ id: session.id });
-      main().accessor.get(IAgentLoopService).flushReminders();
-      expect(changeMessages()).toHaveLength(1);
-      const message = changeMessages()[0]!;
-      expect(message).toContain(`- ${slashPathOf(remoteAgentsMd)}\n`);
-      expect(message).not.toContain('(deleted)');
-      expect(message).not.toContain(slashPathOf(join(workDir, 'AGENTS.md')));
-      expect(message).not.toContain(slashPathOf(remotePersonalAgentsMd));
+      await runLoopStepHooks(main().accessor.get(IAgentLoopService));
+      const updated = contextMessages().at(-1)!;
+      expect(updated).toContain('remote v2');
+      expect(updated).not.toContain('remote v1');
+      expect(updated).not.toContain('local project');
+
+      const countAfterUpdate = contextMessages().length;
+      await runLoopStepHooks(main().accessor.get(IAgentLoopService));
+      expect(contextMessages()).toHaveLength(countAfterUpdate);
+      expect(
+        main().accessor.get(IAgentLoopService).history()
+          .filter((m) => m.origin?.kind === 'injection' && m.origin.variant === 'agents_md_change'),
+      ).toHaveLength(0);
     } finally {
       await provider.dispose(); await harness.close();
     }
@@ -3366,7 +3384,7 @@ key = "${titleOAuthRef.key}"
     }
   });
 
-  it('reloads workspace dirs without duplicating agent reminders', async () => {
+  it('reloads workspace dirs without emitting retired workspace_dirs_change reminders and recovers from failed reload', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
     const extraDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
@@ -3420,13 +3438,25 @@ key = "${titleOAuthRef.key}"
             message.origin?.kind === 'injection' &&
             message.origin.variant === 'workspace_dirs_change',
         );
-      expect(dirsReminders()).toHaveLength(1);
-      expect(JSON.stringify(dirsReminders()[0])).toContain(`Added directories: ${slashPathOf(extraDir)}.`);
+      expect(dirsReminders()).toHaveLength(0);
+      await runLoopStepHooks(
+        getLiveSessionById(client.engineAccessor, 'ses_dirs_reload')!
+          .accessor.get(IAgentLifecycleService)
+          .handleOf('main')!
+          .accessor.get(IAgentLoopService),
+      );
+      const envReminders = context().filter(
+        (message) =>
+          message.origin?.kind === 'injection' &&
+          message.origin.variant === 'environment_snapshot',
+      );
+      expect(envReminders.length).toBeGreaterThan(0);
+      expect(JSON.stringify(envReminders.at(-1))).toContain(slashPathOf(extraDir));
 
       const secondReloadDirs = vi.spyOn(currentProgram().dirs, 'reload');
       await client.reloadSession({ sessionId: 'ses_dirs_reload' });
       expect(secondReloadDirs).toHaveBeenCalledTimes(1);
-      expect(dirsReminders()).toHaveLength(1);
+      expect(dirsReminders()).toHaveLength(0);
 
       const beforeFailure = getLiveSessionById(client.engineAccessor, 'ses_dirs_reload')!;
       const latestProjects = JSON.parse(await readFile(projectsPath, 'utf8')) as {
@@ -3447,13 +3477,17 @@ key = "${titleOAuthRef.key}"
       instructionsReload.mockRestore();
       expect(getLiveSessionById(client.engineAccessor, 'ses_dirs_reload')).toBe(beforeFailure);
       expect(failureReloadDirs).toHaveBeenCalledTimes(1);
-      expect(dirsReminders()).toHaveLength(2);
-      expect(JSON.stringify(dirsReminders().at(-1))).toContain(
-        `Added directories: ${slashPathOf(failureDir)}.`,
-      );
+      expect(dirsReminders()).toHaveLength(0);
 
       await client.reloadSession({ sessionId: 'ses_dirs_reload' });
-      expect(dirsReminders()).toHaveLength(2);
+      expect(dirsReminders()).toHaveLength(0);
+      await runLoopStepHooks(
+        getLiveSessionById(client.engineAccessor, 'ses_dirs_reload')!
+          .accessor.get(IAgentLifecycleService)
+          .handleOf('main')!
+          .accessor.get(IAgentLoopService),
+      );
+      expect(JSON.stringify(context())).toContain(slashPathOf(failureDir));
     } finally {
       await client.close();
     }
@@ -6296,3 +6330,26 @@ describe('KimiHarness worktrees', () => {
     }
   });
 });
+
+async function runLoopStepHooks(loop: IAgentLoopService): Promise<void> {
+  const registry = Reflect.get(loop, 'loopHooks') as LoopHookRegistry;
+  const appended: LoopMessage[] = [];
+  await runStepStarting(
+    registry.hook,
+    {
+      turnId: 0,
+      step: 1,
+      messages: loop.rawHistory(),
+      profile: { systemPrompt: loop.getSystemPrompt() },
+      append: (message) => {
+        appended.push(message);
+      },
+    },
+    new AbortController().signal,
+  );
+  if (appended.length > 0) {
+    loop.remind(...appended);
+    loop.flushReminders();
+  }
+  loop.flushReminders();
+}

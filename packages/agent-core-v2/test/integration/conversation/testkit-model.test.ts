@@ -131,7 +131,10 @@ test('drives the engine from the shared testkit script and reads the request the
   }
   const requests = model.requests('main');
   expect(requests).toHaveLength(2);
-  expect(requests[1]!.view.messages.map(({ role, text }) => ({ role, text }))).toEqual([
+  const messages = requests[1]!.view.messages
+    .map(({ role, text }) => ({ role, text }))
+    .filter(({ text }) => !(text.startsWith('<system-reminder>') && text.includes('# Project information')));
+  expect(messages).toEqual([
     { role: 'user', text: 'Hello' },
     { role: 'assistant', text: 'Hello from the agent.' },
     { role: 'user', text: 'Do you remember?' },
@@ -190,9 +193,9 @@ test('sends a workspace directory listing with VCS metadata and node_modules col
 
     const requests = model.requests('main');
     expect(requests).toHaveLength(1);
-    const system = requests[0]!.view.system;
-    expect(system).toContain('The directory listing of current working directory is:');
-    const listingMatch = /The directory listing of current working directory is:\n\n```\n([\s\S]*?)\n```/.exec(system);
+    const userText = requests[0]!.texts('user').join('\n');
+    expect(userText).toContain('The directory listing of current working directory is:');
+    const listingMatch = /The directory listing of current working directory is:\n\n```\n([\s\S]*?)\n```/.exec(userText);
     expect(listingMatch?.[1]).toBe(
       [
         '├── .git/',

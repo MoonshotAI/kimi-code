@@ -21,6 +21,7 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { ensureMainAgent } from '#/session/agentLifecycle/mainAgent';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
+import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';
@@ -116,22 +117,27 @@ describe('business system prompt session snapshot lifecycle', () => {
 
     const mainFirst = await ensureMainAgent(first, { binding: MODEL_BINDING });
     const firstLifecycle = first.accessor.get(IAgentLifecycleService);
-    const firstPrompt = firstLifecycle.handleOf(mainFirst.agentId)!.accessor.get(IAgentLoopService).getSystemPrompt();
-    expect(firstPrompt).toContain('ORG_V1_RULE');
+    const firstHandle = firstLifecycle.handleOf(mainFirst.agentId)!;
+    const firstPrompt = firstHandle.accessor.get(IAgentLoopService).getSystemPrompt();
+    expect(await firstHandle.accessor.get(ISessionSnapshotService).get('organizationInstructions')).toBe('ORG_V1_RULE');
+    expect(firstPrompt).not.toContain('ORG_V1_RULE');
     expect(firstPrompt).not.toContain('ORG_V2_RULE');
 
     const child = await firstLifecycle.create({ binding: { profile: 'coder', model: 'stub' } });
-    const childPrompt = firstLifecycle.handleOf(child.agentId)!.accessor.get(IAgentLoopService).getSystemPrompt();
-    expect(childPrompt).toContain('ORG_V1_RULE');
+    const childHandle = firstLifecycle.handleOf(child.agentId)!;
+    const childPrompt = childHandle.accessor.get(IAgentLoopService).getSystemPrompt();
+    expect(await childHandle.accessor.get(ISessionSnapshotService).get('organizationInstructions')).toBe('ORG_V1_RULE');
+    expect(childPrompt).not.toContain('ORG_V1_RULE');
     expect(childPrompt).not.toContain('ORG_V2_RULE');
 
     const mainSecond = await ensureMainAgent(second, { binding: MODEL_BINDING });
-    const secondPrompt = second
+    const secondHandle = second
       .accessor.get(IAgentLifecycleService)
-      .handleOf(mainSecond.agentId)!
-      .accessor.get(IAgentLoopService)
-      .getSystemPrompt();
-    expect(secondPrompt).toContain('ORG_V2_RULE');
+      .handleOf(mainSecond.agentId)!;
+    const secondPrompt = secondHandle.accessor.get(IAgentLoopService).getSystemPrompt();
+    expect(await secondHandle.accessor.get(ISessionSnapshotService).get('organizationInstructions')).toBe('ORG_V2_RULE');
+    expect(secondPrompt).not.toContain('ORG_V1_RULE');
+    expect(secondPrompt).not.toContain('ORG_V2_RULE');
     expect(businessSystemPrompt.captureForNewSession).toHaveBeenCalledTimes(2);
   });
 
@@ -142,7 +148,8 @@ describe('business system prompt session snapshot lifecycle', () => {
     const main = await ensureMainAgent(open, { binding: MODEL_BINDING });
     const loop = open.accessor.get(IAgentLifecycleService).handleOf(main.agentId)!.accessor.get(IAgentLoopService);
     const before = loop.getSystemPrompt();
-    expect(before).toContain('ORG_V1_RULE');
+    expect(before).not.toContain('ORG_V1_RULE');
+    expect(await open.accessor.get(ISessionSnapshotService).get('organizationInstructions')).toBe('ORG_V1_RULE');
 
     current = 'ORG_V2_RULE';
     await sessions.create({ workDir, sessionId: 'session-after-switch' });
@@ -170,12 +177,12 @@ describe('business system prompt session snapshot lifecycle', () => {
 
     const resumedFork = await sessions.resume('session-fork');
     expect(resumedFork).toBeDefined();
-    const prompt = resumedFork!
+    const mainHandle = resumedFork!
       .accessor.get(IAgentLifecycleService)
-      .handleOf('main')!
-      .accessor.get(IAgentLoopService)
-      .getSystemPrompt();
-    expect(prompt).toContain('ORG_V1_RULE');
+      .handleOf('main')!;
+    const prompt = mainHandle.accessor.get(IAgentLoopService).getSystemPrompt();
+    expect(await mainHandle.accessor.get(ISessionSnapshotService).get('organizationInstructions')).toBe('ORG_V1_RULE');
+    expect(prompt).not.toContain('ORG_V1_RULE');
     expect(businessSystemPrompt.captureForNewSession).toHaveBeenCalledTimes(1);
   });
 
@@ -210,17 +217,18 @@ describe('business system prompt session snapshot lifecycle', () => {
     const resumedCurrent = await secondRun.sessions.resume('session-current');
     expect(resumedCurrent).toBeDefined();
     const currentMain = resumedCurrent!.accessor.get(IAgentLifecycleService).handleOf('main')!;
-    expect(currentMain.accessor.get(IAgentLoopService).getSystemPrompt()).toContain('ORG_V1_RULE');
+    expect(await currentMain.accessor.get(ISessionSnapshotService).get('organizationInstructions')).toBe('ORG_V1_RULE');
+    expect(currentMain.accessor.get(IAgentLoopService).getSystemPrompt()).not.toContain('ORG_V1_RULE');
 
     const child = await resumedCurrent!.accessor.get(IAgentLifecycleService).create({
       binding: { profile: 'coder', model: 'stub' },
     });
-    const childPrompt = resumedCurrent!
+    const childHandle = resumedCurrent!
       .accessor.get(IAgentLifecycleService)
-      .handleOf(child.agentId)!
-      .accessor.get(IAgentLoopService)
-      .getSystemPrompt();
-    expect(childPrompt).toContain('ORG_V1_RULE');
+      .handleOf(child.agentId)!;
+    const childPrompt = childHandle.accessor.get(IAgentLoopService).getSystemPrompt();
+    expect(await childHandle.accessor.get(ISessionSnapshotService).get('organizationInstructions')).toBe('ORG_V1_RULE');
+    expect(childPrompt).not.toContain('ORG_V1_RULE');
     expect(childPrompt).not.toContain('ORG_V2_RULE');
 
     const resumedLegacy = await secondRun.sessions.resume('session-legacy');
@@ -229,6 +237,7 @@ describe('business system prompt session snapshot lifecycle', () => {
       organizationInstructions: null,
     });
     const legacyMain = resumedLegacy!.accessor.get(IAgentLifecycleService).handleOf('main')!;
+    expect(await legacyMain.accessor.get(ISessionSnapshotService).get('organizationInstructions')).toBeNull();
     expect(legacyMain.accessor.get(IAgentLoopService).getSystemPrompt()).not.toContain(
       ORGANIZATION_INSTRUCTIONS_HINT,
     );

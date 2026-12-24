@@ -1829,7 +1829,7 @@ describe('AgentLifecycleService', () => {
     });
   });
 
-  it('fork reads session organization instructions when overriding the profile', async () => {
+  it('fork keeps session organization instructions in the session snapshot and out of SP when overriding the profile', async () => {
     await ix.get(ISessionSnapshotService).initializeOnce(
       'organizationInstructions',
       async () => 'ORGANIZATION',
@@ -1867,8 +1867,9 @@ describe('AgentLifecycleService', () => {
 
     const forkedProfile = svc.handleOf(child.agentId)!.accessor.get(IAgentLoopService).data();
     expect(forkedProfile.profileName).toBe(DEFAULT_AGENT_PROFILE_NAME);
-    expect(forkedProfile.systemPrompt).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
-    expect(forkedProfile.systemPrompt).toContain('ORGANIZATION');
+    expect(await ix.get(ISessionSnapshotService).get('organizationInstructions')).toBe('ORGANIZATION');
+    expect(forkedProfile.systemPrompt).not.toContain(ORGANIZATION_INSTRUCTIONS_HINT);
+    expect(forkedProfile.systemPrompt).not.toContain('ORGANIZATION');
   });
 
   it('fork snapshots the source environment and remains independent', async () => {

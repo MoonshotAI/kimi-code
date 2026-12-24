@@ -33,6 +33,7 @@ import type {
   ContextInjectionResult,
 } from '#/features/reminder/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { changeNotifierSnapshotKey } from '#/agent/changeNotifier/changeNotifierOps';
 import {
   IAgentToolExecutorService,
@@ -48,6 +49,7 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ToolExecutionEvent } from '@moonshot-ai/core/tool/types';
 
 import { IAgentAgentsMdReminderService } from './agentsMdReminder';
+import { registerAgentsMdContextReminder } from './agentsMdContextReminder';
 import { extractBashTargetDirs } from './bashTargets';
 
 const AGENTS_MD_BASENAMES: ReadonlySet<string> = new Set<string>(AGENTS_MD_PLAIN_NAMES);
@@ -104,6 +106,17 @@ export class AgentAgentsMdReminderService
         this.injectReminder(context),
       ),
     );
+    if (scopeContext.agentId === MAIN_AGENT_ID) {
+      this._register(
+        registerAgentsMdContextReminder({
+          reminder: this.reminder,
+          environment: this.environment,
+          bootstrap: this.bootstrap,
+          sessionContext: this.sessionContext,
+          seedKnownPaths: (paths, cwd) => this.seedInjected(paths, cwd),
+        }),
+      );
+    }
     this._register(
       this.instructions.onDidChange((changes) => {
         this.trackChanges(changes);

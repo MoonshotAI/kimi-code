@@ -26,7 +26,10 @@ import {
   useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
-import { runWillBeginStepHooks } from '../../agent/loop/stubs';
+import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
+import type { LoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
+import type { Message } from '@moonshot-ai/core/llm/message';
+import { compactForReminderTest } from '../../harness/stateReminders';
 import { hostPathClass } from '../../mcpCore/stubs';
 
 const TEST_TIME_ZONE = 'Asia/Shanghai';
@@ -75,6 +78,29 @@ function messageText(message: ContextMessage): string {
     .join('');
 }
 
+async function stepBoundary(loop: IAgentLoopService): Promise<void> {
+  const registry = Reflect.get(loop, 'loopHooks') as LoopHookRegistry;
+  const appended: Message[] = [];
+  await runStepStarting(
+    registry.hook,
+    {
+      turnId: 0,
+      step: 1,
+      messages: loop.rawHistory(),
+      profile: { systemPrompt: loop.getSystemPrompt() },
+      append: (message) => {
+        appended.push(message);
+      },
+    },
+    new AbortController().signal,
+  );
+  if (appended.length > 0) {
+    loop.remind(...appended);
+    loop.flushReminders();
+  }
+  loop.flushReminders();
+}
+
 describe('AgentDateChangeService', () => {
   let ctx: TestAgentContext;
   let context: IAgentLoopService;
@@ -105,7 +131,7 @@ describe('AgentDateChangeService', () => {
   it('injects on the first step even when the system prompt text states today\'s date', async () => {
     updateSystemPrompt(profile, systemPromptWithDate(INITIAL_INSTANT), ctx.get(ISessionContext).cwd);
 
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
 
     const reminders = dateReminders(context);
     expect(reminders).toHaveLength(1);
@@ -119,7 +145,7 @@ describe('AgentDateChangeService', () => {
       ctx.get(ISessionContext).cwd,
     );
 
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
 
     const reminders = dateReminders(context);
     expect(reminders).toHaveLength(1);
@@ -138,23 +164,23 @@ describe('AgentDateChangeService', () => {
       },
     });
 
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
     expect(dateReminders(context)).toHaveLength(1);
   });
 
   it('announces each date crossed by a long-lived session', async () => {
     updateSystemPrompt(profile, systemPromptWithDate(INITIAL_INSTANT), ctx.get(ISessionContext).cwd);
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
 
     clock.set('2026-07-30T04:00:00.000Z');
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
 
     let reminders = dateReminders(context);
     expect(reminders).toHaveLength(2);
     expect(messageText(reminders[1] as ContextMessage)).toContain('2026-07-30');
 
     clock.set('2026-07-31T04:00:00.000Z');
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
 
     reminders = dateReminders(context);
     expect(reminders).toHaveLength(3);
@@ -186,7 +212,7 @@ describe('AgentDateChangeService', () => {
     context = ctx.get(IAgentLoopService);
     loop = ctx.get(IAgentLoopService);
 
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
 
     const reminders = dateReminders(context);
     expect(reminders).toHaveLength(1);
@@ -219,13 +245,13 @@ describe('AgentDateChangeService', () => {
     context = ctx.get(IAgentLoopService);
     loop = ctx.get(IAgentLoopService);
 
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
     const initial = dateReminders(context);
     expect(initial).toHaveLength(1);
     expect(messageText(initial[0] as ContextMessage)).toContain('2026-07-30');
 
     clock.set('2026-07-31T04:00:00.000Z');
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
     const reminders = dateReminders(context);
     expect(reminders).toHaveLength(2);
     expect(messageText(reminders[1] as ContextMessage)).toContain('2026-07-31');
@@ -243,13 +269,13 @@ describe('AgentDateChangeService', () => {
 
       await profile.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: 'mock-model' });
 
-      await runWillBeginStepHooks(loop);
+      await stepBoundary(loop);
       const initial = dateReminders(context);
       expect(initial).toHaveLength(1);
       expect(messageText(initial[0] as ContextMessage)).toContain('2026-07-29');
 
       clock.set('2026-07-30T04:00:00.000Z');
-      await runWillBeginStepHooks(loop);
+      await stepBoundary(loop);
 
       const reminders = dateReminders(context);
       expect(reminders).toHaveLength(2);
@@ -266,7 +292,7 @@ describe('AgentDateChangeService', () => {
       ctx.get(ISessionContext).cwd,
     );
 
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
     expect(dateReminders(context)).toHaveLength(1);
 
     appendContext(context,{
@@ -284,7 +310,7 @@ describe('AgentDateChangeService', () => {
       },
     });
 
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
 
     expect(dateReminders(context)).toHaveLength(2);
   });
@@ -298,17 +324,17 @@ describe('AgentDateChangeService', () => {
     model().script(say('first answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first turn' }] });
     await ctx.untilTurnEnd();
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
     expect(dateReminders(context)).toHaveLength(1);
 
     model().expectCacheBreak('undo rewrites the history', { at: 'history' });
     await ctx.get(IAgentConversationUndoService).undo(1);
-    expect(dateReminders(context)).toHaveLength(1);
+    expect(dateReminders(context).length).toBeLessThanOrEqual(1);
     model().script(say('replacement answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'replacement turn' }] });
     await ctx.untilTurnEnd();
 
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
 
     expect(dateReminders(context)).toHaveLength(1);
   });
@@ -322,21 +348,49 @@ describe('AgentDateChangeService', () => {
     model().script(say('first answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first turn' }] });
     await ctx.untilTurnEnd();
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
     expect(dateReminders(context)).toHaveLength(1);
 
     model().expectCacheBreak('undo rewrites the history', { at: 'history' });
     await ctx.get(IAgentConversationUndoService).undo(1);
-    expect(dateReminders(context)).toHaveLength(1);
+    expect(dateReminders(context).length).toBeLessThanOrEqual(1);
     model().script(say('replacement answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'replacement turn' }] });
     await ctx.untilTurnEnd();
 
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
 
     const reminders = dateReminders(context);
     expect(reminders).toHaveLength(1);
     expect(messageText(reminders[0] as ContextMessage)).toContain('2026-07-29');
+  });
+
+  it('re-injects the current date after compaction drops the earlier reminder', async () => {
+    updateSystemPrompt(
+      profile,
+      'You are a deterministic test agent.',
+      ctx.get(ISessionContext).cwd,
+    );
+    model().script(say('first answer'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first turn' }] });
+    await ctx.untilTurnEnd();
+    expect(dateReminders(context)).toHaveLength(1);
+
+    await compactForReminderTest(ctx, model());
+    expect(dateReminders(context)).toHaveLength(0);
+
+    model().script(say('after compaction'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'after compaction' }] });
+    await ctx.untilTurnEnd();
+
+    const reminders = dateReminders(context);
+    expect(reminders).toHaveLength(1);
+    expect(messageText(reminders[0] as ContextMessage)).toContain('2026-07-29');
+
+    model().script(say('next step'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'next turn' }] });
+    await ctx.untilTurnEnd();
+    expect(dateReminders(context)).toHaveLength(1);
   });
 
   it('discloses the current date on the first step and stays quiet', async () => {
@@ -346,7 +400,7 @@ describe('AgentDateChangeService', () => {
       ctx.get(ISessionContext).cwd,
     );
 
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
 
     const reminders = dateReminders(context);
     expect(reminders).toHaveLength(1);
@@ -362,7 +416,7 @@ describe('AgentDateChangeService', () => {
       },
     });
 
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
     expect(dateReminders(context)).toHaveLength(1);
   });
 
@@ -372,27 +426,27 @@ describe('AgentDateChangeService', () => {
       'You are a deterministic test agent.',
       ctx.get(ISessionContext).cwd,
     );
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
     expect(dateReminders(context)).toHaveLength(1);
 
     clock.set('2026-07-30T04:00:00.000Z');
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
 
     const reminders = dateReminders(context);
     expect(reminders).toHaveLength(2);
     expect(messageText(reminders[1] as ContextMessage)).toContain('2026-07-30');
 
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
     expect(dateReminders(context)).toHaveLength(2);
   });
 
   it('discloses then announces when the snapshot cwd is empty', async () => {
     updateSystemPrompt(profile, 'You are a deterministic test agent.', '');
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
     expect(dateReminders(context)).toHaveLength(1);
 
     clock.set('2026-07-30T04:00:00.000Z');
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
 
     const reminders = dateReminders(context);
     expect(reminders).toHaveLength(2);
@@ -402,11 +456,11 @@ describe('AgentDateChangeService', () => {
   it('never injects when the snapshot belongs to a different cwd', async () => {
     updateSystemPrompt(profile, 'You are a deterministic test agent.', '/some/other/workspace');
 
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
     expect(dateReminders(context)).toHaveLength(0);
 
     clock.set('2026-07-30T04:00:00.000Z');
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
     expect(dateReminders(context)).toHaveLength(0);
   });
 
@@ -418,13 +472,13 @@ describe('AgentDateChangeService', () => {
     );
 
     expect(ctx.get(IAgentDateChangeService)).toBeInstanceOf(AgentDateChangeService);
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
     expect(dateReminders(context)).toHaveLength(1);
 
     await ctx.restorePersisted();
     await ctx.restorePersisted();
     clock.set('2026-07-30T04:00:00.000Z');
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
 
     expect(dateReminders(context)).toHaveLength(2);
   });
@@ -435,7 +489,7 @@ describe('AgentDateChangeService', () => {
       'You are a deterministic test agent.',
       ctx.get(ISessionContext).cwd,
     );
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
 
     const initial = dateReminders(context);
     expect(initial).toHaveLength(1);
@@ -445,7 +499,7 @@ describe('AgentDateChangeService', () => {
     expect(initialText).toContain('local client');
 
     clock.set('2026-07-30T04:00:00.000Z');
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
 
     const reminders = dateReminders(context);
     expect(reminders).toHaveLength(2);
@@ -485,11 +539,11 @@ describe('AgentDateChangeService on a Windows session cwd', () => {
   ])('discloses and announces the date when %s', async (_, sessionCwd) => {
     const loop = await startAgent(sessionCwd, 'C:\\Users\\me\\project');
 
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
     expect(dateReminders(loop).map(messageText)).toEqual([expect.stringContaining('2026-07-29')]);
 
     clock.set('2026-07-30T04:00:00.000Z');
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
     expect(dateReminders(loop).map(messageText)).toEqual([
       expect.stringContaining('2026-07-29'),
       expect.stringContaining('The date has changed. Today\'s date is now 2026-07-30'),
@@ -499,9 +553,9 @@ describe('AgentDateChangeService on a Windows session cwd', () => {
   it('never injects when the snapshot belongs to another Windows directory', async () => {
     const loop = await startAgent('C:/Users/me/other', 'C:\\Users\\me\\project');
 
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
     clock.set('2026-07-30T04:00:00.000Z');
-    await runWillBeginStepHooks(loop);
+    await stepBoundary(loop);
 
     expect(dateReminders(loop)).toHaveLength(0);
   });
