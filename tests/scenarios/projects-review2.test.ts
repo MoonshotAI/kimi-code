@@ -97,7 +97,7 @@ describe('Projects, second review', () => {
     expect(pages.flatMap((page) => page.threads.map((thread) => thread.thread_id)).toSorted()).toEqual(threads.map(({ id }) => id).toSorted());
   }, 60_000);
 
-  test.fails('an approval that a helper of a thread asks for makes the thread wait for the user', async ({ kap, model }) => {
+  test('an approval that a helper of a thread asks for makes the thread wait for the user', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     model.scriptFor('Clean up.', call('Agent', { description: 'Clean', prompt: 'Clean the cache.', subagent_type: 'coder' }), say('Clean.'));
@@ -107,6 +107,8 @@ describe('Projects, second review', () => {
     const waits = async () => (await scenario.thread('Cleaner')).status === 'waiting_on_you' && (await scenario.detail()).thread_counts?.['waiting_on_you'] === 1;
     try {
       await expect(until('the thread to wait for the user', waits, { timeoutMs: 3_000 })).resolves.toBe(true);
+      expect(approval).toMatchObject({ thread_id: (await scenario.thread('Cleaner')).id });
+      expect(approval.agent_id).not.toBe((await scenario.thread('Cleaner')).id);
     } finally {
       await kap.answer(scenario.sessionId, approval.interaction_id, { kind: 'approval', decision: 'rejected' });
       await scenario.waitForThreads({ Cleaner: 'idle' });

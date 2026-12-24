@@ -5,10 +5,12 @@ import {
   INTERACTION_TAG_TURN_ID,
   interactions,
   isInteractionCancellation,
+  ISessionThreadsService,
   MAIN_AGENT_ID,
   type ApprovalRequest,
   type ApprovalResponse,
   type Interaction,
+  type ISessionScopeHandle,
 } from '@moonshot-ai/agent-core-v2';
 
 import type { InteractionOutcome, PendingInteraction } from '../../protocol/interaction';
@@ -25,6 +27,13 @@ export function interactionAgentId(interaction: Interaction): string {
   return typeof tag === 'string' ? tag : MAIN_AGENT_ID;
 }
 
+export function interactionThreadId(
+  interaction: Interaction,
+  session: ISessionScopeHandle | undefined,
+): string | undefined {
+  return session?.accessor.get(ISessionThreadsService).threadIdOf(interactionAgentId(interaction));
+}
+
 export function interactionToolCallId(interaction: Interaction): string | undefined {
   const tag = interaction.tags[INTERACTION_TAG_TOOL_CALL_ID];
   if (typeof tag === 'string') return tag;
@@ -36,6 +45,7 @@ export function interactionToolCallId(interaction: Interaction): string | undefi
 export function toPendingInteraction(
   interaction: Interaction,
   sessionId: string,
+  session?: ISessionScopeHandle,
 ): PendingInteraction | undefined {
   const kind = interaction.kind;
   if (kind !== 'approval' && kind !== 'question') return undefined;
@@ -43,6 +53,7 @@ export function toPendingInteraction(
     interaction_id: interaction.id,
     session_id: sessionId,
     agent_id: interactionAgentId(interaction),
+    thread_id: interactionThreadId(interaction, session),
     created_at: new Date(interaction.createdAt).toISOString(),
     tool_call_id: interactionToolCallId(interaction),
   };
@@ -67,14 +78,14 @@ export function toPendingInteraction(
   };
 }
 
-export function listPendingInteractions(sessionId: string): PendingInteraction[] {
+export function listPendingInteractions(sessionId: string, session?: ISessionScopeHandle): PendingInteraction[] {
   const raw = interactions.findAll({
     resolved: false,
     tags: { [INTERACTION_TAG_SESSION_ID]: sessionId },
   });
   const items: PendingInteraction[] = [];
   for (const interaction of raw) {
-    const wire = toPendingInteraction(interaction, sessionId);
+    const wire = toPendingInteraction(interaction, sessionId, session);
     if (wire !== undefined) items.push(wire);
   }
   return items;

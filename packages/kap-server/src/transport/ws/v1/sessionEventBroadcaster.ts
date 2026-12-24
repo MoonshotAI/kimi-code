@@ -65,6 +65,7 @@ import type { InteractionEventMessage, InteractionOutcome } from '../../../proto
 import {
   approvalExpiresAt,
   interactionAgentId,
+  interactionThreadId,
   interactionOutcome,
 } from '../../../services/conversation/interactionWire';
 import { toWireQuestion } from '../../../services/conversation/questionWire';
@@ -976,7 +977,7 @@ export class SessionEventBroadcaster {
     const state = this.sessions.get(sessionId);
     if (state === undefined || state.detached === true) return;
     for (const interaction of pendingInteractionsOf(sessionId)) {
-      const message = interactionMessage(interaction, sessionId);
+      const message = this.interactionMessage(interaction, sessionId);
       if (message !== undefined) target.send(message, 'immediate');
     }
   }
@@ -991,7 +992,7 @@ export class SessionEventBroadcaster {
           for (const i of pendingInteractionsOf(sessionId)) {
             if (state.knownInteractions.has(i.id)) continue;
             state.knownInteractions.set(i.id, i);
-            this.sendInteraction(state, interactionMessage(i, sessionId));
+            this.sendInteraction(state, this.interactionMessage(i, sessionId));
           }
         }),
       ),
@@ -1000,10 +1001,18 @@ export class SessionEventBroadcaster {
           const known = state.knownInteractions.get(id);
           if (known === undefined) return;
           state.knownInteractions.delete(id);
-          this.sendInteraction(state, interactionMessage(known, sessionId, { response }));
+          this.sendInteraction(state, this.interactionMessage(known, sessionId, { response }));
         }),
       ),
     );
+  }
+
+  private interactionMessage(
+    interaction: Interaction,
+    sessionId: string,
+    resolution?: { readonly response: unknown },
+  ): InteractionEventMessage | undefined {
+    return interactionMessage(interaction, sessionId, interactionThreadId(interaction, getLiveSessionById(this.opts.core.accessor, sessionId)), resolution);
   }
 
   private sendInteraction(state: SessionState, message: InteractionEventMessage | undefined): void {
@@ -1037,6 +1046,7 @@ function pendingInteractionsOf(sessionId: string): readonly Interaction[] {
 function interactionMessage(
   interaction: Interaction,
   sessionId: string,
+  threadId: string | undefined,
   resolution?: { readonly response: unknown },
 ): InteractionEventMessage | undefined {
   const kind = interaction.kind;
@@ -1048,6 +1058,7 @@ function interactionMessage(
     type: 'interaction' as const,
     session_id: sessionId,
     agent_id: interactionAgentId(interaction),
+    thread_id: threadId,
     event_created_at: now,
     interaction_id: interaction.id,
     status: outcome === undefined ? ('pending' as const) : ('ended' as const),

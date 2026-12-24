@@ -302,8 +302,14 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     }
   }
 
-  hasThread(threadId: string): boolean {
-    return this.threadsById.has(threadId);
+  threadIdOf(agentId: string): string | undefined {
+    const seen = new Set<string>();
+    let owner: string | undefined = agentId;
+    while (owner !== undefined && !this.threadsById.has(owner) && !seen.has(owner)) {
+      seen.add(owner);
+      owner = this.parentAgents.get(owner);
+    }
+    return owner !== undefined && this.threadsById.has(owner) ? owner : undefined;
   }
 
   getSync(threadId: string): ProjectThreadRecord | undefined {
@@ -1897,13 +1903,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   }
 
   private addUsage(agentId: string, added: Omit<ThreadUsage, 'updatedAt'>): void {
-    let owner = agentId;
-    const seen = new Set<string>();
-    while (owner !== MAIN_AGENT_ID && !this.threadsById.has(owner) && !seen.has(owner)) {
-      seen.add(owner);
-      owner = this.parentAgents.get(owner) ?? MAIN_AGENT_ID;
-    }
-    if (owner === MAIN_AGENT_ID) {
+    const owner = this.threadIdOf(agentId);
+    if (owner === undefined) {
       this.coordinatorUsage = sumUsage(this.coordinatorUsage, added);
       return;
     }
@@ -1921,15 +1922,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   }
 
   private hasOpenQuestion(threadId: string): boolean {
-    return (
-      interactions.findAll({
-        resolved: false,
-        tags: {
-          [INTERACTION_TAG_SESSION_ID]: this.sessionCtx.sessionId,
-          [INTERACTION_TAG_AGENT_ID]: threadId,
-        },
-      }).length > 0
-    );
+    return interactions
+      .findAll({ resolved: false, tags: { [INTERACTION_TAG_SESSION_ID]: this.sessionCtx.sessionId } })
+      .some(({ tags }) => this.threadIdOf(String(tags[INTERACTION_TAG_AGENT_ID])) === threadId);
   }
 
   private canSteer(agentId: string, loop: IAgentLoopService): boolean {
