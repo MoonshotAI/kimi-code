@@ -210,14 +210,18 @@ export function useProjectShell(options: ProjectShellOptions) {
   }
 
   async function openProjectThread(id: string, threadId: string, view: 'thread' | 'changes' = 'thread'): Promise<void> {
-    if (projectId.value === id) {
-      if (view === 'changes') showChanges(threadId);
-      else openThread(threadId);
+    const show = (): void => (view === 'changes' ? showChanges(threadId) : openThread(threadId));
+    if (projectId.value === id && sessionId.value !== undefined) {
+      options.selectSession(sessionId.value);
+      show();
       return;
     }
     const chatId = chatIdOf(id);
     if (chatId !== undefined) revealThread(chatId, threadId);
     await openProject(id);
+    if (view !== 'changes') return;
+    await nextTick();
+    if (projectId.value === id) show();
   }
 
   const newProjectOpen = ref(false);
