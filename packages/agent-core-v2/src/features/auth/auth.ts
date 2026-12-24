@@ -11,7 +11,6 @@ import type {
   KimiOAuthTokenRef,
   KimiOAuthWorkspaceOptions,
   KimiOAuthWorkspaceSwitchResult,
-  KimiRegion,
   KimiTokenIdentity,
   ManagedAccountProfileResult,
   ManagedQuotaResetCardEligibilityResult,
@@ -20,6 +19,7 @@ import type {
   ManagedWorkspacesResult,
   WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-account';
+import type { KimiRegion } from '#/features/serviceRegion/profile';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { Event } from '#/_base/event';
 import { Error2 } from '#/_base/errors/errors';

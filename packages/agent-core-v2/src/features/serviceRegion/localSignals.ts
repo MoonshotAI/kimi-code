@@ -1,4 +1,4 @@
-import type { KimiRegion } from './region';
+import type { KimiRegion } from './profile';
 
 export interface LocalRegionSignals {
   readonly timeZone?: string;

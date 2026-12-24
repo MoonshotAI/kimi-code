@@ -6,7 +6,6 @@ import {
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
   kimiCodeBaseUrl,
-  kimiRegionLoginHosts,
   OAuthError,
   isCompleteIdentity,
   resolveKimiCodeLoginAuth,
@@ -16,12 +15,12 @@ import {
   type AuthManagedUsageResult,
   type BearerTokenProvider,
   type DeviceAuthorization,
-  type KimiRegion,
   type KimiTokenIdentity,
   type ManagedWorkspace,
   type QuotaResetCard,
   type WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-account';
+import { kimiRegionLoginHosts, type KimiRegion } from '#/features/serviceRegion/profile';
 import {
   clearManagedKimiCodeConfig,
   fetchManagedKimiCodeModels,
@@ -85,8 +84,8 @@ import type {
   OauthLoginFinishedEvent,
   OauthWorkspaceSwitchFinishedEvent,
 } from '#/app/telemetry/events';
-import { IRegionService } from '#/app/region/region';
-import { kimiRegionEnv } from '#/app/region/regionService';
+import { IRegionService } from '#/features/serviceRegion/serviceRegion';
+import { kimiRegionEnv } from '#/features/serviceRegion/service';
 
 import {
   AuthCredentialEnvMissingError,

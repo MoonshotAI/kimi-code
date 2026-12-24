@@ -1,27 +1,27 @@
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { kimiCodeEnvBaseUrl } from './managed-kimi-code';
+import { kimiCodeEnvBaseUrl } from '@moonshot-ai/kimi-code-account';
 import {
   clearKimiRegionCache,
   KIMI_REGION_CACHE_FILENAME,
   readKimiRegionCache,
   writeKimiRegionCache,
   type KimiRegionCacheRecord,
-} from './region-cache';
+} from './cache';
 import {
   collectLocalRegionSignals,
   detectKimiRegionFromLocalSignals,
   type LocalRegionDetection,
   type LocalRegionSignals,
-} from './region-local';
+} from './localSignals';
+import type { KimiRegion } from './profile';
 import {
   KIMI_REGION_MARKER_FILENAME,
   readKimiRegionMarker,
   resolveKimiRegionFromParts,
-  type KimiRegion,
   type KimiRegionResolution,
-} from './region';
+} from './resolve';
 
 export interface KimiRegionOAuthRef {
   readonly key: string;

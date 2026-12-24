@@ -1,13 +1,11 @@
-import {
-  createKimiRegionResolver,
-  KIMI_CODE_PROVIDER_NAME,
-  type KimiRegion,
-  type KimiRegionResolution,
-} from '@moonshot-ai/kimi-code-account';
+import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
+import { createKimiRegionResolver } from './resolver';
+import type { KimiRegion } from './profile';
+import type { KimiRegionResolution } from './resolve';
 
 import { Disposable } from '#/_base/di/lifecycle';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IRegionService } from './region';
+import { IRegionService } from './serviceRegion';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 export function kimiRegionEnv(bootstrap: IBootstrapService): NodeJS.ProcessEnv {
