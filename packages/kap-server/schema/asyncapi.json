@@ -2265,7 +2265,11 @@
                       "files",
                       "outputs",
                       "roles",
-                      "deleted"
+                      "deleted",
+                      "threads",
+                      "worktrees",
+                      "scripts",
+                      "usage"
                     ],
                     "type": "string"
                   },
@@ -4068,6 +4072,61 @@
                       },
                       "note": {
                         "type": "string"
+                      },
+                      "recipients": {
+                        "items": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "report": {
+                        "properties": {
+                          "branch": {
+                            "type": "string"
+                          },
+                          "outcome": {
+                            "enum": [
+                              "completed",
+                              "failed",
+                              "stopped",
+                              "interrupted",
+                              "blocked"
+                            ],
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "enum": [
+                              "working",
+                              "waiting_on_you",
+                              "idle",
+                              "done",
+                              "failed",
+                              "stopped",
+                              "interrupted",
+                              "queued"
+                            ],
+                            "type": "string"
+                          },
+                          "step_count": {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "step_index": {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "status",
+                          "outcome"
+                        ],
+                        "type": "object"
                       },
                       "summary": {
                         "type": "string"

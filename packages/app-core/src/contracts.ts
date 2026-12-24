@@ -151,7 +151,7 @@ export type ResolveOpenSessionLink = () => OpenSessionLink | undefined;
 
 export const OpenSessionLinkKey: InjectionKey<ResolveOpenSessionLink> = Symbol('openSessionLink');
 
-export type OpenThreadLink = (threadId: string) => void;
+export type OpenThreadLink = (threadId: string, messageId?: string) => void;
 
 export type ResolveOpenThreadLink = () => OpenThreadLink | undefined;
 
