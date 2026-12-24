@@ -17,7 +17,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       activeSessionId: vue.ref('session_atlas'),
       resolveImageUrl: (src: string) => src,
       skills: vue.ref([]),
-      notify: vi.fn(),
+      notify,
     }),
   };
 });
@@ -53,6 +53,7 @@ import ProjectThreadsPane from '../src/projects/ProjectThreadsPane.vue';
 import ThreadView from '../src/projects/ThreadView.vue';
 import { threadTurns } from './fixtures/projectTurns';
 
+const notify = vi.hoisted(() => vi.fn());
 const fixture = atlasProjectFixture();
 const { sessionId } = fixture;
 const mounted: (() => void)[] = [];
@@ -253,6 +254,18 @@ describe('threads pane', () => {
     await vi.waitFor(() => expect(host.querySelector('.thread-title-pick')).not.toBeNull());
     expect(words(host.querySelector('.thread-title-pick'))).toBe('New thread');
     await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('textarea')));
+  });
+
+  it.each([
+    [{ requested: 'old', used: 'new' }, 'The model old is no longer available. This thread uses new.'],
+    [{ requested: 'old' }, 'The model old is no longer available. Choose another one for this thread.'],
+    [{ requested: 'new', used: 'new', droppedThinking: 'max' }, 'new doesn’t support the effort max, so the thread uses its default.'],
+  ])('says so when a new thread cannot use the chosen model: %j', async (fallback, title) => {
+    notify.mockClear();
+    vi.spyOn(projectsStore(), 'createThread').mockResolvedValue({ ...threadOf('tests'), modelFallback: { setting: 'default_thread_model', ...fallback } });
+    const { host } = mount(ProjectThreadsPane, { sessionId, projectId: fixture.detail.id });
+    byLabel(host, 'New thread').click();
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledWith({ severity: 'warning', title }));
   });
 
   it('asks before deleting a thread', async () => {
