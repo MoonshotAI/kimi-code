@@ -155,6 +155,7 @@ export default {
     server: 'Server',
   },
   memory: {
+    emptyNote: 'Empty',
     title: 'Memory',
     add: 'Add a note',
     empty: 'Nothing yet. Threads write down what they learn here.',

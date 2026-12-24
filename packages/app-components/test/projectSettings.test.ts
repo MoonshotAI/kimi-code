@@ -380,6 +380,58 @@ describe('memory', () => {
     expect(atlas().memoryContent['steps.md']).toBe('One');
   });
 
+  const emptyIndex = (missing: boolean): void => {
+    atlas().memoryContent['MEMORY.md'] = '';
+    atlas().detail.memory = missing
+      ? atlas().detail.memory.filter((entry) => !entry.isIndex)
+      : atlas().detail.memory.map((entry) => (entry.isIndex ? { ...entry, size: 0 } : entry));
+  };
+
+  it.each([['empty', false], ['missing', true]] as const)('opens and writes MEMORY.md while it is %s', async (_name, missing) => {
+    emptyIndex(missing);
+    const save = spy('putProjectMemory');
+    start();
+    await open({ tab: 'memory' });
+    expect(textOf(field('[data-note="MEMORY.md"]'))).toContain(msg('projectSettings.memory.emptyNote'));
+    field('[data-note="MEMORY.md"]').click();
+    await settle(12);
+    type(field('textarea'), '# Atlas');
+    await settle();
+    screen.getByRole('button', { name: msg('projectSettings.save') }).click();
+    await settle(12);
+    expect(save.mock.calls).toEqual([['atlas', 'MEMORY.md', '# Atlas']]);
+  });
+
+  async function addNoteNamed(name: string, text: string): Promise<void> {
+    await open({ tab: 'memory' });
+    field('[data-action="add"]').click();
+    await settle();
+    type(field('.field input'), name);
+    type(field('textarea'), text);
+    await settle();
+    screen.getByRole('button', { name: msg('projectSettings.save') }).click();
+    await settle(16);
+  }
+
+  it.each(['MEMORY.md', 'memory'])('writes a new note named %s into the empty index', async (name) => {
+    emptyIndex(false);
+    const save = spy('putProjectMemory');
+    start();
+    await addNoteNamed(name, 'First fact');
+    expect(save.mock.calls).toEqual([['atlas', 'MEMORY.md', 'First fact']]);
+    expect(screen.getByRole('heading', { name: 'MEMORY.md' })).toBeDefined();
+  });
+
+  it('adds the text to an index that has content, unsaved, instead of replacing it or making a second one', async () => {
+    const save = spy('putProjectMemory');
+    const before = atlas().memoryContent['MEMORY.md']!;
+    start();
+    await addNoteNamed('MEMORY.md', 'One more fact');
+    expect(save).not.toHaveBeenCalled();
+    expect(field<HTMLTextAreaElement>('textarea').value).toBe(`${before.trimEnd()}\n\nOne more fact`);
+    expect(screen.queryByText(msg('projectSettings.notSaved'))).not.toBeNull();
+  });
+
   it('gives a new note a free file name', async () => {
     const save = spy('putProjectMemory');
     start();

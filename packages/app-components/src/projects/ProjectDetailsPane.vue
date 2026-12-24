@@ -296,6 +296,7 @@ watch(
       :project-id="projectId"
       :file="note.file"
       :taken="project?.memory.map((entry) => entry.file)"
+      @open="note = { file: $event }"
       @close="note = undefined"
     />
     <AddFileDialog :request="request" :busy="busy" @answer="answer" @close="request = undefined" />
