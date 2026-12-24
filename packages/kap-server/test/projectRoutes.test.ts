@@ -255,6 +255,17 @@ describe('project routes', () => {
           files: [projectFile({ id: 'f', kind: 'folder', missing: true, childCount: 7, size: 1, mimeType: 'a/b', note: 'n', content: 'c' })],
         }),
       ];
+      store.activity = async () => ({
+        counts: NO_COUNTS,
+        recentFinishes: [],
+        coordinator: {
+          modelSwitches: [
+            { from: 'planner', to: 'x', reason: 'quota', at: AT, resetsAt: AT },
+            { from: 'x', to: 'planner', reason: 'restored', at: AT },
+          ],
+          waitReason: { kind: 'offline', retryAt: AT },
+        },
+      });
       const listed = await call<{ projects: Record<string, unknown>[] }>('GET', '/projects?archived=all');
       const project = listed.data.projects[0]!;
       expect(Object.keys(project).toSorted()).toEqual(Object.keys(projectSummarySchema.shape).toSorted());
@@ -264,6 +275,13 @@ describe('project routes', () => {
         worktree: { mode: 'always', dir: '/trees', reuse: false, max_spares: 1, spare_ttl_days: 14 },
         archived_at: AT_ISO,
         files: [{ missing: true, child_count: 7 }],
+        coordinator_models: [{ model: 'planner' }],
+        default_thread_models: [{ model: 'x' }],
+        model_switches: [
+          { from: 'planner', to: 'x', reason: 'quota', at: AT_ISO, resets_at: AT_ISO },
+          { from: 'x', to: 'planner', reason: 'restored', at: AT_ISO },
+        ],
+        wait_reason: { kind: 'offline', retry_at: AT_ISO },
       });
     });
 
@@ -276,11 +294,16 @@ describe('project routes', () => {
         workspace_id: { sent: null, stored: { workspaceId: null } },
         workspace_path: { sent: '/repo', stored: { workspacePath: '/repo' } },
         coordinator_session_id: { sent: null, stored: { coordinatorSessionId: null } },
+        default_thread_models: { sent: [], stored: { defaultThreadModels: [] } },
         default_thread_model: { sent: null, stored: { defaultThreadModel: null } },
         default_thread_thinking: { sent: 'low', stored: { defaultThreadThinking: 'low' } },
         max_concurrent_threads: { sent: null, stored: { maxConcurrentThreads: null } },
         icon: { sent: 'rocket', stored: { icon: 'rocket' } },
         color: { sent: null, stored: { color: null } },
+        coordinator_models: {
+          sent: [{ model: 'planner', from: 'low', to: 'high' }, { model: 'x' }],
+          stored: { coordinatorModels: [{ model: 'planner', from: 'low', to: 'high' }, { model: 'x' }] },
+        },
         coordinator_model: { sent: 'planner', stored: { coordinatorModel: 'planner' } },
         coordinator_thinking: { sent: null, stored: { coordinatorThinking: null } },
         continue_after_limit_reset: { sent: false, stored: { continueAfterLimitReset: false } },
@@ -341,6 +364,18 @@ describe('project routes', () => {
         threads: [{ session_id: 's', thread_id: 't', title: 'T', role: 'writer', role_name: 'Writer', status: 'done', usage: WIRE_USAGE }],
         roles: [{ role: null, threads: 1, usage: WIRE_USAGE }],
       });
+    });
+
+    it('lets a waiting coordinator try again', async () => {
+      const sessionId = await createSession();
+      const { project_id: projectId } = (await call<{ project_id: string }>('GET', `/sessions/${sessionId}`)).data;
+      const retry = () => call('POST', `/projects/${projectId}/retry`, {});
+      expect((await retry()).data).toEqual({ retried: false });
+      const threads = useFakeSessionThreads(server, sessionId);
+      threads.coordinatorWaits = true;
+      expect((await retry()).data).toEqual({ retried: true });
+      expect((await retry()).data).toEqual({ retried: false });
+      expect((await call('POST', '/projects/nope/retry', {})).code).toBe(ErrorCode.PROJECT_NOT_FOUND);
     });
 
     it('lists memory files', async () => {

@@ -160,6 +160,29 @@ export const projectPathsSchema = z.object({
 });
 export type ProjectPaths = z.infer<typeof projectPathsSchema>;
 
+export const threadWaitReasonSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('slot') }),
+  z.object({
+    kind: z.literal('disk'),
+    needed_bytes: z.number().int().nonnegative().optional(),
+  }),
+  z.object({ kind: z.literal('usage_limit'), resume_at: isoDateTimeSchema.optional() }),
+  z.object({ kind: z.literal('worktree'), step: z.enum(['creating', 'setup']) }),
+  z.object({ kind: z.literal('offline'), retry_at: isoDateTimeSchema.optional() }),
+]);
+export type ThreadWaitReason = z.infer<typeof threadWaitReasonSchema>;
+
+export const threadModelSwitchSchema = z.object({
+  from: z.string().min(1),
+  to: z.string().min(1),
+  reason: z
+    .enum(['quota', 'unavailable', 'failed', 'restored'])
+    .describe('Why the first model was left; restored: an earlier model of the list can be used again.'),
+  at: isoDateTimeSchema,
+  resets_at: isoDateTimeSchema.optional().describe('For quota: when the first model may be used again, if known.'),
+});
+export type ThreadModelSwitch = z.infer<typeof threadModelSwitchSchema>;
+
 export const projectSummarySchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -169,10 +192,21 @@ export const projectSummarySchema = z.object({
   workspace_id: z.string().min(1).optional(),
   workspace_path: z.string().optional(),
   coordinator_session_id: z.string().optional(),
+  coordinator_models: z
+    .array(projectRoleModelSchema)
+    .describe("Tried in order. Empty means the app's default model. coordinator_model and coordinator_thinking repeat the first entry."),
   coordinator_model: z.string().optional(),
   coordinator_thinking: z.string().optional(),
+  default_thread_models: z
+    .array(projectRoleModelSchema)
+    .describe('For threads whose role lists no models. Empty means those of the coordinator. default_thread_model and default_thread_thinking repeat the first entry.'),
   default_thread_model: z.string().optional(),
   default_thread_thinking: z.string().optional(),
+  model_switches: z
+    .array(threadModelSwitchSchema)
+    .optional()
+    .describe('When the coordinator went on with another model of its list, newest last.'),
+  wait_reason: threadWaitReasonSchema.optional().describe('Only while the coordinator waits.'),
   max_concurrent_threads: z.number().int().positive().optional(),
   continue_after_limit_reset: z.boolean().optional(),
   authorized_paths: z.array(z.string()).optional(),
@@ -235,9 +269,11 @@ export const createProjectRequestSchema = z
     description: z.string().max(2000).optional(),
     workspace_id: z.string().min(1).optional(),
     workspace_path: z.string().min(1).optional(),
+    default_thread_models: z.array(projectRoleModelSchema).max(20).optional(),
     default_thread_model: z.string().min(1).optional(),
     default_thread_thinking: z.string().min(1).optional(),
     max_concurrent_threads: z.number().int().min(1).max(20).optional(),
+    coordinator_models: z.array(projectRoleModelSchema).max(20).optional(),
     coordinator_model: z.string().min(1).optional(),
     coordinator_thinking: z.string().min(1).optional(),
     instructions: z.string().optional(),
@@ -255,11 +291,13 @@ export const updateProjectRequestSchema = z.object({
   workspace_id: z.string().nullable().optional(),
   workspace_path: z.string().min(1).optional(),
   coordinator_session_id: z.string().nullable().optional(),
+  default_thread_models: z.array(projectRoleModelSchema).max(20).optional(),
   default_thread_model: z.string().nullable().optional(),
   default_thread_thinking: z.string().nullable().optional(),
   max_concurrent_threads: z.number().int().min(1).max(20).nullable().optional(),
   icon: projectIconIdSchema.nullable().optional(),
   color: projectColorSchema.nullable().optional(),
+  coordinator_models: z.array(projectRoleModelSchema).max(20).optional(),
   coordinator_model: z.string().nullable().optional(),
   coordinator_thinking: z.string().nullable().optional(),
   continue_after_limit_reset: z.boolean().optional(),
@@ -278,6 +316,11 @@ export const deleteProjectResponseSchema = z.object({
   deleted: z.literal(true),
   project_id: z.string().min(1),
 });
+
+export const retryProjectCoordinatorResponseSchema = z.object({
+  retried: z.boolean().describe('False when the coordinator was not waiting.'),
+});
+export type RetryProjectCoordinatorResponse = z.infer<typeof retryProjectCoordinatorResponseSchema>;
 
 export const updateProjectInstructionsRequestSchema = z.object({
   content: z.string(),
@@ -518,17 +561,6 @@ export const threadWrapUpSchema = z.object({
 });
 export type ThreadWrapUp = z.infer<typeof threadWrapUpSchema>;
 
-export const threadWaitReasonSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('slot') }),
-  z.object({
-    kind: z.literal('disk'),
-    needed_bytes: z.number().int().nonnegative().optional(),
-  }),
-  z.object({ kind: z.literal('usage_limit'), resume_at: isoDateTimeSchema.optional() }),
-  z.object({ kind: z.literal('worktree'), step: z.enum(['creating', 'setup']) }),
-]);
-export type ThreadWaitReason = z.infer<typeof threadWaitReasonSchema>;
-
 export const threadTurnOutcomeSchema = z.enum([
   'completed',
   'failed',
@@ -619,15 +651,6 @@ export const threadCompactionSchema = z.object({
   reason: z.string().optional(),
   at: isoDateTimeSchema,
 });
-
-export const threadModelSwitchSchema = z.object({
-  from: z.string().min(1),
-  to: z.string().min(1),
-  reason: z.enum(['quota', 'unavailable', 'failed']),
-  at: isoDateTimeSchema,
-  resets_at: isoDateTimeSchema.optional().describe('For quota: when the first model may be used again, if known.'),
-});
-export type ThreadModelSwitch = z.infer<typeof threadModelSwitchSchema>;
 
 export const threadPermissionModeSchema = z.enum(['yolo', 'auto']);
 export type ThreadPermissionMode = z.infer<typeof threadPermissionModeSchema>;

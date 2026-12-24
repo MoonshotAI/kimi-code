@@ -8,19 +8,17 @@ import type {
   ProjectColor,
   ProjectIconId,
   ProjectRoleEntry,
-  ProjectRoleModel,
   RoleFieldChange,
 } from './projectTypes';
 import {
   allowsEverything,
+  changeModelChoice,
   changeRoleAccess,
   describeRoleAccess,
   describeRoleModels,
-  fixedModel,
   NO_ACCESS,
   readRoleAccess,
   readRoleModels,
-  requireRoleModels,
 } from './roleFields';
 
 export const PROJECT_COLORS: readonly ProjectColor[] = [
@@ -380,18 +378,9 @@ function assign(fields: Record<string, unknown>, key: string, value: string | un
   else fields[key] = trimmed;
 }
 
-/** `model` and `thinking` are the short form: they replace the list by one entry with one level. */
 function assignModels(fields: Record<string, unknown>, input: WriteProjectRoleInput): void {
-  let models: readonly ProjectRoleModel[] = readRoleModels(fields);
-  let thinking = models.length === 0 ? text(fields['thinking']) : undefined;
-  if (input.models !== undefined) {
-    models = requireRoleModels(input.models);
-    thinking = undefined;
-  } else if (input.model !== undefined || input.thinking !== undefined) {
-    const model = input.model === undefined ? models[0]?.model : text(input.model);
-    thinking = input.thinking === undefined ? (thinking ?? models[0]?.to ?? models[0]?.from) : text(input.thinking);
-    models = model === undefined ? [] : [fixedModel(model, thinking)];
-  }
+  const present = { models: readRoleModels(fields), thinking: text(fields['thinking']) };
+  const { models, thinking } = changeModelChoice(present, input);
   delete fields['model'];
   delete fields['thinking'];
   delete fields['models'];

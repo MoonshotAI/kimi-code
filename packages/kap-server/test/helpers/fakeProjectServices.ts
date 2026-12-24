@@ -34,7 +34,18 @@ import type { RunningServer } from '../../src/start';
 const AT = Date.UTC(2026, 0, 1);
 
 export function projectMeta(patch: Partial<KimiProjectMeta> & Pick<KimiProjectMeta, 'id'>): KimiProjectMeta {
-  return { version: 2, name: patch.id, description: '', files: [], createdAt: AT, updatedAt: AT, ...patch };
+  const listOf = (model: string | undefined) => (model === undefined ? [] : [{ model }]);
+  return {
+    version: 2,
+    name: patch.id,
+    description: '',
+    coordinatorModels: listOf(patch.coordinatorModel),
+    defaultThreadModels: listOf(patch.defaultThreadModel),
+    files: [],
+    createdAt: AT,
+    updatedAt: AT,
+    ...patch,
+  };
 }
 
 export function projectFile(patch: Partial<ProjectFileEntry> & Pick<ProjectFileEntry, 'id'>): ProjectFileEntry {
@@ -200,6 +211,7 @@ export class FakeProjectStore {
 
 export class FakeSessionThreads {
   records: ProjectThreadRecord[] = [];
+  coordinatorWaits = false;
   readonly calls: { method: string; args: unknown[] }[] = [];
 
   async list(): Promise<readonly ProjectThreadRecord[]> {
@@ -208,6 +220,12 @@ export class FakeSessionThreads {
 
   async get(threadId: string): Promise<ProjectThreadRecord | undefined> {
     return this.records.find((record) => record.id === threadId);
+  }
+
+  retryCoordinator(): boolean {
+    const waited = this.coordinatorWaits;
+    this.coordinatorWaits = false;
+    return waited;
   }
 
   permissionModeOf(threadId: string): 'yolo' | 'auto' {
@@ -308,6 +326,7 @@ export function useFakeSessionThreads(server: RunningServer, sessionId: string):
     'configure',
     'stop',
     'retry',
+    'retryCoordinator',
     'setBrowserState',
     'continueInterrupted',
     'delete',

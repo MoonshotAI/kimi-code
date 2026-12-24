@@ -3405,6 +3405,10 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return toAppProjectSummary(data);
   }
 
+  async retryCoordinator(projectId: string): Promise<void> {
+    await this.http.post(`/projects/${encodeURIComponent(projectId)}/retry`, {});
+  }
+
   async getProjectUsage(projectId: string, options?: ReadRequestOptions): Promise<AppProjectUsage> {
     const data = await this.http.get<WireProjectUsage>(
       `/projects/${encodeURIComponent(projectId)}/usage`,

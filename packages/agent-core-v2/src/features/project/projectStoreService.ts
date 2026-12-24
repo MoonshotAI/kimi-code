@@ -222,12 +222,8 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
         ...(input.coordinatorSessionId !== undefined && input.coordinatorSessionId.trim().length > 0
           ? { coordinatorSessionId: input.coordinatorSessionId.trim() }
           : {}),
-        ...(input.defaultThreadModel !== undefined && input.defaultThreadModel.trim().length > 0
-          ? { defaultThreadModel: input.defaultThreadModel.trim() }
-          : {}),
-        ...(input.defaultThreadThinking !== undefined && input.defaultThreadThinking.trim().length > 0
-          ? { defaultThreadThinking: input.defaultThreadThinking.trim() }
-          : {}),
+        coordinatorModels: [],
+        defaultThreadModels: [],
         ...(input.maxConcurrentThreads !== undefined
           ? { maxConcurrentThreads: input.maxConcurrentThreads }
           : {}),
@@ -236,8 +232,12 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
         updatedAt: now,
       };
       const checked = patchKimiProjectMeta(meta, {
+        coordinatorModels: input.coordinatorModels,
         coordinatorModel: input.coordinatorModel,
         coordinatorThinking: input.coordinatorThinking,
+        defaultThreadModels: input.defaultThreadModels,
+        defaultThreadModel: input.defaultThreadModel,
+        defaultThreadThinking: input.defaultThreadThinking,
         maxConcurrentThreads: input.maxConcurrentThreads,
       });
       for (const role of defaultRoleFiles(input.locale)) {

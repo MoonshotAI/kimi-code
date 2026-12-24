@@ -3,6 +3,7 @@ import { basename, dirname, join } from 'pathe';
 
 import { kebab } from './projectRoles';
 import {
+  type CoordinatorRecord,
   type ProjectActivity,
   type ProjectThreadCounts,
   type ProjectThreadRecord,
@@ -36,6 +37,7 @@ interface SessionThreads {
   readonly sessionId: string;
   readonly threads: readonly ProjectThreadRecord[];
   readonly coordinatorUsage?: ThreadUsage;
+  readonly coordinator?: CoordinatorRecord;
   readonly activityAt?: number;
   /** Threads that had a turn open when the file was written. */
   readonly running: ReadonlySet<string>;
@@ -75,6 +77,7 @@ export class ProjectThreadsReader {
     return {
       counts,
       ...(times.length === 0 ? {} : { lastActivityAt: Math.max(...times) }),
+      ...(session?.coordinator === undefined ? {} : { coordinator: session.coordinator }),
       recentFinishes: finishes.slice(0, MAX_FINISHES),
     };
   }
@@ -220,6 +223,7 @@ export class ProjectThreadsReader {
       sessionId,
       threads,
       ...(parsed.coordinatorUsage === undefined ? {} : { coordinatorUsage: parsed.coordinatorUsage }),
+      ...(typeof parsed.coordinator === 'object' && parsed.coordinator !== null ? { coordinator: parsed.coordinator } : {}),
       ...(typeof parsed.activityAt === 'number' ? { activityAt: parsed.activityAt } : {}),
       running,
       inherited: new Set(parsed.inherited ?? []),

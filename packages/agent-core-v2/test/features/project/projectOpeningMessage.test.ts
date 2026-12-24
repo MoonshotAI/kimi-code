@@ -7,6 +7,8 @@ function snapshot(meta: { name: string; description?: string }, instructions = '
   return {
     meta: {
       version: 2,
+      coordinatorModels: [],
+      defaultThreadModels: [],
       id: 'proj_1',
       name: meta.name,
       description: meta.description ?? '',
