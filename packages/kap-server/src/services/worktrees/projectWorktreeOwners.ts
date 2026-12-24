@@ -1,4 +1,4 @@
-import { readdir, readFile, realpath } from 'node:fs/promises';
+import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 
 import type { WorktreeProjectRef } from '../../protocol/worktree';
@@ -119,6 +119,18 @@ async function readRecords(
   );
 }
 
+export async function isWithin(directory: string, path: string): Promise<boolean> {
+  const [parent, child] = await Promise.all([pathKey(directory), pathKey(path)]);
+  return contains(parent, child);
+}
+
+export async function isPlainDirectory(path: string): Promise<boolean> {
+  return lstat(resolve(path)).then(
+    (entry) => entry.isDirectory(),
+    () => false,
+  );
+}
+
 export class ProjectWorktreeOwners {
   private constructor(
     private readonly live: readonly OwnedWorktree[],
@@ -165,6 +177,11 @@ export class ProjectWorktreeOwners {
       deleted.push(...records);
     }
     return new ProjectWorktreeOwners(live, deleted, unreadable);
+  }
+
+  async recordAt(path: string): Promise<WorktreeProjectRef | undefined> {
+    const key = await pathKey(path);
+    return this.live.find((owned) => owned.key === key)?.project;
   }
 
   async projectOf(worktree: OwnershipQuery): Promise<WorktreeProjectRef | undefined> {
