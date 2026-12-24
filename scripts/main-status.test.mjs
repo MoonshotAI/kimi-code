@@ -341,7 +341,7 @@ function concurrencyOf(eventName, { sha = 'abc', runId = 1, number, action, labe
 await test('shares one main push group that cancels superseded pushes and leaves other runs and pull request labels isolated', () => {
   const pushA = concurrencyOf('push', { sha: 'aaa', runId: 101 });
   const pushB = concurrencyOf('push', { sha: 'bbb', runId: 102 });
-  assert.deepEqual([pushA.group, pushA.cancels, pushB.group, pushB.cancels], ['e2e-refs/heads/main-', true, 'e2e-refs/heads/main-', true]);
+  assert.deepEqual([pushA.group, pushA.cancels, pushB.group, pushB.cancels], ['e2e-main-', true, 'e2e-main-', true]);
 
   const nightly = concurrencyOf('schedule', { sha: 'aaa', runId: 201 });
   assert.equal(nightly.cancels, false);
@@ -366,15 +366,17 @@ await test('shares one main push group that cancels superseded pushes and leaves
   assert.notEqual(docsLabel.group, pushA.group);
 });
 
-await test('a manual run cancels the older manual run on its branch only, never a pull request run or one that reports to Feishu', () => {
+await test('a manual run on a branch shares its group with pull requests on that branch only, and never cancels a run that reports to Feishu', () => {
   const manual = options => concurrencyOf('workflow_dispatch', { branch: 'fix/a', ...options });
   const older = manual({ runId: 1 });
   const newer = manual({ sha: 'new', runId: 2 });
   assert.deepEqual([newer.group, newer.cancels], [older.group, true]);
-  const pullRequest = (number, headBranch) => concurrencyOf('pull_request', { number, headBranch, action: 'synchronize' });
-  const others = [pullRequest(8, 'fix/a'), pullRequest(9, 'fix/a'), pullRequest(10, 'main'), manual({ branch: 'fix/b', runId: 3 }), manual({ notify: true, runId: 4 }), manual({ notifyRunId: '9', runId: 5 }), concurrencyOf('workflow_dispatch', { runId: 6 }), concurrencyOf('push'), concurrencyOf('pull_request', { number: 7, action: 'synchronize' })];
+  const prOnSameBranch = concurrencyOf('pull_request', { number: 7, branch: 'fix/a', headBranch: 'fix/a', action: 'synchronize' });
+  assert.equal(prOnSameBranch.group, older.group);
+  assert.equal(prOnSameBranch.cancels, true);
+  const others = [manual({ branch: 'fix/b', runId: 3 }), manual({ notify: true, runId: 4 }), manual({ notifyRunId: '9', runId: 5 }), concurrencyOf('workflow_dispatch', { runId: 6 }), concurrencyOf('push'), concurrencyOf('pull_request', { number: 7, action: 'synchronize' })];
   assert.equal(new Set([older, ...others].map(run => run.group)).size, others.length + 1);
-  assert.deepEqual([others[4].cancels, others[5].cancels], [false, false]);
+  assert.deepEqual([others[1].cancels, others[2].cancels], [false, false]);
 });
 
 await test('ignores runs cancelled by a newer push instead of rerunning or reporting them', async () => {

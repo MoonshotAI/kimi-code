@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -9,8 +9,7 @@ import { runInNewContext } from 'node:vm';
 import { parse } from 'yaml';
 
 import { SELF_TESTS_LEFT_OUT } from '../main-history.mjs';
-import { checkExecution } from './integrity.mjs';
-import { expectedCases, reportPlan } from './plan.mjs';
+import { reportPlan } from './plan.mjs';
 
 const workflow = parse(readFileSync(new URL('../../.github/workflows/e2e.yml', import.meta.url), 'utf8'));
 const { jobs } = workflow;
@@ -64,20 +63,33 @@ await test('no job runs without the gate, so a run that only stops others takes 
   assert.ok(ignoresSkippedNeeds.length > 0);
 });
 
-await test('the actual gate distinguishes zero execution, suite selection and labels', t => {
-  for (const [file, label, run, macos, message] of [
-    ['apps/desktop/src/renderer/client/index.ts', undefined, 'false', 'false', /仅选测，实际执行 0 项/],
-    ['packages/testkit/test/fixture.test.ts', undefined, 'false', 'false', /实际执行 0 项/],
-    ['.github/workflows/e2e.yml', undefined, 'true', 'false', /已选中.*工作流/],
-    ['tests/e2e/old.spec.ts', undefined, 'true', 'false', /已选中/],
-    ['tests/e2e/feature-map/features/engine.json', undefined, 'false', 'false', /实际执行 0 项/],
-    ['README.md', 'HAS_LABEL', 'true', 'false', /标签 e2e）/],
-    ['README.md', 'HAS_MACOS_LABEL', 'true', 'true', /标签 e2e-macos/],
-    ['README.md', 'HAS_RECORDINGS_LABEL', 'true', 'false', /标签 e2e-recordings/],
+await test('the actual gate distinguishes zero execution, suite selection and labels without changing its outputs', t => {
+  const gate = jobs.gate.steps.find(step => step.id === 'decide');
+  for (const [files, label, run, macos, message] of [
+    ['apps/desktop/src/renderer/client/index.ts', '', false, false, /仅选测，实际执行 0 项/],
+    ['packages/testkit/test/fixture.test.ts', '', false, false, /实际执行 0 项/],
+    ['.github/workflows/e2e.yml', '', true, false, /已选中.*工作流/],
+    ['tests/e2e/old.spec.ts', '', true, false, /已选中/],
+    ['tests/e2e/feature-map/features/engine.json', '', false, false, /实际执行 0 项/],
+    ['', 'e2e', true, false, /标签 e2e/],
+    ['', 'e2e-macos', true, true, /标签 e2e-macos/],
+    ['', 'e2e-recordings', true, false, /标签 e2e-recordings/],
   ]) {
-    const decision = pullRequestGate(t, [file], label && { [label]: 'true' });
-    assert.deepEqual([decision.run, decision.macos], [run, macos], file);
-    assert.match(decision.summary, message);
+    const dir = temp(t);
+    const output = join(dir, 'output');
+    const summary = join(dir, 'summary');
+    execFileSync('bash', ['-c', 'gh() { echo "$FILES"; }\n' + gate.run], {
+      env: {
+        PATH: process.env.PATH, REPO: 'example/repo', EVENT: 'pull_request', PR: '1', FILES: files,
+        GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, NOTIFY_RUN_ID: '', MACOS_INPUT: '',
+        HAS_LABEL: String(label === 'e2e'), HAS_MACOS_LABEL: String(label === 'e2e-macos'),
+        HAS_RECORDINGS_LABEL: String(label === 'e2e-recordings'),
+      },
+    });
+    const values = Object.fromEntries(readFileSync(output, 'utf8').trim().split('\n').map(line => line.split('=')));
+    assert.equal(values.run, String(run));
+    assert.equal(values.macos, String(macos));
+    assert.match(readFileSync(summary, 'utf8'), message);
   }
 });
 
@@ -133,15 +145,15 @@ function pullRequestGate(t, files, labels = {}) {
   const dir = temp(t);
   const output = join(dir, 'output');
   const summary = join(dir, 'summary');
-  const list = join(dir, 'files.json');
+  const list = join(dir, 'files');
   writeFileSync(summary, '');
-  writeFileSync(list, JSON.stringify(files.map(file => (typeof file === 'string' ? { filename: file, status: 'modified' } : file))));
+  writeFileSync(list, `${files.join('\n')}\n`);
   const gate = jobs.gate.steps.find(step => step.id === 'decide');
-  execFileSync('bash', ['-c', 'gh() { [[ "$3" == repos/example/repo/pulls/7/files* ]] && jq -r "$5" "$FILES"; }\n' + gate.run], {
+  execFileSync('bash', ['-c', 'gh() { [[ "$3" == repos/example/repo/pulls/7/files* ]] && cat "$FILES"; }\n' + gate.run], {
     stdio: ['ignore', 'ignore', 'ignore'],
     env: {
       PATH: process.env.PATH, REPO: 'example/repo', EVENT: 'pull_request', PR: '7', BEFORE: '', SHA: 'merge', FILES: list,
-      GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, NOTIFY_RUN_ID: '', MACOS_INPUT: '', SMOKE_CASES: gate.env.SMOKE_CASES,
+      GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, NOTIFY_RUN_ID: '', MACOS_INPUT: '',
       HAS_LABEL: 'false', HAS_MACOS_LABEL: 'false', HAS_RECORDINGS_LABEL: 'false', ...labels,
     },
   });
@@ -150,7 +162,7 @@ function pullRequestGate(t, files, labels = {}) {
   return { ...Object.fromEntries(lines), summary: readFileSync(summary, 'utf8') };
 }
 
-function scope(t, event, inputs = {}, prCases = '') {
+function scope(t, event, inputs = {}) {
   const dir = temp(t);
   const files = { GITHUB_OUTPUT: join(dir, 'output'), GITHUB_STEP_SUMMARY: join(dir, 'summary') };
   for (const file of Object.values(files)) writeFileSync(file, '');
@@ -163,9 +175,9 @@ function scope(t, event, inputs = {}, prCases = '') {
     if (expression === null) return [name, value];
     return [name, /^ (?:github\.event_name|inputs\.\w+) $/.test(expression[1]) ? String(evaluate(expression[1], github, { inputs: values }) ?? '') : ''];
   }));
-  for (const id of event === 'pull_request' ? ['scope'] : ['decide', 'scope']) {
+  for (const id of ['decide', 'scope']) {
     const step = jobs.gate.steps.find(item => item.id === id);
-    execFileSync('bash', ['-c', 'gh() { return 1; }\n' + step.run], { stdio: ['ignore', 'pipe', 'ignore'], env: { ...environment(step), PR_CASES: prCases, PATH: process.env.PATH, ...files } });
+    execFileSync('bash', ['-c', 'gh() { return 1; }\n' + step.run], { stdio: ['ignore', 'pipe', 'ignore'], env: { ...environment(step), PATH: process.env.PATH, ...files } });
   }
   const outputs = Object.fromEntries(readFileSync(files.GITHUB_OUTPUT, 'utf8').trim().split('\n').map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
   const names = list => JSON.parse(list).map(({ surface, shard, shards }) => `${surface} ${shard}/${shards}`);
@@ -247,87 +259,34 @@ await test('Windows waits for Linux to pass, while nightly runs start it right a
   ]) assert.deepEqual(starts(...run), expected, name);
 });
 
-const SMOKE = jobs.gate.steps.find(step => step.id === 'decide').env.SMOKE_CASES.split(' ');
-
-await test('a pull request runs only the cases its files can break, and its label runs everything', t => {
-  const scenario = 'scenarios/turn/steer-queue-stop-and-continue.spec.ts';
-  const selfTest = 'self-test/send.spec.ts';
-  const inSuite = file => `tests/e2e/${file}`;
+await test('a pull request runs only the part of the suite its files can break, and its label runs everything', t => {
+  const scenario = 'tests/e2e/scenarios/turn/stop-running-command.spec.ts';
   const documents = [
     'tests/e2e/README.md', 'tests/e2e/AGENTS.md', 'tests/e2e/scenarios/turn/README.md', 'tests/e2e/scenarios/cache/catalog.yaml',
     'tests/e2e/feature-map/scenarios.json', 'tests/e2e/feature-map/features/engine.json',
   ];
-  const many = Array.from({ length: 21 }, (_, index) => inSuite(`scenarios/turn/case-${index}.spec.ts`));
-  const nothing = ['false', 'true', undefined];
-  const chosen = (...cases) => ['true', String(cases.includes(selfTest)), cases.toSorted((a, b) => (a < b ? -1 : 1)).join(' ')];
+  const nothing = ['false', 'true'];
+  const scenarios = ['true', 'false'];
+  const everything = ['true', 'true'];
   for (const [name, files, expected] of [
     ['product and documents', ['packages/kap-server/src/index.ts', ...documents], nothing],
-    ['a scenario with its documents', [inSuite(scenario), ...documents], chosen(scenario)],
-    ['a deleted scenario', [{ filename: inSuite(scenario), status: 'removed' }, ...documents], nothing],
-    ['a renamed scenario', [{ filename: inSuite(scenario), status: 'renamed', previous_filename: inSuite('scenarios/turn/old.spec.ts') }], chosen(scenario)],
-    ['twenty scenarios', many.slice(1), chosen(...many.slice(1).map(file => file.slice('tests/e2e/'.length)))],
-    ['more scenarios than one shard should take', many, ['true', 'false', undefined]],
-    ['as many files with a self-test', [...many, inSuite(selfTest)], ['true', 'true', undefined]],
-    ['a driver with documents', [...documents, 'tests/e2e/surfaces/web.ts'], chosen(...SMOKE)],
-    ['a driver and its own check', ['tests/e2e/surfaces/tui.ts', 'tests/e2e/surfaces/tui-pty.spec.ts'], chosen('surfaces/tui-pty.spec.ts', ...SMOKE)],
-    ['a scenario and a self-test', [inSuite(scenario), inSuite(selfTest)], chosen(scenario, selfTest, ...SMOKE)],
-    ['a deleted self-test', [{ filename: inSuite(selfTest), status: 'removed' }], chosen(...SMOKE)],
-    ['a file moved from the drivers to the scenarios', [{ filename: inSuite(scenario), status: 'renamed', previous_filename: 'tests/e2e/support/helper.ts' }], chosen(scenario, ...SMOKE)],
-    ['a scenario that is already in the smoke set, and testkit', [inSuite(SMOKE[0]), 'packages/testkit/src/model/index.ts'], chosen(...SMOKE)],
-    ['the configuration', ['tests/e2e/playwright.config.ts'], chosen(...SMOKE)],
-    ['another Markdown file', ['tests/e2e/support/fixture.md'], chosen(...SMOKE)],
-    ['another data file', ['tests/e2e/support/fixture.yaml'], chosen(...SMOKE)],
+    ['a scenario with its documents', [scenario, ...documents], scenarios],
+    ['a driver with documents', [...documents, 'tests/e2e/surfaces/web.ts'], everything],
+    ['a scenario and a self-test', [scenario, 'tests/e2e/self-test/send.spec.ts'], everything],
+    ['a file moved from the drivers to the scenarios', [scenario, 'tests/e2e/support/helper.ts'], everything],
+    ['a scenario and testkit', [scenario, 'packages/testkit/src/model/index.ts'], everything],
+    ['the configuration', ['tests/e2e/playwright.config.ts'], everything],
+    ['another Markdown file', ['tests/e2e/support/fixture.md'], everything],
+    ['another data file', ['tests/e2e/support/fixture.yaml'], everything],
   ]) {
-    const { run, self_tests: selfTests, cases } = pullRequestGate(t, files);
-    assert.deepEqual([run, selfTests, cases], expected, name);
+    const { run, self_tests: selfTests } = pullRequestGate(t, files);
+    assert.deepEqual([run, selfTests], expected, name);
   }
-  for (const files of [[inSuite(scenario)], documents]) {
-    const { run, self_tests: selfTests, cases } = pullRequestGate(t, files, { HAS_LABEL: 'true' });
-    assert.deepEqual([run, selfTests, cases], ['true', 'true', undefined]);
+  for (const files of [[scenario], documents]) {
+    const { run, self_tests: selfTests } = pullRequestGate(t, files, { HAS_LABEL: 'true' });
+    assert.deepEqual([run, selfTests], everything);
   }
-  const { summary } = pullRequestGate(t, [inSuite(scenario)]);
-  assert.match(summary, /只改了场景.*`e2e` 标签/);
-  assert.ok(summary.includes(`- \`${scenario}\``));
-});
-
-await test('the cases a pull request chooses take one shard for each surface, and a path that is more than a path stops the run', t => {
-  const cases = SMOKE.join(' ');
-  const actual = scope(t, 'pull_request', {}, cases);
-  assert.deepEqual([actual.linux, actual.cases, actual.filter, actual.extras], [ALL_SURFACES, cases, `--pass-with-no-tests ${cases}`, 'false']);
-  assert.deepEqual(actual.windows, ['tui 1/1', 'acp 1/1', 'desktop 1/1', 'web 1/1']);
-  const labelled = scope(t, 'pull_request');
-  assert.deepEqual([labelled.linux, labelled.cases, labelled.windows], [ALL_SURFACES, '', ALL_WINDOWS]);
-  for (const name of ['scenarios/$(id).spec.ts', 'scenarios/a;id.spec.ts', '--grep=x']) assert.throws(() => scope(t, 'pull_request', {}, name), name);
-  assert.equal(jobs.gate.steps.find(step => step.id === 'scope').env.PR_CASES, '${{ steps.decide.outputs.cases }}');
-});
-
-await test('every smoke case exists', () => {
-  assert.ok(SMOKE.length > 0);
-  for (const file of SMOKE) assert.ok(existsSync(new URL(`../../tests/e2e/${file}`, import.meta.url)), file);
-});
-
-await test('a run of chosen cases expects only those cases, from the reports its jobs upload', () => {
-  const reports = reportPlan({ macos: false, chosen: true });
-  assert.deepEqual(reports.map(({ source }) => source), [
-    'e2e-results-tui', 'e2e-results-tui-kitty', 'e2e-results-tui-regular', 'e2e-results-tui-dom', 'e2e-results-acp', 'e2e-results-desktop-1', 'e2e-results-web-1',
-    'e2e-results-windows-tui', 'e2e-results-windows-acp', 'e2e-results-windows-desktop', 'e2e-results-windows-web',
-  ]);
-  assert.ok(reports.every(({ shard }) => shard === null));
-  for (const name of ['desktop', 'web']) assert.equal(jobs[name].steps.find(step => step.id === 'suite').env.E2E_PROGRESS_SOURCE, `e2e-results-${name}-\${{ matrix.shard }}`);
-
-  const entry = (file, project) => ({ file, title: 'works', kind: 'scenario', platforms: {}, projects: [{ project, runs: true }] });
-  const catalog = {
-    runId: '42', commit: 'head', chosen: ['scenarios/a.spec.ts'], cases: [entry('scenarios/a.spec.ts', 'acp'), entry('scenarios/b.spec.ts', 'acp')],
-    reports: [{ source: 'e2e-results-acp', platform: 'linux', projects: ['acp'], shard: null }, { source: 'e2e-results-tui', platform: 'linux', projects: ['tui'], shard: null }],
-  };
-  const report = (source, cases) => ({ source, runId: '42', attempt: 1, shardSource: source, commit: 'head', platform: 'linux', repeatEach: 1, status: 'passed', errors: [], failures: [], shard: null, cases });
-  const audit = checked => checkExecution({ run: { id: '42', attempt: 1, sha: 'head' }, results: [report('e2e-results-acp', checked), report('e2e-results-tui', [])] }, catalog);
-  const ran = file => ({ file, title: 'works', projectName: 'acp', status: 'passed', repeat: 0 });
-  const complete = audit([ran('scenarios/a.spec.ts')]);
-  assert.deepEqual([complete.complete, complete.groups.scenario.expected, complete.problems], [true, 1, []]);
-  assert.equal(audit([]).complete, false);
-  assert.equal(audit([ran('scenarios/a.spec.ts'), ran('scenarios/b.spec.ts')]).complete, false);
-  assert.match(expectedCases({ ...catalog, chosen: ['scenarios/none.spec.ts'] }).problems.join(), /都不适用/);
+  assert.match(pullRequestGate(t, [scenario]).summary, /只改了场景.*`e2e` 标签/);
 });
 
 await test('no driver, self-test or low-level check loads a scenario, so scenarios alone cannot break them', () => {

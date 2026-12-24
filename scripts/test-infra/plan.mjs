@@ -42,12 +42,12 @@ function shardsOf(job, selfTests) {
   return JSON.parse(lists[selfTests ? 2 : 1]);
 }
 
-export function reportPlan({ macos = true, selfTests = true, chosen = false, yaml = readFileSync(workflow, 'utf8') } = {}) {
+export function reportPlan({ macos = true, selfTests = true, yaml = readFileSync(workflow, 'utf8') } = {}) {
   const { parse } = createRequire(import.meta.url)('yaml');
   const { jobs } = parse(yaml);
   const plan = [];
-  function add(platform, name, projects, current = 1, total = 1, push, numbered = total > 1) {
-    const source = `e2e-results-${name}${numbered ? `-${current}` : ''}`;
+  function add(platform, name, projects, current = 1, total = 1, push) {
+    const source = `e2e-results-${name}${total > 1 ? `-${current}` : ''}`;
     if (!projects.length || plan.some(report => report.source === source)) throw new Error(`Invalid E2E plan for ${source}`);
     plan.push({ source, platform, projects, shard: total > 1 ? { current, total } : null, ...(push && { push }) });
   }
@@ -57,17 +57,16 @@ export function reportPlan({ macos = true, selfTests = true, chosen = false, yam
   }
   for (const job of ['acp', 'desktop', 'web']) {
     const suite = jobs[job].steps.find(step => step.id === 'suite');
-    const shards = chosen ? [1] : shardsOf(jobs[job], selfTests);
+    const shards = shardsOf(jobs[job], selfTests);
     for (const shard of shards) {
       const name = jobs[job].name?.replace('${{ matrix.shard }}', String(shard)).replace('${{ strategy.job-total }}', String(shards.length));
-      add('linux', job, projectsOf(suite.run), shard, shards.length, pushJob(jobs[job], name), jobs[job].strategy !== undefined);
+      add('linux', job, projectsOf(suite.run), shard, shards.length, pushJob(jobs[job], name));
     }
   }
   const lists = jobs.gate.steps.find(step => step.id === 'scope').env;
   for (const os of macos ? ['windows', 'macos'] : ['windows']) {
     const suite = jobs[os].steps.find(step => step.id === 'suite');
-    const rows = JSON.parse(lists[`${os.toUpperCase()}_JOBS`]);
-    for (const row of chosen ? rows.filter(({ shard }) => shard === 1).map(item => ({ ...item, shards: 1 })) : rows) {
+    for (const row of JSON.parse(lists[`${os.toUpperCase()}_JOBS`])) {
       const command = suite.run.replace(/\$\{\{\s*matrix\.(\w+)\s*\}\}/g, (_, key) => row[key] ?? '');
       add(os === 'windows' ? 'win32' : 'darwin', `${os}-${row.surface}`, projectsOf(command), row.shard, row.shards);
     }
@@ -96,7 +95,6 @@ export function expectedCases(catalog) {
     const [platform, name] = project.split('/');
     const before = expected.size;
     for (const entry of catalog.cases) {
-      if (catalog.chosen && !catalog.chosen.includes(entry.file)) continue;
       if (Object.hasOwn(entry.platforms, platform)) continue;
       if (platform === 'win32' && entry.file === 'surfaces/tui-pty.spec.ts') continue;
       if (platform === 'win32' && name === 'acp-bare' && entry.kind === 'self-test') continue;
@@ -110,24 +108,12 @@ export function expectedCases(catalog) {
       if (!pairs.has(id)) pairs.set(id, new Set());
       pairs.get(id).add(action[2]);
     }
-    if (before === expected.size && !catalog.chosen) problems.push(`${project} 没有适用用例`);
+    if (before === expected.size) problems.push(`${project} 没有适用用例`);
   }
-  if (expected.size === 0 && catalog.chosen) problems.push('选中的用例在各端都不适用');
   for (const [id, kinds] of pairs) {
     if (kinds.size !== 2) problems.push(`${id} 缺少正例或反例`);
   }
   return { expected, combinations: pairs.size, problems };
-}
-
-export function smokeProblems(catalog, yaml = readFileSync(workflow, 'utf8')) {
-  const { parse } = createRequire(import.meta.url)('yaml');
-  const files = parse(yaml).jobs.gate.steps.find(step => step.id === 'decide').env.SMOKE_CASES.split(' ');
-  const projects = catalog.projects.filter(({ variant }) => variant !== 'insecure-origin').map(({ name }) => name);
-  return files.flatMap(file => {
-    const cases = catalog.cases.filter(entry => entry.file === file && Object.keys(entry.platforms).length === 0);
-    return projects.filter(name => !cases.some(entry => entry.projects.some(({ project, runs }) => project === name && runs)))
-      .map(name => `Smoke case ${file} does not run on ${name}`);
-  });
 }
 
 export function caseKey(platform, project, file, title) {
