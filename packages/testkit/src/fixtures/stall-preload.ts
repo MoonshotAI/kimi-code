@@ -5,9 +5,9 @@ import { Worker } from 'node:worker_threads';
 const BEAT_MS = 100;
 const GIT = /(?:^|[\\/])git(?:\.exe)?$/i;
 const SUBCOMMANDS = new Set([
-  'add', 'apply', 'archive', 'blame', 'branch', 'cat-file', 'check-ignore', 'checkout', 'cherry-pick', 'clean', 'clone', 'commit', 'config', 'describe', 'diff', 'diff-index', 'diff-tree', 'fetch',
+  'add', 'apply', 'archive', 'blame', 'branch', 'cat-file', 'check-ignore', 'check-ref-format', 'checkout', 'cherry-pick', 'clean', 'clone', 'commit', 'commit-tree', 'config', 'describe', 'diff', 'diff-index', 'diff-tree', 'fetch',
   'for-each-ref', 'gc', 'grep', 'hash-object', 'init', 'log', 'ls-files', 'ls-remote', 'ls-tree', 'maintenance', 'merge', 'merge-base', 'mv', 'pull', 'push', 'read-tree', 'rebase', 'reflog', 'remote',
-  'reset', 'restore', 'rev-list', 'rev-parse', 'rm', 'show', 'show-ref', 'stash', 'status', 'submodule', 'switch', 'symbolic-ref', 'tag', 'update-index', 'update-ref', 'version', 'worktree', 'write-tree',
+  'reset', 'restore', 'rev-list', 'rev-parse', 'rm', 'show', 'show-ref', 'sparse-checkout', 'stash', 'status', 'submodule', 'switch', 'symbolic-ref', 'tag', 'update-index', 'update-ref', 'version', 'worktree', 'write-tree',
 ]);
 const ELECTRON_PROCESSES: Readonly<Record<string, string>> = { browser: 'main', utility: 'engine' };
 const OPTIONS_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--super-prefix', '--config-env']);

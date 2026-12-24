@@ -39,14 +39,14 @@ interface Report {
   readonly text: string;
 }
 
-async function start(source: string, logDir = dir): Promise<TestProcess> {
+async function start(source: string, logDir = dir, before: readonly string[] = []): Promise<TestProcess> {
   const entry = join(dir, 'entry.mjs');
   await writeFile(entry, `${HELPERS}${source}`);
-  return TestProcess.start({ label: 'watched process', command: { entry, imports: [STALL_PRELOAD.href] }, cwd: dir, env: { PATH: process.env['PATH'] ?? '', ...stallWatchEnv(logDir, 'test') }, logDir: dir });
+  return TestProcess.start({ label: 'watched process', command: { entry, imports: [...before, STALL_PRELOAD.href] }, cwd: dir, env: { PATH: process.env['PATH'] ?? '', ...stallWatchEnv(logDir, 'test') }, logDir: dir });
 }
 
-async function reportsOf(source: string): Promise<Report[]> {
-  const child = await start(source);
+async function reportsOf(source: string, before: readonly string[] = []): Promise<Report[]> {
+  const child = await start(source, dir, before);
   expect(await child.closed, child.describe()).toMatchObject({ code: 0 });
   const [log] = await stallLogs(dir);
   if (log === undefined) return [];
@@ -68,6 +68,11 @@ it('names the main thread, and not the thread pool, while the main thread is fro
   const reports = await reportsOf(`freeze(2600); await logged('kind=main-thread state=over');`);
   expect(longWaits(reports)).toEqual(['main-thread']);
   expect(reports.some(({ kind, state }) => kind === 'main-thread' && state === 'ongoing')).toBe(true);
+});
+
+it.each([['browser', 'main'], ['utility', 'engine']])('names the Electron %s process as %s', async (type, name) => {
+  const reports = await reportsOf(`freeze(1500); await logged('kind=main-thread state=over');`, [`data:text/javascript,process.type=${JSON.stringify(type)}`]);
+  expect([...new Set(reports.map(({ text }) => / process=(\S+)/.exec(text)?.[1]))]).toEqual([name]);
 });
 
 it('names the thread pool, and not the main thread, while the pool threads are taken', async () => {
@@ -95,7 +100,8 @@ it('keeps timing a git command that has exited while another process holds its o
   const holder = join(dir, 'holder.mjs');
   await writeFile(holder, `
 import { readFileSync } from 'node:fs';
-const timer = setInterval(() => { try { if (readFileSync(process.env.TESTKIT_STALL_LOG, 'utf8').includes('phase=output-open')) clearInterval(timer); } catch {} }, 100);
+const deadline = Date.now() + 30000;
+const timer = setInterval(() => { if (Date.now() > deadline) process.exit(); try { if (readFileSync(process.env.TESTKIT_STALL_LOG, 'utf8').includes('phase=output-open')) clearInterval(timer); } catch {} }, 100);
 `);
   const git = await programStandIn(dir, 'git', `
 import { spawn } from 'node:child_process';
@@ -138,6 +144,24 @@ it('reports a disk flush that is still waiting, then how long it took', async ()
     await until('the waiting flush', async () => (await read()).includes('kind=disk-flush state=ongoing') || undefined);
     release();
     expect(await until('the finished flush', async () => /state=over waitedMs=\d+ testProcessLateMs=\d+/.exec(await read())?.[0])).toBeDefined();
+  } finally {
+    watch.stop();
+  }
+});
+
+it('says how late the test process itself was while a disk flush waited', async () => {
+  let release = (): void => undefined;
+  let started = false;
+  const watch = watchDisk(dir, { checkMs: 50, flush: () => new Promise((done) => { started = true; release = done; }) });
+  try {
+    await until('a flush to start', () => started || undefined);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+    release();
+    const late = await until('the finished flush', async () => {
+      const [log] = await stallLogs(dir);
+      return log === undefined ? undefined : / state=over waitedMs=\d+ testProcessLateMs=(\d+)/.exec(await readFile(log.path, 'utf8'))?.[1];
+    });
+    expect(Number(late)).toBeGreaterThanOrEqual(1000);
   } finally {
     watch.stop();
   }
