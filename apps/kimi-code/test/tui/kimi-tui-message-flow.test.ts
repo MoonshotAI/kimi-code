@@ -14693,7 +14693,10 @@ max_context_size = 262144
     confirm.handleInput('\r');
 
     await vi.waitFor(() => {
-      expect(session.installPlugin).toHaveBeenCalledWith({ source: join(home, 'plugins\\demo') });
+      expect(session.installPlugin).toHaveBeenCalledWith({
+        source: join(home, 'plugins\\demo'),
+        grantPermissions: true,
+      });
     });
   });
 
