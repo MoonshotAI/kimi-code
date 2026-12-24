@@ -1362,6 +1362,14 @@ class ScenarioSession {
       this.conversation = this.conversations.find((item) => item.title === recovered) ?? { title: recovered };
     }
     if (verb === 'removeWorkspace') this.conversation = {};
+    if (verb === 'startProject') {
+      if (this.conversation.title !== undefined) {
+        this.conversation = {};
+        this.conversations.push(this.conversation);
+      }
+      this.conversation.title = String(args[0]);
+    }
+    if (verb === 'openProject') this.conversation = this.conversations.find((conversation) => conversation.title === args[0]) ?? { title: String(args[0]) };
     if (verb === 'fork' || verb === 'forkAfter') {
       const { title } = this.conversation;
       const lastPrompt = verb === 'fork' ? this.conversation.lastPrompt : undefined;

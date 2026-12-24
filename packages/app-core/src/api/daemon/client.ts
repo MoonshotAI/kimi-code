@@ -101,6 +101,7 @@ import type {
   CreateProjectInput,
   CreateProjectSessionInput,
   CreateProjectThreadInput,
+  CreatedProjectThread,
   ProjectSessionActionResult,
   PutProjectRoleInput,
   SessionThreadsSnapshot,
@@ -374,6 +375,8 @@ import type {
   WireProjectSessionActionResponse,
   WireProjectSummary,
   WireProjectThread,
+  WireCreatedProjectThread,
+  WireProjectModelFallback,
   WireContinueSessionThreadsResponse,
   WireForgetProjectWorktreesResponse,
   WireInspectProjectWorktreesResponse,
@@ -3248,11 +3251,17 @@ export class DaemonKimiWebApi implements KimiWebApi {
     projectId: string,
     input?: CreateProjectSessionInput,
   ): Promise<ProjectSessionActionResult> {
-    const data = await this.http.post<WireProjectSessionActionResponse>(
+    const data = await this.http.post<
+      WireProjectSessionActionResponse & { model_fallback?: WireProjectModelFallback }
+    >(
       `/projects/${encodeURIComponent(projectId)}/sessions`,
       snakeKeys(input ?? {}),
     );
-    return { project: toAppProjectSummary(data.project), session: toAppSession(data.session) };
+    return {
+      project: toAppProjectSummary(data.project),
+      session: toAppSession(data.session),
+      ...(data.model_fallback === undefined ? {} : { modelFallback: camelKeys(data.model_fallback) }),
+    };
   }
 
   async attachProjectSession(
@@ -3291,12 +3300,12 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async createSessionThread(
     sessionId: string,
     input: CreateProjectThreadInput,
-  ): Promise<AppProjectThread> {
-    const data = await this.http.post<WireProjectThread>(
+  ): Promise<CreatedProjectThread> {
+    const data = await this.http.post<WireCreatedProjectThread>(
       `/sessions/${encodeURIComponent(sessionId)}/threads`,
       snakeKeys(input),
     );
-    return toAppProjectThread(data);
+    return camelKeys(data);
   }
 
   async updateSessionThread(
