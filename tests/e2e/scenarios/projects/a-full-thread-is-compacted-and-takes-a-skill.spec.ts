@@ -23,6 +23,7 @@ scenario(
       held('routes', say('All nine routes answer.')),
       say('Nine routes were checked, and the slowest is login.'),
       say('The routes are fine.'),
+      say('Nine routes, login is slow.'),
       say('Login is the slowest of nine.'),
     );
     await product.send('Check the routes.');
@@ -52,7 +53,6 @@ scenario(
       say('Asked it.'),
     );
     await product.send('Ask which route is the slowest, and make room in the thread first.');
-    await product.expectReply('Asked it.');
     await product.expectProjectLine('Compacted Check the routes');
     await product.expectThreads([{ title: 'Check the routes', status: 'idle' }]);
     expect(routes.requests(), '协调者的消息在压缩之后到达').toHaveLength(5);

@@ -5717,7 +5717,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press(verb, `${title} in the @ menu`, option);
     await this.wait(`the message input to hold the thread ${JSON.stringify(title)}`, async () => ((await this.composerText()).includes(title) ? true : undefined));
     await this.page.keyboard.type(text);
-    await this.enter(`${title} ${text}`, before);
+    await this.enter(`@${title} ${text}`, before);
   }
 
   async queueInThread(title: string, text: string): Promise<void> {

@@ -7,7 +7,7 @@ import {
   SESSION_BUSY_CODE,
   type AddProjectFileInput,
   type AppMainFolderUser,
-  type AppMessageContent,
+  type AppSkillAttachment,
   type AppMessage,
   type AppPendingProjectMessage,
   type AppProjectChangeArea,
@@ -630,7 +630,7 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     sessionId: string,
     threadId: string,
     skill: { name: string; path?: string; args?: string },
-    request: { promptId: string; content: AppMessageContent[]; metadata?: Record<string, unknown> },
+    request: { promptId: string; content: AppSkillAttachment[]; metadata?: Record<string, unknown> },
   ): Promise<void> {
     const { promptId, content, metadata } = request;
     const snapshot = metadata?.['kimi_code_composer'];
