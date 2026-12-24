@@ -2348,7 +2348,7 @@ function handleKeydown(e: KeyboardEvent): boolean {
   if (e.key === 's' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
     e.preventDefault();
     if (!isSideChat.value && !e.repeat && running.value) {
-      const head = queued.value[0];
+      const head = queued.value.find((item) => item.sending !== true);
       if (head !== undefined) emit('steerQueued', head.id);
       else handleSteer();
     }
@@ -2998,6 +2998,13 @@ const planOn = computed(() => planArmed.value === true || planMode.value === tru
 const swarmOn = computed(() => swarmMode.value === true);
 const towerOn = computed(() => towerMode.value === true);
 const pluginDevOn = computed(() => pluginDevMode.value === true);
+const hasModeChips = computed(
+  () =>
+    !isSideChat.value &&
+    (swarmOn.value ||
+      (towerOn.value && towerEnabled.value) ||
+      (pluginDevOn.value && uiPluginsEnabled.value)),
+);
 const goalStatus = computed(() => goal.value?.status ?? activationBadges.value?.goal?.status ?? null);
 const goalActive = computed(() => goalStatus.value !== null && goalStatus.value !== 'complete');
 
@@ -3913,55 +3920,56 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
             </Menu>
           </Transition>
 
-          <span v-if="swarmOn && !isSideChat" class="swarm-chip">
-            <Tooltip :text="t('status.swarmTooltip')">
-              <Icon class="swarm-ic" name="sparkles" size="md" />
-              <span class="swarm-label">{{ t('status.swarmLabel') }}</span>
-            </Tooltip>
-            <IconButton
-              class="swarm-x"
-              size="sm"
-              :label="t('status.swarmDismiss')"
-              :tooltip="t('status.swarmDismiss')"
-              @mousedown.prevent
-              @click.stop="void client.toggleSwarmMode()"
-            >
-              <Icon name="close" size="sm" />
-            </IconButton>
-          </span>
+          <div v-if="hasModeChips" class="mode-chips">
+            <span v-if="swarmOn && !isSideChat" class="swarm-chip">
+              <Tooltip :text="t('status.swarmTooltip')">
+                <Icon class="swarm-ic" name="sparkles" size="md" />
+                <span class="swarm-label">{{ t('status.swarmLabel') }}</span>
+              </Tooltip>
+              <IconButton
+                class="swarm-x"
+                size="sm"
+                :label="t('status.swarmDismiss')"
+                :tooltip="t('status.swarmDismiss')"
+                @mousedown.prevent
+                @click.stop="void client.toggleSwarmMode()"
+              >
+                <Icon name="close" size="sm" />
+              </IconButton>
+            </span>
 
-          <span v-if="towerOn && towerEnabled && !isSideChat" class="tower-chip">
-            <Icon class="tower-ic" name="tower" size="md" />
-            <span class="tower-label">{{ t('status.towerLabel') }}</span>
-            <IconButton
-              class="tower-x"
-              size="sm"
-              :label="t('status.towerDismiss')"
-              :tooltip="t('status.towerDismiss')"
-              @mousedown.prevent
-              @click.stop="void client.toggleTowerMode()"
-            >
-              <Icon name="close" size="sm" />
-            </IconButton>
-          </span>
+            <span v-if="towerOn && towerEnabled && !isSideChat" class="tower-chip">
+              <Icon class="tower-ic" name="tower" size="md" />
+              <span class="tower-label">{{ t('status.towerLabel') }}</span>
+              <IconButton
+                class="tower-x"
+                size="sm"
+                :label="t('status.towerDismiss')"
+                :tooltip="t('status.towerDismiss')"
+                @mousedown.prevent
+                @click.stop="void client.toggleTowerMode()"
+              >
+                <Icon name="close" size="sm" />
+              </IconButton>
+            </span>
 
-          <span v-if="pluginDevOn && uiPluginsEnabled && !isSideChat" class="plugin-dev-chip">
-            <Tooltip :text="t('status.pluginDevTooltip')">
-              <Icon class="plugin-dev-ic" name="plugin" size="md" />
-              <span class="plugin-dev-label">{{ t('status.pluginDevLabel') }}</span>
-            </Tooltip>
-            <IconButton
-              class="plugin-dev-x"
-              size="sm"
-              :label="t('status.pluginDevDismiss')"
-              :tooltip="t('status.pluginDevDismiss')"
-              @mousedown.prevent
-              @click.stop="togglePluginDevMode()"
-            >
-              <Icon name="close" size="sm" />
-            </IconButton>
-          </span>
-
+            <span v-if="pluginDevOn && uiPluginsEnabled && !isSideChat" class="plugin-dev-chip">
+              <Tooltip :text="t('status.pluginDevTooltip')">
+                <Icon class="plugin-dev-ic" name="plugin" size="md" />
+                <span class="plugin-dev-label">{{ t('status.pluginDevLabel') }}</span>
+              </Tooltip>
+              <IconButton
+                class="plugin-dev-x"
+                size="sm"
+                :label="t('status.pluginDevDismiss')"
+                :tooltip="t('status.pluginDevDismiss')"
+                @mousedown.prevent
+                @click.stop="togglePluginDevMode()"
+              >
+                <Icon name="close" size="sm" />
+              </IconButton>
+            </span>
+          </div>
         </div>
 
         <div ref="toolbarRightRef" class="toolbar-right">
@@ -5027,6 +5035,9 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 .toolbar-right {
   flex: 1 1 auto;
   justify-content: flex-end;
+}
+.mode-chips {
+  display: contents;
 }
 
 .perm-pill,

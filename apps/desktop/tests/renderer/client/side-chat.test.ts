@@ -786,6 +786,27 @@ describe('useSideChat — multiple targets per session', () => {
     }
   });
 
+  it.each([
+    { name: 'was closed', reply: () => Promise.resolve({ closed: true }), reported: 0 },
+    { name: 'is already gone', reply: () => Promise.reject(new DaemonApiError({ code: 40401, msg: 'no such session', requestId: 'r1' })), reported: 0 },
+    { name: 'cannot be closed for good', reply: () => Promise.reject(new DaemonApiError({ code: 40001, msg: 'not a side chat', requestId: 'r2' })), reported: 1 },
+  ])('does not ask again once a side chat $name', async ({ reply, reported }) => {
+    vi.useFakeTimers();
+    try {
+      apiMock.closeAgent.mockImplementation(reply);
+      const { sideChat, pushOperationFailure } = createSideChat();
+      await sideChat.openSideChatOn('sess_1');
+      sideChat.closeSideChat('agent_btw_1');
+      await vi.advanceTimersByTimeAsync(60_000);
+      sideChat.flushPendingCloses();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(apiMock.closeAgent).toHaveBeenCalledTimes(1);
+      expect(pushOperationFailure).toHaveBeenCalledTimes(reported);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('retains 40101 auth-failed closeAgent requests, merges multi-tab pending closes, and restores tombstones on reload', async () => {
     const store = new Map<string, string>();
     const fakeStorage = {

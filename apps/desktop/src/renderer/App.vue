@@ -36,6 +36,8 @@ import LoginDialog from './components/dialogs/LoginDialog.vue';
 import GlobalFeedbackDialog from './components/feedback/GlobalFeedbackDialog.vue';
 import { useDesktopAnnouncement } from './composables/useDesktopAnnouncement';
 import { useStartupPopup } from './composables/useStartupPopup';
+import { newSessionComposerText, type NewSessionOptions } from './internal-page/internalPage';
+import { provideInternalPage, type InternalPageHandlers } from './internal-page/useInternalPage';
 import { DesktopFeedbackKey, useDesktopFeedback, type GlobalFeedbackTarget } from './composables/useDesktopFeedback';
 import ScreenshotGuidanceDialog from './components/dialogs/ScreenshotGuidanceDialog.vue';
 import ForcedUpgradeDialog from './components/ForcedUpgradeDialog.vue';
@@ -128,18 +130,13 @@ import { canUseBrowserOverlayDialog } from './lib/browserOverlayDialog';
 import { matchShortcutAction, shortcutTooltip, terminalPassesChordToPty } from './composables/useShortcuts';
 import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
 import type { ShortcutActionId } from '../shared/action-ids';
-import { openPluginSettings, useAppDialogs, useCliSessionImportNotice, useDebugContextOverlay, usePlugins, useWorkspaceFolderPicker } from './client/composables';
+import { openMarketplacePlugins, openPluginSettings, useAppDialogs, useCliSessionImportNotice, useDebugContextOverlay, usePlugins, useWorkspaceFolderPicker } from './client/composables';
 import { useWorkspaceTrust } from './client/composables';
 import { useDeviceFs, useFileDiffs, usePinnedOrdering, useSessionViews, useWorkspaceActions, useWorkspaceFiles, useWorkspaceLifecycle, useWorkspaceNavigation, useWorkspaceViews } from './client/composables';
 import { isHistoryNavigationAction, shortcutActionById } from './lib/keymap';
-import {
-  canOpenInNative,
-  listNativeOpenInApps,
-  openInAppIcon,
-  openInNativeApp,
-} from './lib/nativeOpenIn';
-import { OpenInServiceKey, type OpenInService } from './client/contracts';
-import { resolveOpenInTarget, useDefaultOpenInTarget } from './features';
+import { canOpenInNative, openInNativeApp } from './lib/nativeOpenIn';
+import { createWorkspaceOpenIn } from './lib/workspaceOpenIn';
+import { OpenInServiceKey } from './client/contracts';
 import { track } from './lib/track';
 import { watchStartupMilestones } from './lib/startupMilestones';
 import { openUpgrade, resolveUpgradeRegion, setUpgradeRegionProbe } from './core/lib';
@@ -174,7 +171,7 @@ let offAuthRequired: (() => void) | null = null;
 
 useMenuDragRegions();
 const client = useKimiWebClient();
-const { setThinking } = useModelSwitching();
+const { selectModel, setThinking } = useModelSwitching();
 const { getUsage } = useManagedAccount();
 const { startOAuthLogin, pollOAuthLogin, cancelOAuthLogin, getOAuthRegion } = useModelProvider();
 const { skills, skillsLoaded } = useActiveSkills();
@@ -691,38 +688,22 @@ const resolvedPluginTheme = computed<'light' | 'dark'>(() =>
 );
 const { openExtensions } = useExtensionsNavigation();
 
-const OPEN_IN_FILE_EXCLUDED_IDS: ReadonlySet<string> = new Set([
-  'terminal',
-  'iterm',
-  'ghostty',
-  'warp',
-  'kitty',
-  'windows-terminal',
-  'git-bash',
-]);
-
-const openInService: OpenInService = {
-  catalog: async (kind, filePath) => {
-    if (!canOpenInNative()) return [];
-    const apps = await listNativeOpenInApps(kind === 'file' ? filePath : undefined);
-    return kind === 'file' ? apps.filter((app) => !OPEN_IN_FILE_EXCLUDED_IDS.has(app.id)) : apps;
+const { openInService, openWorkspaceInDefaultApp } = createWorkspaceOpenIn({
+  isLocalWorkspace: () => isLocalWorkspace.value,
+  remoteSshHost: () => {
+    const hostId = visibleWorkspace.value?.hostId;
+    return hostId === undefined ? undefined : hostsStore().hostFor(hostId)?.host?.trim() || undefined;
   },
-  open: (appId, target) => openInNativeApp(appId, target.path),
-  icon: (appId) => openInAppIcon(appId),
-};
+  activeRoot: () => activePanelRoot.value,
+  onRemoteOpenFailed: (error) => {
+    warningsStore().pushWarning({
+      severity: 'warning',
+      title: t('filePreview.remoteOpenFailed'),
+      message: error,
+    });
+  },
+});
 provide(OpenInServiceKey, openInService);
-
-async function openWorkspaceInDefaultApp(): Promise<void> {
-  const root = activePanelRoot.value;
-  if (!root) return;
-  const apps = await openInService.catalog();
-  const target = resolveOpenInTarget(
-    apps.map((app) => app.id),
-    useDefaultOpenInTarget().value,
-  );
-  if (target === null) return;
-  await openInService.open(target, { path: root });
-}
 
 const SESSION_INTENT_BY_ACTION_SOURCE: Record<'shortcut' | 'menu' | 'button', SessionCreatedSource> = {
   shortcut: 'shortcut',
@@ -1903,11 +1884,80 @@ function openGlobalFeedback(source: GlobalFeedbackTarget['source']): void {
   };
 }
 
+const SKILL_WAIT_TIMEOUT_MS = 5_000;
+
+async function openSettingsAt(apply: () => void): Promise<void> {
+  if (showSettings.value) {
+    showSettings.value = false;
+    await nextTick();
+  }
+  settingsInitialTab.value = undefined;
+  settingsShortcutAction.value = undefined;
+  browserSettingsRequested.value = false;
+  settingsBrowserSection.value = 'settings';
+  apply();
+  showSettings.value = true;
+}
+
+async function waitForWorkspaceSkills(): Promise<void> {
+  if (skillsLoaded.value) return;
+  let stop: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, SKILL_WAIT_TIMEOUT_MS);
+    stop = watch(skillsLoaded, (loaded) => {
+      if (loaded) resolve();
+    });
+  });
+  stop?.();
+  clearTimeout(timer);
+}
+
+function openNewSessionFromInternalPage(options: NewSessionOptions): void {
+  handleCreateSession();
+  void (async () => {
+    await nextTick();
+    if (options.modelId !== undefined) {
+      const modelId = activeModels.value.find((model) => model.id === options.modelId)?.id;
+      if (modelId !== undefined) await selectModel(modelId);
+    }
+    if (options.prompt === undefined && options.skillId === undefined) return;
+    let skill: { name: string; path: string } | undefined;
+    if (options.skillId !== undefined) {
+      await waitForWorkspaceSkills();
+      skill = skills.value.find((item) => item.name === options.skillId);
+    }
+    const text = newSessionComposerText({ prompt: options.prompt, skill });
+    if (text !== '') conversationPaneRef.value?.loadComposerForEdit(text);
+    conversationPaneRef.value?.focusComposer();
+  })();
+}
+
+const internalPageHandlers: InternalPageHandlers = {
+  signedIn: () => signedIn.value,
+  openLogin: () => openLogin(),
+  openSettings: (tab) => {
+    void openSettingsAt(() => { settingsInitialTab.value = tab; });
+  },
+  openPlugins: (target) => {
+    if ('pluginId' in target) {
+      openPluginSettings(target.pluginId);
+    } else if (target.view === 'installed') {
+      openPluginSettings();
+    } else {
+      openMarketplacePlugins();
+    }
+  },
+  openNewSession: openNewSessionFromInternalPage,
+};
+const internalPage = provideInternalPage(internalPageHandlers);
+
 const currentAccount = useAccount();
 const announcement = useDesktopAnnouncement({
   enabled: desktopBridge && !isPluginDebugMode,
   clientVersion: typeof __KIMI_CLIENT_VERSION__ === 'string' ? __KIMI_CLIENT_VERSION__ : '',
   openExternal: (url) => window.open(url, '_blank', 'noopener'),
+  openInternalPage: internalPage.open,
   inBusinessWorkspace: async () => {
     await currentAccount.whenSettled();
     return currentAccount.inBusinessWorkspace.value;

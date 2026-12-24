@@ -1,10 +1,10 @@
+import type { ManagedKimiOAuthRef } from '@moonshot-ai/kimi-code-account';
 import {
   refreshProviderModels,
-  type ManagedKimiConfigShape,
-  type ManagedKimiOAuthRef,
   type RefreshProviderHost,
   type RefreshResult,
-} from '@moonshot-ai/kimi-code-account';
+} from './refreshProviderModels';
+import type { ManagedKimiConfigShape } from './managedModels';
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
 import { Emitter, type Event } from '#/_base/event';

@@ -9,6 +9,7 @@ export const IPC = {
   dialogSave: 'kimi:dialog-save',
   openInList: 'kimi:open-in-list',
   openInApp: 'kimi:open-in',
+  openInRemote: 'kimi:open-in-remote',
   isFullscreen: 'kimi:is-fullscreen',
   menuAction: 'kimi:menu-action',
   menuPopup: 'kimi:menu-popup',

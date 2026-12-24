@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 
+import { kimiRegionProfile } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import { IBootstrapService, IOAuthService, type Scope } from '@moonshot-ai/agent-core-v2';
 import {
   ClientConfigClient,
@@ -29,7 +30,7 @@ export function createResourceConfigsService(core: Scope): ResourceConfigsServic
   const auth = core.accessor.get(IOAuthService);
   const client = new ClientConfigClient({
     region: () => auth.getRegion(),
-    baseUrlOverride: () => bootstrap.getEnv('KIMI_CODE_BASE_URL'),
+    baseUrlFor: (region) => bootstrap.getEnv('KIMI_CODE_BASE_URL') ?? kimiRegionProfile(region).baseUrl,
     cacheDir: () => undefined,
   });
   const cacheDir = join(bootstrap.homeDir, 'cache');

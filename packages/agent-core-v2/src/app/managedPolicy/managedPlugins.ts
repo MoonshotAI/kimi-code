@@ -257,7 +257,7 @@ function loadPluginDescriptor(
   validateManifestPaths(pluginRoot, pluginRootReal, manifestPath, manifest);
   const systemPrompt = readManagedSystemPrompt(pluginRoot, pluginRootReal, manifestPath, manifest);
   return {
-    id: normalizePluginId(manifest.name),
+    id: normalizePluginId((manifest.id ?? manifest.name ?? '').trim()),
     root: pluginRootReal,
     manifestPath,
     systemPrompt,

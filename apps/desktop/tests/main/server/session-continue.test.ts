@@ -204,23 +204,45 @@ describe('continueSessionsAfterRestart', () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps going when a session cannot be continued', async () => {
+  it('keeps going and warns when a session fails with an unexpected error', async () => {
     arm(['s1', 's2', 's3']);
     const fetcher = vi
       .fn()
-      .mockResolvedValueOnce(response(false, 409, { code: 40940, msg: 'Nothing to continue' }))
+      .mockResolvedValueOnce(response(false, 500, { code: 50001, msg: 'Internal error' }))
       .mockRejectedValueOnce(new Error('socket hang up'))
       .mockResolvedValueOnce(continued());
 
     await continueSessionsAfterRestart(ORIGIN, 'secret', fetcher);
 
     expect(fetcher).toHaveBeenCalledTimes(3);
-    expect(mocks.warn).toHaveBeenCalledWith(expect.stringMatching(/s1 .*Nothing to continue/));
+    expect(mocks.warn).toHaveBeenCalledWith(expect.stringMatching(/s1 .*Internal error/));
     expect(mocks.warn).toHaveBeenCalledWith(expect.stringMatching(/s2 .*socket hang up/));
     expect(mocks.track).toHaveBeenCalledWith('update_session_continue', {
       outcome: 'attempted',
       session_count: 3,
       continued_count: 1,
+    });
+  });
+
+  it('treats already-resumed background work and non-continuable turns as handled', async () => {
+    arm(['s1', 's2', 's3']);
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(response(true, 200, { code: 40901, msg: 'session s1 is currently busy' }))
+      .mockResolvedValueOnce(
+        response(true, 200, { code: 40940, msg: 'session s2 has no interrupted or failed turn to continue' }),
+      )
+      .mockResolvedValueOnce(continued());
+
+    await continueSessionsAfterRestart(ORIGIN, 'secret', fetcher);
+
+    expect(mocks.warn).not.toHaveBeenCalled();
+    expect(mocks.info).toHaveBeenCalledWith(expect.stringMatching(/s1 .*40901/));
+    expect(mocks.info).toHaveBeenCalledWith(expect.stringMatching(/s2 .*40940/));
+    expect(mocks.track).toHaveBeenCalledWith('update_session_continue', {
+      outcome: 'attempted',
+      session_count: 3,
+      continued_count: 3,
     });
   });
 

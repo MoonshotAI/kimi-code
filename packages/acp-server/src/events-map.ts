@@ -55,10 +55,10 @@ export type TurnEndAnswer =
   | { readonly stopReason: AcpStopReason }
   | { readonly error: RequestError };
 
-export function answerForTurnEnd(reason: TurnEndReason, error?: TurnEndError): TurnEndAnswer {
+export function answerForTurnEnd(reason: TurnEndReason, error?: TurnEndError, truncated = false): TurnEndAnswer {
   switch (reason) {
     case 'completed':
-      return { stopReason: 'end_turn' };
+      return { stopReason: truncated ? 'max_tokens' : 'end_turn' };
     case 'cancelled':
       return { stopReason: 'cancelled' };
     case 'blocked':
@@ -153,11 +153,15 @@ export function inferToolKind(name: string): ToolKind {
     case 'Bash':
     case 'Terminal':
       return 'execute';
+    case 'FetchURL':
     case 'WebFetch':
     case 'WebSearch':
       return 'fetch';
     case 'Think':
       return 'think';
+    case 'EnterPlanMode':
+    case 'ExitPlanMode':
+      return 'switch_mode';
     default:
       return 'other';
   }
@@ -370,26 +374,30 @@ export function toolResultToSessionUpdate(
   sessionId: string,
   event: ToolResultEvent,
   locations?: ToolCallLocation[],
+  diff?: ToolCallContent,
 ): SessionNotification {
+  const content = toolResultToAcpContent(event);
   return {
     sessionId,
     update: {
       sessionUpdate: 'tool_call_update',
       toolCallId: acpToolCallId(event.turnId, event.toolCallId),
       status: event.isError ? 'failed' : 'completed',
-      content: toolResultToAcpContent(event),
+      content: diff === undefined || event.isError === true ? content : [diff, ...content],
       rawOutput: event.output,
       locations,
     },
   };
 }
 
+export function toolCallAbandonedToSessionUpdate(sessionId: string, toolCallId: string): SessionNotification {
+  return { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId, status: 'failed' } };
+}
+
 export function todoListToSessionUpdate(
   sessionId: string,
-  _turnId: number,
   items: ReadonlyArray<{ title: string; status: string }>,
-): SessionNotification | null {
-  if (items.length === 0) return null;
+): SessionNotification {
   const entries: PlanEntry[] = items.map((item) => ({
     content: item.title,
     priority: 'medium',
@@ -420,11 +428,10 @@ function mapTodoStatus(status: string): PlanEntryStatus {
 
 export function planFromDisplayBlock(
   sessionId: string,
-  turnId: number,
   display: ToolInputDisplay,
 ): SessionNotification | null {
   if (display.kind !== 'todo_list') return null;
-  return todoListToSessionUpdate(sessionId, turnId, display.items);
+  return todoListToSessionUpdate(sessionId, display.items);
 }
 
 export function availableCommandsUpdateNotification(
