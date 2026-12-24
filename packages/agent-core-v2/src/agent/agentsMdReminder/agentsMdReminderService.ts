@@ -32,7 +32,6 @@ import type {
   ContextInjectionContext,
   ContextInjectionResult,
 } from '#/features/reminder/types';
-import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { changeNotifierSnapshotKey } from '#/agent/changeNotifier/changeNotifierOps';
 import {
   IAgentToolExecutorService,
@@ -48,6 +47,7 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ToolExecutionEvent } from '@moonshot-ai/core/tool/types';
 
 import { IAgentAgentsMdReminderService } from './agentsMdReminder';
+import { registerAgentsMdContextReminder } from './agentsMdContextReminder';
 import { extractBashTargetDirs } from './bashTargets';
 
 const AGENTS_MD_BASENAMES: ReadonlySet<string> = new Set<string>(AGENTS_MD_PLAIN_NAMES);
@@ -83,7 +83,6 @@ export class AgentAgentsMdReminderService
   constructor(
     @IAgentToolExecutorService toolExecutor: IAgentToolExecutorService,
     @IAgentReminderService private readonly reminder: IAgentReminderService,
-    @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionContext private readonly sessionContext: ISessionContext,
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
@@ -103,6 +102,16 @@ export class AgentAgentsMdReminderService
       this.reminder.register<readonly string[]>(DISCOVERY_REMINDER_VARIANT, (context) =>
         this.injectReminder(context),
       ),
+    );
+    this._register(
+      registerAgentsMdContextReminder({
+        reminder: this.reminder,
+        environment: this.environment,
+        bootstrap: this.bootstrap,
+        sessionContext: this.sessionContext,
+        seedKnownPaths: (paths, cwd) => this.seedInjected(paths, cwd),
+        instructionsOnDidChange: this.instructions.onDidChange,
+      }),
     );
     this._register(
       this.instructions.onDidChange((changes) => {

@@ -992,14 +992,19 @@ describe('server-v2 /api/v1 skills', () => {
         { path: secondaryShared.path, args: 'shared-secondary' },
       );
       expect(sharedActivation.body.code).toBe(0);
-      const sharedText = readMainMessages(sid)
-        .filter((message) => message.role === 'user')
-        .flatMap((message) => message.content)
-        .map((part) => (part.type === 'text' ? part.text : ''))
-        .join('\n');
-      expect(sharedText).toContain('Say hello to additional args.');
-      expect(sharedText).toContain('Say hello to shared-secondary.');
-      expect(sharedText).toContain(`dir="${secondaryShared.path.replace(/\/SKILL\.md$/, '')}"`);
+      await vi.waitFor(
+        () => {
+          const sharedText = readMainMessages(sid)
+            .filter((message) => message.role === 'user')
+            .flatMap((message) => message.content)
+            .map((part) => (part.type === 'text' ? part.text : ''))
+            .join('\n');
+          expect(sharedText).toContain('Say hello to additional args.');
+          expect(sharedText).toContain('Say hello to shared-secondary.');
+          expect(sharedText).toContain(`dir="${secondaryShared.path.replace(/\/SKILL\.md$/, '')}"`);
+        },
+        { timeout: 5_000 },
+      );
     });
 
     it('validates bundled activation against the selected variant path', async () => {

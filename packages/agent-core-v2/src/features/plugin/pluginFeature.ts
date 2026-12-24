@@ -5,6 +5,10 @@ import { Feature } from '#/features/feature';
 import './app/flag';
 import { IAgentPluginService } from './agent/agentPlugin';
 import { AgentPluginService } from './agent/agentPluginService';
+import {
+  IPluginInstructionsReminderService,
+  PluginInstructionsReminderService,
+} from './agent/pluginInstructionsReminder';
 import { AgentPluginDevService, IAgentPluginDevService } from './agent/pluginDevMode';
 import { IAgentPluginCommandService } from './agent/pluginCommand/pluginCommand';
 import { AgentPluginCommandService } from './agent/pluginCommand/pluginCommandService';
@@ -46,6 +50,9 @@ export class PluginFeature extends Feature {
       { activation: ScopeActivation.OnScopeCreated },
     );
     this.contributeAgentService(IAgentPluginService, AgentPluginService, {
+      activation: ScopeActivation.OnScopeCreated,
+    });
+    this.contributeAgentService(IPluginInstructionsReminderService, PluginInstructionsReminderService, {
       activation: ScopeActivation.OnScopeCreated,
     });
     this.contributeAgentService(IAgentPluginCommandService, AgentPluginCommandService, {
