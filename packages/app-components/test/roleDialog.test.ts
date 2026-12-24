@@ -5,10 +5,11 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { authStore, modelsStore } from '@moonshot-ai/app-client/stores';
-import { createFakeKimiWebApi, defaultProjectRolesFixture, projectToolServersFixture } from '@moonshot-ai/app-client/testing';
+import { createFakeKimiWebApi, defaultProjectRolesFixture } from '@moonshot-ai/app-client/testing';
 import type { AppModel, AppProjectRole, AppProjectToolServer, ManagedQuotaResult } from '@moonshot-ai/app-core/api';
 import IconColorButton from '../src/projects/IconColorButton.vue';
 import RoleDialog from '../src/projects/RoleDialog.vue';
+import RoleRow from '../src/projects/RoleRow.vue';
 import { ROLE_COLORS, ROLE_ICON_IDS, suggestRoleLook } from '../src/projects/roleIcons';
 
 const cleanups: Array<() => void> = [];
@@ -309,6 +310,17 @@ describe('role dialog', () => {
   });
 });
 
+describe('role row', () => {
+  it('shows the first model and how many can take over, and names all of them to a screen reader', () => {
+    const row = (role: AppProjectRole, locale: 'en' | 'zh' = 'en') => mount(RoleRow, () => ({ role }), locale);
+    const many = row(roleWith({ models: [{ model: 'kimi-code/k2.5' }, { model: 'flash' }, { model: 'opus' }] }));
+    expect(words(many.querySelector('.dt-meta'))).toBe('k2.5+2');
+    expect(many.querySelector('.dt-main')!.getAttribute('aria-label')).toBe('Reviewer, k2.5, flash, opus');
+    expect(words(row(roleWith({ models: [{ model: 'flash' }] })).querySelector('.dt-meta'))).toBe('flash');
+    expect(words(row(roleWith({}), 'zh').querySelector('.dt-meta'))).toBe('与项目相同');
+  });
+});
+
 describe('models of a role', () => {
   const rows = () => [...document.querySelectorAll<HTMLElement>('[data-reorder-id]')];
   const order = () => rows().map((row) => row.dataset.reorderId);
@@ -506,7 +518,16 @@ describe('models of a role', () => {
 });
 
 describe('tools of a role', () => {
-  const loadServers = async (): Promise<AppProjectToolServer[]> => projectToolServersFixture();
+  const tools = (names: string): AppProjectToolServer['tools'] => names.split(' ').map((name) => ({ name }));
+  const loadServers = async (): Promise<AppProjectToolServer[]> => [
+    {
+      name: 'github',
+      status: 'connected',
+      tools: tools('add_issue_comment create_branch create_issue create_pull_request create_pull_request_review get_file_contents get_issue get_pull_request get_pull_request_files list_commits list_issues list_pull_requests merge_pull_request search_code'),
+    },
+    { name: 'design_docs', status: 'connected', tools: tools('get_page list_pages search_pages') },
+    { name: 'sentry', status: 'disconnected', tools: [] },
+  ];
   const server = (name: string) => document.querySelector<HTMLElement>(`[data-server="${name}"]`)!;
   const mode = (name: string) => words(server(name).querySelector('[aria-selected="true"]'));
   const choose = async (name: string, label: string) => {
@@ -563,17 +584,17 @@ describe('tools of a role', () => {
     expect(words(server('github').querySelector('.hint'))).toBe('2 of 14 tools');
     server('github').querySelector<HTMLElement>('button.who')!.click();
     await nextTick();
-    const tools = () => [...server('github').querySelectorAll<HTMLElement>('[data-tool]')].map((tool) => tool.dataset.tool);
-    expect(tools().slice(0, 2)).toEqual(['get_issue', 'list_issues']);
-    expect(tools()).toHaveLength(12);
+    const listed = () => [...server('github').querySelectorAll<HTMLElement>('[data-tool]')].map((tool) => tool.dataset.tool);
+    expect(listed().slice(0, 2)).toEqual(['get_issue', 'list_issues']);
+    expect(listed()).toHaveLength(12);
     [...server('github').querySelectorAll('button')].find((item) => words(item) === 'Show all 14')!.click();
     await nextTick();
-    expect(tools()).toHaveLength(14);
+    expect(listed()).toHaveLength(14);
     const search = field<HTMLInputElement>('Search 14 tools');
     search.value = 'review';
     search.dispatchEvent(new Event('input'));
     await nextTick();
-    expect(tools()).toEqual(['create_pull_request_review']);
+    expect(listed()).toEqual(['create_pull_request_review']);
     server('github').querySelector<HTMLElement>('[data-tool] input')!.click();
     await nextTick();
     expect(words(server('github').querySelector('.hint'))).toBe('3 of 14 tools');
