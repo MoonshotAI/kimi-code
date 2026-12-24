@@ -41,8 +41,10 @@ static class PowerShellBrowserStandIn
         {
             return null;
         }
-        Match started = Regex.Match(script, @"\bStart-Process\s+(?:-FilePath\s+)?'((?:[^']|'')*)'", RegexOptions.IgnoreCase);
-        return started.Success ? started.Groups[1].Value.Replace("''", "'") : null;
+        Match started = Regex.Match(script, @"\bStart-Process\s+(?:-FilePath\s+)?(?:'(?<text>(?:[^']|'')*)'|\$env:(?<variable>\w+))", RegexOptions.IgnoreCase);
+        if (!started.Success) return null;
+        Group variable = started.Groups["variable"];
+        return variable.Success ? Environment.GetEnvironmentVariable(variable.Value) : started.Groups["text"].Value.Replace("''", "'");
     }
 
     static int RunRealPowerShell()

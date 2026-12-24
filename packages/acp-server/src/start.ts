@@ -8,6 +8,7 @@ import {
   getLiveSessionById,
   IAgentEnvironmentOverlay,
   IAgentLifecycleService,
+  IAgentLoopService,
   IAgentPermissionModeService,
   IAgentStateService,
   IAgentTodoService,
@@ -47,7 +48,7 @@ import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
 const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
 
-export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolveTodos' | 'resolveMainAgentBus' | 'resolveMediaStore' | 'resolveTranscript'> {
+export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolvePolicyWarnings' | 'resolveTodos' | 'resolveMainAgentBus' | 'resolveMediaStore' | 'resolveTranscript'> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
@@ -139,6 +140,9 @@ export async function runAcpServerWithStream(
       const permission = main.accessor.get(IAgentPermissionModeService).mode;
       return permission === 'manual' ? DEFAULT_MODE_ID : permission;
     },
+    resolvePolicyWarnings: (sessionId) =>
+      getLiveSessionById(core.accessor, sessionId)
+        ?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService).getManagedFallbackWarnings() ?? [],
     resolveTodos: (sessionId) =>
       getLiveSessionById(core.accessor, sessionId)
         ?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentTodoService).get() ?? [],

@@ -522,7 +522,7 @@ enabled = false
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `name` | `string` | — | Agent 在系统提示词中的自称（填充 `${product_name}` 变量，你自己的 `SYSTEM.md` 和 agent 文件同样适用） |
+| `name` | `string` | — | Agent 在内置系统提示词中的自称（填充内置模板中的 `${product_name}`；自定义 `SYSTEM.md` 和 Agent 文件不展开 `${product_name}`） |
 | `slug` | `string` | 由 `name` 派生 | 协议字段中的机器标识：`User-Agent` 产品名与 MCP 客户端名；省略时由 `name` 派生（转小写，非字母数字折叠为 `-`） |
 
 ```toml

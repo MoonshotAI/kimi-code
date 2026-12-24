@@ -26,7 +26,7 @@
 
 ## 红了先看
 
-- 登录时等不到浏览器打开验证页：TUI 和 ACP 靠驱动放在 `PATH` 里的替身 `open`、`xdg-open` 记下网址，Windows 上是 testkit 编出来的替身 `powershell.exe`，它只认 `-EncodedCommand` 里的 `Start-Process '网址'`；Desktop 靠 Electron 预加载脚本把 `shell.openExternal` 换成写日志（`packages/testkit/src/fixtures/electron-browser-preload.ts`）；Web 读浏览器里新开的标签页。先看产品打开浏览器的方式有没有变。
+- 登录时等不到浏览器打开验证页：TUI 和 ACP 靠驱动放在 `PATH` 里的替身 `open`、`xdg-open` 记下网址，Windows 上是 testkit 编出来的替身 `powershell.exe`，它只认 `-EncodedCommand` 里的 `Start-Process '网址'` 和 `Start-Process $env:变量名`；Desktop 靠 Electron 预加载脚本把 `shell.openExternal` 换成写日志（`packages/testkit/src/fixtures/electron-browser-preload.ts`）；Web 读浏览器里新开的标签页。先看产品打开浏览器的方式有没有变。
 - Desktop、Web 找不到登录卡片：驱动认名字以 `Sign in with Kimi` 或 `Kimi Code` 开头的卡片（`surfaces/renderer.ts`），先看欢迎向导和登录对话框的文案。
 - 报 `did not finish`：这是产品自己报的登录失败（TUI 的提示，Desktop 和 Web 的 `Sign-in cancelled`、`Device code expired` 等，ACP 上 `kimi acp --login` 非零退出），只有用户在浏览器里拒绝时才该出现。没人拒绝却失败，先看产品轮询设备授权的地址和间隔有没有变。
 - 报 `the sign-in with code … was approved, but the product never collected its token`：验证页被打开了，产品却没去取令牌。先看产品是不是在用户同意之前就停止了轮询。

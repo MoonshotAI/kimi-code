@@ -11,6 +11,9 @@ import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessi
 import { mcpResultToToolResultData } from '@moonshot-ai/agent-core-v2/features/mcp/agent/output';
 import { renderToolResultForModel } from '@moonshot-ai/agent-core-v2/agent/contextMemory/toolResultRender';
 import { IReadTool, ReadInputSchema, type ReadInput } from '@moonshot-ai/agent-core-v2/agent/tools/os/read/read';
+import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
+import type { LoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
+import type { Message as LoopMessage } from '@moonshot-ai/core/llm/message';
 import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 
 import { bashPathOf, createGitWorktree, deferred, FAKE_MCP_SERVER, fakeMcpServer, removeDirectory, slashPathOf, until } from '@moonshot-ai/testkit/fixtures';
@@ -60,6 +63,7 @@ import {
   IFileSystemStorageService,
   ISessionActivityView,
   ISessionContext,
+  ISessionExportService,
   ISessionIndex,
   ISessionIndexMirror,
   ISessionManager,
@@ -385,12 +389,36 @@ describe('server-v2 /api/v1/sessions', () => {
     await expect.poll(() => listExportTempDirs(id)).toEqual([]);
   });
 
-  it('returns the JSON session-not-found envelope instead of a ZIP', async () => {
+  it('returns the JSON session-not-found envelope with HTTP 404 instead of a ZIP', async () => {
     const id = 'sess_missing_export';
+    const res = await fetch(`${base}/api/v1/sessions/${id}/export`, {
+      method: 'POST',
+      headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+      body: '{}',
+    } as never);
+
+    expect(res.status).toBe(404);
+    expect(res.headers.get('content-type')).toMatch(/^application\/json/);
+    expect(await res.json()).toMatchObject({
+      code: 40401,
+      data: null,
+      request_id: expect.any(String),
+    });
+    await expect.poll(() => listExportTempDirs(id)).toEqual([]);
+  });
+
+  it('returns the JSON internal-error envelope with HTTP 500 when the export fails', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', {
+      metadata: { cwd: home as string },
+    });
+    const id = created.body.data.id;
+    const exportService = (server as RunningServer).core.accessor.get(ISessionExportService);
+    vi.spyOn(exportService, 'export').mockRejectedValueOnce(new Error('disk unavailable'));
+
     const { status, body } = await postJson<null>(`/api/v1/sessions/${id}/export`, {});
 
-    expect(status).toBe(200);
-    expect(body.code).toBe(40401);
+    expect(status).toBe(500);
+    expect(body).toMatchObject({ code: 50001, msg: 'disk unavailable', data: null });
     await expect.poll(() => listExportTempDirs(id)).toEqual([]);
   });
 
@@ -432,7 +460,7 @@ describe('server-v2 /api/v1/sessions', () => {
       { web_log: '你'.repeat(87_382) },
     );
 
-    expect(status).toBe(200);
+    expect(status).toBe(400);
     expect(body.code).toBe(40001);
     expect(body.details?.[0]?.path).toBe('web_log');
   });
@@ -2588,7 +2616,7 @@ describe('server-v2 /api/v1/sessions', () => {
     }
   });
 
-  it('reloads a session via :reload and injects change reminders for external updates', async () => {
+  it('reloads a session via :reload without injecting retired change reminders and discloses via state reminders on next step', async () => {
     await server?.close();
     server = undefined;
     await writeFile(
@@ -2641,7 +2669,6 @@ describe('server-v2 /api/v1/sessions', () => {
         const main = live?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
         return main?.accessor.get(IAgentLoopService).history() ?? [];
       };
-      const baselineCount = readHistory(id).length;
 
       await writeFile(join(cwd, 'AGENTS.md'), 'new workspace rules');
       const projectsPath = join(home as string, 'projects.json');
@@ -2657,25 +2684,43 @@ describe('server-v2 /api/v1/sessions', () => {
       expect(second.body.code).toBe(0);
 
       const afterItems = readHistory(id);
-      expect(afterItems.length).toBeGreaterThan(baselineCount);
-      const text = JSON.stringify(afterItems);
-      expect(text).toContain('AGENTS.md');
-      expect(text).toContain('were not included in your system prompt');
-      expect(text).toContain(`Added directories: ${slashPathOf(extra)}.`);
-      expect(
-        afterItems.filter(
-          (item) => (item.origin as { variant?: string } | undefined)?.variant === 'workspace_dirs_change',
-        ),
-      ).toHaveLength(1);
+      const retiredReminders = (items: readonly unknown[]) =>
+        items.filter((item) => {
+          const variant = (item as { origin?: { kind?: string; variant?: string } }).origin;
+          return (
+            variant?.kind === 'injection' &&
+            ['agents_md_change', 'workspace_dirs_change', 'skills_change'].includes(variant.variant ?? '')
+          );
+        });
+      expect(retiredReminders(afterItems)).toHaveLength(0);
+      expect(JSON.stringify(afterItems)).not.toContain('were not included in your system prompt');
+
+      const live = getLiveSessionById((server as RunningServer).core.accessor, id)!;
+      const mainLoop = live
+        .accessor.get(IAgentLifecycleService)
+        .handleOf(MAIN_AGENT_ID)!
+        .accessor.get(IAgentLoopService);
+      await runLoopStepHooks(mainLoop);
+      const withStepItems = readHistory(id);
+      expect(retiredReminders(withStepItems)).toHaveLength(0);
+      const textsFor = (variant: string) =>
+        withStepItems
+          .filter(
+            (item) =>
+              (item.origin as { kind?: string; variant?: string } | undefined)?.kind === 'injection' &&
+              (item.origin as { variant?: string } | undefined)?.variant === variant,
+          )
+          .map((item) =>
+            (item.content as readonly { type: string; text?: string }[]).map((part) => part.text ?? '').join(''),
+          )
+          .join('\n');
+      expect(textsFor('agents_md_context')).toContain('new workspace rules');
+      expect(textsFor('environment_snapshot')).toContain(extra);
 
       const third = await postJson<SessionWire>(`/api/v1/sessions/${id}:reload`);
       expect(third.body.code).toBe(0);
       const reloadedItems = readHistory(id);
-      expect(
-        reloadedItems.filter(
-          (item) => (item.origin as { variant?: string } | undefined)?.variant === 'workspace_dirs_change',
-        ),
-      ).toHaveLength(1);
+      expect(retiredReminders(reloadedItems)).toHaveLength(0);
     } finally {
       await rm(cwd, { recursive: true, force: true });
       await rm(extra, { recursive: true, force: true });
@@ -6199,3 +6244,26 @@ slowEnvironmentTest('offers the MCP tools of the project in the first request of
 
   expect(model.requests()[0]!.tools).toContain('mcp__slow__echo');
 });
+
+async function runLoopStepHooks(loop: IAgentLoopService): Promise<void> {
+  const registry = Reflect.get(loop, 'loopHooks') as LoopHookRegistry;
+  const appended: LoopMessage[] = [];
+  await runStepStarting(
+    registry.hook,
+    {
+      turnId: 0,
+      step: 1,
+      messages: loop.rawHistory(),
+      profile: { systemPrompt: loop.getSystemPrompt() },
+      append: (message) => {
+        appended.push(message);
+      },
+    },
+    new AbortController().signal,
+  );
+  if (appended.length > 0) {
+    loop.remind(...appended);
+    loop.flushReminders();
+  }
+  loop.flushReminders();
+}
