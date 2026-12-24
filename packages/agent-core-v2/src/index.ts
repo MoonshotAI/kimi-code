@@ -380,6 +380,7 @@ import '#/features/tower/flag';
 export * from '#/features/project/projectTypes';
 export * from '#/features/project/projectLimitResume';
 export * from '#/features/project/projectModels';
+export { fixedLevelOf, thinkingWithin, usableRoleModels } from '#/features/project/roleModelChoice';
 export * from '#/features/project/projectStore';
 export * from '#/features/project/projectStoreService';
 export * from '#/features/project/projectSession';

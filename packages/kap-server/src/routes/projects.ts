@@ -15,9 +15,12 @@ import {
   ISessionThreadsService,
   LOCAL_ENVIRONMENT_ID,
   SessionCreated,
+  fixedLevelOf,
   isError2,
   resolveProjectModel,
   resumeSessionById,
+  thinkingWithin,
+  usableRoleModels,
   type BindAgentInput,
   type ConfigureProjectThreadInput,
   type ISessionScopeHandle,
@@ -1230,18 +1233,21 @@ async function coordinatorBinding(
 ): Promise<{ readonly binding: BindAgentInput | undefined; readonly fallback?: ProjectModelFallback }> {
   const catalog = core.accessor.get(IProviderCatalogService);
   await catalog.ready;
+  const [chosen] = await usableRoleModels(catalog, project.coordinatorModels).catch(() => []);
+  const fixed = chosen === undefined ? project.coordinatorThinking : fixedLevelOf(chosen.entry);
   const { modelId, thinking, fallback } = await resolveProjectModel(catalog, {
-    model: project.coordinatorModel ?? catalog.getDefaultModelId(),
+    model: chosen?.item.model ?? project.coordinatorModel ?? catalog.getDefaultModelId(),
     modelSetting: 'coordinator_model',
-    thinking: project.coordinatorThinking,
+    thinking: fixed,
     thinkingIsStored: true,
     mayHaveNoModel: true,
   });
-  const keepsThinking = project.coordinatorThinking !== undefined && fallback?.droppedThinking === undefined;
   if (modelId === undefined) return { binding: await creationMainAgentBinding(core, {}), fallback };
+  const keepsFixed = fixed !== undefined && fallback?.droppedThinking === undefined;
+  const hasRange = chosen !== undefined && chosen.entry.from !== chosen.entry.to;
   const binding = await creationMainAgentBinding(core, {
     model: modelId,
-    thinking: keepsThinking ? thinking : undefined,
+    thinking: keepsFixed ? thinking : hasRange ? thinkingWithin(chosen, undefined).thinking : undefined,
   });
   return { binding: binding === undefined ? undefined : { ...binding, strictThinking: false }, fallback };
 }

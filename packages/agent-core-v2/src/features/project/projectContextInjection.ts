@@ -18,6 +18,7 @@ import { formatCoordinatorState, formatThreadState } from './projectStateText';
 import { IProjectWorktreeService } from './projectWorktrees';
 import { describeRoleAccess } from './roleFields';
 import { ISessionThreadsService } from './sessionThreads';
+import { threadModelsOf } from './threadModels';
 import { missingThreadTask } from './threadTask';
 import { sortByAttention } from './threadOverview';
 import {
@@ -202,7 +203,8 @@ export class AgentProjectContextInjectionService
     return formatCoordinatorState({
       mode: snapshot.meta.worktree?.mode ?? DEFAULT_WORKTREE_SETTINGS.mode,
       canUseWorktrees: repo?.isRepo === true && repo.unavailableReason === undefined,
-      firstModels: new Map(snapshot.roles.flatMap(({ id, models }) => (models[0] === undefined ? [] : [[id, models[0].model]]))),
+      firstModelOf: (role) =>
+        (snapshot.roles.find(({ id }) => id === role)?.models[0] ?? threadModelsOf(snapshot.meta)[0])?.model,
       continuesAfterLimit: snapshot.meta.continueAfterLimitReset === true,
       threads,
       readyToMerge: merge?.items.filter((item) => item.ready).map((item) => item.title) ?? [],

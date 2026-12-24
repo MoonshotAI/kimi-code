@@ -1,7 +1,7 @@
 import type { ThreadModelSwitch } from './projectTypes';
 import { readUsageLimit } from './threadUsageLimit';
 
-export type ModelFailure = ThreadModelSwitch['reason'];
+export type ModelFailure = Exclude<ThreadModelSwitch['reason'], 'restored'>;
 
 const MAX_CAUSE_DEPTH = 8;
 
@@ -31,6 +31,22 @@ export function readModelFailure(error: unknown): ModelFailure | undefined {
     current = asRecord(current['cause']);
   }
   return undefined;
+}
+
+/** What the system says when it has no network; a provider that is down refuses or drops the connection instead. */
+const NO_NETWORK = /\b(?:ENOTFOUND|EAI_AGAIN|ENETUNREACH|ENETDOWN|EHOSTUNREACH|EHOSTDOWN|EADDRNOTAVAIL)\b/;
+
+/** The model gave no answer at all because there was no connection. `noNetwork`: no provider can be reached. */
+export function readUnreachable(error: unknown): { readonly noNetwork: boolean } | undefined {
+  let current = asRecord(error);
+  let unreachable = false;
+  let noNetwork = false;
+  for (let depth = 0; current !== undefined && depth < MAX_CAUSE_DEPTH; depth += 1) {
+    unreachable ||= current['kind'] === 'connection' || current['code'] === 'provider.connection_error';
+    noNetwork ||= NO_NETWORK.test(`${String(current['code'])} ${String(current['message'])}`);
+    current = asRecord(current['cause']);
+  }
+  return unreachable ? { noNetwork } : undefined;
 }
 
 function classify(error: Readonly<Record<string, unknown>>): ModelFailure | 'request' | undefined {

@@ -82,14 +82,14 @@ export class ProjectThreadsReader {
     };
   }
 
-  /** Also a thread that asks something in the middle of a turn is at work in its folder. */
+  /** Also a thread that asks something or has no connection in the middle of a turn is at work in its folder. */
   async isAtWork(sessionId: string | undefined): Promise<boolean> {
     const session = sessionId === undefined ? undefined : await this.readSession(sessionId);
     return (session?.threads ?? []).some(
       (thread) =>
         thread.status === 'working' ||
         (thread.updatedAt >= this.startedAt &&
-          (session!.running.has(thread.id) || thread.waitReason?.kind === 'worktree')),
+          (session!.running.has(thread.id) || ['worktree', 'offline'].includes(thread.waitReason?.kind ?? ''))),
     );
   }
 

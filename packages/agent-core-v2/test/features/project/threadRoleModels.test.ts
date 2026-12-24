@@ -206,7 +206,7 @@ describe('when the model of the role fails', () => {
   test('a message or a stop in that moment is kept and obeyed', async ({ open, model }) => {
     const engine = await start(open, model);
     const lane = engine.lane('Alpha');
-    lane.script(held('first', FAILURES.quota()), say('Finished.'));
+    lane.script(held('first', FAILURES.quota()), say('Finished.'), say('One more.'));
     const { id } = await create(engine);
     await model.hold('first').reached();
     const store = engine.get(IProjectStoreService);
@@ -220,8 +220,8 @@ describe('when the model of the role fails', () => {
     };
     act = () => engine.prompt(id, 'one more thing');
     model.hold('first').release();
-    await until('all is answered', () => lane.requests().length === 2 && engine.thread(id).status === 'idle');
-    expect(lane.requests().map((request) => request.rawBody.split('one more thing').length - 1)).toEqual([0, 1]);
+    await until('all is answered', () => lane.requests().length === 3 && engine.thread(id).status === 'idle');
+    expect(lane.requests().map((request) => request.rawBody.split('one more thing').length - 1)).toEqual([0, 0, 1]);
     await settled(engine);
 
     const before = lane.requests().length;

@@ -11,7 +11,7 @@ import { ISessionThreadsService } from '../sessionThreads';
 export const ThreadCreateInputSchema = z.object({
   title: z.string().min(1).max(120).describe('Short human-readable thread title (3–8 words).'),
   brief: z.string().min(1).describe('Complete, actionable task brief with goal, context, constraints, and expected outputs.'),
-  model: z.string().min(1).optional().describe('Optional model id from ListModels. Leave it out for a role that lists models: the thread takes the first one it can use and moves on to the next when that fails; a model you name here has no such fallback. Defaults to project default or coordinator model.'),
+  model: z.string().min(1).optional().describe('Optional model id from ListModels. Leave it out: the thread then takes the first model it can use of its role, or else of the project, and moves on to the next when that fails. A model you name here has no such fallback.'),
   thinking: z.string().min(1).optional().describe('Optional thinking effort supported by the selected model (e.g. "low", "medium", "high"). When the role has a range for the model, choose within it by how hard the task is.'),
   role: z.string().min(1).optional().describe('Optional role: the id or display name of a project role, or an agent profile name.'),
   role_prompt: z.string().min(1).optional().describe('Optional lightweight specialization instructions appended for this thread.'),

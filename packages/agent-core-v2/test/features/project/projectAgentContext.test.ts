@@ -122,7 +122,7 @@ describe('what agents of a project are told and can do with roles', () => {
     ];
     const text = (await reader(MAIN_AGENT_ID)())!;
     const state = text.slice(text.indexOf('<project_state>'));
-    expect(state).toContain('than the first of their role:\n- Title moved (moved): beta (alpha is out of quota)\n');
+    expect(state).toContain('than the first of their list:\n- Title moved (moved): beta (alpha is out of quota)\n');
     for (const other of ['Title first', 'Title by-hand', 'Title over']) expect(state).not.toContain(`- ${other} (`);
     expect(text).toContain('[models, in this order: alpha, thinking low to high; beta]');
   });

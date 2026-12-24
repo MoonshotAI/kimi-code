@@ -6,8 +6,8 @@ export interface CoordinatorState {
   readonly mode: ProjectWorktreeMode;
   readonly canUseWorktrees: boolean;
   readonly continuesAfterLimit?: boolean;
-  /** The first model of each role that lists some, by role id. */
-  readonly firstModels?: ReadonlyMap<string, string>;
+  /** The first model of the list that threads with this role follow. */
+  readonly firstModelOf?: (role: string | undefined) => string | undefined;
   readonly threads: readonly ProjectThreadRecord[];
   readonly readyToMerge: readonly string[];
 }
@@ -55,9 +55,9 @@ export function formatCoordinatorState(state: CoordinatorState): string {
   if (unfinished.length > 0) {
     lines.push('Threads that did not finish or wait:', ...newest(unfinished, '- '));
   }
-  const elsewhere = threads.flatMap((thread) => otherModelText(thread, state.firstModels));
+  const elsewhere = threads.flatMap((thread) => otherModelText(thread, state.firstModelOf));
   if (elsewhere.length > 0) {
-    lines.push('Threads that use another model than the first of their role:', ...newest(elsewhere, '- '));
+    lines.push('Threads that use another model than the first of their list:', ...newest(elsewhere, '- '));
   }
   lines.push(...nearlyFullLines(threads));
   const ready = state.readyToMerge.length;
@@ -132,10 +132,10 @@ const SWITCH_TEXT: Readonly<Record<ThreadModelSwitch['reason'], string | undefin
 
 function otherModelText(
   thread: ProjectThreadRecord,
-  firstModels: ReadonlyMap<string, string> | undefined,
+  firstModelOf: CoordinatorState['firstModelOf'],
 ): readonly string[] {
   const { model, roleModel, role, status } = thread;
-  const first = role === undefined ? undefined : firstModels?.get(role);
+  const first = firstModelOf?.(role);
   if (status === 'done' || typeof roleModel !== 'string' || first === undefined || roleModel === first) return [];
   const last = thread.modelSwitches?.at(-1);
   const reason = last?.to === model ? SWITCH_TEXT[last!.reason] : undefined;
