@@ -3618,7 +3618,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press(verb, SITE_INFORMATION, button);
     return this.wait('the site information menu to open', async () => {
       for (const page of pages()) {
-        if (page.isClosed() || !page.url().startsWith(BROWSER_OVERLAY)) continue;
+        if (page.isClosed() || page.url() !== BROWSER_OVERLAY) continue;
         const menu = page.getByRole('menu');
         if ((await menu.count()) === 1 && (await menu.isVisible())) return menu;
       }
@@ -3634,7 +3634,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   private async pageDialog(pages: () => readonly Page[], message: string): Promise<Locator | undefined> {
     for (const page of pages()) {
-      if (page.isClosed() || !page.url().startsWith(BROWSER_OVERLAY)) continue;
+      if (page.isClosed() || page.url() !== BROWSER_OVERLAY) continue;
       const dialog = page.getByRole('dialog').filter({ hasText: message });
       if ((await dialog.count()) === 1 && (await dialog.isVisible())) return dialog;
     }
@@ -3645,7 +3645,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (this.page.isClosed()) throw cause;
     const dialogs: { text: string; agent: boolean }[] = [];
     for (const page of pages()) {
-      if (page.isClosed() || !page.url().startsWith(BROWSER_OVERLAY)) continue;
+      if (page.isClosed() || page.url() !== BROWSER_OVERLAY) continue;
       for (const dialog of await page.getByRole('dialog').all()) {
         const text = (await dialog.innerText({ timeout: TIMEOUTS.wait })).replace(/\s+/g, ' ').trim();
         dialogs.push({ text, agent: (await dialog.getByRole('note', { name: AGENT_MARK }).count()) > 0 });
@@ -3659,7 +3659,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async browserPrompt(pages: () => readonly Page[], surface: 'browser-control' | 'browser-overlay', role: 'toolbar' | 'dialog', name: string, missing: string): Promise<Locator> {
     let prompt: Locator | undefined;
     await this.settle(`the browser ${role} ${JSON.stringify(name)} to appear or the turn to end`, async () => {
-      const page = pages().find((candidate) => !candidate.isClosed() && candidate.url().startsWith(`app://renderer/${surface}.html`));
+      const page = pages().find((candidate) => !candidate.isClosed() && candidate.url() === `app://renderer/${surface}.html`);
       const candidate = page?.getByRole(role, { name, exact: true });
       if (candidate === undefined || !(await candidate.isVisible())) return false;
       prompt = candidate;
