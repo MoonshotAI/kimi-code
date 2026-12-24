@@ -2,8 +2,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { Emitter } from '#/_base/event';
 import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -118,6 +119,39 @@ describe('agents_md_context reminder', () => {
     expect(afterThird[2]).not.toContain('version three');
     expect(afterThird[2]).toContain(filePath);
 
+    await runReminderTurn(ctx, model());
+    expect(reminderTexts(ctx, 'agents_md_context')).toHaveLength(3);
+  });
+
+  it('announces a change that arrives while the previous one is being read', async () => {
+    const filePath = join(workDir, 'AGENTS.md');
+    const change = async (text: string): Promise<void> => {
+      await writeFile(filePath, text, 'utf-8');
+      instructionsEmitter.fire([{ path: filePath, action: 'modified' }]);
+    };
+    await writeFile(filePath, 'version one', 'utf-8');
+    ctx = await openTestAgent({ enableSpContextReminders: true }, { model: model(), cwd: workDir }, hostEnvironmentServices(homeDir), instructionsOverride());
+    await bindMain();
+    await runReminderTurn(ctx, model());
+    await change('version two');
+
+    const readText = HostFileSystem.prototype.readText;
+    let changedDuringRead = false;
+    const spy = vi.spyOn(HostFileSystem.prototype, 'readText').mockImplementation(async function (this: HostFileSystem, ...args) {
+      const text = await readText.apply(this, args);
+      if (!changedDuringRead && text === 'version two') {
+        changedDuringRead = true;
+        await change('version three');
+      }
+      return text;
+    });
+    onTestFinished(() => { spy.mockRestore(); });
+
+    await runReminderTurn(ctx, model());
+    expect(changedDuringRead).toBe(true);
+    expect(reminderTexts(ctx, 'agents_md_context')).toHaveLength(2);
+    await runReminderTurn(ctx, model());
+    expect(reminderTexts(ctx, 'agents_md_context')).toHaveLength(3);
     await runReminderTurn(ctx, model());
     expect(reminderTexts(ctx, 'agents_md_context')).toHaveLength(3);
   });

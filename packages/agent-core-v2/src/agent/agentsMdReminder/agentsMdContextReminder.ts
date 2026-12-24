@@ -2,6 +2,9 @@ import { renderPrompt } from '#/_base/utils/render-prompt';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { loadAgentsMdDetailed } from '#/agent/profile/context';
 import { acquireEnvironmentLease } from '#/agent/permissionPolicy/policies/environment-lease';
+import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
+import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
+import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { hashReminderText, reminderOriginOf } from '#/features/reminder/hashStateFold';
@@ -86,6 +89,8 @@ function renderPathsUpdate(
 export function registerAgentsMdContextReminder(deps: {
   readonly reminder: IAgentReminderService;
   readonly environment: IAgentEnvironmentService;
+  readonly localFs: IHostFileSystem;
+  readonly localEnvironment: IHostEnvironment;
   readonly bootstrap: IBootstrapService;
   readonly sessionContext: ISessionContext;
   readonly seedKnownPaths: (paths: readonly string[], cwd: string) => void;
@@ -101,9 +106,13 @@ export function registerAgentsMdContextReminder(deps: {
     agentsMdContextFold,
     async (state, { signal }) => {
       if (!dirty && state.fullHash !== undefined) return undefined;
-      const result = await computeAgentsMdContext(state, signal, deps);
       dirty = false;
-      return result;
+      try {
+        return await computeAgentsMdContext(state, signal, deps);
+      } catch (error) {
+        dirty = true;
+        throw error;
+      }
     },
   );
 
@@ -115,6 +124,8 @@ async function computeAgentsMdContext(
   signal: AbortSignal | undefined,
   deps: {
     readonly environment: IAgentEnvironmentService;
+    readonly localFs: IHostFileSystem;
+    readonly localEnvironment: IHostEnvironment;
     readonly bootstrap: IBootstrapService;
     readonly sessionContext: ISessionContext;
     readonly seedKnownPaths: (paths: readonly string[], cwd: string) => void;
@@ -127,10 +138,14 @@ async function computeAgentsMdContext(
     const homeDir = lease.environment.host?.homeDir;
     if (fs === undefined || homeDir === undefined) return undefined;
     const cwd = deps.environment.workspaceRoots().workDir || deps.sessionContext.cwd;
+    const personal = lease.environment.identity.environmentId === LOCAL_ENVIRONMENT_ID
+      ? { fs, homeDir }
+      : { fs: deps.localFs, homeDir: deps.localEnvironment.homeDir };
     const loaded = await loadAgentsMdDetailed(
-      { fs, homeDir },
+      { fs, homeDir: personal.homeDir },
       cwd,
       deps.bootstrap.homeDir,
+      personal.fs,
     );
     signal?.throwIfAborted();
 
