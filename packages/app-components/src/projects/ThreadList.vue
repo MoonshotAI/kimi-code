@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n';
 import type { AppProjectRole, AppProjectThread, AppProjectWorktree } from '@moonshot-ai/app-core/api';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
+import ProjectEmpty from './empty/ProjectEmpty.vue';
 import ThreadMenu, { type ThreadMenuAction } from './ThreadMenu.vue';
 import ThreadRow from './ThreadRow.vue';
 import ThreadRowChunks from './ThreadRowChunks.vue';
@@ -146,6 +147,11 @@ function onSearchKeydown(event: KeyboardEvent): void {
   }
 }
 
+function clearSearch(): void {
+  emit('update:search', '');
+  searchRef.value?.focus();
+}
+
 async function showAll(group: ThreadGroup): Promise<void> {
   const first = groups.value[group][GROUP_PREVIEW]?.id;
   allShown.value = { ...allShown.value, [group]: true };
@@ -193,10 +199,8 @@ function onMenuAct(action: ThreadMenuAction, thread: AppProjectThread): void {
     </div>
     <div ref="listRef" class="thread-list-scroll" @keydown="onListKeydown" @focusin="onListFocus">
       <template v-if="query !== ''">
-        <div role="status">
-          <div v-if="results.length > 0" class="thread-group-head">{{ t('projects.list.results', { n: results.length }, results.length) }}</div>
-          <div v-else class="thread-list-none">{{ t('projects.list.noMatch', { query }) }}</div>
-        </div>
+        <div v-if="results.length > 0" class="thread-group-head" role="status">{{ t('projects.list.results', { n: results.length }, results.length) }}</div>
+        <ProjectEmpty v-else kind="search" size="lg" :query="query" @act="clearSearch" />
         <ThreadRowChunks v-slot="{ thread }" :threads="results" :scroller="listRef">
           <ThreadRow
             :thread="thread"
@@ -214,7 +218,7 @@ function onMenuAct(action: ThreadMenuAction, thread: AppProjectThread): void {
           />
         </ThreadRowChunks>
       </template>
-      <div v-else-if="threads.length === 0" class="thread-list-none">{{ t('projects.list.empty') }}</div>
+      <ProjectEmpty v-else-if="threads.length === 0" kind="threads" size="lg" :busy="creating" @act="emit('new')" />
       <template v-else>
         <section v-for="section in sections" :key="section.group" class="thread-group" :aria-label="t(`projects.list.groups.${section.group}`)">
           <div class="thread-group-head">
@@ -259,7 +263,7 @@ function onMenuAct(action: ThreadMenuAction, thread: AppProjectThread): void {
         </section>
       </template>
     </div>
-    <ThreadMenu ref="menuRef" :renamable="false" @act="onMenuAct" @update:target="menuThreadId = $event" />
+    <ThreadMenu ref="menuRef" :roles="roles" :renamable="false" @act="onMenuAct" @update:target="menuThreadId = $event" />
   </div>
 </template>
 
@@ -338,5 +342,4 @@ button.thread-group-label:hover { color: var(--color-text); }
   cursor: pointer;
 }
 .thread-group-all:hover { color: var(--color-text); }
-.thread-list-none { padding: 10px 8px; color: var(--color-text-muted); font-size: var(--text-sm); }
 </style>

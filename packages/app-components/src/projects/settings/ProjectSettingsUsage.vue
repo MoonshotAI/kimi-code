@@ -5,6 +5,7 @@ import { Button, Icon, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
 import type { AppProjectRole, AppThreadUsage } from '@moonshot-ai/app-core/api';
 import { highlightHtml } from '@moonshot-ai/app-core/lib';
 import { projectsStore } from '@moonshot-ai/app-client/stores';
+import ProjectEmpty from '../empty/ProjectEmpty.vue';
 import RoleIcon from '../RoleIcon.vue';
 import SettingsSection from './SettingsSection.vue';
 import { useProjectSettings } from './context';
@@ -134,6 +135,11 @@ async function load(): Promise<void> {
   }
 }
 
+function clearSearch(): void {
+  query.value = '';
+  searchInput.value?.focus();
+}
+
 async function toggleAll(): Promise<void> {
   all.value = !all.value;
   query.value = '';
@@ -166,7 +172,7 @@ onMounted(load);
           <div><b>{{ usage.filesMade }}</b><span>{{ t('projectSettings.usage.filesMade') }}</span></div>
           <div><b>{{ countText(total) }}</b><span>{{ t('projectSettings.usage.tokens') }}</span></div>
         </div>
-        <div v-if="total === 0" class="ps-none">{{ t('projectSettings.usage.empty') }}</div>
+        <ProjectEmpty v-if="total === 0" class="ps-empty" kind="usage" />
         <div v-else class="tokens">
           <div class="bar" role="img" :aria-label="parts.map((part) => part.text).join('. ')">
             <i
@@ -216,7 +222,7 @@ onMounted(load);
         <span class="number" role="columnheader">{{ t('projectSettings.usage.tokens') }}</span>
         <span class="number" role="columnheader">{{ t('projectSettings.usage.share') }}</span>
       </div>
-      <div v-else class="ps-none">{{ t('projectSettings.usage.noMatch', { q: query.trim() }) }}</div>
+      <ProjectEmpty v-else class="ps-empty" kind="usage-search" :query="query.trim()" @act="clearSearch" />
       <div v-for="row in rows" :key="row.key" class="line" role="row" :data-row="row.key">
         <span class="name" role="cell" :title="row.name">
           <RoleIcon v-if="by === 'role' && row.role" :icon="row.role.icon" :color="row.role.color" />

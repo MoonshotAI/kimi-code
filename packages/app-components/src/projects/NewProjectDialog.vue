@@ -80,6 +80,7 @@ function onEnter(event: KeyboardEvent): void {
 <template>
   <Dialog :open="open" :title="t('projectDetails.newProject.title')" initial-focus=".np-name" @close="emit('close')">
     <div class="np-form">
+      <p class="np-hint">{{ t('projectDetails.newProject.hint') }}</p>
       <Field :label="t('projectDetails.newProject.name')">
         <Input
           v-model="name"
@@ -137,5 +138,6 @@ function onEnter(event: KeyboardEvent): void {
 .np-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .np-path.is-empty { color: var(--color-text-faint); }
 .np-change { flex: none; font-size: var(--text-sm); color: var(--color-text-muted); }
+.np-hint { margin: 0; font-size: var(--text-sm); line-height: 19px; color: var(--color-text-muted); }
 .np-error { margin: 0; font-size: var(--text-sm); color: var(--color-danger); overflow-wrap: anywhere; }
 </style>

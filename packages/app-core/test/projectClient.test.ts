@@ -6,6 +6,7 @@ import {
   createSessionThreadRequestSchema,
   deleteSessionThreadResponseSchema,
   listProjectFileEntriesResponseSchema,
+  listProjectToolsResponseSchema,
   listSessionThreadsResponseSchema,
   projectDetailSchema,
   projectUsageSchema,
@@ -96,6 +97,9 @@ const detail: z.input<typeof projectDetailSchema> = {
   worktree: { mode: 'always', dir: '/wt', reuse: true, max_spares: 3, spare_ttl_days: 14 },
   archived_at: AT,
   thread_counts: { waiting_on_you: 1, working: 2, queued: 3, idle: 4, done: 5, failed: 6, stopped: 7, interrupted: 8 },
+  last_activity_at: AT,
+  folder_missing: true,
+  recent_finishes: [{ thread_id: 't1', at: AT }],
   files: [
     { id: 'f1', kind: 'folder', name: 'gone', path: '/gone', missing: true, child_count: 0, created_at: AT, updated_at: AT },
   ],
@@ -103,9 +107,9 @@ const detail: z.input<typeof projectDetailSchema> = {
   updated_at: AT,
   instructions: 'Be brief',
   memory: [{ file: 'MEMORY.md', is_index: true, size: 3, updated_at: AT }],
-  outputs: [{ id: 'o1', name: 'a.md', path: '/a.md', size: 1, mime_type: 'text/markdown', updated_at: AT }],
+  outputs: [{ id: 'o1', name: 'a.md', path: '/a.md', size: 1, mime_type: 'text/markdown', thread_id: 't1', updated_at: AT }],
   roles: [
-    { id: 'reviewer', name: 'Reviewer', file: 'reviewer.md', description: '', when_to_use: 'Second look', icon: 'x-eye', color: 'violet', disallowed_tools: ['Write'], prompt: 'Read', raw: '', updated_at: AT },
+    { id: 'reviewer', name: 'Reviewer', file: 'reviewer.md', description: '', when_to_use: 'Second look', icon: 'x-eye', color: 'violet', disallowed_tools: ['Write'], models: [{ model: 'm1', from: 'low', to: 'high' }], model: 'm1', thinking: 'high', access: { off: ['web'], servers: { my_server: ['read_it'] }, new_servers: false }, prompt: 'Read', raw: '', updated_at: AT },
   ],
   paths: { root_dir: '/p', files_dir: '/p/f', memory_dir: '/p/m', outputs_dir: '/p/o', roles_dir: '/p/r' },
 };
@@ -121,6 +125,9 @@ const thread: z.input<typeof listSessionThreadsResponseSchema>['threads'][number
   wait_reason: { kind: 'usage_limit', resume_at: AT },
   last_turn: { outcome: 'stopped', by: 'user', reason: 'enough', step_index: 3, step_count: 5, at: AT },
   wrap_up: { recap: 'Half done', updated_at: AT },
+  model_switches: [{ from: 'm1', to: 'm2', reason: 'quota', at: AT, resets_at: AT }],
+  permission_mode: 'auto',
+  effective_permission_mode: 'auto',
   workspace: { kind: 'worktree', worktree_id: 'wt-1', path: '/wt/1', branch: 'kimi/1', base_ref: 'main', base_commit: 'abc', link: 'attached' },
   read_only_violation: { files: ['a.ts'], at: AT },
   usage,
@@ -152,6 +159,9 @@ describe('project responses', () => {
       worktree: { mode: 'always', dir: '/wt', reuse: true, maxSpares: 3, spareTtlDays: 14 },
       archivedAt: AT,
       threadCounts: { waitingOnYou: 1, working: 2, queued: 3, idle: 4, done: 5, failed: 6, stopped: 7, interrupted: 8 },
+      lastActivityAt: AT,
+      folderMissing: true,
+      recentFinishes: [{ threadId: 't1', at: AT }],
       files: [
         { id: 'f1', kind: 'folder', name: 'gone', path: '/gone', missing: true, childCount: 0, createdAt: AT, updatedAt: AT },
       ],
@@ -159,9 +169,9 @@ describe('project responses', () => {
       updatedAt: AT,
       instructions: 'Be brief',
       memory: [{ file: 'MEMORY.md', isIndex: true, size: 3, updatedAt: AT }],
-      outputs: [{ id: 'o1', name: 'a.md', path: '/a.md', size: 1, mimeType: 'text/markdown', updatedAt: AT }],
+      outputs: [{ id: 'o1', name: 'a.md', path: '/a.md', size: 1, mimeType: 'text/markdown', threadId: 't1', updatedAt: AT }],
       roles: [
-        { id: 'reviewer', name: 'Reviewer', file: 'reviewer.md', description: '', whenToUse: 'Second look', icon: 'x-eye', color: 'violet', disallowedTools: ['Write'], prompt: 'Read', raw: '', updatedAt: AT },
+        { id: 'reviewer', name: 'Reviewer', file: 'reviewer.md', description: '', whenToUse: 'Second look', icon: 'x-eye', color: 'violet', disallowedTools: ['Write'], models: [{ model: 'm1', from: 'low', to: 'high' }], model: 'm1', thinking: 'high', access: { off: ['web'], servers: { my_server: ['read_it'] }, newServers: false }, prompt: 'Read', raw: '', updatedAt: AT },
       ],
       paths: { rootDir: '/p', filesDir: '/p/f', memoryDir: '/p/m', outputsDir: '/p/o', rolesDir: '/p/r' },
     });
@@ -194,6 +204,9 @@ describe('project responses', () => {
       waitReason: { kind: 'usage_limit', resumeAt: AT },
       lastTurn: { outcome: 'stopped', by: 'user', reason: 'enough', stepIndex: 3, stepCount: 5, at: AT },
       wrapUp: { recap: 'Half done', updatedAt: AT },
+      modelSwitches: [{ from: 'm1', to: 'm2', reason: 'quota', at: AT, resetsAt: AT }],
+      permissionMode: 'auto',
+      effectivePermissionMode: 'auto',
       workspace: { kind: 'worktree', worktreeId: 'wt-1', baseRef: 'main', baseCommit: 'abc', link: 'attached' },
       readOnlyViolation: { files: ['a.ts'], at: AT },
       usage: appUsage,
@@ -218,6 +231,24 @@ describe('project responses', () => {
     const request = lastRequest();
     expect(request).toMatchObject({ method: 'PUT', path: '/projects/p1/roles/reviewer' });
     expect(matches(putProjectRoleRequestSchema, request.body)).toEqual({ when_to_use: 'b', color: 'rose' });
+  });
+
+  it('sends the models and tools of a role without touching server names, and reads what can be chosen', async () => {
+    answer(putProjectRoleResponseSchema, { role: detail.roles[0]!, created: false, changes: [] });
+    const access = { off: ['edit' as const], servers: { 'my_Server': 'all' as const, other: ['getIt'] }, newServers: true };
+    const { role } = await api().putProjectRole('p1', 'reviewer', { models: [{ model: 'm1', to: 'high' }], access });
+    expect(role.access?.servers).toEqual({ my_server: ['read_it'] });
+    expect(matches(putProjectRoleRequestSchema, lastRequest().body)).toEqual({
+      models: [{ model: 'm1', to: 'high' }],
+      access: { off: ['edit'], servers: { 'my_Server': 'all', other: ['getIt'] }, new_servers: true },
+    });
+    await api().putProjectRole('p1', 'reviewer', { access: null });
+    expect(matches(putProjectRoleRequestSchema, lastRequest().body)).toEqual({ access: null });
+
+    const servers = [{ name: 'my_server', status: 'needs_auth' as const, tools: [{ name: 'read_it', description: 'Reads' }] }];
+    answer(listProjectToolsResponseSchema, { servers });
+    await expect(api().projectTools('p1')).resolves.toEqual(servers);
+    expect(lastRequest().path).toBe('/projects/p1/tools');
   });
 
   it('reads folder entries, search hits and usage', async () => {

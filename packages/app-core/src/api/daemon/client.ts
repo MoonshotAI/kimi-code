@@ -86,6 +86,7 @@ import type {
   UpdateProjectFileInput,
   AppProjectSummary,
   AppProjectThread,
+  AppProjectToolServer,
   AppPluginUiGovernance,
   PluginWsBridgeHandlers,
   PluginWsHookRegisterInput,
@@ -262,6 +263,7 @@ import {
   toAppProjectSummary,
   toAppProjectThread,
   toPutProjectRoleResult,
+  toWireProjectRoleInput,
   toSessionThreadsSnapshot,
   toAppPluginUiGovernance,
   toWirePluginUiPermissions,
@@ -371,6 +373,7 @@ import type {
   WireProjectMemoryDetail,
   WireProjectMemoryEntry,
   WireDeleteSessionThreadResponse,
+  WireListProjectToolsResponse,
   WirePutProjectRoleResponse,
   WireProjectSessionActionResponse,
   WireProjectSummary,
@@ -3157,7 +3160,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
   ): Promise<PutProjectRoleResult> {
     const data = await this.http.put<WirePutProjectRoleResponse>(
       `/projects/${encodeURIComponent(projectId)}/roles/${encodeURIComponent(roleId)}`,
-      snakeKeys(input),
+      toWireProjectRoleInput(input),
     );
     return toPutProjectRoleResult(data);
   }
@@ -3166,6 +3169,15 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return this.http.delete<{ deleted: true; role: string }>(
       `/projects/${encodeURIComponent(projectId)}/roles/${encodeURIComponent(role)}`,
     );
+  }
+
+  async projectTools(projectId: string, options?: ReadRequestOptions): Promise<AppProjectToolServer[]> {
+    const data = await this.http.get<WireListProjectToolsResponse>(
+      `/projects/${encodeURIComponent(projectId)}/tools`,
+      undefined,
+      options,
+    );
+    return data.servers;
   }
 
   async addProjectFile(projectId: string, input: AddProjectFileInput): Promise<AppProjectFile> {

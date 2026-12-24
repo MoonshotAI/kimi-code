@@ -11,8 +11,8 @@ import { ISessionThreadsService } from '../sessionThreads';
 export const ThreadCreateInputSchema = z.object({
   title: z.string().min(1).max(120).describe('Short human-readable thread title (3–8 words).'),
   brief: z.string().min(1).describe('Complete, actionable task brief with goal, context, constraints, and expected outputs.'),
-  model: z.string().min(1).optional().describe('Optional model id from ListModels. Defaults to project default or coordinator model.'),
-  thinking: z.string().min(1).optional().describe('Optional thinking effort supported by the selected model (e.g. "low", "medium", "high").'),
+  model: z.string().min(1).optional().describe('Optional model id from ListModels. Leave it out for a role that lists models: the thread takes the first one it can use and moves on to the next when that fails; a model you name here has no such fallback. Defaults to project default or coordinator model.'),
+  thinking: z.string().min(1).optional().describe('Optional thinking effort supported by the selected model (e.g. "low", "medium", "high"). When the role has a range for the model, choose within it by how hard the task is.'),
   role: z.string().min(1).optional().describe('Optional role: the id or display name of a project role, or an agent profile name.'),
   role_prompt: z.string().min(1).optional().describe('Optional lightweight specialization instructions appended for this thread.'),
   read_only: z.boolean().optional().describe('Set true to restrict workspace file access to read-only (memory/ and outputs/ remain writable).'),
@@ -86,6 +86,14 @@ export class ThreadCreateTool implements IThreadCreateTool {
           read_only: created.readOnly === true,
           note: 'Thread launched asynchronously; if its status is "queued" it starts by itself. It will automatically message you when finished or blocked—end your turn cleanly without polling ThreadList.',
           works_in: this.threads.folderSummary(created.id),
+          ...(created.movedThinking === undefined
+            ? {}
+            : {
+                thinking_moved: {
+                  ...created.movedThinking,
+                  note: 'The thinking effort was outside the range of the role for this model and was moved to the nearest end.',
+                },
+              }),
           ...(created.modelFallback === undefined
             ? {}
             : {

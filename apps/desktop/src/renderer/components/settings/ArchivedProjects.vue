@@ -29,7 +29,7 @@ async function restore(id: string): Promise<void> {
 <template>
   <section class="archived-projects">
     <div class="archived-projects-head">
-      <span>{{ t('projects.sidebar.title') }}</span>
+      <span>{{ t('projects.page.title') }}</span>
       <span class="archived-projects-count">{{ t('settings.archivedProjectsCount', { n: projects.length }, projects.length) }}</span>
     </div>
     <div class="archived-projects-card">

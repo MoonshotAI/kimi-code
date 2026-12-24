@@ -187,27 +187,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   </Dialog>
 </template>
 
+<style scoped src="./settings/settings-dialog.css"></style>
 <style scoped>
-.frame { display: grid; grid-template-columns: 184px minmax(0, 1fr); height: 100%; min-height: 0; font-family: var(--font-ui); font-size: var(--text-sm); color: var(--color-text); }
-.nav { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 0 var(--space-2) var(--space-2); border-right: var(--p-hairline) solid var(--color-line); user-select: none; }
-.nav h2 { flex: none; display: flex; align-items: center; height: 50px; margin: 0; padding: 0 10px; font-size: var(--text-lg); font-weight: var(--weight-medium); line-height: var(--leading-tight); }
-.who { flex: none; display: flex; align-items: center; gap: var(--space-2); margin: -6px 0 var(--space-3); padding: 0 10px; line-height: 20px; }
-.who > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tab { flex: none; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) 10px; border: 0; border-radius: var(--radius-md); background: none; color: var(--color-text-muted); font: inherit; font-weight: var(--weight-ui-strong); line-height: var(--leading-tight); text-align: left; cursor: pointer; }
-.tab:hover { background: var(--color-hover); color: var(--color-text-strong); }
-.tab.is-active { background: var(--color-hover); color: var(--color-text); }
-.tab:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
-.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-header { flex: none; display: flex; align-items: center; justify-content: space-between; height: 50px; padding: 0 var(--space-5) 0 26px; }
 .problem { flex: none; margin: 0 32px var(--space-2); font-size: var(--text-xs); line-height: 18px; color: var(--color-danger); }
 .body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden auto; scrollbar-width: none; padding: var(--space-2) 32px var(--space-5); }
 .page-foot { flex: none; }
 .state { flex: 1; display: flex; align-items: center; justify-content: center; gap: var(--space-3); color: var(--color-text-muted); }
 @media (max-width: 640px) {
-  .frame { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
-  .nav { flex-direction: row; align-items: center; overflow-x: auto; padding: var(--space-2) var(--space-3); border-right: 0; border-bottom: var(--p-hairline) solid var(--color-line); }
-  .nav h2, .who { display: none; }
-  .tab { white-space: nowrap; }
   .body { padding-inline: var(--space-3); }
 }
 </style>

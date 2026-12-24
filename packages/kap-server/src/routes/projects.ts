@@ -1,3 +1,5 @@
+import { stat } from 'node:fs/promises';
+
 import {
   Error2,
   ErrorCodes,
@@ -23,7 +25,6 @@ import {
   type ProjectFileEntry,
   type ProjectModelFallback,
   type ProjectRoleEntry,
-  type ProjectThreadCounts,
   type ProjectThreadRecord,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
@@ -68,6 +69,7 @@ import {
   listProjectFileEntriesQuerySchema,
   listProjectFileEntriesResponseSchema,
   listProjectMemoryResponseSchema,
+  listProjectToolsResponseSchema,
   listProjectsQuerySchema,
   listProjectsResponseSchema,
   listSessionThreadsResponseSchema,
@@ -116,6 +118,7 @@ import {
 } from '../services/projects/projectFiles';
 import {
   fromWireBrowserState,
+  fromWireRoleAccess,
   toWireModelFallback,
   toWirePendingProjectMessage,
   toWireProjectDetail,
@@ -127,7 +130,9 @@ import {
   toWireProjectThread,
   toWireProjectUsage,
   toWireRoleFieldChange,
+  type ProjectSummaryFacts,
 } from '../services/projects/projectWire';
+import { projectToolServers } from '../services/projects/projectTools';
 import { workspaceRootOf } from '../services/workspaceVisibility';
 import { ProtocolError } from '../transport/errors';
 import { resolveActionTarget, runAction, type ActionTable } from './action-dispatch';
@@ -208,6 +213,7 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
   registerProjectRoutes(app, core);
   registerInstructionAndMemoryRoutes(app, core);
   registerRoleRoutes(app, core);
+  registerToolRoutes(app, core);
   registerFileRoutes(app, core);
   registerAccessRoutes(app, core);
   registerProjectSessionRoutes(app, core);
@@ -552,7 +558,7 @@ function registerRoleRoutes(app: ProjectsRouteHost, core: Scope): void {
       success: { data: putProjectRoleResponseSchema },
       errors: roleErrors,
       description:
-        'Change the role with this id, or create one when role is "new". Absent fields stay as they are and an empty string clears a field. changes lists what differs from before',
+        'Change the role with this id, or create one when role is "new". Absent fields stay as they are, an empty string or list clears a field, and access: null allows everything. model and thinking replace models by one entry. changes lists what differs from before',
       tags: ['projects'],
     },
     (req, reply) =>
@@ -570,8 +576,10 @@ function registerRoleRoutes(app: ProjectsRouteHost, core: Scope): void {
           whenToUse: req.body.when_to_use,
           tools: req.body.tools,
           disallowedTools: req.body.disallowed_tools,
+          models: req.body.models,
           model: req.body.model,
           thinking: req.body.thinking,
+          access: req.body.access && fromWireRoleAccess(req.body.access),
           prompt: req.body.prompt,
           raw: req.body.raw,
         });
@@ -603,6 +611,29 @@ function registerRoleRoutes(app: ProjectsRouteHost, core: Scope): void {
       }),
   );
   app.delete(deleteRoute.path, deleteRoute.options, deleteRoute.handler as Parameters<DeleteRouteHost['delete']>[2]);
+}
+
+function registerToolRoutes(app: ProjectsRouteHost, core: Scope): void {
+  const listRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/projects/{project_id}/tools',
+      params: projectIdParamSchema,
+      success: { data: listProjectToolsResponseSchema },
+      errors: projectErrors,
+      description:
+        'List the MCP servers of a Project and their tools, to choose what a role may use. Without an open coordinator session every server is disconnected and without tools. The built-in browser is not a server',
+      tags: ['projects'],
+    },
+    (req, reply) =>
+      answer(req, reply, async () => ({
+        servers: await projectToolServers(
+          core,
+          await requireProject(core.accessor.get(IProjectStoreService), req.params.project_id),
+        ),
+      })),
+  );
+  app.get(listRoute.path, listRoute.options, listRoute.handler as Parameters<GetRouteHost['get']>[2]);
 }
 
 function registerFileRoutes(app: ProjectsRouteHost, core: Scope): void {
@@ -975,11 +1006,12 @@ function registerThreadRoutes(app: ProjectsRouteHost, core: Scope): void {
     (req, reply) =>
       answer(req, reply, async () => {
         const session = await requireSession(core, req.params.session_id);
-        const threads = await session.accessor.get(ISessionThreadsService).list();
+        const service = session.accessor.get(ISessionThreadsService);
+        const threads = await service.list();
         const pending = session.accessor.get(ISessionMessagingService).listPendingMessages();
         return {
           session_id: req.params.session_id,
-          threads: threads.map(toWireProjectThread),
+          threads: threads.map((thread) => wireThread(service, thread)),
           pending_messages: pending.map(toWirePendingProjectMessage),
           ...(await mainFolderUsers(core, session.id, req)),
         };
@@ -1002,7 +1034,8 @@ function registerThreadRoutes(app: ProjectsRouteHost, core: Scope): void {
     (req, reply) =>
       answer(req, reply, async () => {
         const session = await requireSession(core, req.params.session_id);
-        const created = await session.accessor.get(ISessionThreadsService).create({
+        const service = session.accessor.get(ISessionThreadsService);
+        const created = await service.create({
           title: req.body.title,
           brief: req.body.brief,
           model: req.body.model,
@@ -1018,7 +1051,7 @@ function registerThreadRoutes(app: ProjectsRouteHost, core: Scope): void {
           includeUncommitted: req.body.include_uncommitted,
         });
         return {
-          ...toWireProjectThread(created),
+          ...wireThread(service, created),
           model_fallback:
             created.modelFallback === undefined ? undefined : toWireModelFallback(created.modelFallback),
         };
@@ -1043,7 +1076,7 @@ function registerThreadRoutes(app: ProjectsRouteHost, core: Scope): void {
         const service = session.accessor.get(ISessionThreadsService);
         for (const threadId of req.body.thread_ids ?? []) await requireThread(service, threadId);
         const threads = await service.continueInterrupted(req.body.thread_ids);
-        return { threads: threads.map(toWireProjectThread) };
+        return { threads: threads.map((thread) => wireThread(service, thread)) };
       }),
   );
   app.post(continueRoute.path, continueRoute.options, continueRoute.handler as Parameters<PostRouteHost['post']>[2]);
@@ -1083,7 +1116,7 @@ function registerThreadRoutes(app: ProjectsRouteHost, core: Scope): void {
         } else if (req.body.action === 'retry') {
           await service.retry(threadId);
         }
-        return toWireProjectThread(await requireThread(service, threadId));
+        return wireThread(service, await requireThread(service, threadId));
       }),
   );
   app.patch(updateRoute.path, updateRoute.options, updateRoute.handler as Parameters<PatchRouteHost['patch']>[2]);
@@ -1247,16 +1280,27 @@ async function assertNoWorkingThread(core: Scope, projectId: string): Promise<vo
   }
 }
 
-async function threadCountsOf(
+async function summaryFactsOf(
   store: IProjectStoreService,
-  projectId: string,
+  meta: KimiProjectMeta,
   req: Request,
-): Promise<ProjectThreadCounts | undefined> {
+): Promise<ProjectSummaryFacts> {
+  const [activity, folderMissing] = await Promise.all([
+    store.activity(meta.id).catch((error: unknown) => {
+      requestLog(req)?.warn({ project_id: meta.id, err: error }, 'project activity unavailable');
+      return undefined;
+    }),
+    isFolderMissing(meta.workspacePath),
+  ]);
+  return { activity, folderMissing };
+}
+
+async function isFolderMissing(folder: string | undefined): Promise<boolean> {
+  if (folder === undefined) return false;
   try {
-    return await store.threadCounts(projectId);
+    return !(await stat(folder)).isDirectory();
   } catch (error) {
-    requestLog(req)?.warn({ project_id: projectId, err: error }, 'project thread counts unavailable');
-    return undefined;
+    return ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '');
   }
 }
 
@@ -1265,7 +1309,7 @@ async function summaryOf(
   meta: KimiProjectMeta,
   req: Request,
 ): Promise<ProjectSummary> {
-  return toWireProjectSummary(meta, await threadCountsOf(store, meta.id, req));
+  return toWireProjectSummary(meta, await summaryFactsOf(store, meta, req));
 }
 
 async function detailOf(store: IProjectStoreService, projectId: string, req: Request) {
@@ -1273,7 +1317,7 @@ async function detailOf(store: IProjectStoreService, projectId: string, req: Req
   if (snapshot === undefined) {
     throw new Error2(ErrorCodes.PROJECT_NOT_FOUND, `Project "${projectId}" not found`);
   }
-  return toWireProjectDetail(snapshot, await threadCountsOf(store, projectId, req));
+  return toWireProjectDetail(snapshot, await summaryFactsOf(store, snapshot.meta, req));
 }
 
 async function sessionOf(core: Scope, handle: ISessionScopeHandle) {
@@ -1325,6 +1369,10 @@ async function releasedWorktree(
   }
 }
 
+function wireThread(service: ISessionThreadsService, thread: ProjectThreadRecord) {
+  return toWireProjectThread(thread, service.permissionModeOf(thread.id));
+}
+
 function threadPatchOf(body: UpdateSessionThreadRequest): ConfigureProjectThreadInput {
   return withoutUndefined({
     title: body.title,
@@ -1336,6 +1384,7 @@ function threadPatchOf(body: UpdateSessionThreadRequest): ConfigureProjectThread
     disallowedTools: body.disallowed_tools,
     status: body.status,
     statusNote: body.status_note,
+    permissionMode: body.permission_mode,
   });
 }
 

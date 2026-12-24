@@ -73,6 +73,7 @@ export const projectOutputSchema = z.object({
   path: z.string().min(1),
   size: z.number().int().nonnegative(),
   mime_type: z.string().optional(),
+  thread_id: z.string().min(1).optional().describe('The thread that made the file. Absent when that is not known.'),
   updated_at: isoDateTimeSchema,
 });
 export type ProjectOutput = z.infer<typeof projectOutputSchema>;
@@ -86,6 +87,25 @@ export const projectMemoryEntrySchema = z.object({
 });
 export type ProjectMemoryEntry = z.infer<typeof projectMemoryEntrySchema>;
 
+export const projectRoleModelSchema = z.object({
+  model: z.string().min(1),
+  from: z.string().min(1).optional(),
+  to: z.string().min(1).optional(),
+});
+export type ProjectRoleModel = z.infer<typeof projectRoleModelSchema>;
+
+export const projectToolGroupSchema = z.enum(['read', 'edit', 'commands', 'browser', 'web', 'helpers']);
+export type ProjectToolGroup = z.infer<typeof projectToolGroupSchema>;
+
+export const projectRoleAccessSchema = z.object({
+  off: z.array(projectToolGroupSchema),
+  servers: z
+    .record(z.string(), z.union([z.enum(['all', 'none']), z.array(z.string())]))
+    .describe('By MCP server name; a list names the allowed tools.'),
+  new_servers: z.boolean().describe('Whether servers that are not named may be used.'),
+});
+export type ProjectRoleAccess = z.infer<typeof projectRoleAccessSchema>;
+
 export const projectRoleSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -96,8 +116,12 @@ export const projectRoleSchema = z.object({
   color: projectColorSchema.optional(),
   tools: z.array(z.string()).optional(),
   disallowed_tools: z.array(z.string()).optional(),
+  models: z
+    .array(projectRoleModelSchema)
+    .describe('Tried in order. Empty means the same model as the project. model and thinking repeat the first entry.'),
   model: z.string().optional(),
   thinking: z.string().optional(),
+  access: projectRoleAccessSchema.optional().describe('Absent means everything.'),
   prompt: z.string(),
   raw: z.string(),
   updated_at: isoDateTimeSchema,
@@ -105,7 +129,7 @@ export const projectRoleSchema = z.object({
 export type ProjectRole = z.infer<typeof projectRoleSchema>;
 
 export const roleFieldChangeSchema = z.object({
-  field: z.enum(['name', 'when_to_use', 'model', 'thinking', 'prompt', 'icon', 'color']),
+  field: z.enum(['name', 'when_to_use', 'models', 'tools', 'model', 'thinking', 'prompt', 'icon', 'color']),
   before: z.string().optional(),
   after: z.string().optional(),
 });
@@ -152,6 +176,11 @@ export const projectSummarySchema = z.object({
   worktree: projectWorktreeSettingsSchema.optional(),
   archived_at: isoDateTimeSchema.optional(),
   thread_counts: projectThreadCountsSchema.optional(),
+  last_activity_at: isoDateTimeSchema,
+  folder_missing: z.boolean().optional(),
+  recent_finishes: z
+    .array(z.object({ thread_id: z.string().min(1), at: isoDateTimeSchema }))
+    .describe('The last completed, failed or interrupted turn of each thread, newest first.'),
   files: z.array(projectFileSchema),
   created_at: isoDateTimeSchema,
   updated_at: isoDateTimeSchema,
@@ -287,8 +316,10 @@ export const putProjectRoleRequestSchema = z.object({
   when_to_use: z.string().optional(),
   tools: z.array(z.string().min(1)).optional(),
   disallowed_tools: z.array(z.string().min(1)).optional(),
+  models: z.array(projectRoleModelSchema).max(20).optional(),
   model: z.string().optional(),
   thinking: z.string().optional(),
+  access: projectRoleAccessSchema.nullable().optional(),
   prompt: z.string().optional(),
   raw: z.string().min(1).optional(),
 });
@@ -305,6 +336,18 @@ export const deleteProjectRoleResponseSchema = z.object({
   deleted: z.literal(true),
   role: z.string().min(1),
 });
+
+export const projectToolServerSchema = z.object({
+  name: z.string().min(1),
+  status: z.enum(['connected', 'disconnected', 'needs_auth', 'failed']),
+  tools: z.array(z.object({ name: z.string().min(1), description: z.string().optional() })),
+});
+export type ProjectToolServer = z.infer<typeof projectToolServerSchema>;
+
+export const listProjectToolsResponseSchema = z.object({
+  servers: z.array(projectToolServerSchema),
+});
+export type ListProjectToolsResponse = z.infer<typeof listProjectToolsResponseSchema>;
 
 export const addProjectFileJsonRequestSchema = z.discriminatedUnion('kind', [
   z.object({
@@ -573,6 +616,18 @@ export const threadCompactionSchema = z.object({
   at: isoDateTimeSchema,
 });
 
+export const threadModelSwitchSchema = z.object({
+  from: z.string().min(1),
+  to: z.string().min(1),
+  reason: z.enum(['quota', 'unavailable', 'failed']),
+  at: isoDateTimeSchema,
+  resets_at: isoDateTimeSchema.optional().describe('For quota: when the first model may be used again, if known.'),
+});
+export type ThreadModelSwitch = z.infer<typeof threadModelSwitchSchema>;
+
+export const threadPermissionModeSchema = z.enum(['yolo', 'auto']);
+export type ThreadPermissionMode = z.infer<typeof threadPermissionModeSchema>;
+
 export const projectThreadSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
@@ -591,6 +646,14 @@ export const projectThreadSchema = z.object({
   wrap_up: threadWrapUpSchema.optional(),
   model: z.string().optional(),
   thinking: z.string().optional(),
+  model_switches: z
+    .array(threadModelSwitchSchema)
+    .optional()
+    .describe('When the thread went on with the next model of its role, newest last.'),
+  permission_mode: threadPermissionModeSchema
+    .optional()
+    .describe('The own choice of the user for this thread. Absent while it follows the project chat.'),
+  effective_permission_mode: threadPermissionModeSchema,
   workspace: threadWorkspaceSchema.optional(),
   read_only_violation: threadReadOnlyViolationSchema.optional(),
   usage: threadUsageSchema.optional(),
@@ -698,6 +761,10 @@ export const updateSessionThreadRequestSchema = z.object({
   disallowed_tools: z.array(z.string().min(1)).optional(),
   status: projectThreadStatusSchema.optional(),
   status_note: z.string().nullable().optional(),
+  permission_mode: threadPermissionModeSchema
+    .nullable()
+    .optional()
+    .describe('null, or the mode that the project chat has, lets the thread follow the project chat again.'),
   action: z.enum(['stop', 'retry']).optional(),
   mark_done: z.boolean().optional(),
   reason: z.string().optional(),

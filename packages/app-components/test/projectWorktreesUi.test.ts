@@ -146,7 +146,7 @@ describe('worktree page', () => {
     expect(one<HTMLButtonElement>('[data-mode="never"]').disabled).toBe(false);
   });
 
-  it.each(['not_a_repo', 'no_commits', 'nested_in_repo', 'git_missing', 'folder_missing'] as const)(
+  it.each(['no_commits', 'nested_in_repo', 'git_missing', 'folder_missing'] as const)(
     'greys the page out and says why: %s',
     async (reason) => {
       atlas().worktrees.repo = { isRepo: false, dirtyFiles: 0, repoRoot: '/Users/me/Developer/atlas', unavailableReason: reason };
@@ -162,7 +162,9 @@ describe('worktree page', () => {
     atlas().worktrees.items = [];
     const init = spy('initProjectRepo');
     await page();
-    await press('[data-off] .ui-button');
+    expect(textOf(one('[data-off]'))).toContain(msg('projectEmpty.norepo'));
+    expect(all('.sections').every((section) => section.hasAttribute('inert'))).toBe(true);
+    await press('[data-off] .project-empty-action');
     expect(init).toHaveBeenCalledWith('atlas');
     expect(one('[data-off]').dataset.off).toBe('no_commits');
   });
@@ -649,7 +651,7 @@ describe('the global page', () => {
     expect(textOf(one('[data-path="/wt/kept"]'))).toContain('5 uncommitted files');
     expect(textOf(one('[data-path="/wt/spare"]'))).toMatch(/^Spare Last used by .* Will be removed in \d+ days/);
     expect(textOf(one('[data-orphans] [data-path="/wt/left"]'))).toContain('2 uncommitted files');
-    expect(textOf(one('.wtp-managed'))).toBe('3 worktrees use 3 GB. Those of a project are managed in the project.');
+    expect(textOf(one('.wtp-managed'))).toBe('3 worktrees use 3 GB. Those of a Tower Project are managed in the project.');
     expect(document.querySelector('.wtp-batch')).toBeNull();
   });
 });

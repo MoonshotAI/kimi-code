@@ -5,12 +5,14 @@ import {
   type AppProjectFile,
   type AppProjectFileSearchHit,
   type AppProjectFolderEntry,
+  type AppProjectRole,
   type AppProjectSummary,
   type AppProjectThread,
   type AppProjectWorktree,
   type AppRoleFieldChange,
   type AppWorktreeLossCheck,
   type KimiWebApi,
+  type PutProjectRoleInput,
 } from '@moonshot-ai/app-core/api';
 import { projectThreadCountsOf } from '../lib/projectThreads';
 import {
@@ -23,6 +25,7 @@ import {
   projectSummaryOf,
   projectThreadFixture,
   projectUsageOf,
+  recentFinishesOf,
   type FixtureFolderNode,
   type ProjectFixture,
 } from './projectFixtures';
@@ -62,6 +65,38 @@ function baseName(path: string): string {
   return path.split('/').findLast(Boolean) ?? path;
 }
 
+function savedRole(
+  before: Pick<AppProjectRole, 'models' | 'model' | 'thinking'>,
+  { models, model, thinking, access, ...fields }: PutProjectRoleInput,
+): Partial<AppProjectRole> & Pick<AppProjectRole, 'models'> {
+  let next = models ?? before.models;
+  if (models === undefined && (model !== undefined || thinking !== undefined)) {
+    const id = model ?? before.model;
+    const level = (thinking ?? before.thinking) || undefined;
+    next = id === undefined || id === '' ? [] : [{ model: id, ...(level === undefined ? {} : { from: level, to: level }) }];
+  }
+  return {
+    ...fields,
+    models: next,
+    model: next[0]?.model,
+    thinking: next[0]?.to ?? next[0]?.from,
+    ...(access === undefined ? {} : { access: access ?? undefined }),
+  };
+}
+
+function roleTexts(role: AppProjectRole): Partial<Record<AppRoleFieldChange['field'], string>> {
+  const { access } = role;
+  return {
+    name: role.name,
+    whenToUse: role.whenToUse,
+    models: role.models.map(({ model, from, to }) => [model, from, to].filter(Boolean).join(' ')).join('\n') || undefined,
+    tools: access === undefined ? undefined : JSON.stringify(access),
+    prompt: role.prompt,
+    icon: role.icon,
+    color: role.color,
+  };
+}
+
 export function createFakeProjects(
   fixtures: readonly ProjectFixture[] = projectFixtures(),
   options: FakeProjectsOptions = {},
@@ -86,6 +121,8 @@ export function createFakeProjects(
 
   function threadsChanged(fixture: ProjectFixture): void {
     fixture.detail.threadCounts = projectThreadCountsOf(fixture.threads);
+    fixture.detail.recentFinishes = recentFinishesOf(fixture.threads);
+    fixture.detail.lastActivityAt = now();
     queueMicrotask(() => {
       emit({ type: 'sessionThreadsUpdated', sessionId: fixture.sessionId });
     });
@@ -293,25 +330,22 @@ export function createFakeProjects(
         const base = slug(input.name ?? '');
         let id = base;
         for (let count = 2; detail.roles.some((role) => role.id === id); count += 1) id = `${base}-${count}`;
-        const role = projectRoleFixture({
-          whenToUse: undefined,
-          model: undefined,
-          thinking: undefined,
-          prompt: '',
-          icon: 'x-tool',
-          color: 'indigo',
-          ...input,
+        const role = {
+          ...projectRoleFixture({ whenToUse: undefined, prompt: '', icon: 'x-tool', color: 'indigo' }),
+          ...savedRole({ models: [] }, input),
           id,
+          file: `${id}.md`,
           updatedAt: now(),
-        });
+        };
         detail.roles = [...detail.roles, role];
         changed(projectId, 'roles');
         return { role: clone(role), created: true, changes: [] };
       }
-      const after = { ...before, ...input, updatedAt: now() };
-      const fields = ['name', 'whenToUse', 'model', 'thinking', 'prompt', 'icon', 'color'] as const;
-      const changes = fields.flatMap((field): AppRoleFieldChange[] =>
-        before[field] === after[field] ? [] : [{ field, before: before[field], after: after[field] }],
+      const after = { ...before, ...savedRole(before, input), updatedAt: now() };
+      const old = roleTexts(before);
+      const next = roleTexts(after);
+      const changes = (Object.keys(next) as AppRoleFieldChange['field'][]).flatMap((field): AppRoleFieldChange[] =>
+        old[field] === next[field] ? [] : [{ field, before: old[field], after: next[field] }],
       );
       detail.roles = detail.roles.map((role) => (role.id === roleId ? after : role));
       changed(projectId, 'roles');
@@ -323,6 +357,7 @@ export function createFakeProjects(
       changed(projectId, 'roles');
       return { deleted: true, role };
     },
+    projectTools: async (projectId) => clone(find(projectId).tools),
     addProjectFile: async (projectId, input) => {
       const fixture = find(projectId);
       const path = input.kind === 'link' ? input.url : input.kind === 'text' ? '' : input.path;
@@ -432,7 +467,7 @@ export function createFakeProjects(
       new Blob([contentOf(find(projectId), fileId, input?.path).slice(0, input?.head)]),
     checkProjectFileAccess: async (projectId, path) => {
       const { detail } = find(projectId);
-      const roots = [detail.workspacePath, ...(detail.authorizedPaths ?? [])];
+      const roots = [detail.workspacePath, detail.paths.rootDir, ...(detail.authorizedPaths ?? [])];
       const granted = roots.some(
         (root) => root !== undefined && (path === root || path.startsWith(`${root}/`)),
       );
@@ -503,8 +538,13 @@ export function createFakeProjects(
     },
     updateSessionThread: async (sessionId, threadId, input) => {
       const fixture = findSession(sessionId);
-      const { action, markDone, reason, browser, statusNote, ...rest } = input;
+      const { action, markDone, reason, browser, statusNote, permissionMode, ...rest } = input;
       const patch: Partial<AppProjectThread> = { ...rest };
+      if (permissionMode !== undefined) {
+        const own = permissionMode === 'yolo' ? undefined : (permissionMode ?? undefined);
+        patch.permissionMode = own;
+        patch.effectivePermissionMode = own ?? 'yolo';
+      }
       if (statusNote !== undefined) patch.statusNote = statusNote ?? undefined;
       if (browser !== undefined) patch.browser = browser ?? undefined;
       if (action === 'stop') {

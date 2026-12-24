@@ -6,6 +6,8 @@ import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { toPermissionPolicyContext } from '#/agent/permissionPolicy/context';
 import { BashReadOnlyApprovePermissionPolicyService } from '#/agent/permissionPolicy/policies/bash-read-only';
 import type { ToolAuthorizationDecision } from '#/agent/permissionPolicy/types';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import { isToolActive } from '#/agent/toolPolicy/evaluate';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { denyToolExecution, IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
@@ -16,6 +18,7 @@ import { type AgentMeta, ISessionMetadata } from '#/session/sessionMetadata/sess
 import { sessionMetadataDataKey } from '#/session/sessionMetadata/sessionMetadataService';
 import { ISessionStateService } from '#/session/state/sessionState';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
+import { mcpToolOriginOf } from '#/mcpCore/tool-naming';
 import { isMcpToolName } from '#/tool/toolContract';
 
 import { canonicalPath, isInsideDir, isSameOrInsidePath } from './projectPaths';
@@ -25,11 +28,15 @@ import {
   PROJECT_THREAD_LABEL_KEY,
   PROJECT_THREAD_LABEL_VALUE,
   PROJECT_THREAD_READ_ONLY_LABEL_KEY,
+  PROJECT_THREAD_ROLE_LABEL_KEY,
   type KimiProjectMeta,
   type ProjectDirectoryPaths,
   type ProjectThreadRecord,
+  type RoleLimits,
 } from './projectTypes';
 import type { ProjectScriptKind } from './projectWorktrees';
+import { BUILT_IN_BROWSER_TOOL, isReadOnlyAccess, refusedByRole } from './roleAccess';
+import { NO_ACCESS } from './roleFields';
 import { ISessionThreadsService } from './sessionThreads';
 import { readShellPaths, type ShellReading, type ShellScope, shellReaches } from './shellPaths';
 
@@ -38,7 +45,8 @@ const NO_PROJECT_MESSAGE =
   'The project of this conversation was deleted or cannot be read, so its agents may not use tools.';
 const READ_ONLY_CALL_MESSAGE =
   'This thread is read-only. Run only commands that change nothing (for example ls, cat, git log), or use Write for notes in memory/ and deliverables in outputs/.';
-const BUILT_IN_BROWSER_TOOL = 'mcp__desktop_browser__run';
+const ROLE_UNREADABLE_MESSAGE =
+  'The role of this thread cannot be read, so it is not known what the role allows. Tell the coordinator.';
 const MAX_AGENT_DEPTH = 16;
 
 export interface IAgentProjectGuardService {
@@ -51,6 +59,7 @@ export const IAgentProjectGuardService: ServiceIdentifier<IAgentProjectGuardServ
 interface OwningThread {
   readonly record?: ProjectThreadRecord;
   readonly readOnly: boolean;
+  readonly limits: RoleLimits;
 }
 
 interface FileTarget {
@@ -73,6 +82,7 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
     @ISessionStateService private readonly sessionState: ISessionStateService,
     @ISessionMetadata private readonly sessionMetadata: ISessionMetadata,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
+    @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
     @IAgentPermissionGate permissionGate: IAgentPermissionGate,
     @IAgentToolApprovalService private readonly toolApproval: IAgentToolApprovalService,
     @IInstantiationService instantiation: IInstantiationService,
@@ -100,6 +110,11 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
     const meta = await this.projectStore.get(projectId).catch(() => undefined);
     if (meta === undefined) return this.deny(NO_PROJECT_MESSAGE);
 
+    const refused = thread === undefined ? undefined : this.refuse(context.call.name, thread);
+    if (refused !== undefined && !(refused.exceptNotes && FILE_MUTATION_TOOLS.has(context.call.name))) {
+      return this.deny(refused.message);
+    }
+
     const targets = this.resolveTargets(context, thread);
     const readings = this.readTexts(context, thread, paths);
 
@@ -125,6 +140,7 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
       if (inProject !== undefined) return inProject;
     }
 
+    if (refused !== undefined) return this.deny(refused.message);
     if (thread?.readOnly === true) {
       const denied = await this.authorizeReadOnly(context, writes.length > 0);
       if (denied !== undefined) return denied;
@@ -167,6 +183,26 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
       }
     }
     return undefined;
+  }
+
+  /** Without the right to edit files a thread may still write notes and deliverables of the project. */
+  private refuse(
+    toolName: string,
+    { record, limits }: OwningThread,
+  ): { readonly message: string; readonly exceptNotes: boolean } | undefined {
+    const source = isMcpToolName(toolName) ? 'mcp' : 'builtin';
+    if (!isToolActive({ disallowedTools: record?.disallowedTools }, toolName, source)) {
+      return { message: `This thread may not use the tool ${toolName}.`, exceptNotes: false };
+    }
+    const called = { name: toolName, origin: mcpToolOriginOf(this.toolRegistry.resolve(toolName)) };
+    const byList = refusedByRole({ tools: limits.tools }, called);
+    if (byList !== undefined) return { message: byList, exceptNotes: false };
+    const byAccess = refusedByRole({ access: limits.access }, called);
+    if (byAccess === undefined) return undefined;
+    return {
+      message: limits.access === NO_ACCESS ? `${ROLE_UNREADABLE_MESSAGE} ${byAccess}` : byAccess,
+      exceptNotes: limits.access !== NO_ACCESS,
+    };
   }
 
   private async authorizeProjectFiles(
@@ -354,15 +390,19 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
     for (let depth = 0; agentId !== undefined && depth < MAX_AGENT_DEPTH; depth += 1) {
       if (agentId === MAIN_AGENT_ID) return undefined;
       const record = await this.threads.get(agentId);
-      if (record !== undefined) return { record, readOnly: record.readOnly === true };
+      if (record !== undefined) {
+        const limits = await this.threads.roleLimitsOf(record.id);
+        return { record, readOnly: record.readOnly === true || isReadOnlyAccess(limits.access), limits };
+      }
       let meta: AgentMeta | undefined =
         agentId === this.scopeContext.agentId ? this.scopeContext.meta : undefined;
       if (meta === undefined) {
         agents ??= await this.readAgents();
         meta = agents[agentId];
       }
-      if (meta?.labels?.[PROJECT_THREAD_READ_ONLY_LABEL_KEY] === 'true') return { readOnly: true };
-      if (meta?.labels?.[PROJECT_THREAD_LABEL_KEY] === PROJECT_THREAD_LABEL_VALUE) return { readOnly: false };
+      const limits: RoleLimits = meta?.labels?.[PROJECT_THREAD_ROLE_LABEL_KEY] === undefined ? {} : { access: NO_ACCESS };
+      if (meta?.labels?.[PROJECT_THREAD_READ_ONLY_LABEL_KEY] === 'true') return { readOnly: true, limits };
+      if (meta?.labels?.[PROJECT_THREAD_LABEL_KEY] === PROJECT_THREAD_LABEL_VALUE) return { readOnly: false, limits };
       agentId = subagentParentAgentId(meta);
     }
     return undefined;

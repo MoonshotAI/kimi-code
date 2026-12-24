@@ -27,15 +27,17 @@ vi.mock('../src/composer/Composer.vue', async () => {
   return {
     default: vue.defineComponent({
       name: 'Composer',
-      props: ['placeholderText', 'readOnly', 'workingOverride', 'targetAgentId'],
-      emits: ['submit', 'steer', 'steerQueued', 'interrupt', 'update:readOnly'],
+      props: ['placeholderText', 'permissionOverride', 'readOnlyReason', 'workingOverride', 'targetAgentId'],
+      emits: ['submit', 'steer', 'steerQueued', 'interrupt', 'selectPermission'],
       setup(props, { emit, expose }) {
         const input = vue.ref<HTMLTextAreaElement>();
         expose({ focus: () => input.value?.focus(), anyPopupOpen: false });
         return () => vue.h('div', { class: 'composer-stub' }, [
           vue.h('textarea', { ref: input, placeholder: props.placeholderText }),
           vue.h('button', { class: 'submit', onClick: () => emit('submit', { text: input.value?.value ?? '', attachments: [] }) }),
-          vue.h('button', { class: 'read-only', 'aria-pressed': props.readOnly, onClick: () => emit('update:readOnly', !props.readOnly) }),
+          ...['yolo', 'auto'].map((mode) =>
+            vue.h('button', { class: `mode-${mode}`, 'aria-pressed': props.permissionOverride === mode, onClick: () => emit('selectPermission', mode) })),
+          vue.h('p', { class: 'read-only' }, props.readOnlyReason),
         ]);
       },
     }),
@@ -128,7 +130,7 @@ afterEach(() => {
 describe('thread view', () => {
   it('goes back, expands, and says where the thread works', () => {
     const { host, events } = view(threadOf('tests'));
-    expect(words(host.querySelector('.thread-view-place'))).toBe('kimi/1224-a7f3');
+    expect(words(host.querySelector('.thread-view-place'))).toBe('agent/1224-a7f3');
     byLabel(host, 'Back to threads').click();
     byLabel(host, 'Move to the left').click();
     expect(events).toEqual([['back'], ['expand']]);
@@ -205,18 +207,85 @@ describe('thread view', () => {
 
   it('says that the folder was deleted, that a thread waits, and who stopped it', () => {
     const workspace = { ...threadOf('tests').workspace, link: 'missing' } as AppProjectThread['workspace'];
-    expect(words(view(threadOf('tests', { workspace })).host.querySelector('.thread-notice'))).toContain('Commits are safe on kimi/1224-a7f3.');
+    expect(words(view(threadOf('tests', { workspace })).host.querySelector('.thread-notice'))).toContain('Commits are safe on agent/1224-a7f3.');
     expect(words(view(threadOf('tests', { status: 'queued', waitReason: { kind: 'disk' } })).host.querySelector('.thread-notice'))).toContain('Needs disk space');
     expect(words(view(threadOf('tests', { status: 'stopped', browser: undefined, lastTurn: { outcome: 'stopped', by: 'user', at: '' } })).host.querySelector('.thread-view-line'))).toBe('You stopped this thread');
   });
 
-  it('opens the browser page it uses and lets you change read-only', () => {
+  it('says in the thread when another model went on, at the turn where it happened', async () => {
+    const turns = threadTurns();
+    const first = turns.find((turn) => turn.createdAt !== undefined)!;
+    const { host } = view(threadOf('tests', {
+      browser: undefined,
+      modelSwitches: [{ from: 'kimi-k2.5', to: 'deepseek-v4.1-flash', reason: 'quota', at: first.createdAt! }],
+    }), { turns });
+    const line = host.querySelector<HTMLElement>('[data-kind="model"]')!;
+    expect(words(line)).toBe('Continued with deepseek-v4.1-flash · kimi-k2.5 is out of quota');
+    expect(host.querySelectorAll('[data-kind="model"]')).toHaveLength(1);
+    line.querySelector<HTMLElement>('.act-toggle')!.click();
+    await nextTick();
+    expect(words(line.querySelector('.act-body'))).toBe('This thread stays with deepseek-v4.1-flash, and new threads start with the first model of the role again.');
+  });
+
+  it('says when the model that ran out is back', async () => {
+    const turns = threadTurns();
+    const resetsAt = new Date(new Date().setHours(23, 58, 0, 0)).toISOString();
+    const { host } = view(threadOf('tests', {
+      modelSwitches: [{ from: 'kimi-k2.5', to: 'flash', reason: 'quota', at: turns.at(-1)!.createdAt ?? '2026-12-24T10:00:00.000Z', resetsAt }],
+    }), { turns });
+    const line = host.querySelector<HTMLElement>('[data-kind="model"]')!;
+    line.querySelector<HTMLElement>('.act-toggle')!.click();
+    await nextTick();
+    expect(words(line.querySelector('.act-body'))).toMatch(/^kimi-k2\.5 is back at 23:58\. This thread stays with flash/);
+  });
+
+  it('shows the mode that applies, and sends a choice of its own', () => {
     const update = vi.spyOn(projectsStore(), 'updateThread').mockResolvedValue(threadOf('tests'));
+    const pressed = (host: HTMLElement) => host.querySelector('[class^="mode-"][aria-pressed="true"]')?.className;
+    const choose = (host: HTMLElement, mode: string) => host.querySelector<HTMLElement>(`.mode-${mode}`)!.click();
+
+    const following = view(threadOf('tests', { effectivePermissionMode: 'auto' })).host;
+    expect(pressed(following)).toBe('mode-auto');
+    choose(following, 'auto');
+    expect(update).not.toHaveBeenCalled();
+    choose(following, 'yolo');
+    expect(update).toHaveBeenLastCalledWith(sessionId, 'tests', { permissionMode: 'yolo' });
+
+    const own = view(threadOf('tests', { permissionMode: 'auto', effectivePermissionMode: 'auto' })).host;
+    choose(own, 'auto');
+    expect(update).toHaveBeenLastCalledWith(sessionId, 'tests', { permissionMode: 'auto' });
+  });
+
+  it('says why a thread is read-only, and offers to allow changes when the coordinator decided it', async () => {
+    const update = vi.spyOn(projectsStore(), 'updateThread').mockResolvedValue(threadOf('tests'));
+    const roles = fixture.detail.roles.map((role) =>
+      role.id === 'reviewer' ? { ...role, access: { off: ['edit' as const, 'commands' as const], servers: {}, newServers: true } } : role);
+    const reason = (host: HTMLElement) => words(host.querySelector('.composer-stub .read-only'));
+    const menu = async (host: HTMLElement) => {
+      byLabel(host, 'More').click();
+      await vi.waitFor(() => expect(document.querySelector('.thread-menu')).not.toBeNull());
+      return [...document.querySelectorAll<HTMLElement>('.thread-menu .ui-menu-item')];
+    };
+    const allow = (items: HTMLElement[]) => items.find((item) => words(item) === 'Allow changes');
+
+    expect(reason(view(threadOf('tests', { role: 'implementer', readOnly: undefined })).host)).toBe('');
+
+    const byRole = view(threadOf('tests', { role: 'reviewer', roleName: 'Reviewer', readOnly: true }), { roles }).host;
+    expect(reason(byRole)).toBe('The role Reviewer can’t edit files or run commands.');
+    expect(allow(await menu(byRole))).toBeUndefined();
+    byLabel(byRole, 'More').click();
+    await vi.waitFor(() => expect(document.querySelector('.thread-menu')).toBeNull());
+
+    const byCoordinator = view(threadOf('tests', { role: 'implementer', roleName: 'Implementer', readOnly: true }), { roles }).host;
+    expect(reason(byCoordinator)).toContain('The coordinator made this thread read-only.');
+    allow(await menu(byCoordinator))!.click();
+    expect(update).toHaveBeenCalledWith(sessionId, 'tests', { readOnly: false });
+  });
+
+  it('opens the browser page it uses', () => {
     const { host, events } = view(threadOf('tests'));
     host.querySelector<HTMLElement>('.thread-view-line button')!.click();
     expect(events[0]?.[0]).toBe('openBrowserTab');
-    host.querySelector<HTMLElement>('.read-only')!.click();
-    expect(update).toHaveBeenCalledWith(sessionId, 'tests', { readOnly: true });
   });
 
   it('asks the project chat to show the other side of a message', () => {

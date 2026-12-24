@@ -50,6 +50,7 @@ import {
 import {
   PROJECT_MEMORY_INDEX_FILE,
   PROJECT_META_VERSION,
+  type ProjectActivity,
   type ProjectChangeArea,
   type ProjectChangedEvent,
   type ProjectContentFingerprint,
@@ -419,6 +420,19 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
   async readRole(projectId: string, roleId: string): Promise<ProjectRoleEntry | undefined> {
     await this.requireMeta(projectId);
     return findRole(await this.listRolesUnchecked(this.pathsOf(projectId)), roleId);
+  }
+
+  async requireReadableRole(projectId: string, roleId: string): Promise<ProjectRoleEntry | undefined> {
+    const { rolesDir } = this.pathsOf(projectId);
+    const names = await readdir(rolesDir).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    });
+    const name = names.find((candidate) => candidate.replace(/\.md$/i, '') === roleId && /\.md$/i.test(candidate));
+    if (name === undefined) return undefined;
+    const file = join(rolesDir, name);
+    const [raw, info] = await Promise.all([readFile(file, 'utf8'), stat(file)]);
+    return parseRole(roleId, raw, Math.round(info.mtimeMs));
   }
 
   async writeRole(
@@ -871,6 +885,10 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
 
   async threadCounts(projectId: string): Promise<ProjectThreadCounts> {
     return this.threadsReader.counts((await this.requireMeta(projectId)).coordinatorSessionId);
+  }
+
+  async activity(projectId: string): Promise<ProjectActivity> {
+    return this.threadsReader.activity((await this.requireMeta(projectId)).coordinatorSessionId);
   }
 
   async usageLimitResetsAt(projectId: string): Promise<number | undefined> {

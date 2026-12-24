@@ -67,7 +67,7 @@ afterEach(() => {
 
 async function details(locale: 'en' | 'zh' = 'en', extra: Record<string, unknown> = {}) {
   const mounted = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID, ...extra }, locale);
-  await vi.waitFor(() => expect(mounted.host.querySelector('.dt-section')).not.toBeNull());
+  await vi.waitFor(() => expect(mounted.host.querySelector('.ds')).not.toBeNull());
   return mounted;
 }
 
@@ -99,34 +99,35 @@ function rowOf(host: HTMLElement, name: string): HTMLElement {
 }
 
 const titles = (host: HTMLElement): (string | undefined)[] =>
-  [...host.querySelectorAll('.dt-title')].map((el) => el.textContent?.replaceAll(/\s+/g, ' ').trim());
+  [...host.querySelectorAll('.ds-title')].map((el) => el.textContent?.replaceAll(/\s+/g, ' ').trim());
 
 describe('project details', () => {
   it('shows instructions, files, roles and memory', async () => {
     const { host } = await details();
-    expect(titles(host)).toEqual(['Instructions', 'Associated Files 42', 'Roles', 'Memory']);
+    expect(titles(host)).toEqual(['Instructions', 'Associated Files 27', 'Made by threads 15', 'Roles 4', 'Memory 3']);
     expect(host.textContent).toContain('Use strict TypeScript');
-    expect(rowOf(host, 'Reviewer').textContent).toContain('High');
+    expect(rowOf(host, 'Reviewer').textContent).toContain('kimi-k2.5');
     expect(rowOf(host, 'MEMORY.md')).toBeTruthy();
   });
 
-  it('shows only the MEMORY.md row before the first note', async () => {
+  it('says what the memory is for before the first note', async () => {
     const { host } = await details();
     const store = projectsStore();
     store.detailById = { ...store.detailById, [PROJECT_FIXTURE_ID]: { ...store.detailById[PROJECT_FIXTURE_ID]!, memory: [] } };
-    await vi.waitFor(() => expect(rowOf(host, 'MEMORY.md').textContent).toContain('Empty'));
-    expect(host.textContent).not.toContain('Nothing yet');
+    await vi.waitFor(() => expect(host.querySelector('[data-empty="memory"]')).not.toBeNull());
+    host.querySelector<HTMLElement>('[data-empty="memory"] button')!.click();
+    await vi.waitFor(() => expect(dialog()?.querySelector('.note-name')).toBeTruthy());
   });
 
   it('is fully translated', async () => {
     const { host } = await details('zh');
-    expect(titles(host)).toEqual(['指令', '关联文件 42', '角色', '记忆']);
+    expect(titles(host)).toEqual(['指令', '关联文件 27', '由线程生成 15', '角色 4', '记忆 3']);
     expect(host.innerHTML).not.toContain('projectDetails.');
   });
 
   it('saves edited instructions and returns to reading them', async () => {
     const { host } = await details();
-    button(host, 'Edit').click();
+    button(host, 'Edit instructions').click();
     await vi.waitFor(() => expect(document.activeElement?.tagName).toBe('TEXTAREA'));
     type(host.querySelector('textarea')!, 'Write short sentences.');
     button(host, 'Save').click();
@@ -139,7 +140,7 @@ describe('project details', () => {
     scripted.updateProjectInstructions = () => Promise.reject(new Error('disk full'));
     const push = vi.spyOn(warningsStore(), 'pushWarning');
     const { host } = await details();
-    button(host, 'Edit').click();
+    button(host, 'Edit instructions').click();
     await nextTick();
     type(host.querySelector('textarea')!, 'New text');
     button(host, 'Save').click();
@@ -151,7 +152,7 @@ describe('project details', () => {
   it('shows both versions of instructions that were changed elsewhere, and saves the chosen one', async () => {
     const { host } = await details();
     const stored = async () => (await api.getProject(PROJECT_FIXTURE_ID)).instructions;
-    button(host, 'Edit').click();
+    button(host, 'Edit instructions').click();
     await nextTick();
     type(host.querySelector('textarea')!, 'mine');
     await api.updateProjectInstructions(PROJECT_FIXTURE_ID, 'theirs');
@@ -174,7 +175,7 @@ describe('project details', () => {
 
   it('opens unsaved instructions again when the pane comes back, and forgets them on Cancel', async () => {
     let { host } = await details();
-    button(host, 'Edit').click();
+    button(host, 'Edit instructions').click();
     await nextTick();
     type(host.querySelector('textarea')!, 'half a page');
     await nextTick();
@@ -336,7 +337,7 @@ describe('project details', () => {
     await vi.waitFor(() => expect(host.textContent).toContain('Couldn’t load this project.'));
     load.mockResolvedValue(emptyProjectFixture({ id: PROJECT_FIXTURE_ID }).detail);
     button(host, 'Try again').click();
-    await vi.waitFor(() => expect(host.textContent).toContain('Drop files or folders here.'));
+    await vi.waitFor(() => expect(host.textContent).toContain('Files here are shared with every thread.'));
   });
 });
 

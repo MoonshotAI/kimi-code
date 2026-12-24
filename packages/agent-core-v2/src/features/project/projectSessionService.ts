@@ -338,12 +338,12 @@ export function buildCoordinatorOpeningMessage(
   const folder = meta.workspacePath ? basename(meta.workspacePath) || meta.workspacePath : undefined;
   const paragraphs = chinese
     ? [
-        `欢迎来到 **${meta.name}**。我是这个项目的协调者${folder === undefined ? '' : `，在 \`${folder}\` 里工作`}。`,
-        '告诉我你想完成什么。我会把工作拆成多个并行的线程。线程会在旁边打开，你也可以在这里输入 @ 和线程名称直接给它发消息。你添加的文件和指令会共享给所有线程。',
+        `欢迎来到 **${meta.name}**。我是这个 Tower 项目的协调者${folder === undefined ? '' : `，在 \`${folder}\` 里工作`}。`,
+        '告诉我你想做什么，我会拆成多个并行的线程。线程会在旁边打开，你也可以在这里输入 @ 和线程名称，给它发消息。你添加的文件和指令会共享给所有线程。',
         '先从哪里开始？',
       ]
     : [
-        `Welcome to **${meta.name}**. I'm the coordinator of this project${folder === undefined ? '' : `, and I work in \`${folder}\``}.`,
+        `Welcome to **${meta.name}**. I'm the coordinator of this Tower Project${folder === undefined ? '' : `, and I work in \`${folder}\``}.`,
         "Tell me what you want done. I'll split the work into threads that run in parallel. They open at the side, and you can write to one from here by typing @ and its name. Files and instructions you add are shared with every thread.",
         'What should we work on first?',
       ];

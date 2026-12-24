@@ -15,7 +15,11 @@ const menuOpen = ref(false);
 const meta = computed(() => metaOf(props.item, (key, named, plural) => t(key, named, plural)));
 const day = computed(() => formatDay(props.item.at, locale.value, t('projectDetails.files.today')));
 const where = computed(() => props.item.parents?.join(' / ') ?? '');
-const label = computed(() => [props.item.name, where.value, meta.value].filter((part) => part !== '').join(', '));
+const maker = computed(() => props.item.maker?.title ?? '');
+const label = computed(() =>
+  [props.item.name, where.value, meta.value, maker.value && t('projectDetails.files.madeBy', { thread: maker.value })]
+    .filter((part) => part !== '')
+    .join(', '));
 
 const pieces = computed(() => {
   const query = props.query?.trim().toLowerCase() ?? '';
@@ -32,6 +36,7 @@ const pieces = computed(() => {
       <span v-if="pieces" class="dt-name">{{ pieces[0] }}<mark>{{ pieces[1] }}</mark>{{ pieces[2] }}<small v-if="where">{{ where }}</small></span>
       <MiddleName v-else :name="item.name" />
     </button>
+    <span v-if="maker" class="dt-meta file-maker" :title="maker">{{ maker }}</span>
     <span class="dt-meta file-size">{{ meta }}</span>
     <button v-if="item.missing && item.top && !item.made" type="button" class="dt-more" @click="emit('locate')">
       {{ t('projectDetails.files.locate') }}
@@ -53,6 +58,7 @@ const pieces = computed(() => {
 <style scoped>
 .file-row small { margin-left: 8px; font-size: var(--text-xs); color: var(--color-text-muted); }
 .file-row mark { background: none; color: inherit; font-weight: var(--weight-section-label); }
+.file-maker { flex: 0 0 32%; overflow: hidden; text-overflow: ellipsis; }
 .is-full .file-size { min-width: 56px; text-align: right; }
 .is-full .file-day { min-width: 48px; text-align: right; }
 .is-full:is(:hover, :focus-within, .is-active) .file-day { display: none; }

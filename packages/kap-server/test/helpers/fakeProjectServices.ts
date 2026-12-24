@@ -13,6 +13,7 @@ import {
   type CreateProjectInput,
   type CreateProjectThreadInput,
   type KimiProjectMeta,
+  type ProjectActivity,
   type PendingProjectMessage,
   type ProjectFileEntry,
   type ProjectFolderEntry,
@@ -41,7 +42,7 @@ export function projectFile(patch: Partial<ProjectFileEntry> & Pick<ProjectFileE
 }
 
 export function projectRole(patch: Partial<ProjectRoleEntry> & Pick<ProjectRoleEntry, 'id'>): ProjectRoleEntry {
-  return { name: patch.id, file: `${patch.id}.md`, description: '', prompt: 'Work.', raw: 'Work.', updatedAt: AT, ...patch };
+  return { name: patch.id, file: `${patch.id}.md`, description: '', models: [], prompt: 'Work.', raw: 'Work.', updatedAt: AT, ...patch };
 }
 
 export function projectThread(patch: Partial<ProjectThreadRecord> & Pick<ProjectThreadRecord, 'id'>): ProjectThreadRecord {
@@ -166,6 +167,10 @@ export class FakeProjectStore {
     return this.counts;
   }
 
+  async activity(_projectId: string): Promise<ProjectActivity> {
+    return { counts: this.counts, recentFinishes: [] };
+  }
+
   async usage(_projectId: string): Promise<ProjectUsage> {
     return this.usageReport!;
   }
@@ -203,6 +208,10 @@ export class FakeSessionThreads {
 
   async get(threadId: string): Promise<ProjectThreadRecord | undefined> {
     return this.records.find((record) => record.id === threadId);
+  }
+
+  permissionModeOf(threadId: string): 'yolo' | 'auto' {
+    return this.records.find((record) => record.id === threadId)?.permissionMode ?? 'yolo';
   }
 
   async create(input: CreateProjectThreadInput): Promise<ProjectThreadRecord> {
@@ -275,6 +284,7 @@ export function useFakeProjectStore(server: RunningServer): FakeProjectStore {
     'resolveFilePath',
     'revokeAuthorizedPath',
     'threadCounts',
+    'activity',
     'usage',
   ]);
 }
@@ -293,6 +303,7 @@ export function useFakeSessionThreads(server: RunningServer, sessionId: string):
   return replaceMethods(session.accessor.get(ISessionThreadsService), new FakeSessionThreads(), [
     'list',
     'get',
+    'permissionModeOf',
     'create',
     'configure',
     'stop',

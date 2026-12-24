@@ -19,6 +19,7 @@ import { IAgentPermissionRulesService } from '#/agent/permissionRules/permission
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IBashParserService } from '#/app/bashParser/bashParser';
 import { BashParserService } from '#/app/bashParser/bashParserService';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -34,11 +35,19 @@ import { ISessionProjectService } from '#/features/project/projectSession';
 import { IProjectStoreService } from '#/features/project/projectStore';
 import { ProjectStoreService } from '#/features/project/projectStoreService';
 import {
+  PROJECT_THREAD_LABEL_KEY,
+  PROJECT_THREAD_LABEL_VALUE,
   PROJECT_THREAD_READ_ONLY_LABEL_KEY,
+  PROJECT_THREAD_ROLE_LABEL_KEY,
   type ProjectDirectoryPaths,
   type ProjectThreadRecord,
+  type ProjectRoleAccess,
+  type ProjectToolGroup,
+  type RoleLimits,
 } from '#/features/project/projectTypes';
 import { ISessionThreadsService } from '#/features/project/sessionThreads';
+import { NO_ACCESS, PROJECT_TOOL_GROUPS } from '#/features/project/roleFields';
+import { qualifyMcpToolName, rememberMcpToolServer } from '#/mcpCore/tool-naming';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
@@ -65,6 +74,8 @@ const READ_ONLY_GRANDCHILD = 'grandchild-of-read-only';
 const WORKTREE_CHILD = 'child-of-worktree';
 const PLAIN_CHILD = 'child-of-main';
 const LABEL_ONLY = 'thread-known-by-label-only';
+const ROLE_LABEL_ONLY = 'thread-with-role-known-by-label-only';
+const WORKTREE_OWNER = IN_WORKTREE;
 
 describe('project permissions through the real policy chain', () => {
   let root: string;
@@ -74,6 +85,8 @@ describe('project permissions through the real policy chain', () => {
   let paths: ProjectDirectoryPaths;
   let store: ProjectStoreService;
   let threads: Map<string, ProjectThreadRecord>;
+  let limits: Map<string, RoleLimits>;
+  let mcpTools: Map<string, object>;
   let disposables: DisposableStore;
 
   beforeEach(async () => {
@@ -107,6 +120,8 @@ describe('project permissions through the real policy chain', () => {
         },
       }),
     ]);
+    limits = new Map();
+    mcpTools = new Map();
     disposables = new DisposableStore();
   });
 
@@ -132,6 +147,11 @@ describe('project permissions through the real policy chain', () => {
       type: 'independent',
       parentAgentId: null,
       labels: { [PROJECT_THREAD_READ_ONLY_LABEL_KEY]: 'true' },
+    },
+    [ROLE_LABEL_ONLY]: {
+      type: 'independent',
+      parentAgentId: null,
+      labels: { [PROJECT_THREAD_LABEL_KEY]: PROJECT_THREAD_LABEL_VALUE, [PROJECT_THREAD_ROLE_LABEL_KEY]: 'writer' },
     },
     [PLAIN_CHILD]: { type: 'sub', parentAgentId: 'main' },
     [READ_ONLY_CHILD]: { type: 'sub', labels: subagentLabels(READ_ONLY) },
@@ -230,6 +250,10 @@ describe('project permissions through the real policy chain', () => {
         });
         reg.definePartialInstance(ISessionThreadsService, {
           get: async (id) => threads.get(id),
+          roleLimitsOf: async (id) => limits.get(id) ?? {},
+        });
+        reg.definePartialInstance(IAgentToolRegistryService, {
+          resolve: ((name: string) => mcpTools.get(name)) as IAgentToolRegistryService['resolve'],
         });
         reg.definePartialInstance(ISessionStateService, {
           has: ((key: unknown) => key === sessionMetadataDataKey) as ISessionStateService['has'],
@@ -345,6 +369,106 @@ describe('project permissions through the real policy chain', () => {
       expect(await decide(file('Write', join(paths.memoryDir, 'note.md')))).toBe('allowed');
       expect(await decide(file('Edit', join(paths.outputsDir, 'report.md')))).toBe('allowed');
     });
+  });
+
+  describe.each([
+    ['the thread', WORKTREE_OWNER],
+    ['its helper', WORKTREE_CHILD],
+  ])('what the role allows: %s', (_label, agentId) => {
+    const allow = (access: Partial<ProjectRoleAccess>): void => {
+      limits.set(WORKTREE_OWNER, { access: { off: [], servers: {}, newServers: true, ...access } });
+    };
+    const mcp = (server: string, tool?: string): PermissionPolicyContext => {
+      const name = qualifyMcpToolName(server, tool ?? 'authenticate');
+      const registered = {};
+      rememberMcpToolServer(registered, server, tool);
+      mcpTools.set(name, registered);
+      return call(name, {});
+    };
+    const calls = (): Readonly<Record<ProjectToolGroup, readonly PermissionPolicyContext[]>> => ({
+      read: (['Read', 'Glob', 'Grep', 'ReadMediaFile'] as const).map((tool) => file(tool, join(worktree, 'a.ts'))),
+      edit: [file('Write', join(worktree, 'a.ts')), file('Edit', join(worktree, 'a.ts'))],
+      commands: [bash('pnpm test')],
+      browser: [call('mcp__desktop_browser__run', { operation: 'tab.list' })],
+      web: [call('WebSearch', { query: 'x' }), call('FetchURL', { url: 'https://example.com' })],
+      helpers: [call('Agent', { prompt: 'x' })],
+    });
+
+    it.each(PROJECT_TOOL_GROUPS.map((group) => [group] as const))('without "%s" only that is refused', async (off) => {
+      allow({ off: [off] });
+      const decide = chainOf(agentId);
+      for (const [group, contexts] of Object.entries(calls())) {
+        for (const context of contexts) {
+          const answer = await decide(context);
+          expect(answer, context.toolCall.name).toMatch(group === off ? /role/ : /^allowed$/);
+        }
+      }
+      expect(await decide(mcp('linear', 'list'))).toBe('allowed');
+      expect(await decide(call('SendMessage', { to: 'coordinator' }))).toBe('allowed');
+    });
+
+    it('without editing it still writes notes and deliverables, but not the settings of the project', async () => {
+      allow({ off: ['edit'] });
+      const decide = chainOf(agentId);
+      expect(await decide(file('Write', join(paths.outputsDir, 'report.md')))).toBe('allowed');
+      expect(await decide(file('Edit', join(paths.memoryDir, 'note.md')))).toBe('allowed');
+      expect(await decide(file('Write', paths.instructionsFile))).not.toBe('allowed');
+      expect(await decide(file('Write', join(homeDir, 'approvals', 'x')))).toContain('approvals');
+    });
+
+    it('without editing and commands it is read-only: notes yes, commands and changing MCP tools no', async () => {
+      allow({ off: ['edit', 'commands'] });
+      const decide = chainOf(agentId);
+      expect(await decide(file('Write', join(paths.outputsDir, 'report.md')))).toBe('allowed');
+      expect(await decide(file('Read', join(worktree, 'a.ts')))).toBe('allowed');
+      expect(await decide(bash('ls'))).toContain('run commands');
+      expect(await decide(mcp('linear', 'create'))).toContain('read-only');
+      expect(await decide({ ...mcp('linear', 'list'), execution: { approvalRule: 'x', readOnlyHint: true } } as never)).toBe('allowed');
+    });
+
+    it('decides about MCP servers by their exact names, also for tools whose names look alike', async () => {
+      allow({ servers: { linear: ['list_issues'], 'my server': 'none', figma: 'all' }, newServers: false });
+      const decide = chainOf(agentId);
+      expect(await decide(mcp('linear', 'list_issues'))).toBe('allowed');
+      expect(await decide(mcp('linear', 'list.issues'))).toContain('"linear"');
+      expect(await decide(mcp('linear', 'List_issues'))).toContain('"linear"');
+      expect(await decide(mcp('linear'))).toContain('"linear"');
+      expect(await decide(mcp('Linear', 'list_issues'))).toContain('"Linear"');
+      expect(await decide(mcp('my server', 'x'))).toContain('"my server"');
+      expect(await decide(mcp('my_server', 'x'))).toContain('"my_server"');
+      expect(await decide(mcp('figma', 'anything'))).toBe('allowed');
+      expect(await decide(call('mcp__figma__not_registered', {}))).toContain('mcp__figma__not_registered');
+      expect(await decide(call('mcp__desktop_browser__run', { operation: 'tab.list' }))).toBe('allowed');
+      allow({ servers: { linear: 'none' }, newServers: true });
+      expect(await decide(mcp('brand-new', 'x'))).toBe('allowed');
+      expect(await decide(mcp('linear', 'list_issues'))).toContain('"linear"');
+      expect(await decide(mcp('constructor', 'x'))).toBe('allowed');
+    });
+
+    it('may do nothing that a role could forbid when the role cannot be read', async () => {
+      limits.set(WORKTREE_OWNER, { access: NO_ACCESS });
+      const decide = chainOf(agentId);
+      for (const context of [...Object.values(calls()).flat(), mcp('linear', 'list'), file('Write', join(paths.outputsDir, 'a.md'))]) {
+        expect(await decide(context), context.toolCall.name).toContain('cannot be read');
+      }
+      expect(await decide(call('SendMessage', { to: 'coordinator' }))).toBe('allowed');
+    });
+
+    it('applies the lists of allowed and disallowed tools in addition', async () => {
+      limits.set(WORKTREE_OWNER, { access: { off: ['read'], servers: {}, newServers: true }, tools: ['Read', 'Bash', 'mcp__linear__*'] });
+      const { workspace } = threads.get(WORKTREE_OWNER)!;
+      threads.set(...thread(WORKTREE_OWNER, { workspace, disallowedTools: ['Bash'] }));
+      const decide = chainOf(agentId);
+      expect(await decide(bash('ls'))).toContain('may not use the tool Bash');
+      expect(await decide(file('Read', join(worktree, 'a.ts')))).toContain('read files');
+      expect(await decide(file('Write', join(worktree, 'a.ts')))).toContain('does not allow the tool Write');
+      expect(await decide(mcp('linear', 'x'))).toBe('allowed');
+      expect(await decide(mcp('figma', 'x'))).toContain('does not allow the tool');
+    });
+  });
+
+  it('gives an agent whose thread is gone nothing that its role could forbid', async () => {
+    expect(await chainOf(ROLE_LABEL_ONLY)(file('Read', join(mainFolder, 'app.ts')))).toContain('cannot be read');
   });
 
   it('follows a change of read-only on a live thread at the next call, both ways', async () => {

@@ -14,6 +14,7 @@ import {
   type ProjectThreadRecord,
   type ThreadUsage as CoreThreadUsage,
 } from '@moonshot-ai/agent-core-v2';
+import { fakeMcpServer } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
@@ -126,6 +127,7 @@ describe('project routes', () => {
         ['PUT', '/roles/new', { name: 'x' }],
         ['PUT', '/roles/reviewer', { name: 'x' }],
         ['DELETE', '/roles/reviewer'],
+        ['GET', '/tools'],
         ['POST', '/files', { kind: 'text', content: 'x' }],
         ['GET', '/files:search?q=a'],
         ['PATCH', '/files/f', { name: 'x' }],
@@ -197,12 +199,37 @@ describe('project routes', () => {
     it('still lists projects when the threads of one cannot be counted', async () => {
       const store = useFakeProjectStore(server);
       store.metas = [projectMeta({ id: 'broken' }), projectMeta({ id: 'fine' })];
-      store.threadCounts = (id) => (id === 'broken' ? Promise.reject(new Error('unreadable')) : Promise.resolve(NO_COUNTS));
+      store.activity = (id) =>
+        id === 'broken' ? Promise.reject(new Error('unreadable')) : Promise.resolve({ counts: NO_COUNTS, recentFinishes: [] });
       const listed = await call<{ projects: { id: string; thread_counts?: unknown }[] }>('GET', '/projects');
       expect(listed.data.projects.map(({ id, thread_counts }) => [id, thread_counts !== undefined])).toEqual([
         ['broken', false],
         ['fine', true],
       ]);
+    });
+
+    it('tells when something last happened, what finished and whether the folder is gone, without opening the chat', async () => {
+      const store = useFakeProjectStore(server);
+      store.metas = [
+        projectMeta({ id: 'busy', workspacePath: folder }),
+        projectMeta({ id: 'quiet', workspacePath: join(folder, 'gone') }),
+      ];
+      store.activity = async (id) => ({
+        counts: NO_COUNTS,
+        ...(id === 'busy' ? { lastActivityAt: AT + 5_000 } : {}),
+        recentFinishes: id === 'busy' ? [{ threadId: 't1', at: AT + 4_000 }] : [],
+      });
+      const { projects } = (await call<{ projects: Record<string, unknown>[] }>('GET', '/projects')).data;
+      expect(projects[0]).toMatchObject({
+        last_activity_at: new Date(AT + 5_000).toISOString(),
+        recent_finishes: [{ thread_id: 't1', at: new Date(AT + 4_000).toISOString() }],
+      });
+      expect(projects[0]).not.toHaveProperty('folder_missing');
+      expect(projects[1]).toMatchObject({
+        last_activity_at: projects[1]!['updated_at'],
+        folder_missing: true,
+        recent_finishes: [],
+      });
     });
 
     it('returns every field of a project', async () => {
@@ -432,14 +459,35 @@ describe('project routes', () => {
       store.metas = [projectMeta({ id: 'p' })];
       const body = {
         name: 'N', icon: 'eye', color: 'blue', description: '', when_to_use: '', tools: ['Read'],
-        disallowed_tools: ['Bash'], model: '', thinking: '', prompt: '', raw: 'R',
+        disallowed_tools: ['Bash'], models: [{ model: 'planner', from: 'low', to: 'high' }], model: '', thinking: '',
+        access: { off: ['edit'], servers: { my_server: ['read_it'], other: 'none' }, new_servers: true }, prompt: '', raw: 'R',
       };
       expect(Object.keys(body).toSorted()).toEqual(Object.keys(putProjectRoleRequestSchema.shape).toSorted());
       expect((await call('PUT', '/projects/p/roles/new', body)).code).toBe(0);
       expect(store.roleWrites.at(-1)?.input).toEqual({
         name: 'N', icon: 'eye', color: 'blue', description: '', whenToUse: '', tools: ['Read'],
-        disallowedTools: ['Bash'], model: '', thinking: '', prompt: '', raw: 'R',
+        disallowedTools: ['Bash'], models: [{ model: 'planner', from: 'low', to: 'high' }], model: '', thinking: '',
+        access: { off: ['edit'], servers: { my_server: ['read_it'], other: 'none' }, newServers: true }, prompt: '', raw: 'R',
       });
+      expect((await call('PUT', '/projects/p/roles/new', { access: null })).code).toBe(0);
+      expect(store.roleWrites.at(-1)?.input.access).toBeNull();
+    });
+
+    it('stores a list of models and what the role may use, and reads both back', async () => {
+      const { data } = await call<{ id: string }>('POST', '/projects', { name: 'Lists', workspace_path: folder });
+      const role = `/projects/${data.id}/roles/writer`;
+      const models = [{ model: 'planner', from: 'low', to: 'high' }, { model: 'x' }];
+      const access = { off: ['commands', 'web'], servers: { my_server: ['read_it'] }, new_servers: false };
+      expect((await call('PUT', role, { models, access })).data).toMatchObject({
+        role: { models, model: 'planner', thinking: 'high', access },
+        changes: [
+          { field: 'models', after: 'planner · low–high\nx' },
+          { field: 'tools', after: 'off: commands, web\nmy_server: read_it\nnew servers: none' },
+        ],
+      });
+      expect((await call('GET', role)).data).toMatchObject({ models, access });
+      expect((await call('PUT', role, { model: 'x' })).data).toMatchObject({ role: { models: [{ model: 'x', from: 'high', to: 'high' }] } });
+      expect((await call<{ role: object }>('PUT', role, { access: null, models: [] })).data.role).not.toHaveProperty('access');
     });
 
     it.each([
@@ -456,6 +504,36 @@ describe('project routes', () => {
       expect(saved.code, saved.msg).toBe(0);
       expect(saved.data.changes).toMatchObject([{ field, before: value }]);
       expect(await read()).toBe(cleared);
+    });
+
+    it('lists the configured MCP servers while the chat is closed', async () => {
+      writeFileSync(
+        join(home, 'mcp.json'),
+        JSON.stringify({ mcpServers: { my_server: { command: 'none' }, off: { command: 'none', enabled: false } } }),
+      );
+      onTestFinished(() => rmSync(join(home, 'mcp.json')));
+      const { data } = await call<{ id: string }>('POST', '/projects', { name: 'Tools', workspace_path: folder });
+      expect((await call('GET', `/projects/${data.id}/tools`)).data).toEqual({
+        servers: [{ name: 'my_server', status: 'disconnected', tools: [] }],
+      });
+    });
+
+    it('lists the servers and tools of the open chat', async () => {
+      const tools = [{ name: 'read_it', description: 'Reads it' }, { name: 'dropIt', description: 'Drops it' }];
+      writeFileSync(
+        join(home, 'mcp.json'),
+        JSON.stringify({ mcpServers: { my_server: fakeMcpServer('my_server', { tools }), dead: { command: join(folder, 'no-such-program') } } }),
+      );
+      onTestFinished(() => rmSync(join(home, 'mcp.json')));
+      const other = realpathSync(mkdtempSync(join(tmpdir(), 'kimi-kap-project-tools-')));
+      onTestFinished(() => rmSync(other, { recursive: true, force: true }));
+      const { data } = await call<{ id: string }>('POST', '/projects', { name: 'Tools', workspace_path: other });
+      expect((await call('POST', `/projects/${data.id}/sessions`, {})).code).toBe(0);
+      await vi.waitFor(async () => {
+        expect((await call('GET', `/projects/${data.id}/tools`)).data).toEqual({
+          servers: [{ name: 'dead', status: 'failed', tools: [] }, { name: 'my_server', status: 'connected', tools }],
+        });
+      }, { timeout: 10_000, interval: 100 });
     });
 
     it('answers 40427 for an unknown role and changes nothing', async () => {
@@ -682,6 +760,8 @@ describe('project routes', () => {
       turnProgress: [{ content: 'one', status: 'completed' }],
       wrapUp: { recap: 'done', ask: 'ok?', updatedAt: AT },
       model: 'x', thinking: 'low',
+      modelSwitches: [{ from: 'w', to: 'x', reason: 'quota', at: AT, resetsAt: AT }],
+      permissionMode: 'auto',
       workspace: { kind: 'worktree', worktreeId: 'wt-1', path: '/w', branch: 'kimi/a', baseRef: 'main', baseCommit: 'abc', link: 'attached' },
       readOnlyViolation: { files: ['a.ts'], at: AT },
       usage: USAGE,
@@ -751,13 +831,13 @@ describe('project routes', () => {
       const threads = useFakeSessionThreads(server, sessionId);
       threads.records = [projectThread({ id: 't' })];
       const body = {
-        title: 'T', model: 'x', thinking: 'low', role: 'writer', role_prompt: '', read_only: false, disallowed_tools: [], status: 'done', status_note: null,
+        title: 'T', model: 'x', thinking: 'low', role: 'writer', role_prompt: '', read_only: false, disallowed_tools: [], status: 'done', status_note: null, permission_mode: null,
         action: 'stop', mark_done: true, reason: 'Enough', browser: { browser_id: 'b', control: 'thread' },
       };
       expect(Object.keys(body).toSorted()).toEqual(Object.keys(updateSessionThreadRequestSchema.shape).toSorted());
       expect((await call('PATCH', `/sessions/${sessionId}/threads/t`, body)).code).toBe(0);
       expect(threads.calls).toEqual([
-        { method: 'configure', args: ['t', { title: 'T', model: 'x', thinking: 'low', role: 'writer', rolePrompt: '', readOnly: false, disallowedTools: [], status: 'done', statusNote: null }] },
+        { method: 'configure', args: ['t', { title: 'T', model: 'x', thinking: 'low', role: 'writer', rolePrompt: '', readOnly: false, disallowedTools: [], status: 'done', statusNote: null, permissionMode: null }] },
         { method: 'setBrowserState', args: ['t', { browserId: 'b', url: undefined, activity: undefined, control: 'thread' }] },
         { method: 'stop', args: ['t', { reason: 'Enough', markDone: true, by: 'user' }] },
       ]);

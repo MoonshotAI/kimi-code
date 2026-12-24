@@ -2320,6 +2320,7 @@ export interface KimiWebApi {
   deleteProjectMemory(projectId: string, file: string): Promise<{ deleted: true; file: string }>;
   putProjectRole(projectId: string, roleId: string, input: PutProjectRoleInput): Promise<PutProjectRoleResult>;
   deleteProjectRole(projectId: string, role: string): Promise<{ deleted: true; role: string }>;
+  projectTools(projectId: string, options?: ReadRequestOptions): Promise<AppProjectToolServer[]>;
   addProjectFile(projectId: string, input: AddProjectFileInput): Promise<AppProjectFile>;
   checkProjectFileAccess(projectId: string, path: string): Promise<CheckProjectPathAccessResult>;
   grantProjectFileAccess(projectId: string, path: string): Promise<AppProjectSummary>;
@@ -2716,6 +2717,7 @@ export interface AppProjectOutput {
   path: string;
   size: number;
   mimeType?: string;
+  threadId?: string;
   updatedAt: string;
 }
 
@@ -2734,6 +2736,26 @@ export interface AppProjectMemoryDetail {
   updatedAt: string;
 }
 
+export interface AppProjectRoleModel {
+  model: string;
+  from?: string;
+  to?: string;
+}
+
+export type AppProjectToolGroup = 'read' | 'edit' | 'commands' | 'browser' | 'web' | 'helpers';
+
+export interface AppProjectRoleAccess {
+  off: AppProjectToolGroup[];
+  servers: Record<string, 'all' | 'none' | string[]>;
+  newServers: boolean;
+}
+
+export interface AppProjectToolServer {
+  name: string;
+  status: 'connected' | 'disconnected' | 'needs_auth' | 'failed';
+  tools: { name: string; description?: string }[];
+}
+
 export interface AppProjectRole {
   id: string;
   name: string;
@@ -2744,15 +2766,17 @@ export interface AppProjectRole {
   color?: AppProjectColor;
   tools?: string[];
   disallowedTools?: string[];
+  models: AppProjectRoleModel[];
   model?: string;
   thinking?: string;
+  access?: AppProjectRoleAccess;
   prompt: string;
   raw: string;
   updatedAt: string;
 }
 
 export interface AppRoleFieldChange {
-  field: 'name' | 'whenToUse' | 'model' | 'thinking' | 'prompt' | 'icon' | 'color';
+  field: 'name' | 'whenToUse' | 'models' | 'tools' | 'model' | 'thinking' | 'prompt' | 'icon' | 'color';
   before?: string;
   after?: string;
 }
@@ -2802,6 +2826,9 @@ export interface AppProjectSummary {
   worktree?: AppProjectWorktreeSettings;
   archivedAt?: string;
   threadCounts?: AppProjectThreadCounts;
+  lastActivityAt: string;
+  folderMissing?: boolean;
+  recentFinishes: { threadId: string; at: string }[];
   files: AppProjectFile[];
   createdAt: string;
   updatedAt: string;
@@ -2870,8 +2897,10 @@ export interface PutProjectRoleInput {
   whenToUse?: string;
   tools?: string[];
   disallowedTools?: string[];
+  models?: AppProjectRoleModel[];
   model?: string;
   thinking?: string;
+  access?: AppProjectRoleAccess | null;
   prompt?: string;
   raw?: string;
 }
@@ -3034,6 +3063,16 @@ export interface AppThreadWrapUp {
   updatedAt: string;
 }
 
+export interface AppThreadModelSwitch {
+  from: string;
+  to: string;
+  reason: 'quota' | 'unavailable' | 'failed';
+  at: string;
+  resetsAt?: string;
+}
+
+export type AppThreadPermissionMode = 'yolo' | 'auto';
+
 export interface AppProjectThread {
   id: string;
   title: string;
@@ -3052,6 +3091,9 @@ export interface AppProjectThread {
   wrapUp?: AppThreadWrapUp;
   model?: string;
   thinking?: string;
+  modelSwitches?: AppThreadModelSwitch[];
+  permissionMode?: AppThreadPermissionMode;
+  effectivePermissionMode: AppThreadPermissionMode;
   workspace?: AppThreadWorkspace;
   readOnlyViolation?: AppThreadReadOnlyViolation;
   usage?: AppThreadUsage;
@@ -3129,6 +3171,7 @@ export interface UpdateProjectThreadInput {
   disallowedTools?: string[];
   status?: AppProjectThreadStatus;
   statusNote?: string | null;
+  permissionMode?: AppThreadPermissionMode | null;
   action?: 'stop' | 'retry';
   markDone?: boolean;
   reason?: string;

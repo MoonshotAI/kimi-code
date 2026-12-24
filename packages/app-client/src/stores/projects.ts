@@ -34,6 +34,7 @@ import {
   type DeleteSessionThreadResult,
   type ProjectSessionActionResult,
   type PromptSubmission,
+  type AppProjectToolServer,
   type PutProjectRoleInput,
   type PutProjectRoleResult,
   type SessionThreadsSnapshot,
@@ -69,7 +70,9 @@ export interface SidebarProject {
   icon?: AppProjectIconId;
   color?: AppProjectColor;
   waiting: number;
-  interrupted: number;
+  recentFinishes: AppProjectSummary['recentFinishes'];
+  createdAt: string;
+  lastActivityAt: string;
   archived: boolean;
   coordinatorSessionId?: string;
 }
@@ -143,7 +146,9 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
       icon: project.icon,
       color: project.color,
       waiting: project.threadCounts?.waitingOnYou ?? 0,
-      interrupted: project.threadCounts?.interrupted ?? 0,
+      recentFinishes: project.recentFinishes,
+      createdAt: project.createdAt,
+      lastActivityAt: project.lastActivityAt,
       archived: project.archivedAt !== undefined,
       coordinatorSessionId: project.coordinatorSessionId,
     })),
@@ -305,6 +310,10 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
   async function deleteRole(projectId: string, role: string): Promise<void> {
     await getClientApi().deleteProjectRole(projectId, role);
     patchDetail(projectId, ({ roles }) => ({ roles: roles.filter((item) => item.id !== role) }));
+  }
+
+  async function projectTools(projectId: string): Promise<AppProjectToolServer[]> {
+    return getClientApi().projectTools(projectId);
   }
 
   async function addFile(projectId: string, input: AddProjectFileInput): Promise<AppProjectFile> {
@@ -984,6 +993,7 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     deleteMemory,
     putRole,
     deleteRole,
+    projectTools,
     addFile,
     checkFileAccess,
     grantFileAccess,

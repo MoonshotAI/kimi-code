@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { projectsStore, warningsStore } from '@moonshot-ai/app-client/stores';
-import { resetProjectPanes, useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { projectPaneState, resetProjectPanes, useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import {
   atlasProjectFixture,
   createFakeKimiWebApi,
@@ -12,6 +12,7 @@ import {
   projectFileFixture,
 } from '@moonshot-ai/app-client/testing';
 import { DaemonApiError, type AppProjectFile, type KimiWebApi } from '@moonshot-ai/app-core/api';
+import { reloadDetailsViews, useDetailsView } from '../src/projects/detailsView';
 import { formatDay, formatSize, itemOfEntry, itemOfFile, metaOf, previewKind } from '../src/projects/fileItems';
 import { previewLines } from '../src/projects/filePreviews';
 import { shortenMiddle } from '../src/projects/middleName';
@@ -27,6 +28,7 @@ beforeEach(() => {
   api = createFakeKimiWebApi(scripted, { projects: true });
   initClientApi(api);
   localStorage.clear();
+  reloadDetailsViews();
   vi.stubGlobal('fetch', async () => new Response('# Title\n\nFirst line.'));
 });
 
@@ -63,6 +65,12 @@ function button(scope: ParentNode, name: string): HTMLButtonElement {
 }
 
 const files = (host: HTMLElement): HTMLElement => host.querySelector<HTMLElement>('.files')!;
+const made = (host: HTMLElement): HTMLElement => host.querySelector<HTMLElement>('.files.is-made')!;
+async function showAll(host: HTMLElement): Promise<HTMLElement> {
+  button(host, `Show all ${atlasProjectFixture().detail.files.length}`).click();
+  await nextTick();
+  return host;
+}
 const names = (host: HTMLElement): string[] =>
   [...files(host).querySelectorAll('.file-row, .file-tile')].map((el) => el.getAttribute('title') ?? '');
 const item = (host: HTMLElement, name: string): HTMLElement => {
@@ -86,37 +94,82 @@ async function search(host: HTMLElement, text: string): Promise<void> {
 }
 
 describe('Associated Files in Details', () => {
-  it('shows five of each kind, folders first, and then everything', async () => {
+  it('shows one row of tiles for what you added and one for what threads made, and then everything in two tabs', async () => {
     const host = await open();
-    expect(names(host)).toHaveLength(10);
+    const detail = atlasProjectFixture().detail;
+    expect([...host.querySelectorAll('.ds.files .ds-fold')].map((el) => el.textContent?.replaceAll(/\s+/g, ' ').trim())).toEqual([
+      `Associated Files ${detail.files.length}`,
+      `Made by threads ${detail.outputs.length}`,
+    ]);
+    expect(names(host)).toHaveLength(4);
     expect(names(host).slice(0, 3)).toEqual(['research', 'screens', 'old-exports']);
-    button(host, 'Show all 42').click();
+    button(host, `Show all ${detail.files.length}`).click();
     await nextTick();
-    expect(names(host)).toHaveLength(42);
+    expect(names(host)).toHaveLength(detail.files.length);
+    button(host, `Made by threads${detail.outputs.length}`).click();
+    await nextTick();
+    expect(names(host).toSorted()).toEqual(detail.outputs.map((output) => output.name).toSorted());
+    expect(host.querySelector('[aria-label="Add to Associated Files"]')).toBeNull();
     button(host, 'Back to Details').click();
     await nextTick();
-    expect(names(host)).toHaveLength(10);
+    expect(names(host)).toHaveLength(4);
   });
 
-  it('switches to the gallery and remembers it', async () => {
-    const host = await open();
-    button(host, 'Gallery').click();
-    await nextTick();
-    expect(host.querySelectorAll('.file-tile').length).toBeGreaterThan(0);
-    expect(host.querySelector('.file-row')).toBeNull();
-    const image = item(host, 'library-redesign.png').querySelector('img')!;
+  it('starts with the gallery and remembers the list for this project and this section only', async () => {
+    let host = await open();
+    const image = item(await showAll(host), 'library-redesign.png').querySelector('img')!;
     expect(image.getAttribute('loading')).toBe('lazy');
+    button(host, 'Back to Details').click();
+    await nextTick();
+    button(files(host), 'List').click();
+    await nextTick();
+    expect(files(host).querySelectorAll('.file-row')).toHaveLength(4);
+    expect(made(host).querySelector('.file-tile')).not.toBeNull();
     cleanups.pop()!();
-    expect((await open()).querySelector('.file-tile')).not.toBeNull();
+    host = await open();
+    expect(files(host).querySelector('.file-tile')).toBeNull();
+    expect(made(host).querySelector('.file-row')).toBeNull();
+    expect(useDetailsView(() => 'another').viewOf('files')).toBe('gallery');
   });
 
-  it('folds the section', async () => {
-    const host = await open();
-    const fold = host.querySelector<HTMLButtonElement>('.files-fold')!;
-    fold.click();
+  it('folds each section by its header and remembers it', async () => {
+    let host = await open();
+    const fold = (): HTMLButtonElement[] => [...host.querySelectorAll<HTMLButtonElement>('.ds-fold')];
+    expect(fold().map((el) => el.getAttribute('aria-expanded'))).toEqual(['true', 'true', 'true', 'true', 'true']);
+    for (const index of [0, 1, 4]) fold()[index]!.click();
     await nextTick();
-    expect(fold.getAttribute('aria-expanded')).toBe('false');
     expect(names(host)).toEqual([]);
+    cleanups.pop()!();
+    host = await open();
+    expect(fold().map((el) => el.getAttribute('aria-expanded'))).toEqual(['false', 'false', 'true', 'true', 'false']);
+    fold()[1]!.click();
+    await nextTick();
+    expect(names(host)).toHaveLength(4);
+  });
+
+  it('names the thread that made a file, opens it, and keeps the file with the ones you added', async () => {
+    const detail = await api.getProject(PROJECT_FIXTURE_ID);
+    const output = detail.outputs.toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0]!;
+    const thread = atlasProjectFixture().threads[0]!;
+    scripted.getProject = async () => ({
+      ...detail,
+      outputs: detail.outputs.map((entry) => (entry.id === output.id ? { ...entry, threadId: thread.id } : entry)),
+    });
+    projectsStore().setSessionThreads(SESSION, [thread]);
+    const add = vi.spyOn(projectsStore(), 'addFile').mockResolvedValue(projectFileFixture());
+    const host = await open();
+    const tile = (): HTMLElement => item({ querySelector: () => made(host) } as never, output.name);
+    expect(tile().querySelector('.dt-main')!.getAttribute('aria-label')).toContain(`Made by ${thread.title}`);
+    expect(tile().querySelector('.file-tile-maker')!.textContent).toBe(thread.title);
+    await choose(tile(), 'More', 'Open thread');
+    expect(projectPaneState(SESSION)).toMatchObject({ threadId: thread.id, view: 'threads' });
+    await choose(tile(), 'More', 'Add to Associated Files');
+    const path = `${detail.paths.outputsDir}/${output.path}`;
+    await vi.waitFor(() => expect(add).toHaveBeenCalledWith(PROJECT_FIXTURE_ID, { kind: 'file', path }));
+    scripted.getProject = async () => ({ ...detail, files: [...detail.files, projectFileFixture({ id: 'kept', name: output.name, path })] });
+    await projectsStore().loadProject(PROJECT_FIXTURE_ID, { background: true });
+    await nextTick();
+    expect([...made(host).querySelectorAll('.file-tile')].map((el) => el.getAttribute('title'))).not.toContain(output.name);
   });
 
   it('opens a file, and a file inside a folder by its path', async () => {
@@ -160,15 +213,18 @@ describe('Associated Files in Details', () => {
 
   it('finds names inside folders and says where they are', async () => {
     const host = await open();
-    button(host, 'Show all 42').click();
-    await nextTick();
+    await showAll(host);
+    button(host, 'List').click();
     await search(host, 'PHONE');
     await vi.waitFor(() => expect(names(host)).toContain('phone-library.png'));
     expect(files(host).textContent).toContain('4 results');
     expect(item(host, 'phone-two-columns.png').querySelector('mark')?.textContent).toBe('phone');
     expect(item(host, 'phone-two-columns.png').querySelector('small')?.textContent).toBe('research / figures');
     await search(host, 'invoice');
-    await vi.waitFor(() => expect(files(host).textContent).toContain('Nothing matches “invoice”'));
+    await vi.waitFor(() => expect(files(host).textContent).toContain('Nothing matches “invoice”. Search looks at names'));
+    button(host, 'Clear search').click();
+    await nextTick();
+    expect(names(host).length).toBeGreaterThan(20);
   });
 
   it('keeps the search and the open folder when the project changes meanwhile', async () => {
@@ -194,8 +250,7 @@ describe('Associated Files in Details', () => {
         );
       });
     const host = await open();
-    button(host, 'Show all 42').click();
-    await nextTick();
+    await showAll(host);
     await search(host, 'zebra');
     await vi.waitFor(() => expect(answers).toHaveLength(1));
     await search(host, 'zebras');
@@ -228,7 +283,7 @@ describe('Associated Files in Details', () => {
     await choose(item(host, 'architecture.md'), 'More', 'Remove');
     await vi.waitFor(() => expect(names(host)).not.toContain('architecture.md'));
     expect(current.value).toBeNull();
-    await choose(item(host, 'import-queue-plan.md'), 'More', 'Delete');
+    await choose(made(host).querySelector<HTMLElement>('[title="import-queue-plan.md"]')!, 'More', 'Delete');
     await vi.waitFor(() => expect(current.value?.title).toBe('Delete “import-queue-plan.md”?'));
     expect(remove).toHaveBeenCalledTimes(1);
     settle(true);

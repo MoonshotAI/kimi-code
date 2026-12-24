@@ -24,7 +24,7 @@ import PluginDebugBanner from './components/plugins/PluginDebugBanner.vue';
 import PluginPageView from './components/plugins/PluginPageView.vue';
 import PluginSandboxStage from './components/plugins/PluginSandboxStage.vue';
 import { focusAfterTabClose, focusClosedPanelToggle } from './components/panel/tabCloseFocus';
-import { EditProjectRoleKey, ExtensionsView, SessionAdminView, ThreadApprovalCardKey, useSessionAdminBatch, PluginDeepLinkInstallDialog, PluginRuntimePermissionHost } from '@moonshot-ai/app-components';
+import { EditProjectRoleKey, ExtensionsView, SessionAdminView, ThreadApprovalCardKey, TowerProjectsView, useSessionAdminBatch, PluginDeepLinkInstallDialog, PluginRuntimePermissionHost } from '@moonshot-ai/app-components';
 import { SelectionActionBubble } from '@moonshot-ai/app-components';
 import { MediaLightbox } from '@moonshot-ai/app-components';
 import { FileContextMenuHost } from '@moonshot-ai/app-components';
@@ -66,7 +66,7 @@ import {
   useUiPlugins,
 } from '@moonshot-ai/app-client/plugins';
 import { getKimiWebApi } from './api';
-import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus } from '@moonshot-ai/app-client/composables';
+import { useAccount, useConfirmDialog, useExtensionsNavigation, useProjectsNavigation, useSelectionQuoteBubble, useUpdateStatus } from '@moonshot-ai/app-client/composables';
 import { runComposerMenuEdit } from '@moonshot-ai/app-composer/runtime';
 import { startMentionTooltip } from '@moonshot-ai/app-composer/transcript';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
@@ -672,6 +672,7 @@ const resolvedPluginTheme = computed<'light' | 'dark'>(() =>
         : 'light',
 );
 const { openExtensions } = useExtensionsNavigation();
+const { clearChatBehindProjects } = useProjectsNavigation();
 
 const OPEN_IN_FILE_EXCLUDED_IDS: ReadonlySet<string> = new Set([
   'terminal',
@@ -749,7 +750,7 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
         closePluginPage();
         break;
       }
-      if (!anyOverlayOpen.value && projectShell.closeActiveView()) break;
+      if (!anyOverlayOpen.value && mainView.value === 'chat' && projectShell.closeActiveView()) break;
       if (!anyOverlayOpen.value && panel.panelVisible.value && panel.activeTabId.value) {
         if (panelTabsRef.value?.requestClose) void panelTabsRef.value.requestClose('close', panel.activeTabId.value);
         else panel.closeTab(panel.activeTabId.value);
@@ -1159,7 +1160,8 @@ const projectShell = useProjectShell({
   }),
   details: () => panelTabsRef.value?.projectDetails() ?? null,
   selectSession: (sessionId) => handleSelectSession({ sessionId, source: 'sidebar' }),
-  leaveSession: handleCreateSession,
+  leaveSession: () => { if (!clearChatBehindProjects()) handleCreateSession(); },
+  pickFolder: pickProjectFolder,
   notifyWarning: (title) => client.notify({ severity: 'warning', title }),
   modelName: (id) => modelDisplayName(id, client.models.value) ?? id,
   notifyError: (title, error, retry) => {
@@ -3035,6 +3037,19 @@ function openPr(url: string): void {
     <ExtensionsView
       v-show="mainView === 'extensions' && activePluginPageKey === null"
       :active="mainView === 'extensions'"
+    />
+
+    <TowerProjectsView
+      v-show="mainView === 'projects' && activePluginPageKey === null"
+      :active="mainView === 'projects'"
+      @open="void projectShell.openProject($event)"
+      @new="projectShell.newProjectOpen.value = true"
+      @settings="projectShell.openSettings($event)"
+      @rename="(id, name) => void projectShell.renameProject(id, name)"
+      @archive="void projectShell.archiveProject($event)"
+      @restore="void projectShell.restoreProject($event)"
+      @locate="void projectShell.locateProject($event)"
+      @delete="projectShell.deletingId.value = $event"
     />
 
     <PanelTabs

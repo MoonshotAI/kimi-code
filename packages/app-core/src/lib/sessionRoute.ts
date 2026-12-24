@@ -23,6 +23,7 @@ export interface PluginPageLocation {
 const MAIN_VIEW_PATHS = {
   sessionAdmin: '/admin/sessions',
   extensions: '/extensions',
+  projects: '/projects',
 } as const;
 
 export type StandaloneMainView = keyof typeof MAIN_VIEW_PATHS;

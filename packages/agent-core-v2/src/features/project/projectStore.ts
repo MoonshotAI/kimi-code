@@ -3,6 +3,7 @@ import type { IDisposable } from '#/_base/di/lifecycle';
 import type { Event } from '#/_base/event';
 
 import type {
+  ProjectActivity,
   ProjectChangeArea,
   ProjectChangedEvent,
   ProjectColor,
@@ -16,7 +17,9 @@ import type {
   ProjectNotificationSettings,
   ProjectOutputEntry,
   ProjectPathAccessInspection,
+  ProjectRoleAccess,
   ProjectRoleEntry,
+  ProjectRoleModel,
   ProjectScriptAuthor,
   ProjectScriptChange,
   ProjectSnapshot,
@@ -114,8 +117,12 @@ export interface WriteProjectRoleInput {
   readonly whenToUse?: string;
   readonly tools?: readonly string[];
   readonly disallowedTools?: readonly string[];
+  /** Replaces the whole list; empty means the same model as the project. */
+  readonly models?: readonly ProjectRoleModel[];
   readonly model?: string;
   readonly thinking?: string;
+  /** null allows everything again. */
+  readonly access?: ProjectRoleAccess | null;
   readonly prompt?: string;
   readonly raw?: string;
 }
@@ -167,6 +174,8 @@ export interface IProjectStoreService {
 
   listRoles(projectId: string): Promise<readonly ProjectRoleEntry[]>;
   readRole(projectId: string, roleId: string): Promise<ProjectRoleEntry | undefined>;
+  /** By id only. Undefined when there is no such role; throws when its file cannot be read. */
+  requireReadableRole(projectId: string, roleId: string): Promise<ProjectRoleEntry | undefined>;
   writeRole(
     projectId: string,
     roleId: string | undefined,
@@ -200,6 +209,8 @@ export interface IProjectStoreService {
   revokeAuthorizedPath(projectId: string, path: string): Promise<KimiProjectMeta>;
 
   threadCounts(projectId: string): Promise<ProjectThreadCounts>;
+  /** Read from the files of the project's chat; it need not be open. */
+  activity(projectId: string): Promise<ProjectActivity>;
   /** When the first thread of the project's chat that waits for a usage limit may go on. */
   usageLimitResetsAt(projectId: string): Promise<number | undefined>;
   usage(projectId: string): Promise<ProjectUsage>;

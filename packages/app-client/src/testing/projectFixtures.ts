@@ -8,6 +8,7 @@ import type {
   AppProjectScriptState,
   AppProjectSummary,
   AppProjectThread,
+  AppProjectToolServer,
   AppProjectUsage,
   AppProjectWorktree,
   AppProjectWorktreeInventory,
@@ -54,6 +55,7 @@ export interface ProjectFixture {
   conflicts: Record<string, string[]>;
   mergeLogs: Record<string, { sha: string; subject: string }[]>;
   scripts: AppProjectScriptState[];
+  tools: AppProjectToolServer[];
 }
 
 export function fakeSha256(content: string): string {
@@ -89,6 +91,7 @@ export function projectThreadFixture(overrides: Partial<AppProjectThread> = {}):
     status: 'idle',
     model: 'kimi-k2.5',
     thinking: 'medium',
+    effectivePermissionMode: 'yolo',
     createdAt: ago(DAY),
     updatedAt: ago(5 * MINUTE),
     ...overrides,
@@ -97,6 +100,7 @@ export function projectThreadFixture(overrides: Partial<AppProjectThread> = {}):
 
 export function projectRoleFixture(overrides: Partial<AppProjectRole> = {}): AppProjectRole {
   const id = overrides.id ?? 'implementer';
+  const { model = 'kimi-k2.5', thinking = 'high' } = overrides;
   return {
     id,
     name: 'Implementer',
@@ -105,8 +109,9 @@ export function projectRoleFixture(overrides: Partial<AppProjectRole> = {}): App
     whenToUse: 'For work that changes code.',
     icon: 'x-code',
     color: 'blue',
-    model: 'kimi-k2.5',
-    thinking: 'high',
+    models: [{ model, from: thinking, to: thinking }],
+    model,
+    thinking,
     prompt: 'Make the smallest change that solves the problem. Run the tests before you finish.',
     raw: '',
     updatedAt: ago(DAY),
@@ -137,7 +142,7 @@ export function projectWorktreeFixture(overrides: Partial<AppProjectWorktree> = 
     path: `${HOME}/.kimi-code/worktrees/atlas-reader/${name}`,
     repoRoot: `${HOME}/Developer/atlas-reader`,
     name,
-    branch: `kimi/${name}`,
+    branch: `agent/${name}`,
     branchCreatedByApp: true,
     baseRef: 'main',
     baseCommit: '4e1f9b27c6a08d35f1b2c7d94e60a8b3125fd7c0',
@@ -162,6 +167,8 @@ export function projectDetailFixture(overrides: Partial<AppProjectDetail> = {}):
     coordinatorSessionId: `session_${id}`,
     files: [],
     threadCounts: { waitingOnYou: 0, working: 0, queued: 0, idle: 0, done: 0, failed: 0, stopped: 0, interrupted: 0 },
+    lastActivityAt: overrides.updatedAt ?? ago(DAY),
+    recentFinishes: [],
     createdAt: ago(9 * DAY),
     updatedAt: ago(DAY),
     instructions: '',
@@ -182,6 +189,37 @@ export function projectDetailFixture(overrides: Partial<AppProjectDetail> = {}):
 export function projectSummaryOf(detail: AppProjectDetail): AppProjectSummary {
   const { instructions: _i, memory: _m, outputs: _o, roles: _r, paths: _p, ...summary } = detail;
   return summary;
+}
+
+export function recentFinishesOf(threads: readonly AppProjectThread[]): AppProjectSummary['recentFinishes'] {
+  return threads
+    .flatMap(({ id, lastTurn }) =>
+      lastTurn === undefined || lastTurn.outcome === 'stopped' || lastTurn.outcome === 'blocked'
+        ? []
+        : [{ threadId: id, at: lastTurn.at }],
+    )
+    .toSorted((a, b) => b.at.localeCompare(a.at))
+    .slice(0, 20);
+}
+
+export function projectToolsFixture(): AppProjectToolServer[] {
+  return [
+    {
+      name: 'figma',
+      status: 'needs_auth',
+      tools: [],
+    },
+    {
+      name: 'linear',
+      status: 'connected',
+      tools: [
+        { name: 'create_issue', description: 'Create an issue' },
+        { name: 'list_issues', description: 'List issues in a team' },
+        { name: 'update_issue', description: 'Change an issue' },
+      ],
+    },
+    { name: 'sentry_logs', status: 'disconnected', tools: [] },
+  ];
 }
 
 export function mimeTypeOf(name: string): string | undefined {
@@ -563,7 +601,7 @@ function atlasOutputs(): AppProjectOutput[] {
   return OUTPUTS.map(([name, size, daysAgo], index) => ({
     id: `o${index + 1}`,
     name,
-    path: `${HOME}/.kimi-code/projects/atlas/outputs/${name}`,
+    path: name,
     size,
     mimeType: mimeTypeOf(name),
     updatedAt: whenOf(daysAgo),
@@ -1015,6 +1053,8 @@ export function atlasProjectFixture(): ProjectFixture {
     notifications: { enabled: true, coordinator: true, threads: 'needs_you' },
     worktree: settings,
     threadCounts: projectThreadCountsOf(threads),
+    lastActivityAt: ago(MINUTE),
+    recentFinishes: recentFinishesOf(threads),
     files,
     outputs,
     roles: defaultProjectRolesFixture(),
@@ -1082,6 +1122,7 @@ export function atlasProjectFixture(): ProjectFixture {
       ],
     },
     scripts: atlasScripts(detail.paths.rootDir),
+    tools: projectToolsFixture(),
   };
 }
 
@@ -1116,6 +1157,7 @@ export function emptyProjectFixture(overrides: Partial<AppProjectDetail> = {}): 
       status: 'none' as const,
       path: `${detail.paths.rootDir}/${kind}.sh`,
     })),
+    tools: projectToolsFixture(),
   };
 }
 
@@ -1138,7 +1180,7 @@ function websiteProjectFixture(): ProjectFixture {
     ...fixture,
     threads,
     mainFolderUsers: [{ threadId: 'img', title: 'Shrink the hero images' }],
-    detail: { ...fixture.detail, threadCounts: projectThreadCountsOf(threads) },
+    detail: { ...fixture.detail, threadCounts: projectThreadCountsOf(threads), recentFinishes: recentFinishesOf(threads) },
     usage: projectUsageOf(fixture.sessionId, threads, threadUsageFixture(), 0),
   };
 }
