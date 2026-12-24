@@ -60,6 +60,7 @@ import {
   IFileSystemStorageService,
   ISessionActivityView,
   ISessionContext,
+  ISessionExportService,
   ISessionIndex,
   ISessionIndexMirror,
   ISessionManager,
@@ -385,12 +386,36 @@ describe('server-v2 /api/v1/sessions', () => {
     await expect.poll(() => listExportTempDirs(id)).toEqual([]);
   });
 
-  it('returns the JSON session-not-found envelope instead of a ZIP', async () => {
+  it('returns the JSON session-not-found envelope with HTTP 404 instead of a ZIP', async () => {
     const id = 'sess_missing_export';
+    const res = await fetch(`${base}/api/v1/sessions/${id}/export`, {
+      method: 'POST',
+      headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+      body: '{}',
+    } as never);
+
+    expect(res.status).toBe(404);
+    expect(res.headers.get('content-type')).toMatch(/^application\/json/);
+    expect(await res.json()).toMatchObject({
+      code: 40401,
+      data: null,
+      request_id: expect.any(String),
+    });
+    await expect.poll(() => listExportTempDirs(id)).toEqual([]);
+  });
+
+  it('returns the JSON internal-error envelope with HTTP 500 when the export fails', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', {
+      metadata: { cwd: home as string },
+    });
+    const id = created.body.data.id;
+    const exportService = (server as RunningServer).core.accessor.get(ISessionExportService);
+    vi.spyOn(exportService, 'export').mockRejectedValueOnce(new Error('disk unavailable'));
+
     const { status, body } = await postJson<null>(`/api/v1/sessions/${id}/export`, {});
 
-    expect(status).toBe(200);
-    expect(body.code).toBe(40401);
+    expect(status).toBe(500);
+    expect(body).toMatchObject({ code: 50001, msg: 'disk unavailable', data: null });
     await expect.poll(() => listExportTempDirs(id)).toEqual([]);
   });
 
@@ -432,7 +457,7 @@ describe('server-v2 /api/v1/sessions', () => {
       { web_log: '你'.repeat(87_382) },
     );
 
-    expect(status).toBe(200);
+    expect(status).toBe(400);
     expect(body.code).toBe(40001);
     expect(body.details?.[0]?.path).toBe('web_log');
   });

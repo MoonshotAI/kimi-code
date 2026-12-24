@@ -3003,6 +3003,37 @@
         ],
         "type": "object"
       },
+      "GetFsContentResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "GetHostsResponseHost": {
         "additionalProperties": false,
         "properties": {
@@ -6571,37 +6602,6 @@
         ],
         "type": "object"
       },
-      "PostSessionsExportResponse": {
-        "additionalProperties": false,
-        "properties": {
-          "code": {
-            "maximum": 9007199254740991,
-            "minimum": -9007199254740991,
-            "type": "integer"
-          },
-          "data": {
-            "enum": [
-              null
-            ],
-            "nullable": true,
-            "type": "string"
-          },
-          "details": {},
-          "msg": {
-            "type": "string"
-          },
-          "request_id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "code",
-          "msg",
-          "data",
-          "request_id"
-        ],
-        "type": "object"
-      },
       "PostSessionsForkResponse": {
         "oneOf": [
           {
@@ -9518,7 +9518,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -9674,7 +9674,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -9684,7 +9684,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -9694,7 +9694,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -9704,7 +9704,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -9714,7 +9714,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -9724,7 +9724,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -21309,11 +21309,6 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
-                }
-              },
               "application/zip": {
                 "schema": {
                   "format": "binary",
@@ -21321,7 +21316,7 @@
                 }
               }
             },
-            "description": "Session export archive or JSON error envelope",
+            "description": "Session export archive",
             "headers": {
               "cache-control": {
                 "schema": {
@@ -21339,6 +21334,36 @@
                 }
               }
             }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorValidationFailed"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorSessionNotFound"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInternalError"
+                }
+              }
+            },
+            "description": "Default Response"
           }
         },
         "tags": [
@@ -21712,7 +21737,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -21722,7 +21747,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -21732,7 +21757,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -21742,7 +21767,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -21752,7 +21777,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -21762,7 +21787,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },

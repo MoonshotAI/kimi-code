@@ -77,12 +77,18 @@ const actionsSurface = computed(() => (props.marketplace === true ? 'marketplace
         :loading="statusBadge.loading"
       />
     </template>
-    <template v-if="hasMaintainers" #meta>
-      <PluginMaintainersInline
-        :profiles="row.maintainerProfiles"
-        :names="row.maintainers"
-        variant="row"
-      />
+    <template v-if="hasMaintainers" #detail>
+      <span class="plugin-row__subline">
+        <PluginMaintainersInline
+          :profiles="row.maintainerProfiles"
+          :names="row.maintainers"
+          variant="row"
+        />
+        <template v-if="description">
+          <span class="plugin-row__sep" aria-hidden="true">·</span>
+          <span class="plugin-row__desc">{{ description }}</span>
+        </template>
+      </span>
     </template>
     <template #actions>
       <PluginActions
@@ -118,6 +124,32 @@ const actionsSurface = computed(() => (props.marketplace === true ? 'marketplace
   flex: none;
   color: var(--color-text-faint);
   font-size: var(--text-xs);
+}
+
+.plugin-row__subline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  line-height: 18px;
+}
+
+.plugin-row__sep {
+  flex: none;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
+.plugin-row__desc {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .plugin-row__trailing {

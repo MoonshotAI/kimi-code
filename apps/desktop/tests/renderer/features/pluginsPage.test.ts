@@ -4225,7 +4225,7 @@ describe('ExtensionsView', () => {
     ).toBe(nearLimitDataUri);
   });
 
-  it('renders circular maintainer avatars with initial fallback in both list rows and details, and hides maintainers when absent', async () => {
+  it('renders inline circular maintainer avatars on the second row subline and in details, and preserves plain descriptions when absent', async () => {
     const svgAvatar =
       'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiI+PGNpcmNsZSBjeD0iOCIgY3k9IjgiIHI9IjgiIGZpbGw9IiM2MzY2ZjEiLz48L3N2Zz4=';
     const profiles = [
@@ -4247,6 +4247,18 @@ describe('ExtensionsView', () => {
         maintainers: ['alice', 'bob', 'carol', 'dave'],
         maintainerProfiles: profiles,
       }),
+      row('avatar-fallback-only', {
+        installedPlugin: installed('avatar-fallback-only', 'custom', {
+          displayName: 'Avatar Fallback Only',
+          version: '1.0.0',
+          maintainers: ['carol'],
+          maintainerProfiles: [{ name: 'carol', avatarUrl: 'javascript:alert(1)' }],
+        }),
+        displayName: 'Avatar Fallback Only',
+        shortDescription: '-',
+        maintainers: ['carol'],
+        maintainerProfiles: [{ name: 'carol', avatarUrl: 'javascript:alert(1)' }],
+      }),
       row('plain-notes', {
         installedPlugin: installed('plain-notes', 'custom', {
           displayName: 'Plain Notes',
@@ -4263,21 +4275,35 @@ describe('ExtensionsView', () => {
 
     const rows = [...host.querySelectorAll('.ext-item')];
     const sprintRow = rows.find((el) => el.textContent?.includes('Sprint Board'))!;
+    const fallbackRow = rows.find((el) => el.textContent?.includes('Avatar Fallback Only'))!;
     const plainRow = rows.find((el) => el.textContent?.includes('Plain Notes'))!;
 
     expect(plainRow.querySelector('.plugin-maintainers')).toBeNull();
+    expect(plainRow.querySelector('.plugin-row__subline')).toBeNull();
+    expect(plainRow.querySelector('.ext-item__desc')?.textContent?.trim()).toBe(
+      'Lightweight workspace scratchpad',
+    );
+
+    expect(fallbackRow.querySelector('.plugin-row__sep')).toBeNull();
+    expect(fallbackRow.querySelector('.plugin-row__desc')).toBeNull();
+    expect(
+      [...fallbackRow.querySelectorAll('.plugin-maintainers__avatar-initial')].map((el) =>
+        el.textContent?.trim(),
+      ),
+    ).toEqual(['C']);
+
+    expect(sprintRow.querySelector('.plugin-row__subline')).not.toBeNull();
+    expect(sprintRow.querySelector('.plugin-row__sep')?.textContent?.trim()).toBe('·');
+    expect(sprintRow.querySelector('.plugin-row__desc')?.textContent?.trim()).toBe(
+      'Track sprint tasks across active sessions',
+    );
     const rowImages = [...sprintRow.querySelectorAll<HTMLImageElement>('.plugin-maintainers__avatar-img')];
     expect(rowImages.map((img) => img.getAttribute('src'))).toEqual([
       svgAvatar,
       'https://avatars.example.com/bob.png',
     ]);
     expect(rowImages.every((img) => img.getAttribute('referrerpolicy') === 'no-referrer')).toBe(true);
-    expect(
-      [...sprintRow.querySelectorAll('.plugin-maintainers__avatar-initial')].map((el) =>
-        el.textContent?.trim(),
-      ),
-    ).toEqual(['C']);
-    expect(sprintRow.querySelector('.plugin-maintainers__overflow')?.textContent?.trim()).toBe('+1');
+    expect(sprintRow.querySelector('.plugin-maintainers__overflow')?.textContent?.trim()).toBe('+2');
 
     rowImages[1]!.dispatchEvent(new Event('error'));
     await settle();
@@ -4285,7 +4311,7 @@ describe('ExtensionsView', () => {
       [...sprintRow.querySelectorAll('.plugin-maintainers__avatar-initial')].map((el) =>
         el.textContent?.trim(),
       ),
-    ).toEqual(['B', 'C']);
+    ).toEqual(['B']);
 
     clickButton('Sprint Board');
     await settle();
@@ -4300,6 +4326,11 @@ describe('ExtensionsView', () => {
         el.textContent?.trim(),
       ),
     ).toEqual(['alice', 'bob', 'carol', 'dave']);
+    expect(
+      [...detailsWithMaintainers.querySelectorAll('.plugin-maintainers__avatar-initial')].map((el) =>
+        el.textContent?.trim(),
+      ),
+    ).toEqual(['C', 'D']);
     expect(detailsWithMaintainers.querySelector('.plugin-details__current-version')?.textContent?.trim()).toBe(
       'v1.2.0',
     );

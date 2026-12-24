@@ -44,6 +44,7 @@ import { renderPrompt } from '#/_base/utils/render-prompt';
 import { sliceOnCodePointBoundary } from '@moonshot-ai/core/utils/code-points';
 import { isAbortError, userCancellationReason } from '#/_base/utils/abort';
 import bashDescriptionTemplate from './bash.md?raw';
+import { trackCommandStop } from './commandStops';
 import {
   BASH_INTERRUPTED_BY_USER,
   type BashInput,
@@ -314,12 +315,17 @@ export class BashTool implements IBashTool {
       }, OUTPUT_FILE_SIZE_CHECK_MS);
       sizeHandle.unref?.();
     }
+    let markEnded = (): void => {};
+    const ended = new Promise<void>((resolve) => {
+      markEnded = resolve;
+    });
     const forceStop = async (): Promise<void> => {
       try {
         if (proc.exitCode === null) await proc.kill('SIGKILL');
       } finally {
         await disposeProcess(proc);
         lease.dispose();
+        markEnded();
       }
     };
     const setFields = (status: 'running' | 'completed' | 'failed' | 'timed_out' | 'killed', exitCode: number | null): void => {
@@ -358,6 +364,7 @@ export class BashTool implements IBashTool {
         }
         timedOut = true;
         stopReason = 'Timed out';
+        trackCommandStop(ended);
         void proc.kill('SIGTERM').catch(() => {});
         const graceMs = resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000;
         forceHandle = setTimeout(() => {
@@ -429,6 +436,7 @@ export class BashTool implements IBashTool {
       if (typeof reason === 'string') stopReason = reason;
       else if (isAbortError(reason)) stopReason = userCancellationReason().message;
       else if (reason instanceof Error) stopReason = reason.message;
+      trackCommandStop(ended);
       void proc.kill('SIGTERM').catch(() => {});
       const graceMs = resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000;
       forceHandle = setTimeout(() => {
@@ -494,6 +502,7 @@ export class BashTool implements IBashTool {
       if (sizeHandle !== undefined) clearInterval(sizeHandle);
       if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
       if (forceHandle !== undefined) clearTimeout(forceHandle);
+      markEnded();
     }
   }
 

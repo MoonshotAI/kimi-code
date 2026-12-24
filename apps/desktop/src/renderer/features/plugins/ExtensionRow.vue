@@ -72,7 +72,6 @@ const titleParts = computed(() => splitHighlightParts(props.title, props.highlig
           <slot name="detail">
             <span v-if="description" class="ext-item__desc">{{ description }}</span>
           </slot>
-          <slot name="meta" />
         </span>
       </component>
       <div v-if="$slots.actions" class="ext-item__actions" @click.stop>

@@ -27,7 +27,7 @@ const normalizedProfiles = computed<readonly AppPluginMaintainerProfile[]>(
   () => normalizeViewMaintainerProfiles(props.profiles, props.names) ?? [],
 );
 
-const limit = computed(() => props.maxVisible ?? (props.variant === 'row' ? 3 : 20));
+const limit = computed(() => props.maxVisible ?? (props.variant === 'row' ? 2 : 20));
 const visibleProfiles = computed(() => normalizedProfiles.value.slice(0, limit.value));
 const overflowCount = computed(() =>
   Math.max(0, normalizedProfiles.value.length - visibleProfiles.value.length),
@@ -110,9 +110,8 @@ function initialOf(name: string): string {
 }
 
 .plugin-maintainers--row {
-  gap: 10px;
-  margin-top: 2px;
-  overflow: hidden;
+  flex: none;
+  gap: 8px;
   white-space: nowrap;
 }
 
@@ -125,7 +124,7 @@ function initialOf(name: string): string {
   display: inline-flex;
   align-items: center;
   min-width: 0;
-  gap: 5px;
+  gap: 4px;
 }
 
 .plugin-maintainers--detail .plugin-maintainers__item {
@@ -140,8 +139,8 @@ function initialOf(name: string): string {
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
   overflow: hidden;
   border-radius: var(--radius-full);
   background: var(--color-fill-2);
@@ -180,8 +179,8 @@ function initialOf(name: string): string {
 }
 
 .plugin-maintainers--row .plugin-maintainers__name {
-  max-width: 112px;
-  color: var(--color-text-faint);
+  max-width: 88px;
+  color: var(--color-text-muted);
 }
 
 .plugin-maintainers--detail .plugin-maintainers__name {
