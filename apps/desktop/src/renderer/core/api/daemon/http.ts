@@ -30,6 +30,7 @@ export interface DaemonHttpClientOptions {
   identity?: ClientIdentity;
   tracer?: Tracer;
   credentialStore?: CredentialStore;
+  reachable?: Promise<void>;
 }
 
 export type RestQueryValue = string | number | boolean | undefined;
@@ -242,8 +243,13 @@ export class DaemonHttpClient {
   private readonly backgroundRequests = new BackgroundRequestQueue();
   private readonly tracer: Tracer;
 
+  private unreachable: Promise<void> | undefined;
+
   constructor(private readonly opts: DaemonHttpClientOptions) {
     this.tracer = opts.tracer ?? noopTracer;
+    this.unreachable = opts.reachable?.then(() => {
+      this.unreachable = undefined;
+    });
   }
 
   dispose(): void {
@@ -259,6 +265,7 @@ export class DaemonHttpClient {
     query?: RestQuery,
     opts?: MediaBlobOptions & { maxBytes?: number },
   ): Promise<Blob> {
+    if (this.unreachable !== undefined) await this.unreachable;
     const transfer = stallSignal(opts?.signal);
     try {
       return await this.fetchBlob(path, transfer, query, opts);
@@ -422,6 +429,7 @@ export class DaemonHttpClient {
     body: unknown,
     opts: DaemonRequestOptions & { onEvent: (data: unknown) => void },
   ): Promise<void> {
+    if (this.unreachable !== undefined) await this.unreachable;
     const method = 'POST';
     const url = buildRestUrl(this.opts.origin, path);
     const timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
@@ -567,6 +575,7 @@ export class DaemonHttpClient {
     body: unknown,
     traceBody: Record<string, number>,
   ): Promise<{ blob: Blob; contentDisposition?: string }> {
+    if (this.unreachable !== undefined) await this.unreachable;
     const method = 'POST';
     const url = buildRestUrl(this.opts.origin, path);
     const requestId = createRequestId();
@@ -724,6 +733,7 @@ export class DaemonHttpClient {
   }
 
   async postForm<T>(path: string, formData: FormData, opts: FormRequestOptions = {}): Promise<T> {
+    if (this.unreachable !== undefined) await this.unreachable;
     if (opts.onUploadProgress !== undefined && !opts.sensitive) return this.postFormXhr<T>(path, formData, opts);
     const url = buildRestUrl(this.opts.origin, path);
     const requestId = createRequestId();
@@ -1029,6 +1039,7 @@ export class DaemonHttpClient {
     opts: DaemonRequestOptions = {},
     format: 'json' | 'text' = 'json',
   ): Promise<DaemonEnvelope<T>> {
+    if (this.unreachable !== undefined) await this.unreachable;
     const allowCodes = opts.allowCodes ?? [];
     const timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
     const callerSignal = opts.signal;
