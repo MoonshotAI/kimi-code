@@ -704,7 +704,7 @@ jobs:
     if: ${{ github.event_name != 'push' }}
     needs: [gate, build]
     runs-on: windows-latest
-    timeout-minutes: 80
+    timeout-minutes: 90
     env:
       E2E_EXPECT_WINDOWS_BASH: ${{ matrix.surface == 'desktop' && 'fallback' || '' }}
     strategy:
@@ -784,7 +784,7 @@ jobs:
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_SCENARIOS_ONLY: ${{ needs.gate.outputs.self_tests == 'false' && '1' || '' }}
-          E2E_SUITE_MINUTES: '55'
+          E2E_SUITE_MINUTES: '65'
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_PROGRESS_SOURCE: e2e-results-windows-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records

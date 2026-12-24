@@ -309,6 +309,44 @@ describe('messages waiting in the queue', () => {
     await eventually(() => expect(textOf(composer())).toBe('And push it'));
   });
 
+  describe('while another one is still being sent', () => {
+    const sending = async (api: Record<string, unknown>) => {
+      const onSteerQueued = vi.fn();
+      const submitPrompt = vi.fn((_sid: string, _input: { promptId: string }) => new Promise(() => {}));
+      const rig = await open({ api: { submitPrompt, ...api } as never, on: { onSteerQueued } });
+      void rig.client.sendPrompt(rig.client.createPromptEnvelope({ text: 'Tell the team' }));
+      await eventually(() => expect(button('Tell the team').closest('[aria-busy="true"]')).not.toBeNull());
+      return { rig, onSteerQueued, promptId: submitPrompt.mock.calls[0]![1].promptId };
+    };
+
+    it('move to the end when dropped just before it, because the server does not know it yet', async () => {
+      const moveQueuedPrompt = vi.fn(async () => {});
+      const { rig } = await sending({ moveQueuedPrompt });
+      const drag = (type: string, target: Element) => target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientY: -1 }));
+      const grips = document.querySelectorAll(`[title="${msg('composer.queueDragTitle')}"]`);
+
+      drag('dragstart', grips[0]!);
+      drag('dragover', button('Tell the team'));
+      drag('drop', button('Tell the team'));
+      await eventually(() => expect(moveQueuedPrompt).toHaveBeenCalledExactlyOnceWith(rig.sessionId, 'main', 'p1', undefined));
+    });
+
+    it('leave Ctrl+S nothing to send into the turn until the server has the message', async () => {
+      const { rig, onSteerQueued, promptId } = await sending({});
+      const ctrlS = () => composer().dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+      rig.queue([]);
+      await settle();
+
+      ctrlS();
+      expect(onSteerQueued).not.toHaveBeenCalled();
+
+      rig.queue([waiting(promptId, 'Tell the team')]);
+      await settle();
+      ctrlS();
+      expect(onSteerQueued).toHaveBeenCalledExactlyOnceWith(promptId);
+    });
+  });
+
   it('with only attachments say how many there are', async () => {
     const rig = await openConversation({ turns: [talk[0]!] });
     rig.startTurn(1, [userMessage('u1', 'Go')]);
