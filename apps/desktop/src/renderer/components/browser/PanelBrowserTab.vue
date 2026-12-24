@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useBrowserPermissionDialog } from '../../lib/browserPermissions';
 import { browserPageDialogPreemptsPermission, browserPageDialogs, useBrowserPageDialog } from '../../lib/browserPageDialogs';
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useComposerBrowserReferenceHost } from '@moonshot-ai/app-components';
 import { Banner, Button, EmptyState, Icon, IconButton, Input, ProgressBar } from '@moonshot-ai/app-ui';
@@ -18,6 +18,8 @@ import BrowserDeviceToolbar from './BrowserDeviceToolbar.vue';
 import BrowserAddressBar from './BrowserAddressBar.vue';
 import BrowserSiteInfo from './BrowserSiteInfo.vue';
 import BrowserDownloadButton from './BrowserDownloadButton.vue';
+import BrowserThreadBar from './BrowserThreadBar.vue';
+import { BrowserPageControlKey } from './pageControl';
 
 const deviceBackground = ref('auto');
 try { const saved = localStorage.getItem('kimi-web.browser-device-background'); if (saved === 'auto' || /^#[0-9a-f]{6}$/i.test(saved ?? '')) deviceBackground.value = saved!; } catch {}
@@ -53,6 +55,8 @@ const EMPTY_TAB_ITEMS = [
 ] as const;
 
 const { t, locale } = useI18n();
+const pageControls = inject(BrowserPageControlKey, null);
+const pageControl = computed(() => pageControls?.stateOf(props.browserId) ?? null);
 const { confirm } = useConfirmDialog();
 const bridge = getNativeBrowserBridge();
 
@@ -529,6 +533,18 @@ onUnmounted(() => {
       </IconButton>
       <ProgressBar v-if="state.loading" class="pb-loading" :label="t('common.loading')" />
     </form>
+
+    <BrowserThreadBar
+      v-if="pageControl"
+      :controller="pageControl"
+      :control="pageControl.control"
+      :activity="pageControl.activity"
+      :refusals="pageControl.refusals"
+      :can-open-thread="pageControls?.openThread !== undefined"
+      @take-over="pageControls?.takeOver(browserId)"
+      @hand-back="pageControls?.handBack(browserId)"
+      @open-thread="pageControls?.openThread?.(browserId)"
+    />
 
     <Banner v-if="localError !== null" class="pb-operation-error" variant="danger" role="alert">
       {{ localError }}
