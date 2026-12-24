@@ -413,6 +413,28 @@ describe('folders', () => {
     await allSettled(engine);
   });
 
+  test('the worktree is confirmed before the first file tool of every turn, also while it is attached', async ({ open, model }) => {
+    const acquire = vi.fn<IProjectWorktreeService['acquire']>(async () => ({
+      kind: 'ready',
+      workspace: worktree(),
+      notes: [],
+    }));
+    const engine = await open({ worktrees: { acquire } });
+    model.lane('main').unscripted({ reply: say('Noted.') });
+    const bash = call('Bash', { command: 'true' });
+    engine.lane('Alpha').script(say('Ready.'), bash, bash, say('First.'), bash, say('Second.'));
+    const { id } = await engine.create('Alpha', { worktree: true });
+    await engine.untilStatus(id, 'idle');
+    expect(acquire).toHaveBeenCalledTimes(1);
+    for (const [prompt, requests, calls] of [['one', 4, 2], ['two', 6, 3]] as const) {
+      await engine.prompt(id, prompt);
+      await until('it answered', () => engine.lane('Alpha').requests().length === requests && engine.thread(id).status === 'idle');
+      expect(acquire).toHaveBeenCalledTimes(calls);
+      expect(acquire.mock.lastCall?.[0]).toMatchObject({ reopenOf: { link: 'attached', worktreeId: 'wt-1' } });
+    }
+    await allSettled(engine);
+  });
+
   test('without disk space the thread waits and starts when space is there', async ({ open, model }) => {
     let full = true;
     let changed: ((event: { projectId: string }) => void) | undefined;
@@ -451,6 +473,30 @@ describe('folders', () => {
     expect(stored.pendingMessages).toEqual([]);
   });
 
+  test('creating a thread does not wait for its setup script; the thread starts when the script has ended', async ({ open, model }) => {
+    let finish!: () => void;
+    const acquire = async (
+      _input: unknown,
+      opts?: { readonly onStep?: (step: 'creating' | 'setup') => void },
+    ) => {
+      opts?.onStep?.('setup');
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return { kind: 'ready' as const, workspace: worktree(), notes: [] };
+    };
+    const engine = await open({ worktrees: { acquire } });
+    model.script(say('Noted.'));
+    engine.lane('Alpha').script(say('Done.'));
+    const created = await engine.create('Alpha', { worktree: true });
+    expect(created).toMatchObject({ status: 'queued', waitReason: { kind: 'worktree', step: 'setup' } });
+    expect(engine.threads.folderSummary(created.id)).toBe('a new folder that is still being prepared');
+    finish();
+    await engine.untilStatus(created.id, 'idle');
+    await model.lane('main').waitForRequest(0);
+    await allSettled(engine);
+  });
+
   test('stopping a thread while its folder is being made gives up the folder and starts nothing', async ({ open }) => {
     let signal: AbortSignal | undefined;
     const engine = await open({
@@ -471,6 +517,22 @@ describe('folders', () => {
     expect((await creating).status).toBe('stopped');
     expect(engine.lane('Alpha').requests()).toEqual([]);
   });
+});
+
+test('a thread keeps its system prompt over a restart, even when the folder it works in has changed', async ({ open, model }) => {
+  const engine = await open();
+  model.lane('main').unscripted({ reply: say('Noted.') });
+  engine.lane('Alpha').script(call('Write', { path: 'extra.txt', content: 'x\n' }), say('Written.'), say('Again.'));
+  const { id } = await engine.create('Alpha');
+  await engine.untilStatus(id, 'idle');
+  await allSettled(engine);
+  await engine.restart();
+  await engine.prompt(id, 'again');
+  await until('it answered', () => engine.lane('Alpha').requests().length === 3 && engine.thread(id).status === 'idle');
+  const systems = engine.lane('Alpha').requests().map((request) => request.texts('system').join('\n'));
+  expect(systems[0]).not.toBe('');
+  expect(systems[2]).toBe(systems[0]);
+  await allSettled(engine);
 });
 
 test('briefs and reports never run into the limit for messages without the user', async ({ open, model }) => {

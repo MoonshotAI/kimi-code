@@ -1,5 +1,5 @@
 import { until } from '@moonshot-ai/testkit/fixtures';
-import { agent as subagent, say, withUsage } from '@moonshot-ai/testkit/model';
+import { agent as subagent, held, say, withUsage } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
 
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
@@ -10,6 +10,39 @@ import { projectEngineFixtures, type ProjectEngineFixtures } from './projectEngi
 const test = base.extend<ProjectEngineFixtures>(projectEngineFixtures());
 
 const usage = (input: number, output: number, cacheRead = 0) => ({ input, output, cacheRead });
+
+test('whoever hears that threads changed reads counts and usage that are at least as new', async ({ open, model }) => {
+  const engine = await open();
+  const store = engine.get(IProjectStoreService);
+  const stale: string[] = [];
+  const checks: Promise<unknown>[] = [];
+  store.onDidChangeProject((event) => {
+    if (!event.areas.includes('threads') && !event.areas.includes('usage')) return;
+    const live = engine.threads.getSync(id);
+    checks.push(
+      Promise.all([store.threadCounts(engine.projectId), store.usage(engine.projectId)]).then(([counts, used]) => {
+        const now = engine.threads.getSync(id)?.status;
+        if (live?.status === 'idle' && now === 'idle' && counts.idle !== 1) stale.push(JSON.stringify(counts));
+        const stored = used.threads.find((thread) => thread.threadId === id)?.usage.output ?? 0;
+        if (stored < (live?.usage?.output ?? 0)) stale.push(`usage ${String(stored)}`);
+      }),
+    );
+  });
+  let id = '';
+  engine.lane('Alpha').script(held('alpha', withUsage(usage(10, 5), say('Done.'))));
+  model.lane('main').unscripted({ reply: say('Noted.') });
+  ({ id } = await engine.create('Alpha'));
+  model.hold('alpha').release();
+  await engine.untilStatus(id, 'idle');
+  await engine.threads.list();
+  expect((await store.threadCounts(engine.projectId)).idle).toBe(1);
+  await engine.threads.configure(id, { status: 'done' });
+  expect(await store.threadCounts(engine.projectId)).toMatchObject({ idle: 0, done: 1 });
+  await until('the changes were announced', () => checks.length >= 2);
+  await Promise.all(checks);
+  expect(stale).toEqual([]);
+  await until('the coordinator is idle', async () => (await engine.loop(MAIN_AGENT_ID)).canDispatchImmediately());
+});
 
 test('usage of a thread includes its subagents and survives a restart; the coordinator has its own', async ({ open, model }) => {
   const engine = await open();

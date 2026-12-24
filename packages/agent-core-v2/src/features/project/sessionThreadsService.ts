@@ -106,6 +106,8 @@ const STORED_PROMPT_ORIGINS: ReadonlySet<PromptOrigin['kind']> = new Set([
   'plugin_command',
 ]);
 
+/** How long creating a thread waits for its folder before it answers with the thread still queued. */
+const CREATE_WAIT_MS = 15_000;
 const DISK_RETRY_MS = 60_000;
 const USAGE_FLUSH_MS = 5_000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -147,6 +149,9 @@ interface ThreadRuntime {
   preparing?: AbortController;
   started?: Promise<void>;
   startError?: unknown;
+  /** Set while `create()` waits; a failed start is then its error, not a report. */
+  creating?: boolean;
+  onSetup?: () => void;
   live?: Promise<IAgentScopeHandle>;
   notes: string[];
   folderNotes?: readonly string[];
@@ -353,6 +358,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       ...(input.includeUncommitted === undefined ? {} : { includeUncommitted: input.includeUncommitted }),
     });
     const runtime = this.runtimeOf(threadId);
+    runtime.creating = true;
     try {
       if (autoStart) {
         await this.requireMessaging().sendMessage({
@@ -363,19 +369,42 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
           delivery: 'turn',
           isThreadBrief: true,
         });
-        await runtime.started;
-        if (runtime.startError !== undefined) throw toError(runtime.startError);
       } else {
-        await this.prepareThread(threadId, runtime.epoch);
+        runtime.started = this.prepareThread(threadId, runtime.epoch).then(
+          () => undefined,
+          (error: unknown) => {
+            runtime.startError = error;
+            this.failToStart(threadId, error);
+          },
+        );
       }
+      await this.untilStartedOrSetup(runtime);
+      if (runtime.startError !== undefined) throw toError(runtime.startError);
     } catch (error) {
       await this.forget(threadId);
       await this.save();
       throw error;
+    } finally {
+      runtime.creating = false;
     }
     this.touch(threadId);
     await this.save();
     return this.requireThread(threadId);
+  }
+
+  /** Setup scripts may take minutes; the caller gets the thread as soon as its folder exists. */
+  private async untilStartedOrSetup(runtime: ThreadRuntime): Promise<void> {
+    if (runtime.started === undefined) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      runtime.started,
+      new Promise<void>((resolve) => {
+        runtime.onSetup = resolve;
+        timer = setTimeout(resolve, CREATE_WAIT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    runtime.onSetup = undefined;
   }
 
   async configure(
@@ -690,7 +719,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     const suffix = notes.length === 0 ? '' : ` ${notes.join(' ')}`;
     const workspace = thread.workspace;
     if (this.placements.get(threadId)?.lazy !== true && this.placements.has(threadId)) {
-      return 'not decided yet, chosen when the thread starts';
+      return thread.waitReason?.kind === 'worktree'
+        ? 'a new folder that is still being prepared'
+        : 'not decided yet, chosen when the thread starts';
     }
     if (workspace?.kind === 'worktree') {
       const branch = workspace.branch === undefined ? 'no branch' : workspace.branch;
@@ -1372,8 +1403,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       waitReason: undefined,
       lastTurn: turn,
     }));
-    const isNew = this.placementPending(threadId);
-    if (!isNew) void this.report(threadId, turn);
+    if (this.runtimeOf(threadId).creating !== true) void this.report(threadId, turn);
     this.pump();
     void this.save();
   }
@@ -1384,6 +1414,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (this.placementPending(threadId)) {
       const { status } = this.requireThread(threadId);
       const showStep = (step: 'creating' | 'setup'): void => {
+        if (step === 'setup') runtime.onSetup?.();
         if (runtime.epoch !== epoch || status === 'idle') return;
         this.update(threadId, (current) => ({
           ...current,
@@ -1561,16 +1592,19 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     await this.ready;
     await this.opening;
     const record = this.requireThread(threadId);
+    const binding = {
+      profile: PROJECT_THREAD_PROFILE,
+      ...(record.model === undefined ? {} : { model: record.model }),
+      ...(record.thinking === undefined ? {} : { thinking: record.thinking }),
+    };
+    // Binding again would write a new system prompt and lose the prompt cache of the whole conversation.
+    const ranBefore = (await this.sessionMetadata.read()).agents?.[threadId] !== undefined;
     if (this.agentLifecycle.handleOf(threadId) === undefined) {
       await this.agentLifecycle.create({
         agentId: threadId,
         type: 'independent',
         parentAgentId: null,
-        binding: {
-          profile: PROJECT_THREAD_PROFILE,
-          ...(record.model === undefined ? {} : { model: record.model }),
-          ...(record.thinking === undefined ? {} : { thinking: record.thinking }),
-        },
+        ...(ranBefore ? {} : { binding }),
         labels: {
           [PROJECT_THREAD_LABEL_KEY]: PROJECT_THREAD_LABEL_VALUE,
           [PROJECT_THREAD_TITLE_LABEL_KEY]: record.title,
@@ -1586,6 +1620,15 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `Failed to restore thread agent "${threadId}"`);
     }
     const loop = handle.accessor.get(IAgentLoopService);
+    if (ranBefore) {
+      const restored = loop.data();
+      if (restored.profileName === undefined) {
+        await loop.bindProfile(binding);
+      } else {
+        if (record.model !== undefined && record.model !== restored.modelAlias) await loop.setModel(record.model);
+        if (record.thinking !== undefined && record.thinking !== restored.thinkingLevel) loop.setThinking(record.thinking);
+      }
+    }
     if (record.disallowedTools !== undefined && record.disallowedTools.length > 0) {
       loop.update({ disallowedTools: [...record.disallowedTools] });
     }
