@@ -99,7 +99,7 @@ import {
   type StoredThreadsFile,
   type ThreadPlacement,
 } from './threadsFile';
-import { readUsageLimit, usageLimitBackoffMs, usageLimitFloorMs } from './threadUsageLimit';
+import { readUsageLimit, usageLimitBackoffMs, usageLimitFloorMs, usageLimitResetOf } from './threadUsageLimit';
 
 export { formatThreadTurnReportHeadline } from './threadReport';
 
@@ -2024,7 +2024,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     clearTimeout(runtime.retryTimer);
     runtime.retryTimer = undefined;
     if (thread?.waitReason?.kind !== 'usage_limit' || this.project?.continueAfterLimitReset !== true) return;
-    const resumeAt = thread.waitReason.resumeAt ?? Date.now() + usageLimitBackoffMs(runtime.limitHits);
+    const resumeAt = usageLimitResetOf(thread, runtime.limitHits);
     if (thread.waitReason.resumeAt === undefined) {
       this.update(threadId, (current) => ({ ...current, waitReason: { kind: 'usage_limit', resumeAt } }));
       void this.save();
@@ -2048,9 +2048,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private usageLimitMayBeOver(threadId: string): boolean {
     const thread = this.threadsById.get(threadId);
     if (thread?.waitReason?.kind !== 'usage_limit') return false;
-    const { limitHits } = this.runtimeOf(threadId);
-    const resetsAt = thread.waitReason.resumeAt ?? (thread.lastTurn?.at ?? 0) + usageLimitBackoffMs(limitHits);
-    return Date.now() >= resetsAt;
+    return Date.now() >= usageLimitResetOf(thread, this.runtimeOf(threadId).limitHits);
   }
 
   private armDiskRetry(): void {

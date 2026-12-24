@@ -68,6 +68,7 @@ export interface SidebarProject {
   icon?: AppProjectIconId;
   color?: AppProjectColor;
   waiting: number;
+  interrupted: number;
   archived: boolean;
   coordinatorSessionId?: string;
 }
@@ -141,6 +142,7 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
       icon: project.icon,
       color: project.color,
       waiting: project.threadCounts?.waitingOnYou ?? 0,
+      interrupted: project.threadCounts?.interrupted ?? 0,
       archived: project.archivedAt !== undefined,
       coordinatorSessionId: project.coordinatorSessionId,
     })),

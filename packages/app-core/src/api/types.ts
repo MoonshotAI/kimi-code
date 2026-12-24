@@ -3016,10 +3016,11 @@ export interface AppProjectUsage {
     threadId: string;
     title: string;
     role?: string;
+    roleName?: string;
     status: AppProjectThreadStatus;
     usage: AppThreadUsage;
   }[];
-  roles: { role: string | null; threads: number; usage: AppThreadUsage }[];
+  roles: { role: string | null; roleName?: string; threads: number; usage: AppThreadUsage }[];
 }
 
 export interface AppTurnProgressItem {
@@ -3099,6 +3100,7 @@ export interface SessionThreadsSnapshot {
   threads: AppProjectThread[];
   pendingMessages: AppPendingProjectMessage[];
   mainFolderUsers?: AppMainFolderUser[];
+  mainFolderOthers?: number;
 }
 
 export interface CreateProjectThreadInput {

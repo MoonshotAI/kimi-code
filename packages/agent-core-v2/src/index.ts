@@ -378,6 +378,7 @@ export * from '#/features/tower/sandbox/exec';
 export * from '#/features/tower/sandbox/schemas';
 import '#/features/tower/flag';
 export * from '#/features/project/projectTypes';
+export * from '#/features/project/projectLimitResume';
 export * from '#/features/project/projectModels';
 export * from '#/features/project/projectStore';
 export * from '#/features/project/projectStoreService';

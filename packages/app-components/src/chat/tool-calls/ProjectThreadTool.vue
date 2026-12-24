@@ -33,6 +33,10 @@ const first = computed(() => threads.value[0]!);
 const many = computed(() => threads.value.length > 1);
 const target = computed(() => (context.linked.value && !many.value ? first.value.id : undefined));
 
+const tooLate = computed(() => {
+  const { resolved, already_resolved: alreadyResolved } = projectToolResult(props.tool);
+  return kind.value === 'resolvethreadinteraction' && resolved === false && alreadyResolved === true;
+});
 const line = computed<{ kind: ActivityKind; title: string } | undefined>(() => {
   switch (kind.value) {
     case 'threadcreate':
@@ -45,7 +49,7 @@ const line = computed<{ kind: ActivityKind; title: string } | undefined>(() => {
         ? { kind: 'failed', title: 'projects.activity.compactFailed' }
         : { kind: 'compacted', title: compaction.value.running ? 'projects.activity.compacting' : 'projects.activity.compacted' };
     case 'resolvethreadinteraction':
-      return { kind: 'answered', title: answerTitle(str(args.value.decision)) };
+      return { kind: 'answered', title: tooLate.value ? 'projects.activity.answeredTooLate' : answerTitle(str(args.value.decision)) };
     default:
       return undefined;
   }
@@ -67,9 +71,8 @@ const compaction = computed(() => {
 });
 
 function answerTitle(decision: string | undefined): string {
-  if (decision === 'approve') return 'projects.activity.approvedByCoordinator';
-  if (decision === 'reject') return 'projects.activity.rejectedByCoordinator';
-  if (decision === 'dismiss') return 'projects.activity.dismissedByCoordinator';
+  if (decision === 'approved') return 'projects.activity.approvedByCoordinator';
+  if (decision === 'rejected') return 'projects.activity.rejectedByCoordinator';
   return 'projects.activity.answeredByCoordinator';
 }
 

@@ -107,13 +107,14 @@ export function matchParts(text: string, query: string): TextPart[] {
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
-function formatter(locale: string, kind: 'date' | 'time'): Intl.DateTimeFormat {
+function formatter(locale: string, kind: 'date' | 'time' | 'dateTime'): Intl.DateTimeFormat {
   const key = `${kind}:${locale}`;
   let found = formatters.get(key);
   if (found === undefined) {
-    found = new Intl.DateTimeFormat(locale, kind === 'date'
-      ? { month: 'short', day: 'numeric' }
-      : { hour: '2-digit', minute: '2-digit', hour12: false });
+    found = new Intl.DateTimeFormat(locale, {
+      ...(kind === 'time' ? {} : { month: 'short', day: 'numeric' }),
+      ...(kind === 'date' ? {} : { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
+    });
     formatters.set(key, found);
   }
   return found;
@@ -134,10 +135,11 @@ export function threadTime(t: ThreadTranslator, locale: string, iso: string, now
   return formatter(locale, 'date').format(at);
 }
 
-export function clockTime(locale: string, iso: string): string {
+export function clockTime(locale: string, iso: string, now = Date.now()): string {
   const at = Date.parse(iso);
   if (Number.isNaN(at)) return '';
-  return formatter(locale, 'time').format(at);
+  const today = new Date(at).toDateString() === new Date(now).toDateString();
+  return formatter(locale, today ? 'time' : 'dateTime').format(at);
 }
 
 export interface ThreadNote {
@@ -145,7 +147,11 @@ export interface ThreadNote {
   tone: 'quiet' | 'warning';
 }
 
-export function waitReasonText(t: ThreadTranslator, locale: string, thread: AppProjectThread): string {
+export function waitsForUsageLimit(thread: AppProjectThread): boolean {
+  return thread.status === 'queued' && thread.waitReason?.kind === 'usage_limit';
+}
+
+export function waitReasonText(t: ThreadTranslator, locale: string, thread: AppProjectThread, limitContinues = true): string {
   const reason = thread.waitReason;
   switch (reason?.kind) {
     case 'slot':
@@ -153,7 +159,7 @@ export function waitReasonText(t: ThreadTranslator, locale: string, thread: AppP
     case 'disk':
       return t('projects.wait.disk');
     case 'usage_limit':
-      return reason.resumeAt === undefined
+      return reason.resumeAt === undefined || !limitContinues
         ? t('projects.wait.usageLimit')
         : t('projects.wait.usageLimitAt', { time: clockTime(locale, reason.resumeAt) });
     case 'worktree':
@@ -185,9 +191,10 @@ export function threadNote(
   locale: string,
   thread: AppProjectThread,
   worktree?: AppProjectWorktree,
+  limitContinues?: boolean,
 ): ThreadNote | undefined {
   if (thread.status === 'queued') {
-    return { text: waitReasonText(t, locale, thread), tone: thread.waitReason?.kind === 'disk' ? 'warning' : 'quiet' };
+    return { text: waitReasonText(t, locale, thread, limitContinues), tone: thread.waitReason?.kind === 'disk' ? 'warning' : 'quiet' };
   }
   const problem = worktreeProblem(t, thread, worktree);
   if (problem !== undefined) return { text: problem, tone: 'warning' };

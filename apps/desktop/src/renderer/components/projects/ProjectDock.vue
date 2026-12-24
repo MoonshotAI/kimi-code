@@ -24,8 +24,8 @@ type DockRequest = WaitingThreadQuestion & { agentId: string };
 const waiting = computed<DockRequest[]>(() => {
   const sessionId = shell?.sessionId.value;
   if (!shell || sessionId === undefined) return [];
-  const from = (agentId: string): { threadId: string; title: string } => {
-    const id = projectRequestThread(sessionId, agentId);
+  const from = (request: { agentId?: string; threadId?: string }): { threadId: string; title: string } => {
+    const id = projectRequestThread(sessionId, request.threadId ?? request.agentId!);
     const title = shell.threads.value.find((thread) => thread.id === id)?.title;
     return id === undefined || title === undefined
       ? { threadId: 'main', title: t('panel.helper') }
@@ -34,14 +34,14 @@ const waiting = computed<DockRequest[]>(() => {
   const questions = (approvalsStore().questionsBySession[sessionId] ?? []).flatMap((request): DockRequest[] =>
     isProjectChatRequest(request.agentId)
       ? []
-      : [{ ...from(request.agentId!), agentId: request.agentId!, interaction: { kind: 'question', question: toUiQuestion(request) } }]);
+      : [{ ...from(request), agentId: request.agentId!, interaction: { kind: 'question', question: toUiQuestion(request) } }]);
   const approvals = (approvalsStore().approvalsBySession[sessionId] ?? []).flatMap((request): DockRequest[] =>
     isProjectChatRequest(request.agentId)
       ? []
-      : [{ ...from(request.agentId!), agentId: request.agentId!, interaction: { kind: 'approval', approvalId: request.approvalId, block: buildApprovalBlock(request) } }]);
+      : [{ ...from(request), agentId: request.agentId!, interaction: { kind: 'approval', approvalId: request.approvalId, block: buildApprovalBlock(request) } }]);
   return [...questions, ...approvals];
 });
-const shown = computed(() => waiting.value.filter((item) => item.agentId !== shell?.besideThreadId.value));
+const shown = computed(() => waiting.value.filter((item) => item.threadId !== shell?.besideThreadId.value));
 const busyIds = computed(() => [
   ...Object.keys(approvalsStore().pendingQuestionActions),
   ...Object.keys(approvalsStore().pendingApprovalActions),

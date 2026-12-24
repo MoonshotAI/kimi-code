@@ -550,6 +550,7 @@ export const projectUsageSchema = z.object({
       thread_id: z.string().min(1),
       title: z.string(),
       role: z.string().optional(),
+      role_name: z.string().optional(),
       status: projectThreadStatusSchema,
       usage: threadUsageSchema,
     }),
@@ -557,6 +558,7 @@ export const projectUsageSchema = z.object({
   roles: z.array(
     z.object({
       role: z.string().nullable(),
+      role_name: z.string().optional(),
       threads: z.number().int().nonnegative(),
       usage: threadUsageSchema,
     }),
@@ -665,6 +667,7 @@ export const listSessionThreadsResponseSchema = z.object({
   threads: z.array(projectThreadSchema),
   pending_messages: z.array(pendingProjectMessageSchema).optional(),
   main_folder_users: z.array(mainFolderUserSchema).optional(),
+  main_folder_others: z.number().int().nonnegative().optional(),
 });
 export type ListSessionThreadsResponse = z.infer<typeof listSessionThreadsResponseSchema>;
 

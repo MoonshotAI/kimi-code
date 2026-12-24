@@ -6,6 +6,7 @@ import { Icon } from '@moonshot-ai/app-ui';
 import MatchText from './MatchText.vue';
 import RoleIcon from './RoleIcon.vue';
 import ThreadMark from './ThreadMark.vue';
+import { useLimitContinues } from './limitContinues';
 import { threadNote, threadRole, threadRoleName, threadStatusLabel, threadTime } from './threadPresentation';
 
 const props = withDefaults(defineProps<{
@@ -30,10 +31,11 @@ const emit = defineEmits<{
 }>();
 
 const { t, locale } = useI18n();
+const limitContinues = useLimitContinues();
 
 const role = computed(() => threadRole(props.thread, props.roles));
 const roleName = computed(() => threadRoleName(props.thread, props.roles));
-const note = computed(() => threadNote(t, locale.value, props.thread, props.worktree));
+const note = computed(() => threadNote(t, locale.value, props.thread, props.worktree, limitContinues?.value));
 const time = computed(() => threadTime(t, locale.value, props.thread.updatedAt, props.now));
 const browser = computed(() => props.thread.browser);
 const browserLabel = computed(() => {

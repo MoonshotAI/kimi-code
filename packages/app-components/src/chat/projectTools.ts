@@ -64,7 +64,7 @@ export function toolThread(tool: ToolCall): { id?: string; title?: string } {
   const thread = (typeof result.thread === 'object' && result.thread !== null ? result.thread : result) as Record<string, unknown>;
   return {
     id: str(args.thread_id) ?? str(thread.thread_id) ?? str(thread.id),
-    title: str(thread.title) ?? str(args.title),
+    title: str(thread.title) ?? str(thread.thread_title) ?? str(args.title),
   };
 }
 

@@ -25,6 +25,7 @@ import type {
   AcquireWorktreeOptions,
   AcquireWorktreeResult,
   IProjectWorktreeService,
+  MainFolderUse,
   ProjectFreeSpacePlan,
   ProjectMergePreview,
   ProjectMergeResult,
@@ -40,6 +41,7 @@ import type {
 } from '../projectWorktrees';
 import { ISessionMessagingService, type SendProjectMessageInput } from '../sessionMessaging';
 import { ISessionThreadsService } from '../sessionThreads';
+import { mayBeChangingFiles } from '../threadOverview';
 import { checkLoss, glanceAtFolder, toWorktreeLossCheck, type LossReport } from './lossCheck';
 import { ProjectWorktreeOwners } from './ownership';
 import { ProjectGit } from './projectGit';
@@ -437,17 +439,22 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
     return (await session.accessor.get(ISessionThreadsService).get(threadId)) === undefined;
   }
 
-  async usersOfMainFolder(
-    sessionId: string,
-  ): Promise<readonly { readonly threadId: string; readonly title: string }[]> {
+  async usersOfMainFolder(sessionId: string): Promise<MainFolderUse> {
     const session = this.sessions.current?.get(sessionId);
-    if (session === undefined) return [];
-    const threads = await session.accessor.get(ISessionThreadsService).list();
-    return threads
-      .filter(
-        (thread) => thread.readOnly !== true && thread.status !== 'done' && thread.workspace?.kind !== 'worktree',
-      )
-      .map((thread) => ({ threadId: thread.id, title: thread.title }));
+    if (session === undefined) return { users: [], others: 0 };
+    const threads = (await session.accessor.get(ISessionThreadsService).list()).filter(
+      (thread) =>
+        thread.readOnly !== true &&
+        thread.status !== 'done' &&
+        thread.workspace?.kind !== 'worktree' &&
+        thread.waitReason?.kind !== 'worktree' &&
+        thread.waitReason?.kind !== 'disk',
+    );
+    const users = threads.filter(mayBeChangingFiles);
+    return {
+      users: users.map((thread) => ({ threadId: thread.id, title: thread.title })),
+      others: threads.length - users.length,
+    };
   }
 
   capabilities(): readonly ProjectWorktreeCapability[] {

@@ -28,7 +28,8 @@ export interface ProjectReportItem {
 }
 
 const COORDINATOR_AGENT_ID = 'main';
-const ENVELOPE = /^\[(?:Forwarded from User via Coordinator|(?:Message|Steer)\s+from)[^\]]*\]\s*/i;
+const ENVELOPE_START = /^\[(?:Forwarded from User via Coordinator|(?:Message|Steer)\s+from)/i;
+const SHORT_ENVELOPE = /^\[[^\]]*\]\s*/;
 const PROMPT_SECTIONS = /^(?:<(thread_role|thread_constraints)>[\s\S]*?<\/\1>\s*)+/;
 const TITLE_HEADING = /^# [^\n]*\n\s*\n/;
 const INLINE_NOTE = /^\[Coordinator note:\s*([\s\S]*?)\]\s*/i;
@@ -38,8 +39,16 @@ export function isCoordinatorAgent(agentId: string | undefined): boolean {
   return agentId === undefined || agentId === '' || agentId === COORDINATOR_AGENT_ID || agentId === 'coordinator';
 }
 
+function withoutEnvelope(text: string, note: string | undefined): string {
+  if (!ENVELOPE_START.test(text)) return text;
+  const noteEnd = note ? text.indexOf(`${note}]\n\n`) : -1;
+  const end = noteEnd < 0 ? text.indexOf('\n\n') : noteEnd + note!.length + 1;
+  const head = end < 0 ? text : text.slice(0, end);
+  return head.endsWith(']') ? text.slice(head.length).trimStart() : text.replace(SHORT_ENVELOPE, '');
+}
+
 export function projectMessageText(turn: ChatTurn): { body: string; note?: string } {
-  let body = turn.text.replace(ENVELOPE, '');
+  let body = withoutEnvelope(turn.text, turn.projectMessage?.note);
   const inline = INLINE_NOTE.exec(body);
   if (inline !== null) body = body.slice(inline[0].length);
   const note = turn.projectMessage?.note?.trim() || inline?.[1]?.trim();
@@ -62,19 +71,50 @@ export function projectMessageReportOf(turn: ChatTurn): { report: AppProjectMess
   return { report: { status, outcome: 'completed' }, body: rest };
 }
 
+export interface StopDetails {
+  byUser: boolean;
+  violation?: string;
+  recap?: string;
+}
+
+const STOP_SENTENCE = /^It was stopped( by the user)?(?: at step \d+ of \d+)?(?=[:\n]|$)/;
+const VIOLATION_LINE = /^This read-only thread changed files in the main folder: (.*)$/m;
+const RECAP = /^Before that: ([\s\S]*)$/m;
+
+export function stopDetailsOf(body: string, reason: string | undefined): StopDetails {
+  const sentence = STOP_SENTENCE.exec(body);
+  if (sentence === null) return { byUser: true, ...(body === '' ? {} : { recap: body }) };
+  const rest = body.slice(sentence[0].length);
+  const after = reason !== undefined && rest.startsWith(`: ${reason}`) ? rest.slice(reason.length + 2) : rest.replace(/^:[^\n]*/, '');
+  const recap = RECAP.exec(after)?.[1]?.trim();
+  const violation = VIOLATION_LINE.exec(recap === undefined ? after : after.slice(0, after.indexOf('Before that: ')))?.[1];
+  return {
+    byUser: sentence[1] !== undefined,
+    ...(violation === undefined ? {} : { violation }),
+    ...(recap === undefined || recap === '' ? {} : { recap }),
+  };
+}
+
 export function isFinishedReport(turn: ChatTurn | undefined): boolean {
   if (turn?.role !== 'project_message') return false;
   const outcome = projectMessageReportOf(turn)?.report.outcome;
   return outcome === 'completed' || outcome === 'blocked';
 }
 
-export function reportRef(threadId: string, fromEnd: number): string {
-  return `report:${threadId}:${fromEnd}`;
+export function reportRef(threadId: string, fromEnd: number, turnNumber?: number): string {
+  return `report:${threadId}:${fromEnd}${turnNumber === undefined ? '' : `:${turnNumber}`}`;
 }
 
-export function parseReportRef(ref: string): { threadId: string; fromEnd: number } | undefined {
-  const match = /^report:(.+):(\d+)$/.exec(ref);
-  return match === null ? undefined : { threadId: match[1]!, fromEnd: Number(match[2]) };
+export interface ReportRef {
+  threadId: string;
+  fromEnd: number;
+  turnNumber?: number;
+}
+
+export function parseReportRef(ref: string): ReportRef | undefined {
+  const match = /^report:(.+?):(\d+)(?::(\d+))?$/.exec(ref);
+  if (match === null) return undefined;
+  return { threadId: match[1]!, fromEnd: Number(match[2]), ...(match[3] === undefined ? {} : { turnNumber: Number(match[3]) }) };
 }
 
 export const THREAD_BRIEF_REF = 'brief';

@@ -11,6 +11,7 @@ import {
   isCoordinatorAgent,
   projectMessageReportOf,
   projectMessageText,
+  stopDetailsOf,
   threadBriefText,
   type ProjectMessagePeer,
   type ProjectMessageView,
@@ -81,10 +82,11 @@ const stopped = computed(() => outcome.value?.outcome === 'stopped');
 const isActivity = computed(() => stopped.value || outcome.value?.outcome === 'failed' || outcome.value?.outcome === 'interrupted');
 const activityTitle = computed(() =>
   stopped.value ? 'projects.activity.stopped' : outcome.value?.outcome === 'failed' ? 'projects.activity.failed' : 'projects.activity.interrupted');
+const stop = computed(() => stopDetailsOf(view.value.body, outcome.value?.reason));
 const stoppedText = computed(() => {
   const { stepIndex, stepCount } = outcome.value ?? {};
   const at = stepIndex !== undefined && stepCount !== undefined;
-  return t(at ? 'projects.activity.stoppedBody.userAt' : 'projects.activity.stoppedBody.user', { current: stepIndex ?? 0, total: stepCount ?? 0 });
+  return t(`projects.activity.stoppedBody.${stop.value.byUser ? 'user' : 'other'}${at ? 'At' : ''}`, { current: stepIndex ?? 0, total: stepCount ?? 0 });
 });
 
 const open = useHistoryState(`message:${props.turn.id}:open`, props.brief === true);
@@ -128,7 +130,8 @@ function openPeer(threadId: string, id?: string): void {
       <template v-if="stopped">
         <p>{{ stoppedText }} <i18n-t v-if="outcome?.branch" keypath="projects.activity.stoppedBody.branch" scope="global"><template #branch><code>{{ outcome.branch }}</code></template></i18n-t></p>
         <p v-if="outcome?.reason">{{ outcome.reason }}</p>
-        <Markdown v-if="view.body" :text="view.body" />
+        <p v-if="stop.violation">{{ t('projects.activity.stoppedBody.changedFiles', { files: stop.violation }) }}</p>
+        <Markdown v-if="stop.recap" :text="stop.recap" />
       </template>
       <p v-else>{{ outcome?.reason || view.body || t('projects.activity.failedBody') }}</p>
     </ActivityLine>

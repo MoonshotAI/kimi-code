@@ -200,6 +200,8 @@ export interface IProjectStoreService {
   revokeAuthorizedPath(projectId: string, path: string): Promise<KimiProjectMeta>;
 
   threadCounts(projectId: string): Promise<ProjectThreadCounts>;
+  /** When the first thread of the project's chat that waits for a usage limit may go on. */
+  usageLimitResetsAt(projectId: string): Promise<number | undefined>;
   usage(projectId: string): Promise<ProjectUsage>;
 
   listOutputs(projectId: string): Promise<readonly ProjectOutputEntry[]>;

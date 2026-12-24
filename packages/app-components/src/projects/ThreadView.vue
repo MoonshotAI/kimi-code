@@ -16,7 +16,7 @@ import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import type { PromptAttachment } from '@moonshot-ai/app-client/client';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import { buildPromptContent, restoreSendDraftAtOrigin, type SelectionActionPayload } from '@moonshot-ai/app-client/lib';
-import { useApprovalActions, useEscInterrupt, usePanelScroll, useWarningActions } from '@moonshot-ai/app-client/composables';
+import { projectRequestThread, useApprovalActions, useEscInterrupt, usePanelScroll, useWarningActions } from '@moonshot-ai/app-client/composables';
 import { agentStatesStore, approvalsStore, projectsStore } from '@moonshot-ai/app-client/stores';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import ActivityLine from '../chat/ActivityLine.vue';
@@ -28,7 +28,8 @@ import Composer from '../composer/Composer.vue';
 import ThreadNotice from './ThreadNotice.vue';
 import ThreadSteps from './ThreadSteps.vue';
 import ThreadTitle from './ThreadTitle.vue';
-import { threadPlace, waitReasonText } from './threadPresentation';
+import { provideLimitContinues } from './limitContinues';
+import { threadPlace, waitReasonText, waitsForUsageLimit } from './threadPresentation';
 import { useThreadActions } from './useThreadActions';
 import { useThreadCommands } from './useThreadCommands';
 
@@ -70,6 +71,11 @@ const actions = useThreadActions(() => props.sessionId);
 const { pushOperationFailure } = useWarningActions();
 
 const threadId = computed(() => props.thread.id);
+const limitContinues = provideLimitContinues(() => props.sessionId);
+const limitText = computed(() => {
+  const text = waitReasonText(t, locale.value, props.thread, limitContinues.value);
+  return text === t('projects.wait.usageLimit') ? undefined : text;
+});
 const draftScope = computed(() => `project-thread:${props.sessionId}:${threadId.value}`);
 const threads = computed(() => store.threadsFor(props.sessionId));
 const roles = computed(() => props.roles ?? []);
@@ -89,14 +95,19 @@ const thinking = computed(() => (props.thread.thinking ?? agentState.value?.thin
 const place = computed(() =>
   threadPlace(t, locale.value, props.thread, { worktree: props.worktree, mainFolderUsers: props.mainFolderUsers }));
 
+function isOwnRequest(item: { agentId?: string; threadId?: string }): boolean {
+  const asker = item.threadId ?? item.agentId;
+  return asker !== undefined && projectRequestThread(props.sessionId, asker) === threadId.value;
+}
+
 const question = computed(() => {
-  const request = (approvals.questionsBySession[props.sessionId] ?? []).find((item) => item.agentId === threadId.value);
+  const request = (approvals.questionsBySession[props.sessionId] ?? []).find(isOwnRequest);
   return request === undefined ? undefined : toUiQuestion(request);
 });
 const questionBusy = computed(() => question.value !== undefined && approvals.pendingQuestionActions[question.value.questionId] !== undefined);
 const approval = computed(() => {
   if (question.value !== undefined) return undefined;
-  const request = (approvals.approvalsBySession[props.sessionId] ?? []).find((item) => item.agentId === threadId.value);
+  const request = (approvals.approvalsBySession[props.sessionId] ?? []).find(isOwnRequest);
   return request === undefined ? undefined : { id: request.approvalId, block: buildApprovalBlock(request) };
 });
 const approvalBusy = computed(() => approval.value !== undefined && approvals.pendingApprovalActions[approval.value.id] === true);
@@ -383,6 +394,7 @@ defineExpose({ focusComposer });
       </ThreadNotice>
       <ThreadNotice v-else-if="thread.status === 'failed'" :title="t('projects.thread.failed')" :text="thread.lastTurn?.reason" :action="t('projects.thread.retry')" @act="actions.retry(thread.id)" />
       <ThreadNotice v-else-if="thread.status === 'interrupted'" :title="t('projects.thread.interruptedTitle')" :text="t('projects.thread.interruptedBody')" :action="t('projects.thread.continue')" @act="actions.continueAll([thread.id])" />
+      <ThreadNotice v-else-if="waitsForUsageLimit(thread)" quiet :title="t('projects.wait.usageLimit')" :text="limitText" :action="t('projects.thread.retry')" @act="actions.retry(thread.id)" />
       <ThreadNotice v-else-if="thread.status === 'queued' && !compaction" quiet :title="t('projects.thread.waitingToStart')" :text="waitReasonText(t, locale, thread)" />
       <ThreadNotice v-else-if="setupFailed" :title="t('projects.thread.setupFailed')" :text="t('projects.thread.setupFailedBody')" />
       <ThreadNotice v-if="thread.readOnlyViolation" :title="t('projects.thread.readOnlyViolation')" :text="thread.readOnlyViolation.files.join(', ')" />

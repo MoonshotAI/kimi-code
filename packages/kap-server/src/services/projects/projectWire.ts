@@ -219,11 +219,13 @@ export function toWireProjectUsage(usage: CoreProjectUsage): ProjectUsage {
       thread_id: thread.threadId,
       title: thread.title,
       role: thread.role,
+      role_name: thread.roleName,
       status: thread.status,
       usage: toWireThreadUsage(thread.usage),
     })),
     roles: usage.roles.map((role) => ({
       role: role.role,
+      role_name: role.roleName,
       threads: role.threads,
       usage: toWireThreadUsage(role.usage),
     })),

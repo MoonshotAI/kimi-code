@@ -84,7 +84,7 @@ const threadRows = computed<Row[]>(() =>
         key: `${thread.sessionId}:${thread.threadId}`,
         name: thread.title,
         role,
-        roleName: role?.name ?? thread.role,
+        roleName: role?.name ?? thread.roleName ?? thread.role,
         tokens: sum(thread.usage),
       };
     }),
@@ -98,7 +98,7 @@ const roleRows = computed<Row[]>(() =>
       const role = roleOf(entry.role ?? undefined);
       return {
         key: `role:${entry.role ?? ''}`,
-        name: role?.name ?? entry.role ?? t('projectSettings.usage.noRole'),
+        name: role?.name ?? entry.roleName ?? entry.role ?? t('projectSettings.usage.noRole'),
         role,
         threads: entry.threads,
         tokens: sum(entry.usage),
