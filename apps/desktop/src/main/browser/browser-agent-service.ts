@@ -25,11 +25,10 @@ import { MCP_SECTION, type McpSection } from '@moonshot-ai/agent-core-v2/feature
 import { ITelemetryService } from '@moonshot-ai/agent-core-v2/app/telemetry/telemetry';
 import { IAgentReminderService } from '@moonshot-ai/agent-core-v2/features/reminder/reminderService';
 import type { ContextInjectionContext } from '@moonshot-ai/agent-core-v2/features/reminder/types';
-import { MAIN_AGENT_ID } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
+import { IAgentLifecycleService, MAIN_AGENT_ID } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '@moonshot-ai/agent-core-v2/session/sessionContext/sessionContext';
 
 import { ISessionProjectService } from '@moonshot-ai/agent-core-v2/features/project/projectSession';
-import { IAgentLifecycleService } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
 import { subagentParentAgentId } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/subagentMetadata';
 import { BrowserMainTurns } from './browser-main-turn';
 import {
