@@ -535,6 +535,27 @@ test('a thread keeps its system prompt over a restart, even when the folder it w
   await allSettled(engine);
 });
 
+test('stopping everything for a project that is deleted ends all work, tells nobody and leaves nothing waiting', async ({ open, model }) => {
+  const engine = await open({ project: { maxConcurrentThreads: 1 } });
+  model.script(held('main', say('Never said.')));
+  engine.lane('Alpha').script(held('alpha', say('Never said.')));
+  const first = await engine.create('Alpha');
+  const second = await engine.create('Beta');
+  await engine.prompt(MAIN_AGENT_ID, 'talk');
+  await engine.prompt(MAIN_AGENT_ID, 'more talk');
+  await Promise.all([model.hold('alpha').reached(), model.hold('main').reached()]);
+  await engine.prompt(first.id, 'later');
+  await engine.threads.stopAll();
+  for (const { id } of [first, second]) {
+    expect(engine.thread(id)).toMatchObject({ status: 'stopped', lastTurn: { by: 'app', reason: 'Project deleted' } });
+  }
+  const main = await engine.loop(MAIN_AGENT_ID);
+  expect([main.snapshot().state, main.snapshot().queue]).toEqual(['idle', []]);
+  expect(await engine.stored()).toMatchObject({ queuedPrompts: [], pendingMessages: [] });
+  expect(await reports(engine)).toEqual([]);
+  expect(model.requests()).toHaveLength(2);
+});
+
 test('briefs and reports never run into the limit for messages without the user', async ({ open, model }) => {
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });

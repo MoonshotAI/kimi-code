@@ -114,6 +114,7 @@ const USAGE_FLUSH_MS = 5_000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
 const NO_PROJECT_MESSAGE = 'Threads work only in the chat of a project, and this session does not belong to one.';
+const PROJECT_DELETED = 'Project deleted';
 const NO_DISK_MESSAGE =
   'This thread has no folder to work in yet: there is not enough disk space for its worktree.';
 const INTERRUPTED_REMINDER =
@@ -130,7 +131,7 @@ export interface ResolvedRoleConfig {
 
 interface StopRequest {
   readonly turnId: number;
-  readonly by: 'user' | 'coordinator';
+  readonly by: 'user' | 'coordinator' | 'app';
 }
 
 /** In-memory side of a thread. `phase` says whether it holds one of the project's running slots. */
@@ -187,6 +188,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private open = false;
   private opening: Promise<void> | undefined;
   private closing = false;
+  private stoppingAll = false;
   private disposed = false;
   /** The agent that gets its old queue back right now; that is no new work and unparks nothing. */
   private replaying: string | undefined;
@@ -608,6 +610,62 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     await this.forget(threadId);
     this.pump();
     await this.save();
+  }
+
+  async stopAll(): Promise<void> {
+    await this.ready;
+    this.open = false;
+    this.stoppingAll = true;
+    try {
+      const idle: Promise<unknown>[] = [];
+      const at = Date.now();
+      for (const thread of this.threadsById.values()) {
+        const runtime = this.runtimeOf(thread.id);
+        const busy = runtime.phase !== 'idle' || ['working', 'queued'].includes(thread.status);
+        runtime.epoch += 1;
+        runtime.preparing?.abort(abortError(PROJECT_DELETED));
+        clearTimeout(runtime.retryTimer);
+        runtime.continueTurn = undefined;
+        runtime.parked = true;
+        this.closeGate(thread.id);
+        const turnId = this.agentLifecycle.handleOf(thread.id)?.accessor.get(IAgentLoopService).loop.state.turn?.id;
+        if (turnId === undefined) runtime.phase = 'idle';
+        else runtime.stop = { turnId, by: 'app' };
+        if (busy) {
+          this.update(thread.id, (current) => ({
+            ...current,
+            status: 'stopped',
+            statusNote: undefined,
+            waitReason: undefined,
+            turnProgress: undefined,
+            lastTurn: { outcome: 'stopped', by: 'app', reason: PROJECT_DELETED, ...turnStepOf(current.turnProgress), at },
+          }));
+        }
+        if (runtime.started !== undefined) idle.push(runtime.started);
+        idle.push(this.endAgentWork(thread.id));
+      }
+      idle.push(this.endAgentWork(MAIN_AGENT_ID));
+      await Promise.all(idle);
+    } finally {
+      this.stoppingAll = false;
+    }
+    await this.save();
+  }
+
+  private async endAgentWork(agentId: string): Promise<void> {
+    this.queues.drop(agentId);
+    this.noteQueueChange();
+    const handle = this.agentLifecycle.handleOf(agentId);
+    if (handle === undefined) return;
+    const { loop } = handle.accessor.get(IAgentLoopService);
+    for (const entry of [...loop.state.inbox.normal, ...loop.state.inbox.notify]) {
+      const promptId = entry.attributes?.promptId;
+      if (promptId !== undefined) loop.cancel(promptId);
+    }
+    loop.abort(abortError(PROJECT_DELETED), { continue: false });
+    const tasks = handle.accessor.get(IAgentTaskService);
+    await Promise.allSettled(tasks.list(true).map((task) => tasks.stop(task.taskId, PROJECT_DELETED)));
+    await loop.waitForIdle();
   }
 
   ensureLiveAgent(threadId: string): Promise<IAgentScopeHandle> {
@@ -1100,7 +1158,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private async report(threadId: string, turn: ThreadTurnEnd): Promise<void> {
     const thread = this.threadsById.get(threadId);
     const messaging = this.messagingRef.current;
-    if (thread === undefined || messaging === undefined || this.closing || this.disposed) return;
+    if (thread === undefined || messaging === undefined || this.closing || this.disposed || this.stoppingAll) return;
     const recap =
       thread.wrapUp?.recap ?? extractLastAssistantSummary(this.agentLifecycle.handleOf(threadId));
     const ended = { ...thread, status: reportedStatus(thread, turn) };

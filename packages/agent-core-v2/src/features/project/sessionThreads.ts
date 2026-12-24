@@ -69,6 +69,8 @@ export interface ISessionThreadsService {
   retry(threadId: string): Promise<ProjectThreadRecord>;
   setBrowserState(threadId: string, state: ProjectThreadRecord['browser'] | undefined): Promise<void>;
   delete(threadId: string): Promise<void>;
+  /** For a project that is being deleted: ends all work of the chat, tells nobody, and empties every queue. */
+  stopAll(): Promise<void>;
 
   ensureLiveAgent(threadId: string): Promise<IAgentScopeHandle>;
   updateTurnProgress(threadId: string, items: readonly TurnProgressItem[]): Promise<void>;
