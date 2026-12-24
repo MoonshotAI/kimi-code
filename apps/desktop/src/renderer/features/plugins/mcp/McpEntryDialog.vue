@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Checkbox, Dialog, Icon, IconButton, Link, Spinner, Textarea } from '../../../ui';
-import type { AppMcpEntry } from '../../../core/api';
+import type { AppMcpEntry, AppMcpEntryContent, AppMcpParsedServer } from '../../../core/api';
 import { copyTextToClipboard } from '../../../core/lib';
 import { toast } from '../../../client/client';
 import { getClientApi } from '../../../client/client/api';
@@ -18,6 +18,7 @@ import {
 } from '../../../client/composables';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
 import McpDeleteDialog from './McpDeleteDialog.vue';
+import ItemIcon from '../ItemIcon.vue';
 import { describeMcpConflicts, describeMcpTestReason } from './mcpErrorText';
 
 const props = withDefaults(defineProps<{
@@ -214,6 +215,39 @@ const submitErrorMessage = computed(() => {
 const visibleError = computed(() => submitErrorMessage.value ?? loadError.value ?? parseErrorMessage.value);
 const showOverwrite = computed(() => overwriteConflicts.value.length > 0);
 const overwriteNames = computed(() => overwriteConflicts.value.map((conflict) => conflict.name).join('、'));
+const existingContents = ref<Record<string, AppMcpEntryContent>>({});
+let existingGeneration = 0;
+watch(overwriteConflicts, async (conflicts) => {
+  const generation = ++existingGeneration;
+  if (conflicts.length === 0) {
+    existingContents.value = {};
+    return;
+  }
+  const entries = await Promise.all(conflicts.map(async (conflict) => {
+    try {
+      const content = await getClientApi().readMcpEntry({ scope: 'global' }, conflict.name);
+      return [conflict.name, content] as const;
+    } catch {
+      return undefined;
+    }
+  }));
+  if (generation !== existingGeneration) return;
+  existingContents.value = Object.fromEntries(entries.filter((entry) => entry !== undefined));
+});
+
+function connectionText(entry: AppMcpParsedServer['entry']): string {
+  const transport = typeof entry.transport === 'string' ? entry.transport : typeof entry.url === 'string' ? 'http' : 'stdio';
+  const command = [entry.command, ...(Array.isArray(entry.args) ? entry.args : [])]
+    .filter((part): part is string => typeof part === 'string')
+    .join(' ');
+  const detail = typeof entry.url === 'string' ? entry.url : command;
+  return `${transport === 'http' ? 'HTTP' : transport === 'sse' ? 'SSE' : 'stdio'}｜${detail}`;
+}
+
+function existingConnectionText(conflictName: string): string {
+  const content = existingContents.value[conflictName];
+  return content === undefined ? '…' : connectionText(content.entry);
+}
 const testFailureTitle = computed(() => {
   const count = testResult.value?.failures.length ?? 0;
   return testedMultiple.value ? t('plugins.mcp.testFailedCount', { count }) : t('plugins.mcp.testFailed');
@@ -472,7 +506,30 @@ async function copyTestError(): Promise<void> {
     @update:open="(value) => { if (!value) dismissOverwrite(); }"
     @confirm="confirmOverwrite"
     @cancel="dismissOverwrite"
-  />
+  >
+    <div class="mcp-overwrite">
+      <div class="mcp-overwrite__item">
+        <span class="mcp-overwrite__label">{{ t('plugins.mcp.overwriteIncoming') }}</span>
+        <div v-for="server in selectedServers" :key="`incoming-${server.name}`" class="mcp-overwrite__row">
+          <ItemIcon icon="mcp" size="sm" />
+          <span class="mcp-overwrite__text">
+            <span class="mcp-overwrite__name">{{ server.name }}</span>
+            <span class="mcp-overwrite__meta">{{ t('plugins.scopeGlobal') }}｜{{ t('plugins.custom') }}｜{{ connectionText(server.entry) }}</span>
+          </span>
+        </div>
+      </div>
+      <div class="mcp-overwrite__item">
+        <span class="mcp-overwrite__label">{{ t('plugins.addPluginOverwriteExisting') }}</span>
+        <div v-for="conflict in overwriteConflicts" :key="`existing-${conflict.name}`" class="mcp-overwrite__row">
+          <ItemIcon icon="mcp" size="sm" />
+          <span class="mcp-overwrite__text">
+            <span class="mcp-overwrite__name">{{ conflict.name }}</span>
+            <span class="mcp-overwrite__meta">{{ t('plugins.scopeGlobal') }}｜{{ t('plugins.custom') }}｜{{ existingConnectionText(conflict.name) }}</span>
+          </span>
+        </div>
+      </div>
+    </div>
+  </ConfirmDialog>
   <McpDeleteDialog
     :entry="deleteTarget"
     :busy="deleting"
@@ -767,5 +824,50 @@ async function copyTestError(): Promise<void> {
   margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
+}
+.mcp-overwrite {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-md);
+}
+
+.mcp-overwrite__item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mcp-overwrite__label,
+.mcp-overwrite__meta {
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
+.mcp-overwrite__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.mcp-overwrite__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mcp-overwrite__name {
+  color: var(--color-text);
+  font-size: var(--text-base);
+  line-height: 20px;
+}
+
+.mcp-overwrite__meta {
+  overflow-wrap: anywhere;
 }
 </style>

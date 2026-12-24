@@ -70,9 +70,10 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
         const enabledCounterpartNames = new Set(counterpart.filter((entry) => entry.enabled).map((entry) => entry.name.toLocaleLowerCase()));
         const related = custom.map((entry) => {
           if (entry.overriddenBy !== undefined || !entry.enabled || !enabledCounterpartNames.has(entry.name.toLocaleLowerCase())) return entry;
-          return projectId === null && contextProjectId !== null
-            ? { ...entry, shadowedByProject: { projectId: contextProjectId } }
-            : entry;
+          if (projectId === null && contextProjectId !== null) {
+            return { ...entry, shadowedByProject: { projectId: contextProjectId } };
+          }
+          return projectId === null ? entry : { ...entry, coversGlobal: true };
         });
         return [...related, ...fixed.filter((entry) => !related.some((existing) => sameSkill(existing, entry)))];
       },

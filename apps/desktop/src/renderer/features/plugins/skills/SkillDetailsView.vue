@@ -109,6 +109,11 @@ const {
             :text="t('plugins.skills.shadowedByProject', { name: props.shadowedProjectName ?? skill.shadowedByProject.projectId })"
             :tooltip="t('plugins.skills.shadowedByProjectTooltip', { name: props.shadowedProjectName ?? skill.shadowedByProject.projectId })"
           />
+          <ScopeHint
+            v-else-if="skill.coversGlobal"
+            :text="t('plugins.skills.coversGlobal')"
+            :tooltip="t('plugins.skills.coversGlobalTooltip')"
+          />
           <StatusBadge v-else-if="skill.overriddenBy && !isGlobalCustomOverride" tone="muted" :text="t('plugins.skills.overridden')" :tooltip="overriddenTooltip" />
         </div>
         <p v-if="skill.description" class="skill-details__description">{{ skill.description }}</p>

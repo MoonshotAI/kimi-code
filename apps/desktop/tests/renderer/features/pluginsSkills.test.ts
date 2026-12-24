@@ -818,12 +818,37 @@ describe('ExtensionsView skills tab', () => {
       vi.useRealTimers();
     }
     await settle();
-    expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe('「KC 项目 1」项目中存在同名扩展，在该项目会话中本全局扩展将被项目扩展覆盖');
+    expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe('「KC 项目 1」项目中存在同名扩展，在该项目会话中当前全局扩展将被项目扩展覆盖');
 
     row.querySelector<HTMLButtonElement>('.ext-item__main')!.click();
     await settle();
     expect(document.querySelector('.skill-details .ext-scope-hint')?.getAttribute('aria-label')).toBe('在项目「KC 项目 1」中被项目配置覆盖，其他项目仍可用这份');
     expect(document.querySelector('.skill-details [role="switch"]')?.getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('marks the project skill as overriding the same-named global skill in project view', async () => {
+    apiMock.listSkillEntries.mockImplementation(async (query?: AppSkillEntriesQuery) => {
+      if (!query?.sources?.includes('custom')) return [];
+      if (query.projectId === 'p-1') {
+        return [skill({
+          name: 'deploy', description: 'Project deploy', scope: 'project', projectId: 'p-1',
+          projectDir: '/work/kimi-code', path: '/work/kimi-code/.kimi-code/skills/deploy/SKILL.md',
+        })];
+      }
+      return [skill({ name: 'deploy', description: 'Global deploy', path: '/Users/me/.kimi-code/skills/deploy/SKILL.md' })];
+    });
+    await mountView();
+    await openSkillsTab();
+    host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')][1]!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][0]!.click();
+    await settle();
+
+    const row = rowByTitle('deploy');
+    expect(row.querySelector('.ext-scope-hint')?.getAttribute('aria-label')).toBe('会覆盖全局扩展');
+    expect(row.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
   });
 
   it('clears the overridden state of a same-named extra skill after disabling the winning user skill', async () => {

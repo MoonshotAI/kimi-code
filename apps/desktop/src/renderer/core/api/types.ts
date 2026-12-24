@@ -1428,6 +1428,7 @@ export interface AppSkillEntry {
   type?: string;
   overriddenBy?: AppSkillOverride;
   shadowedByProject?: { projectId: string };
+  coversGlobal?: boolean;
 }
 
 export interface AppSkillEntriesQuery {

@@ -494,7 +494,7 @@ describe('ExtensionsView MCP tab', () => {
     await settle();
 
     const pg = rowByTitle('pg');
-    expect(pg.querySelector('.ext-scope-hint')?.getAttribute('aria-label')).toContain('在项目「KC 项目 1」中优先使用这份');
+    expect(pg.querySelector('.ext-scope-hint')?.getAttribute('aria-label')).toContain('会覆盖全局扩展');
     expect(pg.textContent).not.toContain('已被覆盖');
     expect(pg.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
   });
@@ -834,7 +834,7 @@ describe('ExtensionsView MCP tab', () => {
 
     const confirm = [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')]
       .find((item) => item.textContent?.includes('已存在同名 MCP 服务器'));
-    expect(confirm?.textContent).toContain('「KC 项目 1」项目中存在同名扩展，在该项目会话中本全局扩展将被项目扩展覆盖');
+    expect(confirm?.textContent).toContain('「KC 项目 1」项目中存在同名扩展，在该项目会话中当前全局扩展将被项目扩展覆盖');
     [...confirm!.querySelectorAll<HTMLButtonElement>('button')]
       .find((item) => item.textContent?.trim() === '继续添加')!
       .click();
@@ -864,6 +864,10 @@ describe('ExtensionsView MCP tab', () => {
         details: { conflicts: [{ name: 'pg', source: 'custom', scope: 'global', configPath: '/home/u/.kimi-code/mcp.json' }] },
       }))
       .mockResolvedValueOnce([entry({ name: 'pg' })]);
+    apiMock.readMcpEntry.mockResolvedValue({
+      name: 'pg', scope: 'global', configPath: '/home/u/.kimi-code/mcp.json',
+      entry: { command: 'npx', args: ['-y', 'pg-old'] },
+    });
     await mountView();
     await openMcpTab();
     await openAddMcpDialog();
@@ -879,6 +883,9 @@ describe('ExtensionsView MCP tab', () => {
     const confirm = () => [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')]
       .find((item) => item.textContent?.includes('替换同名 MCP 服务器'));
     expect(confirm()?.textContent).toContain('pg');
+    expect(confirm()?.textContent).toContain('将添加');
+    expect(confirm()?.textContent).toContain('将被替换');
+    expect(confirm()?.textContent).toContain('stdio｜npx -y pg-old');
     expect(confirm()?.textContent).toContain('全局已有名为「pg」的 MCP 服务器，替换后原来的配置会被覆盖。');
 
     [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '取消')!.click();

@@ -116,6 +116,11 @@ function isGlobalCustomOverride(entry: AppSkillEntry): boolean {
               :text="t('plugins.skills.shadowedByProject', { name: scopeProjectName(entry) })"
               :tooltip="t('plugins.skills.shadowedByProjectTooltip', { name: scopeProjectName(entry) })"
             />
+            <ScopeHint
+              v-else-if="entry.coversGlobal"
+              :text="t('plugins.skills.coversGlobal')"
+              :tooltip="t('plugins.skills.coversGlobalTooltip')"
+            />
             <StatusBadge
               v-else-if="entry.overriddenBy && !isGlobalCustomOverride(entry)"
               tone="muted"
