@@ -275,7 +275,8 @@ describe('usage limits', () => {
   });
 
   test('with the setting on, the thread goes on when the limit resets, also after a restart', async ({ open, model }) => {
-    const engine = await open({ ...oneAttempt, settings: { continueAfterLimitReset: true } });
+    const engine = await open(oneAttempt);
+    await engine.get(IProjectStoreService).update(engine.projectId, { continueAfterLimitReset: true });
     engine.lane('Alpha').script(httpError(429, quota), say('Finished.'));
     model.lane('main').unscripted({ reply: say('Noted.') });
     const { id } = await engine.create('Alpha');

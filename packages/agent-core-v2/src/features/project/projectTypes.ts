@@ -171,6 +171,7 @@ export interface KimiProjectMeta {
   readonly maxConcurrentThreads?: number;
   readonly continueAfterLimitReset?: boolean;
   readonly authorizedPaths?: readonly string[];
+  readonly revokedPaths?: readonly string[];
   readonly notifications?: ProjectNotificationSettings;
   readonly worktree?: ProjectWorktreeSettings;
   readonly archivedAt?: number;

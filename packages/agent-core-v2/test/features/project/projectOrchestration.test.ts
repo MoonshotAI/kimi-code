@@ -1,6 +1,3 @@
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-
 import { until } from '@moonshot-ai/testkit/fixtures';
 import { call, held, reply, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { describe, expect, test as base } from 'vitest';
@@ -54,10 +51,11 @@ describe('project threads and messages', () => {
 
   test('ThreadCreate takes a role by its display name, checks the model, and says where the thread works', async ({ open, model }) => {
     const engine = await open();
-    await writeFile(
-      join(engine.get(IProjectStoreService).pathsOf(engine.projectId).rolesDir, 'sec-auditor.md'),
-      '---\nname: sec-auditor\ndescription: Security auditor\ndisallowedTools: [Bash]\n---\nAudit carefully for injection bugs.\n',
-    );
+    await engine.get(IProjectStoreService).writeRole(engine.projectId, undefined, {
+      name: 'Security Auditor',
+      disallowedTools: ['Bash'],
+      prompt: 'Audit carefully for injection bugs.',
+    });
     await expect(engine.threads.create({ title: 'Bad', brief: 'x', model: 'nope' })).rejects.toThrow(/Unknown model/);
     await expect(engine.threads.create({ title: 'Bad', brief: 'x', role: 'nope' })).rejects.toThrow(/Unknown custom role/);
     expect(await engine.threads.list()).toEqual([]);
@@ -68,12 +66,12 @@ describe('project threads and messages', () => {
       await coordinatorCalls(engine, model, 'ThreadCreate', {
         title: 'Auth Audit',
         brief: 'Review the token refresh.',
-        role: 'sec-auditor',
+        role: 'Security Auditor',
         read_only: true,
         worktree: true,
       }),
     ) as Record<string, unknown>;
-    expect(created).toMatchObject({ title: 'Auth Audit', status: 'working', role: 'sec-auditor', read_only: true });
+    expect(created).toMatchObject({ title: 'Auth Audit', status: 'working', role: 'security-auditor', read_only: true });
     expect(created['works_in']).toBe(`the main folder, shared with: ${other.title}`);
     const id = String(created['thread_id']);
     const request = await model.hold('audit').reached();
@@ -82,7 +80,7 @@ describe('project threads and messages', () => {
     const meta = await engine.session.accessor.get(ISessionMetadata).read();
     expect(meta.agents?.[id]).toMatchObject({
       type: 'independent',
-      labels: { project_thread: 'true', project_read_only: 'true', project_role: 'sec-auditor' },
+      labels: { project_thread: 'true', project_read_only: 'true', project_role: 'security-auditor' },
     });
 
     const stopped = JSON.parse(await coordinatorCalls(engine, model, 'ThreadStop', { thread_id: id, reason: 'Enough' }));

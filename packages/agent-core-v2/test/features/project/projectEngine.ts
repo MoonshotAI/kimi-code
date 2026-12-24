@@ -24,7 +24,7 @@ import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfi
 import { ISessionMessagingService } from '#/features/project/sessionMessaging';
 import { ISessionThreadsService } from '#/features/project/sessionThreads';
 import { IProjectStoreService, type CreateProjectInput } from '#/features/project/projectStore';
-import type { KimiProjectMeta, ProjectThreadRecord } from '#/features/project/projectTypes';
+import type { ProjectThreadRecord } from '#/features/project/projectTypes';
 import { IProjectWorktreeService } from '#/features/project/projectWorktrees';
 import type { StoredThreadsFile } from '#/features/project/threadsFile';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
@@ -38,8 +38,6 @@ import { stubClientIdentity } from '../../app/bootstrap/stubs';
 export interface ProjectEngineOptions {
   readonly project?: Partial<CreateProjectInput>;
   readonly config?: KimiConfig;
-  /** Project settings the engine reads, whatever the store has. */
-  readonly settings?: Partial<KimiProjectMeta>;
   readonly worktrees?: Partial<IProjectWorktreeService>;
 }
 
@@ -182,12 +180,6 @@ export class ProjectEngine {
       ...logSeed(resolveLoggingConfig({ homeDir, env })),
       ...(worktrees === undefined ? [] : [[IProjectWorktreeService as ServiceIdentifier<unknown>, fake] as const]),
     ]).app;
-    const store = this.get(IProjectStoreService);
-    const get = store.get.bind(store);
-    store.get = async (projectId) => {
-      const meta = await get(projectId);
-      return meta === undefined ? undefined : { ...meta, ...this.options.settings };
-    };
   }
 }
 
