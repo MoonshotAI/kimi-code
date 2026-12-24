@@ -11,17 +11,27 @@ import {
   PROJECT_FIXTURE_ID,
   projectFileFixture,
 } from '@moonshot-ai/app-client/testing';
-import { DaemonApiError, type AppProjectFile, type KimiWebApi } from '@moonshot-ai/app-core/api';
+import { createKimiWebApi, DaemonApiError, type AppProjectFile, type KimiWebApi } from '@moonshot-ai/app-core/api';
 import { reloadDetailsViews, useDetailsView } from '../src/projects/detailsView';
-import { formatDay, formatSize, itemOfEntry, itemOfFile, metaOf, previewKind } from '../src/projects/fileItems';
+import { formatDay, formatSize, itemOfEntry, itemOfFile, metaOf, previewKind, type FileItem } from '../src/projects/fileItems';
 import { previewLines } from '../src/projects/filePreviews';
 import { shortenMiddle } from '../src/projects/middleName';
+import FileThumb from '../src/projects/FileThumb.vue';
 import ProjectDetailsPane from '../src/projects/ProjectDetailsPane.vue';
+
+Blob.prototype.text ??= function text(this: Blob): Promise<string> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.addEventListener('load', () => resolve(reader.result as string));
+    reader.readAsText(this);
+  });
+};
 
 const SESSION = 'session_atlas';
 const cleanups: Array<() => void> = [];
 let scripted: Partial<KimiWebApi> = {};
 let api: KimiWebApi;
+let blobs = 0;
 
 beforeEach(() => {
   scripted = {};
@@ -29,7 +39,8 @@ beforeEach(() => {
   initClientApi(api);
   localStorage.clear();
   reloadDetailsViews();
-  vi.stubGlobal('fetch', async () => new Response('# Title\n\nFirst line.'));
+  URL.createObjectURL = vi.fn(() => `blob:preview-${(blobs += 1)}`);
+  URL.revokeObjectURL = vi.fn();
 });
 
 afterEach(() => {
@@ -117,8 +128,8 @@ describe('Associated Files in Details', () => {
 
   it('starts with the gallery and remembers the list for this project and this section only', async () => {
     let host = await open();
-    const image = item(await showAll(host), 'library-redesign.png').querySelector('img')!;
-    expect(image.getAttribute('loading')).toBe('lazy');
+    await showAll(host);
+    await vi.waitFor(() => expect(item(host, 'library-redesign.png').querySelector('img')?.src).toMatch(/^blob:/));
     button(host, 'Back to Details').click();
     await nextTick();
     button(files(host), 'List').click();
@@ -289,6 +300,68 @@ describe('Associated Files in Details', () => {
     settle(true);
     const output = atlasProjectFixture().detail.outputs.find((o) => o.name === 'import-queue-plan.md')!;
     await vi.waitFor(() => expect(remove).toHaveBeenLastCalledWith(PROJECT_FIXTURE_ID, output.id));
+  });
+});
+
+describe('previews', () => {
+  const picture = itemOfFile(projectFileFixture({ id: 'pic', name: 'chart.png', mimeType: 'image/png' }));
+
+  function thumb(file: FileItem): HTMLElement {
+    const host = document.createElement('div');
+    const app = createApp({ render: () => h(FileThumb, { projectId: PROJECT_FIXTURE_ID, item: file }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    cleanups.push(() => app.unmount());
+    return host;
+  }
+
+  it('asks for pictures and texts with the token, and frees a picture that is gone', async () => {
+    const asked: [url: string, authorization: string | null][] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      asked.push([new URL(url).pathname, new Headers(init.headers).get('Authorization')]);
+      return new Response('# Title');
+    });
+    initClientApi(createKimiWebApi({
+      origin: 'http://daemon.test',
+      identity: { clientId: 'web', clientName: 'test', clientVersion: '0.0.0', clientUiMode: 'test' },
+      tracer: {},
+      credentialStore: { getToken: () => 'secret' },
+    } as never));
+    const image = thumb(picture);
+    expect(image.querySelector('.thumb-loading')).not.toBeNull();
+    const text = thumb(itemOfFile(projectFileFixture({ id: 'note', name: 'note.md' })));
+    await vi.waitFor(() => expect(image.querySelector('img')).not.toBeNull());
+    await vi.waitFor(() => expect(text.textContent).toContain('Title'));
+    expect(asked).toEqual(['pic', 'note'].map((id) => [`/api/v1/projects/${PROJECT_FIXTURE_ID}/files/${id}/content`, 'Bearer secret']));
+    const url = image.querySelector('img')!.src;
+    while (cleanups.length > 0) cleanups.pop()!();
+    expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith(url);
+  });
+
+  it('shows the kind of file only after loading failed', async () => {
+    let fail: ((error: Error) => void) | undefined;
+    scripted.downloadProjectFile = () => new Promise((_resolve, reject) => { fail = reject; });
+    const host = thumb(picture);
+    expect(host.querySelector('.thumb-loading')).not.toBeNull();
+    expect(host.textContent).toBe('');
+    await vi.waitFor(() => expect(fail).toBeDefined());
+    fail!(new Error('gone'));
+    await vi.waitFor(() => expect(host.textContent).toContain('PNG'));
+  });
+
+  it('loads at most four at a time', async () => {
+    const answers: Array<() => void> = [];
+    scripted.downloadProjectFile = () => new Promise((resolve) => { answers.push(() => resolve(new Blob(['x']))); });
+    const hosts = Array.from({ length: 6 }, () => thumb(picture));
+    await nextTick();
+    expect(answers).toHaveLength(4);
+    answers[0]!();
+    await vi.waitFor(() => expect(answers).toHaveLength(5));
+    for (let index = 1; index < 6; index += 1) {
+      await vi.waitFor(() => expect(answers.length).toBeGreaterThan(index));
+      answers[index]!();
+    }
+    await vi.waitFor(() => expect(hosts.every((host) => host.querySelector('img') !== null)).toBe(true));
   });
 });
 

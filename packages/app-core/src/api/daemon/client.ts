@@ -3240,14 +3240,6 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { deleted: data.deleted, fileId: data.file_id };
   }
 
-  getProjectFileContentUrl(
-    projectId: string,
-    fileId: string,
-    options?: { path?: string; head?: number },
-  ): string {
-    return buildRestUrl(this.opts.origin, projectFileContentPath(projectId, fileId, options));
-  }
-
   async downloadProjectFile(
     projectId: string,
     fileId: string,

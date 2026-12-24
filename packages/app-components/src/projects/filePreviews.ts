@@ -1,5 +1,7 @@
 import { onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue';
 import { getClientApi } from '@moonshot-ai/app-client/client';
+import { projectsStore } from '@moonshot-ai/app-client/stores';
+import { createImageObjectUrl, releaseImageObjectUrl } from '@moonshot-ai/app-core/lib';
 import { extensionOf, isImage, itemOfEntry, type FileItem } from './fileItems';
 
 const HEAD_BYTES = 2048;
@@ -24,8 +26,9 @@ async function inTurn(signal: AbortSignal, task: () => Promise<void>): Promise<v
   }
 }
 
-export function contentUrl(projectId: string, item: FileItem, head?: number): string {
-  return getClientApi().getProjectFileContentUrl(projectId, item.fileId, {
+function readContent(projectId: string, item: FileItem, signal: AbortSignal, head?: number): Promise<Blob> {
+  return projectsStore().downloadFile(projectId, item.fileId, {
+    signal,
     ...(item.path === undefined ? {} : { path: item.path }),
     ...(head === undefined ? {} : { head }),
   });
@@ -33,9 +36,8 @@ export function contentUrl(projectId: string, item: FileItem, head?: number): st
 
 async function readHead(projectId: string, item: FileItem, signal: AbortSignal): Promise<string> {
   if (item.content !== undefined) return item.content.slice(0, HEAD_BYTES);
-  const response = await fetch(contentUrl(projectId, item, HEAD_BYTES), { signal });
-  if (!response.ok) return '';
-  const text = new TextDecoder().decode(new Uint8Array(await response.arrayBuffer()).slice(0, HEAD_BYTES));
+  const blob = await readContent(projectId, item, signal, HEAD_BYTES);
+  const text = await blob.slice(0, HEAD_BYTES).text();
   return text.includes('\0') ? '' : text;
 }
 
@@ -77,14 +79,20 @@ export function usePreview(
   el: Ref<HTMLElement | null>,
   projectId: () => string,
   item: () => FileItem,
-  need: () => 'text' | 'folder' | undefined,
-): { text: Ref<string>; children: Ref<FileItem[]>; done: Ref<boolean> } {
+  need: () => 'text' | 'folder' | 'image' | undefined,
+): { text: Ref<string>; image: Ref<string>; children: Ref<FileItem[]>; done: Ref<boolean> } {
   const text = ref('');
+  const image = ref('');
   const children = ref<FileItem[]>([]);
   const done = ref(false);
   const visible = ref(false);
   let observer: IntersectionObserver | undefined;
   let request: AbortController | undefined;
+
+  function setImage(blob?: Blob): void {
+    if (image.value !== '') releaseImageObjectUrl(image.value);
+    image.value = blob === undefined ? '' : createImageObjectUrl(blob);
+  }
 
   async function load(): Promise<void> {
     request?.abort();
@@ -96,6 +104,9 @@ export function usePreview(
         if (wanted === 'text') {
           const value = await readHead(projectId(), item(), signal);
           if (!signal.aborted) text.value = value;
+        } else if (wanted === 'image') {
+          const blob = await readContent(projectId(), item(), signal);
+          if (!signal.aborted) setImage(blob);
         } else {
           const value = await readFolder(projectId(), item(), signal);
           if (!signal.aborted) children.value = value;
@@ -104,6 +115,7 @@ export function usePreview(
     } catch {
       if (!signal.aborted) {
         text.value = '';
+        setImage();
         children.value = [];
       }
     } finally {
@@ -131,7 +143,8 @@ export function usePreview(
   onBeforeUnmount(() => {
     observer?.disconnect();
     request?.abort();
+    setImage();
   });
 
-  return { text, children, done };
+  return { text, image, children, done };
 }

@@ -2329,11 +2329,6 @@ export interface KimiWebApi {
     input: { file: Blob; name?: string; note?: string; signal?: AbortSignal },
   ): Promise<AppProjectFile>;
   deleteProjectFile(projectId: string, fileId: string): Promise<{ deleted: true; fileId: string }>;
-  getProjectFileContentUrl(
-    projectId: string,
-    fileId: string,
-    options?: { path?: string; head?: number },
-  ): string;
   downloadProjectFile(
     projectId: string,
     fileId: string,
