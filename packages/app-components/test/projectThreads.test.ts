@@ -167,6 +167,37 @@ describe('thread list', () => {
   });
 });
 
+describe('a very long list', () => {
+  it('draws the rows near the visible part only, and more when scrolled to', async () => {
+    const observed: { callback: IntersectionObserverCallback; targets: HTMLElement[] }[] = [];
+    vi.stubGlobal('IntersectionObserver', class {
+      private readonly entry;
+      constructor(callback: IntersectionObserverCallback) {
+        this.entry = { callback, targets: [] as HTMLElement[] };
+        observed.push(this.entry);
+      }
+      observe(target: HTMLElement): void { this.entry.targets.push(target); }
+      unobserve(): void {}
+      disconnect(): void {}
+    });
+    const many = Array.from({ length: 1000 }, (_, index) => projectThreadFixture({ id: `n${index}`, title: `Thread ${index}`, status: 'idle' }));
+    const { host, state } = mountList({ threads: many });
+    state.search = 'thread';
+    await nextTick();
+    expect(host.querySelector('[role=status]')!.textContent).toBe('1000 threads');
+    expect(rows(host)).toHaveLength(40);
+    const chunks = [...host.querySelectorAll<HTMLElement>('[data-chunk]')];
+    expect(chunks.reduce((height, chunk) => height + Number.parseInt(chunk.style.height, 10), 0)).toBe(30_000);
+    for (const { callback, targets } of observed) {
+      if (targets.includes(chunks[20]!)) callback([{ target: chunks[20]!, isIntersecting: true } as never], {} as never);
+    }
+    await nextTick();
+    expect(rows(host)).toHaveLength(80);
+    expect(chunks[20]!.querySelector('[data-thread-row="n800"]')).not.toBeNull();
+    vi.unstubAllGlobals();
+  });
+});
+
 describe('what a row and the header say', () => {
   const t = (key: string, params?: Record<string, unknown>, plural?: number): string =>
     createKimiI18n({ locale: 'en' }).global.t(key, params ?? {}, plural ?? 1);

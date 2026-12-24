@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue';
+import { computed, ref, toRaw } from 'vue';
 import { defineStore } from 'pinia';
 import {
   isDaemonApiError,
@@ -423,13 +423,13 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
 
   function storeThreads(sessionId: string, threads: AppProjectThread[]): void {
     const previous = threadsBySession.value[sessionId];
+    const known = previous === undefined ? undefined : new Set(toRaw(previous).map((thread) => thread.id));
     threadsBySession.value = { ...threadsBySession.value, [sessionId]: threads };
     const listed = new Set(threads.map((thread) => thread.id));
     dropRemovedThreads(
       sessionId,
       (threadId) =>
-        listed.has(threadId) ||
-        (previous !== undefined && !previous.some((thread) => thread.id === threadId)),
+        listed.has(threadId) || (known !== undefined && !known.has(threadId)),
     );
   }
 
@@ -467,17 +467,20 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
   }
 
   function upsertThread(sessionId: string, thread: AppProjectThread): void {
+    upsertThreads(sessionId, [thread]);
+  }
+
+  function upsertThreads(sessionId: string, threads: readonly AppProjectThread[]): void {
     threadsRefetch.outdate(sessionId);
-    const existing = threadsBySession.value[sessionId];
-    if (existing === undefined) return;
-    const current = existing.find((item) => item.id === thread.id);
-    if (current !== undefined && Date.parse(current.updatedAt) > Date.parse(thread.updatedAt)) return;
-    setSessionThreads(
-      sessionId,
-      current === undefined
-        ? [...existing, thread]
-        : existing.map((item) => (item.id === thread.id ? thread : item)),
-    );
+    const existing = toRaw(threadsBySession.value)[sessionId];
+    if (existing === undefined || threads.length === 0) return;
+    const incoming = new Map(threads.map((thread) => [thread.id, thread]));
+    const next = existing.map((item) => {
+      const thread = incoming.get(item.id);
+      incoming.delete(item.id);
+      return thread === undefined || Date.parse(item.updatedAt) > Date.parse(thread.updatedAt) ? item : thread;
+    });
+    setSessionThreads(sessionId, [...next, ...incoming.values()]);
   }
 
   async function createThread(
@@ -525,7 +528,7 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     threadIds?: string[],
   ): Promise<AppProjectThread[]> {
     const threads = await getClientApi().continueSessionThreads(sessionId, threadIds);
-    for (const thread of threads) upsertThread(sessionId, thread);
+    upsertThreads(sessionId, threads);
     return threads;
   }
 
