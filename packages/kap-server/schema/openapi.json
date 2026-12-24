@@ -4447,7 +4447,17 @@
             "minimum": 0,
             "type": "integer"
           },
+          "interrupted": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "queued": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stopped": {
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
@@ -4469,7 +4479,9 @@
           "queued",
           "idle",
           "done",
-          "failed"
+          "failed",
+          "stopped",
+          "interrupted"
         ],
         "type": "object"
       },
@@ -5344,6 +5356,10 @@
                   "minLength": 1,
                   "type": "string"
                 },
+                "thread_id": {
+                  "minLength": 1,
+                  "type": "string"
+                },
                 "tool_call_id": {
                   "minLength": 1,
                   "type": "string"
@@ -5458,6 +5474,10 @@
                   "type": "object"
                 },
                 "session_id": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "thread_id": {
                   "minLength": 1,
                   "type": "string"
                 },
@@ -5679,6 +5699,11 @@
             "type": "integer"
           },
           "step_index": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "turn_number": {
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
@@ -21769,6 +21794,9 @@
                                     "nullable": true,
                                     "type": "string"
                                   },
+                                  "role_name": {
+                                    "type": "string"
+                                  },
                                   "threads": {
                                     "maximum": 9007199254740991,
                                     "minimum": 0,
@@ -21792,6 +21820,9 @@
                                 "additionalProperties": false,
                                 "properties": {
                                   "role": {
+                                    "type": "string"
+                                  },
+                                  "role_name": {
                                     "type": "string"
                                   },
                                   "session_id": {
@@ -29149,6 +29180,11 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "main_folder_others": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
                             "main_folder_users": {
                               "items": {
                                 "$ref": "#/components/schemas/GetSessionsThreadsResponseOkMainFolderUser"

@@ -456,6 +456,10 @@
                   ],
                   "type": "string"
                 },
+                "thread_id": {
+                  "minLength": 1,
+                  "type": "string"
+                },
                 "tool_call_id": {
                   "minLength": 1,
                   "type": "string"
@@ -606,6 +610,10 @@
                     "pending",
                     "ended"
                   ],
+                  "type": "string"
+                },
+                "thread_id": {
+                  "minLength": 1,
                   "type": "string"
                 },
                 "tool_call_id": {
@@ -4117,6 +4125,11 @@
                             "type": "integer"
                           },
                           "step_index": {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "turn_number": {
                             "maximum": 9007199254740991,
                             "minimum": 0,
                             "type": "integer"
