@@ -6,9 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Emitter } from '#/_base/event';
 import type { ILogService } from '#/_base/log/log';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import type { AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
-import type { IAgentPermissionGate, ToolAuthorizationRule } from '#/agent/permissionGate/permissionGate';
-import type { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import type { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionProvider } from '#/features/reminder/types';
 import { AskUserQuestionInputSchema } from '#/features/interaction/tools/ask-user-question/ask-user-question';
@@ -24,14 +21,12 @@ import {
   KIMI_PROJECT_CONTEXT_REMINDER_VARIANT,
   truncateMemoryIndex,
 } from '#/features/project/projectContextInjection';
-import { AgentProjectGuardService } from '#/features/project/projectPermissions';
 import type { ISessionProjectService } from '#/features/project/projectSession';
 import { buildCoordinatorOpeningMessage, SessionProjectService } from '#/features/project/projectSessionService';
 import { ProjectStoreService } from '#/features/project/projectStoreService';
 import {
   PROJECT_MEMORY_INDEX_FILE,
   PROJECT_MEMORY_MAX_LINES,
-  PROJECT_THREAD_READ_ONLY_LABEL_KEY,
 } from '#/features/project/projectTypes';
 
 function createMockLog(): ILogService {
