@@ -28,7 +28,8 @@ export interface ProjectReportItem {
 }
 
 const COORDINATOR_AGENT_ID = 'main';
-const ENVELOPE = /^\[(?:Forwarded from User via Coordinator|(?:Message|Steer)\s+from)[^\]]*\]\s*/i;
+const ENVELOPE_START = /^\[(?:Forwarded from User via Coordinator|(?:Message|Steer)\s+from)/i;
+const SHORT_ENVELOPE = /^\[[^\]]*\]\s*/;
 const PROMPT_SECTIONS = /^(?:<(thread_role|thread_constraints)>[\s\S]*?<\/\1>\s*)+/;
 const TITLE_HEADING = /^# [^\n]*\n\s*\n/;
 const INLINE_NOTE = /^\[Coordinator note:\s*([\s\S]*?)\]\s*/i;
@@ -38,8 +39,16 @@ export function isCoordinatorAgent(agentId: string | undefined): boolean {
   return agentId === undefined || agentId === '' || agentId === COORDINATOR_AGENT_ID || agentId === 'coordinator';
 }
 
+function withoutEnvelope(text: string, note: string | undefined): string {
+  if (!ENVELOPE_START.test(text)) return text;
+  const noteEnd = note ? text.indexOf(`${note}]\n\n`) : -1;
+  const end = noteEnd < 0 ? text.indexOf('\n\n') : noteEnd + note!.length + 1;
+  const head = end < 0 ? text : text.slice(0, end);
+  return head.endsWith(']') ? text.slice(head.length).trimStart() : text.replace(SHORT_ENVELOPE, '');
+}
+
 export function projectMessageText(turn: ChatTurn): { body: string; note?: string } {
-  let body = turn.text.replace(ENVELOPE, '');
+  let body = withoutEnvelope(turn.text, turn.projectMessage?.note);
   const inline = INLINE_NOTE.exec(body);
   if (inline !== null) body = body.slice(inline[0].length);
   const note = turn.projectMessage?.note?.trim() || inline?.[1]?.trim();
