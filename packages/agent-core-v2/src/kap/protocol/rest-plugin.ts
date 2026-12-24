@@ -206,6 +206,14 @@ export const pluginSkillInfoSchema = z.object({
 });
 export type PluginSkillInfoWire = z.infer<typeof pluginSkillInfoSchema>;
 
+export const pluginHookInfoSchema = z.object({
+  event: z.string(),
+  matcher: z.string().optional(),
+  command: z.string(),
+  timeout: z.number().int().min(1).max(600).optional(),
+});
+export type PluginHookInfoWire = z.infer<typeof pluginHookInfoSchema>;
+
 export const pluginPreviewTargetWireSchema = z.object({
   id: z.string(),
   display_name: z.string(),
@@ -220,6 +228,7 @@ export const pluginCapabilitiesSchema = z.object({
   target: pluginPreviewTargetWireSchema.optional(),
   skills: z.array(pluginSkillInfoSchema),
   mcp_servers: z.array(pluginMcpServerInfoSchema),
+  hooks: z.array(pluginHookInfoSchema).optional(),
   static_agents: z.array(pluginStaticAgentInfoSchema).optional(),
   trust_level: pluginTrustLevelWireSchema.optional(),
   ui: pluginUiManifestWireSchema.optional(),
@@ -233,6 +242,7 @@ export const pluginInfoSchema = pluginSummarySchema.extend({
   manifest_path: z.string().optional(),
   skills: z.array(pluginSkillInfoSchema),
   mcp_servers: z.array(pluginMcpServerInfoSchema),
+  hooks: z.array(pluginHookInfoSchema).optional(),
   shadowed_manifest_path: z.string().optional(),
   diagnostics: z.array(
     z.object({ severity: z.enum(['error', 'warn', 'info']), message: z.string() }),

@@ -851,6 +851,12 @@ GET /api/v1/plugins/{tail} response 200<code=0>.data.engine_required: string opt
 GET /api/v1/plugins/{tail} response 200<code=0>.data.github: shape 84d07548 optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.has_errors: boolean
 GET /api/v1/plugins/{tail} response 200<code=0>.data.hook_count: number
+GET /api/v1/plugins/{tail} response 200<code=0>.data.hooks: array optional
+GET /api/v1/plugins/{tail} response 200<code=0>.data.hooks[].command: string
+GET /api/v1/plugins/{tail} response 200<code=0>.data.hooks[].event: string
+GET /api/v1/plugins/{tail} response 200<code=0>.data.hooks[].matcher: string optional
+GET /api/v1/plugins/{tail} response 200<code=0>.data.hooks[].timeout: integer minimum=1 maximum=600 optional
+GET /api/v1/plugins/{tail} response 200<code=0>.data.hooks[]: object closed
 GET /api/v1/plugins/{tail} response 200<code=0>.data.host_version: string optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.icon: string optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.id: string
@@ -2900,6 +2906,12 @@ POST /api/v1/plugins/preview request<#1>.source: string minLength=1
 POST /api/v1/plugins/preview request<#1>: object closed
 POST /api/v1/plugins/preview response 200: oneOf
 POST /api/v1/plugins/preview response 200<code=0>.code: enum 0
+POST /api/v1/plugins/preview response 200<code=0>.data.hooks: array optional
+POST /api/v1/plugins/preview response 200<code=0>.data.hooks[].command: string
+POST /api/v1/plugins/preview response 200<code=0>.data.hooks[].event: string
+POST /api/v1/plugins/preview response 200<code=0>.data.hooks[].matcher: string optional
+POST /api/v1/plugins/preview response 200<code=0>.data.hooks[].timeout: integer minimum=1 maximum=600 optional
+POST /api/v1/plugins/preview response 200<code=0>.data.hooks[]: object closed
 POST /api/v1/plugins/preview response 200<code=0>.data.mcp_servers: array
 POST /api/v1/plugins/preview response 200<code=0>.data.mcp_servers[].args: array optional
 POST /api/v1/plugins/preview response 200<code=0>.data.mcp_servers[].args[]: string

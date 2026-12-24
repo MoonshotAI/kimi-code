@@ -220,6 +220,26 @@ describe('DaemonKimiWebApi plugins', () => {
     });
   });
 
+  it('maps declared hooks in plugin capability responses', async () => {
+    const wireCapabilities = {
+      skills: [],
+      mcp_servers: [],
+      hooks: [
+        { event: 'PreToolUse', matcher: 'Bash', command: 'node ./hooks/check.mjs', timeout: 5 },
+        { event: 'SessionStart', command: './hooks/init.sh' },
+      ],
+    };
+    const fetchMock = vi.fn().mockResolvedValue(envelope(wireCapabilities));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await makeApi().getPluginInfo('guard-plugin');
+
+    expect(result.hooks).toEqual([
+      { event: 'PreToolUse', matcher: 'Bash', command: 'node ./hooks/check.mjs', timeout: 5 },
+      { event: 'SessionStart', command: './hooks/init.sh' },
+    ]);
+  });
+
   it('previewPlugin POSTs snake_case marketplace identity, expected version and digest', async () => {
     const wireCapabilities = { skills: [{ name: 'demo' }], mcp_servers: [] };
     const fetchMock = vi.fn().mockResolvedValue(envelope(wireCapabilities));

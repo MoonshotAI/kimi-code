@@ -173,6 +173,35 @@ describe('PluginManager', () => {
     ]);
   });
 
+  it('includes declared hook details in installed info and inspect capabilities', async () => {
+    await writeFile(
+      join(root, 'kimi.plugin.json'),
+      JSON.stringify({
+        name: 'demo',
+        commands: ['./commands'],
+        hooks: [
+          { event: 'PreToolUse', matcher: 'Bash', command: 'node ./hooks/check.mjs', timeout: 5 },
+          { event: 'Stop', command: 'echo stop' },
+        ],
+      }),
+      'utf8',
+    );
+    const manager = new PluginManager({ kimiHomeDir: home });
+    await manager.load();
+
+    expect(manager.info('demo')?.hooks).toEqual([
+      { event: 'PreToolUse', matcher: 'Bash', command: 'node ./hooks/check.mjs', timeout: 5 },
+      { event: 'Stop', command: 'echo stop' },
+    ]);
+    await expect(manager.inspect(root, {})).resolves.toMatchObject({
+      target: { hookCount: 2 },
+      hooks: [
+        { event: 'PreToolUse', matcher: 'Bash', command: 'node ./hooks/check.mjs', timeout: 5 },
+        { event: 'Stop', command: 'echo stop' },
+      ],
+    });
+  });
+
   it('applies interface overrides and locale translations without changing capability identifiers', async () => {
     await mkdir(join(root, 'skills', 'directory-skill'), { recursive: true });
     await writeFile(

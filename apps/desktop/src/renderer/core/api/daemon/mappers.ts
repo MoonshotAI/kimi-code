@@ -1106,6 +1106,16 @@ export function toAppPluginCapabilities(
     ...(target !== undefined ? { target } : {}),
     skills: wire.skills.map(toAppPluginSkillInfo),
     mcpServers: wire.mcp_servers.map(toAppPluginMcpServerInfo),
+    ...(wire.hooks !== undefined
+      ? {
+          hooks: wire.hooks.map((h) => ({
+            event: h.event,
+            ...(h.matcher !== undefined ? { matcher: h.matcher } : {}),
+            command: h.command,
+            ...(h.timeout !== undefined ? { timeout: h.timeout } : {}),
+          })),
+        }
+      : {}),
     ...(wire.static_agents !== undefined
       ? {
           staticAgents: wire.static_agents.map((a) => ({

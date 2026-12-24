@@ -264,6 +264,7 @@ export const pluginCapabilitiesSchema = z.object({
   target: pluginPreviewTargetSchema.optional(),
   skills: z.array(pluginSkillInfoSchema),
   mcpServers: z.array(pluginMcpServerInfoSchema),
+  hooks: z.array(hookDefSchema).optional(),
   staticAgents: z.array(pluginStaticAgentInfoSchema).optional(),
   trustLevel: pluginTrustLevelSchema.optional(),
   ui: pluginUiManifestSchema.optional(),
@@ -277,6 +278,7 @@ export const pluginInfoSchema = pluginSummarySchema.extend({
   manifest: pluginManifestSchema.optional(),
   skills: z.array(pluginSkillInfoSchema),
   mcpServers: z.array(pluginMcpServerInfoSchema),
+  hooks: z.array(hookDefSchema).optional(),
   shadowedManifestPath: z.string().optional(),
   diagnostics: z.array(pluginDiagnosticSchema),
 });

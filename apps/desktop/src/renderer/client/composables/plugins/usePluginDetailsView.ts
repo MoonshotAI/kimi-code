@@ -20,7 +20,8 @@ export function usePluginDetailsView(options: {
   row: Ref<PluginViewModel>;
   sourceView: Ref<PluginSourceView>;
   locale: Ref<string>;
-  plugins: Pick<ReturnType<typeof usePlugins>, 'loadPluginCapabilities'>;
+  plugins: Pick<ReturnType<typeof usePlugins>, 'loadPluginCapabilities'> &
+    Partial<Pick<ReturnType<typeof usePlugins>, 'approvePendingPermissions' | 'state' | 'busyKey'>>;
   authorization: ReturnType<typeof useMcpAuthorization>;
   onOpenWebbridgeGuide: () => void;
   onRequestCuPermissions: () => void;
@@ -142,6 +143,74 @@ export function usePluginDetailsView(options: {
     void refreshAuthorizationStatuses();
   }, { immediate: true });
 
+  type HooksRuntimeState = 'market' | 'active' | 'disabled' | 'untrusted';
+  const hooksRuntimeState = computed<HooksRuntimeState>(() => {
+    const id = pluginId.value;
+    const installed = row.value.installedPlugin;
+    if (id === undefined || installed === undefined) return 'market';
+    if (!installed.enabled) return 'disabled';
+    const governance = installed.uiGovernance;
+    const trustLevel =
+      installed.trustLevel ??
+      governance?.trustLevel ??
+      installed.ui?.trustLevel ??
+      capabilities.value?.trustLevel ??
+      'sandbox';
+    const localProcessTrusted =
+      governance !== undefined ? governance.localProcessTrusted : installed.ui === undefined;
+    if (trustLevel === 'local-process' && !localProcessTrusted && installed.managed !== true) {
+      return 'untrusted';
+    }
+    return 'active';
+  });
+
+  const hooksStatus = computed(() => {
+    switch (hooksRuntimeState.value) {
+      case 'active':
+        return { tone: 'success' as const, text: t('settings.plugins.hooksStatusActive') };
+      case 'disabled':
+        return { tone: 'muted' as const, text: t('settings.plugins.hooksStatusDisabled') };
+      case 'untrusted':
+        return { tone: 'danger' as const, text: t('settings.plugins.hooksStatusUntrusted') };
+      case 'market':
+        return undefined;
+    }
+  });
+
+  const hooksHint = computed(() => {
+    switch (hooksRuntimeState.value) {
+      case 'market':
+        return { kind: 'market' as const, text: t('settings.plugins.hooksMarketHint') };
+      case 'active':
+        return { kind: 'active' as const, text: t('settings.plugins.hooksActiveHint') };
+      case 'disabled':
+        return { kind: 'disabled' as const, text: t('settings.plugins.hooksDisabledHint') };
+      case 'untrusted':
+        return { kind: 'untrusted' as const, text: t('settings.plugins.hooksUntrustedHint') };
+    }
+  });
+
+  const hooksApproveOpen = ref(false);
+  const hooksGovernanceBusy = computed(() => {
+    const id = pluginId.value;
+    if (id === undefined) return false;
+    const busyKey = options.plugins.busyKey?.(id, 'governance') ?? `${id}:governance`;
+    return options.plugins.state?.busy?.[busyKey] === true;
+  });
+
+  function onHooksAuthorizeLocalProcess(): void {
+    hooksApproveOpen.value = true;
+  }
+
+  async function onConfirmHooksLocalProcess(payload?: { trustLocalProcess: boolean }): Promise<void> {
+    const id = pluginId.value;
+    if (id === undefined || options.plugins.approvePendingPermissions === undefined) return;
+    const updated = await options.plugins.approvePendingPermissions(id, {
+      localProcessTrusted: payload?.trustLocalProcess === true,
+    });
+    if (updated !== undefined) hooksApproveOpen.value = false;
+  }
+
   const authFlow = useMcpAuthFlow({
     authorization,
     onSettled: ({ target, outcome, error }) => {
@@ -179,5 +248,11 @@ export function usePluginDetailsView(options: {
     onAuthorize: (target: McpAuthorizationTarget) => authFlow.start(target),
     onCancelAuthorization: (runtimeName: string) => void authFlow.cancel(runtimeName),
     onResetAuthorization: (target: McpAuthorizationTarget) => authFlow.resetWithToast(target),
+    hooksStatus,
+    hooksHint,
+    hooksApproveOpen,
+    hooksGovernanceBusy,
+    onHooksAuthorizeLocalProcess,
+    onConfirmHooksLocalProcess,
   };
 }

@@ -250,6 +250,7 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
       marketplace: installedRows.value.filter((item) => installedGroup(item) === 'marketplace'),
     })),
     loadPluginCapabilities: vi.fn(async () => ({ skills: [], mcpServers: [] })),
+    approvePendingPermissions: vi.fn(async () => undefined),
     probeSupport: vi.fn(async () => {}),
     clearRowErrors: vi.fn(() => {
       state.rowErrors = {};
@@ -280,7 +281,7 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
     setupCapability: vi.fn(async () => 'installed' as const),
     remove: vi.fn(async () => {}),
     setEnabled: vi.fn(async () => {}),
-    busyKey: (id: string, action: 'install' | 'remove' | 'toggle') => `${id}:${action}`,
+    busyKey: (id: string, action: 'install' | 'remove' | 'toggle' | 'governance') => `${id}:${action}`,
   };
 }
 
@@ -1073,6 +1074,108 @@ describe('ExtensionsView', () => {
       expect.objectContaining({ id: 'kimi-cu' }),
       'marketplace',
     );
+  });
+
+  it('renders declared hooks below skills with timeout and command', async () => {
+    rowData.push(row('guard-plugin', {
+      catalogEntry: entry('guard-plugin', 'Guard Plugin'),
+      displayName: 'Guard Plugin',
+    }));
+    await mountPanel('zh');
+    vi.mocked(plugins.loadPluginCapabilities).mockResolvedValue({
+      skills: [{
+        name: 'security-audit',
+        displayName: '安全审计技能',
+        description: '扫描工作区依赖风险',
+      }],
+      mcpServers: [],
+      hooks: [
+        { event: 'PreToolUse', matcher: 'Bash', command: 'node ./hooks/check.mjs', timeout: 5 },
+        { event: 'SessionStart', command: './hooks/context.sh' },
+      ],
+    });
+
+    clickButton('Guard Plugin');
+    await settle();
+
+    const group = host.querySelector('[data-testid="plugin-hooks-group"]');
+    expect(group?.textContent).toContain('Hooks');
+    expect(group?.textContent).toContain('PreToolUse');
+    expect(group?.textContent).toContain('超时 5s');
+    expect(group?.textContent).toContain('Bash');
+    expect(group?.textContent).toContain('node ./hooks/check.mjs');
+    expect(group?.textContent).toContain('SessionStart');
+    expect(group?.textContent).toContain('超时 30s');
+    expect(group?.textContent).toContain('./hooks/context.sh');
+    const capabilitiesText = host.querySelector('.plugin-capabilities')?.textContent ?? '';
+    expect(capabilitiesText.indexOf('安全审计技能')).toBeLessThan(capabilitiesText.indexOf('node ./hooks/check.mjs'));
+  });
+
+  it('authorizes local process trust from the hooks section', async () => {
+    const untrustedGovernance: NonNullable<AppPluginSummary['uiGovernance']> = {
+      pluginId: 'guard-local',
+      trustLevel: 'local-process',
+      localProcessTrusted: false,
+      declaredPermissions: {},
+      grantedPermissions: {},
+      pendingPermissions: {},
+      hasPendingPermissions: false,
+      disabledCapabilities: [],
+      effectivePermissions: {},
+      scopeMode: 'all',
+      enabledWorkspaceIds: [],
+      settingsSchema: [],
+      settings: {},
+      secretSetKeys: [],
+      dataDirBytes: 0,
+    };
+    rowData.push(row('guard-local', {
+      installedPlugin: installed('guard-local', 'custom', {
+        trustLevel: 'local-process',
+        hookCount: 1,
+        uiGovernance: untrustedGovernance,
+      }),
+      displayName: 'Guard Local',
+    }));
+    await mountPanel('zh', (shelf) => {
+      vi.mocked(shelf.approvePendingPermissions).mockImplementation(async (id, opts) => {
+        const target = rowData.find((item) => item.id === id)?.installedPlugin;
+        if (target === undefined) return undefined;
+        target.uiGovernance = {
+          ...untrustedGovernance,
+          localProcessTrusted: opts?.localProcessTrusted === true,
+        };
+        return target.uiGovernance;
+      });
+      vi.mocked(shelf.loadPluginCapabilities).mockResolvedValue({
+        skills: [],
+        mcpServers: [],
+        trustLevel: 'local-process',
+        hooks: [{ event: 'PreToolUse', matcher: 'Bash', command: 'node ./hooks/check.mjs', timeout: 5 }],
+      });
+    });
+
+    requestPluginsInstalledListFocus();
+    await settle();
+    clickButton('Guard Local');
+    await settle();
+
+    const group = host.querySelector('[data-testid="plugin-hooks-group"]');
+    expect(group?.textContent).toContain('未生效');
+    expect(group?.textContent).toContain('node ./hooks/check.mjs');
+
+    host.querySelector<HTMLButtonElement>('[data-testid="plugin-hooks-authorize-btn"]')?.click();
+    await settle();
+
+    const checkbox = document.body.querySelector<HTMLElement>('[data-testid="plugin-local-process-checkbox"]');
+    const checkboxInput = checkbox?.querySelector<HTMLInputElement>('input[type="checkbox"]') ?? checkbox;
+    checkboxInput?.click();
+    await settle();
+    document.body.querySelector<HTMLButtonElement>('[data-testid="plugin-permission-confirm"]')?.click();
+    await settle();
+
+    expect(plugins.approvePendingPermissions).toHaveBeenCalledWith('guard-local', { localProcessTrusted: true });
+    expect(group?.textContent).toContain('生效中');
   });
 
   it('retries capability loading in place after a failure', async () => {

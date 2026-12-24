@@ -13,6 +13,7 @@ import ItemIcon from './ItemIcon.vue';
 import PluginActions from './PluginActions.vue';
 import PluginCapabilities from './PluginCapabilities.vue';
 import PluginMembershipBadge from './PluginMembershipBadge.vue';
+import PluginPermissionDialog from './PluginPermissionDialog.vue';
 import PluginStatus from './PluginStatus.vue';
 import PluginUiGovernanceSection from './PluginUiGovernanceSection.vue';
 import StatusBadge from './StatusBadge.vue';
@@ -57,6 +58,12 @@ const {
   onAuthorize,
   onCancelAuthorization,
   onResetAuthorization,
+  hooksStatus,
+  hooksHint,
+  hooksApproveOpen,
+  hooksGovernanceBusy,
+  onHooksAuthorizeLocalProcess,
+  onConfirmHooksLocalProcess,
 } = usePluginDetailsView({
   row: toRef(props, 'row'),
   sourceView: toRef(props, 'sourceView'),
@@ -153,13 +160,28 @@ const {
         :plugin-id="pluginId"
         :authorization="authorizationStates"
         :authorization-error="authorizationError"
+        :hooks-status="hooksStatus"
+        :hooks-hint="hooksHint"
         @authorize="onAuthorize"
         @cancel="onCancelAuthorization"
         @reset="onResetAuthorization"
         @retry="refreshAuthorizationStatuses"
         @retry-capabilities="loadCapabilities"
+        @authorize-local-process="onHooksAuthorizeLocalProcess"
       />
     </div>
+
+    <PluginPermissionDialog
+      :open="hooksApproveOpen"
+      :plugin-name="row.displayName"
+      :icon-url="row.iconUrl"
+      :ui="row.installedPlugin?.ui"
+      trust-level="local-process"
+      :confirm-label="t('settings.plugins.permissionApproveAction')"
+      :loading="hooksGovernanceBusy"
+      @confirm="onConfirmHooksLocalProcess"
+      @cancel="hooksApproveOpen = false"
+    />
   </section>
 </template>
 
