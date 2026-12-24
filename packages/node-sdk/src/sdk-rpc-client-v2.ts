@@ -164,6 +164,7 @@ import {
   ensureMainAgent,
   getOrRestoreAgent,
   reloadOnStale,
+  reopenSessionById,
   agentContextOf,
   IAgentChangeNotifierService,
   IAgentConversationUndoService,
@@ -2096,7 +2097,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       await main?.accessor.get(IAgentPluginService).refreshSessionStart();
       await main
         ?.accessor.get(IAgentChangeNotifierService)
-        .notifyAllChanges({ previousSubagentNames: reloadGuard?.previousSubagentNames });
+        .notifyAllChanges();
       this.wireSession(handle);
       return this.resumedSessionSummary(handle);
     });
@@ -2581,9 +2582,28 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   override async takeOverSessionLock(
     input: SessionIdRpcInput & { mode?: SessionTakeoverMode },
   ): Promise<SessionTakeoverResult> {
-    return this.engineAccessor
-      .get(ISessionTakeoverService)
-      .takeover(input.sessionId, { mode: input.mode });
+    const { sessionId, mode } = input;
+    let result: SessionTakeoverResult | undefined;
+    try {
+      result = await this.engineAccessor.get(ISessionTakeoverService).takeover(sessionId, { mode });
+      return result;
+    } finally {
+      await this.reopenAfterTakeover(sessionId, result?.status === 'accepted');
+    }
+  }
+
+  /** A takeover closes the read-only session it started from, and the host keeps using it by its id. */
+  private async reopenAfterTakeover(sessionId: string, refresh: boolean): Promise<void> {
+    if (this.liveSession(sessionId) !== undefined) return;
+    if (!refresh && this.engineAccessor.get(ISessionTakeoverService).wasTakenOverLocally(sessionId)) return;
+    try {
+      const handle = await reopenSessionById(this.engineAccessor, sessionId);
+      if (handle === undefined) return;
+      this.wireSession(handle);
+      if (refresh) await this.notifyStaleReload(sessionId, await this.resumedSessionSummary(handle));
+    } catch (error) {
+      throw restateEngineError(error);
+    }
   }
 
   /**

@@ -102,6 +102,7 @@ import type { SurveyController } from '#/tui/controllers/survey-controller';
 import { handleFeedbackCommand } from '#/tui/commands/info';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { openUrl } from '#/utils/open-url';
+import { resumeInDirectoryCommand } from '#/utils/resume-command';
 import { isPromptQueuedMessage, type InlineSkillActivation, type QueuedMessage, type TranscriptEntry } from '#/tui/types';
 import type { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
 import { isToolCallId, monotonicNow, phaseAt, TurnTimeline } from '#/tui/utils/turn-timeline';
@@ -9604,9 +9605,11 @@ max_context_size = 262144
 
       const startedTurns = new Map<number, Extract<Event, { type: 'turn.started' }>>();
       let shellStarts = 0;
+      const shellCompleted = Promise.withResolvers<void>();
       session.onEvent((event) => {
         if (event.type === 'turn.started') startedTurns.set(event.turnId, event);
         if (event.type === 'shell.started') shellStarts += 1;
+        if (event.type === 'shell.completed') shellCompleted.resolve();
       });
       const continuationTurns = () =>
         [...startedTurns.values()].filter(
@@ -9751,6 +9754,7 @@ max_context_size = 262144
       expect(driver.state.editor.getText()).toBe('');
       expect(driver.state.queuedMessages).toEqual([]);
       expect(continuationTurns()).toHaveLength(3);
+      await shellCompleted.promise;
 
       await vi.waitFor(async () => {
         expect(driver!.state.appState.streamingPhase).toBe('idle');
@@ -16059,9 +16063,7 @@ max_context_size = 262144
   });
 
   it('forks the active session and stays in the source session', async () => {
-    const resumeCommand = process.platform === 'win32'
-      ? 'pushd "/tmp/proj-a" && kimi --resume "ses-fork"'
-      : "cd '/tmp/proj-a' && kimi --resume 'ses-fork'";
+    const resumeCommand = resumeInDirectoryCommand('/tmp/proj-a', 'ses-fork');
     const originalTitle = process.title;
     const source = makeSession({
       id: 'ses-source',
@@ -16085,11 +16087,9 @@ max_context_size = 262144
           'Session forked (ses-fork). Still in the original session; switch to the fork via /sessions.',
         );
       });
-      expect(copyTextToClipboard).toHaveBeenCalledWith(resumeCommand);
+      expect(copyTextToClipboard).toHaveBeenCalledWith(resumeCommand.clipboard);
       const transcript = driver.state.transcriptContainer.render(120).join('\n');
-      expect(transcript).toContain(
-        `To enter the fork in a new process, run: ${resumeCommand}`,
-      );
+      for (const line of `To enter the fork in a new process, run:${resumeCommand.shown}`.split('\n')) expect(transcript).toContain(line);
       expect(transcript).toContain('Command copied to clipboard');
       expect(driver.getCurrentSessionId()).toBe('ses-source');
       expect(source.close).not.toHaveBeenCalled();
@@ -16104,9 +16104,7 @@ max_context_size = 262144
   });
 
   it('still prints the fork resume command when the clipboard copy fails', async () => {
-    const resumeCommand = process.platform === 'win32'
-      ? 'pushd "/tmp/proj-a" && kimi --resume "ses-fork"'
-      : "cd '/tmp/proj-a' && kimi --resume 'ses-fork'";
+    const resumeCommand = resumeInDirectoryCommand('/tmp/proj-a', 'ses-fork');
     vi.mocked(copyTextToClipboard).mockRejectedValueOnce(new Error('no clipboard'));
     const source = makeSession({ id: 'ses-source' });
     const forked = makeSession({ id: 'ses-fork' });
@@ -16117,9 +16115,7 @@ max_context_size = 262144
 
     await vi.waitFor(() => {
       const transcript = driver.state.transcriptContainer.render(120).join('\n');
-      expect(transcript).toContain(
-        `To enter the fork in a new process, run: ${resumeCommand}`,
-      );
+      for (const line of `To enter the fork in a new process, run:${resumeCommand.shown}`.split('\n')) expect(transcript).toContain(line);
       expect(transcript).toContain('Failed to copy command to clipboard');
     });
     expect(driver.getCurrentSessionId()).toBe('ses-source');
@@ -16160,7 +16156,7 @@ max_context_size = 262144
 
       await vi.waitFor(() => {
         expect(copyTextToClipboard).toHaveBeenCalledWith(
-          'pushd "D:\\proj" && kimi --resume "ses-fork"',
+          'pushd "D:\\proj"\r\nkimi --resume "ses-fork"',
         );
       });
       expect(driver.getCurrentSessionId()).toBe('ses-source');

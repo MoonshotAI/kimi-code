@@ -38,10 +38,17 @@ export interface PageSample {
   readonly path: string;
   readonly composer: string | undefined;
   readonly composerTop: number;
+  readonly room: number;
   readonly covered: boolean;
+  readonly cover: string;
   readonly conversation: boolean;
   readonly width: number;
+  readonly outer: number;
   readonly height: number;
+  readonly window: string;
+  readonly frames: number;
+  readonly acted: number;
+  readonly commands: number;
   readonly inputs: number;
   readonly following: boolean;
   readonly scrollTop: number;
@@ -86,6 +93,8 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const HEARTBEAT_MS = 1000;
   const HIDDEN = 0.05;
   const PASSING = '[data-worktree-create-block], .composer-placeholder-overlay, .sending-placeholder, .se .act, .msg-time, .a-time, svg';
+  const SCROLLS = '.jump-pill, .conversation-toc';
+  const CHANGES = '.sif-diff-button';
   const NO_TEXTS: readonly SampledText[] = [];
   const AREAS: readonly (readonly [name: string, selector: string])[] = [
     ['popup', '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], .ui-menu-floating'],
@@ -112,6 +121,9 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   let wheeled = 0;
   let searches = 0;
   let sends = 0;
+  let frames = 0;
+  let total = 0;
+  let commands = 0;
   let unsettledFrames = 0;
   let pointer = '';
   let animated = new Set<Element>();
@@ -138,6 +150,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   mutations.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
 
   const squash = (text: string | null | undefined): string => (text ?? '').replaceAll(/\s+/g, ' ').trim().slice(0, TEXT);
+  const written = (bubble: Element): string => squash([...bubble.children].filter((part) => !part.matches('.u-media-rail, .u-atts')).map((part) => part.textContent).join(' ')) || squash(bubble.textContent);
   const visible = (element: Element | null): boolean => element !== null && element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && element.getBoundingClientRect().height > 0;
   const scroller = (): HTMLElement | null => [...document.querySelectorAll<HTMLElement>('.chat-scroll')].find((element) => element.clientHeight > 0) ?? null;
 
@@ -168,6 +181,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
 
   const act = (area: string): void => {
     acts.set(area, (acts.get(area) ?? 0) + 1);
+    total += 1;
   };
   const actsIn = (area: string): number => (acts.get(area) ?? 0) + (acts.get('popup') ?? 0) + (acts.get('page') ?? 0);
 
@@ -176,12 +190,14 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     act(area);
     if (area === 'input' && (event instanceof KeyboardEvent ? event.key === 'Enter' : event.type === 'pointerdown')) sends += 1;
     if (event.target instanceof Element && event.target.closest('.tsearch') !== null) searches += 1;
+    if (event instanceof KeyboardEvent ? event.key.length > 1 || event.ctrlKey || event.metaKey : event.target instanceof Element && event.target.closest(SCROLLS) !== null) commands += 1;
     if (event.target instanceof Node && scroller()?.contains(event.target) === true) {
       inputs += 1;
       if (event instanceof WheelEvent) wheeled += event.deltaY;
     }
   };
   for (const kind of ['pointerdown', 'wheel', 'touchmove', 'keydown']) window.addEventListener(kind, acted, { capture: true, passive: true });
+  for (const kind of ['dragenter', 'dragleave', 'drop']) window.addEventListener(kind, () => { total += 1; }, { capture: true, passive: true });
   let hovered = 'page';
   window.addEventListener('pointermove', (event) => {
     const place = `${event.clientX},${event.clientY}`;
@@ -194,6 +210,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   }, { capture: true, passive: true });
   window.addEventListener(driverScroll, () => {
     inputs += 1;
+    commands += 1;
     act('conversation');
   });
 
@@ -216,7 +233,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       }
       const own = squash([...element.childNodes].map((node) => (node.nodeType === Node.TEXT_NODE ? node.nodeValue : '')).join(' '));
       if (own !== '' && style.visibility === 'visible') texts.push({ element: numberOf(element), slot, text: own, opacity: Math.round(opacity * 100) / 100 });
-      for (const child of element.children) if (!child.matches(PASSING) && (area === 'conversation' || !child.matches(nested))) walk(child, opacity, child.getAttribute('data-session-id') ?? slot);
+      for (const child of element.children) if (!child.matches(PASSING) && (area === 'conversation' || !child.matches(nested))) walk(child, opacity, child.getAttribute('data-session-id') ?? (child.matches(CHANGES) ? 'changes' : slot));
     };
     let above = 1;
     for (let parent = root.parentElement; parent !== null; parent = parent.parentElement) above *= Number(getComputedStyle(parent).opacity);
@@ -255,11 +272,13 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     const composer = document.querySelector<HTMLElement>('[role="combobox"][aria-label="Message input"]');
     const rows: SampledRow[] = [];
     let size = 0;
+    let cover = '';
     let covered = area === null && visible(document.querySelector('.app.panel-expanded .global-preview'));
     if (area !== null) {
       const view = area.getBoundingClientRect();
       const middle = document.elementFromPoint(view.left + view.width / 2, view.top + view.height / 2);
       covered = middle !== null && !area.contains(middle) && !middle.contains(area);
+      if (covered && areaOf(middle) === 'page') cover = `${middle!.tagName.toLowerCase()}${[...middle!.classList].map((name) => `.${name}`).join('')}`;
       for (const row of area.querySelectorAll('.transcript-list > [role="listitem"][aria-posinset]')) {
         size = Math.max(size, Number(row.getAttribute('aria-setsize')));
         const box = row.getBoundingClientRect();
@@ -271,7 +290,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
           position: Number(row.getAttribute('aria-posinset')),
           kind,
           turn: row.querySelector('[data-turn-id]')?.getAttribute('data-turn-id') ?? '',
-          text: squash((bubble ?? row).textContent),
+          text: bubble === null ? squash(row.textContent) : written(bubble),
           top: Math.round(box.top - view.top),
           bottom: Math.round(box.bottom - view.top),
           own: Math.round((bubble ?? row).getBoundingClientRect().height),
@@ -289,10 +308,17 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       path: location.pathname,
       composer: composer === null || !visible(composer) ? undefined : squash(composer instanceof HTMLTextAreaElement ? composer.value : composer.textContent),
       composerTop: Math.round(composer?.getBoundingClientRect().top ?? 0),
+      room: Math.round(Number.parseFloat(getComputedStyle(area?.querySelector('.content-wrap') ?? document.body).paddingBottom) || 0),
       covered,
+      cover,
       conversation: area !== null,
       width: area?.clientWidth ?? 0,
+      outer: area?.offsetWidth ?? 0,
       height: area?.clientHeight ?? 0,
+      window: `${window.innerWidth} ${window.innerHeight}`,
+      frames,
+      acted: total,
+      commands,
       inputs,
       following: area?.classList.contains('is-following') ?? false,
       scrollTop: Math.round(area?.scrollTop ?? 0),
@@ -318,7 +344,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const measure = (): string => {
     const area = scroller();
     const list = area?.querySelector('.transcript-list')?.getBoundingClientRect();
-    return [location.pathname, inputs, [...acts.values()].join('/'), area?.scrollTop, area?.scrollHeight, area?.clientWidth, area?.clientHeight, list?.top, list?.height].join();
+    return [location.pathname, inputs, total, window.innerWidth, window.innerHeight, [...acts.values()].join('/'), area?.scrollTop, area?.scrollHeight, area?.clientWidth, area?.clientHeight, list?.top, list?.height].join();
   };
 
   const followAnimations = (): void => {
@@ -336,6 +362,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
 
   channel.port1.addEventListener('message', () => {
     if (document.visibilityState !== 'visible' || document.body === null) return;
+    frames += 1;
     const late = mutations.takeRecords();
     forget(late);
     followAnimations();
@@ -354,7 +381,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       areas: sample.areas.map(({ texts, ...area }) => ({ ...area, ...unsent(area.name, texts) })),
     };
     for (const root of readings.keys()) if (!root.isConnected) readings.delete(root);
-    const text = JSON.stringify({ ...report, at: beat });
+    const text = JSON.stringify({ ...report, at: beat, frames: beat });
     if (text === last) return;
     last = text;
     void deliver(report).catch(() => undefined);

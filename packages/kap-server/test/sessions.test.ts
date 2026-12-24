@@ -2682,15 +2682,16 @@ describe('server-v2 /api/v1/sessions', () => {
     }
   });
 
-  it('delivers a subagents reminder when profiles change on reload', async () => {
+  it('delivers a subagent roles reminder on the next turn when profiles change on reload', async () => {
     await server?.close();
     server = undefined;
+    const model = await startFakeModel();
     const configToml = [
       'default_model = "stub"',
       '',
       '[providers.stub]',
       'type = "openai"',
-      'base_url = "http://127.0.0.1:9999"',
+      `base_url = "${model.baseUrl}"`,
       'api_key = "stub"',
       '',
       '[models.stub]',
@@ -2734,15 +2735,31 @@ describe('server-v2 /api/v1/sessions', () => {
 
       const live = getLiveSessionById((server as RunningServer).core.accessor, id);
       const main = live?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
-      const history = main?.accessor.get(IAgentLoopService).history() ?? [];
-      const subagentReminders = history.filter(
-        (item) => (item.origin as { variant?: string } | undefined)?.variant === 'subagents_change',
+      expect(main).toBeDefined();
+      const loop = main!.accessor.get(IAgentLoopService);
+      expect(
+        loop.history().filter(
+          (item) => (item.origin as { variant?: string } | undefined)?.variant === 'subagents_change',
+        ),
+      ).toHaveLength(0);
+
+      model.script(say('ok'));
+      const prompted = await postJson(`/api/v1/sessions/${id}/prompts`, {
+        content: [{ type: 'text', text: 'hello' }],
+      });
+      expect(prompted.body.code).toBe(0);
+      await loop.settled();
+
+      const roleReminders = loop.history().filter(
+        (item) => (item.origin as { variant?: string } | undefined)?.variant === 'subagent_roles',
       );
-      expect(subagentReminders).toHaveLength(1);
-      const text = JSON.stringify(subagentReminders[0]);
-      expect(text).toContain('The available subagent profiles changed:');
-      expect(text).toContain('Profiles added: deploy');
+      expect(roleReminders).toHaveLength(1);
+      const text = JSON.stringify(roleReminders[0]);
+      expect(text).toContain('Available agent types');
+      expect(text).toContain('- deploy: Deploys things.');
+      expect(text).not.toContain('Tools:');
     } finally {
+      await model.close();
       await rm(cwd, { recursive: true, force: true });
       await rm(join(home as string, 'agents'), { recursive: true, force: true });
     }
@@ -5710,6 +5727,32 @@ kapTest('reports the project root and where the agent works on every view of a s
   );
   expect((await sessionFrame('created'))['session']).toMatchObject(location);
   expect((await sessionFrame('updated'))['session']).toMatchObject(location);
+});
+
+kapTest('keeps the session lock while :reload reads the session again, and frees it when that fails', { timeout: 30_000 }, async ({ kap }) => {
+  const { id } = await kap.createSession();
+  const locks = kap.server.core.accessor.get(ISessionLockService);
+  const manager = kap.server.core.accessor.get(ISessionManager);
+  const resume = manager.resume.bind(manager);
+  const held: boolean[] = [];
+  let fails = false;
+  const spy = vi.spyOn(manager, 'resume').mockImplementation(async (sessionId, options) => {
+    held.push(locks.held(sessionId));
+    if (fails) throw new Error('unreadable');
+    return resume(sessionId, options);
+  });
+  try {
+    locks.hold(id);
+    await kap.rest.post(`/api/v1/sessions/${id}:reload`, {});
+    expect(held).toEqual([true]);
+    fails = true;
+    locks.hold(id);
+    await expect(kap.rest.post(`/api/v1/sessions/${id}:reload`, {})).rejects.toThrow();
+    expect(held).toEqual([true, true]);
+    expect(locks.held(id)).toBe(false);
+  } finally {
+    spy.mockRestore();
+  }
 });
 
 kapTest('a session whose saved model was removed opens with history and a model error notice', { timeout: 30_000 }, async ({ kap, model }) => {
