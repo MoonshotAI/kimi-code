@@ -310,7 +310,8 @@ it('the model service is told whether a request starts a turn, brings results or
   await stop();
   await play('Refused', bash('three'), httpError(400, { message: 'Bad request.' }));
   await play('Answered', say('Yes.'));
-  model().lane('compaction').script(say('Summary.'));
+  model().lane('compaction').script(say('A shorter story.'), say('Summary.'));
+  await play('Too long', httpError(400, { message: 'This model\'s maximum context length is 128000 tokens.' }), say('It fits now.'));
   const compacted = session.once('compaction.completed');
   await session.rpc.beginCompaction({});
   await compacted;
@@ -331,7 +332,8 @@ it('the model service is told whether a request starts a turn, brings results or
     ['user', 'Interrupted', start], ['user', steered, start],
     ['user', 'Stopped', start], ['user', 'Stopped', results],
     ['user', 'Refused', start], ['user', 'Refused', results],
-    ['user', 'Answered', start], ['user', 'Answered', 'compact'],
+    ['user', 'Answered', start],
+    ['user', 'Too long', start], ['user', 'Too long', 'compact'], ['user', 'Too long', start], ['user', 'Too long', 'compact'],
     ['user', 'Cut off', start], ['user', 'Cut off', results], ['user', 'Cut off', start],
   ]);
 });

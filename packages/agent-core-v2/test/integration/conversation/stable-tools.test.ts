@@ -79,6 +79,8 @@ it.each<[string, readonly { readonly act: () => unknown; readonly says?: readonl
     if (silent !== undefined) expect(told).not.toMatch(silent);
     expect(await ask()).toBe('');
   }
+  await session.rpc.undoHistory({ count: 1 });
+  await ask();
   model().lane('compaction').script(say('Summary.'));
   const compacted = session.once('compaction.completed');
   await session.rpc.beginCompaction({});

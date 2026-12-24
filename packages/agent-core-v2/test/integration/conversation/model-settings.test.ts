@@ -70,12 +70,13 @@ interface Body {
 
 /** What a request asks of the model, for either protocol. */
 function asked({ body, view }: ModelRequest) {
-  const { model: name, thinking, output_config: output, context_management: context, temperature } = body as Body;
+  const { model: name, thinking, output_config: output, context_management: context, temperature, top_p: topP } = body as Body;
   return {
     model: name,
     effort: thinking?.type === 'disabled' ? 'off' : (thinking?.effort ?? output?.effort ?? 'on'),
     keep: thinking?.keep ?? context?.edits[0]?.keep,
     temperature,
+    topP,
     stream: view.stream,
   };
 }
@@ -105,34 +106,45 @@ it.each<[string, readonly Choice[], string, string]>([
 it('a level the model does not list is refused, except where the service behind it may know better', async () => {
   await open();
   await choose(['custom', 'low']);
-  await expect((async () => choose(['', 'ultra']))()).rejects.toThrow('Thinking effort "ultra" is not supported by model "custom"');
+  await expect((async () => choose(['', 'ultra']))()).rejects.toThrow('Thinking effort "ultra" is not supported by model "custom". Supported efforts: off, low, medium, max.');
   expect(asked(await ask()).effort).toBe('low');
   expect(told('warning')).toEqual([]);
 
-  await choose(['compatible', 'high']);
-  expect(asked(await ask())).toMatchObject({ model: 'compatible', effort: 'high' });
-  expect(told('warning')).toContainEqual(expect.objectContaining({
+  await choose(['compatible', 'high'], ['', 'low'], ['', 'high']);
+  expect(told('warning')).toMatchObject(['low', 'high'].map((level) => ({
     code: 'anthropic-thinking-effort-not-listed',
-    message: 'Thinking effort "high" is not listed for model "compatible" (known: max). The configured value will be sent unchanged to the Anthropic-compatible backend.',
-  }));
+    message: `Thinking effort "${level}" is not listed for model "compatible" (known: max). The configured value will be sent unchanged to the Anthropic-compatible backend.`,
+  })));
+  expect(asked(await ask())).toMatchObject({ model: 'compatible', effort: 'high' });
 });
 
-it('every change of the thinking level is counted once', async () => {
+it('every change of the model or its thinking level is counted once, and a reopened session still knows its model', async () => {
   await open();
-  await choose(['deep', 'low'], ['', 'low'], ['', 'max']);
-  const about = { agent_id: 'main', mode: 'agent', model: 'deep', provider_type: 'kimi', protocol: 'openai', enabled: true };
-  expect(telemetry.filter(({ event }) => event === 'thinking_toggle').map(({ properties }) => properties)).toEqual([
-    { ...about, from: 'high', effort: 'low' }, { ...about, from: 'low', effort: 'max' },
+  await choose(['toggle', 'off'], ['deep', 'low'], ['', 'low'], ['', 'max']);
+  const about = (name: string) => ({ agent_id: 'main', mode: 'agent', model: name, provider_type: 'kimi', protocol: 'openai' });
+  expect(telemetry).toEqual([
+    { event: 'model_switch', properties: about('toggle') },
+    { event: 'thinking_toggle', properties: { ...about('toggle'), enabled: false, from: 'on', effort: 'off' } },
+    { event: 'model_switch', properties: about('deep') },
+    { event: 'thinking_toggle', properties: { ...about('deep'), enabled: true, from: 'high', effort: 'low' } },
+    { event: 'thinking_toggle', properties: { ...about('deep'), enabled: true, from: 'low', effort: 'max' } },
   ]);
+  await ask();
+  const reopened = await session.resumeFromWire();
+  await session.dispose();
+  session = reopened;
+  telemetry.length = 0;
+  await ask();
+  expect(telemetry[0]).toMatchObject({ event: 'turn_started', properties: { ...about('deep'), thinking_effort: 'max' } });
 });
 
-const TEMPERATURE = { KIMI_MODEL_TEMPERATURE: '0.3' };
+const SAMPLING = { KIMI_MODEL_TEMPERATURE: '0.3', KIMI_MODEL_TOP_P: '0.8' };
 const FORCED = { KIMI_MODEL_THINKING_EFFORT: ' max ' };
 const keep = (value: string) => ({ KIMI_MODEL_THINKING_KEEP: value });
 const stream = (value: string) => ({ KIMI_CODE_MODEL_STREAM: value });
 
 it.each<[string, { readonly file?: object; readonly env?: Record<string, string> }, readonly Choice[], object]>([
-  ['the temperature from the environment', { env: TEMPERATURE }, [['toggle', 'on']], { temperature: 0.3 }],
+  ['the temperature and its companion from the environment', { env: SAMPLING }, [['toggle', 'on']], { temperature: 0.3, topP: 0.8 }],
   ['no streaming when the file turns it off', { file: { modelOverrides: { stream: false } } }, [['toggle', 'on']], { stream: false }],
   ['streaming off in the environment only', { file: { modelOverrides: { stream: true } }, env: stream('0') }, [['toggle', 'on']], { stream: false }],
   ['streaming on in the environment only', { file: { modelOverrides: { stream: false } }, env: stream('true') }, [['toggle', 'on']], { stream: true }],
@@ -143,9 +155,10 @@ it.each<[string, { readonly file?: object; readonly env?: Record<string, string>
   ['the thoughts to keep from the environment', { file: { thinking: { keep: 'all' } }, env: keep('some') }, [['toggle', 'on']], { keep: 'some' }],
   ['the thoughts to keep from the environment, for another provider', { env: keep('some') }, [['other', 'high']], { effort: 'high', keep: 'some' }],
   ['no thoughts to keep', { env: keep('off') }, [['toggle', 'on']], { keep: undefined }],
-  ['nothing about thoughts when the model does not think', { env: { ...TEMPERATURE, ...FORCED, ...keep('all') } }, [['toggle', 'off']], { effort: 'off', keep: undefined, temperature: 0.3 }],
+  ['nothing about thoughts when the model does not think', { env: { ...SAMPLING, ...FORCED, ...keep('all') } }, [['toggle', 'off']], { effort: 'off', keep: undefined, temperature: 0.3, topP: 0.8 }],
   ['the usual level from the file', { file: { thinking: { effort: ' max ' } } }, [['deep']], { effort: 'max' }],
   ['the level the user picked over the one in the file', { file: { thinking: { effort: ' max ' } } }, [['deep', 'low']], { effort: 'low' }],
+  ['the level from the file for a model that cannot stop thinking', { file: { thinking: { effort: 'max' } } }, [['deep', 'off']], { effort: 'max' }],
   ['the level the environment forces', { file: { thinking: { effort: 'low' } }, env: FORCED }, [['deep', 'high']], { effort: 'max' }],
   ['the level the environment forces, in the other protocol', { env: FORCED }, [['messages', 'high']], { effort: 'max' }],
   ['the level the user picked once the model is from another provider', { env: FORCED }, [['messages', 'high'], ['other']], { effort: 'high' }],
@@ -163,6 +176,22 @@ it.each<[string, { readonly file?: object; readonly env?: Record<string, string>
   await compacted;
   expect(model().requests()).toHaveLength(2);
   expect(asked(model().requests()[1]!)).toEqual(sent);
+});
+
+it('a session whose model is gone from the file still opens, and says so at the next message', async () => {
+  const models: Record<string, object> = { small: thinker('small'), large: thinker('large') };
+  await open({ models });
+  await choose(['large', 'off']);
+  await ask();
+  const [before, { large }] = [session, models];
+  delete models['large'];
+  session = await before.resumeFromWire();
+  await session.rpc.prompt({ input: [{ type: 'text', text: 'Next.' }] });
+  await session.get(IAgentLoopService).settled();
+  expect(told('error')).toMatchObject([{ code: 'config.invalid', message: 'Model "large" is not configured in config.toml.' }]);
+  expect([shown()['model'], shown()['maxContextTokens']]).toEqual(['large', undefined]);
+  models['large'] = large!;
+  await before.dispose();
 });
 
 it('a setting that makes no sense stops the turn and says which one', async () => {
@@ -186,6 +215,7 @@ it('a change of the model or its settings applies from the next message on, also
   await choose(['large']);
   await session.get(IConfigService).set('modelOverrides', { temperature: 0.9 });
   const second = await ask();
+  expect([first, second].map(({ body }) => (body as Body)['prompt_cache_key'])).toEqual(['test-session', 'test-session']);
   expect([asked(second), longest(second)]).toEqual([{ model: 'large', effort: 'off', stream: true, temperature: 0.9 }, 128_000]);
   expect(second.view.system).toBe(first.view.system);
   expect(shown()).toMatchObject({ model: 'large', maxContextTokens: 1_000_000 });

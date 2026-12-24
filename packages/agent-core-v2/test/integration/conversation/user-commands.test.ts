@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { PassThrough, Readable } from 'node:stream';
 import { finished } from 'node:stream/promises';
@@ -132,9 +132,13 @@ it('a command whose output can no longer be saved keeps what it printed and says
   const build = new PassThrough();
   const building = run('make', build);
   build.write('partial output\n');
-  await untilPrinted(1);
-  // The folder with the saved outputs is gone, and nothing can be written in its place.
   const saved = join(home, 'sessions/test-workspace/test-session/agents/main/tasks');
+  const savedText = async () => {
+    const files = (await readdir(saved, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile());
+    return Promise.all(files.map(({ parentPath, name }) => readFile(join(parentPath, name), 'utf8')));
+  };
+  await expect.poll(() => savedText().catch(() => []), { timeout: TIMEOUTS.wait }).toContain('partial output\n');
+  // The folder with the saved outputs is gone, and nothing can be written in its place.
   await rm(saved, { recursive: true });
   await writeFile(saved, '');
   build.end('more output\n');

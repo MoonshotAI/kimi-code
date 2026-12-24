@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
-import { deferred, removeDirectory } from '@moonshot-ai/testkit/fixtures';
+import { deferred, removeDirectory, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { agent as subagent, bash, batch, edit, glob, grep, read, say, write, type ModelRequest, type ScriptedStep } from '@moonshot-ai/testkit/model';
 import { dirname, join, relative } from 'pathe';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -150,7 +150,7 @@ it('the model is pointed to the instructions of a folder when it touches somethi
     read(at('index.ts')), glob('**/*.ts'),
     read(inside('read')), read(inside('missing', 'none.ts')),
     edit({ path: inside('edit'), old_string: 'Some', new_string: 'Any' }), write({ path: inside('write', 'new/deep/index.ts'), content: 'x' }),
-    glob({ pattern: '**/*.ts', path: inside('glob', 'src') }), grep({ pattern: 'Some', path: inside('grep') }),
+    glob({ pattern: '**/*.ts', path: at('packages/glob') }), grep({ pattern: 'Some', path: inside('grep') }),
   )).toEqual([[], [], ...names.map((name) => [of(name)])]);
   expect(shown()).toEqual(['Read', 'Read', 'Edit', 'Write', 'Glob', 'Grep'].map((name) => [0, name, 1]));
 });
@@ -158,14 +158,14 @@ it('the model is pointed to the instructions of a folder when it touches somethi
 it('commands that list folders count as well, as long as it is clear which ones', async () => {
   const clear = [
     'ls packages/APP', 'ls "packages/APP"', 'ls packages/APP > out.txt', 'FOO=bar ls packages/APP', 'tree "WORK/packages/APP"', 'find packages/APP -name "*.ts"',
-    'find -L packages/APP -name "*.ts"', 'find -H -P packages/APP -type f', 'find -- packages/APP -name x', 'ls -- packages/APP',
+    'find -L packages/APP -name "*.ts"', 'find -H -P packages/APP -type f', 'find -- packages/APP -name size', 'ls -- packages/APP',
     'ls -w 80 packages/APP', 'ls --sort size packages/APP', 'ls --sort=size packages/APP', 'ls -L packages/APP', 'tree -L 2 packages/APP',
-    'cd packages && ls APP', 'cd packages && cd APP && ls', 'cd packages/APP && find', 'cd packages/APP/src && ls ../../APP', 'cd $DIR && cd "WORK" && ls packages/APP',
-    'cd /tmp | ls packages/APP', { command: 'git status', cwd: 'packages/APP' }, { command: `ls '`, cwd: 'packages/APP' },
+    'cd packages && ls APP', 'cd packages && cd APP && ls', 'cd packages/APP && find', 'cd packages/APP/src && ls ../../APP', 'cd $DIR && cd "WORK/packages" && ls APP',
+    'cd /tmp | ls packages/APP', { command: 'git status', cwd: 'packages/APP' }, { command: 'ls "src', cwd: 'packages/APP' },
   ];
   const unclear = [
     'echo packages/APP', 'cat packages/APP | grep foo', 'ls $DIR/packages/APP', 'ls packages/APP/*.ts', `ls 'packages/APP/*.ts'`, 'ls packages/APP\\*', 'ls $(pwd)/packages/APP',
-    'cd $DIR && ls packages/APP', 'cd ~/none && ls packages/APP', 'cd - && ls packages/APP', '/bin/ls packages/APP', './ls packages/APP',
+    'cd $DIR && ls packages/APP', 'cd ~/none && ls packages/APP', 'cd - && ls packages/APP', '/bin/ls packages/APP', './ls packages/APP', `cd packages/APP && ls '*.ts'`, 'ls packages/APP &&',
     'sudo ls packages/APP', '! ls packages/APP', '(cd packages && ls APP)', 'if [ -f x ]; then ls packages/APP; fi',
   ];
   // Each command has a package of its own. A size or a depth that looks like a folder is none.
@@ -240,6 +240,7 @@ it('which files count as instructions, and for which folders', async () => {
   };
   const after = await play(...Object.keys(folders).map((folder) => read(`${folder}/index.ts`)));
   expect(after.map((paths) => paths.toSorted())).toEqual(Object.values(folders));
+  expect(shown()[0]).toEqual([0, 'Read', 2]);
 });
 
 it('the model is pointed to the same instructions once, until that is no longer in the conversation', async () => {
@@ -314,9 +315,16 @@ it('instructions that appear or go while the model works count from the next tim
   await compact();
   expect(await play(read(inside('app')))).toEqual([[]]);
 
-  // The model removes the file in the same message that reads its neighbor.
-  program = { runs: async () => { await rm(at(of('web'))); change(of('web'), 'deleted'); } };
+  // The model removes the file in the same message that reads its neighbor, right after the file was found.
+  const found = shown().length + 1;
+  program = { runs: async () => {
+    await expect.poll(() => shown().length, { timeout: TIMEOUTS.wait }).toBe(found);
+    await rm(at(of('web')));
+    change(of('web'), 'deleted');
+  } };
   expect(await play(batch(read(inside('web')), bash('rm packages/web/AGENTS.md')))).toEqual([[]]);
+  await put('.kimi-code/AGENTS.md');
+  expect(await play(read(at('index.ts')))).toEqual([['.kimi-code/AGENTS.md']]);
 });
 
 it('a call that never ran points to nothing', async () => {
