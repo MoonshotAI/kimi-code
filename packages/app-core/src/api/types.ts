@@ -3067,7 +3067,10 @@ export interface AppThreadModelSwitch {
   to: string;
   reason: 'quota' | 'unavailable' | 'failed';
   at: string;
+  resetsAt?: string;
 }
+
+export type AppThreadPermissionMode = 'yolo' | 'auto';
 
 export interface AppProjectThread {
   id: string;
@@ -3088,6 +3091,8 @@ export interface AppProjectThread {
   model?: string;
   thinking?: string;
   modelSwitches?: AppThreadModelSwitch[];
+  permissionMode?: AppThreadPermissionMode;
+  effectivePermissionMode?: AppThreadPermissionMode;
   workspace?: AppThreadWorkspace;
   readOnlyViolation?: AppThreadReadOnlyViolation;
   usage?: AppThreadUsage;
@@ -3163,6 +3168,7 @@ export interface UpdateProjectThreadInput {
   rolePrompt?: string;
   readOnly?: boolean;
   disallowedTools?: string[];
+  permissionMode?: AppThreadPermissionMode | null;
   status?: AppProjectThreadStatus;
   statusNote?: string | null;
   action?: 'stop' | 'retry';

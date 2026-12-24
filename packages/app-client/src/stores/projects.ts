@@ -34,6 +34,7 @@ import {
   type DeleteSessionThreadResult,
   type ProjectSessionActionResult,
   type PromptSubmission,
+  type AppProjectToolServer,
   type PutProjectRoleInput,
   type PutProjectRoleResult,
   type SessionThreadsSnapshot,
@@ -309,6 +310,10 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
   async function deleteRole(projectId: string, role: string): Promise<void> {
     await getClientApi().deleteProjectRole(projectId, role);
     patchDetail(projectId, ({ roles }) => ({ roles: roles.filter((item) => item.id !== role) }));
+  }
+
+  async function projectTools(projectId: string): Promise<AppProjectToolServer[]> {
+    return getClientApi().projectTools(projectId);
   }
 
   async function addFile(projectId: string, input: AddProjectFileInput): Promise<AppProjectFile> {
@@ -988,6 +993,7 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     deleteMemory,
     putRole,
     deleteRole,
+    projectTools,
     addFile,
     checkFileAccess,
     grantFileAccess,

@@ -10,7 +10,7 @@ import { v4 as randomUUID } from 'uuid';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectRole, AppProjectWorktree, QuestionResponse, ThinkingLevel, AppProjectThread } from '@moonshot-ai/app-core/api';
 import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
-import type { ChatTurn, OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
+import type { ChatTurn, OpenMediaRequest, PermissionMode } from '@moonshot-ai/app-core/client/types';
 import { OpenThreadLinkKey, RevealScrollKey } from '@moonshot-ai/app-core/contracts';
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import type { PromptAttachment } from '@moonshot-ai/app-client/client';
@@ -25,11 +25,13 @@ import JumpToBottomPill from '../chat/JumpToBottomPill.vue';
 import ThreadQuestion from '../chat/ThreadQuestion.vue';
 import { ThreadApprovalCardKey, toUiQuestion, type ThreadApprovalResponse } from '../chat/threadInteraction';
 import Composer from '../composer/Composer.vue';
+import ModelSwitchLine from './ModelSwitchLine.vue';
 import ThreadNotice from './ThreadNotice.vue';
 import ThreadSteps from './ThreadSteps.vue';
 import ThreadTitle from './ThreadTitle.vue';
 import { provideLimitContinues } from './limitContinues';
-import { threadPlace, waitReasonText, waitsForUsageLimit } from './threadPresentation';
+import { switchesByTurn } from './modelSwitches';
+import { readOnlyCause, threadPlace, threadRoleName, waitReasonText, waitsForUsageLimit } from './threadPresentation';
 import { useThreadActions } from './useThreadActions';
 import { useThreadCommands } from './useThreadCommands';
 
@@ -88,6 +90,7 @@ const compaction = computed(() => (agentState.value?.compacting === true
 const pendingCompaction = computed(() => agentState.value?.pendingCompaction);
 const busy = computed(() => working.value || compaction.value !== null);
 const turns = computed(() => store.mergedThreadTurns(props.sessionId, threadId.value, props.turns));
+const switches = computed(() => switchesByTurn(turns.value, props.thread.modelSwitches ?? [], props.hasMore === true));
 const queued = computed(() => store.queuedThreadPromptsFor(props.sessionId, threadId.value));
 const steps = computed(() => (working.value ? props.thread.turnProgress ?? [] : []));
 const modelId = computed(() => props.thread.model ?? agentState.value?.model);
@@ -313,8 +316,18 @@ async function onModel(model: string, effort?: ThinkingLevel): Promise<void> {
   }));
 }
 
-function onReadOnly(readOnly: boolean): void {
-  void actions.run('updateThread', () => store.updateThread(props.sessionId, threadId.value, { readOnly }));
+const permission = computed(() => props.thread.effectivePermissionMode ?? 'yolo');
+const readOnlyReason = computed(() => {
+  const cause = readOnlyCause(props.thread, roles.value);
+  if (cause === undefined) return undefined;
+  return cause === 'role'
+    ? t('projects.thread.readOnlyByRole', { role: threadRoleName(props.thread, roles.value) })
+    : t('projects.thread.readOnlyByCoordinator');
+});
+
+function onPermission(mode: PermissionMode): void {
+  if (mode === 'manual' || (mode === permission.value && props.thread.permissionMode === undefined)) return;
+  void actions.run('updateThread', () => store.updateThread(props.sessionId, threadId.value, { permissionMode: mode }));
 }
 
 function onAnswer(questionId: string, response: QuestionResponse): void {
@@ -377,6 +390,9 @@ defineExpose({ focusComposer });
           @cancel-compaction="commands.cancelScheduled"
           @reorder-queue="({ from, to }) => store.reorderQueuedThreadPrompt(sessionId, thread.id, from, to)"
         >
+          <template #after-turn="{ turn }">
+            <ModelSwitchLine v-for="item in switches.get(turn.id)" :key="`${item.at}:${item.to}`" class="thread-view-line" :item="item" />
+          </template>
           <template #after-turns>
             <ActivityLine v-if="browserLine" class="thread-view-line" kind="browser" :title="browserLine.title" :suffix="browserLine.host" :target="browserLine.id" @open="emit('openBrowserTab', $event)" />
             <ActivityLine v-if="stoppedLine" class="thread-view-line" kind="stopped" :title="stoppedLine" />
@@ -419,9 +435,10 @@ defineExpose({ focusComposer });
         :compacting-override="agentState?.compacting"
         :compact-queued-override="pendingCompaction !== undefined"
         :on-select-model-override="onModel"
-        :read-only="thread.readOnly === true"
+        :permission-override="permission"
+        :read-only-reason="readOnlyReason"
         :queued-override="queued"
-        @update:read-only="onReadOnly"
+        @select-permission="onPermission"
         @submit="send($event, 'queue')"
         @steer="send($event, 'steer')"
         @command="commands.run"

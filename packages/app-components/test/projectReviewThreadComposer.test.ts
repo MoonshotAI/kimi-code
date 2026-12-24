@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { atlasProjectFixture, createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 
-const toggles = vi.hoisted(() => ({ swarm: vi.fn(), plan: vi.fn(), goal: vi.fn(), command: vi.fn(), cancelMain: vi.fn(), locale: 'en' as 'en' | 'zh' }));
+const toggles = vi.hoisted(() => ({ swarm: vi.fn(), plan: vi.fn(), goal: vi.fn(), command: vi.fn(), cancelMain: vi.fn(), setPermission: vi.fn(), locale: 'en' as 'en' | 'zh' }));
 
 vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { template: '<div />' }, createHistoryImageCache: () => ({}), HistoryImageCacheKey: Symbol('cache') }));
 
@@ -55,13 +55,13 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       toggleSwarmMode: toggles.swarm,
       toggleTowerMode: vi.fn(),
       setThinking: vi.fn(),
-      setPermission: vi.fn(),
+      setPermission: toggles.setPermission,
       selectModel: vi.fn(),
     }),
   };
 });
 
-import type { KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { AppProjectThread, KimiWebApi } from '@moonshot-ai/app-core/api';
 import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { agentStatesStore, approvalsStore, projectsStore, sessionsStore, warningsStore } from '@moonshot-ai/app-client/stores';
@@ -129,8 +129,8 @@ function findChatPane(root: VNode): ComponentInternalInstance {
   throw new Error('no ChatPane');
 }
 
-async function openThread(id: string, turns: ChatTurn[] = []) {
-  const thread = { ...fixture.threads.find((item) => item.id === id)!, status: 'idle' as const };
+async function openThread(id: string, turns: ChatTurn[] = [], overrides: Partial<AppProjectThread> = {}) {
+  const thread = { ...fixture.threads.find((item) => item.id === id)!, status: 'idle' as const, ...overrides };
   app = createApp({ render: () => h(ThreadView, { sessionId, thread, expanded: false, turns, running: false, roles: fixture.detail.roles }) });
   app.use(createKimiI18n({ locale: toggles.locale }));
   app.config.errorHandler = () => {};
@@ -164,6 +164,32 @@ it("puts a quoted passage of a thread into that thread's own composer", async ()
   const chat = findChatPane(app!._instance!.subTree);
   chat.emit('quoteAction', { action: 'comment', quote: 'Coupons end early', comment: 'why?' });
   await vi.waitFor(() => expect(text()).toContain('Coupons end'));
+});
+
+describe('the permissions of a thread', () => {
+  it('has the menu of the project chat with two modes, and changes only this thread', async () => {
+    const update = vi.spyOn(api, 'updateSessionThread');
+    await openThread('tests', [], { role: undefined, readOnly: undefined, effectivePermissionMode: 'yolo' });
+    const pill = host.querySelector<HTMLElement>('.perm-pill')!;
+    expect(pill.getAttribute('aria-label')).toBe('Ask When Needed');
+    expect(host.querySelector('.read-only-note')).toBeNull();
+    pill.click();
+    await nextTick();
+    const options = [...host.querySelectorAll<HTMLElement>('.perm-dropdown [role="menuitemradio"]')];
+    expect(options.map((item) => [item.querySelector('.pd-name')?.textContent, item.getAttribute('aria-checked')])).toEqual([
+      ['Ask When Needed', 'true'],
+      ['Never Ask', 'false'],
+    ]);
+    options[1]!.click();
+    await vi.waitFor(() => expect(update).toHaveBeenCalledWith(sessionId, 'tests', { permissionMode: 'auto' }));
+    expect(toggles.setPermission).not.toHaveBeenCalled();
+  });
+
+  it('notes beside it that the thread is read-only, and why', async () => {
+    await openThread('tests', [], { role: undefined, readOnly: true });
+    expect(host.querySelector('.read-only-note')!.textContent?.trim()).toBe('Read-only');
+    expect(host.querySelector('.read-only-note')!.getAttribute('aria-label')).toContain('The coordinator made this thread read-only.');
+  });
 });
 
 describe('review: typing in the composer of a thread', () => {

@@ -2,6 +2,8 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
+import { modelsStore } from '@moonshot-ai/app-client/stores';
+import { modelChangeLines, readRoleAccess, readRoleModels, toolChangeLines, type RoleChangeLine } from '../../projects/roleChanges';
 import ActivityLine from '../ActivityLine.vue';
 import { useHistoryState } from '../historyState';
 import { useProjectChatContext } from '../projectChatContext';
@@ -53,13 +55,25 @@ function splitAdded(before: string, after: string): Pick<FieldChange, 'kept' | '
   return { kept: after.slice(0, head), added: after.slice(head, after.length - tail), rest: after.slice(after.length - tail) };
 }
 
-const changes = computed<FieldChange[]>(() => {
+const recorded = computed(() => {
   const raw = Array.isArray(result.value.changes) ? result.value.changes : [];
-  return raw.flatMap((item: unknown) => {
-    if (item === null || typeof item !== 'object') return [];
-    const change = item as Record<string, unknown>;
+  return raw.filter((item: unknown): item is Record<string, unknown> => item !== null && typeof item === 'object');
+});
+const changeOf = (field: string) => recorded.value.find((change) => change.field === field);
+const lists = computed<{ field: 'models' | 'tools'; lines: RoleChangeLine[] }[]>(() => {
+  const [models, tools] = [changeOf('models'), changeOf('tools')];
+  const all = [
+    { field: 'models' as const, lines: models === undefined ? [] : modelChangeLines(t, readRoleModels(str(models.before)), readRoleModels(str(models.after)), modelsStore().models) },
+    { field: 'tools' as const, lines: tools === undefined ? [] : toolChangeLines(t, readRoleAccess(str(tools.before)), readRoleAccess(str(tools.after))) },
+  ];
+  return all.filter(({ lines }) => lines.length > 0);
+});
+
+const changes = computed<FieldChange[]>(() => {
+  const listed = changeOf('models') !== undefined;
+  return recorded.value.flatMap((change) => {
     const field = FIELDS[str(change.field) ?? ''];
-    if (field === undefined) return [];
+    if (field === undefined || (listed && (field === 'model' || field === 'thinking'))) return [];
     const before = str(change.before) ?? '';
     return [{ field, before, ...splitAdded(before, str(change.after) ?? '') }];
   });
@@ -68,7 +82,7 @@ const purpose = computed(() => {
   const change = changes.value.find((item) => item.field === 'whenToUse');
   return change === undefined ? str(args.value.when_to_use) ?? '' : `${change.kept}${change.added}${change.rest}`;
 });
-const expandable = computed(() => !deleted.value && (changes.value.length > 0 || purpose.value !== ''));
+const expandable = computed(() => !deleted.value && (changes.value.length > 0 || lists.value.length > 0 || purpose.value !== ''));
 const open = useHistoryState(`tool:${props.tool.id}:open`, false);
 
 function edit(): void {
@@ -92,6 +106,17 @@ function edit(): void {
           <div><template v-if="change.kept || change.added || change.rest">{{ change.kept }}<b v-if="change.added">{{ change.added }}</b>{{ change.rest }}</template><template v-else>{{ t('projects.activity.nothing') }}</template></div>
         </div>
       </section>
+      <div v-if="lists.length > 0" class="role-lists">
+        <template v-for="list in lists" :key="list.field">
+          <span>{{ t(`projects.activity.fields.${list.field}`) }}</span>
+          <div>
+            <i18n-t v-for="line in list.lines" :key="`${line.key}:${line.name}`" tag="p" :keypath="line.key" scope="global">
+              <template #name><b>{{ line.name }}</b></template>
+              <template #detail>{{ line.detail }}</template>
+            </i18n-t>
+          </div>
+        </template>
+      </div>
     </template>
     <button v-if="roleId && context.editRole" type="button" class="role-change-edit" @click="edit">{{ t('projects.activity.edit') }}</button>
   </ActivityLine>
@@ -104,7 +129,11 @@ p { margin: 0; }
 .role-change-grid { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 10px; row-gap: 8px; margin: 4px 0 6px; line-height: 22px; }
 .role-change-grid > span { min-width: 42px; color: var(--color-text-muted); }
 .role-change-grid > div { white-space: pre-wrap; overflow-wrap: anywhere; }
-.role-change-grid b { font-weight: 600; }
+.role-change-grid b,
+.role-lists b { font-weight: 600; }
+.role-lists { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 10px; row-gap: 2px; margin: 8px 0 6px; line-height: 22px; }
+.role-lists > span { min-width: 42px; color: var(--color-text-muted); }
+.role-lists > div { min-width: 0; overflow-wrap: anywhere; }
 button.role-change-edit { display: block; padding: 0; border: 0; background: none; color: var(--color-text-muted); font: inherit; font-size: var(--text-sm); line-height: 22px; cursor: pointer; }
 button.role-change-edit:hover { color: var(--color-text); }
 button.role-change-edit:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; border-radius: var(--radius-xs); }

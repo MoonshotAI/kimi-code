@@ -5291,7 +5291,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async startProject(name: string): Promise<void> {
     const verb = 'startProject()';
     if ((await this.kimiProjectRow(name).count()) > 0) throw new Error(`${verb} found the project ${JSON.stringify(name)} already in the sidebar.\n${await this.describe()}`);
-    await this.press(verb, 'New Tower Project', this.sidebar().getByRole('button', { name: 'New Tower Project', exact: true }));
+    await this.press(verb, 'New Tower Project', this.sidebar().getByRole('button', { name: 'New Tower Project', exact: true }).first());
     const dialog = this.page.getByRole('dialog', { name: 'New Tower Project', exact: true });
     const create = dialog.getByRole('button', { name: 'Create', exact: true });
     await this.wait('the New Tower Project dialog', async () => ((await create.isVisible()) ? true : undefined));
@@ -6038,7 +6038,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async startChineseProject(name: string): Promise<void> {
     const verb = 'startChineseProject()';
     const projects = this.page.getByRole('region', { name: '项目', exact: true });
-    const create = projects.getByRole('button', { name: '新建 Tower 项目', exact: true });
+    const create = projects.getByRole('button', { name: '新建 Tower 项目', exact: true }).first();
     if (!(await create.isVisible())) throw new Error(`${verb} needs the interface in Chinese.\n${await this.describe()}`);
     await this.press(verb, '新建 Tower 项目', create);
     const dialog = this.page.getByRole('dialog', { name: '新建 Tower 项目', exact: true });

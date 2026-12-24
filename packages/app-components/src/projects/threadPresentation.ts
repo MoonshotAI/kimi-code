@@ -4,6 +4,7 @@ import type {
   AppProjectThreadStatus,
   AppProjectWorktree,
 } from '@moonshot-ai/app-core/api';
+import { isReadOnlyAccess } from './roleAccess';
 
 export type ThreadTranslator = (key: string, params?: Record<string, unknown>, plural?: number) => string;
 
@@ -77,6 +78,14 @@ export function threadRoleName(
   roles: readonly AppProjectRole[],
 ): string {
   return threadRole(thread, roles)?.name ?? thread.roleName ?? thread.role ?? '';
+}
+
+export function readOnlyCause(
+  thread: Pick<AppProjectThread, 'role' | 'roleName' | 'readOnly'>,
+  roles: readonly AppProjectRole[],
+): 'role' | 'coordinator' | undefined {
+  if (isReadOnlyAccess(threadRole(thread, roles)?.access)) return 'role';
+  return thread.readOnly === true ? 'coordinator' : undefined;
 }
 
 export function searchThreads(

@@ -9,10 +9,19 @@ export interface MoreMenuItem {
   readonly label: string;
   readonly danger?: boolean;
   readonly separated?: boolean;
+  readonly disabled?: boolean;
 }
 
 withDefaults(
-  defineProps<{ items: readonly MoreMenuItem[]; label: string; icon?: string; wide?: boolean; large?: boolean; text?: string }>(),
+  defineProps<{
+    items: readonly MoreMenuItem[];
+    label: string;
+    icon?: string;
+    wide?: boolean;
+    large?: boolean;
+    text?: string;
+    inDialog?: boolean;
+  }>(),
   { icon: 'dots-horizontal' },
 );
 const emit = defineEmits<{ select: [id: string]; toggle: [open: boolean] }>();
@@ -51,13 +60,13 @@ watch(open, (isOpen) => emit('toggle', isOpen));
           v-if="open"
           ref="menuRef"
           class="ui-menu-floating more-menu"
-          :class="{ 'is-wide': wide }"
+          :class="{ 'is-wide': wide, 'is-in-dialog': inDialog }"
           :style="menuStyle"
           @keydown="onMenuKeydown"
         >
           <template v-for="item in items" :key="item.id">
             <MenuItem v-if="item.separated" separator />
-            <MenuItem :danger="item.danger" @click="pick(item.id)">
+            <MenuItem :danger="item.danger" :disabled="item.disabled" @click="pick(item.id)">
               <Icon v-if="item.icon" :name="item.icon" size="md" />
               <span class="more-menu-label">{{ item.label }}</span>
             </MenuItem>
@@ -78,5 +87,6 @@ watch(open, (isOpen) => emit('toggle', isOpen));
 .more-menu-text:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 2px; }
 .more-menu { width: 180px; }
 .more-menu.is-wide { width: 210px; }
+.more-menu.is-in-dialog { z-index: var(--z-modal-dropdown); }
 .more-menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>
