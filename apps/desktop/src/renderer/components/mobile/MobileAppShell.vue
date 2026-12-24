@@ -1194,11 +1194,11 @@ body.m-duo-wide .app.mobile :is(.con.mobile, .global-preview.mobile) .composer {
   margin: 0;
   align-items: center;
 }
-.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card:is(.has-media, :has(.mode-chips)) .cin-wrap {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card:is(.has-media, :has(.mode-chips), :has(.ph[data-wm='true'])) .cin-wrap {
   grid-column: 1 / -1;
   padding: 12px 16px 8px;
 }
-.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card:is(.has-media, :has(.mode-chips)) :is(.composer-attach, .send, .stop) {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card:is(.has-media, :has(.mode-chips), :has(.ph[data-wm='true'])) :is(.composer-attach, .send, .stop) {
   grid-row: 3;
 }
 .app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .ph {
