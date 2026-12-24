@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type Component } from 'vue';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { defaultProjectRolesFixture } from '@moonshot-ai/app-client/testing';
 import type { AppModel, AppProjectRole } from '@moonshot-ai/app-core/api';
@@ -23,8 +23,20 @@ function mount(component: Component, props: () => Record<string, unknown>, local
   return host;
 }
 
+beforeEach(() => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  );
+});
+
 afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()!();
+  vi.unstubAllGlobals();
 });
 
 function mountPicker(locale: 'en' | 'zh' = 'en') {
