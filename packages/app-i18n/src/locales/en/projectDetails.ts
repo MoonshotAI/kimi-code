@@ -1,5 +1,4 @@
 export default {
-  untitled: 'Untitled',
   loadFailed: 'Couldn’t load this project.',
   retry: 'Try again',
   actionFailed: 'That didn’t work. {reason}',

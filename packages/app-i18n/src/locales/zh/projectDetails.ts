@@ -1,5 +1,4 @@
 export default {
-  untitled: '未命名',
   loadFailed: '无法加载这个项目。',
   retry: '重试',
   actionFailed: '操作没有成功。{reason}',
