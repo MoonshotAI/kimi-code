@@ -1,4 +1,4 @@
-import type { ExperimentalFeatureState } from '@moonshot-ai/kimi-code-sdk';
+import type { ExperimentalFeatureState, ManagedWorkspace, ProviderConfig } from '@moonshot-ai/kimi-code-sdk';
 import { visibleWidth, type TUI } from '@moonshot-ai/pi-tui';
 import { Box, DOM_ELEMENT } from '@moonshot-ai/pi-tui/dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,8 +7,10 @@ import { ChoicePickerComponent } from '#/tui/components/dialogs/choice-picker';
 import { blankRow, singleLine } from '#/tui/components/dialogs/dialog-elements';
 import { ExperimentsSelectorComponent } from '#/tui/components/dialogs/experiments-selector';
 import { HintRow, hintRows, inlineHint, KeyHints } from '#/tui/components/dialogs/key-hints';
+import { ProviderManagerComponent } from '#/tui/components/dialogs/provider-manager';
 import { QuestionDialogComponent } from '#/tui/components/dialogs/question-dialog';
 import { SessionPickerComponent } from '#/tui/components/dialogs/session-picker';
+import { WorkspaceSelectorComponent } from '#/tui/components/dialogs/workspace-selector';
 import { WorktreePanelComponent } from '#/tui/components/dialogs/worktree-panel';
 import { setEditorSlot } from '#/tui/tui-state';
 
@@ -311,6 +313,36 @@ const missingWorktree = (): Shown =>
     onCancel: vi.fn(),
   });
 
+const manyWorkspaces = (): Shown =>
+  new WorkspaceSelectorComponent({
+    workspaces: Array.from({ length: 12 }, (_, index): ManagedWorkspace => ({
+      kind: 'personal',
+      key: 'personal',
+      target: { kind: 'personal' },
+      name: `Team ${String(index)}`,
+      kindLabel: 'Personal workspace',
+      current: false,
+      disabled: false,
+      switchable: true,
+      roles: [],
+    })),
+    onSelect: vi.fn(),
+    onCancel: vi.fn(),
+  });
+
+const manyProviders = (): Shown =>
+  new ProviderManagerComponent({
+    providers: Object.fromEntries(
+      Array.from({ length: 9 }, (_, index): [string, ProviderConfig] => [
+        `team-${String(index)}`,
+        { type: 'openai', baseUrl: `https://team-${String(index)}.test` },
+      ]),
+    ),
+    onAdd: vi.fn(),
+    onDeleteSource: vi.fn(),
+    onClose: vi.fn(),
+  });
+
 interface HintedText {
   readonly panel: string;
   readonly make: (ui: TUI) => Shown;
@@ -327,7 +359,11 @@ const HINT_TEXTS: readonly HintedText[] = [
   { panel: '/lab while searching', make: experiments, keys: ['tower'], from: 'Lab', hint: '2 / 4' },
   { panel: '/sessions with more to load', make: pagedSessions, from: 'Sessions', hint: '3 loaded · scroll for more' },
   { panel: 'a choice picker', make: searchablePicker, from: 'Pick one', hint: '(type to search)' },
+  { panel: 'a choice picker past one page', make: choicePicker, from: 'Pick one', hint: 'Page 1/2' },
+  { panel: 'the providers past one page', make: manyProviders, from: 'Providers', hint: 'Page 1/2' },
   { panel: 'the workspaces', make: workspaceSelector, from: 'Switch workspace', hint: '(type to search)' },
+  { panel: 'the workspaces past one page', make: manyWorkspaces, from: 'Switch workspace', hint: '▼ 4 more' },
+  { panel: 'the workspaces while searching', make: manyWorkspaces, keys: ['1'], from: 'Switch workspace', hint: '3 / 12' },
   { panel: 'the worktrees', make: worktreePanel, from: 'Worktrees', hint: '(type to search)' },
   { panel: 'the worktrees past the rows shown', make: worktreePanel, from: 'wt-0', hint: '1 / 12' },
   { panel: '/sessions', make: sessionPicker, from: 'Sessions', hint: '(type to search)' },

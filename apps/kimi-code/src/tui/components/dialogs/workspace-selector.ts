@@ -8,7 +8,7 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
+import { Box, Span, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { warningLines } from '#/tui/components/chrome/dock-section';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
@@ -24,6 +24,7 @@ import {
   fadeUnlessFocused,
   indented,
   listView,
+  ONE_ROW,
   PointerPressTracker,
   revealRow,
   RULED_FRAME_STYLE,
@@ -34,7 +35,7 @@ import {
   wrappedText,
 } from './dialog-elements';
 import { scrollingFrame } from './form-elements';
-import { inlineHint, KeyHints, lineWithHints } from './key-hints';
+import { HintRow, inlineHint, KeyHints, lineWithHints } from './key-hints';
 
 interface WorkspaceChoice {
   readonly workspace: ManagedWorkspace;
@@ -91,7 +92,7 @@ interface SelectorElements {
   readonly noMatches: Box;
   readonly rows: Box;
   readonly footer: Box;
-  readonly footerNote: TextBlock;
+  readonly footerNote: HintRow;
   choices: ChoiceRow[];
 }
 
@@ -321,9 +322,9 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
     const hint = new KeyHints('textMuted', { paddingLeft: 1 });
     const warning = new Box();
     warning.append(...wrappedText(1, DISABLED_WORKSPACE_WARNING, 'warning'));
-    const footerNote = singleLine('', { color: themeColor('textMuted') });
+    const footerNote = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
     const footer = new Box();
-    footer.append(blankRow(), indented(1, footerNote));
+    footer.append(blankRow(), footerNote.element);
     const elements: SelectorElements = {
       root: scrollingFrame(RULED_FRAME_STYLE),
       searchHint,
@@ -401,7 +402,7 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
     revealRow(elements.choices[view.selectedIndex - view.page.start]?.element);
     const footerNote = this.footerNote();
     elements.footer.hidden = footerNote === undefined;
-    showText(elements.footerNote, footerNote ?? '');
+    elements.footerNote.text = footerNote ?? '';
     fadeUnlessFocused(elements.root, this.focused);
   }
 }
