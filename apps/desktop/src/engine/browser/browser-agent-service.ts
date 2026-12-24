@@ -1,6 +1,7 @@
 import { IInstantiationService } from '@moonshot-ai/agent-core-v2/_base/di/instantiation';
 import type { IDisposable } from '@moonshot-ai/agent-core-v2/_base/di/lifecycle';
 import { Service } from '@moonshot-ai/agent-core-v2/_base/di/service';
+import { Emitter } from '@moonshot-ai/agent-core-v2/_base/event';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import { onCoreTurnLifecycle } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
@@ -139,9 +140,11 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
     }
     if (this.isSubagent()) {
       const { agentId, generation } = scope.agentContext;
+      const stateChanged = this._register(new Emitter<void>());
       host.attachSubagent(sessionId, {
         agentId,
         generation,
+        onDidChangeState: stateChanged.event,
         state: () => {
           try {
             const snapshot = this.loop.snapshot();
@@ -153,7 +156,9 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
         },
       });
       this._register(onCoreTurnLifecycle(eventBus, {
+        onStarted: () => stateChanged.fire(),
         onEnded: (event) => {
+          stateChanged.fire();
           host.finishSubagentTurn(sessionId, { agentId, generation, turnId: event.turnId });
         },
       }));
