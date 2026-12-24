@@ -384,9 +384,11 @@ describe('folders', () => {
       workspace: worktree('attached', reopenOf === undefined ? '/tmp' : '/private/tmp'),
       notes: [],
     }));
+    let records: object[] = [];
     const engine = await open({
       worktrees: {
         acquire,
+        list: async () => records as never,
         onDidChange: (listener: (event: { projectId: string }) => void) => {
           changed = listener;
           return { dispose() {} };
@@ -402,6 +404,10 @@ describe('folders', () => {
     );
     const { id } = await engine.create('Alpha', { worktree: true });
     await engine.untilStatus(id, 'idle');
+    records = [{ threadId: id, sessionId: engine.sessionId, attention: 'missing' }];
+    changed!({ projectId: engine.projectId });
+    await until('the folder is known to be gone', () => (engine.thread(id).workspace as { link?: string }).link === 'missing');
+    records = [];
     changed!({ projectId: engine.projectId });
     await until('the record says so', () => (engine.thread(id).workspace as { link?: string }).link === 'released');
     await engine.threads.stop(id);

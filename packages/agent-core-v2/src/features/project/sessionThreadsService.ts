@@ -897,6 +897,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         }
         this.armUsageLimit(thread.id);
       }
+      await this.noteReleasedWorktrees(projectId);
       this.retryDiskWaits();
       this.pump();
       for (const threadId of new Set(this.owedReports.map((report) => report.threadId))) {
@@ -1650,11 +1651,11 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     });
   }
 
-  /** A merge or "Remove" gives a worktree back without this service; its thread then has no folder any more. */
+  /** A merge or "Remove" gives a worktree back without this service, and a folder can be deleted by hand. */
   private async noteReleasedWorktrees(projectId: string): Promise<void> {
     const holdsWorktree = (threadId: string): boolean => {
       const workspace = this.threadsById.get(threadId)?.workspace;
-      return workspace?.kind === 'worktree' && workspace.link === 'attached' && !this.folderWork.has(threadId);
+      return workspace?.kind === 'worktree' && workspace.link !== 'released' && !this.folderWork.has(threadId);
     };
     const holders = [...this.threadsById.keys()].filter(holdsWorktree);
     if (holders.length === 0) return;
@@ -1662,13 +1663,11 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (records === undefined || this.disposed) return;
     const { sessionId } = this.sessionCtx;
     for (const threadId of holders) {
-      const held = records.some((record) => record.threadId === threadId && record.sessionId === sessionId);
-      if (held || !holdsWorktree(threadId)) continue;
-      this.update(threadId, (current) =>
-        current.workspace?.kind === 'worktree'
-          ? { ...current, workspace: { ...current.workspace, link: 'released' } }
-          : current,
-      );
+      const record = records.find((item) => item.threadId === threadId && item.sessionId === sessionId);
+      const link = record === undefined ? 'released' : record.attention === 'missing' ? 'missing' : 'attached';
+      const workspace = this.threadsById.get(threadId)?.workspace;
+      if (!holdsWorktree(threadId) || workspace?.kind !== 'worktree' || workspace.link === link) continue;
+      this.update(threadId, (current) => ({ ...current, workspace: { ...workspace, link } }));
     }
     await this.save();
   }
