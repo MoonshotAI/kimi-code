@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectRole, PutProjectRoleInput } from '@moonshot-ai/app-core/api';
 import { safeGetString, safeSetString } from '@moonshot-ai/app-core/lib';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, useProjectPane, type ProjectDetailsPath } from '@moonshot-ai/app-client/composables';
 import { modelsStore, projectsStore } from '@moonshot-ai/app-client/stores';
 import { Button, Spinner } from '@moonshot-ai/app-ui';
 import AddFileDialog from './AddFileDialog.vue';
@@ -34,7 +34,13 @@ const project = computed(() => store.detailById[props.projectId]);
 const loading = computed(() => store.detailLoadingById[props.projectId] === true);
 
 type Place = { mode: 'summary' } | { mode: 'all' } | { mode: 'folder'; folder: FolderPlace };
-const place = ref<Place>({ mode: 'summary' });
+const { state: pane } = useProjectPane(toRef(props, 'sessionId'));
+const place = computed<Place>(() => {
+  const path = pane.value.detailsPath;
+  if (path?.section === 'files-all') return { mode: 'all' };
+  if (path?.fileId === undefined || !project.value?.files.some((f) => f.id === path.fileId)) return { mode: 'summary' };
+  return { mode: 'folder', folder: { fileId: path.fileId, path: path.path ?? '' } };
+});
 const scroller = ref<HTMLElement | null>(null);
 let summaryScroll = 0;
 
@@ -44,13 +50,13 @@ function setView(next: 'list' | 'gallery'): void {
   safeSetString(VIEW_KEY, next);
 }
 
-function goTo(next: Place): void {
+function goTo(next: ProjectDetailsPath): void {
   if (place.value.mode === 'summary') summaryScroll = scroller.value?.scrollTop ?? 0;
-  place.value = next;
+  pane.value.detailsPath = next;
 }
 
 async function goBack(): Promise<void> {
-  place.value = { mode: 'summary' };
+  pane.value.detailsPath = undefined;
   await nextTick();
   if (scroller.value) scroller.value.scrollTop = summaryScroll;
 }
@@ -151,7 +157,7 @@ watch(
       if (role) openRole(role);
       return;
     }
-    place.value = { mode: 'summary' };
+    pane.value.detailsPath = undefined;
     await nextTick();
     if (wanted.kind === 'instructions') {
       scroller.value?.scrollTo?.({ top: 0 });
@@ -179,7 +185,6 @@ async function load(): Promise<void> {
 watch(
   () => props.projectId,
   () => {
-    place.value = { mode: 'summary' };
     roleOpen.value = false;
     note.value = undefined;
     request.value = undefined;
@@ -203,8 +208,8 @@ watch(
         :folder="place.mode === 'folder' ? place.folder : undefined"
         @update:view="setView"
         @open="emit('previewFile', $event)"
-        @show-all="goTo({ mode: 'all' })"
-        @open-folder="goTo({ mode: 'folder', folder: $event })"
+        @show-all="goTo({ section: 'files-all' })"
+        @open-folder="goTo({ section: 'files', ...$event })"
         @back="goBack"
         @locate="locateById"
         @remove="removeFile"
@@ -223,8 +228,8 @@ watch(
           mode="summary"
           @update:view="setView"
           @open="emit('previewFile', $event)"
-          @show-all="goTo({ mode: 'all' })"
-          @open-folder="goTo({ mode: 'folder', folder: $event })"
+          @show-all="goTo({ section: 'files-all' })"
+          @open-folder="goTo({ section: 'files', ...$event })"
           @locate="locateById"
           @remove="removeFile"
           @add="add"

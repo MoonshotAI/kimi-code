@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { projectsStore, warningsStore } from '@moonshot-ai/app-client/stores';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { resetProjectPanes, useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import {
   atlasProjectFixture,
   createFakeKimiWebApi,
@@ -58,6 +58,7 @@ afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()!();
   projectsStore().resetProjects();
   resetClientApi();
+  resetProjectPanes();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -159,15 +160,15 @@ describe('project details', () => {
 
   it('deletes a role only after it is confirmed', async () => {
     const { host } = await details();
-    const { current, settleConfirm, settleDismiss } = useConfirmDialog();
+    const { current, settle } = useConfirmDialog();
     await choose(rowOf(host, 'Writer'), 'More', 'Delete');
     await vi.waitFor(() => expect(current.value?.title).toBe('Delete the role “Writer”?'));
-    settleDismiss();
+    settle(false);
     await nextTick();
     expect(rowOf(host, 'Writer')).toBeTruthy();
     await choose(rowOf(host, 'Writer'), 'More', 'Delete');
     await vi.waitFor(() => expect(current.value?.title).toBe('Delete the role “Writer”?'));
-    settleConfirm();
+    settle(true);
     await vi.waitFor(() => expect(host.querySelector('.dt-row[title="Writer"]')).toBeNull());
   });
 

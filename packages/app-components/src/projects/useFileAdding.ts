@@ -2,7 +2,6 @@ import { ref, type Ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectFile } from '@moonshot-ai/app-core/api';
 import { hasDesktopBridge, partitionDroppedItems, resolveFilePath } from '@moonshot-ai/app-core/lib';
-import { getClientApi } from '@moonshot-ai/app-client/client';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { projectsStore } from '@moonshot-ai/app-client/stores';
 import { reportFailure } from './reportFailure';
@@ -136,8 +135,7 @@ export function useFileAdding(projectId: () => string): {
   async function relocate(file: AppProjectFile, path: string): Promise<void> {
     const [target] = await allowed([path], file.kind === 'folder' ? 'folder' : 'file');
     if (target === undefined) return;
-    await getClientApi().updateProjectFile(projectId(), file.id, { path: target });
-    await store.loadProject(projectId(), { background: true });
+    await store.relocateFile(projectId(), file.id, target);
   }
 
   async function add(kind: AddKind): Promise<void> {
