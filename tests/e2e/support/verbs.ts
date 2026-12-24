@@ -963,7 +963,7 @@ interface VerbSignatures {
   retryConnection(): Promise<void>;
   stopServer(): Promise<void>;
   startServer(): Promise<void>;
-  steerOffline(text: string): Promise<void>;
+  steerOffline(text: string, attachment?: string): Promise<void>;
   sendWithoutServer(text: string): Promise<void>;
   signIn(ending?: SignInEnding): Promise<void>;
   signOut(): Promise<void>;

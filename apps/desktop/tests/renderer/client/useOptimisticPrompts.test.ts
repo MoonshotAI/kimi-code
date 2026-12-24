@@ -149,7 +149,7 @@ describe('useOptimisticPrompts', () => {
       bubble('p2', { 'kimiWeb.agentRan': true }),
       bubble('p3'),
       bubble('p4', { 'kimiWeb.queued': true }),
-      bubble('p5', { 'kimiWeb.steered': true, 'kimiWeb.steerPhase': 'accepted' }),
+      bubble('p5', { 'kimiWeb.steered': true, 'kimiWeb.steerPhase': 'accepted', 'kimiWeb.agentRan': true }),
       bubble(undefined),
     ]);
     queue('p3');

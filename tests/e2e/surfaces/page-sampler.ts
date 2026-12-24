@@ -38,6 +38,7 @@ export interface PageSample {
   readonly path: string;
   readonly composer: string | undefined;
   readonly composerTop: number;
+  readonly room: number;
   readonly covered: boolean;
   readonly cover: string;
   readonly conversation: boolean;
@@ -149,6 +150,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   mutations.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
 
   const squash = (text: string | null | undefined): string => (text ?? '').replaceAll(/\s+/g, ' ').trim().slice(0, TEXT);
+  const written = (bubble: Element): string => squash([...bubble.children].filter((part) => !part.matches('.u-media-rail, .u-atts')).map((part) => part.textContent).join(' ')) || squash(bubble.textContent);
   const visible = (element: Element | null): boolean => element !== null && element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && element.getBoundingClientRect().height > 0;
   const scroller = (): HTMLElement | null => [...document.querySelectorAll<HTMLElement>('.chat-scroll')].find((element) => element.clientHeight > 0) ?? null;
 
@@ -288,7 +290,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
           position: Number(row.getAttribute('aria-posinset')),
           kind,
           turn: row.querySelector('[data-turn-id]')?.getAttribute('data-turn-id') ?? '',
-          text: squash((bubble ?? row).textContent),
+          text: bubble === null ? squash(row.textContent) : written(bubble),
           top: Math.round(box.top - view.top),
           bottom: Math.round(box.bottom - view.top),
           own: Math.round((bubble ?? row).getBoundingClientRect().height),
@@ -306,6 +308,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       path: location.pathname,
       composer: composer === null || !visible(composer) ? undefined : squash(composer instanceof HTMLTextAreaElement ? composer.value : composer.textContent),
       composerTop: Math.round(composer?.getBoundingClientRect().top ?? 0),
+      room: Math.round(Number.parseFloat(getComputedStyle(area?.querySelector('.content-wrap') ?? document.body).paddingBottom) || 0),
       covered,
       cover,
       conversation: area !== null,

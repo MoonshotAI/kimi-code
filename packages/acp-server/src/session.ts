@@ -7,10 +7,11 @@ import type {
   SessionConfigOption,
   SessionModeState,
   SessionNotification,
+  ToolCallContent,
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { onCoreLoopEvent, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore } from '@moonshot-ai/agent-core-v2';
+import { onCoreLoopEvent, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore, type TodoItem } from '@moonshot-ai/agent-core-v2';
 import type { TurnEndedPayload } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { toCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
@@ -43,7 +44,7 @@ import {
   runBuiltinSlashCommand,
 } from './builtin-commands';
 import { buildSessionConfigOptions } from './config-options';
-import { acpBlocksToContentParts, materializePromptImageParts } from './convert';
+import { acpBlocksToContentParts, displayBlockToDiff, materializePromptImageParts } from './convert';
 import {
   acpToolCallId,
   answerForTurnEnd,
@@ -55,7 +56,9 @@ import {
   planFromDisplayBlock,
   sessionInfoUpdateNotification,
   thinkingDeltaToSessionUpdate,
+  todoListToSessionUpdate,
   retryingToSessionUpdate,
+  toolCallAbandonedToSessionUpdate,
   toolCallDeltaToSessionUpdate,
   toolCallLazyCreateToSessionUpdate,
   toolCallLocations,
@@ -70,11 +73,12 @@ import {
   stringifyArgs,
 } from './events-map';
 import { AcpInteractionBridge } from './interaction-bridge';
+import { LiveToolArgs } from './live-args';
 import { LiveToolOutput } from './live-output';
 import { log } from './log';
 import { projectModelCatalog } from './model-catalog';
 import { ACP_MODES, type AcpModeId, acpModeToToggles, DEFAULT_MODE_ID } from './modes';
-import { projectHistoryToSessionUpdates } from './replay';
+import { projectHistoryToSessionUpdates, readUserImages } from './replay';
 import { buildAcpSkillSlashCommands, detectSlashIntent } from './slash';
 
 function leadingText(blocks: readonly ContentBlock[]): string | undefined {
@@ -191,9 +195,14 @@ export class AcpSession {
   private readonly toolCallStreamArgs = new Map<string, { args: string }>();
   private readonly toolStatuses = new Map<string, string>();
   private readonly toolLocations = new Map<string, ToolCallLocation[]>();
+  private readonly toolDiffs = new Map<string, ToolCallContent>();
+  private readonly detachedCalls = new Set<string>();
+  private sentCommands: string | undefined;
+  private truncatedTurnId: number | undefined;
   private readonly bashCallsAwaitingTerminal = new Map<string, string>();
   private readonly terminalBackedCalls = new Map<string, string>();
   private readonly terminalsAwaitingCall: AcpTerminalCreatedEvent[] = [];
+  private readonly liveArgs = new LiveToolArgs();
   private readonly liveOutput = new LiveToolOutput((toolCallId, text) => {
     this.emit(liveToolOutputToSessionUpdate(this.sessionId, toolCallId, text));
   });
@@ -260,12 +269,17 @@ export class AcpSession {
         });
       }),
       events.on('tool.result', (event) => {
+        if (this.detachedCalls.has(acpToolCallId(event.turnId, event.toolCallId))) {
+          this.onToolResult(event);
+          return;
+        }
         this.dispatchTurnEvent(event.turnId, () => {
           this.onToolResult(event);
         });
       }),
       events.on('turn.ended', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
+          if (event.reason !== 'completed') this.closeUnfinishedCalls(event.turnId);
           this.onTurnEnded(event);
         });
       }),
@@ -315,6 +329,11 @@ export class AcpSession {
           this.streamAttempts.set(key, (this.streamAttempts.get(key) ?? 0) + 1);
         });
       }),
+      onCoreLoopEvent(bus, 'llm.ended', ({ turnId, outcome }) => {
+        const truncated = outcome.type === 'done' && outcome.finish?.finishReason === 'truncated';
+        if (truncated) this.truncatedTurnId = turnId;
+        else if (this.truncatedTurnId === turnId) this.truncatedTurnId = undefined;
+      }),
       onCoreLoopEvent(bus, 'step.ended', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
           this.streamAttempts.delete(`${event.turnId}:${event.step}`);
@@ -345,6 +364,7 @@ export class AcpSession {
         this.attachSteeredTurn(driver, event.turnId, promptId);
       }),
       onCoreLoopEvent(bus, 'turn.ended', (event, envelope) => {
+        if (envelope.committed === undefined && event.outcome.type !== 'done') this.closeUnfinishedCalls(event.turnId);
         this.handleCoreTurnEnded(event, envelope.committed);
       }),
       onCoreLoopEvent(bus, 'prompt.canceled', (event) => {
@@ -366,7 +386,7 @@ export class AcpSession {
     );
     this.subscriptions.push(
       this.session.events.on('skills.changed', () => {
-        void this.refreshSkills().then(() => this.emitAvailableCommandsUpdate());
+        void this.refreshSkills().then(() => this.emitAvailableCommandsUpdate({ onlyIfChanged: true }));
       }),
     );
     const unsubscribeTerminal = this.acpConnection.onTerminalCreated((event) => {
@@ -407,6 +427,7 @@ export class AcpSession {
       });
     }
     this.interactionBridge.dispose();
+    this.liveArgs.dispose();
     this.liveOutput.dispose();
     this.streamAttempts.clear();
     for (const subscription of this.subscriptions.splice(0)) {
@@ -441,6 +462,7 @@ export class AcpSession {
     const updates = projectHistoryToSessionUpdates(this.sessionId, messages, {
       cwd,
       skillCommandMap: this.resolveCommands().skillCommandMap,
+      images: await readUserImages(messages, this.resolveMediaStore?.(this.sessionId)),
     });
     for (const update of updates) {
       try {
@@ -452,6 +474,16 @@ export class AcpSession {
         });
       }
     }
+  }
+
+  async replayPlan(todos: readonly TodoItem[]): Promise<void> {
+    if (todos.length === 0) return;
+    await this.conn.sessionUpdate(todoListToSessionUpdate(this.sessionId, todos)).catch((error: unknown) => {
+      log.warn('acp: failed to push the plan of a loaded session', {
+        sessionId: this.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
   }
 
   private resolveCommands(): ResolvedCommands {
@@ -483,9 +515,12 @@ export class AcpSession {
     return this.resolveCommands().commands;
   }
 
-  async emitAvailableCommandsUpdate(): Promise<void> {
+  async emitAvailableCommandsUpdate({ onlyIfChanged = false } = {}): Promise<void> {
     try {
       const { commands } = this.resolveCommands();
+      const serialized = JSON.stringify(commands);
+      if (onlyIfChanged && serialized === this.sentCommands) return;
+      this.sentCommands = serialized;
       await this.conn.sessionUpdate(availableCommandsUpdateNotification(this.sessionId, commands));
     } catch (error) {
       log.warn('acp: failed to push available_commands_update', {
@@ -942,6 +977,9 @@ export class AcpSession {
     if (locations !== undefined) {
       this.toolLocations.set(key, locations);
     }
+    const diff = displayBlockToDiff(mapped.display);
+    if (diff !== undefined) this.toolDiffs.set(key, diff);
+    this.liveArgs.end(key);
     const command = mapped.name === 'Bash' ? (mapped.args as { command?: unknown } | undefined)?.command : undefined;
     if (typeof command === 'string') {
       this.bashCallsAwaitingTerminal.set(key, command);
@@ -956,7 +994,7 @@ export class AcpSession {
     );
     if (event.display !== undefined) {
       this.emit(
-        planFromDisplayBlock(this.sessionId, event.turnId, event.display as ToolInputDisplay),
+        planFromDisplayBlock(this.sessionId, event.display as ToolInputDisplay),
       );
     }
     if (typeof command === 'string' && command.length > 0) {
@@ -975,11 +1013,13 @@ export class AcpSession {
       this.emit(toolCallLazyCreateToSessionUpdate(this.sessionId, mapped));
       return;
     }
-    this.emit(toolCallDeltaToSessionUpdate(this.sessionId, mapped, acc));
+    const update = toolCallDeltaToSessionUpdate(this.sessionId, mapped, acc);
+    this.liveArgs.showArgs(key, acc.args.length, () => { this.emit(update); });
   }
 
   private onToolUpdated(event: AgentEventPayloads['tool.updated']): void {
     const key = acpToolCallId(event.turnId, event.toolCallId);
+    if (event.detached && this.toolCallStreamArgs.has(key)) this.detachedCalls.add(key);
     if (event.output !== undefined && this.toolCallStreamArgs.has(key) && !this.terminalBackedCalls.has(key)) {
       this.liveOutput.append(key, event.output.offset, event.output.text);
     }
@@ -992,12 +1032,9 @@ export class AcpSession {
 
   private onToolResult(event: AgentEventPayloads['tool.result']): void {
     const key = acpToolCallId(event.turnId, event.toolCallId);
-    this.liveOutput.end(key);
-    this.toolStatuses.delete(key);
     const locations = this.toolLocations.get(key);
-    this.toolLocations.delete(key);
-    this.bashCallsAwaitingTerminal.delete(key);
-    this.toolCallStreamArgs.delete(key);
+    const diff = this.toolDiffs.get(key);
+    this.forgetCall(key);
     const terminalId = this.terminalBackedCalls.get(key);
     this.terminalBackedCalls.delete(key);
     if (terminalId !== undefined) {
@@ -1014,8 +1051,28 @@ export class AcpSession {
       return;
     }
     this.emit(
-      toolResultToSessionUpdate(this.sessionId, event as unknown as ToolResultEvent, locations),
+      toolResultToSessionUpdate(this.sessionId, event as unknown as ToolResultEvent, locations, diff),
     );
+  }
+
+  private forgetCall(key: string): void {
+    this.liveArgs.drop(key);
+    this.liveOutput.end(key);
+    this.toolStatuses.delete(key);
+    this.toolLocations.delete(key);
+    this.toolDiffs.delete(key);
+    this.detachedCalls.delete(key);
+    this.bashCallsAwaitingTerminal.delete(key);
+    this.toolCallStreamArgs.delete(key);
+  }
+
+  private closeUnfinishedCalls(turnId: number): void {
+    for (const key of this.toolCallStreamArgs.keys()) {
+      if (!key.startsWith(`${turnId}:`) || this.detachedCalls.has(key)) continue;
+      this.forgetCall(key);
+      this.terminalBackedCalls.delete(key);
+      this.emit(toolCallAbandonedToSessionUpdate(this.sessionId, key));
+    }
   }
 
   private onTerminalCreated(event: AcpTerminalCreatedEvent): void {
@@ -1077,7 +1134,7 @@ export class AcpSession {
     const answer: TurnEndAnswer =
       event.reason === 'failed' && driver.cancelRequested === true
         ? { stopReason: 'cancelled' }
-        : answerForTurnEnd(event.reason, error);
+        : answerForTurnEnd(event.reason, error, this.truncatedTurnId === event.turnId);
     if (
       event.reason === 'completed' &&
       driver.cancelRequested !== true &&
@@ -1232,6 +1289,7 @@ export class AcpSession {
     const baseId = hasSuffix ? id.slice(0, -suffix.length) : id;
     await this.agent.setModel(baseId);
     this.currentModelId = baseId;
+    this.currentThinkingLevel = await this.agent.getThinking();
     if (hasSuffix) {
       const models = projectModelCatalog(await this.klient.global.kosong.listModels());
       const level = models.find((model) => model.id === baseId)?.defaultThinkingEffort ?? 'on';
@@ -1239,6 +1297,11 @@ export class AcpSession {
       this.currentThinkingLevel = level;
     }
     await this.emitConfigOptionUpdate();
+  }
+
+  async offersModel(id: string): Promise<boolean> {
+    const baseId = id.endsWith(',thinking') ? id.slice(0, -',thinking'.length) : id;
+    return (await this.klient.global.kosong.listModels()).some((item) => item.model === baseId);
   }
 
   async setThinking(value: string): Promise<boolean> {

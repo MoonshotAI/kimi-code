@@ -1093,13 +1093,16 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.waitForSteer('steer()', latest, text);
   }
 
-  async steerOffline(text: string): Promise<void> {
+  async steerOffline(text: string, attachment?: string): Promise<void> {
     const verb = 'steerOffline()';
     await this.assertTurnRunning(verb);
     await this.assertEmptyInput(verb);
     const latest = await this.latestUserPosition();
     const failures = this.notices(CANNOT_CONNECT).filter({ hasText: NO_SERVICE });
     const earlier = await failures.count();
+    if (attachment !== undefined && (await this.pickAttachment(verb, attachment)) === 'inline') {
+      throw new Error(`${verb} picked ${JSON.stringify(attachment)}, but the product put it into the message text instead of the ${MEDIA_RAIL}.\n${await this.describe()}`);
+    }
     await this.typeMessage(verb, text);
     await this.page.context().setOffline(true);
     try {
@@ -1108,6 +1111,10 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await this.wait(`${JSON.stringify(text)} to leave the conversation and come back to the message input`, async () =>
         (await this.userMessages(latest + 1, text).count()) === 0 && (await this.composerText()) === text ? true : undefined,
       );
+      if (attachment !== undefined) {
+        const railed = this.railedAttachment(basename(attachment));
+        await this.wait(`${JSON.stringify(attachment)} to come back to the ${MEDIA_RAIL}`, async () => ((await railed.count()) === 1 ? true : undefined));
+      }
     } finally {
       await this.page.context().setOffline(false);
     }

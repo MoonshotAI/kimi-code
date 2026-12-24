@@ -292,7 +292,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   sendWithoutProject: (text) => `用户还没有项目时发送${quote(text)}，产品先要求建项目；用户把测试工作区建成项目后，这条消息发了出去`,
   stopServer: () => '用户在终端里按 Ctrl+C 停掉独立的 kimi web 服务，保留聊天窗口',
   startServer: () => '用户在终端里用同一个端口重新启动 kimi web，原窗口自动重连',
-  steerOffline: (text) => `回合进行中断了网，用户追加${quote(text)}，提示连不上服务，消息没有发出、文字回到输入框`,
+  steerOffline: (text, attachment) => `回合进行中断了网，用户追加${quote(text)}${attachment === undefined ? '' : `和附件${quote(attachment)}`}，提示连不上服务，消息没有发出、${attachment === undefined ? '文字' : '文字和附件'}回到输入框`,
   sendWithoutServer: (text) => `用户发送${quote(text)}，提示连不上服务，消息没有发出、文字回到输入框`,
   signIn: () => '用户登录 Kimi 账号，在产品打开的授权页里同意',
   signOut: () => '用户退出 Kimi 账号',

@@ -859,17 +859,18 @@ describe('SessionListPanel menu actions', () => {
   }
 
   async function show(place: (typeof PLACES)[number]): Promise<Session> {
-    const target = session(0, 0);
+    const target = session(0, 1);
+    const listed = [session(0, 0), target, session(0, 2)];
     if (place === 'pinned') {
-      fakes.views.pinnedSessions = [target];
+      fakes.views.pinnedSessions = listed;
       fakes.views.workspaceGroups = [group(1)];
       fakes.views.unpinnedWorkspaceGroups = fakes.views.workspaceGroups;
     } else if (place === 'flat') {
       saveSidebarViewMode('flat');
-      fakes.client.flatSessions = ref([target]);
+      fakes.client.flatSessions = ref(listed);
     } else if (place !== 'grouped') {
       if (place === 'flat done') saveSidebarViewMode('flat');
-      fakes.client.doneSessions = ref([target]);
+      fakes.client.doneSessions = ref(listed);
     }
     await mountPanel(place.endsWith('done') ? 'done' : 'open');
     return target;
