@@ -2,19 +2,25 @@ import { generateWorktreeName } from '#/features/worktree/app/worktreeName';
 
 import type { ProjectGit } from './projectGit';
 
-const APP_BRANCH = /^kimi\/\d{4}-[a-z0-9]{4}(?:-\d+)?$/;
+/** `kimi/` is the prefix of earlier versions; their branches are treated like new ones. */
+const APP_BRANCH = /^(?:agent[/-]|kimi\/)\d{4}-[a-z0-9]{4}(?:-\d+)?$/;
 
 export function isAppBranch(branch: string | undefined): boolean {
   return branch !== undefined && APP_BRANCH.test(branch);
 }
 
+/** Git cannot hold `agent/…` beside a branch that is called `agent`. */
+export async function appBranchName(git: ProjectGit, repoRoot: string, name: string): Promise<string> {
+  const taken = (await git.branchCommit('agent', repoRoot)) !== undefined;
+  return `${taken ? 'agent-' : 'agent/'}${name}`;
+}
+
 export async function freeBranchName(git: ProjectGit, repoRoot: string, name: string): Promise<string> {
-  const candidate = `kimi/${name}`;
-  if ((await git.branchCommit(candidate, repoRoot)) === undefined) return candidate;
-  for (;;) {
-    const fresh = `kimi/${generateWorktreeName()}`;
-    if ((await git.branchCommit(fresh, repoRoot)) === undefined) return fresh;
+  let candidate = await appBranchName(git, repoRoot, name);
+  while ((await git.branchCommit(candidate, repoRoot)) !== undefined) {
+    candidate = await appBranchName(git, repoRoot, generateWorktreeName());
   }
+  return candidate;
 }
 
 export async function newBranchName(git: ProjectGit, repoRoot: string): Promise<string> {

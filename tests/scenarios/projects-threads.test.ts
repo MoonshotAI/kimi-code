@@ -31,7 +31,7 @@ describe('Project threads', () => {
       (await kap.turns(scenario.sessionId)).flatMap((turn) => turn.items).filter((item) => item.type === 'assistant_message');
     const [welcome, ...others] = await welcomes();
     expect(others).toEqual([]);
-    expect(welcome?.['text']).toMatch(/^Welcome to \*\*Release train\*\*\. I'm the coordinator of this project/);
+    expect(welcome?.['text']).toMatch(/^Welcome to \*\*Release train\*\*\. I'm the coordinator of this Tower Project/);
     expect(welcome?.['text']).toContain(`I work in \`${basename(kap.home.workspace)}\``);
     expect(welcome?.['text']).toMatch(/What should we work on first\?$/);
 
