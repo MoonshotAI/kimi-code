@@ -88,10 +88,7 @@ export function parseThreadsFile(parsed: unknown): LoadedThreadsFile {
     );
   }
   const file = parsed as Partial<StoredThreadsFile>;
-  const threads = listOf<ProjectThreadRecord>(
-    file.threads,
-    (entry) => typeof entry['id'] === 'string' && typeof entry['title'] === 'string',
-  ).map((entry) => ({
+  const threads = (listOf(file.threads, (entry) => typeof entry['id'] === 'string' && typeof entry['title'] === 'string') as readonly ProjectThreadRecord[]).map((entry) => ({
     ...entry,
     ...(version < 2 && entry.role !== undefined
       ? { role: kebabRole(entry.role), roleName: entry.role }
@@ -102,19 +99,10 @@ export function parseThreadsFile(parsed: unknown): LoadedThreadsFile {
     sessionId: typeof file.sessionId === 'string' ? file.sessionId : undefined,
     threads,
     coordinatorUsage: isRecord(file.coordinatorUsage) ? file.coordinatorUsage : undefined,
-    pendingMessages: listOf<PendingProjectMessage>(
-      file.pendingMessages,
-      (entry) => typeof entry['id'] === 'string' && typeof entry['to'] === 'string',
-    ),
-    queuedPrompts: listOf<PersistedQueuedPrompt>(
-      file.queuedPrompts,
-      (entry) => typeof entry['promptId'] === 'string' && typeof entry['agentId'] === 'string',
-    ),
+    pendingMessages: (listOf(file.pendingMessages, (entry) => typeof entry['id'] === 'string' && typeof entry['to'] === 'string') as readonly PendingProjectMessage[]),
+    queuedPrompts: (listOf(file.queuedPrompts, (entry) => typeof entry['promptId'] === 'string' && typeof entry['agentId'] === 'string') as readonly PersistedQueuedPrompt[]),
     queueOrder: isRecord(file.queueOrder) ? file.queueOrder : {},
-    placements: listOf<ThreadPlacement>(
-      file.placements,
-      (entry) => typeof entry['threadId'] === 'string',
-    ),
+    placements: (listOf(file.placements, (entry) => typeof entry['threadId'] === 'string') as readonly ThreadPlacement[]),
     running: new Set(Array.isArray(file.running) ? file.running : []),
   };
 }
@@ -147,9 +135,9 @@ export function kebabRole(name: string): string {
   return slug.length > 0 ? slug : name;
 }
 
-function listOf<T>(value: unknown, accepts: (entry: Record<string, unknown>) => boolean): readonly T[] {
+function listOf(value: unknown, accepts: (entry: Record<string, unknown>) => boolean): readonly unknown[] {
   if (!Array.isArray(value)) return [];
-  return value.filter((entry) => isRecord(entry) && accepts(entry)) as T[];
+  return value.filter((entry) => isRecord(entry) && accepts(entry));
 }
 
 function isRecord(value: unknown): value is Record<string, never> {

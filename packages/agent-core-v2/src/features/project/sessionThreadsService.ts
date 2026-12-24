@@ -889,33 +889,20 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     const mayComeFromClosing =
       event.type === 'prompt.canceled' || (event.type === 'turn.ended' && event.outcome.type === 'aborted');
     if (mayComeFromClosing && this.isLoopClosing(agentId)) return;
-    switch (event.type) {
-      case 'prompt.submitted':
-      case 'prompt.notified':
-        this.trackPrompt(agentId, event.message);
-        this.noteWork(agentId);
-        return;
-      case 'prompt.steered':
-        this.noteQueueChange();
-        return;
-      case 'prompt.canceled':
-        if (!event.canceled) return;
-        this.removeFromQueue(agentId, [event.promptId]);
-        if (event.startingTurnId !== undefined) this.afterRetractedTurn(agentId);
-        return;
-      case 'message.appended':
-        if (event.promptId !== undefined) this.removeFromQueue(agentId, [event.promptId]);
-        return;
-      case 'turn.started':
-        this.removeFromQueue(agentId, event.promptIds);
-        if (agentId !== MAIN_AGENT_ID) this.handleTurnStarted(agentId, event.turnId, event.promptOnly === true);
-        return;
-      case 'turn.ended':
-        if (agentId === MAIN_AGENT_ID) this.handleCoordinatorTurnEnded();
-        else this.handleTurnEnded(agentId, event.turnId, event.outcome);
-        return;
-      default:
-        return;
+    if (event.type === 'prompt.submitted' || event.type === 'prompt.notified') {
+      this.trackPrompt(agentId, event.message);
+      this.noteWork(agentId);
+    } else if (event.type === 'prompt.canceled' && event.canceled) {
+      this.removeFromQueue(agentId, [event.promptId]);
+      if (event.startingTurnId !== undefined) this.afterRetractedTurn(agentId);
+    } else if (event.type === 'message.appended' && event.promptId !== undefined) {
+      this.removeFromQueue(agentId, [event.promptId]);
+    } else if (event.type === 'turn.started') {
+      this.removeFromQueue(agentId, event.promptIds);
+      if (agentId !== MAIN_AGENT_ID) this.handleTurnStarted(agentId, event.turnId, event.promptOnly === true);
+    } else if (event.type === 'turn.ended') {
+      if (agentId === MAIN_AGENT_ID) this.handleCoordinatorTurnEnded();
+      else this.handleTurnEnded(agentId, event.turnId, event.outcome);
     }
   }
 

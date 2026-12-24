@@ -1,5 +1,3 @@
-import { setTimeout } from 'node:timers/promises';
-
 import { until } from '@moonshot-ai/testkit/fixtures';
 import { held, say } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
@@ -39,7 +37,7 @@ test('prompts and a message waiting for a thread survive restarts and are delive
   expect(await engine.threads.list()).toMatchObject([{ id, status: 'interrupted' }]);
   expect(engine.messaging.listPendingMessages(id)).toMatchObject([{ content: 'then-message' }]);
   expect((await engine.loop(id)).snapshot().queue).toHaveLength(3);
-  await setTimeout(200);
+  await engine.stored();
   expect(engine.thread(id).status).toBe('interrupted');
   expect(engine.lane('Alpha').requests()).toHaveLength(1);
 
