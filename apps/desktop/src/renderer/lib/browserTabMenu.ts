@@ -1,23 +1,12 @@
 import type { NativeMenuItem } from '@moonshot-ai/app-core/native-menu';
 
-const actions = ['new-right', 'reload', 'duplicate', 'rename', 'copy-url', 'open-external', 'mute', 'unmute', 'fork', 'pin', 'unpin', 'close', 'close-others', 'close-to-right'] as const;
+const actions = ['new-right', 'reload', 'duplicate', 'rename', 'copy-url', 'open-external', 'mute', 'unmute', 'fork', 'close', 'close-others', 'close-to-right'] as const;
 export type BrowserTabAction = typeof actions[number];
 export function isBrowserTabAction(value: string): value is BrowserTabAction {
   return (actions as readonly string[]).includes(value);
 }
 
-export function browserTabMenuItems(t: (key: string) => string, options: { canOpen: boolean; canFork: boolean; hasUrl: boolean; hasWebUrl: boolean; canCopyUrl: boolean; muted: boolean; pinned?: boolean; index: number; count: number }): NativeMenuItem[] {
-  const pinItem: NativeMenuItem[] =
-    options.pinned === undefined
-      ? []
-      : [
-          {
-            kind: 'item',
-            id: options.pinned ? 'unpin' : 'pin',
-            label: t(options.pinned ? 'panel.unpinTab' : 'panel.pinTab'),
-            icon: options.pinned ? 'unpin' : 'pin',
-          },
-        ];
+export function browserTabMenuItems(t: (key: string) => string, options: { canOpen: boolean; canFork: boolean; hasUrl: boolean; hasWebUrl: boolean; canCopyUrl: boolean; muted: boolean; index: number; count: number }): NativeMenuItem[] {
   return [
     { kind: 'item', id: 'new-right', label: t('browser.tabMenu.newToRight'), icon: 'tab-new-right', disabled: !options.canOpen },
     { kind: 'separator' },
@@ -30,8 +19,7 @@ export function browserTabMenuItems(t: (key: string) => string, options: { canOp
     { kind: 'separator' },
     { kind: 'item', id: 'fork', label: t('browser.tabMenu.fork'), icon: 'git-fork', disabled: !options.canFork },
     { kind: 'separator' },
-    ...pinItem,
-    { kind: 'item', id: 'close', label: t('browser.tabMenu.close'), icon: 'close', ...(options.pinned === true ? { disabled: true } : {}) },
+    { kind: 'item', id: 'close', label: t('browser.tabMenu.close'), icon: 'close' },
     { kind: 'item', id: 'close-others', label: t('browser.tabMenu.closeOthers'), icon: 'tab-close-others', disabled: options.count <= 1 },
     { kind: 'item', id: 'close-to-right', label: t('browser.tabMenu.closeToRight'), icon: 'tab-close-right', disabled: options.index < 0 || options.index === options.count - 1 },
   ];
