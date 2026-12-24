@@ -24,6 +24,7 @@ import {
   buildRemoteControlUrl,
   filterForwardRequestHeaders,
   HttpTunnel,
+  isRemoteControlApiRequestPath,
   parseRawHttpRequest,
   resolveRemoteControlRelayOrigin,
   rewriteRemoteControlResponse,
@@ -179,6 +180,36 @@ describe('Remote Control HTTP forwarding', () => {
       prefix,
     ).toString();
     expect(css).toBe(`.x{background:url(${prefix}/assets/x.png)}`);
+  });
+
+  it('skips HTML, JavaScript, and CSS rewriting for /api/ request paths', () => {
+    const prefix = '/coding-relay/devices/device-1';
+    expect(isRemoteControlApiRequestPath('/api/v1/plugin-assets/tok/_runtime/host.html?pluginId=sample-quota')).toBe(true);
+    expect(isRemoteControlApiRequestPath('/./api/v1/plugin-assets/tok/sample-quota/dist/index.js')).toBe(true);
+    expect(isRemoteControlApiRequestPath('/')).toBe(false);
+    expect(isRemoteControlApiRequestPath('/assets/index.js')).toBe(false);
+
+    const pluginHtml = Buffer.from(
+      '<!doctype html><html><head><meta charset="utf-8" /></head><body><script type="module" nonce="n1">const icon="/assets/icon.svg";</script></body></html>',
+    );
+    expect(
+      rewriteRemoteControlResponse(
+        'text/html; charset=utf-8',
+        pluginHtml,
+        prefix,
+        '/api/v1/plugin-assets/tok/_runtime/host.html?pluginId=sample-quota',
+      ),
+    ).toBe(pluginHtml);
+
+    const pluginJs = Buffer.from('export const asset = "/assets/card.png"; export const s = "/sessions/";');
+    expect(
+      rewriteRemoteControlResponse(
+        'text/javascript; charset=utf-8',
+        pluginJs,
+        prefix,
+        '/api/v1/plugin-assets/tok/sample-quota/dist/index.js',
+      ),
+    ).toBe(pluginJs);
   });
 });
 
@@ -379,6 +410,66 @@ describe('Remote Control tunnel', () => {
     expect(scenario.state.localHttpRequest?.headers['accept-encoding']).toBeUndefined();
     expect(response).toContain('Cache-Control: no-cache');
     expect(response).toContain(`/coding-relay/devices/${scenario.handle.deviceId}/boot.js`);
+  });
+
+  it('passes /api/v1/plugin-assets HTML, JS, and CSS through untouched while still rewriting the root web shell', async () => {
+    const scenario = await startTunnelScenario();
+    const send = (requestId: string, raw: string): Promise<Record<string, unknown>> => {
+      const responsePromise = nextJsonMessage(scenario.httpConnections[0]!);
+      scenario.httpConnections[0]!.send(tunnelRequestFrame(requestId, Buffer.from(raw), true));
+      return responsePromise;
+    };
+    const splitResponse = (full: Buffer): { head: string; body: string } => {
+      const sep = full.indexOf('\r\n\r\n');
+      return {
+        head: full.subarray(0, sep).toString('latin1'),
+        body: full.subarray(sep + 4).toString('utf8'),
+      };
+    };
+
+    const hostFrame = frameBody(
+      await send(
+        'rc-plugin-host',
+        'GET /api/v1/plugin-assets/tok-sample/_runtime/host.html?pluginId=sample-quota HTTP/1.1\r\nHost: remote-relay.example.com\r\n\r\n',
+      ),
+    );
+    const hostParsed = splitResponse(hostFrame);
+    expect(hostParsed.head).toContain('HTTP/1.1 200 OK');
+    expect(hostParsed.head).toContain('Cache-Control: no-store');
+    expect(hostParsed.head).toContain("Content-Security-Policy: default-src 'none'; script-src 'self' 'nonce-testnonce123' blob:");
+    expect(hostParsed.body).toBe(scenario.assets.pluginHostHtml);
+    expect(hostParsed.body).not.toContain('sessionStorage');
+    expect(hostParsed.body).not.toContain('history.pushState');
+    expect(hostParsed.body).toContain('"/assets/plugin-card.svg"');
+
+    const jsFrame = frameBody(
+      await send(
+        'rc-plugin-js',
+        'GET /api/v1/plugin-assets/tok-sample/sample-quota/dist/index.js HTTP/1.1\r\nHost: remote-relay.example.com\r\n\r\n',
+      ),
+    );
+    const jsParsed = splitResponse(jsFrame);
+    expect(jsParsed.head).toContain('HTTP/1.1 200 OK');
+    expect(jsParsed.head).toContain('ETag: "plugin-js-v1"');
+    expect(jsParsed.body).toBe(scenario.assets.pluginEntryJs);
+
+    const cssFrame = frameBody(
+      await send(
+        'rc-plugin-css',
+        'GET /api/v1/plugin-assets/tok-sample/_runtime/kimi-ui.css HTTP/1.1\r\nHost: remote-relay.example.com\r\n\r\n',
+      ),
+    );
+    const cssParsed = splitResponse(cssFrame);
+    expect(cssParsed.head).toContain('HTTP/1.1 200 OK');
+    expect(cssParsed.body).toBe(scenario.assets.pluginCss);
+
+    const shellFrame = frameBody(
+      await send('rc-root-shell', 'GET / HTTP/1.1\r\nHost: remote-relay.example.com\r\n\r\n'),
+    );
+    const shellParsed = splitResponse(shellFrame);
+    expect(shellParsed.body).toContain("sessionStorage.setItem('kimi-desktop-server-origin',location.origin+p)");
+    expect(shellParsed.body).toContain('history.pushState=w(history.pushState)');
+    expect(shellParsed.body).toContain(`/coding-relay/devices/${scenario.handle.deviceId}/boot.js`);
   });
 
   it('re-reads the local server token on every forwarded request', async () => {
@@ -2190,6 +2281,9 @@ interface TunnelScenario {
     big: Buffer;
     aligned: Buffer;
     alignedResponseBytes: number;
+    pluginHostHtml: string;
+    pluginEntryJs: string;
+    pluginCss: string;
   };
   state: TunnelScenarioState;
 }
@@ -2224,6 +2318,11 @@ async function startTunnelScenario(
     big: Buffer.alloc(options.bigBytes ?? 40 * 1024, 0x64),
     aligned: Buffer.alloc(0),
     alignedResponseBytes,
+    pluginHostHtml:
+      '<!doctype html><html><head><meta charset="utf-8" /></head><body><div id="kimi-plugin-root" data-plugin-id="sample-quota"></div><script type="module" nonce="testnonce123">const icon = "/assets/plugin-card.svg";</script></body></html>',
+    pluginEntryJs:
+      'export const iconPath = "/assets/plugin-card.svg"; export const sessionsPrefix = "/sessions/";\n',
+    pluginCss: '.kc-sample { background: url(/assets/plugin-bg.png); }\n',
   };
   let alignedBodyBytes = alignedResponseBytes;
   for (;;) {
@@ -2238,6 +2337,33 @@ async function startTunnelScenario(
   const hangRequests: IncomingMessage[] = [];
   const localServer = createServer((request, response) => {
     state.localHttpRequest = request;
+    if (
+      request.url === '/api/v1/plugin-assets/tok-sample/_runtime/host.html?pluginId=sample-quota'
+    ) {
+      response.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Content-Security-Policy':
+          "default-src 'none'; script-src 'self' 'nonce-testnonce123' blob:",
+      });
+      response.end(assets.pluginHostHtml);
+      return;
+    }
+    if (request.url === '/api/v1/plugin-assets/tok-sample/sample-quota/dist/index.js') {
+      response.writeHead(200, {
+        'Content-Type': 'text/javascript; charset=utf-8',
+        ETag: '"plugin-js-v1"',
+      });
+      response.end(assets.pluginEntryJs);
+      return;
+    }
+    if (request.url === '/api/v1/plugin-assets/tok-sample/_runtime/kimi-ui.css') {
+      response.writeHead(200, {
+        'Content-Type': 'text/css; charset=utf-8',
+      });
+      response.end(assets.pluginCss);
+      return;
+    }
     if (request.url === '/assets/index.js') {
       response.writeHead(200, { 'Content-Type': 'text/javascript', ETag: '"v1"' });
       response.end(assets.js);

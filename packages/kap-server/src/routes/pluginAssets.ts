@@ -11,6 +11,7 @@ import {
   normalizePluginId,
   type PluginInfo,
   type PluginManifest,
+  type PluginUiPermissions,
   type Scope,
   UI_PLUGINS_FLAG_ID,
 } from '@moonshot-ai/agent-core-v2';
@@ -108,6 +109,12 @@ const BLOCKED_BACKEND_TOP_DIRS = new Set([
   'server',
   'hooks',
 ]);
+
+const MAX_INLINE_PLUGIN_MODULE_BYTES = 4 * 1024 * 1024;
+const MAX_INLINE_PLUGIN_MODULE_FILES = 32;
+const RELATIVE_JS_MODULE_EXT_RE = /\.(?:m?js)$/i;
+const RELATIVE_MODULE_SPECIFIER_RE =
+  /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])(\.\.?\/[^'"\r\n]+)\1/g;
 
 export function registerPluginAssetRoutes(
   app: PluginAssetsRouteHost,
@@ -228,26 +235,50 @@ export function registerPluginAssetRoutes(
         sendNotFound(assetReply);
         return;
       }
+      const entryPayload = await loadInlinePluginEntryPayload(
+        resolved.info.root,
+        resolved.info.manifest.ui.entryPath,
+        resolved.info.manifest,
+      );
+      if (entryPayload.kind === 'forbidden') {
+        sendForbidden(assetReply);
+        return;
+      }
+      if (entryPayload.kind === 'not_found') {
+        sendNotFound(assetReply);
+        return;
+      }
+      const cspNonce = randomBytes(16).toString('base64url');
+      const hostCsp = buildPluginAssetCsp(resolved.effectivePermissions, {
+        scriptNonce: cspNonce,
+        allowBlobScript: true,
+      });
       const versionQuery =
         typeof req.query.v === 'string' && req.query.v.trim().length > 0
           ? `?v=${encodeURIComponent(req.query.v.trim())}`
           : '';
       const html = renderPluginHostHtml({
-        bridgeSrc: './bridge.js',
-        cssSrc: './kimi-ui.css',
+        inlineCss: PLUGIN_KIMI_UI_CSS,
+        inlineBridgeJs: PLUGIN_BRIDGE_JS,
+        cspNonce,
         pluginId: resolved.info.id,
         entrySrc: `../${encodeURIComponent(resolved.info.id)}/${resolved.info.manifest.ui.entryPath}${versionQuery}`,
+        inlineEntryBase64: entryPayload.inlineEntryBase64,
+        inlineEntryMime: entryPayload.inlineEntryMime,
+        allowEntrySrcFallback: entryPayload.allowEntrySrcFallback,
+        inlineModuleMapJson: entryPayload.inlineModuleMapJson,
         theme: req.query.theme,
       });
       const bytes = Buffer.from(html, 'utf8');
-      sendImmutableValidatedAsset({
-        reqHeaders: req.headers,
-        reply: assetReply,
-        bytes,
-        etag: sha256Etag(bytes),
-        contentType: 'text/html; charset=utf-8',
-        csp: resolved.csp,
-      });
+      assetReply
+        .code(200)
+        .header('Access-Control-Allow-Origin', '*')
+        .header('Cache-Control', 'no-store')
+        .header('X-Content-Type-Options', 'nosniff')
+        .header('Content-Security-Policy', hostCsp)
+        .type('text/html; charset=utf-8')
+        .header('Content-Length', String(bytes.byteLength))
+        .send(bytes);
     },
   );
   app.get(
@@ -401,7 +432,14 @@ async function resolveEnabledPluginForAssets(
   core: Scope,
   pluginId: string,
   serverVersion: string,
-): Promise<{ readonly info: PluginInfo; readonly csp: string } | undefined> {
+): Promise<
+  | {
+      readonly info: PluginInfo;
+      readonly effectivePermissions: PluginUiPermissions;
+      readonly csp: string;
+    }
+  | undefined
+> {
   let pluginInfo: PluginInfo;
   try {
     pluginInfo = await core.accessor.get(IPluginService).getPluginInfo({ id: pluginId });
@@ -419,7 +457,147 @@ async function resolveEnabledPluginForAssets(
     .getEffectivePermissions(pluginInfo.id, pluginInfo.manifest?.ui);
   return {
     info: pluginInfo,
+    effectivePermissions: effective,
     csp: buildPluginAssetCsp(effective),
+  };
+}
+
+function normalizePluginRelativePosixPath(rawPath: string): string | undefined {
+  const slashNormalized = rawPath.replaceAll('\\', '/').trim();
+  const stripped = slashNormalized.startsWith('./') ? slashNormalized.slice(2) : slashNormalized;
+  if (stripped.length === 0 || stripped.startsWith('/')) return undefined;
+  const normalized = path.posix.normalize(stripped);
+  if (normalized === '.' || normalized === '..' || normalized.startsWith('../')) {
+    return undefined;
+  }
+  return normalized;
+}
+
+function extractRelativeModuleSpecifiers(sourceText: string): string[] {
+  const specs: string[] = [];
+  for (const match of sourceText.matchAll(RELATIVE_MODULE_SPECIFIER_RE)) {
+    const spec = match[2];
+    if (spec !== undefined && !specs.includes(spec)) {
+      specs.push(spec);
+    }
+  }
+  return specs;
+}
+
+async function loadInlinePluginEntryPayload(
+  pluginRoot: string,
+  entryPath: string,
+  manifest?: PluginManifest,
+): Promise<
+  | {
+      readonly kind: 'ok';
+      readonly inlineEntryBase64?: string;
+      readonly inlineEntryMime?: string;
+      readonly allowEntrySrcFallback?: boolean;
+      readonly inlineModuleMapJson?: string;
+    }
+  | { readonly kind: 'forbidden' }
+  | { readonly kind: 'not_found' }
+> {
+  const entryRel = normalizePluginRelativePosixPath(entryPath);
+  if (entryRel === undefined) {
+    return { kind: 'forbidden' };
+  }
+  const entryChecked = await resolveSafePluginAssetDecodedPath(pluginRoot, entryRel, manifest);
+  if (entryChecked.kind !== 'ok') {
+    return entryChecked;
+  }
+  let entryBytes: Buffer;
+  try {
+    entryBytes = await readFile(entryChecked.realPath);
+  } catch {
+    return { kind: 'not_found' };
+  }
+  if (entryBytes.byteLength > MAX_INLINE_PLUGIN_MODULE_BYTES) {
+    return { kind: 'ok' };
+  }
+  const entryBase64 = entryBytes.toString('base64');
+  const entryText = entryBytes.toString('utf8');
+  const entrySpecs = extractRelativeModuleSpecifiers(entryText);
+  if (entrySpecs.length === 0) {
+    return {
+      kind: 'ok',
+      inlineEntryBase64: entryBase64,
+      inlineEntryMime: 'text/javascript',
+    };
+  }
+
+  const modulesRecord: Record<string, string> = { [entryRel]: entryBase64 };
+  const queue: Array<{ readonly relPath: string; readonly source: string }> = [
+    { relPath: entryRel, source: entryText },
+  ];
+  let totalBytes = entryBytes.byteLength;
+  let hasUnresolvedSpec = false;
+  let abortedGraph = false;
+
+  while (queue.length > 0 && !abortedGraph) {
+    const current = queue.shift()!;
+    const specs =
+      current.relPath === entryRel ? entrySpecs : extractRelativeModuleSpecifiers(current.source);
+    for (const spec of specs) {
+      const cleanSpec = spec.split('?', 1)[0]!.split('#', 1)[0]!;
+      const targetRel = path.posix.normalize(
+        path.posix.join(path.posix.dirname(current.relPath), cleanSpec),
+      );
+      if (
+        targetRel === '.' ||
+        targetRel === '..' ||
+        targetRel.startsWith('../') ||
+        path.posix.isAbsolute(targetRel) ||
+        !RELATIVE_JS_MODULE_EXT_RE.test(targetRel)
+      ) {
+        hasUnresolvedSpec = true;
+        continue;
+      }
+      if (Object.hasOwn(modulesRecord, targetRel)) {
+        continue;
+      }
+      if (Object.keys(modulesRecord).length >= MAX_INLINE_PLUGIN_MODULE_FILES) {
+        abortedGraph = true;
+        break;
+      }
+      const checkedChild = await resolveSafePluginAssetDecodedPath(pluginRoot, targetRel, manifest);
+      if (checkedChild.kind !== 'ok') {
+        hasUnresolvedSpec = true;
+        continue;
+      }
+      let childBytes: Buffer;
+      try {
+        childBytes = await readFile(checkedChild.realPath);
+      } catch {
+        hasUnresolvedSpec = true;
+        continue;
+      }
+      if (totalBytes + childBytes.byteLength > MAX_INLINE_PLUGIN_MODULE_BYTES) {
+        abortedGraph = true;
+        break;
+      }
+      totalBytes += childBytes.byteLength;
+      modulesRecord[targetRel] = childBytes.toString('base64');
+      queue.push({ relPath: targetRel, source: childBytes.toString('utf8') });
+    }
+  }
+
+  if (!abortedGraph && Object.keys(modulesRecord).length > 1) {
+    return {
+      kind: 'ok',
+      inlineEntryBase64: entryBase64,
+      inlineEntryMime: 'text/javascript',
+      ...(hasUnresolvedSpec ? { allowEntrySrcFallback: true } : {}),
+      inlineModuleMapJson: JSON.stringify({ entry: entryRel, modules: modulesRecord }),
+    };
+  }
+
+  return {
+    kind: 'ok',
+    inlineEntryBase64: entryBase64,
+    inlineEntryMime: 'text/javascript',
+    allowEntrySrcFallback: true,
   };
 }
 
@@ -440,6 +618,21 @@ async function resolveSafePluginAssetPath(
     decoded = decodeURIComponent(rawWildcard);
   } catch {
     return { kind: 'forbidden' };
+  }
+  return resolveSafePluginAssetDecodedPath(pluginRoot, decoded, manifest);
+}
+
+async function resolveSafePluginAssetDecodedPath(
+  pluginRoot: string,
+  decoded: string,
+  manifest?: PluginManifest,
+): Promise<
+  | { readonly kind: 'ok'; readonly realPath: string }
+  | { readonly kind: 'forbidden' }
+  | { readonly kind: 'not_found' }
+> {
+  if (decoded.length === 0) {
+    return { kind: 'not_found' };
   }
   if (decoded.includes('\0')) {
     return { kind: 'forbidden' };
