@@ -3,7 +3,7 @@ import { ref } from 'vue';
 import TooltipBubble from './TooltipBubble.vue';
 
 withDefaults(defineProps<{
-  size?: 'xs' | 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'inline';
   tone?: 'default' | 'danger';
   disabled?: boolean;
   pressed?: boolean;
@@ -64,9 +64,28 @@ defineExpose({ el });
 .ui-icon-button--sm { width: var(--icon-button-sm); height: var(--icon-button-sm); border-radius: var(--radius-sm); }
 .ui-icon-button--md { width: 32px; height: 32px; }
 .ui-icon-button--lg { width: 44px; height: 44px; }
+.ui-icon-button--inline {
+  position: relative;
+  width: var(--p-ic-md);
+  height: var(--p-ic-md);
+  border: none;
+  border-radius: 0;
+}
+.ui-icon-button--inline::before {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--space-1));
+}
+.ui-icon-button--inline:hover:not(:disabled),
+.ui-icon-button--inline:active:not(:disabled),
+.ui-icon-button--inline:focus-visible {
+  background: transparent;
+  color: var(--color-text);
+}
+.ui-icon-button--inline:focus-visible { border-radius: var(--radius-xs); }
 
 .ui-icon-button :deep(svg) { width: var(--p-ic-md); height: var(--p-ic-md); }
 .ui-icon-button--xs :deep(svg) { width: var(--p-ic-sm); height: var(--p-ic-sm); }
-.ui-icon-button--sm :deep(svg) { width: var(--p-ic-md); height: var(--p-ic-md); }
+.ui-icon-button--sm :deep(svg) { width: 18px; height: 18px; }
 .ui-icon-button--lg :deep(svg) { width: var(--p-ic-lg); height: var(--p-ic-lg); }
 </style>

@@ -361,6 +361,7 @@ export interface CompactionFinishedEvent {
   source: 'manual' | 'auto';
   tokens_before: number;
   tokens_after: number;
+  summary_chars: number;
   duration_ms: number;
   compacted_count: number;
   dropped_count?: number;
@@ -1418,6 +1419,7 @@ export const telemetryEventDefinitions = {
       source: 'Whether compaction was triggered manually or automatically',
       tokens_before: 'Token count before compaction',
       tokens_after: 'Token count after compaction',
+      summary_chars: 'Length of the accepted handoff summary in UTF-16 code units, never its text',
       duration_ms: 'Compaction wall-clock time in milliseconds',
       compacted_count: 'Number of entries compacted',
       dropped_count: 'Number of entries dropped',
