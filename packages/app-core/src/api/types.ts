@@ -3058,6 +3058,7 @@ export interface AppProjectMessageReport {
   reason?: string;
   stepIndex?: number;
   stepCount?: number;
+  turnNumber?: number;
   branch?: string;
 }
 

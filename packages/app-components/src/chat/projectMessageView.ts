@@ -101,13 +101,20 @@ export function isFinishedReport(turn: ChatTurn | undefined): boolean {
   return outcome === 'completed' || outcome === 'blocked';
 }
 
-export function reportRef(threadId: string, fromEnd: number): string {
-  return `report:${threadId}:${fromEnd}`;
+export function reportRef(threadId: string, fromEnd: number, turnNumber?: number): string {
+  return `report:${threadId}:${fromEnd}${turnNumber === undefined ? '' : `:${turnNumber}`}`;
 }
 
-export function parseReportRef(ref: string): { threadId: string; fromEnd: number } | undefined {
-  const match = /^report:(.+):(\d+)$/.exec(ref);
-  return match === null ? undefined : { threadId: match[1]!, fromEnd: Number(match[2]) };
+export interface ReportRef {
+  threadId: string;
+  fromEnd: number;
+  turnNumber?: number;
+}
+
+export function parseReportRef(ref: string): ReportRef | undefined {
+  const match = /^report:(.+?):(\d+)(?::(\d+))?$/.exec(ref);
+  if (match === null) return undefined;
+  return { threadId: match[1]!, fromEnd: Number(match[2]), ...(match[3] === undefined ? {} : { turnNumber: Number(match[3]) }) };
 }
 
 export const THREAD_BRIEF_REF = 'brief';

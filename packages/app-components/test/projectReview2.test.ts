@@ -114,11 +114,11 @@ describe('messages as the server sends them', () => {
   });
 
   it.each([
-    [0, 'All done with login.'],
-    [1, 'again'],
-    [2, 'Second completed turn.'],
-    [3, ''],
-  ])('leads from report %i in the chat to the same turn in the thread, among completed, failed and stopped ones', async (at, text) => {
+    [0, 1],
+    [1, 2],
+    [2, 4],
+    [3, 6],
+  ])('leads from report %i in the chat to the same turn in the thread, among completed, failed and stopped ones', async (at, turn) => {
     const chat = mount(ChatPane, { turns: turnsOf(recorded.main), sessionId: SESSION });
     const thread = mount(ChatPane, { turns: turnsOf(login.turns), sessionId: SESSION, threadId: login.id });
     messageIn(chat.host, reportIds[at]!).querySelector<HTMLElement>('.pm-name, .act-name')!.click();
@@ -126,11 +126,36 @@ describe('messages as the server sends them', () => {
     expect(threadId).toBe(login.id);
     expect(await thread.instance.value.revealMessage(reference)).toBe(true);
     await nextTick();
-    const marked = [...thread.host.querySelectorAll('.is-marked')].map((item) => item.closest('[data-turn-id]')!);
-    expect(marked).toHaveLength(1);
-    expect(words(marked[0])).toContain(text);
-    const turns = [...thread.host.querySelectorAll('[data-turn-id]')];
-    if (at === 3) expect(marked[0]).toBe(turns.at(-1));
+    const marked = [...thread.host.querySelectorAll('.is-marked')].map((item) => item.closest('[data-turn-id]'));
+    expect(marked).toEqual([thread.host.querySelectorAll('[data-turn-id]')[turn]]);
+  });
+
+  it.each([
+    [0, 1],
+    [1, 2],
+    [2, 4],
+    [3, 6],
+  ])('finds the turn of report %i by its number when later turns sent no report, and the way back', async (at, turn) => {
+    const main = structuredClone(recorded.main);
+    const origins = main.flatMap((item) => item.items as { origin?: { from_agent_id?: string; report?: Record<string, unknown> } }[])
+      .flatMap(({ origin }) => (origin?.from_agent_id === login.id ? [origin] : []));
+    for (const [number, origin] of origins.entries()) origin.report!['turn_number'] = number;
+    const silent = { ...structuredClone(login.turns[2]!), turn_id: 'silent', turn_number: 4, outcome: 'interrupted' };
+    for (const [index, item] of silent.items.entries()) (item as { item_id: string }).item_id = `silent-${index}`;
+
+    const chat = mount(ChatPane, { turns: turnsOf(main), sessionId: SESSION });
+    const thread = mount(ChatPane, { turns: turnsOf([...login.turns, silent]), sessionId: SESSION, threadId: login.id });
+    messageIn(chat.host, reportIds[at]!).querySelector<HTMLElement>('.pm-name, .act-name')!.click();
+    expect(await thread.instance.value.revealMessage(links[0]![1])).toBe(true);
+    await nextTick();
+    const marked = [...thread.host.querySelectorAll('.is-marked')].map((item) => item.closest('[data-turn-id]'));
+    expect(marked).toEqual([thread.host.querySelectorAll('[data-turn-id]')[turn]]);
+    for (const back of thread.host.querySelectorAll<HTMLElement>('.is-marked.a-sent button')) {
+      back.click();
+      expect(await chat.instance.value.revealMessage(links[1]![1])).toBe(true);
+      await nextTick();
+      expect(messageIn(chat.host, reportIds[at]!).className).toContain('is-marked');
+    }
   });
 
   it('says once, and in the language of the app, why a thread was stopped', async () => {

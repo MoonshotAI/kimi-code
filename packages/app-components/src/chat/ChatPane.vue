@@ -1225,6 +1225,7 @@ const projectTranscript = useProjectTranscript({
   threadId: () => props.threadId,
   enabled: () => isProjectChat.value,
   running: () => props.turnActive,
+  complete: () => !props.hasMoreMessages,
   visibleBlocks: assistantVisibleBlocks,
 });
 
