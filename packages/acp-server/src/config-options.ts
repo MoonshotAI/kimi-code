@@ -12,6 +12,12 @@ export function buildModelOption(
     name: model.name,
     ...(model.description !== undefined ? { description: model.description } : {}),
   }));
+  if (!models.some((model) => model.id === currentBaseModelId)) {
+    options.unshift({
+      value: currentBaseModelId,
+      name: currentBaseModelId === '' ? 'Choose a model' : `${currentBaseModelId} (unavailable)`,
+    });
+  }
   return {
     type: 'select',
     id: 'model',

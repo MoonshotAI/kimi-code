@@ -7,6 +7,7 @@ import type { FileTreePosition } from './composables/useFileTreePosition';
 const { t } = useI18n();
 
 withDefaults(defineProps<{ position?: FileTreePosition }>(), { position: 'right' });
+const emit = defineEmits<{ 'update:width': [width: number] }>();
 
 const TREE_WIDTH_KEY = 'kimi-web.file-tree-width';
 
@@ -21,6 +22,11 @@ const MIN_WIDTH = cssWidthToken('--file-tree-panel-min-w', 160);
 const MAX_WIDTH = cssWidthToken('--file-tree-panel-max-w', 400);
 
 const width = ref(DEFAULT_WIDTH);
+
+function setWidth(next: number): void {
+  width.value = next;
+  emit('update:width', next);
+}
 </script>
 
 <template>
@@ -33,7 +39,7 @@ const width = ref(DEFAULT_WIDTH);
       :max="MAX_WIDTH"
       :reverse="position === 'right'"
       :aria-label="t('fileTree.resize')"
-      @update:width="width = $event"
+      @update:width="setWidth"
     />
     <div class="fts-frame-body">
       <slot />

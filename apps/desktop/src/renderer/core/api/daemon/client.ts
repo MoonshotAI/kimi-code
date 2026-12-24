@@ -136,6 +136,7 @@ import type {
   SessionGroupsPage,
   SessionsPage,
   BatchSessionResponse,
+  GitChangeScope,
   GitStatusEntry,
   GitStatusQuery,
   GitStatusBatchResult,
@@ -2130,6 +2131,16 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input?.paths !== undefined) body['paths'] = input.paths;
     if (input?.includePullRequest !== undefined) body['include_pull_request'] = input.includePullRequest;
     if (input?.includeUntracked !== undefined) body['include_untracked'] = input.includeUntracked;
+    if (input?.includeFileDetails !== undefined) body['include_file_details'] = input.includeFileDetails;
+    if (input?.includeRepoOperation !== undefined) body['include_repo_operation'] = input.includeRepoOperation;
+    if (input?.commitLimit !== undefined) body['commit_limit'] = input.commitLimit;
+    if (input?.includeRefs !== undefined) body['include_refs'] = input.includeRefs;
+    if (input?.revision !== undefined) {
+      const revision: Record<string, unknown> = { scope: input.revision.scope };
+      if (input.revision.ref !== undefined) revision['ref'] = input.revision.ref;
+      if (input.revision.base !== undefined) revision['base'] = input.revision.base;
+      body['revision'] = revision;
+    }
     const data = await this.http.post<WireGitStatusResult>(
       `/sessions/${encodeURIComponent(sessionId)}/fs:git_status`,
       body,
@@ -2185,17 +2196,27 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async getFileDiff(
     sessionId: string,
     path: string,
-    input?: { root?: string },
+    input?: { root?: string; scope?: GitChangeScope; ref?: string; base?: string; contextLines?: number; originalPath?: string },
     options?: ReadRequestOptions,
-  ): Promise<{ path: string; diff: string; truncated: boolean }> {
+  ): Promise<{ path: string; diff: string; truncated: boolean; binary?: boolean }> {
     const body: Record<string, unknown> = { path };
     if (input?.root !== undefined) body['root'] = input.root;
+    if (input?.scope !== undefined) body['scope'] = input.scope;
+    if (input?.ref !== undefined) body['ref'] = input.ref;
+    if (input?.base !== undefined) body['base'] = input.base;
+    if (input?.contextLines !== undefined) body['context_lines'] = input.contextLines;
+    if (input?.originalPath !== undefined) body['original_path'] = input.originalPath;
     const data = await this.http.post<WireDiffResult>(
       `/sessions/${encodeURIComponent(sessionId)}/fs:diff`,
       body,
       { ...options, background: options?.background ?? true },
     );
-    return { path: data.path, diff: data.diff, truncated: data.truncated ?? false };
+    return {
+      path: data.path,
+      diff: data.diff,
+      truncated: data.truncated ?? false,
+      ...(data.binary !== undefined ? { binary: data.binary } : {}),
+    };
   }
 
   getFileDownloadUrl(
