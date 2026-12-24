@@ -6114,7 +6114,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if ((await find.inputValue({ timeout: TIMEOUTS.wait })) !== '') await find.fill('', { timeout: TIMEOUTS.wait });
     for (const group of ['Working', 'Idle', 'Done']) {
       const head = panel.getByRole('region', { name: group, exact: true }).locator('.thread-group-label');
-      if ((await head.count()) === 1 && (await head.getAttribute('aria-expanded')) === 'false') await this.press(verb, group, head);
+      const folded = await head.evaluateAll((labels) => labels.length === 1 && labels[0]?.getAttribute('aria-expanded') === 'false');
+      if (folded) await this.press(verb, group, head);
     }
   }
 
