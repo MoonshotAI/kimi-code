@@ -6,12 +6,11 @@ const command = 'while [ ! -f publish.go ]; do sleep 0.1; done; echo published >
 const description = 'Publish the report';
 
 scenario(
-  'moves a timed-out command to the background when task overrides the older background setting',
+  'moves a timed-out foreground command to the background by default',
   {
     config: {
       extra: {
-        background: { bash_auto_background_on_timeout: false },
-        task: { bash_task_timeout_s: 0, bash_auto_background_on_timeout: true },
+        task: { bash_task_timeout_s: 0 },
       },
     },
   },
@@ -32,7 +31,7 @@ scenario(
     const receipt = requests[1]!.texts('tool').at(-1) ?? '';
     const tasks = requests[2]!.texts('tool').at(-1) ?? '';
     const id = /^task_id: (\S+)$/m.exec(receipt)?.[1];
-    expect(id, '新配置允许自动转后台，命令回执包含任务编号').toBeTruthy();
+    expect(id, '默认配置下前台超时自动转后台，命令回执包含任务编号').toBeTruthy();
     expect(receipt, '命令在后台继续运行').toContain('status: running');
     expect(receipt, '超时转后台不是用户手动操作').not.toContain('detached_by_user: true');
     expect(tasks.split('\n'), '活动清单中只保留这一项').toContain('active_background_tasks: 1');

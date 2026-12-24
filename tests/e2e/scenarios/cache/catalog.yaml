@@ -596,6 +596,11 @@ sources:
     entries: [B3, B13, C8]
 
   - kind: resolver
+    name: bash-tool-schema
+    affects: request
+    gap: Removes the deprecated disable_timeout field from persisted Bash schemas on resume; new sessions already lack this field. No dedicated cache scenario exercises the one-time legacy schema rewrite.
+
+  - kind: resolver
     name: agent-request-metadata
     affects: nothing
     reason: Adds the X-Msh-Client-Metadata request header for attribution and leaves the body, which is what the provider caches, as it was.

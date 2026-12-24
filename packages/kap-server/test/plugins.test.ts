@@ -7,11 +7,11 @@ import { pathToFileURL } from 'node:url';
 import { IPluginMarketplaceService, IPluginService } from '@moonshot-ai/agent-core-v2';
 import {
   KIMI_CODE_PROVIDER_NAME,
-  KIMI_REGION_PROFILES,
   KimiOAuthToolkit,
   OAuthUnauthorizedError,
   resolveKimiCodeOAuthRef,
 } from '@moonshot-ai/kimi-code-account';
+import { KIMI_REGION_PROFILES } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import { removeDirectory, startHttpFixture, zipArchive } from '@moonshot-ai/testkit/fixtures';
 import { say, startFakeModel } from '@moonshot-ai/testkit/model';
 import {
