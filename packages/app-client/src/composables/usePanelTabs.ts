@@ -18,6 +18,8 @@ import type { SideChatOpenResult, SideChatTarget } from '../client/useSideChat';
 import type { TaskOutputState } from '../client/useTaskOutputStream';
 import { sideChatDrafts } from '../client/sideChatDrafts';
 import {
+  fixedPanelTabTypes,
+  isFixedPanelTab,
   panelRegistry,
   type AgentTabPayload,
   type BrowserTabController,
@@ -26,13 +28,15 @@ import {
   type CompactionTabPayload,
   type DiffTabPayload,
   type FileTabPayload,
+  type FixedPanelTabType,
   type PanelTabType,
-  type ProjectThreadTabPayload,
   type PluginTabPayload,
   type TurnDiffTabPayload,
 } from '../panel/panelRegistry';
 import { clampPanelWidth, panelMaxWidth, useViewportWidth } from './useViewportWidth';
 import { filesStore } from '../stores/files';
+import { sessionsStore } from '../stores/sessions';
+import { projectPaneReveal, projectPaneState } from './useProjectPane';
 import { useFileDiffs } from './useFileDiffs';
 import { useWorkspaceFiles } from './useWorkspaceFiles';
 import { useWorkspaceViews } from './useWorkspaceViews';
@@ -50,7 +54,6 @@ export interface PanelTab {
   type: PanelTabType;
   title: string;
   payload?: unknown;
-  pinned?: boolean;
   presentation?: PanelTabPresentation;
 }
 
@@ -215,8 +218,38 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
 
   const panelInteractionVersion = ref(0);
 
+  const activeSession = computed(() =>
+    sessionsStore().sessions.find((session) => session.id === client.activeSessionId.value),
+  );
+  const isProjectSession = computed(() => Boolean(activeSession.value?.projectId));
+  const fixedTabs = computed<PanelTab[]>(() =>
+    isProjectSession.value
+      ? fixedPanelTabTypes.map((type) => ({ id: type, type, title: tabTitle(type, undefined) }))
+      : [],
+  );
+  const allTabs = computed<PanelTab[]>(() => [...fixedTabs.value, ...panelTabs.value]);
+
+  function lastFixedTab(): FixedPanelTabType | null {
+    const sessionId = client.activeSessionId.value;
+    if (sessionId === null || !isProjectSession.value) return null;
+    return projectPaneState(sessionId).view === 'details' ? 'project-details' : 'project-threads';
+  }
+
   const activeTab = computed<PanelTab | null>(
-    () => panelTabs.value.find((tab) => tab.id === activeTabId.value) ?? null,
+    () => allTabs.value.find((tab) => tab.id === activeTabId.value) ?? null,
+  );
+
+  watch(
+    [panelVisible, activeTab, isProjectSession, activeSession],
+    () => {
+      if (activeTab.value !== null) return;
+      if (isProjectSession.value) {
+        if (panelVisible.value) activeTabId.value = lastFixedTab();
+      } else if (activeSession.value !== undefined && isFixedPanelTab(activeTabId.value)) {
+        activeTabId.value = panelTabs.value.at(-1)?.id ?? null;
+      }
+    },
+    { flush: 'sync' },
   );
 
   const panelCanExpand = computed(() => {
@@ -241,8 +274,6 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     'term',
     'browser',
     'inspector',
-    'project',
-    'project-overview',
   ]);
   if (locale !== undefined) {
     watch(locale, () => {
@@ -265,28 +296,13 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     return def.keyOf && tab.payload !== undefined ? def.keyOf(tab.payload) : null;
   }
 
-  function makeTab(type: PanelTabType, payload?: unknown, opts?: { pinned?: boolean }): PanelTab {
-    const defaultPinned = panelRegistry[type].defaultPinned === true;
-    const pinned = opts?.pinned ?? defaultPinned;
-    return {
-      id: nextTabId(),
-      type,
-      title: tabTitle(type, payload),
-      payload,
-      ...(pinned ? { pinned: true } : defaultPinned ? { pinned: false } : {}),
-    };
+  function makeTab(type: PanelTabType, payload?: unknown): PanelTab {
+    return { id: nextTabId(), type, title: tabTitle(type, payload), payload };
   }
 
-  function createTab(type: PanelTabType, payload?: unknown, opts?: { pinned?: boolean }): PanelTab {
-    const tab = makeTab(type, payload, opts);
-    if (tab.pinned === true) {
-      const insertAt = panelTabs.value.filter((candidate) => candidate.pinned === true).length;
-      const next = [...panelTabs.value];
-      next.splice(insertAt, 0, tab);
-      panelTabs.value = next;
-    } else {
-      panelTabs.value = [...panelTabs.value, tab];
-    }
+  function createTab(type: PanelTabType, payload?: unknown): PanelTab {
+    const tab = makeTab(type, payload);
+    panelTabs.value = [...panelTabs.value, tab];
     return tab;
   }
 
@@ -369,19 +385,13 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
         ? null
         : active.type === 'agent'
           ? (active.payload as AgentTabPayload)
-          : active.type === 'project-thread'
-            ? {
-                sessionId: (active.payload as ProjectThreadTabPayload).sessionId,
-                subagentId: (active.payload as ProjectThreadTabPayload).threadId,
-              }
-            : null;
-    const isThreadTab = active?.type === 'project-thread';
+          : null;
     const same =
       subscribedAgent !== null &&
       want !== null &&
       subscribedAgent.sessionId === want.sessionId &&
       subscribedAgent.subagentId === want.subagentId;
-    if (same && subscribedAgent !== null && (isThreadTab || shouldActivateConversation(subscribedAgent))) {
+    if (same && subscribedAgent !== null && shouldActivateConversation(subscribedAgent)) {
       return;
     }
     if (subscribedAgent) {
@@ -391,7 +401,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
       );
       subscribedAgent = null;
     }
-    if (want && (isThreadTab || shouldActivateConversation(want))) {
+    if (want && shouldActivateConversation(want)) {
       client.auxiliaryConversations.activate(want.sessionId, want.subagentId);
       subscribedAgent = { sessionId: want.sessionId, subagentId: want.subagentId };
     }
@@ -415,6 +425,10 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
 
   function openTab(type: PanelTabType, payload?: unknown): PanelTab {
     const def = panelRegistry[type];
+    if (isFixedPanelTab(type)) {
+      activateTab(type);
+      return { id: type, type, title: tabTitle(type, undefined) };
+    }
     let tab: PanelTab | undefined;
     if (def.policy === 'singleton') {
       tab = panelTabs.value.find((candidate) => candidate.type === type);
@@ -440,7 +454,11 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }
 
   function activateTab(id: string): void {
-    if (!panelAllowed.value || !panelTabs.value.some((tab) => tab.id === id)) return;
+    if (!panelAllowed.value || !allTabs.value.some((tab) => tab.id === id)) return;
+    const sessionId = client.activeSessionId.value;
+    if (isFixedPanelTab(id) && sessionId !== null) {
+      projectPaneState(sessionId).view = id === 'project-details' ? 'details' : 'threads';
+    }
     activeTabId.value = id;
     panelVisible.value = true;
     panelInteractionVersion.value += 1;
@@ -498,7 +516,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
 
   function addTabInBackground(type: PanelTabType, payload?: unknown): PanelTab {
     const tab = createTab(type, payload);
-    if (activeTabId.value === null) {
+    if (activeTabId.value === null && !isProjectSession.value) {
       activeTabId.value = tab.id;
       panelVisible.value = false;
     }
@@ -680,9 +698,9 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     panelTabs.value = panelTabs.value.filter((candidate) => candidate.id !== id);
     if (activeTabId.value === id) {
       const next = panelTabs.value[Math.min(index, panelTabs.value.length - 1)];
-      activeTabId.value = next?.id ?? null;
+      activeTabId.value = next?.id ?? lastFixedTab();
     }
-    if (panelTabs.value.length === 0 && !options.keepVisible) {
+    if (allTabs.value.length === 0 && !options.keepVisible) {
       panelVisible.value = false;
       panelExpanded.value = false;
     }
@@ -692,92 +710,27 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }
 
   function cycleTab(direction: 1 | -1): boolean {
-    if (!panelVisible.value || panelTabs.value.length < 2) return false;
-    const index = panelTabs.value.findIndex(tab => tab.id === activeTabId.value);
-    const next = (index + direction + panelTabs.value.length) % panelTabs.value.length;
-    activateTab(panelTabs.value[next]!.id);
+    const tabs = allTabs.value;
+    if (!panelVisible.value || tabs.length < 2) return false;
+    const index = tabs.findIndex(tab => tab.id === activeTabId.value);
+    const next = (index + direction + tabs.length) % tabs.length;
+    activateTab(tabs[next]!.id);
     return true;
   }
 
   function moveTab(id: string, index: number): void {
-    const next = reorderedPanelTabs(panelTabs.value, id, index);
+    const next = reorderedPanelTabs(allTabs.value, id, index);
     if (next === null) return;
-    panelTabs.value = next;
+    panelTabs.value = next.filter((tab) => !isFixedPanelTab(tab.id));
     panelInteractionVersion.value += 1;
-  }
-
-  function setTabPinned(id: string, pinned: boolean): void {
-    const index = panelTabs.value.findIndex((tab) => tab.id === id);
-    if (index === -1) return;
-    const current = panelTabs.value[index]!;
-    if ((current.pinned === true) === pinned) return;
-    const defaultPinned = panelRegistry[current.type].defaultPinned === true;
-    const updated: PanelTab = pinned
-      ? { ...current, pinned: true }
-      : defaultPinned
-        ? { ...current, pinned: false }
-        : {
-            id: current.id,
-            type: current.type,
-            title: current.title,
-            payload: current.payload,
-            ...(current.presentation === undefined ? {} : { presentation: current.presentation }),
-          };
-    const rest = panelTabs.value.filter((tab) => tab.id !== id);
-    const insertAt = rest.filter((tab) => tab.pinned === true).length;
-    rest.splice(insertAt, 0, updated);
-    panelTabs.value = rest;
-    panelInteractionVersion.value += 1;
-  }
-
-  function togglePinTab(id: string): void {
-    const tab = panelTabs.value.find((candidate) => candidate.id === id);
-    if (!tab) return;
-    setTabPinned(id, tab.pinned !== true);
-  }
-
-  function openProjectPanel(options?: { activate?: boolean }): PanelTab {
-    const existing = panelTabs.value.find((tab) => tab.type === 'project');
-    if (existing !== undefined) {
-      if (options?.activate !== false) activateTab(existing.id);
-      return existing;
-    }
-    if (options?.activate === false) {
-      return addTabInBackground('project', {});
-    }
-    return openTab('project', {});
-  }
-
-  function openProjectOverviewPanel(options?: { activate?: boolean }): PanelTab {
-    const existing = panelTabs.value.find((tab) => tab.type === 'project-overview');
-    if (existing !== undefined) {
-      if (options?.activate !== false) activateTab(existing.id);
-      return existing;
-    }
-    if (options?.activate === false) {
-      return addTabInBackground('project-overview', {});
-    }
-    return openTab('project-overview', {});
-  }
-
-  function openProjectThreadTab(sessionId: string, threadId: string, title?: string): PanelTab {
-    const payload: ProjectThreadTabPayload = { sessionId, threadId, ...(title ? { title } : {}) };
-    const tab = openTab('project-thread', payload);
-    if (title && tab.title !== title) {
-      panelTabs.value = panelTabs.value.map((item) =>
-        item.id === tab.id ? { ...item, title, payload } : item,
-      );
-    }
-    syncAgentConversation();
-    return tab;
   }
 
   function closeOtherTabs(id: string): void {
-    for (const tab of panelCloseTargets(panelTabs.value, 'others', id)) closeTab(tab.id);
+    for (const tab of panelCloseTargets(allTabs.value, 'others', id)) closeTab(tab.id);
   }
 
   function closeTabsToRight(id: string): void {
-    for (const tab of panelCloseTargets(panelTabs.value, 'right', id)) closeTab(tab.id);
+    for (const tab of panelCloseTargets(allTabs.value, 'right', id)) closeTab(tab.id);
   }
 
   function closeAllTabs(): void {
@@ -1022,12 +975,15 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     const tab = activeTab.value;
     const sessionId = client.activeSessionId.value;
     if (!panelVisible.value || tab?.type !== 'diff' || sessionId === null) return null;
-    return { sessionId, root: (tab.payload as DiffTabPayload | undefined)?.root };
+    const { root, agentId } = (tab.payload as DiffTabPayload | undefined) ?? {};
+    return { sessionId, root, agentId };
   });
   watch(diffStatusTarget, (target) => {
     if (target === null) return;
-    if (target.root === undefined) void loadGitStatus(target.sessionId);
-    else void loadGitStatus(target.sessionId, { root: target.root });
+    const { sessionId, root, agentId } = target;
+    if (agentId !== undefined) void loadGitStatus(sessionId, { root, agentId });
+    else if (root === undefined) void loadGitStatus(sessionId);
+    else void loadGitStatus(sessionId, { root });
   }, { immediate: true, flush: 'sync' });
 
   function resetDiffState(): void {
@@ -1035,14 +991,18 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     detailDiffPath.value = null;
   }
 
-  function openDiffDetail(root?: string): void {
+  function openDiffDetail(root?: string, options?: { agentId?: string }): void {
+    const agentId = options?.agentId;
     const existing = panelTabs.value.find((tab) => tab.type === 'diff');
-    const currentRoot = (existing?.payload as DiffTabPayload | undefined)?.root;
-    if (!existing || currentRoot !== root) {
+    const current = existing?.payload as DiffTabPayload | undefined;
+    if (!existing || current?.root !== root || current?.agentId !== agentId) {
       resetDiffState();
       if (existing) filesStore().clearFileDiff();
     }
-    openTab('diff', root === undefined ? {} : { root } satisfies DiffTabPayload);
+    openTab('diff', {
+      ...(root === undefined ? {} : { root }),
+      ...(agentId === undefined ? {} : { agentId }),
+    } satisfies DiffTabPayload);
   }
 
   function closeDiffDetail(): void {
@@ -1050,10 +1010,11 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     if (tab) closeTab(tab.id);
   }
 
-  async function selectDiffFile(path: string, root?: string): Promise<void> {
+  async function selectDiffFile(path: string, root?: string, agentId?: string): Promise<void> {
     detailDiffMode.value = 'detail';
     detailDiffPath.value = path;
-    if (root === undefined) await loadFileDiff(path);
+    if (agentId !== undefined) await loadFileDiff(path, { root, agentId });
+    else if (root === undefined) await loadFileDiff(path);
     else await loadFileDiff(path, { root });
   }
 
@@ -1131,7 +1092,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
             ? Math.min(snap.activeIndex ?? 0, kept.length - 1)
             : null
           : kept.findIndex((tab) => tab.id === selected.id);
-      const visible = kept.length > 0 && snap.visible;
+      const visible = (kept.length > 0 || snap.activeFixed !== undefined) && snap.visible;
       snapshotBySession[sessionKey] = {
         ...snap,
         tabs: kept,
@@ -1210,6 +1171,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     workspaceId?: string | null;
     tabs: PanelTab[];
     activeIndex: number | null;
+    activeFixed?: FixedPanelTabType;
     visible: boolean;
     expanded: boolean;
   }
@@ -1335,6 +1297,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
       workspaceId: displayedWorkspaceId,
       tabs: restorable.map(tab => ({ ...tab })),
       activeIndex: activeIndex === -1 ? null : activeIndex,
+      ...(isFixedPanelTab(activeTabId.value) ? { activeFixed: activeTabId.value } : {}),
       visible: panelVisible.value,
       expanded: panelExpanded.value,
     };
@@ -1377,7 +1340,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     if (activeIndex < 0 && activeBrowserId !== null) {
       activeIndex = tabs.findIndex(tab => tab.type === 'browser' && browserIdOf(tab) === activeBrowserId);
     }
-    return { ...snapshot, tabs, activeIndex: activeIndex < 0 ? null : activeIndex, visible: activeIndex >= 0 && snapshot.visible };
+    return { ...snapshot, tabs, activeIndex: activeIndex < 0 ? null : activeIndex, visible: (activeIndex >= 0 || snapshot.activeFixed !== undefined) && snapshot.visible };
   }
 
   function restoreSnapshot(sessionId: string): void {
@@ -1411,9 +1374,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
             return;
           }
         }
-        const tab = createTab(entry.type, payload, {
-          pinned: entry.pinned ?? panelRegistry[entry.type].defaultPinned === true,
-        });
+        const tab = createTab(entry.type, payload);
         tab.id = entry.id;
         tab.presentation =
           entry.presentation ??
@@ -1424,12 +1385,13 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
         if (dedupKey !== null) survivorByKey.set(dedupKey, tab.id);
         if (snap.activeIndex === index) restoredActiveId = tab.id;
       });
-      if (panelTabs.value.length === 0) {
+      const { activeFixed } = snap;
+      if (panelTabs.value.length === 0 && activeFixed === undefined) {
         panelVisible.value = panelAllowed.value && snap.tabs.length === 0 && snap.visible;
         panelExpanded.value = panelVisible.value && snap.expanded;
         return;
       }
-      activeTabId.value = restoredActiveId ?? panelTabs.value.at(-1)!.id;
+      activeTabId.value = activeFixed ?? restoredActiveId ?? panelTabs.value.at(-1)?.id ?? null;
       panelVisible.value = panelAllowed.value && snap.visible;
       panelExpanded.value = panelVisible.value && snap.expanded;
       syncAgentConversation();
@@ -1590,7 +1552,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
                 ? Math.min(snapshot.activeIndex ?? 0, tabs.length - 1)
                 : null
               : tabs.findIndex(tab => tab.id === selected.id);
-        const visible = tabs.length > 0 && snapshot.visible;
+        const visible = (tabs.length > 0 || snapshot.activeFixed !== undefined) && snapshot.visible;
         snapshotBySession[sessionId] = {
           ...snapshot,
           tabs,
@@ -1616,6 +1578,14 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     for (const key of keys) destroyContext(key);
   });
   restoreSnapshot(displayedContextKey);
+  let shownReveal: unknown = projectPaneReveal.value;
+  watch([projectPaneReveal, panelContextKey, isProjectSession, panelAllowed], () => {
+    const reveal = projectPaneReveal.value;
+    if (reveal === undefined || reveal === shownReveal) return;
+    if (reveal.sessionId !== client.activeSessionId.value || !isProjectSession.value || !panelAllowed.value) return;
+    shownReveal = reveal;
+    activateTab(reveal.view === 'details' ? 'project-details' : 'project-threads');
+  });
   const saveCurrent = (): void => captureSnapshot(displayedContextKey);
   watch([panelTabs, activeTabId, panelVisible, panelExpanded], saveCurrent, { flush: 'post' });
   if (typeof window !== 'undefined') window.addEventListener('pagehide', saveCurrent);
@@ -1644,7 +1614,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     previewWidth,
     previewPanelWidth,
     panelDragging,
-    panelTabs,
+    panelTabs: allTabs,
     activeTabId,
     activeTab,
     panelVisible,
@@ -1708,11 +1678,6 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     openTurnDiff,
     openFilePreview,
     openFilesPanel,
-    openProjectPanel,
-    openProjectOverviewPanel,
-    openProjectThreadTab,
-    setTabPinned,
-    togglePinTab,
     openPluginPanel,
     closePluginPanels,
     openSideChatTab,

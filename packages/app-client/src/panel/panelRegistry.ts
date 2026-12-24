@@ -2,6 +2,8 @@
 import type { Translator } from '@moonshot-ai/app-core/contracts';
 import type { FilePreviewRequest, TurnFileChange } from '@moonshot-ai/app-core/client';
 
+export type FixedPanelTabType = 'project-threads' | 'project-details';
+
 export type PanelTabType =
   | 'file'
   | 'files'
@@ -14,9 +16,7 @@ export type PanelTabType =
   | 'browser'
   | 'inspector'
   | 'plugin'
-  | 'project'
-  | 'project-overview'
-  | 'project-thread';
+  | FixedPanelTabType;
 
 export type PanelTabPolicy = 'singleton' | 'keyed' | 'always';
 
@@ -28,13 +28,11 @@ export interface PanelTabDef {
   icon: string;
   i18nKey: string;
   restorable: boolean;
-  defaultPinned?: boolean;
+  fixed?: true;
   expandable?: boolean;
 }
 
 export type PanelLauncherType =
-  | 'project'
-  | 'project-overview'
   | 'diff'
   | 'browser'
   | 'term'
@@ -43,8 +41,6 @@ export type PanelLauncherType =
   | 'inspector';
 
 export const panelLauncherOrder: readonly PanelLauncherType[] = [
-  'project',
-  'project-overview',
   'diff',
   'browser',
   'term',
@@ -55,6 +51,7 @@ export const panelLauncherOrder: readonly PanelLauncherType[] = [
 
 export interface DiffTabPayload {
   root?: string;
+  agentId?: string;
 }
 
 export type FileTabPayload = FilePreviewRequest;
@@ -105,12 +102,6 @@ export interface BrowserTabPayload {
   title?: string;
   favicon?: string;
   loading?: boolean;
-}
-
-export interface ProjectThreadTabPayload {
-  sessionId: string;
-  threadId: string;
-  title?: string;
 }
 
 export interface PluginTabPayload {
@@ -221,32 +212,25 @@ export const panelRegistry: Record<PanelTabType, PanelTabDef> = {
     i18nKey: 'panel.tabs.inspector',
     restorable: true,
   },
-  project: {
-    type: 'project',
+  'project-threads': {
+    type: 'project-threads',
     policy: 'singleton',
-    title: (_payload, t) => t('panel.tabs.project'),
-    icon: 'folder-tree',
-    i18nKey: 'panel.tabs.project',
-    restorable: true,
-    defaultPinned: true,
-  },
-  'project-overview': {
-    type: 'project-overview',
-    policy: 'singleton',
-    title: (_payload, t) => t('panel.tabs.projectOverview'),
-    icon: 'grid-dots',
-    i18nKey: 'panel.tabs.projectOverview',
-    restorable: true,
-    defaultPinned: true,
-  },
-  'project-thread': {
-    type: 'project-thread',
-    policy: 'keyed',
-    keyOf: (payload) => (payload as ProjectThreadTabPayload).threadId,
-    title: (payload, t) => (payload as ProjectThreadTabPayload | undefined)?.title || t('panel.tabs.projectThread'),
+    title: (_payload, t) => t('panel.tabs.projectThreads'),
     icon: 'side-chat',
-    i18nKey: 'panel.tabs.projectThread',
-    restorable: true,
+    i18nKey: 'panel.tabs.projectThreads',
+    restorable: false,
+    fixed: true,
+    expandable: false,
+  },
+  'project-details': {
+    type: 'project-details',
+    policy: 'singleton',
+    title: (_payload, t) => t('panel.tabs.projectDetails'),
+    icon: 'folder-tree',
+    i18nKey: 'panel.tabs.projectDetails',
+    restorable: false,
+    fixed: true,
+    expandable: false,
   },
   plugin: {
     type: 'plugin',
@@ -262,3 +246,9 @@ export const panelRegistry: Record<PanelTabType, PanelTabDef> = {
     expandable: true,
   },
 };
+
+export const fixedPanelTabTypes: readonly FixedPanelTabType[] = ['project-threads', 'project-details'];
+
+export function isFixedPanelTab(id: string | null | undefined): id is FixedPanelTabType {
+  return fixedPanelTabTypes.some((type) => type === id);
+}
