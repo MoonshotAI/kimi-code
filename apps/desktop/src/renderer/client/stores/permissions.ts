@@ -11,24 +11,9 @@ import {
   saveStickyPermissionAt,
 } from '../../core/lib';
 import { safeGetString, safeRemove, safeSetString, STORAGE_KEYS } from '../../core/lib';
-import { sessionsStore } from './sessions';
 import { clientPinia } from './pinia';
-import type { PersistSessionProfilePatch } from '../client/useModelProviderState';
 
 safeRemove(STORAGE_KEYS.permissionExplicit);
-
-export interface PermissionsHooks {
-  persistSessionProfile: (
-    patch: PersistSessionProfilePatch,
-    sessionId?: string,
-  ) => Promise<boolean>;
-}
-
-let permissionsHooks: PermissionsHooks | null = null;
-
-export function setPermissionsHooks(next: PermissionsHooks | null): void {
-  permissionsHooks = next;
-}
 
 export const usePermissionsStore = defineStore('kimi.permissions', () => {
   const explicit = ref<Record<string, PermissionMode>>({});
@@ -87,11 +72,6 @@ export const usePermissionsStore = defineStore('kimi.permissions', () => {
     return daemonDefault.value ?? 'manual';
   }
 
-  function forActive(): PermissionMode | undefined {
-    const sid = sessionsStore().activeSessionId;
-    return sid === undefined ? forDraft() : forSession(sid);
-  }
-
   function setSticky(mode: PermissionMode): void {
     sticky.value = mode;
     stickyAt.value = Date.now();
@@ -115,16 +95,6 @@ export const usePermissionsStore = defineStore('kimi.permissions', () => {
     draftPick.value = mode;
     setSticky(mode);
     stickySeq.value = 0;
-  }
-
-  function setPermission(mode: PermissionMode): void {
-    const sid = sessionsStore().activeSessionId;
-    if (sid === undefined) {
-      pickInDraft(mode);
-      return;
-    }
-    pickInSession(sid, mode);
-    void permissionsHooks?.persistSessionProfile({ permissionMode: mode });
   }
 
   const draftGeneration = ref(0);
@@ -275,10 +245,8 @@ export const usePermissionsStore = defineStore('kimi.permissions', () => {
     forSession,
     forDraft,
     forDraftPrompt,
-    forActive,
     pickInSession,
     pickInDraft,
-    setPermission,
     enterDraft,
     draftGeneration,
     materializeDraft,

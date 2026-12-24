@@ -86,12 +86,12 @@ import {
   resolveEffortDescription,
   thinkingLevelForModelSwitch,
 } from '../../core/lib';
-import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews, useSessionMentionSearch, useConversationStatus, useModelProvider, useModelSwitching, useActiveSkills, usePromptPipeline, usePromptPrediction, useChatGate, useQueuedPrompts, useCompactionStatus, useMainTranscript, useConversationViews, useSessionActivity, useActiveSession } from '../../client/composables';
+import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews, useSessionMentionSearch, useConversationStatus, useModelProvider, useModelSwitching, useActiveSkills, usePromptPipeline, usePromptPrediction, useChatGate, useQueuedPrompts, useCompactionStatus, useMainTranscript, useConversationViews, useSessionActivity, useActiveSession, useSessionModes, useSessionPermission } from '../../client/composables';
 import { useMentionMenu, type MentionEntry } from '../../client/composables';
 import { useUiPlugins } from '../../client/plugins';
 import { useComposerDraft } from '../../client/composables';
 import { useAttachmentUpload, usePasteImageAutoMention } from '../../client/composables';
-import { effortSwitchStore, hostsStore, sessionsStore, modelsStore, configStore, warningsStore, modeStore, permissionsStore } from '../../client/stores';
+import { effortSwitchStore, hostsStore, sessionsStore, modelsStore, configStore, warningsStore, modeStore } from '../../client/stores';
 import {
   createComposerEditor,
   discardStashedEditorState,
@@ -203,9 +203,9 @@ const {
 const { chatGateVerdict: gateVerdict } = useChatGate();
 const { queued } = useQueuedPrompts();
 const { compaction, pendingCompaction } = useCompactionStatus();
-const { thinking, planMode, planArmed, swarmMode, towerMode, goalMode } = storeToRefs(modeStore());
-const { togglePlanMode, toggleSwarmMode, toggleTowerMode, toggleGoalMode } = modeStore();
-const { setPermission } = permissionsStore();
+const { thinking } = storeToRefs(modeStore());
+const { planMode, planArmed, swarmMode, towerMode, goalMode, togglePlanMode, toggleSwarmMode, toggleTowerMode, toggleGoalMode } = useSessionModes();
+const { setPermission } = useSessionPermission();
 const { models, recentModelIds: recentIds, refreshAllProviders } = useModelProvider();
 const { selectModel, saveModelSelection, setSessionModel, setThinking } = useModelSwitching();
 const { skills, skillsLoaded } = useActiveSkills();

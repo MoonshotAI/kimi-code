@@ -71,7 +71,7 @@ import {
   useUiPlugins,
 } from './client/plugins';
 import { getKimiWebApi } from './api';
-import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useModelProvider, useActiveSkills, useQueuedPrompts, usePromptPipeline, useChatGate, useSideChat, useGoalActions, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, usePendingInteractions, useMainConversation, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection } from './client/composables';
+import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useModelProvider, useActiveSkills, useQueuedPrompts, usePromptPipeline, useChatGate, useSideChat, useGoalActions, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, usePendingInteractions, useMainConversation, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission } from './client/composables';
 import { runComposerMenuEdit } from './editor/runtime';
 import { startMentionTooltip } from './editor/transcript';
 import type { AttachmentEntry } from './editor/features/attachment';
@@ -183,10 +183,10 @@ const { retainSessionExecution, sessionExecutionState, awaitSessionExecutionStat
 const { watchTaskOutput, unwatchTaskOutput, taskOutputOf } = useKimiConnection();
 const { sessionLoading, mainView } = storeToRefs(sessionShellStore());
 const { running: agentRunningOf } = agentStatesStore();
-const { planMode, planArmed, swarmMode, goalMode, thinking, towerMode } = storeToRefs(modeStore());
+const { thinking } = storeToRefs(modeStore());
 const { queued } = useQueuedPrompts();
-const { togglePlanMode, toggleGoalMode, toggleSwarmMode, setSwarmMode, setTowerMode, toggleTowerMode } = modeStore();
-const { setPermission } = permissionsStore();
+const { planMode, planArmed, swarmMode, goalMode, towerMode, togglePlanMode, toggleGoalMode, toggleSwarmMode, setSwarmMode, setTowerMode, toggleTowerMode } = useSessionModes();
+const { setPermission } = useSessionPermission();
 const {
   createPromptEnvelope,
   startSessionAndSendPrompt,

@@ -4,10 +4,10 @@ import { countSwarmMembers, sessionPlansOf } from '../../core/client';
 import type { ActivationBadges, TodoView } from '../../core/client/types';
 import { agentStatesStore } from '../stores/agentStates';
 import { goalStore } from '../stores/goal';
-import { modeStore } from '../stores/mode';
 import { sessionsStore } from '../stores/sessions';
 import { useConversations } from './useConversations';
 import { useMainConversation } from './useMainConversation';
+import { useSessionModes } from './useSessionModes';
 import { useTaskViews } from './useTaskViews';
 
 const MAIN_AGENT_ID = 'main';
@@ -16,6 +16,7 @@ function createConversationViews() {
   const { mainConversations } = useConversations();
   const { activeMainConversation, mainConversationOf } = useMainConversation();
   const { swarms } = useTaskViews();
+  const { planMode } = useSessionModes();
 
   const goal = computed<AppGoal | null>(() => {
     const sid = sessionsStore().activeSessionId;
@@ -43,7 +44,7 @@ function createConversationViews() {
   const activationBadges = computed<ActivationBadges>(() => {
     const swarmCounts = countSwarmMembers(swarms.value);
     return {
-      plan: modeStore().planMode,
+      plan: planMode.value,
       goal: goal.value && goal.value.status !== 'complete'
         ? {
             status: goal.value.status,

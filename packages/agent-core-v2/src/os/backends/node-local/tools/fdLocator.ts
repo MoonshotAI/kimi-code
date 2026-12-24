@@ -8,9 +8,10 @@ import { dirname, isAbsolute, join } from 'pathe';
 import { kimiRegionProfile, type KimiRegion } from '#/features/serviceRegion/profile';
 import { resolveKimiRegion } from '#/features/serviceRegion/resolve';
 
-import { abortable } from '#/_base/utils/abort';
+import { abortable, throwIfAborted } from '#/_base/utils/abort';
 import { Error2 } from '#/_base/errors/errors';
 import { type Environment, LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
+import { installedProgram } from '#/environment/programPath';
 import { isRemoteEnvironment } from '#/environment/shareBinRg';
 import { OsFsErrors } from '#/os/interface/hostFsErrors';
 import {
@@ -106,12 +107,6 @@ function cachedFdPath(shareDir: string, environment?: Environment): string {
   return join(shareDir, 'bin', localFdBinaryName());
 }
 
-function throwIfAborted(signal: AbortSignal | undefined): void {
-  if (signal?.aborted === true) {
-    throw new DOMException('Aborted', 'AbortError');
-  }
-}
-
 export function getFdAssetName(
   plat: string = process.platform,
   architecture: string = process.arch,
@@ -190,10 +185,9 @@ async function probeVersion(probe: FdProbe, binary: string): Promise<boolean> {
 function systemCandidates(
   resolveSystemCandidate?: (name: string) => string | undefined,
 ): readonly string[] {
-  if (resolveSystemCandidate === undefined) return FD_CANDIDATES;
   const resolved: string[] = [];
   for (const name of FD_CANDIDATES) {
-    const candidate = resolveSystemCandidate(name);
+    const candidate = (resolveSystemCandidate ?? installedProgram)(name);
     if (candidate !== undefined) resolved.push(candidate);
   }
   return resolved;

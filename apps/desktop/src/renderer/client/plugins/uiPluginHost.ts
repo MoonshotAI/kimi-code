@@ -76,6 +76,7 @@ import {
   onPluginsShelfMutated,
   usePlugins,
 } from '../composables/plugins/usePlugins';
+import { useSessionModes } from '../composables/useSessionModes';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import { agentStatesStore } from '../stores/agentStates';
 import { approvalsStore } from '../stores/approvals';
@@ -6272,14 +6273,14 @@ const keptAlivePanelKeys: ComputedRef<readonly string[]> = computed(
   () => keepAliveHiddenPanelsLru.value,
 );
 
-const activePluginDevMode: ComputedRef<boolean> = computed(() => modeStore().pluginDevMode);
+const activePluginDevMode: ComputedRef<boolean> = computed(() => useSessionModes().pluginDevMode.value);
 
 function setActivePluginDevMode(on: boolean): void {
-  modeStore().setPluginDevMode(on);
+  useSessionModes().setPluginDevMode(on);
 }
 
 function toggleActivePluginDevMode(): void {
-  modeStore().togglePluginDevMode();
+  useSessionModes().togglePluginDevMode();
 }
 
 export function useUiPlugins(): {
