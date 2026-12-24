@@ -201,6 +201,8 @@ interface CompactionPrompt {
   cancelRequested: boolean;
 }
 
+const COMPACTED_CALL_ID_PREFIX = 'compacted:';
+
 export class AcpSession {
   private readonly klient: Klient;
   private readonly session: SessionHandle;
@@ -473,8 +475,9 @@ export class AcpSession {
 
   async replayHistory(cwd?: string): Promise<void> {
     let messages: readonly ContextMessage[];
+    let history: readonly ContextMessage[];
     try {
-      messages = (await this.agent.getContext()).history.map((message) => ({
+      history = (await this.agent.getContext()).history.map((message) => ({
         ...toCoreMessage(toLlmMessage(message)),
         id: message.id,
         providerMessageId: message.providerMessageId,
@@ -488,7 +491,7 @@ export class AcpSession {
         llmTiming: message.llmTiming,
         durationMs: message.durationMs,
       }));
-      messages = await this.withCompactedMessages(messages);
+      messages = await this.withCompactedMessages(history);
     } catch (error) {
       log.warn('acp: replayHistory could not read context memory', {
         sessionId: this.sessionId,
@@ -500,6 +503,7 @@ export class AcpSession {
       cwd,
       skillCommandMap: this.resolveCommands().skillCommandMap,
       images: await readUserImages(messages, this.resolveMediaStore?.(this.sessionId)),
+      callIdPrefix: messages === history ? undefined : COMPACTED_CALL_ID_PREFIX,
     });
     for (const update of updates) {
       try {

@@ -28,6 +28,7 @@ import { stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
 
 import { displayBlockToDiff } from './convert';
 import {
+  acpToolCallId,
   assistantDeltaToSessionUpdate,
   replayedToolTitle,
   thinkingDeltaToSessionUpdate,
@@ -40,6 +41,7 @@ export interface ReplayContext {
   readonly cwd?: string;
   readonly skillCommandMap?: ReadonlyMap<string, string>;
   readonly images?: ReadonlyMap<string, ReplayImage>;
+  readonly callIdPrefix?: string;
 }
 
 export interface ReplayImage {
@@ -48,7 +50,7 @@ export interface ReplayImage {
 }
 
 interface ReplayedCall {
-  readonly turnId: number;
+  readonly toolCallId: string;
   readonly display: ToolInputDisplay | undefined;
   readonly title: string | undefined;
 }
@@ -117,8 +119,9 @@ export function projectHistoryToSessionUpdates(
         for (const toolCall of message.toolCalls ?? []) {
           const args = parseToolCallArguments(toolCall.arguments);
           const display = message.toolCallDisplays?.[toolCall.id] ?? editDisplay(toolCall.name, args, context.cwd);
-          calls.set(toolCall.id, { turnId, display, title: replayedToolTitle(toolCall.name, args, context.cwd) });
-          out.push(syntheticToolCall(sessionId, turnId, toolCall, args, display, context.cwd));
+          const toolCallId = `${context.callIdPrefix ?? ''}${acpToolCallId(turnId, toolCall.id)}`;
+          calls.set(toolCall.id, { toolCallId, display, title: replayedToolTitle(toolCall.name, args, context.cwd) });
+          out.push(syntheticToolCall(sessionId, turnId, toolCallId, toolCall, args, display, context.cwd));
         }
         break;
       }
@@ -254,6 +257,7 @@ function editDisplay(name: string, args: unknown, cwd: string | undefined): Tool
 function syntheticToolCall(
   sessionId: string,
   turnId: number,
+  toolCallId: string,
   toolCall: ToolCall,
   args: unknown,
   display: ToolInputDisplay | undefined,
@@ -270,13 +274,13 @@ function syntheticToolCall(
   });
   if (notification.update.sessionUpdate !== 'tool_call') return notification;
   const locations = toolCallLocations(toolCall.name, args, display, cwd);
-  return { ...notification, update: { ...notification.update, locations } };
+  return { ...notification, update: { ...notification.update, toolCallId, locations } };
 }
 
 function toolMessageToUpdate(
   message: Extract<ContextMessage, { role: 'tool' }>,
   sessionId: string,
-  { turnId, display, title }: ReplayedCall,
+  { toolCallId, display, title }: ReplayedCall,
 ): SessionNotification {
   const isError = message.isError === true;
   const diff = isError ? undefined : displayBlockToDiff(display);
@@ -285,7 +289,7 @@ function toolMessageToUpdate(
     sessionId,
     update: {
       sessionUpdate: 'tool_call_update',
-      toolCallId: `${turnId}:${message.toolCallId}`,
+      toolCallId,
       ...(title === undefined ? {} : { title }),
       status: isError ? 'failed' : 'completed',
       content: diff === undefined ? content : [diff, ...content],

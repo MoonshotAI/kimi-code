@@ -2,12 +2,12 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { SessionNotification } from '@agentclientprotocol/sdk';
-import { httpError, read, say } from '@moonshot-ai/testkit/model';
+import { bash, httpError, read, say } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, useNetworkGuard, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, onTestFinished, test as base } from 'vitest';
 
 import { createTestClient } from './_helpers/acpClient';
-import { editorFixtures, type EditorFixtures } from './_helpers/editor';
+import { editorFixtures, type EditorFixtures, type SessionUpdate } from './_helpers/editor';
 
 useNetworkGuard();
 
@@ -52,6 +52,28 @@ test('replays the whole conversation of a compacted session', { timeout: 30_000 
     'user: Is it fast?',
     'agent: It is fast.',
   ]);
+});
+
+test('gives a new command its own card after a compacted session is loaded, even when the model reuses a call id', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor({ config: { defaultPermissionMode: 'yolo' } });
+  const session = await openSession();
+  model.script(bash('echo old one', { id: 'Bash_0' }), bash('echo old two', { id: 'Bash_1' }), say('Ran.'));
+  model.lane('compaction').script(say('Summary.'));
+  await session.prompt('Run both.');
+  await session.prompt('/compact');
+  await client.send('session/load', { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
+  const cardIds = (updates: readonly SessionUpdate[]): string[] =>
+    updates.flatMap((update) => (update.sessionUpdate === 'tool_call' ? [update.toolCallId] : []));
+  const seen = session.updates().length;
+  const replayed = new Set(cardIds(session.updates()));
+  model.script(bash('echo new one', { id: 'Bash_0' }), say('One.'), bash('echo new two', { id: 'Bash_1' }), say('Two.'));
+
+  await session.prompt('Run again.');
+  await session.prompt('And again.');
+
+  const fresh = cardIds(session.updates().slice(seen));
+  expect(fresh).toHaveLength(2);
+  expect(fresh.filter((id) => replayed.has(id))).toEqual([]);
 });
 
 test('replays the conversation once after a compaction that failed', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
