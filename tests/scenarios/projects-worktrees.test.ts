@@ -27,7 +27,7 @@ const test = base.extend<ScenarioFixtures>(scenarioFixtures());
 type Kap = KapHarness<RunningServer>;
 type EngineStage = 'create' | 'scripts' | 'reuse' | 'merge' | 'space';
 
-const BUILT_STAGES: ReadonlySet<EngineStage> = new Set<EngineStage>([]);
+const BUILT_STAGES: ReadonlySet<EngineStage> = new Set<EngineStage>(['create']);
 
 function missing(stage: EngineStage): boolean {
   return !BUILT_STAGES.has(stage);
