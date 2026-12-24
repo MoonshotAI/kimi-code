@@ -165,6 +165,10 @@ function holdHeight(): void {
   const list = root.value;
   if (!host || !list) return;
   list.style.minHeight = `${Math.max(host.model.total(), list.getBoundingClientRect().height)}px`;
+  // Lay the floor out now, before the patch removes a spacer or a row. Under a query
+  // container WebKit lays out between the removal and applying this style, the scroller
+  // sees the list that much shorter, and it pulls scrollTop down for good.
+  void list.offsetHeight;
 }
 
 function setView(next: View): void {
