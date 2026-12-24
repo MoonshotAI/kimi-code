@@ -268,7 +268,6 @@ onBeforeUnmount(() => {
     </div>
     <div v-else-if="store.items.length === 0" class="settings-group wtp-state">{{ t('worktreeManage.empty') }}</div>
     <p v-if="projects.length > 0" class="wtp-managed">
-      {{ t('projectWorktrees.global.total', { n: store.items.length, size: sizeText(store.totalSizeBytes ?? sizeOf(store.items)) }, store.items.length) }}
       {{ t('projectWorktrees.global.managed') }}
     </p>
 
@@ -481,9 +480,9 @@ onBeforeUnmount(() => {
 .wtp-project { padding: var(--space-2) 0 0; }
 .wtp-small { height: 28px; border-radius: var(--radius-md); font-size: var(--text-sm); }
 .wtp-project-rows { overflow: hidden; border-radius: var(--radius-xl); background: var(--color-well); }
-.wtp-project-rows > * + * { border-top: var(--p-hairline) solid var(--color-line); }
+.wtp-project-rows > :is(.project-worktree, .wtp-show-all):not(:first-child) { border-top: var(--p-hairline) solid var(--color-line); }
 .wtp-project-rows > .manage-row:first-child { border-top: 0; }
-.wtp-show-all { width: 100%; height: 38px; padding: 0 var(--space-4); border: 0; background: none; color: var(--color-text-muted); font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; }
+.wtp-show-all { width: 100%; height: 38px; padding: 0 var(--space-4); border-width: 0; background: none; color: var(--color-text-muted); font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; }
 .wtp-show-all:hover { color: var(--color-text); }
 .wtp-show-all:focus-visible { outline: none; box-shadow: inset var(--p-focus-ring); }
 </style>

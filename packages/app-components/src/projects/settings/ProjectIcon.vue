@@ -11,7 +11,7 @@ withDefaults(defineProps<{ icon?: string | null; color?: string | null; size?: n
 
 <template>
   <RoleIcon v-if="icon" :icon="icon" :color="color ?? 'grey'" :size="size" />
-  <span v-else class="folder" aria-hidden="true"><Icon name="folder" size="md" /></span>
+  <span v-else class="folder" aria-hidden="true"><Icon name="folder-closed" size="md" /></span>
 </template>
 
 <style scoped>

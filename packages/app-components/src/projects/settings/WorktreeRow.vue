@@ -56,6 +56,7 @@ const under = computed(() => {
 .worktree:last-child { border-radius: 0 0 var(--radius-xl) var(--radius-xl); }
 .under { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); line-height: 17px; color: var(--color-text-muted); }
 .under.is-branch { font-family: var(--font-mono); font-variant-ligatures: none; font-size: 11.5px; }
+.worktree :deep(.ui-icon-button svg) { width: 14px; height: 14px; }
 .no-menu { flex: none; width: var(--icon-button-sm); }
 @media (max-width: 640px) {
   .ps-size { display: none; }

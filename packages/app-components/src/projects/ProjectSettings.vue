@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, provide, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, Icon, IconButton, Spinner } from '@moonshot-ai/app-ui';
+import { Button, Dialog, Icon, IconButton, Spinner, hasOpenMenuSurface } from '@moonshot-ai/app-ui';
 import { projectsStore } from '@moonshot-ai/app-client/stores';
 import DeleteProjectDialog from './DeleteProjectDialog.vue';
 import ProjectSettingsGeneral from './settings/ProjectSettingsGeneral.vue';
@@ -44,9 +44,7 @@ const TABS: readonly { id: Tab; icon: string }[] = [
 ];
 
 const PAGES = {
-  general: ProjectSettingsGeneral,
   notifications: ProjectSettingsNotifications,
-  memory: ProjectSettingsMemory,
   worktrees: ProjectSettingsWorktrees,
   usage: ProjectSettingsUsage,
 } as const;
@@ -59,6 +57,7 @@ const active = ref<Tab>(props.tab);
 const loading = ref(false);
 const failed = ref(false);
 const deleting = ref(false);
+const dialog = ref<InstanceType<typeof Dialog> | null>(null);
 const body = ref<HTMLElement | null>(null);
 const page = ref<{ onEscape?: () => boolean } | null>(null);
 const back = ref<HTMLElement | null>(null);
@@ -105,17 +104,22 @@ function select(tab: Tab): void {
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
+  if (dialog.value?.isTop !== true || hasOpenMenuSurface()) return;
   event.preventDefault();
-  event.stopPropagation();
   if (page.value?.onEscape?.() !== true) emit('close');
 }
 
 watch(() => props.tab, select);
-onMounted(load);
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown);
+  void load();
+});
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 </script>
 
 <template>
   <Dialog
+    ref="dialog"
     :open="true"
     :aria-label="name ? `${t('projectSettings.title')}, ${name}` : t('projectSettings.title')"
     size="xl"
@@ -123,11 +127,11 @@ onMounted(load);
     panel-class="project-settings"
     :padded="false"
     hide-close
-    :close-on-esc="false"
+    forward-esc
     initial-focus=".tab.is-active"
     @close="emit('close')"
   >
-    <div class="frame" @keydown="onKeydown">
+    <div class="frame">
       <nav class="nav" :aria-label="t('projectSettings.title')">
         <h2>{{ t('projectSettings.title') }}</h2>
         <div class="who">
@@ -157,12 +161,9 @@ onMounted(load);
         </header>
         <p v-if="error" class="problem" role="alert">{{ errorText(error, t) }}</p>
         <div v-if="project" ref="body" class="body">
-          <component
-            :is="PAGES[active]"
-            ref="page"
-            @archived="emit('archived')"
-            @delete="deleting = true"
-          />
+          <ProjectSettingsGeneral v-if="active === 'general'" @archived="emit('archived')" @delete="deleting = true" />
+          <ProjectSettingsMemory v-else-if="active === 'memory'" ref="page" />
+          <component :is="PAGES[active]" v-else />
         </div>
         <div v-else class="state">
           <template v-if="failed">

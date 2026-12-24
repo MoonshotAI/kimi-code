@@ -193,7 +193,8 @@ export default {
     noConflicts: '没有冲突',
     conflicts: '有冲突',
     conflictsN: '{n} 个文件有冲突',
-    conflictText: '在 {branch} 中也有修改。线程会先在自己的工作树中解决，之后你就可以合并。',
+    conflictFilesText: '在 {branch} 中也有修改。线程会先在自己的工作树中解决，之后你就可以合并。',
+    conflictText: '同样的内容在 {branch} 中也有修改。线程会先在自己的工作树中解决，之后你就可以合并。',
     viewChanges: '查看改动',
     openThread: '打开线程',
     leave: '留在它的分支上',
@@ -257,7 +258,6 @@ export default {
     failed: '{n} 个线程未能删除。{detail}',
   },
   global: {
-    total: '{n} 个工作树占用 {size}。',
     managed: '属于项目的工作树在项目中管理。',
     manageInProject: '在项目中管理',
     fromDeleted: '来自已删除的项目',

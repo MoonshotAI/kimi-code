@@ -147,7 +147,7 @@ onMounted(prepare);
     </p>
     <template v-else>
       <p v-if="changed" class="ps-para changed" role="alert">{{ t('projectWorktrees.loss.changed') }}</p>
-      <div class="ps-group">
+      <div class="ps-group ps-gap">
         <div v-for="group in groups" :key="group.kind" :data-group="group.kind">
           <div class="head">
             <Checkbox
@@ -210,6 +210,7 @@ onMounted(prepare);
 <style scoped>
 .busy { display: flex; align-items: center; gap: var(--space-2); }
 .changed { color: var(--color-warning); }
+.head :deep(.ui-icon-button svg) { width: 14px; height: 14px; }
 .head { display: flex; align-items: center; gap: var(--space-3); min-height: 52px; padding: 10px var(--space-4); }
 .label { display: block; font-size: var(--text-sm); font-weight: var(--weight-option-label); line-height: 20px; }
 .ps-disclosure .ps-hint { display: block; }
