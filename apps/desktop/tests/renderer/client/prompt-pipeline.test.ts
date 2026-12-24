@@ -192,6 +192,21 @@ describe('sending while the session is busy', () => {
     expect(await sending).toBe('rejected');
   });
 
+  it('keeps what the queue shows of a message while the server has not answered', async () => {
+    const answer = Promise.withResolvers<never>();
+    const { activity, api, pipeline, prompt } = rig({ api: { submitPrompt: vi.fn(() => answer.promise) } });
+    activity.value = 'running';
+
+    const sending = pipeline.sendPrompt(prompt('next'), '/goal next');
+    await settle();
+
+    expect(sent(api)[0]?.metadata).toMatchObject({ edit_text: '/goal next' });
+    expect(bubbles()[0]?.metadata?.['kimiWeb.clientMetadata']).toEqual(sent(api)[0]?.metadata);
+    answer.reject(apiError(50001));
+    await sending;
+    expect(bubbles()).toEqual([]);
+  });
+
   it('shows the second of two messages sent at once as queued', async () => {
     const answers = [Promise.withResolvers<never>(), Promise.withResolvers<never>()];
     let call = 0;

@@ -679,6 +679,8 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         : undefined;
       const content = buildPromptContent(prompt, pluginReferences);
       if (content.length === 0) return 'rejected';
+      const promptMetadata = buildPromptMetadata(prompt);
+      const metadata = opts?.editText === undefined ? promptMetadata : { ...promptMetadata, edit_text: opts.editText };
 
       const expectQueued =
         opts?.throughWorktreeHold !== true &&
@@ -696,6 +698,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         'kimiWeb.queued': expectQueued ? true : undefined,
         ...markDelivery(delivery === 'steer'),
         ...(prompt.snapshot === undefined ? {} : { 'kimiWeb.composerSnapshot': prompt.snapshot }),
+        ...(metadata === undefined ? {} : { 'kimiWeb.clientMetadata': metadata }),
       }));
 
       if (!(await commitArmedPlanMode(sid))) return withdraw();
@@ -720,11 +723,10 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         });
       }
 
-      const metadata = buildPromptMetadata(prompt);
       const request = {
         promptId,
         content,
-        metadata: opts?.editText === undefined ? metadata : { ...metadata, edit_text: opts.editText },
+        metadata,
         skills: skills.length > 0 ? skills : undefined,
         delivery,
       };
