@@ -1,6 +1,7 @@
 import { computed, watch, type Ref } from 'vue';
-import type { AppProjectDetail, AppProjectThread, AppSession } from '@moonshot-ai/app-core/api';
+import type { AppMainFolderUser, AppProjectDetail, AppProjectThread, AppSession } from '@moonshot-ai/app-core/api';
 import { getStandaloneMainViewRoute } from '../client/sessionRoute';
+import { projectThreadCountsOf } from '../lib/projectThreads';
 import { projectsStore } from '../stores/projects';
 import { sessionShellStore } from '../stores/sessionShell';
 
@@ -38,6 +39,20 @@ export function useProject(activeSession: Ref<AppSession | undefined>) {
     return sid ? store.threadsLoadingBySession[sid] === true : false;
   });
 
+  const threadCounts = computed(() => projectThreadCountsOf(threads.value));
+
+  const waitingThreads = computed(() =>
+    threads.value.filter((thread) => thread.status === 'waiting_on_you'),
+  );
+
+  const mainFolderUsers = computed<readonly AppMainFolderUser[]>(() =>
+    sessionId.value === undefined ? [] : (store.mainFolderUsersBySession[sessionId.value] ?? []),
+  );
+
+  const loadError = computed(() =>
+    projectId.value === undefined ? undefined : store.loadErrorById[projectId.value],
+  );
+
   watch(
     projectId,
     (id) => {
@@ -63,5 +78,9 @@ export function useProject(activeSession: Ref<AppSession | undefined>) {
     projectLoading,
     threads,
     threadsLoading,
+    threadCounts,
+    waitingThreads,
+    mainFolderUsers,
+    loadError,
   };
 }
