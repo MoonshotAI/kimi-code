@@ -6,18 +6,12 @@ import { IconResolverKey } from '../../src/renderer/ui';
 
 const cancelTask = vi.fn();
 
-vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
-  const vue = await import('vue');
-  return {
-    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
-    modeStore: () => vue.reactive({ planMode: vue.ref(false), planArmed: vue.ref(false), togglePlanMode: vi.fn() }),
-  };
-});
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
   const vue = await import('vue');
   const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
+    useSessionModes: () => ({ planMode: vue.ref(false), planArmed: vue.ref(false), togglePlanMode: vi.fn() }),
     useConfirmDialog: () => ({ confirm: vi.fn(), isConfirmOpen: ref(false) }),
     useAppDialogs: () => ({ anyOverlayOpen: ref(false) }),
     useTaskActions: () => ({ ...actual.useTaskActions(), cancelTask }),
