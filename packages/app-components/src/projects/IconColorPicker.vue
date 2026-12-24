@@ -131,7 +131,7 @@ function iconTabStop(id: string, index: number): 0 | -1 {
   color: var(--color-bg);
 }
 .is-on .icp-swatch { box-shadow: 0 0 0 2px var(--color-surface-raised), 0 0 0 3.5px var(--color-text); }
-.icp-rule { height: 0; margin: var(--space-2) 0; border: 0; border-top: var(--p-hairline) solid var(--color-line); }
+.icp-rule { height: 0; margin: var(--space-1) 0; border: 0; border-top: var(--p-hairline) solid var(--color-line); }
 .icp-icons button:not(.is-on) { color: var(--color-text-muted); }
 .icp-icons button.is-on { background: var(--color-selected); box-shadow: inset 0 0 0 1.5px var(--color-text); }
 .icp-icons :deep(svg) { width: 18px; height: 18px; }

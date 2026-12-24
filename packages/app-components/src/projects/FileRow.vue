@@ -56,5 +56,5 @@ const pieces = computed(() => {
 .is-full .file-size { min-width: 56px; text-align: right; }
 .is-full .file-day { min-width: 48px; text-align: right; }
 .is-full:is(:hover, :focus-within, .is-active) .file-day { display: none; }
-.is-full .dt-acts { width: 48px; justify-content: flex-end; }
+.is-full .dt-acts { width: 53px; justify-content: flex-end; }
 </style>

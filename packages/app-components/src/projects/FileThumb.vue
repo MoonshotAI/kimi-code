@@ -170,7 +170,7 @@ const label = computed(() => extensionOf(props.item.name).toUpperCase() || t('pr
 .thumb-pdf i { display: block; height: 2px; margin-bottom: 4px; background: color-mix(in srgb, black 16%, white); }
 
 .thumb-folder {
-  --thumb-folder: color-mix(in srgb, var(--color-role-grey) 24%, var(--color-bg));
+  --thumb-folder: color-mix(in srgb, var(--color-role-grey) 28%, var(--color-bg));
   position: absolute;
   inset: 0;
   background: var(--color-well);
@@ -199,8 +199,8 @@ const label = computed(() => extensionOf(props.item.name).toUpperCase() || t('pr
 
 .is-mini .thumb-pdf > span { top: 4px; width: 26px; height: 40px; margin-left: -13px; padding: 4px 3px; }
 .is-mini .thumb-pdf b { display: none; }
-.thumb-mini-text { position: absolute; inset: 4px 6px; display: flex; flex-direction: column; gap: 3px; }
-.thumb-mini-text i { height: 2px; background: var(--color-line); }
-.thumb-mini-text i:first-child { width: 45%; background: var(--color-text-faint); }
+.thumb-mini-text { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 0 6px; background: white; }
+.thumb-mini-text i { height: 2px; background: color-mix(in srgb, black 16%, white); }
+.thumb-mini-text i:first-child { width: 45%; background: color-mix(in srgb, black 45%, white); }
 .thumb-mini-text i:last-child { width: 80%; }
 </style>
