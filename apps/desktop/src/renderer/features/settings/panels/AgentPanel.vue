@@ -265,47 +265,4 @@ defineExpose({ confirmDiscard, reset, scrollToRunningSendMode });
   .agent-highlight-row.is-highlighted { animation: none; }
 }
 
-.agent-secondary-model :deep(.sec) {
-  padding: 0;
-}
-.agent-secondary-model :deep(.sec-title) {
-  margin: 0 0 var(--space-2);
-  line-height: 20px;
-}
-.agent-secondary-model :deep(.settings-group) {
-  overflow: visible;
-  border-radius: 0;
-  background: transparent;
-}
-.agent-secondary-model :deep(.settings-group > .row) {
-  gap: var(--space-6);
-  min-height: 62px;
-  padding: var(--space-3) 0;
-}
-.agent-secondary-model :deep(.rlabel) {
-  gap: 0;
-  max-width: 560px;
-  font-size: var(--text-base);
-  font-weight: var(--weight-regular);
-  line-height: 20px;
-}
-.agent-secondary-model :deep(.sm-model-list-wrap) {
-  margin-inline: var(--space-4) 0;
-}
-.agent-secondary-model :deep(.sm-model-list) {
-  margin-inline: calc(-1 * var(--sm-list-indent)) 0;
-  padding-inline: var(--sm-list-indent) 0;
-}
-.agent-secondary-model :deep(.sm-model-list-wrap.is-scrollable-up)::before {
-  background: linear-gradient(var(--color-bg), transparent);
-}
-.agent-secondary-model :deep(.sm-model-list-wrap.is-scrollable-down)::after {
-  background: linear-gradient(transparent, var(--color-bg));
-}
-.agent-secondary-model :deep(.sm-rule-body) {
-  padding: 0 0 var(--space-4);
-}
-.agent-secondary-model :deep(.sm-rule-saved-wrap.is-clamped)::after {
-  background: linear-gradient(transparent, var(--color-bg));
-}
 </style>
