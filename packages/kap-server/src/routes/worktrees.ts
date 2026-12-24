@@ -205,7 +205,7 @@ export function registerWorktreeRoutes(
       querystring: listWorktreesQuerySchema,
       success: { data: listWorktreesResponseSchema },
       description:
-        'List the linked git worktrees of every registered workspace: the ones created for sessions (origin "product") and any other (origin "external"), each with the sessions working in it. size_bytes is computed in the background and omitted until known; refresh=sizes recomputes every size before answering',
+        'List the linked git worktrees of every registered workspace: the ones created for sessions (origin "product") and any other (origin "external"), each with the sessions working in it. project names the project whose thread owns the worktree; deleted is true when that project is gone. size_bytes is computed in the background and omitted until known; refresh=sizes recomputes every size before answering',
       tags: ['worktrees'],
     },
     async (req, reply) => {
@@ -235,7 +235,7 @@ export function registerWorktreeRoutes(
         [ErrorCode.VALIDATION_FAILED]: {},
       },
       description:
-        'Report what removing each worktree would lose: uncommitted files and commits that are on no remote, plus the sessions working in it. Paths that are not known worktrees fold into errors',
+        'Report what removing each worktree would lose: uncommitted files and commits that are on no remote, plus the sessions working in it. Paths that are not known worktrees, and worktrees that belong to an existing project, fold into errors',
       tags: ['worktrees'],
     },
     async (req, reply) => {
@@ -264,10 +264,11 @@ export function registerWorktreeRoutes(
       errors: {
         [ErrorCode.VALIDATION_FAILED]: {},
         [ErrorCode.WORKTREE_NOT_FOUND]: {},
+        [ErrorCode.PROJECT_WORKTREE_OWNED]: {},
         [ErrorCode.WORKTREE_REMOVE_FAILED]: { detailsSchema: worktreeRemoveFailedDetailsSchema },
       },
       description:
-        'Remove a worktree directory and its git registration, even with uncommitted changes, and optionally its local branch. Refused while a session that uses it is running or still setting it up; sessions that used it then report worktree.missing',
+        'Remove a worktree directory and its git registration, even with uncommitted changes, and optionally its local branch. Refused while a session that uses it is running or still setting it up; sessions that used it then report worktree.missing. A worktree that belongs to an existing project is refused; that project removes it',
       tags: ['worktrees'],
     },
     async (req, reply) => {

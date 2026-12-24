@@ -9,6 +9,7 @@ import {
   ISessionAdmission,
   ISessionIndex,
   IProjectService,
+  IProjectStoreService,
   ITelemetryService,
   IWorktreeService,
   getLiveSessionById,
@@ -32,6 +33,7 @@ import type {
 import type { Worktree, WorktreeSessionRef } from '../../protocol/worktree';
 import { runCommand } from './command';
 import { headBranch } from './gitRefs';
+import { ProjectWorktreeOwners } from './projectWorktreeOwners';
 import { publishSessionUpdated } from './sessionUpdates';
 import { forgetWorktreeFacts, storedSessionWorktree } from './sessionWorktreeState';
 import { WorktreeError } from './worktreeError';
@@ -182,6 +184,10 @@ export class WorktreeInventory {
     return [...found.values()];
   }
 
+  private owners(): Promise<ProjectWorktreeOwners> {
+    return ProjectWorktreeOwners.load(this.core.accessor.get(IProjectStoreService).projectsDir);
+  }
+
   private async find(path: string): Promise<KnownWorktree> {
     const key = await canonical(path);
     const found = (await this.known()).find((worktree) => worktree.key === key);
@@ -271,6 +277,10 @@ export class WorktreeInventory {
         if (!this.sizes.has(worktree.key)) void this.measure(worktree);
       }
     }
+    const owners = await this.owners();
+    const ownerByKey = new Map(
+      await Promise.all(present.map(async (worktree) => [worktree.key, await owners.projectOf(worktree)] as const)),
+    );
     const items: Worktree[] = present
       .map((worktree) => {
         const workspace =
@@ -286,6 +296,7 @@ export class WorktreeInventory {
           origin: worktree.origin,
           size_bytes: this.sizes.get(worktree.key),
           sessions: sessions.under(worktree.key),
+          project: ownerByKey.get(worktree.key),
         };
       })
       .toSorted((a, b) => a.path.localeCompare(b.path));
@@ -303,6 +314,7 @@ export class WorktreeInventory {
     const items: InspectWorktreesResponse['items'] = [];
     const errors: InspectWorktreesResponse['errors'] = {};
     const requested: { path: string; worktree: (typeof known)[number] }[] = [];
+    const owners = await this.owners();
     for (const path of new Set(paths)) {
       const key = await canonical(path);
       const worktree = known.find((candidate) => candidate.key === key);
@@ -314,6 +326,11 @@ export class WorktreeInventory {
               ? `${path} is not a known worktree`
               : `worktree directory ${path} does not exist`,
         };
+        continue;
+      }
+      const owner = await owners.liveOwnerOf(worktree);
+      if (owner !== undefined) {
+        errors[path] = { code: ErrorCode.PROJECT_WORKTREE_OWNED, msg: ownedMessage(path, owner.name) };
         continue;
       }
       requested.push({ path, worktree });
@@ -348,6 +365,7 @@ export class WorktreeInventory {
   async remove(path: string, deleteBranch: boolean, batchCount = 1): Promise<RemoveWorktreeResponse> {
     const startedAt = Date.now();
     const worktree = await this.find(path);
+    await this.refuseOwned(worktree);
     if (this.removing.has(worktree.key)) {
       throw removeFailed(path, 'session_busy', 'this worktree is already being removed');
     }
@@ -365,6 +383,7 @@ export class WorktreeInventory {
         if (sessions.some((session) => session.busy || sessionActive(this.core, session.id))) {
           throw removeFailed(path, 'session_busy', 'a session that uses this worktree is running');
         }
+        await this.refuseOwned(worktree);
         const removed = await this.discard(worktree, deleteBranch, sessionIds);
         this.trackRemoveFinished({
           trigger: 'manage_panel',
@@ -399,6 +418,12 @@ export class WorktreeInventory {
     } finally {
       this.removing.delete(worktree.key);
     }
+  }
+
+  private async refuseOwned(worktree: KnownWorktree): Promise<void> {
+    const owner = await (await this.owners()).liveOwnerOf(worktree);
+    if (owner === undefined) return;
+    throw new WorktreeError(ErrorCode.PROJECT_WORKTREE_OWNED, ownedMessage(worktree.path, owner.name));
   }
 
   private trackRemoveFinished(input: {
@@ -464,6 +489,7 @@ export class WorktreeInventory {
     if (worktree === undefined) return undefined;
     let others = (await this.sessionsByDirectory()).under(key).length;
     if (others === 0 && (await this.settingUp(key))) others = 1;
+    if (others === 0 && (await (await this.owners()).liveOwnerOf(worktree)) !== undefined) others = 1;
     if (others > 0) {
       this.trackRemoveFinished({
         trigger: 'delete_session',
@@ -545,6 +571,10 @@ export class WorktreeInventory {
     if (checkout === undefined || checkout.relativePath === '') return undefined;
     return canonical(checkout.checkoutRoot);
   }
+}
+
+function ownedMessage(path: string, project: string): string {
+  return `worktree ${path} belongs to the project "${project}"; manage it in that project's settings`;
 }
 
 function errorMessage(error: unknown): string {
