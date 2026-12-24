@@ -1591,7 +1591,7 @@ function turnParked(turn: ChatTurn): boolean {
 const EMPTY_FOLD: AssistantFold = { folded: [], visible: [] };
 function assistantFold(turn: ChatTurn): AssistantFold {
   if (turn.role !== 'assistant') return EMPTY_FOLD;
-  return splitAssistantFold(turn, { notifyUserEnabled: notifyUserEnabled.value, project: projectChat.scope.value });
+  return splitAssistantFold(turn, { notifyUserEnabled: notifyUserEnabled.value, project: projectChat.scope.value, keepOrderAfterLines: projectChat.side.value === 'chat' });
 }
 
 function assistantVisibleBlocks(turn: ChatTurn): AssistantRenderBlock[] {

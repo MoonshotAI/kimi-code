@@ -193,6 +193,7 @@ export function latestNotifyToolCallId(turns: readonly ChatTurn[]): string | und
 export interface AssistantRenderOptions {
   notifyUserEnabled?: boolean;
   project?: ProjectLineScope;
+  keepOrderAfterLines?: boolean;
 }
 
 export function assistantRenderBlocks(turn: ChatTurn, options?: AssistantRenderOptions): AssistantRenderBlock[] {
@@ -297,7 +298,7 @@ function splitFoldCache(key: string): WeakMap<ChatTurn, AssistantFold> {
 
 export function splitAssistantFold(turn: ChatTurn, options?: AssistantRenderOptions): AssistantFold {
   const enabled = options?.notifyUserEnabled !== false;
-  const cache = splitFoldCache(`${enabled ? 'on' : 'off'}:${options?.project === undefined ? '' : `project:${options.project.outputsDir ?? ''}`}`);
+  const cache = splitFoldCache(`${enabled ? 'on' : 'off'}:${options?.project === undefined ? '' : `project:${options.project.outputsDir ?? ''}`}:${options?.keepOrderAfterLines === true ? 'ordered' : ''}`);
   const cached = cache.get(turn);
   if (cached !== undefined) return cached;
   const split = computeAssistantFold(turn, { ...options, notifyUserEnabled: enabled });
@@ -309,6 +310,11 @@ function computeAssistantFold(turn: ChatTurn, options: AssistantRenderOptions): 
   const fold = foldBeforeFinalText(turn, options);
   const lines = fold.folded.filter((block) => block.kind === 'project');
   if (lines.length === 0) return fold;
+  if (options.keepOrderAfterLines === true) {
+    const first = fold.folded.indexOf(lines[0]!);
+    const folds = (block: AssistantRenderBlock, index: number): boolean => index < first || block.kind === 'thinking';
+    return { folded: fold.folded.filter(folds), visible: [...fold.folded.filter((block, index) => !folds(block, index)), ...fold.visible] };
+  }
   return { folded: fold.folded.filter((block) => block.kind !== 'project'), visible: [...lines, ...fold.visible] };
 }
 
