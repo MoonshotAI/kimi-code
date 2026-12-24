@@ -32,6 +32,7 @@ const props = withDefaults(
     stateTag?: 'open' | 'done';
     compactPinned?: boolean;
     showPinnedWorkspace?: boolean;
+    nested?: boolean;
   }>(),
   {
     approvalCount: 0,
@@ -40,6 +41,7 @@ const props = withDefaults(
     stateTag: undefined,
     compactPinned: false,
     showPinnedWorkspace: false,
+    nested: false,
   },
 );
 
@@ -531,7 +533,7 @@ function openPullRequest(): void {
       <Tooltip :text="compactWorkspaceTooltip">
         <div class="row-main">
           <span v-if="!isFlat || isProject" class="lead" :class="{ 'lead--project': isProject }">
-            <Icon v-if="isProject" class="lead-icon project-icon" name="folder-tree" size="sm" />
+            <Icon v-if="isProject && !nested" class="lead-icon project-icon" name="folder-tree" size="sm" />
             <Icon v-else-if="compactPinned" class="lead-icon" name="message" />
           </span>
 

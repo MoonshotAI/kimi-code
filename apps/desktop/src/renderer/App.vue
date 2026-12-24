@@ -51,7 +51,7 @@ import MobileAppShell from './components/mobile/MobileAppShell.vue';
 import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from '@moonshot-ai/app-components';
-import { getDeviceApi, useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from '@moonshot-ai/app-client/client';
+import { getDeviceApi, useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher, toast } from '@moonshot-ai/app-client/client';
 import { approvalsStore, sessionShellStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore } from '@moonshot-ai/app-client/stores';
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, OpenThreadLinkKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
@@ -1160,7 +1160,13 @@ const projectShell = useProjectShell({
   details: () => panelTabsRef.value?.projectDetails() ?? null,
   selectSession: (sessionId) => handleSelectSession({ sessionId, source: 'sidebar' }),
   leaveSession: handleCreateSession,
-  notifyError: (title, error) => client.notify({ severity: 'error', title, message: error instanceof Error ? error.message : undefined }),
+  notifyWarning: (title) => client.notify({ severity: 'warning', title }),
+  modelName: (id) => modelDisplayName(id, client.models.value) ?? id,
+  notifyError: (title, error, retry) => {
+    const message = error instanceof Error ? error.message : undefined;
+    if (retry === undefined) client.notify({ severity: 'error', title, message });
+    else toast({ variant: 'danger', title, message, actions: [{ label: t('projectDetails.retry'), onClick: ({ dismiss }) => { dismiss(); retry(); } }] });
+  },
   locale,
   t: (key, params) => (params === undefined ? t(key) : t(key, params)),
 });

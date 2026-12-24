@@ -80,6 +80,7 @@ export default {
   closeTab: '关闭标签页',
   pageUsedBy: '{name} 正在使用此页面',
   coordinator: '协调者',
+  helper: '助手智能体',
   pageYours: '此页面由你控制',
   expand: '展开面板',
   collapse: '恢复面板',

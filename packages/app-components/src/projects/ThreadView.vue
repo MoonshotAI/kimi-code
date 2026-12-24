@@ -14,7 +14,7 @@ import type { ChatTurn, OpenMediaRequest } from '@moonshot-ai/app-core/client/ty
 import { OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import type { PromptAttachment } from '@moonshot-ai/app-client/client';
-import { buildPromptContent } from '@moonshot-ai/app-client/lib';
+import { buildPromptContent, type SelectionActionPayload } from '@moonshot-ai/app-client/lib';
 import { useApprovalActions, useEscInterrupt, usePanelScroll } from '@moonshot-ai/app-client/composables';
 import { agentStatesStore, approvalsStore, projectsStore } from '@moonshot-ai/app-client/stores';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
@@ -134,6 +134,11 @@ provide(OpenThreadLinkKey, () => (target: string, messageId?: string) => {
 });
 
 const composerRef = ref<InstanceType<typeof Composer>>();
+
+function quote(payload: SelectionActionPayload): void {
+  composerRef.value?.insertQuote(payload.quote, payload.action === 'comment' ? payload.comment : undefined);
+}
+
 const chatRef = ref<InstanceType<typeof ChatPane>>();
 const panelScroll = usePanelScroll({
   identity: () => `${props.sessionId}:${threadId.value}`,
@@ -270,6 +275,7 @@ defineExpose({ focusComposer });
           :undoable="false"
           :cwd="thread.workspace?.path"
           @open-media="emit('openMedia', $event)"
+          @quote-action="quote"
           @load-older-messages="emit('loadOlder')"
           @reorder-queue="({ from, to }) => store.reorderQueuedThreadPrompt(sessionId, thread.id, from, to)"
         >

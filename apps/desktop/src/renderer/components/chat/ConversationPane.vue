@@ -45,7 +45,7 @@ import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachm
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '@moonshot-ai/app-client/client';
 import { track } from '../../lib/track';
-import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useMainTranscript, useWorkspaceTrust, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { isProjectChatRequest, useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useMainTranscript, useWorkspaceTrust, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { approvalsStore, sessionRuntimeStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import { useAppDialogs } from '@moonshot-ai/app-client/composables';
@@ -520,7 +520,7 @@ const sessionInfoAnimated = useSessionInfoMotion({
 
 const pendingQuestion = computed<UIQuestion | undefined>(() =>
   isProjectSession.value
-    ? questions.value.find((question) => question.agentId === undefined || question.agentId === 'main')
+    ? questions.value.find((question) => isProjectChatRequest(question.agentId))
     : questions.value[0],
 );
 
@@ -534,7 +534,7 @@ const pendingApproval = computed(() => {
   if (!isProjectSession.value) return approvals.value[0];
   const own = new Set(
     (approvalsStore().approvalsBySession[props.sessionId ?? ''] ?? [])
-      .filter((request) => request.agentId === undefined || request.agentId === 'main')
+      .filter((request) => isProjectChatRequest(request.agentId))
       .map((request) => request.approvalId),
   );
   return approvals.value.find((approval) => own.has(approval.approvalId));
