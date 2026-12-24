@@ -103,12 +103,6 @@ defineExpose({ startRename });
       :title="t('projects.sidebar.title')"
       :collapsed="collapsed === true"
       :toggle-label="t('projects.sidebar.title')"
-      label-class="side-section-label"
-      heading-class="side-section-heading"
-      title-class="side-section-title"
-      toggle-class="side-section-fold"
-      collapsed-toggle-class="side-section-fold--on"
-      actions-class="side-section-actions"
       @toggle="emit('update:collapsed', collapsed !== true)"
     >
       <template #actions>

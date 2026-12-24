@@ -37,10 +37,11 @@ const fakes = vi.hoisted(() => ({
 
 vi.mock('@moonshot-ai/app-client/stores', () => ({
   sessionViewsStore: () => fakes.views,
-  sessionsStore: () => fakes.sessions,
+  sessionsStore: () => Object.assign(fakes.sessions, { sessions: [] }),
   workspacesStore: () => fakes.workspaces,
   hostsStore: () => ({ displayState: () => 'local', unavailable: () => false, blocked: () => false }),
   cliSessionImportStore: () => fakes.cliImport,
+  projectsStore: () => ({ sidebarProjects: [], loadProjects: async () => [] }),
 }));
 
 vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {

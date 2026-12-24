@@ -489,6 +489,7 @@ watch(
       void client.ensureFlatSessions();
     }
     void client.ensureDoneSessions();
+    void projects.loadProjects({ background: true }).catch(() => undefined);
   },
   { immediate: true },
 );

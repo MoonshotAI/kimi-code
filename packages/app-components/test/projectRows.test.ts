@@ -5,7 +5,7 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import ProjectRows, { type SidebarProject } from '../src/sidebar/ProjectRows.vue';
 
 const mounted: Array<() => void> = [];
-afterEach(() => { while (mounted.length > 0) mounted.pop()!(); });
+afterEach(() => { while (mounted.length > 0) mounted.pop()!(); document.body.replaceChildren(); });
 
 const projects: SidebarProject[] = [
   { id: 'atlas', name: 'Atlas Reader', color: 'indigo', waiting: 3, archived: false, coordinatorSessionId: 's-atlas' },
