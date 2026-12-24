@@ -14669,6 +14669,7 @@ max_context_size = 262144
     await vi.waitFor(() => {
       expect(session.installPlugin).toHaveBeenCalledWith({
         source: resolve('/tmp/proj-a', './plugins/kimi-datasource'),
+        grantPermissions: true,
       });
     });
   });

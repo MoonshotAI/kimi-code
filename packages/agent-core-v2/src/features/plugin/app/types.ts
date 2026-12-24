@@ -50,6 +50,7 @@ export interface PluginInterface {
   readonly longDescription?: string;
   readonly developerName?: string;
   readonly websiteURL?: string;
+  readonly iconUrl?: string;
   readonly defaultLocale?: string;
   readonly locales?: string;
   readonly mcpOverrides?: Readonly<Record<string, PluginInterfaceOverride>>;
@@ -75,6 +76,7 @@ export interface PluginLocaleEntry extends PluginInterface {
 }
 
 export interface PluginManifest {
+  readonly id?: string;
   readonly name: string;
   readonly displayName?: string;
   readonly icon?: string;

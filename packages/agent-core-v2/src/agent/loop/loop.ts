@@ -145,6 +145,11 @@ export interface LoopSuspensionBarrier {
   settled(): Promise<void>;
 }
 
+export interface LoopSteerCheck {
+  applies(message: UserMessage): boolean;
+  allows(message: UserMessage): Promise<boolean>;
+}
+
 export interface LoopCancelTarget {
   readonly turnId?: number;
   readonly promptId?: string;
@@ -295,6 +300,8 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   canDispatchImmediately(): boolean;
 
   registerSuspensionBarrier(barrier: LoopSuspensionBarrier): IDisposable;
+
+  registerSteerCheck(check: LoopSteerCheck): IDisposable;
 
   cancel(target?: LoopCancelTarget, reason?: unknown, options?: LoopCancelOptions): boolean;
 

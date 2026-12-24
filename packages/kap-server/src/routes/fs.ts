@@ -1011,7 +1011,14 @@ export function sendMappedError(reply: Reply, req: { id: string }, err: unknown,
         reply.send(errEnvelope(ErrorCode.FS_GREP_TIMEOUT, err.message, requestId));
         return;
       case ErrorCodes.FS_GIT_UNAVAILABLE:
-        reply.send(errEnvelope(ErrorCode.FS_GIT_UNAVAILABLE, err.message, requestId));
+        reply.send(
+          errEnvelope(
+            ErrorCode.FS_GIT_UNAVAILABLE,
+            err.message,
+            requestId,
+            err.details?.['reason'] === undefined ? undefined : { reason: err.details['reason'] },
+          ),
+        );
         return;
       case ErrorCodes.FS_DIRECTORY_NOT_FOUND:
         reply.send(errEnvelope(ErrorCode.FS_DIRECTORY_NOT_FOUND, err.message, requestId));

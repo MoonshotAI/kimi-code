@@ -11,6 +11,7 @@ import {
   Tooltip,
 } from '../../ui';
 import {
+  beginForegroundPluginInstallFlow,
   canReinstallBrokenPlugin,
   isCapabilityRepairNeeded,
   pluginRowShowsInstall,
@@ -27,8 +28,14 @@ import {
   usePluginInstallFlow,
 } from '../../client/composables';
 import { openPluginDebugWindow, reloadPluginSandbox } from '../../client/plugins';
-import { copyTextToClipboard, hasDeclaredPluginUiPermissions } from '../../core/lib';
-import type { AppPluginTrustLevel } from '../../core/api';
+import {
+  copyTextToClipboard,
+  doesPluginHavePendingApproval,
+  doesPluginNeedInitialApproval,
+  hasDeclaredPluginUiPermissions,
+  isPluginLocalProcessUntrusted,
+} from '../../core/lib';
+import type { AppPluginSummary, AppPluginUiPermissions } from '../../core/api';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
 import EnableSwitch from './EnableSwitch.vue';
@@ -107,20 +114,28 @@ const showInlineReload = computed(() =>
   props.surface !== 'marketplace' &&
   (isLocalPathPlugin.value || props.row.installedPlugin?.locallyModified === true),
 );
-const installedTrustLevel = computed<AppPluginTrustLevel | undefined>(() =>
-  props.row.installedPlugin?.trustLevel ??
-  props.row.installedPlugin?.uiGovernance?.trustLevel ??
-  props.row.installedPlugin?.ui?.trustLevel,
-);
 const needsLocalProcessTrust = computed(() =>
-  !managed.value &&
-  installedTrustLevel.value === 'local-process' &&
-  props.row.installedPlugin?.uiGovernance?.localProcessTrusted !== true,
+  isPluginLocalProcessUntrusted(props.row.installedPlugin),
 );
 const hasPendingPermissions = computed(() =>
-  !managed.value &&
-  props.row.installedPlugin !== undefined &&
-  (props.row.installedPlugin.uiGovernance?.hasPendingPermissions === true || needsLocalProcessTrust.value),
+  !broken.value && doesPluginHavePendingApproval(props.row.installedPlugin),
+);
+const needsInitialApproval = computed(() =>
+  !broken.value && doesPluginNeedInitialApproval(props.row.installedPlugin),
+);
+const hideSwitchForInitialApproval = computed(() =>
+  needsInitialApproval.value && props.surface !== 'marketplace',
+);
+const showAuthorizeButton = computed(() =>
+  props.surface !== 'marketplace' &&
+  !broken.value &&
+  (needsInitialApproval.value ||
+    (hasPendingPermissions.value && props.row.installedPlugin?.enabled === true)),
+);
+const authorizeButtonLabel = computed(() =>
+  needsInitialApproval.value
+    ? t('settings.plugins.authorizeAndEnable')
+    : t('settings.plugins.authorizePermissions'),
 );
 const showInstall = computed(() =>
   !managed.value &&
@@ -239,30 +254,54 @@ const permissionDialogConfirmLabel = computed(() => {
     }
     return t('settings.plugins.permissionConfirmAction');
   }
+  if (permissionDialog.mode === 'enable') return t('settings.plugins.authorizeAndEnable');
   return t('settings.plugins.permissionApproveAction');
 });
+
+function resolvePendingPermissionsForDialog(
+  installed: AppPluginSummary,
+  initial: boolean,
+): AppPluginUiPermissions {
+  const gov = installed.uiGovernance;
+  if (gov !== undefined) {
+    if (hasDeclaredPluginUiPermissions(gov.pendingPermissions)) {
+      return gov.pendingPermissions;
+    }
+    return initial ? gov.declaredPermissions : {};
+  }
+  return installed.ui?.permissions ?? {};
+}
 
 function openApprovePendingDialog(): void {
   const installed = props.row.installedPlugin;
   if (installed === undefined) return;
-  openPermissionDialog('approve', {
-    permissions: installed.uiGovernance?.pendingPermissions ?? {},
-    ui: installed.ui,
+  const initial = needsInitialApproval.value;
+  openPermissionDialog(initial ? 'enable' : 'approve', {
+    permissions: resolvePendingPermissionsForDialog(installed, initial),
+    ui: initial ? installed.ui : undefined,
     trustLevel: needsLocalProcessTrust.value ? 'local-process' : 'sandbox',
   });
 }
 
 async function executeReinstall(id: string): Promise<void> {
-  const updated = await reinstallPlugin(id);
-  if (updated === undefined) return;
-  const updatedTrust = updated.trustLevel ?? updated.uiGovernance?.trustLevel ?? updated.ui?.trustLevel;
-  const needsTrust = updatedTrust === 'local-process' && updated.uiGovernance?.localProcessTrusted !== true;
-  if (updated.uiGovernance?.hasPendingPermissions === true || needsTrust) {
-    openPermissionDialog('approve', {
-      permissions: updated.uiGovernance?.pendingPermissions ?? {},
-      ui: updated.ui,
-      trustLevel: needsTrust ? 'local-process' : 'sandbox',
-    });
+  const releaseFlow =
+    typeof beginForegroundPluginInstallFlow === 'function'
+      ? beginForegroundPluginInstallFlow()
+      : () => {};
+  try {
+    const updated = await reinstallPlugin(id);
+    if (updated === undefined) return;
+    const needsTrust = isPluginLocalProcessUntrusted(updated);
+    if (doesPluginHavePendingApproval(updated)) {
+      const initial = doesPluginNeedInitialApproval(updated);
+      openPermissionDialog(initial ? 'enable' : 'approve', {
+        permissions: resolvePendingPermissionsForDialog(updated, initial),
+        ui: initial ? updated.ui : undefined,
+        trustLevel: needsTrust ? 'local-process' : 'sandbox',
+      });
+    }
+  } finally {
+    releaseFlow();
   }
 }
 
@@ -279,15 +318,21 @@ async function confirmPermissionDialog(payload?: { trustLocalProcess: boolean })
     return;
   }
   if (!id) return;
+  const governanceOpts =
+    permissionDialog.trustLevel === 'local-process'
+      ? { localProcessTrusted: trustLocal }
+      : undefined;
   if (permissionDialog.mode === 'approve') {
-    const updated = await approvePendingPermissions(id, trustLocal ? { localProcessTrusted: true } : undefined);
+    const updated = await approvePendingPermissions(id, governanceOpts);
     if (updated) closePermissionDialog();
     return;
   }
-  const updated = await approvePendingPermissions(id, { localProcessTrusted: trustLocal });
+  const updated = await approvePendingPermissions(id, governanceOpts);
   if (updated === undefined) return;
   closePermissionDialog();
-  await onToggle(true);
+  if (props.row.installedPlugin?.enabled !== true) {
+    await onToggle(true);
+  }
 }
 
 async function requestReload(): Promise<void> {
@@ -316,11 +361,13 @@ async function requestReinstall(): Promise<void> {
 }
 
 function onSwitchChange(enabled: boolean): void {
-  if (enabled && needsLocalProcessTrust.value) {
+  const installed = props.row.installedPlugin;
+  if (enabled && hasPendingPermissions.value && installed !== undefined) {
+    const initial = needsInitialApproval.value;
     openPermissionDialog('enable', {
-      permissions: props.row.installedPlugin?.uiGovernance?.pendingPermissions ?? {},
-      ui: props.row.installedPlugin?.ui,
-      trustLevel: 'local-process',
+      permissions: resolvePendingPermissionsForDialog(installed, initial),
+      ui: initial ? installed.ui : undefined,
+      trustLevel: needsLocalProcessTrust.value ? 'local-process' : 'sandbox',
     });
     return;
   }
@@ -418,18 +465,6 @@ async function removePlugin(): Promise<void> {
     </Button>
     <template v-else>
       <template v-if="row.installedPlugin">
-        <span v-if="hasPendingPermissions && surface !== 'marketplace'" class="plugin-actions__item plugin-actions__slot">
-          <Button
-            size="xs"
-            variant="secondary"
-            class="plugin-actions__authorize"
-            :disabled="rowBusy"
-            data-testid="plugin-row-authorize-btn"
-            @click="openApprovePendingDialog"
-          >
-            {{ t('settings.plugins.authorizePermissions') }}
-          </Button>
-        </span>
         <span
           v-if="showInlineReload"
           :class="surface === 'detail' ? 'plugin-actions__item plugin-actions__slot' : 'ext-reveal'"
@@ -460,7 +495,7 @@ async function removePlugin(): Promise<void> {
       </template>
       <span
         v-if="showMoreActions"
-        :class="surface === 'detail' ? undefined : 'ext-reveal'"
+        :class="surface === 'detail' ? 'plugin-actions__item' : 'ext-reveal'"
       >
         <IconButton
           size="sm"
@@ -509,7 +544,20 @@ async function removePlugin(): Promise<void> {
             </span>
           </Tooltip>
         </span>
+        <span v-if="showAuthorizeButton" class="plugin-actions__item plugin-actions__slot">
+          <Button
+            size="xs"
+            variant="secondary"
+            class="plugin-actions__authorize"
+            :disabled="rowBusy"
+            data-testid="plugin-row-authorize-btn"
+            @click="openApprovePendingDialog"
+          >
+            {{ authorizeButtonLabel }}
+          </Button>
+        </span>
         <span
+          v-if="!hideSwitchForInitialApproval"
           :class="surface === 'marketplace'
             ? ['ext-reveal', { 'ext-reveal--gap-start': showMoreActions || hasTrailingControls }]
             : 'plugin-actions__item plugin-actions__switch'"

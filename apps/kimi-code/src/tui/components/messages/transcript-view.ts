@@ -1,9 +1,26 @@
-import { ScrollView, VStack, type Component, type TuiMouseEvent } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, type DomComponent, setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
+import {
+  getKeybindings,
+  ScrollView,
+  VStack,
+  type Component,
+  type TuiDomScreen,
+  type TuiMouseEvent,
+} from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  Dialog,
+  DOM_ELEMENT,
+  type DomComponent,
+  type Element,
+  Popover,
+  setLegacyUserSelect,
+} from '@moonshot-ai/pi-tui/dom';
 
 import { UserSelectGutter } from '#/tui/components/chrome/gutter-container';
+import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
 import { StickyUserMessageComponent } from '#/tui/components/messages/sticky-user-message';
 import { TranscriptContainer } from '#/tui/components/messages/transcript-container';
+import { UserMessageComponent } from '#/tui/components/messages/user-message';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { StickyUserMessageIndex } from '#/tui/utils/sticky-user-message';
 
@@ -102,6 +119,46 @@ export class TranscriptView extends VStack {
     return this.pill.setJudgment(judgment);
   }
 
+  listenForMessageJumps(ui: TuiDomScreen): () => void {
+    const listening = new AbortController();
+    ui.document.root.addEventListener(
+      'keydown',
+      (event) => {
+        const direction = jumpDirection(event.sequence);
+        if (direction === undefined || !this.scrollView.canScroll || inDialogOrPopover(event.target)) return;
+        if (ui.getFocusedComponent()?.capturesViewportInput === true) return;
+        event.preventDefault();
+        event.stopPropagation();
+        this.scrollToMessage(direction);
+      },
+      { capture: true, signal: listening.signal },
+    );
+    return () => {
+      listening.abort();
+    };
+  }
+
+  private scrollToMessage(direction: -1 | 1): void {
+    const content = this.contentBox;
+    const children = this.transcript.getElementLayout()?.children;
+    if (content === undefined || children === undefined) return;
+    const viewportTop = content.getBoundingClientRect().y + this.scrollView.scrollTop;
+    let above: Element | undefined;
+    let below: Element | undefined;
+    for (const child of children.toReversed()) {
+      if (!isMessage(child)) continue;
+      const message = child[DOM_ELEMENT]();
+      const { y, height } = message.getBoundingClientRect();
+      if (height === 0) continue;
+      if (y < viewportTop) {
+        above = message;
+        break;
+      }
+      if (y > viewportTop) below = message;
+    }
+    (direction < 0 ? above : below)?.scrollIntoView({ block: 'start' });
+  }
+
   private contentElement(): Box {
     const transcript = this.transcript[DOM_ELEMENT]();
     let box = this.contentBox;
@@ -113,4 +170,22 @@ export class TranscriptView extends VStack {
     if (transcript.parent !== box) box.append(transcript);
     return box;
   }
+}
+
+function jumpDirection(sequence: string): -1 | 1 | undefined {
+  const keybindings = getKeybindings();
+  if (keybindings.matches(sequence, 'tui.altScreen.previousPrompt')) return -1;
+  if (keybindings.matches(sequence, 'tui.altScreen.nextPrompt')) return 1;
+  return undefined;
+}
+
+function isMessage(component: Component): component is UserMessageComponent | AssistantMessageComponent {
+  return component instanceof UserMessageComponent || component instanceof AssistantMessageComponent;
+}
+
+function inDialogOrPopover(element: Element): boolean {
+  for (let node: Element | null = element; node !== null; node = node.parent) {
+    if (node instanceof Dialog || node instanceof Popover) return true;
+  }
+  return false;
 }

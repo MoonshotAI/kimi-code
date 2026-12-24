@@ -16,17 +16,21 @@ import {
   IHostFileSystem,
   ISessionManager,
   IAppendLogStore,
+  IConfigService,
   IEventBus,
   IFlagService,
   ISessionIndexMirror,
   SyncDescriptor,
   logSeed,
   MAIN_AGENT_ID,
+  MODEL_CATALOG_SECTION,
   planKey,
+  refreshesModelCatalogOnStart,
   resolveConfigPath,
   resolveKimiHome,
   resolveLoggingConfig,
   type ClientKind,
+  type ModelCatalogConfig,
   type Scope,
   type ScopeSeed,
   ISessionMediaStore,
@@ -37,6 +41,7 @@ import { createKlient } from '@moonshot-ai/klient/memory';
 import { acpClientFromContext } from './acp-client';
 import { AcpConnection, AcpHostFileSystem, IAcpConnection } from './acp-fs';
 import { AcpEnvironmentOverlay } from './acp-terminal';
+import { log } from './log';
 import { DEFAULT_MODE_ID } from './modes';
 import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
@@ -145,6 +150,7 @@ export async function runAcpServerWithStream(
     },
   });
   resolveServer(server);
+  void refreshModelCatalog(core, klient);
 
   let closePromise: Promise<void> | undefined;
   const close = async (): Promise<void> => {
@@ -174,6 +180,20 @@ export async function runAcpServerWithStream(
   });
 
   return { core, klient, conn, close };
+}
+
+async function refreshModelCatalog(core: Scope, klient: Klient): Promise<void> {
+  try {
+    const config = core.accessor.get(IConfigService);
+    await config.ready;
+    if (!refreshesModelCatalogOnStart(process.env, config.get<ModelCatalogConfig | undefined>(MODEL_CATALOG_SECTION))) return;
+    const { failed } = await klient.global.kosong.refreshProviders({ scope: 'all' });
+    if (failed.length > 0) log.warn('acp: model catalog refresh completed with failures', { failed });
+  } catch (error) {
+    log.warn('acp: model catalog refresh failed', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 export async function runAcpServer(opts: RunAcpServerOptions = {}): Promise<void> {

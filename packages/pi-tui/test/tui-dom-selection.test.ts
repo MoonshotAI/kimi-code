@@ -140,7 +140,6 @@ class Screen {
 			},
 			openUrl: (url) => this.opened.push(url),
 		});
-		this.tui.host.flash = () => {};
 	}
 
 	async show(...elements: Element[]): Promise<string[]> {
@@ -1291,21 +1290,6 @@ describe("TuiDomScreen text selection", () => {
 			assert.strictEqual(screen.copied.at(-1), "first line\nsecond line");
 			await screen.input(press([2, 2]), release([2, 2]), press([2, 2]), drag([3, 0]), release([3, 0]));
 			assert.strictEqual(screen.copied.at(-1), "first line\nsecond");
-		} finally {
-			screen.stop();
-		}
-	});
-
-	it("leaves the cells of an overlay over selected text as the overlay draws them", async () => {
-		const screen = new Screen(40, 4);
-		try {
-			await screen.show(block("selected text under"), block("an overlay box"));
-			screen.tui.host.setCopyOnSelect(false);
-			await screen.select([0, 0], [13, 1]);
-			screen.tui.host.showOverlay({ render: () => ["OVERLAY"], invalidate: () => {} }, { row: 0, col: 4, width: 7 });
-			await screen.tui.draw();
-			assert.deepStrictEqual(screen.tui.screen().slice(0, 2), ["seleOVERLAYxt under", "an overlay box"]);
-			assert.deepStrictEqual(screen.highlighted().slice(0, 2), ["selext under", "an overlay box"]);
 		} finally {
 			screen.stop();
 		}

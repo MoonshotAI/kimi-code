@@ -333,6 +333,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     canDispatchImmediately: () => !hasPending() && active === undefined,
     moveQueued: () => false,
     registerSuspensionBarrier: () => toDisposable(() => {}),
+    registerSteerCheck: () => toDisposable(() => {}),
     acquireGate: () => ({ dispose: () => {} }),
     hasPersistedState: false,
     baselineTools: () => [],

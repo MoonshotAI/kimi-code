@@ -839,8 +839,10 @@ async function installPluginFromSource(
 ): Promise<void> {
   const session = await resolvePluginApi(host);
   const beforeList = await session.listPlugins();
+  const resolvedSource = resolvePluginInstallSource(source, host.state.appState.workDir);
   const summary = await session.installPlugin({
-    source: resolvePluginInstallSource(source, host.state.appState.workDir),
+    source: resolvedSource,
+    ...(isRemoteOrGitPluginSource(resolvedSource) ? {} : { grantPermissions: true }),
   });
   showPluginInstallResult(host, beforeList, summary);
 }
