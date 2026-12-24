@@ -3898,6 +3898,26 @@ POST /api/v1/projects/{project_id}/sessions:attach response 200<code=40931>: sha
 POST /api/v1/projects/{project_id}/sessions:attach response 200<code=40932>: shape e9b3b59d
 POST /api/v1/projects/{project_id}/sessions:attach response 200<code=40948>: shape 58732f86
 POST /api/v1/projects/{project_id}/sessions:attach: operation
+POST /api/v1/projects/{project_id}/worktrees:forget param path:project_id: string minLength=1
+POST /api/v1/projects/{project_id}/worktrees:forget request.worktree_ids: array minItems=1 maxItems=256
+POST /api/v1/projects/{project_id}/worktrees:forget request.worktree_ids[]: string minLength=1
+POST /api/v1/projects/{project_id}/worktrees:forget request: object
+POST /api/v1/projects/{project_id}/worktrees:forget response 200: oneOf
+POST /api/v1/projects/{project_id}/worktrees:forget response 200<code=0>.code: enum 0
+POST /api/v1/projects/{project_id}/worktrees:forget response 200<code=0>.data.results: array
+POST /api/v1/projects/{project_id}/worktrees:forget response 200<code=0>.data.results[].error: string optional
+POST /api/v1/projects/{project_id}/worktrees:forget response 200<code=0>.data.results[].forgotten: boolean
+POST /api/v1/projects/{project_id}/worktrees:forget response 200<code=0>.data.results[].path: string minLength=1 optional
+POST /api/v1/projects/{project_id}/worktrees:forget response 200<code=0>.data.results[].worktree_id: string minLength=1
+POST /api/v1/projects/{project_id}/worktrees:forget response 200<code=0>.data.results[]: object closed
+POST /api/v1/projects/{project_id}/worktrees:forget response 200<code=0>.data: object closed
+POST /api/v1/projects/{project_id}/worktrees:forget response 200<code=0>.details: any optional
+POST /api/v1/projects/{project_id}/worktrees:forget response 200<code=0>.msg: string
+POST /api/v1/projects/{project_id}/worktrees:forget response 200<code=0>.request_id: string
+POST /api/v1/projects/{project_id}/worktrees:forget response 200<code=0>: object closed
+POST /api/v1/projects/{project_id}/worktrees:forget response 200<code=40001>: shape a642160a
+POST /api/v1/projects/{project_id}/worktrees:forget response 200<code=40424>: shape e27efb54
+POST /api/v1/projects/{project_id}/worktrees:forget: operation
 POST /api/v1/projects/{project_id}/worktrees:init_repo param path:project_id: string minLength=1
 POST /api/v1/projects/{project_id}/worktrees:init_repo request: object
 POST /api/v1/projects/{project_id}/worktrees:init_repo response 200: oneOf
@@ -4964,7 +4984,7 @@ POST /api/v1/sessions/{session_id}/{tail} request<#9>.agent_id: string minLength
 POST /api/v1/sessions/{session_id}/{tail} request<#9>.path: string minLength=1
 POST /api/v1/sessions/{session_id}/{tail} request<#9>.root: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/{tail} request<#9>: object
-POST /api/v1/sessions/{session_id}/{tail} response 200: oneOf
+POST /api/v1/sessions/{session_id}/{tail} response 200: anyOf
 POST /api/v1/sessions/{session_id}/{tail} response 200<#0>.code: integer minimum=-9007199254740991 maximum=9007199254740991
 POST /api/v1/sessions/{session_id}/{tail} response 200<#0>.data.children_by_path: object optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#0>.data.children_by_path{*}: array optional
