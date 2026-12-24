@@ -16,14 +16,17 @@ import type { KimiProjectMeta, ProjectThreadRecord, ProjectWorktreeSettings } fr
 import {
   IProjectWorktreeService,
   type AcquireWorktreeInput,
+  type ProjectScriptKind,
   type ProjectWorktreeRecord,
 } from '#/features/project/projectWorktrees';
+import { ISessionMessagingService, type SendProjectMessageInput } from '#/features/project/sessionMessaging';
 import { ISessionThreadsService } from '#/features/project/sessionThreads';
 import { ProjectWorktreeService } from '#/features/project/worktree/projectWorktreeService';
 import { IWorktreeService } from '#/features/worktree/app/worktree';
 import { WorktreeService } from '#/features/worktree/app/worktreeService';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
+import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
 import { createTestRepo, localEnvironments, type TestRepo } from './gitRepo';
@@ -37,6 +40,10 @@ export class ServiceHarness {
   readonly env: TestRepo = createTestRepo();
   readonly warnings: string[] = [];
   readonly openSessions = new Set<string>();
+  readonly announced: string[] = [];
+  readonly sent: SendProjectMessageInput[] = [];
+  readonly workingThreads = new Set<string>();
+  scriptAuthors: Awaited<ReturnType<IProjectStoreService['scriptChangedBy']>> = {};
   threads: ProjectThreadRecord[] = [];
   mainPath = this.env.repo;
   service!: ProjectWorktreeService;
@@ -85,7 +92,19 @@ export class ServiceHarness {
                   list: async () => this.threads,
                   get: async (threadId: string) => this.threads.find((thread) => thread.id === threadId),
                 }
-              : undefined,
+              : id === ISessionMessagingService
+                ? { sendMessage: async (message: SendProjectMessageInput) => void this.sent.push(message) }
+                : id === IAgentLifecycleService
+                  ? {
+                      handleOf: (threadId: string) => ({
+                        accessor: {
+                          get: () => ({
+                            snapshot: () => ({ activeTurnId: this.workingThreads.has(threadId) ? 1 : undefined }),
+                          }),
+                        },
+                      }),
+                    }
+                  : undefined,
       },
     };
     const ix = createServices(this.disposables, {
@@ -104,6 +123,11 @@ export class ServiceHarness {
         reg.definePartialInstance(IProjectStoreService, {
           get: async (projectId: string) => (projectId === PROJECT_ID ? this.meta() : undefined),
           list: async () => [this.meta()],
+          notifyChange: (_projectId: string, areas) => void this.announced.push(...areas),
+          scriptChangedBy: async () => this.scriptAuthors,
+          recordScriptChange: async (_projectId: string, kind) => {
+            this.scriptAuthors = { ...this.scriptAuthors, [kind]: undefined };
+          },
         });
         reg.definePartialInstance(ISessionManager, {
           get: (id: string) => (id === SESSION_ID ? (session as never) : undefined),
@@ -138,6 +162,11 @@ export class ServiceHarness {
     return this.service.release(threadId, { reason: 'done', sessionId: SESSION_ID }) as Promise<ProjectWorktreeRecord>;
   }
 
+  async approve(kind: ProjectScriptKind, content: string): Promise<void> {
+    const { sha256 } = await this.service.writeScript(PROJECT_ID, kind, content);
+    await this.service.approveScript(PROJECT_ID, kind, sha256!);
+  }
+
   async record(worktreeId: string): Promise<ProjectWorktreeRecord> {
     const record = (await this.service.list(PROJECT_ID)).find((candidate) => candidate.id === worktreeId);
     if (record === undefined) throw new Error(`no record ${worktreeId}`);
@@ -157,7 +186,8 @@ export class ServiceHarness {
     return join(this.env.home, 'projects', PROJECT_ID, 'worktrees.json');
   }
 
-  dispose(): void {
+  async dispose(): Promise<void> {
+    await this.service.whenIdle();
     this.disposables.dispose();
     this.env.dispose();
   }

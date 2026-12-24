@@ -2,4 +2,4 @@
 "@moonshot-ai/agent-core-v2": minor
 ---
 
-Give project threads worktrees of their own, and refuse to remove a project's worktree from anywhere but that project.
+Give project threads worktrees of their own, with reviewed setup and cleanup scripts, reuse of finished worktrees, merging back and a plan to free disk space, and refuse to remove a project's worktree from anywhere but that project.

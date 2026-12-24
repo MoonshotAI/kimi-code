@@ -554,6 +554,22 @@ describe('thread worktrees', () => {
       expect(h.storedRecords()).toEqual([]);
     });
 
+    it('finishes a removal that had already deleted the ignore rules', async () => {
+      const { path } = await h.worktree('t1');
+      write(path, 'node_modules/x/index.js', 'x\n');
+      await h.finish('t1');
+      h.editRecords((record) => ({
+        ...record,
+        state: 'removing',
+        operation: { ...DEAD_PROCESS, kind: 'remove', removal: { allow: 'nothing', files: [] } },
+      }));
+      rmSync(join(path, '.git'));
+      rmSync(join(path, '.gitignore'));
+      await h.service.recover(PROJECT_ID);
+      expect(existsSync(path)).toBe(false);
+      expect(h.storedRecords()).toEqual([]);
+    });
+
     it('stops a removal when a file is there that nobody agreed to lose', async () => {
       const { path, worktreeId } = await h.worktree('t1');
       await h.finish('t1');
