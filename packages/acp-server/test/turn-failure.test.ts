@@ -539,6 +539,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       hostCommands: [],
       agentStartedTurnIds: new Set<number>(),
       pendingPromptAborts: new Set(),
+      compactionPrompts: new Set(),
       terminalsAwaitingCall: [],
       conn: { sessionUpdate: async () => {} },
       imageLimits: { maxEdgePx: () => MAX_IMAGE_EDGE_PX },

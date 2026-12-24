@@ -170,6 +170,11 @@ interface TurnDriver {
   early: EarlyDispatch[];
 }
 
+interface CompactionPrompt {
+  promptId: string;
+  cancelRequested: boolean;
+}
+
 export class AcpSession {
   private readonly klient: Klient;
   private readonly session: SessionHandle;
@@ -185,6 +190,7 @@ export class AcpSession {
   private skills: readonly SkillSummary[] = [];
   private driver: TurnDriver | undefined;
   private readonly agentStartedTurnIds = new Set<number>();
+  private readonly compactionPrompts = new Set<CompactionPrompt>();
   private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
   private readonly subscriptions: IDisposable[] = [];
   private readonly streamAttempts = new Map<string, number>();
@@ -540,7 +546,9 @@ export class AcpSession {
       const commands = this.resolveCommands();
       const intent = detectSlashIntent(text, commands.skillCommandMap);
       if (intent.kind === 'builtin') {
-        return this.driveBuiltinCommand(intent.name, intent.args, commands.commands);
+        return intent.name === 'compact'
+          ? this.driveCompaction(intent.args)
+          : this.driveBuiltinCommand(intent.name, commands.commands);
       }
       if (intent.kind === 'skill') {
         const attached = await this.preparePromptContent(blocks.slice(1).filter((block) => !isBlankText(block)));
@@ -647,8 +655,7 @@ export class AcpSession {
   }
 
   private async driveBuiltinCommand(
-    name: AcpBuiltinSlashCommandName,
-    args: string,
+    name: Exclude<AcpBuiltinSlashCommandName, 'compact'>,
     availableCommands: readonly AvailableCommand[],
   ): Promise<PromptResponse> {
     let text: string;
@@ -665,7 +672,6 @@ export class AcpSession {
           modeId: this.currentModeId,
           availableCommands,
         },
-        args,
       );
     } catch (error) {
       log.warn('acp: builtin slash command failed', {
@@ -673,7 +679,7 @@ export class AcpSession {
         command: name,
         error: error instanceof Error ? error.message : String(error),
       });
-      text = `/${name} failed: ${error instanceof Error ? error.message : String(error)}`;
+      text = builtinCommandFailure(name, error);
     }
     await this.conn.sessionUpdate({
       sessionId: this.sessionId,
@@ -683,6 +689,41 @@ export class AcpSession {
       },
     });
     return { stopReason: 'end_turn' };
+  }
+
+  private async driveCompaction(instruction: string): Promise<PromptResponse> {
+    const compaction: CompactionPrompt = { promptId: randomUUID(), cancelRequested: false };
+    this.compactionPrompts.add(compaction);
+    try {
+      const accepted = await this.agent.compact({
+        promptId: compaction.promptId,
+        ...(instruction === '' ? {} : { instruction }),
+      });
+      compaction.promptId = accepted.promptId;
+      if (accepted.acceptedAs === 'queue') {
+        this.emitLocalChunk('Context compaction scheduled — it will run right after the current turn finishes.');
+      }
+      await this.agent.compactionSettled();
+    } catch (error) {
+      log.warn('acp: builtin slash command failed', {
+        sessionId: this.sessionId,
+        command: 'compact',
+        error: error instanceof Error ? error.message : String(error),
+      });
+      if (!compaction.cancelRequested) this.emitLocalChunk(builtinCommandFailure('compact', error));
+    } finally {
+      this.compactionPrompts.delete(compaction);
+    }
+    return { stopReason: compaction.cancelRequested ? 'cancelled' : 'end_turn' };
+  }
+
+  private cancelCompaction(compaction: CompactionPrompt): void {
+    void this.agent.cancel({ promptId: compaction.promptId }).catch((error: unknown) => {
+      log.info('acp: compaction to cancel is not running', {
+        sessionId: this.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
   }
 
   private skillCommandMap(): ReadonlyMap<string, string> {
@@ -1069,7 +1110,6 @@ export class AcpSession {
   }
 
   private onCompactionStarted(event: AgentEventPayloads['compaction.started']): void {
-    if (event.trigger !== 'auto') return;
     this.emitLocalChunk(
       event.instruction === undefined
         ? 'Compacting conversation context…'
@@ -1198,6 +1238,18 @@ export class AcpSession {
   cancel(): void {
     for (const pending of this.pendingPromptAborts) {
       pending.aborted = true;
+    }
+    for (const compaction of this.compactionPrompts) {
+      compaction.cancelRequested = true;
+      this.cancelCompaction(compaction);
+    }
+    if (this.compactionPrompts.size > 0 && this.agentStartedTurnIds.size === 0) {
+      void this.agent.cancelCompaction().catch((error: unknown) => {
+        log.warn('acp: cancel of the running compaction failed', {
+          sessionId: this.sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
     }
     const driver = this.driver;
     if (driver === undefined || driver.settled) return;
@@ -1340,6 +1392,10 @@ export class AcpSession {
       });
     }
   }
+}
+
+function builtinCommandFailure(name: AcpBuiltinSlashCommandName, error: unknown): string {
+  return `/${name} failed: ${error instanceof Error ? error.message : String(error)}`;
 }
 
 function coreEventPromptIds(event: {
