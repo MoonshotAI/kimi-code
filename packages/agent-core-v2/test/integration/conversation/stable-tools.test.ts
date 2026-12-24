@@ -48,6 +48,7 @@ async function refresh(change: { readonly maxContextSize?: number; readonly gain
   });
 }
 
+const NOTHING = /(?!)/;
 const clientTool = (name: string) => ({ name, description: `Runs ${name}.`, parameters: { type: 'object', properties: {} } });
 const addVision = async () => config().replace('models', {
   ...config().get<Models>('models'),
@@ -72,11 +73,11 @@ it.each<[string, readonly { readonly act: () => unknown; readonly says?: readonl
   await ask();
   const { system, tools } = requests()[0]!.view;
   expect(names(requests()[0]!)).toEqual(expect.arrayContaining(['Read', 'Agent']));
-  for (const { act, says = [], silent } of changes) {
+  for (const { act, says = [], silent = NOTHING } of changes) {
     await act();
     const told = await ask();
     for (const text of says) expect(told).toContain(text);
-    if (silent !== undefined) expect(told).not.toMatch(silent);
+    expect(told).not.toMatch(silent);
     expect(await ask()).toBe('');
   }
   await session.rpc.undoHistory({ count: 1 });
@@ -121,7 +122,7 @@ it('a model that learns to load tools gets one more tool, and only once', async 
   await ask();
   await refresh({ gains: 'dynamically_loaded_tools' });
   await ask();
-  model().expectCacheBreak('the model can load tools now', { at: 'header' });
+  model().expectCacheBreak('a model catalog refresh added a tool to the request', { at: 'header' });
   await ask();
   await ask();
   const [first, second, third, fourth] = requests();
