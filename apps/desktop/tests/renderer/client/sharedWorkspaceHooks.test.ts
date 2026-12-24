@@ -8,6 +8,7 @@ import { usePinnedOrdering } from '../../../src/renderer/client/composables/useP
 import { useWorkspaceActions } from '../../../src/renderer/client/composables/useWorkspaceActions';
 import { useWorkspaceLifecycle } from '../../../src/renderer/client/composables/useWorkspaceLifecycle';
 import { useWorkspaceNavigation } from '../../../src/renderer/client/composables/useWorkspaceNavigation';
+import { pinnedOrderStore } from '../../../src/renderer/client/stores/pinnedOrder';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { warningsStore } from '../../../src/renderer/client/stores/warnings';
 import { workspacesStore } from '../../../src/renderer/client/stores/workspaces';
@@ -39,7 +40,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  usePinnedOrdering().unpinWorkspace('w2');
+  usePinnedOrdering().unpinWorkspace('w1');
   sessionsStore().setSessions([]);
   sessionsStore().setActiveSessionId(undefined);
   workspacesStore().workspaces = [];
@@ -94,6 +95,7 @@ describe('workspace hooks without a client facade', () => {
     await useWorkspaceLifecycle().deleteWorkspace('w1');
 
     expect(workspacesStore().pinnedWorkspaceIds).not.toContain('w1');
+    expect(pinnedOrderStore().pinnedOrder).not.toContain('ws:w1');
     expect(workspacesStore().workspaces.map(({ id }) => id)).toEqual(['w2']);
     expect(sessionsStore().activeSessionId).toBeUndefined();
   });
