@@ -156,6 +156,7 @@ export class AgentProjectContextInjectionService
     return formatCoordinatorState({
       mode: snapshot.meta.worktree?.mode ?? DEFAULT_WORKTREE_SETTINGS.mode,
       canUseWorktrees: repo?.isRepo === true && repo.unavailableReason === undefined,
+      continuesAfterLimit: snapshot.meta.continueAfterLimitReset === true,
       threads,
       readyToMerge: merge?.items.filter((item) => item.ready).map((item) => item.title) ?? [],
     });

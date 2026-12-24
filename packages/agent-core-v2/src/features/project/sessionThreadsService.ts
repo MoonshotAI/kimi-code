@@ -88,7 +88,7 @@ import {
   type StoredThreadsFile,
   type ThreadPlacement,
 } from './threadsFile';
-import { readUsageLimit, usageLimitBackoffMs } from './threadUsageLimit';
+import { readUsageLimit, usageLimitBackoffMs, usageLimitFloorMs } from './threadUsageLimit';
 
 export { formatThreadTurnReportHeadline } from './threadReport';
 
@@ -102,7 +102,7 @@ const FOLDER_TOOLS: ReadonlySet<string> = new Set([
   'Agent',
 ]);
 
-const STORED_PROMPT_ORIGINS: ReadonlySet<PromptOrigin['kind']> = new Set([
+const USER_PROMPT_ORIGINS: ReadonlySet<PromptOrigin['kind']> = new Set([
   'user',
   'skill_activation',
   'plugin_command',
@@ -591,9 +591,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   async retry(threadId: string): Promise<ProjectThreadRecord> {
     await this.whenOpen();
     const thread = this.requireThread(threadId);
-    const waitsForLimit = thread.status === 'queued' && thread.waitReason?.kind === 'usage_limit';
     const ended = ['failed', 'stopped', 'interrupted'].includes(thread.status);
-    if (this.runtimeOf(threadId).phase === 'running' || (!ended && !waitsForLimit)) return thread;
+    if (this.runtimeOf(threadId).phase === 'running' || (!ended && !waitsForUsageLimit(thread))) return thread;
+    this.runtimeOf(threadId).limitHits = 0;
     this.goOn(threadId, thread.status === 'interrupted' ? 'interrupted' : 'retry');
     this.pump();
     await this.save();
@@ -756,6 +756,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (runtime !== undefined) runtime.parked = false;
     const wasIdle = runtime === undefined ? loop?.canDispatchImmediately() === true : runtime.phase === 'idle';
     loop?.submit(item.entry);
+    if (runtime !== undefined && this.usageLimitMayBeOver(target)) this.goOn(target, 'retry');
     this.pump();
     return wasIdle && (runtime === undefined || runtime.phase !== 'idle') ? 'turn' : 'queue';
   }
@@ -993,7 +994,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (mayComeFromClosing && this.isLoopClosing(agentId)) return;
     if (event.type === 'prompt.submitted' || event.type === 'prompt.notified') {
       this.trackPrompt(agentId, event.message);
-      this.noteWork(agentId);
+      this.noteWork(agentId, event.message);
     } else if (event.type === 'prompt.canceled' && event.canceled) {
       this.removeFromQueue(agentId, [event.promptId]);
       if (event.startingTurnId !== undefined) this.afterRetractedTurn(agentId);
@@ -1113,7 +1114,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       if (limit !== undefined) {
         runtime.limitHits += 1;
         runtime.continueTurn = 'retry';
-        const wait = limit.retryAfterMs ?? this.backoffWhenContinuing(runtime);
+        const wait =
+          limit.retryAfterMs === undefined
+            ? this.backoffWhenContinuing(runtime)
+            : Math.max(limit.retryAfterMs, usageLimitFloorMs(runtime.limitHits));
         waitReason = { kind: 'usage_limit', ...(wait === undefined ? {} : { resumeAt: at + wait }) };
       }
     } else if (outcome.type === 'aborted') {
@@ -1229,8 +1233,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
 
   private trackPrompt(agentId: string, entry: UserMessage): void {
     const id = entry.attributes?.promptId;
-    const origin = (entry.attributes?.origin as PromptOrigin | undefined) ?? { kind: 'user' };
-    if (id === undefined || !STORED_PROMPT_ORIGINS.has(origin.kind) || this.queues.has(agentId, id)) return;
+    if (id === undefined || !isFromUser(entry) || this.queues.has(agentId, id)) return;
     const createdAt = Date.parse(entry.attributes?.createdAt ?? '');
     this.addToQueue(agentId, { id, createdAt: Number.isNaN(createdAt) ? Date.now() : createdAt, entry });
     if (agentId === MAIN_AGENT_ID) queueMicrotask(() => this.putUserPromptFirst(id));
@@ -1250,7 +1253,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   }
 
   /** A prompt reached a thread's loop. With its gate open the turn starts right now and takes a slot. */
-  private noteWork(agentId: string): void {
+  private noteWork(agentId: string, entry: UserMessage): void {
     if (agentId === MAIN_AGENT_ID || agentId === this.replaying) return;
     const runtime = this.runtimeOf(agentId);
     if (runtime.phase !== 'idle') {
@@ -1263,6 +1266,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       return;
     }
     runtime.parked = false;
+    if (isFromUser(entry) && waitsForUsageLimit(this.threadsById.get(agentId))) {
+      runtime.limitHits = 0;
+      this.goOn(agentId, 'retry');
+    }
     queueMicrotask(() => this.pump());
   }
 
@@ -1834,6 +1841,15 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     runtime.retryTimer.unref?.();
   }
 
+  /** A message of the coordinator does not wake a thread before the reset; only the user may try at any time. */
+  private usageLimitMayBeOver(threadId: string): boolean {
+    const thread = this.threadsById.get(threadId);
+    if (thread?.waitReason?.kind !== 'usage_limit') return false;
+    const { limitHits } = this.runtimeOf(threadId);
+    const resetsAt = thread.waitReason.resumeAt ?? (thread.lastTurn?.at ?? 0) + usageLimitBackoffMs(limitHits);
+    return Date.now() >= resetsAt;
+  }
+
   private armDiskRetry(): void {
     if (this.diskTimer !== undefined || this.disposed) return;
     this.diskTimer = setTimeout(() => {
@@ -2116,12 +2132,18 @@ function reminderEntry(text: string): UserMessage {
   }) as UserMessage;
 }
 
+function isFromUser(entry: UserMessage): boolean {
+  const origin = (entry.attributes?.origin as PromptOrigin | undefined) ?? { kind: 'user' };
+  return USER_PROMPT_ORIGINS.has(origin.kind);
+}
+
+function waitsForUsageLimit(thread: ProjectThreadRecord | undefined): boolean {
+  return thread?.status === 'queued' && thread.waitReason?.kind === 'usage_limit';
+}
+
 /** A thread that cannot run even if a slot is free. */
 function isBlocked(thread: ProjectThreadRecord): boolean {
-  return (
-    thread.status === 'queued' &&
-    (thread.waitReason?.kind === 'usage_limit' || thread.waitReason?.kind === 'disk')
-  );
+  return waitsForUsageLimit(thread) || (thread.status === 'queued' && thread.waitReason?.kind === 'disk');
 }
 
 /** The status the turn left behind, also when the thread is already busy with its next message. */

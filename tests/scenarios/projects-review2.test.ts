@@ -13,7 +13,7 @@ const quota = (retryAfterSeconds: number) => httpError(429, {
 });
 
 describe('Projects, second review', () => {
-  test.fails('a message from the user starts a thread again once its usage limit has reset', async ({ kap, model }) => {
+  test('a message from the user starts a thread again once its usage limit has reset', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     const lane = model.route('guide', (request) => request.metadata?.agentRole !== 'main' && request.rawBody.includes('Translate the guide.'));
