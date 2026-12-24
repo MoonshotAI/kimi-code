@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { extractImports } from './app-boundaries.mjs';
+import { runAdvisory } from './advisory.mjs';
 import { reportChanges, runCountCheck, trackedFiles } from './ratchet.mjs';
 
 const ROOT = resolve(import.meta.dirname, '../..');
@@ -93,5 +94,5 @@ export function main(args) {
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
-  process.exitCode = main(process.argv.slice(2));
+  process.exitCode = runAdvisory('engine-deep-imports', process.argv.slice(2), main);
 }
