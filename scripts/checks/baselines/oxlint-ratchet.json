@@ -773,6 +773,7 @@
     "packages/agent-core-v2/src/features/goal/goalService.ts": 1,
     "packages/agent-core-v2/src/features/notify/notifyUserNudge.ts": 1,
     "packages/agent-core-v2/src/features/providerCatalog/catalog/errors.ts": 1,
+    "packages/agent-core-v2/src/kap/events/conversationItems.ts": 1,
     "packages/agent-core-v2/src/persistence/interface/storage.ts": 1,
     "packages/agent-core-v2/src/project/projectFs/fsService.ts": 1,
     "packages/core/src/llm/builtin/protocol/google-genai/lower.ts": 2,
@@ -784,7 +785,6 @@
     "packages/kap-server/src/routes/fs.ts": 1,
     "packages/kap-server/src/routes/mcp.ts": 1,
     "packages/kap-server/src/routes/workspaceFs.ts": 1,
-    "packages/kap-server/src/services/conversation/conversationItems.ts": 1,
     "packages/klient/src/transports/memory/dispatcher.ts": 1,
     "packages/node-sdk/examples/kimi-harness-prompt-demo.ts": 1,
     "packages/node-sdk/examples/runtime-smoke-helpers.ts": 1
