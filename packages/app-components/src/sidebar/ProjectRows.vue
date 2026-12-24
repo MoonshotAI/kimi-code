@@ -119,9 +119,8 @@ defineExpose({ startRename });
     </SidebarSectionHeader>
     <div v-if="collapsed !== true" ref="listRef" class="project-list">
       <div v-if="projects.length === 0" class="project-none">{{ t('projects.sidebar.empty') }}</div>
+      <template v-for="project in projects" :key="project.id">
       <div
-        v-for="project in projects"
-        :key="project.id"
         class="project-row"
         :class="{ on: project.id === activeProjectId, 'menu-open': openMenuId === project.id }"
         role="button"
@@ -173,6 +172,8 @@ defineExpose({ startRename });
           </IconButton>
         </span>
       </div>
+      <slot name="chats" :project-id="project.id" />
+      </template>
     </div>
     <ProjectMenu
       ref="menuRef"

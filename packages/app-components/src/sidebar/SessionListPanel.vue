@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import '../lib/anchored-menu.css';
-import type { PinnedEntry, WorkspaceView } from '@moonshot-ai/app-core/client/types';
+import type { PinnedEntry, Session, WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import {
   copyTextToClipboard,
   followUiPreferences,
@@ -84,6 +84,7 @@ const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
 
 const {
+  projectSessions,
   workspaceGroups: allGroups,
   unpinnedWorkspaceGroups: groups,
   pinnedWorkspaceGroups,
@@ -95,8 +96,25 @@ const projectsSectionCollapsed = ref(false);
 const projectRowsRef = ref<InstanceType<typeof ProjectRows> | null>(null);
 const projects = projectsStore();
 const sidebarProjects = computed(() => projects.sidebarProjects.filter((project) => !project.archived));
-const activeProjectId = computed(
-  () => sessionStore.sessions.find((session) => session.id === sessionStore.activeSessionId)?.projectId,
+const mainChatIds = computed(() => new Map(projects.sidebarProjects.map((project) => [project.id, project.coordinatorSessionId])));
+const activeProjectId = computed(() => {
+  const session = sessionStore.sessions.find((item) => item.id === sessionStore.activeSessionId);
+  if (session?.projectId === undefined) return undefined;
+  return (mainChatIds.value.get(session.projectId) ?? session.id) === session.id ? session.projectId : undefined;
+});
+const otherChatsByProject = computed(() => {
+  const chats = new Map<string, Session[]>();
+  for (const session of projectSessions.value) {
+    const id = session.projectId;
+    if (id === undefined || !mainChatIds.value.has(id) || mainChatIds.value.get(id) === session.id) continue;
+    chats.set(id, [...(chats.get(id) ?? []), { ...session, cwdLabel: undefined }]);
+  }
+  return chats;
+});
+const strayProjectChats = computed(() =>
+  projects.listLoaded
+    ? projectSessions.value.filter((session) => session.projectId !== undefined && !mainChatIds.value.has(session.projectId))
+    : [],
 );
 const { pinSession, unpinSession, togglePinSession, pinWorkspace, togglePinWorkspace, reorderPinned } = usePinnedOrdering();
 const pinnedWorkspaceIds = computed(() => workspaces.pinnedWorkspaceIds);
@@ -400,11 +418,15 @@ const siblingOrder = computed<string[]>(() => {
     );
     const projectSiblingIds = projectsSectionCollapsed.value
       ? []
-      : sidebarProjects.value.flatMap((project) => project.coordinatorSessionId ?? []);
+      : sidebarProjects.value.flatMap((project) => [
+          ...(project.coordinatorSessionId === undefined ? [] : [project.coordinatorSessionId]),
+          ...(otherChatsByProject.value.get(project.id) ?? []).map((chat) => chat.id),
+        ]);
+    const strayIds = strayProjectChats.value.map((chat) => chat.id);
     if (listMode.value === 'flat') {
-      return [...pinnedSiblingIds, ...projectSiblingIds, ...flatSessions.value.map((s) => s.id)];
+      return [...pinnedSiblingIds, ...projectSiblingIds, ...strayIds, ...flatSessions.value.map((s) => s.id)];
     }
-    return [...pinnedSiblingIds, ...projectSiblingIds, ...groups.value.flatMap((g) => visibleGroupRowIds(g))];
+    return [...pinnedSiblingIds, ...projectSiblingIds, ...strayIds, ...groups.value.flatMap((g) => visibleGroupRowIds(g))];
   }
   if (props.statusTab === 'done') {
     if (listMode.value === 'flat') {
@@ -635,7 +657,8 @@ function flashSessionRow(sessionId: string, row: HTMLElement): void {
 function locateSession(sessionId: string): void {
   const pinnedGroup = pinnedWorkspaceGroups.value.find((g) => g.sessions.some((s) => s.id === sessionId));
   const pinned = !!pinnedGroup || pinnedSessions.value.some((s) => s.id === sessionId);
-  const inProjectsSection = sidebarProjects.value.some((project) => project.coordinatorSessionId === sessionId);
+  const inProjectsSection = sidebarProjects.value.some((project) =>
+    project.coordinatorSessionId === sessionId || otherChatsByProject.value.get(project.id)?.some((chat) => chat.id === sessionId) === true);
   if (pinned) {
     revealPinnedSection();
     if (pinnedGroup && isCollapsed(pinnedGroup.workspace.id)) toggleCollapse(pinnedGroup.workspace.id);
@@ -761,6 +784,17 @@ const openGroupListeners = {
   onUpdateRenameValue: updateRenameValue,
 };
 
+const projectChatListeners = {
+  onSelect: onSelectSession,
+  onRename: (id: string, title: string) => void client.renameSession(id, title),
+  onGenerateTitle: (id: string, done: (title: string | null) => void) => emit('generateTitle', id, done),
+  onArchive: (id: string) => void client.archiveSessionWithToast(id),
+  onDelete: (id: string) => void client.deleteSessionWithToast(id),
+  onReload: onReloadSession,
+  onExport: (id: string) => void client.exportSessionWithToast(id),
+  onPin: onPinSession,
+};
+
 defineExpose({
   revealPinnedSection,
   locateSession,
@@ -839,7 +873,24 @@ defineExpose({
         @rename="(id, name) => emit('renameProject', id, name)"
         @archive="emit('archiveProject', $event)"
         @delete="emit('deleteProject', $event)"
-      />
+      >
+        <template #chats="{ projectId }">
+          <SessionRow
+            v-for="s in otherChatsByProject.get(projectId) ?? []"
+            :key="s.id"
+            :data-session-id="s.id"
+            :class="{ 'se-locate-flash': flashSessionId === s.id }"
+            :session="s"
+            nested
+            :active="s.id === activeId"
+            :approval-count="pendingBySession[s.id]?.approvals ?? 0"
+            :question-count="pendingBySession[s.id]?.questions ?? 0"
+            :unread="unreadBySession[s.id] ?? false"
+            state-tag="open"
+            v-bind="projectChatListeners"
+          />
+        </template>
+      </ProjectRows>
       <SidebarSectionHeader
         :title="sectionHeaderTitle"
         :collapsed="sessionsCollapsed"
@@ -916,6 +967,19 @@ defineExpose({
       @mouseleave="onSessionsListMouseLeave"
     >
       <template v-if="statusTab === 'open'">
+        <SessionRow
+          v-for="s in strayProjectChats"
+          :key="s.id"
+          :data-session-id="s.id"
+          :class="{ 'se-locate-flash': flashSessionId === s.id }"
+          :session="s"
+          :active="s.id === activeId"
+          :approval-count="pendingBySession[s.id]?.approvals ?? 0"
+          :question-count="pendingBySession[s.id]?.questions ?? 0"
+          :unread="unreadBySession[s.id] ?? false"
+          state-tag="open"
+          v-bind="projectChatListeners"
+        />
         <template v-if="listMode === 'flat'">
           <SessionRow
             v-for="s in flatSessions"
