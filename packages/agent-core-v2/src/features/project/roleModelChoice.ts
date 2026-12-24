@@ -34,6 +34,11 @@ export async function usableRoleModels(
   });
 }
 
+/** An entry with both ends at one level. */
+export function fixedLevelOf({ from, to }: ProjectRoleModel): string | undefined {
+  return from === to ? from : undefined;
+}
+
 /** Without a requested level the default of the model; either is moved to the nearest end of the entry's range. */
 export function thinkingWithin(
   { entry, item }: UsableRoleModel,

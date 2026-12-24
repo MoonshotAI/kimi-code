@@ -1238,4 +1238,39 @@ describe('requester and profile snapshot frozen at construction', () => {
     expect(seenB).toEqual([]);
     await loop.close();
   });
+
+  it('lets a failed step go on with another requester in the same turn once that is applied', async () => {
+    const asked: string[] = [];
+    const events: LoopEmitted[] = [];
+    const failing = fullRequester(() => {
+      asked.push('A');
+      return { type: 'failed', error: { kind: 'connection', message: 'gone', retryable: false } };
+    });
+    const working = fullRequester(() => {
+      asked.push('B');
+      return done('reply from B');
+    });
+    let apply = false;
+    const loop = createLoop({
+      requester: failing,
+      executor: new ToolExecutor([]),
+      hook: {
+        'step.stopping': ({ draft }) => {
+          if (draft.type !== 'failed' || asked.length > 2) return undefined;
+          loop.setRequester(working);
+          if (apply) loop.applyRequesterToTurn();
+          apply = true;
+          return { type: 'continue', cause: { reason: 'another requester' } };
+        },
+      },
+    });
+    loop.subscribe((event) => events.push(event));
+    loop.applyRequesterToTurn();
+    const outcome = await loop.runTurn(createUserMessage('question'));
+    expect(outcome.type).toBe('done');
+    expect(asked).toEqual(['A', 'A', 'B']);
+    expect(events.filter((event) => event.type === 'turn.started' || event.type === 'turn.ended')).toHaveLength(2);
+    expect(loop.state.messages.map((message) => extractText(message))).toEqual(['question', 'reply from B']);
+    await loop.close();
+  });
 });

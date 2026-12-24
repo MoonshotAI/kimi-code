@@ -7,6 +7,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { IConfigService } from '#/app/config/config';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
@@ -14,19 +15,21 @@ import { sessionMetadataDataKey } from '#/session/sessionMetadata/sessionMetadat
 import { ISessionStateService } from '#/session/state/sessionState';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 
-import { makeOrdinaryAgent } from './ordinarySession';
-import { ISessionProjectService } from './projectSession';
+import { makeOrdinaryAgent, narrowCoordinatorTools } from './ordinarySession';
+import { ISessionProjectService, type AppliedCoordinatorModel } from './projectSession';
 import { IProjectStoreService } from './projectStore';
+import { thinkingWithin, usableRoleModels, type UsableRoleModel } from './roleModelChoice';
 import {
   FORMER_PROJECT_SESSION_KEY,
   PROJECT_WORKSPACE_EXTRA_DIRS_SOURCE,
   type KimiProjectMeta,
   type ProjectDirectoryPaths,
+  type ProjectRoleModel,
   type ProjectSnapshot,
 } from './projectTypes';
 
 interface CoordinatorSetting {
-  readonly model: string | undefined;
+  readonly models: readonly ProjectRoleModel[];
   readonly thinking: string | undefined;
 }
 
@@ -36,6 +39,8 @@ export class SessionProjectService extends Disposable implements ISessionProject
   private readonly _onDidChangeProjectBinding = this._register(new Emitter<string | undefined>());
   readonly onDidChangeProjectBinding: Event<string | undefined> =
     this._onDidChangeProjectBinding.event;
+  private readonly _onDidApplyCoordinatorModel = this._register(new Emitter<AppliedCoordinatorModel>());
+  readonly onDidApplyCoordinatorModel: Event<AppliedCoordinatorModel> = this._onDidApplyCoordinatorModel.event;
   readonly ready: Promise<void>;
 
   private activeProjectId: string | undefined;
@@ -56,6 +61,7 @@ export class SessionProjectService extends Disposable implements ISessionProject
     @ISessionPermissionModeCoordinator
     private readonly permissionCoordinator?: ISessionPermissionModeCoordinator,
     @IConfigService private readonly config?: IConfigService,
+    @IProviderCatalogService private readonly providerCatalog?: IProviderCatalogService,
   ) {
     super();
     this._register({
@@ -89,14 +95,19 @@ export class SessionProjectService extends Disposable implements ISessionProject
       this.sync();
       await this.leaveDeletedProject();
     });
-    void this.ready.then(() => this.becomeOrdinarySession());
+    const settleMainAgent = (): void => {
+      void this.becomeOrdinarySession();
+      void this.narrowTools();
+    };
+    void this.ready.then(settleMainAgent);
     if (this.agentLifecycle.onDidCreateScope !== undefined) {
       this._register(
         this.agentLifecycle.onDidCreateScope((event) => {
-          if (event.context.agentId === MAIN_AGENT_ID) void this.becomeOrdinarySession();
+          if (event.context.agentId === MAIN_AGENT_ID) settleMainAgent();
         }),
       );
     }
+    this._register(this.onDidChangeProjectBinding(() => void this.narrowTools()));
   }
 
   get projectId(): string | undefined {
@@ -145,7 +156,7 @@ export class SessionProjectService extends Disposable implements ISessionProject
     if (snapshot === undefined) return false;
     const welcomeText = buildCoordinatorOpeningMessage(snapshot, opts?.locale);
     this.coordinatorSetting = coordinatorSettingOf(snapshot.meta);
-    await this.applyCoordinatorSetting(projectId, this.coordinatorSetting);
+    await this.applyCoordinatorModels(projectId, this.coordinatorSetting);
     await loop.initializeHistory([
       {
         role: 'assistant',
@@ -271,6 +282,16 @@ export class SessionProjectService extends Disposable implements ISessionProject
     }
   }
 
+  private async narrowTools(): Promise<void> {
+    const main = this.projectId === undefined ? undefined : this.agentLifecycle.handleOf(MAIN_AGENT_ID);
+    if (main === undefined) return;
+    await narrowCoordinatorTools(main, () => this.projectId !== undefined).catch((error: unknown) => {
+      this.log.warn('could not take back tools from the coordinator', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+  }
+
   private customMetadata(): Readonly<Record<string, unknown>> {
     if (!this.states.has(sessionMetadataDataKey)) return {};
     return this.states.get(sessionMetadataDataKey)?.custom ?? {};
@@ -282,19 +303,56 @@ export class SessionProjectService extends Disposable implements ISessionProject
     const known = this.coordinatorSetting;
     this.coordinatorSetting = coordinatorSettingOf(meta);
     if (known === undefined || meta.coordinatorSessionId !== this.metadataSessionId()) return;
-    await this.applyCoordinatorSetting(projectId, {
-      model: known.model === meta.coordinatorModel ? undefined : meta.coordinatorModel,
-      thinking: known.thinking === meta.coordinatorThinking ? undefined : meta.coordinatorThinking,
-    });
+    const setting = this.coordinatorSetting;
+    if (known.models.map(({ model }) => model).join('\n') !== setting.models.map(({ model }) => model).join('\n')) {
+      await this.applyCoordinatorModels(projectId, setting);
+    } else if (JSON.stringify(known) !== JSON.stringify(setting)) {
+      await this.applyCoordinatorLevel(projectId, setting);
+    }
   }
 
-  private async applyCoordinatorSetting(
-    projectId: string,
-    { model, thinking }: CoordinatorSetting,
-  ): Promise<void> {
-    if (model === undefined && thinking === undefined) return;
-    const loop = this.agentLifecycle.handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService);
+  /** The first model that can be used now becomes that of the coordinator, whatever it used before. */
+  private async applyCoordinatorModels(projectId: string, { models, thinking }: CoordinatorSetting): Promise<void> {
+    const loop = this.mainLoop();
+    const [first] = models;
     if (loop === undefined) return;
+    if (first === undefined) return this.setCoordinator(projectId, loop, undefined, thinking);
+    const chosen = (await this.usableModels(models))[0];
+    const model = chosen?.item.model ?? first.model;
+    await this.setCoordinator(projectId, loop, model, chosen === undefined ? thinking : thinkingWithin(chosen, undefined).thinking);
+    const { modelAlias, thinkingLevel } = loop.data();
+    if (modelAlias !== model) return;
+    this._onDidApplyCoordinatorModel.fire({ entry: (chosen?.entry ?? first).model, model, thinking: thinkingLevel });
+  }
+
+  /** Only the levels changed: the model stays, also one that the user picked in the chat. */
+  private async applyCoordinatorLevel(projectId: string, { models, thinking }: CoordinatorSetting): Promise<void> {
+    const loop = this.mainLoop();
+    if (loop === undefined) return;
+    const present = (await this.usableModels(models)).find(({ item }) => item.model === loop.data().modelAlias);
+    await this.setCoordinator(
+      projectId,
+      loop,
+      undefined,
+      present === undefined ? thinking : thinkingWithin(present, undefined).thinking,
+    );
+  }
+
+  private async usableModels(models: readonly ProjectRoleModel[]): Promise<readonly UsableRoleModel[]> {
+    if (this.providerCatalog === undefined) return [];
+    return usableRoleModels(this.providerCatalog, models).catch(() => []);
+  }
+
+  private mainLoop(): IAgentLoopService | undefined {
+    return this.agentLifecycle.handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService);
+  }
+
+  private async setCoordinator(
+    projectId: string,
+    loop: IAgentLoopService,
+    model: string | undefined,
+    thinking: string | undefined,
+  ): Promise<void> {
     try {
       if (model !== undefined && loop.data().modelAlias !== model) await loop.setModel(model);
       if (thinking !== undefined && loop.data().thinkingLevel !== thinking) loop.setThinking(thinking);
@@ -322,7 +380,7 @@ export class SessionProjectService extends Disposable implements ISessionProject
 }
 
 function coordinatorSettingOf(meta: KimiProjectMeta): CoordinatorSetting {
-  return { model: meta.coordinatorModel, thinking: meta.coordinatorThinking };
+  return { models: meta.coordinatorModels, thinking: meta.coordinatorThinking };
 }
 
 export function buildCoordinatorOpeningMessage(

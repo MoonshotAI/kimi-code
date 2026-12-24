@@ -431,6 +431,12 @@ describe('project routes', () => {
         { modelAlias: 'planner' },
       ],
       ['a model that still exists', { coordinator_model: 'planner', coordinator_thinking: 'low' }, undefined, { modelAlias: 'planner', thinkingLevel: 'low' }],
+      [
+        'a list whose first model is gone, with a range for the next',
+        { coordinator_models: [{ model: 'retired' }, { model: 'planner', to: 'low' }] },
+        undefined,
+        { modelAlias: 'planner', thinkingLevel: 'low' },
+      ],
       ['thinking switched off', { coordinator_thinking: 'off' }, undefined, { modelAlias: 'x', thinkingLevel: 'off' }],
     ])('opens a project with %s and keeps the setting', async (_name, settings, fallback, bound) => {
       const id = await projectWith(settings);

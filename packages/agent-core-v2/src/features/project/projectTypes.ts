@@ -36,13 +36,6 @@ export const PROJECT_EXCLUDED_TOOLS: readonly string[] = [
   'TowerExec',
 ];
 
-export const PROJECT_COORDINATOR_EXCLUDED_TOOLS: readonly string[] = [
-  ...PROJECT_EXCLUDED_TOOLS,
-  'Agent',
-  'Bash',
-  'mcp__desktop_browser__run',
-];
-
 export const PROJECT_META_VERSION = 2;
 
 export const THREADS_FILE_VERSION = 2;

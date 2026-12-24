@@ -13,10 +13,8 @@ import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { IConfigService } from '#/app/config/config';
 import { blockedErrorMessage, IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { ISessionProjectService } from '#/features/project/projectSession';
-import {
-  PROJECT_COORDINATOR_EXCLUDED_TOOLS,
-  PROJECT_EXCLUDED_TOOLS,
-} from '#/features/project/projectTypes';
+import { COORDINATOR_TOOLS, coordinatorToolRefusal } from '#/features/project/coordinatorTools';
+import { PROJECT_EXCLUDED_TOOLS } from '#/features/project/projectTypes';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
@@ -64,11 +62,14 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
             isError: true,
           });
         }
+        const byUser = context.context.origin === 'shellCommand';
         const active = name === SELECT_TOOLS_TOOL_NAME
           ? this.isToolActiveForDisclosure(name, source)
-          : this.isToolActive(name, source);
+          : this.isToolActive(name, source) || (byUser && this.isActiveApartFromProject(name, source));
         if (active) return undefined;
-        const text = `Tool "${name}" is disabled by the active tool policy`;
+        const text = this.projectAgent() === 'coordinator' && this.isProjectExcluded(name, source)
+          ? coordinatorToolRefusal(name)
+          : `Tool "${name}" is disabled by the active tool policy`;
         return rejectToolCall(context, { output: text, isError: true });
       },
     }));
@@ -90,7 +91,8 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     return disabled !== undefined && !isToolActive({ disallowedTools: disabled }, name, source);
   }
 
-  private projectExcludedTools(): readonly string[] | undefined {
+  /** Undefined outside a project. */
+  private projectAgent(): 'coordinator' | 'other' | undefined {
     try {
       const projectId = this.instantiationService.invokeFunction((accessor) =>
         accessor.get(ISessionProjectService).projectId,
@@ -99,17 +101,16 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
       const agentId = this.instantiationService.invokeFunction((accessor) =>
         accessor.get(IAgentScopeContext).agentId,
       );
-      return agentId === MAIN_AGENT_ID
-        ? PROJECT_COORDINATOR_EXCLUDED_TOOLS
-        : PROJECT_EXCLUDED_TOOLS;
+      return agentId === MAIN_AGENT_ID ? 'coordinator' : 'other';
     } catch {
       return undefined;
     }
   }
 
   private isProjectExcluded(name: string, source: ToolSource): boolean {
-    const excluded = this.projectExcludedTools();
-    return excluded !== undefined && !isToolActive({ disallowedTools: excluded }, name, source);
+    const agent = this.projectAgent();
+    if (agent === 'coordinator') return !COORDINATOR_TOOLS.has(name);
+    return agent === 'other' && !isToolActive({ disallowedTools: PROJECT_EXCLUDED_TOOLS }, name, source);
   }
 
   isToolRetired(name: string, source: ToolSource = 'builtin'): boolean {
@@ -120,15 +121,17 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
   }
 
   isToolActive(name: string, source: ToolSource = 'builtin'): boolean {
+    return !this.isProjectExcluded(name, source) && this.isActiveApartFromProject(name, source);
+  }
+
+  private isActiveApartFromProject(name: string, source: ToolSource): boolean {
     if (this.isToolRetired(name, source)) {
       if (this.isToolDenied(name, source)) return false;
       return this.states.get(toolSelectKey).initial?.some((tool) => tool.name === name) === true;
     }
-    if (this.isManagedDisabled(name, source)) return false;
-    if (this.isProjectExcluded(name, source)) return false;
     if (!this.isToolSupported(name, source)) return false;
     const profile = this.profile.data();
-    return this.isToolActiveForProfile(
+    return this.isActiveForProfileApartFromProject(
       {
         tools: profile.activeToolNames,
         disallowedTools: profile.disallowedTools,
@@ -143,7 +146,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
       list !== undefined && !isToolActive({ disallowedTools: list }, name, source);
     return (
       deniedBy(this.managedPolicy?.policy?.tools?.disabled) ||
-      deniedBy(this.projectExcludedTools()) ||
+      this.isProjectExcluded(name, source) ||
       deniedBy(this.toolPolicyGate.disabledTools) ||
       deniedBy(this.profile.data().disallowedTools) ||
       deniedBy(this.globalPolicy?.disabled) ||
@@ -153,9 +156,10 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
 
   getPolicyFingerprint(): string {
     const profile = this.profile.data();
+    const projectAgent = this.projectAgent();
     return JSON.stringify([
       this.managedPolicy?.policy?.tools?.disabled,
-      this.projectExcludedTools(),
+      projectAgent === 'coordinator' ? [...COORDINATOR_TOOLS] : projectAgent && PROJECT_EXCLUDED_TOOLS,
       this.toolPolicyGate.disabledTools,
       profile.activeToolNames,
       profile.disallowedTools,
@@ -188,9 +192,16 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     name: string,
     source: ToolSource = 'builtin',
   ): boolean {
+    return !this.isProjectExcluded(name, source) && this.isActiveForProfileApartFromProject(profile, name, source);
+  }
+
+  private isActiveForProfileApartFromProject(
+    profile: ToolActivationPolicy,
+    name: string,
+    source: ToolSource,
+  ): boolean {
     if (this.isToolRetired(name, source)) return false;
     if (this.isManagedDisabled(name, source)) return false;
-    if (this.isProjectExcluded(name, source)) return false;
     if (!this.isToolSupported(name, source)) return false;
     return isToolActiveComposed(
       {

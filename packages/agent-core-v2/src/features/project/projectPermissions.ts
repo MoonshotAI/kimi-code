@@ -21,6 +21,7 @@ import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceCo
 import { mcpToolOriginOf } from '#/mcpCore/tool-naming';
 import { isMcpToolName } from '#/tool/toolContract';
 
+import { COORDINATOR_TOOLS, coordinatorToolRefusal } from './coordinatorTools';
 import { canonicalPath, isInsideDir, isSameOrInsidePath } from './projectPaths';
 import { ISessionProjectService } from './projectSession';
 import { IProjectStoreService } from './projectStore';
@@ -131,6 +132,8 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
         `The user took back access to ${revoked}. Do not read, search or change it, or a folder that contains it.`,
       );
     }
+
+    if (isMain && !COORDINATOR_TOOLS.has(context.call.name)) return this.deny(coordinatorToolRefusal(context.call.name));
 
     const writes = await Promise.all(
       targets.filter((target) => target.write).map((target) => canonicalPath(target.path)),

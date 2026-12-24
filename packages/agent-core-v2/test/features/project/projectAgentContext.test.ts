@@ -60,7 +60,11 @@ describe('what agents of a project are told and can do with roles', () => {
     link: 'attached',
   } as const;
 
-  function reader(agentId: string, repo = true): () => Promise<string | undefined> {
+  function reader(
+    agentId: string,
+    repo = true,
+    told: { previous?: { disclosure: unknown } } = {},
+  ): () => Promise<string | undefined> {
     let provider: ContextInjectionProvider | undefined;
     const reminder = {
       register: (variant: string, next: ContextInjectionProvider) => {
@@ -88,8 +92,8 @@ describe('what agents of a project are told and can do with roles', () => {
       } as unknown as IProjectWorktreeService,
     );
     service.dispose();
-    let lastDisclosure: unknown;
-    let lastInjectedAt: number | null = null;
+    let lastDisclosure = told.previous?.disclosure;
+    let lastInjectedAt: number | null = told.previous === undefined ? null : 0;
     return async () => {
       const result = (await provider!({
         injectedPositions: [],
@@ -101,6 +105,7 @@ describe('what agents of a project are told and can do with roles', () => {
       if (result === undefined) return undefined;
       lastInjectedAt = 0;
       lastDisclosure = result.disclosure;
+      told.previous = result;
       return result.content;
     };
   }
@@ -117,7 +122,7 @@ describe('what agents of a project are told and can do with roles', () => {
     ];
     const text = (await reader(MAIN_AGENT_ID)())!;
     const state = text.slice(text.indexOf('<project_state>'));
-    expect(state).toContain('than the first of their role:\n- Title moved (moved): beta (alpha is out of quota)\n');
+    expect(state).toContain('than the first of their list:\n- Title moved (moved): beta (alpha is out of quota)\n');
     for (const other of ['Title first', 'Title by-hand', 'Title over']) expect(state).not.toContain(`- ${other} (`);
     expect(text).toContain('[models, in this order: alpha, thinking low to high; beta]');
   });
@@ -181,6 +186,20 @@ describe('what agents of a project are told and can do with roles', () => {
     expect(next).toContain('Working in the main folder: nobody');
     expect(next).toContain('Worktrees: on.');
     expect(next).not.toContain('did not finish');
+  });
+
+  it('tells the coordinator to sort out work and to give plans to a thread, also in a chat that was told otherwise', async () => {
+    const disclosures: { previous?: { disclosure: unknown } } = {};
+    const text = (await reader(MAIN_AGENT_ID, true, disclosures)())!;
+    for (const part of ['do not make plans yourself', 'A plan: ask a thread for it', 'ask the user for a decision before threads start']) {
+      expect(text).toContain(part);
+    }
+    const { roleVersion, ...earlier } = disclosures.previous!.disclosure as { roleVersion: number };
+    expect(roleVersion).toBeGreaterThan(1);
+    const read = reader(MAIN_AGENT_ID, true, { previous: { disclosure: earlier } });
+    expect(await read()).toMatch(/^<project_updates>\nYour role changed\. This replaces/);
+    expect(await read()).toBeUndefined();
+    expect(await reader('me')()).not.toContain('Sort out what the user wants');
   });
 
   it('says that worktrees are not available outside a repository', async () => {

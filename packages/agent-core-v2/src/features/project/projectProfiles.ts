@@ -7,26 +7,8 @@ import {
   skillActiveFor,
 } from '#/app/agentProfileCatalog/profile-shared';
 
+import { PROJECT_SHARED_TOOL_NAMES } from './coordinatorTools';
 import { PROJECT_THREAD_PROFILE } from './projectTypes';
-
-export const PROJECT_COORDINATOR_TOOL_NAMES = [
-  'ListModels',
-  'ThreadCreate',
-  'ThreadConfigure',
-  'ThreadList',
-  'ThreadStop',
-  'ThreadCompact',
-  'ResolveThreadInteraction',
-  'ForwardMessage',
-  'RoleWrite',
-  'RoleDelete',
-] as const;
-
-export const PROJECT_SHARED_TOOL_NAMES = [
-  'SendMessage',
-  'TurnProgress',
-  'WrapUp',
-] as const;
 
 export const PROJECT_THREAD_TOOLS = [
   'Read',

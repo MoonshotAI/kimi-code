@@ -117,7 +117,7 @@ class ActorTurn implements Turn {
   private readonly actor: Actor<TurnState>;
   private currentStep: TurnStep | undefined;
   private closingInput: object | undefined;
-  private readonly requester: FullLoopLlmRequester | undefined;
+  private requester: FullLoopLlmRequester | undefined;
   private readonly profile: LoopProfile;
   private readonly startedAt: number;
   private stopReason: string | undefined;
@@ -192,6 +192,10 @@ class ActorTurn implements Turn {
     this.actor.act((ctrl) => {
       ctrl.spawn((proc) => this.execute(proc));
     });
+  }
+
+  useRequester(requester: FullLoopLlmRequester | undefined): void {
+    this.requester = requester;
   }
 
   interrupt(cause: Cause = STEERED): void {

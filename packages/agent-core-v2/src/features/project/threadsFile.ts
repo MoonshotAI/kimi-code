@@ -6,6 +6,7 @@ import { Error2, ErrorCodes } from '#/errors';
 
 import {
   THREADS_FILE_VERSION,
+  type CoordinatorRecord,
   type PendingProjectMessage,
   type PersistedQueuedPrompt,
   type ProjectThreadRecord,
@@ -62,6 +63,7 @@ export interface LoadedThreadsFile {
   readonly sessionId?: string;
   readonly threads: readonly ProjectThreadRecord[];
   readonly coordinatorUsage?: ThreadUsage;
+  readonly coordinator: CoordinatorRecord;
   readonly pendingMessages: readonly PendingProjectMessage[];
   readonly queuedPrompts: readonly PersistedQueuedPrompt[];
   readonly queueOrder: Readonly<Record<string, readonly string[]>>;
@@ -76,6 +78,7 @@ export interface LoadedThreadsFile {
 
 const EMPTY_FILE: LoadedThreadsFile = {
   threads: [],
+  coordinator: {},
   pendingMessages: [],
   queuedPrompts: [],
   queueOrder: {},
@@ -129,6 +132,7 @@ export function parseThreadsFile(parsed: unknown): LoadedThreadsFile {
     sessionId: typeof file.sessionId === 'string' ? file.sessionId : undefined,
     threads,
     coordinatorUsage: isRecord(file.coordinatorUsage) ? file.coordinatorUsage : undefined,
+    coordinator: isRecord(file.coordinator) ? file.coordinator : {},
     pendingMessages: (listOf(file.pendingMessages, (entry) => typeof entry['id'] === 'string' && typeof entry['to'] === 'string') as readonly PendingProjectMessage[]),
     queuedPrompts: (listOf(file.queuedPrompts, (entry) => typeof entry['promptId'] === 'string' && typeof entry['agentId'] === 'string') as readonly PersistedQueuedPrompt[]),
     queueOrder: isRecord(file.queueOrder) ? file.queueOrder : {},
