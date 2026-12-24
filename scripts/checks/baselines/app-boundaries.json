@@ -26,7 +26,6 @@
     "apps/desktop/src/renderer/components/ForcedUpgradeDialog.vue": 1,
     "apps/desktop/src/renderer/features/chat/AuthMedia.vue": 2,
     "apps/desktop/src/renderer/features/chat/MediaLightbox.vue": 4,
-    "apps/desktop/src/renderer/features/composer/Composer.vue": 1,
     "apps/desktop/src/renderer/screenshot/ScreenshotOverlay.vue": 1
   },
   "view-direct-ipc": {

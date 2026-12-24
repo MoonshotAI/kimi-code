@@ -20,6 +20,7 @@ export * from './useAppDialogs';
 export * from './useAttachmentUpload';
 export { useAttachmentPreview } from './useAttachmentPreview';
 export { useComposerAttachments } from './useComposerAttachments';
+export { useContextUsage } from './useContextUsage';
 export { useSubmitDecision } from './useSubmitDecision';
 export { useComposerSubmit, type ComposerCommandPayload, type ComposerSteerPayload, type ComposerSubmitPayload } from './useComposerSubmit';
 export * from './useOAuthLoginFlow';
