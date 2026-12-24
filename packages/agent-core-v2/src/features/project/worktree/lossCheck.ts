@@ -1,0 +1,265 @@
+import { lstat, readdir, readFile } from 'node:fs/promises';
+
+import { dirname, isAbsolute, join, resolve } from 'pathe';
+
+import { parseWorktreeList } from '#/features/worktree/app/worktreePorcelain';
+
+import type { ProjectWorktreeRecord, WorktreeAttention, WorktreeLossCheck } from '../projectWorktrees';
+import type { ProjectGit } from './projectGit';
+import { checkCommits, type CommitCheck } from './worktreeCommits';
+import { DELETED_FILE, readChangedFiles, stampOf, type ChangedFile } from './worktreeFiles';
+import { comparablePath, isMissingError, pathKey } from './worktreePaths';
+import { checkSubmodules, exists } from './worktreeSubmodules';
+
+export const WORKTREE_LOCK_REASON = 'Kimi Code project worktree';
+
+const IN_PROGRESS_ENTRIES = [
+  'MERGE_HEAD',
+  'CHERRY_PICK_HEAD',
+  'REVERT_HEAD',
+  'BISECT_LOG',
+  'rebase-merge',
+  'rebase-apply',
+  'sequencer',
+];
+
+export type WorktreeFolder = 'ok' | WorktreeAttention;
+
+export interface WorktreeRegistration {
+  readonly path: string;
+  readonly adminDir: string;
+  readonly head?: string;
+  readonly branch?: string;
+  readonly lockReason?: string;
+}
+
+export interface LossReport {
+  readonly worktreeId: string;
+  readonly folder: WorktreeFolder;
+  readonly checked: boolean;
+  readonly error?: string;
+  readonly files: readonly ChangedFile[];
+  readonly commits: CommitCheck;
+  readonly mergeInProgress: boolean;
+  readonly submoduleWork: boolean;
+  readonly gitNeedsForce: boolean;
+  readonly lockedByOthers: boolean;
+  readonly registration?: WorktreeRegistration;
+}
+
+export interface LossCheckOptions {
+  readonly mainPath?: string;
+  readonly homeDir: string;
+  readonly ignoreDeletions?: boolean;
+}
+
+const NO_COMMITS: CommitCheck = { unmerged: 0, orphaned: 0, branchMerged: false };
+
+export async function checkLoss(
+  git: ProjectGit,
+  record: ProjectWorktreeRecord,
+  options: LossCheckOptions,
+): Promise<LossReport> {
+  let folder: WorktreeFolder = 'broken';
+  let registration: WorktreeRegistration | undefined;
+  const unchecked = (error: string): LossReport => ({
+    worktreeId: record.id,
+    folder,
+    checked: false,
+    error,
+    files: [],
+    commits: NO_COMMITS,
+    mergeInProgress: false,
+    submoduleWork: false,
+    gitNeedsForce: false,
+    lockedByOthers: false,
+    ...(registration === undefined ? {} : { registration }),
+  });
+  try {
+    registration = await findRegistration(git, record);
+    folder = await probeFolder(git, record, registration, options.homeDir);
+    if (folder !== 'ok' && folder !== 'missing') return unchecked(FOLDER_ERRORS[folder]);
+    const present = folder === 'ok';
+    const changed = present ? await readChangedFiles(git, record.path) : [];
+    const files = await filesAtRisk(record, changed, options);
+    const submodules =
+      registration === undefined
+        ? { present: false, work: false }
+        : await checkSubmodules(git, present ? record.path : undefined, registration.adminDir);
+    const commits = await checkCommits(git, {
+      repoRoot: record.repoRoot,
+      head: registration?.head,
+      branch: record.branch,
+      targetBranch: record.targetBranch,
+      baseCommit: record.baseCommit,
+    });
+    const lockReason = registration?.lockReason;
+    return {
+      worktreeId: record.id,
+      folder,
+      checked: true,
+      files,
+      commits,
+      mergeInProgress: present && (await operationInProgress(registration!.adminDir)),
+      submoduleWork: submodules.work,
+      gitNeedsForce: !present || submodules.present || changed.some((file) => !file.ignored),
+      lockedByOthers: lockReason !== undefined && lockReason !== WORKTREE_LOCK_REASON,
+      ...(registration === undefined ? {} : { registration }),
+    };
+  } catch (error) {
+    return unchecked(error instanceof Error ? error.message : String(error));
+  }
+}
+
+const FOLDER_ERRORS: Readonly<Record<Exclude<WorktreeFolder, 'ok' | 'missing'>, string>> = {
+  offline: 'The drive or folder that holds this worktree is not available.',
+  moved: 'This worktree was moved to another folder.',
+  broken: 'This folder is no longer a working Git worktree.',
+};
+
+export function toWorktreeLossCheck(
+  report: LossReport,
+  record: ProjectWorktreeRecord,
+  inUse: boolean,
+): WorktreeLossCheck {
+  return {
+    worktreeId: report.worktreeId,
+    checked: report.checked,
+    ...(report.error === undefined ? {} : { error: report.error }),
+    uncommittedFiles: report.files.map((file) => file.path),
+    unmergedCommits: unmergedCommits(report, record),
+    mergeInProgress: report.mergeInProgress,
+    submoduleWork: report.submoduleWork,
+    inUse: inUse || report.lockedByOthers,
+  };
+}
+
+export function unmergedCommits(report: LossReport, record: ProjectWorktreeRecord): number {
+  return record.leftOnBranch === true && report.commits.orphaned === 0 ? 0 : report.commits.unmerged;
+}
+
+export async function findRegistration(
+  git: ProjectGit,
+  record: Pick<ProjectWorktreeRecord, 'path' | 'repoRoot' | 'branch'>,
+): Promise<WorktreeRegistration | undefined> {
+  const { repoRoot } = record;
+  const entries = parseWorktreeList(await git.read(['worktree', 'list', '--porcelain'], repoRoot)).slice(1);
+  const wanted = await pathKey(record.path);
+  const adminDirs = await adminDirectories(git, repoRoot);
+  for (const [key, adminDir] of adminDirs) {
+    if (key !== wanted) continue;
+    for (const entry of entries) {
+      if ((await pathKey(entry.path)) !== key) continue;
+      const lockReason = await readOptional(join(adminDir, 'locked'));
+      return {
+        path: entry.path,
+        adminDir,
+        ...(entry.head === undefined ? {} : { head: entry.head }),
+        ...(entry.branch === undefined ? {} : { branch: entry.branch }),
+        ...(lockReason === undefined ? {} : { lockReason: lockReason.trim() }),
+      };
+    }
+  }
+  return undefined;
+}
+
+export async function checkoutOfBranch(
+  git: ProjectGit,
+  repoRoot: string,
+  branch: string,
+): Promise<string | undefined> {
+  const entries = parseWorktreeList(await git.read(['worktree', 'list', '--porcelain'], repoRoot));
+  return entries.find((entry) => entry.branch === branch)?.path;
+}
+
+export async function probeFolder(
+  git: ProjectGit,
+  record: ProjectWorktreeRecord,
+  registration: WorktreeRegistration | undefined,
+  homeDir: string,
+): Promise<WorktreeFolder> {
+  const { path, repoRoot } = record;
+  const stat = await lstat(path).catch((error: unknown) => {
+    if (isMissingError(error)) return undefined;
+    throw error;
+  });
+  if (stat === undefined) {
+    if (registration === undefined && record.branch !== undefined) {
+      const elsewhere = await checkoutOfBranch(git, repoRoot, record.branch);
+      if (elsewhere !== undefined && (await wasMovedTo(git, elsewhere, record))) return 'moved';
+    }
+    const reachable = path.startsWith(`${homeDir}/`) || (await exists(dirname(path)));
+    return reachable ? 'missing' : 'offline';
+  }
+  if (!stat.isDirectory() || registration === undefined) return 'broken';
+  const topLevel = await git.line(['rev-parse', '--show-toplevel'], path);
+  const adminDir = await git.line(['rev-parse', '--absolute-git-dir'], path);
+  if (topLevel === undefined || adminDir === undefined) return 'broken';
+  const intact =
+    (await pathKey(topLevel)) === (await pathKey(path)) &&
+    (await pathKey(adminDir)) === (await pathKey(registration.adminDir));
+  return intact ? 'ok' : 'broken';
+}
+
+async function wasMovedTo(git: ProjectGit, path: string, record: ProjectWorktreeRecord): Promise<boolean> {
+  const moved = await findRegistration(git, { ...record, path });
+  return moved?.lockReason === WORKTREE_LOCK_REASON;
+}
+
+async function adminDirectories(git: ProjectGit, repoRoot: string): Promise<ReadonlyMap<string, string>> {
+  const common = (await git.read(['rev-parse', '--git-common-dir'], repoRoot)).trim();
+  const directory = join(isAbsolute(common) ? common : resolve(repoRoot, common), 'worktrees');
+  const names = await readdir(directory).catch((error: unknown) => {
+    if (isMissingError(error)) return [];
+    throw error;
+  });
+  const found = new Map<string, string>();
+  for (const name of names) {
+    const adminDir = join(directory, name);
+    const gitFile = (await readOptional(join(adminDir, 'gitdir')))?.trim();
+    if (gitFile === undefined) continue;
+    const absolute = isAbsolute(gitFile) ? gitFile : resolve(adminDir, gitFile);
+    found.set(await pathKey(dirname(absolute)), adminDir);
+  }
+  return found;
+}
+
+async function filesAtRisk(
+  record: ProjectWorktreeRecord,
+  changed: readonly ChangedFile[],
+  options: LossCheckOptions,
+): Promise<readonly ChangedFile[]> {
+  const known = new Map(record.includedFiles?.map((file) => [file.path, file.sha256]));
+  const { mainPath } = options;
+  const separateMain =
+    mainPath !== undefined && comparablePath(mainPath) !== comparablePath(record.path) ? mainPath : undefined;
+  const atRisk: ChangedFile[] = [];
+  for (const file of changed) {
+    if (!file.staged && known.get(file.path) === file.sha256) continue;
+    if (options.ignoreDeletions === true && file.sha256 === DELETED_FILE) continue;
+    if (
+      file.ignored &&
+      !file.path.endsWith('/') &&
+      separateMain !== undefined &&
+      (await stampOf(separateMain, file.path)) === file.sha256
+    ) {
+      continue;
+    }
+    atRisk.push(file);
+  }
+  return atRisk;
+}
+
+async function operationInProgress(adminDir: string): Promise<boolean> {
+  for (const entry of IN_PROGRESS_ENTRIES) {
+    if (await exists(join(adminDir, entry))) return true;
+  }
+  return false;
+}
+
+async function readOptional(path: string): Promise<string | undefined> {
+  return readFile(path, 'utf8').catch((error: unknown) => {
+    if (isMissingError(error)) return undefined;
+    throw error;
+  });
+}

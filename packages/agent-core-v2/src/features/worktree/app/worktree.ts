@@ -41,6 +41,7 @@ export type WorktreeCreateEvent =
 
 export interface CreateWorktreeInput {
   readonly cwd: string;
+  readonly dir?: string;
   readonly name?: string;
   readonly base?: string;
   readonly branch?: string;
@@ -90,6 +91,7 @@ export interface WorktreeRemovalCheck {
 export interface RemoveWorktreeInput extends InspectWorktreeRemovalInput {
   readonly discard: Pick<WorktreeRemovalCheck, 'uncommittedFiles' | 'uniqueCommits'> | 'all';
   readonly force?: boolean;
+  readonly ownerProjectId?: string;
 }
 
 export interface WorktreeLocation {
