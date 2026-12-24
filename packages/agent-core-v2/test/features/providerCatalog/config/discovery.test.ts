@@ -339,6 +339,60 @@ describe('refreshProviderModels modelSource short-circuit', () => {
     }
   });
 
+  it('publishes ModelCatalogChanged when a refresh only backfills provider displayName', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              acme: {
+                id: 'acme',
+                name: 'Acme Gateway',
+                api: 'https://acme.example.test/v1',
+                type: 'openai',
+                models: { m1: { id: 'm1' } },
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      ),
+    );
+
+    const { host, discovery, events, providers } = await createHost({
+      providerRegistries: {
+        reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' },
+      },
+      providers: {
+        acme: {
+          type: 'openai',
+          baseUrl: 'https://acme.example.test/v1',
+          registry: 'reg',
+          apiKey: 'sk-registry',
+        },
+      },
+      models: {
+        'acme/m1': {
+          provider: 'acme',
+          model: 'm1',
+          maxContextSize: 131072,
+          capabilities: ['tool_use'],
+          displayName: 'm1',
+        },
+      },
+    });
+    try {
+      const result = await discovery.refreshProviderModels();
+      expect(result).toEqual({ changed: [], unchanged: ['acme'], failed: [] });
+      expect((await providers.getProvider('acme')).display_name).toBe('Acme Gateway');
+      expect(events.published).toEqual([
+        expect.objectContaining({ type: 'event.model_catalog.changed', payload: result }),
+      ]);
+    } finally {
+      host.dispose();
+    }
+  });
+
   describe('when the registry drops the default model', () => {
     function stubRegistryModels(models: Record<string, unknown>): void {
       vi.stubGlobal(
@@ -593,6 +647,7 @@ describe('refreshProviderModels write behavior', () => {
         baseUrl: 'https://acme.example.test/v1',
         registry: 'registry-example-test',
         apiKey: 'sk-rotated',
+        displayName: 'Acme',
       });
       expect(config.get<Record<string, unknown>>(MODELS_SECTION)?.['acme/m1']).toMatchObject({ model: 'm1' });
     } finally {

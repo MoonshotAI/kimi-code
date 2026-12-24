@@ -56,6 +56,7 @@ export interface RefreshResult {
   readonly changed: readonly ProviderChange[];
   readonly unchanged: readonly string[];
   readonly failed: ReadonlyArray<{ readonly provider: string; readonly reason: string }>;
+  readonly configChanged?: boolean;
   readonly retiredDefault?: {
     readonly from: string;
     readonly to: string;
@@ -352,6 +353,7 @@ export async function refreshProviderModels(
   const unchanged: string[] = [];
   const failed: Array<{ provider: string; reason: string }> = [];
   let retiredDefault: RefreshResult['retiredDefault'];
+  let configChanged = false;
   const scope = options.scope ?? 'all';
   const targetId = options.providerId;
 
@@ -716,6 +718,7 @@ export async function refreshProviderModels(
         });
         retiredDefault = retired ?? retiredDefault;
         changed.push(...changedProviders);
+        if (hasUnreportedConfigChange) configChanged = true;
       }
     } catch (error) {
       const reportedIds = targetId !== undefined ? [targetId] : providerIds;
@@ -728,5 +731,11 @@ export async function refreshProviderModels(
     }
   }
 
-  return { changed, unchanged, failed, retiredDefault };
+  return {
+    changed,
+    unchanged,
+    failed,
+    retiredDefault,
+    ...(configChanged ? { configChanged: true } : {}),
+  };
 }

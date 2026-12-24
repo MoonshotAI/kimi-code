@@ -514,6 +514,7 @@ describe('refreshProviderModels', () => {
           baseUrl: 'https://a.example.test/v1',
           registry: 'example',
           apiKey: 'sk-test-token',
+          displayName: 'Provider A',
         },
       },
       models: {
@@ -577,6 +578,7 @@ describe('refreshProviderModels', () => {
       baseUrl: 'https://b.example.test/v1',
       registry: 'example',
       apiKey: 'sk-test-token',
+      displayName: 'Provider B',
     });
     expect(host.current().models?.['b/m1']).toEqual({
       provider: 'b',
@@ -724,12 +726,14 @@ describe('refreshProviderModels', () => {
       baseUrl: 'https://a.example.test/v1',
       registry: 'example',
       apiKey: 'sk-new-token',
+      displayName: 'Provider A',
     });
     expect(host.current().providers['b']).toEqual({
       type: 'openai',
       baseUrl: 'https://b.example.test/v1',
       registry: 'example',
       apiKey: 'sk-new-token',
+      displayName: 'Provider B',
     });
     expect(host.current().providerRegistries).toEqual({
       example: { url: registryUrl, apiKey: 'sk-new-token' },
@@ -905,6 +909,7 @@ describe('refreshProviderModels', () => {
           baseUrl: 'https://api.example.test/v1',
           registry: 'example',
           apiKey: 'sk-test-token',
+          displayName: 'Example Chat Completions',
         },
       },
       models: {
@@ -978,6 +983,7 @@ describe('refreshProviderModels', () => {
           apiKey: 'sk-test-token',
           baseUrl: 'https://api.example.test/v1',
           type: 'openai',
+          displayName: 'Example Chat Completions',
         },
       },
       models: {
@@ -1030,6 +1036,60 @@ describe('refreshProviderModels', () => {
     expect(result.unchanged).toEqual([providerId]);
     expect(host.removeProvider).not.toHaveBeenCalled();
     expect(host.setConfig).not.toHaveBeenCalled();
+  });
+
+  it('backfills a missing provider displayName from the registry and reports configChanged when models are unchanged', async () => {
+    const registryUrl = 'https://registry.example.test/v1/models/api.json';
+    const host = makeRefreshHost({
+      providerRegistries: { example: { url: registryUrl, apiKey: 'sk-test-token' } },
+      providers: {
+        acme: {
+          type: 'openai',
+          baseUrl: 'https://acme.example.test/v1',
+          registry: 'example',
+          apiKey: 'sk-test-token',
+        },
+      },
+      models: {
+        'acme/m1': {
+          provider: 'acme',
+          model: 'm1',
+          maxContextSize: 131072,
+          capabilities: ['tool_use'],
+          displayName: 'm1',
+        },
+      },
+    } as unknown as ManagedKimiConfigShape);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<FetchMock>(
+        registryFetch({
+          acme: {
+            id: 'acme',
+            name: 'Acme Gateway',
+            api: 'https://acme.example.test/v1',
+            type: 'openai',
+            models: { m1: { id: 'm1' } },
+          },
+        }),
+      ),
+    );
+
+    const result = await refreshProviderModels({
+      getConfig: async () => host.current(),
+      removeProvider: host.removeProvider,
+      setConfig: host.setConfig,
+      resolveOAuthToken: vi.fn(),
+    });
+
+    expect(result).toMatchObject({
+      changed: [],
+      unchanged: ['acme'],
+      failed: [],
+      configChanged: true,
+    });
+    expect(host.setConfig).toHaveBeenCalledTimes(1);
+    expect(host.current().providers['acme']?.['displayName']).toBe('Acme Gateway');
   });
 
   it('forces default thinking on when the refreshed default model cannot disable thinking', async () => {
@@ -1497,6 +1557,7 @@ describe('refreshProviderModels', () => {
           baseUrl,
           registry: 'example',
           apiKey: 'sk-test-token',
+          displayName: 'Custom',
         },
       },
       models: {
