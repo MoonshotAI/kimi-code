@@ -128,6 +128,7 @@ import type {
   skillFileContentSchema,
   skillFileEntrySchema,
   sshConfigHostsResponseSchema,
+  takeoverSessionResponseSchema,
   taskEventMessageSchema,
   taskListMessageSchema,
   taskStateSchema,
@@ -518,5 +519,7 @@ export interface WireMcpParseResult {
 export type WireSessionCancelResult = z.infer<typeof sessionCancelResponseSchema>;
 
 export type WireArchiveResult = z.infer<typeof archiveSessionResponseSchema>;
+
+export type WireTakeoverSessionResponse = z.infer<typeof takeoverSessionResponseSchema>;
 
 export type WireEvent = z.infer<typeof pushEventSchema> | { type: string; event_created_at: string };

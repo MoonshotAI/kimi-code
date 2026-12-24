@@ -79,6 +79,15 @@ describe('exporting a conversation', () => {
     expect(messages).toEqual(['Exporting session as Markdown…', `error: ${said}`]);
   });
 
+  it('says where the debug ZIP of the open conversation is', async () => {
+    const { host, messages, exportSession } = open({ id: 'open' }, vi.fn(async () => ({ zipPath: '/tmp/debug-open.zip' })));
+
+    await handleExportDebugZipCommand(host);
+
+    expect(exportSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'open', includeGlobalLog: true }));
+    expect(messages).toEqual(['Exporting session…', expect.stringMatching(/^Export complete .*\/tmp\/debug-open\.zip/)]);
+  });
+
   it('says why the debug ZIP could not be written', async () => {
     const { host, messages, exportSession } = open({ id: 'open' }, vi.fn(async () => { throw new Error('the disk is full'); }));
 

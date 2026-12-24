@@ -43,7 +43,10 @@ function envelope(data: unknown): Response {
   });
 }
 
-function createApi(origin = 'http://daemon.test'): DaemonKimiWebApi {
+function createApi(
+  origin = 'http://daemon.test',
+  tracer: ConstructorParameters<typeof DaemonKimiWebApi>[0]['tracer'] = { restRequest: (info) => tracedRequests.push(info) },
+): DaemonKimiWebApi {
   return new DaemonKimiWebApi({
     origin,
     identity: {
@@ -52,9 +55,7 @@ function createApi(origin = 'http://daemon.test'): DaemonKimiWebApi {
       clientVersion: '0.0.0',
       clientUiMode: 'test',
     },
-    tracer: {
-      restRequest: (info) => tracedRequests.push(info),
-    },
+    tracer,
   });
 }
 
@@ -362,6 +363,7 @@ describe('DaemonKimiWebApi.remoteControl', () => {
     await api.listRemoteControlDevices();
     await api.renameRemoteControlDevice('device/one', 'Renamed');
     await api.deactivateRemoteControlDevice('device/one');
+    await api.deleteRemoteControlDevice('device/one');
 
     expect(vi.mocked(fetch).mock.calls.map(([url, init]) => [url, init?.method, init?.body])).toEqual([
       ['http://daemon.test/api/v1/remote-control', 'GET', undefined],
@@ -377,6 +379,7 @@ describe('DaemonKimiWebApi.remoteControl', () => {
         'POST',
         JSON.stringify({}),
       ],
+      ['http://daemon.test/api/v1/remote-control/devices/device%2Fone', 'DELETE', undefined],
     ]);
   });
 
@@ -1064,6 +1067,14 @@ describe('DaemonKimiWebApi request timeout budgets', () => {
     expect(isDaemonTimeoutError(caught)).toBe(true);
   });
 
+  it.each([
+    { asked: undefined, waits: 35_000 },
+    { asked: 60_000, waits: 65_000 },
+  ])('gives the server time to report that a site did not answer a plugin within $asked ms', async ({ asked, waits }) => {
+    vi.mocked(fetch).mockImplementation(timeoutRejection);
+    await expect(createApi().pluginNetFetch('board', { url: 'https://example.com/', timeoutMs: asked })).rejects.toMatchObject({ timeoutMs: waits, phase: 'fetch' });
+  });
+
   it('ordinary session actions keep the default 30s budget', async () => {
     vi.mocked(fetch).mockImplementation(timeoutRejection);
     const api = createApi();
@@ -1229,6 +1240,18 @@ describe('DaemonKimiWebApi.connectEvents', () => {
       { type: 'uiPreferencesChanged', revision: 7, changed: { 'sidebar.pinned_sessions': ['session-1'] } },
     ]);
   });
+
+  it('passes on how full the context is without touching the goal, the to-do list or the queue', () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+    const onAgentUsage = vi.fn();
+    const others = { onAgentState: vi.fn(), onAgentGoal: vi.fn(), onAgentTodos: vi.fn(), onAgentQueue: vi.fn(), onError: vi.fn() };
+    connection = createApi().connectEvents({ onEvent() {}, onConnectionChange() {}, onAgentUsage, ...others });
+    FakeWebSocket.instances.at(-1)!.emit({
+      type: 'context', session_id: 'session-1', agent_id: 'main', context_tokens: 10, max_context_tokens: 100, event_created_at: '2026-01-01T00:00:00.000Z',
+    });
+    expect(onAgentUsage).toHaveBeenCalledExactlyOnceWith('session-1', 'main', { contextTokens: 10, contextLimit: 100 });
+    for (const other of Object.values(others)) expect(other).not.toHaveBeenCalled();
+  });
 });
 
 describe('DaemonKimiWebApi.startOAuthLogin', () => {
@@ -1347,6 +1370,41 @@ describe('DaemonKimiWebApi host files', () => {
       requestId: responseRequestId,
     });
     expect(responseRequestId).not.toBe('');
+  });
+
+  it('hands over a picture as base64 and text as it is, and refuses a file over 10 MB', async () => {
+    vi.stubGlobal('FileReader', class {
+      result: string | null = null;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      readAsDataURL(blob: Blob): void {
+        void blob.arrayBuffer().then((bytes) => {
+          this.result = `data:${blob.type};base64,${Buffer.from(bytes).toString('base64')}`;
+          this.onload?.();
+        });
+      }
+    });
+    const answer = (body: BodyInit, type: string, extra: Record<string, string> = {}) =>
+      vi.mocked(fetch).mockResolvedValueOnce(new Response(body, { status: 200, headers: { 'content-type': type, ...extra } }));
+
+    answer(new Uint8Array([137, 80, 78, 71]), 'image/png');
+    await expect(createApi().readHostFileContent('/repo/a.png')).resolves.toEqual({
+      path: '/repo/a.png', content: 'iVBORw==', encoding: 'base64', mime: 'image/png', isBinary: true, size: 4,
+    });
+    answer('{"a":1}', 'application/vnd.api+json;charset=utf-8');
+    await expect(createApi().readHostFileContent('/repo/a.json')).resolves.toMatchObject({
+      content: '{"a":1}', encoding: 'utf-8', isBinary: false, size: 7,
+    });
+    for (const type of ['text/plain; charset=utf-8', 'text/x-log']) {
+      answer('started', type);
+      await expect(createApi().readHostFileContent('/repo/a.log')).resolves.toMatchObject({ content: 'started', encoding: 'utf-8', isBinary: false });
+    }
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(new Blob(['all: build']), { status: 200 }));
+    await expect(createApi().readHostFileContent('/repo/Makefile')).resolves.toMatchObject({ content: 'all: build', mime: 'text/plain', isBinary: false });
+    answer('', 'video/mp4', { 'content-length': String(10_485_761) });
+    await expect(createApi().readHostFileContent('/repo/big.mp4')).rejects.toMatchObject({
+      name: 'FileTooLargeError', size: 10_485_761, limit: 10_485_760,
+    });
   });
 
   it('downloads host file bytes with an optional range', async () => {
@@ -1925,5 +1983,89 @@ describe('DaemonKimiWebApi.mkdirFs', () => {
     expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe(
       'http://daemon.test/api/v1/sessions/sess%2F9:continue',
     );
+  });
+});
+
+describe('DaemonKimiWebApi while the server is out of reach', () => {
+  const offline = new TypeError('fetch failed');
+
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(offline));
+  });
+
+  it('starts with no projects and no home folder instead of failing', async () => {
+    const api = createApi();
+    await expect(api.listWorkspaces()).resolves.toEqual([]);
+    await expect(api.getFsHome()).resolves.toEqual({ home: '', recentRoots: [] });
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
+      'http://daemon.test/api/v1/workspaces', 'http://daemon.test/api/v1/fs:home',
+    ]);
+  });
+
+  it.each([
+    { name: 'a picture', call: (api: DaemonKimiWebApi) => api.getFileBlob('f_1'), method: 'GET', path: '/files/f_1' },
+    { name: 'a session export', call: (api: DaemonKimiWebApi) => api.exportSession('sess_1'), method: 'POST', path: '/sessions/sess_1/export' },
+    {
+      name: 'a file search',
+      call: (api: DaemonKimiWebApi) => api.suggestFiles('ws_1', { query: 'a' }, { onPreview: () => {} }),
+      method: 'POST',
+      path: '/workspace/fs:suggest',
+    },
+  ])('says which request of $name did not get through', async ({ call, method, path }) => {
+    const error = await call(createApi()).catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(DaemonNetworkError);
+    expect(error).toMatchObject({ message: `Network error calling ${method} ${path}`, method, path, phase: 'fetch', cause: offline });
+  });
+
+  it('records what failed for the diagnostics the user can send', async () => {
+    const restFailure = vi.fn();
+    const traceKeyEvent = vi.fn();
+    const api = createApi(undefined, { restFailure, traceKeyEvent });
+    const offline = new TypeError('fetch failed');
+    vi.mocked(fetch).mockRejectedValue(offline);
+    await expect(api.readHostFileContent('/repo/a.png')).rejects.toBeInstanceOf(DaemonNetworkError);
+    await expect(api.exportSession('sess_1')).rejects.toBeInstanceOf(DaemonNetworkError);
+    expect(restFailure.mock.calls.map(([failure]) => failure)).toEqual([
+      expect.objectContaining({ method: 'GET', path: '/fs:content', phase: 'fetch', error: offline }),
+      expect.objectContaining({ method: 'POST', path: '/sessions/sess_1/export', phase: 'fetch', error: offline }),
+    ]);
+    await expect(api.submitPrompt('sess_1', { promptId: 'p1', content: [{ type: 'text', text: 'private words' }] })).rejects.toBeInstanceOf(DaemonNetworkError);
+    expect(traceKeyEvent).toHaveBeenLastCalledWith('prompt:failed', expect.objectContaining({ sessionId: 'sess_1', status: 'failed' }));
+    expect(JSON.stringify(traceKeyEvent.mock.calls)).not.toContain('private words');
+  });
+
+  it('reports an export that breaks off half way instead of saving a broken ZIP', async () => {
+    vi.mocked(fetch).mockResolvedValue(new Response(new ReadableStream({
+      pull(controller) {
+        controller.error(new TypeError('terminated'));
+      },
+    }), { status: 200, headers: { 'content-type': 'application/zip' } }));
+    const restFailure = vi.fn();
+    const error = await createApi(undefined, { restFailure }).exportSession('sess_1').catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(DaemonNetworkError);
+    expect(error).toMatchObject({
+      message: 'Failed to read ZIP response from POST /sessions/sess_1/export', phase: 'parse', status: 200, contentType: 'application/zip',
+    });
+    expect(restFailure).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ phase: 'parse', status: 200, error: expect.any(TypeError) }));
+  });
+
+  it('passes the refusal of a message on to the composer', async () => {
+    vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({ code: 40113, msg: 'no model', data: null, request_id: 'r1' }), {
+      status: 200, headers: { 'content-type': 'application/json' },
+    }));
+    const error = await createApi().submitPrompt('sess_1', {
+      promptId: 'p1',
+      content: [{ type: 'image', source: { kind: 'url', url: 'https://example.com/a.png' } }, { type: 'image', source: { kind: 'base64', mediaType: 'image/png', data: 'AAAA' } }],
+    }).catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(DaemonApiError);
+    expect(error).toMatchObject({ code: 40113, message: 'no model' });
+    const [url, init] = vi.mocked(fetch).mock.calls[0]!;
+    expect([url, init?.method]).toEqual(['http://daemon.test/api/v1/sessions/sess_1/prompts/p1', 'PUT']);
+    expect(JSON.parse(init?.body as string)).toMatchObject({
+      content: [
+        { type: 'image', source: { kind: 'url', url: 'https://example.com/a.png' } },
+        { type: 'image', source: { kind: 'base64', media_type: 'image/png', data: 'AAAA' } },
+      ],
+    });
   });
 });

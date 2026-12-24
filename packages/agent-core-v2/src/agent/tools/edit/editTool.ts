@@ -67,6 +67,7 @@ export class EditTool implements IEditTool {
     const { args, prepared } = ctx;
     return runFileMutation(
       prepared,
+      ctx.signal,
       this.environment,
       this.planService,
       (fs) => this.editFile(ctx, args, prepared.path, fs),
