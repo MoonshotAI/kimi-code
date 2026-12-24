@@ -13,7 +13,7 @@ const setGlobalShortcutSuspended = vi.fn(async (suspended: boolean) => suspended
 const title = (action: string) => msg(`shortcuts.actions.${action}.label`);
 const rows = () => [...host.querySelectorAll<HTMLElement>('.sc-row')];
 const rowOf = (action: string): HTMLElement => {
-  const found = rows().find((row) => textOf(row).startsWith(`${title(action)} ${msg(`shortcuts.actions.${action}.desc`)}`));
+  const found = rows().find((row) => textOf(row).startsWith(title(action)));
   if (found === undefined) throw new Error(`No row for ${action}`);
   return found;
 };
@@ -94,10 +94,14 @@ describe('choosing a new shortcut', () => {
     expect(keysOf(action)).toBe('Command');
     await hit(keys);
     expect(textOf(rowOf(action))).toContain(message);
+    const notice = getByRole(rowOf(action), 'status');
+    expect(notice.getAttribute('data-tone')).toBe('error');
+    expect(notice.querySelector('svg')?.getAttribute('data-icon')).toBe('exclamation');
     expect(textOf(rowOf(action))).toContain(msg('shortcuts.recording'));
     expect(keysOf(action)).toBe('');
     await act(action, 'common.cancel');
     expect(textOf(rowOf(action))).not.toContain(message);
+    expect(queryByRole(rowOf(action), 'status')).toBeNull();
     expect(keysOf(action)).toBe(before);
     expect(suspended()).toBe(false);
   });
@@ -182,6 +186,7 @@ describe('removing and restoring shortcuts', () => {
     await act('searchSessions', 'shortcuts.reset');
     const taken = msg('shortcuts.conflict', { action: title('toggleSidebar') });
     expect(textOf(rowOf('searchSessions'))).toContain(taken);
+    expect(getByRole(rowOf('searchSessions'), 'status').getAttribute('data-tone')).toBe('error');
     expect(keysOf('searchSessions')).toBe('Shift Command Y');
 
     await act('toggleSidebar', 'shortcuts.reset');
@@ -209,4 +214,19 @@ it('finds shortcuts by name, description or keys', async () => {
   await expect(search('native picker')).resolves.toEqual(['Open Folder']);
   await expect(search('⌥ ⌘ a')).resolves.toEqual(['Complete Chat']);
   await expect(search('no such thing')).resolves.toEqual([]);
+});
+
+it('highlights the matched text in names and descriptions', async () => {
+  const input = host.querySelector('input')!;
+  typeInto(input, 'sidebar');
+  await settle();
+  expect([...rowOf('toggleSidebar').querySelectorAll('mark')].map(textOf)).toEqual(['Sidebar', 'sidebar']);
+
+  typeInto(input, 'native picker');
+  await settle();
+  expect([...rowOf('openFolder').querySelectorAll('mark')].map(textOf)).toEqual(['native picker']);
+
+  typeInto(input, '');
+  await settle();
+  expect(rowOf('toggleSidebar').querySelector('mark')).toBeNull();
 });
