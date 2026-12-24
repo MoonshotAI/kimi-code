@@ -10,7 +10,7 @@ type Item = AppProjectMergePreview['items'][number];
 const props = defineProps<{ projectId: string; threadIds?: string[] }>();
 const emit = defineEmits<{ close: []; openThread: [threadId: string]; viewChanges: [threadId: string] }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const store = projectWorktreesStore();
 const preview = ref<AppProjectMergePreview>();
 const loading = ref(true);
@@ -35,6 +35,10 @@ function can(item: Item): boolean {
 
 function count(key: 'commits' | 'files', n: number): string {
   return t(`projectWorktrees.merge.${key}`, { n }, n);
+}
+
+function listed(files: readonly string[]): { type: 'element' | 'literal'; value: string }[] {
+  return new Intl.ListFormat(locale.value).formatToParts(files);
 }
 
 function conflictText(files: readonly string[] | undefined): string {
@@ -167,7 +171,7 @@ onMounted(async () => {
           </div>
           <div v-if="item.blockedBy === 'conflict' && can(item)" class="inside">
             <template v-if="item.conflictFiles?.length">
-              <span class="files"><code v-for="file in item.conflictFiles" :key="file" class="ps-code">{{ file }}</code></span>
+              <template v-for="(part, index) in listed(item.conflictFiles)" :key="index"><code v-if="part.type === 'element'" class="ps-code">{{ part.value }}</code><template v-else>{{ part.value }}</template></template>
               {{ t('projectWorktrees.merge.conflictFilesText', { branch }) }}
             </template>
             <template v-else>{{ t('projectWorktrees.merge.conflictText', { branch }) }}</template>
@@ -222,7 +226,6 @@ onMounted(async () => {
 .head { display: flex; align-items: center; gap: var(--space-3); min-height: 52px; padding: 10px var(--space-4); }
 .name, .ps-disclosure .ps-hint { display: block; }
 .inside { padding: 0 var(--space-4) var(--space-3) 45px; font-size: var(--text-xs); line-height: 18px; color: var(--color-text-muted); }
-.files { display: inline-flex; flex-wrap: wrap; gap: var(--space-1) 6px; margin-right: var(--space-1); }
 .commit { display: flex; gap: 10px; line-height: 24px; }
 .commit > :last-child { color: var(--color-text); }
 .links { display: flex; gap: var(--space-4); margin-top: 2px; line-height: 24px; }
