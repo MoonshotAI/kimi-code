@@ -26,7 +26,7 @@ describe('Project queues', () => {
     model.script(call('SendMessage', { to: thread.id, summary: 'Labels', content: texts[1]! }), say('Told the packer.'));
     await kap.prompt(scenario.sessionId, 'Ask the packer for labels.');
     await until('the message to wait', async () => (await scenario.listThreads()).pending_messages.length === 1);
-    await kap.waitIdle(scenario.sessionId);
+    await scenario.waitForCoordinator();
     await scenario.promptThread(thread.id, texts[2]!, 'courier');
     const sentBefore = lane.requests().length;
 

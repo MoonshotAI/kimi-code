@@ -129,6 +129,13 @@ export class ProjectScenario {
     }
   }
 
+  async waitForCoordinator(): Promise<void> {
+    await until('the coordinator to finish', async () => {
+      const { active, queued } = await this.kap.prompts(this.sessionId);
+      return active === null && queued.length === 0;
+    });
+  }
+
   promptThread(threadId: string, text: string, promptId?: string): Promise<unknown> {
     return this.kap.prompt(this.sessionId, text, { agentId: threadId, promptId });
   }

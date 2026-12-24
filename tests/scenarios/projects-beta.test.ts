@@ -150,15 +150,9 @@ describe('Projects Beta runtime E2E', () => {
     await kap.rest.put(`/api/v1/projects/${created.id}/memory/architecture.md`, {
       content: 'Services communicate over KAP.',
     });
-    await kap.rest.post(`/api/v1/projects/${created.id}/files`, {
-      kind: 'uploaded',
-      name: 'spec.md',
-      content: 'Target latency is under 200ms.',
-    });
-    await kap.rest.put(`/api/v1/projects/${created.id}/roles/reviewer`, {
-      description: 'Code quality reviewer',
-      prompt: 'Audit edge cases and test coverage.',
-    });
+    const upload = new FormData();
+    upload.append('file', new Blob(['Target latency is under 200ms.'], { type: 'text/markdown' }), 'spec.md');
+    await kap.rest.post(`/api/v1/projects/${created.id}/files`, upload);
 
     const guardedFilePath = `${created.paths.files_dir}/spec.md`;
     const outputFilePath = `${created.paths.outputs_dir}/brief.md`;
@@ -179,7 +173,8 @@ describe('Projects Beta runtime E2E', () => {
     expect(secondReq?.rawBody).toContain('spec.md');
 
     const blockedResult = model.requests('main')[2]?.texts('tool').join('\n') ?? '';
-    expect(blockedResult.toLowerCase()).toContain('read-only');
+    expect(blockedResult).toContain('reference files cannot be edited directly');
+    expect(blockedResult).toContain('Write shared notes to memory/ or deliverables to outputs/ instead');
 
     const detail = await kap.rest.get<ProjectDetailDto>(`/api/v1/projects/${created.id}`);
     expect(detail.outputs.some((output) => output.name === 'brief.md')).toBe(true);
@@ -307,11 +302,6 @@ describe('Projects Beta runtime E2E', () => {
     );
     const sessionId = session.id;
 
-    const thread = await kap.rest.post<ThreadDto>(`/api/v1/sessions/${sessionId}/threads`, {
-      title: 'Design Worker',
-      brief: 'Ask the user for theme preference.',
-    });
-
     model.lane('subagent').script(
       call('AskUserQuestion', {
         questions: [
@@ -327,6 +317,11 @@ describe('Projects Beta runtime E2E', () => {
       }),
       say('Applied Light Minimal theme.'),
     );
+
+    const thread = await kap.rest.post<ThreadDto>(`/api/v1/sessions/${sessionId}/threads`, {
+      title: 'Design Worker',
+      brief: 'Ask the user for theme preference.',
+    });
 
     const interaction = await kap.waitForInteraction(sessionId);
     expect(interaction.kind).toBe('question');

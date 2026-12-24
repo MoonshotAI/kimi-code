@@ -115,7 +115,7 @@ describe('Project threads', () => {
     });
     await until('the coordinator to hear about the stop', async () =>
       (await scenario.projectMessages('main')).some((message) => message.from_agent_id === drafts.id && message.report?.outcome === 'stopped'));
-    await kap.waitIdle(scenario.sessionId);
+    await scenario.waitForCoordinator();
 
     model.script(call('ThreadStop', { thread_id: logs.id, reason: 'Not needed.' }), say('Stopped it.'));
     await kap.prompt(scenario.sessionId, 'Stop the logs thread.');

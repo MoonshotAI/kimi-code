@@ -68,19 +68,19 @@ describe('Project roles and files', () => {
     await expect(kap.rest.get(`${scenario.projectPath}/roles/tester`)).rejects.toMatchObject({ code: 40427 });
   });
 
-  test.fails('S-15 a read-only thread and its helper change no file until it is allowed to write [needs E2]', async ({ kap, model }) => {
+  test('S-15 a read-only thread and its helper change no file until it is allowed to write', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     const { workspace } = kap.home;
     await writeFile(join(workspace, 'visible.txt'), 'here');
     model.lane('main').unscripted({ reply: say('Noted.') });
-    const helper = model.scriptFor('Try to write as a helper.', write(join(workspace, 'helper.txt'), 'x'), say('The helper could not write.'));
+    const helper = model.scriptFor('Try to write as a helper.', write({ path: join(workspace, 'helper.txt'), content: 'x' }), say('The helper could not write.'));
     const lane = model.scriptFor(
       'Look, do not touch.',
-      write(join(workspace, 'tool.txt'), 'x'),
+      write({ path: join(workspace, 'tool.txt'), content: 'x' }),
       bash('echo x > shell.txt'),
       bash('ls'),
       call('Agent', { description: 'Try to write', prompt: 'Try to write as a helper.', subagent_type: 'coder' }),
-      held('allowed', write(join(workspace, 'allowed.txt'), 'finally')),
+      held('allowed', write({ path: join(workspace, 'allowed.txt'), content: 'finally' })),
       say('Wrote one file.'),
     );
     const thread = await scenario.createThread({ title: 'Auditor', brief: 'Look, do not touch.', read_only: true });
