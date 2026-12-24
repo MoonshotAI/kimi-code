@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 vi.mock('../../../src/renderer/markdown', () => import('./helpers/plainMarkdown'));
 
+import { useWorkspaceNavigation } from '../../../src/renderer/client/composables/useWorkspaceNavigation';
 import { OpenInServiceKey } from '../../../src/renderer/client/contracts';
 import { approvalsStore, sessionsStore } from '../../../src/renderer/client/stores';
 import { liveComposerEditorFor } from '../../../src/renderer/editor/runtime';
@@ -792,7 +793,7 @@ describe('moving to another conversation', () => {
     }));
     const created = addSession([]);
     const rig = await openConversation({ turns: talk, api: { submitPrompt, createSession: async () => appSessionOf(created), updateSession: async () => appSessionOf(created) } as never });
-    rig.client.openWorkspaceDraft('workspace-1');
+    useWorkspaceNavigation().openWorkspaceDraft('workspace-1');
     await settle();
     const started = rig.client.startSessionAndSendPrompt('workspace-1', rig.client.createPromptEnvelope({ text: 'Move it to 9090' }));
     await eventually(() => expect(submitPrompt).toHaveBeenCalledTimes(1));

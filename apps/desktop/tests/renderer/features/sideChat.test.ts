@@ -8,7 +8,7 @@ vi.mock('../../../src/renderer/markdown', () => import('./helpers/plainMarkdown'
 import type { KimiWebApi, PromptSubmission, PromptSubmitResult } from '../../../src/renderer/core/api';
 import type { ConversationItem, ToolCallItem, UserMessageItem } from '../../../src/renderer/core/conversation';
 import { DaemonApiError } from '../../../src/renderer/core/api/errors';
-import { usePanelTabs, type PanelTab } from '../../../src/renderer/client/composables';
+import { useConversationStatus, usePanelTabs, type PanelTab } from '../../../src/renderer/client/composables';
 import type { BtwTabPayload } from '../../../src/renderer/client/panel';
 import { panelTabProps, type PanelAdapterCtx } from '../../../src/renderer/components/panel/panelAdapters';
 import { liveComposerEditorFor } from '../../../src/renderer/editor/runtime';
@@ -47,7 +47,8 @@ async function openPanel(options: ConversationOptions = {}, question?: string) {
   const panel = scope.run(() => usePanelTabs({ client, sideWidth: ref(240), t: msg, storage: undefined }))!;
   const instance = ref<{ focusInput: () => void } | null>(null);
   const onOpenMedia = vi.fn();
-  const context = { client, panel, onOpenMedia } as unknown as PanelAdapterCtx;
+  const { status, changes, gitInfo } = scope.run(() => useConversationStatus())!;
+  const context = { client: { ...client, status, changes, gitInfo }, panel, onOpenMedia } as unknown as PanelAdapterCtx;
   render({
     render: () => {
       const tab = panel.activeTab.value as PanelTab | undefined;

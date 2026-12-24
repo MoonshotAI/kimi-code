@@ -21,6 +21,7 @@ import type { ConversationStatus } from '../../../../src/renderer/types';
 import { initClientApi } from '../../../../src/renderer/client/client/api';
 import { setKimiClientDeps } from '../../../../src/renderer/client/client/deps';
 import { startKimiClient, useKimiWebClient } from '../../../../src/renderer/client/client/useKimiWebClient';
+import { useOnboarding } from '../../../../src/renderer/client/composables/useOnboarding';
 import { useWorkspaceViews } from '../../../../src/renderer/client/composables/useWorkspaceViews';
 import { warningsStore, workspacesStore } from '../../../../src/renderer/client/stores';
 import { createFakeKimiWebApi } from '../../../../src/renderer/client/testing';
@@ -272,7 +273,7 @@ async function boot(): Promise<void> {
   initClientApi(createFakeKimiWebApi(scripted));
   startKimiClient();
   const client = useKimiWebClient();
-  client.setOnboarded(true);
+  useOnboarding().setOnboarded(true);
   await client.load();
 }
 

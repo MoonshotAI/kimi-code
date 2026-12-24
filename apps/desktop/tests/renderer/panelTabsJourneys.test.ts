@@ -35,6 +35,7 @@ vi.mock('../../src/renderer/client/client', async (importOriginal) => ({
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/renderer/client/composables')>()),
   useSessionActions: () => ({ forkSession: client.forkSession }),
+  useConversationStatus: () => ({ status: client.status, changes: client.changes, gitInfo: client.gitInfo }),
 }));
 
 vi.mock('../../src/renderer/composables/useNativeTerminal', async (importOriginal) => ({
