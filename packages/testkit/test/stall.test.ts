@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -25,7 +25,7 @@ const HELPERS = `
 import { spawn } from 'node:child_process';
 import { pbkdf2, pbkdf2Sync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-const every = (check) => new Promise((done) => { const timer = setInterval(() => { if (check()) { clearInterval(timer); done(); } }, 100); });
+const every = (check) => new Promise((done) => { const deadline = Date.now() + 40000; const timer = setInterval(() => { if (check()) { clearInterval(timer); done(); } else if (Date.now() > deadline) { console.error('gave up waiting for ' + check); process.exit(1); } }, 100); });
 const beats = (count) => every(() => (count -= 1) <= 0);
 const logged = (text) => every(() => { try { return readFileSync(process.env.TESTKIT_STALL_LOG, 'utf8').includes(text); } catch { return false; } });
 const freeze = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -103,9 +103,11 @@ import { readFileSync } from 'node:fs';
 const deadline = Date.now() + 30000;
 const timer = setInterval(() => { if (Date.now() > deadline) process.exit(); try { if (readFileSync(process.env.TESTKIT_STALL_LOG, 'utf8').includes('phase=output-open')) clearInterval(timer); } catch {} }, 100);
 `);
-  const git = await programStandIn(dir, 'git', `
-import { spawn } from 'node:child_process';
-spawn(process.execPath, [${JSON.stringify(holder)}], { stdio: ['ignore', 'inherit', 'inherit'], detached: true }).unref();
+  const git = join(dir, process.platform === 'win32' ? 'git.exe' : 'git');
+  await (process.platform === 'win32' ? copyFile : symlink)(process.execPath, git);
+  await writeFile(join(dir, 'status'), `
+const { spawn } = require('node:child_process');
+spawn(${JSON.stringify(process.execPath)}, [${JSON.stringify(holder)}], { stdio: ['ignore', 'inherit', 'inherit'], detached: true }).unref();
 `);
   const reports = await reportsOf(`
 const git = spawn(${JSON.stringify(git)}, ['status'], { stdio: ['ignore', 'pipe', 'pipe'] });
