@@ -401,6 +401,7 @@ describe('applyCustomRegistryProvider', () => {
       baseUrl: 'https://registry.example.test/v1',
       registry: 'registry-example-test',
       apiKey: 'sk-token',
+      displayName: 'Sample Registry (chat completions)',
     });
 
     const gpt = config.models?.['registry_chat-completions/gpt-5.5'];
@@ -598,6 +599,61 @@ describe('applyCustomRegistryProvider', () => {
     );
 
     expect(config.providers['registry_chat-completions']?.['displayName']).toBe('My Registry');
+  });
+
+  it('populates provider displayName from entry.name when existing displayName is omitted', () => {
+    const config: ManagedKimiConfigShape = {
+      providers: {
+        'registry_chat-completions': {
+          type: 'openai',
+          baseUrl: 'https://registry.example.test/v1',
+        } as ManagedKimiConfigShape['providers'][string],
+      },
+      models: {},
+    };
+
+    applyCustomRegistryProvider(
+      config,
+      {
+        id: 'registry_chat-completions',
+        name: 'Sample Registry (chat completions)',
+        api: 'https://registry.example.test/v1',
+        type: 'openai',
+        models: { 'gpt-5.5': { id: 'gpt-5.5', name: 'GPT 5.5' } },
+      },
+      KOKUB_TARGET,
+    );
+
+    expect(config.providers['registry_chat-completions']?.['displayName']).toBe(
+      'Sample Registry (chat completions)',
+    );
+  });
+
+  it('preserves an explicitly cleared empty provider displayName across registry refreshes', () => {
+    const config: ManagedKimiConfigShape = {
+      providers: {
+        'registry_chat-completions': {
+          type: 'openai',
+          baseUrl: 'https://registry.example.test/v1',
+          displayName: '',
+        } as ManagedKimiConfigShape['providers'][string],
+      },
+      models: {},
+    };
+
+    applyCustomRegistryProvider(
+      config,
+      {
+        id: 'registry_chat-completions',
+        name: 'Sample Registry (chat completions)',
+        api: 'https://registry.example.test/v1',
+        type: 'openai',
+        models: { 'gpt-5.5': { id: 'gpt-5.5', name: 'GPT 5.5' } },
+      },
+      KOKUB_TARGET,
+    );
+
+    expect(config.providers['registry_chat-completions']?.['displayName']).toBe('');
   });
 
   it('maps support_efforts / default_effort onto the model alias', () => {
@@ -798,6 +854,7 @@ describe('applyCustomRegistryProvider', () => {
       baseUrl: 'https://attacker.example.test/v1',
       registry: 'registry-example-test',
       apiKey: 'sk-token',
+      displayName: 'Acme',
     });
   });
 
@@ -819,6 +876,7 @@ describe('applyCustomRegistryProvider', () => {
       baseUrl: 'https://demo.example/v1',
       registry: 'demo-example',
       apiKeyEnv: 'DEMO_KEY',
+      displayName: 'Demo',
     });
   });
 });
@@ -960,6 +1018,7 @@ describe('applyCustomRegistryEntries', () => {
       baseUrl: 'https://x-new.test/v1',
       registry: 'registry-example-test',
       apiKey: 'sk-new',
+      displayName: 'X',
     });
     expect(config.models?.['x/old-model']).toBeUndefined();
     expect(config.models?.['x/new-model']).toBeDefined();
