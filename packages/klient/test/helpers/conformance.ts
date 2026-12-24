@@ -18,7 +18,7 @@ import { ISessionSkillCatalog } from '@moonshot-ai/agent-core-v2/features/skill/
 import { IAgentLifecycleService } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
 import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
-import { createModelCatalog } from '@moonshot-ai/testkit/services';
+import { createModelCatalog, startModelCatalog } from '@moonshot-ai/testkit/services';
 import { deferred, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import {
   askUserQuestion,
@@ -583,6 +583,53 @@ export function defineKlientConformance(
         expect(registries.userValue?.['owned']?.apiKey).toBe('second-example-key');
       } finally {
         resetModelsDevUpstreamForTest();
+        await catalog.close();
+        await config.replaceSections({ sections: before });
+      }
+    });
+
+    it('kosong.model.retired names the retired model and its declared replacement', async () => {
+      const { config, kosong } = target.klient.global;
+      const domains = ['providers', 'providerRegistries', 'models', 'defaultModel', 'defaultProvider', 'thinking'];
+      const before = Object.fromEntries(
+        await Promise.all(domains.map(async (domain) => [
+          domain, (await config.inspect(domain)).userValue,
+        ])),
+      );
+      const catalog = await startModelCatalog();
+      const baseUrl = 'https://retiring.example.test/v1';
+      catalog.providers({
+        retiring: { id: 'retiring', name: 'Retiring', type: 'openai', api: baseUrl, models: { next: { id: 'next' } } },
+      });
+      const retired: unknown[] = [];
+      const errors: Error[] = [];
+      const subscriptions = [
+        target.klient.events.on('kosong.model.retired', (event) => retired.push(event)),
+        target.klient.events.onError((error) => errors.push(error)),
+      ];
+      try {
+        await config.replaceSections({
+          sections: {
+            providerRegistries: { retiring: { url: catalog.url, apiKey: 'example-key' } },
+            providers: { retiring: { type: 'openai', baseUrl, registry: 'retiring' } },
+            models: {
+              'retiring/old': {
+                provider: 'retiring', model: 'old', maxContextSize: 1000, displayName: 'Old Model', upgrade: { model: 'retiring/next', migrationMarkdown: 'Use next' },
+              },
+              'retiring/next': { provider: 'retiring', model: 'next', maxContextSize: 1000 },
+            },
+            defaultModel: 'retiring/old',
+            defaultProvider: undefined,
+            thinking: undefined,
+          },
+        });
+        await kosong.refreshProviders({ scope: 'all' });
+        await vi.waitFor(() => {
+          expect(retired).toEqual([{ from: 'retiring/old', to: 'retiring/next', fromDisplayName: 'Old Model' }]);
+        }, { timeout: 5_000 });
+        expect(errors).toEqual([]);
+      } finally {
+        for (const subscription of subscriptions) subscription.dispose();
         await catalog.close();
         await config.replaceSections({ sections: before });
       }
