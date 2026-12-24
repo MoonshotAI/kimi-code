@@ -33,7 +33,7 @@ beforeEach(async () => {
   health = { connected: true, open: true, stale: false };
   reconnect.mockClear();
   setEventConn(connection());
-  const { startKimiClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+  const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
   stop = startKimiClient();
 });
 

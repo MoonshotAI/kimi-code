@@ -2,7 +2,7 @@ import { watch, type Ref } from 'vue';
 
 import { markRendererRunning } from '../debug/rendererErrors';
 
-export type StartupMilestone = 'ui-mounted' | 'ui-ready' | 'boot-stage';
+export type StartupMilestone = 'ui-mounted' | 'ui-ready' | 'ui-visible' | 'ui-usable' | 'boot-stage';
 
 interface StartupMilestoneBridge {
   reportStartupMilestone?: (milestone: StartupMilestone, stage?: string) => void;
@@ -16,8 +16,22 @@ export function reportStartupMilestone(milestone: StartupMilestone, stage?: stri
   }
 }
 
-export function watchStartupMilestones(initialized: Readonly<Ref<boolean>>, bootStage: Readonly<Ref<string>>): void {
+function afterNextPaint(task: () => void): void {
+  if (typeof requestAnimationFrame !== 'function' || typeof document === 'undefined' || document.visibilityState === 'hidden') {
+    task();
+    return;
+  }
+  requestAnimationFrame(() => setTimeout(task, 0));
+}
+
+export function watchStartupMilestones(
+  initialized: Readonly<Ref<boolean>>,
+  bootStage: Readonly<Ref<string>>,
+  composerBlocked?: Readonly<Ref<boolean>>,
+): { markSplashGone: () => void } {
   let ready = false;
+  let splashGone = false;
+  let usable = false;
   watch(
     bootStage,
     (stage) => {
@@ -35,4 +49,21 @@ export function watchStartupMilestones(initialized: Readonly<Ref<boolean>>, boot
     },
     { immediate: true },
   );
+
+  function reportUsable(): void {
+    if (usable || !splashGone || composerBlocked?.value === true) return;
+    usable = true;
+    afterNextPaint(() => reportStartupMilestone('ui-usable'));
+  }
+
+  if (composerBlocked !== undefined) watch(composerBlocked, reportUsable);
+
+  return {
+    markSplashGone: () => {
+      if (splashGone) return;
+      splashGone = true;
+      afterNextPaint(() => reportStartupMilestone('ui-visible'));
+      reportUsable();
+    },
+  };
 }

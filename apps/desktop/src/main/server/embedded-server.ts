@@ -25,6 +25,7 @@ export interface StartDesktopServerOptions {
   readonly webAssetsDir?: string;
   readonly extraCorsOrigins?: readonly string[];
   readonly logger?: ReturnType<typeof createEngineServerLogger>;
+  readonly port?: number;
 }
 
 export function desktopEngineHostInfo(): EngineHostInfo {
@@ -54,6 +55,7 @@ export async function startDesktopServer(
       logger: opts.logger ?? createEngineServerLogger(info.packaged, createRendererLogWriter(undefined, undefined, 'server')),
       webAssetsDir: opts.webAssetsDir,
       corsOrigins: ['app://renderer', ...(opts.extraCorsOrigins ?? [])],
+      port: opts.port,
       browser: browserHost,
       resolveProxy: (url) => session.defaultSession.resolveProxy(url),
       onSessionDeleted: forgetSessionBrowserDialogs,

@@ -892,7 +892,7 @@ describe('conversation over KAP', () => {
     expect(await kap.turns(forked.id)).toEqual(forkedBeforeRestart);
   });
 
-  test('fails the turn on a model error that cannot be retried', async ({ kap, model }) => {
+  test('fails the turn on a model error that cannot be retried, and no longer reports it once the turn is undone', async ({ kap, model }) => {
     model.script(httpError(400, { message: 'testkit rejects this request' }));
     const session = await kap.createSession();
 
@@ -904,6 +904,9 @@ describe('conversation over KAP', () => {
     const [turn] = await kap.turns(session.id);
     expect(turn).toMatchObject({ outcome: 'failed' });
     expect(JSON.stringify(turn?.['error'])).toContain('testkit rejects this request');
+
+    await kap.undo(session.id, turn!.turn_id);
+    expect((await kap.session(session.id)).last_turn_outcome).toBeUndefined();
   });
 
   test('continues an interrupted or failed turn and refuses when nothing is left to continue or a turn is running', async ({ kap, model }) => {

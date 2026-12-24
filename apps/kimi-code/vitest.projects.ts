@@ -6,6 +6,8 @@ const setupFiles = ['test/setup.ts'];
 
 const SAME_CELLS_OTHER_BYTES =
   'asserts the bytes TuiAltScreen writes for the current search match, ESC[1;7m<match>ESC[22;27m; TuiDomScreen closes that style with ESC[0m and puts the same cells on screen';
+const NO_COMPONENT_OVERLAYS =
+  'carries an overlay of components into the fullscreen host, which TuiDomScreen does not draw: the app shows its panels there as Popovers';
 
 export const kimiCodeProjects = [
   {
@@ -38,6 +40,12 @@ export const kimiCodeProjects = [
             SAME_CELLS_OTHER_BYTES,
           'test/tui/fullscreen-layout.test.ts > fullscreen layout > searches only the transcript and highlights the original first line where the pill would appear':
             SAME_CELLS_OTHER_BYTES,
+          'test/tui/tui-renderer.test.ts > TuiRendererSession > migrates nonCapturing overlays without blocking and blocks on capturing or search overlays':
+            NO_COMPONENT_OVERLAYS,
+          'test/tui/tui-renderer.test.ts > TuiRendererSession > keeps search overlay above a same-anchor nonCapturing HUD when switchMode is blocked':
+            NO_COMPONENT_OVERLAYS,
+          'test/tui/tui-renderer.test.ts > TuiRendererSession > preserves focus on a focused nonCapturing overlay across switchMode and restores preFocus on unfocus':
+            NO_COMPONENT_OVERLAYS,
         },
       },
     },

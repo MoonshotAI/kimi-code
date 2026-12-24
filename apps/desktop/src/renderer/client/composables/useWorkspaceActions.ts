@@ -2,11 +2,14 @@ import { isDaemonApiError, type AppWorkspace, type WorktreeLookup } from '../../
 import type { Translator } from '../../core/contracts';
 import { logWarn, stripSurroundingQuotes, workspaceRootKey } from '../../core/lib';
 import { getClientApi } from '../client/api';
+import { t as translate } from '../client/deps';
 import { toast } from '../client/toast';
 import { track } from '../contracts';
 import { workspacesStore } from '../stores/workspaces';
+import { useSessionNavigation } from './useSessionSelection';
 import { useWarningActions } from './useWarningActions';
-import { useWorkspaceNavigation, type WorkspaceNavigation } from './useWorkspaceNavigation';
+import { createWorkspaceNavigation, type WorkspaceNavigation } from './useWorkspaceNavigation';
+import { useWorkspaceSkillsRefresh } from './useWorkspaceSkillsRefresh';
 import { useWorkspaceViews } from './useWorkspaceViews';
 import { WORKTREE_RESULT_TOAST_MS, askExistingWorktreeProject } from './worktreeProjectPrompt';
 
@@ -51,16 +54,16 @@ export interface WorkspaceCreateInput {
   hostId?: string;
 }
 
-export interface UseWorkspaceActionsOptions {
+export interface WorkspaceActionsOptions {
   t: Translator;
   refreshWorkspaceSkills: (workspace: AppWorkspace, previousWorkspace?: AppWorkspace) => void;
   navigation: WorkspaceNavigation;
 }
 
-export function useWorkspaceActions({ t, refreshWorkspaceSkills, navigation }: UseWorkspaceActionsOptions) {
+export function createWorkspaceActions({ t, refreshWorkspaceSkills, navigation }: WorkspaceActionsOptions) {
   const store = workspacesStore();
   const { pushOperationFailure } = useWarningActions();
-  const { openWorkspaceDraft } = useWorkspaceNavigation(navigation);
+  const { openWorkspaceDraft } = createWorkspaceNavigation(navigation);
   const { mergedWorkspaces, workspaceById } = useWorkspaceViews();
 
   async function resolveWorktreeProject(root: string): Promise<AppWorkspace | 'proceed' | 'cancelled'> {
@@ -235,4 +238,20 @@ export function useWorkspaceActions({ t, refreshWorkspaceSkills, navigation }: U
     setWorkspacePrimary,
     renameWorkspace,
   };
+}
+
+function createSharedWorkspaceActions() {
+  const { refreshSkillsForRoots } = useWorkspaceSkillsRefresh();
+  return createWorkspaceActions({
+    t: translate,
+    refreshWorkspaceSkills: refreshSkillsForRoots,
+    navigation: useSessionNavigation(),
+  });
+}
+
+let sharedActions: ReturnType<typeof createSharedWorkspaceActions> | undefined;
+
+export function useWorkspaceActions() {
+  sharedActions ??= createSharedWorkspaceActions();
+  return sharedActions;
 }

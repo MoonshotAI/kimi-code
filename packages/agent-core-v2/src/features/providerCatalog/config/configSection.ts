@@ -435,3 +435,14 @@ export const ModelCatalogConfigSchema = z.object({
 export type ModelCatalogConfig = z.infer<typeof ModelCatalogConfigSchema>;
 
 registerConfigSection(MODEL_CATALOG_SECTION, ModelCatalogConfigSchema);
+
+const MODEL_CATALOG_REFRESH_ON_START_ENV = 'KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START';
+
+export function refreshesModelCatalogOnStart(env: NodeJS.ProcessEnv, config: ModelCatalogConfig | undefined): boolean {
+  const raw = env[MODEL_CATALOG_REFRESH_ON_START_ENV];
+  if (raw !== undefined && raw.trim().length > 0) {
+    const normalized = raw.trim().toLowerCase();
+    return normalized === '1' || normalized === 'true' || normalized === 'yes';
+  }
+  return config?.refreshOnStart ?? true;
+}

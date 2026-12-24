@@ -147,6 +147,7 @@ export function cellLine(glyphs: string, fg: number): ParsedLine {
 		bg: new Uint32Array(chars.length),
 		attrs: new Uint8Array(chars.length),
 		links: new Array<string>(chars.length).fill(""),
+		hrefs: new Array<string>(chars.length).fill(""),
 		cursorColumn: null,
 	};
 }

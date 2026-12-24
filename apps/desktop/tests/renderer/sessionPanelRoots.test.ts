@@ -16,14 +16,24 @@ import ConversationPane from '../../src/renderer/components/chat/ConversationPan
 import { panelTabProps, type PanelAdapterCtx } from '../../src/renderer/components/panel/panelAdapters';
 
 const mocks = vi.hoisted(() => ({
-  client: null as unknown,
+  client: {} as Record<string, unknown>,
   terminalToggle: null as unknown as ReturnType<typeof vi.fn>,
 }));
 
+vi.mock('../../src/renderer/client/composables/useOnboarding', () => ({
+  useOnboarding: () => ({ onboarded: ref(true), setOnboarded: vi.fn() }),
+}));
+vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
+    sessionShellStore: () => vue.reactive({ sessionLoading: mocks.client.sessionLoading }),
+    promptStore: () => vue.reactive({ draftEntryNonce: mocks.client.draftEntryNonce, draftEntry: mocks.client.draftEntry }),
+  };
+});
 vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
-  useKimiWebClient: () => mocks.client,
 }));
 vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
   registerBrowserOverlayMenu: () => ({ available: false, open: ref(false), close() {}, refresh() {}, toggle() {} }),
@@ -60,6 +70,33 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
     rejectTrust: vi.fn(),
     gateSubmitForTrust: () => true,
   }),
+  useSidebarSessionLists: () => ({ recentSessionsForWorkspace: mocks.client.recentSessionsForWorkspace }),
+  useSessionViews: () => ({ activeSessionArchived: mocks.client.activeSessionArchived }),
+  useConversationStatus: () => ({
+      changes: mocks.client.changes,
+      gitInfo: mocks.client.gitInfo,
+      status: mocks.client.status,
+    }),
+  useCompactionStatus: () => ({ compaction: mocks.client.compaction }),
+  useConversationViews: () => ({
+      loadingMoreMessages: mocks.client.loadingMoreMessages,
+      loadOlderMessages: mocks.client.loadOlderMessages,
+      sessionPlans: mocks.client.sessionPlans,
+      todos: mocks.client.todos,
+      goal: mocks.client.goal,
+      hasMoreMessages: mocks.client.hasMoreMessages,
+    }),
+  usePendingInteractions: () => ({ questions: mocks.client.questions, pendingApprovals: mocks.client.pendingApprovals }),
+  useMainTranscript: () => ({ turns: mocks.client.turns }),
+  useSessionActivity: () => ({
+      turnActive: mocks.client.turnActive,
+      activeTurnEnd: mocks.client.activeTurnEnd,
+      isStartingFirstPrompt: mocks.client.isStartingFirstPrompt,
+      activeTurnRetry: mocks.client.activeTurnRetry,
+      activeTurnError: mocks.client.activeTurnError,
+    }),
+  useTaskViews: () => ({ tasks: mocks.client.tasks }),
+  useActiveSession: () => ({ activeSessionEnvironment: mocks.client.activeSessionEnvironment, activeSessionId: mocks.client.activeSessionId }),
 }));
 vi.mock('../../src/renderer/ui', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/renderer/ui')>()),
@@ -118,8 +155,6 @@ function mountEmptyConversation(): void {
     cwd: sessionsStore().sessions.find((item) => item.id === sessionsStore().activeSessionId)?.cwd ?? '',
   }) as ConversationStatus);
   mocks.client = {
-    onboarded: ref(true),
-    dangerousBypassAuth: ref(false),
     turns: ref([]),
     pendingApprovals: ref([]),
     tasks: ref([]),

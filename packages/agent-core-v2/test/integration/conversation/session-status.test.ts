@@ -365,7 +365,9 @@ test('undoing a turn takes its outcome off the session list', async ({ model, te
   clock(1);
   await ask(sessions.get('undone')!, 'Do it.');
   await keeps('undone', 'failed at 1');
+  news(sessions.get('undone')!);
   await undo(sessions.get('undone')!);
+  expect(news(sessions.get('undone')!)).toEqual(['idle']);
   await keeps('undone', 'none at 1');
 
   await quit();
@@ -390,15 +392,16 @@ test('undoing a turn takes its outcome off the session list', async ({ model, te
   const again = await reopen('undone');
   expect(status(again)).toBe('idle, completed');
   await undo(again);
+  expect(status(again)).toBe('idle, completed');
   await again.accessor.get(ISessionMetadata).setTitle('Greetings');
   expect(await saved('undone')).toBe('completed at 2');
 });
 
 test('a reopened session is listed with how its last turn ended, without counting as just used', async ({ model, testHome }) => {
   await setUp(model, testHome);
-  const ids = ['failed', 'stopped', 'cut off', 'older', 'older failed', 'killed', 'refused'];
+  const ids = ['failed', 'stopped', 'cut off', 'older', 'older failed', 'killed', 'refused', 'only refused'];
   model.script(FAILED, held('stopped', say('A long story.'), 1), held('cut off', say('A long story.'), 1), say('Done.'), FAILED, say('Done.'), say('Done.'), say('Done.'));
-  const [failed, stopped, cutOff, older, olderFailed, killed, refused] = await Promise.all(ids.map((id) => create(id)));
+  const [failed, stopped, cutOff, older, olderFailed, killed, refused, onlyRefused] = await Promise.all(ids.map((id) => create(id)));
   await ask(failed!, 'Do it.');
   await send(stopped!, 'Tell me.');
   await model.hold('stopped').reached();
@@ -412,6 +415,9 @@ test('a reopened session is listed with how its last turn ended, without countin
   await ask(killed!, 'Do more.');
   await ask(refused!, 'Do it.');
   await ask(refused!, 'Something forbidden.');
+  expect(status(refused!)).toBe('idle, completed');
+  await ask(onlyRefused!, 'Something forbidden.');
+  expect(status(onlyRefused!)).toBe('idle');
   await quit();
 
   // Versions before the outcome was kept did not write it, and a killed program can leave one for a turn that has no end.
@@ -422,15 +428,15 @@ test('a reopened session is listed with how its last turn ended, without countin
 
   clock(10);
   start();
-  expect(await Promise.all(ids.map(listed))).toEqual(['failed at 0', 'cancelled at 0', 'none at 0', 'none at 0', 'none at 0', 'completed at 0', 'completed at 0']);
+  expect(await Promise.all(ids.map(listed))).toEqual(['failed at 0', 'cancelled at 0', 'none at 0', 'none at 0', 'none at 0', 'completed at 0', 'completed at 0', 'none at 0']);
   const opened = await Promise.all(ids.map(reopen));
-  expect(opened.slice(0, 6).map(status)).toEqual(['idle, failed', 'idle, cancelled', 'idle, cancelled', 'idle, completed', 'idle, failed', 'idle']);
+  expect(opened.map(status)).toEqual(['idle, failed', 'idle, cancelled', 'idle, cancelled', 'idle, completed', 'idle, failed', 'idle', 'idle, completed', 'idle']);
   await keeps('older', 'completed at 0');
   await keeps('older failed', 'failed at 0');
   await keeps('cut off', 'cancelled at 0');
   await keeps('killed', 'none at 0');
   await quit();
-  expect(await Promise.all(ids.map(saved))).toEqual(['failed at 0', 'cancelled at 0', 'cancelled at 0', 'completed at 0', 'failed at 0', 'none at 0', 'completed at 0']);
+  expect(await Promise.all(ids.map(saved))).toEqual(['failed at 0', 'cancelled at 0', 'cancelled at 0', 'completed at 0', 'failed at 0', 'none at 0', 'completed at 0', 'none at 0']);
 });
 
 test('an outcome that could not be saved does not keep the next one from being saved', async ({ model, testHome }) => {

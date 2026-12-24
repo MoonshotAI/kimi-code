@@ -157,7 +157,7 @@ import type {
   SuggestFilesResult,
 } from '../types';
 import type { RcDeviceList } from '../../lib/rcDevicesApi';
-import { DaemonHttpClient, FORK_TIMEOUT_MS, type RestQuery } from './http';
+import { DaemonHttpClient, FORK_TIMEOUT_MS, type DaemonRequestOptions, type RestQuery } from './http';
 import { DaemonApiError, FileTooLargeError, isDaemonApiError } from '../errors';
 
 const HOST_READ_MAX_BYTES = 10_485_760;
@@ -252,7 +252,6 @@ import {
 } from './mappers';
 import type {
   fsDiffResponseSchema,
-  fsGrepResponseSchema,
   fsListResponseSchema,
   fsReadResponseSchema,
   fsSearchResponseSchema,
@@ -359,6 +358,10 @@ import type {
 import { DaemonEventSocket } from './ws';
 import type { ConversationTurnsPage } from '../../conversation/types';
 
+function cloudRead(options?: ReadRequestOptions): DaemonRequestOptions {
+  return { signal: options?.signal, cloud: options?.background ?? true };
+}
+
 function nonEmpty(value: string | undefined): string | undefined {
   return value === undefined || value.length === 0 ? undefined : value;
 }
@@ -449,7 +452,6 @@ function mapSuggestResult(data: WireSearchFilesResult): SuggestFilesResult {
   };
 }
 
-type WireGrepFilesResult = z.infer<typeof fsGrepResponseSchema>;
 
 type WireDiffResult = z.infer<typeof fsDiffResponseSchema>;
 
@@ -459,6 +461,7 @@ export interface DaemonKimiWebApiOptions {
   tracer?: Tracer;
   credentialStore?: CredentialStore;
   includeHosts?: boolean;
+  reachable?: Promise<void>;
 }
 
 export class DaemonKimiWebApi implements KimiWebApi {
@@ -472,6 +475,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       identity: opts.identity,
       tracer: this.tracer,
       credentialStore: opts.credentialStore,
+      reachable: opts.reachable,
     });
   }
 
@@ -2099,39 +2103,6 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return finalResult ?? { items: [], truncated: false };
   }
 
-  async grepFiles(
-    sessionId: string,
-    input: { pattern: string; regex?: boolean; caseSensitive?: boolean },
-  ): Promise<{
-    files: Array<{
-      path: string;
-      matches: Array<{
-        line: number;
-        col: number;
-        text: string;
-        before: string[];
-        after: string[];
-      }>;
-    }>;
-    filesScanned: number;
-    truncated: boolean;
-    elapsedMs: number;
-  }> {
-    const body: Record<string, unknown> = { pattern: input.pattern };
-    if (input.regex !== undefined) body['regex'] = input.regex;
-    if (input.caseSensitive !== undefined) body['case_sensitive'] = input.caseSensitive;
-    const data = await this.http.post<WireGrepFilesResult>(
-      `/sessions/${encodeURIComponent(sessionId)}/fs:grep`,
-      body,
-    );
-    return {
-      files: data.files,
-      filesScanned: data.files_scanned,
-      truncated: data.truncated,
-      elapsedMs: data.elapsed_ms,
-    };
-  }
-
   async getGitStatus(
     sessionId: string,
     input?: GitStatusQuery,
@@ -2863,7 +2834,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     const data = await this.http.get<{ name: string; config: unknown }>(
       `/client-configs/${encodeURIComponent(name)}`,
       undefined,
-      { ...options, background: options?.background ?? true },
+      cloudRead(options),
     );
     return data.config ?? null;
   }
@@ -2876,7 +2847,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     const data = await this.http.get<{ name: string; item: AppResourceConfigItem | null }>(
       `/resource-configs/${encodeURIComponent(name)}`,
       { client_version: clientVersion },
-      { ...options, background: options?.background ?? true },
+      cloudRead(options),
     );
     return data.item ?? null;
   }

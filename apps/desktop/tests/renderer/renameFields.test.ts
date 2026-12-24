@@ -158,7 +158,7 @@ describe('an input method that is still composing', () => {
     }],
     ['a device', async (sent) => {
       const device = { device_id: 'dev-pc', alias: 'Home PC', status: 'online', platform: 'win32', client_version: '1.2.3', local_base_url: '', created_at: '', updated_at: '', last_remote_access_at: '' };
-      const controller = { devices: { value: [device] }, status: { value: null }, renameDevice: async (_id: string, name: string) => { sent(name); } };
+      const controller = { devices: { value: [device] }, status: { value: null }, relayOrigin: { value: 'https://code-rc.kimi.com' }, loadRelayOrigin: async () => 'https://code-rc.kimi.com', renameDevice: async (_id: string, name: string) => { sent(name); } };
       render(MobileDeviceDetail, { controller, deviceId: 'dev-pc' });
       await settle();
       await tap('Rename device');

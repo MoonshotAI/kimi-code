@@ -18,6 +18,8 @@ export interface FileTreeSessionState {
   failed: Record<string, boolean>;
 }
 
+export type GitStatusReading = 'loading' | 'failed' | 'unavailable' | 'ready';
+
 function emptyFileTreeSessionState(): FileTreeSessionState {
   return {
     children: Object.create(null) as Record<string, FsEntry[]>,
@@ -42,6 +44,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
 
   const gitStatusBySession = ref<Record<string, GitStatusEntry>>({});
   const gitStatusBySessionRoot = ref<Record<string, Record<string, GitStatusEntry>>>({});
+  const gitStatusProblems = ref<Record<string, 'failed' | 'unavailable'>>({});
   const gitStatusRequestSeqBySessionRoot = new Map<string, number>();
   let gitStatusRequestSeq = 0;
 
@@ -124,6 +127,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
   function nextGitStatusRequestSeq(requestKey: string): number {
     const next = ++gitStatusRequestSeq;
     gitStatusRequestSeqBySessionRoot.set(requestKey, next);
+    if (gitStatusProblems.value[requestKey] === 'failed') delete gitStatusProblems.value[requestKey];
     return next;
   }
 
@@ -133,10 +137,23 @@ export const useFilesStore = defineStore('kimi.files', () => {
 
   function setSessionGitStatus(sessionId: string, status: GitStatusEntry): void {
     gitStatusBySession.value[sessionId] = status;
+    delete gitStatusProblems.value[sessionId];
   }
 
   function setSessionRootGitStatus(sessionId: string, root: string, status: GitStatusEntry): void {
     gitStatusBySessionRoot.value[sessionId] = { ...gitStatusBySessionRoot.value[sessionId], [root]: status };
+    delete gitStatusProblems.value[`${sessionId}\0${root}`];
+  }
+
+  function setGitStatusProblem(requestKey: string, problem: 'failed' | 'unavailable'): void {
+    gitStatusProblems.value[requestKey] = problem;
+  }
+
+  function gitStatusReading(sessionId: string, root?: string): GitStatusReading {
+    const problem = gitStatusProblems.value[root === undefined ? sessionId : `${sessionId}\0${root}`];
+    if (problem !== undefined) return problem;
+    const status = root === undefined ? gitStatusBySession.value[sessionId] : gitStatusForRoot(sessionId, root);
+    return status === undefined ? 'loading' : 'ready';
   }
 
   function gitStatusForRoot(sessionId: string, root: string): GitStatusEntry | undefined {
@@ -146,6 +163,9 @@ export const useFilesStore = defineStore('kimi.files', () => {
   function clearSessionGitStatus(sid: string): void {
     delete gitStatusBySession.value[sid];
     delete gitStatusBySessionRoot.value[sid];
+    for (const key of Object.keys(gitStatusProblems.value)) {
+      if (key === sid || key.startsWith(`${sid}\0`)) delete gitStatusProblems.value[key];
+    }
     gitStatusRequestSeqBySessionRoot.delete(sid);
     for (const key of gitStatusRequestSeqBySessionRoot.keys()) {
       if (key.startsWith(`${sid}\0`)) gitStatusRequestSeqBySessionRoot.delete(key);
@@ -289,6 +309,8 @@ export const useFilesStore = defineStore('kimi.files', () => {
     setSessionGitStatus,
     setSessionRootGitStatus,
     gitStatusForRoot,
+    setGitStatusProblem,
+    gitStatusReading,
     clearSessionGitStatus,
     fileTreeBySession,
     fileTreeRootByWorkspace,

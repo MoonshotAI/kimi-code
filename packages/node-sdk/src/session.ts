@@ -286,7 +286,11 @@ export class Session {
       path: normalized,
       persist: options?.persist ?? true,
     });
-    this.summary = { ...this.requireSummary(), additionalDirs: result.additionalDirs };
+    this.summary = {
+      ...this.requireSummary(),
+      additionalDirs: result.additionalDirs,
+      sessionAdditionalDirs: result.sessionAdditionalDirs,
+    };
     return result;
   }
 

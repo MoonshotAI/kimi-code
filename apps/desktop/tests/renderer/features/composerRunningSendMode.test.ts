@@ -11,6 +11,77 @@ const clientState = vi.hoisted(() => ({
   searchFiles: null as null | ((query: string) => Promise<unknown[]>),
 }));
 
+vi.mock('../../../src/renderer/client/composables/useSessionMentionSearch', async () => {
+  const vue = await import('vue');
+  return {
+    useSessionMentionSearch: () => ({
+      sessionMentionsAvailable: vue.ref(false),
+      sessionMentionCandidates: vue.ref([]),
+      searchSessionMentions: vi.fn(async () => []),
+    }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useConversationStatus', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useConversationStatus')>()),
+    useConversationStatus: () => ({ status: vue.ref({}) }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useModelProvider', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useModelProvider')>()),
+    useModelProvider: () => ({ models: vue.ref([]), recentModelIds: vue.ref([]) }),
+    useChatGate: () => ({ chatGateVerdict: vue.ref(null) }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useActiveSkills', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useActiveSkills')>()),
+    useActiveSkills: () => ({ skills: vue.ref([]), skillsLoaded: vue.ref(true) }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useModelSwitching', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useModelSwitching')>()),
+    useModelSwitching: () => ({ setThinking: vi.fn(), selectModel: vi.fn() }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/usePromptPipeline', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/usePromptPipeline')>()),
+    usePromptPipeline: () => ({ uploadImage: vi.fn() }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useSessionActivity', async (importOriginal) => {
+  const vue = await import('vue');
+  const actual = await importOriginal<typeof import('../../../src/renderer/client/composables/useSessionActivity')>();
+  return {
+    ...actual,
+    useSessionActivity: () => ({
+      ...actual.useSessionActivity(),
+      activity: clientState.activity!,
+      working: clientState.working!,
+      isStartingFirstPrompt: vue.ref(false),
+      inFlight: vue.ref(false),
+    }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useActiveSession', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useActiveSession')>()),
+    useActiveSession: () => ({ activeSessionEnvironment: clientState.environment!, activeSessionId: clientState.activeSessionId! }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useConversationViews', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useConversationViews')>()),
+    useConversationViews: () => ({ goal: vue.ref(null), activationBadges: vue.ref([]) }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const vue = await import('vue');
@@ -20,45 +91,6 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   clientState.environment = vue.ref('local');
   return {
     ...actual,
-    useKimiWebClient: () => ({
-      activeSessionId: clientState.activeSessionId!,
-      activity: clientState.activity!,
-      working: clientState.working!,
-      activeSessionEnvironment: clientState.environment!,
-      isStartingFirstPrompt: vue.ref(false),
-      inFlight: vue.ref(false),
-      queued: vue.ref([]),
-      sessionMentionCandidates: vue.ref([]),
-      searchSessionMentions: vi.fn(async () => []),
-      uploadImage: vi.fn(),
-      status: vue.ref({}),
-      thinking: vue.ref('high'),
-      planMode: vue.ref(false),
-      planArmed: vue.ref(false),
-      swarmMode: vue.ref(false),
-      towerMode: vue.ref(false),
-      goalMode: vue.ref(false),
-      goal: vue.ref(null),
-      activationBadges: vue.ref([]),
-      models: vue.ref([]),
-      recentModelIds: vue.ref([]),
-      skills: vue.ref([]),
-      skillsLoaded: vue.ref(true),
-      chatGateVerdict: vue.ref(null),
-      experimentalFlags: vue.ref({}),
-      promptPrediction: vue.ref(null),
-      acceptPromptPrediction: vi.fn(() => null),
-      handlePromptPredictionInput: vi.fn(),
-      handlePromptPredictionSubmit: vi.fn(),
-      notify: vi.fn(),
-      toggleGoalMode: vi.fn(),
-      togglePlanMode: vi.fn(),
-      toggleSwarmMode: vi.fn(),
-      toggleTowerMode: vi.fn(),
-      setThinking: vi.fn(),
-      setPermission: vi.fn(),
-      selectModel: vi.fn(),
-    }),
   };
 });
 
@@ -110,6 +142,8 @@ afterEach(() => {
 async function mountFreshComposer(locale: 'zh' | 'en' = 'zh', componentProps: Record<string, unknown> = {}) {
   const { initClientApi } = await import('../../../src/renderer/client/client');
   initClientApi(createFakeKimiWebApi());
+  const { modeStore } = await import('../../../src/renderer/client/stores');
+  modeStore().thinking = 'high';
   const [{ default: Composer }, { useAppDialogs, useRunningSendMode }, { liveComposerEditorFor }] = await Promise.all([
     import('../../../src/renderer/features/composer/Composer.vue'),
     import('../../../src/renderer/client/composables'),

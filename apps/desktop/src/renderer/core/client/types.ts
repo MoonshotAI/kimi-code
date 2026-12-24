@@ -44,11 +44,6 @@ export interface Session {
   environment?: Exclude<SessionEnvironmentKind, 'local'>;
 }
 
-export interface Workspace {
-  name: string;
-  branch: string;
-}
-
 export interface WorkspaceView {
   id: string;
   name: string;
@@ -341,6 +336,7 @@ export interface QueuedPromptView {
   attachments?: TurnAttachment[];
   editText?: string;
   editable?: boolean;
+  sending?: boolean;
 }
 
 export interface UIQuestion {
