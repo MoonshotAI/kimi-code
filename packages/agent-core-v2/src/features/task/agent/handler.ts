@@ -1,4 +1,7 @@
+import { CLOSED } from '@moonshot-ai/core/loop/contract/outcome';
 import type { ToolExecutionHandler } from '@moonshot-ai/core/tool/types';
+
+import { SESSION_CLOSED_REASON } from './task';
 import type { AgentTaskInfo, AgentTaskStatus } from './types';
 
 interface AgentTaskFieldsBase {
@@ -73,6 +76,7 @@ export function agentTaskInfo(
     case 'agent':
       return {
         ...base,
+        stopReason: base.stopReason ?? (snapshot.error?.data === CLOSED ? SESSION_CLOSED_REASON : undefined),
         kind: 'agent',
         agentId: fields.agentId,
         subagentType: fields.subagentType,
