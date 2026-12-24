@@ -182,4 +182,10 @@ button.thread-row-side:hover, .is-menu-open .thread-row-more { background: var(-
 .thread-row-more { display: none; margin-right: -4px; }
 .thread-row:not(.is-compact):is(:hover, :focus-within, .is-menu-open) .thread-row-more { display: flex; }
 .thread-row:not(.is-compact):is(:hover, :focus-within, .is-menu-open) .thread-row-time { display: none; }
+@media (hover: none) {
+  .thread-row:not(.is-compact) { grid-template-columns: 14px minmax(0, 1fr) 22px 104px 60px; }
+  .thread-row-end { gap: var(--space-1); }
+  .thread-row:not(.is-compact) .thread-row-more { display: flex; }
+  .thread-row:not(.is-compact):is(:hover, :focus-within, .is-menu-open) .thread-row-time { display: inline; }
+}
 </style>
