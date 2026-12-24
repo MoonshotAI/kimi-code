@@ -7,7 +7,7 @@ import {
   type ModelSwitchConfirmConfig,
 } from '../../core/lib';
 import { clientPinia } from './pinia';
-import { createClientConfigLoader } from './clientConfigLoader';
+import { CLIENT_CONFIG_LOADER, createClientConfigLoader } from './clientConfigLoader';
 
 export interface ModelSwitchConfirmRequest {
   fromModel: string;
@@ -21,17 +21,11 @@ export interface ModelSwitchConfirmRequest {
 export type ModelSwitchCompactionOutcome = 'completed' | 'cancelled' | 'timeout' | 'request-failed';
 
 export const useModelSwitchConfirmStore = defineStore('kimi.modelSwitchConfirm', () => {
-  const {
-    name,
-    value: config,
-    refresh,
-    accept,
-    needsLoad,
-    reset: resetConfig,
-  } = createClientConfigLoader<ModelSwitchConfirmConfig>(
+  const loader = createClientConfigLoader<ModelSwitchConfirmConfig>(
     MODEL_SWITCH_CONFIRM_CONFIG_NAME,
     parseModelSwitchConfirmConfig,
   );
+  const { value: config, refresh, needsLoad, reset: resetConfig } = loader;
   const pending = ref<ModelSwitchConfirmRequest | null>(null);
 
   const compactionWaits = new Map<
@@ -118,11 +112,10 @@ export const useModelSwitchConfirmStore = defineStore('kimi.modelSwitchConfirm',
   }
 
   return {
-    name,
+    [CLIENT_CONFIG_LOADER]: loader[CLIENT_CONFIG_LOADER],
     config,
     pending,
     refresh,
-    accept,
     needsLoad,
     peek,
     requestConfirm,
