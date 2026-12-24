@@ -40,6 +40,11 @@ export interface FsGitStatusRequest {
   paths?: string[];
   include_pull_request?: boolean;
   include_untracked?: boolean;
+  include_file_details?: boolean;
+  include_repo_operation?: boolean;
+  commit_limit?: number;
+  include_refs?: boolean;
+  revision?: FsGitRevisionRequest;
 }
 
 export interface FsPullRequestRequest {
@@ -107,6 +112,9 @@ export interface FsGitRevisionRequest {
   scope: 'commit' | 'branch';
   ref?: string;
   base?: string;
+}
+
+export interface GitRevisionChangesOptions extends FsGitRevisionRequest {
   pathFilter?: ReadonlySet<string>;
   scopeToCwd?: boolean;
 }
@@ -128,10 +136,6 @@ export interface GitScopedDiffOptions {
   base?: string;
   contextLines?: number;
   originalPath?: string;
-}
-
-export interface FsScopedDiffResponse extends FsDiffResponse {
-  binary?: boolean;
 }
 
 export interface GitStatusOptions {
@@ -167,6 +171,7 @@ export interface FsGitStatusResponse {
   commits?: GitCommitSummary[];
   refs?: GitRefSummary[];
   default_branch?: string;
+  revision?: FsGitRevisionResponse;
 }
 
 export interface FsBatchError {
@@ -198,12 +203,18 @@ export interface FsPullRequestBatchResponse {
 export interface FsDiffRequest {
   path: string;
   root?: string;
+  scope?: GitChangeScope;
+  ref?: string;
+  base?: string;
+  context_lines?: number;
+  original_path?: string;
 }
 
 export interface FsDiffResponse {
   path: string;
   diff: string;
   truncated: boolean;
+  binary?: boolean;
 }
 
 export interface IGitService {
@@ -214,8 +225,8 @@ export interface IGitService {
   pullRequest(cwd: string): Promise<FsPullRequest | null>;
   pullRequestLookup(cwd: string): Promise<FsPullRequestLookup>;
   diff(cwd: string, relPath: string, absPath: string): Promise<FsDiffResponse>;
-  revisionChanges?(cwd: string, req: FsGitRevisionRequest): Promise<FsGitRevisionResponse>;
-  scopedDiff?(cwd: string, options: GitScopedDiffOptions): Promise<FsScopedDiffResponse>;
+  revisionChanges?(cwd: string, req: GitRevisionChangesOptions): Promise<FsGitRevisionResponse>;
+  scopedDiff?(cwd: string, options: GitScopedDiffOptions): Promise<FsDiffResponse>;
   findWorkTree(cwd: string): Promise<GitWorkTree | null>;
 }
 

@@ -4,8 +4,7 @@ import type {
   FsGitStatusResponse,
   FsPullRequest,
   FsPullRequestLookup,
-  FsScopedDiffResponse,
-  FsGitRevisionRequest,
+  GitRevisionChangesOptions,
   FsGitRevisionResponse,
   GitScopedDiffOptions,
   GitStatusOptions,
@@ -20,8 +19,8 @@ export interface IProjectGitService {
   pullRequestLookupAt(cwd: string): Promise<FsPullRequestLookup>;
   diff(relPath: string, absPath: string): Promise<FsDiffResponse>;
   diffAt(cwd: string, relPath: string, absPath: string): Promise<FsDiffResponse>;
-  revisionChangesAt?(cwd: string, req: FsGitRevisionRequest): Promise<FsGitRevisionResponse>;
-  scopedDiffAt?(cwd: string, options: GitScopedDiffOptions): Promise<FsScopedDiffResponse>;
+  revisionChangesAt?(cwd: string, req: GitRevisionChangesOptions): Promise<FsGitRevisionResponse>;
+  scopedDiffAt?(cwd: string, options: GitScopedDiffOptions): Promise<FsDiffResponse>;
 }
 
 export const IProjectGitService: ServiceIdentifier<IProjectGitService> =

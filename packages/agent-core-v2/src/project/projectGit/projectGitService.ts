@@ -4,8 +4,7 @@ import {
   type FsGitStatusResponse,
   type FsPullRequest,
   type FsPullRequestLookup,
-  type FsScopedDiffResponse,
-  type FsGitRevisionRequest,
+    type GitRevisionChangesOptions,
   type FsGitRevisionResponse,
   type GitScopedDiffOptions,
   type GitStatusOptions,
@@ -48,7 +47,7 @@ export class ProjectGitService implements IProjectGitService {
     return this.git.current!.diff(cwd, relPath, absPath);
   }
 
-  revisionChangesAt(cwd: string, req: FsGitRevisionRequest): Promise<FsGitRevisionResponse> {
+  revisionChangesAt(cwd: string, req: GitRevisionChangesOptions): Promise<FsGitRevisionResponse> {
     const git = this.git.current!;
     if (git.revisionChanges === undefined) {
       throw new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, `git revision queries are unavailable at ${cwd}`, {
@@ -58,7 +57,7 @@ export class ProjectGitService implements IProjectGitService {
     return git.revisionChanges(cwd, req);
   }
 
-  scopedDiffAt(cwd: string, options: GitScopedDiffOptions): Promise<FsScopedDiffResponse> {
+  scopedDiffAt(cwd: string, options: GitScopedDiffOptions): Promise<FsDiffResponse> {
     const git = this.git.current!;
     if (git.scopedDiff === undefined) {
       throw new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, `git scoped diff is unavailable at ${cwd}`, {

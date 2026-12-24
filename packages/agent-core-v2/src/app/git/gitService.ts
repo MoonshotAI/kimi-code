@@ -5,12 +5,11 @@ import {
   type FsGitStatusResponse,
   type FsPullRequest,
   type FsPullRequestLookup,
-  type FsScopedDiffResponse,
-  type GitCommitSummary,
+    type GitCommitSummary,
   type GitFileChange,
   type GitLineStats,
   type GitRepoOperation,
-  type FsGitRevisionRequest,
+  type GitRevisionChangesOptions,
   type FsGitRevisionResponse,
   type GitScopedDiffOptions,
   type GitStatusOptions,
@@ -331,7 +330,7 @@ export class GitService implements IGitService {
     };
   }
 
-  async revisionChanges(cwd: string, req: FsGitRevisionRequest): Promise<FsGitRevisionResponse> {
+  async revisionChanges(cwd: string, req: GitRevisionChangesOptions): Promise<FsGitRevisionResponse> {
     await this.ensureInsideWorkTree(cwd);
     const pathPrefix = await this.readPathPrefix(cwd, req.scopeToCwd);
     const paths = req.pathFilter === undefined ? [] : [...req.pathFilter].toSorted();
@@ -389,7 +388,7 @@ export class GitService implements IGitService {
     return { ...collected, merge_base: mergeBase, base: req.base };
   }
 
-  async scopedDiff(cwd: string, options: GitScopedDiffOptions): Promise<FsScopedDiffResponse> {
+  async scopedDiff(cwd: string, options: GitScopedDiffOptions): Promise<FsDiffResponse> {
     await this.ensureInsideWorkTree(cwd);
     const ctx = Math.min(
       MAX_CONTEXT_LINES,
