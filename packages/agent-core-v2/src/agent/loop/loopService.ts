@@ -112,6 +112,7 @@ import {
   type LoopNotifyHandle,
   type LoopRequestContent,
   type LoopSnapshot,
+  type LoopSteerCheck,
   type LoopSubmitResult,
   type LoopSuspensionBarrier,
   type PromptSnapshot,
@@ -166,6 +167,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private readonly requestMetadata: RequestMetadataTracker;
   private readonly suppressedTaskNotifications = new Map<string, 'live' | 'persistent'>();
   private readonly suspensionBarriers = new Set<LoopSuspensionBarrier>();
+  private steerCheck: LoopSteerCheck | undefined;
+  private checkedSteers: Promise<void> = Promise.resolve();
   private taskReconciliation: Promise<void> | undefined;
   readonly loop: Loop;
   private startupGate: LoopGate | undefined;
@@ -937,6 +940,13 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     });
   }
 
+  registerSteerCheck(check: LoopSteerCheck): IDisposable {
+    this.steerCheck = check;
+    return toDisposable(() => {
+      if (this.steerCheck === check) this.steerCheck = undefined;
+    });
+  }
+
   async notifyClient(input: LoopNotifyMessage): Promise<SteerResult> {
     this.telemetry.track2('input_steer', { parts: input.content.length });
     if (!this.released) await this.ready();
@@ -1006,7 +1016,38 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     if (loop.state.turn?.id !== activeTurnId || ![...ids].every((id) => remaining.has(id))) {
       throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, 'one or more prompts are no longer pending');
     }
-    commit(promptIds);
+    this.checkThenSteer(promptIds, commit);
+  }
+
+  private queuedPrompts(promptIds: readonly string[]): readonly UserMessage[] {
+    const ids = new Set<string | undefined>(promptIds);
+    return this.loop.state.inbox.normal.filter((entry) => ids.has(entry.attributes?.promptId));
+  }
+
+  private checkThenSteer(promptIds: readonly string[], commit: (promptIds: readonly string[]) => void): void {
+    const check = this.steerCheck;
+    const checked = check === undefined ? [] : this.queuedPrompts(promptIds).filter((entry) => check.applies(entry));
+    if (check === undefined || checked.length === 0) {
+      commit(promptIds);
+      return;
+    }
+    const verdicts = Promise.all(checked.map(async (entry) => ({
+      promptId: entry.attributes?.promptId,
+      allowed: await check.allows(entry),
+    })));
+    this.checkedSteers = Promise.all([verdicts, this.checkedSteers])
+      .then(([settled]) => {
+        const refused = new Set(settled.filter((verdict) => !verdict.allowed).map((verdict) => verdict.promptId));
+        const queued = this.queuedPrompts(promptIds).map((entry) => entry.attributes!.promptId!);
+        const allowed = queued.filter((id) => !refused.has(id));
+        if (allowed.length > 0) commit(allowed);
+        for (const id of queued.filter((entry) => refused.has(entry)).toReversed()) {
+          this.loop.moveQueued(id, this.loop.state.inbox.normal[0]?.attributes?.promptId);
+        }
+      })
+      .catch((error: unknown) => {
+        this.logger.error('steered prompt check failed', { error });
+      });
   }
 
   promptSnapshot(id: string): PromptSnapshot | undefined {
@@ -1047,6 +1088,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const entry = input as LoopNotifyMessage;
     const running = this.loop.state.status === 'running';
     const { id, entry: admitted } = this.admit(entry, running);
+    if (this.steerCheck?.applies(admitted) === true) {
+      this.loop.submit(admitted);
+      if (running) this.checkThenSteer([id], (ids) => this.loop.sendNowQueued(ids));
+      return { id, acceptedAs: running ? 'queue' : 'turn' };
+    }
     this.loop.sendNow(admitted);
     return { id, acceptedAs: running ? 'steer' : 'turn' };
   }

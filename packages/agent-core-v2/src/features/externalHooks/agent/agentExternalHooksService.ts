@@ -1,6 +1,7 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { IInstantiationService, type LiveRef, ref } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
+import { abortable } from '#/_base/utils/abort';
 import { isPlainRecord } from '#/_base/utils/canonical-args';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -12,7 +13,6 @@ import {
 } from '#/features/compaction/fullCompaction';
 import type { CompactionResult } from '#/features/compaction/types';
 import {
-  CoreLoopEvent,
   onCoreTurnLifecycle,
   type CoreTurnEndResult,
   type CoreTurnStart,
@@ -25,7 +25,7 @@ import {
 import { TurnEnded } from '#/agent/loop/turnOps';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
-import { PromptAborted, PromptQueued } from '#/agent/prompt/promptEvents';
+import { PromptAborted, PromptCompleted, PromptQueued } from '#/agent/prompt/promptEvents';
 import type { AgentTaskInfo } from '#/features/task/agent/task';
 import { TaskStarted } from '#/features/task/agent/taskOps';
 import {
@@ -34,7 +34,7 @@ import {
 } from '#/agent/toolApproval/toolApprovalService';
 import { IEventBus } from '#/app/event/eventBus';
 import { AgentEvent2 } from '#/app/event/event2';
-import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import type { ContentPart, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { ToolDecision, ToolPrepareContext } from '@moonshot-ai/core/tool/types';
 import { denyToolExecution } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService, type AgentToolContext } from '#/agent/toolExecutor/toolExecutor';
@@ -65,6 +65,7 @@ import type { HookMatcherValue } from '../internal/types';
 import {
   renderUserPromptHookBlockResult,
   renderUserPromptHookResult,
+  type RenderedHookResult,
 } from '../internal/userPrompt';
 import { ISessionExternalHooksService } from '../session/sessionExternalHooks';
 
@@ -94,12 +95,18 @@ interface StepFacts {
   readonly usage: TokenUsage;
 }
 
+interface SteeredPromptCheck {
+  readonly controller: AbortController;
+  readonly block: Promise<RenderedHookResult | undefined>;
+}
+
 export class AgentExternalHooksService extends Service implements IAgentExternalHooksService {
   declare readonly _serviceBrand: undefined;
 
   private readonly stepFactsByTurn = new Map<number, StepFacts>();
   private readonly stopHookContinuationTurnIds = new Set<number>();
-  private readonly userPromptHookParts = new Map<number, { readonly promptId?: string; readonly parts: readonly ContentPart[] }>();
+  private readonly userPromptHookParts = new Map<string | undefined, readonly ContentPart[]>();
+  private readonly steeredPrompts = new Map<string | undefined, SteeredPromptCheck>();
   private readonly stopHookAbortController = new AbortController();
   private stopHookQueue: Promise<void> = Promise.resolve();
   private deferredStop?: {
@@ -130,6 +137,8 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         this.stepFactsByTurn.clear();
         this.stopHookContinuationTurnIds.clear();
         this.userPromptHookParts.clear();
+        for (const { controller } of this.steeredPrompts.values()) controller.abort();
+        this.steeredPrompts.clear();
         this.deferredStop = undefined;
       },
     });
@@ -282,85 +291,40 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       id: 'externalHooksUserPromptSubmit',
       point: 'turn.starting',
       hook: async (event, signal) => {
-        const normal = event.pending.find((item) => item.kind === 'normal');
-        if (normal === undefined) return undefined;
-        const message = normal.message;
-        const origin = (message.attributes?.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN;
-        if (origin.kind !== 'user') return undefined;
-
-        const input = message.content;
-        if (signal.aborted) return undefined;
-        const results = await this.runner.trigger('UserPromptSubmit', {
-          matcherValue: input,
-          signal,
-          cwd: await this.hookCwd(),
-          sessionId: this.sessionContext.sessionId,
-          inputData: this.withSessionFacts({
-            prompt: input.map((part) => fromCorePart(part)),
-            isSteer: false,
-          }),
-        });
-        if (signal.aborted) return undefined;
-
-        const block = renderUserPromptHookBlockResult(results);
-        if (block !== undefined) {
-          void this.dispatcher.dispatch(
-            new HookResult({
-              agentId: this.scopeContext.agentId,
-              hookEvent: block.event,
-              content: block.message,
-              blocked: true,
-            }),
-          );
-          return {
-            type: 'blocked' as const,
-            cause: { by: 'prompt', reason: 'blocked', message: block.message, details: { hookEvent: block.event } },
-          };
-        }
-
-        const append = renderUserPromptHookResult(results);
-        if (append !== undefined) {
-          this.userPromptHookParts.set(event.turnId, {
-            ...(message.attributes?.promptId === undefined ? {} : { promptId: message.attributes.promptId }),
-            parts: append.parts,
-          });
-          for (const text of append.messages) {
-            void this.dispatcher.dispatch(
-              new HookResult({
-                agentId: this.scopeContext.agentId,
-                hookEvent: append.event,
-                content: text,
-              }),
-            );
-          }
-        }
-        return undefined;
+        const message = event.pending.find((item) => item.kind === 'normal')?.message;
+        if (message === undefined || !isUserPrompt(message) || signal.aborted) return undefined;
+        const steered = this.steeredPrompts.get(message.attributes?.promptId);
+        const block = await (steered === undefined
+          ? this.runUserPromptSubmit(message, false, signal)
+          : abortable(steered.block, signal).catch(() => undefined));
+        if (signal.aborted || block === undefined) return undefined;
+        return {
+          type: 'blocked' as const,
+          cause: { by: 'prompt', reason: 'blocked', message: block.message, details: { hookEvent: block.event } },
+        };
+      },
+    }));
+    this._register(loop.registerSteerCheck({
+      applies: (message) => isUserPrompt(message) && this.runner.hasHooksFor('UserPromptSubmit'),
+      allows: async (message) => {
+        const { block, controller } = this.checkSteeredPrompt(message);
+        return (await block) === undefined && !controller.signal.aborted;
       },
     }));
     this._register(loop.addLoopHook({
       id: 'externalHooksUserPromptSubmitParts',
       point: 'message.appending',
       hook: (event) => {
-        if (event.item.kind !== 'normal') return undefined;
-        const entry = this.userPromptHookParts.get(event.turnId);
-        if (entry === undefined) return undefined;
-        this.userPromptHookParts.delete(event.turnId);
-        return { message: { ...event.item.message, content: [...entry.parts, ...event.item.message.content] } };
+        if (event.item.kind !== 'normal' && event.item.kind !== 'notify') return undefined;
+        const { message } = event.item;
+        const parts = this.userPromptHookParts.get(message.attributes?.promptId);
+        if (parts === undefined) return undefined;
+        this.userPromptHookParts.delete(message.attributes?.promptId);
+        return { message: { ...message, content: [...parts, ...message.content] } };
       },
     }));
-    this._register(
-      this.eventBus.subscribe(CoreLoopEvent, (envelope) => {
-        const { event } = envelope;
-        if (event.type === 'turn.ended') this.userPromptHookParts.delete(event.turnId);
-      }),
-    );
-    this._register(
-      this.eventBus.subscribe(PromptAborted, (event) => {
-        for (const [turnId, entry] of this.userPromptHookParts) {
-          if (entry.promptId === event.promptId) this.userPromptHookParts.delete(turnId);
-        }
-      }),
-    );
+    this._register(this.eventBus.subscribe(PromptCompleted, (event) => this.forgetPrompt(event.promptId)));
+    this._register(this.eventBus.subscribe(PromptAborted, (event) => this.forgetPrompt(event.promptId)));
     this._register(
       this.eventBus.subscribe(PromptQueued, (e) => {
         this.fireAndForget(
@@ -374,6 +338,68 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         );
       }),
     );
+  }
+
+  private async runUserPromptSubmit(
+    message: UserMessage,
+    isSteer: boolean,
+    signal: AbortSignal,
+  ): Promise<RenderedHookResult | undefined> {
+    const input = message.content;
+    const results = await this.runner.trigger('UserPromptSubmit', {
+      matcherValue: input,
+      signal,
+      cwd: await this.hookCwd(),
+      sessionId: this.sessionContext.sessionId,
+      inputData: this.withSessionFacts({
+        prompt: input.map((part) => fromCorePart(part)),
+        isSteer,
+      }),
+    });
+    if (signal.aborted) return undefined;
+
+    const block = renderUserPromptHookBlockResult(results);
+    if (block !== undefined) {
+      void this.dispatcher.dispatch(
+        new HookResult({
+          agentId: this.scopeContext.agentId,
+          hookEvent: block.event,
+          content: block.message,
+          blocked: true,
+        }),
+      );
+      return block;
+    }
+
+    const append = renderUserPromptHookResult(results);
+    if (append === undefined) return undefined;
+    this.userPromptHookParts.set(message.attributes?.promptId, append.parts);
+    for (const text of append.messages) {
+      void this.dispatcher.dispatch(
+        new HookResult({
+          agentId: this.scopeContext.agentId,
+          hookEvent: append.event,
+          content: text,
+        }),
+      );
+    }
+    return undefined;
+  }
+
+  private checkSteeredPrompt(message: UserMessage): SteeredPromptCheck {
+    const promptId = message.attributes?.promptId;
+    const existing = this.steeredPrompts.get(promptId);
+    if (existing !== undefined) return existing;
+    const controller = new AbortController();
+    const check = { controller, block: this.runUserPromptSubmit(message, true, controller.signal) };
+    this.steeredPrompts.set(promptId, check);
+    return check;
+  }
+
+  private forgetPrompt(promptId: string): void {
+    this.userPromptHookParts.delete(promptId);
+    this.steeredPrompts.get(promptId)?.controller.abort();
+    this.steeredPrompts.delete(promptId);
   }
 
   private registerTurnHooks(): void {
@@ -729,6 +755,11 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     );
   }
 
+}
+
+function isUserPrompt(message: UserMessage): boolean {
+  const origin = (message.attributes?.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN;
+  return origin.kind === 'user';
 }
 
 function toolOutputText(output: AgentToolResultData['output']): string {
