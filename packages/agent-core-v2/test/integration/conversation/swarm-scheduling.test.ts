@@ -19,6 +19,7 @@ import {
 
 const model = useTestkitModel();
 const LIMIT = 'KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY';
+const WARMUP = 'KIMI_CODE_SWARM_WARMUP_INITIAL_DELAY_MS';
 const MINUTE = 60_000;
 const FAST = {
   models: { fast: { provider: 'test-provider', model: 'fast-model', maxContextSize: 100_000 } },
@@ -575,4 +576,131 @@ it('a swarm can continue a subagent whose previous run is still being saved and 
   await closed;
 
   expect(report(await resumed)).toEqual(['<summary>completed: 1</summary>', '<subagent mode="resume" item="1" outcome="completed">1 is still fine</subagent>']);
+});
+
+it('a blank warmup delay keeps the default swarm launch schedule', async () => {
+  vi.stubEnv(WARMUP, '  ');
+  await open();
+  heldParts(1, 2, 3, 4, 5, 6);
+  const ended = session.untilTurnEnd();
+  await start(check(1, 6), say('Done.'));
+  await pass(0, 5);
+  await pass(700, 1);
+  await finish(1, 2, 3, 4, 5, 6);
+  await ended;
+
+  expect(timeline()).toEqual([[0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [700, 6]]);
+  expect(report()).toEqual(['<summary>completed: 6</summary>', ...[1, 2, 3, 4, 5, 6].map(fine)]);
+});
+
+it('a swarm starts one subagent for warmup, then one every 0.7 seconds after the initial delay', async () => {
+  vi.stubEnv(WARMUP, '1200');
+  await open();
+  heldParts(1, 2, 3, 4, 5, 6);
+  const ended = session.untilTurnEnd();
+  await start(check(1, 6), say('Done.'));
+  await pass(0, 1);
+  await pass(1199);
+  expect(timeline()).toEqual([[0, 1]]);
+  await pass(1, 1);
+  await pass(700, 1);
+  await pass(700, 1);
+  await pass(700, 1);
+  await pass(700, 1);
+  await finish(1, 2, 3, 4, 5, 6);
+  await ended;
+
+  expect(timeline()).toEqual([[0, 1], [1200, 2], [1900, 3], [2600, 4], [3300, 5], [4000, 6]]);
+  expect(report()).toEqual(['<summary>completed: 6</summary>', ...[1, 2, 3, 4, 5, 6].map(fine)]);
+});
+
+it('waiting for warmup does not count toward the subagent timeout', async () => {
+  vi.stubEnv(WARMUP, '4000');
+  await open({ initialConfig: { swarm: { timeoutMs: 3000 } } });
+  heldParts(1, 2, 3);
+  const ended = session.untilTurnEnd();
+  await start(check(1, 3), say('Done.'));
+  await pass(0, 1);
+  await finish(1);
+  await pass(4000, 1);
+  await pass(700, 1);
+  await pass(2299);
+  await finish(2, 3);
+  await ended;
+
+  expect(timeline()).toEqual([[0, 1], [4000, 2], [4700, 3]]);
+  expect(report()).toEqual(['<summary>completed: 3</summary>', fine(1), fine(2), fine(3)]);
+});
+
+it('a rate limit during warmup replaces the initial delay with the retry schedule', async () => {
+  vi.stubEnv(WARMUP, '5000');
+  await open();
+  part(1, held('reject 1', slowDown), heldPart(1));
+  heldParts(2, 3, 4, 5, 6);
+  const ended = session.untilTurnEnd();
+  await start(check(1, 6), say('Done.'));
+  await pass(0, 1);
+  await reject('reject 1');
+  await pass(2999);
+  await pass(1, 1);
+  await finish(1);
+  await pass(2000);
+  expect(timeline()).toEqual([[0, 1], [3000, 1]]);
+  await pass(1000, 1);
+  for (const name of [2, 3, 4, 5]) {
+    await finish(name);
+    await pass(3000, 1);
+  }
+  await finish(6);
+  await ended;
+
+  expect(timeline()).toEqual([[0, 1], [3000, 1], [6000, 2], [9000, 3], [12_000, 4], [15_000, 5], [18_000, 6]]);
+  expect(toldAbout('suspended')).toEqual([1]);
+  expect(report()).toEqual(['<summary>completed: 6</summary>', ...[1, 2, 3, 4, 5, 6].map(fine)]);
+});
+
+it('a swarm respects the concurrency limit after starting one subagent for warmup', async () => {
+  vi.stubEnv(LIMIT, '2');
+  vi.stubEnv(WARMUP, '1000');
+  await open();
+  heldParts(1, 2, 3);
+  const ended = session.untilTurnEnd();
+  await start(check(1, 3), say('Done.'));
+  await pass(0, 1);
+  await pass(1000, 1);
+  await pass(700);
+  expect(timeline()).toEqual([[0, 1], [1000, 2]]);
+  await finish(1);
+  await pass(700, 1);
+  await finish(2, 3);
+  await ended;
+
+  expect(timeline()).toEqual([[0, 1], [1000, 2], [2400, 3]]);
+  expect(report()).toEqual(['<summary>completed: 3</summary>', fine(1), fine(2), fine(3)]);
+});
+
+it('a warmup delay that is not a positive whole number starts no subagents', async () => {
+  await open();
+  for (const value of ['0', '-1', '2.5', 'abc']) {
+    vi.stubEnv(WARMUP, value);
+    expect(await ask(check(1, 2), say('Done.'))).toContain(`${WARMUP} must be a positive integer, got "${value}".`);
+  }
+  expect(requests()).toEqual([]);
+});
+
+it('stopping the turn during warmup leaves the queued subagents unstarted', async () => {
+  vi.stubEnv(WARMUP, '5000');
+  await open();
+  heldParts(1);
+  const ended = session.untilTurnEnd();
+  await start(check(1, 3));
+  await pass(0, 1);
+  await session.rpc.cancel({});
+  await ended;
+  await pass(10_000);
+
+  expect(timeline()).toEqual([[0, 1]]);
+  expect(report(await ask(say('Stopped.')))).toEqual([
+    '<summary>aborted: 3</summary>', HINT, stopped(1), stopped(2, 'not_started'), stopped(3, 'not_started'),
+  ]);
 });

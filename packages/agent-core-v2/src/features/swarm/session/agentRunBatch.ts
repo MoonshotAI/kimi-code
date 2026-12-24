@@ -48,6 +48,7 @@ const RATE_LIMIT_SUSPENDED_REASON = 'Provider rate limit; subagent requeued for 
 const MEMBER_STOPPED_MESSAGE = 'The user stopped this subagent.';
 
 const AGENT_SWARM_MAX_CONCURRENCY_ENV = 'KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY';
+const AGENT_SWARM_WARMUP_INITIAL_DELAY_ENV = 'KIMI_CODE_SWARM_WARMUP_INITIAL_DELAY_MS';
 
 export type QueuedAgentRunTask<T = unknown> = SessionSwarmTask<T>;
 
@@ -104,6 +105,7 @@ type ActiveAttempt<T> = {
 
 export type AgentRunBatchOptions<T = unknown> = {
   readonly maxConcurrency?: number;
+  readonly warmupInitialDelayMs?: number;
   readonly signal?: AbortSignal;
   readonly onStarted?: (task: QueuedAgentRunTask<T>, handle: AgentRunAttemptHandle) => void;
   readonly onSettled?: (result: AgentRunResult<T>) => void;
@@ -119,6 +121,7 @@ export class AgentRunBatch<T> {
   private readonly batchAbortListener: () => void;
   private readonly pendingStopUnlinks: Array<() => void> = [];
   private readonly maxConcurrency: number | undefined;
+  private readonly warmupInitialDelayMs: number | undefined;
   private normalLaunchCount = 0;
   private normalLaunchTimer: ReturnType<typeof setTimeout> | undefined;
   private rateLimitLaunchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -141,6 +144,7 @@ export class AgentRunBatch<T> {
     private readonly options: AgentRunBatchOptions<T> = {},
   ) {
     this.maxConcurrency = options.maxConcurrency;
+    this.warmupInitialDelayMs = options.warmupInitialDelayMs;
     this.states = tasks.map((task, index) => ({
       index,
       task,
@@ -200,8 +204,9 @@ export class AgentRunBatch<T> {
   }
 
   private scheduleNormalLaunch(): void {
+    const initialLimit = this.warmupInitialDelayMs === undefined ? INITIAL_LAUNCH_LIMIT : 1;
     while (
-      this.normalLaunchCount < INITIAL_LAUNCH_LIMIT &&
+      this.normalLaunchCount < initialLimit &&
       this.pending.length > 0 &&
       !this.rateLimitMode &&
       !this.isAtConcurrencyLimit()
@@ -226,7 +231,9 @@ export class AgentRunBatch<T> {
       this.startAttempt(this.pending.shift()!);
       this.normalLaunchCount += 1;
       this.schedule();
-    }, INITIAL_LAUNCH_INTERVAL_MS);
+    }, this.warmupInitialDelayMs !== undefined && this.normalLaunchCount === 1
+      ? this.warmupInitialDelayMs
+      : INITIAL_LAUNCH_INTERVAL_MS);
   }
 
   private isAtConcurrencyLimit(): boolean {
@@ -738,3 +745,18 @@ export function resolveSwarmMaxConcurrency(
   return value;
 }
 
+export function resolveSwarmWarmupInitialDelayMs(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): number | undefined {
+  const raw = env[AGENT_SWARM_WARMUP_INITIAL_DELAY_ENV];
+  if (raw === undefined || raw.trim() === '') return undefined;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error2(
+      ErrorCodes.VALIDATION_FAILED,
+      `${AGENT_SWARM_WARMUP_INITIAL_DELAY_ENV} must be a positive integer, got ${JSON.stringify(raw)}.`,
+      { details: { value: raw } },
+    );
+  }
+  return value;
+}
