@@ -832,9 +832,10 @@ describe('SessionTakeoverService', () => {
     );
     const pid = child.pid;
     if (pid === undefined) throw new Error('child pid unavailable');
-    const killGroup = (signal: NodeJS.Signals): void => {
+    const target = process.platform === 'win32' ? pid : -pid;
+    const signalChild = (signal: NodeJS.Signals): void => {
       try {
-        process.kill(-pid, signal);
+        process.kill(target, signal);
       } catch {
         return;
       }
@@ -851,8 +852,7 @@ describe('SessionTakeoverService', () => {
           { taskId: 'real-stubborn-proc', kind: 'process', description: 'stubborn', status: 'running', startedAt: Date.now(), pid },
         ],
         onOrder: (op) => {
-          if (op !== 'stop') return;
-          killGroup('SIGTERM');
+          if (op === 'stop' && process.platform !== 'win32') signalChild('SIGTERM');
         },
       };
       const sessionsA = new Map<string, ISessionScopeHandle>([[SID, makeLiveWithLockRef(SID, spec, home)]]);
@@ -862,16 +862,10 @@ describe('SessionTakeoverService', () => {
 
       const result = await b.service.takeover(SID, { mode: 'kill_background' });
       expect(result).toEqual({ status: 'accepted', sessionId: SID });
-      let groupGone = false;
-      try {
-        process.kill(-pid, 0);
-      } catch {
-        groupGone = true;
-      }
-      expect(groupGone).toBe(true);
+      expect(() => process.kill(target, 0)).toThrow('ESRCH');
       expect(b.locks.held(SID)).toBe(true);
     } finally {
-      killGroup('SIGKILL');
+      signalChild('SIGKILL');
     }
   }, 15_000);
 });

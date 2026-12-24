@@ -2780,12 +2780,14 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     } catch (cause) {
       throw this.failure(`${verb} saw the terminal UI ask to authorize ${server}, but the browser opened no page titled ${JSON.stringify(title)}; it opened ${JSON.stringify(browser.opened())}: ${cause instanceof Error ? cause.message : String(cause)}`, await this.read());
     }
+    const connections = (screen: Screen): number => screen.viewport.filter((row) => row.trim().startsWith(`MCP server "${server}" connected`)).length;
+    const connectedBefore = connections(await this.read());
     await approveAuthorizationPage(url);
     this.answeredPages.add(url);
-    const reconnected = `Authorized — reconnecting ${server}…`;
+    const reconnecting = `Authorized — reconnecting ${server}…`;
     const ended = await this.wait(`the terminal UI to say ${server} is authorized`, (screen) => {
       if (screen.viewport.some((row) => row.includes(failed))) return 'failed' as const;
-      return screen.viewport.some((row) => row.trim() === reconnected) ? ('authorized' as const) : undefined;
+      return screen.viewport.some((row) => row.trim() === reconnecting) || connections(screen) > connectedBefore ? ('authorized' as const) : undefined;
     });
     if (ended === 'failed') throw this.failure(`${verb} approved the authorization page of ${server}, but the terminal UI says the OAuth flow did not complete.`, await this.read());
   }
