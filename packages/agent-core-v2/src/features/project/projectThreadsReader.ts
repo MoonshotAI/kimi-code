@@ -3,11 +3,13 @@ import { basename, dirname, join } from 'pathe';
 
 import { kebab } from './projectRoles';
 import {
+  type ProjectActivity,
   type ProjectThreadCounts,
   type ProjectThreadRecord,
   type ProjectThreadStatus,
   type ProjectUsage,
   THREADS_FILE_VERSION,
+  type ThreadTurnEnd,
   type ThreadUsage,
 } from './projectTypes';
 import { usageLimitResetOf } from './threadUsageLimit';
@@ -16,6 +18,8 @@ import { parseResting, THREADS_FILE_NAME as THREADS_FILE, type StoredThreadsFile
 
 const SESSION_META_FILE = 'state.json';
 const READ_BATCH = 32;
+const MAX_FINISHES = 20;
+const FINISHED: ReadonlySet<ThreadTurnEnd['outcome'] | undefined> = new Set(['completed', 'failed', 'interrupted']);
 
 const EMPTY_USAGE: ThreadUsage = {
   input: 0,
@@ -30,6 +34,7 @@ interface SessionThreads {
   readonly sessionId: string;
   readonly threads: readonly ProjectThreadRecord[];
   readonly coordinatorUsage?: ThreadUsage;
+  readonly activityAt?: number;
   /** Threads that had a turn open when the file was written. */
   readonly running: ReadonlySet<string>;
   /** Threads copied by a fork; what they did before is counted in the session they came from. */
@@ -47,10 +52,28 @@ export class ProjectThreadsReader {
   ) {}
 
   async counts(sessionId: string | undefined): Promise<ProjectThreadCounts> {
+    return (await this.activity(sessionId)).counts;
+  }
+
+  async activity(sessionId: string | undefined): Promise<ProjectActivity> {
     const counts = { waitingOnYou: 0, working: 0, queued: 0, idle: 0, done: 0, failed: 0, stopped: 0, interrupted: 0 };
     const session = sessionId === undefined ? undefined : await this.readSession(sessionId);
-    for (const thread of session?.threads ?? []) counts[countOf(thread.status)] += 1;
-    return counts;
+    const threads = session?.threads ?? [];
+    for (const thread of threads) counts[countOf(thread.status)] += 1;
+    // Files of earlier versions do not say when something last happened, but when turns ended and used tokens.
+    const times = [
+      session?.activityAt,
+      session?.coordinatorUsage?.updatedAt,
+      ...threads.flatMap(({ lastTurn, usage }) => [lastTurn?.at, usage?.updatedAt]),
+    ].filter((at): at is number => typeof at === 'number' && at > 0);
+    const finishes = threads
+      .flatMap(({ id, lastTurn }) => (FINISHED.has(lastTurn?.outcome) ? [{ threadId: id, at: lastTurn!.at }] : []))
+      .toSorted((a, b) => b.at - a.at);
+    return {
+      counts,
+      ...(times.length === 0 ? {} : { lastActivityAt: Math.max(...times) }),
+      recentFinishes: finishes.slice(0, MAX_FINISHES),
+    };
   }
 
   /** Also a thread that asks something in the middle of a turn is at work in its folder. */
@@ -194,6 +217,7 @@ export class ProjectThreadsReader {
       sessionId,
       threads,
       ...(parsed.coordinatorUsage === undefined ? {} : { coordinatorUsage: parsed.coordinatorUsage }),
+      ...(typeof parsed.activityAt === 'number' ? { activityAt: parsed.activityAt } : {}),
       running,
       inherited: new Set(parsed.inherited ?? []),
       deletedUsage: parsed.deletedUsage ?? {},

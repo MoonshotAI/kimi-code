@@ -127,6 +127,23 @@ export interface ProjectMemoryEntry {
   readonly content?: string;
 }
 
+/** One entry of a role's model list. The levels are thinking efforts of that model; without them it uses its default. */
+export interface ProjectRoleModel {
+  readonly model: string;
+  readonly from?: string;
+  readonly to?: string;
+}
+
+export type ProjectToolGroup = 'read' | 'edit' | 'commands' | 'browser' | 'web' | 'helpers';
+
+/** What the threads of a role may use. A server that is not named follows `newServers`. */
+export interface ProjectRoleAccess {
+  readonly off: readonly ProjectToolGroup[];
+  /** By the name of the MCP server; a list names the tools that are allowed. */
+  readonly servers: Readonly<Record<string, 'all' | 'none' | readonly string[]>>;
+  readonly newServers: boolean;
+}
+
 export interface ProjectRoleEntry {
   readonly id: string;
   readonly name: string;
@@ -137,15 +154,21 @@ export interface ProjectRoleEntry {
   readonly color?: ProjectColor;
   readonly tools?: readonly string[];
   readonly disallowedTools?: readonly string[];
+  /** Tried in order; empty means the same model as the project. */
+  readonly models: readonly ProjectRoleModel[];
+  /** The first entry of `models`. */
   readonly model?: string;
+  /** The highest level of the first entry. */
   readonly thinking?: string;
+  /** Absent: everything, new servers included. */
+  readonly access?: ProjectRoleAccess;
   readonly prompt: string;
   readonly raw: string;
   readonly updatedAt: number;
 }
 
 export interface RoleFieldChange {
-  readonly field: 'name' | 'whenToUse' | 'model' | 'thinking' | 'prompt' | 'icon' | 'color';
+  readonly field: 'name' | 'whenToUse' | 'models' | 'tools' | 'model' | 'thinking' | 'prompt' | 'icon' | 'color';
   readonly before?: string;
   readonly after?: string;
 }
@@ -328,6 +351,15 @@ export interface ProjectThreadCounts {
   readonly interrupted: number;
 }
 
+/** What the list of projects shows about the chat of a project, also while that chat is closed. */
+export interface ProjectActivity {
+  readonly counts: ProjectThreadCounts;
+  /** The last start or end of a turn, or message of the user; absent when nothing happened yet. */
+  readonly lastActivityAt?: number;
+  /** The last finished turn of each thread, newest first, at most 20. */
+  readonly recentFinishes: readonly { readonly threadId: string; readonly at: number }[];
+}
+
 export interface ProjectUsage {
   readonly threadsDone: number;
   readonly filesMade: number;
@@ -364,6 +396,14 @@ export interface ThreadWrapUp {
   readonly updatedAt: number;
 }
 
+/** A thread went on with the next model of its role. */
+export interface ThreadModelSwitch {
+  readonly from: string;
+  readonly to: string;
+  readonly reason: 'quota' | 'unavailable' | 'failed';
+  readonly at: number;
+}
+
 export interface ProjectThreadRecord {
   readonly id: string;
   readonly title: string;
@@ -382,6 +422,8 @@ export interface ProjectThreadRecord {
   readonly wrapUp?: ThreadWrapUp;
   readonly model?: string;
   readonly thinking?: string;
+  /** Newest last, at most 20. */
+  readonly modelSwitches?: readonly ThreadModelSwitch[];
   readonly workspace?: ThreadWorkspace;
   readonly readOnlyViolation?: ThreadReadOnlyViolation;
   readonly usage?: ThreadUsage;
