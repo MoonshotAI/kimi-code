@@ -47,6 +47,7 @@ function failedTest(connectError: string, connectFailure?: AppHostTestResult['co
 
 function mountPanel(options: {
   hosts?: AppHost[];
+  load?: () => Promise<AppHost[]>;
   test?: ReturnType<typeof vi.fn>;
   save?: ReturnType<typeof vi.fn>;
   loadSshHosts?: () => Promise<AppSshConfigHosts>;
@@ -87,7 +88,7 @@ function mountPanel(options: {
   const signIn = vi.fn(options.signIn ?? (() => undefined));
   const signOut = vi.fn(options.signOut ?? (async () => undefined));
 
-  vi.spyOn(store, 'load').mockImplementation(async () => store.hosts);
+  vi.spyOn(store, 'load').mockImplementation(options.load ?? (async () => store.hosts));
   vi.spyOn(store, 'loadSshConfig').mockImplementation(
     options.loadSshHosts ?? (async () => ({ configPath: '', exists: false, hosts: [] })),
   );
@@ -181,7 +182,7 @@ describe('HostsPanel', () => {
   it('tests a new host before saving it and connects right after without copying providers', async () => {
     const { test, save, connect, copyProviders } = mountPanel();
     await flush();
-    expect(host.querySelector('.re-empty')).not.toBeNull();
+    expect(host.querySelector('.block-state--empty')).not.toBeNull();
     expect(host.querySelector('.re-hosts')).toBeNull();
     addButton().click();
     await nextTick();
@@ -254,7 +255,7 @@ describe('HostsPanel', () => {
     await vi.waitFor(() => expect(connect).toHaveBeenCalledExactlyOnceWith('devbox'));
     host.querySelector<HTMLButtonElement>('.re-row-failure .re-row-edit')!.click();
     await nextTick();
-    expect(host.querySelector('.re-page-title')?.textContent).toContain('devbox');
+    expect(host.querySelector('.settings-subpage-title')?.textContent).toContain('devbox');
   });
 
   it('renames a host without testing it, and omits the name when an unnamed host is unchanged', async () => {
@@ -267,7 +268,7 @@ describe('HostsPanel', () => {
     expect(save.mock.calls[0]![1].name).toBeUndefined();
 
     await openRowEditor();
-    expect(host.querySelector('.re-page-title')?.textContent).toContain('devbox');
+    expect(host.querySelector('.settings-subpage-title')?.textContent).toContain('devbox');
     const name = host.querySelector<HTMLInputElement>('.re-page .ui-input')!;
     name.value = 'Build box';
     name.dispatchEvent(new Event('input'));
@@ -382,6 +383,84 @@ describe('HostsPanel status', () => {
     expect(save).toHaveBeenCalledOnce();
   });
 
+  it('marks a failed host with an error dot and keeps the failure reason free of danger semantics', async () => {
+    mountPanel({
+      hosts: [sshHost('devbox', { status: 'disconnected', connectError: 'ssh: connect refused', connectFailure: 'connection_refused' })],
+    });
+    await flush();
+
+    const row = host.querySelector<HTMLElement>('.re-item')!;
+    const status = row.querySelector<HTMLElement>('.re-row-status--failed')!;
+    expect(status.classList.contains('status-label--error')).toBe(true);
+    expect(status.classList.contains('status-label--failed')).toBe(false);
+    expect(status.querySelector('.status-label__dot')).not.toBeNull();
+    expect(status.querySelector('svg')).toBeNull();
+    expect(status.textContent).toBe('Connection failed');
+
+    const reason = row.querySelector<HTMLButtonElement>('.re-row-sub .re-row-error')!;
+    expect(reason.textContent).toContain('Connection refused');
+    expect(row.querySelector('[class*="danger"]')).toBeNull();
+  });
+
+  it('shows the import failure retry button directly on the row without expanding', async () => {
+    const copyProviders = vi.fn(async (hostId: string) => {
+      hostsStore().providerCopies = { ...hostsStore().providerCopies, [hostId]: { status: 'failed' } };
+    });
+    mountPanel({
+      hosts: [sshHost('devbox', { host: 'dev@example.test', status: 'ready' })],
+      accounts: { devbox: { status: 'signedIn', modelsReady: true } },
+      copyProviders,
+    });
+    await flush();
+
+    host.querySelector<HTMLButtonElement>('.re-row-more')!.click();
+    await flush();
+    host.querySelector<HTMLButtonElement>('.re-row-menu .re-menu-copy')!.click();
+    await flush();
+    useConfirmDialog().settle(true);
+    await flush();
+
+    const row = host.querySelector<HTMLElement>('.re-item')!;
+    const status = row.querySelector<HTMLElement>('.re-row-status--copy-failed')!;
+    expect(status.classList.contains('status-label--error')).toBe(true);
+    expect(status.querySelector('.status-label__dot')).not.toBeNull();
+    expect(status.textContent).toBe("Couldn't import custom providers");
+    expect(row.querySelector('.re-row-sub')?.textContent).toBe('dev@example.test');
+    expect(row.querySelector('.re-row-details')).toBeNull();
+    expect(row.querySelector('.re-row-setup')).toBeNull();
+
+    row.querySelector<HTMLButtonElement>('.re-row > .re-row-copy-retry')!.click();
+    await flush();
+    expect(copyProviders).toHaveBeenCalledTimes(2);
+    expect(copyProviders).toHaveBeenLastCalledWith('devbox');
+  });
+
+  it('ends the list with a divided warning whose retry button reloads the hosts', async () => {
+    let calls = 0;
+    const load = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('offline');
+      const store = hostsStore();
+      store.byId = { ...store.byId, gpu: sshHost('gpu', { host: 'gpu@example.test' }) };
+      return store.hosts;
+    });
+    mountPanel({ hosts: [sshHost('devbox', { host: 'dev@example.test' })], load });
+    await flush();
+
+    const notice = host.querySelector<HTMLElement>('.re-load-failed')!;
+    expect(notice.classList.contains('inline-notice--warning')).toBe(true);
+    expect(notice.classList.contains('is-divided')).toBe(true);
+    expect(notice.classList.contains('has-action')).toBe(true);
+    expect(notice.textContent).toContain("Couldn't load connection status");
+    expect(host.querySelector('.re-list')!.nextElementSibling).toBe(notice);
+
+    host.querySelector<HTMLButtonElement>('.re-load-retry')!.click();
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    await flush();
+    expect(host.querySelector('.re-load-failed')).toBeNull();
+    expect([...host.querySelectorAll('.re-list .re-row-name')].map((node) => node.textContent)).toEqual(['devbox', 'gpu']);
+  });
+
 });
 
 describe('HostsPanel SSH config hosts', () => {
@@ -425,16 +504,16 @@ describe('HostsPanel SSH config hosts', () => {
 
   it('keeps every configured host out of the list after navigating away and back', async () => {
     await mountHosts();
-    host.querySelector<HTMLButtonElement>('.re-nav')!.click();
+    host.querySelector<HTMLButtonElement>('.settings-subpage-back')!.click();
     await nextTick();
     await openRowEditor(0);
-    host.querySelector<HTMLButtonElement>('.re-nav')!.click();
+    host.querySelector<HTMLButtonElement>('.settings-subpage-back')!.click();
     await nextTick();
     addButton().click();
     await nextTick();
     expect(hostNames()).toEqual(['gpu', 'staging']);
 
-    expect(host.querySelector('.re-page-head .ui-button')).toBeNull();
+    expect(host.querySelector('.settings-subpage-head .ui-button')).toBeNull();
     const tabs = () => host.querySelectorAll<HTMLButtonElement>('.re-hosts-head [role="tab"]');
     expect(tabs()).toHaveLength(2);
     tabs()[1]!.click();
@@ -447,7 +526,7 @@ describe('HostsPanel SSH config hosts', () => {
     tabs()[1]!.click();
     await nextTick();
     expect(host.querySelector<HTMLInputElement>('.re-page .ui-input')?.value).toBe('draft');
-    host.querySelector<HTMLButtonElement>('.re-nav')!.click();
+    host.querySelector<HTMLButtonElement>('.settings-subpage-back')!.click();
     await nextTick();
     expect(host.querySelector('.re-page')).toBeNull();
     expect(host.querySelector('.re-hosts')).toBeNull();
@@ -464,7 +543,7 @@ describe('HostsPanel SSH config hosts', () => {
     expect(test).not.toHaveBeenCalled();
     expect(connect).toHaveBeenCalledExactlyOnceWith(NEW_ID);
     expect(host.querySelector('.re-hosts')).toBeNull();
-    expect([...host.querySelectorAll('.settings-group .re-row-name')].map((node) => node.textContent)).toEqual(['devbox', 'gpu']);
+    expect([...host.querySelectorAll('.re-list .re-row-name')].map((node) => node.textContent)).toEqual(['devbox', 'gpu']);
     expect(host.querySelector('.re-page')).toBeNull();
     addButton().click();
     await nextTick();
@@ -541,11 +620,11 @@ describe('HostsPanel SSH config hosts', () => {
     mountPanel({ loadSshHosts: async () => hosts });
     await flush();
 
-    expect(host.querySelector('.re-empty')).not.toBeNull();
+    expect(host.querySelector('.block-state--empty')).not.toBeNull();
     expect(host.querySelector('.re-hosts')).toBeNull();
     addButton().click();
     await nextTick();
-    expect(host.querySelector('.re-nav')).not.toBeNull();
+    expect(host.querySelector('.settings-subpage-back')).not.toBeNull();
     expect(hostNames()).toEqual(['devbox', 'gpu', 'staging']);
     const tabs = () => host.querySelectorAll<HTMLButtonElement>('.re-hosts-head [role="tab"]');
     expect(tabs()).toHaveLength(2);
@@ -604,7 +683,7 @@ describe('HostsPanel navigation and row actions', () => {
     expect(host.querySelector('.re-page .ui-input')).toBeNull();
     expect(store.addIfEmpty).toBe(false);
 
-    host.querySelector<HTMLButtonElement>('.re-nav')!.click();
+    host.querySelector<HTMLButtonElement>('.settings-subpage-back')!.click();
     store.requestFocus(null, { addIfEmpty: true });
     expect(store.addIfEmpty).toBe(true);
     store.requestFocus(null);
@@ -643,7 +722,7 @@ describe('HostsPanel navigation and row actions', () => {
     store.connecting = { 'broken-box': true };
     await nextTick();
     const retryingRow = [...host.querySelectorAll<HTMLElement>('.re-item')].find((item) => item.dataset.hostId === 'broken-box')!;
-    expect(retryingRow.querySelector('.re-row-state')?.textContent).toContain('Retrying');
+    expect(retryingRow.querySelector('.re-row-status')?.textContent).toContain('Retrying');
     expect(retryingRow.querySelector('.re-row-failure')).not.toBeNull();
     store.connecting = {};
     await nextTick();
@@ -660,7 +739,7 @@ describe('HostsPanel model setup', () => {
   }
 
   function statusOf(id: string): string {
-    return rowOf(id).querySelector('.re-row-status')?.textContent ?? '';
+    return rowOf(id).querySelector('.re-row-sub')?.textContent ?? '';
   }
 
   async function openMenu(id: string): Promise<void> {
@@ -737,7 +816,7 @@ describe('HostsPanel model setup', () => {
     await openMenu('named');
     menuItem('.re-menu-edit')!.click();
     await flush();
-    expect(host.querySelector('.re-page-title')?.textContent).toContain('named');
+    expect(host.querySelector('.settings-subpage-title')?.textContent).toContain('named');
   });
 
   it('reports a copy started from the menu on the status line', async () => {
@@ -771,9 +850,7 @@ describe('HostsPanel model setup', () => {
 
       store.providerCopies = { devbox: { status: 'failed' } };
       await flush();
-      const flag = rowOf('devbox').querySelector<HTMLButtonElement>('.re-row-warning')!;
-      flag.click();
-      await flush();
+      expect(rowOf('devbox').querySelector('.re-row-details')).toBeNull();
       rowOf('devbox').querySelector<HTMLButtonElement>('.re-row-copy-retry')!.click();
       expect(copyProviders).toHaveBeenCalledTimes(2);
 
@@ -931,7 +1008,7 @@ describe('HostsPanel connection test steps', () => {
   });
 
   it.each([
-    ['leaving the form', () => { host.querySelector<HTMLButtonElement>('.re-nav')!.click(); }],
+    ['leaving the form', () => { host.querySelector<HTMLButtonElement>('.settings-subpage-back')!.click(); }],
     ['the panel going away', () => { app!.unmount(); app = undefined; }],
   ])('aborts a running test when %s', async (_label, leave) => {
     const { test, signals } = pendingTest();
