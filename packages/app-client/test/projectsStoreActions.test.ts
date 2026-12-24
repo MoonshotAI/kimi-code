@@ -325,6 +325,16 @@ describe('project actions', () => {
     expect(status('w9')).toBeUndefined();
   });
 
+  it('a replaced model is told to the caller and not kept on the thread', async () => {
+    const modelFallback = { setting: 'default_thread_model', requested: 'old', used: 'new' } as const;
+    start({ createSessionThread: async () => ({ ...projectThreadFixture({ id: 't-new' }), modelFallback }) }, { events: false });
+    store.setSessionThreads(SID, []);
+    const created = await store.createThread(SID, { title: 'T', brief: 'B' });
+    expect(created.modelFallback).toEqual(modelFallback);
+    expect(store.threadsFor(SID)).toHaveLength(1);
+    expect(store.threadsFor(SID)[0]).not.toHaveProperty('modelFallback');
+  });
+
   it('sending a queued prompt now is quiet when no turn runs, and only then', async () => {
     const error = (code: number) => new DaemonApiError({ code, msg: 'no', requestId: 'r' });
     const sendQueuedPromptNow = vi
