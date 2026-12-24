@@ -175,7 +175,7 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
       )
     ) {
       return this.deny(
-        'Project configuration, instructions, roles, and reference files are read-only. The coordinator changes roles with RoleWrite and RoleDelete. Write shared notes to memory/ or deliverables to outputs/ instead.',
+        'Project configuration, instructions, roles, and reference files cannot be edited directly; they are read-only. The coordinator changes roles with RoleWrite and RoleDelete. Write shared notes to memory/ or deliverables to outputs/ instead.',
       );
     }
 
