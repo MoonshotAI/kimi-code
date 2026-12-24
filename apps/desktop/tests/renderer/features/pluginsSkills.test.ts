@@ -860,7 +860,7 @@ describe('ExtensionsView skills tab', () => {
     const hint = row.querySelector('.ext-scope-hint')!;
     const source = row.querySelector('.ext-source')!;
     expect(hint.getAttribute('aria-label')).toBe('会覆盖同名全局 Skill');
-    expect(hint.compareDocumentPosition(source) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(source.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(row.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
   });
 

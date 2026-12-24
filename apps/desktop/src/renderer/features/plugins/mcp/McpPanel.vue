@@ -142,6 +142,11 @@ function scopeProjectName(entry: AppMcpEntry): string {
           @select="onRowSelect(entry)"
         >
           <template #badge>
+            <SourceTag
+              :project-name="entry.scope === 'project' ? projectLabel(entry) : undefined"
+              :project-dir="entry.scope === 'project' ? entry.projectDir : undefined"
+              :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
+            />
             <ScopeHint
               v-if="entry.shadowedByProject"
               :text="t('plugins.mcp.shadowedByProject', { name: scopeProjectName(entry) })"
@@ -161,11 +166,6 @@ function scopeProjectName(entry: AppMcpEntry): string {
             <McpAuthStatusBadge
               v-if="authVisible(entry) && !isMcpAuthInProgress(authState(entry))"
               :state="authState(entry)!"
-            />
-            <SourceTag
-              :project-name="entry.scope === 'project' ? projectLabel(entry) : undefined"
-              :project-dir="entry.scope === 'project' ? entry.projectDir : undefined"
-              :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
             />
           </template>
           <template v-if="isMcpAuthInProgress(authState(entry)) || !entry.description" #detail>

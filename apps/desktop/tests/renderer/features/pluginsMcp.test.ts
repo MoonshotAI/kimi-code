@@ -504,7 +504,10 @@ describe('ExtensionsView MCP tab', () => {
     await settle();
 
     const pg = rowByTitle('pg');
-    expect(pg.querySelector('.ext-scope-hint')?.getAttribute('aria-label')).toContain('会覆盖同名全局 MCP');
+    const hint = pg.querySelector('.ext-scope-hint')!;
+    const source = pg.querySelector('.ext-source')!;
+    expect(hint.getAttribute('aria-label')).toContain('会覆盖同名全局 MCP');
+    expect(source.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(pg.textContent).not.toContain('已被覆盖');
     expect(pg.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
   });
