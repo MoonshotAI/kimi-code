@@ -356,6 +356,28 @@ test('the page observer sees text outside the conversation that leaves and comes
   expect(problems[0]).toContain('Trip plan');
 });
 
+const cardThatFadesIn = (...steps: readonly string[]): string => `
+  const card = document.createElement('p');
+  card.textContent = 'Ran 1 command';
+  const fadeIn = () => card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
+  const startLater = (by) => { fadeIn().startTime = document.timeline.currentTime + by; };
+  inFrames(${steps.join(', ')}, ...Array.from({ length: 30 }, () => () => {}));`;
+const SHOW_CARD = "list.querySelector('[role=\"listitem\"]:last-child').append(card);";
+
+test('the page observer accepts a card whose fade-in starts within the step of the page clock', async ({ page }) => {
+  expect(await watch(page, cardThatFadesIn(`() => { ${SHOW_CARD} startLater(0.05); }`))).toEqual([]);
+});
+
+for (const [name, steps] of [
+  ['is shown before it fades in', [`() => { ${SHOW_CARD} }`, '() => {}', '() => { fadeIn(); }']],
+  ['waits a whole frame for its fade-in', [`() => { ${SHOW_CARD} startLater(17); }`]],
+  ['fades in twice', [`() => { ${SHOW_CARD} fadeIn(); }`, ...Array.from({ length: 14 }, () => '() => {}'), '() => { fadeIn(); }']],
+] as const) {
+  test(`the page observer sees a card that ${name}`, async ({ page }) => {
+    expect((await watch(page, cardThatFadesIn(...steps))).join('\n')).toContain('(dim)');
+  });
+}
+
 const messageWithPicture = (text: string, input: string): string => `
   const sizes = (count) => { for (const row of list.children) row.setAttribute('aria-setsize', String(count)); };
   const input = document.querySelector('[role=combobox]');
