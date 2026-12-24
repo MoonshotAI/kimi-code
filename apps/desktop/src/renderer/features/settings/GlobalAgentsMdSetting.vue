@@ -2,9 +2,9 @@
 import './settings-row-label.css';
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { toast, useKimiWebClient } from '../../client/client';
+import { toast } from '../../client/client';
 import { resolveLocalPath } from '../../core/lib';
-import { useConfirmDialog } from '../../client/composables';
+import { useConfirmDialog, useHostTextFiles } from '../../client/composables';
 import { Button, Icon, Spinner, Textarea } from '../../ui';
 import SettingsSubpage from './SettingsSubpage.vue';
 import { useSettingsSubpage } from './useSettingsSubpage';
@@ -15,7 +15,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const client = useKimiWebClient();
+const { loadServerHome, readHostTextFile, writeHostTextFile } = useHostTextFiles();
 const { confirm } = useConfirmDialog();
 const page = useSettingsSubpage<'globalAgentsMd'>();
 const open = computed(() => page.page.value !== null);
@@ -75,9 +75,9 @@ async function load(): Promise<void> {
   loadError.value = '';
   saveError.value = '';
   try {
-    const home = await client.loadServerHome();
+    const home = await loadServerHome();
     if (generation !== operationGeneration) return;
-    const result = await client.readHostTextFile(resolveLocalPath(home, 'AGENTS.md'));
+    const result = await readHostTextFile(resolveLocalPath(home, 'AGENTS.md'));
     if (generation !== operationGeneration) return;
     lineEnding = /\r\n|\r|\n/.exec(result.content)?.[0] ?? '\n';
     draft.value = result.content.replaceAll(/\r\n?/g, '\n');
@@ -117,7 +117,7 @@ async function onSave(): Promise<void> {
   saveError.value = '';
   try {
     const fileContent = lineEnding === '\n' ? content : content.replaceAll('\n', lineEnding);
-    const result = await client.writeHostTextFile(filePath.value, fileContent, revision.value);
+    const result = await writeHostTextFile(filePath.value, fileContent, revision.value);
     if (generation !== operationGeneration) return;
     savedContent.value = content;
     revision.value = result.revision;

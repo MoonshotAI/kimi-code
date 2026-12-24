@@ -18,17 +18,24 @@ interface QueueActions {
 }
 
 const mocks = vi.hoisted(() => ({
-  client: null as unknown,
+  client: {} as Record<string, unknown>,
   queueActions: null as QueueActions | null,
   composer: {} as Record<string, unknown>,
   agentMounts: 0,
   syncBounds: (() => {}) as () => void,
 }));
 
+vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
+    sessionShellStore: () => vue.reactive({ sessionLoading: mocks.client.sessionLoading, mainView: mocks.client.mainView }),
+    promptStore: () => vue.reactive({ draftEntryNonce: mocks.client.draftEntryNonce, draftEntry: mocks.client.draftEntry }),
+  };
+});
 vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
-  useKimiWebClient: () => mocks.client,
 }));
 
 vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
@@ -121,6 +128,45 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
     rejectTrust: vi.fn(),
     gateSubmitForTrust: () => true,
   }),
+  useSessionActions: () => ({ forkSession: mocks.client.forkSession }),
+  useSidebarSessionLists: () => ({ recentSessionsForWorkspace: mocks.client.recentSessionsForWorkspace }),
+  useSessionViews: () => ({ activeSessionArchived: mocks.client.activeSessionArchived }),
+  useConversationStatus: () => ({ status: mocks.client.status }),
+  useQueuedPrompts: () => ({ queued: mocks.client.queued }),
+  useSideChat: () => ({
+    sideChatRunningOf: mocks.client.sideChatRunningOf,
+    sideChatSendingOf: mocks.client.sideChatSendingOf,
+    sideChatTargetsOfSession: mocks.client.sideChatTargetsOfSession,
+    sideChatTurnsOf: mocks.client.sideChatTurnsOf,
+    sideChatTurnErrorOf: mocks.client.sideChatTurnErrorOf,
+  }),
+  usePromptPipeline: () => ({ reorderQueue: mocks.client.reorderQueue, unqueue: mocks.client.unqueue }),
+  useCompactionStatus: () => ({ compaction: mocks.client.compaction }),
+  useSessionActivity: () => ({
+      activity: mocks.client.activity,
+      turnActive: mocks.client.turnActive,
+      activeTurnEnd: mocks.client.activeTurnEnd,
+      isStartingFirstPrompt: mocks.client.isStartingFirstPrompt,
+      activeTurnRetry: mocks.client.activeTurnRetry,
+      activeTurnError: mocks.client.activeTurnError,
+    }),
+  useConversationViews: () => ({
+      loadingMoreMessages: mocks.client.loadingMoreMessages,
+      loadOlderMessages: mocks.client.loadOlderMessages,
+      sessionPlans: mocks.client.sessionPlans,
+      todos: mocks.client.todos,
+      goal: mocks.client.goal,
+      hasMoreMessages: mocks.client.hasMoreMessages,
+    }),
+  usePendingInteractions: () => ({ questions: mocks.client.questions, pendingApprovals: mocks.client.pendingApprovals }),
+  useMainTranscript: () => ({ turns: mocks.client.turns }),
+  useConversations: () => ({ auxiliaryConversations: mocks.client.auxiliaryConversations }),
+  useTaskViews: () => ({ activeAppTasks: mocks.client.activeAppTasks, tasks: mocks.client.tasks }),
+  useActiveSession: () => ({
+      activeSessionEnvironment: mocks.client.activeSessionEnvironment,
+      activeSessionWorktree: mocks.client.activeSessionWorktree,
+      activeSessionId: mocks.client.activeSessionId,
+    }),
 }));
 
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';

@@ -142,11 +142,12 @@ describe('agent state frames', () => {
     const handlersRef: { handlers?: KimiEventHandlers } = {};
     Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
-    const client = useKimiWebClient();
-    await client.load();
-    await client.selectSession('s_1');
+    const hooks = await import('../../../src/renderer/client/composables');
+    const stores = await import('../../../src/renderer/client/stores');
+    await hooks.useWorkspaceBoot().load();
+    await hooks.useSessionSelection().selectSession('s_1');
     await flush();
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', {
@@ -158,8 +159,8 @@ describe('agent state frames', () => {
       swarmMode: false,
       towerMode: false,
     });
-    await vi.waitFor(() => expect(client.planMode.value).toBe(true));
-    expect(client.status.value.permission).toBe('yolo');
+    await vi.waitFor(() => expect(stores.modeStore().planMode).toBe(true));
+    expect(hooks.useConversationStatus().status.value.permission).toBe('yolo');
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', {
       status: 'idle',
@@ -170,8 +171,8 @@ describe('agent state frames', () => {
       swarmMode: false,
       towerMode: false,
     });
-    await vi.waitFor(() => expect(client.planMode.value).toBe(false));
-    expect(client.status.value.permission).toBe('manual');
+    await vi.waitFor(() => expect(stores.modeStore().planMode).toBe(false));
+    expect(hooks.useConversationStatus().status.value.permission).toBe('manual');
   });
 
   it('applies agent and usage frames that arrived before the session row', async () => {
@@ -181,12 +182,12 @@ describe('agent state frames', () => {
     const handlersRef: { handlers?: KimiEventHandlers } = {};
     Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
     const { sessionsStore } = await import('../../../src/renderer/client/stores/sessions');
-    const client = useKimiWebClient();
-    await client.load();
-    await client.selectSession('s_1');
+    const hooks = await import('../../../src/renderer/client/composables');
+    await hooks.useWorkspaceBoot().load();
+    await hooks.useSessionSelection().selectSession('s_1');
     await flush();
 
     handlersRef.handlers?.onAgentState?.('s_2', 'main', {
@@ -217,12 +218,12 @@ describe('agent state frames', () => {
       () => new Promise((resolve) => { releaseWrite = () => resolve(session('s_1')); }),
     );
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
     const { sessionsStore } = await import('../../../src/renderer/client/stores/sessions');
-    const client = useKimiWebClient();
-    await client.load();
-    await client.selectSession('s_1');
+    const hooks = await import('../../../src/renderer/client/composables');
+    await hooks.useWorkspaceBoot().load();
+    await hooks.useSessionSelection().selectSession('s_1');
     await flush();
     const modelOf = () => sessionsStore().sessions.find((s) => s.id === 's_1')?.model;
     const frame = (model: string) => ({
@@ -233,7 +234,7 @@ describe('agent state frames', () => {
       towerMode: false,
     });
 
-    const switching = client.setSessionModel('s_1', 'model-2');
+    const switching = hooks.useModelSwitching().setSessionModel('s_1', 'model-2');
     await flush();
     handlersRef.handlers?.onAgentState?.('s_1', 'main', frame('model-1'));
     await flush();
@@ -266,19 +267,19 @@ describe('agent state frames', () => {
     });
     clientApiMock.updateSession = vi.fn(async () => ({ session: session('s_1'), agent: state('model-2', 2) }));
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
     const { sessionsStore } = await import('../../../src/renderer/client/stores/sessions');
-    const client = useKimiWebClient();
-    await client.load();
-    await client.selectSession('s_1');
+    const hooks = await import('../../../src/renderer/client/composables');
+    await hooks.useWorkspaceBoot().load();
+    await hooks.useSessionSelection().selectSession('s_1');
     await flush();
     const modelOf = () => sessionsStore().sessions.find((s) => s.id === 's_1')?.model;
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('model-1', 1));
     await flush();
     expect(modelOf()).toBe('model-1');
 
-    await expect(client.setSessionModel('s_1', 'model-2')).resolves.toBe(true);
+    await expect(hooks.useModelSwitching().setSessionModel('s_1', 'model-2')).resolves.toBe(true);
     expect(modelOf()).toBe('model-2');
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('model-2', 2));
@@ -293,13 +294,14 @@ describe('agent state frames', () => {
     const handlersRef: { handlers?: KimiEventHandlers } = {};
     Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
     const { sessionsStore } = await import('../../../src/renderer/client/stores/sessions');
     const { agentStatesStore } = await import('../../../src/renderer/client/stores/agentStates');
-    const client = useKimiWebClient();
-    await client.load();
-    await client.selectSession('s_1');
+    const hooks = await import('../../../src/renderer/client/composables');
+    const stores = await import('../../../src/renderer/client/stores');
+    await hooks.useWorkspaceBoot().load();
+    await hooks.useSessionSelection().selectSession('s_1');
     await flush();
     const modelOf = () => sessionsStore().sessions.find((s) => s.id === 's_1')?.model;
     const state = (status: 'idle' | 'running', model: string, planMode: boolean, profileRevision: number) => ({
@@ -313,17 +315,17 @@ describe('agent state frames', () => {
     });
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('idle', 'model-3', true, 3));
-    await vi.waitFor(() => expect(client.planMode.value).toBe(true));
+    await vi.waitFor(() => expect(stores.modeStore().planMode).toBe(true));
     expect(modelOf()).toBe('model-3');
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('running', 'model-2', false, 2));
     await flush();
     expect(modelOf()).toBe('model-3');
-    expect(client.planMode.value).toBe(true);
+    expect(stores.modeStore().planMode).toBe(true);
     expect(agentStatesStore().running('s_1', 'main')).toBe(true);
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('idle', 'model-4', false, 4));
-    await vi.waitFor(() => expect(client.planMode.value).toBe(false));
+    await vi.waitFor(() => expect(stores.modeStore().planMode).toBe(false));
     expect(modelOf()).toBe('model-4');
     expect(agentStatesStore().running('s_1', 'main')).toBe(false);
   });
@@ -335,12 +337,12 @@ describe('agent state frames', () => {
     const handlersRef: { handlers?: KimiEventHandlers } = {};
     Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
     const { sessionsStore } = await import('../../../src/renderer/client/stores/sessions');
-    const client = useKimiWebClient();
-    await client.load();
-    await client.selectSession('s_1');
+    const hooks = await import('../../../src/renderer/client/composables');
+    await hooks.useWorkspaceBoot().load();
+    await hooks.useSessionSelection().selectSession('s_1');
     await flush();
     const modelOf = () => sessionsStore().sessions.find((s) => s.id === 's_1')?.model;
     const state = (model: string, profileRevision: number) => ({
@@ -375,12 +377,12 @@ describe('agent state frames', () => {
     const handlersRef: { handlers?: KimiEventHandlers } = {};
     Object.assign(clientApiMock, baseApi([{ ...session('s_1'), hostId: 'host-1' }], connection, handlersRef));
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
     const { sessionsStore } = await import('../../../src/renderer/client/stores/sessions');
-    const client = useKimiWebClient();
-    await client.load();
-    await client.selectSession('s_1');
+    const hooks = await import('../../../src/renderer/client/composables');
+    await hooks.useWorkspaceBoot().load();
+    await hooks.useSessionSelection().selectSession('s_1');
     await flush();
     const modelOf = () => sessionsStore().sessions.find((s) => s.id === 's_1')?.model;
     const state = (model: string, profileRevision: number) => ({
@@ -430,18 +432,18 @@ describe('agent state frames', () => {
         }),
     );
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
     const { sessionsStore } = await import('../../../src/renderer/client/stores/sessions');
-    const client = useKimiWebClient();
-    await client.load();
-    await client.selectSession('s_1');
+    const hooks = await import('../../../src/renderer/client/composables');
+    await hooks.useWorkspaceBoot().load();
+    await hooks.useSessionSelection().selectSession('s_1');
     await flush();
     const modelOf = () => sessionsStore().sessions.find((s) => s.id === 's_1')?.model;
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('model-1', 1));
     await flush();
 
-    const write = client.setSessionModel('s_1', 'model-2');
+    const write = hooks.useModelSwitching().setSessionModel('s_1', 'model-2');
     await flush();
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('model-3', 3));
     handlersRef.handlers?.onConnectionChange(true, 'host-1');
@@ -466,16 +468,16 @@ describe('agent state frames', () => {
       () => new Promise((resolve) => { releaseWrite = () => resolve(created); }),
     );
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
     const { modeStore } = await import('../../../src/renderer/client/stores/mode');
-    const client = useKimiWebClient();
-    await client.load();
+    const hooks = await import('../../../src/renderer/client/composables');
+    await hooks.useWorkspaceBoot().load();
     await flush();
-    await client.setThinking('max');
-    const starting = client.startSessionAndSendPrompt(
+    await hooks.useModelSwitching().setThinking('max');
+    const starting = hooks.usePromptPipeline().startSessionAndSendPrompt(
       'workspace-1',
-      client.createPromptEnvelope({ text: 'hello' }),
+      hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello' }),
     );
     await vi.waitFor(() => expect(clientApiMock.updateSession).toHaveBeenCalled());
     const frame = (thinking: string) => ({
@@ -513,16 +515,16 @@ describe('agent state frames', () => {
       () => new Promise((_resolve, reject) => { failWrite = () => reject(writeError); }),
     );
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
     const { sessionsStore } = await import('../../../src/renderer/client/stores/sessions');
-    const client = useKimiWebClient();
-    await client.load();
-    await client.selectSession('s_1');
+    const hooks = await import('../../../src/renderer/client/composables');
+    await hooks.useWorkspaceBoot().load();
+    await hooks.useSessionSelection().selectSession('s_1');
     await flush();
     const modelOf = () => sessionsStore().sessions.find((s) => s.id === 's_1')?.model;
 
-    const switching = client.setSessionModel('s_1', 'model-2');
+    const switching = hooks.useModelSwitching().setSessionModel('s_1', 'model-2');
     await flush();
     handlersRef.handlers?.onAgentState?.('s_1', 'main', {
       status: 'idle',
@@ -551,13 +553,13 @@ describe('agent state frames', () => {
       throw writeError;
     });
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
     const { sessionsStore } = await import('../../../src/renderer/client/stores/sessions');
     const { modeStore } = await import('../../../src/renderer/client/stores/mode');
-    const client = useKimiWebClient();
-    await client.load();
-    await client.selectSession('s_1');
+    const hooks = await import('../../../src/renderer/client/composables');
+    await hooks.useWorkspaceBoot().load();
+    await hooks.useSessionSelection().selectSession('s_1');
     await flush();
     const frame = { status: 'idle' as const, planMode: false, swarmMode: false, towerMode: false };
     handlersRef.handlers?.onAgentState?.('s_1', 'main', { ...frame, model: 'model-1', thinking: 'high' });
@@ -567,7 +569,7 @@ describe('agent state frames', () => {
     expect(modelOf()).toBe('');
     expect(modeStore().thinkingBySession['s_1']).toBeUndefined();
 
-    await expect(client.setSessionModel('s_1', 'model-2')).resolves.toBe(false);
+    await expect(hooks.useModelSwitching().setSessionModel('s_1', 'model-2')).resolves.toBe(false);
     expect(modelOf()).toBe('');
   });
 
@@ -583,15 +585,15 @@ describe('agent state frames', () => {
       .mockRejectedValueOnce(writeError)
       .mockResolvedValue(session('s_1'));
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
-    const client = useKimiWebClient();
-    await client.load();
-    await client.selectSession('s_1');
+    const hooks = await import('../../../src/renderer/client/composables');
+    await hooks.useWorkspaceBoot().load();
+    await hooks.useSessionSelection().selectSession('s_1');
     await flush();
 
-    const first = client.setSessionModel('s_1', 'model-2');
-    const second = client.setSessionModel('s_1', 'model-3');
+    const first = hooks.useModelSwitching().setSessionModel('s_1', 'model-2');
+    const second = hooks.useModelSwitching().setSessionModel('s_1', 'model-3');
     await expect(first).resolves.toBe(false);
     await expect(second).resolves.toBe(false);
   });
@@ -603,11 +605,11 @@ describe('agent state frames', () => {
     const handlersRef: { handlers?: KimiEventHandlers } = {};
     Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
-    const client = useKimiWebClient();
-    await client.load();
-    await client.selectSession('s_1');
+    const hooks = await import('../../../src/renderer/client/composables');
+    await hooks.useWorkspaceBoot().load();
+    await hooks.useSessionSelection().selectSession('s_1');
     await flush();
 
     handlersRef.handlers?.onAgentTodos?.('s_1', 'agent-1', [{ title: 'side work', status: 'pending' }]);
@@ -616,14 +618,14 @@ describe('agent state frames', () => {
       { title: 'ship', status: 'pending' },
     ]);
     await vi.waitFor(() =>
-      expect(client.todos.value).toEqual([
+      expect(hooks.useConversationViews().todos.value).toEqual([
         { title: 'write tests', status: 'in_progress' },
         { title: 'ship', status: 'pending' },
       ]),
     );
 
     handlersRef.handlers?.onAgentTodos?.('s_1', 'main', []);
-    await vi.waitFor(() => expect(client.todos.value).toEqual([]));
+    await vi.waitFor(() => expect(hooks.useConversationViews().todos.value).toEqual([]));
   });
 
   it('folds context usage into the status bar, including post-compaction drops', async () => {
@@ -633,26 +635,26 @@ describe('agent state frames', () => {
     const handlersRef: { handlers?: KimiEventHandlers } = {};
     Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
-    const client = useKimiWebClient();
-    await client.load();
-    await client.selectSession('s_1');
+    const hooks = await import('../../../src/renderer/client/composables');
+    await hooks.useWorkspaceBoot().load();
+    await hooks.useSessionSelection().selectSession('s_1');
     await flush();
 
-    expect(client.status.value.ctxUsed).toBe(0);
+    expect(hooks.useConversationStatus().status.value.ctxUsed).toBe(0);
 
     handlersRef.handlers?.onAgentUsage?.('s_1', 'main', { contextTokens: 784000, contextLimit: 1000000 });
-    await vi.waitFor(() => expect(client.status.value.ctxUsed).toBe(784000));
-    expect(client.status.value.ctxMax).toBe(1000000);
+    await vi.waitFor(() => expect(hooks.useConversationStatus().status.value.ctxUsed).toBe(784000));
+    expect(hooks.useConversationStatus().status.value.ctxMax).toBe(1000000);
 
     handlersRef.handlers?.onAgentUsage?.('s_1', 'main', { contextTokens: 48800, contextLimit: 1000000 });
-    await vi.waitFor(() => expect(client.status.value.ctxUsed).toBe(48800));
-    expect(client.status.value.ctxMax).toBe(1000000);
+    await vi.waitFor(() => expect(hooks.useConversationStatus().status.value.ctxUsed).toBe(48800));
+    expect(hooks.useConversationStatus().status.value.ctxMax).toBe(1000000);
 
     handlersRef.handlers?.onAgentUsage?.('s_1', 'main', { contextTokens: 1200 });
-    await vi.waitFor(() => expect(client.status.value.ctxUsed).toBe(1200));
-    expect(client.status.value.ctxMax).toBe(0);
+    await vi.waitFor(() => expect(hooks.useConversationStatus().status.value.ctxUsed).toBe(1200));
+    expect(hooks.useConversationStatus().status.value.ctxMax).toBe(0);
   });
 
   it('leaves the usage untouched when only the agent state changes', async () => {
@@ -662,15 +664,15 @@ describe('agent state frames', () => {
     const handlersRef: { handlers?: KimiEventHandlers } = {};
     Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
-    const client = useKimiWebClient();
-    await client.load();
-    await client.selectSession('s_1');
+    const hooks = await import('../../../src/renderer/client/composables');
+    await hooks.useWorkspaceBoot().load();
+    await hooks.useSessionSelection().selectSession('s_1');
     await flush();
 
     handlersRef.handlers?.onAgentUsage?.('s_1', 'main', { contextTokens: 48000, contextLimit: 1000000 });
-    await vi.waitFor(() => expect(client.status.value.ctxUsed).toBe(48000));
+    await vi.waitFor(() => expect(hooks.useConversationStatus().status.value.ctxUsed).toBe(48000));
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', {
       status: 'idle',
@@ -680,6 +682,6 @@ describe('agent state frames', () => {
       towerMode: false,
     });
     await flush();
-    expect(client.status.value.ctxUsed).toBe(48000);
+    expect(hooks.useConversationStatus().status.value.ctxUsed).toBe(48000);
   });
 });

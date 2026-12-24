@@ -869,6 +869,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 				buffer.bg[index] = bg;
 				buffer.attrs[index] = 0;
 				buffer.links[index] = "";
+				buffer.hrefs[index] = "";
 			}
 			const glyph = this.scrollbarGlyphs.get(scrollbarGlyph(paint, row));
 			const cell = base + paint.column;
@@ -905,6 +906,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			buffer.bg[index] = cells.bg[paddingCell]!;
 			buffer.attrs[index] = cells.attrs[paddingCell]!;
 			buffer.links[index] = cells.links[paddingCell]!;
+			buffer.hrefs[index] = cells.hrefs[paddingCell]!;
 		}
 		for (let index = base + end; index < base + buffer.width && buffer.chars[index] === CONTINUATION; index++) {
 			buffer.chars[index] = SPACE;
@@ -973,6 +975,7 @@ function unstyleCutGrapheme(buffer: CellBuffer, cells: ParsedLine, row: number):
 		buffer.bg[index] = 0;
 		buffer.attrs[index] = 0;
 		buffer.links[index] = "";
+		buffer.hrefs[index] = "";
 	}
 }
 
@@ -1019,6 +1022,7 @@ function moveRowsUp(buffer: CellBuffer, rows: number): void {
 	const fillFrom = buffer.chars.length - offset;
 	buffer.chars.copyWithin(0, offset).fill(SPACE, fillFrom);
 	buffer.links.copyWithin(0, offset).fill("", fillFrom);
+	buffer.hrefs.copyWithin(0, offset).fill("", fillFrom);
 	buffer.fg.copyWithin(0, offset).fill(0, fillFrom);
 	buffer.bg.copyWithin(0, offset).fill(0, fillFrom);
 	buffer.attrs.copyWithin(0, offset).fill(0, fillFrom);

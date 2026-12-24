@@ -11,7 +11,7 @@ import { Box, type BoxStyle, type Element, ensureExtras, layoutSymbol, type User
 import { setLegacyUserSelect } from "../src/dom/legacy-bridge.ts";
 import { Popover } from "../src/dom/popover.ts";
 import { Span, TextBlock } from "../src/dom/text.ts";
-import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
+import { MAX_HYPERLINK_URL_LENGTH, resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import type { Component } from "../src/tui.ts";
 import { visibleWidth } from "../src/utils.ts";
 import { defaultMarkdownTheme } from "./test-themes.ts";
@@ -1121,6 +1121,45 @@ describe("TuiDomScreen text selection", () => {
 			assert.deepStrictEqual(screen.opened, ["https://example.com/docs", "https://example.com/legacy"]);
 			assert.strictEqual(await screen.select([9, 0], [11, 0]), "doc");
 			assert.deepStrictEqual(screen.opened, ["https://example.com/docs", "https://example.com/legacy"]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("writes a link's OSC 8 where the terminal is sent links, and opens the link under a click", async () => {
+		const screen = new Screen(40, 2);
+		try {
+			await screen.show(block("read the ", link("docs", "https://example.com/docs"), " first"));
+			assert.ok(screen.tui.writes.join("").includes("read the \x1b]8;;https://example.com/docs\x1b\\docs\x1b]8;;\x1b\\ first"));
+			await screen.click([10, 0]);
+			assert.deepStrictEqual(screen.opened, ["https://example.com/docs"]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("opens the link under a click where the terminal is not sent links, and writes no OSC 8 for it", async () => {
+		setCapabilities({ images: null, trueColor: true, hyperlinks: false });
+		const screen = new Screen(40, 2);
+		try {
+			await screen.show(block("read the ", link("docs", "https://example.com/docs"), " first"));
+			await screen.click([10, 0]);
+			assert.deepStrictEqual(screen.opened, ["https://example.com/docs"]);
+			assert.ok(!screen.tui.writes.join("").includes("\x1b]8;"));
+		} finally {
+			screen.stop();
+			setCapabilities({ images: null, trueColor: true, hyperlinks: true });
+		}
+	});
+
+	it("opens the link under a click when its URL is too long for an OSC 8, and writes no OSC 8 for it", async () => {
+		const url = `https://example.com/${"x".repeat(MAX_HYPERLINK_URL_LENGTH)}`;
+		const screen = new Screen(40, 2);
+		try {
+			await screen.show(block("read the ", link("docs", url), " first"));
+			await screen.click([10, 0]);
+			assert.deepStrictEqual(screen.opened, [url]);
+			assert.ok(!screen.tui.writes.join("").includes("\x1b]8;"));
 		} finally {
 			screen.stop();
 		}
