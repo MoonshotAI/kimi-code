@@ -128,7 +128,7 @@ export async function mergeCandidate(
 ): Promise<MergeOutcome> {
   const { projectId } = context;
   const { threadId } = candidate;
-  const operation = startOperation('merge');
+  const operation = startOperation(host, 'merge');
   let claimed: ProjectWorktreeRecord | undefined;
   try {
     claimed = await claimRecord(host, projectId, candidate.record.id, operation, (record) =>

@@ -46,7 +46,7 @@ export async function removeWorktree(
   request: RemoveWorktreeRequest,
 ): Promise<ProjectWorktreeRemoval> {
   const { projectId, worktreeId, allow } = request;
-  const operation = startOperation('remove');
+  const operation = startOperation(host, 'remove');
   let claimed: ProjectWorktreeRecord | undefined;
   let savedTo: string | undefined;
   try {

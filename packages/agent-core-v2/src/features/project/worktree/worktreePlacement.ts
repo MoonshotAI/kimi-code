@@ -175,7 +175,7 @@ export async function createWorktree(
   const parent = await prepareParent(context.dir);
   const name = await freeName(host, repoRoot, parent, start.branch === undefined);
   const branch = start.branch ?? `kimi/${name}`;
-  const operation = startOperation('create', { startCommits: [start.commit] });
+  const operation = startOperation(host, 'create', { startCommits: [start.commit] });
   const now = host.now();
   let record: ProjectWorktreeRecord = {
     id: `wt-${randomBytes(4).toString('hex')}`,
@@ -266,12 +266,14 @@ export async function prepareContents(
     });
   } catch (error) {
     const includedFiles = await filesFromSetup(host, record.path, carried);
-    await updateClaimed(host, input.projectId, record, { includedFiles });
+    await updateClaimed(host, input.projectId, record, { includedFiles }).catch(() => {});
     throw error;
   }
   if (setup?.status === 'failed') notes.push(setupFailureNote(setup));
   const includedFiles = await filesFromSetup(host, record.path, carried);
-  if (signal?.aborted === true) await updateClaimed(host, input.projectId, record, { includedFiles });
+  if (signal?.aborted === true) {
+    await updateClaimed(host, input.projectId, record, { includedFiles }).catch(() => {});
+  }
   throwIfCancelled(signal);
   return updateClaimed(host, input.projectId, record, {
     state: 'in_use',
@@ -310,6 +312,7 @@ export async function rollBackCreation(
   projectId: string,
   claimed: ProjectWorktreeRecord,
 ): Promise<void> {
+  if (host.isClosing()) return;
   const { path, repoRoot } = claimed;
   let record = claimed;
   try {
@@ -389,7 +392,7 @@ async function continueInPlace(
   record: ProjectWorktreeRecord,
 ): Promise<Placement | undefined> {
   const { input } = context;
-  const operation = startOperation('attach');
+  const operation = startOperation(host, 'attach');
   let claimed: ProjectWorktreeRecord | undefined;
   try {
     claimed = await claimRecord(host, input.projectId, record.id, operation, (current) =>

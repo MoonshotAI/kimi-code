@@ -97,7 +97,7 @@ async function takeSpare(
 ): Promise<Placement | undefined> {
   const { input, repoRoot } = context;
   const { projectId } = input;
-  const operation = startOperation('attach');
+  const operation = startOperation(host, 'attach');
   let claimed: ProjectWorktreeRecord | undefined;
   let handedOver = false;
   try {

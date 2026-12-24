@@ -27,7 +27,7 @@ export async function forgetWorktree(
   projectId: string,
   worktreeId: string,
 ): Promise<ProjectWorktreeForgotten> {
-  const operation = startOperation('remove');
+  const operation = startOperation(host, 'remove');
   let claimed: ProjectWorktreeRecord | undefined;
   try {
     claimed = await claimRecord(host, projectId, worktreeId, operation, (record) =>

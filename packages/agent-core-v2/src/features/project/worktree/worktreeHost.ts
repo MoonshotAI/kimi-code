@@ -26,6 +26,7 @@ export interface WorktreeHost {
   readonly records: WorktreeRecords;
   readonly worktrees: IWorktreeService;
   readonly scriptFiles: ProjectScripts;
+  readonly operations: Set<string>;
   now(): number;
   isClosing(): boolean;
   requireProject(projectId: string): Promise<KimiProjectMeta>;
@@ -49,12 +50,14 @@ export function operationAlive(operation: ProjectWorktreeOperation | undefined):
 }
 
 export function startOperation(
+  host: Pick<WorktreeHost, 'operations'>,
   kind: ProjectWorktreeOperation['kind'],
   extra: Pick<ProjectWorktreeOperation, 'removal' | 'createdBranch' | 'startCommits' | 'trash' | 'discarded'> = {},
 ): ProjectWorktreeOperation {
   const token = randomUUID();
   const liveness = currentProcessLiveness();
   activeOperations.add(token);
+  host.operations.add(token);
   return {
     token,
     kind,
@@ -68,6 +71,10 @@ export function startOperation(
 
 export function endOperation(operation: ProjectWorktreeOperation): void {
   activeOperations.delete(operation.token);
+}
+
+export function abandonOperations(host: Pick<WorktreeHost, 'operations'>): void {
+  for (const token of host.operations) activeOperations.delete(token);
 }
 
 export function worktreeBusy(record: ProjectWorktreeRecord): Error2 {

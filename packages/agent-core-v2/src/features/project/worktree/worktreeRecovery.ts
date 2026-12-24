@@ -35,7 +35,7 @@ async function recoverRecord(
   orphan: boolean,
 ): Promise<void> {
   const interrupted = record.operation;
-  const operation = startOperation(interrupted?.kind ?? 'release', {
+  const operation = startOperation(host, interrupted?.kind ?? 'release', {
     ...(interrupted?.removal === undefined ? {} : { removal: interrupted.removal }),
     ...(interrupted?.createdBranch === undefined ? {} : { createdBranch: interrupted.createdBranch }),
     ...(interrupted?.trash === undefined ? {} : { trash: interrupted.trash }),
