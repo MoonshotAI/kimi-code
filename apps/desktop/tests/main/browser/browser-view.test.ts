@@ -4504,9 +4504,9 @@ describe('rendering hidden pages for captures', () => {
     expect(nursery.contentView.children).toContain(view);
     expect(view.visible).toBe(true);
     expect(view.bounds).toEqual({ x: 0, y: 0, width: 600, height: 400 });
-    expect(view.webContents.beginFrameSubscription).not.toHaveBeenCalled();
+    expect(view.webContents.beginFrameSubscription).toHaveBeenCalledTimes(1);
     release();
-    expect(view.webContents.endFrameSubscription).not.toHaveBeenCalled();
+    expect(view.webContents.endFrameSubscription).toHaveBeenCalledTimes(1);
     host.visible = true;
     setBrowserVisible('parked-capture', true);
     expect(host.contentView.children).toEqual([renderer, view, overlay]);
@@ -4519,20 +4519,28 @@ describe('rendering hidden pages for captures', () => {
     expect(view.visible).toBe(false);
   });
 
-  it('leaves pages alone when they already render', async () => {
+  it('leaves a page alone while it is on screen', async () => {
     const { host, view } = await shown('shown-capture');
     keepBrowserPageRendering(view.webContents as never)();
+    keepBrowserPageRendering({} as never)();
+    expect(view.webContents.beginFrameSubscription).not.toHaveBeenCalled();
+    expect(view.visible).toBe(true);
     expect(host.contentView.children).toContain(view);
+    expect(host.contentView.removeChildView).not.toHaveBeenCalled();
+    expect(host.contentView.addChildView).not.toHaveBeenCalled();
+    expect(windowListeners(host)).toBe(0);
+  });
+
+  it('keeps a page that was never shown producing frames while it is captured, without moving it', async () => {
+    const { host } = await shown('front-page');
     await navigateBrowser('never-shown-capture', 'https://example.com/other');
     const parked = mocks.FakeWebContentsView.instances.at(-1)!;
-    keepBrowserPageRendering(parked.webContents as never)();
-    keepBrowserPageRendering({} as never)();
-    for (const candidate of [view, parked]) {
-      expect(candidate.webContents.beginFrameSubscription).not.toHaveBeenCalled();
-      expect(candidate.visible).toBe(true);
-    }
+    const release = keepBrowserPageRendering(parked.webContents as never);
+    expect(parked.webContents.beginFrameSubscription).toHaveBeenCalledTimes(1);
+    expect(parked.visible).toBe(true);
     expect(host.contentView.children).not.toContain(parked);
-    expect(host.contentView.removeChildView).not.toHaveBeenCalled();
+    release();
+    expect(parked.webContents.endFrameSubscription).toHaveBeenCalledTimes(1);
     expect(host.contentView.addChildView).not.toHaveBeenCalled();
     expect(windowListeners(host)).toBe(0);
   });
@@ -4557,7 +4565,8 @@ describe('rendering hidden pages for captures', () => {
     expect(nursery.contentView.children).not.toContain(view);
     expect(view.visible).toBe(true);
     expect(view.bounds).toEqual({ x: 10, y: 20, width: 600, height: 400 });
-    expect(view.webContents.beginFrameSubscription).not.toHaveBeenCalled();
+    expect(view.webContents.beginFrameSubscription).toHaveBeenCalledTimes(1);
+    expect(view.webContents.endFrameSubscription).toHaveBeenCalledTimes(1);
     expect(windowListeners(host)).toBe(0);
   });
 
@@ -4581,6 +4590,8 @@ describe('rendering hidden pages for captures', () => {
     host.emit('minimize');
     release();
     expect(host.contentView.children).toEqual([renderer, view, overlay]);
+    expect(view.webContents.beginFrameSubscription).toHaveBeenCalledTimes(1);
+    expect(view.webContents.endFrameSubscription).toHaveBeenCalledTimes(1);
     expect(windowListeners(host)).toBe(0);
     host.emit('minimize');
     expect(host.contentView.children).toEqual([renderer, view, overlay]);
