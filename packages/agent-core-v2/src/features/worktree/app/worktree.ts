@@ -45,6 +45,7 @@ export interface CreateWorktreeInput {
   readonly name?: string;
   readonly base?: string;
   readonly branch?: string;
+  readonly lockReason?: string;
 }
 
 export interface CreateWorktreeOptions {

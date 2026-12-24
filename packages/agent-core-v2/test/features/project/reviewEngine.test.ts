@@ -17,7 +17,6 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
 import { projectEngineFixtures, type ProjectEngine, type ProjectEngineFixtures } from './projectEngine';
 
-// Every `test.fails` shows an open defect of the Projects engine. Turn it into `test` with the fix.
 const test = base.extend<ProjectEngineFixtures>(projectEngineFixtures());
 
 const exists = (path: string) => stat(path).then(() => true, () => false);
@@ -213,7 +212,7 @@ test('F: what the coordinator is told each turn does not grow with 1,000 threads
   expect(oneOldThreadLess).toBe(text);
 });
 
-test.fails('G: deleting the project does not open a taken back folder to its running threads', async ({ open, model }) => {
+test('G: deleting the project does not open a taken back folder to its running threads', async ({ open, model }) => {
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });
   const store = engine.get(IProjectStoreService);
@@ -223,28 +222,29 @@ test.fails('G: deleting the project does not open a taken back folder to its run
   await store.grantPathAccess(engine.projectId, folder);
   await store.revokeAuthorizedPath(engine.projectId, folder);
   const readSecret = bash(`cat "${folder}/secret.txt"`);
-  engine.lane('Alpha').script(readSecret, held('later', readSecret), say('Done.'));
+  engine.lane('Alpha').script(readSecret, held('later', readSecret));
   const { id } = await engine.create('Alpha');
   await model.hold('later').reached();
   await store.delete(engine.projectId);
   model.hold('later').release();
-  await engine.untilStatus(id, 'idle');
+  expect(engine.thread(id).status).toBe('stopped');
   await idle(engine);
   const bodies = engine.lane('Alpha').requests().map((r) => r.rawBody.includes('TOP-SECRET-VALUE'));
-  expect(bodies).toEqual([false, false, false]);
+  expect(bodies.length).toBeGreaterThanOrEqual(2);
+  expect(bodies).not.toContain(true);
 });
 
-test.fails('G2: a running thread does not bring the folder of a deleted project back', async ({ open, model }) => {
+test('G2: a running thread does not bring the folder of a deleted project back', async ({ open, model }) => {
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });
   const store = engine.get(IProjectStoreService);
   const { rootDir, outputsDir } = store.pathsOf(engine.projectId);
-  engine.lane('Alpha').script(held('later', write({ path: join(outputsDir, 'late.md'), content: 'late' })), say('Done.'));
+  engine.lane('Alpha').script(held('later', write({ path: join(outputsDir, 'late.md'), content: 'late' })));
   const { id } = await engine.create('Alpha');
   await model.hold('later').reached();
   await store.delete(engine.projectId);
   model.hold('later').release();
-  await engine.untilStatus(id, 'idle');
+  expect(engine.thread(id).status).toBe('stopped');
   await idle(engine);
   expect(await exists(rootDir)).toBe(false);
 });

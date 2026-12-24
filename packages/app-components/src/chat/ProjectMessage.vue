@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { formatMessageTime } from '@moonshot-ai/app-core/lib';
 import { Markdown } from '@moonshot-ai/app-markdown';
@@ -60,25 +60,27 @@ const mention = computed(() => /^@(\S[^\n]*)/.exec(props.message.body) !== null
       .toSorted((a, b) => b.length - a.length)[0]
   : undefined);
 
-const bodyRef = ref<HTMLElement>();
+const bodyRef = ref<HTMLElement | null>(null);
 const overflows = ref(false);
 let observer: ResizeObserver | undefined;
 
 function measure(): void {
   const body = bodyRef.value;
-  if (body === undefined || props.open) return;
+  if (body === null || props.open) return;
   overflows.value = body.clientHeight === 0
     ? props.message.body.length > 240 || props.message.body.trim().split('\n').length > REPORT_LINES
     : body.scrollHeight > body.clientHeight + 1;
 }
 
-onMounted(() => {
-  if (!isReport.value) return;
+watch(bodyRef, (body) => {
+  observer?.disconnect();
+  observer = undefined;
+  if (body === null) return;
   measure();
-  if (typeof ResizeObserver === 'undefined' || bodyRef.value === undefined) return;
+  if (typeof ResizeObserver === 'undefined') return;
   observer = new ResizeObserver(measure);
-  observer.observe(bodyRef.value);
-});
+  observer.observe(body);
+}, { flush: 'post' });
 onBeforeUnmount(() => observer?.disconnect());
 watch(() => [props.message.body, props.open], () => void nextTick(measure));
 
@@ -201,6 +203,11 @@ button.pm-name:hover, .pm-label:not(:disabled):hover { text-decoration: underlin
 .pm-now { display: none; }
 :is(.pm, .pm-forwarded):is(:hover, :focus-within) .pm-now { display: inline; }
 .pm-queue .pm-now { padding: 0; border: 0; background: none; color: var(--color-link); font: inherit; cursor: pointer; }
+@media (hover: none) {
+  .pm-now { display: inline; }
+  .pm-queue .pm-now { position: relative; }
+  .pm-now::before { content: ''; position: absolute; inset: -11px; }
+}
 .pm-queue .pm-now:hover { text-decoration: underline; text-underline-offset: 3px; }
 .pm-names { display: grid; grid-template-columns: minmax(0, 1fr) auto; margin-top: 8px; line-height: 26px; }
 .pm-names > .pm-name { justify-self: start; max-width: 100%; }

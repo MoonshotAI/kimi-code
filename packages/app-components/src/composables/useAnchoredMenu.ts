@@ -16,6 +16,7 @@ export function useAnchoredMenu(menuRef: Ref<AnchoredMenuEl | null | undefined>,
 
   function removeListeners(): void {
     document.removeEventListener('mousedown', onDocMouseDown);
+    document.removeEventListener('keydown', onOutsideKeyDown, true);
     document.removeEventListener('keydown', onDocKeyDown);
     window.removeEventListener('resize', close);
     window.removeEventListener('blur', close);
@@ -23,6 +24,7 @@ export function useAnchoredMenu(menuRef: Ref<AnchoredMenuEl | null | undefined>,
 
   function addListeners(): void {
     document.addEventListener('mousedown', onDocMouseDown);
+    document.addEventListener('keydown', onOutsideKeyDown, true);
     document.addEventListener('keydown', onDocKeyDown);
     window.addEventListener('resize', close);
     window.addEventListener('blur', close);
@@ -44,7 +46,16 @@ export function useAnchoredMenu(menuRef: Ref<AnchoredMenuEl | null | undefined>,
   }
 
   function onDocKeyDown(e: KeyboardEvent): void {
-    if (e.key === 'Escape') close();
+    if (e.key !== 'Escape' || e.isComposing) return;
+    e.preventDefault();
+    close();
+  }
+
+  function onOutsideKeyDown(e: KeyboardEvent): void {
+    const target = e.target as Node;
+    if (menuRef.value?.el?.contains(target) === true) return;
+    if (additionalMenuRef?.value?.el?.contains(target) === true) return;
+    onDocKeyDown(e);
   }
 
   async function place(

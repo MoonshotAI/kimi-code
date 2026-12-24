@@ -3188,6 +3188,10 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .u-forward-queue { flex: none; display: inline-flex; gap: 10px; }
 .u-forward-now { display: none; color: var(--color-link); }
 .u-turn:is(:hover, :focus-within) .u-forward-now { display: inline; }
+@media (hover: none) {
+  .u-forward-now { display: inline; position: relative; }
+  .u-forward-now::before { content: ''; position: absolute; inset: -11px; }
+}
 .u-forward-now:hover { text-decoration: underline; text-underline-offset: 3px; }
 .u-forward-name:focus-visible, .u-forward-now:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; border-radius: var(--radius-xs); }
 .a-sent { width: fit-content; margin: 2px -8px 0; padding: 4px 8px; border-radius: var(--radius-md); color: var(--color-text-muted); font-size: var(--text-sm); line-height: 20px; transition: background-color .5s; }

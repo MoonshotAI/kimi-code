@@ -60,6 +60,8 @@ export interface ProjectWorktreeOperation extends ProcessStamp {
   readonly kind: 'create' | 'attach' | 'release' | 'remove' | 'merge';
   readonly createdBranch?: { readonly name: string; readonly commit: string };
   readonly startCommits?: readonly string[];
+  readonly trash?: string;
+  readonly discarded?: boolean;
   readonly removal?: {
     readonly allow: WorktreeRemovalAllowance;
     readonly files: readonly WorktreeFileStamp[];
@@ -85,6 +87,8 @@ export interface ProjectWorktreeRecord {
   readonly lastThreadTitle?: string;
   readonly keptReason?: WorktreeKeptReason;
   readonly leftOnBranch?: boolean;
+  readonly leftCommits?: readonly string[];
+  readonly rescuedCommits?: readonly string[];
   readonly attention?: WorktreeAttention;
   readonly setup?: WorktreeScriptRun;
   readonly cleanup?: WorktreeScriptRun;
@@ -187,6 +191,7 @@ export interface ProjectWorktreeForgotten {
 export interface ProjectMergePreview {
   readonly targetBranch: string;
   readonly mainFolderDirtyFiles: readonly string[];
+  readonly skippedHooks?: readonly string[];
   readonly items: readonly {
     readonly threadId: string;
     readonly title: string;

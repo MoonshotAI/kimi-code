@@ -78,7 +78,7 @@ function resolveInitialFocus(): HTMLElement | null {
 function onKeydown(event: KeyboardEvent) {
   if (!props.open || !isTop.value) return;
   if (event.key === 'Escape') {
-    if (props.forwardEsc) return;
+    if (props.forwardEsc || event.defaultPrevented) return;
     event.preventDefault();
     event.stopPropagation();
     if (props.closeOnEsc) close();

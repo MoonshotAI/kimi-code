@@ -37,7 +37,7 @@ function register(index: number, element: unknown): void {
 function observe(): void {
   observer?.disconnect();
   observer = undefined;
-  if (whole || props.scroller === undefined) return;
+  if (whole || !props.scroller) return;
   observer = new IntersectionObserver((entries) => {
     for (const entry of entries) {
       const index = Number((entry.target as HTMLElement).dataset['chunk']);

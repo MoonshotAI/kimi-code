@@ -1,6 +1,5 @@
 import { rm } from 'node:fs/promises';
-
-import { join } from 'pathe';
+import { join } from 'node:path';
 
 import { isError2, ErrorCodes } from '#/errors';
 
@@ -30,7 +29,7 @@ import {
   type StartPoint,
 } from './worktreePlacement';
 import { refusalOf, removeWorktree } from './worktreeRemoval';
-import { settle } from './worktreeSettle';
+import { rescueAbandoned, settle } from './worktreeSettle';
 
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -98,7 +97,7 @@ async function takeSpare(
 ): Promise<Placement | undefined> {
   const { input, repoRoot } = context;
   const { projectId } = input;
-  const operation = startOperation('attach');
+  const operation = startOperation(host, 'attach');
   let claimed: ProjectWorktreeRecord | undefined;
   let handedOver = false;
   try {
@@ -132,6 +131,8 @@ async function takeSpare(
       baseCommit: start.baseCommit,
       targetBranch: start.targetBranch,
       leftOnBranch: undefined,
+      leftCommits: undefined,
+      rescuedCommits: await rescueAbandoned(host, claimed, report),
       releasedAt: undefined,
       cleanup: undefined,
       setup: undefined,
@@ -141,7 +142,7 @@ async function takeSpare(
     handedOver = true;
     await clearHarmlessFiles(host, claimed.path, report);
     claimed = await ownNewBranch(host, claimed, start.commit);
-    await host.git.read(['switch', '--no-overwrite-ignore', '--no-guess', branch], claimed.path);
+    await host.git.withHooks().read(['switch', '--no-overwrite-ignore', '--no-guess', branch], claimed.path);
     await host.worktrees.copyIncludedFiles(
       { sourceRoot: context.mainPath, worktreePath: claimed.path },
       context.signal === undefined ? {} : { signal: context.signal },

@@ -5,9 +5,9 @@ import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
 import type { DriverEvidence } from '../support/record-data';
-import type { ApprovalExpectation, ApproveOptions, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, InstallPluginOptions, KimiAccount, PermissionMode, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, ThreadAnswerPlace, ThreadExpectation, TodoItem, ToolExpectation, TurnChanges, WorktreeRecovery } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, InstallPluginOptions, InterfaceLanguage, KimiAccount, PermissionMode, PlanModeState, ProjectDeletion, ProjectFileRow, ProjectRole, ProjectSettings, ProjectWorktreeRow, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, RoleChange, ScriptReview, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, ThreadAnswerPlace, ThreadExpectation, TodoItem, ToolExpectation, TurnChanges, WorktreeRecovery } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
-import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
+import { OUTSIDE_THREADS, RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
 const TRUST_DIALOG = 'Trust this project';
 
@@ -164,6 +164,134 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   continueThreads(): Promise<void> {
     return this.window().continueThreads();
+  }
+
+  addProjectFolder(folder: string): Promise<void> {
+    return this.window().addProjectFolder(folder, this.name === 'desktop' ? 'drop' : 'path');
+  }
+
+  expectProjectFiles(files: readonly ProjectFileRow[], control?: Control<readonly ProjectFileRow[]>): Promise<void> {
+    return this.window().expectProjectFiles(files, control);
+  }
+
+  createRole(role: ProjectRole): Promise<void> {
+    return this.window().createRole(role);
+  }
+
+  expectRole(role: ProjectRole, control?: Control<ProjectRole>): Promise<void> {
+    return this.window().expectRole(role, control);
+  }
+
+  changeRoleByPrompt(name: string, text: string): Promise<void> {
+    return this.window().changeRoleByPrompt(name, text);
+  }
+
+  expectRoleChange(role: string, change: RoleChange, control?: Control<RoleChange>): Promise<void> {
+    return this.window().expectRoleChange(role, change, control);
+  }
+
+  writeMemoryNote(file: string, text: string): Promise<void> {
+    return this.window().writeMemoryNote(file, text);
+  }
+
+  changeProjectSettings(settings: ProjectSettings): Promise<void> {
+    return this.window().changeProjectSettings(settings);
+  }
+
+  expectProjectSettings(settings: ProjectSettings, control?: Control<ProjectSettings>): Promise<void> {
+    return this.window().expectProjectSettings(settings, control);
+  }
+
+  expectProjects(names: readonly string[], control?: Control<readonly string[]>): Promise<void> {
+    return this.window().expectProjects(names, control);
+  }
+
+  archiveProject(name: string): Promise<void> {
+    return this.window().archiveProject(name);
+  }
+
+  deleteProject(name: string, says: ProjectDeletion): Promise<void> {
+    return this.window().deleteProject(name, says);
+  }
+
+  forwardToThread(title: string, text: string): Promise<void> {
+    return this.window().forwardToThread(title, text);
+  }
+
+  queueInThread(title: string, text: string): Promise<void> {
+    return this.window().queueInThread(title, text);
+  }
+
+  sendNowInThread(title: string, text: string): Promise<void> {
+    return this.window().sendNowInThread(title, text);
+  }
+
+  expectThreadAt(title: string, text: string): Promise<void> {
+    return this.window().expectThreadAt(title, text);
+  }
+
+  returnToProjectChat(title: string, text: string): Promise<void> {
+    return this.window().returnToProjectChat(title, text);
+  }
+
+  openThread(title: string): Promise<void> {
+    return this.window().openThread(title);
+  }
+
+  expectProjectWorktrees(rows: readonly ProjectWorktreeRow[], control?: Control<readonly ProjectWorktreeRow[]>): Promise<void> {
+    return this.window().expectProjectWorktrees(rows, control);
+  }
+
+  expectManagedWorktrees(project: string, titles: readonly string[]): Promise<void> {
+    return this.window().expectManagedWorktrees(project, titles);
+  }
+
+  markThreadDone(title: string): Promise<void> {
+    return this.window().markThreadDone(title);
+  }
+
+  mergeThreads(titles: readonly string[]): Promise<void> {
+    return this.window().mergeThreads(titles);
+  }
+
+  removeProjectWorktree(title: string, files: readonly string[], choice: 'cancel' | 'remove'): Promise<void> {
+    return this.window().removeProjectWorktree(title, files, choice);
+  }
+
+  deleteThread(title: string, files: readonly string[], choice: 'cancel' | 'delete'): Promise<void> {
+    return this.window().deleteThread(title, files, choice);
+  }
+
+  writeSetupScript(text: string): Promise<void> {
+    return this.window().writeSetupScript(text);
+  }
+
+  expectSetupScript(status: string, control?: Control<string>): Promise<void> {
+    return this.window().expectSetupScript(status, control);
+  }
+
+  reviewSetupScript(review: ScriptReview, choice: 'use' | 'keep'): Promise<void> {
+    return this.window().reviewSetupScript(review, choice);
+  }
+
+  takeOverThreadPage(title: string): Promise<void> {
+    return this.window().takeOverThreadPage(title);
+  }
+
+  handBackThreadPage(title: string): Promise<void> {
+    return this.window().handBackThreadPage(title);
+  }
+
+  switchLanguage(language: InterfaceLanguage): Promise<void> {
+    return this.window().switchLanguage(language);
+  }
+
+  startChineseProject(name: string): Promise<void> {
+    return this.window().startChineseProject(name);
+  }
+
+  expectQueuedInThread(title: string, texts: readonly string[], control?: Control<readonly string[]>): Promise<void> {
+    return this.window().expectQueuedInThread(title, texts, control);
   }
 
   quoteReply(word: string, text: string): Promise<void> {
@@ -795,7 +923,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     const size = await this.window().conversationSize();
     await page.reload({ timeout: TIMEOUTS.server });
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
-    await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    await page.getByRole('combobox', { name: 'Message input' }).and(page.locator(OUTSIDE_THREADS)).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     if (page.url() !== before) throw new Error(`reloadPage() came back at ${page.url()} instead of ${before}.\n${await this.window().describe()}`);
     await this.window().awaitConversation(size);
     if (await page.getByRole('dialog', { name: WELCOME_DIALOG }).isVisible()) {
