@@ -181,14 +181,14 @@ describe('a click', () => {
 });
 
 describe('session notices in a project', () => {
-  function requests(agentId?: string): string[] {
+  function requests(agentId?: string, threadId?: string): string[] {
     const calls: string[] = [];
     vi.spyOn(notificationsStore(), 'maybeNotifyQuestion').mockImplementation(() => void calls.push('question'));
     vi.spyOn(notificationsStore(), 'maybeNotifyApproval').mockImplementation(() => void calls.push('approval'));
     vi.spyOn(notificationsStore(), 'maybeNotifyCompletion').mockImplementation(() => void calls.push('turn'));
     const { onQuestionRequested, onApprovalRequested, onMainTurnEnd } = useInteractionNotifications();
-    onQuestionRequested(SID, { questionId: 'q', questions: [], agentId } as unknown as AppQuestionRequest);
-    onApprovalRequested(SID, { approvalId: 'a', toolName: 'Bash', agentId } as unknown as AppApprovalRequest);
+    onQuestionRequested(SID, { questionId: 'q', questions: [], agentId, threadId } as unknown as AppQuestionRequest);
+    onApprovalRequested(SID, { approvalId: 'a', toolName: 'Bash', agentId, threadId } as unknown as AppApprovalRequest);
     if (agentId === undefined) onMainTurnEnd(SID, 'idle', { firstTurn: false });
     return calls;
   }
@@ -211,6 +211,7 @@ describe('session notices in a project', () => {
     await start();
     snapshots([thread('t1', 'working')]);
     expect(requests('t1')).toEqual([]);
+    expect(requests('helper-1', 't1')).toEqual([]);
     snapshots([thread('t1', 'waiting_on_you')]);
     expect(settle()).toHaveLength(1);
   });

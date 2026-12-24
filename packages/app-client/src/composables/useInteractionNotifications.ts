@@ -6,13 +6,13 @@ import { filesStore } from '../stores/files';
 import { goalStore } from '../stores/goal';
 import { modelsStore } from '../stores/models';
 import { notificationsStore } from '../stores/notifications';
-import { projectsStore } from '../stores/projects';
 import { promptStore } from '../stores/prompt';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionRatingStore } from '../stores/sessionRating';
 import { sessionsStore } from '../stores/sessions';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { useMainConversation } from './useMainConversation';
+import { projectRequestThread } from './projectRequests';
 import { shouldNotifyCompletion } from './useNotification';
 import { projectNotificationSettings } from './useProjectNotifications';
 import { useSessionInfo } from './useSessionInfo';
@@ -59,10 +59,11 @@ function openNotifiedSession(sid: string): void {
   void selectSession(sid, { source: 'notification' });
 }
 
-function mayNotifySession(sid: string, agentId?: string): boolean {
+function mayNotifySession(sid: string, request: { agentId?: string; threadId?: string } = {}): boolean {
+  const asker = request.threadId ?? request.agentId;
   const settings = projectNotificationSettings(sid);
   if (settings === undefined) return true;
-  const fromThread = projectsStore().threadsFor(sid).some((thread) => thread.id === agentId);
+  const fromThread = asker !== undefined && projectRequestThread(sid, asker) !== undefined;
   return settings.enabled && settings.coordinator && !fromThread;
 }
 
@@ -124,7 +125,7 @@ export function useInteractionNotifications() {
   }
 
   function onQuestionRequested(sid: string, question: AppQuestionRequest): void {
-    if (!mayNotifySession(sid, question.agentId)) return;
+    if (!mayNotifySession(sid, question)) return;
     const first = question.questions[0];
     const header = first?.header?.trim() ?? '';
     const questionText = first?.question?.trim() ?? '';
@@ -143,7 +144,7 @@ export function useInteractionNotifications() {
   }
 
   function onApprovalRequested(sid: string, approval: AppApprovalRequest): void {
-    if (!mayNotifySession(sid, approval.agentId)) return;
+    if (!mayNotifySession(sid, approval)) return;
     notificationsStore().maybeNotifyApproval({
       isUserWatching: isUserWatching(sid),
       sessionTitle: sessionsStore().sessions.find((s) => s.id === sid)?.title ?? '',

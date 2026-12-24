@@ -221,12 +221,15 @@ describe('a thread that reached a usage limit', () => {
   });
 });
 
-it('shows in the thread the approval that a helper of this thread asks for', async () => {
+it.each([
+  ['named by the request', { threadId: atlasProjectFixture().threads[0]!.id }, []],
+  ['known from the running tasks', {}, [{ id: 'task', agentId: 'helper-1' }]],
+])('shows in the thread the approval that a helper of this thread asks for, with the thread %s', async (_, request, tasks) => {
   const thread = atlasProjectFixture().threads[0]!;
   projectsStore().setSessionThreads(SESSION, [thread]);
-  tasksStore().tasksBySession = { [SESSION]: { [thread.id]: [{ id: 'task', agentId: 'helper-1' }] } } as never;
+  tasksStore().tasksBySession = { [SESSION]: { [thread.id]: tasks } } as never;
   approvalsStore().approvalsBySession = { [SESSION]: [{
-    approvalId: 'a1', sessionId: SESSION, agentId: 'helper-1', toolCallId: 'c1', toolName: 'Bash', action: 'run', createdAt: '2026-12-24T10:00:00.000Z',
+    approvalId: 'a1', sessionId: SESSION, agentId: 'helper-1', ...request, toolCallId: 'c1', toolName: 'Bash', action: 'run', createdAt: '2026-12-24T10:00:00.000Z',
     toolInputDisplay: { kind: 'command', command: 'rm -rf /cache' },
   }] } as never;
   const { host } = mount(ThreadView, { sessionId: SESSION, thread: { ...thread, status: 'working' }, expanded: true, turns: [], running: true });

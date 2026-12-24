@@ -89,8 +89,9 @@ const thinking = computed(() => (props.thread.thinking ?? agentState.value?.thin
 const place = computed(() =>
   threadPlace(t, locale.value, props.thread, { worktree: props.worktree, mainFolderUsers: props.mainFolderUsers }));
 
-function isOwnRequest(item: { agentId?: string }): boolean {
-  return item.agentId !== undefined && projectRequestThread(props.sessionId, item.agentId) === threadId.value;
+function isOwnRequest(item: { agentId?: string; threadId?: string }): boolean {
+  const asker = item.threadId ?? item.agentId;
+  return asker !== undefined && projectRequestThread(props.sessionId, asker) === threadId.value;
 }
 
 const question = computed(() => {
