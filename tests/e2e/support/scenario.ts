@@ -123,7 +123,7 @@ export { expectCompactionChain, expectSummary, expectTrailingStub } from './comp
 export { KIMI, PROTOCOLS, RESPONSES, type ProtocolCase } from './protocols';
 export type { SecondTerminal };
 
-export { mp4Video, solidPng } from '@moonshot-ai/testkit/fixtures';
+export { mp4Video, solidPng, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 export { offersPluginSkill, publishPlugin, type MarketplacePlugin } from './plugins';
 export const localPageUrl = (path: string): string => pathToFileURL(path).href;
 
