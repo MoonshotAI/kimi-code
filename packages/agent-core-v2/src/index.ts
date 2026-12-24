@@ -199,6 +199,7 @@ import '#/features/providerCatalog/catalog/model/errors';
 export {
   MODEL_CATALOG_SECTION,
   ModelCatalogConfigSchema,
+  refreshesModelCatalogOnStart,
   type ModelCatalogConfig,
 } from '#/features/providerCatalog/config/configSection';
 export * from '#/features/providerCatalog/config/kosongConfig';
@@ -529,7 +530,6 @@ export * from '#/project/projectFs/fs';
 export * from '#/project/projectFs/fsService';
 export * from '#/session/agentLifecycle/profile/gitContext';
 export * from '#/project/projectFs/internal/rgLocator';
-export * from '#/project/projectFs/internal/runRg';
 export * from '#/project/projectGit/projectGit';
 export * from '#/project/projectGit/projectGitService';
 export * from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
@@ -567,8 +567,8 @@ export * from '#/features/auth/authService';
 export * from '#/app/businessSystemPrompt/businessSystemPrompt';
 export * from '#/app/businessSystemPrompt/businessSystemPromptService';
 export * from '#/features/feedback/feedback';
-export * from '#/app/region/region';
-export * from '#/app/region/regionService';
+export * from '#/features/serviceRegion/serviceRegion';
+export * from '#/features/serviceRegion/service';
 export * from '#/features/web/config/configSection';
 export * from '#/features/web/app/webSearch/webSearch';
 export * from '#/features/web/app/webSearch/webSearchService';

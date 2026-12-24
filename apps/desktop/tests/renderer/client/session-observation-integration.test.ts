@@ -773,13 +773,55 @@ it('mirrors pending_compaction from agent frames separately from queued prompts 
 
   await h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'queued prompt' }));
   const { promptStore } = await import('../../../src/renderer/client/stores/prompt');
-  promptStore().setQueue('a', [{ promptId: 'p_prompt', content: [{ type: 'text', text: 'queued prompt' }], createdAt: AT }]);
-  expect(h.client.queued.value.map((entry) => entry.id)).toEqual(['p_prompt']);
+  const { promptId } = api.submitPrompt.mock.calls[0]![1] as { promptId: string };
+  promptStore().setQueue('a', [{ promptId, content: [{ type: 'text', text: 'queued prompt' }], createdAt: AT }]);
+  expect(h.client.queued.value.map((entry) => entry.id)).toEqual([promptId]);
 
   await expect(h.client.cancelScheduledCompaction()).resolves.toBe(true);
   expect(api.abortPrompt).toHaveBeenCalledWith('a', 'p_compact');
   expect(h.client.pendingCompaction.value).toBeUndefined();
-  expect(h.client.queued.value.map((entry) => entry.id)).toEqual(['p_prompt']);
+  expect(h.client.queued.value.map((entry) => entry.id)).toEqual([promptId]);
+});
+
+it('keeps a message sent during a turn on the page once, in the queue, while the server is slow to answer', async () => {
+  const h = await setup();
+  const api = h.api as typeof h.api & { submitPrompt: ReturnType<typeof vi.fn> };
+  const { promptStore } = await import('../../../src/renderer/client/stores/prompt');
+  const answers: { accept: () => void; refuse: () => void }[] = [];
+  api.submitPrompt = vi.fn((_sid: string, input: { promptId: string }) => new Promise((resolve, reject) => {
+    answers.push({
+      accept: () => resolve({ promptId: input.promptId, userMessageId: input.promptId, acceptedAs: 'queue' }),
+      refuse: () => reject(new Error('refused')),
+    });
+  }));
+  await h.client.selectSession('a');
+  await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+  h.agent('a', agentState('running'));
+  const send = (text: string) => h.client.sendPrompt(h.client.createPromptEnvelope({ text }));
+  const queue = () => h.client.queued.value.map(({ text, sending }) => [text, sending === true]);
+  const inConversation = () => h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
+
+  const first = send('first');
+  const second = send('second');
+  await vi.waitFor(() => expect(answers).toHaveLength(2));
+  expect(queue()).toEqual([['first', true], ['second', true]]);
+  expect(inConversation()).toEqual([]);
+
+  answers[0]!.accept();
+  await first;
+  expect(queue()).toEqual([['first', true], ['second', true]]);
+
+  const { promptId } = api.submitPrompt.mock.calls[0]![1] as { promptId: string };
+  promptStore().setQueue('a', [{ promptId, content: [{ type: 'text', text: 'first' }], createdAt: AT }]);
+  expect(queue()).toEqual([['first', false], ['second', true]]);
+
+  answers[1]!.refuse();
+  await expect(second).resolves.toBe('rejected');
+  expect(queue()).toEqual([['first', false]]);
+
+  promptStore().setQueue('a', []);
+  expect(queue()).toEqual([]);
+  expect(inConversation()).toEqual(['first']);
 });
 
 it('keeps accepted steer bubbles across the turn-to-compaction gap and compaction turns refresh', async () => {

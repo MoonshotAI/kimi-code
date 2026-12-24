@@ -110,8 +110,10 @@ export function normalizeCustomMarketplaceEntry(
   if (installSource === undefined) return undefined;
   const localized = localizedText(raw, locale);
   const displayName =
-    (localized === undefined ? undefined : firstString(localized, ['displayName', 'display_name'])) ??
-    firstString(raw, ['displayName', 'display_name']) ??
+    (localized === undefined
+      ? undefined
+      : firstString(localized, ['displayName', 'display_name', 'name'])) ??
+    firstString(raw, ['displayName', 'display_name', 'name']) ??
     id;
   const shortDescription =
     (localized === undefined
@@ -125,6 +127,7 @@ export function normalizeCustomMarketplaceEntry(
     firstString(raw, ['longDescription', 'long_description', 'description']);
   const version = firstString(raw, ['version']);
   const homepage = firstString(raw, ['homepage']);
+  const shareUrl = firstString(raw, ['shareUrl', 'share_url']);
   const sha256sum = firstString(raw, ['sha256sum', 'sha256']);
   const iconUrl = resolveIcon(firstString(raw, ['iconUrl', 'icon_url', 'icon']), marketplaceUrl);
   return {
@@ -135,6 +138,7 @@ export function normalizeCustomMarketplaceEntry(
     ...(version !== undefined ? { version } : {}),
     ...(iconUrl !== undefined ? { icon_url: iconUrl } : {}),
     ...(homepage !== undefined && isCredentialFreeHttpUrl(homepage) ? { homepage } : {}),
+    ...(shareUrl !== undefined && isCredentialFreeHttpUrl(shareUrl) ? { share_url: shareUrl } : {}),
     ...(sha256sum !== undefined && SHA256_RE.test(sha256sum) ? { sha256sum } : {}),
     install_source: installSource,
   };

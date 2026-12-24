@@ -58,6 +58,7 @@ const acmeInternal: AppCustomPluginMarketplace = {
       displayName: 'Acme Notes',
       shortDescription: 'Team notes',
       version: '1.2.0',
+      shareUrl: 'https://plugins.example.com/?install=acme-notes',
       installSource: 'https://catalog.example.com/packages/acme-notes-1.2.0.zip',
     },
     {
@@ -160,6 +161,48 @@ describe('usePlugins custom marketplaces', () => {
     expect(plugins.state.catalogLoaded).toBe(true);
     expect(plugins.state.customMarketplacesLoaded).toBe(true);
     expect(plugins.customMarketplaceGroups.value).toEqual([]);
+  });
+
+  it('exposes shareLink only from a valid custom marketplace shareUrl', async () => {
+    apiMock.listPluginMarketplace.mockResolvedValue([
+      { id: 'demo-board', tier: 'official', displayName: 'Demo Board', source: 'demo-board.zip' },
+    ]);
+    apiMock.listCustomPluginMarketplaces.mockResolvedValue([
+      {
+        ...acmeInternal,
+        entries: [
+          ...acmeInternal.entries,
+          {
+            id: 'acme-bad-share',
+            displayName: 'Acme Bad Share',
+            shareUrl: 'kimi-code://plugin-install?id=acme-bad-share',
+            installSource: 'https://catalog.example.com/packages/acme-bad-share-1.0.0.zip',
+          },
+        ],
+      },
+    ]);
+    apiMock.listPluginsState.mockResolvedValue({
+      plugins: [
+        installed('acme-notes', '1.0.0'),
+        installed('acme-board', '2.0.0'),
+        { ...installed('local-kit', '0.1.0'), source: 'local-path', originalSource: '/Users/dev/local-kit' },
+      ],
+      uiPluginsEnabled: true,
+    });
+    const plugins = usePlugins({ locale: 'en' });
+    await plugins.refresh(true);
+
+    const customRows = new Map(plugins.customMarketplaceRows.value.map((row) => [row.id, row]));
+    expect(customRows.get('acme-notes')?.shareLink).toBe('https://plugins.example.com/?install=acme-notes');
+    expect(customRows.get('acme-board')?.shareLink).toBeUndefined();
+    expect(customRows.get('acme-lint')?.shareLink).toBeUndefined();
+    expect(customRows.get('acme-bad-share')?.shareLink).toBeUndefined();
+
+    const rows = new Map(plugins.rows.value.map((row) => [row.id, row]));
+    expect(rows.get('demo-board')?.shareLink).toBeUndefined();
+    expect(rows.get('acme-notes')?.shareLink).toBe('https://plugins.example.com/?install=acme-notes');
+    expect(rows.get('acme-board')?.shareLink).toBeUndefined();
+    expect(rows.get('local-kit')?.shareLink).toBeUndefined();
   });
 
   it('settles custom marketplaces and installed plugins without waiting for a stalled public catalog', async () => {

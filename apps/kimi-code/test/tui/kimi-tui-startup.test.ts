@@ -15,7 +15,7 @@ import {
   type WorktreeListing,
   type WorktreeRemovalCheck,
 } from '@moonshot-ai/kimi-code-sdk/lite';
-import { fetchOpenPlatformModels } from '@moonshot-ai/kimi-code-account';
+import { fetchOpenPlatformModels } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/open-platform';
 import {
   clientBannerDefinition,
   readResourceConfigShownState,
@@ -70,8 +70,8 @@ import { getBuiltInPalette } from '#/tui/theme';
 
 import { decodeOsc7577Writes } from '../helpers/osc7577';
 
-vi.mock('@moonshot-ai/kimi-code-account', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/kimi-code-account')>();
+vi.mock(import('@moonshot-ai/agent-core-v2/features/providerCatalog/config/open-platform'), async (importOriginal) => {
+  const actual = await importOriginal();
   return { ...actual, fetchOpenPlatformModels: vi.fn() };
 });
 vi.mock('#/tui/commands/prompts', async (importOriginal) => {
@@ -4604,6 +4604,40 @@ describe('KimiTUI startup', () => {
       migrationSpy.mock.invocationCallOrder[0]!,
     );
     expect(onExit).toHaveBeenCalledWith(0);
+  });
+
+  it.each([null, MIGRATION_PLAN])('ends startup when the user declines to trust the workspace and exiting returns, as on Windows', async (migrationPlan) => {
+    const getWorkspaceTrustInfo = vi.fn(async () => ({
+      trusted: false,
+      projectRoot: '/tmp/proj-a',
+      gatedMcpServers: [],
+      gatedAdditionalDirs: [], additionalDirSources: [], warnings: [],
+      instructionSources: { agentsMdPaths: [], skills: [], agentProfiles: [], paths: [] },
+    }));
+    const harness = makeHarness(makeSession(), { getWorkspaceTrustInfo });
+    const driver = makeDriver(harness, { ...makeStartupInput(), migrationPlan }) as unknown as MigrateExitDriver & {
+      mountEditorReplacement(panel: { handleInput(data: string): void }): void;
+      initMainTui(): Promise<boolean>;
+    };
+    vi.spyOn(driver.state.ui, 'start').mockImplementation(() => {});
+    vi.spyOn(driver.state.ui, 'stop').mockImplementation(() => {});
+    vi.spyOn(driver.state.terminal, 'write').mockImplementation(() => {});
+    const migration = vi.spyOn(driver, 'runMigrationScreen').mockResolvedValue({ decision: 'later' });
+    const initMainTui = vi.spyOn(driver, 'initMainTui').mockRejectedValue(new Error('InstantiationService has been disposed'));
+    const mountSpy = vi.spyOn(driver, 'mountEditorReplacement');
+    const onExit = vi.fn(async () => {});
+    driver.onExit = onExit;
+
+    const started = driver.start();
+    await vi.waitFor(() => {
+      expect(mountSpy).toHaveBeenCalled();
+    });
+    mountSpy.mock.calls[0]![0].handleInput('\u001B');
+    await started;
+
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(migration).not.toHaveBeenCalled();
+    expect(initMainTui).not.toHaveBeenCalled();
   });
 
   it('prompts for workspace trust when trust info cannot be read', async () => {

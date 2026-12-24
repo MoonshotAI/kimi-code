@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia } from 'pinia';
 import { STORAGE_KEYS } from '../../../src/renderer/core/lib';
-import { modeStore, setModeHooks, useModeStore } from '../../../src/renderer/client/stores/mode';
+import { ackPluginDevPending, foldDaemonPluginDevMode, modeStore, setModeHooks, useModeStore } from '../../../src/renderer/client/stores/mode';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 
 function createMemoryStorage(): Storage {
@@ -326,6 +326,94 @@ describe('mode store setTowerMode', () => {
       towerBase: undefined,
       goalMode: false,
     });
+  });
+});
+
+describe('mode switches in the composer menu', () => {
+  it('turns plan and goal on and off for a new chat, one leaving tower mode', () => {
+    const store = modeStore();
+    store.toggleTowerMode();
+    expect(store.towerMode).toBe(true);
+    store.togglePlanMode();
+    expect(store.draftModes).toMatchObject({ planMode: true, towerMode: false, goalMode: false });
+    store.togglePlanMode();
+    store.toggleGoalMode();
+    expect(store.draftModes).toMatchObject({ planMode: false, goalMode: true });
+    store.toggleGoalMode();
+    expect(store.goalMode).toBe(false);
+    store.toggleTowerMode();
+    store.toggleTowerMode();
+    expect(store.towerMode).toBe(false);
+  });
+
+  it('changes only the open session and tells the server which mode changed', () => {
+    const persist = vi.fn().mockResolvedValue(true);
+    setModeHooks({ persistSessionProfile: persist });
+    sessionsStore().setActiveSessionId('sess_1');
+    const store = modeStore();
+    store.planModeBySession = { sess_1: true, sess_2: true };
+    store.goalModeBySession = { sess_2: true };
+
+    store.togglePlanMode();
+    expect(store.planModeBySession).toEqual({ sess_1: false, sess_2: true });
+    expect(persist.mock.calls).toEqual([[{ planMode: false }, 'sess_1']]);
+
+    store.toggleGoalMode();
+    expect(store.goalModeBySession).toEqual({ sess_1: true, sess_2: true });
+    expect(persist).toHaveBeenCalledTimes(1);
+
+    store.toggleTowerMode();
+    expect(store.towerModeBySession.sess_1).toBe(true);
+    expect(store.goalModeBySession).toEqual({ sess_1: false, sess_2: true });
+    expect(persist).toHaveBeenLastCalledWith({ towerMode: true, towerBase: undefined, swarmMode: false, planMode: false }, 'sess_1');
+    store.toggleTowerMode();
+    expect(store.towerModeBySession.sess_1).toBe(false);
+    expect(persist).toHaveBeenLastCalledWith({ towerMode: false, towerBase: undefined, swarmMode: undefined, planMode: undefined }, 'sess_1');
+  });
+
+  it('keeps plugin development for a new chat apart from the open session', () => {
+    const persist = vi.fn().mockResolvedValue(true);
+    setModeHooks({ persistSessionProfile: persist });
+    const store = modeStore();
+    store.togglePluginDevMode();
+    expect(store.pluginDevMode).toBe(true);
+    expect(store.draftModes.pluginDevMode).toBe(true);
+
+    sessionsStore().setActiveSessionId('sess_1');
+    expect(store.pluginDevMode).toBe(false);
+    store.togglePluginDevMode();
+    expect(store.pluginDevMode).toBe(true);
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.pluginDevMode)!)).toEqual({ sess_1: true });
+    expect(persist).toHaveBeenLastCalledWith({ pluginDevMode: true }, 'sess_1');
+    store.togglePluginDevMode();
+    expect(store.pluginDevMode).toBe(false);
+    expect(persist).toHaveBeenLastCalledWith({ pluginDevMode: false }, 'sess_1');
+
+    sessionsStore().setActiveSessionId(undefined);
+    expect(store.pluginDevMode).toBe(true);
+    store.togglePluginDevMode();
+    expect(store.pluginDevMode).toBe(false);
+    expect(store.draftModes).not.toHaveProperty('pluginDevMode');
+    expect(persist).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the picked plugin development mode until its own save is done, then follows the server', () => {
+    sessionsStore().setActiveSessionId('sess_1');
+    const store = modeStore();
+    store.setPluginDevMode(true);
+    const first = store.pendingPluginDevBySession.sess_1;
+    store.setPluginDevMode(true);
+    const latest = store.pendingPluginDevBySession.sess_1;
+
+    foldDaemonPluginDevMode(store, 'sess_1', false);
+    expect(ackPluginDevPending(store, 'sess_1', first)).toBe(false);
+    expect(ackPluginDevPending(store, 'sess_1', undefined)).toBe(false);
+    foldDaemonPluginDevMode(store, 'sess_1', false);
+    expect(store.pluginDevMode).toBe(true);
+
+    expect(ackPluginDevPending(store, 'sess_1', latest)).toBe(true);
+    foldDaemonPluginDevMode(store, 'sess_1', false);
+    expect(store.pluginDevMode).toBe(false);
   });
 });
 

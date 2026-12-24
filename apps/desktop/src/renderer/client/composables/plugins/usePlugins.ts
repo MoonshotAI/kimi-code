@@ -9,7 +9,12 @@ import {
 import type { PluginSourceView } from './usePluginDetails';
 import { extensionListErrorKind, type ExtensionListErrorKind } from './useExtensionList';
 import { DaemonNetworkError, isDaemonApiError, isDaemonNetworkError } from '../../../core/api';
-import { isCodeMembershipPlan, isMacosDesktop, isPluginVersionAhead } from '../../../core/lib';
+import {
+  isAllowedRemotePluginInstallSource,
+  isCodeMembershipPlan,
+  isMacosDesktop,
+  isPluginVersionAhead,
+} from '../../../core/lib';
 import type {
   AppCapabilityInstallProgress,
   AppCapabilityStatus,
@@ -73,6 +78,7 @@ export interface PluginViewModel {
   shortDescription?: string;
   longDescription?: string;
   iconUrl?: string;
+  shareLink?: string;
   updateAvailable: boolean;
   customMarketplaceId?: string;
   customMarketplaceTitle?: string;
@@ -932,6 +938,14 @@ function isOfficial(entry: AppPluginMarketplaceEntry): boolean {
   return entry.tier === 'official';
 }
 
+const HTTP_SHARE_URL = /^https?:\/\//i;
+
+function resolvePluginShareUrl(shareUrl?: string): string | undefined {
+  return HTTP_SHARE_URL.test(shareUrl ?? '') && isAllowedRemotePluginInstallSource(shareUrl)
+    ? shareUrl
+    : undefined;
+}
+
 function makeRow(
   parts: {
     catalogEntry?: AppPluginMarketplaceEntry;
@@ -949,6 +963,10 @@ function makeRow(
     installedPlugin?.version !== undefined &&
     catalogEntry?.version !== undefined &&
     installedPlugin.version === catalogEntry.version;
+  const shareLink =
+    installedPlugin === undefined || installedPlugin.origin === 'custom'
+      ? resolvePluginShareUrl(customEntry?.shareUrl)
+      : undefined;
   return {
     id,
     installId: catalogEntry?.capabilityId ?? capability?.id ?? catalogEntry?.id ?? installedPlugin?.id ?? id,
@@ -982,6 +1000,7 @@ function makeRow(
       nonEmptyString(customEntry?.iconUrl) ??
       nonEmptyString(installedPlugin?.icon) ??
       nonEmptyString(installedPlugin?.ui?.icon),
+    ...(shareLink !== undefined ? { shareLink } : {}),
     updateAvailable:
       installedPlugin !== undefined && catalogEntry?.updateAvailable === true && !sameVersion,
   };
@@ -993,6 +1012,7 @@ function makeCustomRow(
   key: string,
   installedPlugin: AppPluginSummary | undefined,
 ): PluginViewModel {
+  const shareLink = resolvePluginShareUrl(entry.shareUrl);
   return {
     id: entry.id,
     installId: `${key}:${entry.id}`,
@@ -1015,6 +1035,7 @@ function makeCustomRow(
       nonEmptyString(entry.iconUrl) ??
       nonEmptyString(installedPlugin?.icon) ??
       nonEmptyString(installedPlugin?.ui?.icon),
+    ...(shareLink !== undefined ? { shareLink } : {}),
     updateAvailable:
       installedPlugin !== undefined && isPluginVersionAhead(entry.version, installedPlugin.version),
     customMarketplaceId: marketplace.id,
@@ -1391,12 +1412,19 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
       for (const entry of marketplace.entries) {
         const key = entry.id.toLowerCase();
         const existing = customEntriesById.get(key);
-        if (
-          existing === undefined ||
-          (nonEmptyString(existing.iconUrl) === undefined &&
-            nonEmptyString(entry.iconUrl) !== undefined)
-        ) {
+        if (existing === undefined) {
           customEntriesById.set(key, entry);
+        } else {
+          const nextIconUrl = nonEmptyString(existing.iconUrl) ?? nonEmptyString(entry.iconUrl);
+          const nextShareUrl =
+            resolvePluginShareUrl(existing.shareUrl) ?? resolvePluginShareUrl(entry.shareUrl);
+          if (nextIconUrl !== existing.iconUrl || nextShareUrl !== existing.shareUrl) {
+            customEntriesById.set(key, {
+              ...existing,
+              ...(nextIconUrl !== undefined ? { iconUrl: nextIconUrl } : {}),
+              ...(nextShareUrl !== undefined ? { shareUrl: nextShareUrl } : {}),
+            });
+          }
         }
       }
     }

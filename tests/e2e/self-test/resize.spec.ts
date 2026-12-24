@@ -21,6 +21,17 @@ selfTest('resize', {
         await product.expectReply('Third answer.');
       },
     },
+    'makes the window taller at the same width while the product keeps taking messages': {
+      run: async ({ product, model }) => {
+        model.script(say('First answer.'), say('Second answer.'));
+        await product.send('Say something.');
+        await product.waitIdle();
+        await product.resize('tall');
+        await product.send('Say something else.');
+        await product.waitIdle();
+        await product.expectReply('Second answer.');
+      },
+    },
     'narrows the window while an approval waits, and the approval still goes through': {
       run: async ({ product, model, workspace }) => {
         model.script(bash(COMMAND), say('Written.'));

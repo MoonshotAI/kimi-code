@@ -25,6 +25,10 @@ const MENU_OVERLAY = 'app://renderer/browser-overlay.html';
 const AUXILIARY_PAGES = /^app:\/\/renderer\/(?:browser-overlay|browser-control|screenshot|pin|capture-host)\b/;
 const OUTPUT_TAIL = 64 * 1024;
 
+export function findMenuOverlayWindow<T extends { isClosed(): boolean; url(): string }>(windows: readonly T[]): T | undefined {
+  return windows.find((candidate) => !candidate.isClosed() && candidate.url() === MENU_OVERLAY);
+}
+
 interface DesktopLaunch {
   readonly launch: number;
   readonly lastPrompt: string | undefined;
@@ -175,7 +179,7 @@ class DesktopDriver extends PageDriver {
       const expected = `bundled=${expectedBash === 'fallback'} source=${expectedBash} `;
       if (!selection.includes(expected)) throw new Error(`Expected Windows Bash ${expected.trim()}, got ${selection}`);
     }
-    this.show(page, this.workspace, () => this.wait('the window that shows menus', () => this.app.windows().find((candidate) => candidate.url().startsWith(MENU_OVERLAY))));
+    this.show(page, this.workspace, () => this.wait('the window that shows menus', () => findMenuOverlayWindow(this.app.windows())));
     await page.waitForLoadState('domcontentloaded', { timeout: TIMEOUTS.server });
     if (!this.reopening) {
       if (this.external) await this.enterServerToken(page, this.external.credential, this.external.corrected);
