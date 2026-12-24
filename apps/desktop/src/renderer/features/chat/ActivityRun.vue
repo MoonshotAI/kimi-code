@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '../../ui';
 import { HistoryStateKey, PinScrollKey } from '../../core/contracts';
 import BlockList from './BlockList.vue';
-import { useHistoryState } from './historyState';
+import { ActivityRunEntranceKey, useHistoryState } from './historyState';
 import { useActivityRunFolding, useDebugContextOverlay } from '../../client/composables';
 import ThinkingBlock from './ThinkingBlock.vue';
 import ToolCall from './ToolCall.vue';
@@ -26,6 +26,7 @@ import type { ToolCall as ToolCallData } from '../../core/client/types';
 const props = withDefaults(
   defineProps<{
     items: ActivityItem[];
+    turnId?: string;
     mobile?: boolean;
     live?: boolean;
     streaming?: boolean;
@@ -33,7 +34,7 @@ const props = withDefaults(
     resolveFilePath?: (path: string) => { path: string; assumed: boolean } | null;
     resolveImage?: (src: string) => Promise<string>;
   }>(),
-  { mobile: false, live: false, streaming: false, forceOpen: false, resolveFilePath: undefined, resolveImage: undefined },
+  { turnId: undefined, mobile: false, live: false, streaming: false, forceOpen: false, resolveFilePath: undefined, resolveImage: undefined },
 );
 
 const emit = defineEmits<{
@@ -69,6 +70,8 @@ const runStatus = computed<'running' | 'error' | 'done'>(() => {
 });
 
 const historyState = inject(HistoryStateKey, undefined);
+const claimActivityRunEntrance = inject(ActivityRunEntranceKey, undefined);
+const entering = claimActivityRunEntrance?.(props.turnId, props.items[0]?.sourceIndex) ?? false;
 const openKey = `activity:${props.items[0] ? itemKey(props.items[0]) : ''}`;
 const open = ref((historyState?.get(openKey) as boolean | undefined) ?? (runStatus.value === 'running'));
 watch(open, value => historyState?.set(openKey, value), { flush: 'sync' });
@@ -182,7 +185,7 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
 </script>
 
 <template>
-  <div class="activity-run" :class="{ open: effectiveOpen }">
+  <div class="activity-run" :class="{ open: effectiveOpen, entering }">
     <div v-if="showHead || showLive" class="ar-top">
       <Tooltip v-if="showHead" :text="plainTitle">
         <component
@@ -252,6 +255,8 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
 .activity-run {
   display: flex;
   flex-direction: column;
+}
+.activity-run.entering {
   animation: kimi-card-in var(--duration-base) var(--ease-out);
 }
 
