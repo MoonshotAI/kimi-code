@@ -270,10 +270,13 @@ async function gitStatusBatch(
   const parts = await Promise.all(
     [...rootsByFs].map(([fs, roots]) => fs.gitStatusBatch({ ...request, roots })),
   );
-  return {
-    results: Object.assign(Object.create(null) as object, ...parts.map((part) => part.results)),
-    errors: Object.assign(Object.create(null) as object, ...parts.map((part) => part.errors)),
-  };
+  const results = Object.create(null) as FsGitStatusBatchResponse['results'];
+  const errors = Object.create(null) as FsGitStatusBatchResponse['errors'];
+  for (const part of parts) {
+    Object.assign(results, part.results);
+    Object.assign(errors, part.errors);
+  }
+  return { results, errors };
 }
 
 async function resolveWorkspaceFs(
