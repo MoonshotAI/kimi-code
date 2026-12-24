@@ -1,4 +1,5 @@
 import { app } from 'electron';
+import { ErrorCode } from '@moonshot-ai/kap-server/protocol/error-codes';
 
 import { log } from '../diagnostics/log';
 import { trySendDesktopEvent } from '../diagnostics/track';
@@ -92,6 +93,18 @@ async function continueSession(
     });
     const payload = (await response.json().catch(() => null)) as { code?: unknown; msg?: unknown } | null;
     if (response.ok && payload?.code === 0) return true;
+    if (payload?.code === ErrorCode.SESSION_BUSY) {
+      log.info(
+        `[kimi-desktop] session ${sessionId} already resumed work after the update restart (code ${payload.code})`,
+      );
+      return true;
+    }
+    if (payload?.code === ErrorCode.TURN_NOT_CONTINUABLE) {
+      log.info(
+        `[kimi-desktop] session ${sessionId} has no interrupted turn to continue after the update restart (code ${payload.code})`,
+      );
+      return true;
+    }
     failure = typeof payload?.msg === 'string' ? payload.msg : `HTTP ${response.status}`;
   } catch (error) {
     failure = errorMessage(error);

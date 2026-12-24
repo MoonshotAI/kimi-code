@@ -134,14 +134,9 @@ import { openMarketplacePlugins, openPluginSettings, useAppDialogs, useCliSessio
 import { useWorkspaceTrust } from './client/composables';
 import { useDeviceFs, useFileDiffs, usePinnedOrdering, useSessionViews, useWorkspaceFiles, useWorkspaceViews } from './client/composables';
 import { isHistoryNavigationAction, shortcutActionById } from './lib/keymap';
-import {
-  canOpenInNative,
-  listNativeOpenInApps,
-  openInAppIcon,
-  openInNativeApp,
-} from './lib/nativeOpenIn';
-import { OpenInServiceKey, type OpenInService } from './client/contracts';
-import { resolveOpenInTarget, useDefaultOpenInTarget } from './features';
+import { canOpenInNative, openInNativeApp } from './lib/nativeOpenIn';
+import { createWorkspaceOpenIn } from './lib/workspaceOpenIn';
+import { OpenInServiceKey } from './client/contracts';
 import { track } from './lib/track';
 import { watchStartupMilestones } from './lib/startupMilestones';
 import { openUpgrade, resolveUpgradeRegion, setUpgradeRegionProbe } from './core/lib';
@@ -692,38 +687,22 @@ const resolvedPluginTheme = computed<'light' | 'dark'>(() =>
 );
 const { openExtensions } = useExtensionsNavigation();
 
-const OPEN_IN_FILE_EXCLUDED_IDS: ReadonlySet<string> = new Set([
-  'terminal',
-  'iterm',
-  'ghostty',
-  'warp',
-  'kitty',
-  'windows-terminal',
-  'git-bash',
-]);
-
-const openInService: OpenInService = {
-  catalog: async (kind, filePath) => {
-    if (!canOpenInNative()) return [];
-    const apps = await listNativeOpenInApps(kind === 'file' ? filePath : undefined);
-    return kind === 'file' ? apps.filter((app) => !OPEN_IN_FILE_EXCLUDED_IDS.has(app.id)) : apps;
+const { openInService, openWorkspaceInDefaultApp } = createWorkspaceOpenIn({
+  isLocalWorkspace: () => isLocalWorkspace.value,
+  remoteSshHost: () => {
+    const hostId = visibleWorkspace.value?.hostId;
+    return hostId === undefined ? undefined : hostsStore().hostFor(hostId)?.host?.trim() || undefined;
   },
-  open: (appId, target) => openInNativeApp(appId, target.path),
-  icon: (appId) => openInAppIcon(appId),
-};
+  activeRoot: () => activePanelRoot.value,
+  onRemoteOpenFailed: (error) => {
+    warningsStore().pushWarning({
+      severity: 'warning',
+      title: t('filePreview.remoteOpenFailed'),
+      message: error,
+    });
+  },
+});
 provide(OpenInServiceKey, openInService);
-
-async function openWorkspaceInDefaultApp(): Promise<void> {
-  const root = activePanelRoot.value;
-  if (!root) return;
-  const apps = await openInService.catalog();
-  const target = resolveOpenInTarget(
-    apps.map((app) => app.id),
-    useDefaultOpenInTarget().value,
-  );
-  if (target === null) return;
-  await openInService.open(target, { path: root });
-}
 
 const SESSION_INTENT_BY_ACTION_SOURCE: Record<'shortcut' | 'menu' | 'button', SessionCreatedSource> = {
   shortcut: 'shortcut',

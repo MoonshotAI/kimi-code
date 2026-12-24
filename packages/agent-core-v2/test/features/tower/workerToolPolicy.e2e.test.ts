@@ -29,6 +29,7 @@ import {
   MOCK_PROVIDER,
   appService,
   permissionRulesServices,
+  realHostServices,
   testkitAgentFixtures,
   type TestAgentContext,
   type TestkitAgentFixtures,
@@ -100,6 +101,7 @@ async function withTowerSession(
     const fixtures = testkitAgentFixtures(
       appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)),
       permissionRulesServices(TOWER_ALLOW_RULES),
+      await realHostServices(),
       { cwd: repo },
     );
     await fixtures.model(context, async (model) => {
@@ -323,8 +325,9 @@ describe('tower worker tool policy inheritance', () => {
       for (const name of ['Bash', 'Write', 'Edit']) {
         expect(offered, name).toContain(name);
       }
-      expect(workerRequests.flatMap((r) => r.texts('tool')).join('\n')).not.toContain(DISABLED_BASH);
-      expect(await pathExists(bashMarker)).toBe(true);
+      const toolResults = workerRequests.flatMap((r) => r.texts('tool')).join('\n');
+      expect(toolResults).not.toContain(DISABLED_BASH);
+      expect(await pathExists(bashMarker), toolResults).toBe(true);
     });
   }, 90_000);
 });

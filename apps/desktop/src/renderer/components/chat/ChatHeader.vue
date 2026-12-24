@@ -12,6 +12,7 @@ import { track } from '../../client/contracts';
 import { useKimiWebClient } from '../../client/client';
 import { sessionAccessStore } from '../../client/stores/sessionAccess';
 import { useSessionViews, useWorkspaceViews } from '../../client/composables';
+import { hostsStore } from '../../client/stores/hosts';
 import { Icon, IconButton, isImeKeyEvent, Kbd, Menu, MenuItem, placeAnchoredMenu, Tooltip } from '../../ui';
 import { resolvedBindingKeys } from '../../composables/useShortcuts';
 import ViewToggles from './ViewToggles.vue';
@@ -43,6 +44,16 @@ const emit = defineEmits<{
 
 const sessionId = computed(() => client.activeSessionId.value);
 const { visibleWorkspace, activePanelRoot: panelRoot, isLocalWorkspace } = useWorkspaceViews();
+const remoteSshHost = computed(() => {
+  const hostId = visibleWorkspace.value?.hostId;
+  return hostId === undefined ? undefined : hostsStore().hostFor(hostId)?.host?.trim() || undefined;
+});
+const showOpenInMenu = computed(
+  () =>
+    Boolean(panelRoot.value) &&
+    client.activeSessionEnvironment.value !== 'invalid' &&
+    (isLocalWorkspace.value || (remoteSshHost.value !== undefined && panelRoot.value.startsWith('/'))),
+);
 const workspaceName = computed(() => visibleWorkspace.value?.name);
 const { activeSessionTitle: sessionTitle, activeSessionPinned: pinned } = useSessionViews();
 const archived = client.activeSessionArchived;
@@ -256,6 +267,7 @@ async function startRename(): Promise<void> {
 }
 
 function commitRename(): void {
+  if (!renaming.value) return;
   const newTitle = renameValue.value.trim();
   if (newTitle && sessionId.value && newTitle !== sessionTitle.value.trim()) {
     void client.renameSession(sessionId.value, newTitle);
@@ -267,7 +279,8 @@ function onRenameEnter(e: KeyboardEvent): void {
   commitRename();
 }
 
-function cancelRename(): void {
+function cancelRename(e: KeyboardEvent): void {
+  if (isImeKeyEvent(e)) return;
   renaming.value = false;
 }
 
@@ -434,8 +447,10 @@ const isDev = import.meta.env.DEV;
     <!-- Open workspace in editor/terminal; the pill self-hides on an empty
          service catalog (the no-bridge degradation). -->
     <OpenInMenu
-      v-if="panelRoot && isLocalWorkspace && client.activeSessionEnvironment.value !== 'invalid'"
+      v-if="showOpenInMenu"
+      :key="isLocalWorkspace ? 'local' : `remote:${remoteSshHost ?? ''}`"
       :work-dir="panelRoot"
+      :is-directory="!isLocalWorkspace"
     />
 
     <IconButton
