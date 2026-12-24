@@ -31,7 +31,7 @@ export interface ProjectShellOptions {
   details: () => ProjectDetailsHandle | null;
   selectSession: (sessionId: string) => void;
   leaveSession: () => void;
-  notifyError: (title: string, error: unknown) => void;
+  notifyError: (title: string, error: unknown, retry?: () => void) => void;
   locale: Ref<string>;
   t: Translator;
 }
@@ -155,35 +155,47 @@ export function useProjectShell(options: ProjectShellOptions) {
     return false;
   }
 
-  async function createChat(id: string): Promise<void> {
-    try {
-      const result = await store.createProjectSession(id, { setAsPrimary: true, locale: options.locale.value });
-      sessionsStore().upsertSessionSorted(result.session);
-      options.selectSession(result.session.id);
-    } catch (error) {
-      options.notifyError(t('sidebar.projectOpenFailed'), error);
-    }
+  let opening = 0;
+  const creating = new Map<string, Promise<AppSession>>();
+
+  function createChat(id: string): Promise<AppSession> {
+    const running = creating.get(id);
+    if (running !== undefined) return running;
+    const task = store.createProjectSession(id, { setAsPrimary: true, locale: options.locale.value })
+      .then((result) => {
+        sessionsStore().upsertSessionSorted(result.session);
+        return result.session;
+      })
+      .finally(() => creating.delete(id));
+    creating.set(id, task);
+    return task;
+  }
+
+  function chatIdOf(id: string): string | undefined {
+    return store.projects.find((item) => item.id === id)?.coordinatorSessionId ?? store.detailById[id]?.coordinatorSessionId;
+  }
+
+  async function loadChat(id: string): Promise<string> {
+    const chatId = chatIdOf(id);
+    if (chatId === undefined && projectId.value === id && sessionId.value !== undefined) return sessionId.value;
+    if (chatId === undefined) return (await createChat(id)).id;
+    if (sessionsStore().sessions.some((session) => session.id === chatId)) return chatId;
+    const fetched = await store.fetchProjectSession(chatId);
+    if (fetched === null) return (await createChat(id)).id;
+    sessionsStore().upsertSessionSorted(fetched);
+    return chatId;
   }
 
   async function openProject(id: string): Promise<void> {
-    if (projectId.value === id) {
-      options.selectSession(sessionId.value!);
-      return;
+    const turn = ++opening;
+    const from = sessionId.value;
+    const current = (): boolean => turn === opening && sessionId.value === from;
+    try {
+      const chatId = await loadChat(id);
+      if (current()) options.selectSession(chatId);
+    } catch (error) {
+      if (current()) options.notifyError(t('sidebar.projectOpenFailed'), error, () => void openProject(id));
     }
-    const chatId = store.projects.find((item) => item.id === id)?.coordinatorSessionId ?? store.detailById[id]?.coordinatorSessionId;
-    if (chatId === undefined) {
-      await createChat(id);
-      return;
-    }
-    if (!sessionsStore().sessions.some((session) => session.id === chatId)) {
-      const fetched = await store.fetchProjectSession(chatId);
-      if (fetched === null) {
-        await createChat(id);
-        return;
-      }
-      sessionsStore().upsertSessionSorted(fetched);
-    }
-    options.selectSession(chatId);
   }
 
   async function openProjectThread(id: string, threadId: string, view: 'thread' | 'changes' = 'thread'): Promise<void> {
@@ -192,7 +204,7 @@ export function useProjectShell(options: ProjectShellOptions) {
       else openThread(threadId);
       return;
     }
-    const chatId = store.projects.find((item) => item.id === id)?.coordinatorSessionId;
+    const chatId = chatIdOf(id);
     if (chatId !== undefined) revealThread(chatId, threadId);
     await openProject(id);
   }
@@ -208,7 +220,7 @@ export function useProjectShell(options: ProjectShellOptions) {
 
   function onCreated(created: Pick<AppProjectDetail, 'id'>): void {
     newProjectOpen.value = false;
-    void createChat(created.id);
+    void openProject(created.id);
   }
 
   async function run(title: string, action: () => Promise<unknown>): Promise<void> {

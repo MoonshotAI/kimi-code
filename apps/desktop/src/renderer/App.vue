@@ -99,7 +99,7 @@ import { isAllowedRemotePluginInstallSource, parsePluginInstallQuery, stripPlugi
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
 import { useSessionMentions } from '@moonshot-ai/app-core/composables';
 import { sessionDisplayStatus, type SessionDisplayStatus } from '@moonshot-ai/app-core/lib';
-import { Icon, IconButton, StatusDot } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, StatusDot, toast } from '@moonshot-ai/app-ui';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
 import CustomTitleBar from './components/window/CustomTitleBar.vue';
 import HistoryNavButtons from './components/window/HistoryNavButtons.vue';
@@ -1160,7 +1160,11 @@ const projectShell = useProjectShell({
   details: () => panelTabsRef.value?.projectDetails() ?? null,
   selectSession: (sessionId) => handleSelectSession({ sessionId, source: 'sidebar' }),
   leaveSession: handleCreateSession,
-  notifyError: (title, error) => client.notify({ severity: 'error', title, message: error instanceof Error ? error.message : undefined }),
+  notifyError: (title, error, retry) => {
+    const message = error instanceof Error ? error.message : undefined;
+    if (retry === undefined) client.notify({ severity: 'error', title, message });
+    else toast({ variant: 'danger', title, message, actions: [{ label: t('projectDetails.retry'), onClick: ({ dismiss }) => { dismiss(); retry(); } }] });
+  },
   locale,
   t: (key, params) => (params === undefined ? t(key) : t(key, params)),
 });

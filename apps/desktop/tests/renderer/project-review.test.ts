@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { computed, createApp, effectScope, h, nextTick, ref, shallowRef, type App, type EffectScope } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppApprovalRequest, AppSession, KimiWebApi } from '@moonshot-ai/app-core/api';
+import { DaemonApiError, type AppApprovalRequest, type AppSession, type KimiWebApi } from '@moonshot-ai/app-core/api';
 import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
@@ -88,15 +88,16 @@ function shell() {
     { id: 'fast', name: 'Fast', coordinatorSessionId: 'chat-fast' },
   ] as never;
   const selected: string[] = [];
+  const notifyError = vi.fn();
   scope = effectScope();
   const made = scope.run(() => useProjectShell({
     activeSession: shallowRef<AppSession | undefined>(undefined),
     panel: { activeTab: ref(null), panelTabs: ref([]), panelVisible: ref(false), panelExpanded: ref(false), openTab: vi.fn(), hidePanel: vi.fn(), showPanel: vi.fn(), openDiffDetail: vi.fn(), toggleExpanded: vi.fn() } as never,
     areaWidth: ref(1200), mobile: ref(false),
     chat: () => ({ appendToComposer: vi.fn(), revealMessage: vi.fn() }), details: () => null,
-    selectSession: (id) => selected.push(id), leaveSession: vi.fn(), notifyError: vi.fn(), locale: ref('en'), t: (key) => key,
+    selectSession: (id) => selected.push(id), leaveSession: vi.fn(), notifyError, locale: ref('en'), t: (key) => key,
   }))!;
-  return { made, selected };
+  return { made, selected, notifyError };
 }
 
 describe('review: requests shown above the project chat', () => {
@@ -114,7 +115,7 @@ describe('review: requests shown above the project chat', () => {
 });
 
 describe('review: opening projects from the sidebar', () => {
-  it.fails('ends on the project clicked last when the first one is slow to open', async () => {
+  it('ends on the project clicked last when the first one is slow to open', async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     vi.spyOn(api, 'getSession').mockImplementation(async (id) => {
@@ -129,7 +130,7 @@ describe('review: opening projects from the sidebar', () => {
     expect(selected.at(-1)).toBe('chat-fast');
   });
 
-  it.fails('does not replace the chat of a project because the server could not be reached for a moment', async () => {
+  it('does not replace the chat of a project because the server could not be reached for a moment', async () => {
     vi.spyOn(api, 'getSession').mockRejectedValue(new TypeError('Failed to fetch'));
     const create = vi.spyOn(api, 'createProjectSession').mockResolvedValue({
       session: session('chat-new', 'fast'), project: { id: 'fast', name: 'Fast', coordinatorSessionId: 'chat-new' },
@@ -139,7 +140,29 @@ describe('review: opening projects from the sidebar', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it.fails('creates one chat when a project without a chat is clicked twice', async () => {
+  it('replaces the chat of a project only when the server says it no longer exists', async () => {
+    vi.spyOn(api, 'getSession').mockRejectedValue(new DaemonApiError({ code: 40401, msg: 'gone', requestId: 'r' }));
+    const create = vi.spyOn(api, 'createProjectSession').mockResolvedValue({
+      session: session('chat-new', 'fast'), project: { id: 'fast', name: 'Fast', coordinatorSessionId: 'chat-new' },
+    } as never);
+    const { made, selected } = shell();
+    await made.openProject('fast');
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(selected).toEqual(['chat-new']);
+  });
+
+  it('offers to try again after a failure, and then opens the chat', async () => {
+    const get = vi.spyOn(api, 'getSession').mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    get.mockResolvedValue(session('chat-fast', 'fast'));
+    const { made, selected, notifyError } = shell();
+    await made.openProject('fast');
+    expect(selected).toEqual([]);
+    const retry = notifyError.mock.calls[0]![2] as () => void;
+    retry();
+    await vi.waitFor(() => expect(selected).toEqual(['chat-fast']));
+  });
+
+  it('creates one chat when a project without a chat is clicked twice', async () => {
     const create = vi.spyOn(api, 'createProjectSession').mockImplementation(async () => ({
       session: session('chat-new', 'bare'), project: { id: 'bare', name: 'Bare', coordinatorSessionId: 'chat-new' },
     }) as never);

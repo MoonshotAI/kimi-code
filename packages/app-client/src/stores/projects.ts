@@ -2,6 +2,7 @@ import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import {
   isDaemonApiError,
+  SESSION_NOT_FOUND_CODE,
   PROJECT_NOT_FOUND_CODE,
   SESSION_BUSY_CODE,
   type AddProjectFileInput,
@@ -383,8 +384,9 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
   async function fetchProjectSession(sessionId: string): Promise<AppSession | null> {
     try {
       return await getClientApi().getSession(sessionId);
-    } catch {
-      return null;
+    } catch (error) {
+      if (isDaemonApiError(error) && error.code === SESSION_NOT_FOUND_CODE) return null;
+      throw error;
     }
   }
 
