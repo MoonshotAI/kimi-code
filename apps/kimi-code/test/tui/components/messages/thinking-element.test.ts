@@ -220,6 +220,37 @@ describe('ThinkingComponent on TuiDomScreen', () => {
     }
   });
 
+  it('repaints the live title of a light theme in the next frame once the terminal reports a new background', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    chalk.level = 3;
+    currentTheme.setPalette(lightColors);
+    currentTheme.setTerminalBackground('#FFFFFF');
+    const startedAt = performance.now();
+    const gap = startedAt + TRANSCRIPT_GROUP_SWEEP_START_DELAY_MS + TRANSCRIPT_GROUP_SWEEP_DURATION_MS * 2;
+    const live = (frames: ReturnType<typeof manualFrames>): ThinkingComponent => {
+      const now = vi.spyOn(performance, 'now').mockReturnValue(startedAt);
+      const thinking = new ThinkingComponent('step', true, 'live', frames.ui);
+      now.mockRestore();
+      return thinking;
+    };
+    const frames = manualFrames();
+    const { terminal, screen, paint } = await mount(live(frames));
+    try {
+      frames.run(gap);
+      await paint();
+      const onWhite = titleColors(terminal, 10);
+
+      currentTheme.setTerminalBackground('#E4E4E4');
+      frames.run(gap + 16);
+      await paint();
+      expect(titleColors(terminal, 10)).toEqual(lineColors(live(manualFrames()).render(40)[1] ?? ''));
+      expect(titleColors(terminal, 10)).not.toEqual(onWhite);
+    } finally {
+      screen.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it('builds every form from elements, with no lines of components inside', async () => {
     const live = new ThinkingComponent(SEVEN_LINES, true, 'live');
     const folded = new ThinkingComponent(PARAGRAPH, true, 'finalized');

@@ -64,6 +64,7 @@ export class ThinkingComponent extends Box implements DomComponent {
   private disposed = false;
   private standaloneRendered = false;
   private shownAnimation: string | undefined;
+  private titleBackground: string | undefined;
   private elapsed: Elapsed | undefined;
   private projectionVersion = 0;
 
@@ -348,6 +349,7 @@ export class ThinkingComponent extends Box implements DomComponent {
   }
 
   private paintTitle(dom: ThinkingElements): void {
+    this.titleBackground = currentTheme.terminalBackground();
     const colors = this.sweep.glyphColors(LIVE_TITLE_GLYPHS);
     for (const [index, glyph] of dom.titleGlyphs.entries()) glyph.style.color = colors[index];
     dom.elapsed.textContent = elapsedLabel(this.startedAtMs, Date.now());
@@ -527,6 +529,8 @@ export class ThinkingComponent extends Box implements DomComponent {
       this.markRenderDirty();
       if (this.dom !== undefined) this.paintTitle(this.dom);
       this.ui?.requestRender();
+    } else if (this.dom !== undefined && this.titleBackground !== currentTheme.terminalBackground()) {
+      this.paintTitle(this.dom);
     }
     this.scheduleFrame();
   };
