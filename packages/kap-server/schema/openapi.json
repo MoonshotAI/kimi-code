@@ -21932,6 +21932,116 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/worktrees:forget": {
+      "post": {
+        "description": "Stop tracking worktrees whose folder is no longer a working git worktree or was moved (attention \"broken\" or \"moved\"). Deletes nothing: path says where the folder is. Refused per worktree for any other state and while a thread holds it",
+        "operationId": "forgetProjectWorktrees",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostProjectsWorktreesInspectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "results": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "error": {
+                                    "type": "string"
+                                  },
+                                  "forgotten": {
+                                    "type": "boolean"
+                                  },
+                                  "path": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "worktree_id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "worktree_id",
+                                  "forgotten"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "results"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/worktrees:free_space": {
       "get": {
         "description": "Group the worktrees of a Project by what removing them would lose, with the space each group frees",
@@ -29983,7 +30093,7 @@
     },
     "/api/v1/sessions/{session_id}/{tail}": {
       "post": {
-        "description": "Filesystem action dispatcher. Supported actions: list, read, list_many, stat, stat_many, mkdir, search, grep, git_status, git_status:batch, pull_request, pull_request:batch, diff, open, open-in, reveal. git_status, git_status:batch and diff accept agent_id, the id of a Project thread: their root then defaults to the worktree of that thread, which they may read in addition to the session folders. The request and response schemas depend on the `fs:<action>` path tail and are represented as OpenAPI `oneOf` unions.",
+        "description": "Filesystem action dispatcher. Supported actions: list, read, list_many, stat, stat_many, mkdir, search, grep, git_status, git_status:batch, pull_request, pull_request:batch, diff, open, open-in, reveal. git_status, git_status:batch and diff accept agent_id, the id of a Project thread: their root then defaults to the worktree of that thread, which they may read in addition to the session folders. The request and response schemas depend on the `fs:<action>` path tail and are represented as OpenAPI unions; every action answers an error with `data: null`.",
         "operationId": "fsAction",
         "parameters": [
           {
@@ -30374,7 +30484,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
+                  "anyOf": [
                     {
                       "additionalProperties": false,
                       "properties": {

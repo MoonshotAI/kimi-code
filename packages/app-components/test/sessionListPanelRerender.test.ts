@@ -835,3 +835,11 @@ describe('SessionListPanel re-render scope', () => {
     expect(emittedStatusTabs).toEqual([]);
   });
 });
+
+describe('review: chats of a project other than its current one', () => {
+  it.fails('can still be reached from the sidebar', async () => {
+    fakes.views.projectSessions = [{ ...session(0, 99), projectId: 'atlas' }];
+    await nextTick();
+    expect(rowOf('s-0-99')).not.toBeNull();
+  });
+});
