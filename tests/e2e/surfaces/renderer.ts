@@ -1429,7 +1429,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
         comment: (await box.count()) > 0 ? await box.inputValue() : null,
       });
     let before = '';
-    await this.wait('the file tree to stop moving', async () => {
+    await this.wait('the file tree to slide all the way into the panel', async () => {
+      if (!(await this.isInside(panel, tree))) return undefined;
       const last = before;
       before = await reading();
       return before === last ? true : undefined;
@@ -1445,6 +1446,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (!treeWasOpen) await this.press(verb, CHANGES_TREE, toggleTree);
     await this.press(verb, `Expand ${name}`, card.getByRole('button', { name: `Expand ${name}`, exact: true }));
     await this.press(verb, CLOSE_TAB, this.panelTabClose(other));
+  }
+
+  private async isInside(area: Locator, part: Locator): Promise<boolean> {
+    const [outer, inner] = [await area.boundingBox(), await part.boundingBox()];
+    return outer !== null && inner !== null && inner.x >= outer.x - 0.1 && inner.x + inner.width <= outer.x + outer.width + 0.1;
   }
 
   async expectChangesComment(text: string, place: ChangesCommentPlace): Promise<void> {
