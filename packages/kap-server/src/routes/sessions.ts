@@ -1,6 +1,7 @@
 import {
   ErrorCodes,
   IAgentChangeNotifierService,
+  ISessionAdditionalDirs,
   IAgentLoopService,
   IAgentFullCompactionService,
   IAgentLifecycleService,
@@ -618,10 +619,14 @@ export function registerSessionsRoutes(
         const agent = await ensureMainAgent(session);
         const loop = agent.accessor.get(IAgentLoopService);
         const agentsMdWarning = loop.getAgentsMdWarning();
+        const missingDirs = session.accessor.get(ISessionAdditionalDirs).missingWarning;
         const warnings = [
           ...(agentsMdWarning === undefined
             ? []
             : [{ code: 'agents-md-oversized', message: agentsMdWarning, severity: 'warning' as const }]),
+          ...(missingDirs === undefined
+            ? []
+            : [{ code: 'additional-dirs-missing', message: missingDirs, severity: 'warning' as const }]),
           ...loop.getManagedFallbackWarnings().map((message) => ({
             code: 'managed-policy-fallback',
             message,

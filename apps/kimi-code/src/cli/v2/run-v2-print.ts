@@ -6,6 +6,7 @@ import {
   IAgentGoalService,
   IAgentLifecycleService,
   IAgentLoopService,
+  ISessionAdditionalDirs,
   IAgentPermissionModeService,
   IAgentPlanService,
   IAgentTaskService,
@@ -445,10 +446,12 @@ async function resolveNativeSession(
   }
 
   const resumeById = async (id: string): Promise<ISessionScopeHandle> => {
-    const session = await resumeSessionById(services, id);
+    const session = await resumeSessionById(services, id, { additionalDirs: opts.addDirs });
     if (session === undefined) {
       throw new Error(`Session "${id}" not found.`);
     }
+    const { missingWarning } = session.accessor.get(ISessionAdditionalDirs);
+    if (missingWarning !== undefined) stderr.write(`Warning: ${missingWarning}\n`);
     return session;
   };
 

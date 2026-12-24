@@ -44,7 +44,7 @@ import {
     ISessionIndexMirror,
     PARENT_SESSION_ID_KEY,
 } from '#/app/sessionIndex/sessionIndex';
-import { buildSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
+import { buildSessionSummary, parseAdditionalDirs } from '#/app/sessionIndex/sessionIndexSource';
 import { ISessionPresence, SESSION_PRESENCE_DIR } from '#/app/sessionPresence/sessionPresence';
 import type { SessionEndedEvent, SessionStartedEvent, WorktreeResumeRelocatedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -101,6 +101,8 @@ import {
     sessionMcpSourcesSeed,
 } from '#/features/mcp/session/mcpSource';
 import { ISessionMcpService, SessionMcpService } from '#/features/mcp/session/sessionMcpService';
+import { ISessionAdditionalDirs } from '#/session/additionalDirs/additionalDirs';
+import { SessionAdditionalDirsService, withoutDirs } from '#/project/projectDirs/sessionAdditionalDirsService';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { sessionAgentProfileCatalogSeed } from '#/session/sessionAgentProfileCatalog/agentProfileCatalogSeed';
@@ -155,7 +157,8 @@ import {
     type CreateSessionOptions,
     type ForkSessionOptions,
     type MoveSessionOptions,
-    type ResumeSessionOptions,
+    requestsDirs,
+  type ResumeSessionOptions,
     type SessionArchivedEvent,
     type SessionClosedEvent,
     type SessionCloseReason,
@@ -167,9 +170,12 @@ import {
 } from './sessionLifecycle';
 import { SessionArchived, SessionDeleted, SessionRestored } from './sessionLifecycleEvents';
 
-type MaterializeSessionOptions = Omit<CreateSessionOptions, 'sessionId'> & {
-  readonly sessionId: string;
-};
+type MaterializeSessionOptions = Omit<CreateSessionOptions, 'sessionId'> &
+  ResumeSessionOptions & {
+    readonly sessionId: string;
+    readonly savedDirs?: readonly string[];
+    readonly carriedDirs?: readonly string[];
+  };
 
 type WorkdirWithMcp = ProgramWorkdir & { readonly mcp: IProjectMcpService };
 
@@ -384,7 +390,10 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         .reloadSources(SESSION_CREATE_RELOAD_SKILL_SOURCES)
         .catch(() => undefined);
 
-      const additionalDirs = [...oldHandle.accessor.get(ISessionProjectInfo).additionalDirs];
+      const carriedDirs = [
+        ...oldHandle.accessor.get(ISessionProjectInfo).additionalDirs,
+        ...oldHandle.accessor.get(ISessionAdditionalDirs).missing,
+      ];
       const mcpServers = { ...oldHandle.accessor.get(ISessionEphemeralMcpServers) };
       const disabledMcpSources = [...oldHandle.accessor.get(ISessionDisabledMcpSources)];
       const hadMainAgent =
@@ -432,7 +441,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         nextWorkDir,
         nextEnv,
         nextWorkdir,
-        additionalDirs,
+        carriedDirs,
         mcpServers,
         disabledMcpSources,
         hadMainAgent,
@@ -443,7 +452,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           oldWorkDir,
           failedEnvironmentCwd: opts.environmentCwd,
           relocation,
-          additionalDirs,
+          carriedDirs,
           mcpServers,
           disabledMcpSources,
         }).catch(() => undefined);
@@ -516,7 +525,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     readonly nextWorkDir: string;
     readonly nextEnv: ReturnType<typeof sessionEnvironment>;
     readonly nextWorkdir: WorkdirWithMcp;
-    readonly additionalDirs: readonly string[];
+    readonly carriedDirs: readonly string[];
     readonly mcpServers: ResumeSessionOptions['mcpServers'];
     readonly disabledMcpSources: readonly string[];
     readonly hadMainAgent: boolean;
@@ -525,7 +534,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       {
         sessionId: input.sessionId,
         workDir: input.nextWorkDir,
-        additionalDirs: [...input.additionalDirs],
+        carriedDirs: input.carriedDirs,
         mcpServers: { ...input.mcpServers },
         disabledMcpSources: [...input.disabledMcpSources],
       },
@@ -654,7 +663,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     readonly oldWorkDir: string;
     readonly failedEnvironmentCwd: string | undefined;
     readonly relocation: PreparedWorkdirRelocation;
-    readonly additionalDirs: readonly string[];
+    readonly carriedDirs: readonly string[];
     readonly mcpServers: ResumeSessionOptions['mcpServers'];
     readonly disabledMcpSources: readonly string[];
   }): Promise<void> {
@@ -676,6 +685,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         cwd: oldWorkDir,
         environmentId: restoredMeta.environmentId,
         environmentCwd: restoredMeta.environmentCwd,
+        additionalDirs: restoredMeta.additionalDirs,
         title: restoredMeta.title,
         lastPrompt: restoredMeta.lastPrompt,
         createdAt: restoredMeta.createdAt,
@@ -719,10 +729,9 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     }
     await this.appendLogStore.flush();
     const resumed = await this.doResume(sessionId, 'reclaimed', {
-      additionalDirs: [...input.additionalDirs],
       mcpServers: { ...input.mcpServers },
       disabledMcpSources: [...input.disabledMcpSources],
-    });
+    }, input.carriedDirs);
     const resumedMain = resumed?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
     if (resumedMain !== undefined) {
       await resumedMain.accessor
@@ -811,11 +820,17 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     const sessionScope = sessionScopeOf(this.handlerScope, opts.sessionId);
     const sessionDir = sessionDirOf(this.bootstrap.homeDir, this.handlerScope, opts.sessionId);
     const dirs = workdir.dirs;
+    const sessionDirs = new SessionAdditionalDirsService(dirs, workdir.localConfig, environment?.cwd ?? opts.workDir, this.log);
     try {
       await Promise.all([this.config.ready, this.models.ready, this.providers.ready]);
       readUserPermissionRules(this.config);
       await dirs.ready;
-      await dirs.mergeAdditionalDirs(environment?.cwd ?? opts.workDir, opts.additionalDirs ?? []);
+      await sessionDirs.restore(
+        opts.carriedDirs === undefined
+          ? (opts.savedDirs ?? [])
+          : withoutDirs(opts.carriedDirs, dirs.additionalDirs),
+      );
+      await sessionDirs.request(opts.additionalDirs ?? [], opts.additionalDirsMode ?? 'add');
     } catch (error) {
       workdir.dispose();
       throw error;
@@ -854,12 +869,20 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
             [ISessionMcpService, new SyncDescriptor(SessionMcpService)],
             ...sessionMcpSourcesSeed(workdir.mcp.sources()),
             ...sessionDisabledMcpSourcesSeed(opts.disabledMcpSources ?? []),
-            [ISessionProjectInfo, dirs.sessionInfo()],
+            [ISessionProjectInfo, sessionDirs.projectInfo],
+            [ISessionAdditionalDirs, sessionDirs],
             [ISessionWorkdir, {
               _serviceBrand: undefined,
               environmentId: environment?.environmentId ?? LOCAL_ENVIRONMENT_ID,
               cwd: environment?.cwd,
-              fs: workdir.fs,
+              fs: workdir.fsWithin({
+                get primary() {
+                  return dirs.primary;
+                },
+                get additionalDirs() {
+                  return sessionDirs.projectInfo.additionalDirs;
+                },
+              }),
               git: workdir.git,
             }],
             ...sessionEphemeralMcpServersSeed(opts.mcpServers ?? {}),
@@ -873,6 +896,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
               'telemetry:session-context',
             );
             container.anchorKernelEntry(() => { workdir.dispose(); }, 'sessionLifecycle:workdir');
+            container.anchorKernelEntry(() => { sessionDirs.dispose(); }, 'sessionLifecycle:additionalDirs');
             const presence = container
               .invokeFunction((accessor) => accessor.get(ISessionPresence))
               .markOpen(sessionDir);
@@ -900,7 +924,9 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       scopeCreated.dispose();
     }
     try {
-      await handle.accessor.get(ISessionMetadata).ready;
+      const metadata = handle.accessor.get(ISessionMetadata);
+      await metadata.ready;
+      await sessionDirs.attach(metadata);
       await handle.accessor.get(ISessionNotify).ready;
       await handle.accessor.get(ISessionToolPolicy).ready;
       await handle.accessor.get(IProjectPermissionRulesService).ready;
@@ -1081,9 +1107,11 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     source: Extract<SessionCreateSource, 'resume' | 'reclaimed'> = 'resume',
   ): Promise<ISessionScopeHandle | undefined> {
     const inflight = this.resuming.get(sessionId);
-    if (inflight !== undefined) return inflight;
+    if (inflight !== undefined) {
+      return requestsDirs(opts) ? inflight.then((handle) => this.requestDirs(handle, opts)) : inflight;
+    }
     const live = this.sessions.get(sessionId);
-    if (live !== undefined) return Promise.resolve(live);
+    if (live !== undefined) return this.requestDirs(live, opts);
     this.resumeFailures.delete(sessionId);
     const promise = this.doResume(sessionId, source, opts)
       .catch((error: unknown) => {
@@ -1100,6 +1128,18 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     return promise;
   }
 
+  private async requestDirs(
+    handle: ISessionScopeHandle | undefined,
+    opts: ResumeSessionOptions | undefined,
+  ): Promise<ISessionScopeHandle | undefined> {
+    if (handle !== undefined && requestsDirs(opts)) {
+      await handle.accessor
+        .get(ISessionAdditionalDirs)
+        .request(opts?.additionalDirs ?? [], opts?.additionalDirsMode ?? 'add');
+    }
+    return handle;
+  }
+
   async whenResumeSettled(sessionId: string): Promise<void> {
     await this.resuming.get(sessionId);
     const failure = this.resumeFailures.get(sessionId);
@@ -1110,6 +1150,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     sessionId: string,
     source: SessionCreateSource,
     opts?: ResumeSessionOptions,
+    carriedDirs?: readonly string[],
   ): Promise<ISessionScopeHandle | undefined> {
     const live = this.sessions.get(sessionId);
     if (live !== undefined) return live;
@@ -1124,7 +1165,10 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     const handle = await this.materializeSession({
       sessionId,
       workDir,
+      savedDirs: opts?.additionalDirsMode === 'replace' ? undefined : persisted?.additionalDirs,
+      carriedDirs,
       additionalDirs: opts?.additionalDirs,
+      additionalDirsMode: opts?.additionalDirsMode,
       mcpServers: opts?.mcpServers,
       disabledMcpSources: opts?.disabledMcpSources,
     }, environment, await this.openWorkdir(environment, workDir, environment?.environmentId !== LOCAL_ENVIRONMENT_ID));
@@ -1369,6 +1413,11 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         );
       }
 
+      const additionalDirs =
+        opts.additionalDirs === undefined
+          ? sourceMeta?.additionalDirs
+          : await this.resolveForkDirs(sourceHandle, sourceMeta, opts.additionalDirs);
+
       const pendingMainWork = historySnapshotAgentIds.size > 0
         ? { activeTurnId: activeTurnIds.get(MAIN_AGENT_ID), queuedPromptIds: queuedPromptIds.get(MAIN_AGENT_ID) ?? [] }
         : undefined;
@@ -1467,6 +1516,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         agents,
         environmentId: sourceMeta?.environmentId,
         environmentCwd: sourceMeta?.environmentCwd,
+        additionalDirs,
         custom: forkCustomMetadata(sourceMeta?.custom, opts.metadata),
         snapshot: sourceMeta?.snapshot === undefined ? undefined : { ...sourceMeta.snapshot },
         lastPrompt: turnSlice === undefined ? sourceMeta?.lastPrompt : turnSlice.lastPrompt,
@@ -1487,6 +1537,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           cwd: hostCwd,
           environmentId: meta.environmentId,
           environmentCwd: meta.environmentCwd,
+          additionalDirs: meta.additionalDirs,
           title,
           lastPrompt: meta.lastPrompt,
           createdAt: now,
@@ -1530,6 +1581,25 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     } finally {
       for (const hold of quiescenceHolds) hold.dispose();
       sourceLease.release();
+    }
+  }
+
+  private async resolveForkDirs(
+    sourceHandle: ISessionScopeHandle | undefined,
+    sourceMeta: SessionMeta | undefined,
+    dirs: readonly string[],
+  ): Promise<readonly string[]> {
+    if (dirs.length === 0) return [];
+    const environment = sessionEnvironment(sourceMeta?.environmentId, sourceMeta?.environmentCwd);
+    const workDir = this.sessionWorkDir(
+      sourceHandle?.accessor.get(ISessionContext).cwd ?? sourceMeta?.cwd ?? this.projectContext.cwd,
+      environment,
+    );
+    const workdir = await this.connectWorkdir(environment, workDir, false);
+    try {
+      return await workdir.localConfig.resolveAdditionalDirs(environment?.cwd ?? workDir, dirs);
+    } finally {
+      workdir.dispose();
     }
   }
 
@@ -1709,7 +1779,8 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
 
   private async readMetaFromDisk(sessionId: string): Promise<SessionMeta | undefined> {
     const meta = await this.docs.get<SessionMeta>(sessionScopeOf(this.handlerScope, sessionId), 'state.json');
-    return meta === undefined ? undefined : normalizeSessionDirs(meta);
+    if (meta === undefined) return undefined;
+    return normalizeSessionDirs({ ...meta, additionalDirs: parseAdditionalDirs(meta.additionalDirs) });
   }
 }
 
