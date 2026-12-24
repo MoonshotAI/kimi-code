@@ -27,7 +27,7 @@ const STORES_INFRA = new Set([`${STORES_PREFIX}index.ts`, `${STORES_PREFIX}pinia
 const BROWSER_VIEW_PREFIXES = ['/components/browser/', '/components/browser-overlay/'];
 const SCRIPT_BLOCK = /<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script>/g;
 const DIRECT_API_CALL = /(?<![\w.$])(?:getKimiWebApi|getClientApi|getDeviceApi|fetch)\s*\(/g;
-const DIRECT_IPC_ACCESS = /\bwindow\.kimiDesktop\b|(?<![\w.$])(?:getNativeBrowserBridge|getDesktopBridge)\s*\(/g;
+const DIRECT_IPC_ACCESS = /\.kimiDesktop\b|(?<![\w.$])get\w*Bridge\s*\(/g;
 
 export const BOUNDARY_RULES = {
   'upward-package-import': {
@@ -37,6 +37,10 @@ export const BOUNDARY_RULES = {
   'store-cross-import': {
     what: 'a Pinia store importing another store (stores/index.ts and stores/pinia.ts excepted)',
     instead: 'keep stores as isolated state containers and compose them in business hooks under src/composables',
+  },
+  'store-direct-api': {
+    what: 'a Pinia store calling getKimiWebApi, getClientApi, getDeviceApi or fetch directly',
+    instead: 'call the API in a business hook under client/composables and pass the result to a synchronous store action',
   },
   'view-direct-api': {
     what: 'a Vue component calling getKimiWebApi, getClientApi, getDeviceApi or fetch directly',
@@ -215,6 +219,10 @@ export function countBoundaries({ files, readText, resolveTarget }) {
       if (!typeOnly && targetFile !== undefined && targetFile !== file && fileSet.has(targetFile)) {
         edges.get(file).add(targetFile);
       }
+    }
+    if (file.startsWith(STORES_PREFIX) && !STORES_INFRA.has(file)) {
+      const apiCalls = [...text.matchAll(DIRECT_API_CALL)].length;
+      if (apiCalls > 0) add('store-direct-api', file, apiCalls);
     }
     if (file.endsWith('.vue') && !isBrowserView(file)) {
       const script = scriptBlocks(file, text).map((block) => block.code).join('\n');
