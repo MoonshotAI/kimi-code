@@ -76,6 +76,8 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | `session/set_mode` | 是 | 校验 `modeId`，与 `set_config_option({configId:'mode'})` 走同一个模式切换 |
 | `session/set_config_option` | 是 | 统一的 model / thinking / mode picker 分发。值无效时返回 `invalidParams (-32602)` |
 
+`kimi acp` 启动时会在后台刷新供应商的模型列表，不影响会话创建。刷新后列表有变化时，已打开的会话会收到 `config_option_update`。如需关闭启动刷新，在 `config.toml` 的 `[model_catalog]` 中设置 `refresh_on_start = false`，或设置环境变量 `KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START=0`。
+
 在模式选择器中，Auto（`auto`）可以自动批准敏感操作，仍遵守显式拒绝规则。YOLO（`yolo`）自动批准常规操作，遇到敏感操作仍可能请求确认。
 
 在 Plan 模式下创建或恢复会话时，两种模式选择器都会显示 Plan。批准计划或选择「拒绝并退出」后，选择器会更新为实际生效的权限模式。

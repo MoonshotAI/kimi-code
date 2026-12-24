@@ -97,6 +97,11 @@ export interface AcpServerOptions {
   readonly agentProfile?: string;
 }
 
+interface SessionState {
+  readonly configOptions: Awaited<ReturnType<AcpSession['configOptions']>>;
+  readonly modes: ReturnType<AcpSession['modeState']>;
+}
+
 export class AcpServer {
   private clientCapabilities: ClientCapabilities | undefined;
   private readonly agentInfo: Implementation | undefined;
@@ -237,15 +242,13 @@ export class AcpServer {
     const summary = await this.klient.global.sessions.get(params.sessionId);
     await acpSession.replayHistory(summary?.cwd ?? params.cwd);
     await acpSession.replayPlan(this.resolveTodos?.(params.sessionId) ?? []);
-    this.scheduleAvailableCommandsUpdate(acpSession);
-    return { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
+    return this.announceSession(acpSession);
   }
 
   async resumeSession(params: ResumeSessionRequest): Promise<ResumeSessionResponse> {
     await this.ensureAuthed();
     const acpSession = await this.resumeAcpSession(params);
-    this.scheduleAvailableCommandsUpdate(acpSession);
-    return { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
+    return this.announceSession(acpSession);
   }
 
   async listSessions(params: ListSessionsRequest): Promise<ListSessionsResponse> {
@@ -478,20 +481,18 @@ export class AcpServer {
     return acpSession;
   }
 
-  private async activateSession(sessionId: string): Promise<{
-    configOptions: Awaited<ReturnType<AcpSession['configOptions']>>;
-    modes: ReturnType<AcpSession['modeState']>;
-  }> {
+  private async activateSession(sessionId: string): Promise<SessionState> {
     const acpSession = await this.wireSession(sessionId);
     this.sessions.set(sessionId, acpSession);
-    this.scheduleAvailableCommandsUpdate(acpSession);
-    return { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
+    return this.announceSession(acpSession);
   }
 
-  private scheduleAvailableCommandsUpdate(acpSession: AcpSession): void {
+  private async announceSession(acpSession: AcpSession): Promise<SessionState> {
+    const state = { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
     setTimeout(() => {
-      void acpSession.emitAvailableCommandsUpdate();
+      void acpSession.announced();
     }, 0);
+    return state;
   }
 
   private async bindDefaultModel(agent: AgentHandle): Promise<void> {

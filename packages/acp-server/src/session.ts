@@ -176,6 +176,8 @@ export class AcpSession {
   private readonly agent: AgentHandle;
 
   private currentModelId: string = '';
+  private knownToClient = false;
+  private modelCatalogStale = false;
   private currentThinkingLevel: string = 'off';
   private currentModeId: AcpModeId = DEFAULT_MODE_ID;
   private readMode: (() => AcpModeId | undefined) | undefined;
@@ -382,6 +384,9 @@ export class AcpSession {
       this.session.events.on('skills.changed', () => {
         void this.refreshSkills().then(() => this.emitAvailableCommandsUpdate({ onlyIfChanged: true }));
       }),
+      this.klient.events.on('kosong.changed', () => {
+        void this.modelCatalogChanged();
+      }),
     );
     const unsubscribeTerminal = this.acpConnection.onTerminalCreated((event) => {
       this.dispatchUnscoped(() => {
@@ -389,15 +394,7 @@ export class AcpSession {
       });
     });
     this.subscriptions.push({ dispose: unsubscribeTerminal });
-    try {
-      this.currentModelId = await this.agent.getModel();
-      this.currentThinkingLevel = await this.agent.getThinking();
-    } catch (error) {
-      log.warn('acp: could not seed model/thinking state', {
-        sessionId: this.sessionId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
+    await this.readModelSelection();
     await this.refreshSkills();
   }
 
@@ -507,6 +504,19 @@ export class AcpSession {
 
   availableCommands(): AvailableCommand[] {
     return this.resolveCommands().commands;
+  }
+
+  async announced(): Promise<void> {
+    this.knownToClient = true;
+    await this.emitAvailableCommandsUpdate();
+    if (this.modelCatalogStale) await this.modelCatalogChanged();
+  }
+
+  private async modelCatalogChanged(): Promise<void> {
+    this.modelCatalogStale = !this.knownToClient;
+    if (this.modelCatalogStale) return;
+    await this.readModelSelection();
+    await this.emitConfigOptionUpdate();
   }
 
   async emitAvailableCommandsUpdate({ onlyIfChanged = false } = {}): Promise<void> {
@@ -1213,6 +1223,18 @@ export class AcpSession {
           sessionId: this.sessionId,
           error: error instanceof Error ? error.message : String(error),
         });
+      });
+    }
+  }
+
+  private async readModelSelection(): Promise<void> {
+    try {
+      this.currentModelId = await this.agent.getModel();
+      this.currentThinkingLevel = await this.agent.getThinking();
+    } catch (error) {
+      log.warn('acp: could not read model/thinking state', {
+        sessionId: this.sessionId,
+        error: error instanceof Error ? error.message : String(error),
       });
     }
   }
