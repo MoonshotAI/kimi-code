@@ -4,6 +4,7 @@ export default {
   projectModelReplaced: '模型 {requested} 已不可用，此项目现在使用 {used}。',
   projectModelMissing: '模型 {requested} 已不可用，请在项目设置中选择其他模型。',
   projectEffortDropped: '{model} 不支持你选择的思考强度，已改用它的默认值。',
+  projectLocateFailed: '无法更改项目文件夹',
   projectRestoreFailed: '无法恢复项目',
   projectArchiveFailed: '无法归档项目',
   sessionsHeader: '会话',

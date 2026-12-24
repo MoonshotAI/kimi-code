@@ -1,5 +1,5 @@
 export default {
-  title: 'Project settings',
+  title: 'Tower Project settings',
   loading: 'Loading the project',
   loadFailed: 'The project couldn’t be loaded.',
   retry: 'Try again',
@@ -96,7 +96,7 @@ export default {
     deleteTitle: 'Delete “{name}”?',
     deleteText: 'Threads can no longer read this note. You can’t undo this.',
     deleteNote: 'Delete note',
-    ask: 'Tell Kimi what to change or remove',
+    ask: 'Tell the agent what to change or remove',
     send: 'Send',
     askPrompt: 'Change the project’s memory notes: {text}',
     asking: 'The coordinator is changing the notes',

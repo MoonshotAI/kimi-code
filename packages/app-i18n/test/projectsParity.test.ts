@@ -42,4 +42,21 @@ describe('project texts', () => {
       expect(placeholders(english.get(key) ?? ''), key).toEqual(expect.arrayContaining(placeholders(text)));
     }
   });
+
+  it.each(NAMESPACES)('%s never calls the agent Kimi', (_name, en, zh) => {
+    for (const [key, text] of [...flatten(en), ...flatten(zh)]) {
+      expect(text.replaceAll('.kimi-code', ''), key).not.toMatch(/kimi/i);
+    }
+  });
+
+  it('name the feature where it is named, in both languages', () => {
+    for (const [title, create, settings, texts] of [
+      ['Tower Projects', 'New Tower Project', 'Tower Project settings', [enProjects, enDetails, enSettings]],
+      ['Tower 项目', '新建 Tower 项目', 'Tower 项目设置', [zhProjects, zhDetails, zhSettings]],
+    ] as const) {
+      expect(texts[0].page.title).toBe(title);
+      expect([texts[0].sidebar.new, texts[1].newProject.title]).toEqual([create, create]);
+      expect([texts[0].sidebar.settings, texts[2].title]).toEqual([settings, settings]);
+    }
+  });
 });

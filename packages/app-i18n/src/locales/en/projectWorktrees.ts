@@ -273,8 +273,8 @@ export default {
     failed: '{n} thread wasn’t deleted. {detail} | {n} threads weren’t deleted. {detail}',
   },
   global: {
-    managed: 'Worktrees of a project are managed in the project.',
-    total: '{n} worktree uses {size}. Those of a project are managed in the project. | {n} worktrees use {size}. Those of a project are managed in the project.',
+    managed: 'Worktrees of a Tower Project are managed in the project.',
+    total: '{n} worktree uses {size}. Those of a Tower Project are managed in the project. | {n} worktrees use {size}. Those of a Tower Project are managed in the project.',
     reminder: ' Remove those you no longer need to free up space.',
     manageInProject: 'Manage in project',
     fromDeleted: 'From deleted projects',

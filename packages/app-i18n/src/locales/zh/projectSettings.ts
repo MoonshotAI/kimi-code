@@ -1,5 +1,5 @@
 export default {
-  title: '项目设置',
+  title: 'Tower 项目设置',
   loading: '正在加载项目',
   loadFailed: '无法加载项目。',
   retry: '重试',
@@ -95,7 +95,7 @@ export default {
     deleteTitle: '删除“{name}”？',
     deleteText: '线程将无法再读取这篇笔记。此操作无法撤销。',
     deleteNote: '删除笔记',
-    ask: '告诉 Kimi 要修改或删除什么',
+    ask: '告诉智能体要修改或删除什么',
     send: '发送',
     askPrompt: '修改项目的记忆笔记：{text}',
     asking: '协调者正在修改笔记',

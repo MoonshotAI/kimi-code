@@ -177,7 +177,8 @@ export default {
     change: 'Change the role {name}: ',
   },
   newProject: {
-    title: 'New project',
+    title: 'New Tower Project',
+    hint: 'Tower mode works within one session. A Tower Project lasts, with its own threads, roles, files and memory.',
     name: 'Name',
     folder: 'Folder',
     choose: 'Choose a folder',

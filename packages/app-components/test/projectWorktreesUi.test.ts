@@ -649,7 +649,7 @@ describe('the global page', () => {
     expect(textOf(one('[data-path="/wt/kept"]'))).toContain('5 uncommitted files');
     expect(textOf(one('[data-path="/wt/spare"]'))).toMatch(/^Spare Last used by .* Will be removed in \d+ days/);
     expect(textOf(one('[data-orphans] [data-path="/wt/left"]'))).toContain('2 uncommitted files');
-    expect(textOf(one('.wtp-managed'))).toBe('3 worktrees use 3 GB. Those of a project are managed in the project.');
+    expect(textOf(one('.wtp-managed'))).toBe('3 worktrees use 3 GB. Those of a Tower Project are managed in the project.');
     expect(document.querySelector('.wtp-batch')).toBeNull();
   });
 });

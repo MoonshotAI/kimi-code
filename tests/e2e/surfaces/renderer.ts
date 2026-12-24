@@ -5291,10 +5291,10 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async startProject(name: string): Promise<void> {
     const verb = 'startProject()';
     if ((await this.kimiProjectRow(name).count()) > 0) throw new Error(`${verb} found the project ${JSON.stringify(name)} already in the sidebar.\n${await this.describe()}`);
-    await this.press(verb, 'New project', this.sidebar().getByRole('button', { name: 'New project', exact: true }));
-    const dialog = this.page.getByRole('dialog', { name: 'New project', exact: true });
+    await this.press(verb, 'New Tower Project', this.sidebar().getByRole('button', { name: 'New Tower Project', exact: true }));
+    const dialog = this.page.getByRole('dialog', { name: 'New Tower Project', exact: true });
     const create = dialog.getByRole('button', { name: 'Create', exact: true });
-    await this.wait('the New project dialog', async () => ((await create.isVisible()) ? true : undefined));
+    await this.wait('the New Tower Project dialog', async () => ((await create.isVisible()) ? true : undefined));
     if (await create.isEnabled()) throw new Error(`${verb} could create a project without a name.\n${await this.describe()}`);
     await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(name, { timeout: TIMEOUTS.wait });
     await this.pictureDialog('新建项目对话框');
@@ -5666,7 +5666,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await row.hover({ timeout: TIMEOUTS.wait });
     await this.press(verb, `the menu of ${name}`, row.getByRole('button', { name: 'More', exact: true }));
     const choice = this.page.getByRole('menuitem', { name: item, exact: true });
-    if (item !== 'Project settings') await this.pictureDialog('项目菜单');
+    if (item !== 'Tower Project settings') await this.pictureDialog('项目菜单');
     await this.press(verb, item, choice);
   }
 
@@ -5674,10 +5674,10 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const current = this.sidebar().getByRole('region', { name: 'Projects', exact: true }).locator('.project-row[aria-current="page"] .project-name');
     if ((await current.count()) !== 1) throw new Error(`${verb} needs an open project.\n${await this.describe()}`);
     const name = (await current.innerText({ timeout: TIMEOUTS.wait })).trim();
-    await this.chooseInProjectMenu(verb, name, 'Project settings');
-    const settings = this.page.getByRole('dialog', { name: `Project settings, ${name}`, exact: true });
+    await this.chooseInProjectMenu(verb, name, 'Tower Project settings');
+    const settings = this.page.getByRole('dialog', { name: `Tower Project settings, ${name}`, exact: true });
     await this.press(verb, tab, settings.getByRole('button', { name: tab, exact: true }));
-    return this.page.getByRole('dialog', { name: /^Project settings, / });
+    return this.page.getByRole('dialog', { name: /^Tower Project settings, / });
   }
 
   private async closeProjectSettings(verb: string, settings: Locator): Promise<void> {
@@ -6038,10 +6038,10 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async startChineseProject(name: string): Promise<void> {
     const verb = 'startChineseProject()';
     const projects = this.page.getByRole('region', { name: '项目', exact: true });
-    const create = projects.getByRole('button', { name: '新建项目', exact: true });
+    const create = projects.getByRole('button', { name: '新建 Tower 项目', exact: true });
     if (!(await create.isVisible())) throw new Error(`${verb} needs the interface in Chinese.\n${await this.describe()}`);
-    await this.press(verb, '新建项目', create);
-    const dialog = this.page.getByRole('dialog', { name: '新建项目', exact: true });
+    await this.press(verb, '新建 Tower 项目', create);
+    const dialog = this.page.getByRole('dialog', { name: '新建 Tower 项目', exact: true });
     await this.fill(verb, '名称', dialog.getByRole('textbox', { name: '名称', exact: true }), name);
     await this.press(verb, '创建', dialog.getByRole('button', { name: '创建', exact: true }));
     await this.wait('the Chinese welcome message', async () => {

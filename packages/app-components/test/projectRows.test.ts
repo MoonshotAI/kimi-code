@@ -65,7 +65,7 @@ it('sends settings, archive and delete for the project whose menu is open', asyn
   const { openMenu, pick, on } = mount();
   await openMenu('site');
   expect([...document.querySelectorAll('.project-menu [data-project-action]')].map((el) => el.textContent?.trim())).toEqual([
-    'Project settings', 'Rename', 'Archive', 'Delete',
+    'Tower Project settings', 'Rename', 'Archive', 'Delete',
   ]);
   await pick('settings');
   await openMenu('atlas');

@@ -177,7 +177,8 @@ export default {
     change: '修改角色“{name}”：',
   },
   newProject: {
-    title: '新建项目',
+    title: '新建 Tower 项目',
+    hint: 'Tower 模式只在一个会话里工作。Tower 项目长期保留，有自己的线程、角色、文件和记忆。',
     name: '名称',
     folder: '文件夹',
     choose: '选择文件夹',
