@@ -298,6 +298,37 @@ describe('refreshModelSwitchConfirmConfig', () => {
 
     expect(peekModelSwitchConfirmConfig()).toEqual(CLOUD_CONFIG);
   });
+
+  it('completes a concurrent unaborted refresh when an earlier caller sharing the request aborts', async () => {
+    let release!: (response: Response) => void;
+    const fetchImpl = vi.fn(
+      (_input: unknown, init?: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('aborted', 'AbortError'));
+          });
+          release = resolve;
+        }),
+    );
+    const controller = new AbortController();
+
+    const first = refreshModelSwitchConfirmConfig({
+      signal: controller.signal,
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+    const second = refreshModelSwitchConfirmConfig({
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    controller.abort();
+    await expect(first).resolves.toBeUndefined();
+
+    release(jsonResponse(ENVELOPE));
+    await expect(second).resolves.toEqual(CLOUD_CONFIG);
+    expect(peekModelSwitchConfirmConfig()).toEqual(CLOUD_CONFIG);
+    expect(needsModelSwitchConfirmConfigRefresh()).toBe(false);
+  });
 });
 
 describe('rule text parsing', () => {

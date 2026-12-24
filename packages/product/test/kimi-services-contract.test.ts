@@ -2,7 +2,7 @@ import { createKimiServices, serviceError, startKimiServices, type KimiServices 
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { ClientConfigClient, RESOURCE_CONFIGS_PATH } from '#/client-configs/node/client-configs';
+import { ClientConfigClient, modelSwitchConfirmConfigSchema, RESOURCE_CONFIGS_PATH } from '#/client-configs/node/index';
 
 const ACCESS_TOKEN = 'contract-token';
 
@@ -56,7 +56,7 @@ describe.each([
       [
         { name: 'survey_popup', schema: surveySchema, cache: 'none' },
         { name: 'estimated_cache_duration', schema: cacheDurationSchema, cache: 'none' },
-        { name: 'model_switch_confirm', schema: surveySchema, cache: 'none' },
+        { name: 'model_switch_confirm', schema: modelSwitchConfirmConfigSchema, cache: 'none' },
       ],
       { accessToken: ACCESS_TOKEN, fetchImpl },
     );

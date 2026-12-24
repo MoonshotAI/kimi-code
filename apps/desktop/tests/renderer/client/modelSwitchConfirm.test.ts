@@ -149,6 +149,20 @@ describe('refresh', () => {
 
     expect(getClientConfig).toHaveBeenCalledWith('model_switch_confirm', { signal: controller.signal });
   });
+
+  it('keeps needsLoad true when a single refresh is aborted', async () => {
+    const controller = new AbortController();
+    stubApi(async () => {
+      controller.abort();
+      throw new DOMException('aborted', 'AbortError');
+    });
+    const store = modelSwitchConfirmStore();
+
+    await store.refresh({ signal: controller.signal });
+
+    expect(store.peek()).toBeUndefined();
+    expect(store.needsLoad()).toBe(true);
+  });
 });
 
 describe('requestConfirm / settle', () => {

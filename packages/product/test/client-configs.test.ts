@@ -512,6 +512,20 @@ describe('region awareness', () => {
       expect.anything(),
     );
   });
+
+  it('falls back to the region profile when KIMI_CODE_BASE_URL is blank', async () => {
+    baseUrlOverride = '   ';
+    const fetchImpl = vi.fn(async () => jsonResponse(ENVELOPE));
+
+    await client.fetch('estimated_cache_duration', configSchema, {
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'https://api.kimi.ai/coding/v1/client_configs',
+      expect.anything(),
+    );
+  });
 });
 
 
@@ -812,6 +826,87 @@ describe('getMany', () => {
 
     expect(client.peek('model_switch_confirm', confirmSchema)).toBeUndefined();
   });
+
+  it('does not let a mixed memory and disk batch overwrite a newer auth refresh started during the disk read', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'client-configs-race-'));
+    cacheDir = dir;
+    try {
+      const resolvers: ((response: Response) => void)[] = [];
+      const fetchImpl = vi.fn(
+        () => new Promise<Response>((resolve) => { resolvers.push(resolve); }),
+      );
+      const refreshQuery = {
+        name: 'model_switch_confirm',
+        schema: confirmSchema,
+        cache: 'memory' as const,
+        refresh: true,
+      };
+      const diskQuery = {
+        name: 'estimated_cache_duration',
+        schema: configSchema,
+        cache: 'disk' as const,
+      };
+
+      const batch = client.getMany([refreshQuery, diskQuery], {
+        accessToken: 'old-token',
+        fetchImpl: fetchImpl as typeof fetch,
+      });
+      const refreshed = client.getMany([refreshQuery], {
+        accessToken: 'new-token',
+        fetchImpl: fetchImpl as typeof fetch,
+        cacheFile: null,
+      });
+
+      await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
+      resolvers[0]!(jsonResponse({ name: 'model_switch_confirm', config: { enable: true } }));
+      await refreshed;
+      resolvers[1]!(
+        jsonResponse({
+          model_switch_confirm: { enable: false },
+          estimated_cache_duration: CONFIG,
+        }),
+      );
+      await batch;
+
+      expect(client.peek('model_switch_confirm', confirmSchema)).toEqual({ enable: true });
+      expect(client.peek('estimated_cache_duration', configSchema)).toEqual(CONFIG);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps a shared in-flight request alive for remaining callers when the first caller aborts', async () => {
+    let release!: (response: Response) => void;
+    const fetchImpl = vi.fn(
+      (_input: unknown, init?: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('aborted', 'AbortError'));
+          });
+          release = resolve;
+        }),
+    );
+    const firstController = new AbortController();
+    const queries = [{ name: 'model_switch_confirm', schema: confirmSchema, cache: 'memory' as const }];
+
+    const first = client.getMany(queries, {
+      signal: firstController.signal,
+      fetchImpl: fetchImpl as typeof fetch,
+      cacheFile: null,
+    });
+    const second = client.getMany(queries, {
+      fetchImpl: fetchImpl as typeof fetch,
+      cacheFile: null,
+    });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+
+    firstController.abort();
+    await expect(first).resolves.toEqual([undefined]);
+
+    release(jsonResponse({ name: 'model_switch_confirm', config: { enable: true } }));
+    await expect(second).resolves.toEqual([{ enable: true }]);
+    expect(client.peek('model_switch_confirm', confirmSchema)).toEqual({ enable: true });
+  });
 });
 
 describe('client config registry', () => {
@@ -875,5 +970,29 @@ describe('client config registry', () => {
     expect(CLIENT_CONFIG_REGISTRY.model_switch_confirm.cache).toBe('memory');
     expect(CLIENT_CONFIG_REGISTRY.client_upgrade_policy.cache).toBe('none');
     expect(peekClientConfig(client, 'model_switch_confirm')).toBeUndefined();
+  });
+
+  it('treats null entries in a batch response as missing for tolerant registered schemas', async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        model_switch_confirm: null,
+        effort_switch_confirm: null,
+        client_upgrade_policy: null,
+      }),
+    );
+
+    const values = await getClientConfigs(
+      client,
+      ['model_switch_confirm', 'effort_switch_confirm', 'client_upgrade_policy'],
+      { fetchImpl: fetchImpl as typeof fetch },
+    );
+
+    expect(values).toEqual({
+      model_switch_confirm: undefined,
+      effort_switch_confirm: undefined,
+      client_upgrade_policy: undefined,
+    });
+    expect(peekClientConfig(client, 'model_switch_confirm')).toBeUndefined();
+    expect(peekClientConfig(client, 'effort_switch_confirm')).toBeUndefined();
   });
 });

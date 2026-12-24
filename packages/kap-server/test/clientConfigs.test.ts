@@ -281,4 +281,21 @@ describe('server-v2 GET /api/v1/client-configs/{name}', () => {
     expect(cloud.requests()).toHaveLength(0);
     cloud.verify();
   });
+
+  it('POST /client-configs/batch returns null for unconfigured registered names, matching GET /client-configs/{name}', async () => {
+    cloud.clientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, { enable: true, rules: [] });
+    await boot();
+
+    const single = await postClientConfigs(EFFORT_SWITCH_CONFIG_NAME);
+    const batch = await postBatch([MODEL_SWITCH_CONFIRM_CONFIG_NAME, EFFORT_SWITCH_CONFIG_NAME]);
+
+    expect(single.data).toEqual({ name: EFFORT_SWITCH_CONFIG_NAME, config: null });
+    expect(batch.data).toEqual({
+      configs: {
+        [MODEL_SWITCH_CONFIRM_CONFIG_NAME]: { enable: true, rules: [] },
+        [EFFORT_SWITCH_CONFIG_NAME]: null,
+      },
+    });
+    cloud.verify();
+  });
 });
