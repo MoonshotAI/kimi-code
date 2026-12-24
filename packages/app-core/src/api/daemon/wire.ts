@@ -106,6 +106,7 @@ import type {
   projectRepoInfoSchema,
   projectWorktreesResponseSchema,
   worktreeLossCheckSchema,
+  forgetProjectWorktreesResponseSchema,
   inspectProjectWorktreesResponseSchema,
   removeProjectWorktreesResponseSchema,
   leaveProjectWorktreesOnBranchResponseSchema,
@@ -565,6 +566,13 @@ export type WireProjectSessionActionResponse = Omit<
   session: WireSession;
 };
 export type WireProjectThread = z.infer<typeof projectThreadSchema>;
+export interface WireProjectModelFallback {
+  setting: 'coordinator_model' | 'default_thread_model' | 'role_model';
+  requested: string;
+  used?: string;
+  dropped_thinking?: string;
+}
+export type WireCreatedProjectThread = WireProjectThread & { model_fallback?: WireProjectModelFallback };
 export type WirePendingProjectMessage = z.infer<typeof pendingProjectMessageSchema>;
 export type WireListSessionThreadsResponse = z.infer<typeof listSessionThreadsResponseSchema>;
 export type WireCheckProjectPathAccessResponse = z.infer<typeof checkProjectPathAccessResponseSchema>;
@@ -583,9 +591,7 @@ export type WireProjectWorktreesResponse = z.infer<typeof projectWorktreesRespon
 export type WireWorktreeLossCheck = z.infer<typeof worktreeLossCheckSchema>;
 export type WireInspectProjectWorktreesResponse = z.infer<typeof inspectProjectWorktreesResponseSchema>;
 export type WireRemoveProjectWorktreesResponse = z.infer<typeof removeProjectWorktreesResponseSchema>;
-export interface WireForgetProjectWorktreesResponse {
-  results: { worktree_id: string; forgotten: boolean; path?: string; error?: string }[];
-}
+export type WireForgetProjectWorktreesResponse = z.infer<typeof forgetProjectWorktreesResponseSchema>;
 export type WireLeaveProjectWorktreesOnBranchResponse = z.infer<typeof leaveProjectWorktreesOnBranchResponseSchema>;
 export type WireProjectMergePreview = z.infer<typeof projectMergePreviewSchema>;
 export type WireMergeProjectThreadsResponse = z.infer<typeof mergeProjectThreadsResponseSchema>;

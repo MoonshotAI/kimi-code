@@ -5700,342 +5700,9 @@
         ],
         "type": "string"
       },
-      "GetSessionsThreadsResponseOkThread": {
-        "additionalProperties": false,
-        "properties": {
-          "brief": {
-            "type": "string"
-          },
-          "browser": {
-            "additionalProperties": false,
-            "properties": {
-              "activity": {
-                "type": "string"
-              },
-              "browser_id": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "control": {
-                "enum": [
-                  "thread",
-                  "user"
-                ],
-                "type": "string"
-              },
-              "url": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "browser_id",
-              "control"
-            ],
-            "type": "object"
-          },
-          "created_at": {},
-          "disallowed_tools": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "id": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "last_summary": {
-            "type": "string"
-          },
-          "last_turn": {
-            "additionalProperties": false,
-            "properties": {
-              "at": {},
-              "by": {
-                "enum": [
-                  "user",
-                  "coordinator",
-                  "app"
-                ],
-                "type": "string"
-              },
-              "outcome": {
-                "$ref": "#/components/schemas/GetSessionsThreadsResponseOkPendingMessageReportOutcome"
-              },
-              "reason": {
-                "type": "string"
-              },
-              "step_count": {
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "step_index": {
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "outcome",
-              "at"
-            ],
-            "type": "object"
-          },
-          "model": {
-            "type": "string"
-          },
-          "read_only": {
-            "type": "boolean"
-          },
-          "read_only_violation": {
-            "additionalProperties": false,
-            "properties": {
-              "at": {},
-              "files": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              }
-            },
-            "required": [
-              "files",
-              "at"
-            ],
-            "type": "object"
-          },
-          "role": {
-            "type": "string"
-          },
-          "role_name": {
-            "type": "string"
-          },
-          "role_prompt": {
-            "type": "string"
-          },
-          "status": {
-            "$ref": "#/components/schemas/GetProjectsUsageResponseOkThreadStatus"
-          },
-          "status_note": {
-            "type": "string"
-          },
-          "thinking": {
-            "type": "string"
-          },
-          "title": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "turn_progress": {
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "content": {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "status": {
-                  "enum": [
-                    "pending",
-                    "in_progress",
-                    "completed"
-                  ],
-                  "type": "string"
-                }
-              },
-              "required": [
-                "content",
-                "status"
-              ],
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "updated_at": {},
-          "usage": {
-            "$ref": "#/components/schemas/GetProjectsUsageResponseOkTotal"
-          },
-          "wait_reason": {
-            "oneOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "enum": [
-                      "slot"
-                    ],
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "enum": [
-                      "disk"
-                    ],
-                    "type": "string"
-                  },
-                  "needed_bytes": {
-                    "maximum": 9007199254740991,
-                    "minimum": 0,
-                    "type": "integer"
-                  }
-                },
-                "required": [
-                  "kind"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "enum": [
-                      "usage_limit"
-                    ],
-                    "type": "string"
-                  },
-                  "resume_at": {}
-                },
-                "required": [
-                  "kind"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "enum": [
-                      "worktree"
-                    ],
-                    "type": "string"
-                  },
-                  "step": {
-                    "enum": [
-                      "creating",
-                      "setup"
-                    ],
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "step"
-                ],
-                "type": "object"
-              }
-            ]
-          },
-          "workspace": {
-            "oneOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "enum": [
-                      "main"
-                    ],
-                    "type": "string"
-                  },
-                  "path": {
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "path"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "base_commit": {
-                    "type": "string"
-                  },
-                  "base_ref": {
-                    "type": "string"
-                  },
-                  "branch": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "kind": {
-                    "enum": [
-                      "worktree"
-                    ],
-                    "type": "string"
-                  },
-                  "link": {
-                    "enum": [
-                      "attached",
-                      "released",
-                      "missing"
-                    ],
-                    "type": "string"
-                  },
-                  "path": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "worktree_id": {
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "worktree_id",
-                  "path",
-                  "base_ref",
-                  "base_commit",
-                  "link"
-                ],
-                "type": "object"
-              }
-            ]
-          },
-          "wrap_up": {
-            "additionalProperties": false,
-            "properties": {
-              "ask": {
-                "type": "string"
-              },
-              "recap": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "updated_at": {}
-            },
-            "required": [
-              "recap",
-              "updated_at"
-            ],
-            "type": "object"
-          }
-        },
-        "required": [
-          "id",
-          "title",
-          "brief",
-          "status",
-          "created_at",
-          "updated_at"
-        ],
-        "type": "object"
-      },
       "GetSessionsThreadsResponseOkThreads": {
         "items": {
-          "$ref": "#/components/schemas/GetSessionsThreadsResponseOkThread"
+          "$ref": "#/components/schemas/PatchSessionsThreadsResponseOk"
         },
         "type": "array"
       },
@@ -6700,6 +6367,90 @@
             "$ref": "#/components/schemas/ErrorInternalError"
           }
         ]
+      },
+      "PatchSessionsThreadsResponseOk": {
+        "additionalProperties": false,
+        "properties": {
+          "brief": {
+            "type": "string"
+          },
+          "browser": {
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkBrowser"
+          },
+          "created_at": {},
+          "disallowed_tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "last_summary": {
+            "type": "string"
+          },
+          "last_turn": {
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkLastTurn"
+          },
+          "model": {
+            "type": "string"
+          },
+          "read_only": {
+            "type": "boolean"
+          },
+          "read_only_violation": {
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkReadOnlyViolation"
+          },
+          "role": {
+            "type": "string"
+          },
+          "role_name": {
+            "type": "string"
+          },
+          "role_prompt": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/GetProjectsUsageResponseOkThreadStatus"
+          },
+          "status_note": {
+            "type": "string"
+          },
+          "thinking": {
+            "type": "string"
+          },
+          "title": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "turn_progress": {
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkTurnProgress"
+          },
+          "updated_at": {},
+          "usage": {
+            "$ref": "#/components/schemas/GetProjectsUsageResponseOkTotal"
+          },
+          "wait_reason": {
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkWaitReason"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkWorkspace"
+          },
+          "wrap_up": {
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkWrapUp"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "brief",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
       },
       "PostCapabilitiesInstallResponse": {
         "oneOf": [
@@ -7927,6 +7678,9 @@
           "data": {
             "additionalProperties": false,
             "properties": {
+              "model_fallback": {
+                "$ref": "#/components/schemas/PostSessionsThreadsResponseOkModelFallback"
+              },
               "project": {
                 "$ref": "#/components/schemas/GetProjectsResponseOkProject"
               },
@@ -9035,31 +8789,300 @@
         ],
         "type": "object"
       },
-      "PostSessionsThreadsResponseOk": {
+      "PostSessionsThreadsResponseOkBrowser": {
         "additionalProperties": false,
         "properties": {
-          "code": {
-            "enum": [
-              0
-            ],
-            "type": "number"
-          },
-          "data": {
-            "$ref": "#/components/schemas/GetSessionsThreadsResponseOkThread"
-          },
-          "details": {},
-          "msg": {
+          "activity": {
             "type": "string"
           },
-          "request_id": {
+          "browser_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "control": {
+            "enum": [
+              "thread",
+              "user"
+            ],
+            "type": "string"
+          },
+          "url": {
             "type": "string"
           }
         },
         "required": [
-          "code",
-          "msg",
-          "data",
-          "request_id"
+          "browser_id",
+          "control"
+        ],
+        "type": "object"
+      },
+      "PostSessionsThreadsResponseOkLastTurn": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {},
+          "by": {
+            "enum": [
+              "user",
+              "coordinator",
+              "app"
+            ],
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/GetSessionsThreadsResponseOkPendingMessageReportOutcome"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "step_count": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "step_index": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "outcome",
+          "at"
+        ],
+        "type": "object"
+      },
+      "PostSessionsThreadsResponseOkModelFallback": {
+        "additionalProperties": false,
+        "properties": {
+          "dropped_thinking": {
+            "type": "string"
+          },
+          "requested": {
+            "type": "string"
+          },
+          "setting": {
+            "enum": [
+              "coordinator_model",
+              "default_thread_model",
+              "role_model"
+            ],
+            "type": "string"
+          },
+          "used": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "setting",
+          "requested"
+        ],
+        "type": "object"
+      },
+      "PostSessionsThreadsResponseOkReadOnlyViolation": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {},
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "files",
+          "at"
+        ],
+        "type": "object"
+      },
+      "PostSessionsThreadsResponseOkTurnProgress": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "pending",
+                "in_progress",
+                "completed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "content",
+            "status"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "PostSessionsThreadsResponseOkWaitReason": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "slot"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "disk"
+                ],
+                "type": "string"
+              },
+              "needed_bytes": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "usage_limit"
+                ],
+                "type": "string"
+              },
+              "resume_at": {}
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "worktree"
+                ],
+                "type": "string"
+              },
+              "step": {
+                "enum": [
+                  "creating",
+                  "setup"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "step"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "PostSessionsThreadsResponseOkWorkspace": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "main"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "base_commit": {
+                "type": "string"
+              },
+              "base_ref": {
+                "type": "string"
+              },
+              "branch": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "worktree"
+                ],
+                "type": "string"
+              },
+              "link": {
+                "enum": [
+                  "attached",
+                  "released",
+                  "missing"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "worktree_id": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "worktree_id",
+              "path",
+              "base_ref",
+              "base_commit",
+              "link"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "PostSessionsThreadsResponseOkWrapUp": {
+        "additionalProperties": false,
+        "properties": {
+          "ask": {
+            "type": "string"
+          },
+          "recap": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "updated_at": {}
+        },
+        "required": [
+          "recap",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -19841,7 +19864,7 @@
     },
     "/api/v1/projects/{project_id}/files": {
       "post": {
-        "description": "Add to the files of a Project: a file or folder on this computer by path, a link, or a text snippet as JSON, or an uploaded file as multipart, which is stored unchanged",
+        "description": "Add to the files of a Project: a file or folder on this computer by path, a link, or a text snippet as JSON, or an uploaded file of at most 100 MB as multipart, which is stored unchanged",
         "parameters": [
           {
             "in": "path",
@@ -19870,6 +19893,52 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorProjectStateInvalid"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            41301
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "enum": [
+                            null
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "details": {
+                          "additionalProperties": false,
+                          "nullable": true,
+                          "properties": {
+                            "limit_bytes": {
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit_bytes"
+                          ],
+                          "type": "object"
+                        },
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
                     }
                   ]
                 }
@@ -21495,7 +21564,7 @@
     },
     "/api/v1/projects/{project_id}/sessions": {
       "post": {
-        "description": "Create a new Coordinator session linked to this Project, with the Project's coordinator model and thinking level and a short welcome",
+        "description": "Create a new Coordinator session linked to this Project, with the Project's coordinator model and thinking level and a short welcome. When that model or level is no longer available the app's default is used, the setting stays, and model_fallback says so",
         "parameters": [
           {
             "in": "path",
@@ -29191,7 +29260,7 @@
         ]
       },
       "post": {
-        "description": "Create and optionally start a Project Thread in a session. worktree asks for a worktree of its own; base, branch and include_uncommitted say how that worktree starts",
+        "description": "Create and optionally start a Project Thread in a session. worktree asks for a worktree of its own; base, branch and include_uncommitted say how that worktree starts. When the stored model of the role or the Project is no longer available the app's default is used and model_fallback says so",
         "parameters": [
           {
             "in": "path",
@@ -29277,7 +29346,116 @@
                 "schema": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/PostSessionsThreadsResponseOk"
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "brief": {
+                              "type": "string"
+                            },
+                            "browser": {
+                              "$ref": "#/components/schemas/PostSessionsThreadsResponseOkBrowser"
+                            },
+                            "created_at": {},
+                            "disallowed_tools": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "id": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "last_summary": {
+                              "type": "string"
+                            },
+                            "last_turn": {
+                              "$ref": "#/components/schemas/PostSessionsThreadsResponseOkLastTurn"
+                            },
+                            "model": {
+                              "type": "string"
+                            },
+                            "model_fallback": {
+                              "$ref": "#/components/schemas/PostSessionsThreadsResponseOkModelFallback"
+                            },
+                            "read_only": {
+                              "type": "boolean"
+                            },
+                            "read_only_violation": {
+                              "$ref": "#/components/schemas/PostSessionsThreadsResponseOkReadOnlyViolation"
+                            },
+                            "role": {
+                              "type": "string"
+                            },
+                            "role_name": {
+                              "type": "string"
+                            },
+                            "role_prompt": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "$ref": "#/components/schemas/GetProjectsUsageResponseOkThreadStatus"
+                            },
+                            "status_note": {
+                              "type": "string"
+                            },
+                            "thinking": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "turn_progress": {
+                              "$ref": "#/components/schemas/PostSessionsThreadsResponseOkTurnProgress"
+                            },
+                            "updated_at": {},
+                            "usage": {
+                              "$ref": "#/components/schemas/GetProjectsUsageResponseOkTotal"
+                            },
+                            "wait_reason": {
+                              "$ref": "#/components/schemas/PostSessionsThreadsResponseOkWaitReason"
+                            },
+                            "workspace": {
+                              "$ref": "#/components/schemas/PostSessionsThreadsResponseOkWorkspace"
+                            },
+                            "wrap_up": {
+                              "$ref": "#/components/schemas/PostSessionsThreadsResponseOkWrapUp"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "title",
+                            "brief",
+                            "status",
+                            "created_at",
+                            "updated_at"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorValidationFailed"
@@ -29558,7 +29736,32 @@
                 "schema": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/PostSessionsThreadsResponseOk"
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/PatchSessionsThreadsResponseOk"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorValidationFailed"

@@ -19,7 +19,6 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { Error2, ErrorCodes } from '#/errors';
-import type { ModelCatalogItem } from '#/features/providerCatalog/catalog/model/catalog';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { IAgentTaskService } from '#/features/task/agent/task';
@@ -43,6 +42,7 @@ import { trackPendingWrite } from '#/session/sessionMetadata/sessionMetadataServ
 import { AgentQueues, type QueuedAgentInput } from './agentQueues';
 import { ISessionMainFolderWatch } from './mainFolderWatch';
 import { projectMessageEntry } from './projectMessages';
+import { resolveProjectModel, type ProjectModelRequest } from './projectModels';
 import { ISessionProjectService } from './projectSession';
 import { IProjectStoreService } from './projectStore';
 import {
@@ -77,6 +77,7 @@ import {
   type ConfigureProjectThreadInput,
   type CreateProjectThreadInput,
   type DeliveredAs,
+  type CreatedProjectThread,
 } from './sessionThreads';
 import { formatThreadTurnReport, threadReportOf, turnStepOf } from './threadReport';
 import {
@@ -303,7 +304,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     return this.threadsById.get(threadId);
   }
 
-  async create(input: CreateProjectThreadInput): Promise<ProjectThreadRecord> {
+  async create(input: CreateProjectThreadInput): Promise<CreatedProjectThread> {
     await this.ready;
     const title = input.title.trim();
     if (title.length === 0) {
@@ -320,15 +321,12 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     const resolvedRole =
       role === undefined ? undefined : await this.resolveCustomRole(this.sessionProject.projectId, role);
     const coordinator = this.agentLifecycle.handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService).data();
-    const { modelId, thinking } = await this.resolveModelAndThinking(
-      normalizeOptionalString(input.model) ??
-        resolvedRole?.model ??
-        this.project?.defaultThreadModel ??
-        coordinator?.modelAlias,
-      normalizeOptionalString(input.thinking) ??
-        resolvedRole?.thinking ??
-        this.project?.defaultThreadThinking,
-    );
+    const explicitThinking = normalizeOptionalString(input.thinking);
+    const { modelId, thinking, fallback } = await resolveProjectModel(this.providerCatalog, {
+      ...threadModelOf(input.model, resolvedRole?.model, this.project?.defaultThreadModel, coordinator?.modelAlias),
+      thinking: explicitThinking ?? resolvedRole?.thinking ?? this.project?.defaultThreadThinking,
+      thinkingIsStored: explicitThinking === undefined,
+    });
 
     const threadId = createThreadId(title, this.threadsById);
     const disallowedTools = mergeStringLists(resolvedRole?.disallowedTools, input.disallowedTools);
@@ -389,7 +387,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     }
     this.touch(threadId);
     await this.save();
-    return this.requireThread(threadId);
+    const created = this.requireThread(threadId);
+    return fallback === undefined ? created : { ...created, modelFallback: fallback };
   }
 
   /** Setup scripts may take minutes; the caller gets the thread as soon as its folder exists. */
@@ -421,10 +420,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     let model = existing.model;
     let thinking = existing.thinking;
     if (patch.model !== undefined || patch.thinking !== undefined) {
-      const resolved = await this.resolveModelAndThinking(
-        patch.model ?? existing.model,
-        patch.thinking ?? existing.thinking,
-      );
+      const resolved = await resolveProjectModel(this.providerCatalog, {
+        model: patch.model ?? existing.model,
+        thinking: patch.thinking ?? existing.thinking,
+      });
       model = resolved.modelId ?? model;
       thinking = resolved.thinking ?? thinking;
     }
@@ -1847,45 +1846,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     );
   }
 
-  private async resolveModelAndThinking(
-    requestedModel: string | undefined,
-    requestedThinking: string | undefined,
-  ): Promise<{ readonly modelId?: string; readonly thinking?: string }> {
-    const models = await this.providerCatalog.listModels().catch(() => [] as readonly ModelCatalogItem[]);
-    let matched: ModelCatalogItem | undefined;
-    let resolvedModelId = requestedModel;
-
-    if (requestedModel !== undefined && models.length > 0) {
-      matched = matchCatalogModel(models, requestedModel, this.providerCatalog);
-      if (matched === undefined) {
-        const available = models.slice(0, 12).map((item) => item.model).join(', ');
-        throw new Error2(
-          ErrorCodes.REQUEST_INVALID,
-          `Unknown model "${requestedModel}". Call ListModels to inspect available models (e.g. ${available}).`,
-        );
-      }
-      resolvedModelId = matched.model;
-    }
-
-    let resolvedThinking = requestedThinking;
-    if (resolvedThinking !== undefined && matched !== undefined) {
-      const supported = matched.support_efforts;
-      if (supported !== undefined && supported.length > 0 && !supported.includes(resolvedThinking)) {
-        throw new Error2(
-          ErrorCodes.REQUEST_INVALID,
-          `Thinking effort "${resolvedThinking}" is not supported by model "${matched.model}". Supported values: ${supported.join(', ')}.`,
-        );
-      }
-    } else if (resolvedThinking === undefined && matched?.default_effort !== undefined) {
-      resolvedThinking = matched.default_effort;
-    }
-
-    return {
-      ...(resolvedModelId === undefined ? {} : { modelId: resolvedModelId }),
-      ...(resolvedThinking === undefined ? {} : { thinking: resolvedThinking }),
-    };
-  }
-
   private update(
     threadId: string,
     change: (current: ProjectThreadRecord) => ProjectThreadRecord,
@@ -2053,27 +2013,17 @@ function workspaceEnvironment(
   return { environmentId: LOCAL_ENVIRONMENT_ID, environmentCwd: workspace.path };
 }
 
-function matchCatalogModel(
-  models: readonly ModelCatalogItem[],
-  requested: string,
-  catalog: IProviderCatalogService,
-): ModelCatalogItem | undefined {
-  const trimmed = requested.trim();
-  const exact = models.find(
-    (item) => item.model === trimmed || `${item.provider}/${item.model}` === trimmed,
-  );
-  if (exact !== undefined) return exact;
-  const byName = catalog.findByName(trimmed);
-  for (const id of byName) {
-    const found = models.find((item) => item.model === id);
-    if (found !== undefined) return found;
-  }
-  const lower = trimmed.toLowerCase();
-  return models.find(
-    (item) =>
-      item.model.toLowerCase() === lower ||
-      item.display_name?.toLowerCase() === lower,
-  );
+function threadModelOf(
+  explicit: string | undefined,
+  role: string | undefined,
+  projectDefault: string | undefined,
+  coordinator: string | undefined,
+): Pick<ProjectModelRequest, 'model' | 'modelSetting'> {
+  const model = normalizeOptionalString(explicit);
+  if (model !== undefined) return { model };
+  if (role !== undefined) return { model: role, modelSetting: 'role_model' };
+  if (projectDefault !== undefined) return { model: projectDefault, modelSetting: 'default_thread_model' };
+  return { model: coordinator, modelSetting: 'coordinator_model' };
 }
 
 function createThreadId(

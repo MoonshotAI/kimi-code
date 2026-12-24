@@ -2,6 +2,7 @@ import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiatio
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import type { Event } from '#/_base/event';
 
+import type { ProjectModelFallback } from './projectModels';
 import type {
   PendingProjectMessage,
   ProjectThreadRecord,
@@ -27,6 +28,11 @@ export interface CreateProjectThreadInput {
   readonly includeUncommitted?: boolean;
 }
 
+/** modelFallback is only told here; the stored setting stays as it is. */
+export interface CreatedProjectThread extends ProjectThreadRecord {
+  readonly modelFallback?: ProjectModelFallback;
+}
+
 export interface ConfigureProjectThreadInput {
   readonly title?: string;
   readonly model?: string;
@@ -49,7 +55,7 @@ export interface ISessionThreadsService {
 
   list(): Promise<readonly ProjectThreadRecord[]>;
   get(threadId: string): Promise<ProjectThreadRecord | undefined>;
-  create(input: CreateProjectThreadInput): Promise<ProjectThreadRecord>;
+  create(input: CreateProjectThreadInput): Promise<CreatedProjectThread>;
   configure(threadId: string, patch: ConfigureProjectThreadInput): Promise<ProjectThreadRecord>;
   stop(
     threadId: string,

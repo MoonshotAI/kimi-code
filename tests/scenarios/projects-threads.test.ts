@@ -4,7 +4,7 @@ import { until } from '@moonshot-ai/testkit/fixtures';
 import { batch, call, held, httpError, say, withUsage, type UsageSpec } from '@moonshot-ai/testkit/model';
 import { describe, expect, test as base } from 'vitest';
 
-import { startProject, type ProjectDto, type UsageDto } from './support/projects';
+import { ProjectScenario, startProject, type ProjectDto, type UsageDto } from './support/projects';
 import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
 
 const test = base.extend<ScenarioFixtures>(scenarioFixtures());
@@ -310,5 +310,37 @@ describe('Project threads', () => {
     await expect(scenario.patchThread('nobody', { action: 'stop' })).rejects.toMatchObject({ code: 40425 });
     await expect(kap.rest.delete(`${scenario.sessionPath}/threads/nobody`)).rejects.toMatchObject({ code: 40425 });
     await expect(kap.rest.get('/api/v1/sessions/nowhere/threads')).rejects.toMatchObject({ code: 40401 });
+  });
+
+  test('S-19 a project whose models are gone still opens and works, keeps its settings and says so once', async ({ kap, model }) => {
+    const { id } = await kap.rest.post<ProjectDto>('/api/v1/projects', { name: 'Old models', workspace_path: kap.home.workspace });
+    const projectPath = `/api/v1/projects/${id}`;
+    const stored = { coordinator_model: 'retired-planner', default_thread_model: 'retired-worker' };
+    await kap.rest.patch(projectPath, stored);
+    interface Fallback {
+      readonly model_fallback?: { readonly setting: string; readonly requested: string; readonly used?: string };
+    }
+    const opened = await kap.rest.post<Fallback & { readonly session: { readonly id: string } }>(`${projectPath}/sessions`, { set_as_primary: true });
+    expect(opened.model_fallback).toMatchObject({ setting: 'coordinator_model', requested: 'retired-planner' });
+    const usable = opened.model_fallback!.used!;
+
+    const scenario = new ProjectScenario(kap, await kap.rest.get<ProjectDto>(projectPath), opened.session.id);
+    model.script(call('ThreadCreate', { title: 'Worker', brief: 'Sweep the floor.' }), say('The worker model is gone; I used the default.'));
+    model.lane('main').unscripted({ reply: say('Noted.') });
+    const lane = model.scriptFor('Sweep the floor.', say('Swept.'), say('Swept again.'));
+    await kap.prompt(scenario.sessionId, 'Get the floor swept.');
+    await scenario.waitForThreads({ Worker: 'idle' });
+    await kap.waitIdle(scenario.sessionId);
+    const told = JSON.parse(model.requests('main')[1]!.texts('tool').at(-1)!) as Fallback;
+    expect(told.model_fallback).toMatchObject({ setting: 'default_thread_model', requested: 'retired-worker', used: usable });
+    expect(await scenario.thread('Worker')).not.toHaveProperty('model_fallback');
+
+    await kap.restart();
+    const worker = await scenario.thread('Worker');
+    await scenario.promptThread(worker.id, 'Once more.');
+    await until('the second sweep', () => lane.requests().length === 2);
+    await scenario.waitForThreads({ Worker: 'idle' });
+    await kap.waitIdle(scenario.sessionId);
+    expect(await scenario.detail()).toMatchObject(stored);
   });
 });

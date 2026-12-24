@@ -142,8 +142,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().openProject(name);
   }
 
-  expectThreads(threads: readonly ThreadExpectation[]): Promise<void> {
-    return this.window().expectThreads(threads);
+  expectThreads(threads: readonly ThreadExpectation[], control?: Control<readonly ThreadExpectation[]>): Promise<void> {
+    return this.window().expectThreads(threads, control);
   }
 
   sendInThread(title: string, text: string, reply: string): Promise<void> {
@@ -154,8 +154,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().answerThread(title, option, from);
   }
 
-  expectProjectLine(text: string): Promise<void> {
-    return this.window().expectProjectLine(text);
+  expectProjectLine(text: string, control?: Control<string>): Promise<void> {
+    return this.window().expectProjectLine(text, control);
   }
 
   followProjectLine(text: string, thread: string): Promise<void> {

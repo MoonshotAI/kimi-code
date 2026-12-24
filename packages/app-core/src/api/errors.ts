@@ -159,6 +159,8 @@ export const WORKTREE_NOT_FOUND_CODE = 40423;
 
 export const PROJECT_NOT_FOUND_CODE = 40424;
 
+export const PROJECT_UPLOAD_TOO_LARGE_CODE = 41301;
+
 export const PROJECT_SCRIPT_CHANGED_CODE = 40949;
 
 export const PROJECT_WORKTREE_OWNED_CODE = 40950;
@@ -201,4 +203,11 @@ export function sessionOccupiedHolderDisplayName(error: unknown): string | undef
   const details = error.details as { holder?: { clientDisplayName?: unknown } } | null | undefined;
   const displayName = typeof details === 'object' ? details?.holder?.clientDisplayName : undefined;
   return typeof displayName === 'string' && displayName !== '' ? displayName : undefined;
+}
+
+export function projectUploadLimit(error: unknown): number | undefined {
+  if (!isDaemonApiError(error) || error.code !== PROJECT_UPLOAD_TOO_LARGE_CODE) return undefined;
+  const { details } = error;
+  if (typeof details !== 'object' || details === null || !('limit_bytes' in details)) return undefined;
+  return typeof details.limit_bytes === 'number' ? details.limit_bytes : undefined;
 }

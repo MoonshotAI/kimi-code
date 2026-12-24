@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, ref, type Component } from 'vue';
+import { createApp, h, nextTick, ref, unref, type Component, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { defaultProjectRolesFixture } from '@moonshot-ai/app-client/testing';
 import type { AppModel, AppProjectRole } from '@moonshot-ai/app-core/api';
 import IconColorButton from '../src/projects/IconColorButton.vue';
@@ -122,11 +123,12 @@ const MODELS: AppModel[] = [
   { id: 'plain', provider: 'p', model: 'plain', maxContextSize: 1, capabilities: [] },
 ];
 
-function mountDialog(role?: AppProjectRole) {
+function mountDialog(given?: AppProjectRole | Ref<AppProjectRole>, extra: Record<string, unknown> = {}) {
   const events: unknown[][] = [];
   mount(RoleDialog, () => ({
     open: true,
-    role,
+    ...extra,
+    role: unref(given),
     roles: defaultProjectRolesFixture(),
     models: MODELS,
     onSave: (input: unknown) => events.push(['save', input]),
@@ -173,6 +175,51 @@ describe('role dialog', () => {
     expect(events).toEqual([['delete']]);
   });
 
+  it('sends only what was changed, and closes when nothing was', () => {
+    const role = defaultProjectRolesFixture()[1]!;
+    const { events, button } = mountDialog(role);
+    button('Save').click();
+    expect(events).toEqual([['close']]);
+  });
+
+  it('shows both versions of a field that was also changed elsewhere, and waits for a choice', async () => {
+    const start = defaultProjectRolesFixture()[1]!;
+    const role = ref<AppProjectRole>(start);
+    const remote = vi.fn(async () => {
+      role.value = { ...start, prompt: 'theirs', whenToUse: 'newer' };
+    });
+    const { events, button, field, dialog, type } = mountDialog(role, { refresh: remote });
+    await type('Instructions', 'mine');
+    await type('Name', 'Critic');
+    button('Save').click();
+    await vi.waitFor(() => expect(dialog.querySelector('.conflict-text')?.textContent?.trim()).toBe('theirs'));
+    expect(field<HTMLTextAreaElement>('Instructions').value).toBe('mine');
+    expect(field<HTMLTextAreaElement>('When to use it').value).toBe('newer');
+    expect(button('Save').disabled).toBe(true);
+    expect(events).toEqual([]);
+
+    button('Keep mine').click();
+    await nextTick();
+    expect(dialog.querySelector('.conflict')).toBeNull();
+    button('Save').click();
+    await vi.waitFor(() => expect(events).toEqual([['save', { name: 'Critic', prompt: 'mine' }]]));
+  });
+
+  it('takes the other version when that is chosen', async () => {
+    const start = defaultProjectRolesFixture()[1]!;
+    const role = ref<AppProjectRole>(start);
+    const { events, button, field, type } = mountDialog(role);
+    await type('Instructions', 'mine');
+    await type('Name', 'Critic');
+    role.value = { ...start, prompt: 'theirs' };
+    await nextTick();
+    button('Use this version').click();
+    await nextTick();
+    expect(field<HTMLTextAreaElement>('Instructions').value).toBe('theirs');
+    button('Save').click();
+    await vi.waitFor(() => expect(events).toEqual([['save', { name: 'Critic' }]]));
+  });
+
   it('drops an effort that the chosen model does not have', async () => {
     const role = { ...defaultProjectRolesFixture()[0]!, model: 'kimi-k2.5', thinking: 'high' };
     const { events, button, field } = mountDialog(role);
@@ -196,11 +243,35 @@ describe('role dialog', () => {
     expect(events).toEqual([['close']]);
   });
 
-  it('is not closed by a click beside it once something was typed', async () => {
-    const { events, type } = mountDialog();
+  it('asks before Escape or a click beside it throws away what was typed', async () => {
+    const { events, dialog, type } = mountDialog();
+    const { current, settle } = useConfirmDialog();
     const overlay = document.querySelector<HTMLElement>('.ui-dialog__overlay')!;
+    const beside = () => overlay.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    const escape = () =>
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     await type('Name', 'Designer');
-    overlay.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    expect(events).toEqual([]);
+    for (const leave of [beside, escape]) {
+      await vi.waitFor(() => {
+        leave();
+        expect(current.value?.title).toBe('Discard your changes?');
+      });
+      expect(events).toEqual([]);
+      settle(false);
+      await nextTick();
+      expect(events).toEqual([]);
+    }
+    await vi.waitFor(() => {
+      escape();
+      expect(current.value).not.toBeNull();
+    });
+    settle(true);
+    await vi.waitFor(() => expect(events).toEqual([['close']]));
+  });
+
+  it('closes at once when nothing was typed', () => {
+    const { events } = mountDialog();
+    document.querySelector('.ui-dialog__overlay')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    expect(events).toEqual([['close']]);
   });
 });

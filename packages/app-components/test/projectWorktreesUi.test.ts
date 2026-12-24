@@ -13,6 +13,7 @@ import {
   type FakeProjects,
 } from '@moonshot-ai/app-client/testing';
 import DeleteThreadsDialog from '../src/projects/DeleteThreadsDialog.vue';
+import DeleteThreadsDialogHost from '../src/projects/DeleteThreadsDialogHost.vue';
 import DiskFullCard from '../src/projects/DiskFullCard.vue';
 import FreeSpaceDialog from '../src/projects/FreeSpaceDialog.vue';
 import MergeCard from '../src/projects/MergeCard.vue';
@@ -20,6 +21,7 @@ import ProjectSettings from '../src/projects/ProjectSettings.vue';
 import RemoveWorktreeDialog from '../src/projects/RemoveWorktreeDialog.vue';
 import ScriptEditDialog from '../src/projects/ScriptEditDialog.vue';
 import ScriptReviewDialog from '../src/projects/ScriptReviewDialog.vue';
+import { requestThreadDeletion, threadDeletionRequest } from '../src/projects/threadDeletion';
 import { worktreeStatus } from '../src/projects/settings/worktreeView';
 import WorktreesPanel from '../src/settings/WorktreesPanel.vue';
 import { cleanup, msg, render, screen, settle, textOf } from './helpers/dom';
@@ -515,6 +517,35 @@ describe('deleting threads', () => {
     expect(remove.mock.calls.map((call) => call[1])).toEqual(['queue', 'd1', 'd2', 'd5']);
     expect(clear.mock.calls.map((call) => [call[1].allow, call[1].saveCopies])).toEqual([['files', true], ['unmerged', undefined]]);
     expect(done).toHaveBeenCalledWith(['queue', 'd1', 'd2', 'd5']);
+  });
+
+  it('is what a delete request opens, and answers only after the user decided', async () => {
+    const remove = spy('deleteSessionThread');
+    await mount(DeleteThreadsDialogHost);
+    await projectsStore().loadProjects();
+    await projectsStore().loadSessionThreads(atlas().sessionId);
+    const first = requestThreadDeletion(atlas().sessionId, ['d5']);
+    await settle(16);
+    expect(document.body.textContent).toContain('Delete “Import references from BibTeX”?');
+    expect(all('.files code').map((file) => file.textContent)).toContain('.env');
+    await expect(requestThreadDeletion(atlas().sessionId, ['d1'])).resolves.toBe(false);
+    await press('[data-action="cancel"]');
+    await expect(first).resolves.toBe(false);
+    expect(remove).not.toHaveBeenCalled();
+    const second = requestThreadDeletion(atlas().sessionId, ['d1']);
+    await settle(16);
+    expect(document.body.textContent).toContain('It has commits that aren’t merged. The branch stays.');
+    await press('[data-action="confirm"]');
+    await expect(second).resolves.toBe(true);
+    expect(remove.mock.calls.map((call) => call[1])).toEqual(['d1']);
+    expect(threadDeletionRequest.value).toBeNull();
+  });
+
+  it('deletes nothing when the project of a session is not known', async () => {
+    const remove = spy('deleteSessionThread');
+    await mount(DeleteThreadsDialogHost);
+    await expect(requestThreadDeletion('nowhere', ['x'])).rejects.toThrow('has no project');
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it('keeps the dialog open with the reason when a thread could not be deleted', async () => {
