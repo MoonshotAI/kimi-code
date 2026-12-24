@@ -76,6 +76,8 @@ export * from './useOnboarding';
 export * from './useDocumentBaseTitle';
 export * from './useSessionHost';
 export * from './useSessionProfile';
+export * from './useSessionModes';
+export * from './useSessionPermission';
 export * from './useMainConversation';
 export * from './useOptimisticPrompts';
 export * from './useMainTranscript';

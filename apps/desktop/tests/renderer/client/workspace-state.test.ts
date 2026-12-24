@@ -16,14 +16,14 @@ import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/cl
 import { approvalsStore } from '../../../src/renderer/client/stores/approvals';
 import { authStore } from '../../../src/renderer/client/stores/auth';
 import { modelsStore } from '../../../src/renderer/client/stores/models';
-import { permissionsStore, setPermissionsHooks } from '../../../src/renderer/client/stores/permissions';
+import { permissionsStore } from '../../../src/renderer/client/stores/permissions';
 import { promptStore } from '../../../src/renderer/client/stores/prompt';
 import { connectionStore, setEventConn } from '../../../src/renderer/client/stores/connection';
 import { sessionRuntimeStore } from '../../../src/renderer/client/stores/sessionRuntime';
 import { sessionShellStore } from '../../../src/renderer/client/stores/sessionShell';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { sessionListStore, setSessionListHooks } from '../../../src/renderer/client/stores/sessionList';
-import { modeStore, setModeHooks } from '../../../src/renderer/client/stores/mode';
+import { modeStore } from '../../../src/renderer/client/stores/mode';
 import { goalStore } from '../../../src/renderer/client/stores/goal';
 import { tasksStore } from '../../../src/renderer/client/stores/tasks';
 import { configStore } from '../../../src/renderer/client/stores/config';
@@ -234,8 +234,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   resetClientApi();
   resetKimiClientDeps();
-  setModeHooks(null);
-  setPermissionsHooks(null);
 });
 
 function createSession(): AppSession {
@@ -2671,9 +2669,6 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
     resetClientState();
     modeStore().planModeBySession = { sess_1: true };
     const deps = promptDeps();
-    setModeHooks({
-      persistSessionProfile: (patch, sid) => deps.persistSessionProfile(patch, sid),
-    });
     const ws = createWorkspaceRig(deps);
 
     ws.setPlanMode(false);
@@ -4718,7 +4713,6 @@ describe('useWorkspaceState — tower/swarm mutual exclusion', () => {
       persistSessionProfile: vi.fn().mockReturnValue(profileGate),
       whenSessionProfileSettled: vi.fn(async () => { await profileGate; return true; }),
     };
-    setModeHooks({ persistSessionProfile: deps.persistSessionProfile });
     apiMock.submitPrompt.mockReset();
     apiMock.submitPrompt.mockResolvedValue({ promptId: 'p1', userMessageId: 'm1' });
     resetClientState();

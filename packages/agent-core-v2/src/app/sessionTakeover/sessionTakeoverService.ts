@@ -15,6 +15,7 @@ import type { LoopGate } from '@moonshot-ai/core/loop/contract/hold';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { windowsSystemProgram } from '#/environment/programPath';
 import { Error2, ErrorCodes } from '#/errors';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import {
@@ -141,7 +142,7 @@ function signalProcessGroup(pid: number, signal: 'SIGTERM' | 'SIGKILL'): string 
   if (!Number.isSafeInteger(pid) || pid <= 0) return undefined;
   if (process.platform === 'win32') {
     try {
-      execFileSync('taskkill', ['/T', '/F', '/PID', String(pid)], {
+      execFileSync(windowsSystemProgram('taskkill.exe'), ['/T', '/F', '/PID', String(pid)], {
         stdio: 'ignore',
         timeout: 2_000,
         windowsHide: true,

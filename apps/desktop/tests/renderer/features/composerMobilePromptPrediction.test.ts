@@ -23,6 +23,18 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
   const vue = await import('vue');
   return {
     ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
+    useSessionModes: () => ({
+      planMode: vue.ref(false),
+      planArmed: vue.ref(false),
+      swarmMode: vue.ref(false),
+      towerMode: vue.ref(false),
+      goalMode: vue.ref(false),
+      toggleGoalMode: vi.fn(),
+      togglePlanMode: vi.fn(),
+      toggleSwarmMode: vi.fn(),
+      toggleTowerMode: vi.fn(),
+    }),
+    useSessionPermission: () => ({ setPermission: vi.fn() }),
     useConversationStatus: () => ({ status: vue.ref({}) }),
     useModelProvider: () => ({ models: vue.ref([]), recentModelIds: vue.ref([]) }),
     useActiveSkills: () => ({ skills: vue.ref([]), skillsLoaded: vue.ref(true) }),
@@ -53,19 +65,7 @@ vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
     ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
     configStore: () => vue.reactive({ experimentalFlags: vue.ref({ prompt_prediction: true }) }),
     warningsStore: () => vue.reactive({ pushWarning: vi.fn() }),
-    modeStore: () => vue.reactive({
-      thinking: vue.ref('high'),
-      planMode: vue.ref(false),
-      planArmed: vue.ref(false),
-      swarmMode: vue.ref(false),
-      towerMode: vue.ref(false),
-      goalMode: vue.ref(false),
-      toggleGoalMode: vi.fn(),
-      togglePlanMode: vi.fn(),
-      toggleSwarmMode: vi.fn(),
-      toggleTowerMode: vi.fn(),
-    }),
-    permissionsStore: () => vue.reactive({ setPermission: vi.fn() }),
+    modeStore: () => vue.reactive({ thinking: vue.ref('high') }),
   };
 });
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
