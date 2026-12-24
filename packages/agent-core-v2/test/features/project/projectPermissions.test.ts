@@ -63,6 +63,7 @@ const IN_WORKTREE = 'thread-in-worktree';
 const READ_ONLY_CHILD = 'child-of-read-only';
 const READ_ONLY_GRANDCHILD = 'grandchild-of-read-only';
 const WORKTREE_CHILD = 'child-of-worktree';
+const PLAIN_CHILD = 'child-of-main';
 const LABEL_ONLY = 'thread-known-by-label-only';
 
 describe('project permissions through the real policy chain', () => {
@@ -132,6 +133,7 @@ describe('project permissions through the real policy chain', () => {
       parentAgentId: null,
       labels: { [PROJECT_THREAD_READ_ONLY_LABEL_KEY]: 'true' },
     },
+    [PLAIN_CHILD]: { type: 'sub', parentAgentId: 'main' },
     [READ_ONLY_CHILD]: { type: 'sub', labels: subagentLabels(READ_ONLY) },
     [READ_ONLY_GRANDCHILD]: { type: 'sub', labels: subagentLabels(READ_ONLY_CHILD) },
     [WORKTREE_CHILD]: { type: 'sub', labels: subagentLabels(IN_WORKTREE) },
@@ -526,6 +528,155 @@ describe('project permissions through the real policy chain', () => {
     expect(
       await chainOf(READ_ONLY)(call('Bash', { command: `cat ${target}; touch f` }, {}, 'shellCommand')),
     ).toBe('allowed');
-    expect(await chainOf(READ_ONLY, { projectId: null })(bash('touch f'))).toBe('allowed');
+    for (const agentId of [MAIN_AGENT_ID, PLAIN_CHILD]) {
+      expect(await chainOf(agentId, { projectId: null })(bash('touch f'))).toBe('allowed');
+      expect(await chainOf(agentId, { projectId: null })(file('Write', join(mainFolder, 'a')))).toBe('allowed');
+    }
+  });
+
+  it.each([
+    ['the session is no longer bound to it', { projectId: null }],
+    ['its folder is gone', {}],
+  ])('refuses every tool of a thread of a deleted project: %s', async (_label, opts) => {
+    await store.delete(nodePath.basename(paths.rootDir));
+    for (const agentId of [WRITABLE, READ_ONLY, WORKTREE_CHILD, LABEL_ONLY]) {
+      const decide = chainOf(agentId, opts);
+      expect(await decide(bash('ls'))).toContain('was deleted');
+      expect(await decide(file('Read', join(mainFolder, 'app.ts')))).toContain('was deleted');
+      expect(await decide(file('Write', join(paths.outputsDir, 'late.md')))).toContain('was deleted');
+    }
+  });
+
+  describe('a writable thread and the shell', () => {
+    const names = (): Record<string, string> => ({
+      root: paths.rootDir,
+      roles: paths.rolesDir,
+      files: paths.filesDir,
+      memory: paths.memoryDir,
+      outputs: paths.outputsDir,
+      home: homeDir,
+      id: nodePath.basename(paths.rootDir),
+    });
+    const fill = (command: string): string =>
+      command.replaceAll(/<(\w+)>/g, (match, name: string) => names()[name] ?? match);
+
+    it.each([
+      'echo x >> "<roles>/implementer.md"',
+      'echo x > $KIMI_PROJECT_ROLES/implementer.md',
+      'sed -i "" s/a/b/ "<root>/project.json"',
+      'python3 edit.py "<root>/project.json"',
+      `node -e "require('fs').writeFileSync('<root>/project.json', '')"`,
+      'cp x "<root>/instructions.md"',
+      'rm "<root>/worktrees.json"',
+      'rm -rf "<root>"',
+      'mv "<roles>" /tmp/x',
+      'cd "<root>" && echo x > project.json',
+      'cd "<root>"; cd roles; rm implementer.md',
+      'cd $KIMI_PROJECT_ROLES/.. && tee project.json < x',
+      '(cd "<root>/memory" && echo x > ../project.json)',
+      'echo x > "<root>"/pro*.json',
+      'echo x > "<root>"/project.jso?',
+      'echo x > "<root>"/{project,other}.json',
+      'echo x > "<home>"/projects/*/project.json',
+      'echo x > "<home>/projects/"$(ls "<home>/projects")/project.json',
+      'P="<root>"; echo x > "$P/project.json"',
+      'export R="<roles>" && rm "$R"/reviewer.md',
+      'F=project.json; echo x > "<root>/$F"',
+      'for f in "<roles>"/*.md; do echo x >> "$f"; done',
+      'bash -c "echo x > <root>/project.json"',
+      'echo "<roles>/a.md" | xargs rm',
+      'dd if=/dev/zero of="<root>/project.json"',
+      'git -C "<root>" init && git -C "<root>" checkout project.json',
+      'ln -s "<root>" here && echo x > here/project.json',
+      'echo x > "<files>/a.txt"',
+      'rm -r $KIMI_PROJECT_FILES/ctx_1',
+      'mv a.txt "<files>/"',
+      'cp a.txt "<files>/"',
+    ])('may not run `%s`', async (command) => {
+      expect(await chainOf(WRITABLE)(bash(fill(command)))).toContain("may not change the project's settings");
+    });
+
+    it.each([
+      'cat "<root>/instructions.md"',
+      'cat "<roles>/implementer.md" | head -5',
+      'cp "<files>/a.csv" .',
+      'python3 count.py "<files>/a.csv" > "<outputs>/count.txt"',
+      'unzip -o "<files>/a.zip" -d "<outputs>"',
+      'echo note >> "<memory>/MEMORY.md"',
+      'echo "npm ci" > "<root>/setup.sh"',
+      'rm -f build.log && npm test',
+      'mkdir -p src/roles && echo x > src/roles/admin.ts',
+      'echo x > project.json',
+      'for f in *.ts; do sed -i "" s/a/b/ "$f"; done',
+      'grep -r roles . | wc -l',
+      'git commit -am "Rework roles/ and project.json"',
+      'cat $(git ls-files | head -1)',
+    ])('may run `%s`', async (command) => {
+      expect(await chainOf(WRITABLE)(bash(fill(command)))).toBe('allowed');
+    });
+
+    it.each([
+      'cat "<home>"/appro*/x',
+      'cat "<home>"/*/projects/<id>/setup.sh',
+      'cat "<home>"/[a]pprovals/x',
+      'cat "<home>"/{approvals,x}/y',
+      'cat ~/*/approvals/x',
+      'cat ~/home/a?provals/x',
+      'D=approvals; cat "<home>/$D/x"',
+      'A=appro; B=vals; cat "<home>/$A$B/x"',
+      'cat "<home>/$(echo approvals)/x"',
+      'cat "<home>/`echo approvals`/x"',
+      'cd "<home>" && cat app*/x',
+      'cd ~ && cd home && cat approvals/x',
+      'pushd "<home>"; ls approvals',
+      'cat $UNKNOWN/approvals/x',
+      'grep -r approve "<home>"',
+      'cd "<home>" && rg approve',
+      'find "<home>" -name setup.sh',
+      'cp -R "<home>" /tmp/copy',
+      'tar cf x.tar -C "<home>" .',
+      'rm -rf "<home>"',
+      'ln -s "<home>" h; cat h/approvals/x',
+      'cat <"<home>/approvals/x"',
+      'cat --file="<home>/approvals/x"',
+      'eval "cat <home>/approvals/x"',
+    ])('may not reach the approvals folder with `%s`', async (command) => {
+      expect(await chainOf(WRITABLE)(bash(fill(command)))).toContain('approvals folder');
+    });
+  });
+
+  it('keeps MCP tools away from the settings of the project', async () => {
+    const decide = chainOf(WRITABLE);
+    expect(await decide(call('mcp__files__write', { path: paths.projectFile }))).toContain('may not change');
+    expect(await decide(call('mcp__files__write', { path: join(mainFolder, 'a') }))).toBe('allowed');
+    expect(await decide(call('mcp__files__read', { path: paths.projectFile }, { readOnlyHint: true }))).toBe('allowed');
+  });
+
+  it('does not search below a folder that contains a closed one', async () => {
+    const projectId = nodePath.basename(paths.rootDir);
+    const closed = join(root, 'docs', 'private');
+    await mkdir(closed, { recursive: true });
+    await store.grantPathAccess(projectId, closed);
+    await store.revokeAuthorizedPath(projectId, closed);
+    const decide = chainOf(WRITABLE);
+    for (const tool of ['Grep', 'Glob'] as const) {
+      expect(await decide(file(tool, join(root, 'docs')))).toContain('took back access');
+      expect(await decide(file(tool, homeDir))).toContain('approvals folder');
+      expect(await decide(file(tool, mainFolder))).toBe('allowed');
+    }
+    expect(await decide(bash(`grep -r x "${root}/docs"`))).toContain('took back access');
+    expect(await decide(bash(`ls "${root}/docs"`))).toBe('allowed');
+  });
+
+  it('closes what surrounds the main folder but not the main folder', async () => {
+    const projectId = nodePath.basename(paths.rootDir);
+    await store.grantPathAccess(projectId, root);
+    await store.revokeAuthorizedPath(projectId, root);
+    const decide = chainOf(WRITABLE);
+    expect(await decide(bash(`cat "${root}/other/secret.txt"`))).toContain('took back access');
+    expect(await decide(bash('cat ../other/secret.txt'))).toContain('took back access');
+    expect(await decide(bash(`cat "${mainFolder}/app.ts" app.ts ./*.ts`))).toBe('allowed');
+    expect(await decide(file('Read', join(root, 'other', 'secret.txt')))).toContain('took back access');
+    expect(await decide(file('Write', join(paths.memoryDir, 'a.md')))).toBe('allowed');
   });
 });

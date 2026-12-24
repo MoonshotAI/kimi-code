@@ -233,6 +233,9 @@ export interface ToolExecutorHook<TContext = unknown, TPrepared = unknown> {
     context: Readonly<ToolDecisionContext<any, TContext, TPrepared>>,
   ): ToolCallRejection | void | Promise<ToolCallRejection | void>;
   beforeExecute?(context: Readonly<ToolDecisionContext<any, TContext, TPrepared>>): void | Promise<void>;
+  confirming?(
+    context: Readonly<ToolDecisionContext<any, TContext, TPrepared>>,
+  ): ToolCallRejection | void | Promise<ToolCallRejection | void>;
   afterExecute?(
     context: Readonly<AfterExecuteHookContext<any, TContext, TPrepared>>,
   ): ToolResult | void | Promise<ToolResult | void>;

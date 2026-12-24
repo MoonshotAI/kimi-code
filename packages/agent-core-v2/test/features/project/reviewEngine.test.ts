@@ -149,7 +149,7 @@ test('D3: a thread cannot be made in an ordinary session', async ({ open }) => {
   expect(await threads.list()).toEqual([]);
 });
 
-test.fails('E: a taken back folder that contains the main folder is closed to the shell', async ({ open, model }) => {
+test('E: a taken back folder that contains the main folder is closed to the shell', async ({ open, model }) => {
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });
   const store = engine.get(IProjectStoreService);
@@ -167,7 +167,7 @@ test.fails('E: a taken back folder that contains the main folder is closed to th
   expect(bodies).toEqual([false, false, false]);
 });
 
-test.fails('E2: searching the parent of a taken back folder does not read it', async ({ open, model }) => {
+test('E2: searching the parent of a taken back folder does not read it', async ({ open, model }) => {
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });
   const store = engine.get(IProjectStoreService);
@@ -237,7 +237,7 @@ test.fails('G2: a running thread does not bring the folder of a deleted project 
   expect(await exists(rootDir)).toBe(false);
 });
 
-test.fails('Q: deleting an output never follows a link out of outputs/', async ({ open }) => {
+test('Q: deleting an output never follows a link out of outputs/', async ({ open }) => {
   const engine = await open();
   const store = engine.get(IProjectStoreService);
   const folder = join(engine.home.home, 'mine');
@@ -347,7 +347,7 @@ test('S: stopping the coordinator does not start it again with waiting reports',
   expect(model.lane('main').requests()).toHaveLength(1);
 });
 
-test.fails('P: a thread cannot rewrite roles or the project file with the shell', async ({ open, model }) => {
+test('P: a thread cannot rewrite roles or the project file with the shell', async ({ open, model }) => {
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });
   const paths = engine.get(IProjectStoreService).pathsOf(engine.projectId);
@@ -364,7 +364,7 @@ test.fails('P: a thread cannot rewrite roles or the project file with the shell'
   expect([await readFile(role, 'utf8'), await readFile(paths.projectFile, 'utf8')]).toEqual(before);
 });
 
-test.fails('R: a call that still waits its turn is refused once the thread is read-only', async ({ open, model }) => {
+test('R: a call that still waits its turn is refused once the thread is read-only', async ({ open, model }) => {
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });
   const started = join(engine.home.workspace, 'started');

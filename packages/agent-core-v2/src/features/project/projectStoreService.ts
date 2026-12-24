@@ -11,7 +11,7 @@ import {
   unlink,
   writeFile,
 } from 'node:fs/promises';
-import { basename, isAbsolute, join, normalize, relative, resolve } from 'pathe';
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'pathe';
 
 import { Disposable, type IDisposable, toDisposable } from '#/_base/di/lifecycle';
 import { Emitter, type Event } from '#/_base/event';
@@ -24,7 +24,7 @@ import { watchCandidates, type WatchHandle } from '#human/utils/watch';
 
 import { entryRoot, inferMimeType, listFolder, resolveInEntry, withDiskState } from './projectFolders';
 import { normalizeKimiProjectMeta, patchKimiProjectMeta } from './projectMeta';
-import { isInsideDir, isSameOrInsidePath } from './projectPaths';
+import { canonicalPath, isInsideDir, isSameOrInsidePath } from './projectPaths';
 import {
   defaultRoleFiles,
   diffRole,
@@ -40,6 +40,7 @@ import {
   type AddUploadedProjectFileInput,
   type AddWorkspaceProjectFileInput,
   type CreateProjectInput,
+  type ProjectDeleteParticipant,
   type ResolvedProjectFileContent,
   type UpdateProjectFileInput,
   type UpdateProjectInput,
@@ -104,6 +105,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
   private readonly projectLocks = new Map<string, Promise<unknown>>();
   private readonly watchers = new Map<string, ProjectWatcherState>();
   private readonly threadsReader: ProjectThreadsReader;
+  private readonly deleteParticipants = new Set<ProjectDeleteParticipant>();
 
   constructor(
     @IBootstrapService bootstrap: IBootstrapService,
@@ -236,11 +238,11 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
         maxConcurrentThreads: input.maxConcurrentThreads,
       });
       for (const role of defaultRoleFiles(input.locale)) {
-        await atomicWriteText(join(paths.rolesDir, `${role.id}.md`), role.text);
+        await writeInside(paths.rootDir, join(paths.rolesDir, `${role.id}.md`), role.text);
       }
       await this.writeMeta(paths, checked);
-      await atomicWriteText(paths.instructionsFile, input.instructions ?? '');
-      await ensureFileExists(paths.memoryIndexFile, '');
+      await writeInside(paths.rootDir, paths.instructionsFile, input.instructions ?? '');
+      await ensureFileExists(paths.rootDir, paths.memoryIndexFile, '');
       this.emitChange(projectId, ['created', 'meta']);
       return checked;
     });
@@ -277,6 +279,9 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
 
   async delete(projectId: string): Promise<void> {
     assertValidProjectId(projectId);
+    await this.requireMeta(projectId);
+    const participants = [...this.deleteParticipants];
+    await Promise.all(participants.map(async (participant) => participant.prepare?.(projectId)));
     await this.withProjectLock(projectId, async () => {
       await this.requireMeta(projectId);
       const paths = this.pathsOf(projectId);
@@ -289,8 +294,19 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       }
       await rm(paths.rootDir, { recursive: true, force: true });
       await rm(paths.approvalsDir, { recursive: true, force: true });
-      this.emitChange(projectId, ['deleted']);
     });
+    await Promise.all(participants.map(async (participant) => participant.finish?.(projectId)));
+    this.emitChange(projectId, ['deleted']);
+  }
+
+  registerDeleteParticipant(participant: ProjectDeleteParticipant): IDisposable {
+    this.deleteParticipants.add(participant);
+    return toDisposable(() => this.deleteParticipants.delete(participant));
+  }
+
+  async wasDeleted(projectId: string): Promise<boolean> {
+    if (!PROJECT_ID_PATTERN.test(projectId)) return false;
+    return stat(this.pathsOf(projectId).rootDir).then(() => false, isEnoent);
   }
 
   async readInstructions(projectId: string): Promise<string> {
@@ -304,7 +320,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       await this.requireMeta(projectId);
       const paths = this.pathsOf(projectId);
       await this.ensureProjectLayout(paths);
-      await atomicWriteText(paths.instructionsFile, content);
+      await writeInside(paths.rootDir, paths.instructionsFile, content);
       await this.touchUpdatedAt(projectId, paths);
       this.emitChange(projectId, ['instructions']);
     });
@@ -327,7 +343,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     const paths = this.pathsOf(projectId);
     const fullPath = join(paths.memoryDir, normalized);
     if (normalized === PROJECT_MEMORY_INDEX_FILE) {
-      await ensureFileExists(fullPath, '');
+      await ensureFileExists(paths.rootDir, fullPath, '');
     }
     try {
       const [content, info] = await Promise.all([readFile(fullPath, 'utf8'), stat(fullPath)]);
@@ -353,7 +369,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       const paths = this.pathsOf(projectId);
       await this.ensureProjectLayout(paths);
       const fullPath = join(paths.memoryDir, normalized);
-      await atomicWriteText(fullPath, content);
+      await writeInside(paths.rootDir, fullPath, content);
       const info = await stat(fullPath);
       await this.touchUpdatedAt(projectId, paths);
       this.emitChange(projectId, ['memory']);
@@ -381,6 +397,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       const paths = this.pathsOf(projectId);
       const fullPath = join(paths.memoryDir, normalized);
       try {
+        await assertInside(paths.rootDir, fullPath);
         await unlink(fullPath);
       } catch (error) {
         if (isEnoent(error)) {
@@ -436,7 +453,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
         return { role: before, created: false, changes };
       }
       await this.ensureProjectLayout(paths);
-      await atomicWriteText(fullPath, text);
+      await writeInside(paths.rootDir, fullPath, text);
       const info = await stat(fullPath);
       await this.touchUpdatedAt(projectId, paths);
       this.emitChange(projectId, ['roles']);
@@ -454,7 +471,9 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       await this.requireMeta(projectId);
       const paths = this.pathsOf(projectId);
       const role = requireRole(await this.listRolesUnchecked(paths), roleId);
-      await rm(join(paths.rolesDir, role.file), { force: true });
+      const file = join(paths.rolesDir, role.file);
+      await assertInside(paths.rootDir, file);
+      await rm(file, { force: true });
       await this.touchUpdatedAt(projectId, paths);
       this.emitChange(projectId, ['roles']);
     });
@@ -594,7 +613,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       const paths = this.pathsOf(projectId);
       const id = `ctx_${randomUUID().slice(0, 12)}`;
       const path = join(paths.filesDir, id, name);
-      await atomicWriteBytes(path, input.bytes);
+      await writeInside(paths.rootDir, path, input.bytes);
       const now = Date.now();
       const note = input.note?.trim();
       const entry: ProjectFileEntry = {
@@ -732,6 +751,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
           throw new Error2(ErrorCodes.REQUEST_INVALID, 'Invalid output file path');
         }
         if (!(await pathExists(absPath))) throw fileNotFound(fileId);
+        await assertInside(paths.rootDir, absPath);
         await rm(absPath, { force: true });
         await this.touchUpdatedAt(projectId, paths);
         this.emitChange(projectId, ['outputs']);
@@ -746,11 +766,13 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
         files: meta.files.filter((entry) => entry.id !== fileId),
         updatedAt: Date.now(),
       };
-      await this.writeMeta(paths, updated);
       if (target.kind === 'file' && isInsideDir(target.path, paths.filesDir)) {
         const holder = join(paths.filesDir, target.id);
-        await rm(isInsideDir(target.path, holder) ? holder : target.path, { recursive: true, force: true });
+        const stored = isInsideDir(target.path, holder) ? holder : target.path;
+        await assertInside(paths.rootDir, stored);
+        await rm(stored, { recursive: true, force: true });
       }
+      await this.writeMeta(paths, updated);
       this.emitChange(projectId, ['files', 'meta']);
     });
   }
@@ -936,13 +958,14 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     by: ProjectScriptAuthor | undefined,
   ): Promise<void> {
     await this.withProjectLock(projectId, async () => {
-      const file = join(this.pathsOf(projectId).approvalsDir, SCRIPT_CHANGES_FILE);
+      const { approvalsDir } = this.pathsOf(projectId);
+      const file = join(approvalsDir, SCRIPT_CHANGES_FILE);
       const { [kind]: _previous, ...others } = await readScriptChanges(file);
       const next =
         by === undefined
           ? others
           : { ...others, [kind]: { threadId: by.threadId, title: by.title, at: Date.now() } };
-      await atomicWriteText(file, `${JSON.stringify(next, null, 2)}\n`);
+      await writeInside(join(approvalsDir, '..', '..'), file, `${JSON.stringify(next, null, 2)}\n`);
     });
   }
 
@@ -1114,7 +1137,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
   }
 
   private async writeMeta(paths: ProjectDirectoryPaths, meta: KimiProjectMeta): Promise<void> {
-    await atomicWriteText(paths.projectFile, `${JSON.stringify(meta, null, 2)}\n`);
+    await writeInside(paths.rootDir, paths.projectFile, `${JSON.stringify(meta, null, 2)}\n`);
   }
 
   private async takenRoleIds(paths: ProjectDirectoryPaths): Promise<readonly string[]> {
@@ -1162,7 +1185,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     paths: ProjectDirectoryPaths,
     includeContent: boolean,
   ): Promise<readonly ProjectMemoryEntry[]> {
-    await ensureFileExists(paths.memoryIndexFile, '').catch(() => undefined);
+    await ensureFileExists(paths.rootDir, paths.memoryIndexFile, '').catch(() => undefined);
     let names: string[];
     try {
       names = await readdir(paths.memoryDir);
@@ -1446,10 +1469,9 @@ async function readTextOrEmpty(filePath: string): Promise<string> {
   }
 }
 
-async function ensureFileExists(filePath: string, initialContent: string): Promise<void> {
+async function ensureFileExists(root: string, filePath: string, initialContent: string): Promise<void> {
   if (await pathExists(filePath)) return;
-  await mkdir(join(filePath, '..'), { recursive: true });
-  await atomicWriteText(filePath, initialContent);
+  await writeInside(root, filePath, initialContent);
 }
 
 async function pathExists(targetPath: string): Promise<boolean> {
@@ -1461,16 +1483,19 @@ async function pathExists(targetPath: string): Promise<boolean> {
   }
 }
 
-async function atomicWriteText(targetPath: string, content: string): Promise<void> {
-  await atomicWriteBytes(targetPath, Buffer.from(content, 'utf8'));
+async function assertInside(root: string, path: string): Promise<void> {
+  const [parent, realRoot] = await Promise.all([canonicalPath(dirname(path)), canonicalPath(root)]);
+  if (isSameOrInsidePath(parent, realRoot)) return;
+  throw new Error2(ErrorCodes.FS_PATH_ESCAPES, `"${path}" leads out of the project through a link`);
 }
 
-async function atomicWriteBytes(targetPath: string, bytes: Uint8Array): Promise<void> {
-  const dir = join(targetPath, '..');
+async function writeInside(root: string, path: string, content: string | Uint8Array): Promise<void> {
+  await assertInside(root, path);
+  const dir = dirname(path);
   await mkdir(dir, { recursive: true });
   const tempPath = join(dir, `.tmp-${randomUUID()}`);
-  await writeFile(tempPath, bytes);
-  await rename(tempPath, targetPath);
+  await writeFile(tempPath, content);
+  await rename(tempPath, path);
 }
 
 async function assertExistingWorkspaceDirectory(rawPath: string): Promise<string> {

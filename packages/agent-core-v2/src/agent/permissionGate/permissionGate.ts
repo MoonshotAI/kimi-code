@@ -23,7 +23,10 @@ export interface IAgentPermissionGate {
   readonly _serviceBrand: undefined;
 
   data(): PermissionData;
-  registerAuthorization(rule: ToolAuthorizationRule): IDisposable;
+  registerAuthorization(
+    rule: ToolAuthorizationRule,
+    options?: { readonly repeatBeforeExecution?: boolean },
+  ): IDisposable;
   registerReviewer(reviewer: PermissionGateReviewer): IDisposable;
 }
 

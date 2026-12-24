@@ -4,6 +4,9 @@ import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
 import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
+import type { PermissionMode } from '#/agent/permissionPolicy/types';
+import { IConfigService } from '#/app/config/config';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
@@ -11,9 +14,11 @@ import { sessionMetadataDataKey } from '#/session/sessionMetadata/sessionMetadat
 import { ISessionStateService } from '#/session/state/sessionState';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 
+import { makeOrdinaryAgent } from './ordinarySession';
 import { ISessionProjectService } from './projectSession';
 import { IProjectStoreService } from './projectStore';
 import {
+  FORMER_PROJECT_SESSION_KEY,
   PROJECT_WORKSPACE_EXTRA_DIRS_SOURCE,
   type KimiProjectMeta,
   type ProjectDirectoryPaths,
@@ -39,6 +44,7 @@ export class SessionProjectService extends Disposable implements ISessionProject
   private permissionPin: IDisposable | undefined;
   private permissionConstraint: IDisposable | undefined;
   private coordinatorSetting: CoordinatorSetting | undefined;
+  private becomingOrdinary = false;
 
   constructor(
     @ISessionMetadata private readonly metadata: ISessionMetadata,
@@ -49,6 +55,7 @@ export class SessionProjectService extends Disposable implements ISessionProject
     @ILogService private readonly log: ILogService,
     @ISessionPermissionModeCoordinator
     private readonly permissionCoordinator?: ISessionPermissionModeCoordinator,
+    @IConfigService private readonly config?: IConfigService,
   ) {
     super();
     this._register({
@@ -61,6 +68,7 @@ export class SessionProjectService extends Disposable implements ISessionProject
         if (event.changed.includes('kimiProjectId')) {
           this.sync();
         }
+        if (event.changed.includes('custom')) void this.becomeOrdinarySession();
       }),
     );
     this._register(
@@ -77,9 +85,18 @@ export class SessionProjectService extends Disposable implements ISessionProject
       }),
     );
     this.sync();
-    this.ready = this.metadata.ready.then(() => {
+    this.ready = this.metadata.ready.then(async () => {
       this.sync();
+      await this.leaveDeletedProject();
     });
+    void this.ready.then(() => this.becomeOrdinarySession());
+    if (this.agentLifecycle.onDidCreateScope !== undefined) {
+      this._register(
+        this.agentLifecycle.onDidCreateScope((event) => {
+          if (event.context.agentId === MAIN_AGENT_ID) void this.becomeOrdinarySession();
+        }),
+      );
+    }
   }
 
   get projectId(): string | undefined {
@@ -219,6 +236,45 @@ export class SessionProjectService extends Disposable implements ISessionProject
     if (this.activeProjectId !== projectId || this.activePaths === undefined) return;
     if (meta !== undefined) this.coordinatorSetting ??= coordinatorSettingOf(meta);
     this.applyExtraDirs(projectId, this.activePaths, meta?.authorizedPaths ?? []);
+  }
+
+  private async leaveDeletedProject(): Promise<void> {
+    const projectId = this.boundProjectIdFromState();
+    if (projectId === undefined || !(await this.store.wasDeleted(projectId))) return;
+    await this.metadata.update(
+      {
+        kimiProjectId: undefined,
+        custom: { ...this.customMetadata(), [FORMER_PROJECT_SESSION_KEY]: projectId },
+      },
+      { touchUpdatedAt: false },
+    );
+    this.sync();
+  }
+
+  private async becomeOrdinarySession(): Promise<void> {
+    if (this.becomingOrdinary || this.customMetadata()[FORMER_PROJECT_SESSION_KEY] === undefined) return;
+    const main = this.agentLifecycle.handleOf(MAIN_AGENT_ID);
+    if (main === undefined) return;
+    this.becomingOrdinary = true;
+    try {
+      await makeOrdinaryAgent(
+        main,
+        this.config?.get<PermissionMode>(DEFAULT_PERMISSION_MODE_SECTION) ?? 'manual',
+      );
+      const { [FORMER_PROJECT_SESSION_KEY]: _former, ...custom } = this.customMetadata();
+      await this.metadata.update({ custom }, { touchUpdatedAt: false });
+    } catch (error) {
+      this.log.warn('could not make the chat of a deleted project an ordinary session', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      this.becomingOrdinary = false;
+    }
+  }
+
+  private customMetadata(): Readonly<Record<string, unknown>> {
+    if (!this.states.has(sessionMetadataDataKey)) return {};
+    return this.states.get(sessionMetadataDataKey)?.custom ?? {};
   }
 
   private async followCoordinatorModel(projectId: string): Promise<void> {

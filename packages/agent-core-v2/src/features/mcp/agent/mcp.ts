@@ -11,6 +11,7 @@ export interface McpResolvedServer {
   readonly rawTools: readonly MCPToolDefinition[];
   readonly enabledNames: ReadonlySet<string>;
   readonly deferred: boolean;
+  readonly source?: string;
 }
 
 export interface IAgentMcpService {
