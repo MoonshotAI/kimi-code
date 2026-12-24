@@ -40,7 +40,6 @@ import { ElementSelectionModel, PageSelection } from "./dom/selection.ts";
 import { handleKeySymbol, handlePasteSymbol, TextControl } from "./dom/text-control.ts";
 import { decodePastedControlKeys, describeKeyEvent, isKeyRelease, matchesKey } from "./keys.ts";
 import {
-	getScrollbarGeometry,
 	getScrollbarPaint,
 	type LayoutBox,
 	type LayoutFrame,
@@ -147,16 +146,9 @@ interface DrawnScrollbar extends ScrollbarPaint {
 }
 
 /** What a frame drew over the elements of the document that takes the pointer there in their place. */
-interface DraggableScrollbar {
-	readonly column: number;
-	readonly firstRow: number;
-	readonly endRow: number;
-}
-
 interface DrawnCovers {
 	readonly indicator: ScreenPatch | undefined;
 	readonly scrollbars: readonly DrawnScrollbar[];
-	readonly draggableScrollbars: readonly DraggableScrollbar[];
 }
 
 class FrameCache<T> {
@@ -221,7 +213,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	private readonly scrollbarGlyphs = new FrameCache(parseScrollbarGlyph);
 	private images: readonly ImagePlacement[] = [];
 	private contentOffset = 0;
-	private covers: DrawnCovers = { indicator: undefined, scrollbars: [], draggableScrollbars: [] };
+	private covers: DrawnCovers = { indicator: undefined, scrollbars: [] };
 	/** Counts the layouts that read the content anew, rather than the output of the frame before. */
 	private contentLayouts = 0;
 	private searchBox: SearchBoxElement | undefined;
@@ -237,7 +229,6 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	private readonly pointer: DocumentPointer;
 	private emittedCursor: ConcreteCursor | undefined = undefined;
 	private cursorTouched = false;
-	private legacyScrollbarDrag = false;
 	protected override readonly textSelection: PageSelection;
 
 	constructor(terminal: Terminal, options: TuiDomScreenOptions = {}) {
@@ -566,19 +557,6 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			},
 			hostBusy,
 		);
-		const releasingPrimary = event.type === "release" && (event.button === "left" || event.button === "none");
-		if (
-			event.type === "press" &&
-			event.button === "left" &&
-			route === "host" &&
-			(scrollbarAt(this.covers.scrollbars, event.screenY + this.contentOffset, event.screenX) !== undefined ||
-				scrollbarAt(this.covers.draggableScrollbars, event.screenY + this.contentOffset, event.screenX) !==
-					undefined)
-		) {
-			this.legacyScrollbarDrag = true;
-		} else if (releasingPrimary) {
-			this.legacyScrollbarDrag = false;
-		}
 		if (
 			route === "document" &&
 			event.type === "press" &&
@@ -590,7 +568,6 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		) {
 			this.pasteOnRightClick();
 		}
-		this.syncPointerCursor(releasingPrimary, event.type === "drag");
 		return route;
 	}
 
@@ -606,13 +583,14 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	override [scrollSidewaysSymbol](event: TuiMouseEvent, deltaX: number, hostBusy: boolean): PointerRoute {
 		const { screenX: x, screenY, button, shift, alt, ctrl } = event;
 		const y = screenY + this.contentOffset;
-		const route = this.pointer.handle({ type: "wheel", x, y, button, shift, alt, ctrl, wheelDeltaX: deltaX }, hostBusy);
+		return this.pointer.handle({ type: "wheel", x, y, button, shift, alt, ctrl, wheelDeltaX: deltaX }, hostBusy);
+	}
+
+	protected override afterPointerEvent(): void {
 		this.syncPointerCursor();
-		return route;
 	}
 
 	protected override pointerLeftTerminal(): void {
-		this.legacyScrollbarDrag = false;
 		this.pointer.leave();
 		if (this.emittedCursor !== undefined) {
 			this.terminal.write(RESET_POINTER_CURSOR);
@@ -634,12 +612,11 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		return bar && (this.bridge.elementOf(bar.view) ?? root);
 	}
 
-	private syncPointerCursor(releasing = false, draggingEvent = false): void {
+	private syncPointerCursor(): void {
 		if (this.stopped || isMultiplexedTerminal()) return;
 		const next = this.pointer.cursor({
-			draggingSelection:
-				!releasing && (this.textSelection.draggingSelection || (draggingEvent && this.textSelection.selecting)),
-			draggingScrollbar: !releasing && this.legacyScrollbarDrag,
+			draggingSelection: this.textSelection.draggingSelection,
+			draggingScrollbar: this.draggingScrollbar,
 			onLegacyIndicator: (x, y) =>
 				this.covers.indicator !== undefined && patchCovers(this.covers.indicator, x, y),
 			onLegacyScrollbar: (x, y) => scrollbarAt(this.covers.scrollbars, y, x) !== undefined,
@@ -695,7 +672,6 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.focusedBox = undefined;
 		this.inDomPaste = false;
 		this.domPasteBuffer = "";
-		this.legacyScrollbarDrag = false;
 		if (this.cursorTouched) {
 			this.terminal.write(EXIT_RESET_POINTER_CURSOR);
 			this.emittedCursor = undefined;
@@ -822,9 +798,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		if (fullRedraw) this.fullRedrawCount += 1;
 		if (width !== this.presentedWidth) this.contentRows = new FrameCache((line) => parseAnsiLine(line, width));
 		const buffer = this.nextBuffer(width, height);
-		const scrollbars: DrawnScrollbar[] = [];
-		const draggableScrollbars: DraggableScrollbar[] = [];
-		collectScrollbars(frame.layout.root, height, scrollbars, draggableScrollbars);
+		const scrollbars = collectScrollbars(frame.layout.root, height, []);
 		const contentImages: ImagePlacement[] = [];
 
 		for (let row = 0; row < height; row++) {
@@ -908,11 +882,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.images = images;
 		this.contentOffset = contentOffset;
 		const indicator = frame.scrollToEndIndicator;
-		this.covers = {
-			indicator: indicator && { ...indicator, row: contentOffset + indicator.row },
-			scrollbars,
-			draggableScrollbars,
-		};
+		this.covers = { indicator: indicator && { ...indicator, row: contentOffset + indicator.row }, scrollbars };
 		this.contentRows.endFrame();
 		this.patchLines.endFrame();
 		this.scrollbarGlyphs.endFrame();
@@ -1088,35 +1058,19 @@ function unstyleCutGrapheme(buffer: CellBuffer, cells: ParsedLine, row: number):
 	}
 }
 
-function collectScrollbars(
-	box: LayoutBox,
-	height: number,
-	paints: DrawnScrollbar[],
-	draggable: DraggableScrollbar[],
-): void {
-	for (const child of box.children) collectScrollbars(child, height, paints, draggable);
+function collectScrollbars(box: LayoutBox, height: number, paints: DrawnScrollbar[]): DrawnScrollbar[] {
+	for (const child of box.children) collectScrollbars(child, height, paints);
 	const view = box.scrollView;
 	const paint = view ? getScrollbarPaint(box, height) : undefined;
 	if (view && paint && paint.firstRow < paint.endRow) paints.push({ ...paint, view });
-	const geometry = getScrollbarGeometry(box, true);
-	if (geometry && geometry.trackHeight > 0) {
-		draggable.push({
-			column: geometry.column,
-			firstRow: geometry.trackTop,
-			endRow: geometry.trackTop + geometry.trackHeight,
-		});
-	}
+	return paints;
 }
 
 function patchCovers(patch: ScreenPatch, x: number, row: number): boolean {
 	return row >= patch.row && row < patch.row + patch.lines.length && x >= patch.col && x < patch.col + patch.width;
 }
 
-function scrollbarAt<T extends { readonly column: number; readonly firstRow: number; readonly endRow: number }>(
-	scrollbars: readonly T[],
-	row: number,
-	column: number,
-): T | undefined {
+function scrollbarAt<T extends ScrollbarPaint>(scrollbars: readonly T[], row: number, column: number): T | undefined {
 	return scrollbars.find((paint) => paint.column === column && row >= paint.firstRow && row < paint.endRow);
 }
 

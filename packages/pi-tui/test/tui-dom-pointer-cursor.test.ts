@@ -508,6 +508,65 @@ describe("TuiDomScreen OSC 22 pointer cursor", () => {
 		assert.deepStrictEqual(harness.oscSince(mark), [osc("text")]);
 	});
 
+	it("shows text while a drag from a legacy scrollbar that search keeps from dragging selects text", async (t) => {
+		const lines = Array.from({ length: 40 }, (_, index) => `alpha row ${index}`);
+		const legacy = new LegacyScrollView(new StaticLines(lines), { primary: true, scrollbar: "always" });
+		const harness = setup(t, 40, 12);
+		harness.tui.host.setLayoutRoot(legacy);
+		await harness.start();
+		harness.send("\x06");
+		await harness.tui.flush();
+		await harness.draw();
+
+		const barX = harness.tui.terminal.columns - 1;
+		const barY = harness.tui
+			.screen()
+			.findIndex(
+				(_, row) => harness.tui.cell(barX, row).chars === "│" && hitTest(harness.tui.document, barX, row)?.layer === undefined,
+			);
+		assert.ok(barY >= 0, `scrollbar track outside the search box:\n${harness.tui.screen().join("\n")}`);
+		const scrollTop = legacy.scrollTop;
+
+		await harness.move(barX, barY);
+		const mark = harness.mark();
+		harness.send(pressSeq(barX, barY), dragSeq(2, barY + 1));
+		await harness.draw();
+		assert.strictEqual(legacy.scrollTop, scrollTop);
+		assert.ok(harness.tui.host.hasActiveSelection());
+		assert.deepStrictEqual(harness.oscSince(mark), [osc("text")]);
+	});
+
+	it("keeps text for a drag from the column of a hidden auto legacy scrollbar, and the arrow once the bar shows", async (t) => {
+		const lines = Array.from({ length: 40 }, (_, index) => `row ${index} `.padEnd(40, "x"));
+		const legacy = new LegacyScrollView(new StaticLines(lines), { primary: true, scrollbar: "hidden" });
+		const harness = setup(t, 40, 12);
+		harness.tui.host.setLayoutRoot(legacy);
+		await harness.start();
+		const barX = harness.tui.terminal.columns - 1;
+		await harness.move(barX, 1);
+		legacy.setScrollbar("auto");
+		await harness.draw();
+		assert.strictEqual(legacy.isScrollbarVisible, false);
+		assert.deepStrictEqual(harness.oscSince(0), [osc("text")]);
+
+		let mark = harness.mark();
+		harness.send(pressSeq(barX, 1), dragSeq(4, 3));
+		await harness.draw();
+		assert.ok(harness.tui.host.hasActiveSelection());
+		assert.deepStrictEqual(harness.oscSince(mark), []);
+		harness.send(releaseSeq(4, 3));
+
+		await harness.move(barX, 1);
+		assert.strictEqual(legacy.isScrollbarVisible, true);
+		assert.deepStrictEqual(harness.oscSince(mark), [osc("default")]);
+		const scrollTop = legacy.scrollTop;
+		mark = harness.mark();
+		harness.send(pressSeq(barX, 1), dragSeq(4, 3));
+		await harness.draw();
+		assert.notStrictEqual(legacy.scrollTop, scrollTop);
+		assert.deepStrictEqual(harness.oscSince(mark), []);
+	});
+
 	it("resolves legacy links and text through AnsiComponentElement", async (t) => {
 		const harness = setup(t, 40, 10);
 		const linkLine = `\x1b]8;;https://example.com\x1b\\visit\x1b]8;;\x1b\\ plain`;

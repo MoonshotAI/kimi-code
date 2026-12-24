@@ -1041,10 +1041,6 @@ export class PageSelection extends TextSelection<ElementPoint> implements Select
 		this.elementModel = model;
 	}
 
-	get selecting(): boolean {
-		return this.pressing && this.anchorStarted;
-	}
-
 	get draggingSelection(): boolean {
 		return this.pressing && this.anchorStarted && this.dragActive;
 	}
