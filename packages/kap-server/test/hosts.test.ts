@@ -192,7 +192,7 @@ describe('ssh bootstrap', () => {
     expect(remoteBinCommand(undefined)).toBe(`"$HOME"/'.kimi-code/bin/kimi'`);
     expect(remoteBinCommand('kimi')).toBe('kimi');
     expect(remoteBinCommand('/opt/my kimi')).toBe(`'/opt/my kimi'`);
-    expect(remoteKimiCommand('kimi', 'server ensure-daemon')).toBe('kimi --version; kimi server ensure-daemon');
+    expect(remoteKimiCommand('kimi', 'server ensure-daemon')).toBe('kimi server ensure-daemon');
   });
 
   it('finds the marker line among shell startup noise', () => {
@@ -241,16 +241,64 @@ describe('ssh bootstrap', () => {
 
   it('reports an older kimi without the probe as outdated with its version', () =>
     withFakeSsh(`
-console.log('motd line');
-console.log('0.40.0');
-console.error("error: unknown option '--probe'");
-process.exitCode = 1;
+const commands = process.argv[process.argv.length - 1].split('; ');
+for (const cmd of commands) {
+  if (cmd.endsWith('--version')) console.log('0.40.0');
+  else console.error("error: unknown option '--probe'");
+}
+if (process.exitCode === undefined) process.exitCode = 1;
 `, async (ssh) => {
       const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
       const error = await bridge.probe().catch((error: unknown) => error);
       expect(error).toBeInstanceOf(HostConnectError);
       expect((error as HostConnectError).failure).toBe('executor_outdated');
       expect((error as HostConnectError).remoteVersion).toBe('0.40.0');
+    }),
+  );
+
+  it('runs ensure-daemon and probe without a separate --version command', () =>
+    withFakeSsh(
+      (dir) => `
+import { appendFileSync } from 'node:fs';
+appendFileSync(${JSON.stringify(join(dir, 'cmds'))}, process.argv[process.argv.length - 1] + '\\n');
+process.stdout.write('__KIMI_ENSURE_DAEMON__' + JSON.stringify({ protocol: ${String(HOST_PROTOCOL_VERSION)}, api_level: ${String(HOST_API_LEVEL)}, version: '1.2.3' }) + '\\n');
+if (!process.argv.some((arg) => arg.includes('--probe'))) process.stdin.resume();
+`,
+      async (ssh, dir) => {
+        const bridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi-test' }, { sshProgram: ssh });
+        try {
+          await bridge.probe();
+          await bridge.connect();
+          const cmds = readFileSync(join(dir, 'cmds'), 'utf8').trim().split('\n');
+          expect(cmds).toEqual(['kimi-test server ensure-daemon --probe', 'kimi-test server ensure-daemon']);
+        } finally {
+          bridge.dispose();
+        }
+      },
+    ),
+  );
+
+  it('passes multiplexing options to ssh probes on POSIX hosts and omits them on Windows', () =>
+    withFakeSsh('process.exitCode = 1;', async (ssh) => {
+      const posixBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, platform: 'darwin' });
+      try {
+        await posixBridge.probe().catch(() => {});
+      } finally {
+        posixBridge.dispose();
+      }
+      const posixArgs = fakeSshChildren.get(ssh)!.at(-1)!.child.spawnargs.slice(2);
+      expect(posixArgs).toContain('ControlMaster=auto');
+      expect(posixArgs).toContain('ControlPersist=60');
+      expect(posixArgs.some((arg) => arg.startsWith(`ControlPath=${join(tmpdir(), 'kimi-ssh-mux-')}`) && arg.endsWith('/cm-%C'))).toBe(true);
+
+      const winBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, platform: 'win32' });
+      try {
+        await winBridge.probe().catch(() => {});
+      } finally {
+        winBridge.dispose();
+      }
+      const winArgs = fakeSshChildren.get(ssh)!.at(-1)!.child.spawnargs.slice(2);
+      expect(winArgs.some((arg) => arg.includes('ControlMaster') || arg.includes('ControlPath'))).toBe(false);
     }),
   );
 
