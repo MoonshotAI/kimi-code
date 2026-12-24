@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSession, KimiWebApi, ReadRequestOptions, SessionGroupsPage } from '../../../src/renderer/core/api';
-import { sessionUrl, STORAGE_KEYS, UI_PREFERENCE_KEYS, uiPreferences } from '../../../src/renderer/core/lib';
+import { loadPinnedSessions, savePinnedSessions, sessionUrl, STORAGE_KEYS, UI_PREFERENCE_KEYS, uiPreferences } from '../../../src/renderer/core/lib';
 import { createWorkspaceBoot, type WorkspaceBootDeps, type UseWorkspaceBoot } from '../../../src/renderer/client/client/boot';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
@@ -125,7 +125,9 @@ function setup() {
     sessionsStore().upsertSessionSorted(fresh);
     return 'ok' as const;
   });
-  const backfillPinnedSession = vi.fn(async () => 'ok' as 'ok' | 'stale' | 'error');
+  const backfillPinnedSession = vi.fn<
+    (id: string, options?: ReadRequestOptions) => Promise<'ok' | 'stale' | 'error'>
+  >(async () => 'ok');
   const deps = {
     modelProvider: { loadModels: vi.fn(async () => {}), loadProviders: vi.fn(async () => {}) },
     bindSessionRoute: vi.fn(),
@@ -473,6 +475,41 @@ describe('workspace boot cancellation', () => {
 
       expect(deps.sessionSelection.backfillPinnedSession).toHaveBeenCalledOnce();
       expect(deps.sessionSelection.backfillPinnedSession).toHaveBeenCalledWith('older', { background: true, signal: expect.any(AbortSignal) });
+    } finally {
+      uiPreferences.fallBackToLocal();
+    }
+  });
+
+  it('backfills each stale pinned session at most once while cascading unpins update preferences', async () => {
+    const staleIds = Array.from({ length: 205 }, (_, i) => `stale-${i}`);
+    const resolvers = new Map<string, (outcome: 'ok' | 'stale' | 'error') => void>();
+    const { boot, deps } = setup();
+    deps.unpinSessions.mockImplementation((ids: string[]) => {
+      const removed = new Set(ids);
+      savePinnedSessions(loadPinnedSessions().filter((id) => !removed.has(id)));
+    });
+    deps.sessionSelection.backfillPinnedSession.mockImplementation(
+      (id: string) =>
+        new Promise<'ok' | 'stale' | 'error'>((resolve) => {
+          resolvers.set(id, resolve);
+        }),
+    );
+
+    uiPreferences.bind('http://127.0.0.1:58627');
+    try {
+      uiPreferences.applySnapshot({
+        revision: 1,
+        values: { [UI_PREFERENCE_KEYS.sidebarPinnedSessions]: staleIds },
+      });
+      await boot.load();
+
+      expect(deps.sessionSelection.backfillPinnedSession).toHaveBeenCalledTimes(205);
+      for (const id of staleIds) {
+        resolvers.get(id)?.('stale');
+        await Promise.resolve();
+      }
+      await vi.waitFor(() => expect(loadPinnedSessions()).toEqual([]));
+      expect(deps.sessionSelection.backfillPinnedSession).toHaveBeenCalledTimes(205);
     } finally {
       uiPreferences.fallBackToLocal();
     }
