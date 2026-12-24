@@ -52,6 +52,8 @@ html[data-color-scheme="dark"] {
      toast) stay at --color-surface-raised: their elevation is carried by
      shadow + hairline, not by a lighter fill. */
   --color-surface-overlay: #ffffff;
+  /* A quieter field, for large fields and fields on the page's own cards. */
+  --color-surface-field-soft: #ffffff;
   --color-surface-sunken: #f5f5f5;
   /* Inline-code chip fill — fills.f1; dark needs a translucent lift because
      sunken == --color-bg there (the chip vanishes). */
@@ -774,6 +776,7 @@ html[data-color-scheme="dark"] {
   --color-surface: #1f1f1f;            /* background.secondary */
   --color-surface-raised: #292929;     /* background.tertiary */
   --color-surface-overlay: rgba(255, 255, 255, 0.1);  /* fills.f2 — field fill on raised cards */
+  --color-surface-field-soft: rgba(255, 255, 255, 0.05);
   --color-surface-sunken: #121212;
   --color-inline-code-bg: rgba(255, 255, 255, 0.1);   /* fills.f2 */
   --color-well: #1f1f1f;
@@ -902,6 +905,7 @@ html[data-color-scheme="dark"] {
     --color-surface: #1f1f1f;
     --color-surface-raised: #292929;
     --color-surface-overlay: rgba(255, 255, 255, 0.1);
+    --color-surface-field-soft: rgba(255, 255, 255, 0.05);
     --color-surface-sunken: #121212;
     --color-inline-code-bg: rgba(255, 255, 255, 0.1);
     --color-well: #1f1f1f;

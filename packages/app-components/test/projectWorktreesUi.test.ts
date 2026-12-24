@@ -413,6 +413,7 @@ describe('merging', () => {
     await press('.ready');
     expect(document.body.textContent).toContain('Allow 60 searches a minute per user');
     expect(document.body.textContent).toContain('Conflicts in 2 files');
+    expect(textOf(one('[data-thread="d2"]'))).toContain('reader/theme.css and reader/toolbar.tsx also changed in main.');
     await press('[data-thread="d3"] input');
     expect(textOf(one('[data-action="merge"]'))).toBe('Merge 3');
     await press('[data-action="merge"]');
