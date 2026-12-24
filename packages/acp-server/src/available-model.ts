@@ -29,8 +29,18 @@ function isMissingCredential(error: unknown): boolean {
   return code === 'auth.token_missing' || name === 'AuthCredentialEnvMissingError';
 }
 
-export function unavailableModelMessage(model: string): string {
-  return model === ''
-    ? 'No default model is available. Choose a model to continue.'
-    : `Model "${model}" is no longer available. Choose another model to continue.`;
+export interface UnavailableModel {
+  readonly id: string;
+  readonly alternatives: boolean;
+}
+
+export function unavailableModelMessage({ id, alternatives }: UnavailableModel): string {
+  if (id === '') {
+    return alternatives
+      ? 'No default model is available. Choose a model to continue.'
+      : 'No models are available. Sign in or add a provider to continue.';
+  }
+  return alternatives
+    ? `Model "${id}" is no longer available. Choose another model to continue.`
+    : `Model "${id}" is no longer available, and there are no other models. Sign in or add a provider to continue.`;
 }

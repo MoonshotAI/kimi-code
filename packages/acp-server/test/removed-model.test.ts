@@ -20,6 +20,7 @@ interface Picker {
 
 const REMOVED = 'acme/removed';
 const REMAINING = 'acme/remaining';
+const EXTERNAL_CHANGE = { timeout: 4_000 };
 const UNAVAILABLE = `Model "${REMOVED}" is no longer available. Choose another model to continue.`;
 const NO_DEFAULT = 'No default model is available. Choose a model to continue.';
 
@@ -244,7 +245,7 @@ describe('when a provider registry removes a model without naming a replacement'
     expect(picker(loaded)).toEqual(removedPicker);
     await vi.waitFor(() => {
       expect(warnings(acp)).toBe(1);
-    });
+    }, EXTERNAL_CHANGE);
     await expect(say(acp, sessionId)).rejects.toThrow('is no longer available');
     expect(askedModels()).toEqual(['removed']);
   });
@@ -261,7 +262,7 @@ describe('when a provider registry removes a model without naming a replacement'
     await writeConfig({});
     await vi.waitFor(() => {
       expect(JSON.stringify(acp.sessionUpdates().slice(updates))).toContain('config_option_update');
-    });
+    }, EXTERNAL_CHANGE);
     expect(warnings(acp)).toBe(1);
     llm.script(answer('hello'));
     await expect(say(acp, sessionId)).resolves.toMatchObject({ stopReason: 'end_turn' });
@@ -302,6 +303,59 @@ describe('when a provider registry removes a model without naming a replacement'
     await answered;
 
     expect(warnings(acp)).toBe(0);
+  });
+
+  it('offers models that are added after the removal', async () => {
+    const acp = await boot();
+    const { sessionId } = await open(acp);
+    await acp.waitForSessionUpdate('available_commands_update');
+    await writeConfig({ defaultModel: undefined, models: {} });
+    expect(await warning(acp)).toBe(
+      `Warning: Model "${REMOVED}" is no longer available, and there are no other models. Sign in or add a provider to continue.`,
+    );
+
+    await writeConfig({ defaultModel: undefined, models: { [REMAINING]: model('acme', 'remaining') } });
+
+    await vi.waitFor(() => {
+      const pushed = acp.sessionUpdates().at(-1)?.params as { update: SessionAnswer };
+      expect(picker(pushed.update)).toEqual(removedPicker);
+    }, EXTERNAL_CHANGE);
+    expect(warnings(acp)).toBe(1);
+    await expect(say(acp, sessionId)).rejects.toThrow('Choose another model to continue.');
+  });
+
+  it('explains why /compact cannot run', async () => {
+    const acp = await boot();
+    const { sessionId } = await open(acp);
+    llm.script(answer('hello'));
+    await say(acp, sessionId);
+    await removeModel(acp);
+    await acp.waitForSessionUpdate('config_option_update');
+
+    await acp.send('session/prompt', { sessionId, prompt: [{ type: 'text', text: '/compact' }] });
+
+    expect(JSON.stringify(acp.sessionUpdates())).toContain('Compaction failed: Model');
+    expect(JSON.stringify(acp.sessionUpdates())).not.toContain('is not configured');
+  });
+
+  it('warns once when a session is loaded again while it is answering', async () => {
+    const acp = await boot();
+    const { sessionId } = await open(acp);
+    await acp.waitForSessionUpdate('available_commands_update');
+    llm.script(held('answer', answer('hello')));
+    const answered = say(acp, sessionId);
+    await llm.hold('answer').reached();
+    await removeModel(acp);
+    await pushedPicker(acp);
+
+    await acp.send('session/load', { sessionId, cwd: homeDir, mcpServers: [] });
+    await answered;
+    await vi.waitFor(() => {
+      expect(warnings(acp)).toBeGreaterThan(0);
+    }, EXTERNAL_CHANGE);
+    await acp.send('session/list');
+
+    expect(warnings(acp)).toBe(1);
   });
 
   it('rejects picking the unavailable model again', async () => {
