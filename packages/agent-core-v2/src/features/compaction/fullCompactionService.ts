@@ -1,18 +1,28 @@
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from "#/_base/di/service";
 import { defineState } from '#/state/state';
-import { estimateMessagesTokens, estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
+import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import {
+  assistantUsageOf,
+  assistantUsageTotal,
   buildCompactionSummaryText,
   buildContextCompactionShape,
-  carryPrefixToolDeclarations,
-  collectCompactableUserMessages,
+  COMPACTION_TOOL_RESULT_STUB,
   compactionProtectedTailStart,
+  DEFAULT_MAX_PRESERVED_TAIL_STEPS,
+  findLatestAssistantUsageIndex,
+  findLatestCommittedAssistantIndex,
   isRealUserInput,
+  MAX_PRESERVED_TAIL_BUDGET_RATIO,
+  MAX_PRESERVED_TAIL_STEP_TOKENS,
+  MAX_PRESERVED_TAIL_SUMMARY_RESERVE_RATIO,
+  MAX_PRESERVED_TAIL_SUMMARY_RESERVE_TOKENS,
+  planCompactionCut,
   POST_COMPACT_PRESERVED_TAIL_NOTE,
+  type CompactionCut,
+  type PlanCompactionCutOptions,
 } from '#/agent/contextMemory/compactionHandoff';
-import { isDynamicToolSchemaMessage } from '#/features/toolSelect/dynamicTools';
 import { ContextApplyCompaction } from '#/agent/contextMemory/contextEvents';
 import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -45,8 +55,11 @@ import {
   isLlmErrorMessage,
   isRetryableGenerateError,
 } from '#/features/providerCatalog/catalog/errors';
-import { createToolMessage, createUserMessage, type Message, type ToolMessage } from '@moonshot-ai/core/llm/message';
-import { grandTotal, inputTotal, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import {
+  createUserMessage,
+  type Message,
+} from '@moonshot-ai/core/llm/message';
+import { inputTotal, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { IEventBus } from '#/app/event/eventBus';
 import type { CompactionFailedEvent, CompactionFinishedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -542,14 +555,17 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     });
   }
 
-  private postCompactionOverheadTokens(): number {
+  private postCompactionBudget(): number | undefined {
     const preview = this.loopService.previewRequestContent();
     const previewOverhead = this.tokenCounting.requestSize({
       systemPrompt: preview.systemPrompt,
       tools: preview.tools.filter((tool) => tool.deferred !== true),
       messages: [],
     });
-    return Math.max(this.requestTokens([]), previewOverhead);
+    const budget = this.strategy.postCompactionMessageBudget(
+      Math.max(this.requestTokens([]), previewOverhead),
+    );
+    return Number.isFinite(budget) ? budget : undefined;
   }
 
   private shouldRecoverFromContextOverflow(
@@ -958,7 +974,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
   private estimateHistoryMessage(message: Message, keepThinking = this.shouldKeepUnsignedThinking()): number {
     return keepThinking
-      ? estimateMessageTokens(message, { keepThinking: true })
+      ? this.tokenCounting.estimateMessage(message, { keepThinking: true })
       : this.tokenCounting.estimateMessage(message);
   }
 
@@ -967,7 +983,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     keepThinking = this.shouldKeepUnsignedThinking(),
   ): number {
     return keepThinking
-      ? estimateMessagesTokens(messages, { keepThinking: true })
+      ? this.tokenCounting.estimateMessages(messages, { keepThinking: true })
       : this.tokenCounting.estimateMessages(messages);
   }
 
@@ -985,10 +1001,10 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     maxPreservedSteps: number,
     keepThinking: boolean,
   ): CompactionCut {
-    const budget = this.strategy.postCompactionMessageBudget(this.postCompactionOverheadTokens());
     return planCompactionCut(history, {
       maxPreservedSteps,
-      postCompactionBudget: Number.isFinite(budget) ? budget : undefined,
+      postCompactionBudget: this.postCompactionBudget(),
+      strategy: this.strategy.retentionStrategy,
       estimateMessage: (message) => this.estimateHistoryMessage(message, keepThinking),
       hasDanglingToolCalls: this.loopService.loop.state.danglingToolCallIds.size > 0,
     });
@@ -1047,10 +1063,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       const instruction = renderCompactionInstruction({ customInstruction: data.instruction });
 
       const maxAttempts = resolvedModel.compactionMaxAttempts ?? MAX_COMPACTION_RETRY_ATTEMPTS;
-      let historyForModel: readonly ContextMessage[] = cut.summaryPrefix;
-      let droppedCount = 0;
-      let shrinkCount = 0;
-      let attemptsUsed = 1;
       const instructionMessage = createUserMessage(instruction);
       const instructionTokens = this.estimateHistoryMessage(instructionMessage, keepThinking);
       const tokenProfile = buildHistoryTokenProfile(
@@ -1058,6 +1070,16 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         this.requestTokens([]),
         (message) => this.estimateHistoryMessage(message, keepThinking),
       );
+      const estimateForRetention = {
+        text: (text: string) => this.tokenCounting.estimateText(text),
+        message: (message: ContextMessage) => this.estimateHistoryMessage(message, keepThinking),
+        messages: (messages: readonly ContextMessage[]) => this.estimateHistoryMessages(messages, keepThinking),
+      };
+
+      let historyForModel: readonly ContextMessage[] = cut.summaryPrefix;
+      let droppedCount = 0;
+      let shrinkCount = 0;
+      let attemptsUsed = 1;
       const measureSummaryRequest = (messagesToCompact: readonly ContextMessage[]): SummaryRequest => {
         const anchor = cut.anchorIndex >= 0 ? originalHistory[cut.anchorIndex]! : undefined;
         const activeToolStubs =
@@ -1222,7 +1244,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         if (!historySafeToCompact(this.loopService.rawHistory(), originalRaw)) {
           throw this.discardForChangedHistory(active);
         }
-
         const summary = await this.postProcessSummary(attempt.summary);
         const wireLines = await this.captureWireLines();
         signal.throwIfAborted();
@@ -1230,13 +1251,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         const hasPreservedTail = cut.preservedStepCount > 0;
         const summaryText = buildCompactionSummaryText(summary, { hasPreservedTail });
         const contextSummary = recoveryFooter === undefined ? summaryText : `${summaryText}\n\n${recoveryFooter}`;
-        const summaryOutputTokens =
-          attempt.summaryOutputTokens === undefined
-            ? undefined
-            : attempt.summaryOutputTokens +
-              (hasPreservedTail ? this.tokenCounting.estimateText(POST_COMPACT_PRESERVED_TAIL_NOTE) : 0) +
-              (recoveryFooter === undefined ? 0 : this.tokenCounting.estimateText(recoveryFooter));
-        const dropped = droppedCount === 0 ? undefined : droppedCount;
         this.loopService.flushReminders();
         const currentRaw = this.loopService.rawHistory();
         if (!historySafeToCompact(currentRaw, originalRaw)) {
@@ -1244,40 +1258,35 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         }
         const currentHistory = currentRaw.map((entry) => contextFromHistoryEntry(entry));
         const protectedTailStart = compactionProtectedTailStart(currentHistory, originalRaw.length);
-        const budget = this.strategy.postCompactionMessageBudget(this.postCompactionOverheadTokens());
-        const postCompactionBudget = Number.isFinite(budget) ? budget : undefined;
+        const dropped = droppedCount === 0 ? undefined : droppedCount;
         const compacted = buildContextCompactionShape(currentHistory, {
           summary,
           contextSummary,
           compactedCount: cut.compactedCount,
+          ...(hasPreservedTail ? { preservedStepCount: cut.preservedStepCount } : {}),
           tokensBefore,
           droppedCount: dropped,
-          postCompactionBudget,
+          postCompactionBudget: this.postCompactionBudget(),
           protectedTailStart,
           retentionStrategy: this.strategy.retentionStrategy.id,
-        }, {
-          text: (text) => this.tokenCounting.estimateText(text),
-          message: (message) => this.estimateHistoryMessage(message, keepThinking),
-          messages: (messages) => this.estimateHistoryMessages(messages, keepThinking),
-        }, this.strategy.retentionStrategy);
-        let tokensAfter = compacted.tokensAfter;
-        if (!this.loopService.replaceHistory(historyFromContextPreservingToolNotes(compacted.messages), 'compaction', () => {
+          ...(keepThinking ? { keepThinking: true } : {}),
+        }, estimateForRetention, this.strategy.retentionStrategy);
+
+        const { messages, ...shape } = compacted;
+        const summaryOutputTokens =
+          attempt.summaryOutputTokens === undefined
+            ? undefined
+            : attempt.summaryOutputTokens +
+              (hasPreservedTail ? this.tokenCounting.estimateText(POST_COMPACT_PRESERVED_TAIL_NOTE) : 0) +
+              (recoveryFooter === undefined ? 0 : this.tokenCounting.estimateText(recoveryFooter));
+        let tokensAfter = shape.tokensAfter;
+        if (!this.loopService.replaceHistory(historyFromContextPreservingToolNotes(messages), 'compaction', () => {
           tokensAfter = this.tokenCounting.statusSize(agentContextOfScope(this.agent));
           void this.dispatcher.dispatch(new ContextApplyCompaction({
             agentId: this.agent.agentId,
-            summary: compacted.summary,
-            contextSummary: compacted.contextSummary,
-            compactedCount: compacted.compactedCount,
-            tokensBefore: compacted.tokensBefore,
+            ...shape,
             tokensAfter,
             summaryOutputTokens,
-            keptUserMessageCount: compacted.keptUserMessageCount,
-            keptHeadUserMessageCount: compacted.keptHeadUserMessageCount,
-            appendedInjectionCount: compacted.appendedInjectionCount,
-            droppedCount: dropped,
-            postCompactionBudget: compacted.postCompactionBudget,
-            protectedTailStart: compacted.protectedTailStart,
-            retentionStrategy: compacted.retentionStrategy,
             wireLines,
           }));
           void this.dispatcher.dispatch(
@@ -1287,18 +1296,17 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
             }),
           );
         }, {
-          keepFrom: compacted.compactedCount,
+          keepFrom: shape.compactedCount,
           fields: {
             compaction: {
-              compactedCount: compacted.compactedCount,
-              ...(compacted.protectedTailStart === undefined ? {} : { protectedTailStart: compacted.protectedTailStart }),
+              compactedCount: shape.compactedCount,
+              ...(shape.protectedTailStart === undefined ? {} : { protectedTailStart: shape.protectedTailStart }),
               ...(dropped === undefined ? {} : { droppedCount: dropped }),
             },
           },
         })) {
           throw new Error2(ErrorCodes.INTERNAL, 'Loop rejected compacted history');
         }
-        const { messages: _messages, ...shape } = compacted;
         const result = { ...shape, tokensAfter };
 
         const properties: CompactionFinishedEvent = {
@@ -1384,232 +1392,26 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
 }
 
+export {
+  COMPACTION_TOOL_RESULT_STUB,
+  DEFAULT_MAX_PRESERVED_TAIL_STEPS,
+  MAX_PRESERVED_TAIL_BUDGET_RATIO,
+  MAX_PRESERVED_TAIL_STEP_TOKENS,
+  MAX_PRESERVED_TAIL_SUMMARY_RESERVE_RATIO,
+  MAX_PRESERVED_TAIL_SUMMARY_RESERVE_TOKENS,
+  planCompactionCut,
+  type CompactionCut,
+  type PlanCompactionCutOptions,
+};
+
 function latestAssistantUsageTotal(messages: readonly Message[]): number | undefined {
   const index = findLatestAssistantUsageIndex(messages);
   return index >= 0 ? assistantUsageTotal(messages[index]!) : undefined;
 }
 
-function findLatestAssistantUsageIndex(messages: readonly Message[]): number {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (assistantUsageTotal(messages[i]!) !== undefined) return i;
-  }
-  return -1;
-}
-
-function isPartialAssistant(message: Message): boolean {
-  if (message.role !== 'assistant') return false;
-  return (message as ContextMessage).partial === true || message.attributes?.partial === true;
-}
-
-function findLatestCommittedAssistantIndex(messages: readonly Message[]): number {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i]!.role === 'assistant' && !isPartialAssistant(messages[i]!)) return i;
-  }
-  return -1;
-}
-
 interface HistoryTokenProfile {
   readonly estimateMessage: (message: Message) => number;
   readonly estimateRequest: (messages: readonly Message[]) => number;
-}
-
-export const COMPACTION_TOOL_RESULT_STUB = '[Tool result omitted for compaction]';
-export const DEFAULT_MAX_PRESERVED_TAIL_STEPS = 1;
-export const MAX_PRESERVED_TAIL_STEP_TOKENS = 15_000;
-export const MAX_PRESERVED_TAIL_BUDGET_RATIO = 0.2;
-export const MAX_PRESERVED_TAIL_SUMMARY_RESERVE_TOKENS = 4_096;
-export const MAX_PRESERVED_TAIL_SUMMARY_RESERVE_RATIO = 0.25;
-
-export interface PlanCompactionCutOptions {
-  readonly maxPreservedSteps?: number;
-  readonly postCompactionBudget?: number;
-  readonly estimateMessage?: (message: Message) => number;
-  readonly hasDanglingToolCalls?: boolean;
-}
-
-export interface CompactionCut {
-  readonly anchorIndex: number;
-  readonly latestUsageIndex: number;
-  readonly summaryPrefix: readonly ContextMessage[];
-  readonly toolStubs: readonly ToolMessage[];
-  readonly compactedCount: number;
-  readonly preservedStepCount: number;
-}
-
-export function planCompactionCut(
-  messages: readonly ContextMessage[],
-  options?: PlanCompactionCutOptions,
-): CompactionCut {
-  const latestUsageIndex = findLatestAssistantUsageIndex(messages);
-  const stepStart = findLatestCommittedAssistantIndex(messages);
-  if (stepStart < 0) {
-    return {
-      anchorIndex: -1,
-      latestUsageIndex,
-      summaryPrefix: messages,
-      toolStubs: [],
-      compactedCount: messages.length,
-      preservedStepCount: 0,
-    };
-  }
-  const latestStepEnd = findAssistantStepEnd(messages, stepStart);
-  const stepExchangeClosed = isStepToolExchangeClosed(messages, stepStart, latestStepEnd);
-  if (options?.hasDanglingToolCalls === true || !stepExchangeClosed) {
-    if (latestUsageIndex < 0) {
-      return {
-        anchorIndex: -1,
-        latestUsageIndex: -1,
-        summaryPrefix: messages,
-        toolStubs: [],
-        compactedCount: messages.length,
-        preservedStepCount: 0,
-      };
-    }
-    return buildInclusiveCompactionCut(messages, latestUsageIndex, latestUsageIndex);
-  }
-
-  const maxPreservedSteps = options?.maxPreservedSteps ?? DEFAULT_MAX_PRESERVED_TAIL_STEPS;
-  if (
-    maxPreservedSteps >= 1 &&
-    canPreserveLatestStep(messages, stepStart, latestStepEnd, options)
-  ) {
-    const summaryPrefix = messages.slice(0, stepStart);
-    return {
-      anchorIndex: findLatestAssistantUsageIndex(summaryPrefix),
-      latestUsageIndex,
-      summaryPrefix,
-      toolStubs: [],
-      compactedCount: stepStart,
-      preservedStepCount: 1,
-    };
-  }
-
-  return buildInclusiveCompactionCut(messages, stepStart, latestUsageIndex, latestStepEnd);
-}
-
-function isStepToolExchangeClosed(
-  messages: readonly ContextMessage[],
-  stepStart: number,
-  stepEnd: number,
-): boolean {
-  const stepAnchor = messages[stepStart];
-  if (stepAnchor?.role !== 'assistant' || stepAnchor.toolCalls.length === 0) return true;
-  const answeredIds = new Set<string>();
-  for (let i = stepStart + 1; i < stepEnd; i++) {
-    const entry = messages[i]!;
-    if (entry.role === 'tool') answeredIds.add(entry.toolCallId);
-  }
-  return stepAnchor.toolCalls.every((call) => answeredIds.has(call.id));
-}
-
-function findAssistantStepEnd(messages: readonly ContextMessage[], stepStart: number): number {
-  const anchor = messages[stepStart]!;
-  let stepEnd = stepStart + 1;
-  if (anchor.role === 'assistant' && anchor.toolCalls.length > 0) {
-    while (stepEnd < messages.length && messages[stepEnd]!.role === 'tool') {
-      stepEnd += 1;
-    }
-    while (stepEnd < messages.length && isDynamicToolSchemaMessage(messages[stepEnd]!)) {
-      stepEnd += 1;
-    }
-  }
-  return stepEnd;
-}
-
-function buildInclusiveCompactionCut(
-  messages: readonly ContextMessage[],
-  anchorIndex: number,
-  latestUsageIndex: number,
-  stepEnd = findAssistantStepEnd(messages, anchorIndex),
-): CompactionCut {
-  const anchor = messages[anchorIndex]!;
-  const toolStubs: ToolMessage[] = [];
-  if (anchor.role === 'assistant' && anchor.toolCalls.length > 0) {
-    for (const call of anchor.toolCalls) {
-      toolStubs.push(createToolMessage(call.id, COMPACTION_TOOL_RESULT_STUB));
-    }
-  }
-  return {
-    anchorIndex,
-    latestUsageIndex,
-    summaryPrefix: messages.slice(0, anchorIndex + 1),
-    toolStubs,
-    compactedCount: stepEnd,
-    preservedStepCount: 0,
-  };
-}
-
-function canPreserveLatestStep(
-  messages: readonly ContextMessage[],
-  stepStart: number,
-  stepEnd: number,
-  options?: PlanCompactionCutOptions,
-): boolean {
-  const stepAnchor = messages[stepStart];
-  if (stepAnchor?.role !== 'assistant' || isPartialAssistant(stepAnchor)) return false;
-  const hasEarlierAssistant = messages
-    .slice(0, stepStart)
-    .some((message) => message.role === 'assistant' && !isPartialAssistant(message));
-  if (!hasEarlierAssistant) return false;
-
-  const noTrailingAssistantOrTool = messages
-    .slice(stepEnd)
-    .every((message) => message.role !== 'assistant' && message.role !== 'tool');
-  if (!noTrailingAssistantOrTool) return false;
-
-  const estimateMsg = options?.estimateMessage ?? estimateMessageTokens;
-  const postBudget = options?.postCompactionBudget;
-  let stepBudget = MAX_PRESERVED_TAIL_STEP_TOKENS;
-  if (postBudget !== undefined && Number.isFinite(postBudget)) {
-    const ratioCap = Math.floor(postBudget * MAX_PRESERVED_TAIL_BUDGET_RATIO);
-    const firstUser = collectCompactableUserMessages(messages.slice(0, stepStart))[0];
-    const firstUserTokens = firstUser === undefined ? 0 : estimateMsg(firstUser);
-    const summaryReserve = Math.min(
-      MAX_PRESERVED_TAIL_SUMMARY_RESERVE_TOKENS,
-      Math.floor(postBudget * MAX_PRESERVED_TAIL_SUMMARY_RESERVE_RATIO),
-    );
-    stepBudget = Math.min(
-      MAX_PRESERVED_TAIL_STEP_TOKENS,
-      ratioCap,
-      postBudget - firstUserTokens - summaryReserve,
-    );
-  }
-  if (stepBudget <= 0) return false;
-
-  let stepTokens = 0;
-  for (let i = stepStart; i < stepEnd; i++) {
-    stepTokens += estimateMsg(messages[i]!);
-    if (stepTokens > stepBudget) return false;
-  }
-  for (let i = stepEnd; i < messages.length; i++) {
-    const trailing = messages[i]!;
-    if (isDynamicToolSchemaMessage(trailing)) {
-      stepTokens += estimateMsg(trailing);
-      if (stepTokens > stepBudget) return false;
-    }
-  }
-  const carried = carryPrefixToolDeclarations(
-    messages.slice(0, stepStart),
-    messages.slice(stepStart),
-  );
-  for (const declaration of carried) {
-    stepTokens += estimateMsg(declaration);
-    if (stepTokens > stepBudget) return false;
-  }
-  return true;
-}
-
-function assistantUsageOf(message: Message): TokenUsage | undefined {
-  if (message.role !== 'assistant') return undefined;
-  return (message as ContextMessage).usage ?? message.attributes?.usage;
-}
-
-function assistantUsageTotal(message: Message): number | undefined {
-  if (message.role !== 'assistant' || isPartialAssistant(message)) return undefined;
-  const usage = assistantUsageOf(message);
-  if (usage === undefined) return undefined;
-  const total = grandTotal(usage);
-  return Number.isFinite(total) && total > 0 ? total : undefined;
 }
 
 function buildHistoryTokenProfile(
@@ -1764,7 +1566,7 @@ export function shrinkCompactionHistoryAfterOverflow<T extends Message>(
   attempt: number,
   estimateMessage: (message: T) => number = estimateMessageTokens,
 ): T[] {
-  if (messages.length <= 1) return messages.slice();
+  if (messages.length <= 1) return [];
   const ratio = COMPACTION_OVERFLOW_SHRINK_RATIOS[
     Math.min(attempt - 1, COMPACTION_OVERFLOW_SHRINK_RATIOS.length - 1)
   ]!;

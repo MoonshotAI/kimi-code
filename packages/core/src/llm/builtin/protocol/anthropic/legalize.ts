@@ -291,6 +291,9 @@ function stripUnsignedThinking(options: { readonly preserve: boolean }): Pattern
         return options.preserve;
       });
       if (content.length === message.content.length) return null;
+      if (content.length === 0 && message.role === 'assistant' && message.toolCalls.length === 0) {
+        return { consumed: 1, replacement: [] };
+      }
       return { consumed: 1, replacement: [{ ...message, content }] };
     },
   };

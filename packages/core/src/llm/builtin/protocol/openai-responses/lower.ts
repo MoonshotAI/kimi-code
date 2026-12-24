@@ -14,7 +14,10 @@ import { sanitizeOpenAIResponsesCallId } from '../tool-call-id';
 import { convertToolResultToPlainText } from '../tool-result-text';
 import type { ResponsesInputContentItem, ResponsesInputItem } from './contract';
 import { asRawObject } from './decode';
-import { openAIResponsesModelLegality } from './legalize';
+import {
+  openAIResponsesModelLegality,
+  openAIResponsesThinkingHistoryPatterns,
+} from './legalize';
 import type { OpenAIResponsesOptions } from './index';
 
 export type NativePart = ResponsesInputContentItem;
@@ -317,6 +320,7 @@ export const openAIResponsesPipeline: PipelineSpec<
 > = {
   media: openAIResponsesMedia,
   toolCallId: { normalize: (id) => sanitizeOpenAIResponsesCallId(id, 64), maxLength: 64 },
+  thinkingHistory: () => openAIResponsesThinkingHistoryPatterns(),
   legality: openAIResponsesModelLegality,
   cacheKey: (key) => ({ prompt_cache_key: key }),
   thinking: encodeThinking,

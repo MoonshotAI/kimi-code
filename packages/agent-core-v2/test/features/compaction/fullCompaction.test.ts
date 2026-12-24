@@ -30,7 +30,7 @@ import {
   COMPACTION_SUMMARY_PREFIX,
   POST_COMPACT_PRESERVED_TAIL_NOTE,
 } from '#/agent/contextMemory/compactionHandoff';
-import type { SystemTriggerOrigin } from '#/agent/contextMemory/types';
+import type { ContextMessage, SystemTriggerOrigin } from '#/agent/contextMemory/types';
 import { makeHookRunner } from '../../features/externalHooks/runner-stub';
 import type { IExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunner';
 import { MASTER_ENV } from '#/app/flag/experimentalConfig';
@@ -6483,5 +6483,43 @@ describe('FullCompaction default-threshold invariants', () => {
 
     expect(cut.preservedStepCount).toBe(0);
     expect(cut.toolStubs).toHaveLength(1);
+  });
+
+  it('falls back to K = 0 when a large trailing pending user prompt exhausts postCompactionBudget, and preserves K = 1 when signed thinking is stripped on non-keepThinking models', () => {
+    const basePrefix: ContextMessage[] = [
+      { role: 'user', content: [{ type: 'text', text: 'first prompt' }], origin: { kind: 'user' } },
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'earlier answer' }],
+        toolCalls: [],
+        usage: { inputOther: 2_000, output: 40, inputCacheRead: 0, inputCacheCreation: 0 },
+      },
+      { role: 'user', content: [{ type: 'text', text: 'second prompt' }], origin: { kind: 'user' } },
+    ];
+    const latestAssistant: ContextMessage = {
+      role: 'assistant',
+      content: [
+        { type: 'think', think: `signed reasoning ${'s '.repeat(35_000)}`, encrypted: 'sig_claude' },
+        { type: 'text', text: 'concise reply' },
+      ],
+      toolCalls: [],
+      usage: { inputOther: 12_000, output: 18_000, inputCacheRead: 0, inputCacheCreation: 0 },
+    };
+
+    const withSignedThinkingCut = planCompactionCut([...basePrefix, latestAssistant], {
+      postCompactionBudget: 25_000,
+    });
+    expect(withSignedThinkingCut.preservedStepCount).toBe(1);
+
+    const hugeTrailingPrompt: ContextMessage = {
+      role: 'user',
+      content: [{ type: 'text', text: `huge follow-up ${'u '.repeat(40_000)}` }],
+      origin: { kind: 'user' },
+    };
+    const withHugePendingCut = planCompactionCut([...basePrefix, latestAssistant, hugeTrailingPrompt], {
+      postCompactionBudget: 25_000,
+    });
+    expect(withHugePendingCut.preservedStepCount).toBe(0);
+    expect(withHugePendingCut.summaryPrefix).toContain(latestAssistant);
   });
 });

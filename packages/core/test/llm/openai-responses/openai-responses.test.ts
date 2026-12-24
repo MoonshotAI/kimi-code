@@ -53,6 +53,24 @@ describe('OpenAI Responses encode fixtures', () => {
       { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Continue' }] },
     ]);
   });
+
+  it('drops an assistant turn that had only unsigned thinking and no text or tool calls', () => {
+    const request = openAIResponsesProtocol.encode(
+      testModule({
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: 'Summary' }] },
+          { role: 'assistant', content: [{ type: 'think', think: 'only thought' }], toolCalls: [] },
+          { role: 'user', content: [{ type: 'text', text: 'Continue' }] },
+        ],
+      }),
+    );
+
+    expect(acceptanceProblems('openai-responses', request.params)).toEqual([]);
+    expect(request.params.input).toEqual([
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Summary' }] },
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Continue' }] },
+    ]);
+  });
 });
 
 describe('OpenAI Responses decode fixtures', () => {

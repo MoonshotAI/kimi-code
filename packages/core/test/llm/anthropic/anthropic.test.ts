@@ -118,4 +118,32 @@ describe('Anthropic unsigned historic thinking legalization', () => {
       ],
     });
   });
+
+  it('drops an assistant turn that had only unsigned thinking and no text or tool calls', () => {
+    const request = anthropicProtocol.encode(
+      testModule({
+        model: {
+          ...TEST_MODEL,
+          spec: { ...TEST_MODEL.spec, provider: 'anthropic', name: 'claude-opus-5-6' },
+          thinking: { effort: 'medium' },
+        },
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: 'Prompt' }] },
+          { role: 'assistant', content: [{ type: 'think', think: 'only thought' }], toolCalls: [] },
+          { role: 'user', content: [{ type: 'text', text: 'Continue' }] },
+        ],
+      }),
+    );
+
+    expect(acceptanceProblems('anthropic', request.params)).toEqual([]);
+    expect(request.params.messages).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Prompt' },
+          { type: 'text', text: 'Continue', cache_control: { type: 'ephemeral' } },
+        ],
+      },
+    ]);
+  });
 });

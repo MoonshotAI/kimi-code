@@ -11,6 +11,7 @@ import {
   estimateMessageTokens,
   estimateTextTokens,
   estimateToolsTokens,
+  type MessageTokenEstimateOptions,
 } from '@moonshot-ai/core/llm/context-usage';
 import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
 import { grandTotal, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
@@ -96,12 +97,12 @@ export class SessionTokenCountingService extends Disposable implements ISessionT
     return estimateTextTokens(text);
   }
 
-  estimateMessage(message: Message): number {
-    return estimateMessageTokens(message);
+  estimateMessage(message: Message, options?: MessageTokenEstimateOptions): number {
+    return estimateMessageTokens(message, options);
   }
 
-  estimateMessages(messages: readonly Message[]): number {
-    return estimateMessagesTokens(messages);
+  estimateMessages(messages: readonly Message[], options?: MessageTokenEstimateOptions): number {
+    return estimateMessagesTokens(messages, options);
   }
 
   estimateTools(tools: readonly Tool[]): number {
