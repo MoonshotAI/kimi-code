@@ -314,17 +314,17 @@ const reminderEffects = fromCallback(({ input }: { input: { readonly runtime: Ag
         signal,
         rearmed && event.step !== 1,
       );
-      for (const item of produced) {
-        if (item.source !== 'state') continue;
-        const message = toStateAppendMessage(item.variant, item.result);
-        if (message !== undefined) event.append(message);
-      }
       const mailboxMessages = produced.flatMap(({ variant, result, source }) => {
         if (source === 'state' && typeof result.content === 'string') return [];
         const message = toReminderMessage(result, variant);
         return message === undefined ? [] : [message];
       });
       if (mailboxMessages.length > 0) loop.remind(...mailboxMessages);
+      for (const item of produced) {
+        if (item.source !== 'state') continue;
+        const message = toStateAppendMessage(item.variant, item.result);
+        if (message !== undefined) event.append(message);
+      }
     },
   });
   const splice = eventBus.subscribe(ContextSpliced, (event) => {
