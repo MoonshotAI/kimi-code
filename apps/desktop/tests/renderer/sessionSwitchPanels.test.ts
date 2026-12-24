@@ -127,6 +127,7 @@ import ConversationPane from '../../src/renderer/components/chat/ConversationPan
 import PanelTabs from '../../src/renderer/components/panel/PanelTabs.vue';
 import { useLayoutMotion } from '../../src/renderer/composables/useLayoutMotion';
 import appSource from '../../src/renderer/App.vue?raw';
+import conversationPaneSource from '../../src/renderer/components/chat/ConversationPane.vue?raw';
 import chatHeaderSource from '../../src/renderer/components/chat/ChatHeader.vue?raw';
 
 class TestWorker {
@@ -429,6 +430,24 @@ describe('session switch panel transitions', () => {
     panel.openFilesPanel();
     await nextTick();
     expect(host.querySelector('.session-info-slide-leave-active')).not.toBeNull();
+  });
+
+  it('starts the session info slide together with the panel, before the next frame', async () => {
+    const { panel, host } = mountShell({ withPanelTabs: true });
+    panel.openFilesPanel();
+    await nextTick();
+    expect(host.querySelector('.global-preview.open.moving')).not.toBeNull();
+    expect(host.querySelector('.session-info-slide-leave-active.is-sidebar')).not.toBeNull();
+    expect(conversationPaneSource).toMatch(/\.session-info-slide-leave-active\.is-sidebar \{\s*width: 0;\s*\}/);
+    await settleTransitions();
+    finishPanelSlide(host.querySelector('.global-preview')!);
+    await nextTick();
+
+    panel.closeAllTabs();
+    await nextTick();
+    expect(host.querySelector('.global-preview.moving:not(.open)')).not.toBeNull();
+    expect(host.querySelector('.session-info-slide-enter-active.is-sidebar')).not.toBeNull();
+    expect(host.querySelector('.session-info-slide-enter-from')).toBeNull();
   });
 
   it('keeps one beside-the-panel session info choice across sessions', async () => {
