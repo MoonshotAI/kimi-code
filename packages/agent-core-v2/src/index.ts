@@ -530,7 +530,6 @@ export * from '#/project/projectFs/fs';
 export * from '#/project/projectFs/fsService';
 export * from '#/session/agentLifecycle/profile/gitContext';
 export * from '#/project/projectFs/internal/rgLocator';
-export * from '#/project/projectFs/internal/runRg';
 export * from '#/project/projectGit/projectGit';
 export * from '#/project/projectGit/projectGitService';
 export * from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';

@@ -12,6 +12,7 @@ import {
   IAgentLifecycleService,
   IAgentPermissionModeService,
   IAgentStateService,
+  IAgentTodoService,
   IHostFileSystem,
   ISessionManager,
   IAppendLogStore,
@@ -46,7 +47,7 @@ import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
 const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
 
-export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolveMainAgentBus' | 'resolveMediaStore'> {
+export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolveTodos' | 'resolveMainAgentBus' | 'resolveMediaStore'> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
@@ -138,6 +139,9 @@ export async function runAcpServerWithStream(
       const permission = main.accessor.get(IAgentPermissionModeService).mode;
       return permission === 'manual' ? DEFAULT_MODE_ID : permission;
     },
+    resolveTodos: (sessionId) =>
+      getLiveSessionById(core.accessor, sessionId)
+        ?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentTodoService).get() ?? [],
     resolveMediaStore: (sessionId) =>
       getLiveSessionById(core.accessor, sessionId)?.accessor.get(ISessionMediaStore),
     resolveMainAgentBus: (sessionId) => {

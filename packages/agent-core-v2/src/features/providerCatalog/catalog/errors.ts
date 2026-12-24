@@ -309,19 +309,6 @@ export function isRetryableGenerateError(error: unknown): boolean {
   return error instanceof ChatProviderError && error.retryable;
 }
 
-const NETWORK_RE = /network|connection|connect|disconnect|terminated/i;
-const TIMEOUT_RE = /timed?\s*out|timeout|deadline/i;
-
-export function classifyBaseApiError(message: string): ChatProviderError {
-  if (TIMEOUT_RE.test(message)) {
-    return new APITimeoutError(message);
-  }
-  if (NETWORK_RE.test(message)) {
-    return new APIConnectionError(message);
-  }
-  return new ChatProviderError(`Error: ${message}`);
-}
-
 const PROVIDER_RATE_LIMIT_MESSAGE_PATTERNS = [
   /(?:apistatuserror.*429|429.*apistatuserror)/,
   /429.*too many requests/,
@@ -331,21 +318,6 @@ const PROVIDER_RATE_LIMIT_MESSAGE_PATTERNS = [
   /rate[ _-]?limit(?:ed)?/,
   /rate-limited/,
 ] as const;
-
-export function isContextOverflowErrorCode(code: string | null | undefined): boolean {
-  return code === 'context_length_exceeded';
-}
-
-export function parseTraceId(headers: unknown): string | null {
-  const raw =
-    headers !== null &&
-    typeof headers === 'object' &&
-    typeof (headers as { get?: unknown }).get === 'function'
-      ? (headers as { get(name: string): string | null }).get('x-trace-id')
-      : null;
-  if (raw === null || raw === undefined || raw.length === 0) return null;
-  return raw;
-}
 
 export function traceIdFromHeadersRecord(headers: Record<string, string> | null): string | null {
   if (headers === null) return null;
@@ -470,33 +442,12 @@ export function isLlmErrorMessage(error: unknown): error is LlmErrorMessage {
   );
 }
 
-export function isUnauthorizedLlmError(error: unknown): boolean {
-  return isLlmErrorMessage(error) && llmStatusErrorMessage(error)?.statusCode === 401;
-}
-
 export function errorDiagnostics(error: unknown): LlmErrorDiagnostics | undefined {
   if (error instanceof ChatProviderError) return error.diagnostics;
   if (error instanceof Error2) {
     return error.details?.['diagnostics'] as LlmErrorDiagnostics | undefined;
   }
   return undefined;
-}
-
-export function withErrorDiagnostics<T extends Error>(
-  error: T,
-  diagnostics: LlmErrorDiagnostics | undefined,
-): T {
-  if (diagnostics === undefined) return error;
-  if (error instanceof ChatProviderError) {
-    (error as { diagnostics: LlmErrorDiagnostics | undefined }).diagnostics = diagnostics;
-  }
-  if (error instanceof Error2) {
-    (error as { details?: Record<string, unknown> }).details = {
-      ...error.details,
-      diagnostics,
-    };
-  }
-  return error;
 }
 
 export function errorFromLlmMessage(
