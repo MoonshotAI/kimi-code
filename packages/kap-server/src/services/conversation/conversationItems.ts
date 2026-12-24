@@ -2,6 +2,8 @@ import {
   IMAGE_COMPRESSION_CAPTION_OPENING,
   matchSingleMediaPathTag,
   parseDaemonFileUrl,
+  type ProjectMessageOrigin,
+  type ProjectMessageRecord,
   type PromptOrigin,
 } from '@moonshot-ai/agent-core-v2';
 import type { LoopRecordedEvent } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
@@ -31,6 +33,7 @@ import type {
   UserMessageItem,
   UserMessageOrigin,
 } from '../../protocol/conversation';
+import { toWireMessageReport } from '../projects/projectWire';
 import { interactionOutcome } from './interactionWire';
 import type { TaskNotification } from './taskNotifications';
 
@@ -381,10 +384,20 @@ export function userMessageOriginOf(origin: PromptOrigin | undefined): UserMessa
         delivery: origin.delivery,
         ...(origin.forwarded === true ? { forwarded: true } : {}),
         ...(origin.note !== undefined ? { note: origin.note } : {}),
+        ...projectMessageExtras(origin),
       };
     default:
       return { kind: 'system' };
   }
+}
+
+function projectMessageExtras(
+  origin: ProjectMessageOrigin & Pick<ProjectMessageRecord, 'report' | 'recipients'>,
+): Pick<Extract<UserMessageOrigin, { kind: 'project_message' }>, 'report' | 'recipients'> {
+  return {
+    ...(origin.report === undefined ? {} : { report: toWireMessageReport(origin.report) }),
+    ...(origin.recipients === undefined ? {} : { recipients: [...origin.recipients] }),
+  };
 }
 
 function mediaFields(part: MediaPart): { readonly url?: unknown; readonly name?: unknown } | undefined {
