@@ -19560,6 +19560,45 @@
                                   "error": {
                                     "$ref": "#/components/schemas/GetSessionsAgentsTurnsResponseOkTurnError"
                                   },
+                                  "hooks": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "command": {
+                                          "type": "string"
+                                        },
+                                        "count": {
+                                          "exclusiveMinimum": true,
+                                          "maximum": 9007199254740991,
+                                          "type": "integer"
+                                        },
+                                        "event": {
+                                          "minLength": 1,
+                                          "type": "string"
+                                        },
+                                        "matcher": {
+                                          "type": "string"
+                                        },
+                                        "plugin_id": {
+                                          "type": "string"
+                                        },
+                                        "source": {
+                                          "enum": [
+                                            "command",
+                                            "plugin"
+                                          ],
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "event",
+                                        "source",
+                                        "count"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
                                   "items": {
                                     "items": {
                                       "anyOf": [

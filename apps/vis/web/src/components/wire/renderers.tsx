@@ -1584,6 +1584,38 @@ export const WIRE_RENDERERS: RendererMap = {
     }),
   },
 
+  'hook.executed': {
+    tone: 'meta',
+    label: 'hook',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.hookEvent}</Mono>
+          {r.turnId === undefined ? null : <Dim>turn {r.turnId}</Dim>}
+          <Dim className="truncate">
+            {r.hooks.length} hook{r.hooks.length === 1 ? '' : 's'}
+            {r.hooks.length === 0
+              ? ''
+              : `: ${r.hooks.map((hook) => truncate(hook.command ?? hook.pluginId ?? hook.source, 40)).join(', ')}`}
+          </Dim>
+        </span>
+      ),
+    }),
+    detail: (r) => (
+      <div className="grid grid-cols-[140px_1fr] gap-x-3 gap-y-[2px]">
+        <FieldRow label="hookEvent">
+          <Mono>{r.hookEvent}</Mono>
+        </FieldRow>
+        <FieldRow label="turnId">
+          {r.turnId === undefined ? <Dim>(none)</Dim> : <Mono>{r.turnId}</Mono>}
+        </FieldRow>
+        <FieldRow label="hooks" wide>
+          <JsonViewer value={r.hooks} defaultOpenDepth={2} />
+        </FieldRow>
+      </div>
+    ),
+  },
+
   'environment.set_binding': {
     tone: 'meta',
     label: 'environment',

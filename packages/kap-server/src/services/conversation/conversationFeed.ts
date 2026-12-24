@@ -5,6 +5,7 @@ import {
   FullCompactionBegin,
   FullCompactionCancel,
   FullCompactionComplete,
+  HookExecuted,
   IAgentBlobService,
   IAgentConversationUndoService,
   IAgentLoopService,
@@ -130,6 +131,7 @@ const RECORD_EVENTS = [
   InteractionResolvedEvent,
   SubagentSpawned,
   TaskStarted,
+  HookExecuted,
   FullCompactionBegin,
   ContextApplyCompaction,
   FullCompactionComplete,
@@ -469,7 +471,7 @@ export class ConversationFeed implements IDisposable {
     this.emitItemChanges(before, turn, target);
     if (target.owner) this.dropLive((entry) => entry.turnId === turn.turn_id && !this.liveStepOpen(header, entry.stepId));
     if (previous !== undefined) this.emitTurnUpdates(previous, header, target.send);
-    if (header.status === 'ended' && (previous?.status !== 'ended' || !sameJson(previous, header))) {
+    if (header.status === 'ended' && (previous?.status !== 'ended' || !sameJson(withoutHooks(previous), withoutHooks(header)))) {
       target.send({ type: 'turn.ended', turn: header });
     }
   }
@@ -480,6 +482,9 @@ export class ConversationFeed implements IDisposable {
     for (const step of steps) send({ type: 'turn.updated', turn_id: header.turn_id, step, retry: header.retry });
     if (steps.length === 0 && header.status === 'running' && !sameJson(previous.retry, header.retry)) {
       send({ type: 'turn.updated', turn_id: header.turn_id, retry: header.retry });
+    }
+    if (header.hooks !== undefined && !sameJson(previous.hooks, header.hooks)) {
+      send({ type: 'turn.updated', turn_id: header.turn_id, hooks: header.hooks, retry: header.retry });
     }
   }
 
@@ -775,6 +780,10 @@ function opensWithUserInput(turn: ConversationTurn): boolean {
 function headerOf(turn: DebugConversationTurn): ConversationTurnHeader {
   const { items: _items, ...header } = turn;
   return header;
+}
+
+function withoutHooks(header: ConversationTurnHeader): ConversationTurnHeader {
+  return header.hooks === undefined ? header : { ...header, hooks: undefined };
 }
 
 function errorNotice(error: {

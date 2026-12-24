@@ -37,6 +37,7 @@ import type {
   TurnCompactionError,
 } from './types';
 import { mcpAuthCardOf } from './mcpAuthCard';
+import { mergeTurnHookRuns, turnHookRunsOf } from './turnHooks';
 import { inlineReferencedIndexes } from './userMessageText';
 
 export interface ConversationProjectionOptions {
@@ -467,6 +468,9 @@ function projectTurns(
     if (last !== undefined) {
       if (turn.duration_ms !== undefined) last.chat.durationMs = turn.duration_ms;
       if (turn.ended_at !== undefined) last.chat.endedAt = turn.ended_at;
+      if (turn.hooks !== undefined && turn.hooks.length > 0) {
+        last.chat.hooks = mergeTurnHookRuns([last.chat.hooks, turnHookRunsOf(turn.hooks)]);
+      }
     }
   }
   close(true);

@@ -181,6 +181,7 @@ import RiSparklingLine from '~icons/ri/sparkling-line';
 import RiFolderFill from '~icons/ri/folder-fill';
 import RiGitBranchLine from '~icons/ri/git-branch-line';
 import RiGitForkLine from '~icons/ri/git-fork-line';
+import RiAnchorLine from '~icons/ri/anchor-line';
 import KimiGitBranchCloud from '~icons/kimi/git-branch-cloud';
 import KimiGitForkCloud from '~icons/kimi/git-fork-cloud';
 import KimiGitForkOff from '~icons/kimi/git-fork-off';
@@ -432,6 +433,7 @@ import RawSparklingLine from '~icons/ri/sparkling-line?raw';
 import RawFolderFill from '~icons/ri/folder-fill?raw';
 import RawGitBranchLine from '~icons/ri/git-branch-line?raw';
 import RawGitForkLine from '~icons/ri/git-fork-line?raw';
+import RawAnchorLine from '~icons/ri/anchor-line?raw';
 import RawKimiGitBranchCloud from '~icons/kimi/git-branch-cloud?raw';
 import RawKimiGitForkCloud from '~icons/kimi/git-fork-cloud?raw';
 import RawKimiGitForkOff from '~icons/kimi/git-fork-off?raw';
@@ -579,6 +581,7 @@ export type IconName =
   | 'camera'
   | 'microphone'
   | 'bell'
+  | 'hook'
   | 'printer'
   | 'zoom-scan'
   | 'crosshair'
@@ -846,6 +849,7 @@ export const ICONS: Record<IconName, IconEntry> = {
   'camera': entry(TablerCamera, RawTablerCamera),
   'microphone': entry(TablerMicrophone, RawTablerMicrophone),
   'bell': entry(TablerBell, RawTablerBell),
+  hook: entry(RiAnchorLine, RawAnchorLine),
   printer: entry(TablerPrinter, RawTablerPrinter),
   'zoom-scan': entry(TablerZoomScan, RawTablerZoomScan),
   crosshair: entry(TablerCrosshair, RawTablerCrosshair),

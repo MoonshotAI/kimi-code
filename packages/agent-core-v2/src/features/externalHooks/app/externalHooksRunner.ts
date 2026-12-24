@@ -24,12 +24,20 @@ export interface RuntimeJsHookRegistrationInput {
   ) => Promise<unknown>;
 }
 
+export interface HookExecutionInfo {
+  readonly source: 'command' | 'plugin';
+  readonly command?: string;
+  readonly matcher?: string;
+  readonly pluginId?: string;
+}
+
 export interface ExternalHooksRunnerTriggerArgs {
   readonly matcherValue?: HookMatcherValue;
   readonly inputData?: Record<string, unknown>;
   readonly signal?: AbortSignal;
   readonly cwd?: string;
   readonly sessionId?: string;
+  readonly onExecuted?: (hooks: readonly HookExecutionInfo[]) => void;
 }
 
 export interface HookExecutionError {

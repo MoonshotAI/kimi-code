@@ -18,6 +18,7 @@ import { HOOKS_SECTION } from '../configSection';
 import type { HookDefConfig } from '../hookConfig';
 import {
   type HookExecutionError,
+  type HookExecutionInfo,
   IExternalHooksRunnerService,
   type ExternalHooksRunnerTriggerArgs,
   RUNTIME_JS_HOOK_TIMEOUT_MS,
@@ -293,25 +294,41 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
         ...args.inputData,
       },
     };
-    const [shellResults, jsResults] = await Promise.all([
-      runMatchedHooks(
-        this.hostProcess,
-        this.byEvent,
-        event,
-        normalizedArgs,
-        {
-          onTriggered: this.callbacks.onTriggered,
-          onResolved: this.callbacks.onResolved,
-          onError: (failedEvent, hook, message) => {
-            try {
-              this.callbacks.onError?.(failedEvent, hook, message);
-            } catch {}
-            this.reportFailure(failedEvent, hook, message, args.sessionId);
+    const executedCommands: HookExecutionInfo[] = [];
+    const executedRuntime: HookExecutionInfo[] = [];
+    let shellResults: HookResult[];
+    let jsResults: HookResult[];
+    try {
+      [shellResults, jsResults] = await Promise.all([
+        runMatchedHooks(
+          this.hostProcess,
+          this.byEvent,
+          event,
+          normalizedArgs,
+          {
+            onTriggered: this.callbacks.onTriggered,
+            onResolved: this.callbacks.onResolved,
+            onError: (failedEvent, hook, message) => {
+              try {
+                this.callbacks.onError?.(failedEvent, hook, message);
+              } catch {}
+              this.reportFailure(failedEvent, hook, message, args.sessionId);
+            },
+            onExecuted: (_event, hooks) => {
+              for (const hook of hooks) executedCommands.push(commandHookExecution(hook));
+            },
           },
-        },
-      ),
-      this.runMatchedRuntimeHooks(event, normalizedArgs),
-    ]);
+        ),
+        this.runMatchedRuntimeHooks(event, normalizedArgs, executedRuntime),
+      ]);
+    } finally {
+      const executed = [...executedCommands, ...executedRuntime];
+      if (executed.length > 0) {
+        try {
+          args.onExecuted?.(executed);
+        } catch {}
+      }
+    }
     const results = [...shellResults, ...jsResults];
     if (results.length > 0) {
       this.telemetry.track2('external_hook_resolved', {
@@ -329,6 +346,7 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
   private async runMatchedRuntimeHooks(
     event: string,
     args: ExternalHooksRunnerTriggerArgs,
+    executed: HookExecutionInfo[],
   ): Promise<HookResult[]> {
     if (this.runtimeHooks.size === 0) return [];
     if (this.flags !== undefined && !this.flags.enabled(UI_PLUGINS_FLAG_ID)) return [];
@@ -362,7 +380,9 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
     const results: HookResult[] = [];
     for (const hook of matched) {
       if (args.signal?.aborted === true) break;
-      const singleResult = await this.invokeSingleRuntimeHook(hook, currentInputData, args.signal);
+      const singleResult = await this.invokeSingleRuntimeHook(hook, currentInputData, args.signal, () => {
+        executed.push(runtimeHookExecution(hook));
+      });
       results.push(singleResult);
       if (singleResult.action === 'block') {
         break;
@@ -380,6 +400,7 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
     hook: RuntimeJsHookRegistrationInput,
     inputData: Record<string, unknown>,
     outerSignal?: AbortSignal,
+    onInvoke?: () => void,
   ): Promise<HookResult> {
     if (!(await this.isRuntimeHookActive(hook.pluginId))) {
       return { action: 'allow' };
@@ -420,6 +441,7 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
 
       outerSignal?.addEventListener('abort', onAbort, { once: true });
 
+      onInvoke?.();
       void hook.invoke(inputData, signal).then(
         (raw) => {
           settle(parseRuntimeJsHookOutput(raw));
@@ -509,6 +531,24 @@ function isLiveRef<T>(value: unknown): value is LiveRef<T> {
     'current' in value &&
     typeof (value as { onDidChange?: unknown }).onDidChange === 'function'
   );
+}
+
+const MAX_RECORDED_HOOK_COMMAND_LENGTH = 2_000;
+
+function commandHookExecution(hook: HookDef): HookExecutionInfo {
+  const command =
+    hook.command.length > MAX_RECORDED_HOOK_COMMAND_LENGTH
+      ? hook.command.slice(0, MAX_RECORDED_HOOK_COMMAND_LENGTH)
+      : hook.command;
+  return hook.matcher === undefined || hook.matcher === ''
+    ? { source: 'command', command }
+    : { source: 'command', command, matcher: hook.matcher };
+}
+
+function runtimeHookExecution(hook: RuntimeJsHookRegistrationInput): HookExecutionInfo {
+  return hook.matcher === undefined || hook.matcher === ''
+    ? { source: 'plugin', pluginId: hook.pluginId }
+    : { source: 'plugin', pluginId: hook.pluginId, matcher: hook.matcher };
 }
 
 function isPlainHookObject(value: unknown): value is Record<string, unknown> {

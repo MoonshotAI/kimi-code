@@ -481,6 +481,7 @@ export function projectContext(
       case 'cron.delete':
       case 'plan.revision':
       case 'plugin.session_start':
+      case 'hook.executed':
       case 'environment.set_binding':
       case 'staleGuard.recorded':
       case 'staleGuard.cleared':

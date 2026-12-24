@@ -224,6 +224,15 @@ export interface ContextCue {
   readonly tools?: readonly ModelContextTool[];
 }
 
+export interface TurnHookRun {
+  readonly event: string;
+  readonly source: 'command' | 'plugin';
+  readonly command?: string;
+  readonly pluginId?: string;
+  readonly matcher?: string;
+  readonly count: number;
+}
+
 export type TurnBlock = (
   | { kind: 'text'; text: string; final?: boolean }
   | {
@@ -283,6 +292,7 @@ export interface ChatTurn {
   goalContinuation?: boolean;
   contextBefore?: readonly ContextCue[];
   contextAfter?: readonly ContextCue[];
+  hooks?: readonly TurnHookRun[];
 }
 
 export interface TodoView {
