@@ -30,8 +30,6 @@ export { default as SessionAdminMenu } from './admin/SessionAdminMenu.vue';
 export { default as SessionAdminPagination } from './admin/SessionAdminPagination.vue';
 export { default as SessionAdminTable } from './admin/SessionAdminTable.vue';
 export { default as SessionAdminView } from './admin/SessionAdminView.vue';
-export { default as ProjectsHub } from './projects/ProjectsHub.vue';
-export { default as ProjectPanel } from './projects/ProjectPanel.vue';
 export { default as ProjectThreadsPane } from './projects/ProjectThreadsPane.vue';
 export { default as ProjectThreadHost } from './projects/ProjectThreadHost.vue';
 export { default as ProjectChatNotices } from './projects/ProjectChatNotices.vue';
@@ -54,6 +52,9 @@ export {
   type WaitingThreadQuestion,
 } from './chat/threadInteraction';
 export { EditProjectRoleKey } from './chat/projectChatContext';
+export { default as ProjectDetailsPane } from './projects/ProjectDetailsPane.vue';
+export { default as NewProjectDialog } from './projects/NewProjectDialog.vue';
+export { default as RoleDialog } from './projects/RoleDialog.vue';
 export { default as ActivityNotice } from './chat/ActivityNotice.vue';
 export { default as ActivityRun } from './chat/ActivityRun.vue';
 export { default as AgentDetailPanel } from './chat/AgentDetailPanel.vue';
