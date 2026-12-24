@@ -17,6 +17,7 @@
 | `thread-worktrees-hold-the-work-until-it-is-merged` | 每个线程在自己的工作树里改文件，Changes 显示它的改动，主文件夹不变；应用设置的 Worktrees 页不能删项目的工作树；有没提交的文件时删除线程和工作树都先列出来，取消后文件还在；合并之后改动才进主文件夹 | #6506（Projects 重做） | 契约：没提交的工作不会不问就删，合并由用户决定。造景：文件内容和线程名 |
 | `read-only-thread-changes-no-file` | 只读线程的 Write 和会改文件的 Bash 都被拒绝，只读命令照常执行，工作区没有变化 | #6506（Projects 重做） | 契约：只读线程改不了文件。造景：文件内容 |
 | `ordinary-session-beside-a-project-works-as-before` | 项目的线程在工作时，旁边的普通会话保留自己的工具、面板和侧栏位置，不知道项目的存在 | #6506（Projects 重做） | 契约：项目不改变普通会话。造景：文件和回复 |
+| `chinese-project-has-a-chinese-welcome-and-labels` | 界面是中文时，新项目的欢迎语和右侧面板的标签都是中文 | #6506（Projects 重做） | 现状：中文措辞。全部文案的中英对齐由 `packages/app-i18n/test` 保证 |
 
 只在 Desktop、Web：TUI 和 ACP 没有 Projects。
 

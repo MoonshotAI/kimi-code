@@ -61,6 +61,7 @@ import {
   type RoleChange,
   type ProjectWorktreeRow,
   type ScriptReview,
+  type InterfaceLanguage,
   type ThreadAnswerPlace,
   type ThreadExpectation,
   type ThreadStatus,
@@ -120,11 +121,11 @@ const SESSION_UNTITLED = 'untitled';
 const UNREAD_MARK = 'session-unread';
 const SESSION_BUSY = 'Loading';
 const PROJECT_ID = 'data-ws-id';
-const REMOVE_PROJECT = 'Remove project';
-const NEW_PROJECT = 'New Project';
-const NEW_PROJECT_DIALOG = 'New project';
+const REMOVE_PROJECT = 'Remove folder';
+const NEW_PROJECT = 'Add folder';
+const NEW_PROJECT_DIALOG = 'Add folder';
 const ADD_FOLDERS = 'Click to add folders you can read and write';
-const ADD_PROJECT_DIALOG = 'Add project';
+const ADD_PROJECT_DIALOG = 'Choose a folder';
 const PROJECT_PATH = 'Path or folder search';
 const ADD_ONE_FOLDER = 'Add folder (1)';
 const LOADING_FOLDERS = 'Loading directories…';
@@ -190,7 +191,7 @@ const NO_UNCOMMITTED_FILES = /There are no uncommitted (?:files|or unpushed chan
 const UNRECOVERABLE = 'cannot be recovered after deletion.';
 const ALSO_DELETE_BRANCH = /^Also delete (?:the )?local branch/;
 const DELETION_FAILED = 'Deletion failed';
-const ARCHIVED_SETTINGS = 'Archived Sessions';
+const ARCHIVED_SETTINGS = 'Archived';
 const AGENT_SETTINGS = 'Agent & Sessions';
 const GLOBAL_INSTRUCTIONS = 'Global AGENTS.md';
 const SUBAGENT_MODELS = 'Available models';
@@ -232,13 +233,13 @@ const CHANGES_PATH = '.fpath';
 const CHANGES_CLEAN = 'Working tree clean, no changes';
 const CHANGES_BACK = 'Back';
 const GIT_BADGES: { readonly [S in GitFileStatus]: string } = { added: '+', modified: 'M', deleted: '−' };
-const ARCHIVED_TITLE = 'Archived sessions';
+const ARCHIVED_TITLE = 'Archived';
 const ARCHIVED_ROW = '.archive-row';
 const ARCHIVED_NAME = '.archive-name';
 const ARCHIVED_LOADING = 'Loading all archived sessions…';
 const RESTORE = 'Restore';
 const SEARCH = /^Search\b/;
-const SEARCH_DIALOG = 'Search sessions and projects';
+const SEARCH_DIALOG = 'Search sessions and folders';
 const SEARCH_RESULT_TITLE = '.sd-title';
 const COMPACT_COMMAND = '/compact';
 const COMPACTED = /^Context compacted/;
@@ -2584,7 +2585,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const menu = this.page.getByRole('menu', { name: 'Environment', exact: true });
     const worktree = menu.getByRole('menuitemradio', { name: /^Worktree\b/ });
     await this.wait('the Worktree choice to finish checking the project', async () =>
-      (await worktree.isVisible()) && !(await worktree.getByRole('status', { name: 'Checking whether the project is a Git repository', exact: true }).isVisible()) ? true : undefined,
+      (await worktree.isVisible()) && !(await worktree.getByRole('status', { name: 'Checking whether the folder is a Git repository', exact: true }).isVisible()) ? true : undefined,
     );
     if (await worktree.isDisabled()) {
       const explanation = (await worktree.innerText()).replaceAll('\n', ' ');
@@ -2927,8 +2928,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async importProjectDirectory(directory: string): Promise<void> {
     const verb = 'importProjectDirectory()';
     await this.openProjectOptions(verb, this.workspaceName());
-    await this.press(verb, 'Edit project', this.page.getByRole('menuitem', { name: 'Edit project', exact: true }));
-    const dialog = this.page.getByRole('dialog', { name: 'Edit project' });
+    await this.press(verb, 'Edit folder', this.page.getByRole('menuitem', { name: 'Edit folder', exact: true }));
+    const dialog = this.page.getByRole('dialog', { name: 'Edit folder' });
     const folder = dialog.getByLabel(directory, { exact: true });
     const importButton = dialog.getByRole('button', { name: 'Import config from primary directory' });
     await importButton.waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
@@ -2937,7 +2938,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       throw new Error(`${verb} found ${directory} already listed before import.`);
     }
     await this.press(verb, 'Import config', importButton);
-    const empty = dialog.getByText('No importable directories in this project local.toml', { exact: true });
+    const empty = dialog.getByText("No importable directories in this folder's local.toml", { exact: true });
     await folder.or(empty).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
     if (await empty.isVisible()) {
       await this.press(verb, 'Cancel', dialog.getByRole('button', { name: 'Cancel' }));
@@ -4867,7 +4868,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const group = this.projectGroup(project);
     if ((await group.count()) !== 1) throw new Error(`${verb} needs one project named ${JSON.stringify(project)} in the sidebar.\n${await this.describe()}`);
     await group.getByText(project, { exact: true }).first().hover({ timeout: TIMEOUTS.wait });
-    await this.press(verb, 'New session in this project', group.getByRole('button', { name: 'New session in this project', exact: true }));
+    await this.press(verb, 'New session in this folder', group.getByRole('button', { name: 'New session in this folder', exact: true }));
     await this.wait('a new, empty conversation', async () => ((await this.conversationSize()) === 0 && (await this.emptyConversationReady()) ? true : undefined));
   }
 
@@ -4912,7 +4913,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   private async sessionListView(): Promise<SessionListView | undefined> {
     if (await this.sidebar().getByRole('button', { name: /^(Collapse|Expand) sessions$/ }).isVisible()) return 'flat';
-    if (await this.sidebar().getByRole('button', { name: /^(Collapse|Expand) projects$/ }).isVisible()) return 'grouped';
+    if (await this.sidebar().getByRole('button', { name: /^(Collapse|Expand) folders$/ }).isVisible()) return 'grouped';
     return undefined;
   }
 
@@ -4920,7 +4921,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const verb = 'setSessionListView()';
     if ((await this.sessionListView()) === view) throw new Error(`${verb} found the session list already ${view}.\n${await this.describe()}`);
     await this.press(verb, 'List options', this.sidebar().getByRole('button', { name: 'List options', exact: true }));
-    const choice = view === 'flat' ? 'Flat list' : 'Group by project';
+    const choice = view === 'flat' ? 'Flat list' : 'Group by folder';
     await this.press(verb, choice, this.page.getByRole('menuitem', { name: choice, exact: true }));
     await this.expectSessionListView(view);
   }
@@ -5955,6 +5956,41 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const bar = this.page.locator(`.thread-bar${SHOWN}`).filter({ hasText: title });
     await this.wait(`the page of ${JSON.stringify(title)} to come forward`, async () => ((await bar.isVisible()) ? true : undefined));
     return bar;
+  }
+
+  async switchLanguage(language: InterfaceLanguage): Promise<void> {
+    const verb = 'switchLanguage()';
+    await this.press(verb, 'Settings', this.page.getByRole('button', { name: /^(?:Settings|设置)$/ }).first());
+    const settings = this.page.getByRole('dialog', { name: /^(?:Settings|设置)$/ });
+    await this.press(verb, 'General', settings.getByRole('tab', { name: /^(?:General|通用)$/ }));
+    const choice = settings.locator('.language-row').getByRole('tab', { name: language, exact: true });
+    await this.wait('the language setting', async () => ((await choice.isVisible()) ? true : undefined));
+    if ((await choice.getAttribute('aria-selected')) === 'true') throw new Error(`${verb} found the interface already in ${language}.`);
+    await this.press(verb, language, choice);
+    const close = settings.getByRole('button', { name: language === 'English' ? CLOSE_SETTINGS : '关闭 (Esc)', exact: true });
+    await this.wait(`the settings to be in ${language}`, async () => ((await close.isVisible()) ? true : undefined));
+    await this.press(verb, 'Close', close);
+    await this.wait('the settings to close', async () => ((await settings.count()) === 0 ? true : undefined));
+  }
+
+  async startChineseProject(name: string): Promise<void> {
+    const verb = 'startChineseProject()';
+    const projects = this.page.getByRole('region', { name: '项目', exact: true });
+    const create = projects.getByRole('button', { name: '新建项目', exact: true });
+    if (!(await create.isVisible())) throw new Error(`${verb} needs the interface in Chinese.\n${await this.describe()}`);
+    await this.press(verb, '新建项目', create);
+    const dialog = this.page.getByRole('dialog', { name: '新建项目', exact: true });
+    await this.fill(verb, '名称', dialog.getByRole('textbox', { name: '名称', exact: true }), name);
+    await this.press(verb, '创建', dialog.getByRole('button', { name: '创建', exact: true }));
+    await this.wait('the Chinese welcome message', async () => {
+      if (!(await this.page.getByText('我是这个项目的协调者').isVisible())) return undefined;
+      return (await this.page.getByText('我们先从哪里开始？', { exact: true }).isVisible()) ? true : undefined;
+    });
+    const details = this.page.getByRole('button', { name: '详情', exact: true });
+    await this.press(verb, '详情', details.first());
+    await this.wait('the panel with the Chinese labels 线程 and 详情', async () =>
+      (await this.page.getByRole('button', { name: '线程', exact: true }).isVisible()) && (await this.page.getByRole('heading', { name: '角色', exact: true }).isVisible()) ? true : undefined,
+    );
   }
 
   private kimiProjectRow(name: string): Locator {
