@@ -694,7 +694,7 @@ describe('confirmThenPerformModelSwitch', () => {
     await showModelPicker(host);
     await showModelPicker(host);
 
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(host.showNotice).toHaveBeenCalledTimes(2);
   });
 });

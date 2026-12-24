@@ -1,39 +1,21 @@
-import type { ClientConfigFetchOptions } from '@moonshot-ai/kimi-code-product/client-configs/node';
-import { z } from 'zod';
+import {
+  getClientConfig,
+  RECOMMENDED_EFFORT_CONFIG_NAME,
+  type ClientConfigFetchOptions,
+  type RecommendedEffortConfig,
+  type RecommendedEffortEntry,
+} from '@moonshot-ai/kimi-code-product/client-configs/node';
 
 import { clientConfigs } from '#/utils/client-configs';
 
-const CONFIG_NAME = 'recommended_effort';
-
-export interface RecommendedEffortEntry {
-  version: number;
-  recommended_default_effort: string;
-}
-
-export type RecommendedEffortConfig = Record<string, RecommendedEffortEntry>;
-
-const recommendedEffortEntrySchema = z.object({
-  version: z.number().int().min(0),
-  recommended_default_effort: z.string(),
-});
-
-const recommendedEffortConfigSchema = z
-  .record(z.string(), z.unknown())
-  .transform((record): RecommendedEffortConfig => {
-    const config: RecommendedEffortConfig = {};
-    for (const [model, rawEntry] of Object.entries(record)) {
-      const parsed = recommendedEffortEntrySchema.safeParse(rawEntry);
-      if (parsed.success) config[model] = parsed.data;
-    }
-    return config;
-  });
+export type { RecommendedEffortConfig, RecommendedEffortEntry };
 
 export async function getRecommendedEffortConfig(
   options: ClientConfigFetchOptions = {},
 ): Promise<RecommendedEffortConfig | undefined> {
-  return clientConfigs.get(CONFIG_NAME, recommendedEffortConfigSchema, options);
+  return getClientConfig(clientConfigs, RECOMMENDED_EFFORT_CONFIG_NAME, options);
 }
 
 export function resetRecommendedEffortConfigCache(): void {
-  clientConfigs.reset(CONFIG_NAME);
+  clientConfigs.reset(RECOMMENDED_EFFORT_CONFIG_NAME);
 }

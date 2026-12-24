@@ -1,150 +1,46 @@
-import { z } from 'zod';
+import {
+  MODEL_SWITCH_CONFIRM_CONFIG_NAME,
+  type ClientConfigFetchOptions,
+  type ModelSwitchConfirmConfig,
+  type ModelSwitchRule,
+} from '@moonshot-ai/kimi-code-product/client-configs/node';
 
-import type { ClientConfigFetchOptions } from '@moonshot-ai/kimi-code-product/client-configs/node';
+import {
+  needsClientConfigRefresh,
+  peekSwitchConfirmConfig,
+  refreshClientConfigs,
+  resetClientConfigCache,
+} from '#/utils/switch-confirm-configs';
 
-import { clientConfigs } from '#/utils/client-configs';
-
-const CONFIG_NAME = 'model_switch_confirm';
+export {
+  DEFAULT_MODEL_SWITCH_CONFIRM_CONFIG,
+  matchModelSwitchRule,
+  MODEL_SWITCH_CONFIRM_CONFIG_NAME,
+  type ModelSwitchConfirmConfig,
+  type ModelSwitchLocalizedString,
+  type ModelSwitchRule,
+  type ModelSwitchSessionType,
+} from '@moonshot-ai/kimi-code-product/client-configs/node';
 
 export type ModelSwitchAction = 'compact' | 'continue' | 'cancel';
-export type ModelSwitchSessionType = 'old' | 'new' | 'all';
-
-export interface ModelSwitchLocalizedString {
-  en?: string;
-  zh?: string;
-}
-
-export interface ModelSwitchRule {
-  from: string | string[];
-  to: string | string[];
-  session_type: ModelSwitchSessionType;
-  model_id?: string | string[];
-  hint?: ModelSwitchLocalizedString;
-  warning?: ModelSwitchLocalizedString;
-}
-
-export interface ModelSwitchConfirmConfig {
-  enable: boolean;
-  rules: ModelSwitchRule[];
-}
-
-export const DEFAULT_MODEL_SWITCH_CONFIRM_CONFIG: ModelSwitchConfirmConfig = {
-  enable: false,
-  rules: [],
-};
-
-const localizedStringSchema = z.object({
-  en: z.string().optional(),
-  zh: z.string().optional(),
-});
-
-const modelIdListSchema = z.union([z.string(), z.array(z.string()).min(1)]);
-
-const modelSwitchRuleSchema = z.object({
-  from: modelIdListSchema,
-  to: modelIdListSchema,
-  session_type: z.enum(['old', 'new', 'all']),
-  model_id: modelIdListSchema.optional(),
-  hint: localizedStringSchema.optional(),
-  warning: localizedStringSchema.optional(),
-});
-
-const modelSwitchConfirmConfigSchema = z.unknown().transform((raw): ModelSwitchConfirmConfig => {
-  if (typeof raw !== 'object' || raw === null) return DEFAULT_MODEL_SWITCH_CONFIRM_CONFIG;
-  const record = raw as Record<string, unknown>;
-  const enable = z.boolean().safeParse(record['enable']);
-  const rules: ModelSwitchRule[] = [];
-  if (Array.isArray(record['rules'])) {
-    for (const entry of record['rules']) {
-      const parsed = modelSwitchRuleSchema.safeParse(entry);
-      if (parsed.success) rules.push(parsed.data);
-    }
-  }
-  return { enable: enable.success ? enable.data : false, rules };
-});
-
-let cached: ModelSwitchConfirmConfig | undefined;
-let loadState: 'idle' | 'loading' | 'settled' = 'idle';
-let inFlight:
-  | {
-      accessToken?: string;
-      fetchImpl?: typeof fetch;
-      path?: string;
-      region: ReturnType<typeof clientConfigs.region>;
-      request: Promise<ModelSwitchConfirmConfig | undefined>;
-    }
-  | undefined;
-let latestRequest: object | undefined;
 
 export async function refreshModelSwitchConfirmConfig(
   options: ClientConfigFetchOptions = {},
 ): Promise<ModelSwitchConfirmConfig | undefined> {
-  const region = clientConfigs.region();
-  if (
-    inFlight !== undefined &&
-    inFlight.accessToken === options.accessToken &&
-    inFlight.fetchImpl === options.fetchImpl &&
-    inFlight.path === options.path &&
-    inFlight.region === region
-  ) {
-    return inFlight.request;
-  }
-  cached = undefined;
-  loadState = 'loading';
-  const requestId = {};
-  latestRequest = requestId;
-  const request = (async () => {
-    const next = await clientConfigs.fetch(CONFIG_NAME, modelSwitchConfirmConfigSchema, options);
-    if (latestRequest === requestId) cached = next;
-    return next;
-  })();
-  inFlight = {
-    accessToken: options.accessToken,
-    fetchImpl: options.fetchImpl,
-    path: options.path,
-    region,
-    request,
-  };
-  try {
-    return await request;
-  } finally {
-    if (latestRequest === requestId) loadState = 'settled';
-    if (inFlight?.request === request) inFlight = undefined;
-  }
+  const values = await refreshClientConfigs([MODEL_SWITCH_CONFIRM_CONFIG_NAME], options);
+  return values[MODEL_SWITCH_CONFIRM_CONFIG_NAME];
 }
 
 export function needsModelSwitchConfirmConfigRefresh(): boolean {
-  return cached === undefined && loadState !== 'settled';
+  return needsClientConfigRefresh(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
 }
 
 export function peekModelSwitchConfirmConfig(): ModelSwitchConfirmConfig | undefined {
-  return cached;
+  return peekSwitchConfirmConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
 }
 
 export function resetModelSwitchConfirmConfigCache(): void {
-  cached = undefined;
-  loadState = 'idle';
-  inFlight = undefined;
-  latestRequest = undefined;
-}
-
-export function matchModelSwitchRule(
-  config: ModelSwitchConfirmConfig | undefined,
-  fromModelId: string,
-  toModelId: string,
-  sessionType: 'old' | 'new',
-  modelId?: string,
-): ModelSwitchRule | undefined {
-  if (config === undefined || !config.enable) return undefined;
-  const hit = (ids: string | string[], id: string): boolean =>
-    ids === '*' || (typeof ids === 'string' ? ids === id : ids.includes(id));
-  return config.rules.find(
-    (rule) =>
-      (rule.session_type === 'all' || rule.session_type === sessionType) &&
-      (rule.model_id === undefined || (modelId !== undefined && hit(rule.model_id, modelId))) &&
-      hit(rule.from, fromModelId) &&
-      hit(rule.to, toModelId),
-  );
+  resetClientConfigCache(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
 }
 
 export function resolveModelSwitchHint(rule: ModelSwitchRule | undefined): string | undefined {

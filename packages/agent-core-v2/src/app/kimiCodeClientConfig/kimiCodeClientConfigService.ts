@@ -2,10 +2,10 @@ import {
   KIMI_CODE_PROVIDER_NAME,
   KIMI_REGION_PROFILES,
   OAuthUnauthorizedError,
+  requestClientConfigs,
   resolveKimiCodeRuntimeAuth,
   workspaceKindOf,
 } from '@moonshot-ai/kimi-code-account';
-import { z } from 'zod';
 
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
@@ -254,41 +254,15 @@ async function fetchClientConfig<T>(
     readonly signal: AbortSignal;
   },
 ): Promise<FetchOutcome<T>> {
-  let response: Response;
-  try {
-    response = await fetch(`${request.baseUrl.replace(/\/+$/, '')}/client_configs`, {
-      method: 'POST',
-      headers: {
-        ...request.headers,
-        accept: 'application/json',
-        'content-type': 'application/json',
-        authorization: `Bearer ${request.accessToken}`,
-      },
-      body: JSON.stringify({ name: options.name }),
-      signal: request.signal,
-    });
-  } catch (error) {
-    return transportFailure(error, request.signal);
-  }
-  if (!response.ok) return { kind: 'http_error' };
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch (error) {
-    if (error instanceof SyntaxError) return { kind: 'invalid_schema' };
-    return transportFailure(error, request.signal);
-  }
-  const parsed = z
-    .object({ name: z.literal(options.name), config: options.schema })
-    .safeParse(body);
-  return parsed.success
-    ? { kind: 'success', config: parsed.data.config }
-    : { kind: 'invalid_schema' };
-}
-
-function transportFailure(error: unknown, signal: AbortSignal): FetchOutcome<never> {
-  const isTimeout =
-    (error instanceof Error && error.name === 'TimeoutError') ||
-    (signal.aborted && signal.reason instanceof Error && signal.reason.name === 'TimeoutError');
-  return { kind: isTimeout ? 'timeout' : 'network_error' };
+  const result = await requestClientConfigs(request.baseUrl, [options.name], {
+    accessToken: request.accessToken,
+    headers: request.headers,
+    signal: request.signal,
+    timeoutMs: FETCH_TIMEOUT_MS,
+  });
+  if (!result.ok) return { kind: result.kind };
+  const raw = result.configs[options.name];
+  if (raw === undefined) return { kind: 'invalid_schema' };
+  const parsed = options.schema.safeParse(raw);
+  return parsed.success ? { kind: 'success', config: parsed.data } : { kind: 'invalid_schema' };
 }

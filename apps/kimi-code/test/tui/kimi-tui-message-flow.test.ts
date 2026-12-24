@@ -129,6 +129,7 @@ vi.mock('#/utils/client-configs', () => ({
   clientConfigs: {
     region: vi.fn(() => 'mainland-cn'),
     get: vi.fn(async () => undefined),
+    getMany: vi.fn(async () => []),
     fetch: vi.fn(async () => undefined),
     peek: vi.fn(() => undefined),
     reset: vi.fn(),
@@ -149,7 +150,7 @@ function stripSgr(text: string): string {
 }
 
 async function stubModelSwitchConfirmRule(sessionType: 'old' | 'new'): Promise<() => void> {
-  const fetchMock = vi.spyOn(clientConfigs, 'fetch').mockResolvedValue({
+  const config = {
     enable: true,
     rules: [
       {
@@ -160,10 +161,13 @@ async function stubModelSwitchConfirmRule(sessionType: 'old' | 'new'): Promise<(
         warning: sessionType === 'old' ? { en: 'Highspeed warning' } : undefined,
       },
     ],
-  });
+  };
+  const getManyMock = vi.spyOn(clientConfigs, 'getMany').mockResolvedValue([config]);
+  const peekMock = vi.spyOn(clientConfigs, 'peek').mockReturnValue(config);
   await refreshModelSwitchConfirmConfig();
   return () => {
-    fetchMock.mockRestore();
+    getManyMock.mockRestore();
+    peekMock.mockRestore();
   };
 }
 

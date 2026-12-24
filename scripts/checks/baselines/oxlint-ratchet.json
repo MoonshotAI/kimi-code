@@ -336,7 +336,6 @@
     "packages/kap-server/src/protocol/ws-control.ts": 2,
     "packages/kap-server/src/routes/action-dispatch.ts": 1,
     "packages/kap-server/src/routes/sessionsAcrossHosts.ts": 1,
-    "packages/kap-server/src/services/clientConfigs.ts": 1,
     "packages/kap-server/test/authTokenStore.test.ts": 1,
     "packages/klient/src/contract/global/catalog.ts": 1,
     "packages/klient/src/contract/global/models.ts": 1,

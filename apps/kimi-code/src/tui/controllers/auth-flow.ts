@@ -20,8 +20,10 @@ import {
   DEFAULT_OAUTH_PROVIDER_NAME,
   OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE,
 } from '../constant/kimi-tui';
-import { refreshEffortSwitchConfig } from '#/utils/effort-switch-config';
-import { refreshModelSwitchConfirmConfig } from '#/utils/model-switch-confirm-config';
+import {
+  refreshClientConfigs,
+  SWITCH_CONFIRM_CONFIG_NAMES,
+} from '#/utils/switch-confirm-configs';
 import { refreshKimiRegion } from '#/utils/region';
 import {
   firstNonEmptyWorkspaceName,
@@ -289,10 +291,7 @@ export class AuthFlowController {
       if (retainedModel !== undefined) {
         try {
           const accessToken = await this.host.harness.auth.getCachedAccessToken();
-          await Promise.all([
-            refreshModelSwitchConfirmConfig({ accessToken }),
-            refreshEffortSwitchConfig({ accessToken }),
-          ]);
+          await refreshClientConfigs(SWITCH_CONFIRM_CONFIG_NAMES, { accessToken });
         } catch {}
         this.host.setAppState({
           availableModels,
@@ -376,10 +375,7 @@ export class AuthFlowController {
     const selected = defaultModel !== undefined ? availableModels[defaultModel] : undefined;
     try {
       const accessToken = await host.harness.auth.getCachedAccessToken();
-      await Promise.all([
-        refreshModelSwitchConfirmConfig({ accessToken }),
-        refreshEffortSwitchConfig({ accessToken }),
-      ]);
+      await refreshClientConfigs(SWITCH_CONFIRM_CONFIG_NAMES, { accessToken });
     } catch {}
     if (options?.skipWorkspaceRefresh !== true) {
       void this.refreshManagedWorkspaceInBackground();
