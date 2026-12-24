@@ -130,6 +130,8 @@ function toWireThreadCounts(counts: CoreProjectThreadCounts): ProjectThreadCount
     idle: counts.idle,
     done: counts.done,
     failed: counts.failed,
+    stopped: counts.stopped,
+    interrupted: counts.interrupted,
   };
 }
 

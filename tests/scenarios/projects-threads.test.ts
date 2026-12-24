@@ -37,7 +37,7 @@ describe('Project threads', () => {
 
     const { projects } = await kap.rest.get<{ readonly projects: readonly ProjectDto[] }>('/api/v1/projects');
     expect(projects.find((project) => project.id === scenario.project.id)?.thread_counts).toEqual({
-      waiting_on_you: 0, working: 0, queued: 0, idle: 0, done: 0, failed: 0,
+      waiting_on_you: 0, working: 0, queued: 0, idle: 0, done: 0, failed: 0, stopped: 0, interrupted: 0,
     });
 
     await kap.restart();
@@ -158,7 +158,7 @@ describe('Project threads', () => {
 
     await kap.restart();
     expect(await scenario.thread('Archive')).toMatchObject({ status: 'interrupted', last_turn: { outcome: 'interrupted', by: 'app' } });
-    expect((await scenario.detail()).thread_counts).toMatchObject({ failed: 1, working: 0 });
+    expect((await scenario.detail()).thread_counts).toMatchObject({ interrupted: 1, failed: 0, working: 0 });
     expect(await scenario.projectMessages('main')).toEqual([]);
 
     const { threads } = await kap.rest.post<{ readonly threads: readonly { readonly id: string }[] }>(`${scenario.sessionPath}/threads:continue`, {});

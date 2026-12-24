@@ -310,6 +310,8 @@ export interface ProjectThreadCounts {
   readonly idle: number;
   readonly done: number;
   readonly failed: number;
+  readonly stopped: number;
+  readonly interrupted: number;
 }
 
 export interface ProjectUsage {

@@ -118,6 +118,8 @@ export const projectThreadCountsSchema = z.object({
   idle: z.number().int().nonnegative(),
   done: z.number().int().nonnegative(),
   failed: z.number().int().nonnegative(),
+  stopped: z.number().int().nonnegative(),
+  interrupted: z.number().int().nonnegative(),
 });
 export type ProjectThreadCounts = z.infer<typeof projectThreadCountsSchema>;
 

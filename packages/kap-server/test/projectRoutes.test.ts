@@ -180,7 +180,7 @@ describe('project routes', () => {
     it('hides archived projects unless asked for them and counts threads', async () => {
       const store = useFakeProjectStore(server);
       store.metas = [projectMeta({ id: 'active' }), projectMeta({ id: 'old', archivedAt: AT })];
-      store.counts = { waitingOnYou: 1, working: 2, queued: 3, idle: 4, done: 5, failed: 6 };
+      store.counts = { waitingOnYou: 1, working: 2, queued: 3, idle: 4, done: 5, failed: 6, stopped: 7, interrupted: 8 };
       const ids = async (query: string) =>
         (await call<{ projects: { id: string }[] }>('GET', `/projects${query}`)).data.projects.map((project) => project.id);
       expect(await ids('')).toEqual(['active']);
@@ -190,7 +190,7 @@ describe('project routes', () => {
       expect((await call('GET', '/projects?archived=maybe')).code).toBe(ErrorCode.VALIDATION_FAILED);
       const listed = await call<{ projects: unknown[] }>('GET', '/projects');
       expect(listed.data.projects[0]).toMatchObject({
-        thread_counts: { waiting_on_you: 1, working: 2, queued: 3, idle: 4, done: 5, failed: 6 },
+        thread_counts: { waiting_on_you: 1, working: 2, queued: 3, idle: 4, done: 5, failed: 6, stopped: 7, interrupted: 8 },
       });
     });
 
