@@ -112,7 +112,7 @@ describe('review: notes and instructions', () => {
     expect(put.mock.calls.map(([, file, text]) => [file, text])).toEqual([['first.md', 'changed first']]);
   });
 
-  it.fails('does not overwrite a note that changed while it was being edited in the panel', async () => {
+  it('does not overwrite a note that changed while it was being edited in the panel', async () => {
     await api.putProjectMemory(PROJECT_FIXTURE_ID, 'plan.md', 'old');
     mount(MemoryEditor, { projectId: PROJECT_FIXTURE_ID, file: 'plan.md' });
     await vi.waitFor(() => expect(document.querySelector('textarea')).not.toBeNull());
@@ -124,7 +124,7 @@ describe('review: notes and instructions', () => {
     expect((await api.getProjectMemory(PROJECT_FIXTURE_ID, 'plan.md')).content).toBe('written by the coordinator');
   });
 
-  it.fails('does not overwrite instructions that changed while they were being edited in the panel', async () => {
+  it('does not overwrite instructions that changed while they were being edited in the panel', async () => {
     const { host, props, exposed } = mount(InstructionsSection, { projectId: PROJECT_FIXTURE_ID, instructions: 'old' });
     exposed.value!['edit']!();
     await settle();
@@ -137,7 +137,7 @@ describe('review: notes and instructions', () => {
     expect((await api.getProject(PROJECT_FIXTURE_ID)).instructions).toBe('changed in another window');
   });
 
-  it.fails('keeps instructions being typed when the panel shows Threads and comes back', async () => {
+  it('keeps instructions being typed when the panel shows Threads and comes back', async () => {
     const first = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID });
     await vi.waitFor(() => expect(first.host.querySelector('.dt-section')).not.toBeNull());
     button('Edit', first.host).click();

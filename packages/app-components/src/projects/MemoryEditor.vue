@@ -4,7 +4,9 @@ import { useI18n } from 'vue-i18n';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { projectsStore } from '@moonshot-ai/app-client/stores';
 import { Button, Dialog, Field, Input, Spinner, Textarea } from '@moonshot-ai/app-ui';
+import ConflictChoice from './ConflictChoice.vue';
 import { reportFailure } from './reportFailure';
+import { useSharedText } from './useSharedText';
 
 const props = defineProps<{ projectId: string; file?: string; taken?: readonly string[] }>();
 const emit = defineEmits<{ saved: [file: string]; close: [] }>();
@@ -14,29 +16,46 @@ const { confirm } = useConfirmDialog();
 const store = projectsStore();
 
 const name = ref('');
-const content = ref('');
+const newText = ref('');
 const stored = ref('');
 const state = ref<'loading' | 'ready' | 'failed'>('loading');
-const saving = ref(false);
+const creating = ref(false);
+const nameTaken = ref('');
+
+const note = useSharedText({
+  target: () => ({ projectId: props.projectId, file: props.file ?? '' }),
+  key: ({ projectId, file }) => `${projectId}:note:${file}`,
+  current: () => stored.value,
+  refresh: async ({ projectId, file }) => (await store.readMemory(projectId, file)).content,
+  save: ({ projectId, file }, text) => store.writeMemory(projectId, file, text),
+});
+const { undecided, theirs } = note;
+const content = computed(() => (props.file === undefined ? newText.value : note.text.value));
+const saving = computed(() => creating.value || note.saving.value);
+
+function input(text: string): void {
+  if (props.file === undefined) newText.value = text;
+  else note.input(text);
+}
 
 watch(
-  () => [props.projectId, props.file] as const,
+  [() => props.projectId, () => props.file] as const,
   async ([projectId, file], _previous, onCleanup) => {
     let stale = false;
     onCleanup(() => {
       stale = true;
     });
     name.value = '';
-    content.value = stored.value = '';
+    newText.value = stored.value = '';
     if (file === undefined) {
       state.value = 'ready';
       return;
     }
     state.value = 'loading';
     try {
-      const note = await store.readMemory(projectId, file);
+      const { content: text } = await store.readMemory(projectId, file);
       if (stale) return;
-      content.value = stored.value = note.content;
+      stored.value = text;
       state.value = 'ready';
     } catch {
       if (!stale) state.value = 'failed';
@@ -52,29 +71,56 @@ const fileName = computed(() => {
 const nameError = computed(() => {
   if (props.file !== undefined || fileName.value === '') return undefined;
   if (!/^[\p{L}\p{N}][\p{L}\p{N}._-]*$/u.test(fileName.value)) return t('projectDetails.memory.invalidName');
-  return props.taken?.some((taken) => taken.toLowerCase() === fileName.value.toLowerCase())
+  const wanted = fileName.value.toLowerCase();
+  return nameTaken.value === wanted || props.taken?.some((taken) => taken.toLowerCase() === wanted)
     ? t('projectDetails.memory.nameTaken')
     : undefined;
 });
-const changed = computed(() => content.value !== stored.value || name.value !== '');
+const changed = computed(() => (props.file === undefined ? newText.value !== '' || name.value !== '' : note.dirty.value));
 const ready = computed(
-  () => state.value === 'ready' && changed.value && (props.file !== undefined || (fileName.value !== '' && !nameError.value)),
+  () =>
+    state.value === 'ready' &&
+    changed.value &&
+    (props.file === undefined ? fileName.value !== '' && !nameError.value : !undecided.value),
 );
 const removable = computed(() => props.file !== undefined && props.file !== 'MEMORY.md');
+
+async function create(): Promise<boolean> {
+  const { projectId } = props;
+  const file = fileName.value;
+  creating.value = true;
+  try {
+    const latest = await store.loadProject(projectId, { background: true });
+    if (latest === null) throw new Error(store.loadErrorById[projectId] ?? '');
+    if (latest.memory.some((entry) => entry.file.toLowerCase() === file.toLowerCase())) {
+      nameTaken.value = file.toLowerCase();
+      return false;
+    }
+    await store.writeMemory(projectId, file, newText.value);
+    return true;
+  } catch (error) {
+    reportFailure(t, error);
+    return false;
+  } finally {
+    creating.value = false;
+  }
+}
 
 async function save(): Promise<void> {
   if (!ready.value || saving.value) return;
   const file = props.file ?? fileName.value;
-  saving.value = true;
-  try {
-    await store.writeMemory(props.projectId, file, content.value);
-    emit('saved', file);
-    emit('close');
-  } catch (error) {
-    reportFailure(t, error);
-  } finally {
-    saving.value = false;
+  const done = props.file === undefined ? await create() : await note.save();
+  if (!done) {
+    if (props.file !== undefined && note.failure.value !== null) reportFailure(t, note.failure.value);
+    return;
   }
+  emit('saved', file);
+  emit('close');
+}
+
+function cancel(): void {
+  if (props.file !== undefined) note.discard();
+  emit('close');
 }
 
 async function remove(): Promise<void> {
@@ -90,6 +136,7 @@ async function remove(): Promise<void> {
   if (!ok) return;
   try {
     await store.deleteMemory(props.projectId, file);
+    note.discard();
     emit('close');
   } catch (error) {
     reportFailure(t, error);
@@ -104,7 +151,7 @@ async function remove(): Promise<void> {
     :title="file ?? t('projectDetails.memory.newTitle')"
     :initial-focus="file === undefined ? '.note-name' : undefined"
     :close-on-overlay="!changed"
-    @close="emit('close')"
+    @close="cancel"
   >
     <div v-if="state === 'loading'" class="note-state"><Spinner /></div>
     <p v-else-if="state === 'failed'" class="note-state" role="alert">{{ t('projectDetails.memory.loadFailed') }}</p>
@@ -118,19 +165,21 @@ async function remove(): Promise<void> {
         />
       </Field>
       <Textarea
-        v-model="content"
+        :model-value="content"
         class="note-text"
         :rows="14"
         :resize="false"
         :aria-label="t('projectDetails.memory.text')"
         :placeholder="t('projectDetails.memory.textPlaceholder')"
+        @update:model-value="input"
       />
+      <ConflictChoice v-if="file !== undefined && undecided" class="note-conflict" :theirs="theirs" @theirs="note.discard" @mine="note.keepMine" />
     </div>
     <template #foot>
       <button v-if="removable" type="button" class="note-delete" @click="remove">
         {{ t('projectDetails.memory.delete') }}
       </button>
-      <Button variant="secondary" @click="emit('close')">{{ t('projectDetails.memory.cancel') }}</Button>
+      <Button variant="secondary" @click="cancel">{{ t('projectDetails.memory.cancel') }}</Button>
       <Button :disabled="!ready" :loading="saving" @click="save">{{ t('projectDetails.memory.save') }}</Button>
     </template>
   </Dialog>
@@ -139,6 +188,7 @@ async function remove(): Promise<void> {
 <style scoped>
 .note-form { display: flex; flex-direction: column; gap: 16px; }
 .ui-textarea.note-text { display: block; padding: 8px 12px; line-height: 21px; }
+.note-conflict { margin-top: 0; }
 .note-state { display: flex; align-items: center; justify-content: center; min-height: 160px; margin: 0; color: var(--color-text-muted); }
 .note-delete {
   margin-right: auto;

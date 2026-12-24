@@ -3,16 +3,29 @@ import { nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Textarea } from '@moonshot-ai/app-ui';
 import { projectsStore } from '@moonshot-ai/app-client/stores';
+import ConflictChoice from './ConflictChoice.vue';
 import { reportFailure } from './reportFailure';
+import { useSharedText } from './useSharedText';
 
 const props = defineProps<{ projectId: string; instructions: string }>();
 
 const { t } = useI18n();
+const store = projectsStore();
 const editing = ref(false);
-const saving = ref(false);
-const draft = ref('');
 const area = ref<InstanceType<typeof Textarea> | null>(null);
 const editButton = ref<HTMLButtonElement | null>(null);
+
+const { text, dirty, theirs, undecided, saving, failure, input, discard, keepMine, save } = useSharedText({
+  target: () => props.projectId,
+  key: (projectId) => `${projectId}:instructions`,
+  current: () => props.instructions,
+  refresh: async (projectId) => {
+    const latest = await store.loadProject(projectId, { background: true });
+    if (latest === null) throw new Error(store.loadErrorById[projectId] ?? '');
+    return latest.instructions;
+  },
+  save: (projectId, value) => store.updateInstructions(projectId, value.trim()),
+});
 
 watch(
   () => props.projectId,
@@ -22,36 +35,27 @@ watch(
 );
 
 async function edit(): Promise<void> {
-  if (!editing.value) {
-    draft.value = props.instructions;
-    editing.value = true;
-  }
+  editing.value = true;
   await nextTick();
   area.value?.el?.focus();
 }
 defineExpose({ edit });
 
 async function close(): Promise<void> {
+  discard();
   editing.value = false;
   await nextTick();
   editButton.value?.focus();
 }
 
-async function save(): Promise<void> {
-  if (saving.value) return;
-  saving.value = true;
-  try {
-    await projectsStore().updateInstructions(props.projectId, draft.value.trim());
-    await close();
-  } catch (error) {
-    reportFailure(t, error);
-  } finally {
-    saving.value = false;
-  }
+async function submit(): Promise<void> {
+  const { projectId } = props;
+  if ((await save()) && projectId === props.projectId) await close();
+  else if (failure.value !== null) reportFailure(t, failure.value);
 }
 
 function onEscape(event: KeyboardEvent): void {
-  if (event.isComposing || draft.value !== props.instructions) return;
+  if (event.isComposing || dirty.value) return;
   event.stopPropagation();
   void close();
 }
@@ -68,18 +72,20 @@ function onEscape(event: KeyboardEvent): void {
     <template v-if="editing">
       <Textarea
         ref="area"
-        v-model="draft"
+        :model-value="text"
         class="ins-area"
         size="sm"
         :rows="8"
         :resize="false"
         :aria-label="t('projectDetails.instructions.title')"
         :placeholder="t('projectDetails.instructions.placeholder')"
+        @update:model-value="input"
         @keydown.esc="onEscape"
       />
+      <ConflictChoice v-if="undecided" :theirs="theirs" @theirs="discard" @mine="keepMine" />
       <div class="ins-foot">
         <Button size="xs" variant="secondary" @click="close">{{ t('projectDetails.instructions.cancel') }}</Button>
-        <Button size="xs" :loading="saving" @click="save">{{ t('projectDetails.instructions.save') }}</Button>
+        <Button size="xs" :loading="saving" :disabled="undecided" @click="submit">{{ t('projectDetails.instructions.save') }}</Button>
       </div>
     </template>
     <div v-else-if="instructions" class="ins-text">
