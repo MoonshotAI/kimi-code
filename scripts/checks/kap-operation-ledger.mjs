@@ -3,6 +3,8 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
+import { runAdvisory } from './advisory.mjs';
+
 const ROOT = resolve(import.meta.dirname, '../..');
 export const CONTRACT_FILE = 'packages/kap-server/schema/contract.txt';
 export const LEDGER_FILE = 'tests/scenarios/capabilities/operations.json';
@@ -106,5 +108,5 @@ export function main(args, root = ROOT) {
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
-  process.exitCode = main(process.argv.slice(2));
+  process.exitCode = runAdvisory('kap-operation-ledger', process.argv.slice(2), main);
 }
