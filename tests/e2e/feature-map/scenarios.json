@@ -295,6 +295,7 @@
     {"file": "turn/blocked-prompt-allows-compact-and-stays-out-of-requests.spec.ts", "features": ["40", "A20", "G11", "K121"]},
     {"file": "turn/message-steered-while-offline-stays-in-the-input.spec.ts", "features": ["36", "K111"]},
     {"file": "turn/message-typed-during-compaction-is-answered-from-the-summary.spec.ts", "features": ["35", "38", "40", "K032", "K046", "K107", "K121", "T25", "T53"]},
+    {"file": "turn/image-steered-while-offline-comes-back-to-the-input.spec.ts", "features": ["36", "K111"]},
     {"file": "turn/queued-message-can-steer-after-a-page-refresh.spec.ts", "features": ["35", "36", "K107", "K108", "K152"]},
     {"file": "turn/queued-message-is-steered-into-the-running-turn.spec.ts", "features": ["35", "36", "K107", "K108", "L06", "T53", "T54"]},
     {"file": "turn/ctrl-c-clears-the-draft-before-it-stops-the-turn.spec.ts", "features": ["T55"]},

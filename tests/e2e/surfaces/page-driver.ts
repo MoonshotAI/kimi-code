@@ -174,8 +174,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().steer(text);
   }
 
-  steerOffline(text: string): Promise<void> {
-    return this.window().steerOffline(text);
+  steerOffline(text: string, attachment?: string): Promise<void> {
+    return this.window().steerOffline(text, attachment);
   }
 
   approve(options?: ApproveOptions): Promise<void> {
