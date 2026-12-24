@@ -21,6 +21,7 @@ export interface EngineStartRequest {
 
 export interface EngineSupervisorDeps {
   readonly start: (request: EngineStartRequest) => Promise<UtilityEngine>;
+  readonly port: number;
   readonly keptBrowserSessions: () => readonly string[];
   readonly reportExit: (event: EngineProcessExitEvent) => void;
   readonly workingSetBytes: (pid: number) => number | undefined;
@@ -39,7 +40,7 @@ export async function startSupervisedEngine(deps: EngineSupervisorDeps): Promise
   const restarted = new Emitter<EngineAddress>();
   const failed = new Emitter<Error>();
   const trackedChanged = new Emitter<void>();
-  let current = await deps.start({ port: 0, keptBrowserSessions: deps.keptBrowserSessions() });
+  let current = await deps.start({ port: deps.port, keptBrowserSessions: deps.keptBrowserSessions() });
   let startedAt = now();
   let restarts = 0;
   let stopped = false;

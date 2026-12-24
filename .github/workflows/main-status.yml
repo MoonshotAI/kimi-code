@@ -1,32 +1,30 @@
 name: Main status
 
-# Tells the team's Feishu group when E2E or CI breaks on main, and when it is
-# green again. It runs after each run a push to main started, in a workflow of
-# its own, so a message that cannot be sent never turns that run red.
-# E2E surfaces (TUI, ACP, Web, ...) and CI jobs (lint, test, ...) are judged
-# one by one, with the shards of each counted together. A job that failed or
-# ran out of time, which GitHub reports as cancelled, is red.
+# Tells the team's Feishu group when CI breaks on main, and when it is green
+# again. It runs after each CI run a push to main started, in a workflow of
+# its own, so a message that cannot be sent never turns that CI run red.
+# CI jobs (lint, test, ...) are judged one by one, with the shards of each
+# counted together. A job that failed or ran out of time, which GitHub
+# reports as cancelled, is red. E2E no longer runs on pushes to main and is
+# not watched here: main E2E reports its own failures from its notify job
+# on scheduled runs.
 # One red run sends nothing: it may be a test that fails now and then. If a
 # newer push is already queued or running, its result decides. Otherwise this
 # workflow reruns the failed jobs on the same commit, once. The end of that
 # rerun starts this workflow again. A second red in a row is announced.
-# A push that left the driver self-tests to the nightly run cannot show that a
-# surface which broke in a push that ran them works again: only a green push
-# that ran them, or a later red one without them, moves that surface on.
-# CI runs on main share one concurrency group that keeps only the newest
-# waiting run, so a rerun must not start while a newer one waits: it would
-# push that one out. CI runs that were pushed out have no jobs and are ignored.
-# CI has recovered after one green run, E2E after two, because some E2E jobs
-# run close to their time limit and flip back and forth.
-# The main-status-e2e and main-status-ci artifacts remember what was already
-# announced, so each red spell is announced once. When sending fails, no state
-# is kept and the next run tries again.
-# Runs for the same workflow wait for each other. GitHub keeps only the newest
-# waiting run, which is enough: each one reads the last twenty push runs.
+# CI runs on main share one concurrency group that cancels the run in progress
+# and keeps only the newest waiting run, so a rerun must not start while a
+# newer one waits: it would push that one out. Cancelled runs with a newer push
+# are ignored, and CI is recovered after one green run.
+# The main-status-ci artifact remembers what was already announced, so each
+# red spell is announced once. When sending fails, no state is kept and the
+# next run tries again.
+# Runs wait for each other. GitHub keeps only the newest waiting run, which is
+# enough: each one reads the last twenty push runs.
 # A manual run only prints what it would send and rerun.
 on:
   workflow_run:
-    workflows: [E2E, CI]
+    workflows: [CI]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -57,9 +55,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          node scripts/main-status.mjs --dry-run --workflow E2E
-          node scripts/main-status.mjs --dry-run --workflow CI
+        run: node scripts/main-status.mjs --dry-run --workflow CI
       - name: Rerun failed jobs once, or send a card
         if: github.event_name == 'workflow_run'
         env:
@@ -75,7 +71,7 @@ jobs:
         if: github.event_name == 'workflow_run'
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ github.event.workflow_run.name == 'CI' && 'main-status-ci' || 'main-status-e2e' }}
+          name: main-status-ci
           path: ${{ runner.temp }}/main-status/state.json
           if-no-files-found: error
           retention-days: 90

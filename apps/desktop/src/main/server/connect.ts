@@ -8,6 +8,7 @@ import { resolveKimiHome } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootst
 import { serverTokenPath } from '@moonshot-ai/kap-server/server-token';
 
 import { startDesktopServer, type DesktopServerHandle } from './embedded-server';
+import { reserveLoopbackPort } from './loopback-port';
 import { desktopServerSecret, setEmbeddedServerOrigin } from './server-auth';
 import { startShellEnvProbe } from '../system/shell-env';
 import { setServerRegionSource } from './region';
@@ -181,6 +182,12 @@ function followEngine(handle: DesktopServerHandle): void {
   });
 }
 
+let serverStall: { readonly afterMs: number; readonly show: (win: MainWindow) => void } | undefined;
+
+export function showWhenServerStalls(afterMs: number, show: (win: MainWindow) => void): void {
+  serverStall = { afterMs, show };
+}
+
 export function connect(win: MainWindow): Promise<void> {
   if (serverCloseRequested) return serverClosePromise ?? Promise.resolve();
   const run = connectQueue.then(() => connectOnce(win));
@@ -188,8 +195,55 @@ export function connect(win: MainWindow): Promise<void> {
   return run;
 }
 
+let serverReachable: Promise<void> = Promise.resolve();
+
+export function whenServerReachable(): Promise<void> {
+  return serverReachable;
+}
+
+function isPortTaken(error: unknown): boolean {
+  return (
+    (error as NodeJS.ErrnoException | null)?.code === 'EADDRINUSE' ||
+    (error instanceof Error && /eaddrinuse/i.test(error.message))
+  );
+}
+
+type RendererLoadResult = { ok: true; durationMs: number } | { ok: false; durationMs: number; error: unknown };
+
+interface RendererLoad {
+  readonly url: string;
+  readonly settled: Promise<RendererLoadResult>;
+}
+
+function startRendererLoad(win: MainWindow, url: string): RendererLoad {
+  const startedAt = Date.now();
+  logStartup('load-url', `url=${redactUrlForLog(url)}`);
+  return {
+    url,
+    settled: loadRenderer(win, url).then(
+      () => ({ ok: true as const, durationMs: Date.now() - startedAt }),
+      (error: unknown) => ({ ok: false as const, durationMs: Date.now() - startedAt, error }),
+    ),
+  };
+}
+
+function showsRendererOf(win: MainWindow, targetUrl: string): boolean {
+  const currentUrl = win.webContents.getURL();
+  try {
+    const current = new URL(currentUrl);
+    const target = new URL(targetUrl);
+    return current.protocol === target.protocol && current.host === target.host;
+  } catch {
+    return isSameNavigationUrl(currentUrl, targetUrl);
+  }
+}
+
 function isStartupPageAbort(error: unknown): boolean {
   return error instanceof Error && error.message.includes('(-3)') && error.message.includes("loading 'data:");
+}
+
+function isAbortedNavigation(error: unknown): boolean {
+  return error instanceof Error && error.message.includes('(-3)');
 }
 
 function isSameNavigationUrl(currentUrl: string, targetUrl: string): boolean {
@@ -216,17 +270,48 @@ async function connectOnce(win: MainWindow): Promise<void> {
   if (serverCloseRequested) return;
   let failureStage: ConnectFailureStage = 'load_url';
   let engineProcess: EngineProcessMode | undefined;
+  let stallTimer: ReturnType<typeof setTimeout> | undefined;
   try {
     let origin: string;
     let token: string | undefined;
     const devBase = app.isPackaged ? undefined : rendererDevBase(process.env['KIMI_RENDERER_DEV_URL']);
+    const early: { load: RendererLoad | null; port: number | undefined; markReachable: () => void } = {
+      load: null,
+      port: undefined,
+      markReachable: () => {},
+    };
+    const loadEarly = async (): Promise<void> => {
+      const port = await reserveLoopbackPort().catch(() => undefined);
+      if (port === undefined || serverCloseRequested || win.isDestroyed()) return;
+      serverReachable = new Promise((resolve) => {
+        early.markReachable = resolve;
+      });
+      const reservedOrigin = `http://127.0.0.1:${port}`;
+      setEmbeddedServerOrigin(reservedOrigin);
+      early.port = port;
+      early.load = startRendererLoad(
+        win,
+        rendererUrl(reservedOrigin, undefined, devBase, isOnboarded(), isVibrancyEnabled(), true, isLinuxNativeTitleBar()),
+      );
+      const stall = serverStall;
+      if (stall !== undefined) stallTimer = setTimeout(() => stall.show(win), stall.afterMs);
+    };
+    const externalConfigured = resolveConnectTarget(process.env['KIMI_SERVER_URL'], () => undefined).external;
+    if (serverHandle === null && !externalConfigured && (!app.isPackaged || (await webAssetsReady()))) await loadEarly();
     const shellEnvWaitStartedAt = Date.now();
     await startShellEnvProbe();
     logStartup('shell-env-ready', `waited=${Date.now() - shellEnvWaitStartedAt}ms`);
     const target = resolveConnectTarget(process.env['KIMI_SERVER_URL'], readServerToken);
     if (!target.external) engineProcess = serverHandle?.engineProcess ?? resolveEngineProcessMode();
+    const urlFor = (serverOrigin: string): string =>
+      rendererUrl(serverOrigin, token, devBase, isOnboarded(), isVibrancyEnabled(), !target.external, isLinuxNativeTitleBar());
     if (target.external) {
       ({ origin, token } = target);
+      if (early.load !== null) {
+        clearTimeout(stallTimer);
+        setEmbeddedServerOrigin(undefined);
+        serverReachable = Promise.resolve();
+      }
       log.info(`[kimi-desktop] connected to external server ${redactUrlForLog(origin)}`);
     } else {
       let activeHandle = serverHandle;
@@ -255,6 +340,9 @@ async function connectOnce(win: MainWindow): Promise<void> {
             return;
           }
         }
+        if (early.load === null) await loadEarly();
+        if (serverCloseRequested) return;
+        const reservedPort = early.port;
         const initialization = (async (): Promise<DesktopServerHandle | null> => {
           if (serverCloseRequested) return null;
           const assetsReady = await webAssetsReady();
@@ -265,11 +353,20 @@ async function connectOnce(win: MainWindow): Promise<void> {
           }
           const serverStartedAt = Date.now();
           logStartup('server-start');
-          const handle = await startDesktopServer({
-            webAssetsDir:
-              devBase === undefined || assetsReady ? rendererDistRoot() : undefined,
-            extraCorsOrigins: devBase === undefined ? [] : [new URL(devBase).origin],
-          });
+          const start = (port: number | undefined): Promise<DesktopServerHandle> =>
+            startDesktopServer({
+              webAssetsDir: devBase === undefined || assetsReady ? rendererDistRoot() : undefined,
+              extraCorsOrigins: devBase === undefined ? [] : [new URL(devBase).origin],
+              ...(port === undefined ? {} : { port }),
+            });
+          let handle: DesktopServerHandle;
+          try {
+            handle = await start(reservedPort);
+          } catch (error) {
+            if (reservedPort === undefined || !isPortTaken(error)) throw error;
+            log.warn(`[kimi-desktop] reserved port ${reservedPort} was taken before the server could bind; using another`);
+            handle = await start(undefined);
+          }
           logStartup('server-ready', `took=${Date.now() - serverStartedAt}ms`);
           serverHandle = handle;
           followEngine(handle);
@@ -283,8 +380,11 @@ async function connectOnce(win: MainWindow): Promise<void> {
         } finally {
           if (serverInitialization === initialization) serverInitialization = null;
         }
+        clearTimeout(stallTimer);
         failureStage = 'load_url';
         log.info(`[kimi-desktop] connected to ${activeHandle.origin}`);
+        setEmbeddedServerOrigin(activeHandle.origin);
+        early.markReachable();
         void continueSessionsAfterRestart(activeHandle.origin, desktopServerSecret());
       } else {
         log.info(`[kimi-desktop] reusing embedded server ${activeHandle.origin}`);
@@ -296,26 +396,27 @@ async function connectOnce(win: MainWindow): Promise<void> {
       const serverToken = target.external ? token : desktopServerSecret();
       setServerRegionSource(origin, serverToken);
       restoreRemoteControl(origin, serverToken, win);
-      const url = rendererUrl(origin, token, devBase, isOnboarded(), isVibrancyEnabled(), !target.external, isLinuxNativeTitleBar());
+      const url = urlFor(origin);
       const loadStartedAt = Date.now();
-      logStartup('load-url', `url=${redactUrlForLog(url)}`);
       if (target.external) {
+        logStartup('load-url', `url=${redactUrlForLog(url)}`);
         await loadRenderer(win, url);
       } else {
-        const startedAt = Date.now();
-        try {
-          await loadRenderer(win, url);
-          trackDesktopEvent('embedded_renderer_load_result', {
-            ok: true,
-            duration_ms: Date.now() - startedAt,
-          });
-        } catch (error) {
+        let result = early.load !== null && early.load.url === url ? await early.load.settled : null;
+        const replaced = result !== null && (result.ok ? !showsRendererOf(win, url) : isAbortedNavigation(result.error));
+        if (result === null || replaced) {
+          if (win.isDestroyed()) return;
+          result = await startRendererLoad(win, url).settled;
+        }
+        if (result.ok) {
+          trackDesktopEvent('embedded_renderer_load_result', { ok: true, duration_ms: result.durationMs });
+        } else {
           trackDesktopEvent('embedded_renderer_load_result', {
             ok: false,
-            duration_ms: Date.now() - startedAt,
-            error_class: error instanceof Error ? error.name : 'unknown',
+            duration_ms: result.durationMs,
+            error_class: result.error instanceof Error ? result.error.name : 'unknown',
           });
-          throw error;
+          throw result.error;
         }
       }
       logStartup('load-url-done', `took=${Date.now() - loadStartedAt}ms`);
@@ -345,5 +446,7 @@ async function connectOnce(win: MainWindow): Promise<void> {
         log.error('[kimi-desktop] startup failure screen load failed', error);
       });
     }
+  } finally {
+    clearTimeout(stallTimer);
   }
 }

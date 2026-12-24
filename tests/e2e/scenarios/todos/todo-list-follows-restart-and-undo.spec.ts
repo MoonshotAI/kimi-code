@@ -18,7 +18,7 @@ const FINISHED = [
 
 scenario(
   'keeps the to-do list across a restart, takes back the list of a turn the user undoes, and follows the turn sent again',
-  { except: { acp: 'An editor cannot undo a turn over ACP, and kimi acp does not send the plan again when an editor reopens a session.' } },
+  { except: { acp: 'An editor cannot undo a turn over ACP.' } },
   async ({ product, model }) => {
     model.script(todoList([...HALFWAY]), say('Two steps left.'), todoList([...FINISHED]), say('The release is out.'), todoList([...FINISHED]), say('The release is out again.'));
 

@@ -5,15 +5,18 @@ import { trackDesktopEvent } from './track';
 
 const BOOT_STAGES = new Set(['auth', 'server', 'config', 'sessions', 'session']);
 
+const UI_MILESTONES = ['ui-mounted', 'ui-ready', 'ui-visible', 'ui-usable'] as const;
+type UiMilestone = (typeof UI_MILESTONES)[number];
+
 export type RendererMilestone =
-  | { milestone: 'ui-mounted' }
-  | { milestone: 'ui-ready' }
+  | { milestone: UiMilestone }
   | { milestone: 'boot-stage'; stage: string };
 
 export function asRendererMilestone(value: unknown): RendererMilestone | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
   const { milestone, stage } = value as Record<string, unknown>;
-  if (milestone === 'ui-mounted' || milestone === 'ui-ready') return { milestone };
+  const ui = UI_MILESTONES.find((candidate) => candidate === milestone);
+  if (ui !== undefined) return { milestone: ui };
   if (milestone === 'boot-stage' && typeof stage === 'string' && BOOT_STAGES.has(stage)) {
     return { milestone, stage };
   }
@@ -30,6 +33,7 @@ export function recordRendererMilestone(value: unknown): RendererMilestone | nul
     return parsed;
   }
   logStartup(parsed.milestone);
+  if (parsed.milestone !== 'ui-mounted' && parsed.milestone !== 'ui-ready') return parsed;
   const phase = parsed.milestone === 'ui-mounted' ? 'ui_mounted' : 'ui_ready';
   if (!reportedPhases.has(phase)) {
     reportedPhases.add(phase);

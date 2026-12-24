@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { AppProvider } from '../../core/api';
 import { MANAGED_KIMI_CODE_PROVIDER_ID } from '../../core/api';
 import { providerDisplayName, providerModelRows, providerRegistryHost } from '../../core/lib';
-import { useKimiWebClient } from '../../client/client';
+import { configStore, authStore } from '../../client/stores';
+import { useModelProvider } from '../../client/composables';
 import { Badge, Button, Icon, Spinner } from '../../ui';
 import AddProviderPage from './AddProviderPage.vue';
 import ManagedProviderView from './ManagedProviderView.vue';
@@ -22,7 +24,10 @@ type PanelView =
   | { kind: 'managed' };
 
 const { t } = useI18n();
-const client = useKimiWebClient();
+const { providers, loadModels, loadProviders } = useModelProvider();
+const { managedProviderStatus } = storeToRefs(authStore());
+const { config } = storeToRefs(configStore());
+const { loadConfig } = configStore();
 
 const loading = ref(true);
 const view = ref<PanelView>({ kind: 'list' });
@@ -31,36 +36,36 @@ const flashId = ref('');
 let flashTimer = 0;
 
 const customProviders = computed<AppProvider[]>(() =>
-  [...client.providers.value]
+  [...providers.value]
     .filter((p) => p.id !== MANAGED_KIMI_CODE_PROVIDER_ID)
     .sort((a, b) => a.id.localeCompare(b.id)),
 );
 
 const managedProvider = computed<AppProvider | undefined>(() =>
-  client.providers.value.find((p) => p.id === MANAGED_KIMI_CODE_PROVIDER_ID),
+  providers.value.find((p) => p.id === MANAGED_KIMI_CODE_PROVIDER_ID),
 );
 
-const signedIn = computed(() => client.managedProviderStatus.value === 'authenticated');
+const signedIn = computed(() => managedProviderStatus.value === 'authenticated');
 
 const managedModelCount = computed(() => {
   const p = managedProvider.value;
-  return p === undefined ? 0 : providerModelRows(p, client.config.value?.models).length;
+  return p === undefined ? 0 : providerModelRows(p, config.value?.models).length;
 });
 
 const editingProvider = computed(() => {
   if (view.value.kind !== 'edit') return undefined;
   const id = view.value.provider.id;
-  return client.providers.value.find((p) => p.id === id) ?? view.value.provider;
+  return providers.value.find((p) => p.id === id) ?? view.value.provider;
 });
 
 function modelCountFor(p: AppProvider): number {
-  return providerModelRows(p, client.config.value?.models).length;
+  return providerModelRows(p, config.value?.models).length;
 }
 
 onMounted(async () => {
   loading.value = true;
   try {
-    await Promise.all([client.loadProviders(), client.loadModels(), client.loadConfig()]);
+    await Promise.all([loadProviders(), loadModels(), loadConfig()]);
   } finally {
     loading.value = false;
   }

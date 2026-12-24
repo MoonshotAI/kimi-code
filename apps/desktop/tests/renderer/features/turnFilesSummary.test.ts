@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, type App } from 'vue';
+import { createApp, h, nextTick, type App } from 'vue';
 import { afterEach, expect, it } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { panelApiKey } from '../../../src/renderer/client/panel';
@@ -78,4 +78,20 @@ it('reserves the completed card layout while the expected changes load', () => {
     expect(skeleton).toEqual(done);
     expect(done.rows).toBe(Math.min(count, 3));
   }
+});
+
+it('lists every changed file once the card is expanded and folds back to the first three', async () => {
+  const paths = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts', 'src/e.ts'];
+  const root = mountSummary({ changes: paths.map((path) => ({ path, added: 1, removed: 0 })) });
+  const listed = () => [...root.querySelectorAll('.tf-file')].map((row) => row.getAttribute('data-file-path'));
+  const toggle = root.querySelector<HTMLButtonElement>('.tf-more')!;
+  expect(listed()).toEqual(paths.slice(0, 3));
+
+  toggle.click();
+  await nextTick();
+  expect(listed()).toEqual(paths);
+
+  toggle.click();
+  await nextTick();
+  expect(listed()).toEqual(paths.slice(0, 3));
 });

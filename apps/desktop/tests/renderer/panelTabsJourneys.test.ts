@@ -21,15 +21,23 @@ interface BrowserPage {
 }
 
 const native = vi.hoisted(() => ({
-  client: null as unknown,
   terminal: null as unknown,
   browser: null as unknown,
   pages: new Map<string, unknown>(),
 }));
 
-vi.mock('../../src/renderer/client/client', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/renderer/client/client')>()),
-  useKimiWebClient: () => native.client,
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/client/composables')>()),
+  useActiveSession: () => ({ activeSessionId: client.activeSessionId }),
+  useSessionActions: () => ({ forkSession: client.forkSession }),
+  useMainTranscript: () => ({ turns: client.turns }),
+  useConversationStatus: () => ({ status: client.status, changes: client.changes, gitInfo: client.gitInfo }),
+  useSideChat: () => ({
+    sideChatRunningOf: client.sideChatRunningOf,
+    sideChatSendingOf: client.sideChatSendingOf,
+    sideChatTurnsOf: client.sideChatTurnsOf,
+    sideChatTurnErrorOf: client.sideChatTurnErrorOf,
+  }),
 }));
 
 vi.mock('../../src/renderer/composables/useNativeTerminal', async (importOriginal) => ({
@@ -279,7 +287,6 @@ beforeEach(() => {
   showOnlyWorkspace('workspace');
   sideChats = new Map();
   client = kimiClient();
-  native.client = client;
   overlay = overlayWindow();
   shells = terminals();
   native.terminal = shells.store;

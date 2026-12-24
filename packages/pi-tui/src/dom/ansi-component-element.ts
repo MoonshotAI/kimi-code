@@ -15,8 +15,7 @@ export const DOM_ELEMENT = Symbol("pi-tui.dom.element");
 
 /**
  * A component that is also an element tree. TuiDomScreen mounts its box where the component sits and lays out and
- * paints the elements; hosts that draw lines of text still call render(). TuiDomScreen reads render(width) too when it
- * copies or jumps between prompts, so it should return the rows the box paints at that width.
+ * paints the elements; hosts that draw lines of text still call render().
  */
 export interface DomComponent extends Component {
 	/** Returns the same box for as long as the component shows it. */

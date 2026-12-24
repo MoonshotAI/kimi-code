@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { containing, msg, nextMillisecond, pointerDown, press, screen, settle, typeInto, within } from './features/helpers/dom';
 import { DaemonApiError, type AppSession, type KimiWebApi } from '../../src/renderer/core/api';
+import { useActiveSession } from '../../src/renderer/client/composables';
 import { animationsDone, buttonNear, chat, choose, closeSidebar, entries, eventually, menuGone, openSidebar, order, project, rightClick, titled, typeKey } from './sidebarRig';
 
 const web = project('web');
@@ -499,12 +500,12 @@ describe('the menu of a session', () => {
   it('forks the session and goes to the copy', async () => {
     const copy = chat('Fix login (fork)', web);
     const forkSession = vi.fn<KimiWebApi['forkSession']>(async () => copy);
-    const { cache, client } = await twoChats({ forkSession });
+    const { cache } = await twoChats({ forkSession });
 
     await choose(await rightClick(titled('Add cache')), 'Fork session');
 
     expect(forkSession.mock.calls).toEqual([[cache.id, { turnIndex: undefined }]]);
-    await eventually(() => expect(client.activeSessionId.value).toBe(copy.id));
+    await eventually(() => expect(useActiveSession().activeSessionId.value).toBe(copy.id));
     expect(order(['Fix login (fork)'])).toEqual(['Fix login (fork)']);
   });
 

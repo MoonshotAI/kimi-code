@@ -9,6 +9,7 @@ import {
   IFileSystemStorageService,
   ISessionContext,
   ISessionLockService,
+  ISessionManager,
   ISessionPermissionModeCoordinator,
   MAIN_AGENT_ID,
 } from '@moonshot-ai/agent-core-v2';
@@ -67,7 +68,7 @@ async function clients() {
     await a.close();
     lease.release();
   }
-  return { owner, a, observer, reader, connect, model, globalFile, rpc, closeOwner };
+  return { owner, a, observer, reader, connect, model, globalFile, rpc, lease, closeOwner };
 }
 
 function mainScope(client: SDKRpcClientV2, sessionId: string) {
@@ -133,6 +134,89 @@ it('continues both turns after opening a session before its first journal record
   expect(requests[1]!.texts('assistant')).toContain('First reply.');
   expect(requests[1]!.texts('user')).toContain('Second question.');
   model.verify();
+});
+
+it('sends after taking over a session it opened while the other client held it', async () => {
+  const { a, observer, model, closeOwner } = await clients();
+  const b = await observer.resumeSession({ id: a.id });
+  await expect(b.prompt('blocked')).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
+  model.lane('main').script(say('First reply.'), say('Second reply.'));
+  await prompt(a, 'First question.');
+  await closeOwner();
+  expect(await b.takeOverLock()).toMatchObject({ status: 'accepted' });
+  await prompt(b, 'Second question.');
+  const requests = model.requests('main');
+  expect(requests).toHaveLength(2);
+  expect(requests[1]!.texts('user')).toContain('First question.');
+  expect(requests[1]!.texts('user')).toContain('Second question.');
+  model.verify();
+});
+
+it('lets the client that handed a session over take it back and send', async () => {
+  const { a, observer, model, rpc } = await clients();
+  model.lane('main').script(say('First reply.'), say('Second reply.'), say('Third reply.'));
+  await prompt(a, 'First question.');
+  const b = await observer.resumeSession({ id: a.id });
+  expect(await b.takeOverLock()).toMatchObject({ status: 'accepted' });
+  await prompt(b, 'Second question.');
+  await b.close();
+  await expect(a.prompt('blocked')).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
+  expect(await a.takeOverLock()).toMatchObject({ status: 'accepted' });
+  await prompt(a, 'Third question.');
+  expect(rpc.engineAccessor.get(ISessionLockService).held(a.id)).toBe(true);
+  expect(model.requests('main')[2]!.texts('user')).toEqual(expect.arrayContaining(['First question.', 'Second question.', 'Third question.']));
+  model.verify();
+});
+
+async function released(client: SDKRpcClientV2, sessionId: string): Promise<void> {
+  const locks = client.engineAccessor.get(ISessionLockService);
+  await vi.waitFor(() => {
+    locks.release(sessionId);
+    expect(locks.held(sessionId)).toBe(false);
+  });
+}
+
+async function takeOverWhileAThirdClientTries(resume?: () => Promise<never>) {
+  const { a, observer, rpc, reader, connect, model, lease } = await clients();
+  model.lane('main').script(say('First reply.'), say('Second reply.'), say('Third reply.'));
+  await prompt(a, 'First question.');
+  lease.release();
+  await released(rpc, a.id);
+  const b = await observer.resumeSession({ id: a.id });
+  await released(reader, a.id);
+  await prompt(a, 'Second question.');
+  await released(rpc, a.id);
+  const locks = (await connect()).rpc.engineAccessor.get(ISessionLockService);
+  const manager = reader.engineAccessor.get(ISessionManager);
+  const original = manager.resume.bind(manager);
+  const taken: boolean[] = [];
+  const spy = vi.spyOn(manager, 'resume').mockImplementation(async (id, options) => {
+    taken.push(locks.tryHold(id));
+    return resume === undefined ? original(id, options) : resume();
+  });
+  onTestFinished(() => spy.mockRestore());
+  return { b, id: a.id, locks, taken, model };
+}
+
+it('keeps the lock while it reads a taken-over session again', async () => {
+  const { b, taken, model } = await takeOverWhileAThirdClientTries();
+  expect(await b.takeOverLock()).toMatchObject({ status: 'accepted' });
+  await prompt(b, 'Third question.');
+  expect(taken.length).toBeGreaterThan(0);
+  expect(taken).not.toContain(true);
+  expect(model.requests('main')[2]!.texts('user')).toEqual(expect.arrayContaining(['First question.', 'Second question.', 'Third question.']));
+  model.verify();
+});
+
+it('frees the lock when reading a taken-over session again fails', async () => {
+  const { b, id, locks, taken } = await takeOverWhileAThirdClientTries(async () => {
+    throw new Error('unreadable');
+  });
+  expect(await b.takeOverLock()).toMatchObject({ status: 'accepted' });
+  await expect(b.prompt('Third question.')).rejects.toThrow('unreadable');
+  expect(taken.length).toBeGreaterThan(0);
+  expect(taken).not.toContain(true);
+  expect(locks.tryHold(id)).toBe(true);
 });
 
 it.each(['reload', 'move', 'passive close'] as const)(
