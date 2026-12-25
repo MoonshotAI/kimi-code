@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs, { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import os, { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, normalize } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -309,7 +309,7 @@ describe('SessionLockService', () => {
     function releaseWhileUndeletable(): void {
       const unlink = fs.unlinkSync;
       const spy = vi.spyOn(fs, 'unlinkSync').mockImplementation((path) => {
-        if (path === lockPath(homeDir, SID)) throw Object.assign(new Error('resource busy or locked'), { code: 'EBUSY' });
+        if (normalize(String(path)) === lockPath(homeDir, SID)) throw Object.assign(new Error('resource busy or locked'), { code: 'EBUSY' });
         unlink(path);
       });
       serviceA.release(SID);
@@ -319,6 +319,7 @@ describe('SessionLockService', () => {
     it('can hold the session again', () => {
       serviceA.hold(SID);
       releaseWhileUndeletable();
+      expect(existsSync(lockPath(homeDir, SID))).toBe(true);
 
       expect(serviceA.tryHold(SID)).toBe(true);
     });
@@ -326,6 +327,7 @@ describe('SessionLockService', () => {
     it('lets another client hold the session soon after', async () => {
       serviceA.hold(SID);
       releaseWhileUndeletable();
+      expect(existsSync(lockPath(homeDir, SID))).toBe(true);
 
       await expect.poll(() => serviceB.tryHold(SID), { timeout: 3_000 }).toBe(true);
     });
