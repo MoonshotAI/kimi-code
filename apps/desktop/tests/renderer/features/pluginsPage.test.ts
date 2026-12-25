@@ -2956,7 +2956,12 @@ describe('ExtensionsView', () => {
       mcpServers: [{ name: 'vercel', runtimeName: 'plugin-vercel:vercel', enabled: true, transport: 'http' }],
     });
     vi.mocked(authorization.authorize).mockImplementationOnce(async () => {
-      authorization.states['plugin-vercel:vercel'] = { status: 'oauth-required', phase: 'idle', error: 'oauth down' };
+      authorization.states['plugin-vercel:vercel'] = {
+        status: 'oauth-required',
+        phase: 'idle',
+        error: 'Incompatible auth server: does not support dynamic client registration',
+        errorKind: 'config',
+      };
     });
 
     clickButton('已安装');
@@ -2978,7 +2983,7 @@ describe('ExtensionsView', () => {
     const failureToast = fakes.toast.mock.calls.find(([options]) => options.title === '授权失败，请检查 MCP 配置中的认证信息')?.[0];
     failureToast?.actions?.[0]?.onClick({ dismiss: vi.fn() });
     await settle();
-    expect(fakes.copyText).toHaveBeenCalledWith('oauth down');
+    expect(fakes.copyText).toHaveBeenCalledWith('Incompatible auth server: does not support dynamic client registration');
     expect(fakes.toast).toHaveBeenLastCalledWith(expect.objectContaining({ variant: 'success', title: '已复制' }), undefined);
     expect(host.querySelector('.ext-item__title .ext-status-badge--warning')?.textContent?.trim()).toBe('待授权');
     expect(host.querySelector('.ext-item__actions button')?.textContent?.trim()).toBe('授权');

@@ -456,8 +456,17 @@ describe('ExtensionsView MCP tab', () => {
       .click();
     await settle();
     expect(apiMock.beginMcpAuth).toHaveBeenCalledWith({ source: 'plugin', pluginId: 'acme', serverName: 'tools' });
-    expect(rowByTitle('tools').querySelector('.ext-status-badge--muted')?.textContent).toContain('等待授权');
-    expect(actionButtons('tools')).toEqual(['打开授权链接']);
+    const waitingRow = rowByTitle('tools');
+    expect(waitingRow.querySelector('.ext-item__title .ext-status-badge--muted')?.textContent).toContain('等待授权');
+    expect(waitingRow.querySelector('.ext-item__desc')?.textContent).toContain('Acme 内部工具服务');
+    const openLink = waitingRow.querySelector<HTMLButtonElement>('.ext-item__title .ext-item__title-action button[aria-label="打开授权链接"]')!;
+    expect(openLink).not.toBeNull();
+    const externalLinkPath = /d="([^"]+)"/.exec(getIcon('external-link')?.svg ?? '')?.[1];
+    expect(externalLinkPath).toBeTruthy();
+    expect(openLink.innerHTML).toContain(externalLinkPath!);
+    expect(actionButtons('tools')).toEqual(['取消授权']);
+    openLink.click();
+    expect(window.open).toHaveBeenCalledWith('https://auth.example.com/authorize', '_blank', 'noopener,noreferrer');
 
     authByName = { linear: 'oauth-authorized', 'plugin-acme:tools': 'oauth-required' };
     apiMock.getMcpAuthStatuses.mockImplementation(async () =>
@@ -964,7 +973,12 @@ describe('ExtensionsView MCP tab', () => {
     await vi.waitFor(() =>
       expect(rowByTitle('tools').querySelector('.ext-status-badge--warning')?.textContent).toContain('待授权'),
     );
-    apiMock.beginMcpAuth.mockRejectedValueOnce(new Error('oauth down'));
+    apiMock.beginMcpAuth.mockRejectedValueOnce(new DaemonApiError({
+      code: 40929,
+      msg: 'failed to start OAuth flow for "tools": Incompatible auth server: does not support dynamic client registration',
+      requestId: 'req-config',
+      details: { reason: 'config' },
+    }));
     fakes.toast.mockClear();
     [...rowByTitle('tools').querySelectorAll<HTMLButtonElement>('button')]
       .find((item) => item.textContent?.trim() === '授权')!
@@ -975,6 +989,40 @@ describe('ExtensionsView MCP tab', () => {
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({
       variant: 'danger',
       title: '授权失败，请检查 MCP 配置中的认证信息',
+      actions: [expect.objectContaining({ label: '复制错误详情' })],
+    }));
+  });
+
+  it('toasts a retryable authorization failure when OAuth fails for a non-configuration reason', async () => {
+    authByName = { linear: 'oauth-required' };
+    let rejectComplete!: (error: unknown) => void;
+    apiMock.completeMcpAuth.mockImplementationOnce(() => new Promise<null>((_resolve, reject) => {
+      rejectComplete = reject;
+    }));
+    await mountView();
+    await openMcpTab();
+    await vi.waitFor(() =>
+      expect([...rowByTitle('linear').querySelectorAll('button')].some((item) => item.textContent?.trim() === '授权')).toBe(true),
+    );
+
+    [...rowByTitle('linear').querySelectorAll<HTMLButtonElement>('button')]
+      .find((item) => item.textContent?.trim() === '授权')!
+      .click();
+    await settle();
+    fakes.toast.mockClear();
+
+    rejectComplete(new DaemonApiError({
+      code: 40929,
+      msg: 'OAuth flow for "linear" failed: OAuth callback timed out',
+      requestId: 'req-timeout',
+    }));
+    await settle();
+
+    expect(rowByTitle('linear').querySelector('.ext-status-badge--warning')?.textContent).toContain('待授权');
+    expect([...rowByTitle('linear').querySelectorAll('button')].some((item) => item.textContent?.trim() === '授权')).toBe(true);
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({
+      variant: 'danger',
+      title: '授权失败，请稍后重试',
       actions: [expect.objectContaining({ label: '复制错误详情' })],
     }));
   });
@@ -1012,8 +1060,24 @@ describe('ExtensionsView MCP tab', () => {
     });
   });
 
-  it('cancels a pending authorization from the row menu without showing an error toast', async () => {
+  it('returns to pending authorization when cancelling a waiting row even if completion rejects first', async () => {
     authByName = { linear: 'oauth-required' };
+    let rejectComplete!: (error: unknown) => void;
+    let resolveCancel!: (value: null) => void;
+    apiMock.completeMcpAuth.mockImplementationOnce(() => new Promise<null>((_resolve, reject) => {
+      rejectComplete = reject;
+    }));
+    apiMock.cancelMcpAuth.mockImplementationOnce(() => {
+      rejectComplete(new DaemonApiError({
+        code: 40929,
+        msg: 'OAuth flow for "linear" failed: OAuth authorization wait cancelled',
+        requestId: 'req-cancel',
+        details: { reason: 'cancelled' },
+      }));
+      return new Promise<null>((resolve) => {
+        resolveCancel = resolve;
+      });
+    });
     await mountView();
     await openMcpTab();
     await vi.waitFor(() =>
@@ -1024,16 +1088,29 @@ describe('ExtensionsView MCP tab', () => {
       .find((item) => item.textContent?.trim() === '授权')!
       .click();
     await settle();
-    fakes.toast.mockClear();
 
-    rowByTitle('linear').querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
+    const waitingRow = rowByTitle('linear');
+    expect(waitingRow.querySelector('.ext-item__title .ext-status-badge--muted')?.textContent).toContain('等待授权');
+    expect(waitingRow.querySelector('.ext-item__title .ext-item__title-action button[aria-label="打开授权链接"]')).not.toBeNull();
+    waitingRow.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
     await settle();
-    [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
+    expect(
+      [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
+        .map((item) => item.textContent?.trim()),
+    ).toEqual(['编辑', '删除']);
+    document.body.click();
+    await settle();
+
+    [...rowByTitle('linear').querySelectorAll<HTMLButtonElement>('.ext-item__actions button')]
       .find((item) => item.textContent?.trim() === '取消授权')!
       .click();
     await settle();
+    resolveCancel(null);
+    await settle();
 
     expect(apiMock.cancelMcpAuth).toHaveBeenCalledWith('flow-1');
+    expect(rowByTitle('linear').querySelector('.ext-status-badge--warning')?.textContent).toContain('待授权');
+    expect([...rowByTitle('linear').querySelectorAll('button')].some((item) => item.textContent?.trim() === '授权')).toBe(true);
     expect(fakes.track).toHaveBeenCalledWith('extension_manage_oauth_finished', {
       object_type: 'mcp',
       entry: 'status_badge',
@@ -1041,7 +1118,42 @@ describe('ExtensionsView MCP tab', () => {
       origin: 'custom',
       outcome: 'cancelled',
     });
-    expect(fakes.toast).not.toHaveBeenCalled();
+  });
+
+  it('returns to pending authorization when the browser callback denies access', async () => {
+    authByName = { linear: 'oauth-required' };
+    let rejectComplete!: (error: unknown) => void;
+    apiMock.completeMcpAuth.mockImplementationOnce(() => new Promise<null>((_resolve, reject) => {
+      rejectComplete = reject;
+    }));
+    await mountView();
+    await openMcpTab();
+    await vi.waitFor(() =>
+      expect([...rowByTitle('linear').querySelectorAll('button')].some((item) => item.textContent?.trim() === '授权')).toBe(true),
+    );
+
+    [...rowByTitle('linear').querySelectorAll<HTMLButtonElement>('button')]
+      .find((item) => item.textContent?.trim() === '授权')!
+      .click();
+    await settle();
+
+    rejectComplete(new DaemonApiError({
+      code: 40929,
+      msg: 'OAuth flow for "linear" failed: OAuth error: access_denied',
+      requestId: 'req-denied',
+      details: { reason: 'cancelled' },
+    }));
+    await settle();
+
+    expect(rowByTitle('linear').querySelector('.ext-status-badge--warning')?.textContent).toContain('待授权');
+    expect([...rowByTitle('linear').querySelectorAll('button')].some((item) => item.textContent?.trim() === '授权')).toBe(true);
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_oauth_finished', {
+      object_type: 'mcp',
+      entry: 'status_badge',
+      target_id: 'linear',
+      origin: 'custom',
+      outcome: 'cancelled',
+    });
   });
 
   it('deletes a custom MCP server after confirmation and offers no delete for plugin or managed servers', async () => {

@@ -347,6 +347,23 @@ describe('server /api/v1/mcp', () => {
       expect(res.body.data).toBeNull();
     });
 
+    it('forwards engine mcp.oauth_failed details on 40929', async () => {
+      const stub = makeMcpStub();
+      stub.service.completeServerAuth = async () => {
+        throw new Error2(
+          ErrorCodes.MCP_OAUTH_FAILED,
+          'OAuth authorization wait cancelled',
+          { details: { reason: 'cancelled' } },
+        );
+      };
+      await boot(stub);
+
+      const res = await call('POST', '/api/v1/mcp/auth:complete', { flow_id: 'flow-1' });
+      expect(res.status).toBe(200);
+      expect(res.body.code).toBe(40929);
+      expect(res.body.details).toEqual({ reason: 'cancelled' });
+    });
+
     it('maps a delete rejected with mcp.server_not_found to 40408', async () => {
       const stub = makeMcpStub();
       stub.service.removeServer = async (name) => {

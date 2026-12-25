@@ -2,14 +2,15 @@
 import { useI18n } from 'vue-i18n';
 import type { AppMcpEntry } from '../../../core/api';
 import {
-  isMcpAuthInProgress,
   mcpEntryKey,
   useMcpAuthorization,
   useMcpPanel,
   type ExtensionListErrorKind,
+  type McpAuthErrorKind,
   type McpPanelGroups,
   type SectionExpansion,
 } from '../../../client/composables';
+import { Icon, IconButton } from '../../../ui';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
 import EnableSwitch from '../EnableSwitch.vue';
 import ExtensionRow from '../ExtensionRow.vue';
@@ -51,7 +52,12 @@ const emit = defineEmits<{
   toggle: [entry: AppMcpEntry, enabled: boolean];
   delete: [entry: AppMcpEntry];
   managePlugin: [pluginId: string];
-  authorized: [entry: AppMcpEntry, result: 'success' | 'cancelled' | 'failed', error: string | undefined];
+  authorized: [
+    entry: AppMcpEntry,
+    result: 'success' | 'cancelled' | 'failed',
+    error: string | undefined,
+    errorKind: McpAuthErrorKind | undefined,
+  ];
   browseMarketplace: [];
   retry: [];
 }>();
@@ -68,6 +74,10 @@ const {
   authState,
   authVisible,
   isMcpAuthAuthorized,
+  canCancelAuth,
+  waitingAuthorizationUrl,
+  openAuthorizationLink,
+  cancelAuth,
   menuItems,
   hasActions,
   onRowSelect,
@@ -88,7 +98,7 @@ const {
   onEdit: (entry) => emit('edit', entry),
   onDelete: (entry) => emit('delete', entry),
   onManagePlugin: (pluginId) => emit('managePlugin', pluginId),
-  onAuthorized: (entry, result, error) => emit('authorized', entry, result, error),
+  onAuthorized: (entry, result, error, errorKind) => emit('authorized', entry, result, error, errorKind),
 });
 </script>
 <template>
@@ -136,7 +146,7 @@ const {
               :tooltip="t('plugins.mcp.overriddenByManaged')"
             />
             <McpAuthStatusBadge
-              v-if="authVisible(entry) && !isMcpAuthInProgress(authState(entry))"
+              v-if="authVisible(entry)"
               :state="authState(entry)!"
             />
             <SourceTag
@@ -145,9 +155,18 @@ const {
               :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
             />
           </template>
-          <template v-if="isMcpAuthInProgress(authState(entry)) || !entry.description" #detail>
-            <McpAuthStatusBadge v-if="isMcpAuthInProgress(authState(entry))" :state="authState(entry)!" />
-            <span v-else class="mcp-row__endpoint">
+          <template v-if="waitingAuthorizationUrl(entry)" #title-action>
+            <IconButton
+              size="inline"
+              :label="t('plugins.openAuthorizationLink')"
+              :tooltip="t('plugins.openAuthorizationLink')"
+              @click="openAuthorizationLink(entry)"
+            >
+              <Icon name="external-link" />
+            </IconButton>
+          </template>
+          <template v-if="!entry.description" #detail>
+            <span class="mcp-row__endpoint">
               <span class="mcp-row__transport">{{ transportLabel(entry.transport) }}</span>
               <span v-if="entry.summary" class="mcp-row__summary">{{ entry.summary }}</span>
             </span>
@@ -161,8 +180,9 @@ const {
             <McpAuthActions
               v-if="authVisible(entry) && !isMcpAuthAuthorized(authState(entry))"
               :action-label="authState(entry)?.phase === 'idle' ? t('plugins.authorize') : undefined"
-              :authorization-url="authState(entry)?.phase === 'waiting' ? authState(entry)?.authorizationUrl : undefined"
+              :show-cancel="canCancelAuth(entry)"
               @action="startAuthorize(entry)"
+              @cancel="cancelAuth(entry)"
             />
             <EnableSwitch
               v-if="entry.editable && !entry.overriddenBy"

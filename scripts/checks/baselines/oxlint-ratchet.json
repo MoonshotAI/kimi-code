@@ -1014,7 +1014,6 @@
     "packages/agent-core-v2/test/features/tower/store.test.ts": 1,
     "packages/agent-core-v2/test/features/tower/towerService.test.ts": 3,
     "packages/agent-core-v2/test/mcpCore/client-http.test.ts": 2,
-    "packages/agent-core-v2/test/mcpCore/oauth/callback-server.test.ts": 2,
     "packages/agent-core-v2/test/os/backends/node-local/tools/glob.test.ts": 4,
     "packages/agent-core-v2/test/os/backends/node-local/tools/read.test.ts": 22,
     "packages/agent-core-v2/test/remote/process.test.ts": 1,
