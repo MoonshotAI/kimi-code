@@ -129,6 +129,12 @@ export async function settle(screen: Screen): Promise<void> {
   for (let frame = 0; frame < 3; frame++) await screen.vt.waitForRender();
 }
 
+export async function renderFrameNow(screen: Screen): Promise<void> {
+  await new Promise<void>((resolve) => process.nextTick(resolve));
+  screen.state.ui.renderNow();
+  await screen.vt.flush();
+}
+
 export async function expectSameBothWays<TPicked>(
   make: (record: (value: TPicked) => void, asLinesOnly: boolean) => Shown,
   steps: readonly Step[],

@@ -14,7 +14,7 @@ import { WorkspaceSelectorComponent } from '#/tui/components/dialogs/workspace-s
 import { WorktreePanelComponent } from '#/tui/components/dialogs/worktree-panel';
 import { setEditorSlot } from '#/tui/tui-state';
 
-import { drag, dragRows, settle, showOnDomHost, type Screen, type Shown } from '../../../helpers/element-parity';
+import { drag, dragRows, renderFrameNow, showOnDomHost, type Screen, type Shown } from '../../../helpers/element-parity';
 import {
   apiKeyDialog,
   approvalPanel,
@@ -81,7 +81,7 @@ async function show(make: (ui: TUI) => Shown, width: number, height = HEIGHT): P
   });
   activeScreens.push(screen);
   screen.state.ui.setFocus(shown);
-  await settle(screen);
+  await renderFrameNow(screen);
   return screen;
 }
 
@@ -97,12 +97,12 @@ function rowsAfter(screen: Screen, start: string, count: number): string[] {
 
 async function resize(screen: Screen, width: number): Promise<void> {
   screen.vt.resize(width, screen.vt.rows);
-  await settle(screen);
+  await renderFrameNow(screen);
 }
 
 async function press(screen: Screen, key: string): Promise<void> {
   screen.vt.sendInput(key);
-  await settle(screen);
+  await renderFrameNow(screen);
 }
 
 interface HintedPanel {
@@ -548,7 +548,7 @@ describe('texts of the panels on the new fullscreen host', () => {
     ]);
 
     form.showError('A worktree named feature-x already exists in this repository.');
-    await settle(screen);
+    await renderFrameNow(screen);
     expect(rowsAfter(screen, 'Esc cancel', 3)).toEqual([
       'A worktree named feature-x already exists',
       'in this repository.',
