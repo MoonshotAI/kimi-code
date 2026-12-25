@@ -3,7 +3,7 @@ import { createApp, h, nextTick } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
-import { projectsStore, warningsStore } from '../../../src/renderer/client/stores';
+import { warningsStore } from '../../../src/renderer/client/stores';
 import { projectPaneState, resetProjectPanes, useConfirmDialog } from '../../../src/renderer/client/composables';
 import {
   atlasProjectFixture,
@@ -18,6 +18,7 @@ import { previewLines } from '../src/projects/filePreviews';
 import { shortenMiddle } from '../src/projects/middleName';
 import FileThumb from '../src/projects/FileThumb.vue';
 import ProjectDetailsPane from '../src/projects/ProjectDetailsPane.vue';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 Blob.prototype.text ??= function text(this: Blob): Promise<string> {
   return new Promise((resolve) => {
@@ -47,7 +48,7 @@ afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()!();
   delete (window as { kimiDesktop?: unknown }).kimiDesktop;
   resetProjectPanes();
-  projectsStore().resetProjects();
+  projectActions().resetProjects();
   resetClientApi();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -169,8 +170,8 @@ describe('Associated Files in Details', () => {
       ...detail,
       pins: detail.pins.map((entry) => (entry.id === output.id ? { ...entry, threadId: thread.id } : entry)),
     });
-    projectsStore().setSessionThreads(SESSION, [thread]);
-    const add = vi.spyOn(projectsStore(), 'addFile').mockResolvedValue(projectFileFixture());
+    projectActions().setSessionThreads(SESSION, [thread]);
+    const add = vi.spyOn(projectActions(), 'addFile').mockResolvedValue(projectFileFixture());
     const host = await open();
     const tile = (): HTMLElement =>
       [...made(host).querySelectorAll<HTMLElement>('.file-tile')].find((el) => el.title.startsWith(output.name))!;
@@ -182,7 +183,7 @@ describe('Associated Files in Details', () => {
     const { path } = output;
     await vi.waitFor(() => expect(add).toHaveBeenCalledWith(PROJECT_FIXTURE_ID, { kind: 'file', path }));
     scripted.getProject = async () => ({ ...detail, files: [...detail.files, projectFileFixture({ id: 'kept', name: output.name, path })] });
-    await projectsStore().loadProject(PROJECT_FIXTURE_ID, { background: true });
+    await projectActions().loadProject(PROJECT_FIXTURE_ID, { background: true });
     await nextTick();
     expect([...made(host).querySelectorAll('.file-tile')].map((el) => el.getAttribute('title')?.split('\n')[0])).not.toContain(output.name);
   });
@@ -248,9 +249,9 @@ describe('Associated Files in Details', () => {
     await vi.waitFor(() => item(host, 'figures'));
     await search(host, 'phone');
     await vi.waitFor(() => expect(names(host)).toContain('phone-library.png'));
-    const list = vi.spyOn(projectsStore(), 'loadFolder');
-    await projectsStore().updateProject(PROJECT_FIXTURE_ID, { description: 'new' });
-    await projectsStore().loadProject(PROJECT_FIXTURE_ID, { background: true });
+    const list = vi.spyOn(projectActions(), 'loadFolder');
+    await projectActions().updateProject(PROJECT_FIXTURE_ID, { description: 'new' });
+    await projectActions().loadProject(PROJECT_FIXTURE_ID, { background: true });
     await nextTick();
     expect(host.querySelector<HTMLInputElement>('.files-search input')!.value).toBe('phone');
     expect(list).not.toHaveBeenCalled();
@@ -292,8 +293,8 @@ describe('Associated Files in Details', () => {
   });
 
   it('removes a reference and a pin at once, but asks before it deletes what a thread made', async () => {
-    const remove = vi.spyOn(projectsStore(), 'deleteFile');
-    const unpin = vi.spyOn(projectsStore(), 'unpinFile');
+    const remove = vi.spyOn(projectActions(), 'deleteFile');
+    const unpin = vi.spyOn(projectActions(), 'unpinFile');
     const host = await open();
     const { current, settle } = useConfirmDialog();
     await choose(item(host, 'architecture.md'), 'More', 'Remove');
@@ -414,7 +415,7 @@ describe('adding files', () => {
 
   it('adds dropped files and folders by reference', async () => {
     desktop();
-    const add = vi.spyOn(projectsStore(), 'addFile');
+    const add = vi.spyOn(projectActions(), 'addFile');
     const host = await open();
     await drop(host, transfer([{ path: inside('notes.md') }, { path: inside('papers'), folder: true }]));
     await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(2));
@@ -436,8 +437,8 @@ describe('adding files', () => {
 
   it('asks once before it adds things from outside the project folder', async () => {
     desktop();
-    const add = vi.spyOn(projectsStore(), 'addFile');
-    const grant = vi.spyOn(projectsStore(), 'grantFileAccess');
+    const add = vi.spyOn(projectActions(), 'addFile');
+    const grant = vi.spyOn(projectActions(), 'grantFileAccess');
     const host = await open();
     const { current, settle } = useConfirmDialog();
     await drop(host, transfer([{ path: '/other/a.md' }, { path: '/other/b.md' }]));
@@ -455,7 +456,7 @@ describe('adding files', () => {
 
   it('says that a file is too large to upload, and still adds the others', async () => {
     const push = vi.spyOn(warningsStore(), 'pushWarning');
-    const upload = vi.spyOn(projectsStore(), 'uploadFile').mockImplementation(async (_id, { name }) => {
+    const upload = vi.spyOn(projectActions(), 'uploadFile').mockImplementation(async (_id, { name }) => {
       if (name !== 'video.mov') return projectFileFixture({ name });
       throw new DaemonApiError({ code: 41301, msg: 'too large', requestId: 'r', details: { limit_bytes: 100 * 1024 ** 2 } });
     });
@@ -468,7 +469,7 @@ describe('adding files', () => {
   });
 
   it('adds a dropped link as a link', async () => {
-    const add = vi.spyOn(projectsStore(), 'addFile');
+    const add = vi.spyOn(projectActions(), 'addFile');
     const host = await open();
     await drop(host, transfer([], { 'text/uri-list': 'https://example.com/a', 'text/plain': 'https://example.com/a' }));
     await vi.waitFor(() => expect(add).toHaveBeenCalledWith(PROJECT_FIXTURE_ID, { kind: 'link', url: 'https://example.com/a' }));
@@ -476,7 +477,7 @@ describe('adding files', () => {
 
   it('opens the system dialog for files, and a form for a link', async () => {
     desktop([inside('a.md')]);
-    const add = vi.spyOn(projectsStore(), 'addFile');
+    const add = vi.spyOn(projectActions(), 'addFile');
     const host = await open();
     await choose(host, 'Add to Associated Files', 'Files');
     await vi.waitFor(() => expect(add).toHaveBeenCalledWith(PROJECT_FIXTURE_ID, { kind: 'file', path: inside('a.md') }));

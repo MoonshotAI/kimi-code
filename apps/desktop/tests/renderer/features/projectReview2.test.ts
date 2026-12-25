@@ -44,6 +44,7 @@ import ThreadMenu from '../src/projects/ThreadMenu.vue';
 import ThreadView from '../src/projects/ThreadView.vue';
 import { waitReasonText } from '../src/projects/threadPresentation';
 import recorded from './fixtures/projectRecorded.json';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 
 const SESSION = 'session_atlas';
@@ -85,7 +86,7 @@ beforeEach(() => {
   links = [];
   sessionsStore().activeSessionId = SESSION;
   sessionsStore().sessions = [{ id: SESSION, projectId: 'atlas', cwd: '/work' }] as never;
-  projectsStore().setSessionThreads(SESSION, threads);
+  projectActions().setSessionThreads(SESSION, threads);
 });
 
 afterEach(() => {
@@ -93,7 +94,7 @@ afterEach(() => {
   document.body.replaceChildren();
   approvalsStore().approvalsBySession = {};
   tasksStore().tasksBySession = {};
-  projectsStore().resetProjects();
+  projectActions().resetProjects();
   sessionsStore().activeSessionId = null;
   sessionsStore().sessions = [];
   resetClientApi();
@@ -226,7 +227,7 @@ it.each([
   ['known from the running tasks', {}, [{ id: 'task', agentId: 'helper-1' }]],
 ])('shows in the thread the approval that a helper of this thread asks for, with the thread %s', async (_, request, tasks) => {
   const thread = atlasProjectFixture().threads[0]!;
-  projectsStore().setSessionThreads(SESSION, [thread]);
+  projectActions().setSessionThreads(SESSION, [thread]);
   tasksStore().tasksBySession = { [SESSION]: { [thread.id]: tasks } } as never;
   approvalsStore().approvalsBySession = { [SESSION]: [{
     approvalId: 'a1', sessionId: SESSION, agentId: 'helper-1', ...request, toolCallId: 'c1', toolName: 'Bash', action: 'run', createdAt: '2026-12-24T10:00:00.000Z',

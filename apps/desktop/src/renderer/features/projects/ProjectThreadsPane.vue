@@ -11,6 +11,8 @@ import { useLossChecks } from './settings/useLossChecks';
 import type { ThreadMenuAction } from './ThreadMenu.vue';
 import { provideLimitContinues } from './limitContinues';
 import { useThreadActions } from './useThreadActions';
+import { projectActions } from '../../client/composables/projectActions';
+import { projectWorktreeActions } from '../../client/composables/projectWorktreeActions';
 
 const props = defineProps<{ sessionId: string; projectId: string }>();
 const emit = defineEmits<{
@@ -36,11 +38,11 @@ const openThreadId = computed(() => {
 const usesWorktrees = computed(() => threads.value.some((thread) => thread.workspace?.kind === 'worktree'));
 
 onMounted(() => {
-  if (!loaded.value) void store.loadSessionThreads(props.sessionId);
-  if (store.detailById[props.projectId] === undefined) void store.loadProject(props.projectId);
+  if (!loaded.value) void projectActions().loadSessionThreads(props.sessionId);
+  if (store.detailById[props.projectId] === undefined) void projectActions().loadProject(props.projectId);
 });
 watch([usesWorktrees, () => props.projectId], ([uses, projectId]) => {
-  if (uses && worktreesStore.inventoryById[projectId] === undefined) void worktreesStore.load(projectId);
+  if (uses && worktreesStore.inventoryById[projectId] === undefined) void projectWorktreeActions().load(projectId);
 }, { immediate: true });
 const losses = useLossChecks(() => props.projectId);
 const inventory = computed(() => worktreesStore.inventoryById[props.projectId]?.items);
@@ -83,7 +85,7 @@ async function create(): Promise<void> {
   creating.value = true;
   await actions.run('createThread', async () => {
     const title = t('projects.list.newTitle');
-    const created = await store.createThread(props.sessionId, { title, brief: title, autoStart: false });
+    const created = await projectActions().createThread(props.sessionId, { title, brief: title, autoStart: false });
     if (created.modelFallback !== undefined) reportFallback(created.modelFallback);
     pane.openThread(created.id, { focus: true });
   });

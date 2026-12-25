@@ -18,6 +18,7 @@ import ProjectMenu from '../sidebar/ProjectMenu.vue';
 import SortMenuItems from '../sidebar/SortMenuItems.vue';
 import ProjectEmpty from './empty/ProjectEmpty.vue';
 import TowerProjectCard from './TowerProjectCard.vue';
+import { projectActions } from '../../client/composables/projectActions';
 
 const TOOLS_FROM = 4;
 const CLOCK_MS = 30_000;
@@ -89,7 +90,7 @@ function withNews(list: AppProjectSummary[]): (AppProjectSummary & ProjectNews)[
 async function load(): Promise<void> {
   failed.value = false;
   try {
-    await store.loadProjects({ background: true });
+    await projectActions().loadProjects({ background: true });
   } catch {
     failed.value = true;
   }

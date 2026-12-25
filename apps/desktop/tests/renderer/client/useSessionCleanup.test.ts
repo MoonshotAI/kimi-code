@@ -11,6 +11,7 @@ import { promptStore } from '../../../src/renderer/client/stores/prompt';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { appSession } from '../../../src/renderer/client/testing/worktreeFixtures';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 function approval(sessionId: string): AppApprovalRequest {
   return { approvalId: `a-${sessionId}`, sessionId, toolName: 'Bash' } as AppApprovalRequest;
@@ -36,8 +37,8 @@ describe('useSessionCleanup', () => {
     promptStore().setInFlight('s1', true);
     modeStore().planModeBySession['s1'] = true;
     markInteractionNotified('s1', 'a-s1');
-    projectsStore().setSessionThreads('s1', []);
-    projectsStore().setSessionThreads('s2', []);
+    projectActions().setSessionThreads('s1', []);
+    projectActions().setSessionThreads('s2', []);
     const { forgetSession } = useSessionCleanup();
 
     forgetSession('s1');

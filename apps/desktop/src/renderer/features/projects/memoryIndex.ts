@@ -1,6 +1,6 @@
 import type { AppProjectMemoryEntry } from '../../core/api';
-import { projectsStore } from '../../client/stores';
 import { draftOf, setDraft } from './settings/drafts';
+import { projectActions } from '../../client/composables/projectActions';
 
 export const MEMORY_INDEX = 'MEMORY.md';
 
@@ -14,7 +14,7 @@ export function memoryIndexOf(entries: readonly AppProjectMemoryEntry[]): AppPro
 
 export async function readNoteText(projectId: string, file: string, files: readonly string[]): Promise<string> {
   try {
-    return (await projectsStore().readMemory(projectId, file)).content;
+    return (await projectActions().readMemory(projectId, file)).content;
   } catch (error) {
     if (file === MEMORY_INDEX && !files.includes(MEMORY_INDEX)) return '';
     throw error;
@@ -31,7 +31,7 @@ export async function addToMemoryIndex(
   const current = await readNoteText(projectId, MEMORY_INDEX, files);
   const draft = draftOf(key);
   if (current.trim() === '' && draft === undefined) {
-    await projectsStore().writeMemory(projectId, MEMORY_INDEX, text);
+    await projectActions().writeMemory(projectId, MEMORY_INDEX, text);
     return 'saved';
   }
   const before = draft?.text ?? current;

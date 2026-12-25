@@ -11,6 +11,7 @@ import ProjectUsageDaily from './ProjectUsageDaily.vue';
 import SettingsSection from './SettingsSection.vue';
 import { useProjectSettings } from './context';
 import { countText } from './format';
+import { projectActions } from '../../../client/composables/projectActions';
 
 interface Row {
   key: string;
@@ -128,7 +129,7 @@ async function load(): Promise<void> {
   loading.value = true;
   failed.value = false;
   try {
-    await store.loadUsage(projectId);
+    await projectActions().loadUsage(projectId);
   } catch {
     failed.value = usage.value === undefined;
   } finally {

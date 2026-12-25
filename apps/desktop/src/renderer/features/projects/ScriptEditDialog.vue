@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Button, Dialog, Textarea } from '../../ui';
 import type { AppProjectScriptKind } from '../../core/api';
 import { projectWorktreesStore } from '../../client/stores';
+import { projectWorktreeActions } from '../../client/composables/projectWorktreeActions';
 
 const TEMPLATE = '#!/bin/sh\nset -e\n';
 
@@ -25,20 +26,20 @@ async function save(): Promise<void> {
   problem.value = '';
   const content = text.value.trim() === '' ? '' : text.value;
   try {
-    await store.loadScripts(props.projectId);
+    await projectWorktreeActions().loadScripts(props.projectId);
     if (latest.value?.sha256 !== seen.value) {
       seen.value = latest.value?.sha256;
       changed.value = true;
       return;
     }
-    const saved = await store.saveScript(props.projectId, props.kind, content);
+    const saved = await projectWorktreeActions().saveScript(props.projectId, props.kind, content);
     seen.value = saved.sha256;
     if (saved.status === 'needs_review') {
       if (saved.content !== content || saved.sha256 === undefined) {
         changed.value = true;
         return;
       }
-      await store.approveScript(props.projectId, props.kind, saved.sha256);
+      await projectWorktreeActions().approveScript(props.projectId, props.kind, saved.sha256);
     }
     emit('done');
     emit('close');

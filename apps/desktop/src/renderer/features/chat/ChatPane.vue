@@ -65,6 +65,7 @@ import { attachmentIconSvg, attachmentTargetFor, buildMessageCopyFlavor } from '
 import { canUndoSkillActivation, canUndoSkillActivations, skillActivationEditText, skillActivationsBubbleText, skillActivationsEditText, skillSnapshotWithVariantPaths, skillActivationHasPill, startMentionSelectionSync, truncateMentionName } from '../../editor/features/mention';
 import { ComposerText, copyComposerSnapshot, copyTextWithFlavor } from '../../editor/transcript';
 import { activityRunTailIndex as getActivityRunTailIndex, canCopyUserTurn, continuationChains, estimateUserTurnHeight, isoMs, flattenAssistantFold, latestNotifyToolCallId, latestSettledDaemonTurnIds, mergeChainFileChanges, renderBlockKey, splitAssistantFold, toolNoteCue, streamingTailIndex as getStreamingTailIndex, turnInteractionParked, turnActivitySeedMs, turnBlocks, turnHasOutput, turnToMarkdown, turnVisibleFinalText, userTurnDisplayText, type AssistantFold, type AssistantRenderBlock } from '../chatTurnRendering';
+import { projectActions } from '../../client/composables/projectActions';
 
 const { t, locale } = useI18n();
 const mediaLabels = computed(() => ({
@@ -1220,13 +1221,13 @@ const projectTranscript = useProjectTranscript({
 
 function sendQueuedNow(promptId: string): void {
   const sessionId = projectSessionId.value;
-  if (sessionId !== undefined) void projectsStore().sendQueuedNow(sessionId, props.threadId ?? 'main', promptId).catch(() => {});
+  if (sessionId !== undefined) void projectActions().sendQueuedNow(sessionId, props.threadId ?? 'main', promptId).catch(() => {});
 }
 
 function removeQueued(promptId: string): void {
   const sessionId = projectSessionId.value;
   if (props.threadId !== undefined && sessionId !== undefined) {
-    void projectsStore().removeQueuedThreadPrompt(sessionId, props.threadId, promptId).catch(() => {});
+    void projectActions().removeQueuedThreadPrompt(sessionId, props.threadId, promptId).catch(() => {});
   } else {
     void unqueueMain(promptId);
   }

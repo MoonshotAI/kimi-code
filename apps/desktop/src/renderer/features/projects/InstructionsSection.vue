@@ -8,6 +8,7 @@ import DetailsSection from './DetailsSection.vue';
 import ProjectEmpty from './empty/ProjectEmpty.vue';
 import { reportFailure } from './reportFailure';
 import { useSharedText } from './useSharedText';
+import { projectActions } from '../../client/composables/projectActions';
 
 const props = defineProps<{ projectId: string; instructions: string; folded?: boolean }>();
 const emit = defineEmits<{ toggle: [] }>();
@@ -23,11 +24,11 @@ const { text, dirty, theirs, undecided, saving, failure, input, discard, keepMin
   key: (projectId) => `${projectId}:instructions`,
   current: () => props.instructions,
   refresh: async (projectId) => {
-    const latest = await store.loadProject(projectId, { background: true });
+    const latest = await projectActions().loadProject(projectId, { background: true });
     if (latest === null) throw new Error(store.loadErrorById[projectId] ?? '');
     return latest.instructions;
   },
-  save: (projectId, value) => store.updateInstructions(projectId, value.trim()),
+  save: (projectId, value) => projectActions().updateInstructions(projectId, value.trim()),
 });
 
 watch(

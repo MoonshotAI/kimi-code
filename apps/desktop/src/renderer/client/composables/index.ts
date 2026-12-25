@@ -129,6 +129,8 @@ export * from './useCliSessionImportActions';
 export * from './useProject';
 export * from './projectEvents';
 export * from './projectRequests';
+export * from './projectActions';
+export * from './projectWorktreeActions';
 export { useCoordinatorRequest } from './useCoordinatorRequest';
 export * from './useProjectPane';
 export * from './useProjectsNavigation';

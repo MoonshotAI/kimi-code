@@ -1,24 +1,24 @@
 import type { AppEvent } from '../../core/api';
-import { projectsStore } from '../stores/projects';
-import { projectWorktreesStore } from '../stores/projectWorktrees';
+import { projectActions } from './projectActions';
+import { projectWorktreeActions } from './projectWorktreeActions';
 
 export function handleProjectPushEvent(event: AppEvent): boolean {
   if (event.type === 'projectUpdated') {
-    projectsStore().applyProjectUpdated(event.projectId, event.areas);
-    projectWorktreesStore().applyProjectUpdated(event);
+    projectActions().applyProjectUpdated(event.projectId, event.areas);
+    projectWorktreeActions().applyProjectUpdated(event);
     return true;
   }
   if (event.type === 'sessionThreadsUpdated') {
     if (event.threads !== undefined) {
-      projectsStore().setSessionThreads(event.sessionId, event.threads);
+      projectActions().setSessionThreads(event.sessionId, event.threads);
     }
-    void projectsStore().loadSessionThreads(event.sessionId, { background: true });
+    void projectActions().loadSessionThreads(event.sessionId, { background: true });
     return true;
   }
   return false;
 }
 
 export function refreshProjectsAfterReconnect(): void {
-  projectsStore().refreshLoaded();
-  projectWorktreesStore().refreshLoaded();
+  projectActions().refreshLoaded();
+  projectWorktreeActions().refreshLoaded();
 }

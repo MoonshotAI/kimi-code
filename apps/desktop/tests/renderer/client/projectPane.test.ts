@@ -8,13 +8,13 @@ import {
   useProjectPane,
 } from '../src/composables/useProjectPane';
 import { destroyPanelContext } from '../src/panel/panelPersistence';
-import { projectsStore } from '../src/stores/projects';
 import {
   createFakeKimiWebApi,
   createFakeProjects,
   memoryStorage,
   PROJECT_FIXTURE_SESSION_ID,
 } from '../src/testing';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 const KEY = 'kimi-web.project-pane.v1:s1';
 let stored: Map<string, string>;
@@ -23,7 +23,7 @@ beforeEach(() => {
   stored = new Map();
   vi.stubGlobal('localStorage', memoryStorage(stored));
   resetProjectPanes();
-  projectsStore().resetProjects();
+  projectActions().resetProjects();
 });
 
 afterEach(() => {
@@ -115,14 +115,14 @@ describe('useProjectPane', () => {
     const backend = createFakeProjects();
     initClientApi(createFakeKimiWebApi({}, { projects: backend }));
     const pane = useProjectPane(ref(PROJECT_FIXTURE_SESSION_ID));
-    await projectsStore().loadSessionThreads(PROJECT_FIXTURE_SESSION_ID);
+    await projectActions().loadSessionThreads(PROJECT_FIXTURE_SESSION_ID);
 
     pane.openThread('thread-just-created');
-    await projectsStore().loadSessionThreads(PROJECT_FIXTURE_SESSION_ID);
+    await projectActions().loadSessionThreads(PROJECT_FIXTURE_SESSION_ID);
     expect(pane.state.value.threadId).toBe('thread-just-created');
 
     pane.openThread('tests');
-    await projectsStore().deleteThread(PROJECT_FIXTURE_SESSION_ID, 'tests');
+    await projectActions().deleteThread(PROJECT_FIXTURE_SESSION_ID, 'tests');
     expect(pane.state.value.threadId).toBeUndefined();
   });
 

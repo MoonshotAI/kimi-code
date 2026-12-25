@@ -14,7 +14,6 @@ import { createProjectNotifications, THREAD_NOTICE_DELAY_MS } from '../src/compo
 import { resetProjectPanes, useProjectPane } from '../src/composables/useProjectPane';
 import { useSessionSelection } from '../src/composables/useSessionSelection';
 import { notificationsStore } from '../src/stores/notifications';
-import { projectsStore } from '../src/stores/projects';
 import { sessionsStore } from '../src/stores/sessions';
 import {
   appSession,
@@ -25,6 +24,7 @@ import {
   PROJECT_FIXTURE_SESSION_ID as SID,
   projectThreadFixture,
 } from '../src/testing';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 type Notice = Parameters<ReturnType<typeof notificationsStore>['notify']>[0];
 
@@ -40,14 +40,14 @@ async function start(settings?: Partial<AppProjectNotificationSettings>): Promis
       ? undefined
       : { enabled: true, coordinator: true, threads: 'needs_you', ...settings };
   initClientApi(createFakeKimiWebApi({}, { projects: backend }));
-  await projectsStore().loadProjects();
+  await projectActions().loadProjects();
 }
 
 const thread = (id: string, status: AppProjectThreadStatus, patch: Partial<AppProjectThread> = {}) =>
   projectThreadFixture({ id, title: `Thread ${id}`, status, ...patch });
 
 function snapshots(...list: AppProjectThread[][]): void {
-  for (const threads of list) projectsStore().setSessionThreads(SID, threads);
+  for (const threads of list) projectActions().setSessionThreads(SID, threads);
 }
 
 function settle(): Notice[] {
@@ -65,7 +65,7 @@ beforeEach(() => {
   shown = [];
   watching = false;
   resetProjectPanes();
-  projectsStore().resetProjects();
+  projectActions().resetProjects();
   sessionsStore().sessions = [
     appSession({ id: SID, title: 'Atlas Reader', projectId: PROJECT_FIXTURE_ID }),
     appSession({ id: 'plain', title: 'Plain' }),
@@ -158,8 +158,8 @@ describe('one notice for one cause', () => {
     await start();
     sessionsStore().sessions = [...sessionsStore().sessions, appSession({ id: 'p2', title: 'Website', projectId: 'web' })];
     for (const status of ['working', 'waiting_on_you'] as const) {
-      projectsStore().setSessionThreads(SID, [thread('t1', status)]);
-      projectsStore().setSessionThreads('p2', [thread('t1', status)]);
+      projectActions().setSessionThreads(SID, [thread('t1', status)]);
+      projectActions().setSessionThreads('p2', [thread('t1', status)]);
     }
     expect(settle()).toHaveLength(2);
   });
@@ -201,7 +201,7 @@ describe('session notices in a project', () => {
   it('are silent when the coordinator or the project is off', async () => {
     await start({ coordinator: false });
     expect(requests()).toEqual([]);
-    await projectsStore().updateProject(PROJECT_FIXTURE_ID, {
+    await projectActions().updateProject(PROJECT_FIXTURE_ID, {
       notifications: { enabled: false, coordinator: true, threads: 'needs_you' },
     });
     expect(requests()).toEqual([]);

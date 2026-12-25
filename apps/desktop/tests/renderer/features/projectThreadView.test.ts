@@ -55,6 +55,8 @@ import ThreadView from '../src/projects/ThreadView.vue';
 import { useCoordinatorSwitches } from '../src/projects/modelSwitches';
 import { threadDeletionRequest } from '../src/projects/threadDeletion';
 import { threadTurns } from './fixtures/projectTurns';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
+import { projectWorktreeActions } from '../../../src/renderer/client/composables/projectWorktreeActions';
 
 const notify = vi.hoisted(() => vi.fn());
 const fixture = atlasProjectFixture();
@@ -114,13 +116,13 @@ beforeEach(() => {
   Object.assign(useProjectPane(ref(sessionId)).state.value, { search: '', threadId: undefined, expandedThreadId: undefined, listFolded: {} });
   initClientApi(createFakeKimiWebApi({}, { projects: true }));
   sessionsStore().activeSessionId = sessionId;
-  projectsStore().setSessionThreads(sessionId, fixture.threads);
+  projectActions().setSessionThreads(sessionId, fixture.threads);
 });
 
 afterEach(() => {
   while (mounted.length > 0) mounted.pop()!();
   approvalsStore().questionsBySession = {};
-  projectsStore().resetProjects();
+  projectActions().resetProjects();
   sessionsStore().activeSessionId = null;
   resetClientApi();
   vi.restoreAllMocks();
@@ -157,7 +159,7 @@ describe('thread view', () => {
   });
 
   it('renames in place, and Escape leaves the name alone', async () => {
-    const update = vi.spyOn(projectsStore(), 'updateThread').mockResolvedValue(threadOf('tests'));
+    const update = vi.spyOn(projectActions(), 'updateThread').mockResolvedValue(threadOf('tests'));
     const { host } = view(threadOf('tests'));
     const rename = async (value: string, key: string): Promise<void> => {
       byLabel(host, 'More').click();
@@ -182,7 +184,7 @@ describe('thread view', () => {
     } as never;
     const respond = vi.fn(async () => ({ outcome: 'answered', endedAt: '' }));
     initClientApi(createFakeKimiWebApi({ respondQuestion: respond } as never, { projects: true }));
-    const submit = vi.spyOn(projectsStore(), 'submitThreadPrompt');
+    const submit = vi.spyOn(projectActions(), 'submitThreadPrompt');
     const { host } = view(threadOf('node'));
     const input = host.querySelector('textarea')!;
     expect(input.placeholder).toBe('Or write your own answer');
@@ -249,7 +251,7 @@ describe('thread view', () => {
   });
 
   it('waits for the network by itself, and tries again when asked', async () => {
-    const retry = vi.spyOn(projectsStore(), 'retryThread').mockResolvedValue(threadOf('tests'));
+    const retry = vi.spyOn(projectActions(), 'retryThread').mockResolvedValue(threadOf('tests'));
     const { host } = view(threadOf('tests', { status: 'queued', waitReason: { kind: 'offline' } }));
     const notice = host.querySelector('.thread-notice')!;
     expect([...notice.querySelectorAll('b, p, button')].map(words)).toEqual(['Waiting for the network', 'Goes on by itself.', 'Retry now']);
@@ -259,7 +261,7 @@ describe('thread view', () => {
   });
 
   it('shows the mode that applies, and sends a choice of its own', () => {
-    const update = vi.spyOn(projectsStore(), 'updateThread').mockResolvedValue(threadOf('tests'));
+    const update = vi.spyOn(projectActions(), 'updateThread').mockResolvedValue(threadOf('tests'));
     const pressed = (host: HTMLElement) => host.querySelector('[class^="mode-"][aria-pressed="true"]')?.className;
     const choose = (host: HTMLElement, mode: string) => host.querySelector<HTMLElement>(`.mode-${mode}`)!.click();
 
@@ -303,7 +305,7 @@ describe('thread view', () => {
   });
 
   it('stops with Escape pressed twice while working', () => {
-    const cancel = vi.spyOn(projectsStore(), 'stopThread').mockResolvedValue(undefined as never);
+    const cancel = vi.spyOn(projectActions(), 'stopThread').mockResolvedValue(undefined as never);
     const { host } = view(threadOf('tests'), { running: true });
     const root = host.querySelector('.thread-view')!;
     for (let count = 0; count < 2; count += 1) root.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
@@ -327,12 +329,12 @@ describe('threads pane', () => {
 
   it('counts the files left in the worktree of a finished thread', async () => {
     const store = projectWorktreesStore();
-    const inspect = vi.spyOn(store, 'inspect').mockImplementation(async (_id, ids) => ids.map((worktreeId) => ({
+    const inspect = vi.spyOn(projectWorktreeActions(), 'inspect').mockImplementation(async (_id, ids) => ids.map((worktreeId) => ({
       worktreeId, checked: true, uncommittedFiles: ['a.md', 'b.md'], unmergedCommits: 0, mergeInProgress: false, submoduleWork: false, inUse: false,
     })));
     const thread = fixture.threads.find((item) => item.workspace?.kind === 'worktree')!;
     const worktreeId = thread.workspace?.kind === 'worktree' ? thread.workspace.worktreeId : '';
-    projectsStore().setSessionThreads(sessionId, [{ ...thread, status: 'idle' }]);
+    projectActions().setSessionThreads(sessionId, [{ ...thread, status: 'idle' }]);
     store.inventoryById = { [fixture.detail.id]: { ...fixture.worktrees, items: [projectWorktreeFixture({ id: worktreeId, state: 'kept', keptReason: 'uncommitted' })] } };
     const { host } = mount(ProjectThreadsPane, { sessionId, projectId: fixture.detail.id });
     expect(words(host.querySelector('.thread-row'))).toContain('Files left');
@@ -355,14 +357,14 @@ describe('threads pane', () => {
     [{ requested: 'new', used: 'new', droppedThinking: 'max' }, 'new doesn’t support the effort max, so the thread uses its default.'],
   ])('says so when a new thread cannot use the chosen model: %j', async (fallback, title) => {
     notify.mockClear();
-    vi.spyOn(projectsStore(), 'createThread').mockResolvedValue({ ...threadOf('tests'), modelFallback: { setting: 'default_thread_model', ...fallback } });
+    vi.spyOn(projectActions(), 'createThread').mockResolvedValue({ ...threadOf('tests'), modelFallback: { setting: 'default_thread_model', ...fallback } });
     const { host } = mount(ProjectThreadsPane, { sessionId, projectId: fixture.detail.id });
     byLabel(host, 'New thread').click();
     await vi.waitFor(() => expect(notify).toHaveBeenCalledWith({ severity: 'warning', title }));
   });
 
   it('asks before deleting a thread', async () => {
-    const remove = vi.spyOn(projectsStore(), 'deleteThread').mockResolvedValue(undefined as never);
+    const remove = vi.spyOn(projectActions(), 'deleteThread').mockResolvedValue(undefined as never);
     const { host } = mount(ProjectThreadsPane, { sessionId, projectId: fixture.detail.id });
     byLabel(host, 'More').click();
     await nextTick();
@@ -374,7 +376,7 @@ describe('threads pane', () => {
   });
 
   it('asks the same way from the menu of an open thread', async () => {
-    const remove = vi.spyOn(projectsStore(), 'deleteThread').mockResolvedValue(undefined as never);
+    const remove = vi.spyOn(projectActions(), 'deleteThread').mockResolvedValue(undefined as never);
     useProjectPane(ref(sessionId)).openThread('d5');
     const { host } = mount(ProjectThreadsPane, { sessionId, projectId: fixture.detail.id });
     await nextTick();
@@ -390,7 +392,7 @@ describe('threads pane', () => {
 
 describe('notices in the project chat', () => {
   it('counts interrupted threads and those waiting for disk space', async () => {
-    const run = vi.spyOn(projectsStore(), 'continueInterrupted').mockResolvedValue(undefined as never);
+    const run = vi.spyOn(projectActions(), 'continueInterrupted').mockResolvedValue(undefined as never);
     const free = vi.fn();
     const { host } = mount(ProjectChatNotices, { sessionId, onFreeUpSpace: free });
     const [interrupted, disk] = host.querySelectorAll<HTMLElement>('.thread-notice');
@@ -408,12 +410,12 @@ describe('the coordinator without a model it can use', () => {
   const store = projectsStore();
   const project = (summary: object): void => {
     sessionsStore().sessions = [{ id: sessionId, projectId: fixture.detail.id, cwd: '/work' }] as never;
-    store.setSessionThreads(sessionId, []);
+    projectActions().setSessionThreads(sessionId, []);
     store.projects = [{ id: fixture.detail.id, coordinatorSessionId: sessionId, ...summary }] as never;
   };
 
   it('waits for the network by itself, and tries again when asked', async () => {
-    const retry = vi.spyOn(store, 'retryCoordinator').mockResolvedValue();
+    const retry = vi.spyOn(projectActions(), 'retryCoordinator').mockResolvedValue();
     project({ waitReason: { kind: 'offline' } });
     const { host } = mount(ProjectChatNotices, { sessionId });
     expect([...host.querySelectorAll('b, p, button')].map(words)).toEqual(['Waiting for the network', 'Goes on by itself.', 'Retry now']);

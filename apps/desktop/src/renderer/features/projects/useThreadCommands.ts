@@ -6,9 +6,10 @@ import { skillCommandArgs, stripSkillPrefix } from '../../core/lib';
 import type { PromptAttachment } from '../../client/client';
 import { buildPromptContent, buildPromptMetadata, buildSkillArgs, commandArgumentText } from '../../client/lib';
 import { useWarningActions } from '../../client/composables';
-import { projectsStore, warningsStore } from '../../client/stores';
+import { warningsStore } from '../../client/stores';
 import type { ComposerDocumentSnapshot } from '../../editor/model';
 import type { AttachmentEntry } from '../../editor/features/attachment';
+import { projectActions } from '../../client/composables/projectActions';
 
 const COMPACTION_UNABLE = 40910;
 const PROMPT_NOT_FOUND = 40402;
@@ -39,7 +40,6 @@ export function useThreadCommands(options: {
   onSent: () => void;
 }) {
   const { t } = useI18n();
-  const store = projectsStore();
   const { pushOperationFailure } = useWarningActions();
 
   const warn = (key: 'alreadyQueued' | 'compacting' | 'busy'): void => {
@@ -59,7 +59,7 @@ export function useThreadCommands(options: {
     }
     options.onSent();
     try {
-      await store.compactThread(sessionId, options.threadId(), instruction);
+      await projectActions().compactThread(sessionId, options.threadId(), instruction);
     } catch (error) {
       giveBack();
       if (isDaemonApiError(error) && error.code === COMPACTION_UNABLE) {
@@ -79,7 +79,7 @@ export function useThreadCommands(options: {
     const prompt = { text: '', attachments, snapshot };
     options.onSent();
     try {
-      await store.activateThreadSkill(
+      await projectActions().activateThreadSkill(
         sessionId,
         options.threadId(),
         { name, path: skillPath, args },
@@ -105,7 +105,7 @@ export function useThreadCommands(options: {
     if (pending === undefined) return;
     const sessionId = options.sessionId();
     try {
-      await store.removeQueuedThreadPrompt(sessionId, options.threadId(), pending.promptId);
+      await projectActions().removeQueuedThreadPrompt(sessionId, options.threadId(), pending.promptId);
     } catch (error) {
       if (isDaemonApiError(error) && error.code === PROMPT_NOT_FOUND) return;
       pushOperationFailure('cancelScheduledCompaction', error, { sessionId });

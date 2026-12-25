@@ -5,6 +5,8 @@ import { Button, Dialog, Spinner } from '../../ui';
 import { projectWorktreesStore, projectsStore } from '../../client/stores';
 import { clearProjectDrafts } from './settings/drafts';
 import { pathText } from './settings/format';
+import { projectActions } from '../../client/composables/projectActions';
+import { projectWorktreeActions } from '../../client/composables/projectWorktreeActions';
 
 interface Loss {
   id: string;
@@ -78,7 +80,7 @@ async function remove(): Promise<void> {
   deleting.value = true;
   problem.value = '';
   try {
-    await store.deleteProject(props.projectId);
+    await projectActions().deleteProject(props.projectId);
     clearProjectDrafts(props.projectId);
     emit('deleted');
   } catch (error) {
@@ -90,8 +92,8 @@ async function remove(): Promise<void> {
 
 onMounted(async () => {
   const [detail] = await Promise.all([
-    store.loadProject(props.projectId),
-    worktrees.loadScripts(props.projectId).catch(() => undefined),
+    projectActions().loadProject(props.projectId),
+    projectWorktreeActions().loadScripts(props.projectId).catch(() => undefined),
   ]);
   if (detail === null) checkFailed.value = store.loadErrorById[props.projectId] ?? '';
   loading.value = false;
