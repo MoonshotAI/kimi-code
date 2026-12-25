@@ -1,9 +1,10 @@
 import type { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { runInNewContext, Script } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { appMock, baseWindowMock, ipcMainMock, menuMock } = vi.hoisted(() => ({
@@ -72,12 +73,16 @@ import {
   prPreviewBundleDir,
   prPreviewStatePath,
   pruneCachedBundlesSync,
+  readBundleManifestSync,
   readPersistedPrPreviewState,
+  verifyBundleFilesSync,
   writePersistedPrPreviewState,
 } from '../../../src/main/release/pr-preview-state';
 import { bootActivePrPreview, bootExtraPrPreviewWindow, logPrPreviewBootOutcome } from '../../../src/main/release/pr-preview-boot';
 import {
+  buildExtraPreviewLauncherSource,
   EXTRA_PR_PREVIEW_WINDOW_ENV,
+  openExtraPrPreviewProcess,
   stopExtraPrPreviewProcesses,
 } from '../../../src/main/release/pr-preview-extra-window';
 import {
@@ -982,7 +987,122 @@ describe('openPrPreviewWindow and extra window boot/exit', () => {
     const seeded = JSON.parse(readFileSync(join(extraUserDataDir, 'ui-state.json'), 'utf8'));
     expect(seeded).toMatchObject({ onboarded: true, colorScheme: 'dark' });
     expect('pendingSessionContinue' in seeded).toBe(false);
-    expect(existsSync(join(extraUserDataDir, 'pr-preview', 'state.json'))).toBe(false);
+    expect(readPersistedPrPreviewState(extraUserDataDir).active).toMatchObject({ pr: 5970, commitSha: SHA_A });
+  });
+
+  it('stages extra userData active state and wrapper bundle links for packaged fallback boot', () => {
+    const hostBase = join(tempRoot, 'host-cache');
+    const bundleDir = writeBundleOnDisk(hostBase, { pr: 7172, commitSha: SHA_B });
+    mkdirSync(join(bundleDir, 'out', 'sub'), { recursive: true });
+    writeFileSync(join(bundleDir, 'package.json'), '{"name":"pkg"}');
+    const hostActive = seedActiveState(tempRoot);
+    const hostStateBefore = readFileSync(prPreviewStatePath(tempRoot), 'utf8');
+    const active: PrPreviewActiveInfo = {
+      ...hostActive,
+      pr: 7172,
+      commitSha: SHA_B,
+      shortSha: SHA_B.slice(0, 7),
+      branch: 'feat/target',
+    };
+    const { calls, spawnImpl } = createFakeSpawn();
+
+    const result = openExtraPrPreviewProcess(
+      { bundleDir, active },
+      { userDataDir: tempRoot, isPackaged: true, appPath: '/app/asar', spawnImpl },
+    );
+
+    const extraUserDataDir = extraPrPreviewUserDataDir(tempRoot, 7172, SHA_B);
+    const wrapperBundleDir = prPreviewBundleDir(extraUserDataDir, SHA_B);
+    expect(result).toMatchObject({ status: 'opened', info: { pr: 7172, commitSha: SHA_B } });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args).toEqual([`--user-data-dir=${extraUserDataDir}`]);
+    expect(readFileSync(prPreviewStatePath(tempRoot), 'utf8')).toBe(hostStateBefore);
+    expect(readPersistedPrPreviewState(extraUserDataDir).active).toMatchObject({ pr: 7172, commitSha: SHA_B });
+    expect(readBundleManifestSync(wrapperBundleDir)?.commitSha).toBe(SHA_B);
+    expect(verifyBundleFilesSync(wrapperBundleDir)).toBe(true);
+    expect(realpathSync(join(wrapperBundleDir, 'desktop-dist'))).toBe(realpathSync(join(bundleDir, 'desktop-dist')));
+    expect(statSync(join(wrapperBundleDir, 'out', 'sub')).isDirectory()).toBe(true);
+    expect(existsSync(join(wrapperBundleDir, 'package.json'))).toBe(true);
+
+    const wrapperMainPath = join(wrapperBundleDir, 'out', 'main.cjs');
+    const wrapperSource = readFileSync(wrapperMainPath, 'utf8');
+    expect(new Script(wrapperSource)).toBeInstanceOf(Script);
+    expect(wrapperSource).not.toBe(readFileSync(join(bundleDir, 'out', 'main.cjs'), 'utf8'));
+
+    const payload = JSON.parse(calls[0]?.env?.[EXTRA_PR_PREVIEW_WINDOW_ENV] ?? '{}');
+    expect(payload).toMatchObject({
+      bundleDir,
+      userDataDir: extraUserDataDir,
+      title: `PR #${active.pr} (${SHA_B.slice(0, 7)}) 预览`,
+      realMainPath: join(bundleDir, 'out', 'main.cjs'),
+    });
+  });
+
+  it('runs extra preview launcher wrapper with isolated runtime context and no relaunch before requiring real main', () => {
+    const source = buildExtraPreviewLauncherSource();
+    new Script(source);
+    const existingActive = {
+      pr: 7172,
+      commitSha: SHA_B,
+      shortSha: 'abcdef0',
+      branch: 'feat/target',
+      builtAt: '2026-12-25T00:00:00.000Z',
+      activatedAt: '2026-12-25T00:01:00.000Z',
+      nativeIncluded: false,
+      nativeFallback: false,
+    };
+    const nativeRelaunch = vi.fn();
+    const setPath = vi.fn();
+    const appListeners: string[] = [];
+    const electronMock = {
+      app: {
+        setPath,
+        on: (event: string) => { appListeners.push(event); },
+        quit: vi.fn(),
+        relaunch: nativeRelaunch,
+      },
+      BaseWindow: { getAllWindows: () => [] },
+    };
+    const required: string[] = [];
+    const fakeRequire = (id: string): unknown => {
+      if (id === 'electron') return electronMock;
+      required.push(id);
+      return {};
+    };
+    const procObj = {
+      env: {
+        KIMI_DESKTOP_PR_PREVIEW_WINDOW: JSON.stringify({
+          bundleDir: '/real/bundle',
+          userDataDir: '/extra/ud',
+          realMainPath: '/real/bundle/out/main.cjs',
+          title: `PR #${existingActive.pr} (abcdef0) 预览`,
+          active: existingActive,
+        }),
+        KIMI_RENDERER_DEV_URL: 'http://127.0.0.1:5173',
+      } as Record<string, string | undefined>,
+    };
+    const sandbox: Record<string, unknown> = {
+      require: fakeRequire,
+      process: procObj,
+      __KIMI_PR_PREVIEW_RUNTIME__: { hostVersion: '1.8.0', active: existingActive, bundleDir: '/wrapper/bundle' },
+    };
+
+    runInNewContext(source, sandbox, { timeout: 1000 });
+
+    const rt = sandbox['__KIMI_PR_PREVIEW_RUNTIME__'] as { extraWindow?: boolean; bundleDir?: string; active?: unknown };
+    expect(rt.extraWindow).toBe(true);
+    expect(rt.bundleDir).toBe('/real/bundle');
+    expect(rt.active).toEqual(existingActive);
+    expect(procObj.env['KIMI_DESKTOP_PR_PREVIEW_WINDOW']).toBeUndefined();
+    expect(procObj.env['KIMI_RENDERER_DEV_URL']).toBeUndefined();
+    expect(setPath).toHaveBeenCalledWith('userData', '/extra/ud');
+    expect(appListeners).toEqual(expect.arrayContaining(['before-quit', 'web-contents-created']));
+    expect(required).toEqual(['/real/bundle/out/main.cjs']);
+
+    const patchedRelaunch = electronMock.app.relaunch as () => void;
+    expect(patchedRelaunch).not.toBe(nativeRelaunch);
+    patchedRelaunch();
+    expect(nativeRelaunch).not.toHaveBeenCalled();
   });
 
   it('deduplicates a live commit, respawns after exit, and keeps live extra-window bundles out of cache pruning', async () => {
