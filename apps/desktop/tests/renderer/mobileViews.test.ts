@@ -1126,6 +1126,7 @@ describe('Mobile Tower tab', () => {
     await nextTick();
 
     expect(visible(host.querySelector('.ms-chat-head'))).toBe(true);
+    expect(host.querySelector('[data-project-card="proj-2"]')?.classList.contains('is-active')).toBe(true);
     host.querySelector<HTMLButtonElement>('.ms-chat-head .mch-back')!.click();
     await nextTick();
     await nextTick();
@@ -1142,7 +1143,7 @@ describe('Mobile Tower tab', () => {
     host.querySelector<HTMLButtonElement>('.ms-bottom-tabs .mtb-btn[data-tab="tower"]')!.click();
     await nextTick();
 
-    host.querySelector<HTMLButtonElement>('[data-project-card="proj-1"] .acts button')!.click();
+    host.querySelector<HTMLButtonElement>('[data-project-card="proj-1"] .mtr-more')!.click();
     await nextTick();
     const sheet = document.querySelector<HTMLElement>('[data-testid="mobile-tower-menu"]')!;
     expect(sheet).not.toBeNull();
@@ -1151,5 +1152,29 @@ describe('Mobile Tower tab', () => {
 
     host.querySelector<HTMLButtonElement>('[data-testid="mobile-new-tower-project"]')!.click();
     expect(shell.newProjectOpen.value).toBe(true);
+  });
+
+  it('renames a project inline from the card action sheet', async () => {
+    setupViewportForShell(false);
+    const shell = makeShell(ref<string | undefined>(undefined));
+    mountTowerShell(ref(''), shell);
+    await nextTick();
+
+    host.querySelector<HTMLButtonElement>('.ms-bottom-tabs .mtb-btn[data-tab="tower"]')!.click();
+    await nextTick();
+    host.querySelector<HTMLButtonElement>('[data-project-card="proj-1"] .mtr-more')!.click();
+    await nextTick();
+    document.querySelector<HTMLButtonElement>('[data-testid="mobile-tower-menu"] [data-project-action="rename"]')!.click();
+    await nextTick();
+    await nextTick();
+
+    const input = host.querySelector<HTMLInputElement>('[data-project-card="proj-1"] .mtr-rename')!;
+    expect(input.value).toBe('移动端 Tower 改版');
+    input.value = '移动端列表重做';
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await nextTick();
+
+    expect(shell.renameProject).toHaveBeenCalledExactlyOnceWith('proj-1', '移动端列表重做');
   });
 });
