@@ -250,6 +250,6 @@ it.skipIf(process.env['FEEL_ENV'] === 'compare')('types, scrolls and follows a r
       for (let round = 0; round < rounds; round++) {
         for (const { side, entry } of round % 2 ? sides.toReversed() : sides) await visit(session, side, entry, turns, round);
       }
-    }, { maxContextSize: 8_000_000 });
+    }, { maxContextSize: 8_000_000 }, userDefaults);
   }
 }, 40 * 60_000);
