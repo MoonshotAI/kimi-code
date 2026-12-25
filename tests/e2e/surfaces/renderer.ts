@@ -7,6 +7,7 @@ import { Notices, type NoticeWindows } from './notices';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
 
+import { describeUsage, figureValue, usageMismatch, type ShownUsage } from '../support/context-usage';
 import { mostlyColored } from '../support/pasted-image';
 import type { DriverEvidence } from '../support/record-data';
 import {
@@ -209,6 +210,9 @@ const MCP_AUTH_URL = '.mcp-auth-url';
 const OPEN_MCP_AUTHORIZATION = 'Open authorization page';
 const MCP_AUTH_ENDINGS = ['No valid authorization link for', 'was cancelled.', 'did not finish.', 'expired.', 'could not connect to'];
 const TURN_FILES = '.turn-files';
+const ACTIVITY_RUN = '.activity-run';
+const ACTIVITY_SUMMARY = '.ar-sum';
+const SUMMARY_CLAUSES: Readonly<Partial<Record<Exclude<ToolName, 'AskUserQuestion'>, RegExp>>> = { Bash: /^Ran (\d+) commands?(?: \((\d+) failed\))?$/, Read: /^Read (\d+) files?(?: \((\d+) failed\))?$/, Edit: /^Made (\d+) edits?(?: \((\d+) failed\))?$/ };
 const TURN_FILES_TITLE = '.tf-title';
 const TURN_FILE = 'button.tf-file';
 const TURN_FILE_STATS = '.tf-add, .tf-del';
@@ -301,6 +305,9 @@ const MANUALLY_STOPPED = 'Manually stopped';
 const STOP_MARK_QUIET_MS = 200;
 const CONTINUE = 'Continue';
 const QUEUE_WAITING = /\d+ waiting to send$/;
+const QUEUE_COUNT = /(\d+) waiting to send$/;
+const COMPACTION_FIGURES = /^(\S+) → (\S+) tokens$/;
+const CONTEXT_USAGE = /Used (\S+) (?:\/ (\S+) tokens|· \S+ left of (\S+)) \((\d+)%\)$/;
 const STEER_RECEIPT = '.u-steer-receipt';
 const COMMITTED_BUBBLE = '[data-turn-id]:not([data-turn-id=""], [data-turn-id^="msg_opt_"])';
 const RUNNING_STEER_TIP = 'Messages sent while running now steer into the current turn by default.';
@@ -1148,7 +1155,21 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if ((await this.settle(`the message ${JSON.stringify(text)} to wait in the queue`, async () => (await this.queuedMessage(text).and(this.page.locator(':not([aria-busy="true"] *)')).count()) > 0)) === 'over') {
       throw new Error(`queue() did not see ${JSON.stringify(text)} in the queue before the turn ended.\n${await this.describe()}`);
     }
+    await this.expectQueueCount('queue()');
     if (evidence) evidence.observed = 'queued';
+  }
+
+  private async expectQueueCount(verb: string): Promise<void> {
+    let count: { readonly shown: number; readonly queued: number } | undefined;
+    try {
+      await until('the queue to count the messages it holds', async () => {
+        count = await this.queueCount();
+        return count !== undefined && count.shown === count.queued ? true : undefined;
+      }, { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      const shown = count === undefined ? 'shows no count' : `says ${count.shown} waiting to send while it holds ${count.queued}`;
+      throw new Error(`${verb} found the queue ${shown}.\n${await this.describe()}`, { cause });
+    }
   }
 
   async steer(text: string): Promise<void> {
@@ -2033,6 +2054,35 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.waitForSteer('steerQueued()', latest, text);
   }
 
+  async expectContextUsage(tokens: number): Promise<void> {
+    let shown: ShownUsage | undefined;
+    let problem = 'it shows no context usage';
+    try {
+      await until(`the context usage to show ${tokens} tokens`, async () => {
+        shown = await this.contextUsage();
+        problem = shown === undefined ? 'it shows no context usage' : usageMismatch(shown, tokens) ?? '';
+        return problem === '' ? true : undefined;
+      }, { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`expectContextUsage() wanted the context usage to show the ${tokens} tokens the model reported, but ${problem} (${describeUsage(shown)}).\n${await this.describe()}`, { cause });
+    }
+  }
+
+  private async contextUsage(): Promise<ShownUsage | undefined> {
+    const labels = await this.page.locator('[aria-label*="Used "]').filter({ visible: true }).evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label') ?? ''));
+    const readings = labels.flatMap((label) => {
+      const match = CONTEXT_USAGE.exec(label);
+      return match ? [{ used: match[1]!, max: match[2] ?? match[3]!, percent: Number(match[4]) }] : [];
+    });
+    return readings.at(0);
+  }
+
+  private async queueCount(): Promise<{ readonly shown: number; readonly queued: number } | undefined> {
+    const header = (await this.queuePanel().getByText(QUEUE_WAITING).allTextContents()).at(0);
+    const shown = header === undefined ? undefined : QUEUE_COUNT.exec(header.trim())?.[1];
+    return shown === undefined ? undefined : { shown: Number(shown), queued: (await this.queuedTexts()).length };
+  }
+
   async expectQueued(text: string): Promise<void> {
     let queued: string[] = [];
     let sent = 0;
@@ -2048,6 +2098,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (sent > 0) {
       throw new Error(`expectQueued() found ${JSON.stringify(text)} waiting in the queue, but the conversation shows it too.\n${await this.describe()}`);
     }
+    await this.expectQueueCount('expectQueued()');
   }
 
   approve(options?: ApproveOptions): Promise<void> {
@@ -2644,6 +2695,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       return waitingForApproval;
     });
     const settled = await withToolDiagnostics(stuck, observation);
+    if (settled === 'found' && expectation.status !== 'running') await this.expectRunSummary(expectation);
     if (waitingForApproval) {
       throw new Error(`expectTool() cannot find a running command while an approval is pending; answer it with approve() or reject() first.\n${await this.describe()}`);
     }
@@ -2860,12 +2912,32 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   async compact(instruction?: string): Promise<void> {
+    const before = await this.wait('the context usage to show before compacting', async () => {
+      const shown = await this.contextUsage();
+      return shown !== undefined && (figureValue(shown.max) ?? 0) > 0 && (figureValue(shown.used) ?? 0) > 0 ? shown : undefined;
+    });
+    const figures = this.conversation().getByText(COMPACTION_FIGURES);
+    const earlier = await figures.count();
     const { ended } = await this.submitCompact('compact()', instruction);
     const outcome = await this.wait(`the conversation to show Context compacted, or a ${COMPACTION_FAILED} divider`, async () => {
       const over = await ended();
       return over === 'compacted' && !(await this.idle()) ? undefined : over;
     });
     if (outcome === 'failed') throw new Error(`compact() saw the compaction fail.\n${await this.describe()}`);
+    let shown = 'no token figures';
+    let after: ShownUsage | undefined;
+    try {
+      await until('the compaction to show the context usage before and after it', async () => {
+        if ((await figures.count()) <= earlier) return undefined;
+        const text = squashed((await figures.last().textContent()) ?? '');
+        shown = JSON.stringify(text);
+        after = await this.contextUsage();
+        const match = COMPACTION_FIGURES.exec(text);
+        return match !== null && match[1] === before.used && match[2] === after?.used ? true : undefined;
+      }, { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`compact() expected the compaction to count from the ${before.used} tokens the context usage showed before it to the ${after?.used ?? '?'} it shows after it, but the compaction shows ${shown}.\n${await this.describe()}`, { cause });
+    }
   }
 
   async reload(): Promise<void> {
@@ -3534,6 +3606,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await waitForSessionBadge(title, badge, async () => {
         if (this.page.isClosed()) return 'closed';
         const shown: SessionBadge[] = [];
+        if ((await row.filter({ has: busy }).count()) > 0) return { marks: ['working'], open: this.openSessionId() === target };
         if ((await ready.filter({ has: unread }).count()) > 0) shown.push('unread');
         if ((await ready.filter({ has: approval }).count()) > 0) shown.push('approval');
         if ((await ready.filter({ has: question }).count()) > 0) shown.push('question');
@@ -5411,6 +5484,39 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       .and(onCard);
     return labelled.filter({ has: file });
   }
+
+  private async expectRunSummary(expectation: ToolExpectation): Promise<void> {
+    if (expectation.name === 'TaskOutput' || expectation.name === 'AskUserQuestion') return;
+    const clause = SUMMARY_CLAUSES[expectation.name];
+    if (clause === undefined || !(await this.idle())) return;
+    const label = this.page.getByText(TOOL_LABELS[expectation.name], { exact: true }).and(this.page.locator(ON_A_CARD));
+    const runs = this.turnItems().locator(ACTIVITY_RUN).filter({ has: label });
+    let problem = '';
+    const counts = async (run: Locator): Promise<string> => {
+      const summary = squashed((await run.locator(ACTIVITY_SUMMARY).allTextContents()).at(0) ?? '');
+      if (summary === '') return '';
+      const cards = run.locator(`${BLOCK}:not(${REPLY})`).filter({ has: label });
+      const count = await cards.count();
+      let failed = 0;
+      for (let index = 0; index < count; index += 1) {
+        const status = await this.toolStatus(cards.nth(index));
+        if (status === 'failed' || status === 'rejected') failed += 1;
+      }
+      const shown = summary.split(' · ').map((part) => clause.exec(part)).find((match) => match !== null);
+      if (Number(shown?.[1] ?? 0) === count && Number(shown?.[2] ?? 0) === failed) return '';
+      return `its group lists ${count} ${TOOL_LABELS[expectation.name]} call(s) with ${failed} failed while the summary above them says ${JSON.stringify(summary)}`;
+    };
+    try {
+      await until(`the summary of ${describeTool(expectation)} to count its group`, async () => {
+        problem = '';
+        for (const run of await runs.all()) problem ||= await counts(run);
+        return problem === '' ? true : undefined;
+      }, { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`expectTool() found ${describeTool(expectation)}, but ${problem}.\n${await this.describe()}`, { cause });
+    }
+  }
+
 
   private async toolStatus(card: Locator): Promise<ToolStatus | undefined> {
     if ((await card.locator(`${STATE}${SHOWN}`).count()) === 0) return 'done';

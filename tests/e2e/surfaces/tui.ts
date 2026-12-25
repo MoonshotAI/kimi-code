@@ -77,6 +77,7 @@ import {
 import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
 import { CastRecorder, recordMode, REPLAY_TYPES, SECOND_TERMINAL_CAST, type Recording } from '../support/replay';
 import { productEnv } from './environment';
+import { describeUsage, usageMismatch, type ShownUsage } from '../support/context-usage';
 import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, promptBlockedSince, rowsSince, squash, taskDetails, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
 import { windowsLauncher } from './windows-console';
@@ -880,6 +881,13 @@ function rowsShowing(screen: Screen, text: string, whole: boolean): number {
 function goalState(screen: Screen): GoalState {
   const badge = screen.viewport.map((row) => GOAL_BADGE.exec(row)?.[1]).find((state) => state !== undefined);
   return badge === 'active' || badge === 'paused' || badge === 'blocked' ? badge : 'none';
+}
+
+const CONTEXT_USAGE = /context: (\d+)% \((\S+)\/(\S+)\)/;
+
+function contextUsage(screen: Screen): ShownUsage | undefined {
+  const match = screen.viewport.map((row) => CONTEXT_USAGE.exec(row)).findLast((found) => found !== null);
+  return match ? { used: match[2]!, max: match[3]!, percent: Number(match[1]) } : undefined;
 }
 
 function footerModes(screen: Screen, models: readonly string[]): readonly SessionMode[] | undefined {
@@ -3663,6 +3671,22 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     );
     if ('over' in settled) throw this.failure(`steerQueued() did not see ${JSON.stringify(text)} reach the turn before it ended.`, settled.over);
     this.queued = this.queued.filter((message) => message.text !== text);
+  }
+
+  async expectContextUsage(tokens: number): Promise<void> {
+    let shown: ShownUsage | undefined;
+    let problem = 'it shows no context usage';
+    let screen: Screen | undefined;
+    try {
+      await until(`the status line to show ${tokens} tokens of context`, async () => {
+        screen = await this.read();
+        shown = contextUsage(screen);
+        problem = shown === undefined ? 'it shows no context usage' : usageMismatch(shown, tokens) ?? '';
+        return problem === '' ? true : undefined;
+      }, { timeoutMs: TIMEOUTS.wait });
+    } catch {
+      throw this.failure(`expectContextUsage() wanted the status line to show the ${tokens} tokens the model reported, but ${problem} (${describeUsage(shown)}).`, screen ?? (await this.read()));
+    }
   }
 
   async expectQueued(text: string): Promise<void> {

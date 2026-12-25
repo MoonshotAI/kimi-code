@@ -1218,6 +1218,19 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     }
   }
 
+  async expectContextUsage(tokens: number): Promise<void> {
+    let latest: { readonly used?: unknown; readonly size?: unknown } | undefined;
+    try {
+      await this.wait(`the editor to receive a usage update of ${tokens} tokens`, () => {
+        latest = this.updates.findLast((update) => update.sessionUpdate === 'usage_update') as typeof latest;
+        return latest?.used === tokens && typeof latest.size === 'number' && latest.size > 0 ? true : undefined;
+      });
+    } catch (cause) {
+      const shown = latest === undefined ? 'received no usage update' : `last received used ${String(latest.used)} of ${String(latest.size)}`;
+      throw new Error(`expectContextUsage() wanted the editor to receive the ${tokens} tokens the model reported, but it ${shown}.\n${this.describe()}`, { cause });
+    }
+  }
+
   async waitForUsageUpdates(count: number): Promise<void> {
     const received = await this.wait(`the editor to receive ${count} usage updates for the session`, () => {
       const updates = this.updates.filter((update) => update.sessionUpdate === 'usage_update').length;
