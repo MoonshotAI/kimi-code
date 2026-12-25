@@ -1771,7 +1771,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         fileWrites.push(
           (async () => {
             const data = await this.hostFs.readBytes(sourcePath).catch((error: unknown) => {
-              if (isMissingFileError(error)) return undefined;
+              if (isMissingFileError(error) && entry.name !== AGENT_WIRE_RECORD_KEY) return undefined;
               throw error;
             });
             if (data === undefined) return;
