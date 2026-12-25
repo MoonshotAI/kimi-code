@@ -122,7 +122,8 @@ describe('prompt blocks an editor can send', () => {
 describe('inferToolKind', () => {
   it.each([
     ['Read', 'read'],
-    ['Grep', 'read'],
+    ['Grep', 'search'],
+    ['Glob', 'search'],
     ['Edit', 'edit'],
     ['Bash', 'execute'],
     ['WebFetch', 'fetch'],
