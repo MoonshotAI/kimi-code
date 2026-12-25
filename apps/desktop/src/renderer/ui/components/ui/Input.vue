@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, useAttrs, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useKimiI18n } from '../../../i18n';
 import Icon from './Icon.vue';
 import IconButton from './IconButton.vue';
 import SearchClearButton from './SearchClearButton.vue';
 import { useFormFieldControl } from './formFieldContext';
+import { useSplitAttrs } from '../../composables/useSplitAttrs';
 
 export type InputVariant = 'filled' | 'outlined' | 'borderless';
 export type InputSize = 'xs' | 'sm' | 'md';
@@ -48,8 +49,8 @@ defineSlots<{
   suffix?: () => unknown;
 }>();
 
-const attrs = useAttrs();
 const { field, invalid, describedBy } = useFormFieldControl(() => props.error);
+const { wrapperClass, wrapperStyle, controlAttrs } = useSplitAttrs();
 const { t } = useKimiI18n();
 
 const el = ref<HTMLInputElement>();
@@ -58,12 +59,6 @@ const passwordVisible = ref(false);
 watch(() => props.type, () => {
   passwordVisible.value = false;
 });
-
-const wrapperClass = computed(() => attrs.class);
-const wrapperStyle = computed(() => attrs.style);
-const controlAttrs = computed(() =>
-  Object.fromEntries(Object.entries(attrs).filter(([key]) => key !== 'class' && key !== 'style')),
-);
 
 const resolvedType = computed(() =>
   props.type === 'password' && passwordVisible.value ? 'text' : props.type,
@@ -113,7 +108,7 @@ defineExpose({ focus, blur, select, el });
 
 <template>
   <div
-    class="ui-input"
+    class="ui-input ui-field-shell"
     :class="[
       `ui-input--${size}`,
       `ui-input--${variant}`,
@@ -165,6 +160,8 @@ defineExpose({ focus, blur, select, el });
   </div>
 </template>
 
+<style scoped src="./field-shell.css"></style>
+
 <style scoped>
 .ui-input {
   display: flex;
@@ -173,14 +170,6 @@ defineExpose({ focus, blur, select, el });
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  border-radius: var(--radius-md);
-  color: var(--color-text);
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  line-height: 20px;
-  transition: border-color var(--duration-fast) var(--ease-out),
-    box-shadow var(--duration-fast) var(--ease-out),
-    background-color var(--duration-fast) var(--ease-out);
 }
 .ui-input--md { height: 36px; padding: 0 var(--space-3); }
 .ui-input--sm { height: var(--space-8); padding: 0 10px; }

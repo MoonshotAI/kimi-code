@@ -411,6 +411,7 @@ const onSize = useFontSizePref(props.target, props.sourcePanel);
         <span class="fs-control fs-control--narrow">
           <NumberInput
             size="sm"
+            style="width: 100%"
             :model-value="prefs.size"
             :min="FONT_SIZE_MIN"
             :max="FONT_SIZE_MAX"

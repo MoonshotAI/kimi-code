@@ -15,28 +15,55 @@ afterEach(() => {
   host = null;
 });
 
-function mount(
-  initial: number | null,
-  opts: { min?: number; max?: number; step?: number; placeholder?: number } = {},
-  realIcons = false,
-) {
+type MountOptions = {
+  min?: number;
+  max?: number;
+  step?: number;
+  placeholder?: number;
+  size?: 'sm' | 'md';
+  disabled?: boolean;
+  readonly?: boolean;
+  error?: boolean;
+  class?: string;
+  onChange?: (value: number | null) => void;
+  onFocus?: (event: FocusEvent) => void;
+  onBlur?: (event: FocusEvent) => void;
+};
+
+type NumberInputHandle = {
+  focus: () => void;
+  blur: () => void;
+  el: HTMLInputElement | undefined;
+};
+
+function mount(initial: number | null, opts: MountOptions = {}, realIcons = false) {
   const value = ref<number | null>(initial);
   const updates: (number | null)[] = [];
+  const handle = ref<NumberInputHandle>();
   host = document.createElement('div');
   document.body.append(host);
   app = createApp({
     render: () =>
       h(NumberInput, {
+        ref: handle,
         modelValue: value.value,
         min: opts.min ?? 9,
         max: opts.max ?? 32,
         step: opts.step,
+        size: opts.size,
         placeholder: opts.placeholder,
-        ariaLabel: 'Size',
+        disabled: opts.disabled,
+        readonly: opts.readonly,
+        error: opts.error,
+        class: opts.class,
+        'aria-label': 'Size',
         'onUpdate:modelValue': (next: number | null) => {
           updates.push(next);
           value.value = next;
         },
+        onChange: opts.onChange,
+        onFocus: opts.onFocus,
+        onBlur: opts.onBlur,
       }),
   });
   app.provide(IconResolverKey, realIcons
@@ -44,9 +71,10 @@ function mount(
     : (name) => ({ render: () => h('svg', { 'data-icon': name }) }));
   app.use(createKimiI18n({ locale: 'en' }));
   app.mount(host);
+  const root = host.querySelector<HTMLElement>('.ui-number-input')!;
   const [dec, inc] = [...host.querySelectorAll<HTMLButtonElement>('.ui-number-input__step')];
   const input = host.querySelector<HTMLInputElement>('input')!;
-  return { value, updates, dec: dec!, inc: inc!, input };
+  return { value, updates, root, dec: dec!, inc: inc!, input, handle };
 }
 
 async function type(input: HTMLInputElement, text: string) {
@@ -145,5 +173,71 @@ describe('NumberInput', () => {
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
     await nextTick();
     expect(value.value).toBe(12);
+  });
+
+  it('emits change with the clamped value on Enter and blur, skipping invalid or unchanged commits', async () => {
+    const changes: (number | null)[] = [];
+    const { input } = mount(13, { onChange: (next) => changes.push(next) });
+    await type(input, '40');
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await nextTick();
+    await type(input, '32');
+    input.dispatchEvent(new Event('blur'));
+    await nextTick();
+    await type(input, 'abc');
+    input.dispatchEvent(new Event('blur'));
+    await nextTick();
+    await type(input, '');
+    input.dispatchEvent(new Event('blur'));
+    await nextTick();
+    expect(changes).toEqual([32, null]);
+  });
+
+  it('emits focus and blur events', async () => {
+    const events: string[] = [];
+    const { input } = mount(13, {
+      onFocus: () => events.push('focus'),
+      onBlur: () => events.push('blur'),
+    });
+    input.dispatchEvent(new FocusEvent('focus'));
+    input.dispatchEvent(new FocusEvent('blur'));
+    await nextTick();
+    expect(events).toEqual(['focus', 'blur']);
+  });
+
+  it('locks the field and step buttons when readonly', async () => {
+    const { value, root, dec, inc, input } = mount(13, { readonly: true });
+    expect(root.classList.contains('is-readonly')).toBe(true);
+    expect(input.readOnly).toBe(true);
+    expect(dec.disabled).toBe(true);
+    expect(inc.disabled).toBe(true);
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }));
+    await nextTick();
+    expect(value.value).toBe(13);
+  });
+
+  it('disables the field and step buttons when disabled', () => {
+    const { root, dec, inc, input } = mount(13, { disabled: true });
+    expect(root.classList.contains('is-disabled')).toBe(true);
+    expect(input.disabled).toBe(true);
+    expect(dec.disabled).toBe(true);
+    expect(inc.disabled).toBe(true);
+  });
+
+  it('marks the error state and keeps caller classes on the wrapper', () => {
+    const { root, input } = mount(13, { error: true, class: 'w-full' });
+    expect(root.classList.contains('has-error')).toBe(true);
+    expect(root.classList.contains('w-full')).toBe(true);
+    expect(input.classList.contains('w-full')).toBe(false);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('exposes focus, blur, and the input element', () => {
+    const { input, handle } = mount(13);
+    expect(handle.value?.el).toBe(input);
+    handle.value?.focus();
+    expect(document.activeElement).toBe(input);
+    handle.value?.blur();
+    expect(document.activeElement).not.toBe(input);
   });
 });
