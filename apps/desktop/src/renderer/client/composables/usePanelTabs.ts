@@ -1016,23 +1016,16 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     else await loadFileDiff(path, { root });
   }
 
-  function openTurnDiff(target: {
-    turnId: string;
-    daemonTurnId?: number;
-    sessionId?: string;
-    agentId?: string;
-    cwd?: string;
-    change: TurnFileChange;
-  }): void {
-    const source = client.turns.value.find((candidate) => candidate.id === target.turnId);
-    const sessionId = target.sessionId ?? source?.sessionId;
-    target = {
-      turnId: target.turnId,
-      daemonTurnId: target.daemonTurnId,
+  function openTurnDiff(request: TurnDiffTabPayload): void {
+    const source = client.turns.value.find((candidate) => candidate.id === request.turnId);
+    const sessionId = request.sessionId ?? source?.sessionId;
+    const target: TurnDiffTabPayload = {
+      turnId: request.turnId,
+      daemonTurnId: request.daemonTurnId,
       sessionId,
-      ...(target.agentId === undefined ? {} : { agentId: target.agentId }),
-      cwd: target.cwd,
-      change: target.change,
+      ...(request.agentId === undefined ? {} : { agentId: request.agentId }),
+      cwd: request.cwd,
+      change: request.change,
     };
     const active = activeTab.value;
     const activePayload =
@@ -1042,19 +1035,14 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
       active != null &&
       activePayload !== undefined &&
       activePayload.sessionId === target.sessionId &&
+      activePayload.agentId === target.agentId &&
       activePayload.turnId === target.turnId &&
       activePayload.change.path === target.change.path
     ) {
       closeTab(active.id);
       return;
     }
-    openTab('turn-diff', {
-      turnId: target.turnId,
-      daemonTurnId: target.daemonTurnId,
-      sessionId: target.sessionId,
-      cwd: target.cwd,
-      change: target.change,
-    } satisfies TurnDiffTabPayload);
+    openTab('turn-diff', target);
   }
 
   function openFilePreview(target: FileTabPayload): void {
