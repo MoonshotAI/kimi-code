@@ -363,7 +363,7 @@ onBeforeUnmount(() => closePresetMenu());
             class="bua-value"
             size="sm"
             :rows="2"
-            autosize
+            :autosize="{ minRows: 2, maxRows: 3 }"
             :error="!valid"
             :disabled="saving"
             :placeholder="t('browser.settings.userAgentPlaceholder')"

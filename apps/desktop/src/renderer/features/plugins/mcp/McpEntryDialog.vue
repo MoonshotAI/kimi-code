@@ -334,7 +334,7 @@ async function copyError(): Promise<void> {
 .mcp-form__example {
   position: absolute;
   top: 12px;
-  right: 14px;
+  right: 16px;
   color: var(--color-text-faint);
   font-size: var(--text-xs);
   line-height: 18px;

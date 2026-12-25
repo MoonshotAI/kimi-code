@@ -248,6 +248,7 @@ async function submit(): Promise<void> {
         <Textarea
           ref="editor"
           v-model="detail"
+          variant="borderless"
           :aria-label="t('feedback.detail')"
           :aria-invalid="overLimit"
           :aria-describedby="countId"
@@ -412,10 +413,6 @@ async function submit(): Promise<void> {
   padding: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
   color: var(--color-text);
   font: inherit;
 }

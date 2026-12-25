@@ -302,6 +302,7 @@ async function submit(): Promise<void> {
           <Textarea
             :id="descriptionId"
             v-model="draft.description"
+            variant="filled"
             :aria-invalid="overLimit || undefined"
             :placeholder="t('feedback.placeholders.' + draft.category)"
             :resize="false"

@@ -33,6 +33,8 @@ import ModelPoolMenu, { type ModelPoolGroup } from './ModelPoolMenu.vue';
 import { ExpandToggle, SettingsRow, SettingsSection } from './ui';
 
 const COLLAPSED_MODEL_ROWS = 3;
+const DESC_AUTOSIZE = { minRows: 2, maxRows: 6 };
+const RULE_AUTOSIZE = { minRows: 4, maxRows: 6 };
 
 const props = defineProps<{
   config?: AppConfig['secondaryModel'];
@@ -640,6 +642,7 @@ onBeforeUnmount(() => {
                     class="sm-effort"
                   >
                     <Select
+                      variant="outlined"
                       size="sm"
                       menu-align="end"
                       :menu-min-width="160"
@@ -681,7 +684,7 @@ onBeforeUnmount(() => {
                 class="sm-desc-ta"
                 size="sm"
                 :rows="2"
-                :autosize="true"
+                :autosize="DESC_AUTOSIZE"
                 :placeholder="t('settings.secondaryModelDescriptionPlaceholder')"
                 :aria-label="t('settings.secondaryModelEditDescription')"
                 @keydown="onEditorSaveShortcut($event, () => saveDesc(true))"
@@ -743,7 +746,7 @@ onBeforeUnmount(() => {
               class="sm-rule-ta"
               size="sm"
               :rows="3"
-              :autosize="true"
+              :autosize="RULE_AUTOSIZE"
               :placeholder="t('settings.secondaryModelRulePlaceholder')"
               :aria-label="t('settings.secondaryModelRuleLabel')"
               @keydown="onEditorSaveShortcut($event, () => saveRule(true))"
@@ -753,6 +756,7 @@ onBeforeUnmount(() => {
             <div class="sm-editor-actions">
               <Button
                 variant="secondary"
+                size="xs"
                 data-sm-skip-blur-save
                 @pointerdown.prevent
                 @mousedown.prevent
@@ -762,6 +766,7 @@ onBeforeUnmount(() => {
               </Button>
               <Button
                 variant="primary"
+                size="xs"
                 @pointerdown.prevent
                 @mousedown.prevent
                 @click="saveRule(false)"
@@ -934,17 +939,6 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
-}
-.sm-desc-ta {
-  max-height: 132px;
-}
-.sm-rule-ta {
-  max-height: 186px;
-}
-.sm-desc-ta.is-autosize,
-.sm-rule-ta.is-autosize {
-  overflow-x: hidden;
-  overflow-y: auto;
 }
 .sm-models-toggle {
   display: flex;

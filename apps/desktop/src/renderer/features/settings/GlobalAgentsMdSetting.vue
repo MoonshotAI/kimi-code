@@ -177,7 +177,6 @@ defineExpose({ confirmDiscard, reset });
       <Textarea
         :model-value="draft"
         class="global-agents-md-editor"
-        :resize="false"
         :aria-label="t('settings.globalAgentsMdTitle')"
         :placeholder="t('settings.globalAgentsMdPlaceholder')"
         autocomplete="off"
@@ -213,13 +212,11 @@ defineExpose({ confirmDiscard, reset });
 }
 .global-agents-md-body .global-agents-md-editor {
   height: 300px;
-  min-height: 300px;
-  max-height: 300px;
-  padding: var(--space-3) var(--space-4);
+  min-height: 200px;
+  max-height: 70vh;
   overflow-y: auto;
   font-family: var(--font-mono);
   font-size: var(--text-sm);
-  line-height: 20px;
   tab-size: 2;
 }
 .global-agents-md-footer {
