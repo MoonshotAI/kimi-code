@@ -26,6 +26,7 @@ import {
   type CustomRegistryImportValue,
 } from '../components/dialogs/custom-registry-import';
 import { ModelPickerDialog } from '../components/dialogs/model-picker-dialog';
+import type { ModelSelection } from '../components/dialogs/model-selector';
 import {
   ProviderManagerComponent,
   type ProviderManagerOptions,
@@ -574,6 +575,16 @@ function mountProviderDefaultModelSelector(
   selectedValue: string | undefined,
   initialTabId: string | undefined,
 ): void {
+  const applyDefaultModel = ({ alias, thinking }: ModelSelection): void => {
+    void setDefaultModel(host, alias, thinking).catch((error: unknown) => {
+      host.showError(
+        t({
+          en: `Set default model failed: ${formatErrorMessage(error)}`,
+          zh: `设置默认模型失败：${formatErrorMessage(error)}`,
+        }),
+      );
+    });
+  };
   if (host.state.ui instanceof TuiDomScreen) {
     new ModelPickerDialog(host.state.ui, host.state, {
       models,
@@ -582,16 +593,7 @@ function mountProviderDefaultModelSelector(
       selectedValue,
       currentThinkingEffort: host.state.appState.thinkingEffort,
       initialTabId,
-      onSelect: ({ alias, thinking }) => {
-        void setDefaultModel(host, alias, thinking).catch((error: unknown) => {
-          host.showError(
-            t({
-              en: `Set default model failed: ${formatErrorMessage(error)}`,
-              zh: `设置默认模型失败：${formatErrorMessage(error)}`,
-            }),
-          );
-        });
-      },
+      onSelect: applyDefaultModel,
       onCancel: () => {},
     }).open();
     return;
@@ -607,16 +609,9 @@ function mountProviderDefaultModelSelector(
       host.state.dockContainer === undefined
         ? undefined
         : { maxBodyRows: DOCK_MODEL_SELECTOR_ROWS },
-    onSelect: ({ alias, thinking }) => {
+    onSelect: (selection) => {
       host.restoreEditor();
-      void setDefaultModel(host, alias, thinking).catch((error: unknown) => {
-        host.showError(
-          t({
-            en: `Set default model failed: ${formatErrorMessage(error)}`,
-            zh: `设置默认模型失败：${formatErrorMessage(error)}`,
-          }),
-        );
-      });
+      applyDefaultModel(selection);
     },
     onCancel: () => {
       host.restoreEditor();

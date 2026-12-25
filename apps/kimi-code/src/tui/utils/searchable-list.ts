@@ -188,6 +188,10 @@ export class SearchableList<T> {
   }
 }
 
+export function moreBelowLabel(count: number): string {
+  return t({ en: `▼ ${String(count)} more`, zh: `▼ 还有 ${String(count)} 项` });
+}
+
 export function renderSearchableListStatus(
   view: SearchableListView<unknown>,
   searchable = true,

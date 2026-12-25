@@ -4,7 +4,7 @@ import { t, type LocalizedText } from '#/tui/i18n';
 
 import type { ChipProvider } from './chip';
 import { renderTruncated } from './truncated';
-import { indentedDimText, type ResultRenderer } from './types';
+import { formatBytes, indentedDimText, type ResultRenderer } from './types';
 
 export interface ReadMediaSummary {
   kind: 'image' | 'video';
@@ -86,12 +86,6 @@ export function parseReadMediaOutput(output: string): ReadMediaSummary | null {
   if (bytes !== undefined) summary.bytes = bytes;
   if (url !== undefined) summary.url = url;
   return summary;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${String(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 function metaSegments(summary: ReadMediaSummary): string[] {

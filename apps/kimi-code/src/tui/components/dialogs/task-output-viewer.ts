@@ -8,6 +8,7 @@ import { sanitizeShellOutput } from '#/tui/utils/shell-output';
 import {
   fitViewerLine,
   FramedScrollViewer,
+  scrollFooterItems,
   type ViewerFooterItem,
 } from './framed-scroll-viewer';
 
@@ -113,9 +114,7 @@ export class TaskOutputViewer extends FramedScrollViewer {
 
   protected getFooterItems(): readonly ViewerFooterItem[] {
     return [
-      { keys: '↑↓', label: t({ en: 'line', zh: '逐行' }) },
-      { keys: 'PgUp/PgDn/Ctrl+U/D', label: t({ en: 'page', zh: '翻页' }) },
-      { keys: 'g/G', label: t({ en: 'top/bot', zh: '顶部/底部' }) },
+      ...scrollFooterItems('PgUp/PgDn/Ctrl+U/D'),
       {
         keys: 'Q/Esc',
         label: t({ en: 'cancel', zh: '关闭' }),

@@ -15,7 +15,7 @@ import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { businessWorkspaceLabel } from '#/tui/utils/business-membership';
 import { focusOnUnfocusedMouse, rowIndexAt } from '#/tui/utils/mouse-hit-test';
-import { SearchableList } from '#/tui/utils/searchable-list';
+import { moreBelowLabel, SearchableList } from '#/tui/utils/searchable-list';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
 import {
@@ -320,7 +320,7 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
     const remainingBelow = view.items.length - view.page.end;
     if (view.query.length > 0) return `${String(view.items.length)} / ${String(this.totalCount)}`;
     return remainingBelow > 0
-      ? t({ en: `▼ ${String(remainingBelow)} more`, zh: `▼ 还有 ${String(remainingBelow)} 项` })
+      ? moreBelowLabel(remainingBelow)
       : undefined;
   }
 

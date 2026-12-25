@@ -1,6 +1,7 @@
 import { t } from '#/tui/i18n';
 import {
   StartPermissionPromptComponent,
+  switchToAskWhenNeededOption,
   type StartPermissionOption,
   type StartPermissionPromptOptions,
 } from './start-permission-prompt';
@@ -22,14 +23,7 @@ const swarmStartOptions = (): readonly StartPermissionOption<SwarmStartPermissio
       zh: '最适合 Swarm 任务。工具自动批准，不再提问，只有 Plan 模式下的计划会等你审阅。',
     }),
   },
-  {
-    value: 'yolo',
-    label: t({ en: 'Switch to Ask When Needed and start', zh: '切换到「必要时询问」并开始' }),
-    description: t({
-      en: 'Tools are approved automatically. Kimi Code may still ask you questions.',
-      zh: '工具自动批准，但 Kimi Code 仍可能向你提问。',
-    }),
-  },
+  switchToAskWhenNeededOption(),
   {
     value: 'manual',
     label: t({ en: 'Start in Always Ask', zh: '保持「始终询问」并开始' }),

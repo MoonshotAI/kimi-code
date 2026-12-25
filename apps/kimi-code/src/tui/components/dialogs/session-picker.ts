@@ -68,6 +68,11 @@ const SESSION_TABS: readonly { readonly scope: SessionsScope; readonly label: Lo
   { scope: 'all', label: { en: 'All', zh: '全部' } },
 ];
 
+function sessionTitle(session: SessionRow): string {
+  const title = (session.title ?? session.id).trim() || session.id;
+  return formatSessionLabel({ title, metadata: session.metadata });
+}
+
 export function truncatePathLeft(path: string, maxWidth: number): string {
   if (maxWidth <= 0) return '';
   if (visibleWidth(path) <= maxWidth) return path;
@@ -398,10 +403,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
   private deleteStateText(width: number): string {
     const state = this.deleteState;
     if (state === undefined) return '';
-    const rawTitle = (state.session.title ?? state.session.id).trim() || state.session.id;
-    const label = singleLine(
-      formatSessionLabel({ title: rawTitle, metadata: state.session.metadata }),
-    );
+    const label = singleLine(sessionTitle(state.session));
     const prefix =
       state.phase === 'confirm'
         ? t({ en: 'Delete session "', zh: '删除会话「' })
@@ -594,30 +596,12 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     const loading = this.loading;
     const empty = !loading && this.sessions.length === 0;
     const view = this.list.view();
-    const scopeHint = this.scopeHint();
     elements.titleText.textContent = this.scopeTitle();
     elements.searchHint.hidden = loading || empty || view.query.length > 0;
     elements.tabs.hidden = !this.showTabs;
     if (this.showTabs) this.showTabStrip(elements, elements.head.getBoundingClientRect().width);
     elements.hint.element.hidden = loading;
-    const hintParts = empty
-      ? [
-          this.showTabs ? t({ en: 'Tab switch', zh: 'Tab 切换' }) : undefined,
-          scopeHint,
-          t({ en: 'Esc cancel', zh: 'Esc 取消' }),
-        ]
-      : [
-          ...(view.query.length > 0 ? [t({ en: 'Backspace clear', zh: 'Backspace 清空' })] : []),
-          t({ en: '↑↓ navigate', zh: '↑↓ 移动' }),
-          this.showTabs ? t({ en: 'Tab switch', zh: 'Tab 切换' }) : undefined,
-          scopeHint,
-          ...(this.onDeleteRequest !== undefined
-            ? [t({ en: 'Ctrl+X delete', zh: 'Ctrl+X 删除' })]
-            : []),
-          t({ en: 'Enter select', zh: 'Enter 确认' }),
-          t({ en: 'Esc cancel', zh: 'Esc 取消' }),
-        ];
-    elements.hint.text = hintParts.filter((item): item is string => item !== undefined).join(' · ');
+    elements.hint.text = this.hint();
     elements.resuming.hidden = loading || empty || !this.selectInFlight;
     elements.spinner.textContent = `${this.spinner.current} `;
     elements.gap.hidden = loading;
@@ -684,8 +668,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       const isCurrent = session.id === this.currentSessionId;
       const time = formatRelativeTime(session.updated_at);
       const badge = isCurrent ? t(CURRENT_MARK) : '';
-      const rawTitle = (session.title ?? session.id).trim() || session.id;
-      const titleSource = formatSessionLabel({ title: rawTitle, metadata: session.metadata });
+      const titleSource = sessionTitle(session);
 
       showText(card.pointer, isSelected ? `${SELECT_POINTER} ` : '  ');
       card.pointer.style.color = isSelected ? PRIMARY_COLOR : TEXT_DIM_COLOR;
@@ -886,6 +869,30 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       : t({ en: 'Ctrl+A all', zh: 'Ctrl+A 全部' });
   }
 
+  private hint(): string {
+    const parts =
+      this.sessions.length === 0
+        ? [
+            this.showTabs ? t({ en: 'Tab switch', zh: 'Tab 切换' }) : undefined,
+            this.scopeHint(),
+          ]
+        : [
+            this.list.view().query.length > 0
+              ? t({ en: 'Backspace clear', zh: 'Backspace 清空' })
+              : undefined,
+            t({ en: '↑↓ navigate', zh: '↑↓ 移动' }),
+            this.showTabs ? t({ en: 'Tab switch', zh: 'Tab 切换' }) : undefined,
+            this.scopeHint(),
+            this.onDeleteRequest !== undefined
+              ? t({ en: 'Ctrl+X delete', zh: 'Ctrl+X 删除' })
+              : undefined,
+            t({ en: 'Enter select', zh: 'Enter 确认' }),
+          ];
+    return [...parts, t({ en: 'Esc cancel', zh: 'Esc 取消' })]
+      .filter((part) => part !== undefined)
+      .join(' · ');
+  }
+
   protected override renderPart(part: DockPart, width: number): string[] {
     switch (part) {
       case 'head':
@@ -900,7 +907,6 @@ export class SessionPickerComponent extends DockSection implements Focusable {
   private renderHead(width: number): string[] {
     const lines: string[] = [currentTheme.fg('primary', '─'.repeat(width))];
     const title = this.scopeTitle();
-    const scopeHint = this.scopeHint();
     this.tabStripRow = undefined;
     this.tabHitRanges = [];
 
@@ -911,14 +917,9 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     }
 
     if (this.sessions.length === 0) {
-      const hintParts = [
-        this.showTabs ? t({ en: 'Tab switch', zh: 'Tab 切换' }) : undefined,
-        scopeHint,
-        t({ en: 'Esc cancel', zh: 'Esc 取消' }),
-      ].filter((item): item is string => item !== undefined);
       lines.push(currentTheme.boldFg('primary', truncateToWidth(title, width, ELLIPSIS)));
       if (this.showTabs) this.pushTabStrip(lines, width);
-      lines.push(currentTheme.fg('textMuted', truncateToWidth(hintParts.join(' · '), width, ELLIPSIS)));
+      lines.push(currentTheme.fg('textMuted', truncateToWidth(this.hint(), width, ELLIPSIS)));
       lines.push('');
       return lines;
     }
@@ -928,21 +929,10 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       view.query.length === 0
         ? currentTheme.fg('textMuted', t({ en: '  (type to search)', zh: '  （输入即可搜索）' }))
         : '';
-    const hintParts = [
-      ...(view.query.length > 0 ? [t({ en: 'Backspace clear', zh: 'Backspace 清空' })] : []),
-      t({ en: '↑↓ navigate', zh: '↑↓ 移动' }),
-      this.showTabs ? t({ en: 'Tab switch', zh: 'Tab 切换' }) : undefined,
-      scopeHint,
-      ...(this.onDeleteRequest !== undefined
-        ? [t({ en: 'Ctrl+X delete', zh: 'Ctrl+X 删除' })]
-        : []),
-      t({ en: 'Enter select', zh: 'Enter 确认' }),
-      t({ en: 'Esc cancel', zh: 'Esc 取消' }),
-    ].filter((item): item is string => item !== undefined);
 
     lines.push(currentTheme.boldFg('primary', title) + titleSuffix);
     if (this.showTabs) this.pushTabStrip(lines, width);
-    lines.push(currentTheme.fg('textMuted', hintParts.join(' · ')));
+    lines.push(currentTheme.fg('textMuted', this.hint()));
     if (this.selectInFlight) {
       lines.push(
         currentTheme.fg(
@@ -1114,8 +1104,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
 
     const time = formatRelativeTime(session.updated_at);
     const badge = isCurrent ? t(CURRENT_MARK) : '';
-    const rawTitle = (session.title ?? session.id).trim() || session.id;
-    const titleSource = formatSessionLabel({ title: rawTitle, metadata: session.metadata });
+    const titleSource = sessionTitle(session);
 
     const trailingParts = [time, badge].filter((p) => p.length > 0);
     const trailingText = trailingParts.length > 0 ? '  ' + trailingParts.join('  ') : '';

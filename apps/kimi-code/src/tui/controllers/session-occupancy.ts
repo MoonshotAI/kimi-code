@@ -123,21 +123,31 @@ function showSessionTakeover(
         if (pending) return;
         pending = true;
         host.track('occupied_choice', { choice: 'takeover', holder_client: holderClient });
-        void session.takeOverLock({ mode: 'graceful' }).then(
-          (result) => handleTakeoverResult(host, session, result, retry, restore, true),
-          (takeoverError: unknown) => {
-            host.showError(
-              t({
-                en: `Failed to take over the session: ${formatErrorMessage(takeoverError)}`,
-                zh: `接管会话失败：${formatErrorMessage(takeoverError)}`,
-              }),
-            );
-            restore();
-          },
-        );
+        requestTakeover(host, session, 'graceful', retry, restore);
       },
       onCancel: cancel,
     }),
+  );
+}
+
+function requestTakeover(
+  host: SessionOccupancyHost,
+  session: Session,
+  mode: 'graceful' | 'kill_background',
+  retry: () => void,
+  restore: () => void,
+): void {
+  void session.takeOverLock({ mode }).then(
+    (result) => handleTakeoverResult(host, session, result, retry, restore, mode === 'graceful'),
+    (error: unknown) => {
+      host.showError(
+        t({
+          en: `Failed to take over the session: ${formatErrorMessage(error)}`,
+          zh: `接管会话失败：${formatErrorMessage(error)}`,
+        }),
+      );
+      restore();
+    },
   );
 }
 
@@ -238,18 +248,7 @@ function showKillBackgroundTasks(
         }
         if (pending) return;
         pending = true;
-        void session.takeOverLock({ mode: 'kill_background' }).then(
-          (result) => handleTakeoverResult(host, session, result, retry, restore, false),
-          (takeoverError: unknown) => {
-            host.showError(
-              t({
-                en: `Failed to take over the session: ${formatErrorMessage(takeoverError)}`,
-                zh: `接管会话失败：${formatErrorMessage(takeoverError)}`,
-              }),
-            );
-            restore();
-          },
-        );
+        requestTakeover(host, session, 'kill_background', retry, restore);
       },
       onCancel: cancel,
     }),
