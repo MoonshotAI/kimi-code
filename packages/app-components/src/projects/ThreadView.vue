@@ -173,7 +173,10 @@ provide(RevealScrollKey, panelScroll);
 async function reveal(messageId: string | undefined): Promise<boolean> {
   if (messageId === undefined) return true;
   await nextTick();
-  return (await chatRef.value?.revealMessage(messageId)) === true;
+  const found = (await chatRef.value?.revealMessage(messageId)) === true;
+  const el = scrollRef.value;
+  if (found && el !== null && el.scrollHeight - el.clientHeight - el.scrollTop <= 2) panelScroll.follow();
+  return found;
 }
 
 let request: { messageId: string; scrolls: number; busy: boolean } | undefined;
