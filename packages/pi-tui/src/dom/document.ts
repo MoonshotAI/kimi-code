@@ -310,6 +310,9 @@ function paintElement(element: Element, rect: Rect, clip: Rect, bound: Rect, fra
 		const { buffer } = frame;
 		const { opacity = 1 } = style;
 		const covered = opacity < 1 ? coveredCells(buffer, overflows(element) ? bound : clip) : undefined;
+		if (shows && style.backgroundColor !== undefined) {
+			buffer.paintBackground(cellColor(style.backgroundColor), clip);
+		}
 		if (shows) paintBorder(style, rect, clip, buffer);
 		forEachVisibleChild(element, rect, clip, bound, paintElement, frame);
 		if (shows && element instanceof ScrollView) {

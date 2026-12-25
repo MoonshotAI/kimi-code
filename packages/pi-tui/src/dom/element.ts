@@ -187,6 +187,18 @@ export interface BoxStyle extends FlexItemStyle {
 	borderBottomColor?: StyleColor;
 	borderLeftColor?: StyleColor;
 	/**
+	 * The color under the box's border, padding and content, as CSS background-color is with its default
+	 * background-clip: border-box. The border and the children paint over it, and their cells without a background of
+	 * their own keep it. Unset, the box paints no background, as with CSS's transparent. An opaque color hides what was
+	 * painted under the box, and a color with an opacity, such as withAlpha() makes, mixes with it.
+	 *
+	 * Unlike CSS:
+	 * - A color with an opacity paints nothing until the terminal reported its background, as on a TextBlock.
+	 * - An opaque color also hides the lines of an AnsiComponentElement in the box, which a host paints before the
+	 *   elements.
+	 */
+	backgroundColor?: StyleColor;
+	/**
 	 * How much of what the box paints shows, from 0 to 1, as CSS opacity: the rest is what was under it. What the box
 	 * paints includes its descendants, and absolutely positioned ones that show outside it too. A terminal cannot blend,
 	 * so each cell's colors are mixed with the background under it, and until the terminal reported its background the

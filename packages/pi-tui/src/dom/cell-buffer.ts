@@ -412,6 +412,26 @@ export class CellBuffer {
 		}
 	}
 
+	paintBackground(color: number, area: CellArea): void {
+		const opaque = !isAlphaReference(color) || alphaColors[colorValue(color)]!.alpha >= 1;
+		const start = Math.max(0, area.x);
+		const end = Math.min(this.width, area.x + area.width);
+		const { colors } = this;
+		for (let y = Math.max(0, area.y); y < Math.min(this.height, area.y + area.height); y++) {
+			const row = y * this.width;
+			if (opaque && start < end) this.blankPartlyOverwrittenGraphemes(row, start, end);
+			for (let cell = row + start; cell < row + end; cell++) {
+				this.bg[cell] = colors.background(color, this.bg[cell]!);
+				if (!opaque) continue;
+				this.chars[cell] = SPACE;
+				this.fg[cell] = 0;
+				this.attrs[cell] = 0;
+				this.links[cell] = "";
+				this.hrefs[cell] = "";
+			}
+		}
+	}
+
 	rowText(y: number): string {
 		const row = y * this.width;
 		return this.chars.slice(row, row + this.width).join("");

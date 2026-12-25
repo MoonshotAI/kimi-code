@@ -1,8 +1,9 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { indexedColor } from "../src/colors.ts";
+import { indexedColor, rgbColor } from "../src/colors.ts";
 import { CellBuffer, ColorMode, packColor } from "../src/dom/cell-buffer.ts";
-import { paintDocument, TuiDocument } from "../src/dom/document.ts";
+import { withAlpha } from "../src/dom/color.ts";
+import { paintDocument, setTerminalColors, TuiDocument } from "../src/dom/document.ts";
 import { Box, ScrollView } from "../src/dom/element.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
 import { Popover } from "../src/dom/popover.ts";
@@ -10,6 +11,7 @@ import { TextBlock } from "../src/dom/text.ts";
 import { Input } from "../src/dom/text-control.ts";
 
 const BLUE = packColor(ColorMode.Palette16, 4);
+const RED = packColor(ColorMode.Palette16, 1);
 
 function createDocument(columns: number, rows: number) {
 	const document = new TuiDocument({ requestRender: () => {} });
@@ -99,5 +101,66 @@ describe("cells without a background of their own", () => {
 		const buffer = paint();
 		assert.deepStrictEqual(rows(buffer), ["x     ", "pop   "]);
 		assert.deepStrictEqual(backgrounds(buffer, 1), [0, 0, 0, BLUE, BLUE, BLUE]);
+	});
+});
+
+describe("Box backgroundColor", () => {
+	it("paints under the border and the children, whose cells without a background of their own keep it", () => {
+		const { document, paint } = createDocument(6, 3);
+		const box = new Box();
+		Object.assign(box.style, { borderStyle: "solid", height: 3, backgroundColor: indexedColor(4) });
+		box.append(new TextBlock("ab"));
+		document.root.append(box);
+		const buffer = paint();
+		assert.deepStrictEqual(rows(buffer), ["┌────┐", "│ab  │", "└────┘"]);
+		for (const y of [0, 1, 2]) assert.deepStrictEqual(backgrounds(buffer, y), Array(6).fill(BLUE));
+	});
+
+	it("is painted over by a child that sets its own background, and paints nothing unless set", () => {
+		const { document, paint } = createDocument(4, 2);
+		const child = new TextBlock("ab");
+		Object.assign(child.style, { width: 2, backgroundColor: indexedColor(1) });
+		const box = new Box();
+		Object.assign(box.style, { flexDirection: "row", backgroundColor: indexedColor(4) });
+		box.append(child, new TextBlock("c"));
+		const plain = new Box();
+		plain.append(new TextBlock("d"));
+		document.root.append(box, plain);
+		const buffer = paint();
+		assert.deepStrictEqual(rows(buffer), ["abc ", "d   "]);
+		assert.deepStrictEqual(backgrounds(buffer, 0), [RED, RED, BLUE, BLUE]);
+		assert.deepStrictEqual(backgrounds(buffer, 1), [0, 0, 0, 0]);
+	});
+
+	it("hides what was painted under the box with an opaque color, and mixes a color with an opacity with it", () => {
+		const { document, paint } = createDocument(6, 2);
+		const cover = (top: number, backgroundColor: Box["style"]["backgroundColor"]): Box => {
+			const box = new Box();
+			Object.assign(box.style, { position: "absolute", top, left: 1, width: 2, height: 1, backgroundColor });
+			return box;
+		};
+		setTerminalColors(document, { background: { r: 0, g: 0, b: 0 } });
+		document.root.append(
+			new TextBlock("abcdef"),
+			new TextBlock("ghijkl"),
+			cover(0, indexedColor(4)),
+			cover(1, withAlpha(rgbColor(200, 0, 0), 0.5)),
+		);
+		const buffer = paint();
+		const mixed = packColor(ColorMode.Rgb, 0x640000);
+		assert.deepStrictEqual(rows(buffer), ["a  def", "ghijkl"]);
+		assert.deepStrictEqual(backgrounds(buffer, 0), [0, BLUE, BLUE, 0, 0, 0]);
+		assert.deepStrictEqual(backgrounds(buffer, 1), [0, mixed, mixed, 0, 0, 0]);
+	});
+
+	it("fades with the rest of what the box paints by its opacity", () => {
+		const { document, paint } = createDocument(2, 1);
+		setTerminalColors(document, { background: { r: 0, g: 0, b: 0 } });
+		const box = new Box();
+		Object.assign(box.style, { backgroundColor: rgbColor(200, 0, 0), opacity: 0.5 });
+		box.append(new TextBlock("ab"));
+		document.root.append(box);
+		const buffer = paint();
+		assert.deepStrictEqual(backgrounds(buffer, 0), Array(2).fill(packColor(ColorMode.Rgb, 0x640000)));
 	});
 });
