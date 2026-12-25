@@ -400,7 +400,7 @@ jobs:
           PERF_BASE_NATIVE: ${{ runner.temp }}/old/native/kimi${{ runner.os == 'Windows' && '.exe' || '' }}
           PERF_BASE_NPM: ${{ runner.temp }}/old/apps/kimi-code/dist/main.mjs
           PERF_ROUNDS: '15'
-          PERF_CONDITIONS: 'native, test switches;native-base, test switches;native;native-again;native-base;native, service+200;native-base, service+200;npm;npm-base'
+          PERF_CONDITIONS: ${{ contains(github.event.head_commit.message, '[ablate]') && 'native;native-again;native, test switches;native, no color query;native, no telemetry;native, no update check;native, no catalog refresh;native, trusted by env' || 'native, test switches;native-base, test switches;native;native-again;native-base;native, service+200;native-base, service+200;npm;npm-base' }}
         run: |
           export PERF_USE="$(node -p 'JSON.stringify({ base: process.env.PERF_BASE_NATIVE })')"
           pnpm exec vitest run --config apps/desktop/tests/perf/tui-startup/vitest.config.ts

@@ -47,6 +47,13 @@ interface Condition {
 const nativeCommand: Command = { file: native, args: [] };
 const npmCommand: Command = { file: process.execPath, args: [npmEntry] };
 
+const ABLATIONS: Record<string, Record<string, string>> = {
+  'no color query': { CI: '1' },
+  'no telemetry': { KIMI_DISABLE_TELEMETRY: '1' },
+  'no update check': { KIMI_CODE_NO_AUTO_UPDATE: '1' },
+  'no catalog refresh': { KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START: '0', KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS: '0' },
+  'trusted by env': { KIMI_CODE_TRUST_WORKSPACE: '1' },
+};
 const TEST_SWITCHES = { PERF_TEST_SWITCHES: '1' };
 let trustAnswers = 0;
 
@@ -327,6 +334,7 @@ it('measures the terminal from process start until typed text appears', async ()
     const conditions: Condition[] = [
       { name: 'native', command: nativeCommand, home: shared },
       { name: 'native, test switches', command: nativeCommand, home: shared, env: TEST_SWITCHES },
+      ...Object.entries(ABLATIONS).map(([name, env]) => ({ name: `native, ${name}`, command: nativeCommand, home: shared, env })),
       { name: 'native-again', command: nativeCommand, home: shared },
       { name: 'native+50', command: nativeCommand, home: shared, env: { PERF_INJECT_MS: '50' } },
       { name: 'native+200', command: nativeCommand, home: shared, env: { PERF_INJECT_MS: '200' } },
