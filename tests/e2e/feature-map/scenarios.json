@@ -93,6 +93,7 @@
     {"file": "config/disabled-skill-name-blocks-all-copies.spec.ts", "features": ["G34"]},
     {"file": "config/skill-added-while-open-runs-after-reload.spec.ts", "features": ["T23", "T68"]},
     {"file": "config/product-skills-can-be-turned-off.spec.ts", "features": ["G02"]},
+    {"file": "config/edited-project-instructions-reach-the-open-session.spec.ts", "features": ["G32"]},
     {"file": "config/external-config-changes-reach-the-session.spec.ts", "features": ["G32"]},
     {"file": "config/global-instructions-survive-discard-and-restart.spec.ts", "features": ["10"]},
     {"file": "config/new-sessions-start-in-plan-mode.spec.ts", "features": ["G06"]},
