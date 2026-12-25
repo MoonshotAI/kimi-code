@@ -1754,7 +1754,7 @@ export class KimiTUI {
     if (stream === undefined) return;
     const text = event.update.text ?? '';
     if (text.length === 0) return;
-    stream.component.append(text);
+    stream.component.appendOutput(text);
   }
 
   handleShellStarted(event: { commandId: string; taskId: string }): void {

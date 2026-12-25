@@ -1801,7 +1801,7 @@ describe('native span links and group rows on the DOM host', () => {
     const { state, vt, screen } = await mount(24, 60);
     const run = new ShellRunComponent(() => {});
     try {
-      run.append('built a.js\nbuilt b.js\n');
+      run.appendOutput('built a.js\nbuilt b.js\n');
       state.transcriptContainer.addChild(run);
       screen.renderNow();
       await vt.flush();
