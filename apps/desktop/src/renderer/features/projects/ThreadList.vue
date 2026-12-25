@@ -356,6 +356,12 @@ button.thread-group-label:hover { color: var(--color-text); }
   cursor: pointer;
 }
 .thread-group-all:hover { color: var(--color-text); }
+@media (hover: none) {
+  .thread-find { height: 38px; }
+  .thread-list-bar :deep(.ui-icon-button) { width: 38px; height: 38px; }
+  .thread-group-head { height: 36px; }
+  .thread-group-all { height: 40px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .thread-group-chevron { transition: none; }
 }

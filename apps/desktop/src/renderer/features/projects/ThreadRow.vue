@@ -189,9 +189,15 @@ button.thread-row-side:hover, .is-menu-open .thread-row-more { background: var(-
 .thread-row:not(.is-compact):is(:hover, :focus-within, .is-menu-open) .thread-row-more { display: flex; }
 .thread-row:not(.is-compact):is(:hover, :focus-within, .is-menu-open) .thread-row-time { display: none; }
 @media (hover: none) {
-  .thread-row:not(.is-compact) { grid-template-columns: 14px minmax(0, 1fr) 22px 104px calc(var(--thread-time) + 18px); }
+  .thread-row:not(.is-compact) {
+    grid-template-columns: 14px minmax(0, 1fr) 22px minmax(0, max-content) calc(var(--thread-time) + 24px);
+    column-gap: 8px;
+    height: 40px;
+    contain-intrinsic-block-size: 40px;
+  }
+  .thread-row:not(.is-compact) .thread-row-role { max-width: 96px; }
   .thread-row-end { gap: var(--space-1); }
-  .thread-row:not(.is-compact) .thread-row-more { display: flex; }
+  .thread-row:not(.is-compact) .thread-row-more { display: flex; width: 28px; height: 28px; }
   .thread-row:not(.is-compact):is(:hover, :focus-within, .is-menu-open) .thread-row-time { display: inline; }
 }
 </style>
