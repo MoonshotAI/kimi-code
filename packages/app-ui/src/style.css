@@ -1941,3 +1941,34 @@ a.mention-folder {
   -webkit-user-select: none;
   -webkit-app-region: no-drag;
 }
+
+/* Colours follow the surface behind the figure (--figure-behind, else the page) and the theme's
+   text and accent tokens; light-dark() only picks how much of them, as dark needs stronger lines. */
+.project-figure {
+  --figure-base: var(--figure-behind, var(--color-bg));
+  --figure-line: light-dark(
+    color-mix(in srgb, var(--color-text-strong) 50%, var(--figure-base)),
+    color-mix(in srgb, var(--color-text-strong) 70%, var(--figure-base))
+  );
+  --figure-soft: light-dark(
+    color-mix(in srgb, var(--color-text-strong) 21%, var(--figure-base)),
+    color-mix(in srgb, var(--color-text-strong) 37%, var(--figure-base))
+  );
+  --figure-accent: light-dark(var(--color-accent), color-mix(in srgb, var(--color-accent) 78%, var(--color-text-strong)));
+  --figure-fill: light-dark(
+    var(--color-surface-raised),
+    color-mix(in srgb, var(--color-text-strong) 6%, var(--color-surface-raised))
+  );
+  --figure-back: light-dark(
+    color-mix(in srgb, var(--color-text-strong) 4.5%, var(--figure-base)),
+    color-mix(in srgb, var(--color-text-strong) 8%, var(--figure-base))
+  );
+  --figure-front: light-dark(
+    color-mix(in srgb, var(--color-text-strong) 8%, var(--figure-base)),
+    color-mix(in srgb, var(--color-text-strong) 20%, var(--figure-base))
+  );
+  --figure-tint: light-dark(
+    color-mix(in srgb, var(--figure-accent) 12%, var(--figure-fill)),
+    color-mix(in srgb, var(--figure-accent) 28%, var(--figure-base))
+  );
+}

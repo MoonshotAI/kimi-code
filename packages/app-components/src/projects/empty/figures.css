@@ -1,32 +1,4 @@
-/* Colours follow the surface behind the figure (--figure-behind, else the page) and the theme's
-   text and accent tokens; light-dark() only picks how much of them, as dark needs stronger lines. */
 .project-figure {
-  --figure-base: var(--figure-behind, var(--color-bg));
-  --figure-line: light-dark(
-    color-mix(in srgb, var(--color-text-strong) 50%, var(--figure-base)),
-    color-mix(in srgb, var(--color-text-strong) 70%, var(--figure-base))
-  );
-  --figure-soft: light-dark(
-    color-mix(in srgb, var(--color-text-strong) 21%, var(--figure-base)),
-    color-mix(in srgb, var(--color-text-strong) 37%, var(--figure-base))
-  );
-  --figure-hi: light-dark(var(--color-accent), color-mix(in srgb, var(--color-accent) 78%, var(--color-text-strong)));
-  --figure-paper: light-dark(
-    var(--color-surface-raised),
-    color-mix(in srgb, var(--color-text-strong) 6%, var(--color-surface-raised))
-  );
-  --figure-back: light-dark(
-    color-mix(in srgb, var(--color-text-strong) 4.5%, var(--figure-base)),
-    color-mix(in srgb, var(--color-text-strong) 8%, var(--figure-base))
-  );
-  --figure-front: light-dark(
-    color-mix(in srgb, var(--color-text-strong) 8%, var(--figure-base)),
-    color-mix(in srgb, var(--color-text-strong) 20%, var(--figure-base))
-  );
-  --figure-glow: light-dark(
-    color-mix(in srgb, var(--figure-hi) 12%, var(--figure-paper)),
-    color-mix(in srgb, var(--figure-hi) 28%, var(--figure-base))
-  );
   --figure-width: 1.5;
   --figure-ease: cubic-bezier(.45, 0, .25, 1);
   flex: none;
@@ -42,17 +14,17 @@
 }
 .project-figure svg { overflow: hidden; }
 .project-figure .q { stroke: var(--figure-soft); }
-.project-figure .x { stroke: var(--figure-hi); }
-.project-figure .s { fill: var(--figure-paper); }
+.project-figure .x { stroke: var(--figure-accent); }
+.project-figure .s { fill: var(--figure-fill); }
 .project-figure .s.q { fill: var(--figure-back); }
 .project-figure .g { fill: var(--figure-back); }
 .project-figure .tone { fill: var(--figure-front); stroke: none; }
 .project-figure .s.f { fill: var(--figure-front); }
-.project-figure .s.x { fill: var(--figure-glow); }
-.project-figure .g.x { fill: var(--figure-paper); }
+.project-figure .s.x { fill: var(--figure-tint); }
+.project-figure .g.x { fill: var(--figure-fill); }
 .project-figure .dot { stroke: none; fill: var(--figure-line); }
 .project-figure .dot.q { fill: var(--figure-soft); }
-.project-figure .dot.x { fill: var(--figure-hi); }
+.project-figure .dot.x { fill: var(--figure-accent); }
 .project-figure .d { stroke-dasharray: 3.5 3.5; }
 .project-figure .w { stroke-width: calc(var(--figure-width) * 11 / 6); }
 /* An ink path has pathLength 1: while moving, offset 0 shows all of it and 1.02 none. */
