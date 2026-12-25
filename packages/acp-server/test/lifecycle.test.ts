@@ -639,9 +639,11 @@ describe('acp-server session lifecycle', () => {
     30_000,
   );
 
-  it.each(['still open', 'closed'])(
+  it.for(['still open', 'closed'])(
     'asks again before the agent or its sub agent writes to a directory that a reload of a session that is %s left out',
-    async (state) => {
+    { timeout: 60_000 },
+    async (state, { skip }) => {
+      skip(process.platform === 'win32', 'Windows asks before every write in a Git project, so the reload changes nothing there');
       model = createFakeModel();
       await model.listen();
       homeDir = await realpath(await mkdtemp(join(tmpdir(), 'acp-lifecycle-')));
@@ -679,7 +681,6 @@ describe('acp-server session lifecycle', () => {
       expect(asked).toBe(2);
       expect((await readdir(extra)).toSorted()).toEqual(['main-before.txt', 'sub-before.txt']);
     },
-    60_000,
   );
 
   it(

@@ -1782,6 +1782,52 @@ describe('model availability notices', () => {
     expect(h.stores.sessionRuntimeStore().unavailableModelBySession['s1']).toBe('old-model');
   });
 
+  it('only prompts for the active session and prompts for another session when it becomes active', async () => {
+    const h = await boot({ sessionIds: ['s1', 's2'] });
+    const { useConfirmDialog } = await import('../../../src/renderer/client/composables/useConfirmDialog');
+    const { registerModelPickerOpener } = await import('../../../src/renderer/client/contracts');
+    const open = vi.fn(async () => {});
+    registerModelPickerOpener(open);
+    const { current, runAction } = useConfirmDialog();
+
+    await h.hooks.useSessionSelection().selectSession('s2');
+    await vi.waitFor(() => expect(h.stores.sessionShellStore().sessionLoading).toBe(false));
+    await h.hooks.useSessionSelection().selectSession('s1');
+    await vi.waitFor(() => expect(h.stores.sessionShellStore().sessionLoading).toBe(false));
+
+    h.frame('s2', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model-s2' });
+
+    expect(current.value).toBeNull();
+    expect(h.stores.sessionRuntimeStore().unavailableModelBySession).toEqual({ s2: 'old-model-s2' });
+
+    await h.hooks.useSessionSelection().selectSession('s2');
+
+    await vi.waitFor(() => expect(current.value).toMatchObject({ title: 'warnings.modelUnavailable.title' }));
+    await runAction();
+    expect(open).toHaveBeenCalledWith('s2');
+  });
+
+  it('does not repeat the prompt for the same unavailable model until it recovers', async () => {
+    const h = await boot();
+    const { useConfirmDialog } = await import('../../../src/renderer/client/composables/useConfirmDialog');
+    const { current, settle } = useConfirmDialog();
+
+    h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
+    const firstSeq = current.value?.seq;
+    expect(firstSeq).toBeDefined();
+
+    h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
+    expect(current.value?.seq).toBe(firstSeq);
+
+    settle(false);
+    h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
+    expect(current.value).toBeNull();
+
+    h.agentStatus('s1', 'idle', { model: 'stub' });
+    h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
+    expect(current.value?.title).toBe('warnings.modelUnavailable.title');
+  });
+
   it('clears unavailable state after a successful write or a valid agent state', async () => {
     const h = await boot();
     h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });

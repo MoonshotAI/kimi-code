@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type App, type Ref } from 'vue';
+import { createApp, h, nextTick, provide, ref as vueRef, type App, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 interface PredictionStub {
@@ -80,6 +80,7 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
 });
 
 import { createKimiI18n } from '../../../src/renderer/i18n';
+import { MobilePredictionHostKey } from '../../../src/renderer/client/contracts';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
 import { createFakeKimiWebApi, showOnlyWorkspace } from '../../../src/renderer/client/testing';
 import Composer from '../../../src/renderer/features/composer/Composer.vue';
@@ -220,6 +221,41 @@ describe('mobile prompt prediction', () => {
     expect(editorDom().getAttribute('aria-placeholder')).toBe('输入消息…');
   });
 
+  it('teleports the chip into the dock host above the workbar when provided', async () => {
+    mobileViewport = true;
+    Object.defineProperty(window.navigator, 'userAgent', {
+      configurable: true,
+      value: IPHONE_UA,
+    });
+    clientState.promptPrediction.value = makePrediction('合了吧');
+    const outer = document.createElement('div');
+    const hostEl = document.createElement('div');
+    hostEl.className = 'dock-pred-host';
+    const workbar = document.createElement('div');
+    workbar.className = 'dock-workbar';
+    outer.append(hostEl, workbar);
+    document.body.append(outer);
+
+    app = createApp({
+      setup() {
+        provide(MobilePredictionHostKey, vueRef(hostEl));
+        return () => h(Composer, {
+          onSubmit: (payload: { text: string }) => { submits.push(payload.text); },
+        });
+      },
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    await nextTick();
+
+    expect(hostEl.querySelector('.m-pred-chip')?.textContent).toContain('合了吧');
+    expect(hostEl.nextElementSibling).toBe(workbar);
+
+    app.unmount();
+    app = undefined;
+    outer.remove();
+  });
+
   it('fills the editor without submitting when the chip is clicked', async () => {
     mobileViewport = true;
     clientState.promptPrediction.value = makePrediction('跑一下测试');
@@ -235,6 +271,7 @@ describe('mobile prompt prediction', () => {
     expect(editorDom().textContent).toBe('跑一下测试');
     expect(chip()).toBeNull();
     expect(submits).toEqual([]);
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('stops showing a dismissed prediction when the editor gains focus, and shows the next prediction', async () => {

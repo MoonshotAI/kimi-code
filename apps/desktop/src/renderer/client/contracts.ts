@@ -1,5 +1,5 @@
 
-import type { InjectionKey, ComputedRef } from 'vue';
+import type { InjectionKey, ComputedRef, Ref } from 'vue';
 import type { TaskItem } from '../core/client/types';
 import type {
   AppEvent,
@@ -10,6 +10,7 @@ import type {
 } from '../core/api';
 import type { SwarmMember } from '../core/client';
 
+export const MobilePredictionHostKey: InjectionKey<Ref<HTMLElement | null>> = Symbol('mobilePredictionHost');
 export const LatestNotifyToolCallIdKey: InjectionKey<ComputedRef<string | undefined>> = Symbol('latestNotifyToolCallId');
 export const NotifyUserEnabledKey: InjectionKey<ComputedRef<boolean>> = Symbol('notifyUserEnabled');
 
