@@ -164,6 +164,32 @@ describe('KimiCodeClientConfigService', () => {
     expect(refreshes()[0]).toMatchObject({ name: NAME, outcome: 'success' });
   });
 
+  it('notifies onDidChange and serves peek snapshots without triggering background network fetches', async () => {
+    services.clientConfig(NAME, 'V1');
+    const startup = services.holdNext('client-configs');
+    const config = create();
+    const changes: Array<string | undefined> = [];
+    disposables.add(
+      config.onDidChange(() => {
+        changes.push(config.peek()?.config);
+      }),
+    );
+
+    expect(config.peek()).toBeUndefined();
+    await startup.reached();
+    startup.release();
+    await config.ready;
+
+    expect(config.peek()?.config).toBe('V1');
+    expect(config.peek()?.config).toBe('V1');
+    expect(changes).toEqual(['V1']);
+    expect(services.requests('client-configs')).toHaveLength(1);
+
+    identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'logged_out' });
+    expect(config.peek()).toBeUndefined();
+    expect(changes).toEqual(['V1', undefined]);
+  });
+
   it('waits for the startup fetch only, then serves the held value while refreshing in the background', async () => {
     services.clientConfig(NAME, 'V1');
     const startup = services.holdNext('client-configs');

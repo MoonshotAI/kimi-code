@@ -1,0 +1,355 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'pathe';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
+
+import { SyncDescriptor } from '#/_base/di/descriptors';
+import { DisposableStore } from '#/_base/di/lifecycle';
+import { TestInstantiationService } from '#/_base/di/test';
+import { Emitter } from '#/_base/event';
+import { ILogService } from '#/_base/log/log';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IConfigRegistry, IConfigService } from '#/app/config/config';
+import { ConfigRegistry } from '#/app/config/configService';
+import {
+  IKimiCodeClientConfigService,
+  type KimiCodeClientConfig,
+  type KimiCodeClientConfigOptions,
+} from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
+import { EMPTY_MANAGED_POLICY, IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { Error2, ErrorCodes } from '#/errors';
+import type { ProviderCatalogChanged } from '#human/provider-catalog/catalog';
+import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+import { CloudSecondaryModelService } from '#/features/subagent/session/cloudSecondaryModel';
+import {
+  resolveSubagentBinding,
+  resolveSubagentModelPool,
+  SECONDARY_MODEL_SECTION,
+} from '#/features/subagent/session/configSection';
+import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
+import { TomlAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
+import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';
+import { IFileSystemStorageService } from '#/persistence/interface/storage';
+
+import { stubLog } from '../../../_base/log/stubs';
+import { stubBootstrap } from '../../../app/bootstrap/stubs';
+import { registerTestConfigService } from '../../../app/config/stubs';
+import { stubManagedPolicyService } from '../../../app/managedPolicy/stubs';
+
+const MANAGED_URL = 'https://api.kimi.com/coding/v1';
+
+interface ModelFixture {
+  readonly name: string;
+  readonly managed?: boolean;
+  readonly supportEfforts?: readonly string[];
+  readonly defaultEffort?: string;
+  readonly alwaysThinking?: boolean;
+}
+
+function createCatalog(
+  initial: Record<string, ModelFixture>,
+  disposables: DisposableStore,
+): {
+  catalog: IProviderCatalogService;
+  setFixtures: (next: Record<string, ModelFixture>) => void;
+} {
+  let fixtures = { ...initial };
+  const changed = disposables.add(new Emitter<ProviderCatalogChanged>());
+  const toModel = (fixture: ModelFixture): Model =>
+    ({
+      id: fixture.name,
+      providerName: fixture.managed === false ? 'byok' : KIMI_CODE_PROVIDER_NAME,
+      providerType: fixture.managed === false ? 'openai' : 'kimi',
+      protocol: 'anthropic',
+      endpoint: { baseUrl: fixture.managed === false ? 'https://example.test/v1' : MANAGED_URL },
+      spec: {
+        provider: fixture.managed === false ? 'byok' : KIMI_CODE_PROVIDER_NAME,
+        name: fixture.name,
+        capability: { thinking: true },
+        thinking: {
+          supportEfforts: fixture.supportEfforts,
+          defaultEffort: fixture.defaultEffort,
+          alwaysThinking: fixture.alwaysThinking,
+        },
+      },
+    }) as unknown as Model;
+  const catalog = {
+    _serviceBrand: undefined,
+    aliases: () => Object.keys(fixtures),
+    providerIds: () => [KIMI_CODE_PROVIDER_NAME, 'byok'],
+    findByName: (name: string) =>
+      Object.entries(fixtures)
+        .filter(([, fixture]) => fixture.name === name)
+        .map(([alias]) => alias),
+    lookup: (alias: string) => {
+      const fixture = fixtures[alias];
+      return fixture === undefined
+        ? undefined
+        : { id: alias, spec: { provider: KIMI_CODE_PROVIDER_NAME, name: fixture.name } };
+    },
+    get: (alias: string) => {
+      const fixture = fixtures[alias];
+      if (fixture === undefined) {
+        throw new Error2(ErrorCodes.CONFIG_INVALID, `Model "${alias}" is not configured.`, {
+          details: { model: alias },
+        });
+      }
+      return toModel(fixture);
+    },
+    onChanged: (listener: (event: ProviderCatalogChanged) => void) => changed.event(listener),
+  } as unknown as IProviderCatalogService;
+  return {
+    catalog,
+    setFixtures: (next) => {
+      fixtures = { ...next };
+      changed.fire({} as ProviderCatalogChanged);
+    },
+  };
+}
+
+const DEFAULT_FIXTURES: Record<string, ModelFixture> = {
+  'kimi-code/k3': { name: 'k3', supportEfforts: ['low', 'high', 'max'], defaultEffort: 'high' },
+  'kimi-code/fast': { name: 'kimi-for-coding-highspeed', supportEfforts: ['low', 'high'] },
+  'byok/fast': { name: 'byok-fast', managed: false },
+};
+
+describe('CloudSecondaryModelService (effective secondary_model overlay)', () => {
+  let homeDir: string;
+  let disposables: DisposableStore;
+
+  beforeEach(() => {
+    homeDir = mkdtempSync(join(tmpdir(), 'kimi-cloud-secondary-'));
+    disposables = new DisposableStore();
+  });
+
+  afterEach(() => {
+    disposables.dispose();
+    rmSync(homeDir, { recursive: true, force: true });
+  });
+
+  async function setup(options?: {
+    readonly toml?: string;
+    readonly cloudValue?: unknown;
+    readonly identityKey?: string;
+    readonly deferStartup?: boolean;
+    readonly managedPolicy?: Partial<IManagedPolicyService>;
+  }) {
+    let cloudValue = options?.cloudValue;
+    let identityKey = options?.identityKey ?? 'id-account-a';
+    let releaseStartup!: () => void;
+    const startupGate =
+      options?.deferStartup === true
+        ? new Promise<void>((resolve) => {
+            releaseStartup = resolve;
+          })
+        : Promise.resolve();
+    const cloudChanged = disposables.add(new Emitter<void>());
+
+    const ix = disposables.add(new TestInstantiationService());
+    const storage = new InMemoryStorageService();
+    await storage.write('', 'config.toml', new TextEncoder().encode(options?.toml ?? ''));
+    ix.stub(ILogService, stubLog());
+    ix.stub(IBootstrapService, stubBootstrap(homeDir, {}));
+    ix.stub(IFileSystemStorageService, storage);
+    ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
+    ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, {
+      ...stubManagedPolicyService(),
+      managedConfig: {},
+      policy: EMPTY_MANAGED_POLICY,
+      ...options?.managedPolicy,
+    });
+    registerTestConfigService(ix);
+    const config = ix.get(IConfigService);
+    await config.ready;
+
+    const { catalog, setFixtures } = createCatalog(DEFAULT_FIXTURES, disposables);
+    ix.stub(IProviderCatalogService, catalog);
+
+    let parseSchema: ((value: unknown) => unknown) | undefined;
+    const clientConfigs: IKimiCodeClientConfigService = {
+      _serviceBrand: undefined,
+      track: <T,>(opts: KimiCodeClientConfigOptions<T>): KimiCodeClientConfig<T> => {
+        parseSchema = (raw) => opts.schema.parse(raw);
+        return {
+          ready: startupGate,
+          onDidChange: cloudChanged.event,
+          get: async () => {
+            await startupGate;
+            return cloudValue === undefined ? undefined : opts.schema.parse(cloudValue);
+          },
+          peek: () =>
+            cloudValue === undefined
+              ? undefined
+              : { identityKey, config: opts.schema.parse(cloudValue) },
+          dispose: () => {},
+        };
+      },
+    };
+    ix.stub(IKimiCodeClientConfigService, clientConfigs);
+
+    const service = disposables.add(ix.createInstance(CloudSecondaryModelService));
+
+    const setCloud = (nextValue: unknown, nextIdentityKey = identityKey): void => {
+      cloudValue = nextValue;
+      identityKey = nextIdentityKey;
+      if (parseSchema !== undefined && nextValue !== undefined) {
+        parseSchema(nextValue);
+      }
+      cloudChanged.fire();
+    };
+    const completeStartup = (nextValue: unknown): void => {
+      cloudValue = nextValue;
+      releaseStartup();
+      cloudChanged.fire();
+    };
+    const readDiskToml = async (): Promise<string> => {
+      const bytes = await storage.read('', 'config.toml');
+      return bytes === undefined ? '' : new TextDecoder().decode(bytes);
+    };
+
+    return { config, catalog, service, storage, setCloud, completeStartup, setFixtures, readDiskToml };
+  }
+
+  it('exposes the resolved cloud pool through config.get and config.getAll without writing config.toml', async () => {
+    const { config, catalog, readDiskToml } = await setup({
+      cloudValue: {
+        version: 1,
+        models: {
+          'kimi-for-coding-highspeed': { description: 'fast', effort: 'max' },
+          k3: { description: 'deep', effort: 'max' },
+          'byok-fast': 'third party',
+          'does-not-exist': 'missing',
+        },
+        follow_main: true,
+        rule: 'prefer fast',
+      },
+    });
+
+    const expected = {
+      models: {
+        'kimi-code/k3': { description: 'deep', effort: 'max' },
+        'kimi-code/fast': 'fast',
+      },
+      followMain: true,
+      rule: 'prefer fast',
+    };
+    expect(config.get(SECONDARY_MODEL_SECTION)).toEqual(expected);
+    expect(config.getAll()[SECONDARY_MODEL_SECTION]).toEqual(expected);
+    expect(config.inspect(SECONDARY_MODEL_SECTION).userValue).toBeUndefined();
+    expect(await readDiskToml()).toBe('');
+    expect(resolveSubagentModelPool(config, catalog)).toEqual({
+      models: {
+        'kimi-code/k3': { description: 'deep', effort: 'max' },
+        'kimi-code/fast': { description: 'fast' },
+      },
+      followMain: true,
+      rule: 'prefer fast',
+    });
+  });
+
+  it('skips models blocked by managed policy and falls back to inheriting when none remain', async () => {
+    const denied = await setup({
+      cloudValue: { version: 1, models: { k3: 'deep', 'kimi-for-coding-highspeed': 'fast' } },
+      managedPolicy: {
+        policy: { ...EMPTY_MANAGED_POLICY, models: { deniedModels: ['k3'] } },
+      },
+    });
+    expect(denied.config.get(SECONDARY_MODEL_SECTION)).toEqual({
+      models: { 'kimi-code/fast': 'fast' },
+    });
+
+    const pinned = await setup({
+      cloudValue: { version: 1, models: { k3: 'deep' } },
+      managedPolicy: { managedConfig: { defaultModel: 'other' } },
+    });
+    expect(pinned.config.get(SECONDARY_MODEL_SECTION)).toBeUndefined();
+  });
+
+  it('yields to a local [secondary_model] pool and binds from cloud only when local pool is absent', async () => {
+    const own = { modelAlias: 'kimi-code/k3', thinkingLevel: 'high' };
+    const withLocal = await setup({
+      toml: '[secondary_model.models]\n"kimi-code/fast" = "local"\n',
+      cloudValue: { version: 1, models: { k3: 'cloud' } },
+    });
+    expect(
+      resolveSubagentBinding(withLocal.config, withLocal.catalog, own),
+    ).toMatchObject({ model: 'kimi-code/fast', modelSource: 'secondary_pool' });
+
+    const cloudOnly = await setup({
+      cloudValue: { version: 1, models: { k3: 'cloud' } },
+    });
+    expect(
+      resolveSubagentBinding(cloudOnly.config, cloudOnly.catalog, own),
+    ).toMatchObject({ model: 'kimi-code/k3', modelSource: 'secondary_pool' });
+  });
+
+  it('dismisses the active version when reset to null, isolates dismissals per identity, and re-engages on newer versions', async () => {
+    const { config, setCloud } = await setup({
+      cloudValue: { version: 2, models: { k3: 'deep' } },
+      identityKey: 'account-a',
+    });
+    expect(config.get(SECONDARY_MODEL_SECTION)).toEqual({
+      models: { 'kimi-code/k3': 'deep' },
+    });
+
+    await config.set(SECONDARY_MODEL_SECTION, null);
+    expect(config.get(SECONDARY_MODEL_SECTION)).toBeUndefined();
+
+    setCloud({ version: 2, models: { k3: 'deep' } }, 'account-b');
+    expect(config.get(SECONDARY_MODEL_SECTION)).toEqual({
+      models: { 'kimi-code/k3': 'deep' },
+    });
+
+    setCloud({ version: 2, models: { k3: 'deep' } }, 'account-a');
+    expect(config.get(SECONDARY_MODEL_SECTION)).toBeUndefined();
+
+    setCloud({ version: 3, models: { k3: 'deep' } }, 'account-a');
+    expect(config.get(SECONDARY_MODEL_SECTION)).toEqual({
+      models: { 'kimi-code/k3': 'deep' },
+    });
+  });
+
+  it('preserves an explicit reset that runs before the startup cloud fetch arrives', async () => {
+    const { config, completeStartup } = await setup({
+      deferStartup: true,
+    });
+    expect(config.get(SECONDARY_MODEL_SECTION)).toBeUndefined();
+
+    await config.set(SECONDARY_MODEL_SECTION, null);
+    completeStartup({ version: 1, models: { k3: 'deep' } });
+
+    expect(config.get(SECONDARY_MODEL_SECTION)).toBeUndefined();
+  });
+
+  it('clears the dismissal once a local pool is saved and picks up external state-file updates', async () => {
+    const { config, storage } = await setup({
+      cloudValue: { version: 2, models: { k3: 'deep' } },
+      identityKey: 'account-a',
+    });
+    await config.set(SECONDARY_MODEL_SECTION, null);
+    expect(config.get(SECONDARY_MODEL_SECTION)).toBeUndefined();
+
+    await config.set(SECONDARY_MODEL_SECTION, { models: { 'kimi-code/fast': 'local' } });
+    expect(config.get(SECONDARY_MODEL_SECTION)).toEqual({
+      models: { 'kimi-code/fast': 'local' },
+    });
+
+    await storage.write('', 'config.toml', new TextEncoder().encode(''));
+    await config.reload();
+    expect(config.get(SECONDARY_MODEL_SECTION)).toEqual({
+      models: { 'kimi-code/k3': 'deep' },
+    });
+
+    writeFileSync(
+      join(homeDir, 'secondary-model-cloud.json'),
+      JSON.stringify({ dismissed_versions: { 'account-a': 2 } }),
+    );
+    await expect
+      .poll(() => config.get(SECONDARY_MODEL_SECTION), { timeout: 3000 })
+      .toBeUndefined();
+  });
+});

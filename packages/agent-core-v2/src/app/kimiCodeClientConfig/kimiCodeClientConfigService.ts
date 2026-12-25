@@ -8,6 +8,7 @@ import {
 } from '@moonshot-ai/kimi-code-account';
 
 import { Disposable } from '#/_base/di/lifecycle';
+import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { abortable } from '#/_base/utils/abort';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -23,6 +24,7 @@ import type {
   IKimiCodeClientConfigService,
   KimiCodeClientConfig,
   KimiCodeClientConfigOptions,
+  KimiCodeClientConfigSnapshot,
 } from './kimiCodeClientConfig';
 
 const ENABLED_HOST_PLATFORMS = new Set(['kimi_code_cli', 'kimi_code_desktop']);
@@ -67,15 +69,23 @@ export class KimiCodeClientConfigService implements IKimiCodeClientConfigService
 
   track<T>(options: KimiCodeClientConfigOptions<T>): KimiCodeClientConfig<T> {
     if (!ENABLED_HOST_PLATFORMS.has(this.deps.bootstrap.clientIdentity.platform)) {
-      return { get: async () => undefined, dispose: () => {} };
+      return {
+        ready: Promise.resolve(),
+        onDidChange: () => Disposable.None,
+        get: async () => undefined,
+        peek: () => undefined,
+        dispose: () => {},
+      };
     }
     return new TrackedClientConfig(options, this.deps);
   }
 }
 
 class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<T> {
-  private readonly startup: Promise<void>;
-  private committed: { readonly config: T; readonly identityKey: string } | undefined;
+  readonly ready: Promise<void>;
+  private readonly _onDidChange = this._register(new Emitter<void>());
+  readonly onDidChange: Event<void> = this._onDidChange.event;
+  private committed: KimiCodeClientConfigSnapshot<T> | undefined;
   private inFlight: { readonly controller: AbortController; identityKey?: string } | undefined;
   private generation = 0;
   private disposed = false;
@@ -98,11 +108,19 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
         this.reset();
       },
     });
-    this.startup = this.refresh();
+    this.ready = this.refresh();
   }
 
   async get(): Promise<T | undefined> {
-    await this.startup;
+    await this.ready;
+    const snapshot = this.peek();
+    if (!this.disposed && this.options.enabled?.() !== false) {
+      this.refreshInBackground();
+    }
+    return snapshot?.config;
+  }
+
+  peek(): KimiCodeClientConfigSnapshot<T> | undefined {
     if (this.disposed || this.options.enabled?.() === false) return undefined;
     const currentIdentityKey = resolveManagedAuth(this.deps)?.identityKey;
     if (
@@ -112,9 +130,7 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
     ) {
       this.reset();
     }
-    const config = this.committed?.config;
-    this.refreshInBackground();
-    return config;
+    return this.committed;
   }
 
   private refreshInBackground(): void {
@@ -187,13 +203,18 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
       return;
     }
     this.committed = { config: outcome.config, identityKey: auth.identityKey };
+    this._onDidChange.fire();
   }
 
   private reset(): void {
+    const hadCommitted = this.committed !== undefined;
     this.generation += 1;
     this.inFlight?.controller.abort();
     this.inFlight = undefined;
     this.committed = undefined;
+    if (hadCommitted && !this.disposed) {
+      this._onDidChange.fire();
+    }
   }
 
   private warn(reason: unknown): void {

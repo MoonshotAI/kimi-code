@@ -265,9 +265,33 @@ function usablePoolFromSection(
   return pool;
 }
 
-function assertModelSupportsEntryEffort(configured: string, alias: string, model: Model): void {
+function usesReasoningEffortWithoutToggle(model: Model): boolean {
+  return (
+    model.protocol === 'openai_responses' ||
+    (model.protocol === 'openai' && !drivesThinkingThroughTraits(model.providerType))
+  );
+}
+
+export function modelSupportsPoolEntryEffort(configured: string, model: Model): boolean {
   const effort = normalizeRequestedThinkingEffort(configured);
-  if (effort === undefined) return;
+  if (effort === undefined) return true;
+  if (effort === 'off') {
+    if (model.spec.thinking?.alwaysThinking === true) return false;
+    if (
+      usesReasoningEffortWithoutToggle(model) &&
+      model.spec.thinking?.supportEfforts !== undefined &&
+      model.spec.thinking.offEffort === undefined
+    ) {
+      return false;
+    }
+    return true;
+  }
+  return modelSupportsThinkingEffort(effort, model.spec, true);
+}
+
+function assertModelSupportsEntryEffort(configured: string, alias: string, model: Model): void {
+  if (modelSupportsPoolEntryEffort(configured, model)) return;
+  const effort = normalizeRequestedThinkingEffort(configured)!;
   const key = `[secondary_model.models]."${alias}".effort`;
   const details = { section: SECONDARY_MODEL_SECTION, field: 'models', model: alias, effort };
   if (effort === 'off') {
@@ -278,23 +302,12 @@ function assertModelSupportsEntryEffort(configured: string, alias: string, model
         { details },
       );
     }
-    const usesReasoningEffort =
-      model.protocol === 'openai_responses' ||
-      (model.protocol === 'openai' && !drivesThinkingThroughTraits(model.providerType));
-    if (
-      usesReasoningEffort &&
-      model.spec.thinking?.supportEfforts !== undefined &&
-      model.spec.thinking.offEffort === undefined
-    ) {
-      throw new Error2(
-        ErrorCodes.CONFIG_INVALID,
-        `${key} "off" requires model "${alias}" to declare off_effort (for example "none") because it reasons by default and its protocol has no thinking toggle.`,
-        { details },
-      );
-    }
-    return;
+    throw new Error2(
+      ErrorCodes.CONFIG_INVALID,
+      `${key} "off" requires model "${alias}" to declare off_effort (for example "none") because it reasons by default and its protocol has no thinking toggle.`,
+      { details },
+    );
   }
-  if (modelSupportsThinkingEffort(effort, model.spec, true)) return;
   if (!modelSupportsThinking(model.spec)) {
     throw new Error2(
       ErrorCodes.CONFIG_INVALID,

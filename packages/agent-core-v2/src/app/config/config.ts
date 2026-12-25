@@ -1,5 +1,6 @@
 import type { Event } from '#/_base/event';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
+import type { IDisposable } from '#/_base/di/lifecycle';
 
 import { isPlainObject } from './configPure';
 
@@ -125,6 +126,7 @@ export interface ConfigEffectiveOverlay {
     rawSnake: Record<string, unknown>,
     getEnv?: (name: string) => string | undefined,
   ): unknown;
+  onDidPersistUserValue?(domain: string, userValue: unknown): void;
 }
 
 export interface IConfigRegistry {
@@ -133,11 +135,13 @@ export interface IConfigRegistry {
   readonly onDidRegisterSection: Event<ConfigSectionRegisteredEvent>;
   readonly onDidUnregisterSection: Event<ConfigSectionRegisteredEvent>;
   readonly onDidRegisterOverlay: Event<ConfigOverlayRegisteredEvent>;
+  readonly onDidChangeOverlays: Event<void>;
   registerSection<T>(domain: string, schema: ConfigSchema<T>, options?: RegisterSectionOptions<T>): void;
   unregisterSection(domain: string): void;
   getSection(domain: string): ConfigSection | undefined;
   listSections(): readonly ConfigSection[];
-  registerEffectiveOverlay(overlay: ConfigEffectiveOverlay): void;
+  registerEffectiveOverlay(overlay: ConfigEffectiveOverlay): IDisposable;
+  refreshEffectiveOverlays(): void;
   listEffectiveOverlays(): readonly ConfigEffectiveOverlay[];
   validate<T>(domain: string, value: unknown): T;
   merge<T>(domain: string, base: T | undefined, patch: unknown): T | undefined;
