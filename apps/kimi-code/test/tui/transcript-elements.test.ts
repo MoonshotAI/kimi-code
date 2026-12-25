@@ -1172,6 +1172,51 @@ describe('pointer events in the transcript on the DOM host', () => {
     screen.stop();
   });
 
+  async function lightUp(vt: VirtualTerminal): Promise<string> {
+    vt.sendInput('\u001B]11;rgb:1e1e/1e1e/1e1e\u0007');
+    vt.sendInput('\u001B[?1;2c');
+    for (let frame = 0; frame < 3; frame++) await vt.waitForRender();
+    return backgroundAt(vt, [CHROME_GUTTER, rowOf(vt, 'hovered swatch')]);
+  }
+
+  it('shows Show less and the rows of a group unlit when the group expands again after a click on Show less folded it', async () => {
+    currentTheme.setTerminalBackground('#1E1E1E');
+    const { state, vt, screen } = await mount();
+    hostTranscript(state);
+    state.transcriptContainer.setPresentationOptions({ fullscreen: true, toolCallDensity: 'compact', thinking: 'grouped' });
+    state.transcriptContainer.addChild(new Swatches());
+    addUser(state, 'u1', 'read the files');
+    for (const tool of readTools(30)) state.transcriptContainer.addChild(tool);
+    addAssistant(state, 'All read.');
+    screen.renderNow();
+    await vt.flush();
+    const hovered = await lightUp(vt);
+    const title = (): Cell => [CHROME_GUTTER + 4, rowOf(vt, 'Read 30 files')];
+    const idle = backgroundAt(vt, title());
+
+    await click(vt, title()[1], title()[0]);
+    screen.scrollToBottom();
+    await vt.waitForRender();
+    const showLess: Cell = [CHROME_GUTTER + 4, rowOf(vt, 'Show less')];
+    await pointer(vt, 35, 'M', showLess);
+    expect(backgroundAt(vt, showLess)).toBe(hovered);
+    await pointer(vt, 0, 'M', showLess);
+    await pointer(vt, 0, 'm', showLess);
+    expect(rowOf(vt, 'Show less')).toBe(-1);
+
+    await pointer(vt, 35, 'M', [CHROME_GUTTER + 4, rowOf(vt, 'All read.')]);
+    await click(vt, title()[1], title()[0]);
+    await pointer(vt, 35, 'M', [0, title()[1]]);
+    screen.scrollToBottom();
+    await vt.waitForRender();
+    const first = rowOf(vt, '├ Read r');
+    const last = rowOf(vt, 'Show less');
+    expect([first, last].every((row) => row >= 0)).toBe(true);
+    const shown = Array.from({ length: last - first + 1 }, (_, offset) => backgroundAt(vt, [CHROME_GUTTER + 4, first + offset]));
+    expect(shown).toEqual(shown.map(() => idle));
+    screen.stop();
+  });
+
   it('keeps active requestAnimationFrame callbacks bounded across 40 live folded Thinking frames and drains to zero after finalize', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(100_000);
