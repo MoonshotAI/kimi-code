@@ -1,4 +1,3 @@
-import type { AppPluginSummary } from '../../../core/api';
 import type { IconName } from '../../../ui/icons/icons';
 import type { PluginInstallConflict, PluginViewModel } from './usePlugins';
 import { classifyPluginSourceType, pluginOriginOf, type PluginSourceType } from './pluginsTelemetry';
@@ -111,16 +110,4 @@ export function pluginOverwriteItems(comparison: PluginOverwriteComparison, t: T
     toEntry(t('plugins.addPluginOverwriteIncoming'), comparison.incoming),
     toEntry(t('plugins.addPluginOverwriteExisting'), comparison.existing),
   ];
-}
-
-export function shouldOpenMcpAfterInstall(
-  row: PluginViewModel,
-  installed: readonly AppPluginSummary[],
-): boolean {
-  const entry = row.catalogEntry;
-  if (entry === undefined || entry.capabilityId !== undefined) return false;
-  const plugin = row.installedPlugin ??
-    installed.find((item) => item.catalogId === entry.id) ??
-    installed.find((item) => item.id === entry.id);
-  return (plugin?.mcpServerCount ?? 0) > 0;
 }

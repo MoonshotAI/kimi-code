@@ -602,7 +602,7 @@ describe('ExtensionsView MCP tab', () => {
     expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
   });
 
-  it('opens the MCP tab after installing a marketplace plugin that provides MCP servers', async () => {
+  it('stays on the marketplace with the search intact after installing a plugin that provides MCP servers', async () => {
     apiMock.listPluginMarketplace.mockResolvedValue([
       {
         id: 'supabase',
@@ -632,15 +632,23 @@ describe('ExtensionsView MCP tab', () => {
     });
     await mountView();
 
-    host.querySelector<HTMLButtonElement>('[data-plugin-row="supabase"]')!
-      .closest('.ext-item')!
-      .querySelector<HTMLButtonElement>('.plugin-actions__quick-install')!
-      .click();
+    const search = host.querySelector<HTMLInputElement>('.ext-search input')!;
+    search.value = 'supa';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await nextTick();
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await settle();
 
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('已安装');
-    expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('MCP');
-    expect(group('plugin')?.textContent).toContain('supabase');
+    const supabaseRow = () => host.querySelector<HTMLButtonElement>('[data-plugin-row="supabase"]')!.closest('.ext-item')!;
+    supabaseRow().querySelector<HTMLButtonElement>('.plugin-actions__quick-install')!.click();
+    await settle();
+
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
+    expect(host.querySelector<HTMLInputElement>('.ext-search input')?.value).toBe('supa');
+    expect(supabaseRow().querySelector('.plugin-actions__installed')?.getAttribute('aria-label')).toBe('已安装');
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'success', title: '已安装 Supabase' }));
   });
 
   it('shows a selectable list for multiple servers and keeps the example hint for one', async () => {

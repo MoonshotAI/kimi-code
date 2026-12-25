@@ -30,7 +30,6 @@ import {
   type CustomMarketplaceTabKey,
   usePluginRowStates,
   showSuccessToast,
-  shouldOpenMcpAfterInstall,
   useExtensionsPageData,
   type InstalledKindTab,
   usePluginsSearch,
@@ -598,13 +597,6 @@ function onPluginAdded(name: string): void {
   if (topTab.value !== 'installed') selectTopTab('installed');
   showSuccessToast(t('plugins.installSucceeded', { name }));
 }
-
-function onPluginInstalledInView(row: PluginViewModel): void {
-  onPluginInstalled(row);
-  if (topTab.value === 'installed' || !shouldOpenMcpAfterInstall(row, state.installed)) return;
-  clearDetails();
-  showInstalledTab('mcp');
-}
 </script>
 
 <template>
@@ -647,7 +639,7 @@ function onPluginInstalledInView(row: PluginViewModel): void {
             :row="selectedRow"
             :source-view="topTab"
             :cu-permission-waiting="cuPermissionWaiting"
-            @installed="onPluginInstalledInView"
+            @installed="onPluginInstalled"
             @open-webbridge-guide="openWebBridgeGuide('detail')"
             @request-cu-permissions="guides.requestCuPermissionsFromDetail"
           />
@@ -877,7 +869,7 @@ function onPluginInstalledInView(row: PluginViewModel): void {
               :catalog-unavailable="topTab === 'marketplace' && (state.catalogError !== null || state.capabilitiesLoadFailed)"
               :attention-for="attentionFor"
               @details="openPluginDetails"
-              @installed="onPluginInstalledInView"
+              @installed="onPluginInstalled"
             />
             <InstalledPlugins
               v-else
