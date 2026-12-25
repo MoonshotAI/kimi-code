@@ -143,6 +143,19 @@ describe("search highlights", () => {
 		assert.deepStrictEqual(cellsWith(buffer, CellAttr.Underline), ["", "", ""]);
 	});
 
+	it("leaves the cells of its text that an element painted later covers, such as an absolutely positioned one", () => {
+		const { document, paint } = createDocument();
+		const block = new TextBlock("alpha needle beta");
+		const cover = new TextBlock("[x]");
+		Object.assign(cover.style, { position: "absolute", top: 0, left: 8 });
+		document.root.append(block, cover);
+		setHighlights(document, new Map<Element, HighlightRange[]>([[block, [text({ start: 6, end: 12 })]]]));
+
+		const buffer = paint(20, 1);
+		assert.deepStrictEqual(buffer.rowText(0).trimEnd(), "alpha ne[x]e beta");
+		assert.deepStrictEqual(cellsWith(buffer, CellAttr.Underline), ["      ^^   ^"]);
+	});
+
 	it("keeps the colors of the text and stops where an ellipsis cuts it", () => {
 		const { document, paint } = createDocument();
 		const block = new TextBlock("alpha needle");
