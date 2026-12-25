@@ -12,6 +12,14 @@ export const projectColorSchema = z.enum([
   'green',
   'teal',
   'grey',
+  'red',
+  'sky',
+  'lime',
+  'yellow',
+  'amber',
+  'orange',
+  'brown',
+  'slate',
 ]);
 export type ProjectColor = z.infer<typeof projectColorSchema>;
 

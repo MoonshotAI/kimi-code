@@ -30,6 +30,14 @@ export const PROJECT_COLORS: readonly ProjectColor[] = [
   'green',
   'teal',
   'grey',
+  'red',
+  'sky',
+  'lime',
+  'yellow',
+  'amber',
+  'orange',
+  'brown',
+  'slate',
 ];
 
 const ROLE_ICONS: readonly ProjectIconId[] = [

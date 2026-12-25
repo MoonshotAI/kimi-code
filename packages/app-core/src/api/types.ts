@@ -2645,7 +2645,15 @@ export type AppProjectColor =
   | 'rose'
   | 'green'
   | 'teal'
-  | 'grey';
+  | 'grey'
+  | 'red'
+  | 'sky'
+  | 'lime'
+  | 'yellow'
+  | 'amber'
+  | 'orange'
+  | 'brown'
+  | 'slate';
 
 export type AppProjectIconId = string;
 

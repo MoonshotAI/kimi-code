@@ -6480,7 +6480,15 @@
           "rose",
           "green",
           "teal",
-          "grey"
+          "grey",
+          "red",
+          "sky",
+          "lime",
+          "yellow",
+          "amber",
+          "orange",
+          "brown",
+          "slate"
         ],
         "type": "string"
       },

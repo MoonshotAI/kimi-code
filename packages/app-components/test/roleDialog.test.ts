@@ -60,12 +60,12 @@ function mountPicker(locale: 'en' | 'zh' = 'en') {
 }
 
 describe('icon and colour picker', () => {
-  it('offers eight colours and 24 icons, focuses the chosen icon, and applies a choice at once', async () => {
+  it('offers every colour and icon, focuses the chosen icon, and applies a choice at once', async () => {
     const { icon, color, button } = mountPicker();
     button.click();
     await vi.waitFor(() => expect(document.activeElement?.getAttribute('data-icon')).toBe('x-eye'));
-    expect(document.querySelectorAll('[data-color]')).toHaveLength(8);
-    expect(document.querySelectorAll('[data-icon]')).toHaveLength(24);
+    expect(document.querySelectorAll('[data-color]')).toHaveLength(ROLE_COLORS.length);
+    expect(document.querySelectorAll('[data-icon]')).toHaveLength(ROLE_ICON_IDS.length);
 
     document.querySelector<HTMLElement>('[data-color="green"]')!.click();
     document.querySelector<HTMLElement>('[data-icon="server"]')!.click();
