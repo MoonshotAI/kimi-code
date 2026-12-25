@@ -31,7 +31,7 @@ name: E2E
 # nightly history. main-status.yml watches CI on main pushes only.
 # The Windows jobs run on those pull requests, on manual runs that ask for them
 # and every night, not on main schedules, so a scheduled run does not take
-# another eleven runners. They start only after every Linux job has ended, and
+# another fifteen runners. They start only after every Linux job has ended, and
 # not at all
 # when one of those failed: the Linux failure has to be fixed first, and the
 # fix needs a new Windows run anyway. Rerunning the failed jobs starts them once
@@ -55,10 +55,13 @@ name: E2E
 # The macOS Desktop suite took more than an hour in two shards, so it runs in
 # three. In two shards the Web suite ran into its 105-minute limit on a slow
 # machine, and its first shard is the heaviest, so it runs in four.
-# On Windows the Web suite runs in five. A Windows machine takes one to three
-# times as long as a Linux one for the same cases, and in four the heaviest
-# shard would pass its 65 minutes on a machine more than 2.2 times slower.
-# Windows also runs the scenarios, not the self-tests, of the new terminal renderer.
+# The Windows shards need room below their 65 minutes for two reasons. Shards
+# hold equal numbers of cases, not equal minutes, and a Windows machine takes
+# one to three times as long as a Linux one for the same cases, on a different
+# shard every night. The terminal suite took 61 minutes in one shard, a Desktop
+# shard 58 in four and a Web shard 61 in five, so they run in two, five and six.
+# Windows also runs the scenarios, not the self-tests, of the new terminal
+# renderer, on one more machine.
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
 # minutes past the hour keep it off the top of the hour, when GitHub delays
 # and sometimes drops scheduled runs. If any job does not pass, the notify
@@ -373,18 +376,21 @@ jobs:
           FULL: ${{ inputs.full }}
           WINDOWS_JOBS: |
             [
-              { "surface": "tui", "shard": 1, "shards": 1 },
+              { "surface": "tui", "shard": 1, "shards": 2 },
+              { "surface": "tui", "shard": 2, "shards": 2 },
               { "surface": "tui", "variant": "dom", "shard": 1, "shards": 1, "scenariosOnly": true },
               { "surface": "acp", "shard": 1, "shards": 1, "extraProjects": "--project=acp-bare" },
-              { "surface": "desktop", "shard": 1, "shards": 4 },
-              { "surface": "desktop", "shard": 2, "shards": 4 },
-              { "surface": "desktop", "shard": 3, "shards": 4 },
-              { "surface": "desktop", "shard": 4, "shards": 4 },
-              { "surface": "web", "shard": 1, "shards": 5, "extraProjects": "--project=web-insecure" },
-              { "surface": "web", "shard": 2, "shards": 5, "extraProjects": "--project=web-insecure" },
-              { "surface": "web", "shard": 3, "shards": 5, "extraProjects": "--project=web-insecure" },
-              { "surface": "web", "shard": 4, "shards": 5, "extraProjects": "--project=web-insecure" },
-              { "surface": "web", "shard": 5, "shards": 5, "extraProjects": "--project=web-insecure" }
+              { "surface": "desktop", "shard": 1, "shards": 5 },
+              { "surface": "desktop", "shard": 2, "shards": 5 },
+              { "surface": "desktop", "shard": 3, "shards": 5 },
+              { "surface": "desktop", "shard": 4, "shards": 5 },
+              { "surface": "desktop", "shard": 5, "shards": 5 },
+              { "surface": "web", "shard": 1, "shards": 6, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 2, "shards": 6, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 3, "shards": 6, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 4, "shards": 6, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 5, "shards": 6, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 6, "shards": 6, "extraProjects": "--project=web-insecure" }
             ]
           MACOS_JOBS: |
             [

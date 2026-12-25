@@ -231,6 +231,7 @@ export class AcpSession {
   private skills: readonly SkillSummary[] = [];
   private driver: TurnDriver | undefined;
   private readonly agentStartedTurnIds = new Set<number>();
+  private readonly finishedCalls = new Map<string, SessionNotification>();
   private readonly compactionPrompts = new Set<CompactionPrompt>();
   private compacting = false;
   private stoppedCompaction: 'just stopped' | 'during a turn' | undefined;
@@ -386,6 +387,9 @@ export class AcpSession {
         if (truncated) this.truncatedTurnId = turnId;
         else if (this.truncatedTurnId === turnId) this.truncatedTurnId = undefined;
       }),
+      onCoreLoopEvent(bus, 'step.started', () => {
+        this.finishedCalls.clear();
+      }),
       onCoreLoopEvent(bus, 'step.ended', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
           this.streamAttempts.delete(`${event.turnId}:${event.step}`);
@@ -486,6 +490,8 @@ export class AcpSession {
   adoptAgentStartedTurns(previous: AcpSession): void {
     this.replacedModel = previous.replacedModel;
     for (const turnId of previous.agentStartedTurnIds) this.agentStartedTurnIds.add(turnId);
+    for (const [key, result] of previous.finishedCalls) this.finishedCalls.set(key, result);
+    for (const key of previous.detachedCalls) this.detachedCalls.add(key);
   }
 
   dispose(): void {
@@ -508,6 +514,7 @@ export class AcpSession {
   }
 
   async replayHistory(cwd?: string): Promise<void> {
+    this.detachedCalls.clear();
     let messages: readonly ContextMessage[];
     let history: readonly ContextMessage[];
     try {
@@ -550,6 +557,15 @@ export class AcpSession {
           error: error instanceof Error ? error.message : String(error),
         });
       }
+    }
+    this.emitFinishedCalls(updates);
+  }
+
+  private emitFinishedCalls(replayed: readonly SessionNotification[]): void {
+    for (const { update } of replayed) {
+      if (update.sessionUpdate !== 'tool_call') continue;
+      const result = this.finishedCalls.get(update.toolCallId);
+      if (result !== undefined) this.emit(result);
     }
   }
 
@@ -1250,7 +1266,7 @@ export class AcpSession {
     const terminalId = this.terminalBackedCalls.get(key);
     this.terminalBackedCalls.delete(key);
     if (terminalId !== undefined) {
-      this.emit({
+      this.emitToolResult(event.turnId, key, {
         sessionId: this.sessionId,
         update: {
           sessionUpdate: 'tool_call_update',
@@ -1263,9 +1279,16 @@ export class AcpSession {
       this.letGoOfTerminal(terminalId);
       return;
     }
-    this.emit(
+    this.emitToolResult(
+      event.turnId,
+      key,
       toolResultToSessionUpdate(this.sessionId, { ...(event as unknown as ToolResultEvent), toolCallId }, locations, diff),
     );
+  }
+
+  private emitToolResult(turnId: number, key: string, result: SessionNotification): void {
+    if (this.agentStartedTurnIds.has(turnId)) this.finishedCalls.set(key, result);
+    this.emit(result);
   }
 
   private forgetCall(key: string): void {

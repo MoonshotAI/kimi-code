@@ -125,7 +125,7 @@ export class AcpServer {
   ) => Promise<ReadonlyArray<AvailableCommand> | SlashCommandsSnapshot>;
   private readonly agentProfile: string | undefined;
   private readonly sessions = new Map<string, AcpSession>();
-  private readonly opening = new Map<string, Promise<unknown>>();
+  private readonly lastStep = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly conn: AcpClient,
@@ -256,7 +256,7 @@ export class AcpServer {
   }
 
   async loadSession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
-    return this.whileOpening(params.sessionId, () => this.replaySession(params));
+    return this.inOrder(params.sessionId, () => this.replaySession(params));
   }
 
   private async replaySession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
@@ -270,7 +270,7 @@ export class AcpServer {
   }
 
   async resumeSession(params: ResumeSessionRequest): Promise<ResumeSessionResponse> {
-    return this.whileOpening(params.sessionId, async () => {
+    return this.inOrder(params.sessionId, async () => {
       await this.ensureAuthed();
       const acpSession = await this.resumeAcpSession(params);
       await acpSession.emitUsageUpdate();
@@ -278,14 +278,15 @@ export class AcpServer {
     });
   }
 
-  private async whileOpening<T>(sessionId: string, open: () => Promise<T>): Promise<T> {
-    const opened = open();
-    const settled = Promise.allSettled([this.opening.get(sessionId), opened]);
-    this.opening.set(sessionId, settled);
+  private async inOrder<T>(sessionId: string, step: () => Promise<T>): Promise<T> {
+    const previous = this.lastStep.get(sessionId);
+    const answer = previous === undefined ? step() : previous.then(step);
+    const settled = Promise.allSettled([answer]);
+    this.lastStep.set(sessionId, settled);
     try {
-      return await opened;
+      return await answer;
     } finally {
-      if (this.opening.get(sessionId) === settled) this.opening.delete(sessionId);
+      if (this.lastStep.get(sessionId) === settled) this.lastStep.delete(sessionId);
     }
   }
 
@@ -298,7 +299,10 @@ export class AcpServer {
   }
 
   async closeSession(params: CloseSessionRequest): Promise<CloseSessionResponse | void> {
-    await this.opening.get(params.sessionId);
+    return this.inOrder(params.sessionId, () => this.endSession(params));
+  }
+
+  private async endSession(params: CloseSessionRequest): Promise<void> {
     const acpSession = this.sessions.get(params.sessionId);
     this.sessions.delete(params.sessionId);
     await acpSession?.prepareToEnd();
@@ -310,6 +314,10 @@ export class AcpServer {
   }
 
   async deleteSession(params: DeleteSessionRequest): Promise<DeleteSessionResponse> {
+    return this.inOrder(params.sessionId, () => this.removeSession(params));
+  }
+
+  private async removeSession(params: DeleteSessionRequest): Promise<DeleteSessionResponse> {
     const acpSession = this.sessions.get(params.sessionId);
     this.sessions.delete(params.sessionId);
     await acpSession?.prepareToEnd();
