@@ -38,6 +38,26 @@ describe('getIcon', () => {
     expect(getIcon('file-diff')?.svg).toContain('<svg');
   });
 
+  it('renders external-link as the filled DS glyph inset 3.0996 inside the 24px slot', () => {
+    const svg = getIcon('external-link').svg;
+    expect(svg).toContain('viewBox="0 0 24 24"');
+    expect(svg).toContain('fill="currentColor"');
+    const d = svg.match(/\bd="([^"]+)"/)?.[1] ?? '';
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (const [, cmd, args] of d.matchAll(/([MLCHV])([^MLCHVZ]*)/g)) {
+      const nums = (args?.match(/-?\d*\.?\d+/g) ?? []).map(Number);
+      if (cmd === 'H') xs.push(...nums);
+      else if (cmd === 'V') ys.push(...nums);
+      else nums.forEach((value, index) => (index % 2 === 0 ? xs : ys).push(value));
+    }
+    expect(Math.min(...xs)).toBeCloseTo(3.0996, 4);
+    expect(Math.max(...xs)).toBeCloseTo(20.9004, 4);
+    expect(Math.min(...ys)).toBeCloseTo(3.0996, 4);
+    expect(Math.max(...ys)).toBeCloseTo(20.9004, 4);
+    expect(d.match(/M/g)).toHaveLength(2);
+  });
+
   it('returns undefined for an unknown name (runtime fallback)', () => {
     // @ts-expect-error - intentional runtime misuse path
     expect(getIcon('definitely-not-an-icon')).toBeUndefined();

@@ -52,6 +52,7 @@ import KimiDarkMode from '~icons/kimi/dark-mode';
 import KimiDownload from '~icons/kimi/download';
 import KimiEdit from '~icons/kimi/edit';
 import KimiExpand from '~icons/kimi/expand';
+import KimiExternalLink from '~icons/kimi/external-link';
 import KimiFile from '~icons/kimi/file';
 import KimiFileText from '~icons/kimi/file-text';
 import KimiFolder from '~icons/kimi/folder';
@@ -172,7 +173,6 @@ import RiCalendarScheduleLine from '~icons/ri/calendar-schedule-line';
 import RiCalendarTodoLine from '~icons/ri/calendar-todo-line';
 import RiCodeLine from '~icons/ri/code-line';
 import RiEmotionLine from '~icons/ri/emotion-line';
-import RiExternalLinkLine from '~icons/ri/external-link-line';
 import RiEyeLine from '~icons/ri/eye-line';
 import RiEyeOffLine from '~icons/ri/eye-off-line';
 import RiFileAddLine from '~icons/ri/file-add-line';
@@ -310,6 +310,7 @@ import RawKimiDarkMode from '~icons/kimi/dark-mode?raw';
 import RawKimiDownload from '~icons/kimi/download?raw';
 import RawKimiEdit from '~icons/kimi/edit?raw';
 import RawKimiExpand from '~icons/kimi/expand?raw';
+import RawKimiExternalLink from '~icons/kimi/external-link?raw';
 import RawKimiFile from '~icons/kimi/file?raw';
 import RawKimiFileText from '~icons/kimi/file-text?raw';
 import RawKimiFolder from '~icons/kimi/folder?raw';
@@ -423,7 +424,6 @@ import RawCalendarScheduleLine from '~icons/ri/calendar-schedule-line?raw';
 import RawCalendarTodoLine from '~icons/ri/calendar-todo-line?raw';
 import RawCodeLine from '~icons/ri/code-line?raw';
 import RawEmotionLine from '~icons/ri/emotion-line?raw';
-import RawExternalLinkLine from '~icons/ri/external-link-line?raw';
 import RawEyeLine from '~icons/ri/eye-line?raw';
 import RawEyeOffLine from '~icons/ri/eye-off-line?raw';
 import RawFileAddLine from '~icons/ri/file-add-line?raw';
@@ -838,7 +838,7 @@ export const ICONS: Record<IconName, IconEntry> = {
   'list-numbers': entry(TablerListNumbers, RawTablerListNumbers),
   'refresh': entry(KimiRefresh, RawKimiRefresh),
   link: entry(KimiLink, RawKimiLink),
-  'external-link': entry(RiExternalLinkLine, RawExternalLinkLine),
+  'external-link': entry(KimiExternalLink, RawKimiExternalLink),
   'link-off': entry(TablerLinkOff, RawTablerLinkOff),
   pip: entry(TablerPictureInPicture, RawTablerPictureInPicture),
   download: entry(KimiDownload, RawKimiDownload),
