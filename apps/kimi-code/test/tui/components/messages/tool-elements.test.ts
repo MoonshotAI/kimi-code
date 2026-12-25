@@ -1143,9 +1143,9 @@ describe('native span links and group rows on the DOM host', () => {
       const twoRows = (): string[] => screenRows(vt).slice(title, title + 2).map((row) => row.slice(CHROME_GUTTER));
       expect(twoRows()).toEqual(['  $ npm test…', '']);
       expect(await drag(vt, [0, rowOf(vt, 'run the checks')], [WIDTH - 1, rowOf(vt, 'after the checks')])).toBe(
-        ['run the checks', 'npm test', 'after the checks'].join('\n\n'),
+        ['run the checks', 'npm test\nnpm run lint', 'after the checks'].join('\n\n'),
       );
-      expect(await drag(vt, [0, title], [WIDTH - 1, title + 1])).toBe('npm test');
+      expect(await drag(vt, [0, title], [WIDTH - 1, title + 1])).toBe('npm test\nnpm run lint');
       expect([highlighted(vt, title), highlighted(vt, title + 1)]).toEqual(['npm test', '']);
 
       await click(vt, title, CHROME_GUTTER + 2);
@@ -1200,7 +1200,7 @@ describe('native span links and group rows on the DOM host', () => {
         '└ github: create_issue',
       ]);
       expect(await drag(vt, [0, top], [WIDTH - 1, top + 6])).toBe(
-        ['one', 'kimi code', 'npm test', 'Write tests', 'task-7'].join('\n'),
+        ['one', 'kimi code', 'npm test\nnpm run lint', 'Write tests', 'task-7'].join('\n'),
       );
       expect(Array.from({ length: 7 }, (_, index) => highlighted(vt, top + index))).toEqual([
         'one',
