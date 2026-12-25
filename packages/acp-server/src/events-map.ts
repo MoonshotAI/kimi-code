@@ -1,4 +1,4 @@
-import { isAbsolute, resolve } from 'node:path';
+import { isAbsolute, resolve, win32 } from 'node:path';
 
 import {
   type AvailableCommand,
@@ -11,6 +11,7 @@ import {
   type ToolCallLocation,
   type ToolKind,
 } from '@agentclientprotocol/sdk';
+import { isWindowsAbsolutePath } from '@moonshot-ai/agent-core-v2/_base/utils/paths';
 import { isDaemonFileUrl } from '@moonshot-ai/agent-core-v2/agent/media/mediaRef';
 import type { ToolResultEvent } from '@moonshot-ai/agent-core-v2/events';
 import type {
@@ -213,6 +214,11 @@ export function toolCallLocations(
   return [{ path }];
 }
 
+function searchedDirectory(cwd: string | undefined): string {
+  if (cwd === undefined) return '.';
+  return isWindowsAbsolutePath(cwd) ? win32.resolve(cwd) : cwd;
+}
+
 export function replayedToolTitle(name: string, args: unknown, cwd?: string): string | undefined {
   if (typeof args !== 'object' || args === null) return undefined;
   const text = (key: string): string | undefined => {
@@ -234,7 +240,7 @@ export function replayedToolTitle(name: string, args: unknown, cwd?: string): st
     case 'Glob':
       return titled('Searching ', text('pattern'));
     case 'Grep':
-      return titled('Searching for ', text('pattern') && `'${text('pattern')}' in ${text('path') ?? cwd ?? '.'}`);
+      return titled('Searching for ', text('pattern') && `'${text('pattern')}' in ${text('path') ?? searchedDirectory(cwd)}`);
     case 'Agent':
       return titled(`Launching ${background ? 'background ' : ''}${text('resume') === undefined ? (text('subagent_type') ?? 'coder') : 'subagent'} agent: `, text('description'));
     case 'FetchURL':
@@ -243,6 +249,13 @@ export function replayedToolTitle(name: string, args: unknown, cwd?: string): st
       return titled('Searching: ', text('query'), 40);
     case 'Skill':
       return titled('Invoke skill ', text('skill'));
+    case 'TodoList': {
+      const { todos } = args as Record<string, unknown>;
+      if (!Array.isArray(todos)) return 'Reading todo list';
+      return todos.length === 0 ? 'Clearing todo list' : 'Updating todo list';
+    }
+    case 'ExitPlanMode':
+      return 'Presenting plan and exiting plan mode';
     default:
       return undefined;
   }

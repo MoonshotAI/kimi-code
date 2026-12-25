@@ -1,6 +1,7 @@
 import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { join } from 'pathe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -49,6 +50,8 @@ import { IExtraAgentProfileLoader } from '#/project/projectAgentProfileLoader/ex
 import { IExplicitAgentProfileLoader } from '#/project/projectAgentProfileLoader/explicitAgentProfileLoader';
 
 import { stubBootstrap } from '../../app/bootstrap/stubs';
+
+useFileWatching();
 
 const watchMockState = vi.hoisted(() => ({ mode: 'inert' as 'inert' | 'real', calls: [] as string[] }));
 

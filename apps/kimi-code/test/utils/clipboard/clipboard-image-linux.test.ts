@@ -32,6 +32,11 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+function envSeenByWindows(env: NodeJS.ProcessEnv | undefined, name: string): string | undefined {
+  const shared = (env?.['WSLENV'] ?? '').split(':').some((entry) => entry.split('/')[0] === name);
+  return shared ? env?.[name] : undefined;
+}
+
 function installTools(tools: {
   wlPaste?: Offers;
   xclip?: Offers;
@@ -53,7 +58,7 @@ function installTools(tools: {
       windowsFile = String(args[1]);
       return String.raw`\\wsl.localhost\Ubuntu\tmp\clip.png` + '\n';
     }
-    if (command === 'powershell.exe' && windowsFile !== undefined && env?.['KIMI_WSL_CLIPBOARD_IMAGE_PATH'] === String.raw`\\wsl.localhost\Ubuntu\tmp\clip.png`) {
+    if (command === 'powershell.exe' && windowsFile !== undefined && envSeenByWindows(env, 'KIMI_WSL_CLIPBOARD_IMAGE_PATH') === String.raw`\\wsl.localhost\Ubuntu\tmp\clip.png`) {
       if (tools.windows === undefined || tools.windows === 'empty') return 'empty\r\n';
       writeFileSync(windowsFile, tools.windows);
       return 'ok\r\n';
@@ -137,6 +142,14 @@ describe('pasting on Linux', () => {
     await expect(paste(WSL)).resolves.toEqual(image(PICTURE, 'image/png'));
     expect(tools.windowsFile()).toMatch(/\.png$/);
     expect(existsSync(String(tools.windowsFile()))).toBe(false);
+  });
+
+  it('takes the Windows screenshot when WSLg offers it to Linux only as a bitmap', async () => {
+    installTools({ wlPaste: { 'image/bmp': 'bitmap' }, xclip: {}, windows: PICTURE });
+
+    await expect(paste({ ...WSL, ...WAYLAND, WSLENV: 'WT_SESSION:WT_PROFILE_ID' })).resolves.toEqual(image(PICTURE, 'image/png'));
+    const powershell = vi.mocked(spawnSync).mock.calls.findLast(([command]) => command === 'powershell.exe');
+    expect(powershell?.[2]?.env?.['WSLENV']).toBe('WT_SESSION:WT_PROFILE_ID:KIMI_WSL_CLIPBOARD_IMAGE_PATH/w');
   });
 
   it.each([

@@ -1,6 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import {
   getLiveSessionById,
   IAppendLogStore,
@@ -20,6 +21,8 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { ErrorCodes, KimiHarness, SDKRpcClientV2, type Session } from '#/index';
 
 import { TEST_IDENTITY } from './test-identity';
+
+useFileWatching();
 
 async function clients() {
   const home = await createTestHome('session-writers');

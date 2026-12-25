@@ -1145,6 +1145,71 @@ Copy-Item -Path (Join-Path $env:STAGED_RUNTIME '*') -Destination $target
     expect(host.calls.every((call) => call.includes('service-status') || call.includes('xpc-ping'))).toBe(true);
   });
 
+  describe('on a Mac where Kimi Code runs as x64', () => {
+    const running = [
+      { match: 'service-status', code: 0, stdout: 'SMAppService status=1' },
+      { match: 'xpc-ping', code: 0, stdout: 'permissionStatus: accessibility=true screenRecording=true' },
+    ];
+    const intel = { match: 'hw.optional.arm64', code: 1, stderr: "sysctl: unknown oid 'hw.optional.arm64'" };
+    const rosetta = { match: 'hw.optional.arm64', code: 0, stdout: '1\n' };
+    const ARM64_HEADER = [0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01];
+    const X86_64_HEADER = [0xcf, 0xfa, 0xed, 0xfe, 0x07, 0x00, 0x00, 0x01];
+
+    async function macWithApp(header: readonly number[] | undefined, chip: typeof intel | typeof rosetta) {
+      const applicationsDir = path.join(root, 'Applications');
+      const appBin = path.join(applicationsDir, 'KimiCU.app', 'Contents', 'MacOS', 'kimi-cu');
+      if (header !== undefined) {
+        await fakeAppBundle();
+        await writeFile(appBin, Buffer.from(header));
+      }
+      const { downloads, fetch: fetchImpl } = createAssetDownload('app');
+      const host = fakeHostProcess([chip, ...running]).service;
+      const hostProcess = {
+        ...host,
+        spawn: async (command: string, args: readonly string[] = []) => {
+          if (command === 'ditto' && args[1] === path.join(applicationsDir, 'KimiCU.app')) {
+            await fakeAppBundle();
+            const intelBuild = String(downloads[0]).includes('x86_64');
+            await writeFile(appBin, Buffer.from(intelBuild ? X86_64_HEADER : ARM64_HEADER));
+          }
+          return host.spawn(command, args);
+        },
+      } as IHostProcessService;
+      const entry = createKimiCuEntry(makeCtx({ arch: 'x64', applicationsDir, hostProcess, fetchImpl }));
+      const app = async () => (await entry.detect()).steps.find((step) => step.id === 'app');
+      return { entry, app, downloads };
+    }
+
+    it('downloads the Intel app on an Intel Mac', async () => {
+      const { entry, app, downloads } = await macWithApp(undefined, intel);
+      await entry.install(() => {});
+      expect(downloads.map(String)).toEqual([expect.stringMatching(/\/latest\/KimiCU-x86_64\.app\.zip$/)]);
+      await expect(app()).resolves.toEqual({ id: 'app', state: 'ok', detail: '0.5.4' });
+    });
+
+    it('replaces an Apple silicon app that an Intel Mac cannot run', async () => {
+      const { entry, app, downloads } = await macWithApp(ARM64_HEADER, intel);
+      await expect(app()).resolves.toEqual({ id: 'app', state: 'missing', detail: 'built for Apple silicon, not for this Intel Mac' });
+      await entry.install(() => {});
+      expect(downloads.map(String)).toEqual([expect.stringMatching(/\/latest\/KimiCU-x86_64\.app\.zip$/)]);
+      await expect(app()).resolves.toEqual({ id: 'app', state: 'ok', detail: '0.5.4' });
+    });
+
+    it('keeps an Intel app on an Intel Mac', async () => {
+      const { app } = await macWithApp(X86_64_HEADER, intel);
+      await expect(app()).resolves.toEqual({ id: 'app', state: 'ok', detail: '0.5.4' });
+    });
+
+    it('keeps and downloads the Apple silicon app under Rosetta', async () => {
+      const installed = await macWithApp(ARM64_HEADER, rosetta);
+      await expect(installed.app()).resolves.toEqual({ id: 'app', state: 'ok', detail: '0.5.4' });
+      await rm(path.join(root, 'Applications'), { recursive: true });
+      const { entry, downloads } = await macWithApp(undefined, rosetta);
+      await entry.install(() => {});
+      expect(downloads.map(String)).toEqual([expect.stringMatching(/\/latest\/KimiCU\.app\.zip$/)]);
+    });
+  });
+
   it('uses the fixed official CDN when the marketplace catalog is unavailable', async () => {
     const applicationsDir = await fakeAppBundle();
     const plugins = fakePlugins([]);

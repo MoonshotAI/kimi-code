@@ -18,7 +18,7 @@ scenario(
     await product.send('Check the schedule.');
     await product.waitIdle();
     await product.expectReply('The schedule is ready.');
-    const initial = model.requests('main')[0]?.view.system;
+    const initial = model.requests('main')[0]?.remindersSinceReply.join('\n');
     expect(initial, '项目指令已生效').toContain(local.trim());
     expect(initial, '保存前没有全局指令').not.toContain(globalText.trim());
 
@@ -40,10 +40,10 @@ scenario(
     const requests = model.requests('main');
     expect(requests, '设置、重启和新建会话不产生额外模型请求').toHaveLength(3);
     expect(requests[2]?.texts('assistant'), '新会话没有上一段对话的回答').toEqual([]);
-    const system = requests[2]?.view.system;
-    expect(system, '已保存的全局指令进入新会话').toContain(globalText.trim());
-    expect(system, '新会话仍有原项目指令').toContain(local.trim());
-    expect(system, '放弃的草稿从未成为全局指令').not.toContain(draft.trim());
+    const given = requests[2]?.remindersSinceReply.join('\n');
+    expect(given, '已保存的全局指令进入新会话').toContain(globalText.trim());
+    expect(given, '新会话仍有原项目指令').toContain(local.trim());
+    expect(given, '放弃的草稿从未成为全局指令').not.toContain(draft.trim());
     await workspace.expectFile('AGENTS.md', local);
   },
 );
