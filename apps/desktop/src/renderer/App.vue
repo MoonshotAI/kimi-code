@@ -260,6 +260,7 @@ const {
   pinnedSessions,
   pinnedEntries,
   activeSessionTitle,
+  activeSessionPinnable,
   sessions: allSessions,
 } = useSessionViews();
 const { togglePinSession, togglePinWorkspace } = usePinnedOrdering();
@@ -1776,6 +1777,7 @@ function openPr(url: string): void {
       :user-avatar="managedUserInfo?.avatar ?? ''"
       :add-project-error="mobileAddWorkspaceError"
       :allow-fork-and-side-chat="!Boolean(activeProjectId)"
+      :allow-pin="activeSessionPinnable"
       :add-workspaces="handleMobileAddWorkspaces"
       :browse-fs="(path, signal) => browseFs(path, signal)"
       :search-fs="(root, query, signal) => searchFs(root, query, signal)"

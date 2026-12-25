@@ -14,6 +14,7 @@ const props = withDefaults(
     showBack?: boolean;
     canManageSession?: boolean;
     pinned?: boolean;
+    allowPin?: boolean;
     allowForkAndSideChat?: boolean;
   }>(),
   {
@@ -22,6 +23,7 @@ const props = withDefaults(
     showBack: true,
     canManageSession: false,
     pinned: false,
+    allowPin: true,
     allowForkAndSideChat: true,
   },
 );
@@ -165,7 +167,7 @@ function onRenameEnter(event: KeyboardEvent): void {
         @update:model-value="menuOpen = $event"
       >
         <div class="mch-menu-list">
-          <button type="button" class="m-sheet-row" @click="menuOpen = false; emit('togglePin')">
+          <button v-if="allowPin" type="button" class="m-sheet-row" @click="menuOpen = false; emit('togglePin')">
             <Icon name="pin" size="sm" />
             <span>{{ pinned ? t('sidebar.unpin') : t('sidebar.pin') }}</span>
           </button>
