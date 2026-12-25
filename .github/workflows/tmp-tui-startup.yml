@@ -536,4 +536,4 @@ jobs:
           export KIMI_CODE_BUILT_IN_CATALOG_FILE="$RUNNER_TEMP/catalog.json"
           pnpm --filter @moonshot-ai/kimi-code run build
           pnpm --filter @moonshot-ai/kimi-code run build:native:sea
-      - run: pnpm --filter @moonshot-ai/kimi-code run test:native:smoke
+      - run: pnpm --filter @moonshot-ai/kimi-code exec tsx scripts/native/smoke.mjs
