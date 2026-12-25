@@ -130,7 +130,7 @@ export function useLiveUi(options: LiveUiOptions = {}): LiveUi {
         if (row === undefined) throw new Error(`the scripted server has no session ${id}`);
         return row;
       },
-      updateSession: async (id: string) => rows.find(candidate => candidate.id === id)!,
+      updateSession: async (id: string) => ({ session: rows.find(candidate => candidate.id === id)! }),
       sessionWorktreeAction: async (id: string) => rows.find(candidate => candidate.id === id)!,
       connectEvents: (handlers) => {
         server = handlers;
