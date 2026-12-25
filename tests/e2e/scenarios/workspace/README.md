@@ -8,7 +8,7 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
-| `trusts-folder-before-using-instructions` | 用户信任文件夹后，项目指令进了系统提示词；重启后记得已信任。TUI、Desktop、Web 都跑 | #5389 | 契约：信任后才读指令 |
+| `trusts-folder-before-using-instructions` | 用户信任文件夹后，项目指令随首条问题交给模型；重启后记得已信任。TUI、Desktop、Web 都跑 | #5389 | 契约：信任后才读指令 |
 | `exits-without-trusting-folder` | 用户不信任时回到 shell，终端正常，模型一个请求都没收到，文件不动。只在 TUI 上跑：只有 TUI 在用户不信任时退出 | #5389 | 契约：不信任时不发请求（不读也不发项目内容）。Windows 排除：驱动读不回控制台模式 |
 
 ## 不在这里

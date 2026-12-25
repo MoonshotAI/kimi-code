@@ -358,21 +358,19 @@ test('closes a tool call whose arguments were still streaming when the turn is c
   expect(await session.prompt('Continue.')).toEqual({ stopReason: 'end_turn' });
 });
 
-test('answers the next prompt with its reply when the user cancelled between two turns of one prompt', T, async ({ openEditor, model }) => {
+test('answers the next prompt with its reply after a cancelled compaction', T, async ({ openEditor, model }) => {
   const session = await (await openEditor(YOLO)).openSession();
   model.lane('compaction').script(held('summary', say('Never used.')));
-  model.script(bash(REPORTED_LATER), held('working', bash('sleep 0.5; echo a > a.txt')), held('reply', say('Here is the reply.')));
+  model.script(say('First reply.'), held('reply', say('Here is the reply.')));
   const answer = session.prompt('Work.');
-  await model.hold('working').reached();
+  await vi.waitFor(() => { expect(session.shownTexts()).toContainEqual('First reply.'); });
+  expect(await answer).toEqual({ stopReason: 'end_turn' });
+
   const compacted = session.prompt('/compact');
-  await vi.waitFor(() => { expect(session.shownTexts()).toContainEqual(expect.stringContaining('Context compaction scheduled')); });
-  model.hold('working').release();
   await model.hold('summary').reached();
-
   session.cancel();
-
-  expect(await answer).toEqual({ stopReason: 'cancelled' });
   expect(await compacted).toEqual({ stopReason: 'cancelled' });
+
   const answered = vi.fn();
   const next = session.prompt('Go on.').then(answered);
   await model.hold('reply').reached();

@@ -15,6 +15,7 @@
 | `skill-added-while-open-runs-after-reload` | 终端开着时新加的项目技能，/reload 后就能用命令调用，模型收到技能正文 | #6892 弄坏产品后没有测试发现 | 契约：不用重启。没载入时命令会当成普通文字发给模型，所以查正文 |
 | `product-skills-can-be-turned-off` | 重启后无法再加载内置产品指南，新会话仍可加载项目技能 | #6506 · [内置技能配置](../../../../docs/zh/customization/skills.md) | 契约：分别验证开启时的清单与正文、关闭后的拒绝和新会话清单。只读取技能内容，不访问文档网站 |
 | `configured-tools-limit-the-first-turn` | 各端按启动配置只提供 Read，首轮读取文件并展示成功结果 | #1735 · [全局工具开关](../../../../docs/zh/configuration/config-files.md#tools) | 逐次检查可见集合和读取的正文。[策略测试](../../../../packages/agent-core-v2/test/agent/toolPolicy/configured-tools.test.ts)分别核对禁用和未列入的调用及磁盘结果 |
+| `edited-project-instructions-reach-the-open-session` | 会话开着时用户在产品外改了 `AGENTS.md`，不重启，随后的提问提醒模型一次，指向改过的文件，之后不重复 | #7016 | 契约：监视开着时改动能到达打开的会话。造景：界面上看不出产品何时发现改动，所以接着提问直到收到提醒，最多 12 轮，回复分两段到达来拉开时间。监视坏了会一直收不到，场景变红 |
 | `external-config-changes-reach-the-session` | 监视开启时外部编辑触发错误提示，同次保存的有效规则在下一轮生效。关闭时原会话仍能写入，重启后才按新规则拒绝 | #4015 · [监视配置](../../../../docs/zh/configuration/config-files.md#watch) | 契约：用分段回复区分用户输入和配置诊断，不主动重载。ACP 不显示配置告警，只测关闭监视。造景：编辑时用 held 暂停回复，关闭监视的对照让回复分段到达，避免快速客户端在配置重读前就完成下一轮 |
 | `global-instructions-survive-discard-and-restart` | 窗口设置保存全局指令，取消离开仍可编辑，再放弃草稿。重启后续聊，新会话同时使用全局和项目指令 | #5262 · [全局指令文件](../../../../docs/zh/configuration/data-locations.md) | 契约：确认原文再编辑，保存和放弃后都查用户目录里的文件，项目文件不变。只在 Web、Desktop 有此设置页 |
 | `new-sessions-start-in-plan-mode` | 首次提问按配置进入计划模式。手动退出后，新会话仍受计划模式约束，不能写入普通文件 | #6506 核对[新会话默认值](../../../../docs/zh/configuration/config-files.md) | 契约：同时核对模型提醒、切换状态、写入失败原因和磁盘。无命令行参数 |

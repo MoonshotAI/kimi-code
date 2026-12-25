@@ -143,10 +143,15 @@ describe('additional directories of a session', () => {
 
     expect(await own(session).add({ path: docs, persist: false })).toEqual({ additionalDirs: [docs], persisted: false });
 
+    expect(dirsOf(session)).toEqual([docs]);
+    expect(dirsOf(sibling)).toEqual([]);
     expect(await found(session)).toBe(1);
     expect(await found(sibling)).toBe(0);
     await ask(session, 'Which directories?');
-    expect(model.requests('main').at(-1)!.remindersSinceReply.join('\n')).toContain(docs);
+    const reminders = model.requests('main').at(-1)!.remindersSinceReply.join('\n');
+    expect(reminders).toContain('Project directory configuration changed.');
+    expect(reminders).toContain(docs);
+    expect(reminders).not.toContain('# Environment');
     await ask(sibling, 'Which directories?');
     expect(model.requests('main').at(-1)!.remindersSinceReply.join('\n')).not.toContain(docs);
   });

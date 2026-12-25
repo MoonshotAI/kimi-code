@@ -33,6 +33,7 @@ import {
 } from './marketplaceService';
 import {
     IPluginService,
+    type ExportPluginPackageInput,
     type GetPluginInfoInput,
     type ListPluginsInput,
     type InstallPluginInput,
@@ -45,6 +46,7 @@ import {
 import {
   type EnabledPluginSessionStart,
   type EnabledPluginSystemPrompt,
+  type ExportedPluginPackage,
   type PluginAgentRoot,
   type PluginCapabilities,
   type PluginCommandDef,
@@ -512,6 +514,10 @@ export class PluginService extends Service implements IPluginService {
       }
       return info;
     });
+  }
+
+  exportPluginPackage(input: ExportPluginPackageInput): Promise<ExportedPluginPackage> {
+    return this.runManagementRead(async () => this.manager.exportPackage(input.id));
   }
 
   previewPlugin(input: PreviewPluginInput): Promise<PluginCapabilities> {

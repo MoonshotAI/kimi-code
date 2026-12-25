@@ -15,7 +15,7 @@ import {
   type ComposerPageOptions,
 } from './helpers/composerPage';
 import { openDialogCount } from '../../../src/renderer/ui';
-import { accessibleName, containing, getAllByRole, msg, press, queryAllByRole, screen, settle, textOf } from './helpers/dom';
+import { accessibleName, containing, getAllByRole, msg, nextMillisecond, press, queryAllByRole, screen, settle, textOf } from './helpers/dom';
 
 type ViewerOptions = { index: number; dataSource: Array<{ src?: string; msrc?: string; element?: HTMLElement }> };
 const viewer = vi.hoisted(() => ({ opened: [] as Array<{ options: unknown; close: () => void }> }));
@@ -75,6 +75,7 @@ const sent = (page: { on: { submit: { mock: { lastCall?: [{ text: string; attach
 });
 const pictureOf = (name: string) => thumb(name).querySelector('img')?.getAttribute('src');
 const removeItem = async (label: string): Promise<void> => {
+  await nextMillisecond();
   screen.getByRole('button', { name: msg('composer.removeNamed', { name: label }) }).click();
   await settle();
 };

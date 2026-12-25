@@ -71,6 +71,21 @@ test('answers /compact when the compaction is done, so the next prompt is accept
   expect(await session.prompt('What does it return?')).toEqual({ stopReason: 'end_turn' });
 });
 
+test('says why a session cannot be forked while its compaction runs', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor();
+  const session = await openSession();
+  model.lane('compaction').script(held('summary', say('Summary: the parser was read.')));
+  model.script(say('Read the parser.'));
+  await session.prompt('Read the parser.');
+  const compacted = session.prompt('/compact');
+  await model.hold('summary').reached();
+
+  await expect(client.send('session/fork', { sessionId: session.id, cwd: testHome.workspace })).rejects.toThrow(/"code":-32600.*cannot be forked while compaction/);
+
+  model.hold('summary').release();
+  await compacted;
+});
+
 test('stops a requested compaction when the user cancels, and accepts the next prompt', { timeout: 30_000 }, async ({ session, model }) => {
   model.lane('compaction').script(held('summary', say('Summary: the parser was read.')));
   model.script(say('The parser reads tokens.'), say('It returns a tree.'));
@@ -161,4 +176,50 @@ test('does not blame compaction for a prompt that failed on its own', { timeout:
   await session.prompt('/status');
 
   expect(session.shownTexts()).toEqual([expect.stringContaining('(thinking:')]);
+});
+
+const longAnswer = () => withUsage({ input: 30_000, output: 10 }, say('It returns a tree.'));
+
+test('runs a message sent while the compaction that follows an answer is running', { timeout: 30_000 }, async ({ session, model }) => {
+  model.lane('compaction').script(held('summary', say('Summary: the parser was read.')));
+  model.script(longAnswer(), say('Going on.'));
+  await session.prompt('Explain the parser.');
+  await model.hold('summary').reached();
+
+  const answer = session.prompt('Go on.');
+  model.hold('summary').release();
+
+  expect(await answer).toEqual({ stopReason: 'end_turn' });
+  expect(session.shownTexts().at(-1)).toBe('Going on.');
+});
+
+test.for(['no message waits', 'a message waits'])('stops the compaction that follows an answer when the user cancels while %s', { timeout: 30_000 }, async (when, { session, model }) => {
+  model.lane('compaction').script(held('summary', say('Never.')), say('Summary: the parser was read.'));
+  model.script(longAnswer(), say('Going on.'));
+  await session.prompt('Explain the parser.');
+  await model.hold('summary').reached();
+  const waiting = when === 'a message waits' ? session.prompt('Wait.') : Promise.resolve({ stopReason: 'cancelled' });
+
+  session.cancel();
+
+  expect(await waiting).toEqual({ stopReason: 'cancelled' });
+  await vi.waitFor(() => { expect(session.shownTexts().at(-1)).toBe('Compaction cancelled.'); });
+  expect(await session.prompt('Go on.')).toEqual({ stopReason: 'end_turn' });
+  expect(session.shownTexts().at(-1)).toBe('Going on.');
+});
+
+test('keeps each compaction notice apart from the answer and updates the usage after it', { timeout: 30_000 }, async ({ session, model }) => {
+  model.lane('compaction').script(say('Summary.'));
+  model.script(say('It returns a tree.'));
+  await session.prompt('Explain the parser.');
+  const usageUpdates = () => session.updates().filter(({ sessionUpdate }) => sessionUpdate === 'usage_update').length;
+  await vi.waitFor(() => { expect(usageUpdates()).toBe(1); });
+
+  await session.prompt('/compact');
+
+  const ids = session.updates().flatMap((update) => (update.sessionUpdate === 'agent_message_chunk' ? [update.messageId] : []));
+  expect(ids).toHaveLength(3);
+  expect(new Set(ids).size).toBe(3);
+  expect(ids).not.toContain(undefined);
+  await vi.waitFor(() => { expect(usageUpdates()).toBe(2); });
 });

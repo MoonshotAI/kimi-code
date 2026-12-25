@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ComposerDocumentSnapshot } from '../../editor/model';
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ApprovalBlock, TaskItem, TodoView, TurnAttachment, UIQuestion } from '../../types';
@@ -24,6 +24,7 @@ import { Icon, IconButton, isImeKeyEvent, StatusDot } from '../../ui';
 import { useApprovalActions, useConfirmDialog, useTaskActions, useGoalActions, useConversationViews, useActiveSession, useMainComposerEvents, useSessionModes } from '../../client/composables';
 import { sessionAccessStore, tasksStore, warningsStore } from '../../client/stores';
 import { panelApiKey } from '../../client/panel';
+import { MobilePredictionHostKey } from '../../client/contracts';
 import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '../../client/lib';
 import type { DockPillKey } from '../../client/lib';
 import type { SlashCommand } from '../../core/lib';
@@ -87,6 +88,8 @@ watch(() => props.dockPanel, (panel) => {
 });
 
 const panelApi = inject(panelApiKey, undefined);
+const mobilePredictionHost = ref<HTMLElement | null>(null);
+provide(MobilePredictionHostKey, mobilePredictionHost);
 const focusComposer = computed(
   () =>
     !props.mobile &&
@@ -508,13 +511,13 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
             v-if="dockPanel === 'bash'"
             icon="terminal"
             :title="t(bashPanelLabelKey)"
-            :meta="`${bashRunning} ${t('tasks.running')}`"
+            :meta="bashRunning > 0 ? `${bashRunning} ${t('tasks.running')}` : undefined"
           />
           <WorkPanelHead
             v-else-if="dockPanel === 'subagent'"
             icon="sparkles"
             :title="t('tasks.dockSubagent')"
-            :meta="`${subagentRunning} ${t('tasks.running')}`"
+            :meta="subagentRunning > 0 ? `${subagentRunning} ${t('tasks.running')}` : undefined"
           />
           <WorkPanelHead
             v-else-if="dockPanel === 'todos'"
@@ -559,6 +562,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
                 </IconButton>
                 <IconButton
                   size="sm"
+                  tone="danger"
                   :label="t('status.goalCancel')"
                   :tooltip="t('status.goalCancel')"
                   @click.stop="onGoalCancel"
@@ -643,6 +647,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
       </div>
     </Transition>
 
+    <div ref="mobilePredictionHost" class="dock-pred-host"></div>
     <div v-if="hasDockWork || planMode || latestPlan" ref="workbarRef" class="dock-workbar">
       <WorkPill
         v-if="goal"
@@ -915,9 +920,6 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
   display: flex;
   flex-direction: column;
 }
-@media (max-width: 480px) {
-  .dock-work-head { flex-wrap: wrap; }
-}
 .dock-work-panel.body-scrolled-up .dock-work-body {
   mask-image: linear-gradient(to bottom, transparent, black var(--menu-scroll-fade));
 }
@@ -927,6 +929,14 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
   padding: 0;
 }
 .dock-work-body :deep(.taskspane .tp-head) {
+  display: none;
+}
+
+.dock-pred-host {
+  flex: none;
+  padding: 0 var(--dock-inline-right);
+}
+.dock-pred-host:empty {
   display: none;
 }
 
@@ -977,7 +987,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
 .dock-workbar :deep(.ui-pill.is-active)::after {
   opacity: 1;
 }
-.chat-dock .dock-workbar :deep(.ui-pill.pill-collapsed) > span {
+.chat-dock .dock-workbar :deep(.ui-pill.pill-collapsed) > .wp-label {
   display: none;
 }
 
@@ -1020,12 +1030,24 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
     left: 10px;
     right: calc(10px + var(--panes-scrollbar-width, 0px));
   }
+  .dock-workbar {
+    padding-left: var(--dock-inline-left);
+    padding-right: var(--dock-inline-right);
+  }
   .dock-work-head-actions :deep(.ui-seg__item) {
     height: var(--touch-target-min);
   }
   .dock-work-head-actions :deep(.ui-icon-button) {
     width: var(--touch-target-min);
     height: var(--touch-target-min);
+  }
+}
+@media (max-width: 640px), (hover: none) {
+  .dock-workbar {
+    gap: var(--space-1-5) var(--space-2);
+  }
+  .dock-workbar :deep(.ui-pill) {
+    min-height: 32px;
   }
 }
 .chat-dock:not(.align-mobile) :deep(.composer) {

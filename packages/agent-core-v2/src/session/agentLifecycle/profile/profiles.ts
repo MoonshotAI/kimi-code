@@ -5,7 +5,6 @@ import { collectGitContext } from './gitContext';
 import { registerAgentProfile } from '#/app/agentProfileCatalog/contribution';
 import {
   renderSystemPromptResult,
-  skillActiveFor,
   TASK_AGENT_ROLE_PREFIX,
 } from '#/app/agentProfileCatalog/profile-shared';
 import { TOWER_MAIN_EXECUTION_TOOL_NAMES } from '#/features/tower/tower';
@@ -90,10 +89,7 @@ registerAgentProfile({
   tools: AGENT_TOOLS,
   subagents: ['coder', 'explore', 'plan'],
   renderSystemPrompt: (context) =>
-    renderSystemPromptResult('', context, {
-      skillActive: skillActiveFor(AGENT_TOOLS),
-      builtinInstructions: context.builtinInstructions,
-    }),
+    renderSystemPromptResult('', context, { builtinInstructions: context.builtinInstructions }),
 });
 
 registerAgentProfile({
@@ -104,7 +100,7 @@ registerAgentProfile({
     'Use this agent for non-trivial software engineering work that may require reading files, editing code, running commands, and returning a compact but technically complete summary to the parent agent.',
   tools: CODER_TOOLS,
   renderSystemPrompt: (context) =>
-    renderSystemPromptResult(CODER_ROLE, context, { skillActive: skillActiveFor(CODER_TOOLS) }),
+    renderSystemPromptResult(CODER_ROLE, context),
 });
 
 registerAgentProfile({
@@ -114,10 +110,7 @@ registerAgentProfile({
     'Fast agent specialized for exploring codebases: it finds files by patterns (e.g. "src/**/*.yaml"), searches code for keywords (e.g. "database connection"), and answers questions about the codebase (e.g. "how does the auth module work?"). When calling this agent, specify the desired thoroughness level: "quick" for basic searches, "medium" for moderate exploration, or "thorough" for comprehensive analysis across multiple locations and naming conventions.',
   tools: EXPLORE_TOOLS,
   renderSystemPrompt: (context) =>
-    renderSystemPromptResult(`${TASK_AGENT_ROLE_PREFIX}\n\n${EXPLORE_ROLE.trim()}`, context, {
-      skillActive: skillActiveFor(EXPLORE_TOOLS),
-      readOnly: true,
-    }),
+    renderSystemPromptResult(`${TASK_AGENT_ROLE_PREFIX}\n\n${EXPLORE_ROLE.trim()}`, context, { readOnly: true }),
   promptPrefix: async ({ cwd, process, environmentId, log }) => {
     try {
       const git = environmentId === LOCAL_ENVIRONMENT_ID ? installedProgram('git') : 'git';
