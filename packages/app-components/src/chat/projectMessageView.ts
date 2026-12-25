@@ -1,4 +1,4 @@
-import type { AppProjectMessageReport } from '@moonshot-ai/app-core/api';
+import type { AppProjectMessageReport, AppProjectReportPin } from '@moonshot-ai/app-core/api';
 import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
 
 export type ProjectMessagePeer =
@@ -25,6 +25,7 @@ export interface ProjectReportItem {
   threadId: string;
   title: string;
   body: string;
+  pins?: AppProjectReportPin[];
 }
 
 const COORDINATOR_AGENT_ID = 'main';

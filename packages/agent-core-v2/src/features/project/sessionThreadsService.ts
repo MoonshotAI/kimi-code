@@ -114,7 +114,7 @@ import {
   type MovedThinking,
 } from './sessionThreads';
 import { changesNothing, mayBeChangingFiles, percentFull, shorten, sortByAttention } from './threadOverview';
-import { dropThreadPins, pinnedNamesOf } from './pinnedFiles';
+import { dropThreadPins, pinsMadeSince } from './pinnedFiles';
 import { formatThreadTurnReport, threadReportOf, turnStepOf } from './threadReport';
 import { offerThreadProjectTools } from './threadProjectTools';
 import {
@@ -233,6 +233,8 @@ interface ThreadRuntime {
   carried?: CarriedTurn;
   /** The thread wrote to the coordinator in an earlier part of this turn. */
   reportedBefore?: boolean;
+  /** When the present turn began, kept while it goes on after a failed model: its report names only the pins made since. */
+  turnStartedAt?: number;
   /** Models that failed since a turn last came to an end. */
   readonly triedModels: Set<string>;
   /** Providers without a connection since a model last answered, and the model that was used before that. */
@@ -1520,6 +1522,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (promptOnly) return;
     const { carried } = runtime;
     runtime.carried = undefined;
+    if (carried === undefined) runtime.turnStartedAt = Date.now();
     runtime.reportedBefore = carried?.reported === true;
     runtime.explicitStatus = carried?.explicitStatus;
     runtime.continueTurn = undefined;
@@ -2284,12 +2287,14 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (thread === undefined || this.stoppingAll) return;
     const recap =
       thread.wrapUp?.recap ?? extractLastAssistantSummary(this.agentLifecycle.handleOf(threadId));
+    const pinsSince = this.runtimes.get(threadId)?.turnStartedAt;
     this.owedReports.push({
       messageId: newProjectMessageId(),
       threadId,
       turn,
       status: reportedStatus(thread, turn),
       ...(recap === undefined ? {} : { recap }),
+      ...(pinsSince === undefined ? {} : { pinsSince }),
     });
     void this.save();
   }
@@ -2303,7 +2308,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private async sendOwedReports(threadId: string): Promise<void> {
     const messaging = this.messagingRef.current;
     for (const owed of this.owedReports.filter((report) => report.threadId === threadId)) {
-      const pinned = await pinnedNamesOf(this.projectStore, this.sessionProject.projectId, threadId);
+      const pins = owed.pinsSince === undefined
+        ? []
+        : await pinsMadeSince(this.projectStore, this.sessionProject.projectId, threadId, owed.pinsSince);
+      const pinned = pins.map((pin) => (pin.note === undefined ? pin.name : `${pin.name} (${pin.note})`));
       const thread = this.threadsById.get(threadId);
       if (thread === undefined || messaging === undefined || this.closing || this.disposed || this.stoppingAll) return;
       const ended = { ...thread, status: owed.status };
@@ -2317,7 +2325,11 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
           content,
           delivery: 'turn',
           isSystemFallback: true,
-          report: { ...threadReportOf(ended, owed.turn), ...(fullContent === undefined ? {} : { fullContent }) },
+          report: {
+            ...threadReportOf(ended, owed.turn),
+            ...(fullContent === undefined ? {} : { fullContent }),
+            ...(pins.length === 0 ? {} : { pins: pins.map(({ name, path, kind }) => ({ name, path, kind })) }),
+          },
         })
         .catch((error: unknown) => {
           this.log.warn('a thread report did not reach the coordinator', { threadId, error: errorText(error) });

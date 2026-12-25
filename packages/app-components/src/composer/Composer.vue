@@ -93,6 +93,7 @@ import { useAttachmentUpload, usePasteImageAutoMention } from '@moonshot-ai/app-
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { effortSwitchStore, hostsStore, projectsStore, sessionsStore, modelsStore } from '@moonshot-ai/app-client/stores';
 import { threadMentionCandidates } from '@moonshot-ai/app-client/lib';
+import { threadRoleName } from '../projects/threadPresentation';
 import {
   createComposerEditor,
   discardStashedEditorState,
@@ -1110,8 +1111,17 @@ const menuAriaActiveDescendant = computed(() => {
 const threadMentionList = computed(() => {
   const sid = sessionId.value;
   if (!sid || !isProjectSession.value) return [];
-  return threadMentionCandidates(projectsStore().threadsFor(sid), {
+  const projectId = activeSession.value?.projectId;
+  const roles = (projectId === undefined ? undefined : projectsStore().detailById[projectId]?.roles) ?? [];
+  const threads = projectsStore().threadsFor(sid);
+  const byId = new Map(threads.map((thread) => [thread.id, thread]));
+  // The menu shows the role's name, not its id.
+  return threadMentionCandidates(threads, {
     excludeThreadId: isThread.value ? props.targetAgentId : undefined,
+  }).map((candidate) => {
+    const thread = byId.get(candidate.id);
+    const role = thread === undefined ? '' : threadRoleName(thread, roles);
+    return role === '' ? candidate : { ...candidate, role };
   });
 });
 

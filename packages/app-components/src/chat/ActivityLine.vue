@@ -7,11 +7,11 @@ export type ActivityKind =
   | 'started' | 'stopped' | 'compacted' | 'failed' | 'answered' | 'role' | 'file' | 'work' | 'browser' | 'interrupted' | 'worktree' | 'model';
 
 const KIND_ICONS: Record<ActivityKind, string> = {
-  started: 'thread',
-  stopped: 'stop',
+  started: 'tower-start-thread',
+  stopped: 'tower-stop-thread',
   compacted: 'collapse',
   failed: 'alert-triangle',
-  answered: 'message',
+  answered: 'tower-answer-thread',
   role: 'user',
   file: 'file-plus',
   work: 'tool',
@@ -63,7 +63,7 @@ function onLine(): void {
 <template>
   <div class="act" :class="{ 'is-open': open, 'is-marked': highlight }" :data-kind="kind">
     <div class="act-line" :class="{ 'is-still': !expandable && target === undefined }" @click="onLine">
-      <span class="act-ic" aria-hidden="true"><Icon :name="glyph" size="sm" /></span>
+      <span class="act-ic" aria-hidden="true"><slot name="icon"><Icon :name="glyph" size="sm" /></slot></span>
       <span class="act-text">{{ parts.before }}<button
         v-if="name && target !== undefined"
         type="button"
@@ -74,6 +74,7 @@ function onLine(): void {
       <button v-if="expandable" type="button" class="act-toggle" :aria-expanded="open === true" :aria-label="label" @click.stop="emit('toggle')">
         <Icon name="chevron-right" />
       </button>
+      <slot name="end" />
       <span v-if="status" class="act-status" :class="`is-${status}`" role="status" :aria-label="status">
         <Icon v-if="status === 'error'" name="close" size="sm" />
         <StatusDot v-else status="running" />

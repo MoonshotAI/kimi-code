@@ -3152,6 +3152,13 @@ export interface AppProjectMessageReport {
   turnNumber?: number;
   branch?: string;
   fullContent?: string;
+  pins?: AppProjectReportPin[];
+}
+
+export interface AppProjectReportPin {
+  name: string;
+  path: string;
+  kind: 'file' | 'folder';
 }
 
 export interface AppMainFolderUser {

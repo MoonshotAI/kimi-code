@@ -162,6 +162,7 @@ const rows = computed(() => threads.value.map((thread) => {
     opens: context.linked.value && !thread.gone && thread.id !== undefined,
   };
 }));
+const one = computed(() => (many.value ? undefined : rows.value[0]));
 const LIVE: ReadonlySet<AppProjectThreadStatus> = new Set(['working', 'queued', 'waiting_on_you']);
 const live = computed(() => running.value || rows.value.some((row) => row.state !== undefined && LIVE.has(row.state.status)));
 
@@ -219,6 +220,30 @@ function openThread(id: string): void {
       </li>
     </ul>
   </ActivityLine>
+  <ActivityLine
+    v-else-if="line && kind === 'threadcreate'"
+    :kind="line.kind"
+    :title="line.title"
+    :name="first.title"
+    :note="one?.role"
+    :target="target"
+    :open="open"
+    @toggle="toggle"
+    @open="openThread"
+  >
+    <template #icon><PeerIcon class="ptt-tile" :agent="first.id" tile /></template>
+    <template v-if="body" #default><Markdown :text="body" /></template>
+    <template #end>
+      <span v-if="one?.state" class="ptt-start-state" :class="`is-${one.state.status}`">
+        <ThreadMark :status="one.state.status" />
+        <span>{{ one.state.text }}</span>
+      </span>
+      <span v-else-if="running" class="ptt-start-state is-queued">
+        <ThreadMark status="queued" />
+        <span>{{ t('projects.status.queued') }}</span>
+      </span>
+    </template>
+  </ActivityLine>
   <ActivityLine v-else-if="line && body" :kind="line.kind" :title="line.title" :name="first.title" :target="target" :icon="lineIcon" :status="lineStatus" :open="open" @toggle="toggle" @open="openThread">
     <Markdown :text="body" />
   </ActivityLine>
@@ -247,9 +272,14 @@ function openThread(id: string): void {
   width: 100%;
   min-height: 32px;
   padding: 4px 8px 4px 6px;
+  margin: 0;
+  border: 0;
   border-radius: var(--radius-md);
+  background: none;
   color: var(--color-text);
+  font: inherit;
   line-height: 20px;
+  text-align: left;
 }
 button.ptt-start:hover { background: var(--color-hover); }
 .ptt-start-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -257,6 +287,8 @@ button.ptt-start:hover { background: var(--color-hover); }
 .ptt-start-role { flex: 0 10 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); }
 .ptt-start-state { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding-left: var(--space-2); color: var(--color-text-muted); font-size: var(--text-sm); white-space: nowrap; }
 .ptt-start-state:is(.is-failed, .is-interrupted) { color: var(--color-text); }
+/* One started thread: its role tile fills the line's icon column. */
+.act .ptt-tile.is-tile { --peer-tile: 20px; }
 @container (max-width: 340px) {
   .ptt-start-role { display: none; }
 }

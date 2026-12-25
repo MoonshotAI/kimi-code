@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { Icon } from '@moonshot-ai/app-ui';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import ActivityLine from '../ActivityLine.vue';
+import { useHistoryState } from '../historyState';
 import { projectToolResult } from '../projectTools';
 import { parseArgRecord, str } from './toolArgs';
+import ToolDisclosure from './ToolDisclosure.vue';
 
 interface PinLine {
   readonly key: string;
@@ -18,6 +22,7 @@ interface PinLine {
 const props = defineProps<{ tool: ToolCall }>();
 
 const panelApi = inject(panelApiKey, undefined);
+const { t } = useI18n();
 
 function baseName(path: string): string {
   return path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? path;
@@ -44,20 +49,47 @@ const lines = computed<PinLine[]>(() => {
   ];
 });
 
+/** A refused or failed call names what it tried; its reason shows when opened. */
+const failure = computed(() => {
+  if (props.tool.status !== 'error') return undefined;
+  const args = parseArgRecord(props.tool.arg) ?? {};
+  const names = (value: unknown): string => linesOf(value, '', '').map((line) => line.name).join(', ');
+  const pin = names(args.pin);
+  const unpin = names(args.unpin);
+  const text = pin !== '' && unpin === ''
+    ? t('projects.activity.pinFailed', { name: pin })
+    : unpin !== '' && pin === ''
+      ? t('projects.activity.unpinFailed', { name: unpin })
+      : t('projects.activity.pinsFailed');
+  return { text, icon: pin === '' && unpin !== '' ? 'tower-unpin-file' : 'tower-pin-file', reason: (props.tool.resultText ?? props.tool.output?.join('\n') ?? '').trim() };
+});
+const failureOpen = useHistoryState(`tool:${props.tool.id}:open`, false);
+
 function open(line: PinLine): void {
   if (!line.folder) panelApi?.openFile?.({ path: line.path });
 }
 </script>
 
 <template>
-  <ActivityLine
-    v-for="line in lines"
-    :key="line.key"
-    kind="file"
-    :icon="line.icon"
-    :title="line.title"
-    :name="line.name"
-    :target="panelApi && !line.folder ? line.name : undefined"
-    @open="open(line)"
-  />
+  <ToolDisclosure v-if="failure" status="error" :open="failureOpen" :expandable="failure.reason !== ''" @toggle="failureOpen = !failureOpen">
+    <template #leading><Icon :name="failure.icon" size="sm" /></template>
+    <span class="tl-dim">{{ failure.text }}</span>
+    <template #body><p class="pft-reason">{{ failure.reason }}</p></template>
+  </ToolDisclosure>
+  <template v-else>
+    <ActivityLine
+      v-for="line in lines"
+      :key="line.key"
+      kind="file"
+      :icon="line.icon"
+      :title="line.title"
+      :name="line.name"
+      :target="panelApi && !line.folder ? line.name : undefined"
+      @open="open(line)"
+    />
+  </template>
 </template>
+
+<style scoped>
+.pft-reason { margin: 0; color: var(--color-text-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>

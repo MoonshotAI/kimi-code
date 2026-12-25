@@ -184,16 +184,18 @@ export async function listPins(store: IProjectStoreService, projectId: string): 
 }
 
 /** For the thread's report to the coordinator; empty when the pins cannot be read. */
-export async function pinnedNamesOf(
+/** The pins a thread made since `since`, its turn's start: a report names only what that turn pinned. */
+export async function pinsMadeSince(
   store: IProjectStoreService,
   projectId: string | undefined,
   threadId: string,
-): Promise<readonly string[]> {
+  since: number,
+): Promise<readonly ProjectPinEntry[]> {
   if (projectId === undefined) return [];
   try {
     return (await listPins(store, projectId))
-      .filter((pin) => pin.threadId === threadId)
-      .map((pin) => (pin.note === undefined ? pin.name : `${pin.name} (${pin.note})`));
+      .filter((pin) => pin.threadId === threadId && pin.pinnedAt >= since)
+      .toReversed();
   } catch {
     return [];
   }

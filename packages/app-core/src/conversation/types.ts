@@ -106,6 +106,7 @@ export type ConversationOrigin =
         readonly turn_number?: number;
         readonly branch?: string;
         readonly full_content?: string;
+        readonly pins?: readonly { readonly name: string; readonly path: string; readonly kind: 'file' | 'folder' }[];
       };
       readonly recipients?: readonly string[];
     }
