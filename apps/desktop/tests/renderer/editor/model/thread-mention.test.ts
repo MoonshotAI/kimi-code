@@ -5,7 +5,7 @@ import {
   mayContainThreadLink,
   parseMentionLinks,
   serializeMention,
-} from '../../src/model';
+} from '../../../../src/renderer/editor/model';
 
 describe('thread mention codec', () => {
   it('serializes, classifies, decodes, and parses thread mentions', () => {

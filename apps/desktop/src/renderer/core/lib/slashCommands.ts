@@ -33,6 +33,10 @@ export const SLASH_COMMANDS: SlashCommand[] = [
 
 export const THREAD_SLASH_COMMANDS: readonly SlashCommand[] = SLASH_COMMANDS.filter((item) => item.name === '/compact');
 
+const NOT_IN_PROJECT_CHAT: ReadonlySet<string> = new Set(['/plan', '/goal', '/swarm', '/tower', '/btw', '/fork']);
+
+export const PROJECT_CHAT_SLASH_COMMANDS: readonly SlashCommand[] = SLASH_COMMANDS.filter((item) => !NOT_IN_PROJECT_CHAT.has(item.name));
+
 export const MODE_COMMANDS = {
   '/plan': 'plan',
   '/goal': 'goal',

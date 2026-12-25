@@ -79,6 +79,7 @@ export interface LoadedAgentsMd {
   readonly warning: string | undefined;
   readonly paths: readonly string[];
   readonly files: ReadonlyMap<string, string>;
+  readonly personal: { readonly content: string; readonly paths: readonly string[] };
 }
 
 export function splitAgentsMdFiles(
@@ -198,6 +199,10 @@ export async function loadAgentsMdForRoots(
   for (const file of genericFiles) {
     if (await collect(personalFs, file)) break;
   }
+  const personal = {
+    content: renderAgentFiles(discovered),
+    paths: discovered.map((file) => normalize(file.path)),
+  };
 
   for (const workDir of workDirs) {
     const rootWorkDir = normalize(workDir);
@@ -224,7 +229,7 @@ export async function loadAgentsMdForRoots(
   const warning = loadWarnings.length > 0 ? loadWarnings.join('\n') : undefined;
   const paths = discovered.map((file) => normalize(file.path));
   const files = new Map(discovered.map((file) => [normalize(file.path), file.content]));
-  return { content, warning, paths, files };
+  return { content, warning, paths, files, personal };
 }
 
 export interface AgentsMdWatchRoot {

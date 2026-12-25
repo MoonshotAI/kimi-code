@@ -1,5 +1,5 @@
 
-import { parseSlash, matchSlashItem, buildSlashItems, modeCommandFor, SKILL_COMMAND_PREFIX, stripSkillPrefix, skillIdentity, skillRefMatches, defaultSkillPath, type SlashCommand, type SlashModeCommand } from '../../core/lib';
+import { parseSlash, matchSlashItem, buildSlashItems, modeCommandFor, SLASH_COMMANDS, SKILL_COMMAND_PREFIX, stripSkillPrefix, skillIdentity, skillRefMatches, defaultSkillPath, type SlashCommand, type SlashModeCommand } from '../../core/lib';
 import { removeAttachmentLinks, stripAttachmentLinks, type SkillMentionRef } from '../../editor/model';
 import { rewriteInlineLinksForSubmit } from './quoteSelection';
 import type { PromptAttachment } from '../client/types';
@@ -71,6 +71,11 @@ export function isSessionBoundSubmit(decision: SubmitDecision): boolean {
     (decision.kind === 'builtin-command' && decision.leave);
 }
 
+function withheldBuiltin(builtins: readonly SlashCommand[] | undefined, cmd: string | undefined): boolean {
+  if (builtins === undefined || cmd === undefined) return false;
+  return SLASH_COMMANDS.some((item) => item.name === cmd) && !builtins.some((item) => item.name === cmd);
+}
+
 export function decideSubmitKind(input: SubmitKindInput): SubmitKind {
   const { text: trimmed, blocked, assembly, skillMentions, skills, skillsLoaded, working, running, queueLength, goalMode } = input;
 
@@ -79,7 +84,8 @@ export function decideSubmitKind(input: SubmitKindInput): SubmitKind {
   const bareText = removeAttachmentLinks(trimmed);
   const bareModeCommand = bareText.trim();
 
-  const bareMode = input.builtins === undefined ? modeCommandFor(bareModeCommand) : undefined;
+  if (withheldBuiltin(input.builtins, parseSlash(bareModeCommand)?.cmd)) return { kind: 'noop' };
+  const bareMode = modeCommandFor(bareModeCommand);
   if (bareMode !== undefined) return { kind: 'mode', mode: bareMode, bareModeCommand };
   if (trimmed) {
     const extraToken = bareModeCommand.match(/^\/\S+/)?.[0];

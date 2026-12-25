@@ -20,7 +20,7 @@ export interface SlashMenuDeps {
   resolveDesc?: (item: SlashCommand) => string;
   towerEnabled?: () => boolean;
   extraBuiltins?: () => readonly SlashCommand[] | undefined;
-  excludedBuiltins?: () => ReadonlySet<string> | undefined;
+  builtins?: () => readonly SlashCommand[] | undefined;
   inlineSlashEnabled?: () => boolean;
 }
 
@@ -49,7 +49,7 @@ export function resolveSlashMenuToken(text: string, caret: number, runEnd = text
 }
 
 export function useSlashMenu(deps: SlashMenuDeps) {
-  const { text, editorRef, skills, currentDir, emitCommand, historyPush, clearDraft, insertSkillMention, replaceText, resolveDesc, towerEnabled, extraBuiltins, excludedBuiltins, inlineSlashEnabled } = deps;
+  const { text, editorRef, skills, currentDir, emitCommand, historyPush, clearDraft, insertSkillMention, replaceText, resolveDesc, towerEnabled, extraBuiltins, builtins, inlineSlashEnabled } = deps;
 
   const open = ref(false);
   const items = ref<SlashCommand[]>([]);
@@ -155,10 +155,7 @@ export function useSlashMenu(deps: SlashMenuDeps) {
     dismissedStart = null;
     query.value = token.query;
     const menuSkills = token.query === '' ? sortSkillsForMenu(skills(), (skill) => skill, currentDir?.()) : skills();
-    const excluded = excludedBuiltins?.();
-    const all = buildSlashItems(menuSkills, { towerEnabled: towerEnabled?.() === true, extraBuiltins: extraBuiltins?.() }).filter(
-      (item) => item.isSkill === true || !excluded?.has(item.name),
-    );
+    const all = buildSlashItems(menuSkills, { towerEnabled: towerEnabled?.() === true, extraBuiltins: extraBuiltins?.(), builtins: builtins?.() });
     const candidates = token.inline ? all.filter((item) => item.isSkill === true) : all;
     const lowerQuery = token.query.toLowerCase();
     if (
