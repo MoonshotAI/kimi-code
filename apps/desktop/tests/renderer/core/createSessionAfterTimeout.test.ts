@@ -103,6 +103,37 @@ describe('creating a session whose answer does not arrive in time', () => {
     expect((error as { method: string }).method).toBe('POST');
   });
 
+  it('gives up 30 seconds after the create request timed out, even when a lookup never answers', async () => {
+    send.mockImplementation((_url, init) => {
+      if (init?.method === 'POST') return timedOut();
+      return new Promise<Response>((_resolve, reject) => {
+        init!.signal!.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')));
+      });
+    });
+    const api = createApi();
+    let settled = false;
+
+    const created = api.createSession({ cwd: '/repo' }).catch((error: unknown) => error).finally(() => { settled = true; });
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(settled, 'it is still looking after 29 seconds').toBe(false);
+    await vi.advanceTimersByTimeAsync(1_500);
+
+    expect(settled, 'it has given up by 30.5 seconds').toBe(true);
+    expect(isDaemonTimeoutError(await created)).toBe(true);
+  });
+
+  it('looks only in the project the session was created in, and everywhere when the session gets its own worktree', async () => {
+    send.mockImplementation((_url, init) => (init?.method === 'POST' ? timedOut() : Promise.resolve(page([wireSession('made-late', { client_create_id: sentMark() })]))));
+    const api = createApi();
+
+    await api.createSession({ cwd: '/repo', workspaceId: 'wd_one' });
+    expect(new URL(requests('GET').at(-1)!).searchParams.get('workspace_id')).toBe('wd_one');
+
+    send.mockClear();
+    await api.createSession({ cwd: '/repo', workspaceId: 'wd_one', worktree: { sourceBranch: 'main', includeLocalChanges: false, useRemote: false } });
+    expect(new URL(requests('GET').at(-1)!).searchParams.has('workspace_id')).toBe(false);
+  });
+
   it('does not look for a session after an error that is not a timeout', async () => {
     send.mockImplementation(() => Promise.reject(new TypeError('Failed to fetch')));
     const api = createApi();

@@ -1,9 +1,10 @@
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { IOAuthService, IProviderDiscoveryService, ISessionManager } from '@moonshot-ai/agent-core-v2';
 import { startServer, type RunningServer } from '@moonshot-ai/kap-server';
-import { fakeMcpServer, runGit, slashPathOf, startHttpFixture } from '@moonshot-ai/testkit/fixtures';
+import { fakeMcpServer, nodeShellCommand, runGit, slashPathOf, startHttpFixture } from '@moonshot-ai/testkit/fixtures';
 import { startKap, type KapHarness } from '@moonshot-ai/testkit/kap';
 import { askUserQuestion, bash, call, createFakeModel, createGoal, held, say, todoList, updateGoal, write, type FakeModel } from '@moonshot-ai/testkit/model';
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -221,6 +222,79 @@ describe('a session', () => {
     late.mockRestore();
     const made = (await api.listSessions({ pageSize: 100, localOnly: true })).items.filter((item) => item.cwd === session.cwd);
     expect(made.map((item) => item.id), 'the folder has the one session the client was given').toEqual([session.id]);
+  });
+
+  it('is found in its own project when 20 newer sessions of another project came after it', async () => {
+    const mine = await api.addWorkspace({ root: await projectFolder('slow-start-mine'), name: 'Mine' });
+    const busy = await projectFolder('slow-start-busy');
+    const send = globalThis.fetch;
+    let first = true;
+    const late = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (!first || init?.method !== 'POST' || typeof input !== 'string' || !input.endsWith('/sessions')) return send(input, init);
+      first = false;
+      await send(input, init);
+      for (let made = 0; made < 20; made += 1) await kap.createSession({ cwd: busy });
+      throw new DOMException('The operation timed out.', 'TimeoutError');
+    });
+    onTestFinished(() => late.mockRestore());
+
+    const session = await api.createSession({ cwd: mine.root, workspaceId: mine.id });
+
+    late.mockRestore();
+    const made = (await api.listSessions({ pageSize: 100, localOnly: true, workspaceId: mine.id })).items;
+    expect(made.map((item) => item.id), 'the project has the one session the client was given').toEqual([session.id]);
+  });
+
+  it('is handed to the client while the server is still starting it, and the first message goes to the model once', async () => {
+    const gate = await projectFolder('slow-start-gate');
+    const waitForGo = nodeShellCommand(`
+      const fs = require('node:fs');
+      fs.writeFileSync(${JSON.stringify(join(gate, 'reached'))}, '');
+      const wait = () => {
+        if (fs.existsSync(${JSON.stringify(join(gate, 'go'))})) process.stdout.write(JSON.stringify({ hookSpecificOutput: { additionalContext: 'The deploy freeze ends today.' } }));
+        else setTimeout(wait, 5);
+      };
+      wait();`);
+    const slowModel = createFakeModel();
+    const slowKap = await startKap({
+      startServer,
+      model: slowModel,
+      config: { defaultPermissionMode: 'yolo', hooks: [{ event: 'SessionStart', matcher: '', command: waitForGo }] },
+    });
+    const slowApi = new DaemonKimiWebApi({
+      origin: slowKap.origin,
+      identity: { clientId: 'desktop_slow_start', clientName: 'test', clientVersion: '0.0.0', clientUiMode: 'desktop' },
+      credentialStore: { getToken: () => slowKap.token },
+    });
+    const send = globalThis.fetch;
+    let answered: Promise<unknown> | undefined;
+    const late = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (answered !== undefined || init?.method !== 'POST' || typeof input !== 'string' || !input.endsWith('/sessions')) return send(input, init);
+      answered = send(input, init).catch(() => undefined);
+      await until(() => expect(existsSync(join(gate, 'reached'))).toBe(true));
+      throw new DOMException('The operation timed out.', 'TimeoutError');
+    });
+    onTestFinished(async () => {
+      late.mockRestore();
+      await writeFile(join(gate, 'go'), '');
+      await answered;
+      slowApi.dispose();
+      await slowKap.close();
+      await slowModel.close();
+    });
+    slowModel.script(say('Hello.'));
+
+    const session = await slowApi.createSession({ cwd: await projectFolder('slow-start-held') });
+    await slowKap.prompt(session.id, 'Work on the api.');
+    expect(existsSync(join(gate, 'go')), 'the server is still starting the session').toBe(false);
+    expect(slowModel.requests('main'), 'the model is not asked before the session has started').toHaveLength(0);
+
+    await writeFile(join(gate, 'go'), '');
+    await slowKap.waitIdle(session.id);
+    expect(slowModel.requests('main')).toHaveLength(1);
+    expect(slowModel.requests('main')[0]!.texts('user').join('\n')).toContain('The deploy freeze ends today.');
+    expect(slowModel.requests('main')[0]!.texts('user').join('\n')).toContain('Work on the api.');
+    expect((await slowApi.listSessions({ pageSize: 100, localOnly: true })).items.map((item) => item.id)).toEqual([session.id]);
   });
 
   it('is forked, undone, archived and restored', async () => {

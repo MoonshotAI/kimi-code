@@ -699,18 +699,25 @@ export class DaemonKimiWebApi implements KimiWebApi {
       return toAppSession(await this.http.post<WireSession>('/sessions', body));
     } catch (error) {
       if (!isDaemonTimeoutError(error)) throw error;
-      const made = await this.findCreatedSession(createId);
+      const made = await this.findCreatedSession(createId, input.worktree === undefined ? input.workspaceId : undefined);
       if (made === undefined) throw error;
       return toAppSession(made);
     }
   }
 
-  private async findCreatedSession(createId: string): Promise<WireSession | undefined> {
+  private async findCreatedSession(createId: string, workspaceId: string | undefined): Promise<WireSession | undefined> {
     const giveUpAt = Date.now() + CREATED_SESSION_LOOKUP_MS;
     for (;;) {
+      const outOfTime = new AbortController();
+      const timer = setTimeout(() => outOfTime.abort(), giveUpAt - Date.now());
       const newest = await this.http
-        .get<WireSessionsPage>('/sessions', { sort: 'created_at_desc', page_size: CREATED_SESSION_LOOKUP_PAGE })
-        .catch(() => undefined);
+        .get<WireSessionsPage>(
+          '/sessions',
+          { sort: 'created_at_desc', page_size: CREATED_SESSION_LOOKUP_PAGE, workspace_id: workspaceId },
+          { signal: outOfTime.signal },
+        )
+        .catch(() => undefined)
+        .finally(() => clearTimeout(timer));
       const made = newest?.items.find((item) => item.metadata?.[CREATE_ID_KEY] === createId);
       if (made !== undefined) return made;
       if (Date.now() + CREATED_SESSION_LOOKUP_PAUSE_MS > giveUpAt) return undefined;
