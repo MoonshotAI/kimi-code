@@ -11,7 +11,7 @@ import {
   ISessionManager,
   ISessionMediaStore,
 } from '@moonshot-ai/agent-core-v2';
-import { agent, askUserQuestion, bash, say, thinkSigned } from '@moonshot-ai/testkit/model';
+import { agent, askUserQuestion, bash, batch, say, thinkSigned } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, useNetworkGuard, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, onTestFinished, test as base, vi } from 'vitest';
 
@@ -230,6 +230,34 @@ test('finishes the card of a call that a turn of the agent still runs when the s
   await writeFile(release, '');
 
   await vi.waitFor(() => { expect(reloaded()).toEqual(['completed', 'completed']); }, T);
+  await vi.waitFor(() => { expect(model.requests()).toHaveLength(4); }, T);
+});
+
+test('keeps the cards of finished calls finished when the session is loaded while another call of the same step still runs', T, async ({ openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor(YOLO);
+  const session = await openSession();
+  const [prepared, release] = [join(testHome.workspace, 'prepared'), join(testHome.workspace, 'release')];
+  const waitFor = (path: string) => `until [ -e '${path}' ]; do sleep 0.05; done`;
+  model.script(
+    bash({ command: waitFor(prepared), run_in_background: true, description: 'Prepare' }),
+    say('Started.'),
+    batch(bash('echo quick'), bash('exit 3'), bash(waitFor(release))),
+    say('All done.'),
+  );
+  await session.prompt('Prepare.');
+  await writeFile(prepared, '');
+  const whileRunning = ['completed', 'completed', 'failed', 'in_progress'];
+  await vi.waitFor(() => { expect([...lastStatuses(session.updates()).values()]).toEqual(whileRunning); }, T);
+
+  for (let load = 0; load < 2; load++) {
+    const before = session.updates().length;
+    await client.send('session/load', { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
+    expect([...lastStatuses(session.updates().slice(before)).values()]).toEqual(whileRunning);
+  }
+  const loaded = session.updates().length;
+  await writeFile(release, '');
+
+  await vi.waitFor(() => { expect([...lastStatuses(session.updates().slice(loaded)).values()]).toEqual(['completed']); }, T);
   await vi.waitFor(() => { expect(model.requests()).toHaveLength(4); }, T);
 });
 
