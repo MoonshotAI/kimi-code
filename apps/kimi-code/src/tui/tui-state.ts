@@ -80,6 +80,7 @@ export class TuiLayoutShell {
   private completionMenu: CompletionMenu | undefined;
   private imagePreview: ImagePreview | undefined;
   private stopMessageJumps: (() => void) | undefined;
+  private stopFollowingScroll: (() => void) | undefined;
 
   constructor(footer: FooterComponent, dockSlots: readonly DockSlotContainer[] = []) {
     this.footerWrap = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'none');
@@ -96,6 +97,8 @@ export class TuiLayoutShell {
     this.imagePreview = undefined;
     this.stopMessageJumps?.();
     this.stopMessageJumps = undefined;
+    this.stopFollowingScroll?.();
+    this.stopFollowingScroll = undefined;
 
     const slotted = this.swapEditor(state, editorSlotComponent(state));
     const fullscreen = isViewportTUI(state.ui);
@@ -151,12 +154,15 @@ export class TuiLayoutShell {
         this.completionMenu = new CompletionMenu(ui, state.editor, state.editor[DOM_ELEMENT]());
         this.imagePreview = new ImagePreview(ui, state.editor, state.imageStore);
       }
-      if (ui instanceof TuiDomScreen) this.stopMessageJumps = fullscreenView.listenForMessageJumps(ui);
+      if (ui instanceof TuiDomScreen) {
+        this.stopMessageJumps = fullscreenView.listenForMessageJumps(ui);
+        this.stopFollowingScroll = fullscreenView.followScroll(ui);
+      }
       this.disposeLayoutEffect = ui.addLayoutEffect(() => {
         if (ui.getLayoutRoot() !== root) return;
         if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
         state.transcriptContainer.syncAfterLayout();
-        const stickyChanged = fullscreenView.updateStickyMessage();
+        const stickyChanged = !(ui instanceof TuiDomScreen) && fullscreenView.updateStickyMessage();
         const dockOverflowChanged = consumeDockOverflowChange(state, this.footerWrap);
         if (stickyChanged || dockOverflowChanged) ui.requestRender();
       });

@@ -40,7 +40,9 @@ export function segmentsFor(model: ModelThinkingInfo | undefined): readonly stri
   const efforts = effortsOf(model);
   const availability = modelThinkingAvailability(model);
   if (efforts.length > 0) {
-    return availability === 'always-on' ? [...efforts] : ['off', ...efforts];
+    const nonOff = efforts.filter((effort) => effort !== 'off');
+    if (nonOff.length === 0) return ['off'];
+    return availability === 'always-on' ? [...nonOff] : ['off', ...nonOff];
   }
   if (availability === 'always-on') return ['on'];
   if (availability === 'unsupported') return ['off'];

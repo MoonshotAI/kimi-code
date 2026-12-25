@@ -1,5 +1,6 @@
 import {
   isBusinessMembershipRevokedCode,
+  KIMI_CODE_PROVIDER_NAME,
   parseKimiCodeCustomHeaders,
 } from '@moonshot-ai/kimi-code-account';
 import {
@@ -14,7 +15,7 @@ import {
   IInstantiationService,
   type ServiceIdentifier,
 } from '#/_base/di/instantiation';
-import { Error2 } from '#/_base/errors/errors';
+import { Error2, ErrorCodes } from '#/errors';
 import type { Event, IWaitUntil } from '#/_base/event';
 
 import {
@@ -33,18 +34,24 @@ import {
   modelKey,
   type LlmCredentialProvider,
   type LlmEndpoint,
+  type LlmModelSpec,
+  type LlmRequest,
   type ModelCapability,
 } from '@moonshot-ai/core/llm/request';
 import { createBedrockTokenProvider } from '@moonshot-ai/core/llm/builtin/provider/bedrock/credentials';
 import {
   contentsOf,
   createRequester as createCoreRequester,
+  requesterContents,
   type InitializedLlmRequester,
   type InitializedLlmRequestPart,
+  type LlmRequester,
+  type LlmRequestPart,
 } from '@moonshot-ai/core/llm/requester';
 import { createLlmHeadersTimeoutFetch } from '@moonshot-ai/core/llm/transport/headers-timeout';
 import {
   createLlmRequesterExecution,
+  runLlmRequest,
   type LlmRequesterExecution,
 } from '@moonshot-ai/core/llm/policy/policy';
 import { CONFIG_INVALID_ERROR_CODE } from '#/features/providerCatalog/catalog/errors';
@@ -62,6 +69,8 @@ import type {
   ProviderRegistryConfig,
   ProvidersChangedEvent,
   ProvidersSection,
+  RuntimeProviderModelConfig,
+  RuntimeProviderRegistration,
 } from './provider/provider';
 import {
   coreProviderRequesters,
@@ -146,6 +155,16 @@ export interface IProviderCatalogService {
   getProviderRegistry(id: string | undefined): ProviderRegistryConfig | undefined;
   loadProviderRegistries(registries: ProviderRegistriesSection): void;
 
+  registerRuntimeProvider(registration: RuntimeProviderRegistration): readonly string[];
+  unregisterRuntimeProvider(providerId: string, ownerPluginId?: string): boolean;
+  unregisterPluginRuntimeProviders(ownerPluginId: string): readonly string[];
+  getRuntimeProvider(providerId: string): RuntimeProviderRegistration | undefined;
+  listRuntimeProviders(): readonly RuntimeProviderRegistration[];
+  isRuntimeModel(modelId: string): boolean;
+  isKnownDynamicProvider(providerId: string): boolean;
+  recordKnownDynamicProvider(providerId: string): void;
+  resolveWireModelName(model: Model, effort: string | undefined): string;
+
   get(id: string): Model;
   findByName(name: string): readonly string[];
   listModels(): Promise<readonly ModelCatalogItem[]>;
@@ -228,6 +247,15 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
   private readonly cache = new Map<string, Model>();
   private readonly detectedReasoningKeys = new Map<string, string>();
   private readonly presets: ProviderRequesterPresets = coreProviderRequesters;
+  private readonly runtimeProviders = new Map<string, RuntimeProviderRegistration>();
+  private readonly knownDynamicProviders = new Set<string>();
+  private readonly runtimeModelsByAlias = new Map<
+    string,
+    {
+      readonly provider: RuntimeProviderRegistration;
+      readonly model: RuntimeProviderModelConfig;
+    }
+  >();
 
   constructor(
     @IInstantiationService private readonly instantiation?: IInstantiationService,
@@ -338,6 +366,113 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
     this.invalidate(affected);
   }
 
+  registerRuntimeProvider(registration: RuntimeProviderRegistration): readonly string[] {
+    const id = registration.id.trim();
+    if (
+      id === 'kimi' ||
+      id === KIMI_CODE_PROVIDER_NAME ||
+      this.providerStore.get(id) !== undefined
+    ) {
+      throw new Error2(
+        ErrorCodes.VALIDATION_FAILED,
+        `Provider "${id}" conflicts with a built-in or configured static provider and cannot be overridden`,
+        { details: { providerId: id } },
+      );
+    }
+    const existing = this.runtimeProviders.get(id);
+    if (existing !== undefined && existing.ownerPluginId !== registration.ownerPluginId) {
+      throw new Error2(
+        ErrorCodes.VALIDATION_FAILED,
+        `Provider "${id}" is already registered by another plugin`,
+        { details: { providerId: id, ownerPluginId: existing.ownerPluginId } },
+      );
+    }
+    const modelIds: string[] = [];
+    for (const model of registration.models) {
+      const alias = `${id}/${model.id}`;
+      if (this.modelStore.get(alias) !== undefined) {
+        throw new Error2(
+          ErrorCodes.VALIDATION_FAILED,
+          `Model "${alias}" conflicts with a static model configured in config.toml`,
+          { details: { providerId: id, modelId: alias } },
+        );
+      }
+      modelIds.push(alias);
+    }
+    const normalized: RuntimeProviderRegistration = {
+      id,
+      name: registration.name,
+      ownerPluginId: registration.ownerPluginId,
+      transport: structuredClone(registration.transport),
+      models: registration.models.map((item) => structuredClone(item)),
+    };
+    this.runtimeProviders.set(id, normalized);
+    this.knownDynamicProviders.add(id);
+    this.invalidate([id]);
+    this.resync();
+    return modelIds;
+  }
+
+  unregisterRuntimeProvider(providerId: string, ownerPluginId?: string): boolean {
+    const id = providerId.trim();
+    const existing = this.runtimeProviders.get(id);
+    if (existing === undefined) return false;
+    if (ownerPluginId !== undefined && existing.ownerPluginId !== ownerPluginId) {
+      throw new Error2(
+        ErrorCodes.VALIDATION_FAILED,
+        `Provider "${id}" is owned by another plugin and cannot be unregistered`,
+        { details: { providerId: id } },
+      );
+    }
+    this.runtimeProviders.delete(id);
+    this.invalidate([id]);
+    this.resync();
+    return true;
+  }
+
+  unregisterPluginRuntimeProviders(ownerPluginId: string): readonly string[] {
+    const removed: string[] = [];
+    for (const [id, entry] of this.runtimeProviders) {
+      if (entry.ownerPluginId === ownerPluginId) {
+        this.runtimeProviders.delete(id);
+        removed.push(id);
+      }
+    }
+    if (removed.length > 0) {
+      this.invalidate(removed);
+      this.resync();
+    }
+    return removed;
+  }
+
+  getRuntimeProvider(providerId: string): RuntimeProviderRegistration | undefined {
+    return this.runtimeProviders.get(providerId);
+  }
+
+  listRuntimeProviders(): readonly RuntimeProviderRegistration[] {
+    return [...this.runtimeProviders.values()];
+  }
+
+  isRuntimeModel(modelId: string): boolean {
+    this.sync();
+    return this.runtimeModelsByAlias.has(modelId);
+  }
+
+  isKnownDynamicProvider(providerId: string): boolean {
+    const clean = providerId.trim();
+    if (!clean) return false;
+    return this.runtimeProviders.has(clean) || this.knownDynamicProviders.has(clean);
+  }
+
+  recordKnownDynamicProvider(providerId: string): void {
+    const clean = providerId.trim();
+    if (clean) this.knownDynamicProviders.add(clean);
+  }
+
+  resolveWireModelName(model: Model, effort: string | undefined): string {
+    return resolveModelWireNameForEffort(model, effort);
+  }
+
   notifyConfigChanged(): void {
     this.resync();
   }
@@ -407,9 +542,30 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
       }
       entry.models.push(toCatalogModelDefinition(alias, record, bucket));
     }
+
+    this.runtimeModelsByAlias.clear();
+    const activeRuntimeProviderIds: string[] = [];
+    for (const [providerId, runtime] of this.runtimeProviders) {
+      if (Object.hasOwn(providers, providerId)) continue;
+      activeRuntimeProviderIds.push(providerId);
+      const entry = {
+        info: toRuntimeCatalogProviderInfo(runtime),
+        models: [] as CatalogModelDefinition[],
+      };
+      desired.set(providerId, entry);
+      for (const runtimeModel of runtime.models) {
+        const alias = `${providerId}/${runtimeModel.id}`;
+        if (Object.hasOwn(models, alias)) continue;
+        this.runtimeModelsByAlias.set(alias, { provider: runtime, model: runtimeModel });
+        const record = toRuntimeModelRecord(runtime, runtimeModel);
+        routing.set(alias, providerId);
+        entry.models.push(toCatalogModelDefinition(alias, record, providerId));
+      }
+    }
+
     this.routing = routing;
     this.aliasOrder = [...routing.keys()];
-    this.providerOrder = Object.keys(providers);
+    this.providerOrder = [...Object.keys(providers), ...activeRuntimeProviderIds];
 
     for (const [providerId, bucket] of desired) {
       const next: DesiredBucket = { info: bucket.info, models: bucket.models };
@@ -556,6 +712,17 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
     providerId: string,
     provider: CatalogProviderInfo,
   ): Promise<ProviderCredentialState> {
+    const runtime = this.runtimeProviders.get(providerId);
+    if (runtime !== undefined) {
+      const hasApiKey =
+        runtime.transport.kind === 'http' && nonEmpty(runtime.transport.apiKey) !== undefined;
+      return {
+        hasApiKey,
+        hasOAuthToken: false,
+        supportsAmbientCredential: true,
+        hasCredentialConflict: false,
+      };
+    }
     const declared = declaredProviderCredential(
       provider,
       providerId,
@@ -584,6 +751,10 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
   }
 
   private buildModel(id: string): Model {
+    const runtimeEntry = this.runtimeModelsByAlias.get(id);
+    if (runtimeEntry !== undefined) {
+      return this.buildRuntimeModel(id, runtimeEntry.provider, runtimeEntry.model);
+    }
     const definition = this.lookup(id);
     if (definition === undefined) {
       throw new Error2(
@@ -678,6 +849,113 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
       providerType,
       providerName,
       providerOptions,
+    };
+  }
+
+  private buildRuntimeModel(
+    id: string,
+    runtimeProvider: RuntimeProviderRegistration,
+    runtimeModel: RuntimeProviderModelConfig,
+  ): Model {
+    const record = toRuntimeModelRecord(runtimeProvider, runtimeModel);
+    const wireName = nonEmpty(runtimeModel.wireModel) ?? runtimeModel.id;
+    const maxContextSize = runtimeModel.maxContextSize ?? DEFAULT_RUNTIME_MODEL_MAX_CONTEXT_SIZE;
+    const declared = new Set((record.capabilities ?? []).map((c) => c.trim().toLowerCase()));
+
+    if (
+      runtimeProvider.transport.kind === 'acp' ||
+      runtimeProvider.transport.kind === 'backend'
+    ) {
+      const capabilities = resolveModelCapabilities(record.capabilities, {
+        image_in: declared.has('image_in'),
+        video_in: declared.has('video_in'),
+        audio_in: false,
+        thinking: declared.has('thinking') || declared.has('always_thinking'),
+        tool_use: true,
+        dynamically_loaded_tools: false,
+      });
+      return {
+        id,
+        aliases: [],
+        protocol: 'openai',
+        spec: {
+          provider: runtimeProvider.transport.kind,
+          name: wireName,
+          capability: capabilities,
+          thinking: {
+            supportEfforts: record.supportEfforts,
+            defaultEffort: record.defaultEffort,
+            alwaysThinking: declared.has('always_thinking'),
+          },
+          maxContextSize,
+        },
+        endpoint: {
+          headers: {},
+          credentials: createStaticCredentialProvider(undefined),
+        },
+        displayName: runtimeModel.name ?? runtimeModel.id,
+        providerType: runtimeProvider.transport.kind,
+        providerName: runtimeProvider.id,
+        rawModelId: runtimeModel.id,
+        ...(runtimeModel.effortWireModels !== undefined
+          ? { effortWireModels: { ...runtimeModel.effortWireModels } }
+          : {}),
+        ...(runtimeProvider.transport.kind === 'acp'
+          ? { acpTransport: runtimeProvider.transport }
+          : { backendTransport: runtimeProvider.transport }),
+        ownerPluginId: runtimeProvider.ownerPluginId,
+      };
+    }
+
+    const transport = runtimeProvider.transport;
+    const protocol = transport.protocol;
+    const providerInfo = toRuntimeCatalogProviderInfo(runtimeProvider);
+    const resolvedBaseUrl =
+      protocol === 'anthropic' ? stripTrailingV1(transport.baseUrl) : transport.baseUrl;
+    const detectedCapability = this.resolveCapability(protocol, wireName, protocol);
+    const capabilities = resolveModelCapabilities(record.capabilities, detectedCapability);
+    const providerOptions = buildProtocolProviderOptions(
+      record,
+      protocol,
+      providerInfo,
+      resolvedBaseUrl,
+    );
+
+    return {
+      id,
+      aliases: [],
+      protocol,
+      spec: {
+        provider: protocol,
+        name: wireName,
+        capability: capabilities,
+        thinking: {
+          supportEfforts: record.supportEfforts,
+          defaultEffort: record.defaultEffort,
+          offEffort: providerOptions?.offEffort,
+          alwaysThinking: declared.has('always_thinking'),
+          adaptiveThinking: providerOptions?.adaptiveThinking,
+        },
+        maxContextSize,
+      },
+      endpoint: {
+        baseUrl: resolvedBaseUrl,
+        headers: resolveOutboundHeaders(
+          undefined,
+          transport.headers,
+          this.hostRequestHeaders,
+        ),
+        credentials: createStaticCredentialProvider(nonEmpty(transport.apiKey)),
+      },
+      displayName: runtimeModel.name ?? runtimeModel.id,
+      providerType: protocol,
+      providerName: runtimeProvider.id,
+      ...(providerOptions !== undefined ? { providerOptions } : {}),
+      rawModelId: runtimeModel.id,
+      ...(runtimeModel.effortWireModels !== undefined
+        ? { effortWireModels: { ...runtimeModel.effortWireModels } }
+        : {}),
+      ownerPluginId: runtimeProvider.ownerPluginId,
     };
   }
 
@@ -837,13 +1115,23 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
         };
       }
     }
+    const runtimeHttpProvider =
+      model.ownerPluginId !== undefined ? this.runtimeProviders.get(model.providerName) : undefined;
+    const lazyTimeoutFetch: EndpointFetchFn = (input, init) =>
+      createLlmHeadersTimeoutFetch()(input, init);
+    const endpointFetch: LlmEndpoint['fetch'] =
+      protocolBase.usesEndpointFetch === false
+        ? undefined
+        : runtimeHttpProvider?.transport.kind === 'http'
+          ? createGuardedPluginHttpFetch(lazyTimeoutFetch, () => {
+              const latest = this.runtimeProviders.get(model.providerName);
+              return latest?.transport.kind === 'http' ? (latest.transport.allowedOrigins ?? []) : [];
+            })
+          : lazyTimeoutFetch;
     const endpoint: LlmEndpoint = {
       ...base.endpoint,
       ...model.endpoint,
-      fetch:
-        protocolBase.usesEndpointFetch === false
-          ? undefined
-          : (input, init) => createLlmHeadersTimeoutFetch()(input, init),
+      fetch: endpointFetch,
     };
     const initialized = createCoreRequester(execution).with(route.requester).with({
       protocol: {
@@ -871,7 +1159,16 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
     const resolved = initialized.with(part ?? {});
     const spec = contentsOf(resolved).model?.spec;
     if (spec === undefined) throw new TypeError('requester model is not initialized');
-    return resolved.with({ model: { spec: { ...spec, provider: route.providerId } } });
+    const finalized = resolved.with({ model: { spec: { ...spec, provider: route.providerId } } });
+    if (
+      model.effortWireModels !== undefined ||
+      (model.ownerPluginId !== undefined &&
+        model.spec.thinking?.supportEfforts !== undefined &&
+        model.spec.thinking.offEffort === undefined)
+    ) {
+      return applyRuntimeEffortModelToRequester(finalized, model, route.providerId, execution);
+    }
+    return finalized;
   }
 }
 
@@ -1012,5 +1309,283 @@ function hasConfiguredApiKey(provider: CatalogProviderInfo): boolean {
   if (apiKeyEnv !== undefined) return nonEmpty(process.env[apiKeyEnv]) !== undefined;
   if (provider.type === undefined) return false;
   return resolveProviderEndpoint(provider.type, provider.env ?? {}).apiKey !== undefined;
+}
+
+const DEFAULT_RUNTIME_MODEL_MAX_CONTEXT_SIZE = 200_000;
+
+export function resolveModelWireNameForEffort(
+  model: Pick<Model, 'spec' | 'rawModelId' | 'effortWireModels'>,
+  effort: string | undefined,
+): string {
+  const normalized = effort?.trim().toLowerCase();
+  if (normalized !== undefined && normalized.length > 0) {
+    const mapped = model.effortWireModels?.[normalized];
+    if (mapped !== undefined && mapped.trim().length > 0) {
+      return mapped.trim();
+    }
+  }
+  return nonEmpty(model.spec.name) ?? nonEmpty(model.rawModelId) ?? '';
+}
+
+function hasExplicitEffortWireModel(
+  model: Pick<Model, 'effortWireModels'>,
+  effort: string | undefined,
+): boolean {
+  const normalized = effort?.trim().toLowerCase();
+  if (normalized === undefined || normalized.length === 0) return false;
+  const mapped = model.effortWireModels?.[normalized];
+  return mapped !== undefined && mapped.trim().length > 0;
+}
+
+function toRuntimeCatalogProviderInfo(runtime: RuntimeProviderRegistration): CatalogProviderInfo {
+  if (runtime.transport.kind === 'http') {
+    return {
+      displayName: runtime.name,
+      type: runtime.transport.protocol,
+      baseUrl: runtime.transport.baseUrl,
+      ...(runtime.transport.apiKey !== undefined ? { apiKey: runtime.transport.apiKey } : {}),
+      ...(runtime.transport.headers !== undefined
+        ? { customHeaders: { ...runtime.transport.headers } }
+        : {}),
+    };
+  }
+  return {
+    displayName: runtime.name,
+    type: runtime.transport.kind,
+  };
+}
+
+const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
+
+function isRuntimeRedirectUrlAllowed(
+  targetUrl: string,
+  allowedOrigins: readonly string[],
+): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.username !== '' || parsed.password !== '') return false;
+  const isHttps = parsed.protocol === 'https:';
+  const isLocalHttp =
+    parsed.protocol === 'http:' &&
+    (parsed.hostname === 'localhost' ||
+      parsed.hostname === '127.0.0.1' ||
+      parsed.hostname === '[::1]');
+  if (!isHttps && !isLocalHttp) return false;
+
+  for (const rawPattern of allowedOrigins) {
+    const pattern = rawPattern.trim().toLowerCase();
+    const wildcardMatch = /^https:\/\/\*\.([a-z0-9.-]+)(?::([1-9][0-9]{0,4}))?$/.exec(pattern);
+    if (wildcardMatch !== null) {
+      if (!isHttps) continue;
+      const domain = wildcardMatch[1]!;
+      const expectedPort = wildcardMatch[2] ?? '';
+      if (parsed.port !== expectedPort) continue;
+      const host = parsed.hostname.toLowerCase();
+      if (host !== domain && host.endsWith(`.${domain}`)) return true;
+      continue;
+    }
+    try {
+      if (parsed.origin.toLowerCase() === new URL(pattern).origin.toLowerCase()) return true;
+    } catch {}
+  }
+  return false;
+}
+
+type EndpointFetchFn = NonNullable<LlmEndpoint['fetch']>;
+type FetchInputArg = Parameters<EndpointFetchFn>[0];
+type FetchInitArg = Parameters<EndpointFetchFn>[1];
+
+function createGuardedPluginHttpFetch(
+  baseFetch: EndpointFetchFn,
+  getAllowedOrigins: () => readonly string[],
+): EndpointFetchFn {
+  return async (input: FetchInputArg, init?: FetchInitArg) => {
+    const isReqObj = typeof Request !== 'undefined' && input instanceof Request;
+    let currentUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    let method = (init?.method ?? (isReqObj ? input.method : 'GET')).toUpperCase();
+    const headers = new Headers(isReqObj ? input.headers : undefined);
+    if (init?.headers !== undefined) {
+      new Headers(init.headers).forEach((val, key) => headers.set(key, val));
+    }
+    let body: NonNullable<FetchInitArg>['body'] =
+      init?.body !== undefined ? init.body : isReqObj ? input.body : undefined;
+
+    for (let hop = 0; hop <= 10; hop += 1) {
+      if (!isRuntimeRedirectUrlAllowed(currentUrl, getAllowedOrigins())) {
+        throw new Error2(
+          ErrorCodes.VALIDATION_FAILED,
+          `HOST_NOT_ALLOWED: HTTP provider target "${currentUrl}" is not in approved permissions.network`,
+          { details: { code: 'HOST_NOT_ALLOWED', url: currentUrl } },
+        );
+      }
+      const reqInit: RequestInit = {
+        ...init,
+        method,
+        headers,
+        redirect: 'manual',
+        ...(body !== undefined ? { body } : {}),
+      };
+      if (body !== undefined && body !== null && typeof body === 'object' && 'getReader' in body) {
+        (reqInit as RequestInit & { duplex?: string }).duplex = 'half';
+      }
+      const res = await baseFetch(currentUrl, reqInit);
+      if (!REDIRECT_STATUS_CODES.has(res.status)) return res;
+      const location = res.headers.get('location')?.trim();
+      if (!location) return res;
+      await res.body?.cancel().catch(() => undefined);
+      if (hop === 10) {
+        throw new Error2(ErrorCodes.VALIDATION_FAILED, 'Too many HTTP redirects from plugin provider');
+      }
+      let nextUrl: string;
+      try {
+        nextUrl = new URL(location, currentUrl).toString();
+      } catch {
+        throw new Error2(
+          ErrorCodes.VALIDATION_FAILED,
+          `HOST_NOT_ALLOWED: Invalid redirect location "${location}"`,
+          { details: { code: 'HOST_NOT_ALLOWED', url: location } },
+        );
+      }
+      if (!isRuntimeRedirectUrlAllowed(nextUrl, getAllowedOrigins())) {
+        throw new Error2(
+          ErrorCodes.VALIDATION_FAILED,
+          `HOST_NOT_ALLOWED: Redirect target "${nextUrl}" is not in approved permissions.network`,
+          { details: { code: 'HOST_NOT_ALLOWED', url: nextUrl } },
+        );
+      }
+      if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
+        method = 'GET';
+        body = undefined;
+        headers.delete('content-length');
+        headers.delete('content-type');
+      }
+      currentUrl = nextUrl;
+    }
+    throw new Error2(ErrorCodes.VALIDATION_FAILED, 'Too many HTTP redirects from plugin provider');
+  };
+}
+
+function toRuntimeModelRecord(
+  runtime: RuntimeProviderRegistration,
+  model: RuntimeProviderModelConfig,
+): ModelRecord {
+  const rawEfforts = (model.supportEfforts ?? [])
+    .map((e) => e.trim().toLowerCase())
+    .filter((e) => e.length > 0);
+  const nonOffEfforts = [...new Set(rawEfforts.filter((e) => e !== 'off'))];
+  const capabilities = [...(model.capabilities ?? [])];
+  const lowerCaps = new Set(capabilities.map((c) => c.trim().toLowerCase()));
+  if (
+    nonOffEfforts.length > 0 &&
+    !lowerCaps.has('thinking') &&
+    !lowerCaps.has('always_thinking')
+  ) {
+    capabilities.push('thinking');
+  }
+  const wireName = nonEmpty(model.wireModel) ?? model.id;
+  return {
+    provider: runtime.id,
+    providerId: runtime.id,
+    model: wireName,
+    name: wireName,
+    displayName: model.name ?? model.id,
+    maxContextSize: model.maxContextSize ?? DEFAULT_RUNTIME_MODEL_MAX_CONTEXT_SIZE,
+    ...(runtime.transport.kind === 'http'
+      ? {
+          protocol: runtime.transport.protocol,
+          baseUrl: runtime.transport.baseUrl,
+          ...(runtime.transport.apiKey !== undefined ? { apiKey: runtime.transport.apiKey } : {}),
+        }
+      : {
+          protocol: 'openai',
+        }),
+    ...(capabilities.length > 0 ? { capabilities } : {}),
+    ...(nonOffEfforts.length > 0 ? { supportEfforts: nonOffEfforts } : {}),
+    ...(model.defaultEffort !== undefined ? { defaultEffort: model.defaultEffort } : {}),
+  };
+}
+
+function rewriteRuntimeRequest(
+  raw: LlmRequest,
+  model: Model,
+  providerId: string,
+): LlmRequest {
+  const effort = raw.model?.thinking?.effort;
+  const wireName = resolveModelWireNameForEffort(model, effort);
+  const baseSpec = raw.model?.spec ?? model.spec;
+  const mappedWire = hasExplicitEffortWireModel(model, effort);
+  const shouldSilenceThinking =
+    mappedWire ||
+    (effort === 'off' &&
+      baseSpec.thinking?.offEffort === undefined &&
+      baseSpec.thinking?.alwaysThinking !== true);
+  const nextThinkingMeta =
+    shouldSilenceThinking && baseSpec.thinking !== undefined
+      ? {
+          ...(baseSpec.thinking.defaultEffort !== undefined
+            ? { defaultEffort: baseSpec.thinking.defaultEffort }
+            : {}),
+          ...(baseSpec.thinking.offEffort !== undefined
+            ? { offEffort: baseSpec.thinking.offEffort }
+            : {}),
+          alwaysThinking: false,
+        }
+      : baseSpec.thinking;
+  const nextSpec: LlmModelSpec = {
+    ...baseSpec,
+    provider: providerId,
+    name: wireName,
+    ...(nextThinkingMeta !== undefined ? { thinking: nextThinkingMeta } : {}),
+  };
+  const nextRequestThinking =
+    mappedWire && effort !== undefined && effort !== 'off'
+      ? { effort: 'on' as const, keep: raw.model?.thinking?.keep }
+      : raw.model?.thinking;
+  return {
+    ...raw,
+    model: {
+      ...raw.model,
+      spec: nextSpec,
+      ...(nextRequestThinking !== undefined ? { thinking: nextRequestThinking } : {}),
+    },
+  };
+}
+
+function applyRuntimeEffortModelToRequester<F extends keyof LlmRequest>(
+  inner: LlmRequester<F>,
+  model: Model,
+  providerId: string,
+  execution: LlmRequesterExecution,
+): LlmRequester<F> {
+  return {
+    get [requesterContents]() {
+      const base = contentsOf(inner);
+      if (base.model?.spec === undefined) return base;
+      const rewritten = rewriteRuntimeRequest(base as LlmRequest, model, providerId);
+      return {
+        ...base,
+        model: rewritten.model,
+      };
+    },
+    with: ((part: LlmRequestPart | LlmRequester<keyof LlmRequest>) =>
+      applyRuntimeEffortModelToRequester(
+        inner.with(part as never) as LlmRequester<F>,
+        model,
+        providerId,
+        execution,
+      )) as LlmRequester<F>['with'],
+    request: (rest) =>
+      rewriteRuntimeRequest(inner.request(rest), model, providerId),
+    generate: (rest, control) =>
+      runLlmRequest(
+        rewriteRuntimeRequest(inner.request(rest), model, providerId),
+        control,
+        execution,
+      ),
+  };
 }
 

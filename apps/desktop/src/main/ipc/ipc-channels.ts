@@ -7,6 +7,7 @@ export const IPC = {
   serverCredential: 'kimi:server-credential',
   dialogOpen: 'kimi:dialog-open',
   dialogSave: 'kimi:dialog-save',
+  saveFile: 'kimi:save-file',
   openInList: 'kimi:open-in-list',
   openInApp: 'kimi:open-in',
   openInRemote: 'kimi:open-in-remote',

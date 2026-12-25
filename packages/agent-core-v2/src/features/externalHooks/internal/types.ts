@@ -52,6 +52,8 @@ export interface HookResult {
   readonly invalidUpdatedInput?: string;
   readonly updatedToolOutput?: string | readonly unknown[];
   readonly invalidUpdatedToolOutput?: string;
+  readonly appendToolOutput?: string;
+  readonly invalidAppendToolOutput?: string;
 }
 
 export interface HookBlockDecision {

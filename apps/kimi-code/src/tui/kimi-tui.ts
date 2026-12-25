@@ -488,6 +488,8 @@ export class KimiTUI {
   private resolvedStartupAdditionalDirs?: readonly string[];
   private lastSessionAdditionalDirs: readonly string[] = [];
   private lastActivityMode: string | undefined;
+  private readonly activityPane = new ActivityPaneComponent({ mode: 'hidden' });
+  private lastTurnRows: readonly Component[] | undefined;
   private currentLoadingTip: { kind: LoadingTipKind; tip: string | undefined } | undefined =
     undefined;
   private activityHintTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1778,7 +1780,7 @@ export class KimiTUI {
     if (stream === undefined) return;
     const text = event.update.text ?? '';
     if (text.length === 0) return;
-    stream.component.append(text);
+    stream.component.appendOutput(text);
   }
 
   handleShellStarted(event: { commandId: string; taskId: string }): void {
@@ -3060,6 +3062,7 @@ export class KimiTUI {
       if (entry === undefined || !targets.has(entry)) continue;
       if (child instanceof UserMessageComponent) child.setSteerPending(pending);
     }
+    this.state.transcriptView?.syncSteerPending();
     this.state.ui.requestRender();
   }
 
@@ -4883,11 +4886,13 @@ export class KimiTUI {
 
     this.lastActivityMode = activityModeKey;
     this.state.activityContainer.clear();
+    this.state.activityContainer.addChild(this.activityPane);
     const { timeline } = this.streamingUI;
     const working: SpinnerLabel = (now) => workingLabel(timeline.turn(), instant(now));
 
     switch (effectiveMode) {
       case 'hidden':
+        this.activityPane.update({ mode: 'hidden' });
         this.stopActivitySpinner();
         this.syncAgentSwarmActivitySpinner(undefined);
         this.state.ui.requestRender();
@@ -4897,36 +4902,35 @@ export class KimiTUI {
           currentTheme.fg('primary', s),
         );
         this.syncAgentSwarmActivitySpinner(undefined);
-        this.state.activityContainer.addChild(
-          new ActivityPaneComponent({
-            mode: 'compacting',
-            spinner,
-            tip: this.currentLoadingTip?.tip,
-          }),
-        );
+        this.activityPane.update({
+          mode: 'compacting',
+          spinner,
+          tip: this.currentLoadingTip?.tip,
+        });
         break;
       }
       case 'waiting': {
         const stepRetry = this.state.appState.stepRetry;
         const spinner = this.ensureActivitySpinner('moon', waitingSpinnerLabel(stepRetry));
         this.syncAgentSwarmActivitySpinner(placeSpinnerInAgentSwarm ? spinner : undefined);
-        if (placeSpinnerInAgentSwarm) break;
-        this.state.activityContainer.addChild(
-          new ActivityPaneComponent({
-            mode: 'waiting',
-            spinner,
-            tip: stepRetry === null ? this.currentLoadingTip?.tip : undefined,
-            detail: stepRetry === null ? undefined : formatStepRetryDetail(stepRetry),
-            copyDetail:
-              stepRetry === null
-                ? undefined
-                : () =>
-                    copyWithToast(
-                      this.state.ui,
-                      stripVTControlCharacters(formatStepRetryError(stepRetry)),
-                    ),
-          }),
-        );
+        if (placeSpinnerInAgentSwarm) {
+          this.activityPane.update({ mode: 'hidden' });
+          break;
+        }
+        this.activityPane.update({
+          mode: 'waiting',
+          spinner,
+          tip: stepRetry === null ? this.currentLoadingTip?.tip : undefined,
+          detail: stepRetry === null ? undefined : formatStepRetryDetail(stepRetry),
+          copyDetail:
+            stepRetry === null
+              ? undefined
+              : () =>
+                  copyWithToast(
+                    this.state.ui,
+                    stripVTControlCharacters(formatStepRetryError(stepRetry)),
+                  ),
+        });
         break;
       }
       case 'thinking': {
@@ -4934,13 +4938,11 @@ export class KimiTUI {
           currentTheme.fg('primary', s),
         );
         this.syncAgentSwarmActivitySpinner(undefined);
-        this.state.activityContainer.addChild(
-          new ActivityPaneComponent({
-            mode: 'thinking',
-            spinner,
-            tip: this.currentLoadingTip?.tip,
-          }),
-        );
+        this.activityPane.update({
+          mode: 'thinking',
+          spinner,
+          tip: this.currentLoadingTip?.tip,
+        });
         break;
       }
       case 'composing': {
@@ -4948,34 +4950,34 @@ export class KimiTUI {
           currentTheme.fg('primary', s),
         );
         this.syncAgentSwarmActivitySpinner(undefined);
-        this.state.activityContainer.addChild(
-          new ActivityPaneComponent({
-            mode: 'composing',
-            spinner,
-            tip: this.currentLoadingTip?.tip,
-          }),
-        );
+        this.activityPane.update({
+          mode: 'composing',
+          spinner,
+          tip: this.currentLoadingTip?.tip,
+        });
         break;
       }
       case 'tool': {
         const spinner = this.ensureActivitySpinner('moon');
         this.syncAgentSwarmActivitySpinner(placeSpinnerInAgentSwarm ? spinner : undefined);
-        if (placeSpinnerInAgentSwarm) break;
-        this.state.activityContainer.addChild(
-          new ActivityPaneComponent({
-            mode: 'tool',
-            spinner,
-            tip: this.currentLoadingTip?.tip,
-          }),
-        );
+        if (placeSpinnerInAgentSwarm) {
+          this.activityPane.update({ mode: 'hidden' });
+          break;
+        }
+        this.activityPane.update({
+          mode: 'tool',
+          spinner,
+          tip: this.currentLoadingTip?.tip,
+        });
         break;
       }
       case 'idle':
       case 'session': {
+        this.activityPane.update({ mode: 'hidden' });
         this.stopActivitySpinner();
         this.syncAgentSwarmActivitySpinner(undefined);
-        this.state.activityContainer.addChild(new Spacer(1));
-        this.state.activityContainer.addChild(new LastTurnSummary(timeline));
+        this.lastTurnRows ??= [new Spacer(1), new LastTurnSummary(timeline)];
+        for (const row of this.lastTurnRows) this.state.activityContainer.addChild(row);
         break;
       }
     }
