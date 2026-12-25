@@ -422,6 +422,68 @@ describe('cache of other CLI versions', () => {
     expect(readdirSync(join(dirname(dir!), '.in-use'))).toEqual([String(process.pid)]);
   });
 
+  function countedWeb(pages: Record<string, string>, onRead?: (assetKey: string, reads: number) => void) {
+    const reads: Record<string, number> = {};
+    const webManifest: WebAssetManifest = {
+      version: WEB_ASSET_MANIFEST_VERSION,
+      target: TARGET,
+      root: 'web-dist',
+      files: Object.entries(pages).map(([relativePath, content]) => ({
+        assetKey: relativePath,
+        relativePath,
+        sha256: sha256(content),
+      })),
+    };
+    const source: NativeAssetSource = {
+      getAssetKeys: () => Object.keys(pages),
+      getRawAsset: (assetKey) => {
+        reads[assetKey] = (reads[assetKey] ?? 0) + 1;
+        onRead?.(assetKey, reads[assetKey]);
+        return Buffer.from(pages[assetKey]!);
+      },
+    };
+    return { reads, options: { source, manifest: webManifest, cacheBase: root, version: '1.0.0' } };
+  }
+
+  it('starts kimi web after three unpacking passes when the lease can never be written', () => {
+    const pages = { 'index.html': '<html>1</html>', 'assets/a.js': 'a' };
+    const { reads, options } = countedWeb(pages);
+    const hashDir = dirname(getNativeWebAssetsDir(options)!);
+    rmSync(join(hashDir, '.in-use'), { recursive: true });
+    writeFileSync(join(hashDir, '.in-use'), 'in the way');
+    reads['index.html'] = 0;
+    reads['assets/a.js'] = 0;
+
+    const dir = getNativeWebAssetsDir(options);
+
+    expect(reads).toEqual({ 'index.html': 3, 'assets/a.js': 3 });
+    expect(readFileSync(join(dir!, 'index.html'), 'utf-8')).toBe('<html>1</html>');
+    expect(readFileSync(join(dir!, 'assets/a.js'), 'utf-8')).toBe('a');
+  });
+
+  it('unpacks the web UI again after a pass that failed', () => {
+    const pages = { 'index.html': '<html>1</html>', 'assets/a.js': 'a' };
+    const { reads, options } = countedWeb(pages, (assetKey, count) => {
+      if (assetKey === 'assets/a.js' && count === 1) throw new Error('the folder went away');
+    });
+
+    const dir = getNativeWebAssetsDir(options);
+
+    expect(reads).toEqual({ 'index.html': 2, 'assets/a.js': 2 });
+    expect(readFileSync(join(dir!, 'assets/a.js'), 'utf-8')).toBe('a');
+  });
+
+  it('does not try again when a page fails its checksum', () => {
+    const { reads, options } = countedWeb({ 'index.html': '<html>1</html>' });
+    const tampered = {
+      ...options,
+      manifest: { ...options.manifest, files: [{ ...options.manifest.files[0]!, sha256: sha256('something else') }] },
+    };
+
+    expect(() => getNativeWebAssetsDir(tampered)).toThrow('checksum mismatch');
+    expect(reads).toEqual({ 'index.html': 1 });
+  });
+
   it('never removes the folder of the version that is running, however long it has gone unused', async () => {
     const current = makeUnit('native', '2.0.0', 90);
     const currentWeb = makeUnit('web', '2.0.0', 90);
