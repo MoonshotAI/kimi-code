@@ -18,7 +18,16 @@ jobs:
     timeout-minutes: 2
     outputs:
       systems: ${{ steps.pick.outputs.systems }}
+      pairs: ${{ steps.pairs.outputs.pairs }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: pairs
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          if [[ "$MESSAGE" == *'[pairs]'* ]]; then echo "pairs=$(jq -c . .github/tmp-tui-pairs.json)"; else echo 'pairs=[]'; fi >> "$GITHUB_OUTPUT"
       - id: pick
         env:
           MESSAGE: ${{ github.event.head_commit.message }}
@@ -85,3 +94,98 @@ jobs:
           name: tui-startup-${{ runner.os }}
           path: ${{ runner.temp }}/tui-startup
           retention-days: 7
+
+  compare:
+    needs: plan
+    if: needs.plan.outputs.pairs != '[]'
+    name: compare ${{ matrix.pair.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: ${{ fromJSON(needs.plan.outputs.pairs) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 50
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build both sides
+        env:
+          BASE: ${{ matrix.pair.base }}
+          CANDIDATE: ${{ matrix.pair.candidate }}
+        run: |
+          node apps/kimi-code/scripts/update-catalog.mjs --out "$RUNNER_TEMP/catalog.json"
+          export KIMI_CODE_BUILT_IN_CATALOG_FILE="$RUNNER_TEMP/catalog.json"
+          for side in BASE CANDIDATE; do
+            git restore --source="${!side}" --staged --worktree -- apps/kimi-code packages
+            node scripts/perf-inject-startup-delay.mjs
+            pnpm --filter @moonshot-ai/kimi-code run build
+            pnpm --filter @moonshot-ai/kimi-code run build:native:sea
+            mkdir -p "$RUNNER_TEMP/$side"
+            cp -R apps/kimi-code/dist-native/bin/linux-x64/. "$RUNNER_TEMP/$side/"
+          done
+          git restore --source=HEAD --staged --worktree -- apps/kimi-code packages
+      - name: Keep background requests on this machine
+        run: |
+          hosts=/etc/hosts
+          if [[ "$RUNNER_OS" == Windows ]]; then hosts=/c/Windows/System32/drivers/etc/hosts; fi
+          entries=$'\n'
+          for host in code.kimi.com code.kimi.ai code-rc.kimi.com code-rc.kimi.ai cdn.kimi.com api.kimi.com api.kimi.ai www.kimi.com www.kimi.ai telemetry-logs.kimi.com telemetry-logs.kimi.ai models.dev kimi-services.example.test; do
+            entries+="127.0.0.1 $host"$'\n'
+          done
+          if [[ "$RUNNER_OS" == Windows ]]; then printf '%s' "$entries" >> "$hosts"; else printf '%s' "$entries" | sudo tee -a "$hosts" > /dev/null; fi
+      - name: Measure
+        env:
+          PERF_SAMPLES_DIR: ${{ runner.temp }}/tui-startup
+          PERF_NATIVE: ${{ runner.temp }}/CANDIDATE/kimi
+          PERF_BASE_NATIVE: ${{ runner.temp }}/BASE/kimi
+          PERF_ROUNDS: '20'
+          PERF_CONDITIONS: 'native;native-again;native-base;native, service+200;native-base, service+200'
+        run: pnpm exec vitest run --config apps/desktop/tests/perf/tui-startup/vitest.config.ts
+      - name: Keep the candidate bundle the profiles point into
+        if: ${{ !cancelled() }}
+        run: gzip -c apps/kimi-code/dist-native/intermediates/main.cjs > "$RUNNER_TEMP/tui-startup/main.cjs.gz"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: compare-${{ matrix.pair.name }}
+          path: ${{ runner.temp }}/tui-startup
+          retention-days: 7
+
+  related-tests:
+    needs: plan
+    if: needs.plan.outputs.pairs != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build:packages
+      - run: pnpm --filter @moonshot-ai/kimi-code run typecheck
+      - if: ${{ !cancelled() }}
+        run: pnpm --filter @moonshot-ai/kap-server --filter @moonshot-ai/kimi-code-account --filter @moonshot-ai/kimi-code-product run typecheck
+      - if: ${{ !cancelled() }}
+        run: pnpm --filter @moonshot-ai/kimi-code exec vitest run --project cli test/cli test/tui/commands
+      - if: ${{ !cancelled() }}
+        run: pnpm --filter @moonshot-ai/kimi-code-product exec vitest run test/client-configs.test.ts test/kimi-services-contract.test.ts
+      - if: ${{ !cancelled() }}
+        run: pnpm --filter @moonshot-ai/kap-server exec vitest run test/meta.test.ts

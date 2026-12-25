@@ -221,8 +221,11 @@ it('measures the terminal from process start until typed text appears', async ()
       { name: 'native-first-launch', command: nativeCommand, home: own },
       { name: 'native-40-sessions', command: nativeCommand, home: async () => agedHome },
       { name: 'npm', command: npmCommand, home: shared },
-      ...(base === undefined ? [] : [{ name: 'native-base', command: { file: base, args: [] }, home: shared }]),
-    ].filter(({ name }) => !process.env['PERF_CONDITIONS'] || process.env['PERF_CONDITIONS'].split(',').includes(name));
+      ...(base === undefined ? [] : [
+        { name: 'native-base', command: { file: base, args: [] }, home: shared },
+        { name: 'native-base, service+200', command: { file: base, args: [] }, home: shared, env: slow.env },
+      ]),
+    ].filter(({ name }) => !process.env['PERF_CONDITIONS'] || process.env['PERF_CONDITIONS'].split(';').includes(name));
     for (const { command, home, env } of conditions) for (let i = 0; i < 2; i += 1) await launch(command, await home(), { ...quick.env, ...env });
 
     const requestsBefore = model.requests().length;
