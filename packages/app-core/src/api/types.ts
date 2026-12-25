@@ -3022,7 +3022,7 @@ export interface AppThreadUsage {
   updatedAt: string;
 }
 
-export interface AppThreadReadOnlyViolation {
+export interface AppThreadMainFolderChanges {
   files: string[];
   at: string;
 }
@@ -3086,7 +3086,6 @@ export interface AppProjectThread {
   role?: string;
   roleName?: string;
   rolePrompt?: string;
-  readOnly?: boolean;
   disallowedTools?: string[];
   status: AppProjectThreadStatus;
   statusNote?: string;
@@ -3101,7 +3100,7 @@ export interface AppProjectThread {
   permissionMode?: AppThreadPermissionMode;
   effectivePermissionMode: AppThreadPermissionMode;
   workspace?: AppThreadWorkspace;
-  readOnlyViolation?: AppThreadReadOnlyViolation;
+  mainFolderChanges?: AppThreadMainFolderChanges;
   usage?: AppThreadUsage;
   browser?: AppThreadBrowserState;
   compactions?: AppThreadCompaction[];
@@ -3158,7 +3157,6 @@ export interface CreateProjectThreadInput {
   thinking?: string;
   role?: string;
   rolePrompt?: string;
-  readOnly?: boolean;
   disallowedTools?: string[];
   autoStart?: boolean;
   worktree?: boolean;
@@ -3173,7 +3171,6 @@ export interface UpdateProjectThreadInput {
   thinking?: string;
   role?: string;
   rolePrompt?: string;
-  readOnly?: boolean;
   disallowedTools?: string[];
   status?: AppProjectThreadStatus;
   statusNote?: string | null;

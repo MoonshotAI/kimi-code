@@ -355,7 +355,6 @@ export function toWireProjectThread(
     role: thread.role,
     role_name: thread.roleName,
     role_prompt: thread.rolePrompt,
-    read_only: thread.readOnly,
     disallowed_tools: disallowedToolsOf(thread),
     status: thread.status,
     status_note: thread.statusNote,
@@ -373,10 +372,10 @@ export function toWireProjectThread(
     permission_mode: thread.permissionMode,
     effective_permission_mode: effectivePermissionMode,
     workspace: thread.workspace === undefined ? undefined : toWireWorkspace(thread.workspace),
-    read_only_violation:
-      thread.readOnlyViolation === undefined
+    main_folder_changes:
+      thread.mainFolderChanges === undefined
         ? undefined
-        : { files: [...thread.readOnlyViolation.files], at: iso(thread.readOnlyViolation.at) },
+        : { files: [...thread.mainFolderChanges.files], at: iso(thread.mainFolderChanges.at) },
     usage: thread.usage === undefined ? undefined : toWireThreadUsage(thread.usage),
     browser: thread.browser === undefined ? undefined : toWireBrowserState(thread.browser),
     compactions: thread.compactions?.map((item) => ({ ...item, at: iso(item.at) })),

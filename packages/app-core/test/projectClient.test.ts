@@ -124,7 +124,6 @@ const thread: z.input<typeof listSessionThreadsResponseSchema>['threads'][number
   brief: 'Why?',
   role: 'reviewer',
   role_name: 'Reviewer',
-  read_only: true,
   status: 'queued',
   wait_reason: { kind: 'usage_limit', resume_at: AT },
   last_turn: { outcome: 'stopped', by: 'user', reason: 'enough', step_index: 3, step_count: 5, at: AT },
@@ -133,7 +132,7 @@ const thread: z.input<typeof listSessionThreadsResponseSchema>['threads'][number
   permission_mode: 'auto',
   effective_permission_mode: 'auto',
   workspace: { kind: 'worktree', worktree_id: 'wt-1', path: '/wt/1', branch: 'kimi/1', base_ref: 'main', base_commit: 'abc', link: 'attached' },
-  read_only_violation: { files: ['a.ts'], at: AT },
+  main_folder_changes: { files: ['a.ts'], at: AT },
   usage,
   browser: { browser_id: 'b1', url: 'http://localhost', activity: 'Clicking', control: 'thread' },
   created_at: AT,
@@ -216,7 +215,7 @@ describe('project responses', () => {
       permissionMode: 'auto',
       effectivePermissionMode: 'auto',
       workspace: { kind: 'worktree', worktreeId: 'wt-1', baseRef: 'main', baseCommit: 'abc', link: 'attached' },
-      readOnlyViolation: { files: ['a.ts'], at: AT },
+      mainFolderChanges: { files: ['a.ts'], at: AT },
       usage: appUsage,
       browser: { browserId: 'b1', url: 'http://localhost', activity: 'Clicking', control: 'thread' },
     });
@@ -480,7 +479,7 @@ describe('project requests', () => {
     matches(continueSessionThreadsRequestSchema, lastRequest().body);
 
     const update: Required<UpdateProjectThreadInput> = {
-      title: 'T', model: 'm', thinking: 'low', role: 'writer', rolePrompt: '', readOnly: false, disallowedTools: [],
+      title: 'T', model: 'm', thinking: 'low', role: 'writer', rolePrompt: '', disallowedTools: [],
       status: 'done', statusNote: null, action: 'retry', markDone: true, reason: 'r', browser: null,
     };
     await api().updateSessionThread('s1', 't1', update);

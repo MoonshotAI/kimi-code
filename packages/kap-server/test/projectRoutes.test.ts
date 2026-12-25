@@ -794,7 +794,7 @@ describe('project routes', () => {
 
   describe('threads', () => {
     const FULL_THREAD: ProjectThreadRecord = {
-      id: 'full', title: 'Full', brief: 'B', role: 'writer', roleName: 'Writer', rolePrompt: 'P', readOnly: true,
+      id: 'full', title: 'Full', brief: 'B', role: 'writer', roleName: 'Writer', rolePrompt: 'P',
       disallowedTools: ['Bash'], status: 'queued', statusNote: 'note', lastSummary: 'sum',
       waitReason: { kind: 'usage_limit', resumeAt: AT },
       lastTurn: { outcome: 'stopped', reason: 'R', by: 'user', stepIndex: 3, stepCount: 5, at: AT },
@@ -804,7 +804,7 @@ describe('project routes', () => {
       modelSwitches: [{ from: 'w', to: 'x', reason: 'quota', at: AT, resetsAt: AT }],
       permissionMode: 'auto',
       workspace: { kind: 'worktree', worktreeId: 'wt-1', path: '/w', branch: 'kimi/a', baseRef: 'main', baseCommit: 'abc', link: 'attached' },
-      readOnlyViolation: { files: ['a.ts'], at: AT },
+      mainFolderChanges: { files: ['a.ts'], at: AT },
       usage: USAGE,
       compactions: [{ id: 'c', state: 'failed', reason: 'R', at: AT }],
       browser: { browserId: 'b', url: 'https://x', activity: 'Clicking', control: 'user' },
@@ -837,7 +837,7 @@ describe('project routes', () => {
         wait_reason: { kind: 'usage_limit', resume_at: AT_ISO },
         last_turn: { outcome: 'stopped', reason: 'R', by: 'user', step_index: 3, step_count: 5, at: AT_ISO },
         workspace: { kind: 'worktree', worktree_id: 'wt-1', path: '/w', branch: 'kimi/a', base_ref: 'main', base_commit: 'abc', link: 'attached' },
-        read_only_violation: { files: ['a.ts'], at: AT_ISO },
+        main_folder_changes: { files: ['a.ts'], at: AT_ISO },
         usage: WIRE_USAGE,
         browser: { browser_id: 'b', url: 'https://x', activity: 'Clicking', control: 'user' },
         compactions: [{ id: 'c', state: 'failed', reason: 'R', at: AT_ISO }],
@@ -856,13 +856,13 @@ describe('project routes', () => {
       const sessionId = await createSession();
       const threads = useFakeSessionThreads(server, sessionId);
       const body = {
-        title: 'T', brief: 'B', model: 'x', thinking: 'low', role: 'writer', role_prompt: 'P', read_only: false, disallowed_tools: ['Bash'],
+        title: 'T', brief: 'B', model: 'x', thinking: 'low', role: 'writer', role_prompt: 'P', disallowed_tools: ['Bash'],
         auto_start: false, worktree: true, base: 'main', branch: 'feat/x', include_uncommitted: true,
       };
       expect(Object.keys(body).toSorted()).toEqual(Object.keys(createSessionThreadRequestSchema.shape).toSorted());
       expect((await call('POST', `/sessions/${sessionId}/threads`, body)).code).toBe(0);
       expect(threads.calls[0]?.args[0]).toEqual({
-        title: 'T', brief: 'B', model: 'x', thinking: 'low', role: 'writer', rolePrompt: 'P', readOnly: false, disallowedTools: ['Bash'],
+        title: 'T', brief: 'B', model: 'x', thinking: 'low', role: 'writer', rolePrompt: 'P', disallowedTools: ['Bash'],
         autoStart: false, worktree: true, base: 'main', branch: 'feat/x', includeUncommitted: true,
       });
     });
@@ -872,13 +872,13 @@ describe('project routes', () => {
       const threads = useFakeSessionThreads(server, sessionId);
       threads.records = [projectThread({ id: 't' })];
       const body = {
-        title: 'T', model: 'x', thinking: 'low', role: 'writer', role_prompt: '', read_only: false, disallowed_tools: [], status: 'done', status_note: null, permission_mode: null,
+        title: 'T', model: 'x', thinking: 'low', role: 'writer', role_prompt: '', disallowed_tools: [], status: 'done', status_note: null, permission_mode: null,
         action: 'stop', mark_done: true, reason: 'Enough', browser: { browser_id: 'b', control: 'thread' },
       };
       expect(Object.keys(body).toSorted()).toEqual(Object.keys(updateSessionThreadRequestSchema.shape).toSorted());
       expect((await call('PATCH', `/sessions/${sessionId}/threads/t`, body)).code).toBe(0);
       expect(threads.calls).toEqual([
-        { method: 'configure', args: ['t', { title: 'T', model: 'x', thinking: 'low', role: 'writer', rolePrompt: '', readOnly: false, disallowedTools: [], status: 'done', statusNote: null, permissionMode: null }] },
+        { method: 'configure', args: ['t', { title: 'T', model: 'x', thinking: 'low', role: 'writer', rolePrompt: '', disallowedTools: [], status: 'done', statusNote: null, permissionMode: null }] },
         { method: 'setBrowserState', args: ['t', { browserId: 'b', url: undefined, activity: undefined, control: 'thread' }] },
         { method: 'stop', args: ['t', { reason: 'Enough', markDone: true, by: 'user' }] },
       ]);
