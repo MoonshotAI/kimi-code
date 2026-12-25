@@ -333,8 +333,9 @@ describe('the same messages in the thread', () => {
     expect(heads[0]).toMatch(/^Coordinator/);
     expect(words(host.querySelector('.pm.is-open .pm-body'))).toBe(TEXT.brief);
     expect(words(host.querySelector('.pm-label'))).toBe('Forwarded from the project chat');
-    expect(words(host.querySelector('.pm-bubble'))).toBe(`@Fix checkout tests ${TEXT.forward}`);
-    expect(words(host.querySelector('.pm-bubble b'))).toBe('@Fix checkout tests');
+    expect(words(host.querySelector('.pm-bubble'))).toBe(`Fix checkout tests ${TEXT.forward}`);
+    expect(words(host.querySelector('.pm-bubble .mention-pill.mention-thread .mention-pill-name'))).toBe('Fix checkout tests');
+    expect(host.querySelector('.pm-bubble .mention-thread .mention-pill-icon svg')).not.toBeNull();
     expect(words(host.querySelector('.project-message-note .pm-state'))).toBe('with your message');
     expect(words(host.querySelector('.pm-bubble'))).not.toContain('The mock is');
   });

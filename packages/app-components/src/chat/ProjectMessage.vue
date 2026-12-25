@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { formatMessageTime } from '@moonshot-ai/app-core/lib';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { Icon } from '@moonshot-ai/app-ui';
+import { mentionIconSvg } from '@moonshot-ai/app-composer/features/mention';
 import PeerIcon from './PeerIcon.vue';
 import { previewText, type ProjectMessageView, type ProjectReportItem } from './projectMessageView';
 
@@ -63,6 +64,21 @@ const mention = computed(() => /^@(\S[^\n]*)/.exec(props.message.body) !== null
       .toSorted((a, b) => b.length - a.length)[0]
   : undefined);
 
+// The pill drops the "@" the body starts with; copying keeps the body's own text.
+function copyBubble(event: ClipboardEvent): void {
+  const selection = window.getSelection();
+  const bubble = event.currentTarget as HTMLElement;
+  if (event.clipboardData === null || selection === null || selection.rangeCount === 0) return;
+  const range = selection.getRangeAt(0);
+  if (!bubble.contains(range.commonAncestorContainer)) return;
+  const copy = range.cloneContents();
+  const pill = copy.querySelector<HTMLElement>('.mention-thread');
+  if (pill === null) return;
+  pill.replaceWith(`@${pill.dataset.mentionName ?? pill.textContent ?? ''}`);
+  event.preventDefault();
+  event.clipboardData.setData('text/plain', copy.textContent ?? '');
+}
+
 const bodyRef = ref<HTMLElement | null>(null);
 const overflows = ref(false);
 const isLong = ref(false);
@@ -98,7 +114,7 @@ function openPeer(): void {
 <template>
   <div v-if="message.forwarded" class="pm-forwarded" :data-message-id="message.id" :data-block-key="`message:${message.id}`">
     <button type="button" class="pm-label" :disabled="linked === false" @click="emit('openPeer', COORDINATOR, message.id)">{{ t('projects.message.forwardedFrom') }}</button>
-    <div class="pm-bubble" :class="{ 'is-marked': highlight }"><template v-if="mention"><b>@{{ mention }}</b>{{ message.body.slice(mention.length + 1) }}</template><template v-else>{{ message.body }}</template></div>
+    <div class="pm-bubble" :class="{ 'is-marked': highlight }" @copy="copyBubble"><template v-if="mention"><span class="mention-pill mention-thread" data-mention-kind="thread" :data-mention-name="mention"><span class="mention-pill-icon" aria-hidden="true" v-html="mentionIconSvg('thread', '', mention)" /><span class="mention-pill-name">{{ mention }}</span></span>{{ message.body.slice(mention.length + 1) }}</template><template v-else>{{ message.body }}</template></div>
     <div v-if="message.queued" class="pm-receipt">
       <span class="pm-queue">{{ t('projects.message.queued') }}<button type="button" class="pm-now" @click="emit('sendNow', message.id)">{{ t('projects.message.sendNow') }}</button></span>
     </div>
@@ -239,7 +255,7 @@ button.pm-name:hover, .pm-label:not(:disabled):hover { text-decoration: underlin
 .pm-label:not(:disabled):hover { color: var(--color-text); }
 .pm-bubble { padding: 10px 12px; border-radius: var(--radius-lg); background: var(--color-user-bubble-bg); overflow-wrap: anywhere; white-space: pre-wrap; }
 .pm-bubble.is-marked { background: var(--color-accent-soft); }
-.pm-bubble b { font-weight: var(--weight-medium); }
+.pm-bubble .mention-pill { max-width: 100%; }
 .pm-receipt { margin-top: 5px; line-height: 20px; }
 .pm button:focus-visible, .pm-label:focus-visible, .pm-now:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; border-radius: var(--radius-xs); }
 </style>
