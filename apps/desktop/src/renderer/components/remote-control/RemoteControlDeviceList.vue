@@ -111,7 +111,7 @@ function requestConfirm(device: RcDevice): void {
 }
 
 function deviceMeta(device: RcDevice): string {
-  return [device.platform, device.client_version].filter((part) => part.trim().length > 0).join(' · ');
+  return [device.platform, device.client_version].filter((part) => part.trim().length > 0).join('｜');
 }
 </script>
 
@@ -218,16 +218,16 @@ function deviceMeta(device: RcDevice): string {
             <Badge v-if="device.device_id === currentDeviceId" variant="neutral" size="sm">
               {{ t('remoteControl.currentDevice') }}
             </Badge>
+            <StatusLabel
+              class="rc-device__status"
+              :type="device.status === 'online' ? 'success' : 'muted'"
+              :label="device.status === 'online' ? t('remoteControl.online') : t('remoteControl.offline')"
+            />
           </div>
           <div class="rc-device__meta" :title="deviceMeta(device)">{{ deviceMeta(device) }}</div>
         </template>
 
         <template v-if="renamingId !== device.device_id" #trail>
-          <StatusLabel
-            class="rc-device__status"
-            :type="device.status === 'online' ? 'success' : 'muted'"
-            :label="device.status === 'online' ? t('remoteControl.online') : t('remoteControl.offline')"
-          />
           <IconButton
             class="rc-device__menu-button"
             size="sm"

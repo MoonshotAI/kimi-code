@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 
 import { copyTextToClipboard } from '../../core/lib';
 import { InlineNotice } from '../../features/settings/ui';
-import { Icon, Link } from '../../ui';
+import { Button } from '../../ui';
 
 import { createRemoteControlQrDataUrl } from '../../lib/remoteControlQr';
 import { track } from '../../lib/track';
@@ -51,6 +51,7 @@ async function copyLink(): Promise<void> {
 
 function openRemotePage(): void {
   track('remote_control_action', { action: 'open_link', source: props.source });
+  window.open(props.url, '_blank', 'noopener');
 }
 
 onBeforeUnmount(() => {
@@ -65,14 +66,17 @@ onBeforeUnmount(() => {
       <span class="rc-share__qr-caption">{{ t('remoteControl.qrCaption') }}</span>
     </div>
     <div class="rc-share__actions">
-      <Link variant="muted" underline @click="copyLink">
-        <Icon :name="copied ? 'check' : 'copy'" size="sm" />
-        <span>{{ copied ? t('remoteControl.copied') : t('remoteControl.copyLink') }}</span>
-      </Link>
-      <Link variant="muted" underline :href="url" external @click="openRemotePage">
-        <Icon name="external-link" size="sm" />
-        <span>{{ t('remoteControl.openLink') }}</span>
-      </Link>
+      <Button
+        variant="secondary"
+        size="xs"
+        :icon="copied ? 'check' : 'copy'"
+        @click="copyLink"
+      >
+        {{ copied ? t('remoteControl.copied') : t('remoteControl.copyLink') }}
+      </Button>
+      <Button variant="secondary" size="xs" icon="external-link" @click="openRemotePage">
+        {{ t('remoteControl.openLink') }}
+      </Button>
     </div>
     <InlineNotice v-if="copyFailed" tone="error" class="rc-share__error">
       {{ t('remoteControl.copyFailed') }}
@@ -93,14 +97,14 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: var(--space-3);
-  border: var(--p-hairline) solid var(--color-line);
+  border: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
   border-radius: var(--radius-lg);
   background: #ffffff;
-  color: rgba(0, 0, 0, 0.62);
+  color: rgba(0, 0, 0, 0.45);
 }
 .rc-share__qr-image {
-  width: 136px;
-  height: 136px;
+  width: 126px;
+  height: 126px;
   image-rendering: pixelated;
 }
 .rc-share__qr-caption {
@@ -111,11 +115,8 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-5);
+  gap: var(--space-2);
   margin-top: var(--space-3);
-}
-.rc-share__actions :deep(.ui-link) {
-  font-size: var(--text-xs);
 }
 .rc-share__error {
   margin-top: var(--space-2);

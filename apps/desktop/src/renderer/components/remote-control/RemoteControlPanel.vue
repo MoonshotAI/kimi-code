@@ -205,7 +205,7 @@ async function requestConfirm(device: RcDevice): Promise<void> {
       <div v-if="enabled && status?.url" class="rcp-share">
         <RemoteControlShare :url="status.url" source="panel" />
         <div class="rcp-note">
-          <Icon name="info" size="sm" />
+          <Icon name="info" size="md" />
           <span>{{ t('remoteControl.securityNote') }}</span>
         </div>
       </div>
