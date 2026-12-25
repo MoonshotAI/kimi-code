@@ -20,7 +20,6 @@ export default {
   searchPlaceholderPlugins: 'Search plugins',
   searchPlaceholderSkills: 'Search skills',
   searchPlaceholderMcp: 'Search MCP',
-  clearSearch: 'Clear search',
   viewAllResults: 'View all results',
   noRelatedResults: 'No matching results',
   searchEmptyTitle: 'No {target} matching "{query}"',

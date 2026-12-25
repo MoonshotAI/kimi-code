@@ -13,7 +13,13 @@ withDefaults(defineProps<{
   disabled: false,
 });
 
-const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
+const emit = defineEmits<{
+  'update:modelValue': [value: string];
+  focus: [event: FocusEvent];
+  blur: [event: FocusEvent];
+  keydown: [event: KeyboardEvent];
+  clear: [];
+}>();
 
 const input = ref<HTMLInputElement>();
 
@@ -24,6 +30,7 @@ function onInput(event: Event): void {
 function clear(): void {
   emit('update:modelValue', '');
   input.value?.focus();
+  emit('clear');
 }
 
 function focus(): void {
@@ -47,6 +54,9 @@ defineExpose({ focus, el: input });
       :aria-label="ariaLabel ?? placeholder"
       :disabled="disabled"
       @input="onInput"
+      @focus="emit('focus', $event)"
+      @blur="emit('blur', $event)"
+      @keydown="emit('keydown', $event)"
     />
     <SearchClearButton
       v-if="modelValue.length > 0 && !disabled"

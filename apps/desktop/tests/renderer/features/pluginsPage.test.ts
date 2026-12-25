@@ -601,7 +601,7 @@ describe('ExtensionsView', () => {
     expect(host.querySelectorAll('.ext-item')).toHaveLength(0);
     expect(host.querySelector('.ext-search-empty__title')?.textContent).toBe('No matching plugins');
 
-    host.querySelector<HTMLButtonElement>('.ext-search__clear')!.click();
+    host.querySelector<HTMLButtonElement>('.ext-search .ui-search-clear')!.click();
     await settle();
     const sprintRowButton = host.querySelector<HTMLButtonElement>('[data-plugin-row="sprint-board"]')!;
     sprintRowButton.click();
