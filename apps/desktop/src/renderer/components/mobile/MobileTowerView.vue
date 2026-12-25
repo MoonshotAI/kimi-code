@@ -91,14 +91,14 @@ defineExpose({ startRename });
 <template>
   <div class="mtv" :class="{ 'mtv--compact': compact }">
     <div v-if="archive" class="mtv-subhead">
-      <button type="button" class="mtv-back" :aria-label="t('projects.page.back')" @click="show('all')">
+      <button type="button" class="m-back-btn mtv-back" :aria-label="t('projects.page.back')" @click="show('all')">
         <Icon name="chevron-left" size="lg" />
       </button>
-      <span class="mtv-subtitle m-ellipsis">{{ t('projects.page.archivedTitle') }}</span>
+      <span class="m-subhead-title m-ellipsis">{{ t('projects.page.archivedTitle') }}</span>
     </div>
 
     <div v-if="hasTools" class="mtv-tools">
-      <label class="mtv-search">
+      <label class="m-search-field mtv-search">
         <Icon name="search" size="sm" class="mtv-search-icon" aria-hidden="true" />
         <input
           v-model="query"
@@ -111,7 +111,7 @@ defineExpose({ startRename });
       <button
         v-if="!archive"
         type="button"
-        class="mtv-sort"
+        class="m-circle-btn mtv-sort"
         :aria-label="`${t('sidebar.sortProjects')}: ${t(PROJECT_ORDER_LABELS[orders.pageOrder])}`"
         aria-haspopup="dialog"
         :aria-expanded="sortOpen"
@@ -210,28 +210,8 @@ defineExpose({ startRename });
   min-height: 44px;
   padding: 0 var(--space-4) 0 var(--space-2);
 }
-.mtv-back {
-  flex: none;
-  width: 40px;
-  height: 44px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--color-text);
-  cursor: pointer;
-}
 .mtv-back:active {
   background: var(--color-hover);
-}
-.mtv-subtitle {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
-  color: var(--color-text);
 }
 .mtv-tools {
   flex: none;
@@ -243,30 +223,10 @@ defineExpose({ startRename });
 .mtv-search {
   flex: 1;
   min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  height: 38px;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-sunken);
 }
 .mtv-search-icon {
   flex: none;
   color: var(--color-text-faint);
-}
-.mtv-sort {
-  flex: none;
-  width: 38px;
-  height: 38px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-sunken);
-  color: var(--color-text);
-  cursor: pointer;
 }
 .mtv-sort:active {
   background: var(--color-hover);

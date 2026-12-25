@@ -1,0 +1,13 @@
+.project-rename-input {
+  box-sizing: border-box;
+  padding: 0 6px;
+  border: var(--p-hairline) solid var(--color-accent);
+  border-radius: var(--radius-xs);
+  outline: none;
+  background: var(--color-bg);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
+  color: var(--color-text);
+  font-family: inherit;
+  font-weight: var(--weight-medium);
+  user-select: text;
+}
