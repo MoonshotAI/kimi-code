@@ -262,5 +262,13 @@ export default {
     approve: 'Approve',
     reject: 'Reject',
     failed: 'Your answer wasn’t sent. Try again.',
+    card: 'Question from the agent',
+    asks: 'The agent asks: {question}',
+    forYou: '{n} question for you | {n} questions for you',
+    orReply: 'Or just {reply}.',
+    replyInChat: 'reply in chat',
+    skip: 'Skip',
+    continue: 'Continue',
+    answered: 'Answered',
   },
 } as const;

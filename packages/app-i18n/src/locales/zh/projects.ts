@@ -262,5 +262,13 @@ export default {
     approve: '批准',
     reject: '拒绝',
     failed: '回答没有发出，请重试。',
+    card: 'Agent 的问题',
+    asks: 'Agent 在问：{question}',
+    forYou: '{n} 个问题等你回答 | {n} 个问题等你回答',
+    orReply: '或者直接{reply}。',
+    replyInChat: '在聊天里回复',
+    skip: '跳过',
+    continue: '继续',
+    answered: '已回答',
   },
 } as const;

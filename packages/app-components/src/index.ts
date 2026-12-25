@@ -53,6 +53,9 @@ export { default as ThreadRow } from './projects/ThreadRow.vue';
 export { default as ThreadSwitcher } from './projects/ThreadSwitcher.vue';
 export { default as ThreadView } from './projects/ThreadView.vue';
 export { default as QuestionStrip } from './chat/QuestionStrip.vue';
+export { default as ProjectQuestionCard } from './projects/ProjectQuestionCard.vue';
+export { default as ProjectQuestionHint } from './projects/ProjectQuestionHint.vue';
+export { openQuestions, questionDraft, replyToQuestion } from './projects/projectQuestion';
 export {
   ThreadApprovalCardKey,
   toUiQuestion,

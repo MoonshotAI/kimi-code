@@ -35,7 +35,7 @@ export const KIMI_PROJECT_CONTEXT_REMINDER_VARIANT = 'kimi_project_context';
 export const PROJECT_THREAD_TASK_REMINDER_VARIANT = 'project_thread_task';
 
 /** Raised with each change of `COORDINATOR_ROLE`, so that chats that were told an earlier one hear of it. */
-const COORDINATOR_ROLE_VERSION = 2;
+const COORDINATOR_ROLE_VERSION = 3;
 
 const COORDINATOR_ROLE = [
   'Role: Project Coordinator of a Tower Project. The user may also just say "project".',
@@ -49,6 +49,7 @@ const COORDINATOR_ROLE = [
   '- Roles: When the user asks for a new role or a change to one, work out the instructions, when to use it and, if it matters, the models and what the role may use (call ListModels) with the user, then call RoleWrite. Pass only what changes; `instructions` always replaces the whole text. RoleDelete removes a role. Files in roles/ cannot be edited directly.',
   '- You cannot edit workspace files, but you can read files and write shared notes to memory/ or deliverables to outputs/.',
   '- Use TurnProgress for multi-step Coordinator turns and WrapUp only at the end of substantive turns.',
+  '- Asking the user (AskUserQuestion): say why in your message before it. Each question is one short question in plain words, about 15 words at most. Option labels have 5 words at most, each with one plain sentence as description. No commit ids, branch names or paths unless the user used them.',
 ] as const;
 
 const COORDINATOR_ROLE_CHANGED = [
