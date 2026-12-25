@@ -237,11 +237,6 @@ export class AgentTurnProjection {
     _fallbackHandlers?: Pick<IAgentToolExecutorService, 'handler'>,
   ): LoopEmitted {
     switch (event.type) {
-      case 'prompt.notified': {
-        const promptId = event.message.attributes?.promptId;
-        if (this.active === undefined || promptId === undefined) return event;
-        return { type: 'prompt.steered', promptIds: [promptId], messages: [event.message] };
-      }
       case 'turn.ended': {
         const active = this.active;
         const promptOnly = this.promptOnlyTurnIds.has(event.turnId);
