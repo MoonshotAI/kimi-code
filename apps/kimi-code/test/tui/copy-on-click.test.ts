@@ -572,9 +572,13 @@ describe('pointer looks of what a click copies on the DOM host', () => {
   });
 
   it.each([
-    ['plain', ERROR_MESSAGE],
-    ['styled', STYLED_ERROR_MESSAGE],
-  ])('lights every cell of a %s retry error on each row it wraps to and no blank cell beside it, and copies it from its text only', async (_name, message) => {
+    ['plain', ERROR_MESSAGE, `429 · RateLimitError · ${ERROR_MESSAGE}`],
+    [
+      'styled',
+      STYLED_ERROR_MESSAGE,
+      '429 · RateLimitError · Rate limit reached for requests per minute on this organization; retry after the window resets, or lower the request rate.',
+    ],
+  ])('lights every cell of a %s retry error on each row it wraps to and no blank cell beside it, and copies it as text from its text only', async (_name, message, copiedText) => {
     const screen = await show(true);
     try {
       const looks = await reportDarkBackground(screen);
@@ -598,7 +602,7 @@ describe('pointer looks of what a click copies on the DOM host', () => {
         await click(vt, [end + 2, y]);
         await click(vt, [start - 1, y]);
       }
-      expect(copied().map(stripAnsi)).toEqual([stripAnsi(`429 · RateLimitError · ${message}`)]);
+      expect(copied()).toEqual([copiedText]);
     } finally {
       stop(screen);
     }

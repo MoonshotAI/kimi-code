@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 
 import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-account';
 import {
@@ -4895,7 +4896,11 @@ export class KimiTUI {
             copyDetail:
               stepRetry === null
                 ? undefined
-                : () => copyWithToast(this.state.ui, formatStepRetryError(stepRetry)),
+                : () =>
+                    copyWithToast(
+                      this.state.ui,
+                      stripVTControlCharacters(formatStepRetryError(stepRetry)),
+                    ),
           }),
         );
         break;
