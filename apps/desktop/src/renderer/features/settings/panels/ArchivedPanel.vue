@@ -1,19 +1,21 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, inject, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppSession } from '../../../api/types';
 import { useSessionToasts, useWorkspaceViews } from '../../../client/composables';
 import { hostsStore, sessionListStore, workspacesStore } from '../../../client/stores';
 import { logWarn, nativePath, workspaceRootKey } from '../../../core/lib';
 import { splitSearchMatches } from '../../../lib/highlightMatch';
-import { Button, Icon, Input, SegmentedControl, Select } from '../../../ui';
-import { BlockState, SettingsRow, SettingsSection } from '../ui';
+import { Button, Icon, SegmentedControl, Select, Spinner } from '../../../ui';
+import SettingsPageAction, { SettingsPageActionsKey } from '../SettingsPageAction.vue';
+import { SettingsRow, SettingsSection } from '../ui';
 
 const props = defineProps<{
   active: boolean;
 }>();
 
 const { t } = useI18n();
+const hasPageActionHost = inject(SettingsPageActionsKey, null) !== null;
 const { workspaceById } = useWorkspaceViews();
 const { restoreSession, loadArchivedSessions, hasDeletedTombstone } = sessionListStore();
 const { deleteSessionWithToast } = useSessionToasts();
@@ -121,25 +123,30 @@ function archiveTime(iso: string): string {
 
 <template>
   <section class="panel">
-    <p class="panel-desc">{{ t('settings.archivedDesc') }}</p>
+    <SettingsPageAction v-if="hasPageActionHost" slot="subtitle">
+      <p class="panel-desc">{{ t('settings.archivedDesc') }}</p>
+    </SettingsPageAction>
+    <p v-else class="panel-desc panel-desc--standalone">{{ t('settings.archivedDesc') }}</p>
 
     <div class="archive-toolbar">
-      <Input
-        v-model="archiveQuery"
-        class="archive-search"
-        type="search"
-        size="sm"
-        :aria-label="t('settings.archivedSearch')"
-        :placeholder="t('settings.archivedSearch')"
-      />
+      <label class="archive-search-field">
+        <Icon name="search" size="md" />
+        <input
+          v-model="archiveQuery"
+          class="archive-search"
+          type="search"
+          :aria-label="t('settings.archivedSearch')"
+          :placeholder="t('settings.archivedSearch')"
+        />
+      </label>
       <SegmentedControl
         size="sm"
         class="archive-sort"
         :model-value="archiveSort"
         :options="[
-          { value: 'archived-desc', label: t('settings.archivedSortArchived'), icon: 'clock' },
-          { value: 'created-desc', label: t('settings.archivedSortCreated'), icon: 'calendar-schedule' },
-          { value: 'name-asc', label: t('settings.archivedSortName'), icon: 'sort' },
+          { value: 'archived-desc', label: t('settings.archivedSortArchived') },
+          { value: 'created-desc', label: t('settings.archivedSortCreated') },
+          { value: 'name-asc', label: t('settings.archivedSortName') },
         ]"
         @update:model-value="archiveSort = $event as 'archived-desc' | 'created-desc' | 'name-asc'"
       />
@@ -156,9 +163,9 @@ function archiveTime(iso: string): string {
       </div>
     </div>
 
-    <div v-if="archivedLoading" class="archive-loading" role="status">
-      <BlockState state="loading" />
-      <span class="archive-sr-only">{{ t('settings.archivedLoadingAll') }}</span>
+    <div v-if="archivedLoading" class="archive-state" role="status">
+      <Spinner class="archive-state__spinner" size="lg" />
+      <span>{{ t('settings.archivedLoadingAll') }}</span>
     </div>
 
     <template v-else>
@@ -180,35 +187,34 @@ function archiveTime(iso: string): string {
               </div>
               <div class="archive-time">{{ t('settings.archivedAt', { time: archiveTime(s.archivedAt ?? s.updatedAt) }) }}</div>
               <template #trail>
-                <Button variant="secondary" size="xs" @click="onRestore(s.id)">
-                  <Icon name="undo" size="sm" />
-                  <span>{{ t('settings.archivedRestore') }}</span>
+                <Button variant="secondary" size="xs" icon="undo" @click="onRestore(s.id)">
+                  {{ t('settings.archivedRestore') }}
                 </Button>
-                <Button variant="secondary" danger size="xs" @click="onDeleteArchived(s)">
-                  <Icon name="trash" size="sm" />
-                  <span>{{ t('admin.delete') }}</span>
+                <Button variant="secondary" danger size="xs" icon="trash" @click="onDeleteArchived(s)">
+                  {{ t('admin.delete') }}
                 </Button>
               </template>
             </SettingsRow>
           </SettingsSection>
         </section>
       </div>
-      <BlockState
-        v-else
-        state="empty"
-        :title="archivedItems.length === 0 ? t('settings.archivedEmpty') : t('settings.archivedNoMatch')"
-      />
+      <div v-else class="archive-state">
+        {{ archivedItems.length === 0 ? t('settings.archivedEmpty') : t('settings.archivedNoMatch') }}
+      </div>
     </template>
   </section>
 </template>
 
 <style scoped>
 .panel-desc {
-  margin: 0 0 var(--space-6);
+  margin: 0;
   max-width: 560px;
   font-size: var(--text-xs);
   line-height: 18px;
   color: var(--color-text-faint);
+}
+.panel-desc--standalone {
+  margin-bottom: var(--space-4);
 }
 .archive-toolbar {
   display: flex;
@@ -217,10 +223,36 @@ function archiveTime(iso: string): string {
   min-height: var(--space-8);
   margin-bottom: var(--space-4);
 }
-.archive-search {
+.archive-search-field {
+  display: flex;
   flex: 1 1 auto;
-  width: auto;
+  align-items: center;
+  gap: var(--space-1-5);
   min-width: 0;
+  height: var(--space-8);
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--color-hover);
+  color: var(--color-text-faint);
+  font-size: var(--text-base);
+  line-height: 20px;
+  transition: border-color var(--duration-fast) var(--ease-out);
+}
+.archive-search-field:focus-within {
+  border-color: var(--color-accent);
+}
+.archive-search {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  color: var(--color-text);
+}
+.archive-search::placeholder {
+  color: var(--color-text-faint);
 }
 .archive-sort,
 .archive-ws {
@@ -229,28 +261,42 @@ function archiveTime(iso: string): string {
 .archive-ws {
   max-width: min(200px, 40%);
 }
-.archive-loading { position: relative; }
-.archive-sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-  border: 0;
+.archive-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1-5);
+  padding: var(--space-10) var(--space-4);
+  text-align: center;
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  line-height: 20px;
+  color: var(--color-text-muted);
+}
+.archive-state__spinner {
+  width: 24px;
+  height: 24px;
 }
 .archive-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-6);
+  gap: var(--space-4);
+}
+.archive-card {
+  border: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.archive-row {
+  min-height: 60px;
+  padding: 10px var(--space-3) 10px var(--space-4);
 }
 .archive-workspace {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin-bottom: var(--space-2);
+  padding: var(--space-3) var(--space-4) var(--space-2);
   color: var(--color-text-faint);
   font-size: var(--text-xs);
   font-weight: var(--weight-regular);
@@ -304,6 +350,6 @@ function archiveTime(iso: string): string {
 }
 @media (max-width: 640px) {
   .archive-toolbar { flex-direction: column; align-items: stretch; }
-  .archive-search { min-width: 0; }
+  .archive-search-field { min-width: 0; }
 }
 </style>
