@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createPinia, setActivePinia } from 'pinia';
 import { createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ToolMedia } from '../../../src/renderer/core/client/types';
@@ -18,12 +19,13 @@ vi.mock('../../../src/renderer/client/lib', async (importOriginal) => ({
     return { close: () => {}, currentIndex: () => 0, currentSrc: () => null };
   },
 }));
-vi.mock('../../../src/renderer/client/stores', () => ({
-  useWarningsStore: () => ({ push: () => {} }),
-}));
-vi.mock('../../../src/renderer/client/composables', async () => {
+vi.mock('../../../src/renderer/client/composables/useWorkspaceViews', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/renderer/client/composables/useWorkspaceViews')>();
   const { toRef } = await import('vue');
-  return { useWorkspaceViews: () => ({ isLocalWorkspace: toRef(() => workspaceLocation.local.value) }) };
+  return {
+    ...actual,
+    useWorkspaceViews: () => ({ ...actual.useWorkspaceViews(), isLocalWorkspace: toRef(() => workspaceLocation.local.value) }),
+  };
 });
 
 import { createKimiI18n } from '../../../src/renderer/i18n';
@@ -36,6 +38,7 @@ let app: App | null = null;
 let host: HTMLDivElement;
 
 beforeEach(() => {
+  setActivePinia(createPinia());
   workspaceLocation.local.value = true;
   preview.open.mockClear();
   preview.contextMenu = null;

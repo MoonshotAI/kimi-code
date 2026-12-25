@@ -48,6 +48,7 @@ import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSe
 import {
   DANGEROUS_COMMAND_GUARD_ENV,
   PERMISSION_SECTION,
+  SENSITIVE_FILE_GUARD_ENV,
 } from '#/agent/permissionRules/configSection';
 import type { PermissionConfig } from '#/agent/permissionRules/permissionConfig';
 import { IMAGE_SECTION } from '#/agent/media/configSection';
@@ -1975,6 +1976,53 @@ describe('permission config section', () => {
     ).toBe(persisted);
 
     restarted.disposables.dispose();
+  });
+
+  it('round-trips sensitive_file_guard in TOML and honors env override without persisting it', async () => {
+    const storage = new InMemoryStorageService();
+    await storage.write(
+      '',
+      'config.toml',
+      new TextEncoder().encode('[permission]\nsensitive_file_guard = false\n'),
+    );
+    const running = await createConfig(storage, {});
+    expect(running.config.get<PermissionConfig>(PERMISSION_SECTION)?.sensitiveFileGuard).toBe(false);
+
+    await running.config.set(PERMISSION_SECTION, { sensitiveFileGuard: true });
+    running.disposables.dispose();
+
+    const persisted = await createConfig(storage, {});
+    expect(persisted.config.get<PermissionConfig>(PERMISSION_SECTION)?.sensitiveFileGuard).toBe(true);
+    persisted.disposables.dispose();
+
+    await storage.write(
+      '',
+      'config.toml',
+      new TextEncoder().encode('[permission]\nsensitive_file_guard = false\n'),
+    );
+    const overridden = await createConfig(storage, { [SENSITIVE_FILE_GUARD_ENV]: 'true' });
+    expect(overridden.config.get<PermissionConfig>(PERMISSION_SECTION)?.sensitiveFileGuard).toBe(true);
+    await overridden.config.set(PERMISSION_SECTION, { rules: DENY_RM });
+    overridden.disposables.dispose();
+
+    const restarted = await createConfig(storage, {});
+    expect(
+      restarted.config.inspect<PermissionConfig | undefined>(PERMISSION_SECTION).userValue
+        ?.sensitiveFileGuard,
+    ).toBe(false);
+    restarted.disposables.dispose();
+
+    await storage.write(
+      '',
+      'config.toml',
+      new TextEncoder().encode('[permission]\nsensitive_file_guard = "nope"\n'),
+    );
+    const invalid = await createConfig(storage, {});
+    expect(invalid.config.get<PermissionConfig>(PERMISSION_SECTION)?.sensitiveFileGuard).toBeUndefined();
+    expect(invalid.config.diagnostics().map((diagnostic) => diagnostic.domain)).toContain(
+      PERMISSION_SECTION,
+    );
+    invalid.disposables.dispose();
   });
 });
 

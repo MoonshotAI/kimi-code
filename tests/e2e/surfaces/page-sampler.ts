@@ -95,7 +95,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const HIDDEN = 0.05;
   const PASSING = '[data-worktree-create-block], .composer-placeholder-overlay, .sending-placeholder, .se .act, .msg-time, .a-time, svg';
   const SCROLLS = '.jump-pill, .conversation-toc';
-  const CHANGES = '.sif-diff-button';
+  const CHANGES = '.sif-diff-button, .chdr, .chdr ~ .cp-body';
   const ANSWERING = '.dock-approval button:disabled, .dock-question [aria-busy="true"]';
   const NO_TEXTS: readonly SampledText[] = [];
   const AREAS: readonly (readonly [name: string, selector: string])[] = [

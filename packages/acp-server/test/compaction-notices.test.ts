@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { held, httpError, read, say, withUsage } from '@moonshot-ai/testkit/model';
+import { bash, held, httpError, read, say, withUsage } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
   modelFixtures,
@@ -40,6 +40,33 @@ test('tells the user an automatic compaction started and finished without asking
     expect.stringMatching(/^Compaction completed\.\n/),
     'It returns a tree.',
   ]);
+});
+
+test('gives a command its own card when the model reuses a call id after a compaction within the turn', { timeout: 30_000 }, async ({ openEditor, model }) => {
+  const { client, openSession } = await openEditor({
+    modelOptions: { maxContextSize: 40_000 },
+    config: { loopControl: { compaction_trigger_ratio: 0.7, compaction_max_attempts: 1 } },
+  });
+  const session = await openSession();
+  const approvals: string[] = [];
+  client.onRequest('session/request_permission', (params) => {
+    approvals.push((params as { toolCall: { toolCallId: string } }).toolCall.toolCallId);
+    return { outcome: { outcome: 'selected', optionId: 'approve_once' } };
+  });
+  model.lane('compaction').script(say('Summary: the first command ran.'));
+  model.script(
+    withUsage({ input: 30_000, output: 10 }, bash('mkdir first', { id: 'Bash_0' })),
+    bash('mkdir second', { id: 'Bash_0' }),
+    say('Both ran.'),
+  );
+
+  await session.prompt('Make both folders.');
+
+  const cards = session.updates().flatMap((update) => (update.sessionUpdate === 'tool_call' ? [update.toolCallId] : []));
+  expect(new Set(cards).size).toBe(2);
+  expect(approvals).toEqual(cards);
+  const finished = session.updates().flatMap((update) => (update.sessionUpdate === 'tool_call_update' && update.status === 'completed' ? [update.toolCallId] : []));
+  expect(finished).toEqual(cards);
 });
 
 test('tells the user why a requested compaction failed', { timeout: 30_000 }, async ({ session, model }) => {

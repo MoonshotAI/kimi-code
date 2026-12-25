@@ -97,6 +97,7 @@ const TURN_AGENT_BUSY_CODE = 'turn.agent_busy';
 const SESSION_OCCUPIED_CODE = 'session.occupied';
 const SESSION_FORK_BUSY_CODE = 'session.fork_active_turn';
 const SESSION_STALE_CODE = 'session.stale';
+const SESSION_STALE_MESSAGE = 'Session was updated by another client. Close and reopen the session, then retry.';
 
 const AGENT_STARTED_ORIGIN_KINDS: ReadonlySet<string> = new Set(['task', 'cron_job', 'cron_missed', 'system_trigger']);
 
@@ -117,8 +118,9 @@ function parseArgs(args: string | undefined): unknown {
 export function rethrowSessionBusy(error: unknown): never {
   const codes = [error, error instanceof RPCError ? error.details : undefined]
     .map((source) => (source as { readonly code?: unknown } | null | undefined)?.code);
-  const code = [SESSION_OCCUPIED_CODE, SESSION_FORK_BUSY_CODE].find((busy) => codes.includes(busy));
+  const code = [SESSION_OCCUPIED_CODE, SESSION_FORK_BUSY_CODE, SESSION_STALE_CODE].find((busy) => codes.includes(busy));
   if (code === undefined) throw error;
+  if (code === SESSION_STALE_CODE) throw RequestError.invalidRequest({ code }, SESSION_STALE_MESSAGE);
   throw RequestError.invalidRequest({ code }, error instanceof Error ? error.message : undefined);
 }
 
@@ -153,7 +155,7 @@ export function mapPromptLaunchError(error: unknown, sessionId: string): Request
     log.warn('acp: prompt rejected because the session was updated elsewhere', { sessionId });
     return RequestError.invalidRequest(
       { code },
-      'Session was updated by another client. Close and reopen the session, then retry.',
+      SESSION_STALE_MESSAGE,
     );
   }
   log.error('acp: prompt launch failed', {
@@ -229,10 +231,12 @@ export class AcpSession {
   private readonly agentStartedTurnIds = new Set<number>();
   private readonly compactionPrompts = new Set<CompactionPrompt>();
   private compacting = false;
-  private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
+  private readonly pendingPromptAborts = new Set<{ aborted: boolean; preparing?: Promise<unknown> }>();
+  private ending = false;
   private readonly subscriptions: IDisposable[] = [];
   private readonly streamAttempts = new Map<string, number>();
   private readonly toolCallStreamArgs = new Map<string, { args: string }>();
+  private readonly announcedCalls = new Map<string, number>();
   private readonly toolStatuses = new Map<string, string>();
   private readonly toolLocations = new Map<string, ToolCallLocation[]>();
   private readonly toolDiffs = new Map<string, ToolCallContent>();
@@ -269,7 +273,10 @@ export class AcpSession {
     this.agent = this.session.agent('main');
     this.interactionBridge = new AcpInteractionBridge(conn, this.session, sessionId, elicitationForm, (dispatch) => {
       this.dispatchUnscoped(dispatch);
-    }, (turnId, toolCallId) => parseArgs(this.toolCallStreamArgs.get(acpToolCallId(turnId, toolCallId))?.args), (...call) => {
+    }, (turnId, toolCallId) => {
+      const callId = this.cardCallId(turnId, toolCallId);
+      return { callId, args: parseArgs(this.toolCallStreamArgs.get(acpToolCallId(turnId, callId))?.args) };
+    }, (...call) => {
       this.followSubagentCall(...call);
     });
   }
@@ -315,7 +322,7 @@ export class AcpSession {
         });
       }),
       events.on('tool.result', (event) => {
-        if (this.detachedCalls.has(acpToolCallId(event.turnId, event.toolCallId))) {
+        if (this.detachedCalls.has(acpToolCallId(event.turnId, this.cardCallId(event.turnId, event.toolCallId)))) {
           this.onToolResult(event);
           return;
         }
@@ -740,14 +747,15 @@ export class AcpSession {
   private async preparePromptContent(
     blocks: readonly ContentBlock[],
   ): Promise<readonly ContentPart[] | undefined> {
-    const pending = { aborted: false };
+    const preparing = materializePromptImageParts(
+      acpBlocksToContentParts(blocks),
+      this.resolveMediaStore?.(this.sessionId),
+    );
+    const pending = { aborted: false, preparing };
     this.pendingPromptAborts.add(pending);
     let content: readonly ContentPart[];
     try {
-      content = await materializePromptImageParts(
-        acpBlocksToContentParts(blocks),
-        this.resolveMediaStore?.(this.sessionId),
-      );
+      content = await preparing;
     } finally {
       this.pendingPromptAborts.delete(pending);
     }
@@ -907,7 +915,7 @@ export class AcpSession {
           }
         },
         (error: unknown) => {
-          if (driver.cancelRequested === true && error instanceof Error && error.name === 'AbortError') {
+          if (this.ending || (driver.cancelRequested === true && error instanceof Error && error.name === 'AbortError')) {
             this.finishDriverTurn(driver, { stopReason: 'cancelled' }, undefined);
             return;
           }
@@ -1126,9 +1134,22 @@ export class AcpSession {
     this.emit(retryingToSessionUpdate(this.sessionId, event, this.notices));
   }
 
+  private cardCallId(turnId: number, toolCallId: string): string {
+    const announced = this.announcedCalls.get(acpToolCallId(turnId, toolCallId)) ?? 1;
+    return announced === 1 ? toolCallId : `${toolCallId}:${announced}`;
+  }
+
+  private announceCall(turnId: number, toolCallId: string): string {
+    if (!this.toolCallStreamArgs.has(acpToolCallId(turnId, this.cardCallId(turnId, toolCallId)))) {
+      const key = acpToolCallId(turnId, toolCallId);
+      this.announcedCalls.set(key, (this.announcedCalls.get(key) ?? 0) + 1);
+    }
+    return this.cardCallId(turnId, toolCallId);
+  }
+
   private onToolCallStarted(event: AgentEventPayloads['tool.call.started']): void {
-    const mapped = event as unknown as ToolCallStartedEvent;
-    const key = acpToolCallId(event.turnId, event.toolCallId);
+    const mapped = { ...(event as unknown as ToolCallStartedEvent), toolCallId: this.announceCall(event.turnId, event.toolCallId) };
+    const key = acpToolCallId(mapped.turnId, mapped.toolCallId);
     const locations = toolCallLocations(mapped.name, mapped.args, mapped.display);
     if (locations !== undefined) {
       this.toolLocations.set(key, locations);
@@ -1161,8 +1182,8 @@ export class AcpSession {
   }
 
   private onToolCallDelta(event: AgentEventPayloads['tool.call.delta']): void {
-    const mapped = event as unknown as ToolCallDeltaEvent;
-    const key = acpToolCallId(event.turnId, event.toolCallId);
+    const mapped = { ...(event as unknown as ToolCallDeltaEvent), toolCallId: this.announceCall(event.turnId, event.toolCallId) };
+    const key = acpToolCallId(mapped.turnId, mapped.toolCallId);
     const acc = this.toolCallStreamArgs.get(key);
     if (acc === undefined) {
       this.toolCallStreamArgs.set(key, { args: event.argumentsPart ?? '' });
@@ -1174,7 +1195,8 @@ export class AcpSession {
   }
 
   private onToolUpdated(event: AgentEventPayloads['tool.updated']): void {
-    const key = acpToolCallId(event.turnId, event.toolCallId);
+    const toolCallId = this.cardCallId(event.turnId, event.toolCallId);
+    const key = acpToolCallId(event.turnId, toolCallId);
     if (event.detached && this.toolCallStreamArgs.has(key)) this.detachedCalls.add(key);
     if (event.output !== undefined && this.toolCallStreamArgs.has(key) && !this.terminalBackedCalls.has(key)) {
       this.liveOutput.append(key, event.output.offset, event.output.text);
@@ -1183,11 +1205,12 @@ export class AcpSession {
     if (typeof status !== 'string' || status.length === 0 || this.toolStatuses.get(key) === status) return;
     this.toolStatuses.set(key, status);
     // The klient payload mirrors `ToolUpdatedEvent` field-for-field; the
-    this.emit(toolUpdatedToSessionUpdate(this.sessionId, event as unknown as ToolUpdatedEvent));
+    this.emit(toolUpdatedToSessionUpdate(this.sessionId, { ...(event as unknown as ToolUpdatedEvent), toolCallId }));
   }
 
   private onToolResult(event: AgentEventPayloads['tool.result']): void {
-    const key = acpToolCallId(event.turnId, event.toolCallId);
+    const toolCallId = this.cardCallId(event.turnId, event.toolCallId);
+    const key = acpToolCallId(event.turnId, toolCallId);
     const locations = this.toolLocations.get(key);
     const diff = this.toolDiffs.get(key);
     this.forgetCall(key);
@@ -1208,7 +1231,7 @@ export class AcpSession {
       return;
     }
     this.emit(
-      toolResultToSessionUpdate(this.sessionId, event as unknown as ToolResultEvent, locations, diff),
+      toolResultToSessionUpdate(this.sessionId, { ...(event as unknown as ToolResultEvent), toolCallId }, locations, diff),
     );
   }
 
@@ -1450,10 +1473,24 @@ export class AcpSession {
     if (driver?.turnId !== undefined) await this.promptAnswered;
   }
 
-  private cancelPrompt(): void {
+  async prepareToEnd(): Promise<void> {
+    this.ending = true;
+    this.abortPendingPrompts();
+    await Promise.allSettled([...this.pendingPromptAborts].flatMap((pending) => pending.preparing ?? []));
+  }
+
+  keepOpen(): void {
+    this.ending = false;
+  }
+
+  private abortPendingPrompts(): void {
     for (const pending of this.pendingPromptAborts) {
       pending.aborted = true;
     }
+  }
+
+  private cancelPrompt(): void {
+    this.abortPendingPrompts();
     for (const compaction of this.compactionPrompts) {
       compaction.cancelRequested = true;
       this.cancelCompaction(compaction);

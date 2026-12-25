@@ -302,6 +302,7 @@ export const VERBS = {
   listEditorTasks: { on: ['acp'], absentBecause: 'Only the editor receives the /tasks list as an ACP prompt reply.', checksInterface: true },
   expectTool: { on: SURFACES, checksInterface: true },
   expectReply: { on: SURFACES, checksInterface: true },
+  expectReplyPicture: { on: ['desktop', 'web'], absentBecause: 'The terminal UI prints the text of a reply without its pictures, and an ACP editor renders the reply itself.', checksInterface: true },
   expectNotice: { on: SURFACES, checksInterface: true },
   expectError: { on: SURFACES, checksInterface: true },
   expectAbsent: { on: SURFACES, checksInterface: false },
@@ -649,6 +650,7 @@ export type ChangesCommentLines = string | { readonly from: string; readonly to:
 
 export type ChangesBaseAnswer = 'found' | 'not found';
 
+export type ClickBeforeTyping = 'click the input' | 'click the comment' | 'click the comment three times' | 'nudge the comment';
 export type ChangesCommentPlace = 'line gone' | { readonly path: string; readonly line: string };
 
 export type ChangesWidth = 'narrow' | 'wide';
@@ -832,7 +834,7 @@ interface VerbSignatures {
   expandUnchangedLines(path: string, lines: readonly string[]): Promise<void>;
   startChangesComment(path: string, lines: ChangesCommentLines, text: string): Promise<void>;
   expectChangesComment(text: string, place: ChangesCommentPlace): Promise<void>;
-  sendChangesComment(message: string): Promise<void>;
+  sendChangesComment(message: string, before?: ClickBeforeTyping): Promise<void>;
   compareChangesWith(ref: string, answer: ChangesBaseAnswer): Promise<void>;
   expectChangesKeptAcrossTabs(path: string): Promise<void>;
   refreshChanges(outcome: ChangesFreshness): Promise<void>;
@@ -862,6 +864,7 @@ interface VerbSignatures {
   listEditorTasks(expected: readonly EditorTask[]): Promise<void>;
   expectTool(expectation: ToolExpectation): Promise<void>;
   expectReply(text: string): Promise<void>;
+  expectReplyPicture(alt: string, color: PictureColor): Promise<void>;
   expectNotice(text: string): Promise<void>;
   expectError(text: string): Promise<void>;
   expectAbsent(text: string): Promise<void>;
@@ -1035,6 +1038,8 @@ export interface SecondClientDriver extends SecondClient {
   describe(): Promise<string>;
   close(): Promise<void>;
 }
+
+export type PictureColor = readonly [red: number, green: number, blue: number];
 
 export interface InstallPluginOptions {
   readonly asksToAuthorize?: string;

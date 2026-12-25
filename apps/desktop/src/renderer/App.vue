@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { setBrowserSeeThroughCovered } from './lib/browserSeeThrough';
-import { composerSnapshotFromMetadata } from './client/lib';
 import type { ComposerDocumentSnapshot } from './editor/model';
 import { useMenuDragRegions } from './composables/useMenuDragRegions';
 import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue';
@@ -24,9 +23,6 @@ import LoginDialog from './components/dialogs/LoginDialog.vue';
 import GlobalFeedbackDialog from './components/feedback/GlobalFeedbackDialog.vue';
 import { useDesktopAnnouncement } from './composables/useDesktopAnnouncement';
 import { useStartupPopup } from './composables/useStartupPopup';
-import { newSessionComposerText, type NewSessionOptions } from './internal-page/internalPage';
-import { provideInternalPage, type InternalPageHandlers } from './internal-page/useInternalPage';
-import { DesktopFeedbackKey, useDesktopFeedback, type GlobalFeedbackTarget } from './composables/useDesktopFeedback';
 import ScreenshotGuidanceDialog from './components/dialogs/ScreenshotGuidanceDialog.vue';
 import ForcedUpgradeDialog from './components/ForcedUpgradeDialog.vue';
 import DesktopAnnouncementDialog from './components/DesktopAnnouncementDialog.vue';
@@ -44,10 +40,10 @@ import MobileAppShell from './components/mobile/MobileAppShell.vue';
 import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from './features';
-import { getDeviceApi, getDraftPromotion, turnFileContentFetcher } from './client/client';
+import { getDraftPromotion, turnFileContentFetcher } from './client/client';
 import { approvalsStore, sessionShellStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore, sessionListStore, configStore, modeStore, agentStatesStore } from './client/stores';
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from './client/contracts';
-import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from './core/contracts';
+import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from './core/contracts';
 import {
   dispatchPluginDeepLink,
   ensurePluginSandboxBooted,
@@ -59,11 +55,11 @@ import {
   type UiPluginHostViewKind,
 } from './client/plugins';
 import { getKimiWebApi } from './api';
-import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useModelProvider, useActiveSkills, useQueuedPrompts, usePromptPipeline, useSendDrafts, useSendGates, registerSendFlowHost, useSideChat, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, usePendingInteractions, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission } from './client/composables';
+import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useActiveSkills, useQueuedPrompts, usePromptPipeline, useSendDrafts, useSendGates, registerSendFlowHost, useSideChat, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission } from './client/composables';
+import { runComposerMenuEdit } from './editor/runtime';
 import { startMentionTooltip } from './editor/transcript';
 import { sweepPendingQuotes, captureQuoteSource, PANEL_QUOTE_CONTAINER, type SelectionActionPayload } from './client/lib';
-import type { ColorScheme, FontScale } from './client/client';
-import type { OpenMediaRequest, ToolMedia, TurnAttachment, WorkspaceView } from './types';
+import type { TurnAttachment } from './types';
 import { usePageTitle } from './client/composables';
 import { useSidebarLayout } from './client/composables';
 import { useFilePreview } from './client/composables';
@@ -71,18 +67,15 @@ import { usePanelTabs } from './client/composables';
 import { panelApiKey, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type PluginTabPayload, type TermTabPayload, type TurnDiffTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from './client/panel';
 import { panelLauncherItems } from './lib/panelLauncher';
 import { useIsMobile } from './client/composables';
-import { createAppViewportVarsWriter, openFileAttachment } from './client/lib';
+import { createAppViewportVarsWriter } from './client/lib';
 import type { FilePreviewRequest, SwarmMember } from './core/client';
-import { collectTurnAttachmentImages } from './core/client';
 import ServerAuthDialog from './components/ServerAuthDialog.vue';
-import { getCredential, initServerAuth, isAbsoluteLocalPath, onAuthRequired, pathRelativeTo, resolveLocalPath } from './core/lib';
+import { getCredential, initServerAuth, onAuthRequired, pathRelativeTo } from './core/lib';
 import { clearEmbeddedServerCredential } from './lib/embeddedServerAuth';
-import { pickWorkspaceDirectoryWithFallback } from './lib/nativeWorkspacePicker';
-import type { AppConfig, AppConfigPatch, OAuthRegion } from './api/types';
+import type { AppConfig } from './api/types';
 import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from './core/lib';
 import { isAllowedRemotePluginInstallSource, parsePluginInstallQuery, stripPluginInstallQuery } from './core/lib';
 import { useSessionMentions, useAppearance } from './core/composables';
-import { sessionDisplayStatus, type SessionDisplayStatus } from './core/lib';
 import { Icon, IconButton, inAppMenuOpen, inAppTooltipOpen, StatusDot } from './ui';
 import { isBrowserHostFloatingOccluded, isBrowserHostModalOccluded } from './lib/browserHostOcclusion';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from './core/lib';
@@ -102,11 +95,17 @@ import { useQuitConfirm } from './composables/useQuitConfirm';
 import { useAppActions } from './composables/useAppActions';
 import { useAppMenu } from './composables/useAppMenu';
 import { useAppShortcuts } from './composables/useAppShortcuts';
+import { useAppLogin } from './composables/useAppLogin';
+import { useGlobalFeedback } from './composables/useGlobalFeedback';
+import { useInternalPageNavigation } from './composables/useInternalPageNavigation';
+import { useSettingsNavigation } from './composables/useSettingsNavigation';
+import { useWorkspaceDialogs } from './composables/useWorkspaceDialogs';
 import { useScreenshotCapture } from './composables/useScreenshotCapture';
 import { useBrowserApprovals } from './composables/useBrowserApprovals';
 import { useBrowserAutomation } from './composables/useBrowserAutomation';
 import { useBrowserControl } from './composables/useBrowserControl';
 import { useBrowserPageRequests } from './composables/useBrowserPageRequests';
+import { useMediaLightbox } from './composables/useMediaLightbox';
 import { browserPanelResidency } from './lib/browserPanelResidency';
 import {
   canUseNativeBrowser,
@@ -117,20 +116,16 @@ import { createLocalHtmlOpener, createLocalPagesCapability, localHtmlLinkHandler
 import { observeDesktopFailureToasts } from './lib/desktopFailureToasts';
 import { canUseBrowserOverlayDialog } from './lib/browserOverlayDialog';
 import { shortcutTooltip } from './composables/useShortcuts';
-import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
-import type { ShortcutActionId } from '../shared/action-ids';
-import { openMarketplacePlugins, openPluginSettings, useAppDialogs, useCliSessionImportNotice, usePlugins, useWorkspaceFolderPicker } from './client/composables';
+import { openPluginSettings, useAppDialogs, useCliSessionImportNotice, usePlugins } from './client/composables';
 import { useWorkspaceTrust } from './client/composables';
-import { useDeviceFs, useFileDiffs, usePinnedOrdering, useSessionViews, useWorkspaceActions, useWorkspaceFiles, useWorkspaceLifecycle, useWorkspaceNavigation, useWorkspaceViews } from './client/composables';
+import { useDeviceFs, useFileDiffs, usePinnedOrdering, useSessionViews, useWorkspaceActions, useWorkspaceFiles, useWorkspaceNavigation, useWorkspaceViews } from './client/composables';
 import { canOpenInNative, openInNativeApp } from './lib/nativeOpenIn';
 import { createWorkspaceOpenIn } from './lib/workspaceOpenIn';
 import { OpenInServiceKey } from './client/contracts';
 import { track } from './lib/track';
 import { watchStartupMilestones } from './lib/startupMilestones';
-import { resolveUpgradeRegion, setUpgradeRegionProbe } from './core/lib';
 import { setSessionIntent } from './lib/session-intent';
 import type { SessionCreatedSource } from '../shared/track-events';
-import type { BrowserSettingsSection } from '../shared/browser-data';
 
 const pluginDebugId = parsePluginDebugQuery(window.location.search);
 const isPluginDebugMode = pluginDebugId !== null;
@@ -163,7 +158,6 @@ const { loadMoreMessagesError, goal } = useConversationViews();
 const { turns, getFileUrl, getSessionMediaUrl } = useMainTranscript();
 const { activeAppTasks, findBashCommandForTask, swarmMembersByToolCallId } = useTaskViews();
 const { auxiliaryConversations } = useConversations();
-const { questions, pendingApprovals } = usePendingInteractions();
 const { watchTaskOutput, unwatchTaskOutput, taskOutputOf } = useKimiConnection();
 const { sessionLoading, mainView } = storeToRefs(sessionShellStore());
 const { running: agentRunningOf } = agentStatesStore();
@@ -181,21 +175,18 @@ const {
 const sendDrafts = useSendDrafts();
 const { watchSendFailures } = useSendGates();
 const { closeSideChat, sideChatTargetsOfSession, restoreSideChatTarget, openSideChatOn } = useSideChat();
-const { selectModel, setThinking } = useModelSwitching();
+const { setThinking } = useModelSwitching();
 const { getUsage } = useManagedAccount();
-const { startOAuthLogin, pollOAuthLogin, cancelOAuthLogin, getOAuthRegion } = useModelProvider();
 const { skills, skillsLoaded } = useActiveSkills();
-const { checkAuth, logout } = authStore();
 const { status } = useConversationStatus();
 const { config, serverVersion, experimentalFlags } = storeToRefs(configStore());
-const { colorScheme, fontScale, setFontScale, setColorScheme } = useAppearance();
+const { colorScheme, fontScale } = useAppearance();
 const { documentBaseTitle } = useDocumentBaseTitle();
-const { updateConfig } = configStore();
 const { pushWarning } = warningsStore();
 const { flatSessions, flatSessionsHasMore, loadMoreFlatSessions } = useSidebarSessionLists();
 const { flatSessionsLoadingMore } = storeToRefs(sessionListStore());
 const { renameSession, regenerateSessionTitle, loadMoreSessions } = sessionListStore();
-const { archiveSessionWithToast, deleteSessionWithToast, showActionToast } = useSessionToasts();
+const { archiveSessionWithToast, deleteSessionWithToast } = useSessionToasts();
 const { ensureFlatSessions } = useFlatSessions();
 const { unreadBySession } = storeToRefs(sessionViewsStore());
 const { forkSession } = useSessionActions();
@@ -205,8 +196,6 @@ const {
   workspacesView,
   activePanelRoot,
   isLocalWorkspace,
-  defaultCreateHostId,
-  removeWorkspaceMessage,
 } = useWorkspaceViews();
 const {
   getFileDownloadUrl,
@@ -258,17 +247,13 @@ provide(SubagentEffortKey, (effort: string | undefined): string | undefined =>
 const { confirm, confirmWithCheckbox, isConfirmOpen, settle: settleConfirm, busy: confirmBusy } = useConfirmDialog();
 
 const workspaces = workspacesStore();
-const { browseFs, searchFs, getFsHome, mkdirFs, fetchWorkspaceProjectConfigDirs } = useDeviceFs();
+const { browseFs, searchFs, getFsHome, mkdirFs } = useDeviceFs();
 const {
   mobileWorkspaceGroups,
   pinnedSessions,
   pinnedEntries,
-  attentionBySession,
-  attentionByWorkspace,
-  activeLastTurnReason,
   activeSessionTitle,
   sessions: allSessions,
-  activeSessionArchived,
 } = useSessionViews();
 const { togglePinSession, togglePinWorkspace } = usePinnedOrdering();
 const { models, activeModels } = storeToRefs(modelsStore());
@@ -280,9 +265,8 @@ const { signedIn, managedProviderStatus, managedUserInfo, authChecked, connectIs
 const { pinnedSessionIds } = storeToRefs(sessionsStore());
 const { pendingQuestionActions, pendingApprovalActions } = storeToRefs(approvalsStore());
 const { synced: uiPreferencesSynced } = storeToRefs(uiPreferencesStore());
-const { openWorkspaceDraft, openNewSessionDraft, openMostRecentWorkspaceByRoot } = useWorkspaceNavigation();
-const { addWorkspaceByPath, createWorkspace, saveWorkspace } = useWorkspaceActions();
-const { deleteWorkspace } = useWorkspaceLifecycle();
+const { openWorkspaceDraft, openNewSessionDraft } = useWorkspaceNavigation();
+const { saveWorkspace } = useWorkspaceActions();
 const startupMilestones = watchStartupMilestones(initialized, bootStage, useWorkspaceTrust().trustReadPending);
 
 const isMobile = useIsMobile();
@@ -380,19 +364,6 @@ function toggleSessionUnread(id: string): void {
   else sessionViewsStore().markManualUnread(id);
 }
 
-  const activeDisplayStatus = computed<SessionDisplayStatus>(() => {
-  const id = activeSessionId.value;
-  const session = allSessions.value.find((s) => s.id === id);
-  return sessionDisplayStatus({
-    busy: session?.busy ?? false,
-    unread: unreadBySession.value[id ?? ''] ?? false,
-    questionCount: questions.value.length,
-    approvalCount: pendingApprovals.value.length,
-    pendingInteraction: session?.pendingInteraction,
-    lastTurnReason: activeLastTurnReason.value ?? undefined,
-  });
-});
-
 usePageTitle({ title: desktopBridge ? 'Kimi Code' : documentBaseTitle });
 
 let appHeightRaf = 0;
@@ -407,11 +378,6 @@ function syncAppHeight(): void {
     appHeightRaf = 0;
     setAppHeight();
   });
-}
-
-setUpgradeRegionProbe(() => getOAuthRegion());
-function refreshUpgradeRegion(): void {
-  void resolveUpgradeRegion(() => getOAuthRegion());
 }
 
 onMounted(() => {
@@ -453,7 +419,7 @@ const { runAction, closeActivePanelTab } = useAppActions({
   sidebar: () => sidebarRef.value,
   panelTabs: () => panelTabsRef.value,
   overlayOpen,
-  toggleSettings,
+  toggleSettings: () => toggleSettings(),
   toggleSidebar: () => toggleSidebarCollapse(),
   toggleRightPanel,
   toggleSideChat: toggleBtwPanel,
@@ -477,7 +443,7 @@ useAppMenu({
   settingsOpen,
   browserShortcut: async (action) => panelTabsRef.value?.browserShortcut(action),
   selectConversationRegion: (active) => conversationPaneRef.value?.selectAllRegion(active),
-  openGlobalFeedback,
+  openGlobalFeedback: (source) => openGlobalFeedback(source),
 });
 
 const sidebarRef = ref<InstanceType<typeof Sidebar> | null>(null);
@@ -648,12 +614,12 @@ const panel = usePanelTabs({
 
 const { revealApprovalTab } = useBrowserApprovals(panel);
 
-
+const terminalVisible = computed(() => terminalOpen.value && panel.panelAllowed.value);
 
 useTerminalActivity(terminalStore, {
   intervalMs: isWindowsDesktop ? 10_000 : 1500,
   visibleIds: () => [
-    ...(terminalStore.open.value ? terminalStore.tabs.value.map(tab => tab.id) : []),
+    ...(terminalVisible.value ? terminalStore.tabs.value.map(tab => tab.id) : []),
     ...(panel.panelVisible.value ? panel.panelTabs.value.flatMap(tab => {
       if (tab.type !== 'term') return [];
       const id = (tab.payload as TermTabPayload | undefined)?.ptyId;
@@ -784,7 +750,6 @@ function reapPanelTabs(ids: readonly string[]): void {
   focusHandoffAfterReap(snapshot.reapedActive, snapshot.focusWasInside);
 }
 watch(deadBtwTabIds, reapPanelTabs);
-
 
 const canOpenTermTab = computed(() => terminalStore.available && !isMobile.value && panel.panelAllowed.value);
 const canOpenBrowserTab = computed(() => canUseNativeBrowser() && !isMobile.value && panel.panelAllowed.value);
@@ -1094,6 +1059,17 @@ onMounted(() => {
   });
 });
 
+const {
+  mediaLightbox,
+  mediaLightboxImg,
+  mediaLightboxImages,
+  mediaLightboxIndex,
+  onOpenMedia,
+  closeMediaLightbox,
+  onAttachmentOpen,
+  resolveAttachmentPreviewUrl,
+} = useMediaLightbox();
+
 const pastedTextStats = usePastedTextStats();
 
 onMounted(() => {
@@ -1117,15 +1093,7 @@ onMounted(() => {
         : error === 'upload-interrupted'
           ? t('mention.attachmentUploadInterrupted')
           : undefined,
-    resolveAttachmentPreviewUrl: async (target) => {
-      const api = getKimiWebApi();
-      try {
-        const blob = target.sessionId !== undefined ? await api.getSessionMediaBlob(target.sessionId, target.fileId) : await api.getFileBlob(target.fileId);
-        return URL.createObjectURL(blob);
-      } catch {
-        return null;
-      }
-    },
+    resolveAttachmentPreviewUrl,
     mediaFullscreenLabel: () => t('mention.viewFullscreen'),
     mediaPreviewStateLabel: (state) =>
       state === 'loading'
@@ -1144,27 +1112,6 @@ onMounted(() => {
     probeScope: () => activeSessionId.value || activeWorkspaceId.value,
   });
   onUnmounted(stop);
-});
-
-const mediaLightbox = ref<ToolMedia | null>(null);
-const mediaLightboxImg = ref<HTMLImageElement | null>(null);
-const mediaLightboxImages = ref<ToolMedia[] | undefined>(undefined);
-const mediaLightboxIndex = ref<number | undefined>(undefined);
-
-function onOpenMedia(payload: OpenMediaRequest): void {
-  mediaLightboxImg.value = payload.originImg ?? null;
-  mediaLightbox.value = payload.media;
-  mediaLightboxImages.value = payload.images;
-  mediaLightboxIndex.value = payload.imageIndex;
-}
-
-provide(OpenMarkdownImageKey, ({ src, alt, originImg, path }) => {
-  const cwd = status.value.cwd;
-  const localPath = path !== undefined && cwd ? resolveLocalPath(cwd, path) : path;
-  onOpenMedia({
-    media: { kind: 'image', url: src, name: alt, path: localPath !== undefined && isAbsoluteLocalPath(localPath) ? localPath : undefined },
-    originImg,
-  });
 });
 
 const TERMINAL_HEIGHT_KEY = 'kimi-web.terminal-panel-height';
@@ -1201,7 +1148,7 @@ const layoutMotion = useLayoutMotion({
   panelExpanded: panel.panelExpanded,
   panelMotion: panel.panelMotion,
   terminalContext: terminalStore.currentKey,
-  terminalOpen,
+  terminalOpen: terminalVisible,
   sidebarElement: () => sidebarRef.value?.$el as Element | undefined,
   panelElement: () => panelTabsRef.value?.rootEl,
   terminalElement: () => terminalPanelEl.value,
@@ -1271,10 +1218,7 @@ const {
   openProviderSettings,
   openHostSettings,
   dropPendingWorkspaceSubmit,
-  completeWorkspaceCreation,
-  addWorkspace,
   handleCloseAddWorkspace,
-  handleLoginSuccess,
 } = useAppDialogs({
   restorePendingComposer: (pending, sessionId) => {
     sendDrafts.restoreAtOrigin(sessionId, {
@@ -1335,134 +1279,73 @@ const offQuitConfirm = useQuitConfirm({
 });
 onUnmounted(offQuitConfirm);
 
-const settingsBrowserSection = ref<BrowserSettingsSection>('settings');
-const browserSettingsRequested = ref(false);
-watch(showSettings, (open) => {
-  if (!open) browserSettingsRequested.value = false;
-});
-
-const settingsShortcutAction = ref<ShortcutActionId>();
-provide(OpenShortcutSettingsKey, (action) => {
-  settingsShortcutAction.value = action;
-  showSettings.value = true;
-});
-watch(showSettings, (open) => {
-  if (!open) settingsShortcutAction.value = undefined;
+const {
+  settingsBrowserSection,
+  settingsShortcutAction,
+  settingsTab,
+  settingsHighlight,
+  openSettingsAt,
+  openBrowserSettings,
+  openBrowserUrlFromSettings,
+  closeSettings,
+  toggleSettings,
+  setColorSchemeFromSettings,
+  setFontScaleFromSettings,
+  handleUpdateConfig,
+} = useSettingsNavigation({
+  confirmDiscard: () => settingsDialogRef.value?.confirmDiscard(),
+  openBrowserUrl: (url) => panelTabsRef.value?.openBrowserUrl(url),
 });
 
 const forcedUpgradeVisible = ref(false);
 const forcedUpgradeDialogRef = ref<InstanceType<typeof ForcedUpgradeDialog> | null>(null);
-const globalFeedbackTarget = ref<GlobalFeedbackTarget | null>(null);
-function feedbackSessionHost(sessionId: string): string | undefined {
-  const session = sessionsStore().sessions.find(entry => entry.id === sessionId);
-  if (session !== undefined) return session.hostId;
-  return sessionId === activeSessionId.value ? visibleWorkspace.value?.hostId : undefined;
-}
-
-function supportsSessionFeedback(sessionId: string | null | undefined): boolean {
-  if (!sessionId) return false;
-  return hostsStore().supportsFeedback(feedbackSessionHost(sessionId));
-}
-
-const supportsReplyFeedback = computed(() => supportsSessionFeedback(activeSessionId.value));
-const supportsSessionUpload = computed(() => supportsSessionFeedback(globalFeedbackTarget.value?.sessionId));
-
-const desktopFeedback = useDesktopFeedback({
-  signedIn: () => signedIn.value,
-  accountId: () => managedUserInfo.value?.userId,
-  openLogin,
-  sessionHost: feedbackSessionHost,
-  hostAccounts: () => hostsStore().accounts,
-  hostUserId: async (hostId) => {
-    const account = await getDeviceApi(hostId).getUserInfo();
-    return account.kind === 'ok' ? account.userInfo.userId : undefined;
-  },
-  openHostLogin: (hostId) => hostsStore().openLogin(hostId),
+const {
+  desktopFeedback,
+  globalFeedbackTarget,
+  supportsReplyFeedback,
+  supportsSessionUpload,
+  openGlobalFeedback,
+  closeGlobalFeedback,
+  closeReplyPopoverOnNavigation,
+} = useGlobalFeedback();
+const {
+  refreshUpgradeRegion,
+  confirmLogout,
+  handleWizardLoginSuccess,
+  localLogin,
+  loginFlow,
+  loginDialogOpen,
+  hostLoginId,
+  hostLoginTitle,
+  onLoginSuccess,
+  closeLoginDialog,
+} = useAppLogin({ t, onHostLogin: (hostId) => desktopFeedback.clearHostAccount(hostId) });
+const {
+  workspaceDialog,
+  workspaceDialogBusy,
+  remoteHosts,
+  folderPickerRequest,
+  pickRemoteWorkspaceDirs,
+  completeWorkspaceFolderPicker,
+  cancelWorkspaceFolderPicker,
+  requestWorkspaceDialog,
+  openWorkspaceEditor,
+  importProjectConfigDirs,
+  pickMoreWorkspaceDirs,
+  closeWorkspaceDialog,
+  onWorkspaceDialogSubmit,
+  handleAddWorkspace,
+  handleDropWorkspacePaths,
+  openWorkspaceByRoot,
+  confirmDeleteWorkspace,
+  mobileAddWorkspaceError,
+  handleMobileAddWorkspaces,
+} = useWorkspaceDialogs({ terminal: terminalStore, focusComposerAfterDraft, t });
+const internalPage = useInternalPageNavigation({
+  composer: () => conversationPaneRef.value,
+  createSession: handleCreateSession,
+  openSettingsAt,
 });
-provide(DesktopFeedbackKey, desktopFeedback);
-watch(desktopFeedback.accountEpoch, () => { globalFeedbackTarget.value = null; }, { flush: 'sync' });
-
-function openGlobalFeedback(source: GlobalFeedbackTarget['source']): void {
-  if (globalFeedbackTarget.value !== null) return;
-  if (!desktopFeedback.requireLogin()) {
-    track('global_feedback_dialog', { action: 'blocked', source, host_kind: 'none' });
-    return;
-  }
-  desktopFeedback.closePopover(undefined, 'opened_dialog');
-  const hasConversation = mainView.value === 'chat' && turns.value.some((turn) => turn.role === 'user');
-  globalFeedbackTarget.value = {
-    source,
-    sessionId: hasConversation ? activeSessionId.value ?? undefined : undefined,
-  };
-}
-
-const SKILL_WAIT_TIMEOUT_MS = 5_000;
-
-async function openSettingsAt(apply: () => void): Promise<void> {
-  if (showSettings.value) {
-    showSettings.value = false;
-    await nextTick();
-  }
-  settingsInitialTab.value = undefined;
-  settingsShortcutAction.value = undefined;
-  browserSettingsRequested.value = false;
-  settingsBrowserSection.value = 'settings';
-  apply();
-  showSettings.value = true;
-}
-
-async function waitForWorkspaceSkills(): Promise<void> {
-  if (skillsLoaded.value) return;
-  let stop: (() => void) | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  await new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, SKILL_WAIT_TIMEOUT_MS);
-    stop = watch(skillsLoaded, (loaded) => {
-      if (loaded) resolve();
-    });
-  });
-  stop?.();
-  clearTimeout(timer);
-}
-
-function openNewSessionFromInternalPage(options: NewSessionOptions): void {
-  handleCreateSession();
-  void (async () => {
-    await nextTick();
-    if (options.modelId !== undefined) {
-      const modelId = activeModels.value.find((model) => model.id === options.modelId)?.id;
-      if (modelId !== undefined) await selectModel(modelId);
-    }
-    if (options.prompt === undefined && options.skillId === undefined) return;
-    let skill: { name: string; path: string } | undefined;
-    if (options.skillId !== undefined) {
-      await waitForWorkspaceSkills();
-      skill = skills.value.find((item) => item.name === options.skillId);
-    }
-    const text = newSessionComposerText({ prompt: options.prompt, skill });
-    if (text !== '') conversationPaneRef.value?.loadComposerForEdit(text);
-    conversationPaneRef.value?.focusComposer();
-  })();
-}
-
-const internalPageHandlers: InternalPageHandlers = {
-  signedIn: () => signedIn.value,
-  openLogin: () => openLogin(),
-  openSettings: (tab) => {
-    void openSettingsAt(() => { settingsInitialTab.value = tab; });
-  },
-  openPlugins: (target) => {
-    if ('pluginId' in target) {
-      openPluginSettings(target.pluginId);
-    } else if (target.view === 'installed') {
-      openPluginSettings();
-    } else {
-      openMarketplacePlugins();
-    }
-  },
-  openNewSession: openNewSessionFromInternalPage,
-};
-const internalPage = provideInternalPage(internalPageHandlers);
 
 const currentAccount = useAccount();
 const announcement = useDesktopAnnouncement({
@@ -1500,10 +1383,7 @@ usePanelExpandedEscape({
   composerPopupOpen: () => conversationPaneRef.value?.composerPopupOpen() === true,
   panel,
 });
-watch([activeSessionId, mainView, signedIn, anyOverlayOpen], () => {
-  if (!signedIn.value) return;
-  desktopFeedback.closePopover(undefined, anyOverlayOpen.value ? 'opened_dialog' : mainView.value !== 'chat' ? 'left_chat' : 'switched_session');
-});
+closeReplyPopoverOnNavigation(anyOverlayOpen);
 const selectionContextMenuBridge = (window as { kimiDesktop?: { showSelectionContextMenu?: (selectionText: string) => void } }).kimiDesktop;
 if (selectionContextMenuBridge?.showSelectionContextMenu !== undefined) {
   provide(SelectionContextMenuKey, (selectionText) => selectionContextMenuBridge.showSelectionContextMenu?.(selectionText));
@@ -1544,34 +1424,6 @@ const browserFloatingOccluded = computed(() =>
   }),
 );
 
-
-async function confirmLogout(): Promise<void> {
-  await confirm({
-    title: t('sidebar.logoutConfirmTitle'),
-    message: t('sidebar.logoutConfirmMessage'),
-    variant: 'danger',
-    action: async () => {
-      await logout();
-      refreshUpgradeRegion();
-    },
-  });
-}
-
-function openBrowserSettings(section: BrowserSettingsSection): void {
-  settingsInitialTab.value = undefined;
-  browserSettingsRequested.value = true;
-  settingsBrowserSection.value = section;
-  showSettings.value = true;
-}
-
-async function openBrowserUrlFromSettings(url: string): Promise<void> {
-  showSettings.value = false;
-  settingsInitialTab.value = undefined;
-  settingsBrowserSection.value = 'settings';
-  await nextTick();
-  await panelTabsRef.value?.openBrowserUrl(url);
-}
-
 provide(OpenFileLinkKey, (target, open) => openFileOrLocalHtml(target, localHtmlOpener, status.value.cwd, open));
 const openSessionFromMention = (sessionId: string): void => {
   void openSessionLink(sessionId, 'mention');
@@ -1600,100 +1452,7 @@ provide(OpenSidebarBrowserUrlKey, () => {
   };
 });
 
-function onAttachmentOpen(target: { url: string; fileId?: string; name: string; mediaType?: string; kind?: string; sessionId?: string }): void {
-  if (target.kind === 'image' || target.kind === 'video') {
-    const media = { kind: target.kind, url: target.url, name: target.name, fileId: target.fileId, sessionId: target.sessionId } as ToolMedia;
-    const gallery = collectTurnAttachmentImages(turns.value, (turn) => {
-      const snapshot = composerSnapshotFromMetadata(turn.clientMetadata);
-      return new Set(
-        (snapshot?.attachments ?? [])
-          .filter((entry) => entry.purpose === 'browser-screenshot')
-          .map((entry) => `${entry.sessionId ?? ''}:${entry.fileId}`),
-      );
-    });
-    const inGallery = gallery.some(
-      (item) =>
-        (media.fileId !== undefined && item.fileId === media.fileId && item.sessionId === media.sessionId) ||
-        (media.url !== '' && item.url === media.url),
-    );
-    onOpenMedia({ media, images: inGallery ? gallery : undefined });
-    return;
-  }
-  const fileId = target.fileId;
-  if (fileId === undefined) return;
-  void openFileAttachment(getKimiWebApi(), fileId, target.name, target.mediaType).then((result) => {
-    if (result !== 'unsupported') return;
-    showActionToast({ kind: 'attachmentOpen', name: target.name || fileId });
-  });
-}
-
 const { sessionAdminBatchRunning, runSessionAdminBatch } = useSessionAdminBatch();
-
-async function confirmDeleteWorkspace(id: string): Promise<void> {
-  const sessionIds = allSessions.value
-    .filter((s) => workspaces.sessionBelongsToWorkspace(s, id))
-    .map((s) => s.id);
-  const confirmed = await confirm({
-    title: t('sidebar.removeWorkspace'),
-    message: removeWorkspaceMessage(id, t),
-    confirmLabel: t('workspace.removeAction'),
-    variant: 'danger',
-    action: async () => {
-      await deleteWorkspace(id);
-    },
-  });
-  if (!confirmed) return;
-  if (workspacesView.value.some((w) => w.id === id)) return;
-  for (const sessionId of sessionIds) {
-    terminalStore.destroySession(sessionId);
-  }
-  terminalStore.destroySession(terminalBucketKey('', id));
-}
-
-async function handleUpdateConfig(patch: AppConfigPatch): Promise<void> {
-  configSaving.value = true;
-  try {
-    const saved = await updateConfig(patch);
-    if (saved) {
-      await checkAuth();
-    }
-  } finally {
-    configSaving.value = false;
-  }
-}
-
-async function handleStartOAuthLogin(region?: OAuthRegion) {
-  return startOAuthLogin(region);
-}
-
-async function handlePollOAuthLogin() {
-  return pollOAuthLogin();
-}
-
-async function handleCancelOAuthLogin() {
-  return cancelOAuthLogin();
-}
-
-async function handleGetOAuthRegion() {
-  return getOAuthRegion();
-}
-
-const hostLoginId = computed(() => hostsStore().loginHostId);
-function finishHostLogin(hostId: string): void {
-  desktopFeedback.clearHostAccount(hostId);
-  hostsStore().finishLogin();
-}
-const hostLoginTitle = computed(() => {
-  const hostId = hostLoginId.value;
-  return hostId === null ? undefined : t('login.hostTitle', { name: hostsStore().hostLabel(hostId, t) });
-});
-
-async function handleWizardLoginSuccess(): Promise<void> {
-  completeOnboarding();
-  await checkAuth();
-  await load();
-  refreshUpgradeRegion();
-}
 
 const pendingQuoteInserts = ref<Array<{ quote: string; comment?: string; source?: string; sessionId: string | undefined }>>([]);
 watch(
@@ -1788,160 +1547,14 @@ registerSendFlowHost({
 });
 watchSendFailures();
 
-type WorkspaceDialogState =
-  | { mode: 'create'; dirs: string[]; hostId?: string }
-  | { mode: 'edit'; id: string; name: string; dirs: string[]; hostId?: string; primaryImmutable: boolean };
-
-const workspaceDialog = ref<WorkspaceDialogState | null>(null);
-const workspaceDialogBusy = ref(false);
-const remoteHosts = computed(() => hostsStore().hosts);
-const {
-  folderPickerRequest,
-  pickWorkspaceFolders,
-  pickRemoteWorkspaceDirs,
-  completeWorkspaceFolderPicker,
-  cancelWorkspaceFolderPicker,
-} = useWorkspaceFolderPicker();
-
-function requestWorkspaceDialog(hostId?: string): void {
-  workspaceDialog.value = { mode: 'create', dirs: [], hostId: hostId ?? defaultCreateHostId() };
-}
-
-function openWorkspaceEditor(ws: WorkspaceView): void {
-  const full = workspaces.workspaces.find((w) => w.id === ws.id);
-  workspaceDialog.value = {
-    mode: 'edit',
-    id: ws.id,
-    name: full?.name ?? ws.name,
-    dirs: [ws.root, ...(full?.additionalDirs ?? [])],
-    hostId: ws.hostId,
-    primaryImmutable: full?.kind !== 'managed',
-  };
-}
-
-async function importProjectConfigDirs(primary: string, hostId?: string): Promise<string[] | undefined> {
-  return fetchWorkspaceProjectConfigDirs(primary, hostId);
-}
-
-async function pickMoreWorkspaceDirs(): Promise<string[]> {
-  return pickWorkspaceDirectoryWithFallback({
-    title: t('workspace.dialog.addDirs'),
-    fallback: () => pickWorkspaceFolders(),
-  });
-}
-
-function closeWorkspaceDialog(): void {
-  const dialog = workspaceDialog.value;
-  workspaceDialog.value = null;
-  if (dialog?.mode === 'create') {
-    workspaces.resetCreateWorkspaceAttempt();
-    dropPendingWorkspaceSubmit();
-  }
-}
-
-async function onWorkspaceDialogSubmit(payload: { name: string; dirs: string[]; hostId?: string; projectConfigDirs: string[] }): Promise<void> {
-  const dialog = workspaceDialog.value;
-  if (dialog === null) return;
-  workspaceDialogBusy.value = true;
-  try {
-    if (dialog.mode === 'create') {
-      const created = await createWorkspace({ paths: payload.dirs, name: payload.name, hostId: payload.hostId });
-      if (created === undefined) return;
-      await completeWorkspaceCreation();
-      track('native_feature_used', { feature: 'workspace_picker' });
-    } else {
-      const current = workspaces.workspaces.find((w) => w.id === dialog.id);
-      const saved = await saveWorkspace({
-        id: dialog.id,
-        ...(payload.name !== (current?.name ?? dialog.name) ? { name: payload.name } : {}),
-        additionalDirs: payload.dirs.slice(1),
-        primary: payload.dirs[0],
-        projectConfigDirs: payload.projectConfigDirs,
-      });
-      if (!saved) return;
-    }
-    workspaceDialog.value = null;
-  } finally {
-    workspaceDialogBusy.value = false;
-  }
-}
-
-async function handleAddWorkspace(root: string): Promise<void> {
-  const added = await addWorkspace(root);
-  if (!added) {
-    addWorkspaceError.value = t('workspace.addFailed');
-    showAddWorkspace.value = true;
-  }
-}
-
-async function handleDropWorkspacePaths(paths: string[]): Promise<void> {
-  for (const path of paths) {
-    const added = await addWorkspace(path);
-    if (!added) {
-      addWorkspaceError.value = t('workspace.addFailed');
-      showAddWorkspace.value = true;
-      break;
-    }
-    track('native_feature_used', { feature: 'workspace_drop' });
-  }
-}
-
-async function openWorkspaceByRoot(root: string, newChat = false): Promise<void> {
-  if (newChat) {
-    handleCloseAddWorkspace();
-    await nextTick();
-  }
-  const existing = openMostRecentWorkspaceByRoot(root, newChat);
-  if (existing) {
-    if (newChat) focusComposerAfterDraft();
-    return;
-  }
-  const added = newChat ? await addWorkspaceByPath(root) : await addWorkspace(root);
-  if (!added) {
-    addWorkspaceError.value = t('workspace.addFailed');
-    showAddWorkspace.value = true;
-  } else if (newChat && activeWorkspaceId.value) {
-    openWorkspaceDraft(activeWorkspaceId.value, { entry: 'newChat' });
-    focusComposerAfterDraft();
-  }
-}
-
 function focusComposerAfterDraft(): void {
   void nextTick(() => {
     conversationPaneRef.value?.focusComposer();
   });
 }
 
-function toggleSettings(): void {
-  if (isMobile.value) {
-    showMobileSettings.value = !showMobileSettings.value;
-  } else if (showSettings.value) {
-    void Promise.resolve(settingsDialogRef.value?.confirmDiscard()).then((discard) => {
-      if (discard) showSettings.value = false;
-    });
-  } else {
-    showSettings.value = true;
-  }
-}
-
 function openSettingsFromButton(): void {
   if (!showSettings.value) runAction('openSettings', 'button');
-}
-
-function setColorSchemeFromSettings(
-  scheme: ColorScheme,
-  sourcePanel: 'settings' | 'mobile_settings' = 'settings',
-): void {
-  setColorScheme(scheme);
-  track('settings_changed', { key: 'theme', value: scheme, source_panel: sourcePanel });
-}
-
-function setFontScaleFromSettings(
-  scale: FontScale,
-  sourcePanel: 'settings' | 'mobile_settings' = 'settings',
-): void {
-  setFontScale(scale);
-  track('settings_changed', { key: 'font-size', value: scale, source_panel: sourcePanel });
 }
 
 function handleCreateSession(): void {
@@ -1974,7 +1587,6 @@ function handleSelectSession(selection: {
 
 const mobileChatVisible = ref(false);
 const mobileAppShellRef = ref<InstanceType<typeof MobileAppShell> | null>(null);
-const mobileAddWorkspaceError = ref<string | null>(null);
 
 function handleMobileSelectSession(sessionId: string): void {
   handleSelectSession({ sessionId, source: 'sidebar' });
@@ -1982,18 +1594,6 @@ function handleMobileSelectSession(sessionId: string): void {
 
 function handleMobileNewSession(): void {
   runAction('newSession', 'button');
-}
-
-async function handleMobileAddWorkspaces(paths: string[]): Promise<boolean> {
-  mobileAddWorkspaceError.value = null;
-  for (const root of paths) {
-    const added = await addWorkspace(root);
-    if (!added) {
-      mobileAddWorkspaceError.value = t('workspace.addFailed');
-      return false;
-    }
-  }
-  return true;
 }
 
 function openPr(url: string): void {
@@ -2080,8 +1680,6 @@ function openPr(url: string): void {
       :active-workspace-id="activeWorkspaceId"
       :active-id="activeSessionId"
       :main-view="mainView"
-      :attention-by-session="attentionBySession"
-      :unread-by-session="unreadBySession"
       :pinned-ids="pinnedSessionIds"
       :status="status"
       :session-title="activeSessionTitle"
@@ -2263,14 +1861,14 @@ function openPr(url: string): void {
       v-show="activePluginPageKey === null"
       ref="terminalPanelEl"
       class="terminal-panel"
-      :class="{ open: terminalOpen, moving: layoutMotion.terminalMoving.value && !terminalDragging }"
+      :class="{ open: terminalVisible, moving: layoutMotion.terminalMoving.value && !terminalDragging }"
       role="region"
       :aria-label="t('terminal.panelAria')"
-      :aria-hidden="!terminalOpen"
-      :inert="!terminalOpen"
+      :aria-hidden="!terminalVisible"
+      :inert="!terminalVisible"
     >
       <TerminalResizeHandle
-        v-if="terminalOpen"
+        v-if="terminalVisible"
         :storage-key="TERMINAL_HEIGHT_KEY"
         :default-height="TERMINAL_DEFAULT_HEIGHT"
         :min="TERMINAL_MIN"
@@ -2288,7 +1886,7 @@ function openPr(url: string): void {
       />
     </section>
 
-    <TerminalDropZone v-if="terminalStore.available && !isMobile" />
+    <TerminalDropZone v-if="terminalStore.available && !isMobile && panel.panelAllowed.value" />
 
     <ModelSwitchConfirmDialog
       v-if="modelSwitchConfirmPending !== null"
@@ -2328,8 +1926,8 @@ function openPr(url: string): void {
       :models="models"
       :config-saving="configSaving"
       :server-version="serverVersion"
-      :initial-tab="browserSettingsRequested ? 'browser' : settingsShortcutAction ? 'shortcuts' : settingsInitialTab"
-      :highlight-key="browserSettingsRequested || settingsShortcutAction ? undefined : settingsHighlightKey"
+      :initial-tab="settingsTab"
+      :highlight-key="settingsHighlight"
       :initial-browser-section="settingsBrowserSection"
       :initial-shortcut-action="settingsShortcutAction"
       @set-color-scheme="setColorSchemeFromSettings($event)"
@@ -2339,10 +1937,10 @@ function openPr(url: string): void {
       @update-config="handleUpdateConfig($event)"
       @open-browser-url="openBrowserUrlFromSettings"
       @create-project="showSettings = false; settingsInitialTab = undefined; requestWorkspaceDialog($event)"
-      @open-extensions="showSettings = false; settingsInitialTab = undefined; settingsBrowserSection = 'settings'; openExtensions()"
+      @open-extensions="closeSettings(); openExtensions()"
       @login="() => { showSettings = false; openLogin(); }"
       @logout="confirmLogout"
-      @close="showSettings = false; settingsInitialTab = undefined; settingsBrowserSection = 'settings'"
+      @close="closeSettings"
     />
     </ErrorBoundary>
 
@@ -2454,10 +2052,10 @@ function openPr(url: string): void {
     <OnboardingWizard
       v-if="initialized && showOnboarding && !isPluginDebugMode"
       :signed-in="signedIn"
-      :on-start-o-auth-login="handleStartOAuthLogin"
-      :on-poll-o-auth-login="handlePollOAuthLogin"
-      :on-cancel-o-auth-login="handleCancelOAuthLogin"
-      :on-get-o-auth-region="handleGetOAuthRegion"
+      :on-start-o-auth-login="localLogin.start"
+      :on-poll-o-auth-login="localLogin.poll"
+      :on-cancel-o-auth-login="localLogin.cancel"
+      :on-get-o-auth-region="localLogin.region"
       @complete="completeOnboarding"
       @login-success="handleWizardLoginSuccess"
       @add-provider="handleWizardAddProvider"
@@ -2468,19 +2066,19 @@ function openPr(url: string): void {
       :key="desktopFeedback.accountEpoch.value"
       :target="globalFeedbackTarget"
       :supports-session-upload="supportsSessionUpload"
-      @close="globalFeedbackTarget = null"
+      @close="closeGlobalFeedback"
     />
     <LoginDialog
-      v-if="showLogin || hostLoginId !== null"
+      v-if="loginDialogOpen"
       :key="hostLoginId ?? 'local'"
       :title="hostLoginTitle"
       :remote-host="hostLoginId !== null"
-      :on-start-o-auth-login="hostLoginId !== null ? (region) => hostsStore().startLogin(region) : handleStartOAuthLogin"
-      :on-poll-o-auth-login="hostLoginId !== null ? () => hostsStore().pollLogin() : handlePollOAuthLogin"
-      :on-cancel-o-auth-login="hostLoginId !== null ? () => hostsStore().cancelLogin() : handleCancelOAuthLogin"
-      :on-get-o-auth-region="hostLoginId !== null ? () => hostsStore().loginRegion() : handleGetOAuthRegion"
-      @success="hostLoginId !== null ? finishHostLogin(hostLoginId) : handleLoginSuccess()"
-      @close="hostLoginId !== null ? hostsStore().closeLogin() : (showLogin = false)"
+      :on-start-o-auth-login="loginFlow.start"
+      :on-poll-o-auth-login="loginFlow.poll"
+      :on-cancel-o-auth-login="loginFlow.cancel"
+      :on-get-o-auth-region="loginFlow.region"
+      @success="onLoginSuccess"
+      @close="closeLoginDialog"
     />
     <!-- Floating preview for tool-card media (image/video). The component
          teleports its own overlays, so mounting inside `.app` is safe. -->
@@ -2490,12 +2088,7 @@ function openPr(url: string): void {
       :origin-img="mediaLightboxImg"
       :images="mediaLightboxImages"
       :index="mediaLightboxIndex"
-      @close="
-        mediaLightbox = null;
-        mediaLightboxImg = null;
-        mediaLightboxImages = undefined;
-        mediaLightboxIndex = undefined;
-      "
+      @close="closeMediaLightbox"
     />
     <FileContextMenuHost />
     <PluginRuntimePermissionHost />
