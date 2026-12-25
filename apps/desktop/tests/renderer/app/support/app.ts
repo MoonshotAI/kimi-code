@@ -397,11 +397,11 @@ export function useApp(options: OpenAppOptions = {}): () => RunningApp {
   });
   beforeEach(() => {
     onTestFailed(() => {
+      app?.model.script().clear();
       process.stderr.write(`\nThe screen when the test failed:\n${describeScreen()}\n`);
     });
   });
   afterEach(() => {
-    app?.model.script().clear();
     const errors = takeAppErrors();
     if (errors.length > 0)
       throw new Error(
