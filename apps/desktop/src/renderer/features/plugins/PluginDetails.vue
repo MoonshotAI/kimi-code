@@ -77,6 +77,7 @@ const {
           <h4 class="plugin-details__name">{{ row.displayName }}</h4>
           <PluginBrokenBadge v-if="row.installedPlugin?.state === 'error'" />
           <Badge
+            v-if="!row.installedPlugin?.managed"
             size="sm"
             variant="neutral"
             class="plugin-details__origin-badge"

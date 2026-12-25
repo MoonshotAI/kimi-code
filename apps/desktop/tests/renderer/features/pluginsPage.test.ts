@@ -476,7 +476,7 @@ describe('ExtensionsView', () => {
 
     const pluginRow = host.querySelector<HTMLElement>('[data-plugin-row="acme-org"]')!;
     const managedRow = pluginRow.closest<HTMLElement>('.ext-item')!;
-    expect(pluginRow.textContent).toContain('Enterprise');
+    expect([...managedRow.querySelectorAll('.ext-tag')].map((tag) => tag.textContent?.trim())).toEqual(['Enterprise']);
     expect(host.querySelector('[data-origin="managed"]')?.contains(pluginRow)).toBe(true);
     const sectionTitles = [...host.querySelectorAll<HTMLElement>('.pp-installed-section')]
       .filter((section) => section.style.display !== 'none')
@@ -493,7 +493,9 @@ describe('ExtensionsView', () => {
       .click();
     await settle();
     expect(host.querySelector('.plugin-details')?.textContent).toContain('Acme Org');
-    expect(host.querySelector('.plugin-details')?.textContent).toContain('Enterprise');
+    expect(
+      [...host.querySelectorAll('.plugin-details__name-line .ui-badge')].map((badge) => badge.textContent?.trim()),
+    ).toEqual(['Enterprise']);
     expect(host.querySelector('.plugin-details__tagline')?.textContent?.trim()).toBe('Organization standards');
     const detailsToggle = host.querySelector<HTMLButtonElement>('.plugin-details .plugin-actions [role="switch"]');
     expect(detailsToggle?.disabled).toBe(true);
