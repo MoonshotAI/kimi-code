@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { cp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { repoPath, type NodeCommand, type TestHome } from '@moonshot-ai/testkit/fixtures';
@@ -13,12 +13,11 @@ interface BuiltApp {
   readonly source: string;
   readonly program: string;
   readonly entry: string;
-  readonly links: readonly string[];
   readonly build: string;
 }
 
-const CLI: BuiltApp = { source: 'kimi-code', program: 'dist', entry: 'main.mjs', links: ['web-dist', 'native', 'node_modules'], build: 'pnpm run build' };
-const DESKTOP: BuiltApp = { source: 'desktop', program: 'out', entry: 'main.cjs', links: ['desktop-dist', 'build', 'native', 'node_modules'], build: 'pnpm --filter kimi-code-app run build' };
+const CLI: BuiltApp = { source: 'kimi-code', program: 'dist', entry: 'main.mjs', build: 'pnpm run build' };
+const DESKTOP: BuiltApp = { source: 'desktop', program: 'out', entry: 'main.cjs', build: 'pnpm --filter kimi-code-app run build' };
 
 export function releaseVersion(version: string, channel: ReleaseChannel): string {
   if (!STABLE_VERSION.test(version)) throw new Error(`The version in the repository is ${version}; both release channels are built from a plain x.y.z version.`);
@@ -42,8 +41,8 @@ async function installRelease(home: TestHome, channel: ReleaseChannel, app: Buil
   const manifest = JSON.parse(await readFile(join(source, 'package.json'), 'utf8')) as { readonly version: string };
   await mkdir(installed);
   await cp(join(source, app.program), join(installed, app.program), { recursive: true });
-  for (const name of app.links) {
-    if (existsSync(join(source, name))) await symlink(join(source, name), join(installed, name), 'junction');
+  for (const item of await readdir(source, { withFileTypes: true })) {
+    if (item.isDirectory() && item.name !== app.program) await symlink(join(source, item.name), join(installed, item.name), 'junction');
   }
   await writeFile(join(installed, 'package.json'), `${JSON.stringify({ ...manifest, version: releaseVersion(manifest.version, channel) }, null, 2)}\n`);
   return installed;
