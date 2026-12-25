@@ -157,7 +157,6 @@ watch(() => props.text, () => {
 function restoreWindowState(): void {
   const root = mdRef.value;
   if (!root || !historyState) return;
-  if (!savedCode.length && !savedTables.length && !savedDetails.length && !savedScroll.length) return;
   historyNodes<HTMLElement>(root, '.code-block-container').forEach((el, index) => {
     const saved = savedCode[index];
     if (!saved || restoredElements.has(el)) return;
