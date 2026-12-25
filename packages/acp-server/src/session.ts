@@ -231,6 +231,7 @@ export class AcpSession {
   private readonly agentStartedTurnIds = new Set<number>();
   private readonly compactionPrompts = new Set<CompactionPrompt>();
   private compacting = false;
+  private stoppedCompaction: 'just stopped' | 'during a turn' | undefined;
   private readonly pendingPromptAborts = new Set<{ aborted: boolean; preparing?: Promise<unknown> }>();
   private ending = false;
   private readonly subscriptions: IDisposable[] = [];
@@ -331,6 +332,8 @@ export class AcpSession {
         });
       }),
       events.on('turn.ended', (event) => {
+        if (event.reason === 'failed') this.stoppedCompaction = undefined;
+        this.reportCancelledCompaction();
         this.dispatchTurnEvent(event.turnId, () => {
           if (event.reason !== 'completed') this.closeUnfinishedCalls(event.turnId);
           this.onTurnEnded(event);
@@ -343,11 +346,11 @@ export class AcpSession {
         this.onCompactionCompleted(event);
       }),
       events.on('compaction.cancelled', () => {
-        this.compacting = false;
-        this.emitLocalChunk('Compaction cancelled.');
+        this.onCompactionStopped();
       }),
       events.on('error', (event) => {
-        if (event['code'] !== 'compaction.failed') return;
+        if (event['code'] !== 'compaction.failed' && this.stoppedCompaction !== 'just stopped') return;
+        this.stoppedCompaction = undefined;
         this.emitLocalChunk(`Compaction failed: ${this.explainFailure(event.message)}`);
       }),
       events.on('warning', (event) => {
@@ -876,7 +879,7 @@ export class AcpSession {
   }
 
   private assertNoActiveTurn(): void {
-    if (this.agentStartedTurnIds.size > 0 || (this.driver !== undefined && !this.driver.settled)) {
+    if (this.hasRunningTurn()) {
       throw RequestError.invalidRequest(
         { code: TURN_AGENT_BUSY_CODE },
         'another turn is already in progress',
@@ -1322,6 +1325,7 @@ export class AcpSession {
   }
 
   private onCompactionStarted(event: AgentEventPayloads['compaction.started']): void {
+    this.reportCancelledCompaction();
     this.compacting = true;
     this.emitLocalChunk(
       event.instruction === undefined
@@ -1334,6 +1338,30 @@ export class AcpSession {
     this.compacting = false;
     this.emitLocalChunk(formatCompactionCompleted(event.result));
     void this.emitUsageUpdate();
+  }
+
+  private onCompactionStopped(): void {
+    this.compacting = false;
+    this.stoppedCompaction = 'just stopped';
+    if (this.driver?.cancelRequested === true) {
+      this.reportCancelledCompaction();
+      return;
+    }
+    queueMicrotask(() => {
+      if (this.stoppedCompaction !== 'just stopped') return;
+      if (this.hasRunningTurn()) this.stoppedCompaction = 'during a turn';
+      else this.reportCancelledCompaction();
+    });
+  }
+
+  private reportCancelledCompaction(): void {
+    if (this.stoppedCompaction === undefined) return;
+    this.stoppedCompaction = undefined;
+    this.emitLocalChunk('Compaction cancelled.');
+  }
+
+  private hasRunningTurn(): boolean {
+    return this.agentStartedTurnIds.size > 0 || (this.driver !== undefined && !this.driver.settled);
   }
 
   private emitLocalChunk(text: string): void {
