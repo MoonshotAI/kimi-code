@@ -195,7 +195,9 @@ const renderPlan = computed(() => markdownRenderPlan(markdownBody.value));
 
 const isDark = useIsDark();
 
-const allowBatchRender = computed(() => !props.streaming && !historyState);
+const mountedSettled = !props.streaming;
+const allowBatchRender = computed(() => !props.streaming && (!historyState || mountedSettled));
+const historyBatches = historyState ? { initialRenderBatchSize: 2, renderBatchSize: 2, renderBatchDelay: 0, renderBatchIdleTimeoutMs: 32 } : {};
 
 const resolvedImages = reactive(new Map<string, string>(imageKey ? imageCache?.get(imageKey, props.text) : undefined));
 const pendingImages = new Set<string>();
@@ -982,6 +984,7 @@ watch([() => numberedDiffs.size, segments], async () => {
         :show-tooltips="false"
         :smooth-streaming="streaming"
         :batch-rendering="allowBatchRender"
+        v-bind="historyBatches"
         :defer-nodes-until-visible="false"
         :viewport-priority="!historyState"
         :node-virtual="false"
