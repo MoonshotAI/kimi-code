@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppProjectThread } from '../../../src/renderer/core/api';
 import { createPinia, setActivePinia } from 'pinia';
-import { projectsStore } from '../../../src/renderer/client/stores/projects';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 import { projectThreadFixture } from '../../../src/renderer/client/testing';
 import { PROJECT_NEWS_STORAGE_KEY, projectNewsStore, useProjectNewsStore } from '../../../src/renderer/client/stores/projectNews';
 
@@ -75,7 +75,7 @@ describe('project news', () => {
     store.reloadSeen();
     const done = projectThreadFixture({ ...ended(2), title: 'A', status: 'done' });
     expect(store.projectNews({ recentFinishes: [{ threadId: 'a', at: at(2) }] }).finished).toBe(1);
-    projectsStore().setSessionThreads('chat', [done]);
+    projectActions().setSessionThreads('chat', [done]);
     expect(store.projectNews({ recentFinishes: [{ threadId: 'a', at: at(2) }] }).finished).toBe(0);
     expect(store.threadHasNews(ended(2))).toBe(false);
     expect(fresh().threadHasNews(ended(2))).toBe(false);

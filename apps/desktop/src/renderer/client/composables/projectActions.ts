@@ -42,6 +42,7 @@ import { getClientApi } from '../client/api';
 import { clientLocale } from '../client/deps';
 import { createKeyedRefetch } from '../lib/keyedRefetch';
 import { movedQueue } from '../lib/queueOrder';
+import { projectNewsStore } from '../stores/projectNews';
 import { projectsStore, projectThreadKey, type LoadOptions } from '../stores/projects';
 import { armProjectWelcomeReveal } from './useProjectWelcomeReveal';
 
@@ -86,7 +87,10 @@ function createProjectActions(store: ProjectsStore) {
   const threadsRefetch = createKeyedRefetch<SessionThreadsSnapshot, LoadOptions>(
     (sessionId, options) =>
       getClientApi().listSessionThreadsSnapshot(sessionId, { background: options?.background }),
-    (sessionId, snapshot) => store.storeThreadsSnapshot(sessionId, snapshot),
+    (sessionId, snapshot) => {
+      projectNewsStore().markDoneSeen(snapshot.threads);
+      store.storeThreadsSnapshot(sessionId, snapshot);
+    },
   );
   const usageRefetch = createKeyedRefetch<AppProjectUsage, LoadOptions>(
     (projectId, options) =>
@@ -361,6 +365,7 @@ function createProjectActions(store: ProjectsStore) {
 
   function setSessionThreads(sessionId: string, threads: AppProjectThread[]): void {
     threadsRefetch.outdate(sessionId);
+    projectNewsStore().markDoneSeen(threads);
     store.setSessionThreads(sessionId, threads);
   }
 
@@ -380,6 +385,7 @@ function createProjectActions(store: ProjectsStore) {
 
   function upsertThreads(sessionId: string, threads: readonly AppProjectThread[]): void {
     threadsRefetch.outdate(sessionId);
+    projectNewsStore().markDoneSeen(threads);
     store.upsertThreads(sessionId, threads);
   }
 
