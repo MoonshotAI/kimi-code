@@ -25,9 +25,9 @@ export default {
     project: 'Project',
     nameAndIcon: 'Name and icon',
     name: 'Name',
-    goal: 'Goal',
-    goalHint: 'What this project is for',
-    goalPlaceholder: 'One or two lines',
+    description: 'Description',
+    descriptionHint: 'What this project is for',
+    descriptionPlaceholder: 'One or two lines',
     instructions: 'Instructions',
     instructionsHint: 'Every thread reads and follows these.',
     instructionsPlaceholder:

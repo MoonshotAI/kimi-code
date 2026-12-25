@@ -20,10 +20,9 @@ export default {
     alwaysHint: 'Every thread that changes files gets its own worktree. Threads whose role can’t edit files or run commands don’t need one.',
   },
   shared: {
-    none: 'No thread changes files in the main folder now',
-    title: '{n} thread works in the main folder now | {n} threads share the main folder now',
-    one: '{names}.',
-    many: 'They work at the same time and see each other’s changes: {names}.',
+    now: 'Working in the main folder now:',
+    separator: ', ',
+    more: ' and {n} more',
   },
   off: {
     no_commits: 'Worktrees start after the first commit',
