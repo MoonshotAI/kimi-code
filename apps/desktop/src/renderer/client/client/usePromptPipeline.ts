@@ -5,7 +5,7 @@ import {
   isSessionOccupiedError,
   WORKTREE_UNSUPPORTED_CODE,
   type AppMessage,
-  type AppMessageContent,
+  type AppQueuedInput,
   type AppSession,
   type AppWorkspace,
   type AppWorktreeHeldPrompt,
@@ -30,6 +30,7 @@ import {
 } from '../plugins/pluginReferences';
 import { hasUnresolvedSessionReferences, resolveSessionReferences } from '../lib/sessionReferences';
 import { markDraftPromotion } from './draftPromotion';
+import { buildOptimisticUserMessage, steeredQueueMessage } from './optimisticUserMessage';
 import { newPromptId } from './promptId';
 import { createSendFailureNotifier } from './sendFailure';
 import { retryWhileOccupied } from './sessionOccupancy';
@@ -532,39 +533,6 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     }
   }
 
-  function buildOptimisticUserMessage(
-    sid: string,
-    tempId: string,
-    content: AppMessageContent[],
-    skills: PromptSkillActivation[],
-    extraMetadata?: Record<string, unknown>,
-  ): AppMessage {
-    return {
-      id: tempId,
-      sessionId: sid,
-      role: 'user',
-      content,
-      createdAt: new Date().toISOString(),
-      metadata: {
-        'kimiWeb.optimisticUserMessage': true,
-        ...extraMetadata,
-        ...(skills.length > 0
-          ? {
-              origin: {
-                kind: 'user',
-                skillActivations: skills.map((skill, index) => ({
-                  activationId: `optimistic-${index}-${skill.name}`,
-                  skillName: skill.name,
-                  skillPath: skill.path,
-                  skillArgs: skill.args,
-                })),
-              },
-            }
-          : {}),
-      },
-    };
-  }
-
   function rollBackSubmit(sid: string, tempId: string): 'rejected' {
     promptStore().removeOptimisticMessage(sid, tempId);
     return 'rejected';
@@ -639,6 +607,10 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
 
   function queuedOnServer(sid: string, promptId: string): boolean {
     return (promptStore().queueBySession[sid] ?? []).some((entry) => entry.promptId === promptId);
+  }
+
+  function queuedSteerOf(sid: string, promptId: string): AppQueuedInput['steer'] {
+    return (promptStore().queueBySession[sid] ?? []).find((entry) => entry.promptId === promptId)?.steer;
   }
 
   async function submitPromptInternal(
@@ -763,6 +735,11 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         outcome = 'queued';
         return outcome;
       }
+      const steerPlaced = promptStore().optimisticMessagesBySession[sid]?.find((message) => message.id === tempId)?.metadata?.['kimiWeb.steerPlaced'] === true;
+      if (result.acceptedAs === 'queue' && steerPlaced) {
+        outcome = 'queued';
+        return outcome;
+      }
       if (result.acceptedAs === 'queue') {
         const shown = (promptStore().optimisticMessagesBySession[sid] ?? []).some(
           (message) => message.id === tempId && message.metadata?.['kimiWeb.queued'] !== true,
@@ -790,7 +767,9 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       }
       if (!opts?.throughWorktreeHold && queuedOnServer(sid, promptId)) {
         noteAnswered();
-        promptStore().patchOptimisticMessage(sid, tempId, { 'kimiWeb.queued': true, ...markDelivery(false) });
+        if (queuedSteerOf(sid, promptId) === undefined) {
+          promptStore().patchOptimisticMessage(sid, tempId, { 'kimiWeb.queued': true, ...markDelivery(false) });
+        }
         outcome = 'queued';
         return outcome;
       }
@@ -923,16 +902,13 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     const input = (promptStore().queueBySession[sid] ?? []).find((entry) => entry.promptId === promptId);
     if (input === undefined) return 'rejected';
     const tempId = nextOptimisticMsgId();
-    const snapshot = input.clientMetadata?.['kimi_code_composer'] as PromptEnvelope['snapshot'] | undefined;
-    promptStore().addOptimisticMessage(sid, buildOptimisticUserMessage(sid, tempId, [...input.content], [...(input.skills ?? [])], {
-      'kimiWeb.promptId': input.promptId,
-      'kimiWeb.steered': true,
-      'kimiWeb.steerPhase': 'accepted',
-      ...(snapshot === undefined ? {} : { 'kimiWeb.composerSnapshot': snapshot }),
-    }));
+    promptStore().addOptimisticMessage(sid, steeredQueueMessage(sid, tempId, input));
     try {
       const result = await getClientApi().steerPrompts(sid, [input.promptId]);
       if (result.steered && result.promptIds.includes(input.promptId)) {
+        const steer = queuedSteerOf(sid, input.promptId);
+        if (steer === 'refused') promptStore().removeOptimisticMessage(sid, tempId);
+        if (steer !== undefined) return 'ok';
         promptStore().patchOptimisticMessage(sid, tempId, { 'kimiWeb.queued': true });
         promptStore().dropQueueEntry(sid, input.promptId);
         return 'ok';

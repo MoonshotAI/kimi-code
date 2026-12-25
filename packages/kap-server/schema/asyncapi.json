@@ -1378,6 +1378,13 @@
                   "skills": {
                     "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeHeldPromptSkills"
                   },
+                  "steer": {
+                    "enum": [
+                      "checking",
+                      "refused"
+                    ],
+                    "type": "string"
+                  },
                   "user_message_id": {
                     "minLength": 1,
                     "type": "string"
