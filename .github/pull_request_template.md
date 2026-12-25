@@ -30,7 +30,7 @@ See https://github.com/MoonshotAI/kimi-code/blob/main/CONTRIBUTING.md for more.
 
 ## 测试与验证
 
-<!-- 最多 4 行：验证了哪些场景，结果怎样，还有什么没验证。CI 会跑的 lint、类型检查和全量测试不用在本地跑，也不用写。 -->
+<!-- 最多 4 行：验证了哪些场景，结果怎样，还有什么没验证。 -->
 
 ## 核心设计
 

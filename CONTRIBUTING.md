@@ -74,7 +74,7 @@ This repo uses [changesets](https://github.com/changesets/changesets) to manage 
 
 ## Pull Requests
 
-Every PR opens with the [PR template](.github/pull_request_template.md). PR titles must follow [Conventional Commits](#commit-convention); CI runs lint, type checks, and the affected tests on every PR that is ready for review, so you do not need to run the full `pnpm lint`, `pnpm typecheck`, or `pnpm test` locally first. Run the tests that cover your change. Update user-facing docs in `docs/` when behavior changes — use the [gen-docs skill](contributing/skills/gen-docs/SKILL.md) when working with coding agents.
+Every PR opens with the [PR template](.github/pull_request_template.md). PR titles must follow [Conventional Commits](#commit-convention); CI runs `pnpm lint`, `pnpm typecheck`, and `pnpm test` on every PR. Update user-facing docs in `docs/` when behavior changes — use the [gen-docs skill](contributing/skills/gen-docs/SKILL.md) when working with coding agents.
 
 ## Code Style
 
