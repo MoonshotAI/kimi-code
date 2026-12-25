@@ -1,59 +1,37 @@
 <script setup lang="ts">
-import { createComposerSnapshot, parseComposerSnapshot, textToDoc, type ComposerDocumentSnapshot } from '../../editor/model';
+import { createComposerSnapshot, parseComposerSnapshot, textToDoc, type ComposerDocumentSnapshot, reviveQuoteBlockLinks } from '../../editor/model';
 import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, watch, type ComponentPublicInstance } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, TaskItem, TurnAttachment, UIQuestion } from '../../types';
 import type { QuestionResponse } from '../../api/types';
 import { useSidebarTabs } from '../../core/composables';
-import { BottomSheet, ChatPane, JumpToBottomPill, ModelSwitchLine, openQuestions, ProjectQuestionCard, ProjectQuestionHint, questionDraft, replyToQuestion, TurnFailedCard, useCoordinatorSwitches } from '../../features';
+import { BottomSheet, ChatPane, JumpToBottomPill, ModelSwitchLine, openQuestions, ProjectQuestionCard, ProjectQuestionHint, questionDraft, replyToQuestion, TurnFailedCard, useCoordinatorSwitches, ErrorBoundary, Composer, WorkspaceTrustDialog, WorkspaceRecentSessions, ConversationToc, type ConversationTocItem, KimiCodeWordmark, KimiMascotPeek, CreateEnvironmentPicker, CreateSourceBranchPicker, turnHasOutput, turnTocTitle } from '../../features';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '../../features/support';
-import { hostsStore, configStore, sessionShellStore, promptStore } from '../../client/stores';
-import { ErrorBoundary } from '../../features';
+import { hostsStore, configStore, sessionShellStore, promptStore, approvalsStore, sessionRuntimeStore } from '../../client/stores';
 import ChatHeader from './ChatHeader.vue';
 import ViewToggles from './ViewToggles.vue';
-import { Composer } from '../../features';
-import { WorkspaceTrustDialog } from '../../features';
 import ChatDock from './ChatDock.vue';
 import SessionInfoPanel from './SessionInfoPanel.vue';
 import { useSessionInfoLayout, useSessionInfoMotion } from '../../composables/useSessionInfoLayout';
 import { toHtmlEl, useTranscriptScrollBinding } from '../../composables/useTranscriptScroll';
 import { useTranscriptStabilityProbe } from '../../composables/useTranscriptStabilityProbe';
 import WorkspaceHome from './WorkspaceHome.vue';
-import { WorkspaceRecentSessions } from '../../features';
-import { ConversationToc, type ConversationTocItem } from '../../features';
 import TranscriptSearch from './TranscriptSearch.vue';
-import { KimiCodeWordmark, KimiMascotPeek } from '../../features';
-import { CreateEnvironmentPicker, CreateSourceBranchPicker } from '../../features';
 import { Icon, isImeKeyEvent, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip } from '../../ui';
-import {
-  closestRegion,
-  filterWorkspaces,
-  isEditableTarget,
-  isFindKeyEvent,
-  isMacosDesktop,
-  isSelectAllKeyEvent,
-  safeRemove,
-  selectContentsOf,
-  STORAGE_KEYS,
-  type MainView,
-} from '../../core/lib';
+import { closestRegion, filterWorkspaces, isEditableTarget, isFindKeyEvent, isMacosDesktop, isSelectAllKeyEvent, safeRemove, selectContentsOf, STORAGE_KEYS, type MainView } from '../../core/lib';
 import { osGlobalFailures, resolvedBindingKeys } from '../../composables/useShortcuts';
 import { OpenShortcutSettingsKey } from '../../lib/shortcutSettings';
 import { sortBashTasks } from '../../lib/bashTaskOrder';
-import { reviveQuoteBlockLinks } from '../../editor/model';
 import type { AttachmentEntry } from '../../editor/features/attachment';
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '../../client/contracts';
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '../../client/client';
 import { track } from '../../lib/track';
-import { isProjectChatRequest, useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews, useSidebarSessionLists, useSessionActions, useMainComposerEvents, useMessageEdit, usePromptPipeline, usePromptSubmission, useCompactionStatus, useMainTranscript, useTaskViews, useConversationViews, usePendingInteractions, useSessionActivity, useActiveSession, type ComposerSubmitPayload } from '../../client/composables';
-import { approvalsStore, sessionRuntimeStore } from '../../client/stores';
-import { useAppDialogs } from '../../client/composables';
+import { isProjectChatRequest, useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews, useSidebarSessionLists, useSessionActions, useMainComposerEvents, useMessageEdit, usePromptPipeline, usePromptSubmission, useCompactionStatus, useMainTranscript, useTaskViews, useConversationViews, usePendingInteractions, useSessionActivity, useActiveSession, type ComposerSubmitPayload, useAppDialogs } from '../../client/composables';
 import { restoreSendDraftAtOrigin, seedEntriesForTurnAttachments, type SelectionActionPayload } from '../../client/lib';
 import type { PanelTab } from '../../client/composables';
 import type { PanelLauncherType } from '../../client/panel';
 import type { PanelLauncherItem } from '../../lib/panelLauncher';
-import { turnHasOutput, turnTocTitle } from '../../features';
 import type { TurnFileChange } from '../../features';
 import type { SlashCommand } from '../../core/lib';
 import { feedbackTurnTarget } from '../../composables/useDesktopFeedback';

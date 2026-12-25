@@ -78,7 +78,7 @@ export interface SidebarProject {
   coordinatorSessionId?: string;
 }
 
-interface LoadOptions {
+export interface LoadOptions {
   background?: boolean;
 }
 

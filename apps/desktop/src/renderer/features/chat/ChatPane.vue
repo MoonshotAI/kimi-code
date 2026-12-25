@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { docToText, composerSnapshotDocument, parseComposerSnapshot, type ComposerDocumentSnapshot } from '../../editor/model';
+import { docToText, composerSnapshotDocument, parseComposerSnapshot, type ComposerDocumentSnapshot, parseAttachmentLinks, serializeMention, stripAttachmentLinks } from '../../editor/model';
 import { browserReferenceAnchor, useComposerBrowserReferenceHost } from '../composer/browserReferences';
 import BrowserReferenceDetails from '../composer/BrowserReferenceDetails.vue';
 import { useBrowserReferenceDetails } from '../composer/browserReferenceDetails';
-import { composerSnapshotFromMetadata, rebindComposerSnapshotMedia } from '../../client/lib';
+import { composerSnapshotFromMetadata, rebindComposerSnapshotMedia, editRefillAttachments, SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '../../client/lib';
 import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
-import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, UIQuestion } from '../../core/client/types';
+import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, UIQuestion, TurnFileChange } from '../../core/client/types';
 import type { ModelContextSnapshot } from '../../core/conversation';
 import type { AppSessionRatingResponse, AppSessionWorktree, CompactionStatus } from '../../core/api';
 import { collectTurnImages, formatProviderErrorMessage, turnAttachmentToMedia } from '../../core/client';
@@ -33,14 +33,13 @@ import { createHistoryImageCache, HistoryImageCacheKey, Markdown, tableSelection
 import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, NotifyUserEnabledKey, SelectionContextMenuKey, SessionRatingKey } from '../../client/contracts';
 import { useTurnFileStats } from './useTurnFileStats';
 import { editedFileCount } from '../lib/fileStaleness';
-import type { TurnFileChange } from '../../core/client/types';
 import ThinkingBlock from './ThinkingBlock.vue';
 import SessionRatingRow from './SessionRatingRow.vue';
 import ActivityNotice from './ActivityNotice.vue';
 import LiveCompactionRow from './LiveCompactionRow.vue';
 import CronNotice from './CronNotice.vue';
 import GoalNotice from './GoalNotice.vue';
-import { projectsStore, sessionsStore } from '../../client/stores';
+import { projectsStore, sessionsStore, configStore, warningsStore } from '../../client/stores';
 import PeerIcon from './PeerIcon.vue';
 import ProjectLine from './ProjectLine.vue';
 import ProjectMessage from './ProjectMessage.vue';
@@ -62,37 +61,10 @@ import { Icon, IconButton, Spinner, Button, Tooltip } from '../../ui';
 import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles, useActiveSkills, usePromptPipeline, useActiveSession } from '../../client/composables';
 import { panelApiKey } from '../../client/panel';
 import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '../../core/lib';
-import { editRefillAttachments } from '../../client/lib';
-import { SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '../../client/lib';
-import { configStore, warningsStore } from '../../client/stores';
-import { parseAttachmentLinks, serializeMention, stripAttachmentLinks } from '../../editor/model';
 import { attachmentIconSvg, attachmentTargetFor, buildMessageCopyFlavor } from '../../editor/features/attachment';
 import { canUndoSkillActivation, canUndoSkillActivations, skillActivationEditText, skillActivationsBubbleText, skillActivationsEditText, skillSnapshotWithVariantPaths, skillActivationHasPill, startMentionSelectionSync, truncateMentionName } from '../../editor/features/mention';
 import { ComposerText, copyComposerSnapshot, copyTextWithFlavor } from '../../editor/transcript';
-import {
-  activityRunTailIndex as getActivityRunTailIndex,
-  canCopyUserTurn,
-  continuationChains,
-  estimateUserTurnHeight,
-  isoMs,
-  flattenAssistantFold,
-  latestNotifyToolCallId,
-  latestSettledDaemonTurnIds,
-  mergeChainFileChanges,
-  renderBlockKey,
-  splitAssistantFold,
-  toolNoteCue,
-  streamingTailIndex as getStreamingTailIndex,
-  turnInteractionParked,
-  turnActivitySeedMs,
-  turnBlocks,
-  turnHasOutput,
-  turnToMarkdown,
-  turnVisibleFinalText,
-  userTurnDisplayText,
-  type AssistantFold,
-  type AssistantRenderBlock,
-} from '../chatTurnRendering';
+import { activityRunTailIndex as getActivityRunTailIndex, canCopyUserTurn, continuationChains, estimateUserTurnHeight, isoMs, flattenAssistantFold, latestNotifyToolCallId, latestSettledDaemonTurnIds, mergeChainFileChanges, renderBlockKey, splitAssistantFold, toolNoteCue, streamingTailIndex as getStreamingTailIndex, turnInteractionParked, turnActivitySeedMs, turnBlocks, turnHasOutput, turnToMarkdown, turnVisibleFinalText, userTurnDisplayText, type AssistantFold, type AssistantRenderBlock } from '../chatTurnRendering';
 
 const { t, locale } = useI18n();
 const mediaLabels = computed(() => ({
