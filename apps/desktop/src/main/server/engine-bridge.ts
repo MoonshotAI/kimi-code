@@ -7,7 +7,7 @@ import type { ProcessTree } from '@moonshot-ai/agent-core-v2/os/interface/proces
 import type { HostBrowserRunRequest, HostBrowserSubagentState } from '../../engine/browser/browser-host-contract';
 import type { EngineHost } from '../../engine/engine-host';
 import type { EngineLog } from '../../engine/host';
-import type { BridgeBrowserRunRequest, EngineAddress, EngineApi, MainHostApi } from '../../engine/host-bridge';
+import type { BridgeBrowserRunRequest, BridgeHeldBrowserRunRequest, EngineAddress, EngineApi, MainHostApi } from '../../engine/host-bridge';
 import { createRpcEndpoint, type RpcEndpoint, type RpcPort } from '../../engine/rpc';
 import type { ServerLogPayload } from '../../engine/server-log';
 import type { DesktopBrowserHost } from '../browser/browser-host';
@@ -78,16 +78,21 @@ export function serveMainBridge(port: RpcPort, deps: MainBridgeDeps, processes =
     }
     return { ...rest, signal };
   };
+  const heldFromWire = (signal: AbortSignal, request: BridgeHeldBrowserRunRequest): HostBrowserRunRequest & { readonly agentId: string } =>
+    ({ ...fromWire(signal, request), agentId: request.agentId });
   const engine = createRpcEndpoint<MainHostApi, EngineApi>(port, {
     requests: {
       browserRun: (signal, request) => browser.run(fromWire(signal, request)),
       browserRefuseBeforeApproval: (signal, request) => browser.refuseBeforeApproval(fromWire(signal, request)),
-      browserDialogReminder: (_signal, sessionId) => browser.dialogReminder(sessionId),
+      browserDialogReminder: (_signal, sessionId, agentId) => browser.dialogReminder(sessionId, agentId),
+      browserHoldBeforeRun: (signal, request) => browser.holdBeforeRun(heldFromWire(signal, request)),
+      browserHoldAfterRun: (signal, request, result) => browser.holdAfterRun(heldFromWire(signal, request), result),
       resolveProxy: (_signal, url) => deps.resolveProxy(url),
     },
     notifications: {
       browserKeepSession: (sessionId) => browser.keepSession(sessionId),
-      browserObserveMainTurn: (sessionId, turnId) => browser.observeMainTurn(sessionId, turnId),
+      browserObserveMainTurn: (sessionId, turnId, agentId) => browser.observeMainTurn(sessionId, turnId, agentId),
+      browserFinishAgentTurn: (sessionId, agentId) => browser.finishAgentTurn(sessionId, agentId),
       browserAttachSubagent: (sessionId, agentId, generation, state) => {
         const key = subagentKey(sessionId, agentId, generation);
         subagents.set(key, { sessionId, state });
