@@ -2,7 +2,6 @@ import {
   Key,
   matchesKey,
   truncateToWidth,
-  visibleWidth,
   type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
@@ -13,6 +12,7 @@ import { DockSection, type DockLayout, type DockPart } from '#/tui/components/ch
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
+import { wrapWords } from '#/tui/utils/text-width';
 
 import {
   blankRow,
@@ -132,7 +132,7 @@ export class StartPermissionPromptComponent<
         const lines: string[] = [];
         const textWidth = Math.max(20, width - 2);
         for (const paragraph of this.opts.noticeLines) {
-          for (const line of wrapPlain(paragraph, textWidth)) {
+          for (const line of wrapWords(paragraph, textWidth)) {
             lines.push(` ${styleModeNames(line, 'textMuted')}`);
           }
           lines.push('');
@@ -164,7 +164,7 @@ export class StartPermissionPromptComponent<
           : line,
       );
       if (!docked) {
-        for (const line of wrapPlain(option.description, Math.max(20, width - 4))) {
+        for (const line of wrapWords(option.description, Math.max(20, width - 4))) {
           lines.push(`    ${styleModeNames(line, 'textMuted')}`);
         }
         lines.push('');
@@ -187,7 +187,9 @@ export class StartPermissionPromptComponent<
   }
 
   private descriptionArea(width: number, shown: number): string[] {
-    const descriptions = this.opts.options.map((option) => wrapPlain(option.description, Math.max(20, width)));
+    const descriptions = this.opts.options.map((option) =>
+      wrapWords(option.description, Math.max(20, width)),
+    );
     const areaHeight = Math.min(3, Math.max(0, ...descriptions.map((rows) => rows.length)));
     const rows = descriptions[shown] ?? [];
     return Array.from({ length: areaHeight }, (_, row) => {
@@ -330,21 +332,4 @@ function styleModeNames(text: string, baseToken: 'text' | 'textMuted'): string {
 
 function isModeName(text: string): boolean {
   return text === 'Always Ask' || text === 'Ask When Needed' || text === 'Never Ask';
-}
-
-function wrapPlain(text: string, width: number): string[] {
-  const words = text.split(/\s+/).filter((word) => word.length > 0);
-  const lines: string[] = [];
-  let current = '';
-  for (const word of words) {
-    const candidate = current.length === 0 ? word : `${current} ${word}`;
-    if (visibleWidth(candidate) <= width) {
-      current = candidate;
-      continue;
-    }
-    if (current.length > 0) lines.push(current);
-    current = visibleWidth(word) <= width ? word : truncateToWidth(word, width, '…');
-  }
-  if (current.length > 0) lines.push(current);
-  return lines.length > 0 ? lines : [''];
 }
