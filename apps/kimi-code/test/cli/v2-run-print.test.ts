@@ -382,7 +382,11 @@ function makeFakeHarness(toolUpdates = false) {
     [ISessionLockService, new InMemorySessionLockService()],
     [
       IAppendLogStore,
-      { externallyModified: vi.fn(() => false), drainRetirements: vi.fn(async () => {}) },
+      {
+        externallyModified: vi.fn(() => false),
+        drainRetirements: vi.fn(async () => {}),
+        unflushedCount: vi.fn(() => 0),
+      },
     ],
     [
       IBootstrapService,
@@ -565,6 +569,46 @@ describe('runV2Print', () => {
       expect(process.exitCode).toBe(4);
       expect(stderr.text()).toContain('was updated by another client; reloaded it');
       expect(stderr.text()).toContain('occupied');
+    } finally {
+      process.exitCode = previousExitCode;
+    }
+  });
+
+  it('exits non-zero and reports unsaved session records on stderr when journal flush fails on close', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, agentServices, appServices } = makeFakeHarness();
+    const dispatcher = agentServices.get(IEventDispatcher) as { flush: ReturnType<typeof vi.fn> };
+    dispatcher.flush.mockRejectedValue(new Error('Wire journal has unflushed records'));
+    const appendLogs = appServices.get(IAppendLogStore) as { unflushedCount: ReturnType<typeof vi.fn> };
+    appendLogs.unflushedCount.mockReturnValue(0);
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+    const previousExitCode = process.exitCode;
+
+    try {
+      await runV2Print(opts() as never, '1.2.3-test', { stdout, stderr });
+      expect(process.exitCode).toBe(1);
+      expect(stderr.text()).toContain('Session history was not fully saved');
+    } finally {
+      process.exitCode = previousExitCode;
+    }
+  });
+
+  it('exits non-zero and reports unsaved session records on stderr when records are still unflushed after close', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, appServices } = makeFakeHarness();
+    const appendLogs = appServices.get(IAppendLogStore) as { unflushedCount: ReturnType<typeof vi.fn> };
+    appendLogs.unflushedCount.mockReturnValue(3);
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+    const previousExitCode = process.exitCode;
+
+    try {
+      await runV2Print(opts() as never, '1.2.3-test', { stdout, stderr });
+      expect(process.exitCode).toBe(1);
+      expect(stderr.text()).toContain('Session history was not fully saved');
     } finally {
       process.exitCode = previousExitCode;
     }
