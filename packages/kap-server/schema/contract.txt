@@ -94,6 +94,22 @@ DELETE /api/v1/projects/{project_id}/memory/{file} response 200<code=40001>: sha
 DELETE /api/v1/projects/{project_id}/memory/{file} response 200<code=40424>: shape e27efb54
 DELETE /api/v1/projects/{project_id}/memory/{file} response 200<code=40948>: shape 58732f86
 DELETE /api/v1/projects/{project_id}/memory/{file}: operation
+DELETE /api/v1/projects/{project_id}/pins/{pin_id} param path:pin_id: string minLength=1
+DELETE /api/v1/projects/{project_id}/pins/{pin_id} param path:project_id: string minLength=1
+DELETE /api/v1/projects/{project_id}/pins/{pin_id} response 200: oneOf
+DELETE /api/v1/projects/{project_id}/pins/{pin_id} response 200<code=0>.code: enum 0
+DELETE /api/v1/projects/{project_id}/pins/{pin_id} response 200<code=0>.data.pin_id: string minLength=1
+DELETE /api/v1/projects/{project_id}/pins/{pin_id} response 200<code=0>.data.unpinned: enum true
+DELETE /api/v1/projects/{project_id}/pins/{pin_id} response 200<code=0>.data: object closed
+DELETE /api/v1/projects/{project_id}/pins/{pin_id} response 200<code=0>.details: any optional
+DELETE /api/v1/projects/{project_id}/pins/{pin_id} response 200<code=0>.msg: string
+DELETE /api/v1/projects/{project_id}/pins/{pin_id} response 200<code=0>.request_id: string
+DELETE /api/v1/projects/{project_id}/pins/{pin_id} response 200<code=0>: object closed
+DELETE /api/v1/projects/{project_id}/pins/{pin_id} response 200<code=40001>: shape a642160a
+DELETE /api/v1/projects/{project_id}/pins/{pin_id} response 200<code=40407>: shape b7b0ee06
+DELETE /api/v1/projects/{project_id}/pins/{pin_id} response 200<code=40424>: shape e27efb54
+DELETE /api/v1/projects/{project_id}/pins/{pin_id} response 200<code=40948>: shape 58732f86
+DELETE /api/v1/projects/{project_id}/pins/{pin_id}: operation
 DELETE /api/v1/projects/{project_id}/roles/{role} param path:project_id: string minLength=1
 DELETE /api/v1/projects/{project_id}/roles/{role} param path:role: string minLength=1
 DELETE /api/v1/projects/{project_id}/roles/{role} response 200: oneOf
@@ -1029,6 +1045,19 @@ GET /api/v1/projects/{project_id} response 200<code=0>.data.paths.outputs_dir: s
 GET /api/v1/projects/{project_id} response 200<code=0>.data.paths.roles_dir: string minLength=1
 GET /api/v1/projects/{project_id} response 200<code=0>.data.paths.root_dir: string minLength=1
 GET /api/v1/projects/{project_id} response 200<code=0>.data.paths: object closed
+GET /api/v1/projects/{project_id} response 200<code=0>.data.pins: array
+GET /api/v1/projects/{project_id} response 200<code=0>.data.pins[].child_count: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.pins[].id: string minLength=1
+GET /api/v1/projects/{project_id} response 200<code=0>.data.pins[].kind: enum "file"|"folder"
+GET /api/v1/projects/{project_id} response 200<code=0>.data.pins[].mime_type: string optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.pins[].missing: boolean optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.pins[].name: string minLength=1
+GET /api/v1/projects/{project_id} response 200<code=0>.data.pins[].note: string optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.pins[].path: string minLength=1
+GET /api/v1/projects/{project_id} response 200<code=0>.data.pins[].pinned_at: any
+GET /api/v1/projects/{project_id} response 200<code=0>.data.pins[].size: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.pins[].thread_id: string minLength=1
+GET /api/v1/projects/{project_id} response 200<code=0>.data.pins[]: object closed
 GET /api/v1/projects/{project_id} response 200<code=0>.data.recent_finishes: array
 GET /api/v1/projects/{project_id} response 200<code=0>.data.recent_finishes[].at: any
 GET /api/v1/projects/{project_id} response 200<code=0>.data.recent_finishes[].thread_id: string minLength=1
@@ -3843,6 +3872,19 @@ POST /api/v1/projects response 200<code=0>.data.paths.outputs_dir: string minLen
 POST /api/v1/projects response 200<code=0>.data.paths.roles_dir: string minLength=1
 POST /api/v1/projects response 200<code=0>.data.paths.root_dir: string minLength=1
 POST /api/v1/projects response 200<code=0>.data.paths: object closed
+POST /api/v1/projects response 200<code=0>.data.pins: array
+POST /api/v1/projects response 200<code=0>.data.pins[].child_count: integer minimum=0 maximum=9007199254740991 optional
+POST /api/v1/projects response 200<code=0>.data.pins[].id: string minLength=1
+POST /api/v1/projects response 200<code=0>.data.pins[].kind: enum "file"|"folder"
+POST /api/v1/projects response 200<code=0>.data.pins[].mime_type: string optional
+POST /api/v1/projects response 200<code=0>.data.pins[].missing: boolean optional
+POST /api/v1/projects response 200<code=0>.data.pins[].name: string minLength=1
+POST /api/v1/projects response 200<code=0>.data.pins[].note: string optional
+POST /api/v1/projects response 200<code=0>.data.pins[].path: string minLength=1
+POST /api/v1/projects response 200<code=0>.data.pins[].pinned_at: any
+POST /api/v1/projects response 200<code=0>.data.pins[].size: integer minimum=0 maximum=9007199254740991 optional
+POST /api/v1/projects response 200<code=0>.data.pins[].thread_id: string minLength=1
+POST /api/v1/projects response 200<code=0>.data.pins[]: object closed
 POST /api/v1/projects response 200<code=0>.data.recent_finishes: array
 POST /api/v1/projects response 200<code=0>.data.recent_finishes[].at: any
 POST /api/v1/projects response 200<code=0>.data.recent_finishes[].thread_id: string minLength=1

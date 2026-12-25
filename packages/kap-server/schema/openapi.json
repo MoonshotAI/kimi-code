@@ -7814,6 +7814,69 @@
                 ],
                 "type": "object"
               },
+              "pins": {
+                "description": "The files and folders that threads pinned as their results, newest first. Their content goes through the file routes with the file id \"pin:\" and the pin id.",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "child_count": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "id": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "file",
+                        "folder"
+                      ],
+                      "type": "string"
+                    },
+                    "mime_type": {
+                      "type": "string"
+                    },
+                    "missing": {
+                      "type": "boolean"
+                    },
+                    "name": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "description": "Where the file is now: in the worktree of the thread, or after its merge in the main folder.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "pinned_at": {},
+                    "size": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "thread_id": {
+                      "description": "The thread that pinned it.",
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "path",
+                    "kind",
+                    "thread_id",
+                    "pinned_at"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "recent_finishes": {
                 "$ref": "#/components/schemas/GetProjectsResponseOkProjectRecentFinishes"
               },
@@ -7855,6 +7918,7 @@
               "instructions",
               "memory",
               "outputs",
+              "pins",
               "roles",
               "paths"
             ],
@@ -21344,6 +21408,104 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/pins/{pin_id}": {
+      "delete": {
+        "description": "Take away a pin that a thread set. The file stays, and that thread cannot pin it again by itself",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "pin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "pin_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unpinned": {
+                              "enum": [
+                                true
+                              ],
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "unpinned",
+                            "pin_id"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorFileNotFound"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorProjectNotFound"
