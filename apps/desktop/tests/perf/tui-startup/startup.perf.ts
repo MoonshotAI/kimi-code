@@ -145,6 +145,18 @@ async function addSessions(home: TestHome, model: FakeModel) {
   }));
 }
 
+function seededRandom(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 2 ** 32;
+  };
+}
+
+function shuffled<T>(items: readonly T[], random: () => number): T[] {
+  return items.map((item) => ({ item, key: random() })).toSorted((a, b) => a.key - b.key).map(({ item }) => item);
+}
+
 function summary(values: readonly number[]) {
   const sorted = values.toSorted((a, b) => a - b);
   const middle = sorted.length / 2;
@@ -171,24 +183,26 @@ it('measures the terminal from process start until typed text appears', async ()
   try {
     const agedHome = await own();
     await addSessions(agedHome, model);
+    const shared = await kept();
     const conditions: Condition[] = [
-      { name: 'native', command: nativeCommand, home: await kept() },
-      { name: 'native-again', command: nativeCommand, home: await kept() },
-      { name: 'native+50', command: nativeCommand, home: await kept(), env: { PERF_INJECT_MS: '50' } },
-      { name: 'native+200', command: nativeCommand, home: await kept(), env: { PERF_INJECT_MS: '200' } },
+      { name: 'native', command: nativeCommand, home: shared },
+      { name: 'native-again', command: nativeCommand, home: shared },
+      { name: 'native+50', command: nativeCommand, home: shared, env: { PERF_INJECT_MS: '50' } },
+      { name: 'native+200', command: nativeCommand, home: shared, env: { PERF_INJECT_MS: '200' } },
       { name: 'native-first-launch', command: nativeCommand, home: own },
       { name: 'native-40-sessions', command: nativeCommand, home: async () => agedHome },
-      { name: 'npm', command: npmCommand, home: await kept() },
-      ...(base === undefined ? [] : [{ name: 'native-base', command: { file: base, args: [] }, home: await kept() }]),
+      { name: 'npm', command: npmCommand, home: shared },
+      ...(base === undefined ? [] : [{ name: 'native-base', command: { file: base, args: [] }, home: shared }]),
     ].filter(({ name }) => !process.env['PERF_CONDITIONS'] || process.env['PERF_CONDITIONS'].split(',').includes(name));
     for (const { command, home, env } of conditions) for (let i = 0; i < 2; i += 1) await launch(command, await home(), env);
 
     const requestsBefore = model.requests().length;
     const samples = new Map<string, Launch[]>(conditions.map(({ name }) => [name, []]));
+    const random = seededRandom(20261225);
+    let order: Condition[] = [];
     for (let round = 0; round < rounds; round += 1) {
-      const shift = round % conditions.length;
-      const order = [...conditions.slice(shift), ...conditions.slice(0, shift)];
-      if (round % 2 === 1) order.reverse();
+      if (round % 2 === 0) order = shuffled(conditions, random);
+      else order.reverse();
       for (const { name, command, home, env } of order) samples.get(name)!.push(await launch(command, await home(), env));
     }
     expect(model.requests()).toHaveLength(requestsBefore);
