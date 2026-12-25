@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { within } from '@testing-library/dom';
 import { h, ref } from 'vue';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { buildApprovalBlock } from '../../src/renderer/core/client';
 import ChatDock from '../../src/renderer/components/chat/ChatDock.vue';
+import { within } from './features/helpers/dom';
 import { pressKey, reachableText, settle, typeInto, useLiveUi } from './support/liveUi';
 
 const FEEDBACK = 'Put it in the README instead';
@@ -116,7 +116,7 @@ describe('ChatDock pending approvals', () => {
     expect(restored.value).toBe(FEEDBACK);
     expect(document.activeElement).toBe(restored);
 
-    (await screen.findByRole('button', { name: /Reject with feedback/ })).click();
+    (await vi.waitFor(() => screen.getByRole('button', { name: /Reject with feedback/ }))).click();
     await settle();
     expect(decisions).toEqual([['approval-1', { decision: 'rejected', feedback: FEEDBACK }]]);
 

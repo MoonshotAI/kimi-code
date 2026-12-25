@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { waitFor, within } from '@testing-library/dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
 import { appWorkspace, sessionWorktree, workspaceGitBranches } from '../../src/renderer/client/testing';
 import type { AppHost, AppWorkspace } from '../../src/renderer/core/api';
 import type { ConversationTurn } from '../../src/renderer/core/conversation/types';
+import { within } from './features/helpers/dom';
 import { pressKey, settle, typeInto, useLiveUi } from './support/liveUi';
 
 const localProject = appWorkspace('ws-local', { name: 'local-app', root: '/Users/me/local-app' });
@@ -94,7 +94,7 @@ describe('new chat project picker with SSH hosts', () => {
       'trainerGPU 开发机 · /home/ubuntu/trainer',
     ]);
 
-    typeInto(within(screen.getByRole('dialog', { name: '切换项目' })).getByRole<HTMLInputElement>('textbox'), '10.0.0.8');
+    typeInto(within(screen.getByRole('dialog', { name: '切换项目' })).getByRole('textbox') as HTMLInputElement, '10.0.0.8');
     await settle();
 
     const found = list.getAllByRole('option');
@@ -106,18 +106,23 @@ describe('new chat project picker with SSH hosts', () => {
 
   it('keeps a project whose host failed to connect listed but not selectable', async () => {
     await serverReportsHosts(gpuHost({ status: 'disconnected', connectError: 'Connection refused' }));
-    const { screen, picked } = await showNewChat(localProject.id);
+    const { screen, picked, addRequests } = await showNewChat(localProject.id);
 
     screen.getByRole('button', { name: 'local-app' }).click();
     await settle();
 
-    const remote = screen.getByRole<HTMLButtonElement>('option', { name: /trainer/ });
+    const remote = screen.getByRole('option', { name: /trainer/ }) as HTMLButtonElement;
     expect(remote.textContent).toContain('GPU 开发机 · /home/ubuntu/trainer');
     expect(remote.disabled).toBe(true);
     remote.click();
     await settle();
     expect(picked).toEqual([]);
     expect(screen.queryByRole('dialog', { name: '切换项目' })).not.toBeNull();
+
+    within(screen.getByRole('dialog', { name: '切换项目' })).getByRole('button', { name: '添加项目' }).click();
+    await settle();
+    expect(addRequests()).toBe(1);
+    expect(screen.queryByRole('dialog', { name: '切换项目' })).toBeNull();
   });
 
   it('tells the user the trust check is running until the server answers it', async () => {
@@ -129,7 +134,7 @@ describe('new chat project picker with SSH hosts', () => {
     expect(screen.queryByRole('status', { name: '正在确认项目信任状态，完成后即可发送' })).not.toBeNull();
 
     answerTrust?.();
-    await waitFor(() => expect(screen.queryByText('正在检查信任状态…')).toBeNull());
+    await vi.waitFor(() => expect(screen.queryByText('正在检查信任状态…')).toBeNull());
     expect(screen.queryByRole('status', { name: '正在确认项目信任状态，完成后即可发送' })).toBeNull();
   });
 });
@@ -148,7 +153,7 @@ describe('new chat environment and branch buttons', () => {
     await settle();
     screen.getByRole('menuitemradio', { name: /工作树/ }).click();
 
-    const branch = await waitFor(() => screen.getByRole('button', { name: /main/ }));
+    const branch = await vi.waitFor(() => screen.getByRole('button', { name: /main/ }));
     const worktree = screen.getByRole('button', { name: '运行环境: 工作树' });
     expect(follows(project, worktree)).toBe(true);
     expect(follows(worktree, branch)).toBe(true);
@@ -156,7 +161,7 @@ describe('new chat environment and branch buttons', () => {
     worktree.click();
     await settle();
     screen.getByRole('menuitemradio', { name: /本地/ }).click();
-    await waitFor(() => expect(screen.queryByRole('button', { name: /main/ })).toBeNull());
+    await vi.waitFor(() => expect(screen.queryByRole('button', { name: /main/ })).toBeNull());
   });
 });
 

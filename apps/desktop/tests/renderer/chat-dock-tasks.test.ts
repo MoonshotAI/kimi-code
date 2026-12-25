@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { within } from '@testing-library/dom';
 import { computed, h, ref } from 'vue';
 import { expect, it } from 'vitest';
 
 import type { TaskItem } from '../../src/renderer/core/client/types';
 import ChatDock from '../../src/renderer/components/chat/ChatDock.vue';
+import { within } from './features/helpers/dom';
 import { settle, useLiveUi } from './support/liveUi';
 
 const ui = useLiveUi({ sessions: [{ id: 's1' }] });

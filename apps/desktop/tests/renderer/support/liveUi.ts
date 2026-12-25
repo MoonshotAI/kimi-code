@@ -1,5 +1,4 @@
 import { applyUiPreferenceOp } from '@moonshot-ai/kimi-code-product/ui-preferences';
-import { within, type BoundFunctions, type queries } from '@testing-library/dom';
 import { afterAll, afterEach, beforeAll, beforeEach, vi } from 'vitest';
 import { createApp, h, nextTick, type App, type Component } from 'vue';
 
@@ -14,8 +13,9 @@ import { appSession, appWorkspace, createFakeKimiWebApi } from '../../../src/ren
 import type { AppSession, AppWorkspace, HostRoutingControls, KimiEventConnection, KimiEventHandlers, KimiWebApi } from '../../../src/renderer/core/api';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
+import { within } from '../features/helpers/dom';
 
-export type Screen = BoundFunctions<typeof queries>;
+export type Screen = ReturnType<typeof within>;
 
 export interface ServerRequest {
   readonly method: string;
