@@ -42,6 +42,7 @@ import GoalNotice from './GoalNotice.vue';
 import { projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import PeerIcon from './PeerIcon.vue';
 import ProjectLine from './ProjectLine.vue';
+import ProjectMessage from './ProjectMessage.vue';
 import ProjectMessageTurn from './ProjectMessageTurn.vue';
 import { ProjectChatContextKey, createProjectChatContext } from './projectChatContext';
 import { THREAD_BRIEF_REF } from './projectMessageView';
@@ -1669,7 +1670,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       />
       <div
         class="chat-row"
-        :class="{ 'chat-row--none': projectTranscript.isHidden(turn), 'chat-row--lines': projectTranscript.hasLines(turn) }"
+        :class="{ 'chat-row--none': projectTranscript.isHidden(turn), 'chat-row--lines': projectTranscript.hasLines(turn), 'chat-row--after-card': projectTranscript.followsCard(turn, ti) }"
         :style="projectTranscript.gapStyle(turn, ti)"
         :data-row-kind="turn.role"
         :data-row-key="windowHistory ? undefined : turn.id"
@@ -1931,10 +1932,18 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           :cwd="props.cwd"
           :interactive="turnFilesInteractive"
         />
-        <div v-if="projectTranscript.sentRef(turn)" class="a-sent" :class="{ 'is-marked': highlightMessageId === projectTranscript.sentRef(turn) }" :data-message-id="projectTranscript.sentRef(turn)" :data-block-key="`message:${projectTranscript.sentRef(turn)}`">
-          <Icon class="u-forward-arrow" name="arrow-right" size="sm" /><PeerIcon agent="main" />
-          <i18n-t tag="span" class="u-forward-to" keypath="projects.message.sentTo" scope="global"><template #name><button type="button" class="u-forward-name" :disabled="!projectChat.linked.value" @click="projectChat.openPeer('main', projectTranscript.sentRef(turn))">{{ t('projects.message.coordinator') }}</button></template></i18n-t>
-        </div>
+        <!-- The report repeats the answer above it, so only the card's head stands for it. -->
+        <ProjectMessage
+          v-if="projectTranscript.sentRef(turn)"
+          class="a-sent"
+          head-only
+          :message="{ id: projectTranscript.sentRef(turn)!, direction: 'to', peer: { kind: 'coordinator' }, body: '', createdAt: turn.endedAt ?? turn.createdAt }"
+          :open="false"
+          side="thread"
+          :linked="projectChat.linked.value"
+          :highlight="highlightMessageId === projectTranscript.sentRef(turn)"
+          @open-peer="projectChat.openPeer"
+        />
         <div v-if="!inspector && !projectTranscript.onlyLines(turn) && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && turn.daemonTurnContinuation !== 'turn' && (props.turns[ti + 1]?.steered !== true || forkEntryAvailable(turn)) && (assistantRunHasOutput(ti) || forkEntryAvailable(turn)) && (assistantRunFinalText(ti).trim().length > 0 || turnTimeLabel(turn) || forkEntryAvailable(turn))" class="a-msg-ft" data-block-key="footer">
           <div class="a-msg-meta">
             <Tooltip :text="t('filePreview.copy')">
@@ -3208,6 +3217,11 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .a-msg > :deep(.block-list > .history-row:has(> .project-line > .pm) + .history-row > *) { margin-top: 12px; }
 .a-msg > :deep(.project-line:first-child:has(> .pm)),
 .a-msg > :deep(.block-list > .history-row:first-child:has(> .project-line > .pm) > .project-line) { margin-top: 0; }
+/* Text after a card: the 12px above stand for the paragraph's own space. */
+.a-msg :deep(.project-line:has(> .pm) + .msg .markdown-renderer > .node-slot:first-child),
+.a-msg > :deep(.block-list > .history-row:has(> .project-line > .pm) + .history-row > .msg .markdown-renderer > .node-slot:first-child),
+.chat-row--after-card > .a-msg:first-child > .msg:first-child :deep(.markdown-renderer > .node-slot:first-child),
+.chat-row--after-card > .a-msg:first-child > :deep(.block-list:first-child > .history-row:first-child > .msg .markdown-renderer > .node-slot:first-child) { padding-top: 0; }
 .chat--project .a-msg { position: relative; }
 /* Earlier replies show their action row on hover only. It keeps its place in
    the flow while hidden, so nothing moves and it never covers what follows. */
@@ -3247,8 +3261,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 .u-forward-now:hover { text-decoration: underline; text-underline-offset: 3px; }
 .u-forward-name:focus-visible, .u-forward-now:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; border-radius: var(--radius-xs); }
-.a-sent { display: flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%; margin: 2px -8px 0; padding: 4px 8px; border-radius: var(--radius-md); color: var(--color-text-muted); font-size: var(--text-sm); line-height: 20px; transition: background-color .5s; }
-.a-sent.is-marked { background: var(--color-accent-soft); }
+.a-msg > .a-sent, .a-msg > .a-sent + .a-msg-ft { margin-top: 12px; }
 .a-msg.is-marked { border-radius: var(--radius-md); background: var(--color-accent-soft); }
 .q-stack--project { gap: 14px; }
 .q-stack--project .q-turn { flex-direction: column; align-items: flex-end; gap: 0; }

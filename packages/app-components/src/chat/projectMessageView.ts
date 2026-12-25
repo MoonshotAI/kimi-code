@@ -62,7 +62,8 @@ export function threadBriefText(body: string): string {
 export function projectMessageReportOf(turn: ChatTurn): { report: AppProjectMessageReport; body: string } | undefined {
   const message = turn.projectMessage;
   if (message === undefined || message.forwarded === true || isCoordinatorAgent(message.fromAgentId)) return undefined;
-  const { body } = projectMessageText(turn);
+  const full = message.report?.fullContent;
+  const { body } = projectMessageText(full === undefined ? turn : { ...turn, text: full });
   const headline = REPORT_HEADLINE.exec(body);
   const rest = headline === null ? body : body.slice(headline[0].length).trim();
   if (message.report !== undefined) return { report: message.report, body: rest };

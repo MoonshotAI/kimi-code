@@ -18,6 +18,8 @@ const props = defineProps<{
   highlight?: boolean;
   highlightId?: string;
   linked?: boolean;
+  /** Only the head: the text stands right above the card already. */
+  headOnly?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -165,7 +167,7 @@ function openPeer(): void {
         <div v-if="openReportIds?.includes(item.id)" class="pm-sub-body"><Markdown :text="item.body" /></div>
       </div>
     </div>
-    <template v-else>
+    <template v-else-if="!headOnly">
       <div ref="bodyRef" class="pm-body" :class="{ 'is-cut': !open }"><Markdown :text="message.body" /></div>
       <button v-if="isLong || overflows" type="button" class="pm-more" :aria-expanded="open" @click="emit('toggle')">
         {{ t(open ? 'projects.message.showLess' : 'projects.message.showMore') }}
