@@ -601,7 +601,7 @@ describe('a plugin draws its pages and panels', () => {
   const show = (viewKind: 'page' | 'panel', viewId: string) =>
     setActivePluginHostTarget({ pluginId: 'board', viewKind, viewId });
 
-  it('swaps views in its frame and cleans up the one before', async () => {
+  it('swaps views in its frame and cleans up the one before once that one has finished drawing', async () => {
     const { ctx, root } = await connectPlugin({ id: 'board' });
     const log: string[] = [];
     const view = (id: string) => ({
@@ -619,6 +619,7 @@ describe('a plugin draws its pages and panels', () => {
 
     show('page', 'home');
     await eventually(() => expect(root.innerHTML).toBe('home'));
+    await ctx.permissions.contains({});
     show('panel', 'side');
     await eventually(() => expect(root.innerHTML).toBe('side'));
     expect(log).toEqual(['mount home', 'unmount home', 'mount side']);
