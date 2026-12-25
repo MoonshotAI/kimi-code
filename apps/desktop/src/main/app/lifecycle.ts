@@ -1,14 +1,14 @@
 import { flushBrowserRecords } from '../browser/browser-data';
 import { app, nativeTheme, powerMonitor } from 'electron';
 
-import { log, logStartup } from '../diagnostics/log';
+import { log, logStartup, onStartupStep } from '../diagnostics/log';
 import { installAppDiagnostics } from '../diagnostics/collector';
 import { exportDiagnostics, openLogsFolder } from '../diagnostics/diagnostics-export';
 import { markQuitStarted, startLaunchTracking } from './launch-state';
 import { acquireSingleInstanceLock } from './single-instance';
 import { installUncaughtErrorNotice } from './uncaught-error-notice';
 import { IPC } from '../ipc/ipc-channels';
-import { registerRendererProtocol } from './protocol';
+import { serveFirstPageFromDisk } from './protocol';
 import { connect, rendererDistRoot, closeServerHandle, killServerChildProcessesSync, recoverServerHosts, shutdownServerTelemetry } from '../server/connect';
 import { prepareSessionContinue } from '../server/session-continue';
 import { screenLocale, type ScreenAction } from './screens';
@@ -306,7 +306,7 @@ export function main(): void {
     });
     initDockIcon();
     void applyPreventSleepOnLaunch();
-    registerRendererProtocol(rendererDistRoot);
+    serveFirstPageFromDisk(rendererDistRoot, onStartupStep);
     initScreenshot();
     scheduleBrowserReceiptPruning();
     buildMenu();

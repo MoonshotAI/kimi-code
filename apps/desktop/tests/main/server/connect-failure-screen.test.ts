@@ -12,6 +12,7 @@ vi.mock('../../../src/main/window/window-registry', () => ({ getMainWindow: vi.f
 vi.mock('../../../src/main/server/server-auth', () => ({
   desktopServerSecret: vi.fn(() => 'secret'),
   setEmbeddedServerOrigin: vi.fn(),
+  setEmbeddedServerStarting: vi.fn(),
 }));
 vi.mock('../../../src/main/system/shell-env', () => ({ startShellEnvProbe: vi.fn(() => Promise.resolve()) }));
 vi.mock('../../../src/main/server/region', () => ({ setServerRegionSource: vi.fn() }));
