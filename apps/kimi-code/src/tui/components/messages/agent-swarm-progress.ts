@@ -318,6 +318,7 @@ export class AgentSwarmProgressComponent extends Box implements DomComponent {
   private readonly ui: FrameHost | undefined;
   private dom: AgentSwarmElements | undefined;
   private frameRequest: number | undefined;
+  private disposed = false;
   private contentWidth = WIDTH_BEFORE_LAYOUT;
   private gridHeight: number | undefined;
   private scroller: ScrollView | undefined;
@@ -336,10 +337,8 @@ export class AgentSwarmProgressComponent extends Box implements DomComponent {
   }
 
   dispose(): void {
-    this.stopTimer();
-    if (this.frameRequest === undefined) return;
-    this.ui?.cancelAnimationFrame(this.frameRequest);
-    this.frameRequest = undefined;
+    this.disposed = true;
+    this.stopAnimation();
   }
 
   invalidate(): void {
@@ -650,7 +649,7 @@ export class AgentSwarmProgressComponent extends Box implements DomComponent {
         ],
         outerWidth,
       );
-      this.startAnimationIfNeeded();
+      this.startTimerIfNeeded();
     }
     if (isRenderCacheEnabled() && !this.hasTimeDependentRender()) {
       this.renderCache = { outerWidth, version: this.renderVersion, palette, gridHeight, lines };
@@ -936,12 +935,18 @@ export class AgentSwarmProgressComponent extends Box implements DomComponent {
   }
 
   private startAnimationIfNeeded(): void {
+    if (this.disposed) return;
     const ui = this.frameHost();
-    if (ui !== undefined) {
-      this.stopTimer();
-      if (this.hasTimeDependentRender()) this.frameRequest ??= ui.requestAnimationFrame(this.onFrame);
+    if (ui === undefined) {
+      if (this.dom === undefined) this.startTimerIfNeeded();
       return;
     }
+    this.stopTimer();
+    if (this.hasTimeDependentRender()) this.frameRequest ??= ui.requestAnimationFrame(this.onFrame);
+  }
+
+  private startTimerIfNeeded(): void {
+    if (this.disposed || this.frameHost() !== undefined) return;
     if (this.requestRender === undefined || this.timer !== undefined) return;
     if (!this.hasAnimatedMembers()) return;
     const requestRender = this.requestRender;
@@ -962,6 +967,13 @@ export class AgentSwarmProgressComponent extends Box implements DomComponent {
     if (this.timer === undefined) return;
     clearInterval(this.timer);
     this.timer = undefined;
+  }
+
+  private stopAnimation(): void {
+    this.stopTimer();
+    if (this.frameRequest === undefined) return;
+    this.ui?.cancelAnimationFrame(this.frameRequest);
+    this.frameRequest = undefined;
   }
 
   private frameHost(): FrameHost | undefined {
@@ -1065,6 +1077,7 @@ export class AgentSwarmProgressComponent extends Box implements DomComponent {
       const { width, height } = own.contentRect;
       if (width === 0 && height === 0) {
         this.watchScroller(undefined);
+        this.stopAnimation();
         return;
       }
       this.contentWidth = width;

@@ -1,13 +1,18 @@
-import type { TUI } from '@moonshot-ai/pi-tui';
+import type { Component, Terminal, TUI } from '@moonshot-ai/pi-tui';
 import { AnsiComponentElement, DOM_ELEMENT, type Element } from '@moonshot-ai/pi-tui/dom';
+import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { SlashCommandHost } from '#/tui/commands/dispatch';
+import { handleUndoCommand } from '#/tui/commands/undo';
 import {
   AgentSwarmProgressComponent,
   type AgentSwarmProgressOptions,
 } from '#/tui/components/messages/agent-swarm-progress';
+import { UserMessageComponent } from '#/tui/components/messages/user-message';
+import { createTUIState } from '#/tui/kimi-tui';
 
-import { copyRows, screenCells, settle, type Screen } from '../../../helpers/element-parity';
+import { copyRows, parityAppState, screenCells, settle, type Screen } from '../../../helpers/element-parity';
 import { asLines, expectMessagesDrawnAsLines, textRows, withLook, withMessages } from '../../../helpers/message-parity';
 
 const copies = vi.hoisted(() => [] as string[]);
@@ -144,6 +149,43 @@ function manualFrames(): { ui: TUI; requested: () => boolean; run: () => void } 
 async function repaint(screen: Screen): Promise<void> {
   screen.state.ui.requestRender();
   await settle(screen);
+}
+
+async function showOnOldHost(messages: readonly Component[]): Promise<Screen> {
+  const state = createTUIState({
+    initialAppState: { ...parityAppState(), tuiMode: 'regular' },
+    startup: { continueLast: false, yolo: false, auto: false, plan: false },
+    tuiDom: false,
+  });
+  const vt = new VirtualTerminal(120, 40);
+  (state.ui as { terminal: Terminal }).terminal = vt;
+  for (const message of messages) state.transcriptContainer.addChild(message);
+  state.ui.start();
+  const screen = { state, vt };
+  await settle(screen);
+  return screen;
+}
+
+const EARLIER = 'What changed since yesterday?';
+const PROMPT = 'Review the changed modules with a swarm.';
+
+function turnWith(panel: AgentSwarmProgressComponent): Component[] {
+  return [new UserMessageComponent(EARLIER), new UserMessageComponent(PROMPT), panel];
+}
+
+async function undoTurn(screen: Screen): Promise<void> {
+  screen.state.transcriptEntries.push(
+    { id: 'earlier', turnId: undefined, renderMode: 'plain', kind: 'user', content: EARLIER },
+    { id: 'prompt', turnId: undefined, renderMode: 'plain', kind: 'user', content: PROMPT },
+  );
+  const host = {
+    session: { undoHistory: vi.fn(async () => {}) },
+    state: screen.state,
+    showError: vi.fn(),
+  } as unknown as SlashCommandHost;
+  await handleUndoCommand(host, '1');
+  expect(host.showError).not.toHaveBeenCalled();
+  expect(screen.state.transcriptEntries.map((entry) => entry.content)).toEqual([EARLIER]);
 }
 
 beforeEach(() => {
@@ -352,7 +394,7 @@ describe('AgentSwarmProgressComponent on TuiDomScreen', () => {
     }, { width: 120 });
   });
 
-  it('goes back to its own timer when it leaves the screen while it animates', async () => {
+  it('stops animating when it leaves the screen while it animates', async () => {
     const frames = manualFrames();
     const requestRender = vi.fn();
     const panel = launched({ ui: frames.ui, requestRender });
@@ -360,13 +402,106 @@ describe('AgentSwarmProgressComponent on TuiDomScreen', () => {
     await withMessages([panel], async (screen) => {
       await repaint(screen);
       expect(frames.requested()).toBe(true);
+      requestRender.mockClear();
       screen.state.transcriptContainer.removeChild(panel);
       await repaint(screen);
       frames.run();
+      vi.advanceTimersByTime(800);
       expect(frames.requested()).toBe(false);
+      expect(requestRender).not.toHaveBeenCalled();
+    }, { width: 120 });
+  });
+
+  it('animates on its own timer when an old host draws it after it left the screen', async () => {
+    const frames = manualFrames();
+    const requestRender = vi.fn();
+    const panel = launched({ ui: frames.ui, requestRender });
+    start([panel]);
+    await withMessages([panel], async (screen) => {
+      await repaint(screen);
+      screen.state.transcriptContainer.removeChild(panel);
+      await repaint(screen);
+    }, { width: 120 });
+    requestRender.mockClear();
+    const screen = await showOnOldHost([panel]);
+    try {
       vi.advanceTimersByTime(80);
       expect(requestRender).toHaveBeenCalled();
+    } finally {
+      screen.state.ui.stop();
+      panel.dispose();
+    }
+  });
+
+  it('asks for no frame or render once undo takes it away while it runs', async () => {
+    const frames = manualFrames();
+    const requestRender = vi.fn();
+    const panel = launched({ ui: frames.ui, requestRender });
+    start([panel]);
+    await withMessages(turnWith(panel), async (screen) => {
+      await repaint(screen);
+      expect(frames.requested()).toBe(true);
+      requestRender.mockClear();
+      await undoTurn(screen);
+      await repaint(screen);
+      frames.run();
+      vi.advanceTimersByTime(800);
+      expect(textRows(screen).some((row) => row.includes('Agent Swarm'))).toBe(false);
+      expect(frames.requested()).toBe(false);
+      expect(requestRender).not.toHaveBeenCalled();
     }, { width: 120 });
-    panel.dispose();
+  });
+
+  it('asks for no render once undo takes it away while it runs on an old host', async () => {
+    const requestRender = vi.fn();
+    const panel = launched({ requestRender });
+    start([panel]);
+    const screen = await showOnOldHost(turnWith(panel));
+    try {
+      vi.advanceTimersByTime(80);
+      expect(requestRender).toHaveBeenCalled();
+      requestRender.mockClear();
+      await undoTurn(screen);
+      await repaint(screen);
+      vi.advanceTimersByTime(800);
+      expect(requestRender).not.toHaveBeenCalled();
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
+  it('stays stopped after dispose when the screen is resized', async () => {
+    const frames = manualFrames();
+    const requestRender = vi.fn();
+    const panel = launched({ ui: frames.ui, requestRender });
+    start([panel]);
+    await withMessages([panel], async (screen) => {
+      await repaint(screen);
+      expect(frames.requested()).toBe(true);
+      requestRender.mockClear();
+      panel.dispose();
+      screen.vt.resize(100, 40);
+      await repaint(screen);
+      vi.advanceTimersByTime(800);
+      expect(frames.requested()).toBe(false);
+      expect(requestRender).not.toHaveBeenCalled();
+    }, { width: 120 });
+  });
+
+  it('stays stopped after dispose when an old host draws it again', async () => {
+    const requestRender = vi.fn();
+    const panel = launched({ requestRender });
+    start([panel]);
+    const screen = await showOnOldHost([panel]);
+    try {
+      panel.dispose();
+      requestRender.mockClear();
+      screen.vt.resize(100, 40);
+      await repaint(screen);
+      vi.advanceTimersByTime(800);
+      expect(requestRender).not.toHaveBeenCalled();
+    } finally {
+      screen.state.ui.stop();
+    }
   });
 });
