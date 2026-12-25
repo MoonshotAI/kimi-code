@@ -6,7 +6,7 @@ selfTest('deleteProject', {
       run: async ({ product, workspace }) => {
         await product.startProject('Atlas Reader');
         const says = {
-          deleted: ['4 roles Implementer, Researcher, Reviewer and 1 more'],
+          deleted: ['4 roles Implementer, Reviewer, Researcher and 1 more'],
           stays: [`Your folder ${workspace.path('.')} and its code`, 'Its worktrees and branches', 'This project’s chat, which moves to Sessions'],
         };
         await product.deleteProject('Atlas Reader', says);
@@ -19,7 +19,7 @@ selfTest('deleteProject', {
       run: async ({ product, workspace }) => {
         await product.startProject('Atlas Reader');
         const says = {
-          deleted: ['4 roles Implementer, Researcher, Reviewer and 1 more'],
+          deleted: ['4 roles Implementer, Reviewer, Researcher and 1 more'],
           stays: [`Your folder ${workspace.path('.')} and its code`, 'Its worktrees and branches', 'This project’s chat, which moves to Sessions'],
         };
         await expect(product.deleteProject('Atlas Reader', { ...says, stays: ['Nothing'] })).rejects.toThrow('so it cancelled');

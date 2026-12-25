@@ -13,7 +13,7 @@ selfTest('removeProjectWorktree', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', write({ path: 'draft.md', content: 'First draft.\n' }), say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
         await product.markThreadDone('Check the routes');
         await product.removeProjectWorktree('Check the routes', ['draft.md'], 'cancel');
@@ -33,7 +33,7 @@ selfTest('removeProjectWorktree', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', write({ path: 'draft.md', content: 'First draft.\n' }), say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
         await expect(product.removeProjectWorktree('Check the routes', ['draft.md'], 'remove')).rejects.toThrow('its thread still uses the folder');
         await product.markThreadDone('Check the routes');

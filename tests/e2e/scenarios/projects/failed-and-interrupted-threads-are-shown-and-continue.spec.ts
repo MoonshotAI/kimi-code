@@ -21,7 +21,7 @@ scenario(
 
     await product.send('Read the logs and compare the drafts.');
     await model.hold('drafts').reached();
-    await product.expectProjectLine('Read the logs couldn’t finish');
+    await product.expectProjectLine('From Read the logs the log model is gone Couldn’t finish');
     await product.expectThreads([
       { title: 'Compare the drafts', status: 'working' },
       { title: 'Read the logs', status: 'failed' },
@@ -35,7 +35,7 @@ scenario(
       { title: 'Read the logs', status: 'failed' },
     ]);
     await product.continueThreads();
-    await product.expectProjectLine('Compare the drafts finished');
+    await product.expectProjectLine('From Compare the drafts The second draft is better.');
     await product.expectThreads([
       { title: 'Compare the drafts', status: 'idle' },
       { title: 'Read the logs', status: 'failed' },

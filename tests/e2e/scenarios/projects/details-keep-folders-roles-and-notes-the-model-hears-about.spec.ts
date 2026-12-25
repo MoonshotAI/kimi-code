@@ -12,7 +12,7 @@ const WRITER = {
 const LONGER = 'Write for people who use the app. Keep every line under twelve words.';
 
 function memoryIndex(told: string): string {
-  const path = /Memory index file: (.+?MEMORY\.md)/.exec(told)?.[1];
+  const path = /The memory index file: (.+?MEMORY\.md)/.exec(told)?.[1];
   if (path === undefined) throw new Error('The coordinator was not told where the memory index is.');
   return path;
 }

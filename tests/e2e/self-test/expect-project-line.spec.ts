@@ -11,7 +11,7 @@ selfTest('expectProjectLine', {
         model.scriptFor('Check every route.', say('All nine routes answer.'));
         await product.send('Check the routes.');
         await product.expectProjectLine('Started Check the routes');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.expectProjectLine('All nine routes answer.');
         await product.expectReply('Noted.');
       },
@@ -24,10 +24,10 @@ selfTest('expectProjectLine', {
         model.script(call('ThreadCreate', { title: 'Check the routes', brief: 'Check every route.' }), say('It is on it.'), say('Noted.'));
         model.scriptFor('Check every route.', say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
-        await expect(product.expectProjectLine('Check the routes stopped', { against: 'Check the routes finished' })).rejects.toMatchObject(observedMismatch('wanted the line "Check the routes stopped"'));
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
+        await expect(product.expectProjectLine('From Check the routes Search is the slowest.', { against: 'From Check the routes All nine routes answer.' })).rejects.toMatchObject(observedMismatch('wanted the line "From Check the routes Search is the slowest."'));
         await product.expectReply('Noted.');
-        await expect(product.expectProjectLine('Noted.', { against: 'Check the routes finished' })).rejects.toMatchObject(observedMismatch('wanted the line "Noted."'));
+        await expect(product.expectProjectLine('Noted.', { against: 'From Check the routes All nine routes answer.' })).rejects.toMatchObject(observedMismatch('wanted the line "Noted."'));
       },
     },
   },

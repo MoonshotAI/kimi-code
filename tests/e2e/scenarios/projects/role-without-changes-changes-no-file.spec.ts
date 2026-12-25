@@ -8,7 +8,7 @@ scenario(
   async ({ product, model, workspace }) => {
     await product.startProject('Atlas Reader');
     model.script(
-      call('RoleWrite', { role: 'Reader', tools: { off: ['edit', 'commands'] } }),
+      call('RoleWrite', { name: 'Reader', instructions: 'Read and report.', tools: { off: ['edit', 'commands'] } }),
       call('ThreadCreate', { title: 'Review the readme', brief: 'Review the whole readme.', role: 'Reader' }),
       say('The review started.'),
     );

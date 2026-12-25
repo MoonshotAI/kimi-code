@@ -17,7 +17,7 @@ selfTest('forwardToThread', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', say('All nine routes answer.'), say('Search is the slowest.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
         model.script((request) => call('ForwardMessage', { to: routesThread(request.rawBody) }));
         await product.forwardToThread('Check the routes', 'which one is slowest?');
@@ -35,7 +35,7 @@ selfTest('forwardToThread', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
         await expect(product.forwardToThread('Paint the door', 'any colour?')).rejects.toThrow('does not offer the thread "Paint the door"');
         await product.expectProjects(['Atlas Reader']);

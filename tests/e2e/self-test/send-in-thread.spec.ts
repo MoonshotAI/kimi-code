@@ -11,7 +11,7 @@ selfTest('sendInThread', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', say('All nine routes answer.'), say('Search is the slowest.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.sendInThread('Check the routes', 'Which one is slowest?', 'Search is the slowest.');
         await product.expectProjectLine('Search is the slowest.');
         await product.waitIdle();

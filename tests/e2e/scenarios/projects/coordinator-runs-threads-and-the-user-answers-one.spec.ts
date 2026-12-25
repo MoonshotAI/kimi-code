@@ -30,14 +30,14 @@ scenario(
     );
 
     await product.send('Check the routes and write a report.');
-    await product.expectProjectLine('Check the routes finished');
+    await product.expectProjectLine('From Check the routes All nine routes answer.');
     await product.expectThreads([
       { title: 'Check the routes', status: 'idle' },
       { title: 'Write the report', status: 'waiting on you' },
     ]);
 
     await product.answerThread('Write the report', 'A table', 'project chat');
-    await product.expectProjectLine('Write the report finished');
+    await product.expectProjectLine('From Write the report The report is a table now.');
     await model.waitForRequest((request) => request.lane === 'main' && request.texts('user').join('\n').includes('The report is a table now.'));
 
     await product.followProjectLine('All nine routes answer.', 'Check the routes');

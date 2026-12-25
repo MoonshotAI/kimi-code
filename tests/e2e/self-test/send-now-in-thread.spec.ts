@@ -15,7 +15,7 @@ selfTest('sendNowInThread', {
         await product.queueInThread('Check the routes', 'Skip the admin routes.');
         await product.sendNowInThread('Check the routes', 'Skip the admin routes.');
         model.hold('routes').release();
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
         expect(model.requests().filter((request) => request.texts('user').join('\n').includes('Skip the admin routes.')).length).toBe(1);
       },
@@ -32,7 +32,7 @@ selfTest('sendNowInThread', {
         await model.hold('routes').reached();
         await expect(product.sendNowInThread('Check the routes', 'Skip the admin routes.')).rejects.toThrow('found no waiting message');
         model.hold('routes').release();
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
       },
     },

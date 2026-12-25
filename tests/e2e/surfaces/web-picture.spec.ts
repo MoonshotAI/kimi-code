@@ -576,6 +576,22 @@ test('the page observer accepts a pointer that moves after a wheel turn', async 
   expect(observer.problems()).toEqual([]);
 });
 
+const SUB_SESSION = `document.body.insertAdjacentHTML('beforeend', '<aside class="global-preview" style="position:fixed;left:800px;top:40px;width:360px;height:480px"><span class="thread-view-place">Main folder</span><div class="log"></div><div class="q-stack"><p>Add a table.</p></div></aside>'); const place = document.querySelector('.thread-view-place'); const log = document.querySelector('.log'); const waits = document.querySelector('.q-stack p');`;
+
+test('the page observer accepts the state of a sub-session that changes and changes back', async ({ page: tab }) => {
+  expect(await watch(tab, `${SUB_SESSION} inFrames(...${PAUSE}, () => { place.textContent = 'Making worktree'; }, () => {}, () => { place.textContent = 'Main folder'; });`)).toEqual([]);
+});
+
+test('the page observer accepts a waiting message of a sub-session that is sent and shows up as a message', async ({ page: tab }) => {
+  expect(await watch(tab, `${SUB_SESSION} inFrames(...${PAUSE}, () => { waits.remove(); }, () => {}, () => { log.append(waits); });`)).toEqual([]);
+});
+
+test('the page observer sees a waiting message of a sub-session that leaves the queue and comes back', async ({ page: tab }) => {
+  const problems = await watch(tab, `${SUB_SESSION} inFrames(...${PAUSE}, () => { waits.remove(); }, () => {}, () => { document.querySelector('.q-stack').append(waits); });`);
+  expect(problems).toHaveLength(1);
+  expect(problems[0]).toContain('(flash)');
+});
+
 const MOVING_BUTTON = `<body style="margin:0"><output></output><div class="chat-scroll" style="height:400px;overflow:auto"><div style="height:900px"></div><button id="target">Details</button><div style="height:900px"></div></div><script>
   const scroll = document.querySelector('.chat-scroll');
   const button = document.querySelector('#target');

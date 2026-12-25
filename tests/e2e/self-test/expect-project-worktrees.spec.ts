@@ -14,7 +14,7 @@ selfTest('expectProjectWorktrees', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
         await product.expectProjectWorktrees([{ title: 'Check the routes', status: 'In use' }]);
       },
@@ -30,7 +30,7 @@ selfTest('expectProjectWorktrees', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
         const shown = [{ title: 'Check the routes', status: 'In use' }];
         await expect(product.expectProjectWorktrees([{ title: 'Check the routes', status: 'Spare' }], { against: shown })).rejects.toMatchObject(observedMismatch('lists ["Check the routes: In use"]'));

@@ -28,7 +28,7 @@ selfTest('continueThreads', {
         model.script(call('ThreadCreate', { title: 'Check the routes', brief: 'Check every route.' }), say('It is on it.'), say('Noted.'));
         model.scriptFor('Check every route.', say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await expect(product.continueThreads()).rejects.toThrow('the notice about interrupted threads');
         await product.expectReply('Noted.');
       },

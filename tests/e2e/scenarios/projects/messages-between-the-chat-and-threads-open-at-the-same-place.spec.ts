@@ -49,9 +49,9 @@ scenario(
     await product.expectReply('Step 60 of the plan.');
     await product.waitIdle();
     await product.followProjectLine('Forwarded to Check the routes', 'Check the routes');
-    await product.expectThreadAt('Check the routes', '@Check the routes which route is the slowest?');
+    await product.expectThreadAt('Check the routes', 'Check the routes which route is the slowest?');
     await product.returnToProjectChat('Check the routes', 'which route is the slowest?');
-    await product.expectThreadAt('Check the routes', '@Check the routes which route is the slowest?');
+    await product.expectThreadAt('Check the routes', 'Check the routes which route is the slowest?');
 
     model.script(
       (request) => call('SendMessage', {
@@ -62,7 +62,7 @@ scenario(
       say('Both know the rule.'),
     );
     await product.send('Tell both threads to use kebab case.');
-    await product.expectProjectLine('2 threads');
+    await product.expectProjectLine('To 2 sub-sessions Name every new file in kebab case.');
     await product.expectProjectLine('Named in kebab case.');
     await product.expectProjectLine('Named in the report as well.');
     for (const thread of [routes, report]) {

@@ -10,7 +10,7 @@ selfTest('followProjectLine', {
         model.script(call('ThreadCreate', { title: 'Check the routes', brief: 'Check every route.' }), say('It is on it.'), say('Noted.'));
         model.scriptFor('Check every route.', say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.expectReply('Noted.');
         await product.followProjectLine('All nine routes answer.', 'Check the routes');
         await product.expectThreads([{ title: 'Check the routes', status: 'idle' }]);
@@ -24,7 +24,7 @@ selfTest('followProjectLine', {
         model.script(call('ThreadCreate', { title: 'Check the routes', brief: 'Check every route.' }), say('It is on it.'), say('Noted.'));
         model.scriptFor('Check every route.', say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.expectReply('Noted.');
         await expect(product.followProjectLine('Nothing like this', 'Check the routes')).rejects.toThrow('found no line with "Nothing like this"');
         await expect(product.followProjectLine('All nine routes answer.', 'Write the report')).rejects.toThrow('could not press Write the report');

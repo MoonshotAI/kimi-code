@@ -20,7 +20,7 @@ selfTest('reviewSetupScript', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', (request) => write({ path: setupScriptPath(request.texts('user').join('\n')), content: 'echo second' }), say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
         await product.reviewSetupScript({ changedBy: 'Check the routes', removed: ['echo first'], added: ['echo second'] }, 'use');
         await product.expectSetupScript('Approved');
@@ -38,7 +38,7 @@ selfTest('reviewSetupScript', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', (request) => write({ path: setupScriptPath(request.texts('user').join('\n')), content: 'echo second' }), say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
         await expect(product.reviewSetupScript({ changedBy: 'Check the routes', removed: ['echo first'], added: ['echo third'] }, 'use')).rejects.toThrow('but the review says');
         await product.expectSetupScript('Changed by Check the routes');

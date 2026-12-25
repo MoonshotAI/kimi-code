@@ -18,7 +18,7 @@ selfTest('expectThreadAt', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', say('All nine routes answer.'), say('Search is the slowest.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
         model.script((request) => call('ForwardMessage', { to: routesThread(request.rawBody) }));
         await product.forwardToThread('Check the routes', 'which one is slowest?');
@@ -37,7 +37,7 @@ selfTest('expectThreadAt', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', say(LONG));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes Route 1 answers.');
         await product.waitIdle();
         await product.openThread('Check the routes');
         await product.expectThreadAt('Check the routes', 'Route 60 answers.');

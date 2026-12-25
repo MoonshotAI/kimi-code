@@ -6174,11 +6174,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.showThreadList(verb);
     const rows = (list: readonly ThreadExpectation[]): string[] => list.map(({ title, status }) => `${title}: ${status}`).toSorted();
     const wanted = rows(threads);
-    await observe('the threads in the list', {
+    await observe('the sub-sessions in the list', {
       read: async () => (await this.listedThreads()).toSorted(),
       matches: (shown) => sameRows(shown, wanted),
       alternative: control && ((shown) => sameRows(shown, rows(control.against))),
-      difference: async (shown) => `The Threads view lists ${JSON.stringify(shown)} instead of ${JSON.stringify(wanted)}.\n${await this.describe()}`,
+      difference: async (shown) => `The Sub-sessions tab lists ${JSON.stringify(shown)} instead of ${JSON.stringify(wanted)}.\n${await this.describe()}`,
       timeoutMs: TIMEOUTS.server,
     });
   }
@@ -6199,20 +6199,19 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async answerThread(title: string, option: string, from: ThreadAnswerPlace): Promise<void> {
     const verb = 'answerThread()';
     if (from === 'thread') {
-      const view = await this.openThreadView(verb, title);
-      const card = view.getByRole('group', { name: 'Waiting on you', exact: true });
+      const card = this.projectQuestionCard(await this.openThreadView(verb, title));
       await this.press(verb, option, this.questionOption(card, option));
       await this.wait(`the question of ${title} to close`, async () => ((await this.questionOption(card, option).count()) === 0 ? true : undefined));
       return;
     }
     await this.showThreadList(verb);
-    const card = this.page.locator('.project-dock').getByRole('group', { name: title, exact: true });
-    if (!(await card.isVisible())) {
-      const waiting = this.page.locator('.project-dock').getByRole('button', { name: /waiting on you/ });
-      await this.press(verb, 'waiting on you', waiting);
-      const next = this.page.locator('.project-dock').getByRole('button', { name: 'Next question', exact: true });
-      while (!(await card.isVisible()) && (await next.isVisible()) && (await next.isEnabled())) await this.press(verb, 'Next question', next);
-    }
+    const dock = this.page.locator('.project-dock');
+    const card = this.projectQuestionCard(dock).filter({ has: this.page.getByRole('button', { name: title, exact: true }) });
+    await this.wait('a question in the project chat', async () => ((await dock.locator('.qs').isVisible()) ? true : undefined));
+    const folded = dock.locator('.qs-closed');
+    if (await folded.isVisible()) await this.press(verb, 'the folded question', folded);
+    const next = dock.getByRole('button', { name: 'Next sub-session that asks', exact: true });
+    while (!(await card.isVisible()) && (await next.isVisible()) && (await next.isEnabled())) await this.press(verb, 'Next sub-session that asks', next);
     await this.press(verb, option, this.questionOption(card, option));
     await this.wait(`the question of ${title} to leave the project chat`, async () => ((await this.questionOption(card, option).count()) === 0 ? true : undefined));
   }
@@ -6423,7 +6422,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await box.press('Enter');
       await this.wait(`the sidebar to show the project as ${JSON.stringify(change.name)}`, async () => ((await this.kimiProjectRow(change.name!).count()) === 1 ? true : undefined));
     }
-    if (change.goal !== undefined) await this.fill(verb, 'Goal', settings.getByRole('textbox', { name: 'Goal', exact: true }), change.goal);
+    if (change.goal !== undefined) await this.fill(verb, 'Description', settings.getByRole('textbox', { name: 'Description', exact: true }), change.goal);
     if (change.threadsAtOnce !== undefined) await this.pickSetting(verb, settings, 'Sub-sessions at once', String(change.threadsAtOnce));
     if (change.notifyMe !== undefined || change.notifyThreads !== undefined) await this.press(verb, 'Notifications', settings.getByRole('button', { name: 'Notifications', exact: true }));
     if (change.notifyThreads !== undefined) await this.pickSetting(verb, settings, 'Sub-sessions', change.notifyThreads);
@@ -6448,7 +6447,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
           const limit = (await settings.getByRole('combobox', { name: 'Sub-sessions at once', exact: true }).innerText({ timeout: TIMEOUTS.wait })).trim();
           const general: ProjectSettings = {
             name: await settings.getByRole('textbox', { name: 'Name', exact: true }).inputValue({ timeout: TIMEOUTS.wait }),
-            goal: await settings.getByRole('textbox', { name: 'Goal', exact: true }).inputValue({ timeout: TIMEOUTS.wait }),
+            goal: await settings.getByRole('textbox', { name: 'Description', exact: true }).inputValue({ timeout: TIMEOUTS.wait }),
             threadsAtOnce: limit === 'No limit' ? limit : Number(limit),
           };
           await this.pictureOnce('项目设置的 General 页');
@@ -6543,11 +6542,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   private async showProjectDetails(verb: string): Promise<Locator> {
-    const panel = await this.showProjectPanel(verb);
-    const details = panel.getByRole('button', { name: 'Details', exact: true });
-    if ((await details.getAttribute('aria-pressed')) !== 'true') await this.press(verb, 'Details', details);
+    const panel = await this.showProjectTab(verb, 'Details');
     await this.wait('the Details view', async () => {
-      if (await panel.getByRole('heading', { name: 'Roles', exact: true }).isVisible()) return true;
+      if (await panel.getByRole('region', { name: 'Roles', exact: true }).isVisible()) return true;
       const back = panel.getByRole('button', { name: 'Back to Details', exact: true });
       if (await back.isVisible()) await this.press(verb, 'Back to Details', back);
       return undefined;
@@ -6574,7 +6571,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press(verb, `${title} in the @ menu`, option);
     await this.wait(`the message input to hold the thread ${JSON.stringify(title)}`, async () => ((await this.composerText()).includes(title) ? true : undefined));
     await this.page.keyboard.type(text);
-    await this.enter(`@${title} ${text}`, before);
+    await this.enter(`${title} ${text}`, before);
   }
 
   async queueInThread(title: string, text: string): Promise<void> {
@@ -6898,10 +6895,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       if (!(await this.page.getByText('我是这个 Tower 项目的协调者').isVisible())) return undefined;
       return (await this.page.getByText('先从哪里开始？', { exact: true }).isVisible()) ? true : undefined;
     });
-    const details = this.page.getByRole('button', { name: '详情', exact: true });
-    await this.press(verb, '详情', details.first());
-    await this.wait('the panel with the Chinese labels 子会话 and 详情', async () =>
-      (await this.page.getByRole('button', { name: '子会话', exact: true }).isVisible()) && (await this.page.getByRole('heading', { name: '角色', exact: true }).isVisible()) ? true : undefined,
+    await this.press(verb, '详情', this.page.getByRole('button', { name: '详情', exact: true }));
+    await this.wait('the panel with the Chinese labels 子会话, 详情 and 角色', async () =>
+      (await this.page.getByRole('button', { name: '子会话', exact: true }).isVisible()) && (await this.page.getByRole('button', { name: '详情', exact: true }).isVisible()) && (await this.page.getByRole('region', { name: '角色', exact: true }).isVisible()) ? true : undefined,
     );
   }
 
@@ -6940,25 +6936,29 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     return this.page.locator('[data-thread-view]').filter({ has: this.page.getByRole('button', { name: /^Back to the project chat/ }) });
   }
 
-  private async showProjectPanel(verb: string): Promise<Locator> {
-    const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
+  private async showProjectTab(verb: string, name: 'Sub-sessions' | 'Details'): Promise<Locator> {
+    const panel = this.detailPanel();
+    const tab = panel.locator('[aria-pressed]').and(panel.getByRole('button', { name: new RegExp(`^${name}`) }));
     const details = this.page.getByRole('button', { name: 'Details', exact: true });
-    await this.wait('the Threads and Details panel', async () => {
-      if (await panel.getByRole('button', { name: 'Sub-sessions', exact: true }).isVisible()) return true;
-      if (await details.first().isVisible()) await this.press(verb, 'Details', details.first());
+    await this.wait(`${name} in the panel`, async () => {
+      if (!(await tab.isVisible())) {
+        if (await details.isVisible()) await this.press(verb, 'Details', details);
+        return undefined;
+      }
+      if ((await tab.getAttribute('aria-pressed')) === 'true') return true;
+      await this.press(verb, name, tab);
       return undefined;
     });
     return panel;
   }
 
   private async showThreadList(verb: string): Promise<void> {
-    const panel = await this.showProjectPanel(verb);
+    const panel = await this.showProjectTab(verb, 'Sub-sessions');
     const find = panel.getByRole('textbox', { name: 'Search sub-sessions', exact: true });
-    await this.wait('the Threads view', async () => {
+    await this.wait('the list of sub-sessions', async () => {
       if (await find.isVisible()) return true;
       const back = panel.getByRole('button', { name: 'Back to sub-sessions', exact: true });
       if (await back.isVisible()) await this.press(verb, 'Back to sub-sessions', back);
-      else await this.press(verb, 'Sub-sessions', panel.getByRole('button', { name: 'Sub-sessions', exact: true }));
       return undefined;
     });
     if ((await find.inputValue({ timeout: TIMEOUTS.wait })) !== '') await find.fill('', { timeout: TIMEOUTS.wait });
@@ -6990,8 +6990,12 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     return view;
   }
 
+  private projectQuestionCard(area: Locator): Locator {
+    return area.getByRole('region', { name: 'Question from the agent', exact: true });
+  }
+
   private questionOption(card: Locator, option: string): Locator {
-    return card.locator('.tq-option').filter({ has: this.page.getByText(option, { exact: true }) });
+    return card.locator('.pq-option').filter({ has: this.page.getByText(option, { exact: true }) });
   }
 
   private async projectLines(): Promise<string[]> {

@@ -11,7 +11,7 @@ selfTest('markThreadDone', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
         await product.markThreadDone('Check the routes');
         await product.expectThreads([{ title: 'Check the routes', status: 'done' }]);
@@ -26,7 +26,7 @@ selfTest('markThreadDone', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
         await product.markThreadDone('Check the routes');
         await expect(product.markThreadDone('Check the routes')).rejects.toThrow('could not press Mark done');

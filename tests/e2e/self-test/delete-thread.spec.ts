@@ -13,7 +13,7 @@ selfTest('deleteThread', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', write({ path: 'draft.md', content: 'First draft.\n' }), say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
         await product.deleteThread('Check the routes', ['draft.md'], 'cancel');
         await product.expectThreads([{ title: 'Check the routes', status: 'idle' }]);
@@ -32,7 +32,7 @@ selfTest('deleteThread', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', write({ path: 'draft.md', content: 'First draft.\n' }), say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
         await expect(product.deleteThread('Check the routes', [], 'delete')).rejects.toThrow('so it cancelled');
         await product.expectThreads([{ title: 'Check the routes', status: 'idle' }]);

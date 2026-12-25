@@ -17,7 +17,7 @@ selfTest('returnToProjectChat', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', say('All nine routes answer.'), say('Search is the slowest.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
         model.script((request) => call('ForwardMessage', { to: routesThread(request.rawBody) }));
         await product.forwardToThread('Check the routes', 'which one is slowest?');
@@ -36,7 +36,7 @@ selfTest('returnToProjectChat', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
         await product.openThread('Check the routes');
         await expect(product.returnToProjectChat('Check the routes', 'Paint the door.')).rejects.toThrow('found no message from the project chat');

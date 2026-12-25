@@ -11,7 +11,7 @@ selfTest('expectThreadCommands', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', say('All nine routes answer.'), say('Nine routes were checked.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
         await product.expectThreadCommands('Check the routes', ['compact']);
         await product.commandInThread('Check the routes', '/compact keep the names');
@@ -28,7 +28,7 @@ selfTest('expectThreadCommands', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
         await expect(product.expectThreadCommands('Check the routes', ['compact', 'undo'], { against: ['compact'] })).rejects.toMatchObject(observedMismatch('offers the commands ["compact"]'));
         await product.waitIdle();

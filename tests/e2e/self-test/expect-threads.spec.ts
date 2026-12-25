@@ -14,7 +14,7 @@ selfTest('expectThreads', {
         await model.hold('routes').reached();
         await product.expectThreads([{ title: 'Check the routes', status: 'working' }]);
         model.hold('routes').release();
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.expectThreads([{ title: 'Check the routes', status: 'idle' }]);
         await product.expectReply('Noted.');
       },
@@ -28,7 +28,7 @@ selfTest('expectThreads', {
         model.script(call('ThreadCreate', { title: 'Check the routes', brief: 'Check every route.' }), say('It is on it.'), say('Noted.'));
         model.scriptFor('Check every route.', say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await expect(product.expectThreads([{ title: 'Check the routes', status: 'done' }], { against: shown })).rejects.toMatchObject(observedMismatch('lists ["Check the routes: idle"]'));
         await expect(product.expectThreads([{ title: 'Check the route', status: 'idle' }], { against: shown })).rejects.toMatchObject(observedMismatch('lists ["Check the routes: idle"]'));
         await expect(product.expectThreads([], { against: shown })).rejects.toMatchObject(observedMismatch('lists ["Check the routes: idle"]'));

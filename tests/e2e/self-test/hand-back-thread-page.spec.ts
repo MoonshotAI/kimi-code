@@ -17,7 +17,7 @@ selfTest('handBackThreadPage', {
         await product.takeOverThreadPage('Check the routes');
         model.hold('page').release();
         await product.handBackThreadPage('Check the routes');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
       },
     },
@@ -35,7 +35,7 @@ selfTest('handBackThreadPage', {
         await model.hold('page').reached();
         await expect(product.handBackThreadPage('Check the routes')).rejects.toThrow('the user is not in control');
         model.hold('page').release();
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
       },
     },

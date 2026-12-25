@@ -27,7 +27,7 @@ selfTest('queueInThread', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('From Check the routes All nine routes answer.');
         await product.waitIdle();
         await expect(product.queueInThread('Check the routes', 'Add a table.')).rejects.toThrow('to be working');
       },
