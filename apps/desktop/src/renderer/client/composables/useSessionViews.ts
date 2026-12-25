@@ -21,6 +21,7 @@ import { t } from '../client/deps';
 import { approvalsStore } from '../stores/approvals';
 import { hostsStore } from '../stores/hosts';
 import { pinnedOrderStore } from '../stores/pinnedOrder';
+import { projectsStore } from '../stores/projects';
 import { promptStore } from '../stores/prompt';
 import { formatTime, sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
@@ -31,10 +32,17 @@ import { useWorkspaceViews } from './useWorkspaceViews';
 function createSessionViews() {
   const views = sessionViewsStore();
   const { isMainCompactingOrStarting } = useMainAgentState();
-  const { visibleWorkspaceIds, workspaceById, workspacesView } = useWorkspaceViews();
+  const { towerOnlyWorkspaceIds, visibleWorkspaceIds, workspaceById, workspacesView } = useWorkspaceViews();
 
   const sessionById = computed<ReadonlyMap<string, AppSession>>(
     () => new Map(sessionsStore().sessions.map((session) => [session.id, session])),
+  );
+
+  const mainChatIds = computed<ReadonlySet<string>>(
+    () => new Set(projectsStore().projects.flatMap((project) => project.coordinatorSessionId ?? [])),
+  );
+  const projectNameById = computed<ReadonlyMap<string, string>>(
+    () => new Map(projectsStore().projects.map((project) => [project.id, project.name])),
   );
 
   function isMainTurnActive(sessionId: string, listed?: boolean): boolean {
@@ -200,7 +208,7 @@ function createSessionViews() {
           Boolean(s.projectId) &&
           !s.parentSessionId &&
           !s.archived &&
-          !pinnedSet.has(s.id) &&
+          (!pinnedSet.has(s.id) || mainChatIds.value.has(s.id)) &&
           visibleWorkspaceIds.value.has(workspaceIdForSession(s)),
       )
       .toSorted(byUpdatedDesc);
@@ -290,7 +298,14 @@ function createSessionViews() {
     });
   }
 
-  const workspaceGroups = computed<WorkspaceGroup[]>(() => desktopGroups(buildWorkspaceGroups(true)));
+  const allWorkspaceGroups = computed<WorkspaceGroup[]>(() => desktopGroups(buildWorkspaceGroups(true)));
+
+  function withoutTowerOnly(groups: WorkspaceGroup[]): WorkspaceGroup[] {
+    const towerOnly = towerOnlyWorkspaceIds.value;
+    return towerOnly.size === 0 ? groups : groups.filter((group) => !towerOnly.has(group.workspace.id));
+  }
+
+  const workspaceGroups = computed<WorkspaceGroup[]>(() => withoutTowerOnly(allWorkspaceGroups.value));
 
   const unpinnedWorkspaceGroups = computed<WorkspaceGroup[]>(() => {
     const pinned = new Set(workspacesStore().pinnedWorkspaceIds);
@@ -298,27 +313,33 @@ function createSessionViews() {
   });
 
   const pinnedWorkspaceGroups = computed<WorkspaceGroup[]>(() => {
-    const byId = new Map(workspaceGroups.value.map((group) => [group.workspace.id, group]));
+    const byId = new Map(allWorkspaceGroups.value.map((group) => [group.workspace.id, group]));
     const pinned = workspacesStore().pinnedWorkspaceIds
       .map((id) => byId.get(id))
       .filter((group): group is WorkspaceGroup => group !== undefined);
     return desktopPinnedGroups(pinned);
   });
 
-  const mobileWorkspaceGroups = computed<WorkspaceGroup[]>(() => mobileGroups(buildWorkspaceGroups(false)));
+  const mobileWorkspaceGroups = computed<WorkspaceGroup[]>(() => mobileGroups(withoutTowerOnly(buildWorkspaceGroups(false))));
 
   const pinnedSessions = computed<Session[]>(() => {
     const _trackedClock = views.sessionTimeClock;
     const { workspaceIdForSession } = workspacesStore();
     const candidates = listedSessions.value.filter(
       (s) =>
-        !s.parentSessionId && !s.archived && visibleWorkspaceIds.value.has(workspaceIdForSession(s)),
+        !s.parentSessionId &&
+        !s.archived &&
+        !mainChatIds.value.has(s.id) &&
+        visibleWorkspaceIds.value.has(workspaceIdForSession(s)),
     );
     const pinned = partitionByPinned(candidates, sessionsStore().pinnedSessionIds).pinned;
     return pinnedRows(
       pinned.map((s) => ({
         ...baseRow(s),
         ...placedRow(s, workspaceById.value, workspaceIdForSession),
+        ...(s.projectId && projectNameById.value.has(s.projectId)
+          ? { workspaceName: projectNameById.value.get(s.projectId) }
+          : {}),
         updatedAt: s.updatedAt,
         pinned: true,
         cwdLabel: s.cwd ? basename(s.cwd) : '-',
@@ -380,6 +401,11 @@ function createSessionViews() {
   const activeSessionPinned = computed<boolean>(() => {
     const id = sessionsStore().activeSessionId;
     return !!id && sessionsStore().pinnedSessionIds.includes(id);
+  });
+
+  const activeSessionPinnable = computed<boolean>(() => {
+    const id = sessionsStore().activeSessionId;
+    return !!id && !mainChatIds.value.has(id);
   });
 
   const activeSessionArchived = computed<boolean>(() => {
@@ -444,6 +470,7 @@ function createSessionViews() {
     flatSessionsAll,
     unpinnedFlatSessionsAll,
     projectSessions,
+    allWorkspaceGroups,
     workspaceGroups,
     unpinnedWorkspaceGroups,
     pinnedWorkspaceGroups,
@@ -453,6 +480,7 @@ function createSessionViews() {
     pendingBySession,
     activeSessionTitle,
     activeSessionPinned,
+    activeSessionPinnable,
     activeSessionArchived,
     isMainTurnActive,
     sessionStatusFor,

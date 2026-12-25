@@ -37,6 +37,7 @@ export interface ProjectEngineOptions {
   readonly project?: Partial<CreateProjectInput>;
   readonly config?: KimiConfig;
   readonly worktrees?: Partial<IProjectWorktreeService>;
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 /** A whole engine on a temporary home with one project and its coordinator session, driven by a fake model. */
@@ -177,7 +178,7 @@ export class ProjectEngine {
     const { worktrees } = this.options;
     const fake = { onDidChange: () => ({ dispose() {} }), recover: async () => {}, list: async () => [], release: async () => undefined, ...worktrees };
     const homeDir = this.home.dataDir;
-    const env = testEnv({ set: { HOME: this.home.home } });
+    const env = testEnv({ set: { HOME: this.home.home, ...this.options.env } });
     this.app = bootstrap({ homeDir, env, clientIdentity: stubClientIdentity }, [
       ...logSeed(resolveLoggingConfig({ homeDir, env })),
       ...(worktrees === undefined ? [] : [[IProjectWorktreeService as ServiceIdentifier<unknown>, fake] as const]),

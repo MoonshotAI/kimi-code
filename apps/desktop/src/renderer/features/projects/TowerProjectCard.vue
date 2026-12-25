@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId } from 'vue';
+import { computed, nextTick, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectSummary } from '../../core/api';
+import { basename, nativePath } from '../../core/lib';
 import { Icon, IconButton, isImeKeyEvent, StatusDot } from '../../ui';
 import MatchText from './MatchText.vue';
 import { roleColorVar } from './roleIcons';
 import ProjectIcon from './settings/ProjectIcon.vue';
 import { dateText } from './settings/format';
-import { useProjectRename, useProjectRowMeta } from './useProjectRow';
+import { threadTime } from './threadPresentation';
 
 const props = defineProps<{
   project: AppProjectSummary;
@@ -30,36 +31,38 @@ const emit = defineEmits<{
 const { t, locale } = useI18n();
 const id = useId();
 const root = ref<HTMLElement | null>(null);
+const input = ref<HTMLInputElement | null>(null);
+const renameValue = ref('');
 
-const { archivedAt, folder, folderName, working, news, time } = useProjectRowMeta(
-  () => props.project,
-  () => props.waiting,
-  () => props.finished,
-  () => props.now,
-);
-const { input, renameValue, finishRename } = useProjectRename(
-  () => props.renaming,
-  () => props.project.name,
-  (name) => emit('endRename', name),
-);
+const archivedAt = computed(() => props.project.archivedAt);
+const folder = computed(() => nativePath(props.project.workspacePath ?? ''));
 const tile = computed(() => ({
   '--tile': props.project.icon ? roleColorVar(props.project.color) : 'var(--color-text-muted)',
 }));
+const working = computed(() => (props.project.threadCounts?.working ?? 0) + (props.project.threadCounts?.queued ?? 0));
+const news = computed(() => {
+  if (props.waiting > 0) return t('projects.page.waiting', { n: props.waiting }, props.waiting);
+  return props.finished > 0 ? t('projects.page.finished', { n: props.finished }, props.finished) : '';
+});
+const time = computed(() => threadTime(t, locale.value, props.project.lastActivityAt, props.now));
 
-function refocusOpen(): void {
-  void nextTick(() => root.value?.querySelector<HTMLElement>('.open')?.focus());
+watch(() => props.renaming, async (renaming) => {
+  if (!renaming) return;
+  renameValue.value = props.project.name;
+  await nextTick();
+  input.value?.focus();
+  input.value?.select();
+}, { immediate: true });
+
+function finishRename(save: boolean, refocus: boolean): void {
+  if (!props.renaming) return;
+  const name = renameValue.value.trim();
+  emit('endRename', save && name !== '' && name !== props.project.name ? name : null);
+  if (refocus) void nextTick(() => root.value?.querySelector<HTMLElement>('.open')?.focus());
 }
 
 function onEnter(event: KeyboardEvent): void {
-  if (isImeKeyEvent(event)) return;
-  finishRename(true);
-  refocusOpen();
-}
-
-function onEscape(): void {
-  if (!props.renaming) return;
-  finishRename(false);
-  refocusOpen();
+  if (!isImeKeyEvent(event)) finishRename(true, true);
 }
 
 function onClick(): void {
@@ -83,12 +86,12 @@ function onClick(): void {
           v-if="renaming"
           ref="input"
           v-model="renameValue"
-          class="rename project-rename-input"
+          class="rename"
           :aria-label="t('projects.sidebar.rename')"
           @click.stop
           @keydown.enter.stop.prevent="onEnter"
-          @keydown.esc.stop.prevent="onEscape"
-          @blur="finishRename(true)"
+          @keydown.esc.stop.prevent="finishRename(false, true)"
+          @blur="finishRename(true, false)"
         >
         <span v-else-if="archivedAt !== undefined" class="name" :title="project.name"><MatchText :text="project.name" :query="query" /></span>
         <button
@@ -100,7 +103,7 @@ function onClick(): void {
           @keydown.f2.prevent="emit('startRename')"
         ><MatchText :text="project.name" :query="query" /></button>
         <span v-if="project.folderMissing" :id="`${id}-folder`" class="place gone" :title="folder">{{ t('projects.page.folderNotFound') }}</span>
-        <span v-else :id="`${id}-folder`" class="place" :title="folder"><MatchText :text="folderName" :query="query" /></span>
+        <span v-else :id="`${id}-folder`" class="place" :title="folder"><MatchText :text="basename(folder)" :query="query" /></span>
       </div>
     </div>
     <span class="acts" @click.stop>
@@ -130,8 +133,6 @@ function onClick(): void {
     </div>
   </li>
 </template>
-
-<style scoped src="./project-row.css"></style>
 
 <style scoped>
 .card {
@@ -191,11 +192,21 @@ function onClick(): void {
   .id { padding-right: 20px; }
 }
 .rename {
+  box-sizing: border-box;
   width: calc(100% + 6px);
   height: 22px;
   margin: -2px 0 -1px -6px;
   padding: 0 5px;
+  border: var(--p-hairline) solid var(--color-accent);
+  border-radius: var(--radius-xs);
+  outline: none;
+  background: var(--color-bg);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
+  color: var(--color-text);
+  font-family: inherit;
   font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  user-select: text;
 }
 .goal {
   display: -webkit-box;

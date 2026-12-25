@@ -2,7 +2,8 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectThread } from '../../core/api';
-import { Icon, Menu, MenuItem } from '../../ui';
+import { Icon, MenuItem } from '../../ui';
+import ActionMenu from '../ActionMenu.vue';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import { canRetryWait } from './threadPresentation';
 
@@ -15,7 +16,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const menuRef = ref<InstanceType<typeof Menu> | null>(null);
+const menuRef = ref<InstanceType<typeof ActionMenu> | null>(null);
 const thread = ref<AppProjectThread>();
 const { open, menuStyle, showAnchored, openAt, close, focusFirstItem, onMenuKeydown } = useAnchoredMenu(menuRef);
 let origin: HTMLElement | null = null;
@@ -54,18 +55,16 @@ defineExpose({ show, close });
 </script>
 
 <template>
-  <Teleport to="body">
-    <Transition name="ui-menu-pop">
-      <Menu v-if="open && thread" ref="menuRef" class="ui-menu-floating thread-menu" :style="menuStyle" @click.stop @keydown="onMenuKeydown($event, closeToOrigin)">
-        <MenuItem v-if="props.renamable" @click="act('rename')"><Icon name="pencil" size="sm" />{{ t('projects.thread.rename') }}</MenuItem>
-        <MenuItem v-if="running" @click="act('stop')"><Icon name="tower-stop-thread" size="sm" />{{ t('projects.thread.stop') }}</MenuItem>
-        <MenuItem v-if="thread.status === 'failed' || canRetryWait(thread)" @click="act('retry')"><Icon name="tower-retry-thread" size="sm" />{{ t('projects.thread.retry') }}</MenuItem>
-        <MenuItem v-if="thread.status === 'interrupted' || thread.status === 'stopped'" @click="act('continue')"><Icon name="tower-continue-thread" size="sm" />{{ t('projects.thread.continue') }}</MenuItem>
-        <MenuItem v-if="thread.status === 'done'" @click="act('reopen')"><Icon name="tower-reopen-thread" size="sm" />{{ t('projects.thread.reopen') }}</MenuItem>
-        <MenuItem v-else @click="act('markDone')"><Icon name="tower-mark-done" size="sm" />{{ t('projects.thread.markDone') }}</MenuItem>
-        <MenuItem separator />
-        <MenuItem danger @click="act('delete')"><Icon name="trash" size="sm" />{{ t('projects.thread.delete') }}</MenuItem>
-      </Menu>
-    </Transition>
-  </Teleport>
+  <ActionMenu ref="menuRef" :open="open" :title="thread?.title ?? ''" class="ui-menu-floating thread-menu" :style="menuStyle" @click.stop @keydown="onMenuKeydown($event, closeToOrigin)" @close="close">
+    <template v-if="thread">
+      <MenuItem v-if="props.renamable" @click="act('rename')"><Icon name="pencil" size="sm" />{{ t('projects.thread.rename') }}</MenuItem>
+      <MenuItem v-if="running" @click="act('stop')"><Icon name="tower-stop-thread" size="sm" />{{ t('projects.thread.stop') }}</MenuItem>
+      <MenuItem v-if="thread.status === 'failed' || canRetryWait(thread)" @click="act('retry')"><Icon name="tower-retry-thread" size="sm" />{{ t('projects.thread.retry') }}</MenuItem>
+      <MenuItem v-if="thread.status === 'interrupted' || thread.status === 'stopped'" @click="act('continue')"><Icon name="tower-continue-thread" size="sm" />{{ t('projects.thread.continue') }}</MenuItem>
+      <MenuItem v-if="thread.status === 'done'" @click="act('reopen')"><Icon name="tower-reopen-thread" size="sm" />{{ t('projects.thread.reopen') }}</MenuItem>
+      <MenuItem v-else @click="act('markDone')"><Icon name="tower-mark-done" size="sm" />{{ t('projects.thread.markDone') }}</MenuItem>
+      <MenuItem separator />
+      <MenuItem danger @click="act('delete')"><Icon name="trash" size="sm" />{{ t('projects.thread.delete') }}</MenuItem>
+    </template>
+  </ActionMenu>
 </template>

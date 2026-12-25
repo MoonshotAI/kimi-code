@@ -32,17 +32,17 @@ import {
   ElementDialog,
   indented,
   listView,
+  ONE_ROW,
   PointerPressTracker,
   pointerSpan,
   revealRow,
   RULED_FRAME_STYLE,
   showChoice,
-  showText,
   singleLine,
   span,
 } from './dialog-elements';
 import { isMultilineSubmitKey, renderFramedCard, scrollingFrame, SingleFieldCardDialog } from './form-elements';
-import { KeyHints } from './key-hints';
+import { HintRow, KeyHints } from './key-hints';
 import { TextField, type LegacyTextInput } from './text-field';
 
 const MAX_GOAL_OBJECTIVE_LENGTH = 4000;
@@ -96,7 +96,7 @@ interface ManagerElements {
   readonly hint: KeyHints;
   readonly rows: Box;
   readonly more: Box;
-  readonly moreNote: TextBlock;
+  readonly moreNote: HintRow;
   shown: GoalRow[] | undefined;
   firstRow: number;
 }
@@ -228,9 +228,9 @@ export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
 
   protected createElements(): ManagerElements {
     const hint = new KeyHints('textMuted', { paddingLeft: 1 });
-    const moreNote = singleLine('', { color: themeColor('textMuted') });
+    const moreNote = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
     const more = new Box();
-    more.append(blankRow(), indented(1, moreNote));
+    more.append(blankRow(), moreNote.element);
     const elements: ManagerElements = {
       root: scrollingFrame(RULED_FRAME_STYLE),
       hint,
@@ -298,7 +298,7 @@ export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
     revealRow(elements.shown[view.selectedIndex - view.page.start]?.element);
     const below = view.items.length - view.page.end;
     elements.more.hidden = this.goals.length === 0 || below <= 0;
-    showText(elements.moreNote, `▼ ${String(below)} more`);
+    elements.moreNote.text = `▼ ${String(below)} more`;
   }
 
   private selectedGoal(): UpcomingGoal | undefined {

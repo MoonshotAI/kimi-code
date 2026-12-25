@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { inject } from 'vue';
 import { DeleteProjectDialog, DeleteThreadsDialogHost, NewProjectDialog, ProjectSettings } from '../../features';
+import { useBackStep } from '../../client/composables';
 import { ProjectShellKey, type ProjectSettingsTab } from './useProjectShell';
 
 defineProps<{
@@ -9,6 +10,7 @@ defineProps<{
 }>();
 const emit = defineEmits<{ openAppSettings: [] }>();
 const shell = inject(ProjectShellKey, null);
+useBackStep(() => shell?.newProjectOpen.value === true, () => { if (shell) shell.newProjectOpen.value = false; });
 
 function openGitDownload(): void {
   window.open('https://git-scm.com/downloads', '_blank', 'noopener');

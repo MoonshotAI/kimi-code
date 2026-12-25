@@ -4,6 +4,7 @@ export interface WorkspaceFolderPickerRequest {
   hostId?: string;
   defaultPath?: string;
   multiple: boolean;
+  title?: string;
 }
 
 export function useWorkspaceFolderPicker() {
@@ -15,6 +16,7 @@ export function useWorkspaceFolderPicker() {
       hostId: options.hostId,
       defaultPath: options.defaultPath,
       multiple: options.multiple ?? true,
+      title: options.title,
     };
     return new Promise((resolve) => {
       folderPickerResolve.value = resolve;

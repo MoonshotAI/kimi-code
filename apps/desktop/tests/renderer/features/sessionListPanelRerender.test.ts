@@ -17,6 +17,7 @@ const fakes = vi.hoisted(() => ({
   },
   sessions: null as unknown as { activeSessionId: string | null },
   projects: { listLoaded: true, sidebarProjects: [] as unknown[], loadProjects: async () => [] },
+  shell: null as unknown as { mainView: string },
   workspaceViews: null as unknown as {
     activeWorkspaceId: string | null;
   },
@@ -43,6 +44,7 @@ vi.mock('../../../src/renderer/client/stores', async (importOriginal) => ({
   sessionViewsStore: () => fakes.views,
   sessionsStore: () => Object.assign(fakes.sessions, { sessions: [] }),
   configStore: () => ({ config: null }),
+  sessionShellStore: () => fakes.shell,
   workspacesStore: () => fakes.workspaces,
   hostsStore: () => ({ displayState: () => 'local', unavailable: () => false, blocked: () => false }),
   cliSessionImportStore: () => fakes.cliImport,
@@ -56,6 +58,7 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
     projectActions: () => fakes.projects,
     useWorkspaceViews: () => ({ activeWorkspaceId: toRef(() => fakes.workspaceViews.activeWorkspaceId) }),
     useSessionViews: () => ({
+      allWorkspaceGroups: computed(() => fakes.views.workspaceGroups),
       workspaceGroups: computed(() => fakes.views.workspaceGroups),
       unpinnedWorkspaceGroups: computed(() => fakes.views.unpinnedWorkspaceGroups),
       pinnedWorkspaceGroups: computed(() => fakes.views.pinnedWorkspaceGroups),
@@ -186,6 +189,7 @@ beforeEach(() => {
     pinnedSessions: [],
   });
   fakes.sessions = reactive({ activeSessionId: 's-0-0' });
+  fakes.shell = reactive({ mainView: 'chat' });
   fakes.workspaceViews = reactive({ activeWorkspaceId: 'ws-0' });
   fakes.workspaces = reactive({
     workspaceSortMode: 'recent',
@@ -268,14 +272,14 @@ describe('SessionListPanel re-render scope', () => {
     await vi.waitFor(() => expect(host.querySelector('.workspace-menu')).not.toBeNull());
 
     const editItem = [...host.querySelectorAll<HTMLButtonElement>('.workspace-menu [role="menuitem"]')].find(
-      (item) => item.textContent?.includes('Edit folder'),
+      (item) => item.textContent?.includes('Edit project'),
     );
     expect(editItem !== undefined).toBe(expected);
   });
 
-  it('titles the list Sessions in both views, because Projects has its own section above', async () => {
+  it('uses the project title in grouped view and the session title in flat view', async () => {
     const title = () => host.querySelector('.side-section-title')?.textContent?.trim();
-    expect(title()).toBe('sessions');
+    expect(title()).toBe('Projects');
 
     host.querySelector<HTMLButtonElement>('.side-section-view')!.click();
     await vi.waitFor(() => expect(host.querySelector('.view-menu')).not.toBeNull());
@@ -663,8 +667,8 @@ describe('SessionListPanel re-render scope', () => {
     expect(sectionHeading.querySelector('.ui-tip')).toBeNull();
     const sectionActionButtons = [...host.querySelectorAll<HTMLButtonElement>('.side-section-actions button')];
     expect(sectionActionButtons.map((btn) => btn.getAttribute('aria-label'))).toEqual([
-      'Collapse all folders',
-      'Add folder',
+      'Collapse all projects',
+      'New Project',
       'List options',
     ]);
     expect(sectionActionButtons.at(-1)?.classList.contains('side-section-view')).toBe(true);
@@ -717,7 +721,7 @@ describe('SessionListPanel re-render scope', () => {
     await vi.waitFor(() => expect(openPinnedMenu()).not.toBeNull());
     const menuItems = [...openPinnedMenu()!.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
     const initialCompactItem = menuItems.find((item) => item.textContent?.includes('Compact'));
-    const showProjectItem = menuItems.find((item) => item.textContent?.includes('Show folder'));
+    const showProjectItem = menuItems.find((item) => item.textContent?.includes('Show project'));
     expect(initialCompactItem?.getAttribute('aria-checked')).toBe('true');
     expect(showProjectItem?.getAttribute('aria-checked')).toBe('false');
     showProjectItem!.click();
@@ -753,7 +757,7 @@ describe('SessionListPanel re-render scope', () => {
     expect(pinnedRoot.querySelector('.pinned-options')?.classList.contains('open')).toBe(false);
     const reopenedItems = [...openPinnedMenu()!.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
     const compactItem = reopenedItems.find((item) => item.textContent?.includes('Compact'));
-    const checkedProjectItem = reopenedItems.find((item) => item.textContent?.includes('Show folder'));
+    const checkedProjectItem = reopenedItems.find((item) => item.textContent?.includes('Show project'));
     expect(compactItem?.getAttribute('aria-checked')).toBe('false');
     expect(checkedProjectItem?.getAttribute('aria-checked')).toBe('true');
     compactItem!.click();

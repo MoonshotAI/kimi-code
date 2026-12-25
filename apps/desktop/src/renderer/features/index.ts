@@ -58,6 +58,7 @@ export { default as ThreadList } from './projects/ThreadList.vue';
 export { default as ThreadMark } from './projects/ThreadMark.vue';
 export { default as ThreadNotice } from './projects/ThreadNotice.vue';
 export { default as ThreadRow } from './projects/ThreadRow.vue';
+export { default as ThreadsDot } from './projects/ThreadsDot.vue';
 export { default as ThreadSwitcher } from './projects/ThreadSwitcher.vue';
 export { default as ThreadView } from './projects/ThreadView.vue';
 export { default as QuestionStrip } from './chat/QuestionStrip.vue';
@@ -256,6 +257,7 @@ export { default as ProjectMenu } from './sidebar/ProjectMenu.vue';
 export { default as WorkspaceDirectory } from './sidebar/WorkspaceDirectory.vue';
 export { default as WorkspaceHoverCard } from './sidebar/WorkspaceHoverCard.vue';
 export { useWorkspaceHoverCard } from './sidebar/useWorkspaceHoverCard';
+export { useSidebarHighlight } from './sidebar/useSidebarHighlight';
 export { default as RcDeviceSwitcher } from './sidebar/RcDeviceSwitcher.vue';
 export { useWorkspaceRename } from './sidebar/useWorkspaceRename';
 

@@ -743,13 +743,14 @@ export class ConfigService extends Disposable implements IConfigService {
   }
 
   private async load(source: ConfigChangeSource): Promise<void> {
-    this.diagnosticsList.length = 0;
     let fileData: ResolvedConfig = {};
     try {
       const data = await this.documentStore.get<ResolvedConfig>(CONFIG_SCOPE, this.configKey);
       fileData = data !== undefined && isPlainObject(data) ? data : {};
       this.readError = undefined;
+      this.diagnosticsList.length = 0;
     } catch (error) {
+      this.diagnosticsList.length = 0;
       this.readError = error;
       this.pushDiagnostic({ severity: 'error', message: this.describeReadError(error) });
       this.log.warn('config load failed', { error: describeUnknownError(error) });

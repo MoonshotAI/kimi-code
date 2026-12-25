@@ -81,6 +81,7 @@ import {
   type ChangesBaseAnswer,
   type ChangesCommentLines,
   type ChangesCommentPlace,
+  type ClickBeforeTyping,
   type ChangesFreshness,
   type ChangesScope,
   type ChangesWidth,
@@ -134,11 +135,11 @@ const SESSION_UNTITLED = 'untitled';
 const UNREAD_MARK = 'session-unread';
 const SESSION_BUSY = 'Loading';
 const PROJECT_ID = 'data-ws-id';
-const REMOVE_PROJECT = 'Remove folder';
-const NEW_PROJECT = 'Add folder';
-const NEW_PROJECT_DIALOG = 'Add folder';
+const REMOVE_PROJECT = 'Remove project';
+const NEW_PROJECT = 'New Project';
+const NEW_PROJECT_DIALOG = 'New project';
 const ADD_FOLDERS = 'Click to add folders you can read and write';
-const ADD_PROJECT_DIALOG = 'Choose a folder';
+const ADD_PROJECT_DIALOG = 'Add project';
 const PROJECT_PATH = 'Path or folder search';
 const ADD_ONE_FOLDER = 'Add folder (1)';
 const LOADING_FOLDERS = 'Loading directories…';
@@ -265,6 +266,8 @@ const COMMENT_ON_LINE = /^Comment on (?:deleted )?line \d+$/;
 const COMMENT_BOX = '.ccb';
 const COMMENT_RANGE = /(?:Lines|Old lines) \S+/;
 const ADD_COMMENT = /^Comment/;
+const COMMENT_PILL = '[data-quote-comment]';
+const NUDGE_PX = 6;
 const CHANGES_BASE_BUTTON = '.chdr-base';
 const CHANGES_BASE_SEARCH = 'Search branches or type a ref';
 const OPEN_FILE_IN_TAB = 'Open in a tab';
@@ -298,7 +301,7 @@ const ARCHIVED_NAME = '.archive-name';
 const ARCHIVED_LOADING = 'Loading all archived sessions…';
 const RESTORE = 'Restore';
 const SEARCH = /^Search\b/;
-const SEARCH_DIALOG = 'Search sessions and folders';
+const SEARCH_DIALOG = 'Search sessions and projects';
 const SEARCH_RESULT_TITLE = '.sd-title';
 const COMPACT_COMMAND = '/compact';
 const COMPACTED = /^Context compacted/;
@@ -1392,7 +1395,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait('the comment box to name a range of lines', async () => ((await this.page.locator(COMMENT_BOX).getByText(COMMENT_RANGE).count()) > 0 ? true : undefined));
   }
 
-  async sendChangesComment(message: string): Promise<void> {
+  async sendChangesComment(message: string, before?: ClickBeforeTyping): Promise<void> {
     const verb = 'sendChangesComment()';
     const panel = await this.openChanges(verb);
     const box = panel.locator(COMMENT_BOX);
@@ -1400,13 +1403,26 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.assertEmptyInput(verb);
     await this.press(verb, 'the button that attaches the comment', box.getByRole('button', { name: ADD_COMMENT }));
     await this.wait('the message input to hold the comment', async () => ((await this.composerText()) !== '' && (await box.count()) === 0 ? true : undefined));
-    const before = await this.conversationSize();
+    const messages = await this.conversationSize();
     const held = await this.composerText();
     await this.wait('the cursor to follow the comment into the message input', async () => ((await this.composer().and(this.page.locator(':focus')).count()) > 0 ? true : undefined));
+    const pill = this.composer().locator(COMMENT_PILL);
+    const [input, label] = [await this.composer().boundingBox(), await pill.boundingBox()];
+    if (input === null || label === null) throw new Error(`${verb} found no comment in the message input.\n${await this.describe()}`);
+    if (label.x < input.x - 0.5 || label.x + label.width > input.x + input.width + 0.5) throw new Error(`${verb} found the comment ${label.width} px wide in a message input of ${input.width} px, so part of it is cut off.\n${await this.describe()}`);
+    if (before === 'click the input') await this.composer().click({ timeout: TIMEOUTS.wait });
+    else if (before === 'nudge the comment') {
+      const [x, y] = [label.x + label.width / 2, label.y + label.height / 2];
+      await this.page.mouse.move(x, y);
+      await this.page.mouse.down();
+      await this.page.mouse.move(x + NUDGE_PX, y, { steps: NUDGE_PX });
+      await this.page.mouse.up();
+    } else if (before !== undefined) await pill.click({ clickCount: before === 'click the comment' ? 1 : 3, timeout: TIMEOUTS.wait });
     await this.page.keyboard.type(message);
     if (!(await this.composerText()).includes(held)) throw new Error(`${verb} typed the message, and the comment left the message input.\n${await this.describe()}`);
+    if (!(await this.composerText()).endsWith(message)) throw new Error(`${verb} typed ${JSON.stringify(message)}, but it is not at the end of the message input.\n${await this.describe()}`);
     await this.pressSend();
-    await this.wait('the comment and its message to appear in the conversation', async () => ((await this.conversationSize()) > before ? true : undefined));
+    await this.wait('the comment and its message to appear in the conversation', async () => ((await this.conversationSize()) > messages ? true : undefined));
     this.steered = [];
   }
 
@@ -3235,7 +3251,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const menu = this.page.getByRole('menu', { name: 'Environment', exact: true });
     const worktree = menu.getByRole('menuitemradio', { name: /^Worktree\b/ });
     await this.wait('the Worktree choice to finish checking the project', async () =>
-      (await worktree.isVisible()) && !(await worktree.getByRole('status', { name: 'Checking whether the folder is a Git repository', exact: true }).isVisible()) ? true : undefined,
+      (await worktree.isVisible()) && !(await worktree.getByRole('status', { name: 'Checking whether the project is a Git repository', exact: true }).isVisible()) ? true : undefined,
     );
     if (await worktree.isDisabled()) {
       const explanation = (await worktree.innerText()).replaceAll('\n', ' ');
@@ -3578,8 +3594,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async importProjectDirectory(directory: string): Promise<void> {
     const verb = 'importProjectDirectory()';
     await this.openProjectOptions(verb, this.workspaceName());
-    await this.press(verb, 'Edit folder', this.page.getByRole('menuitem', { name: 'Edit folder', exact: true }));
-    const dialog = this.page.getByRole('dialog', { name: 'Edit folder' });
+    await this.press(verb, 'Edit project', this.page.getByRole('menuitem', { name: 'Edit project', exact: true }));
+    const dialog = this.page.getByRole('dialog', { name: 'Edit project' });
     const folder = dialog.getByLabel(directory, { exact: true });
     const importButton = dialog.getByRole('button', { name: 'Import config from primary directory' });
     await importButton.waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
@@ -3588,7 +3604,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       throw new Error(`${verb} found ${directory} already listed before import.`);
     }
     await this.press(verb, 'Import config', importButton);
-    const empty = dialog.getByText("No importable directories in this folder's local.toml", { exact: true });
+    const empty = dialog.getByText('No importable directories in this project local.toml', { exact: true });
     await folder.or(empty).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
     if (await empty.isVisible()) {
       await this.press(verb, 'Cancel', dialog.getByRole('button', { name: 'Cancel' }));
@@ -5715,7 +5731,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   private async sessionListView(): Promise<SessionListView | undefined> {
     if (await this.sidebar().getByRole('button', { name: /^(Collapse|Expand) sessions$/ }).isVisible()) return 'flat';
-    if (await this.sidebar().getByRole('button', { name: /^(Collapse|Expand) folders$/ }).isVisible()) return 'grouped';
+    if (await this.sidebar().getByRole('button', { name: /^(Collapse|Expand) projects$/ }).isVisible()) return 'grouped';
     return undefined;
   }
 
@@ -5723,7 +5739,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const verb = 'setSessionListView()';
     if ((await this.sessionListView()) === view) throw new Error(`${verb} found the session list already ${view}.\n${await this.describe()}`);
     await this.press(verb, 'List options', this.sidebar().getByRole('button', { name: 'List options', exact: true }));
-    const choice = view === 'flat' ? 'Flat list' : 'Group by folder';
+    const choice = view === 'flat' ? 'Flat list' : 'Group by project';
     await this.press(verb, choice, this.page.getByRole('menuitem', { name: choice, exact: true }));
     await this.expectSessionListView(view);
   }
@@ -6452,7 +6468,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const verb = 'deleteProject()';
     await this.chooseInProjectMenu(verb, name, 'Delete');
     const dialog = this.page.getByRole('dialog', { name: `Delete “${name}”?`, exact: true });
-    const remove = dialog.getByRole('button', { name: 'Delete project', exact: true });
+    const remove = dialog.getByRole('button', { name: 'Delete Tower Project', exact: true });
     await this.wait('the dialog that says what is deleted', async () => ((await remove.isVisible()) && (await remove.isEnabled()) ? true : undefined));
     const lists = async (title: string): Promise<string[]> =>
       (await dialog.locator('.lists > div').filter({ has: this.page.getByRole('heading', { name: title, exact: true }) }).getByRole('listitem').allInnerTexts()).map((text) => text.replaceAll(/\s+/g, ' ').trim());
@@ -6462,7 +6478,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       throw new Error(`${verb} read ${JSON.stringify(shown)} in the dialog instead of ${JSON.stringify(says)}, so it cancelled.`);
     }
     await this.pictureDialog('删除项目对话框');
-    await this.press(verb, 'Delete project', remove);
+    await this.press(verb, 'Delete Tower Project', remove);
     await this.wait(`the project ${JSON.stringify(name)} to leave the sidebar`, async () => (!(await dialog.isVisible()) && (await this.kimiProjectRow(name).count()) === 0 ? true : undefined));
   }
 
@@ -6652,13 +6668,13 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const settings = await this.openSettings(verb, WORKTREE_SETTINGS);
     try {
       const section = settings.locator('.wtp-project').filter({ has: this.page.getByText(project, { exact: true }) });
-      const manage = section.getByRole('button', { name: 'Manage in project', exact: true });
+      const manage = section.getByRole('button', { name: 'Manage in Tower Project', exact: true });
       await this.wait(`the worktrees of the project ${JSON.stringify(project)}`, async () => ((await manage.isVisible()) ? true : undefined));
       const shown = await section.innerText({ timeout: TIMEOUTS.wait });
       await this.pictureDialog('应用设置的 Worktrees 页');
       const missing = titles.filter((title) => !shown.includes(title));
       if (missing.length > 0) throw new Error(`${verb} did not find ${JSON.stringify(missing)} under the project ${JSON.stringify(project)}; it shows:\n${shown}`);
-      const others = (await section.getByRole('button').allTextContents()).map((text) => text.trim()).filter((text) => text !== 'Manage in project');
+      const others = (await section.getByRole('button').allTextContents()).map((text) => text.trim()).filter((text) => text !== 'Manage in Tower Project');
       if (others.length > 0) throw new Error(`${verb} found other buttons on worktrees that only the project manages: ${JSON.stringify(others)}.`);
       const deletable = (await settings.locator(WORKTREE_ROW).allTextContents()).filter((row) => titles.some((title) => row.includes(title)));
       if (deletable.length > 0) throw new Error(`${verb} found worktrees of the project among those that can be deleted here: ${JSON.stringify(deletable)}.`);
@@ -6854,7 +6870,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   async startChineseProject(name: string): Promise<void> {
     const verb = 'startChineseProject()';
-    const projects = this.page.getByRole('region', { name: '项目', exact: true });
+    const projects = this.page.getByRole('region', { name: 'Tower 项目', exact: true });
     const create = projects.getByRole('button', { name: '新建 Tower 项目', exact: true }).first();
     if (!(await create.isVisible())) throw new Error(`${verb} needs the interface in Chinese.\n${await this.describe()}`);
     await this.press(verb, '新建 Tower 项目', create);

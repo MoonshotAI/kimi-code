@@ -11,7 +11,7 @@ import { defaultPanelStorage, onPanelBtwDestroyed, onPanelContextDestroyed, onPa
 
 import type { AppTask } from '../../core/api';
 import { isSafePluginImageUrl, type MainView } from '../../core/lib';
-import type { AgentMember, ChatTurn, ConversationProjector, ToolStatus, TurnFileChange } from '../../core/client';
+import type { AgentMember, ChatTurn, ConversationProjector, ToolStatus } from '../../core/client';
 import type { Translator } from '../../core/contracts';
 import { createConversationProjector, toAgentMember } from '../../core/client';
 import { openingItem, turnResult } from '../../core/conversation';

@@ -1,5 +1,6 @@
 import { computed, type ComputedRef } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useIsMobile } from '../../client/composables';
 import { copyTextToClipboard, isMacosDesktop } from '../../core/lib';
 import type { FileItem } from './fileItems';
 import type { MoreMenuItem } from './MoreMenu.vue';
@@ -29,9 +30,19 @@ export function showOnDiskKey(): string {
 export function useFileMenus(actions: FileActions): FileMenus {
   const { t } = useI18n();
 
+  const isMobile = useIsMobile();
+
   const addMenu = computed<MoreMenuItem[]>(() => [
-    { id: 'files', icon: 'file-text', label: t('projectDetails.files.add.files') },
-    { id: 'folder', icon: 'folder-closed', label: t('projectDetails.files.add.folder') },
+    ...(isMobile.value
+      ? [
+          { id: 'upload', icon: 'device-mobile', label: t('projectDetails.files.add.upload') },
+          { id: 'folder', icon: 'folder-closed', label: t('projectDetails.files.add.computerFolder') },
+          { id: 'files', icon: 'file-text', label: t('projectDetails.files.add.computerFile') },
+        ]
+      : [
+          { id: 'files', icon: 'file-text', label: t('projectDetails.files.add.files') },
+          { id: 'folder', icon: 'folder-closed', label: t('projectDetails.files.add.folder') },
+        ]),
     { id: 'link', icon: 'link', label: t('projectDetails.files.add.link') },
     { id: 'text', icon: 'typography', label: t('projectDetails.files.add.text') },
   ]);

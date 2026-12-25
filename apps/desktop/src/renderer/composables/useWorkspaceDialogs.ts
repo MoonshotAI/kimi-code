@@ -77,10 +77,10 @@ export function useWorkspaceDialogs(host: WorkspaceDialogsHost) {
     return fetchWorkspaceProjectConfigDirs(primary, hostId);
   }
 
-  async function pickMoreWorkspaceDirs(): Promise<string[]> {
+  async function pickMoreWorkspaceDirs(pickerTitle?: string): Promise<string[]> {
     return pickWorkspaceDirectoryWithFallback({
       title: t('workspace.dialog.addDirs'),
-      fallback: () => pickWorkspaceFolders(),
+      fallback: () => pickWorkspaceFolders({ title: pickerTitle }),
     });
   }
 

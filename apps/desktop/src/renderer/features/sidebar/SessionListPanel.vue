@@ -41,6 +41,7 @@ import SidebarSectionHeader from './SidebarSectionHeader.vue';
 import SortMenuItems from './SortMenuItems.vue';
 import { useSessionSorting } from './useSessionSorting';
 import { useWorkspaceHoverCard } from './useWorkspaceHoverCard';
+import { useSidebarHighlight } from './useSidebarHighlight';
 import { useWorkspaceRename } from './useWorkspaceRename';
 import {
   scopedActiveSessionId,
@@ -108,16 +109,17 @@ const { openWorkspace } = useWorkspaceNavigation();
 
 const {
   projectSessions,
+  allWorkspaceGroups,
   workspaceGroups,
   unpinnedWorkspaceGroups,
   pinnedWorkspaceGroups,
   pinnedSessions,
   pinnedEntries: viewPinnedEntries,
 } = useSessionViews();
-const projectsSectionCollapsed = ref(false);
 const projectRowsRef = ref<InstanceType<typeof ProjectRows> | null>(null);
 const projects = projectsStore();
 const sidebarOrder = sidebarOrderStore();
+const projectsSectionCollapsed = computed(() => sidebarOrder.projectsCollapsed);
 const sidebarProjects = computed(() =>
   sortProjects(
     projects.sidebarProjects
@@ -180,7 +182,7 @@ const allGroups = computed(() => sortGroups(workspaceGroups.value));
 const groups = computed(() => sortGroups(unpinnedWorkspaceGroups.value));
 const flatSessions = computed(() => sortSessions(flatSessionRows.value));
 const doneRegularSessions = computed(() => doneSessions.value.filter((s) => !s.projectId));
-const activeId = computed(() => sessionStore.activeSessionId ?? '');
+const { activeSessionId: activeId, activeWorkspaceId: highlightedWorkspaceId } = useSidebarHighlight();
 
 const {
   workspace: hoverWorkspace,
@@ -390,7 +392,9 @@ const sectionHeaderTitle = computed(() =>
     ? t('sidebar.tabWorkspaces')
     : props.statusTab === 'done'
       ? t('sidebar.tabDone')
-      : t('sidebar.sessionsHeader'),
+      : listMode.value === 'grouped'
+        ? t('sidebar.workspaces')
+        : t('sidebar.sessionsHeader'),
 );
 
 const sectionFoldLabel = computed(() => {
@@ -435,6 +439,13 @@ function pinnedGroupRowCount(group: (typeof groups.value)[number]): number {
 const pinnedWorkspaceRowCount = computed(() =>
   pinnedWorkspaceGroups.value.reduce((total, group) => total + pinnedGroupRowCount(group), 0),
 );
+
+const projectRowCount = computed(() =>
+  projectsSectionCollapsed.value
+    ? 0
+    : sidebarProjects.value.reduce((count, { id }) => count + 1 + (otherChatsByProject.value.get(id)?.length ?? 0), 0),
+);
+const sharesRoom = computed(() => props.statusTab === 'open' && sidebarProjects.value.length > 0);
 
 const siblingOrder = computed<string[]>(() => {
   if (props.statusTab === 'open') {
@@ -507,7 +518,7 @@ function groupActiveId(workspaceId: string): string {
 }
 
 const doneGroups = computed(() =>
-  allGroups.value
+  sortGroups(allWorkspaceGroups.value)
     .map((g) => ({
       workspace: g.workspace,
       sessions: doneRegularSessions.value
@@ -715,7 +726,7 @@ function locateSession(sessionId: string): void {
     if (pinnedGroup && isCollapsed(pinnedGroup.workspace.id)) toggleCollapse(pinnedGroup.workspace.id);
   } else if (inProjectsSection) {
     if (props.statusTab !== 'open') emit('update:statusTab', 'open');
-    projectsSectionCollapsed.value = false;
+    sidebarOrder.setProjectsCollapsed(false);
   } else {
     if (props.statusTab !== 'open') emit('update:statusTab', 'open');
     setSessionsCollapsed(false);
@@ -871,7 +882,7 @@ defineExpose({
   <div class="session-list-panel">
     <div
       class="sessions-head"
-      :class="{ 'sessions-head--scrolled': sessionsScrolled }"
+      :class="{ 'sessions-head--scrolled': sessionsScrolled, 'sessions-head--shared': sharesRoom }"
     >
       <PinnedSessionList
         v-if="pinnedEntries.length > 0 && statusTab === 'open'"
@@ -880,6 +891,7 @@ defineExpose({
         :entries="pinnedEntries"
         :pinned-workspace-ids="pinnedWorkspaceIds"
         :workspace-row-count="pinnedWorkspaceRowCount"
+        :project-row-count="projectRowCount"
         :active-id="activeId"
         state-tag="open"
         :flash-session-id="flashSessionId"
@@ -900,7 +912,7 @@ defineExpose({
         <template #workspace="{ group: g }">
           <WorkspaceGroup
             :group="g"
-            :active-workspace-id="activeWorkspaceId"
+            :active-workspace-id="highlightedWorkspaceId"
             :active-id="groupActiveId(g.workspace.id)"
             :renaming-id="renamingId"
             :rename-value="renameValue"
@@ -927,7 +939,7 @@ defineExpose({
         @dismiss-hint="sidebarOrder.dismissProjectsHint()"
         :active-project-id="projectsPageOpen ? undefined : activeProjectId"
         :collapsed="projectsSectionCollapsed"
-        @update:collapsed="projectsSectionCollapsed = $event"
+        @update:collapsed="sidebarOrder.setProjectsCollapsed($event)"
         @open="emit('openProject', $event)"
         @new="emit('newProject')"
         @settings="emit('projectSettings', $event)"
@@ -1018,6 +1030,7 @@ defineExpose({
       :class="{
         scrolling: sessionsScrolling,
         'sessions--collapsed': sessionsCollapsed,
+        'sessions--shared': sharesRoom,
         'pinned-drag-active': flatLikeListActive && pinnedDragSession !== null,
         'flat-pinned-drop-hover': flatPinnedDropHover,
       }"
@@ -1111,7 +1124,7 @@ defineExpose({
             >
               <WorkspaceGroup
                 :group="g"
-                :active-workspace-id="activeWorkspaceId"
+                :active-workspace-id="highlightedWorkspaceId"
                 :active-id="groupActiveId(g.workspace.id)"
                 :renaming-id="renamingId"
                 :rename-value="renameValue"
@@ -1323,6 +1336,14 @@ defineExpose({
 }
 .sessions-head--scrolled::after { opacity: 1; }
 
+.sessions-head--shared {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.sessions-head--shared > * { flex: none; }
+.sessions-head--shared > .project-section { flex: 0 1 auto; }
+.sessions-head .pinned + .project-section { margin-top: var(--space-3); }
 .sessions-head .pinned + .side-section-label {
   margin-top: var(--space-1);
 }
@@ -1351,7 +1372,9 @@ defineExpose({
     transform var(--duration-base) var(--ease-out),
     visibility 0s;
 }
+.sessions--shared { min-height: clamp(64px, min(22vh, 60vh - 225px), 200px); }
 .sessions.sessions--collapsed {
+  min-height: 0;
   overflow-y: hidden;
   pointer-events: none;
   opacity: 0;

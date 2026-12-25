@@ -1144,7 +1144,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 		const wheelEvent = this.parseWheelEvent(data);
 		if (wheelEvent) {
-			this.handleWheelEvent(wheelEvent);
+			this.scrollUnderPointer(wheelEvent.x, wheelEvent.y, () => this.handleWheelEvent(wheelEvent));
 			this.afterPointerEvent();
 			return { consume: true };
 		}
@@ -1363,6 +1363,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 					? "move"
 					: "drag"
 				: "press";
+		if (type === "move" && this.movesEndPresses()) this.releaseLostPress();
 		const event = this.createMouseEvent(type, raw.button, raw.x, raw.y);
 		const route = this.handleDocumentPointer(event, this.pointerGestureActive());
 		if (route !== "host") {
@@ -1547,6 +1548,18 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 	protected get insideMultiplexer(): boolean {
 		return this.modes.insideMultiplexer;
+	}
+
+	/**
+	 * Runs `scroll`, which scrolls by a turn of the wheel at the cell. A held selection stays as it is, and its release
+	 * extends it to the cell.
+	 */
+	protected scrollUnderPointer(_x: number, _y: number, scroll: () => void): void {
+		scroll();
+	}
+
+	protected movesEndPresses(): boolean {
+		return false;
 	}
 
 	/**
@@ -1792,6 +1805,14 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		}
 		this.stopSelectionAutoScroll();
 		selection.pressAt(event.x, event.y, overOverlay);
+		this.requestRender();
+	}
+
+	private releaseLostPress(): void {
+		const release = this.textSelection.releaseLost();
+		if (!release) return;
+		this.stopSelectionAutoScroll();
+		if (this.copyOnSelect && release.startedSelection) void this.copySelectionToClipboard();
 		this.requestRender();
 	}
 

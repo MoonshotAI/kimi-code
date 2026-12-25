@@ -5,7 +5,7 @@ import { OpenThreadLinkKey } from '../../core/contracts';
 import { sessionObservationOptions, turnFileChangesFetcher } from '../../client/client';
 import { FetchTurnFileChangesKey } from '../../client/contracts';
 import { panelApiKey } from '../../client/panel';
-import { useProjectPane } from '../../client/composables';
+import { phoneStepBack, useProjectPane } from '../../client/composables';
 import { projectsStore, projectWorktreesStore } from '../../client/stores';
 import ThreadView from './ThreadView.vue';
 import { useThreadConversation } from './useThreadConversation';
@@ -58,6 +58,10 @@ watch(request, async (next) => {
   if (next.messageId === undefined) pane.clearRequest();
 }, { immediate: true, flush: 'post' });
 
+function onBack(): void {
+  if (!phoneStepBack()) pane.closeThread();
+}
+
 function onSwitch(threadId: string): void {
   if (props.expanded) pane.expandThread(threadId);
   else pane.openThread(threadId);
@@ -87,7 +91,7 @@ function onOpenMessage(id?: string): void {
     :roles="project?.roles"
     :worktree="worktree"
     :main-folder-users="store.mainFolderUsersBySession[sessionId]"
-    @back="pane.closeThread()"
+    @back="onBack"
     @expand="pane.expandThread(thread.id)"
     @collapse="pane.collapseThread()"
     @switch="onSwitch"

@@ -11,20 +11,18 @@ import {
   type MainView,
 } from '../../core/lib';
 import { toast } from '../../client/client';
-import { useIsWideMobile } from '../../client/composables';
-import { projectsStore } from '../../client/stores';
+import { phoneStepBack, useIsWideMobile } from '../../client/composables';
+import { projectNewsStore, projectsStore } from '../../client/stores';
 import { AddWorkspaceDialog, BottomSheet } from '../../features';
 import { Avatar, Button, Icon, Input, isImeKeyEvent } from '../../ui';
 import { useRemoteControl } from '../../composables/useRemoteControl';
-import { ProjectShellKey } from '../projects/useProjectShell';
-import { projectMenuKind } from '../../features/projects/useTowerProjectList';
 import MobileTabBar, { type MobileTabKey } from './MobileTabBar.vue';
 import MobileSessionListView from './MobileSessionListView.vue';
-import MobileTowerView from './MobileTowerView.vue';
 import MobileProjectsView from './MobileProjectsView.vue';
 import MobileDevicesView from './MobileDevicesView.vue';
 import MobileDeviceDetail from './MobileDeviceDetail.vue';
 import MobileChatHeader from './MobileChatHeader.vue';
+import { ProjectShellKey } from '../projects/useProjectShell';
 import { buildMobileUrl, parseMobileLocation, type NarrowDetail, type OverlayPage } from './mobileRoute';
 
 const props = withDefaults(
@@ -45,6 +43,7 @@ const props = withDefaults(
     userAvatar?: string;
     addProjectError?: string | null;
     allowForkAndSideChat?: boolean;
+    allowPin?: boolean;
     addWorkspaces: (paths: string[]) => Promise<boolean>;
     browseFs: (path: string | undefined, signal: AbortSignal) => Promise<FsBrowseResult>;
     searchFs: (root: string, query: string, signal: AbortSignal) => Promise<{ path: string; label: string }[]>;
@@ -60,6 +59,7 @@ const props = withDefaults(
     userAvatar: '',
     addProjectError: null,
     allowForkAndSideChat: true,
+    allowPin: true,
   },
 );
 
@@ -83,7 +83,9 @@ const emit = defineEmits<{
   togglePinWorkspace: [workspaceId: string];
   fork: [];
   openSideChat: [];
+  newTowerProject: [];
 }>();
+defineSlots<{ tower?: (props: { active: boolean }) => unknown }>();
 
 const { t } = useI18n();
 
@@ -102,8 +104,24 @@ const wideProjectFilterId = ref<string | null>(null);
 const wideOverlay = ref<WideOverlay | null>(null);
 
 const rc = useRemoteControl();
+
 const projectShell = inject(ProjectShellKey, null);
-const activeProjectId = computed(() => projectShell?.projectId.value);
+const inTowerProject = computed(() => projectShell?.projectId.value !== undefined);
+const towerNews = computed(() => {
+  const { projectNews } = projectNewsStore();
+  let waiting = 0;
+  let finished = 0;
+  for (const project of projectsStore().sidebarProjects) {
+    if (project.archived) continue;
+    const news = projectNews(project);
+    waiting += news.waiting;
+    finished += news.finished;
+  }
+  return [
+    waiting > 0 ? t('projects.sidebar.waiting', waiting) : '',
+    finished > 0 ? t('projects.sidebar.finished', finished) : '',
+  ].filter(Boolean).join(', ');
+});
 
 let savedViewportContent: string | null | undefined;
 
@@ -118,6 +136,14 @@ function onMultiTouchMove(event: TouchEvent): void {
 let skipNextUrlSync = false;
 let restoringHistory = false;
 
+/** The chat closes on purpose for a moment, which must not open an empty new chat. */
+function holdDraft(): void {
+  restoringHistory = true;
+  setTimeout(() => {
+    restoringHistory = false;
+  }, 0);
+}
+
 function targetNarrowForUrl(): NarrowDetail | null {
   if (isWideMobile.value) {
     return props.activeId ? { kind: 'chat', sessionId: props.activeId } : null;
@@ -127,6 +153,10 @@ function targetNarrowForUrl(): NarrowDetail | null {
     return sessionId ? { kind: 'chat', sessionId } : { kind: 'chat' };
   }
   return narrowDetail.value;
+}
+
+function isTowerAddress(address: unknown): boolean {
+  return typeof address === 'string' && parseMobileLocation(new URL(address, window.location.origin)).activeTab === 'tower';
 }
 
 function writeMobileUrl(mode: 'push' | 'replace'): void {
@@ -139,21 +169,22 @@ function writeMobileUrl(mode: 'push' | 'replace'): void {
   const current = window.location.pathname + window.location.search + window.location.hash;
   if (current === target) return;
   const state = { ...window.history.state };
+  // The router puts back the address it knows when the next page opens, and it did not see this one.
+  if (isTowerAddress(target) || isTowerAddress(state.current)) state.current = target;
   if (mode === 'push') window.history.pushState(state, '', target);
   else window.history.replaceState(state, '', target);
 }
 
 function onPopState(): void {
   if (typeof window === 'undefined') return;
-  skipNextUrlSync = true;
-  restoringHistory = true;
-  setTimeout(() => {
-    restoringHistory = false;
-  }, 0);
   const parsed = parseMobileLocation({
     pathname: window.location.pathname,
     search: window.location.search,
   });
+  const shown = isWideMobile.value ? props.activeId : narrowDetail.value?.kind === 'chat' ? narrowDetail.value.sessionId : undefined;
+  if (inTowerProject.value && parsed.narrow?.kind === 'chat' && parsed.narrow.sessionId === shown) return;
+  skipNextUrlSync = true;
+  holdDraft();
   activeTab.value = parsed.activeTab;
   narrowDetail.value = parsed.narrow;
 }
@@ -170,7 +201,7 @@ watch(
     if (isWideMobile.value || narrowDetail.value !== null || mainView !== 'chat') return;
     const prevActiveId = prev[1];
     if (activeId && activeId !== prevActiveId) {
-      activeTab.value = activeProjectId.value !== undefined ? 'tower' : 'sessions';
+      activeTab.value = 'sessions';
       narrowDetail.value = { kind: 'chat', sessionId: activeId };
     } else if (!activeId && prevActiveId && !restoringHistory) {
       activeTab.value = 'sessions';
@@ -268,7 +299,7 @@ const currentDeviceLabel = computed(() => {
 });
 
 const rootTitle = computed(() => {
-  if (activeTab.value === 'tower') return t('mobile.tabTower');
+  if (activeTab.value === 'tower') return t('projects.page.title');
   if (activeTab.value === 'projects') return t('mobile.tabProjects');
   if (activeTab.value === 'devices') return t('mobile.tabDevices');
   return t('mobile.tabSessions');
@@ -295,6 +326,27 @@ function backToList(tab?: MobileTabKey): void {
   if (tab !== undefined) activeTab.value = tab;
   narrowDetail.value = null;
   writeMobileUrl('replace');
+}
+
+function onChatBack(): void {
+  if (phoneStepBack()) return;
+  backToList(inTowerProject.value ? 'tower' : undefined);
+}
+
+function openTowerChat(sessionId: string): void {
+  if (isWideMobile.value) {
+    wideOverlay.value = null;
+    return;
+  }
+  activeTab.value = 'tower';
+  narrowDetail.value = { kind: 'chat', sessionId };
+  writeMobileUrl('push');
+}
+
+function showTower(): void {
+  holdDraft();
+  wideOverlay.value = null;
+  backToList('tower');
 }
 
 function onPickSession(sessionId: string): void {
@@ -364,61 +416,13 @@ function closeOverlay(): void {
   }
 }
 
-const towerViewRef = ref<InstanceType<typeof MobileTowerView> | null>(null);
-const towerMenuId = ref<string | null>(null);
-const towerMenuRestoreFocus = ref(true);
-const towerMenuTarget = computed(() =>
-  towerMenuId.value === null ? undefined : projectsStore().projects.find((p) => p.id === towerMenuId.value),
-);
-const towerMenuKind = computed(() =>
-  towerMenuId.value === null ? 'project' : projectMenuKind(projectsStore().projects, towerMenuId.value),
-);
-
-function onOpenTowerProject(projectId: string): void {
-  void projectShell?.openProject(projectId);
-  if (isWideMobile.value) {
-    wideOverlay.value = null;
-    return;
-  }
-  const chatId = projectsStore().projects.find((p) => p.id === projectId)?.coordinatorSessionId;
-  if (chatId !== undefined) {
-    narrowDetail.value = { kind: 'chat', sessionId: chatId };
-    writeMobileUrl('push');
-  }
-}
-
-function openNewTowerProject(): void {
-  if (projectShell) projectShell.newProjectOpen.value = true;
-}
-
-function openTowerMenu(projectId: string): void {
-  towerMenuRestoreFocus.value = true;
-  towerMenuId.value = projectId;
-}
-
-function closeTowerMenu(): void {
-  towerMenuId.value = null;
-}
-
-function onTowerMenuAct(action: 'settings' | 'rename' | 'archive' | 'restore' | 'locate' | 'delete'): void {
-  const id = towerMenuId.value;
-  if (action === 'rename') towerMenuRestoreFocus.value = false;
-  closeTowerMenu();
-  if (!id || !projectShell) return;
-  if (action === 'settings') projectShell.openSettings(id);
-  else if (action === 'rename') towerViewRef.value?.startRename(id);
-  else if (action === 'archive') void projectShell.archiveProject(id);
-  else if (action === 'restore') void projectShell.restoreProject(id);
-  else if (action === 'locate') void projectShell.locateProject(id);
-  else projectShell.deletingId.value = id;
-}
-
 const wsMenuId = ref<string | null>(null);
 const wsMenuMode = ref<'menu' | 'rename'>('menu');
 const wsRenameValue = ref('');
 
 const wsMenuTarget = computed(() =>
-  props.groups.find((g) => g.workspace.id === wsMenuId.value)?.workspace,
+  [...props.groups, ...props.pinnedEntries.flatMap((e) => (e.kind === 'workspace' ? [e.group] : []))]
+    .find((g) => g.workspace.id === wsMenuId.value)?.workspace,
 );
 
 const wsMenuTargetPinned = computed(() =>
@@ -544,7 +548,7 @@ const listSharedProps = computed(() => ({
   onLoadMoreFlatSessions: () => emit('loadMoreFlatSessions'),
 }));
 
-defineExpose({ openAddProject });
+defineExpose({ openAddProject, openTowerChat, showTower });
 </script>
 
 <template>
@@ -602,10 +606,9 @@ defineExpose({ openAddProject });
               type="button"
               class="ms-head-circle"
               :aria-label="t('projects.sidebar.new')"
-              data-testid="mobile-new-tower-project"
-              @click="openNewTowerProject"
+              @click="emit('newTowerProject')"
             >
-              <Icon name="plus" size="md" />
+              <Icon name="tower-new-project" size="md" />
             </button>
             <button
               v-else-if="activeTab === 'projects'"
@@ -642,18 +645,7 @@ defineExpose({ openAddProject });
             />
           </div>
           <div v-show="activeTab === 'tower'" class="ms-tab-pane">
-            <MobileTowerView
-              ref="towerViewRef"
-              :active="activeTab === 'tower'"
-              :active-project-id="activeProjectId"
-              :menu-project-id="towerMenuId"
-              :compact="isWideMobile"
-              @open="onOpenTowerProject"
-              @new="openNewTowerProject"
-              @menu="openTowerMenu"
-              @rename="(id, name) => void projectShell?.renameProject(id, name)"
-              @restore="(id) => void projectShell?.restoreProject(id)"
-            />
+            <slot name="tower" :active="activeTab === 'tower' && (isWideMobile || narrowDetail === null)" />
           </div>
           <div v-show="activeTab === 'projects'" class="ms-tab-pane">
             <MobileProjectsView :groups="groups" @open-project="onOpenProject" @menu="openProjectMenu" />
@@ -666,11 +658,11 @@ defineExpose({ openAddProject });
     </aside>
 
     <div v-show="!isWideMobile && narrowDetail === null" class="ms-bottom-tabs">
-      <MobileTabBar :model-value="activeTab" @update:model-value="onSelectTab" />
+      <MobileTabBar :model-value="activeTab" :tower-news="towerNews" @update:model-value="onSelectTab" />
     </div>
 
     <aside v-show="isWideMobile" class="ms-rail">
-      <MobileTabBar :model-value="activeTab" vertical @update:model-value="onSelectTab" />
+      <MobileTabBar :model-value="activeTab" :tower-news="towerNews" vertical @update:model-value="onSelectTab" />
       <button
         type="button"
         class="ms-rail-avatar"
@@ -689,8 +681,9 @@ defineExpose({ openAddProject });
         :show-back="!isWideMobile"
         :can-manage-session="Boolean(activeId)"
         :pinned="pinnedIds.includes(activeId)"
+        :allow-pin="allowPin"
         :allow-fork-and-side-chat="allowForkAndSideChat"
-        @back="backToList()"
+        @back="onChatBack"
         @set-permission="(m) => emit('setPermission', m)"
         @toggle-pin="emit('togglePin', activeId)"
         @fork="emit('fork')"
@@ -747,57 +740,6 @@ defineExpose({ openAddProject });
         />
       </div>
     </section>
-
-    <Teleport to="body">
-      <BottomSheet
-        class="ms-ws-sheet"
-        :model-value="towerMenuId !== null"
-        :title="towerMenuTarget?.name ?? ''"
-        :restore-focus-on-close="towerMenuRestoreFocus"
-        @update:model-value="(open) => { if (!open) closeTowerMenu(); }"
-      >
-        <div class="ms-ws-menu" data-testid="mobile-tower-menu">
-          <button
-            v-if="towerMenuKind === 'folder-missing'"
-            type="button"
-            class="m-sheet-row"
-            data-project-action="locate"
-            @click="onTowerMenuAct('locate')"
-          >
-            <Icon name="tower-locate-folder" size="md" />
-            <span>{{ t('projects.page.locateFolder') }}</span>
-          </button>
-          <button
-            v-if="towerMenuKind === 'archived'"
-            type="button"
-            class="m-sheet-row"
-            data-project-action="restore"
-            @click="onTowerMenuAct('restore')"
-          >
-            <Icon name="undo" size="md" />
-            <span>{{ t('projects.page.restore') }}</span>
-          </button>
-          <template v-else>
-            <button type="button" class="m-sheet-row" data-project-action="settings" @click="onTowerMenuAct('settings')">
-              <Icon name="settings" size="md" />
-              <span>{{ t('projects.sidebar.settings') }}</span>
-            </button>
-            <button type="button" class="m-sheet-row" data-project-action="rename" @click="onTowerMenuAct('rename')">
-              <Icon name="pencil" size="md" />
-              <span>{{ t('projects.sidebar.rename') }}</span>
-            </button>
-            <button type="button" class="m-sheet-row" data-project-action="archive" @click="onTowerMenuAct('archive')">
-              <Icon name="archive" size="md" />
-              <span>{{ t('projects.sidebar.archive') }}</span>
-            </button>
-          </template>
-          <button type="button" class="m-sheet-row is-danger" data-project-action="delete" @click="onTowerMenuAct('delete')">
-            <Icon name="trash" size="md" />
-            <span>{{ t('projects.sidebar.delete') }}</span>
-          </button>
-        </div>
-      </BottomSheet>
-    </Teleport>
 
     <Teleport to="body">
       <BottomSheet

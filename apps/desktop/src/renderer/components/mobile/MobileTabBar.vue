@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon } from '../../ui';
+import { Icon, StatusDot } from '../../ui';
 import type { MobileTabKey } from './mobileRoute';
 
 export type { MobileTabKey };
@@ -10,8 +10,10 @@ const props = withDefaults(
   defineProps<{
     modelValue: MobileTabKey;
     vertical?: boolean;
+    /** What is new in Tower Projects, read out with the tab; empty when nothing is. */
+    towerNews?: string;
   }>(),
-  { vertical: false },
+  { vertical: false, towerNews: '' },
 );
 
 const emit = defineEmits<{
@@ -20,9 +22,14 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const items = computed<{ key: MobileTabKey; icon: string; label: string }[]>(() => [
+const items = computed<{ key: MobileTabKey; icon: string; label: string; news?: string }[]>(() => [
   { key: 'sessions', icon: 'message', label: t('mobile.tabSessions') },
-  { key: 'tower', icon: 'tower-project', label: t('mobile.tabTower') },
+  {
+    key: 'tower',
+    icon: props.modelValue === 'tower' ? 'tower-project-selected' : 'tower-project',
+    label: t('mobile.tabTower'),
+    news: props.towerNews,
+  },
   { key: 'projects', icon: 'folder-closed', label: t('mobile.tabProjects') },
   { key: 'devices', icon: 'device-desktop', label: t('mobile.tabDevices') },
 ]);
@@ -36,11 +43,13 @@ const items = computed<{ key: MobileTabKey; icon: string; label: string }[]>(() 
       type="button"
       class="mtb-btn"
       :class="{ on: modelValue === item.key }"
-      :data-tab="item.key"
       :aria-current="modelValue === item.key ? 'page' : undefined"
       @click="emit('update:modelValue', item.key)"
     >
-      <span class="mtb-ic"><Icon :name="item.icon" size="md" /></span>
+      <span class="mtb-ic">
+        <Icon :name="item.icon" size="md" />
+        <span v-if="item.news" class="mtb-dot" role="img" :aria-label="item.news"><StatusDot status="unread" size="sm" /></span>
+      </span>
       <span class="mtb-label">{{ item.label }}</span>
     </button>
   </nav>
@@ -76,11 +85,18 @@ const items = computed<{ key: MobileTabKey; icon: string; label: string }[]>(() 
   opacity: 0.7;
 }
 .mtb-ic {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 28px;
   height: 26px;
+}
+.mtb-dot {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  display: flex;
 }
 .mtb-label {
   font-size: 11px;

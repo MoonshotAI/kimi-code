@@ -42,11 +42,25 @@ describe('mobile shell route mapping', () => {
   });
 
   it('round-trips non-default root tabs on list root', () => {
-    for (const tab of ['tower', 'devices', 'projects'] as const) {
+    for (const tab of ['devices', 'projects'] as const) {
       const url = buildMobileUrl({ pathname: '/', search: '?rc=1' }, null, tab);
       const parsed = parseMobileLocation({ pathname: '/', search: url.slice(url.indexOf('?')) });
       expect(parsed).toEqual({ narrow: null, activeTab: tab });
     }
+  });
+});
+
+describe('the Tower tab', () => {
+  it('lives at the address of the Tower Projects page', () => {
+    for (const [pathname, search, url] of [
+      ['/', '?rc=1', '/projects?rc=1'],
+      ['/sessions/s-1', '', '/projects'],
+      ['/devices/dev-9/', '?rc=1', '/devices/dev-9/projects?rc=1'],
+    ] as const) {
+      expect(buildMobileUrl({ pathname, search }, null, 'tower')).toBe(url);
+      expect(parseMobileLocation(new URL(url, 'http://phone.test'))).toEqual({ narrow: null, activeTab: 'tower' });
+    }
+    expect(buildMobileUrl({ pathname: '/devices/dev-9/projects', search: '?rc=1' }, null, 'sessions')).toBe('/devices/dev-9/?rc=1');
   });
 });
 

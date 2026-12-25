@@ -54,6 +54,8 @@ export interface ProjectPanelContext {
   requestRolePrompt: (request: { roleId?: string; mode: 'describe' | 'change' }) => void;
   openSettings: (section?: string) => void;
   openBrowserTab: (browserId: string) => void;
+  stepBack?: () => void;
+  pickFolder?: () => Promise<string | undefined>;
   quoteToThread: (threadId: string, payload: SelectionActionPayload, source: string) => void;
 }
 
@@ -303,6 +305,7 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         onPreviewFile: project.previewFile,
         onRequestRolePrompt: project.requestRolePrompt,
         onOpenSettings: project.openSettings,
+        pickFolder: project.pickFolder,
       };
     }
     default:

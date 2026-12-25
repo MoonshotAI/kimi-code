@@ -1,17 +1,36 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { isMacosDesktop } from '../../core/lib';
-import type { ProjectOrder } from '../../client/stores';
-import { Button, Icon, IconButton, Menu, Spinner } from '../../ui';
+import type { AppProjectSummary } from '../../core/api';
+import { basename, isMacosDesktop, nativePath } from '../../core/lib';
+import {
+  projectNewsStore,
+  projectsStore,
+  sidebarOrderStore,
+  sortProjects,
+  type ProjectNews,
+  type ProjectOrder,
+  type ProjectPageOrder,
+} from '../../client/stores';
+import { Button, Icon, IconButton, Spinner } from '../../ui';
+import ActionMenu from '../ActionMenu.vue';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import ProjectMenu from '../sidebar/ProjectMenu.vue';
 import SortMenuItems from '../sidebar/SortMenuItems.vue';
 import ProjectEmpty from './empty/ProjectEmpty.vue';
 import TowerProjectCard from './TowerProjectCard.vue';
-import { PROJECT_ORDER_LABELS, useTowerProjectList } from './useTowerProjectList';
+import { projectActions } from '../../client/composables/projectActions';
 
-const props = defineProps<{ active: boolean }>();
+const TOOLS_FROM = 4;
+const CLOCK_MS = 30_000;
+const ORDER_LABELS: Record<ProjectPageOrder, string> = {
+  recent: 'sidebar.sortRecent',
+  waiting: 'sidebar.sortWaiting',
+  name: 'sidebar.sortName',
+  created: 'sidebar.sortCreated',
+};
+
+const props = defineProps<{ active: boolean; embedded?: boolean }>();
 const emit = defineEmits<{
   open: [projectId: string];
   new: [];
@@ -23,58 +42,93 @@ const emit = defineEmits<{
   delete: [projectId: string];
 }>();
 
-const { t } = useI18n();
-const {
-  store,
-  orders,
-  query,
-  needle,
-  archive,
-  failed,
-  now,
-  current,
-  all,
-  shown,
-  archivedMatches,
-  hasTools,
-  load,
-  show: showPage,
-  menuKind,
-  chooseOrder: setOrder,
-} = useTowerProjectList(() => props.active);
+const { t, locale } = useI18n();
+const store = projectsStore();
+const news = projectNewsStore();
+const orders = sidebarOrderStore();
 
+const query = ref('');
+const archive = ref(false);
+const failed = ref(false);
 const renamingId = ref<string | null>(null);
 const openMenuId = ref<string | null>(null);
+const now = ref(Date.now());
 const scroller = ref<HTMLElement | null>(null);
 const searchInput = ref<HTMLInputElement | null>(null);
 const menuRef = ref<InstanceType<typeof ProjectMenu> | null>(null);
-const sortMenuRef = ref<InstanceType<typeof Menu> | null>(null);
+const sortMenuRef = ref<InstanceType<typeof ActionMenu> | null>(null);
 const {
   open: sortOpen, menuStyle: sortStyle, toggleMenu: toggleSort, close: closeSort, restoreFocus, onMenuKeydown,
 } = useAnchoredMenu(sortMenuRef);
 let scrollTop = 0;
+let clock: ReturnType<typeof setInterval> | undefined;
+
+const needle = computed(() => query.value.trim().toLowerCase());
+const current = computed(() => store.projects.filter((project) => project.archivedAt === undefined));
+const archived = computed(() => store.projects.filter((project) => project.archivedAt !== undefined));
+const all = computed(() => (archive.value ? archived.value : current.value));
+const shown = computed(() => {
+  if (!props.active) return [];
+  if (archive.value) {
+    return withNews(matching(archived.value)).toSorted((a, b) => (b.archivedAt ?? '').localeCompare(a.archivedAt ?? ''));
+  }
+  return sortProjects(withNews(matching(current.value)), orders.pageOrder, [], locale.value);
+});
+const archivedMatches = computed(() => (archive.value ? 0 : matching(archived.value).length));
+const hasTools = computed(() => all.value.length >= TOOLS_FROM || query.value !== '');
+
+function matching(list: AppProjectSummary[]): AppProjectSummary[] {
+  if (needle.value === '') return list;
+  return list.filter((project) =>
+    [project.name, project.description, basename(nativePath(project.workspacePath ?? ''))]
+      .some((text) => text.toLowerCase().includes(needle.value)));
+}
+
+function withNews(list: AppProjectSummary[]): (AppProjectSummary & ProjectNews)[] {
+  return list.map((project) => ({ ...project, ...news.projectNews(project) }));
+}
+
+async function load(): Promise<void> {
+  failed.value = false;
+  try {
+    await projectActions().loadProjects({ background: true });
+  } catch {
+    failed.value = true;
+  }
+}
 
 watch(() => props.active, async (active) => {
+  clearInterval(clock);
   if (!active) {
     renamingId.value = null;
     menuRef.value?.close();
     closeSort();
     return;
   }
+  now.value = Date.now();
+  clock = setInterval(() => { now.value = Date.now(); }, CLOCK_MS);
+  if (!store.listLoaded) void load();
   await nextTick();
   if (scroller.value) scroller.value.scrollTop = scrollTop;
 }, { immediate: true });
+onBeforeUnmount(() => clearInterval(clock));
 
 function onScroll(): void {
   if (props.active && scroller.value) scrollTop = scroller.value.scrollTop;
 }
 
 async function show(page: 'all' | 'archive'): Promise<void> {
-  showPage(page);
+  archive.value = page === 'archive';
   renamingId.value = null;
   await nextTick();
   if (scroller.value) scroller.value.scrollTop = 0;
   scroller.value?.querySelector<HTMLElement>(archive.value ? '.back' : '.archived-link')?.focus();
+}
+
+function menuKind(id: string): 'project' | 'folder-missing' | 'archived' {
+  const project = store.projects.find((item) => item.id === id);
+  if (project?.archivedAt !== undefined) return 'archived';
+  return project?.folderMissing ? 'folder-missing' : 'project';
 }
 
 function endRename(id: string, name: string | null): void {
@@ -98,23 +152,27 @@ function onEscape(event: KeyboardEvent): void {
 }
 
 function chooseOrder(order: ProjectOrder): void {
-  setOrder(order);
+  if (order !== 'manual') orders.setPageOrder(order);
   closeSort();
   restoreFocus();
 }
+
+watch(() => archive.value && archived.value.length === 0 && query.value === '', (left) => {
+  if (left) void show('all');
+});
 </script>
 
 <template>
   <section
     class="con projects-page"
-    :class="{ 'macos-desktop': isMacosDesktop }"
+    :class="{ 'macos-desktop': isMacosDesktop, 'is-embedded': embedded }"
     :aria-label="t('projects.page.title')"
     @keydown.esc="onEscape"
   >
-    <div class="topbar" aria-hidden="true" />
+    <div v-if="!embedded" class="topbar" aria-hidden="true" />
     <div v-if="active" ref="scroller" class="scroll" @scroll.passive="onScroll">
       <div class="column">
-        <header class="head">
+        <header v-if="!embedded || archive" class="head">
           <IconButton
             v-if="archive"
             class="back"
@@ -151,14 +209,15 @@ function chooseOrder(order: ProjectOrder): void {
             type="button"
             class="sort"
             :class="{ on: sortOpen }"
-            :aria-label="`${t('sidebar.sortProjects')}: ${t(PROJECT_ORDER_LABELS[orders.pageOrder])}`"
+            :aria-label="`${t('sidebar.sortProjects')}: ${t(ORDER_LABELS[orders.pageOrder])}`"
             :title="t('sidebar.sortProjects')"
             aria-haspopup="menu"
             :aria-expanded="sortOpen"
             @click.stop="toggleSort"
           >
-            {{ t(PROJECT_ORDER_LABELS[orders.pageOrder]) }}
-            <Icon name="chevron-down" size="sm" />
+            <span class="sort-label">{{ t(ORDER_LABELS[orders.pageOrder]) }}</span>
+            <Icon name="chevron-down" size="sm" class="sort-chevron" />
+            <Icon name="sort" size="sm" class="sort-icon" />
           </button>
         </div>
 
@@ -216,20 +275,18 @@ function chooseOrder(order: ProjectOrder): void {
       @locate="emit('locate', $event)"
       @delete="emit('delete', $event)"
     />
-    <Teleport to="body">
-      <Transition name="ui-menu-pop">
-        <Menu
-          v-if="sortOpen"
-          ref="sortMenuRef"
-          class="ui-menu-floating"
-          :aria-label="t('sidebar.sortProjects')"
-          :style="sortStyle"
-          @keydown="onMenuKeydown"
-        >
-          <SortMenuItems :title="t('sidebar.sortProjects')" :order="orders.pageOrder" without-manual @choose="chooseOrder" />
-        </Menu>
-      </Transition>
-    </Teleport>
+    <ActionMenu
+      ref="sortMenuRef"
+      :open="sortOpen"
+      :title="t('sidebar.sortProjects')"
+      class="ui-menu-floating"
+      :aria-label="t('sidebar.sortProjects')"
+      :style="sortStyle"
+      @keydown="onMenuKeydown"
+      @close="closeSort"
+    >
+      <SortMenuItems :title="t('sidebar.sortProjects')" :order="orders.pageOrder" without-manual @choose="chooseOrder" />
+    </ActionMenu>
   </section>
 </template>
 
@@ -304,6 +361,7 @@ function chooseOrder(order: ProjectOrder): void {
   cursor: pointer;
 }
 .sort { flex: none; gap: 5px; height: 32px; margin-right: -9px; padding: 0 9px 0 11px; }
+.sort-icon { display: none; }
 :is(.sort, .archived-link):hover, .sort.on { background: var(--color-hover); color: var(--color-text); }
 :is(.sort, .archived-link, .quiet):focus-visible { outline: 2px solid var(--color-accent-bd); outline-offset: -2px; }
 .list { flex: 1; display: flex; flex-direction: column; }
@@ -337,4 +395,27 @@ function chooseOrder(order: ProjectOrder): void {
 .nothing-found + .archived-link { align-self: center; margin: 0 0 48px; }
 .quiet { height: 28px; margin-top: -6px; padding: 0 12px; background: var(--color-fill-1); color: var(--color-text); font-weight: var(--weight-medium); }
 .quiet:hover { background: var(--color-fill-2); }
+.is-embedded { container-type: inline-size; }
+.is-embedded .column { padding: 4px var(--space-4) var(--space-4); }
+.is-embedded .find { height: 40px; border-radius: var(--radius-lg); }
+.is-embedded .sort { height: 40px; }
+.is-embedded .tools { margin-bottom: var(--space-3); }
+.is-embedded .archived-link { height: 44px; margin-top: var(--space-2); }
+.is-embedded .restore { min-height: 32px; }
+.is-embedded :deep(.acts) { top: 2px; right: 2px; }
+.is-embedded :deep(.acts .ui-icon-button) { width: 44px; height: 44px; }
+@container (max-width: 320px) {
+  .is-embedded .scroll { scrollbar-gutter: auto; scrollbar-width: none; }
+  .is-embedded .scroll::-webkit-scrollbar { display: none; }
+  .is-embedded .column { padding-inline: var(--space-3); }
+  .is-embedded .sort { width: 40px; justify-content: center; margin-right: 0; padding: 0; }
+  .is-embedded :is(.sort-label, .sort-chevron) { display: none; }
+  .is-embedded .sort-icon { display: block; }
+}
+</style>
+
+<style>
+body.m-duo-wide .app.mobile .projects-page.is-embedded .column {
+  padding-bottom: calc(var(--space-4) + var(--safe-bottom, 0px));
+}
 </style>

@@ -87,6 +87,7 @@ interface StoredOrder {
   projectIds?: string[];
   sessionIds?: string[];
   hintDismissed?: boolean;
+  projectsCollapsed?: boolean;
 }
 
 function orderOf(value: unknown): ProjectOrder | undefined {
@@ -105,6 +106,7 @@ export const useSidebarOrderStore = defineStore('kimi.sidebarOrder', () => {
   const projectIds = ref<string[]>([]);
   const sessionIds = ref<string[]>([]);
   const projectsHintDismissed = ref(false);
+  const projectsCollapsed = ref(false);
 
   function reloadOrder(): void {
     const stored = safeGetJson<StoredOrder>(SIDEBAR_ORDER_STORAGE_KEY) ?? {};
@@ -117,6 +119,7 @@ export const useSidebarOrderStore = defineStore('kimi.sidebarOrder', () => {
     projectIds.value = idsOf(stored.projectIds);
     sessionIds.value = idsOf(stored.sessionIds);
     projectsHintDismissed.value = stored.hintDismissed === true;
+    projectsCollapsed.value = stored.projectsCollapsed === true;
   }
   reloadOrder();
 
@@ -129,6 +132,7 @@ export const useSidebarOrderStore = defineStore('kimi.sidebarOrder', () => {
       projectIds: projectIds.value,
       sessionIds: sessionIds.value,
       hintDismissed: projectsHintDismissed.value,
+      projectsCollapsed: projectsCollapsed.value,
     };
     safeSetJson(SIDEBAR_ORDER_STORAGE_KEY, stored);
   }
@@ -160,6 +164,12 @@ export const useSidebarOrderStore = defineStore('kimi.sidebarOrder', () => {
     save();
   }
 
+  function setProjectsCollapsed(collapsed: boolean): void {
+    if (projectsCollapsed.value === collapsed) return;
+    projectsCollapsed.value = collapsed;
+    save();
+  }
+
   function move(
     list: SidebarOrderList,
     shownIds: readonly string[],
@@ -179,7 +189,9 @@ export const useSidebarOrderStore = defineStore('kimi.sidebarOrder', () => {
     projectIds,
     sessionIds,
     projectsHintDismissed,
+    projectsCollapsed,
     dismissProjectsHint,
+    setProjectsCollapsed,
     setOrder,
     setPageOrder,
     setWorkspaceOrder,

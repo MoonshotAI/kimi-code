@@ -450,6 +450,9 @@ function matchCond(value: unknown, cond: unknown): boolean {
       case '$notVisibleTo':
         if (!isVisibilityClientKind(arg) || isVisibleToClient(parseVisibility(value), arg)) return false;
         break;
+      case '$onlyVisibleTo':
+        if (!isVisibilityClientKind(arg) || visibilityMask(parseVisibility(value)) !== visibilityBit(arg)) return false;
+        break;
       case '$like':
         if (typeof arg !== 'string' || typeof value !== 'string') return false;
         if (!value.toLowerCase().includes(arg.toLowerCase())) return false;
@@ -764,6 +767,14 @@ function compileSessionCond(
           return undefined;
         }
         clauses.push(`(${columnSql} != 0 AND (${columnSql} & ?) = 0)`);
+        params.push(visibilityBit(arg));
+        break;
+      }
+      case '$onlyVisibleTo': {
+        if (!isVisibilityClientKind(arg) || columnSql !== SESSION_SCALAR_COLUMNS['visibility']) {
+          return undefined;
+        }
+        clauses.push(`${columnSql} = ?`);
         params.push(visibilityBit(arg));
         break;
       }

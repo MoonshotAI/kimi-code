@@ -5,7 +5,7 @@ import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
 import type { DriverEvidence } from '../support/record-data';
-import type { ApprovalExpectation, ApproveOptions, ChangesBaseAnswer, ChangesCommentLines, ChangesCommentPlace, ChangesFreshness, ChangesScope, ChangesWidth, Control, CustomProvider, Diagnostic, DialogPicture, FeedbackOptions, Frame, GitChanges, GoalAction, GoalControl, GoalState, InstallPluginOptions, InterfaceLanguage, KimiAccount, PermissionMode, PlanModeState, ProjectDeletion, ProjectFileRow, ProjectRole, ProjectSettings, ProjectWorktreeRow, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, RoleChange, ScriptReview, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TakeOverAnswer, TaskExpectation, TaskPanelExpectation, ThreadAnswerPlace, ThreadExpectation, TodoItem, ToolExpectation, TurnChanges, WorktreeRecovery, PictureColor } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, ChangesBaseAnswer, ChangesCommentLines, ChangesCommentPlace, ChangesFreshness, ChangesScope, ChangesWidth, ClickBeforeTyping, Control, CustomProvider, Diagnostic, DialogPicture, FeedbackOptions, Frame, GitChanges, GoalAction, GoalControl, GoalState, InstallPluginOptions, InterfaceLanguage, KimiAccount, PermissionMode, PlanModeState, ProjectDeletion, ProjectFileRow, ProjectRole, ProjectSettings, ProjectWorktreeRow, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, RoleChange, ScriptReview, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TakeOverAnswer, TaskExpectation, TaskPanelExpectation, ThreadAnswerPlace, ThreadExpectation, TodoItem, ToolExpectation, TurnChanges, WorktreeRecovery, PictureColor } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
 import type { NoticeWindow } from './notices';
 import type { PageObserver } from './page-observer';
@@ -788,8 +788,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().startChangesComment(path, lines, text);
   }
 
-  sendChangesComment(message: string): Promise<void> {
-    return this.window().sendChangesComment(message);
+  sendChangesComment(message: string, before?: ClickBeforeTyping): Promise<void> {
+    return this.window().sendChangesComment(message, before);
   }
 
   compareChangesWith(ref: string, answer: ChangesBaseAnswer): Promise<void> {

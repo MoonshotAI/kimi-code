@@ -384,7 +384,7 @@ export interface ProjectActivity {
   readonly counts: ProjectThreadCounts;
   /** The last start or end of a turn, or message of the user; absent when nothing happened yet. */
   readonly lastActivityAt?: number;
-  /** The last finished turn of each thread, newest first, at most 20. */
+  /** The last finished turn of each thread that is not marked as done, newest first, at most 20. */
   readonly recentFinishes: readonly { readonly threadId: string; readonly at: number }[];
   readonly coordinator?: Pick<CoordinatorRecord, 'modelSwitches' | 'waitReason'>;
 }

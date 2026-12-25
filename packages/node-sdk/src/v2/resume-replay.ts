@@ -1,4 +1,4 @@
-import { open, readFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 
 import {
   FOLD_CARRYOVER_WIRE_TYPES,
@@ -51,15 +51,15 @@ export async function foldAgentWireReplay(
 }
 
 async function foldAgentWireReplayFull(wirePath: string): Promise<FoldedAgentReplay> {
-  let content: string;
+  const userTurns = new SurveyTurnCounter();
+  let parsed: Awaited<ReturnType<typeof parseWireRecordsFile>>;
   try {
-    content = await readFile(wirePath, 'utf-8');
+    parsed = await parseWireRecordsFile(wirePath, userTurns);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return EMPTY_FOLD;
     return { ...EMPTY_FOLD, error: formatReplayError(error) };
   }
-  const userTurns = new SurveyTurnCounter();
-  const { entries, skippedLines } = parseWireRecords(content, userTurns);
+  const { entries, skippedLines } = parsed;
   if (entries.length === 0) {
     if (skippedLines.length > 0) {
       return { ...EMPTY_FOLD, error: formatSkippedRecordsWarning(skippedLines) };
@@ -160,16 +160,18 @@ interface ParsedWireEntry {
   readonly record: WireRecord;
 }
 
-function parseWireRecords(
-  content: string,
+const FULL_SCAN_CHUNK_BYTES = 1024 * 1024;
+
+async function parseWireRecordsFile(
+  wirePath: string,
   userTurns: SurveyTurnCounter,
-): { entries: ParsedWireEntry[]; skippedLines: number[] } {
-  const lines = content.split('\n');
+): Promise<{ entries: ParsedWireEntry[]; skippedLines: number[] }> {
   const entries: ParsedWireEntry[] = [];
   const skippedLines: number[] = [];
-  for (const [index, rawLine] of lines.entries()) {
-    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
-    if (line.length === 0) continue;
+  let lineIndex = 0;
+  const consume = (line: string, tolerateCorrupt: boolean): void => {
+    const index = lineIndex++;
+    if (line.length === 0) return;
     try {
       const parsed: unknown = JSON.parse(line);
       if (!isWireRecordObject(parsed)) throw new SyntaxError('Malformed wire record');
@@ -177,11 +179,35 @@ function parseWireRecords(
       entries.push({ lineNumber: index + 1, record: parsed });
     } catch {
       userTurns.invalidate();
-      if (index === lines.length - 1) break;
-      skippedLines.push(index + 1);
+      if (!tolerateCorrupt) skippedLines.push(index + 1);
     }
+  };
+  const handle = await open(wirePath, 'r');
+  try {
+    const buffer = Buffer.alloc(FULL_SCAN_CHUNK_BYTES);
+    let fragments: Buffer[] = [];
+    while (true) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+      if (bytesRead === 0) break;
+      let start = 0;
+      while (start < bytesRead) {
+        const nl = buffer.indexOf(0x0a, start);
+        if (nl === -1 || nl >= bytesRead) {
+          fragments.push(Buffer.from(buffer.subarray(start, bytesRead)));
+          break;
+        }
+        const slice = buffer.subarray(start, nl);
+        const lineBytes = fragments.length === 0 ? slice : Buffer.concat([...fragments, slice]);
+        fragments = [];
+        consume(decodeLine(lineBytes), false);
+        start = nl + 1;
+      }
+    }
+    if (fragments.length > 0) consume(decodeLine(Buffer.concat(fragments)), true);
+    return { entries, skippedLines };
+  } finally {
+    await handle.close();
   }
-  return { entries, skippedLines };
 }
 
 function formatSkippedRecordsWarning(skippedLines: readonly number[]): string | undefined {

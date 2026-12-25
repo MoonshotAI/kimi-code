@@ -1,6 +1,7 @@
 import {
 	type SelectionModel,
 	type SelectionRange,
+	type SelectionRelease,
 	selectionColumns,
 	TextSelection,
 	topPaddingDelta,
@@ -32,6 +33,7 @@ import {
 	layoutSymbol,
 	overflows,
 	type Rect,
+	removingChildrenSymbol,
 	ScrollView,
 	selectableWithin,
 	type SelectionHolder,
@@ -564,8 +566,98 @@ function hasSelectableLeaf(element: Element, selectable: boolean): boolean {
 	if (element instanceof AnsiComponentElement) {
 		return (
 			selectableBy(element[layoutSymbol].style.userSelect, selectable) &&
-			element[renderedSymbol].lines.some((line) => !isImageLine(line) && stripTerminalSequences(line).trim() !== "")
+			element[renderedSymbol].lines.some(isTextRow)
 		);
+	}
+	return false;
+}
+
+function isTextRow(line: string): boolean {
+	return !isImageLine(line) && stripTerminalSequences(line).trim() !== "";
+}
+
+/**
+ * The point at the end of the last selectable text in the element, or at the start of the first, in the scope, where a
+ * box set to contain counts as one piece. A hidden element or one in the top layer has none, but one not laid out yet
+ * does.
+ */
+function textEdgeIn(element: Element, selectable: boolean, scope: Box, atEnd: boolean): ElementPoint | undefined {
+	if (!element[layoutSymbol].placedByParent) return undefined;
+	if (isContain(element)) return edgeOf(scope, element, atEnd);
+	if (element instanceof Box) {
+		const inner = childSelectable(element, selectable);
+		const children = element[layoutSymbol].children;
+		for (let index = 0; index < children.length; index++) {
+			const point = textEdgeIn(children[atEnd ? children.length - 1 - index : index]!, inner, scope, atEnd);
+			if (point) return point;
+		}
+		return undefined;
+	}
+	if (element instanceof TextBlock) {
+		const { ranges } = selectableText(element, selectable);
+		if (ranges.length === 0) return undefined;
+		return textBoundary(scope, element, atEnd ? ranges.at(-1)! : ranges[0]!);
+	}
+	if (!(element instanceof AnsiComponentElement) || !selectableBy(element[layoutSymbol].style.userSelect, selectable)) {
+		return undefined;
+	}
+	const { lines } = element[renderedSymbol];
+	const row = atEnd ? lines.findLastIndex(isTextRow) : lines.findIndex(isTextRow);
+	return row < 0 ? undefined : rowBoundary(scope, element, row, atEnd ? rowWidth(element, row) : 0);
+}
+
+function isInScope(point: ElementPoint): boolean {
+	return point.scope.contains(elementOf(point)) && point.scope.isConnected;
+}
+
+/**
+ * Where a point in a child of `parent` that `leaves` picks can go once the child leaves the document, best first. As a
+ * browser moves an end of a range out of a node it removes, the point goes to the end of the nearest selectable text
+ * before the child in its scope, or else to the start of the nearest one after it. Text in a sibling that leaves too
+ * goes first, for when the sibling is put back. Undefined for any other point, and for one whose scope leaves too.
+ */
+function removalPoints(
+	point: ElementPoint,
+	parent: Element,
+	leaves: (child: Element) => boolean,
+): ElementPoint[] | undefined {
+	const { scope } = point;
+	let removed = elementOf(point);
+	while (removed.parent !== parent) {
+		if (removed === scope || removed.parent === null) return undefined;
+		removed = removed.parent;
+	}
+	if (removed === scope || !leaves(removed)) return undefined;
+	const points: ElementPoint[] = [];
+	if (!addTextBeside(points, scope, removed, leaves, true)) addTextBeside(points, scope, removed, leaves, false);
+	return points;
+}
+
+/**
+ * Adds the edges of the selectable text on one side of the removed child in its scope, nearest first, up to the first
+ * one that stays in the document, and returns whether there was such a one.
+ */
+function addTextBeside(
+	points: ElementPoint[],
+	scope: Box,
+	removed: Element,
+	leaves: (child: Element) => boolean,
+	before: boolean,
+): boolean {
+	const step = before ? -1 : 1;
+	for (let at = removed; at !== scope; ) {
+		const parent = at.parent;
+		if (parent === null) return false;
+		const siblings = parent[layoutSymbol].children;
+		const selectable = selectableWithin(parent);
+		for (let index = siblings.indexOf(at) + step; index >= 0 && index < siblings.length; index += step) {
+			const sibling = siblings[index]!;
+			const point = textEdgeIn(sibling, selectable, scope, before);
+			if (!point) continue;
+			points.push(point);
+			if (at !== removed || !leaves(sibling)) return true;
+		}
+		at = parent;
 	}
 	return false;
 }
@@ -720,7 +812,6 @@ class TextCollector {
 }
 
 export class ElementSelectionModel implements SelectionModel<ElementPoint> {
-	readonly clickKeepsSelection = true;
 	private readonly document: TuiDocument;
 	private readonly cells: () => CellBuffer | undefined;
 	private readonly linesBeforeEffects = new Map<AnsiComponentElement, readonly string[]>();
@@ -1030,6 +1121,11 @@ function highlightRows(
 /** The selection in the text of a document, outside its text controls. */
 export class PageSelection extends TextSelection<ElementPoint> implements SelectionHolder {
 	private readonly document: TuiDocument;
+	/**
+	 * For each point the selection holds whose element left the document since the selection last settled, where it can
+	 * go instead, best first. It settles on the first of itself and these that is in the document by then.
+	 */
+	private fallbacks: Map<ElementPoint, readonly ElementPoint[]> | undefined;
 
 	constructor(document: TuiDocument, model: ElementSelectionModel) {
 		super(model);
@@ -1041,7 +1137,56 @@ export class PageSelection extends TextSelection<ElementPoint> implements Select
 		super.pressAt(x, y, overOverlay);
 	}
 
+	override releaseAt(x: number, y: number): SelectionRelease | undefined {
+		this.settle();
+		return super.releaseAt(x, y);
+	}
+
+	protected override releaseExtends(inPlace: boolean): boolean {
+		return !inPlace;
+	}
+
+	override dropDetached(): void {
+		this.settle();
+		super.dropDetached();
+	}
+
 	[collapseSelectionSymbol](): void {
 		this.clear();
+	}
+
+	// The DOM standard moves a live range end to (parent, index) as soon as its node is removed. Here an end moves in a
+	// microtask, or at a frame or a release that comes first, and stays where it was when its node is put back
+	// synchronously, because updates still move elements by taking them out and putting them back.
+	[removingChildrenSymbol](parent: Element, leaves: (child: Element) => boolean): void {
+		inDocumentFrame(this.document[textSweepSymbol], () => {
+			for (const point of this.points()) {
+				// When what the point would settle on now leaves, where that can go replaces the fallbacks after it.
+				const chain = [point, ...(this.fallbacks?.get(point) ?? [])];
+				const current = chain.findIndex(isInScope);
+				const next = current < 0 ? undefined : removalPoints(chain[current]!, parent, leaves);
+				if (!next) continue;
+				if (!this.fallbacks) {
+					this.fallbacks = new Map();
+					queueMicrotask(() => this.settle());
+				}
+				this.fallbacks.set(point, [...chain.slice(1, current + 1), ...next]);
+			}
+		});
+	}
+
+	/**
+	 * Moves each point whose element left the document to the first of its fallbacks in the document, as a browser
+	 * moves a range, and ends the selection if one has none.
+	 */
+	private settle(): void {
+		const { fallbacks } = this;
+		if (!fallbacks) return;
+		this.fallbacks = undefined;
+		// Rather than moved, a press that has selected nothing yet goes with its element, so its release is a click.
+		if (!this.pressSelectedNothing) {
+			this.movePoints((point) => [point, ...(fallbacks.get(point) ?? [])].find(isInScope) ?? point);
+		}
+		super.dropDetached();
 	}
 }

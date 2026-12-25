@@ -2,8 +2,9 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectRole, AppProjectThread, AppProjectWorktree } from '../../core/api';
+import { useIsMobile } from '../../client/composables';
 import { projectNewsStore } from '../../client/stores';
-import { Icon } from '../../ui';
+import { Icon, StatusDot } from '../../ui';
 import MatchText from './MatchText.vue';
 import RoleIcon from './RoleIcon.vue';
 import ThreadMark from './ThreadMark.vue';
@@ -32,6 +33,7 @@ const emit = defineEmits<{
 }>();
 
 const { t, locale } = useI18n();
+const isMobile = useIsMobile();
 const limitContinues = useLimitContinues();
 
 const news = computed(() => projectNewsStore().threadHasNews(props.thread));
@@ -54,7 +56,7 @@ const browserLabel = computed(() => {
 });
 const sharedLabel = computed(() => t('projects.place.sharedWith', { n: props.sharedCount }));
 const name = computed(() =>
-  [props.thread.title, threadStatusLabel(t, props.thread.status), news.value ? t('projects.status.news') : '', note.value?.text, roleName.value, time.value]
+  [props.thread.title, threadStatusLabel(t, props.thread.status), news.value ? t(mark.value === 'news' ? 'projects.status.news' : 'projects.status.notOpened') : '', note.value?.text, roleName.value, time.value]
     .filter((part, index, all) => part && all.indexOf(part) === index)
     .join(', '));
 </script>
@@ -80,10 +82,13 @@ const name = computed(() =>
       @click="emit('open')"
     />
     <ThreadMark :status="mark" />
-    <MatchText class="thread-row-title" aria-hidden="true" :text="thread.title" :query="query" />
+    <span class="thread-row-name" aria-hidden="true">
+      <MatchText class="thread-row-title" :text="thread.title" :query="query" />
+      <StatusDot v-if="news && mark !== 'news'" class="thread-row-new" status="unread" size="sm" />
+    </span>
     <template v-if="!compact">
       <button
-        v-if="browser"
+        v-if="browser && !isMobile"
         type="button"
         class="thread-row-side"
         :aria-label="t('projects.list.openBrowser')"
@@ -91,6 +96,7 @@ const name = computed(() =>
         :tabindex="focusable ? 0 : -1"
         @click="emit('openBrowser', browser.browserId)"
       ><Icon name="globe" size="sm" /></button>
+      <span v-else-if="browser" class="thread-row-side is-still" :title="browserLabel"><Icon name="globe" size="sm" /></span>
       <span v-else-if="sharedCount > 1" class="thread-row-side is-still" :title="sharedLabel"><Icon name="folder-closed" size="sm" /></span>
       <span v-else />
     </template>
@@ -146,6 +152,7 @@ const name = computed(() =>
 }
 .thread-row > .thread-row-main { pointer-events: auto; }
 .thread-row-main:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.thread-row-name { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .thread-row-title {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -189,15 +196,10 @@ button.thread-row-side:hover, .is-menu-open .thread-row-more { background: var(-
 .thread-row:not(.is-compact):is(:hover, :focus-within, .is-menu-open) .thread-row-more { display: flex; }
 .thread-row:not(.is-compact):is(:hover, :focus-within, .is-menu-open) .thread-row-time { display: none; }
 @media (hover: none) {
-  .thread-row:not(.is-compact) {
-    grid-template-columns: 14px minmax(0, 1fr) 22px minmax(0, max-content) calc(var(--thread-time) + 24px);
-    column-gap: 8px;
-    height: 40px;
-    contain-intrinsic-block-size: 40px;
-  }
-  .thread-row:not(.is-compact) .thread-row-role { max-width: 96px; }
+  .thread-row:not(.is-compact) { grid-template-columns: 14px minmax(0, 1fr) 22px 104px calc(var(--thread-time) + 18px); }
+  .thread-row.is-compact { height: 44px; }
   .thread-row-end { gap: var(--space-1); }
-  .thread-row:not(.is-compact) .thread-row-more { display: flex; width: 28px; height: 28px; }
+  .thread-row:not(.is-compact) .thread-row-more { display: flex; }
   .thread-row:not(.is-compact):is(:hover, :focus-within, .is-menu-open) .thread-row-time { display: inline; }
 }
 </style>

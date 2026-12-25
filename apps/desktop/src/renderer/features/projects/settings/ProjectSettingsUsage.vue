@@ -288,4 +288,9 @@ onMounted(load);
 .show-all { width: 100%; height: 38px; padding: 0 var(--space-4); border: 0; border-top: var(--p-hairline) solid var(--color-line); background: none; color: var(--color-text-muted); font: inherit; text-align: left; cursor: pointer; }
 .show-all:hover { color: var(--color-text); }
 .show-all:focus-visible { outline: none; box-shadow: inset var(--p-focus-ring); }
+@media (max-width: 640px) {
+  .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .legend { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .line { grid-template-columns: minmax(0, 1fr) 96px 54px 48px; column-gap: var(--space-2); padding: 0 var(--space-3); }
+}
 </style>

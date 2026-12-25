@@ -43,6 +43,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  sessionShellStore().mainView = 'chat';
+  useUiPlugins().activePluginPageKey.value = null;
   closeSidebar();
   Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
   vi.useRealTimers();
@@ -123,7 +125,7 @@ describe('searching sessions and projects', () => {
     typeInto(field, 'nothing like this');
     await settle();
     expect(hits()).toEqual([]);
-    expect(titled('No matching sessions or folders')).toBeTruthy();
+    expect(titled('No matching sessions or projects')).toBeTruthy();
     await typeKey('ArrowDown');
     await typeKey('Enter');
     expect(emitted).toEqual([]);
@@ -220,7 +222,7 @@ describe('searching sessions and projects', () => {
 
   it.each([
     ['the finished sessions are on screen', () => screen.getByRole('tab', { name: 'Done' }).click()],
-    ['the projects are folded away', () => screen.getByRole('button', { name: 'Collapse folders' }).click()],
+    ['the projects are folded away', () => screen.getByRole('button', { name: 'Collapse projects' }).click()],
   ])('shows a project it found while %s', async (_case, leave) => {
     const { sessions, workspaces } = scene();
     await openSidebar({ sessions, workspaces, tabs: true });
@@ -312,7 +314,7 @@ describe('stepping to the next session', () => {
     await settle();
     expect(order(['First', 'Second', 'Third'])).toEqual(['Second', 'Third']);
 
-    screen.getByRole('button', { name: 'Collapse folders' }).click();
+    screen.getByRole('button', { name: 'Collapse projects' }).click();
     await settle();
     sidebar().selectSibling(1);
     await settle();
@@ -330,7 +332,7 @@ describe('stepping to the next session', () => {
     });
     titled('api').click();
     await settle();
-    screen.getByRole('button', { name: 'Collapse folders' }).click();
+    screen.getByRole('button', { name: 'Collapse projects' }).click();
     await settle();
     expect(order(['web', 'First', 'Second'])).toEqual([]);
 
@@ -494,7 +496,7 @@ describe('the tabs for open sessions, finished sessions and projects', () => {
 
   it('marks the current project in the list of projects', async () => {
     await openSidebar(finished());
-    await showTab('Folders');
+    await showTab('Projects');
     const current = (): string[] => ['web', 'api'].filter((name) => titled(name).closest('.ws-dir')!.classList.contains('on'));
     useWorkspaceNavigation().openWorkspace(api.id);
     await settle();
@@ -546,10 +548,10 @@ describe('the tabs for open sessions, finished sessions and projects', () => {
     const { sidebar, emitted } = await openSidebar({ ...scene, active: scene.archived[0]!.id });
     await showTab('Done');
     sidebar().selectSibling(1);
-    await showTab('Folders');
+    await showTab('Projects');
     expect(order(['web', '/code/web', 'api', '/code/api'])).toEqual(['web', '/code/web', 'api', '/code/api']);
     emitted.push(['now in projects']);
-    screen.getByRole('button', { name: 'Collapse folders' }).click();
+    screen.getByRole('button', { name: 'Collapse projects' }).click();
     await settle();
     expect(order(['web', 'api'])).toEqual([]);
     sidebar().selectSibling(1);
@@ -565,7 +567,7 @@ describe('the tabs for open sessions, finished sessions and projects', () => {
   });
 
   it.each([
-    ['by project', 'Group by folder', ['Old login', 'Old guide', 'Old cache']],
+    ['by project', 'Group by project', ['Old login', 'Old guide', 'Old cache']],
     ['in one list', 'Flat list', ['Old login', 'Old cache', 'Old guide']],
   ])('steps through finished sessions in the order on screen when they are shown %s', async (_case, view, titles) => {
     const archived = [chat('Old login', web), chat('Old cache', api), chat('Old guide', web)].map((session) => ({ ...session, archived: true }));
@@ -603,7 +605,7 @@ describe('the tabs for open sessions, finished sessions and projects', () => {
   it('renames a project from the projects tab', async () => {
     const updateWorkspace = vi.fn<KimiWebApi['updateWorkspace']>(async (id, input) => ({ ...api, id, ...input }) as never);
     const { emitted } = await openSidebar({ ...finished(), api: { updateWorkspace } });
-    await showTab('Folders');
+    await showTab('Projects');
     async function field(): Promise<HTMLInputElement> {
       await choose(await rightClick(titled('/code/api')), 'Rename');
       await menuGone();
@@ -630,7 +632,7 @@ describe('the tabs for open sessions, finished sessions and projects', () => {
 
     buttonNear('gateway', 'Options').click();
     await settle();
-    await choose(screen.getByRole('menu'), 'Remove folder');
+    await choose(screen.getByRole('menu'), 'Remove project');
     expect(emitted).toEqual([['deleteWorkspace', api.id]]);
   });
 
@@ -648,9 +650,9 @@ describe('the tabs for open sessions, finished sessions and projects', () => {
     const { emitted } = await openSidebar({ workspaces: [], tabs: true });
     await showTab('Done');
     expect(titled('No completed sessions yet')).toBeTruthy();
-    await showTab('Folders');
-    expect(titled('No folder')).toBeTruthy();
-    screen.getByLabel('Add folder').click();
+    await showTab('Projects');
+    expect(titled('No project')).toBeTruthy();
+    screen.getByLabel('New Project').click();
     expect(emitted.map(([name]) => name)).toEqual(['addWorkspace']);
   });
 });
@@ -697,6 +699,58 @@ describe('the buttons around the list', () => {
     expect(sessionShellStore().mainView).toBe('extensions');
     button.click();
     await settle();
+  });
+
+  it('hands the list selection to the extensions page, session admin or a plugin page and takes it back on return', async () => {
+    const login = chat('Fix login', web);
+    await openSidebar({ workspaces: [web, api], sessions: [login], active: login.id });
+    const selectedTitles = () => [...document.querySelectorAll('.se.on')].map((row) => row.textContent?.trim());
+    const button = screen.getByRole('button', { name: 'Extensions' });
+
+    expect(selectedTitles()).toEqual([expect.stringContaining('Fix login')]);
+
+    button.click();
+    await settle();
+    expect(button.getAttribute('aria-current')).toBe('page');
+    expect(selectedTitles()).toEqual([]);
+
+    screen.getByRole('button', { name: /^Search/ }).click();
+    await settle();
+    expect(screen.getByRole('dialog').querySelectorAll('.sd-row.active')).toHaveLength(0);
+    screen.getByRole('button', { name: /^Search/ }).click();
+    await settle();
+
+    button.click();
+    await settle();
+    expect(selectedTitles()).toEqual([expect.stringContaining('Fix login')]);
+
+    sessionShellStore().mainView = 'sessionAdmin';
+    await settle();
+    expect(selectedTitles()).toEqual([]);
+
+    sessionShellStore().mainView = 'chat';
+    useUiPlugins().activePluginPageKey.value = 'acme:board';
+    await settle();
+    expect(selectedTitles()).toEqual([]);
+
+    useUiPlugins().activePluginPageKey.value = null;
+    await settle();
+    expect(selectedTitles()).toEqual([expect.stringContaining('Fix login')]);
+  });
+
+  it('drops the highlighted project header while the extensions page is showing', async () => {
+    await openSidebar({ workspaces: [web, api] });
+    const highlightedHeaders = () => [...document.querySelectorAll('.gh.on')].map((el) => el.textContent?.trim());
+
+    expect(highlightedHeaders()).toHaveLength(1);
+
+    screen.getByRole('button', { name: 'Extensions' }).click();
+    await settle();
+    expect(highlightedHeaders()).toEqual([]);
+
+    screen.getByRole('button', { name: 'Extensions' }).click();
+    await settle();
+    expect(highlightedHeaders()).toHaveLength(1);
   });
 });
 

@@ -301,6 +301,7 @@ export class AcpServer {
     await this.opening.get(params.sessionId);
     const acpSession = this.sessions.get(params.sessionId);
     this.sessions.delete(params.sessionId);
+    await acpSession?.prepareToEnd();
     try {
       await this.klient.session(params.sessionId).close();
     } finally {
@@ -311,10 +312,14 @@ export class AcpServer {
   async deleteSession(params: DeleteSessionRequest): Promise<DeleteSessionResponse> {
     const acpSession = this.sessions.get(params.sessionId);
     this.sessions.delete(params.sessionId);
+    await acpSession?.prepareToEnd();
     try {
       await this.klient.session(params.sessionId).delete();
     } catch (error) {
-      if (acpSession !== undefined) this.sessions.set(params.sessionId, acpSession);
+      if (acpSession !== undefined) {
+        acpSession.keepOpen();
+        this.sessions.set(params.sessionId, acpSession);
+      }
       if (isSessionNotFound(error)) {
         throw RequestError.invalidParams(
           { sessionId: params.sessionId },
@@ -578,8 +583,13 @@ export class AcpServer {
     if (await couldPickModel(this.klient)) return;
     const summaries = await this.klient.global.auth.summarize();
     if (!summaries.some((s) => s.loggedIn)) {
-      throw RequestError.authRequired();
+      throw RequestError.authRequired(undefined, await this.unreadableConfig());
     }
+  }
+
+  private async unreadableConfig(): Promise<string | undefined> {
+    const diagnostics = await this.klient.global.config.diagnostics();
+    return diagnostics.find(({ severity }) => severity === 'error')?.message;
   }
 }
 

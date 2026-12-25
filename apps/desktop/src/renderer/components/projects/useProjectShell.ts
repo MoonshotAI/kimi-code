@@ -2,6 +2,7 @@ import { computed, nextTick, ref, watch, type InjectionKey, type Ref } from 'vue
 import type { Translator } from '../../core/contracts';
 import type { AppProjectDetail, AppProjectModelFallback, AppSession } from '../../core/api';
 import { openProjectThread as revealThread, projectActions, useProject, useProjectPane, type usePanelTabs } from '../../client/composables';
+import { phoneStepBack } from '../../client/composables/phoneSteps';
 import { projectsStore, sessionsStore } from '../../client/stores';
 
 export const PROJECT_PANEL_BESIDE_MIN = 800;
@@ -28,6 +29,7 @@ export interface ProjectShellOptions {
   chat: () => ProjectChatHandle;
   details: () => ProjectDetailsHandle | null;
   selectSession: (sessionId: string) => void;
+  openOnPhone?: (sessionId: string, keepPanel: boolean) => Promise<void>;
   leaveSession: () => void;
   pickFolder: () => Promise<string | undefined>;
   notifyError: (title: string, error: unknown, retry?: () => void) => void;
@@ -89,6 +91,7 @@ export function useProjectShell(options: ProjectShellOptions) {
   }, { immediate: true });
 
   function showThreads(): void {
+    if (mobile.value) pane.closeThread();
     pane.showThreads();
     panel.openTab('project-threads');
   }
@@ -140,6 +143,17 @@ export function useProjectShell(options: ProjectShellOptions) {
   function closePanel(): void {
     pane.closeThread();
     panel.hidePanel();
+  }
+
+  function stepBackOnPhone(): void {
+    if (phoneStepBack()) return;
+    if (panel.activeTab.value?.type === 'project-threads' && pane.state.value.threadId !== undefined) pane.closeThread();
+    else panel.hidePanel();
+  }
+
+  function selectChat(chatId: string, keepPanel: boolean): void {
+    if (mobile.value && options.openOnPhone) void options.openOnPhone(chatId, keepPanel);
+    else options.selectSession(chatId);
   }
 
   function closeActiveView(): boolean {
@@ -194,28 +208,28 @@ export function useProjectShell(options: ProjectShellOptions) {
     return chatId;
   }
 
-  async function openProject(id: string): Promise<void> {
+  async function openProject(id: string, keepPanel = false): Promise<void> {
     const turn = ++opening;
     const from = sessionId.value;
     const current = (): boolean => turn === opening && sessionId.value === from;
     try {
       const chatId = await loadChat(id);
-      if (current()) options.selectSession(chatId);
+      if (current()) selectChat(chatId, keepPanel);
     } catch (error) {
-      if (current()) options.notifyError(t('sidebar.projectOpenFailed'), error, () => void openProject(id));
+      if (current()) options.notifyError(t('sidebar.projectOpenFailed'), error, () => void openProject(id, keepPanel));
     }
   }
 
   async function openProjectThread(id: string, threadId: string, view: 'thread' | 'changes' = 'thread'): Promise<void> {
     const show = (): void => (view === 'changes' ? showChanges(threadId) : openThread(threadId));
     if (projectId.value === id && sessionId.value !== undefined) {
-      options.selectSession(sessionId.value);
+      selectChat(sessionId.value, true);
       show();
       return;
     }
     const chatId = chatIdOf(id);
     if (chatId !== undefined) revealThread(chatId, threadId);
-    await openProject(id);
+    await openProject(id, true);
     if (view !== 'changes') return;
     await nextTick();
     if (projectId.value === id) show();
@@ -316,6 +330,7 @@ export function useProjectShell(options: ProjectShellOptions) {
     openThread,
     expandThread,
     closePanel,
+    stepBackOnPhone,
     closeActiveView,
     openProject,
     openProjectThread,

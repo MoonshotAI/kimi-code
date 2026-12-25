@@ -140,6 +140,19 @@ describe('rejecting with a comment', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(button(msg('approval.reject')).disabled).toBe(false);
   });
+
+  it('goes back to the choices with its Cancel button without answering', async () => {
+    await start(command);
+    write('never mind');
+    button(msg('approval.feedbackCancel')).click();
+    await vi.runAllTimersAsync();
+    expect(decide).not.toHaveBeenCalled();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(button(msg('approval.reject')).disabled).toBe(false);
+    key('4');
+    await vi.runAllTimersAsync();
+    expect(comment().value).toBe('');
+  });
 });
 
 describe('reviewing a plan', () => {
@@ -168,6 +181,28 @@ describe('reviewing a plan', () => {
     show(plan);
     button('/workspace/plan.md').click();
     expect(openFile).toHaveBeenCalledExactlyOnceWith({ path: '/workspace/plan.md', content: 'Move the port to 9090' });
+  });
+});
+
+describe('the buttons of a plan', () => {
+  it.each([
+    { label: msg('approval.approvePlan'), sends: { decision: 'approved' } },
+    { label: msg('approval.rejectAndExit'), sends: { decision: 'rejected', selectedLabel: 'Reject and Exit' } },
+  ])('with $label sends $sends', ({ label, sends }) => {
+    show(plan);
+    button(label).click();
+    expect(decide.mock.calls).toEqual([[sends]]);
+  });
+
+  it('gives a long plan more room and takes it back', async () => {
+    show(plan);
+    button(msg('approval.expandPlan')).click();
+    await settle();
+    expect(document.querySelector('.expanded')).not.toBeNull();
+    button(msg('approval.collapsePlan')).click();
+    await settle();
+    expect(document.querySelector('.expanded')).toBeNull();
+    expect(decide).not.toHaveBeenCalled();
   });
 });
 

@@ -36,7 +36,8 @@ export interface IProjectService {
   list(): Promise<readonly Project[]>;
   get(id: string): Promise<Project | undefined>;
   create(input: ProjectCreate): Promise<Project>;
-  resolveImplicit(dir: string, clientKind?: ClientKind): Promise<Project>;
+  /** `projectChat`: a folder that is new here is only registered for the chat of a Tower Project. */
+  resolveImplicit(dir: string, clientKind?: ClientKind, projectChat?: boolean): Promise<Project>;
   peekImplicit(dir: string): Promise<ImplicitDecision>;
   reviveImplicit(id: string, workDir: string): Promise<Project>;
   projectDirAt(project: Pick<Project, 'root'>, dir: string): Promise<string | undefined>;
@@ -45,6 +46,8 @@ export interface IProjectService {
   update(id: string, patch: ProjectUpdate): Promise<Project | undefined>;
   setPrimary(id: string, path: string): Promise<Project | undefined>;
   addVisibleClients(id: string, clientKinds: readonly VisibilityClientKind[] | undefined): Promise<Project | undefined>;
+  /** Stores that these implicit folders only hold project chats. */
+  markProjectChatFolders(ids: readonly string[]): Promise<void>;
   readProjectConfigDirs(root: string): Promise<readonly string[]>;
   delete(id: string): Promise<void>;
 }

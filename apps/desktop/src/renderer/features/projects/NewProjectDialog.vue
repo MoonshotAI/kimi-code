@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectDetail } from '../../core/api';
 import { basename, nativePath, workspaceRootKey } from '../../core/lib';
+import { useIsMobile } from '../../client/composables';
 import { projectsStore, workspacesStore } from '../../client/stores';
 import { Button, Dialog, Field, Icon, Input, isImeKeyEvent } from '../../ui';
 import ProjectFolderMenu from './ProjectFolderMenu.vue';
@@ -18,6 +19,7 @@ const props = defineProps<{
 const emit = defineEmits<{ created: [project: AppProjectDetail]; close: [] }>();
 
 const { t, locale } = useI18n();
+const isMobile = useIsMobile();
 const name = ref('');
 const folder = ref('');
 const picking = ref(false);
@@ -49,6 +51,7 @@ async function choose(path: string): Promise<void> {
   folder.value = path;
   if (name.value.trim() !== '') return;
   name.value = basename(nativePath(path));
+  if (isMobile.value) return;
   await nextTick();
   const input = form.value?.querySelector<HTMLInputElement>('.np-name input, input.np-name');
   input?.focus();
@@ -108,7 +111,7 @@ function onEnter(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <Dialog :open="open" :title="t('projectDetails.newProject.title')" initial-focus=".np-name" @close="emit('close')">
+  <Dialog :open="open" :title="t('projectDetails.newProject.title')" :initial-focus="isMobile ? '.np-folder' : '.np-name'" @close="emit('close')">
     <div ref="form" class="np-form">
       <p class="np-hint">{{ t('projectDetails.newProject.hint') }}</p>
       <Field :label="t('projectDetails.newProject.name')">

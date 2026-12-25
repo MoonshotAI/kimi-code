@@ -202,8 +202,8 @@ export function projectSummaryOf(detail: AppProjectDetail): AppProjectSummary {
 
 export function recentFinishesOf(threads: readonly AppProjectThread[]): AppProjectSummary['recentFinishes'] {
   return threads
-    .flatMap(({ id, lastTurn }) =>
-      lastTurn === undefined || lastTurn.outcome === 'stopped' || lastTurn.outcome === 'blocked'
+    .flatMap(({ id, status, lastTurn }) =>
+      status === 'done' || lastTurn === undefined || lastTurn.outcome === 'stopped' || lastTurn.outcome === 'blocked'
         ? []
         : [{ threadId: id, at: lastTurn.at }],
     )

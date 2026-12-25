@@ -10,6 +10,7 @@ import { invalidateThemedContent, setEditorSlot } from '#/tui/tui-state';
 import {
   asLines,
   copyRows,
+  dragRows,
   expectElementsSameAsLines,
   key,
   showOnDomHost,
@@ -148,13 +149,14 @@ describe('HelpPanelComponent on the new host', () => {
     expect(shown).toEqual(['     Ctrl-G                Edit in e...', '     Ctrl-G                Edit in ext…']);
   });
 
-  it('copies the shortcuts and the commands without the indentation or the padding', async () => {
+  it('copies the shortcuts and the commands without the title row of keys, the indentation or the padding', async () => {
     const screen = await showOnDomHost(panel(), { width: 90 });
     try {
-      expect(await copyRows(screen, copies, 'help', 'Ctrl-O')).toBe(
+      for (const start of ['help ·', 'Esc / Enter']) {
+        expect(await dragRows(screen, copies, start, 'Ctrl-O'), start).toEqual({ copied: undefined, highlighted: [] });
+      }
+      expect(await copyRows(screen, copies, 'Sure, Kimi', 'Ctrl-O')).toBe(
         [
-          'help · Esc / Enter / q to cancel · ↑↓ scroll',
-          '',
           'Sure, Kimi is ready to help! Just send a message to get started.',
           '',
           'Keyboard shortcuts',
@@ -164,6 +166,19 @@ describe('HelpPanelComponent on the new host', () => {
           'Ctrl-O\tToggle tool output / compaction summary expansion',
         ].join('\n'),
       );
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
+  it('selects nothing from a drag that starts on how far it is scrolled, and copies the rows above without it', async () => {
+    const screen = await showOnDomHost(panel(8), { width: 90 });
+    try {
+      expect(await dragRows(screen, copies, 'showing 1-8 of 26', 'showing 1-8 of 26')).toEqual({ copied: undefined, highlighted: [] });
+      const across = await dragRows(screen, copies, 'Sure, Kimi', 'showing 1-8 of 26');
+      expect(across.copied?.startsWith('Sure, Kimi is ready to help!')).toBe(true);
+      expect(across.copied).not.toContain('showing');
+      expect(across.highlighted.join('\n')).not.toContain('showing');
     } finally {
       screen.state.ui.stop();
     }

@@ -246,8 +246,8 @@ it('marks a project in the sidebar whose sub-sessions were interrupted until you
   };
   expect(mark(0, [])).toBeNull();
   expect(words(mark(0, ['review-a', 'review-b']))).toBe('');
-  expect(mark(0, ['review-a', 'review-b'])!.getAttribute('aria-label')).toBe('2 finished, not opened yet');
-  expect(mark(1, ['review-a'])!.getAttribute('aria-label')).toBe('1 sub-session is waiting on you\n1 finished, not opened yet');
+  expect(mark(0, ['review-a', 'review-b'])!.getAttribute('aria-label')).toBe('2 unread sub-sessions');
+  expect(mark(1, ['review-a'])!.getAttribute('aria-label')).toBe('1 sub-session is waiting on you\n1 unread sub-session');
   projectNewsStore().markSeen('review-a', at);
   expect(mark(0, ['review-a'])).toBeNull();
 });

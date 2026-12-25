@@ -55,7 +55,7 @@ import {
   type UiPluginHostViewKind,
 } from './client/plugins';
 import { getKimiWebApi } from './api';
-import { useAccount, useConfirmDialog, useExtensionsNavigation, useProjectsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useActiveSkills, useQueuedPrompts, usePromptPipeline, useSendDrafts, useSendGates, registerSendFlowHost, useSideChat, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission } from './client/composables';
+import { useAccount, useConfirmDialog, useExtensionsNavigation, useProjectsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useActiveSkills, useQueuedPrompts, usePromptPipeline, useSendDrafts, useSendGates, registerSendFlowHost, useSideChat, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission, phoneArrivedFromList, phoneLeaveToList, phoneStepsSettled, projectActions, usePhoneSteps } from './client/composables';
 import { runComposerMenuEdit } from './editor/runtime';
 import { startMentionTooltip } from './editor/transcript';
 import { sweepPendingQuotes, captureQuoteSource, PANEL_QUOTE_CONTAINER, type SelectionActionPayload } from './client/lib';
@@ -76,7 +76,7 @@ import { useIsMobile } from './client/composables';
 import { createAppViewportVarsWriter } from './client/lib';
 import type { FilePreviewRequest, SwarmMember } from './core/client';
 import ServerAuthDialog from './components/ServerAuthDialog.vue';
-import { getCredential, initServerAuth, onAuthRequired, pathRelativeTo } from './core/lib';
+import { getCredential, initServerAuth, mainViewFromLocation, onAuthRequired, pathRelativeTo, stripRcDevicePrefix } from './core/lib';
 import { clearEmbeddedServerCredential } from './lib/embeddedServerAuth';
 import type { AppConfig } from './api/types';
 import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from './core/lib';
@@ -260,6 +260,7 @@ const {
   pinnedSessions,
   pinnedEntries,
   activeSessionTitle,
+  activeSessionPinnable,
   sessions: allSessions,
 } = useSessionViews();
 const { togglePinSession, togglePinWorkspace } = usePinnedOrdering();
@@ -540,7 +541,7 @@ const resolvedPluginTheme = computed<'light' | 'dark'>(() =>
         : 'light',
 );
 const { openExtensions } = useExtensionsNavigation();
-const { clearChatBehindProjects } = useProjectsNavigation();
+const { clearChatBehindProjects, leaveProjectChat } = useProjectsNavigation();
 
 const { openInService, openWorkspaceInDefaultApp } = createWorkspaceOpenIn({
   isLocalWorkspace: () => isLocalWorkspace.value,
@@ -626,10 +627,12 @@ const panel = usePanelTabs({
 
 const { revealApprovalTab } = useBrowserApprovals(panel);
 
+const terminalVisible = computed(() => terminalOpen.value && panel.panelAllowed.value);
+
 useTerminalActivity(terminalStore, {
   intervalMs: isWindowsDesktop ? 10_000 : 1500,
   visibleIds: () => [
-    ...(terminalStore.open.value ? terminalStore.tabs.value.map(tab => tab.id) : []),
+    ...(terminalVisible.value ? terminalStore.tabs.value.map(tab => tab.id) : []),
     ...(panel.panelVisible.value ? panel.panelTabs.value.flatMap(tab => {
       if (tab.type !== 'term') return [];
       const id = (tab.payload as TermTabPayload | undefined)?.ptyId;
@@ -783,7 +786,11 @@ const projectShell = useProjectShell({
   }),
   details: () => panelTabsRef.value?.projectDetails() ?? null,
   selectSession: (sessionId) => handleSelectSession({ sessionId, source: 'sidebar' }),
-  leaveSession: () => { if (!clearChatBehindProjects()) handleCreateSession(); },
+  openOnPhone: openProjectChatOnPhone,
+  leaveSession: () => {
+    if (isMobile.value) void leaveProjectOnPhone();
+    else if (!clearChatBehindProjects()) handleCreateSession();
+  },
   pickFolder: pickProjectFolder,
   notifyWarning: (title) => pushWarning({ severity: 'warning', title }),
   modelName: (id) => modelDisplayName(id, models.value) ?? id,
@@ -811,6 +818,7 @@ const projectPanel = computed(() => activeProjectId.value === undefined ? undefi
   changes: projectShell.changes.value,
   previewFile: previewProjectFile,
   openBrowserTab: openBrowserPage,
+  ...(isMobile.value ? { stepBack: projectShell.stepBackOnPhone, pickFolder: pickProjectFolder } : {}),
   requestRolePrompt: projectShell.requestRolePrompt,
   openSettings: (section?: string) => projectShell.openSettings(activeProjectId.value!, section as ProjectSettingsTab | undefined),
   quoteToThread: (threadId: string, payload: SelectionActionPayload, source: string) => {
@@ -824,8 +832,58 @@ function openBrowserPage(browserId: string): void {
   if (page !== undefined) panel.activateTab(page.id);
 }
 
+if (isMobile.value) {
+  watch(mainView, (view) => { if (view === 'projects') mainView.value = 'chat'; }, { immediate: true, flush: 'sync' });
+  runWhenInitialized(initialized, () => {
+    void projectActions().loadProjects({ background: true }).catch(() => undefined);
+  });
+}
+
+usePhoneSteps({
+  active: isMobile,
+  sessionId: activeSessionId,
+  place: computed(() => {
+    if (activeProjectId.value === undefined) return undefined;
+    const tab = panel.panelVisible.value ? panel.activeTab.value : null;
+    if (tab === null) return {};
+    const { threadId, detailsPath } = projectShell.pane.state.value;
+    return {
+      tab: tab.id,
+      ...(tab.type === 'project-threads' && threadId !== undefined ? { threadId } : {}),
+      ...(tab.type === 'project-details' && detailsPath !== undefined ? { details: detailsPath } : {}),
+    };
+  }),
+  restore: ({ tab, threadId, details }) => {
+    if (tab === undefined || !panel.panelTabs.value.some((item) => item.id === tab)) {
+      projectShell.closePanel();
+      return;
+    }
+    const pane = projectShell.pane.state.value;
+    if (tab === 'project-threads') pane.threadId = threadId;
+    if (tab === 'project-details') pane.detailsPath = details as typeof pane.detailsPath;
+    panel.activateTab(tab);
+  },
+});
+
+async function openProjectChatOnPhone(sessionId: string, keepPanel: boolean): Promise<void> {
+  await phoneStepsSettled();
+  const fromList = mainViewFromLocation({ pathname: stripRcDevicePrefix(window.location.pathname) }) === 'projects';
+  handleSelectSession({ sessionId, source: 'sidebar' });
+  await nextTick();
+  if (activeSessionId.value !== sessionId) return;
+  if (!keepPanel) projectShell.closePanel();
+  mobileAppShellRef.value?.openTowerChat(sessionId);
+  if (fromList) phoneArrivedFromList();
+}
+
+async function leaveProjectOnPhone(): Promise<void> {
+  await phoneLeaveToList();
+  leaveProjectChat();
+  mobileAppShellRef.value?.showTower();
+}
+
 async function pickProjectFolder(): Promise<string | undefined> {
-  return (await pickMoreWorkspaceDirs())[0];
+  return (await pickMoreWorkspaceDirs(t('workspace.pickTitle')))[0];
 }
 
 const sessionInfoAvailableTabs = computed(() => panelLauncherItems({
@@ -1224,7 +1282,7 @@ const layoutMotion = useLayoutMotion({
   panelExpanded: panel.panelExpanded,
   panelMotion: panel.panelMotion,
   terminalContext: terminalStore.currentKey,
-  terminalOpen,
+  terminalOpen: terminalVisible,
   sidebarElement: () => sidebarRef.value?.$el as Element | undefined,
   panelElement: () => panelTabsRef.value?.rootEl,
   terminalElement: () => terminalPanelEl.value,
@@ -1774,6 +1832,7 @@ function openPr(url: string): void {
       :user-avatar="managedUserInfo?.avatar ?? ''"
       :add-project-error="mobileAddWorkspaceError"
       :allow-fork-and-side-chat="!Boolean(activeProjectId)"
+      :allow-pin="activeSessionPinnable"
       :add-workspaces="handleMobileAddWorkspaces"
       :browse-fs="(path, signal) => browseFs(path, signal)"
       :search-fs="(root, query, signal) => searchFs(root, query, signal)"
@@ -1798,7 +1857,23 @@ function openPr(url: string): void {
       @toggle-unread="toggleSessionUnread"
       @fork="!activeProjectId && void forkSession()"
       @open-side-chat="toggleBtwPanel"
-    />
+      @new-tower-project="projectShell.newProjectOpen.value = true"
+    >
+      <template #tower="{ active }">
+        <TowerProjectsView
+          embedded
+          :active="active"
+          @open="void projectShell.openProject($event)"
+          @new="projectShell.newProjectOpen.value = true"
+          @settings="projectShell.openSettings($event)"
+          @rename="(id, name) => void projectShell.renameProject(id, name)"
+          @archive="void projectShell.archiveProject($event)"
+          @restore="void projectShell.restoreProject($event)"
+          @locate="void projectShell.locateProject($event)"
+          @delete="projectShell.deletingId.value = $event"
+        />
+      </template>
+    </MobileAppShell>
 
     <ConversationPane
       ref="conversationPaneRef"
@@ -1864,6 +1939,7 @@ function openPr(url: string): void {
     />
 
     <TowerProjectsView
+      v-if="!isMobile"
       v-show="mainView === 'projects' && activePluginPageKey === null"
       :active="mainView === 'projects'"
       @open="void projectShell.openProject($event)"
@@ -1973,14 +2049,14 @@ function openPr(url: string): void {
       v-show="activePluginPageKey === null"
       ref="terminalPanelEl"
       class="terminal-panel"
-      :class="{ open: terminalOpen, moving: layoutMotion.terminalMoving.value && !terminalDragging }"
+      :class="{ open: terminalVisible, moving: layoutMotion.terminalMoving.value && !terminalDragging }"
       role="region"
       :aria-label="t('terminal.panelAria')"
-      :aria-hidden="!terminalOpen"
-      :inert="!terminalOpen"
+      :aria-hidden="!terminalVisible"
+      :inert="!terminalVisible"
     >
       <TerminalResizeHandle
-        v-if="terminalOpen"
+        v-if="terminalVisible"
         :storage-key="TERMINAL_HEIGHT_KEY"
         :default-height="TERMINAL_DEFAULT_HEIGHT"
         :min="TERMINAL_MIN"
@@ -1998,7 +2074,7 @@ function openPr(url: string): void {
       />
     </section>
 
-    <TerminalDropZone v-if="terminalStore.available && !isMobile" />
+    <TerminalDropZone v-if="terminalStore.available && !isMobile && panel.panelAllowed.value" />
 
     <ModelSwitchConfirmDialog
       v-if="modelSwitchConfirmPending !== null"
@@ -2089,6 +2165,7 @@ function openPr(url: string): void {
       :get-fs-home="() => getFsHome(folderPickerRequest?.hostId)"
       :default-path="folderPickerRequest.defaultPath"
       :host-id="folderPickerRequest.hostId"
+      :title="folderPickerRequest.title"
       :mkdir-fs="(path) => mkdirFs(path, folderPickerRequest?.hostId)"
       @add="completeWorkspaceFolderPicker([$event])"
       @add-many="completeWorkspaceFolderPicker"

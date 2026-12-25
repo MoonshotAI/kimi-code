@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton, Spinner, Tooltip } from '../../ui';
+import { Button, Icon, RefreshIconButton } from '../../ui';
 import type { AppSkillEntry } from '../../core/api';
 import { doesPluginHavePendingApproval, isMacosDesktop } from '../../core/lib';
 import {
@@ -697,18 +697,14 @@ function onPluginInstalledInView(row: PluginViewModel): void {
                 {{ t('plugins.installed') }}
               </button>
             </div>
-            <Tooltip :text="t('plugins.refresh')">
-              <IconButton
-                class="ext-header__refresh"
-                size="sm"
-                :label="t('plugins.refresh')"
-                :disabled="headerRefreshing"
-                @click="onHeaderRefresh"
-              >
-                <Spinner v-if="headerRefreshing" size="sm" />
-                <Icon v-else name="refresh" />
-              </IconButton>
-            </Tooltip>
+            <RefreshIconButton
+              class="ext-header__refresh"
+              size="sm"
+              :label="t('plugins.refresh')"
+              :tooltip="t('plugins.refresh')"
+              :loading="headerRefreshing"
+              @click="onHeaderRefresh"
+            />
           </div>
 
           <div
@@ -1173,11 +1169,6 @@ function onPluginInstalledInView(row: PluginViewModel): void {
   gap: 12px;
   height: 26px;
   margin-bottom: 8px;
-}
-
-.ext-header .ext-header__refresh :deep(svg) {
-  width: 18px;
-  height: 18px;
 }
 
 .ext-page-tabs {

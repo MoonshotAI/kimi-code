@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, reactive } from 'vue';
+import { createApp, defineComponent, h, nextTick, reactive } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AppProjectSummary } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
 import { clientPinia, projectsStore, sidebarOrderStore } from '../../../src/renderer/client/stores';
 import { createFakeKimiWebApi, projectDetailFixture, projectSummaryOf } from '../../../src/renderer/client/testing';
 import { createKimiI18n } from '../../../src/renderer/i18n';
+import { IconResolverKey } from '../../../src/renderer/ui';
 import TowerProjectsView from '../../../src/renderer/features/projects/TowerProjectsView.vue';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
@@ -43,18 +44,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mount(projects: AppProjectSummary[] | null, locale: 'en' | 'zh' = 'en') {
+function mount(projects: AppProjectSummary[] | null, locale: 'en' | 'zh' = 'en', embedded = false, withIcons = false) {
   if (projects !== null) projectsStore().$patch({ projects });
   const on = {
     onOpen: vi.fn(), onNew: vi.fn(), onSettings: vi.fn(), onRename: vi.fn(),
     onArchive: vi.fn(), onRestore: vi.fn(), onLocate: vi.fn(), onDelete: vi.fn(),
   };
-  const props = reactive({ active: true });
+  const props = reactive({ active: true, embedded });
   const host = document.createElement('div');
   document.body.append(host);
   const app = createApp({ render: () => h(TowerProjectsView, { ...props, ...on }) });
   app.use(createKimiI18n({ locale }));
   app.use(clientPinia);
+  if (withIcons) app.provide(IconResolverKey, () => defineComponent({ setup: () => () => h('svg') }));
   app.mount(host);
   cleanups.push(() => app.unmount());
   const cards = () => [...host.querySelectorAll<HTMLElement>('[data-project-card]')];
@@ -91,14 +93,14 @@ it('shows every project with its folder, goal, threads and last activity, the mo
   expect(host.querySelector('.archived-link')?.textContent).toBe('Archived1');
 });
 
-it('says how many threads finished since you last looked, unless one waits for you', () => {
+it('says how many sub-sessions are unread, unless one waits for you', () => {
   const later = new Date(Date.now() + MINUTE).toISOString();
   const finishes = [{ threadId: 'a', at: later }, { threadId: 'a', at: later }, { threadId: 'b', at: later }, { threadId: 'c', at: ago(9_999) }];
   const { card } = mount([
     project('p', 'P', { recentFinishes: finishes }),
     project('q', 'Q', { recentFinishes: finishes, threadCounts: { ...COUNTS, waitingOnYou: 1 } }),
   ]);
-  expect(card('p').querySelector('.news')?.textContent).toBe('2 finished');
+  expect(card('p').querySelector('.news')?.textContent).toBe('2 unread');
   expect(card('q').querySelector('.news')?.textContent).toBe('1 waiting on you');
 });
 
@@ -119,8 +121,8 @@ it('offers search and sorting from the fourth project on', () => {
   expect(few.host.querySelector('.tools')).toBeNull();
   cleanups.pop()!();
   const { host } = mount(four());
-  expect(host.querySelector<HTMLInputElement>('.find input')?.placeholder).toBe('Search 4 projects');
-  expect(host.querySelector('.sort')?.textContent?.trim()).toBe('Last activity');
+  expect(host.querySelector<HTMLInputElement>('.find input')?.placeholder).toBe('Search 4 Tower Projects');
+  expect(host.querySelector('.sort')?.textContent?.trim()).toBe('Recent activity');
 });
 
 it('finds projects by name, folder and goal, points to matches in the archive, and clears with Escape', async () => {
@@ -135,14 +137,14 @@ it('finds projects by name, folder and goal, points to matches in the archive, a
   await search('/work');
   expect(ids()).toEqual([]);
   await search('winter');
-  expect(host.querySelector('.nothing-found')?.textContent).toContain('No projects match “winter”.');
+  expect(host.querySelector('.nothing-found')?.textContent).toContain('No Tower Projects match “winter”.');
   host.querySelector<HTMLButtonElement>('.archived-link')!.click();
   await nextTick();
   expect(ids()).toEqual(['winter']);
   host.querySelector('.find input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   await nextTick();
   expect(host.querySelector<HTMLInputElement>('.find input') ?? { value: '' }).toMatchObject({ value: '' });
-  expect(host.querySelector('h2')?.textContent).toBe('Archived projects');
+  expect(host.querySelector('h2')?.textContent).toBe('Archived Tower Projects');
 });
 
 it('sorts the way you choose and remembers it', async () => {
@@ -238,7 +240,7 @@ it('loads the projects itself when nothing has yet, and can try again', async ()
   initClientApi(createFakeKimiWebApi({ listProjects }));
   cleanups.push(() => resetClientApi());
   const { host, ids } = mount(null);
-  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('Couldn’t load your projects.'));
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('Couldn’t load your Tower Projects.'));
   expect(host.querySelector('.first')).toBeNull();
   host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click();
   await vi.waitFor(() => expect(ids()).toEqual(['p']));
@@ -258,6 +260,18 @@ it('draws nothing while it is not on screen and comes back with the search as it
 it('shows 200 projects with one shared menu', () => {
   const { host, ids } = mount(Array.from({ length: 200 }, (_, n) => project(`p${n}`, `Project ${n}`)));
   expect(ids()).toHaveLength(200);
-  expect(host.querySelector<HTMLInputElement>('.find input')?.placeholder).toBe('Search 200 projects');
+  expect(host.querySelector<HTMLInputElement>('.find input')?.placeholder).toBe('Search 200 Tower Projects');
   expect(document.querySelectorAll('.ui-menu')).toHaveLength(0);
+});
+
+
+it('keeps the sort button labelled and offers a compact icon when embedded in a narrow column', async () => {
+  const { host } = mount(four(), 'en', true, true);
+  const sort = host.querySelector<HTMLButtonElement>('.is-embedded .tools .sort')!;
+  expect(sort.getAttribute('aria-label')).toBe('Sort Tower Projects: Recent activity');
+  expect(sort.querySelector('.sort-label')?.textContent).toBe('Recent activity');
+  expect(sort.querySelector('.sort-icon')).not.toBeNull();
+  sort.click();
+  await nextTick();
+  expect(sort.getAttribute('aria-expanded')).toBe('true');
 });

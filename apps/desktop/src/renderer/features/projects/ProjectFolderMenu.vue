@@ -73,7 +73,7 @@ defineExpose({ toggle, close, open });
         :workspaces="workspaces"
         :selected-id="selectedId"
         :label="label"
-        :add-label="canAdd ? t('conversation.addWorkspace') : undefined"
+        :add-label="canAdd ? t('projectSettings.folders.add') : undefined"
         @pick="pick"
         @add="add"
         @close="closeAndFocus"

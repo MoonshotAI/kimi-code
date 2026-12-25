@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useConfirmDialog } from '../../client/composables';
+import { useBackStep, useConfirmDialog } from '../../client/composables';
 import { projectsStore } from '../../client/stores';
 import { Button, Dialog, Field, Input, Spinner, Textarea } from '../../ui';
 import ConflictChoice from './ConflictChoice.vue';
@@ -149,6 +149,7 @@ function cancel(): void {
 }
 
 const leave = useDiscardQuestion(() => changed.value, cancel);
+useBackStep(() => true, leave);
 
 async function remove(): Promise<void> {
   const { file } = props;

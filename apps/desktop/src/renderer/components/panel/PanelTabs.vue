@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton } from '../../ui';
+import { Button, Icon, IconButton, RefreshIconButton } from '../../ui';
 import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, usePlugins, useWorkspaceViews, useConversationStatus, useSideChat, useMainTranscript, useActiveSession } from '../../client/composables';
 import {
   isPluginPanelKeptAlive,
@@ -12,11 +12,11 @@ import {
   useUiPlugins,
   type UiPluginPanelEntry,
 } from '../../client/plugins';
-import { filesStore } from '../../client/stores';
+import { filesStore, projectsStore } from '../../client/stores';
 import type { useFilePreview, usePanelTabs } from '../../client/composables';
 import type { FilePreviewRequest } from '../../core/client';
 import { hasDesktopBridge } from '../../core/lib';
-import { ResizeHandle, useFileStaleness } from '../../features';
+import { ResizeHandle, ThreadsDot, useFileStaleness } from '../../features';
 import { useTerminalArea } from '../../composables/terminalStartup';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 import { usePanelBrowserTabs } from '../../composables/usePanelBrowserTabs';
@@ -609,7 +609,7 @@ watch(
   <aside
     ref="rootEl"
     class="global-preview"
-    :class="{ open: panel.panelVisible.value, mobile: isMobile, expanded: panel.panelExpanded.value || covering, covering, moving: layoutMoving && !panel.panelDragging.value }"
+    :class="{ open: panel.panelVisible.value, mobile: isMobile, 'is-project': project !== undefined, expanded: panel.panelExpanded.value || covering, covering, moving: layoutMoving && !panel.panelDragging.value }"
     role="complementary"
     :aria-label="t('layout.detailPanelAria')"
     :aria-hidden="!panel.panelVisible.value"
@@ -654,20 +654,21 @@ watch(
         @add-plugin="onOpenPluginPanel"
         @browser-tab-action="onBrowserTabAction"
         @toggle-expanded="panel.toggleExpanded()"
-        @hide="panel.hidePanel()"
+        @hide="project?.stepBack ? project.stepBack() : panel.hidePanel()"
       >
+        <template #fixed-tab-end="{ tab }">
+          <ThreadsDot v-if="tab.type === 'project-threads'" :threads="projectsStore().threadsFor(activeSessionId)" />
+        </template>
         <template #tail-leading>
-          <IconButton
+          <RefreshIconButton
             v-if="activePluginEntry && activePluginIsLocalPath && !activePluginEntry.needsPermissionApproval"
             size="sm"
             :label="t('settings.plugins.reloadPlugin')"
             :tooltip="t('settings.plugins.reloadPlugin')"
-            :disabled="activePluginReloadBusy"
+            :loading="activePluginReloadBusy"
             data-testid="plugin-panel-reload-btn"
             @click="onReloadActivePluginPanel"
-          >
-            <Icon name="refresh" />
-          </IconButton>
+          />
         </template>
       </PanelTabBar>
       <div ref="terminalArea" class="pt-body">
@@ -860,6 +861,12 @@ watch(
   box-sizing: border-box;
   padding-top: var(--safe-top, 0px);
   background: var(--color-bg);
+}
+.global-preview.mobile.is-project {
+  top: var(--app-top, 0px);
+  bottom: auto;
+  height: 100dvh;
+  height: var(--app-height, 100dvh);
 }
 .global-preview.mobile:not(.open) {
   display: none;

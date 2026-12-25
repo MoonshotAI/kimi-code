@@ -16,7 +16,7 @@ import type { ComposerDocumentSnapshot } from '../../editor/model';
 import type { PromptAttachment } from '../../client/client';
 import type { AttachmentEntry } from '../../editor/features/attachment';
 import { buildPromptContent, restoreSendDraftAtOrigin, type SelectionActionPayload } from '../../client/lib';
-import { projectRequestThread, useApprovalActions, useEscInterrupt, usePanelScroll, useWarningActions } from '../../client/composables';
+import { projectRequestThread, useApprovalActions, useEscInterrupt, useIsMobile, usePanelScroll, useWarningActions } from '../../client/composables';
 import { agentStatesStore, approvalsStore, projectsStore } from '../../client/stores';
 import { Icon, IconButton } from '../../ui';
 import ActivityLine from '../chat/ActivityLine.vue';
@@ -34,7 +34,9 @@ import { THREAD_SLASH_COMMANDS } from '../../core/lib';
 import { PROJECT_PERMISSION_MODES, projectThreadMentions } from './projectComposer';
 import ModelSwitchLine from './ModelSwitchLine.vue';
 import ThreadNotice from './ThreadNotice.vue';
+import ThreadsDot from './ThreadsDot.vue';
 import ThreadTitle from './ThreadTitle.vue';
+import './phone.css';
 import { provideLimitContinues } from './limitContinues';
 import { hasThreadQuotes, takeThreadQuotes } from './threadQuotes';
 import { switchesByTurn } from './modelSwitches';
@@ -86,7 +88,9 @@ const wait = computed(() =>
   (props.thread.status === 'queued' ? retryableWait(t, locale.value, props.thread.waitReason, limitContinues.value) : undefined));
 const queuedIcon = computed(() => waitReasonIcon(props.thread));
 const draftScope = computed(() => `project-thread:${props.sessionId}:${threadId.value}`);
+const isMobile = useIsMobile();
 const threads = computed(() => store.threadsFor(props.sessionId));
+const otherThreads = computed(() => threads.value.filter((thread) => thread.id !== props.thread.id));
 const roles = computed(() => props.roles ?? []);
 const agentState = computed(() => agentStatesStore().stateOf(props.sessionId, threadId.value));
 const agentUsage = computed(() => agentStatesStore().usageOf(props.sessionId, threadId.value));
@@ -379,7 +383,11 @@ defineExpose({ focusComposer });
         </button>
         <span class="thread-view-rule" />
       </template>
-      <IconButton v-else size="sm" :label="t('projects.thread.back')" :tooltip="t('projects.thread.back')" @click="emit('back')"><Icon name="arrow-left" /></IconButton>
+      <span v-else class="thread-view-back">
+        <IconButton v-if="isMobile" size="md" :label="t('mobile.back')" @click="emit('back')"><Icon name="chevron-left" size="lg" /></IconButton>
+        <IconButton v-else size="sm" :label="t('projects.thread.back')" :tooltip="t('projects.thread.back')" @click="emit('back')"><Icon name="arrow-left" /></IconButton>
+        <ThreadsDot corner :threads="otherThreads" />
+      </span>
       <ThreadTitle :thread="thread" :threads="threads" :roles="roles" @switch="emit('switch', $event)" @rename="actions.rename(thread.id, $event)" @act="(action, target) => actions.act(action, target)" />
       <span class="thread-view-space" />
       <span class="thread-view-place" :class="{ 'is-warning': place.tone === 'warning' }" :title="[place.text, place.detail].filter(Boolean).join('\n')">
@@ -419,7 +427,7 @@ defineExpose({ focusComposer });
             <ModelSwitchLine v-for="item in switches.get(turn.id)" :key="`${item.at}:${item.to}`" class="thread-view-line" :item="item" />
           </template>
           <template #after-turns>
-            <ActivityLine v-if="browserLine" class="thread-view-line" kind="browser" :title="browserLine.title" :suffix="browserLine.host" :target="browserLine.id" @open="emit('openBrowserTab', $event)" />
+            <ActivityLine v-if="browserLine" class="thread-view-line" kind="browser" :title="browserLine.title" :suffix="browserLine.host" :target="isMobile ? undefined : browserLine.id" @open="emit('openBrowserTab', $event)" />
             <ActivityLine v-if="stoppedLine" class="thread-view-line" kind="stopped" :title="stoppedLine" />
             <ProjectQuestionCard v-if="question" ref="questionCard" :key="question.questionId" :question="question" :busy-kind="approvals.pendingQuestionActions[question.questionId]" @answer="onAnswer" @dismiss="dismissQuestion" @reply-in-chat="focusComposer" @visible="(shown, below) => { questionShown = shown; questionBelow = below; }" />
           </template>
@@ -482,6 +490,7 @@ defineExpose({ focusComposer });
   user-select: none;
 }
 .is-expanded > .thread-view-head { height: 48px; padding-left: 16px; }
+.thread-view-back { position: relative; flex: none; display: flex; }
 .thread-view-up {
   flex: 0 1 auto;
   min-width: 60px;

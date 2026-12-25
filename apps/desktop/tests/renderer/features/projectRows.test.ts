@@ -58,7 +58,7 @@ it('shows the same blue dot for one waiting thread and for finished ones, withou
     expect(row(id).querySelector('.kw-dot--unread')).not.toBeNull();
   }
   expect(row('one').querySelector('.project-news')?.getAttribute('aria-label')).toBe('1 sub-session is waiting on you');
-  expect(row('done').querySelector('.project-news')?.getAttribute('aria-label')).toBe('2 finished, not opened yet');
+  expect(row('done').querySelector('.project-news')?.getAttribute('aria-label')).toBe('2 unread sub-sessions');
 });
 
 it('says what projects are for in a box with a new one, which can be dismissed', async () => {
@@ -92,7 +92,7 @@ it('offers every order in the menu of its header and marks the current one', asy
   host.querySelector<HTMLButtonElement>('.project-sort')!.click();
   await nextTick();
   const items = [...document.querySelectorAll<HTMLButtonElement>('.project-sort-menu [data-sort]')];
-  expect(items.map((item) => item.textContent?.trim())).toEqual(['Last activity', 'Waiting on you first', 'Name', 'Date created', 'Manual']);
+  expect(items.map((item) => item.textContent?.trim())).toEqual(['Recent activity', 'Waiting on you first', 'Name', 'Date created', 'Manual']);
   expect(items.filter((item) => item.getAttribute('aria-checked') === 'true').map((item) => item.dataset['sort'])).toEqual(['waiting']);
   items[2]!.click();
   await nextTick();

@@ -53,61 +53,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.m-back-btn {
-  flex: none;
-  width: 40px;
-  height: 44px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--color-text);
-  cursor: pointer;
-}
-.m-subhead-title {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
-  color: var(--color-text);
-}
-.m-circle-btn {
-  flex: none;
-  width: 38px;
-  height: 38px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-sunken);
-  color: var(--color-text);
-  cursor: pointer;
-}
-.m-search-field {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  height: 38px;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-sunken);
-}
-.m-row-more {
-  position: absolute;
-  margin: 0;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--color-text-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
 .mempty {
   padding: var(--space-6) var(--space-4);
   text-align: center;

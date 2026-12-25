@@ -2,7 +2,7 @@
 import { computed, inject, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { PermissionMode } from '../../types';
-import { BottomSheet } from '../../features';
+import { BottomSheet, ProjectMenu, ThreadsDot } from '../../features';
 import { Button, Icon, IconButton, Input, isImeKeyEvent } from '../../ui';
 import { ProjectShellKey } from '../projects/useProjectShell';
 
@@ -14,6 +14,7 @@ const props = withDefaults(
     showBack?: boolean;
     canManageSession?: boolean;
     pinned?: boolean;
+    allowPin?: boolean;
     allowForkAndSideChat?: boolean;
   }>(),
   {
@@ -22,6 +23,7 @@ const props = withDefaults(
     showBack: true,
     canManageSession: false,
     pinned: false,
+    allowPin: true,
     allowForkAndSideChat: true,
   },
 );
@@ -40,6 +42,8 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const projectShell = inject(ProjectShellKey, null);
 const inProject = computed(() => projectShell?.projectId.value !== undefined);
+const headTitle = computed(() => (inProject.value ? projectShell?.name.value : undefined) || props.title);
+const projectMenuRef = ref<InstanceType<typeof ProjectMenu> | null>(null);
 
 const PERM_OPTIONS: { mode: PermissionMode; icon: string; labelKey: string; descKey: string }[] = [
   { mode: 'manual', icon: 'hand', labelKey: 'status.permissionManual', descKey: 'status.permissionManualDesc' },
@@ -61,16 +65,25 @@ function choosePerm(mode: PermissionMode): void {
   permOpen.value = false;
 }
 
+/** In a Tower Project the menu acts on the project: its chat is no session to rename, archive or delete by itself. */
+function openMenu(event: MouseEvent): void {
+  const id = projectShell?.projectId.value;
+  if (id === undefined) menuOpen.value = true;
+  else void projectMenuRef.value?.toggle(event, id);
+}
+
 function startRename(): void {
   menuOpen.value = false;
-  renameValue.value = props.title;
+  renameValue.value = headTitle.value;
   renameOpen.value = true;
 }
 
 function submitRename(): void {
   const title = renameValue.value.trim();
   if (!title) return;
-  emit('rename', title);
+  const id = projectShell?.projectId.value;
+  if (id === undefined) emit('rename', title);
+  else if (title !== projectShell?.name.value) void projectShell?.renameProject(id, title);
   renameOpen.value = false;
 }
 function onRenameEnter(event: KeyboardEvent): void {
@@ -95,21 +108,23 @@ function onRenameEnter(event: KeyboardEvent): void {
     </div>
 
     <div class="mch-center">
-      <div class="mch-title">{{ title }}</div>
+      <div class="mch-title">{{ headTitle }}</div>
       <div v-if="subtitle" class="mch-sub">{{ subtitle }}</div>
     </div>
 
     <div class="mch-right">
-      <IconButton
-        v-if="inProject"
-        class="mch-threads-btn"
-        size="md"
-        :label="t('projects.pane.threads')"
-        data-testid="mobile-project-threads"
-        @click="projectShell?.showThreads()"
-      >
-        <Icon name="list" size="lg" />
-      </IconButton>
+      <span v-if="inProject" class="mch-threads">
+        <IconButton
+          class="mch-threads-btn"
+          size="md"
+          :label="t('projects.pane.threads')"
+          data-testid="mobile-project-threads"
+          @click="projectShell?.showThreads()"
+        >
+          <Icon name="list" size="lg" />
+        </IconButton>
+        <ThreadsDot class="mch-threads-dot" corner :threads="projectShell?.threads.value ?? []" />
+      </span>
       <IconButton
         class="mch-perm-btn"
         :class="`perm-${permission}`"
@@ -126,11 +141,20 @@ function onRenameEnter(event: KeyboardEvent): void {
         size="md"
         :label="t('sidebar.options')"
         :aria-label="t('sidebar.options')"
-        @click="menuOpen = true"
+        @click="openMenu"
       >
         <Icon name="dots-horizontal" size="lg" />
       </IconButton>
     </div>
+
+    <ProjectMenu
+      v-if="projectShell && inProject"
+      ref="projectMenuRef"
+      @settings="projectShell.openSettings($event)"
+      @rename="startRename"
+      @archive="void projectShell.archiveProject($event)"
+      @delete="projectShell.deletingId.value = $event"
+    />
 
     <Teleport to="body">
       <BottomSheet
@@ -163,17 +187,7 @@ function onRenameEnter(event: KeyboardEvent): void {
         @update:model-value="menuOpen = $event"
       >
         <div class="mch-menu-list">
-          <button
-            v-if="inProject"
-            type="button"
-            class="m-sheet-row"
-            data-testid="mobile-project-details"
-            @click="menuOpen = false; projectShell?.showDetails()"
-          >
-            <Icon name="folder-tree" size="sm" />
-            <span>{{ t('panel.tabs.projectDetails') }}</span>
-          </button>
-          <button type="button" class="m-sheet-row" @click="menuOpen = false; emit('togglePin')">
+          <button v-if="allowPin" type="button" class="m-sheet-row" @click="menuOpen = false; emit('togglePin')">
             <Icon name="pin" size="sm" />
             <span>{{ pinned ? t('sidebar.unpin') : t('sidebar.pin') }}</span>
           </button>
@@ -236,6 +250,14 @@ function onRenameEnter(event: KeyboardEvent): void {
   width: 28px;
   height: 28px;
   stroke-width: 2.2;
+}
+.mch-threads {
+  position: relative;
+  display: flex;
+}
+.mch-threads-dot.is-corner {
+  top: 12px;
+  right: 11px;
 }
 .mch-threads-btn,
 .mch-more-btn {

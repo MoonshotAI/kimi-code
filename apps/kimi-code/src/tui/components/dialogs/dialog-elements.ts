@@ -28,9 +28,11 @@ export function span(text: string, style: SpanStyle): Span {
   return node;
 }
 
+export const ONE_ROW = { textWrap: 'nowrap', textOverflow: 'ellipsis' } as const satisfies Partial<TextBlockStyle>;
+
 export function singleLine(text: string, style: Partial<TextBlockStyle> = {}): TextBlock {
   const block = new TextBlock(text);
-  Object.assign(block.style, { textWrap: 'nowrap', textOverflow: 'ellipsis' }, style);
+  Object.assign(block.style, ONE_ROW, style);
   return block;
 }
 

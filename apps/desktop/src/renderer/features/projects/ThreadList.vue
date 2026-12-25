@@ -8,6 +8,7 @@ import FoldBody from './FoldBody.vue';
 import ThreadMenu, { type ThreadMenuAction } from './ThreadMenu.vue';
 import ThreadRow from './ThreadRow.vue';
 import ThreadRowChunks from './ThreadRowChunks.vue';
+import ThreadsDot from './ThreadsDot.vue';
 import {
   GROUP_PREVIEW,
   THREAD_GROUPS,
@@ -16,6 +17,7 @@ import {
   type ThreadGroup,
   type ThreadListFold,
 } from './threadPresentation';
+import './phone.css';
 
 const props = defineProps<{
   threads: readonly AppProjectThread[];
@@ -68,7 +70,8 @@ const sections = computed(() =>
     const folded = isFolded(group);
     const whole = group === 'waitingOnYou' || allShown.value[group] === true || threads.length <= GROUP_PREVIEW + 1;
     const rows = whole ? threads : threads.slice(0, GROUP_PREVIEW);
-    return [{ group, count: threads.length, folded, rows, more: rows.length < threads.length }];
+    const hidden = threads.slice(rows.length);
+    return [{ group, count: threads.length, folded, rows, hidden, unseen: folded ? threads : hidden }];
   }),
 );
 const interruptedCount = computed(() => props.threads.filter((thread) => thread.status === 'interrupted').length);
@@ -242,6 +245,7 @@ function onMenuAct(action: ThreadMenuAction, thread: AppProjectThread): void {
             >
               {{ t(`projects.list.groups.${section.group}`) }}<span class="thread-group-count">{{ section.count }}</span>
               <Icon class="thread-group-chevron" name="chevron-right" />
+              <ThreadsDot :threads="section.unseen" />
             </button>
             <span v-if="section.group === 'idle' && interruptedCount > 0" class="thread-group-note">
               {{ t('projects.list.interrupted', { n: interruptedCount }) }}
@@ -264,8 +268,8 @@ function onMenuAct(action: ThreadMenuAction, thread: AppProjectThread): void {
                 @menu="onMenu(thread, $event)"
               />
             </ThreadRowChunks>
-            <button v-if="section.more" type="button" class="thread-group-all" data-thread-stop @click="showAll(section.group)">
-              {{ t('projects.list.showAll', { n: section.count }) }}
+            <button v-if="section.hidden.length > 0" type="button" class="thread-group-all" data-thread-stop @click="showAll(section.group)">
+              {{ t('projects.list.showAll', { n: section.count }) }}<ThreadsDot :threads="section.hidden" />
             </button>
           </FoldBody>
         </section>
@@ -346,6 +350,9 @@ button.thread-group-label:hover { color: var(--color-text); }
 .thread-group-action { padding: 0; border: 0; background: none; color: var(--color-link); font: inherit; cursor: pointer; }
 .thread-group-action:hover { text-decoration: underline; text-underline-offset: 3px; }
 .thread-group-all {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   height: 30px;
   padding: 0 8px 0 32px;
   border: 0;
@@ -356,12 +363,6 @@ button.thread-group-label:hover { color: var(--color-text); }
   cursor: pointer;
 }
 .thread-group-all:hover { color: var(--color-text); }
-@media (hover: none) {
-  .thread-find { height: 38px; }
-  .thread-list-bar :deep(.ui-icon-button) { width: 38px; height: 38px; }
-  .thread-group-head { height: 36px; }
-  .thread-group-all { height: 40px; }
-}
 @media (prefers-reduced-motion: reduce) {
   .thread-group-chevron { transition: none; }
 }

@@ -3,7 +3,7 @@ export default {
   towerMode:
     'Tower mode is for one task inside a session. A Tower Project lasts: it keeps its sub-sessions, roles, files and memory.',
   projects: 'For work that takes many sub-sessions.',
-  projectsSearch: 'No projects match “{query}”.',
+  projectsSearch: 'No Tower Projects match “{query}”.',
   threads: 'The agent splits your work into sub-sessions that run side by side. Say what you want done, and they show up here.',
   search: 'No sub-sessions match “{query}”. Search looks at titles and roles.',
   filesSearch: 'Nothing matches “{query}”. Search looks at names, also inside folders.',
@@ -18,7 +18,7 @@ export default {
   norepo:
     'Worktrees need a Git repository, and this folder isn’t one yet. Until then, every sub-session works in the main folder.',
   usage: 'See which sub-sessions and roles use the most tokens. The numbers start when the first turn ends.',
-  archive: 'Archived projects keep their sub-sessions and files. Bring one back whenever you need it.',
+  archive: 'Archived Tower Projects keep their sub-sessions and files. Bring one back whenever you need it.',
   folder: 'This folder is empty. What you put into it on your Mac shows up here.',
   folderElsewhere: 'This folder is empty. What you put into it on your computer shows up here.',
   newProject: 'New Tower Project',

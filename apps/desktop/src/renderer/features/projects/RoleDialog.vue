@@ -10,6 +10,7 @@ import type {
   PutProjectRoleInput,
 } from '../../core/api';
 import { Button, Dialog, Field, Icon, IconButton, Input, Textarea } from '../../ui';
+import { useBackStep, useIsMobile } from '../../client/composables';
 import ConflictChoice from './ConflictChoice.vue';
 import IconColorButton from './IconColorButton.vue';
 import RoleIcon from './RoleIcon.vue';
@@ -35,6 +36,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ save: [input: PutProjectRoleInput]; delete: []; close: [] }>();
 
+const isMobile = useIsMobile();
 const { t } = useI18n();
 
 interface Draft {
@@ -200,6 +202,7 @@ const leave = useDiscardQuestion(
   () => changed.value,
   () => emit('close'),
 );
+useBackStep(() => props.open, leave);
 </script>
 
 <template>
@@ -211,7 +214,7 @@ const leave = useDiscardQuestion(
     panel-class="role-dialog"
     :padded="false"
     hide-close
-    initial-focus=".role-name-input"
+    :initial-focus="isMobile ? undefined : '.role-name-input'"
     @close="leave"
   >
     <div class="frame">

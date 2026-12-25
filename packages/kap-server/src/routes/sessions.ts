@@ -46,6 +46,7 @@ import {
   type Scope,
   type SessionSummary,
   sessionWarnings,
+  listedVisibility,
 } from '@moonshot-ai/agent-core-v2';
 import type { ServerResponse } from 'node:http';
 import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
@@ -1386,6 +1387,7 @@ export function toWireSession(
   const lastTurnOutcome =
     lastTurnReason === 'cancelled' ? 'interrupted' : lastTurnReason;
   const activity = facts.mainTurnActive ? 'turn' : facts.busy ? 'background' : 'idle';
+  const visibility = listedVisibility(fields);
   return {
     id: fields.id,
     workspace_id: fields.projectId,
@@ -1406,7 +1408,7 @@ export function toWireSession(
     worktree: sessionWorktreeWire(fields.custom),
     ...(fields.kimiProjectId === undefined ? {} : { project_id: fields.kimiProjectId }),
     client_kind: fields.clientKind,
-    visibility: fields.visibility === undefined ? undefined : [...fields.visibility],
+    visibility: visibility === undefined ? undefined : [...visibility],
   };
 }
 

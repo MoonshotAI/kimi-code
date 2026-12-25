@@ -325,11 +325,23 @@ export const NO_DIRTY_CHILD = 0x3fffffff;
 export const NO_CHILDREN: readonly Element[] = Object.freeze([]);
 
 export const collapseSelectionSymbol = Symbol("pi-tui.dom.collapseSelection");
+export const removingChildrenSymbol = Symbol("pi-tui.dom.removingChildren");
 
 /** Something with a selection of its own: a text control, or the text of the page outside them. */
 export interface SelectionHolder {
 	/** Leaves nothing selected, and in a text control the caret where the selection ended. */
 	[collapseSelectionSymbol](): void;
+	/**
+	 * Called right before the children of `parent` that `leaves` picks leave the document, while it still holds them, so
+	 * that what is selected in them can move to where they were, as a browser moves a range. Some may be put back right
+	 * away, as replaceChildren puts back the children passed to it again.
+	 */
+	[removingChildrenSymbol]?(parent: Element, leaves: (child: Element) => boolean): void;
+}
+
+/** Tells the selection of the document whose root is `root` that children of `parent` are about to leave it. */
+export function removingChildren(root: Element, parent: Element, leaves: (child: Element) => boolean): void {
+	root[layoutSymbol].extras?.selectionHolder?.[removingChildrenSymbol]?.(parent, leaves);
 }
 
 /**
@@ -1089,6 +1101,8 @@ export function detach(element: Element): DocumentHost | undefined {
 	const node = element[layoutSymbol];
 	const parent = node.parent;
 	if (!parent) return undefined;
+	const root = rootOf(parent);
+	removingChildren(root, parent, (child) => child === element);
 	const siblings = ensureChildArray(parent);
 	const index = siblings.lastIndexOf(element);
 	siblings.splice(index, 1);
@@ -1096,7 +1110,7 @@ export function detach(element: Element): DocumentHost | undefined {
 	node.rect = EMPTY_RECT;
 	recount(parent, childKinds(element, parent), 0);
 	const host = childrenChanged(parent, index);
-	leaveTopLayerIfRemoved(rootOf(parent));
+	leaveTopLayerIfRemoved(root);
 	return host;
 }
 
@@ -1380,6 +1394,8 @@ export class Box extends Element {
 	replaceChildren(...elements: Element[]): void {
 		for (const element of elements) assertCanContain(this, element);
 		const children = this[layoutSymbol].children;
+		const root = rootOf(this);
+		removingChildren(root, this, () => true);
 		for (const child of children) {
 			recount(this, childKinds(child, this), 0);
 			child[layoutSymbol].parent = null;
@@ -1388,7 +1404,7 @@ export class Box extends Element {
 		if (children.length > 0) ensureChildArray(this).length = 0;
 		this.append(...elements);
 		childrenChanged(this, 0)?.requestRender();
-		leaveTopLayerIfRemoved(rootOf(this));
+		leaveTopLayerIfRemoved(root);
 	}
 }
 

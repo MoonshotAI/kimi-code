@@ -1,5 +1,12 @@
 import { encodeWorkDirKey, isWorkDirKey, sameDir, workspaceRootKey } from '#/_base/utils/workdir-slug';
-import { parseClientKind, parseVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
+import {
+  parseClientKind,
+  parseVisibility,
+  PROJECT_CHAT_VISIBILITY,
+  visibilityMask,
+  type ClientKind,
+  type VisibilityClientKind,
+} from '#/app/clientKind/clientKind';
 import type { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import type { IFileSystemStorageService } from '#/persistence/interface/storage';
 
@@ -115,6 +122,47 @@ export async function compactSessionIndexIfStale(
   ) {
     return undefined;
   }
+  let droppedStale = 0;
+  let droppedGarbage = 0;
+  const lines = await rewriteSessionIndex(deps, (line) => {
+    if (line.kind === 'garbage') {
+      droppedGarbage++;
+      return [];
+    }
+    if (line.kind === 'entry' && staleDirs.has(line.sessionDir)) {
+      droppedStale++;
+      return [];
+    }
+    return [line.record];
+  });
+  return lines === undefined
+    ? undefined
+    : { lines, kept: lines - droppedStale - droppedGarbage, droppedStale, droppedGarbage };
+}
+
+/** Folders get the visibility of every line of their sessions, so the lines from before the mark change too. */
+export async function markProjectChatLines(
+  deps: Pick<SessionIndexCompactionDeps, 'storage' | 'appendLogs'>,
+  chats: ReadonlySet<string>,
+): Promise<void> {
+  const mark = visibilityMask(PROJECT_CHAT_VISIBILITY);
+  const unmarked = (line: SessionIndexLine): boolean =>
+    chats.has(line.sessionId) && visibilityMask(parseVisibility(line.visibility)) !== mark;
+  if (!(await readSessionIndexEntries(deps.storage)).some(unmarked)) return;
+  await rewriteSessionIndex(deps, (line) => {
+    if (line.kind === 'garbage') return [];
+    const record = line.record;
+    return line.kind === 'entry' && unmarked(record as SessionIndexLine)
+      ? [{ ...(record as SessionIndexLine), visibility: PROJECT_CHAT_VISIBILITY }]
+      : [record];
+  });
+}
+
+/** Resolves to the number of lines there were, or to nothing when the file kept changing. */
+async function rewriteSessionIndex(
+  deps: Pick<SessionIndexCompactionDeps, 'storage' | 'appendLogs'>,
+  replace: (line: ClassifiedSessionIndexLine) => readonly unknown[],
+): Promise<number | undefined> {
   for (let attempt = 0; attempt < SESSION_INDEX_COMPACTION_MAX_ATTEMPTS; attempt++) {
     await deps.appendLogs.flushLog(SESSION_INDEX_SCOPE, SESSION_INDEX_KEY);
     const bytes = await deps.storage.read(SESSION_INDEX_SCOPE, SESSION_INDEX_KEY);
@@ -122,20 +170,7 @@ export async function compactSessionIndexIfStale(
     const size = await deps.storage.size(SESSION_INDEX_SCOPE, SESSION_INDEX_KEY);
     if (size !== bytes.length) continue;
     const lines = classifySessionIndexLines(bytes);
-    const records: unknown[] = [];
-    let droppedStale = 0;
-    let droppedGarbage = 0;
-    for (const line of lines) {
-      if (line.kind === 'garbage') {
-        droppedGarbage++;
-        continue;
-      }
-      if (line.kind === 'entry' && staleDirs.has(line.sessionDir)) {
-        droppedStale++;
-        continue;
-      }
-      records.push(line.record);
-    }
+    const records = lines.flatMap(replace);
     let rewriteError: Error | undefined;
     await deps.appendLogs.rewrite(SESSION_INDEX_SCOPE, SESSION_INDEX_KEY, records, {
       onError: (error) => {
@@ -143,7 +178,7 @@ export async function compactSessionIndexIfStale(
       },
     });
     if (rewriteError !== undefined) throw rewriteError;
-    return { lines: lines.length, kept: records.length, droppedStale, droppedGarbage };
+    return lines.length;
   }
   return undefined;
 }

@@ -589,7 +589,7 @@ const addMenuItems = computed(() =>
         :aria-pressed="tab.id === activeTabId"
         @click="emit('activate', tab.id)"
       >
-        {{ tab.title }}
+        {{ tab.title }}<slot name="fixed-tab-end" :tab="tab" />
       </button>
       <span v-if="movableTabs.length > 0" class="ptb-fixed-rule" aria-hidden="true" />
     </div>
@@ -944,6 +944,9 @@ const addMenuItems = computed(() =>
 }
 .ptb-fixed-tab {
   flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
   height: var(--panel-tab-h);
   padding: 0 var(--space-2);
   border: none;

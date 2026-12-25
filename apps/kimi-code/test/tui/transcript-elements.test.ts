@@ -613,7 +613,7 @@ describe('transcript elements on the DOM host', () => {
       [0, rowOf(vt, 'check files')],
       [WIDTH - 1, rowOf(vt, 'Done.')],
     );
-    expect(copied).toBe(`check files\n\n${prose}\nConclusion line.\n\nDone.`);
+    expect(copied).toBe(`check files\n\n${prose}\nConclusion line.\na.ts\n\nDone.`);
     screen.stop();
   });
 

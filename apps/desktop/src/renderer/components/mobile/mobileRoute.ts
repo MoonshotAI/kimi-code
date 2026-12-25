@@ -1,4 +1,4 @@
-import { isRcLocation, readSessionIdFromLocation, stripRcDevicePrefix } from '../../core/lib';
+import { isRcLocation, mainViewFromLocation, mainViewPath, readSessionIdFromLocation, stripRcDevicePrefix } from '../../core/lib';
 
 export type MobileTabKey = 'sessions' | 'tower' | 'projects' | 'devices';
 
@@ -21,7 +21,7 @@ export interface MobileRouteState {
 }
 
 function isMobileTab(value: string | null): value is MobileTabKey {
-  return value === 'sessions' || value === 'tower' || value === 'projects' || value === 'devices';
+  return value === 'sessions' || value === 'projects' || value === 'devices';
 }
 
 function rootPathname(loc: MobileRouteLocation): string {
@@ -39,6 +39,7 @@ export function parseMobileLocation(loc: MobileRouteLocation): MobileRouteState 
   if (sid !== undefined) {
     return { narrow: { kind: 'chat', sessionId: sid }, activeTab: 'sessions' };
   }
+  if (mainViewFromLocation({ pathname }) === 'projects') return { narrow: null, activeTab: 'tower' };
   const mView = params.get('mView');
   const mId = params.get('mId');
   switch (mView ?? '') {
@@ -73,7 +74,8 @@ export function buildMobileUrl(
 
   let pathname = url.pathname;
   if (narrow === null) {
-    if (activeTab !== 'sessions') url.searchParams.set('mTab', activeTab);
+    if (activeTab === 'tower') pathname = pathname.replace(/\/$/, '') + mainViewPath('projects');
+    else if (activeTab !== 'sessions') url.searchParams.set('mTab', activeTab);
   } else if (narrow.kind === 'chat') {
     if (narrow.sessionId) {
       pathname = pathname.replace(/\/$/, '') + '/sessions/' + encodeURIComponent(narrow.sessionId);
