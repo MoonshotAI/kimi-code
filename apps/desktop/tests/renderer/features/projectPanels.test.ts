@@ -352,8 +352,8 @@ describe('new project', () => {
     await nextTick();
     expect(button(dialog()!, 'Create').disabled).toBe(true);
     dialog()!.querySelector<HTMLElement>('.np-folder')!.click();
-    await vi.waitFor(() => expect(document.querySelector('.np-menu')).not.toBeNull());
-    [...document.querySelectorAll<HTMLElement>('.np-menu .ui-menu-item')].find((item) => item.textContent?.includes('Add folder'))!.click();
+    await vi.waitFor(() => expect(document.querySelector('.pfm-menu')).not.toBeNull());
+    [...document.querySelectorAll<HTMLElement>('.pfm-menu .ui-menu-item')].find((item) => item.textContent?.includes('Add folder'))!.click();
     await vi.waitFor(() => expect(dialog()!.textContent).toContain('~/Developer/reading-lists'));
     await vi.waitFor(() => expect(button(dialog()!, 'Create').disabled).toBe(false));
     button(dialog()!, 'Create').click();

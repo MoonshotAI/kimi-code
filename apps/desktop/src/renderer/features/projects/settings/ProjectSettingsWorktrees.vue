@@ -15,6 +15,8 @@ import ProjectWorktreesSection from '../ProjectWorktreesSection.vue';
 import ScriptEditDialog from '../ScriptEditDialog.vue';
 import ScriptReviewDialog from '../ScriptReviewDialog.vue';
 import InlinePick from './InlinePick.vue';
+import ProjectFolderMenu from '../ProjectFolderMenu.vue';
+import { useLocalProjectFolders } from '../useProjectFolders';
 import SettingsSection from './SettingsSection.vue';
 import { useProjectSettings } from './context';
 import { pathText, revealLabelKey } from './format';
@@ -31,6 +33,10 @@ const WITH_BUTTON = new Set(['nested_in_repo', 'git_missing', 'folder_missing'])
 const { t } = useI18n();
 const settings = useProjectSettings();
 const { projectId, project, overlay, error, patch, pickFolder } = settings;
+const knownFolders = useLocalProjectFolders();
+const canChooseFolder = computed(() => pickFolder !== undefined || knownFolders.value.length > 0);
+const dirMenu = ref<InstanceType<typeof ProjectFolderMenu> | null>(null);
+const fixMenu = ref<InstanceType<typeof ProjectFolderMenu> | null>(null);
 const store = projectWorktreesStore();
 const projects = projectsStore();
 const reveal = inject(RevealInFolderKey, undefined);
@@ -118,14 +124,21 @@ async function run(work: () => Promise<unknown>): Promise<void> {
   }
 }
 
-function changeFolder(): Promise<void> {
+/** Without a path, asks with the system's folder dialog. */
+function changeFolder(chosen?: string): Promise<void> {
   return run(async () => {
-    const path = await pickFolder?.();
+    const path = chosen ?? (await pickFolder?.());
     if (path) await save({ dir: path });
   });
 }
 
-function fix(): Promise<void> {
+function onFix(event: MouseEvent): void {
+  if (off.value === 'nested_in_repo' || off.value === 'folder_missing') fixMenu.value?.toggle(event);
+  else void fix();
+}
+
+/** Without a path, a missing or nested folder is asked for with the system's folder dialog. */
+function fix(chosen?: string): Promise<void> {
   return run(async () => {
     if (off.value === 'git_missing') {
       settings.installGit();
@@ -133,7 +146,7 @@ function fix(): Promise<void> {
     }
     if (off.value === 'not_a_repo') await projectWorktreeActions().initRepo(projectId);
     else {
-      const path = await pickFolder?.();
+      const path = chosen ?? (await pickFolder?.());
       if (!path || !(await patch({ workspacePath: path }))) return;
     }
     await projectWorktreeActions().load(projectId);
@@ -174,11 +187,19 @@ onMounted(load);
           v-if="WITH_BUTTON.has(off)"
           class="ps-small-button"
           :loading="busy"
-          :disabled="(off === 'nested_in_repo' || off === 'folder_missing') && !pickFolder"
-          @click="fix"
+          :disabled="(off === 'nested_in_repo' || off === 'folder_missing') && !canChooseFolder"
+          @click="onFix"
         >
           {{ t(`projectWorktrees.off.${off}Button`) }}
         </Button>
+        <ProjectFolderMenu
+          ref="fixMenu"
+          :current="project?.workspacePath"
+          :label="t(`projectWorktrees.off.${off}Button`)"
+          :can-add="pickFolder !== undefined"
+          @choose="fix"
+          @add="fix()"
+        />
       </div>
     </div>
 
@@ -275,9 +296,24 @@ onMounted(load);
                 {{ outside > 0 ? t('projectWorktrees.folder.stay', { n: outside }, outside) : t('projectWorktrees.folder.note') }}
               </div>
             </div>
-            <Button class="ps-small-button ps-row-button" variant="secondary" :disabled="!pickFolder || busy" @click="changeFolder">
+            <Button
+              class="ps-small-button ps-row-button"
+              variant="secondary"
+              :disabled="!canChooseFolder || busy"
+              aria-haspopup="dialog"
+              :aria-expanded="dirMenu?.open === true"
+              @click="dirMenu?.toggle($event)"
+            >
               {{ t('projectWorktrees.folder.change') }}
             </Button>
+            <ProjectFolderMenu
+              ref="dirMenu"
+              :current="folder"
+              :label="t('projectWorktrees.folder.change')"
+              :can-add="pickFolder !== undefined"
+              @choose="changeFolder"
+              @add="changeFolder()"
+            />
           </div>
           <div class="line" data-reuse>
             <div class="ps-main">

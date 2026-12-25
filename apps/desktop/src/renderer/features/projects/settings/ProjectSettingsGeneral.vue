@@ -9,6 +9,8 @@ import RoleModels from '../RoleModels.vue';
 import { firstOf, projectModelChoice, type ProjectModelList, type RoleModelChoice } from '../roleModels';
 import DraftFoot from './DraftFoot.vue';
 import FolderRow from './FolderRow.vue';
+import ProjectFolderMenu from '../ProjectFolderMenu.vue';
+import { useLocalProjectFolders } from '../useProjectFolders';
 import ProjectIcon from './ProjectIcon.vue';
 import SettingsRow from './SettingsRow.vue';
 import SettingsSection from './SettingsSection.vue';
@@ -23,6 +25,8 @@ const { t } = useI18n();
 const store = projectsStore();
 const settings = useProjectSettings();
 const { projectId, patch, pickFolder } = settings;
+const knownFolders = useLocalProjectFolders();
+const folderMenu = ref<InstanceType<typeof ProjectFolderMenu> | null>(null);
 const project = computed(() => ({ ...settings.project.value!, ...settings.overlay.value }));
 
 const models = modelsStore();
@@ -88,9 +92,10 @@ async function run(kind: 'folder' | 'add' | 'archive', work: () => Promise<unkno
   }
 }
 
-function changeFolder(): Promise<void> {
+/** Without a path, asks with the system's folder dialog. */
+function changeFolder(chosen?: string): Promise<void> {
   return run('folder', async () => {
-    const path = await pickFolder?.();
+    const path = chosen ?? (await pickFolder?.());
     if (path && path !== settings.project.value?.workspacePath) await patch({ workspacePath: path });
   });
 }
@@ -231,9 +236,24 @@ function setArchived(archived: boolean): Promise<void> {
   <SettingsSection :title="t('projectSettings.folders.project')">
     <div class="ps-group">
       <FolderRow :path="project.workspacePath" :empty="t('projectSettings.folders.notSet')">
-        <Button class="ps-row-button" variant="secondary" :disabled="!pickFolder || busy !== null" @click="changeFolder">
+        <Button
+          class="ps-row-button"
+          variant="secondary"
+          :disabled="(!pickFolder && knownFolders.length === 0) || busy !== null"
+          aria-haspopup="dialog"
+          :aria-expanded="folderMenu?.open === true"
+          @click="folderMenu?.toggle($event)"
+        >
           {{ t('projectSettings.folders.change') }}
         </Button>
+        <ProjectFolderMenu
+          ref="folderMenu"
+          :current="project.workspacePath"
+          :label="t('projectSettings.folders.change')"
+          :can-add="pickFolder !== undefined"
+          @choose="changeFolder"
+          @add="changeFolder()"
+        />
       </FolderRow>
     </div>
   </SettingsSection>

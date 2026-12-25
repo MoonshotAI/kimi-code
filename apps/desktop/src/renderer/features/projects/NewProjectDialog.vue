@@ -5,9 +5,8 @@ import type { AppProjectDetail } from '../../core/api';
 import { basename, nativePath, workspaceRootKey } from '../../core/lib';
 import { projectsStore, workspacesStore } from '../../client/stores';
 import { Button, Dialog, Field, Icon, Input, isImeKeyEvent } from '../../ui';
-import { useWorkspaceViews } from '../../client/composables';
-import { useAnchoredMenu } from '../composables/useAnchoredMenu';
-import WorkspacePickMenu from '../WorkspacePickMenu.vue';
+import ProjectFolderMenu from './ProjectFolderMenu.vue';
+import { useLocalProjectFolders } from './useProjectFolders';
 import { shortenHomePath } from '../worktree/sessionDirectoryDisplay';
 import { projectActions } from '../../client/composables/projectActions';
 
@@ -26,18 +25,10 @@ const creating = ref(false);
 const failure = ref('');
 const form = ref<HTMLElement | null>(null);
 const trigger = ref<HTMLButtonElement | null>(null);
-const menuRef = ref<InstanceType<typeof WorkspacePickMenu> | null>(null);
-const menuWidth = ref('');
-const { open: menuOpen, menuStyle, toggle, close: closeMenu } = useAnchoredMenu(menuRef, undefined, { followSize: true });
-
-const { workspacesView } = useWorkspaceViews();
-// A Tower Project lives in a local folder: remote hosts can't hold one.
-const localWorkspaces = computed(() => workspacesView.value.filter((ws) => !ws.hostId));
-const selectedId = computed(() => {
-  const key = folder.value.trim() === '' ? '' : workspaceRootKey(folder.value);
-  return key === '' ? null : (localWorkspaces.value.find((ws) => workspaceRootKey(ws.root) === key)?.id ?? null);
-});
-const canChoose = computed(() => localWorkspaces.value.length > 0 || props.onPickWorkspaceFolder !== undefined);
+const menu = ref<InstanceType<typeof ProjectFolderMenu> | null>(null);
+const menuOpen = computed(() => menu.value?.open === true);
+const knownFolders = useLocalProjectFolders();
+const canChoose = computed(() => knownFolders.value.length > 0 || props.onPickWorkspaceFolder !== undefined);
 
 watch(
   () => props.open,
@@ -65,14 +56,7 @@ async function choose(path: string): Promise<void> {
 }
 
 function toggleMenu(event: MouseEvent): void {
-  if (picking.value) return;
-  menuWidth.value = `${trigger.value?.offsetWidth ?? 0}px`;
-  void toggle(event);
-}
-
-function closeMenuAndFocus(restoreFocus = true): void {
-  closeMenu();
-  if (restoreFocus) trigger.value?.focus();
+  if (!picking.value) menu.value?.toggle(event);
 }
 
 function onTriggerKeydown(event: KeyboardEvent): void {
@@ -81,23 +65,7 @@ function onTriggerKeydown(event: KeyboardEvent): void {
   (event.currentTarget as HTMLElement).click();
 }
 
-function onMenuKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'Tab') return;
-  event.preventDefault();
-  closeMenuAndFocus();
-}
-
-function pickKnown(id: string): void {
-  const workspace = localWorkspaces.value.find((ws) => ws.id === id);
-  closeMenu();
-  if (!workspace) return;
-  const nameWasEmpty = name.value.trim() === '';
-  void choose(workspace.root);
-  if (!nameWasEmpty) trigger.value?.focus();
-}
-
 async function pick(): Promise<void> {
-  closeMenu();
   if (picking.value || !props.onPickWorkspaceFolder) return;
   picking.value = true;
   try {
@@ -181,25 +149,15 @@ function onEnter(event: KeyboardEvent): void {
       </Field>
       <p v-if="failure" class="np-error" role="alert">{{ failure }}</p>
     </div>
-    <Teleport to="body">
-      <Transition name="ui-menu-pop">
-        <WorkspacePickMenu
-          v-if="menuOpen"
-          ref="menuRef"
-          class="ui-menu-floating np-menu"
-          :style="[menuStyle, { width: menuWidth }]"
-          :workspaces="localWorkspaces"
-          :selected-id="selectedId"
-          :label="t('projectDetails.newProject.folder')"
-          :add-label="onPickWorkspaceFolder ? t('conversation.addWorkspace') : undefined"
-          @pick="pickKnown"
-          @add="pick"
-          @close="closeMenuAndFocus"
-          @keydown="onMenuKeydown"
-          @click.stop
-        />
-      </Transition>
-    </Teleport>
+    <ProjectFolderMenu
+      ref="menu"
+      :current="folder"
+      :label="t('projectDetails.newProject.folder')"
+      :can-add="onPickWorkspaceFolder !== undefined"
+      match-width
+      @choose="choose"
+      @add="pick"
+    />
     <template #foot>
       <Button variant="secondary" @click="emit('close')">{{ t('projectDetails.newProject.cancel') }}</Button>
       <Button :disabled="!ready" :loading="creating" @click="create">{{ t('projectDetails.newProject.create') }}</Button>
@@ -234,13 +192,6 @@ function onEnter(event: KeyboardEvent): void {
 .np-path.is-empty { color: var(--color-text-faint); }
 .np-chev { flex: none; color: var(--color-text-muted); transition: transform var(--duration-base) var(--ease-out); }
 .np-folder.is-open .np-chev { transform: rotate(180deg); }
-.np-menu {
-  z-index: var(--z-modal-dropdown);
-  box-sizing: border-box;
-  min-width: 0;
-  max-height: min(calc(var(--space-8) * 10), calc(100vh - var(--space-8)));
-  overflow: hidden;
-}
 .np-hint { margin: 0; font-size: var(--text-sm); line-height: 19px; color: var(--color-text-muted); }
 .np-error { margin: 0; font-size: var(--text-sm); color: var(--color-danger); overflow-wrap: anywhere; }
 </style>
