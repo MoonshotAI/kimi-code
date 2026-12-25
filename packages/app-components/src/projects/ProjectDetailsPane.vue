@@ -146,7 +146,7 @@ const editedRole = computed(
 const savingRole = ref(false);
 
 const roleMenu = computed<MoreMenuItem[]>(() => [
-  { id: 'describe', icon: 'message', label: t('projectDetails.roles.describeIt') },
+  { id: 'describe', icon: 'tower-ask-coordinator', label: t('projectDetails.roles.describeIt') },
   { id: 'form', icon: 'file-edit', label: t('projectDetails.roles.fillInForm') },
 ]);
 
@@ -315,7 +315,7 @@ watch(
           <template #action>
             <MoreMenu
               class="dt-icon"
-              icon="plus"
+              icon="tower-add-role"
               :items="roleMenu"
               :label="t('projectDetails.roles.add')"
               @select="addRole"

@@ -734,7 +734,7 @@ describe('tools of a role', () => {
     const { dialog, button, part } = mountDialog(roleWith({}), { loadServers: load });
     await part('tools');
     await vi.waitFor(() => expect(dialog.textContent).toContain('Couldn’t load the MCP servers.'));
-    button('Try again').click();
+    button('Retry now').click();
     await vi.waitFor(() => expect(dialog.textContent).toContain('This project has no MCP servers yet'));
   });
 });

@@ -22,8 +22,8 @@ const back = computed(() => {
 </script>
 
 <template>
-  <ActivityLine v-if="item.reason === 'restored'" kind="model" title="projects.activity.modelRestored" :name="model" />
-  <ActivityLine v-else kind="model" title="projects.activity.modelSwitched" :name="model" :note="note" :open="open" @toggle="open = !open">
+  <ActivityLine v-if="item.reason === 'restored'" kind="model" icon="tower-back-to-first-model" title="projects.activity.modelRestored" :name="model" />
+  <ActivityLine v-else kind="model" icon="tower-next-model" title="projects.activity.modelSwitched" :name="model" :note="note" :open="open" @toggle="open = !open">
     {{ [back, t('projects.activity.modelSwitchBody')].filter(Boolean).join(locale.startsWith('zh') ? '' : ' ') }}
   </ActivityLine>
 </template>

@@ -537,6 +537,7 @@ const pendingQuestion = computed<UIQuestion | undefined>(() =>
 const projectQuestion = computed(() => (isProjectSession.value ? pendingQuestion.value : undefined));
 const projectQuestionCard = ref<InstanceType<typeof ProjectQuestionCard> | null>(null);
 const projectQuestionShown = ref(true);
+const projectQuestionBelow = ref(true);
 const projectQuestionsOpen = computed(() => {
   const q = projectQuestion.value;
   return q === undefined ? 0 : Math.max(1, openQuestions(q, questionDraft(q.questionId).answers).length);
@@ -730,7 +731,8 @@ function bindChatDock(el: RefArg): void {
 
 function handleComposerSubmit(payload: ComposerSubmitPayload): void {
   followAfterUserAction();
-  sendOrReply(payload, (sent) => emit('submit', sent));
+  const asking = projectQuestion.value !== undefined && turnActive.value;
+  sendOrReply(payload, (sent) => emit('submit', asking ? { ...sent, forceQueue: true } : sent));
 }
 
 function handleComposerSteer(payload: ComposerSteerPayload): void {
@@ -1207,7 +1209,7 @@ defineExpose({ revealMessage, loadComposerForEdit, fillComposerDraft, insertComp
                   @answer="handleQuestionAnswer"
                   @dismiss="dismissQuestion"
                   @reply-in-chat="focusComposer"
-                  @visible="projectQuestionShown = $event"
+                  @visible="(shown, below) => { projectQuestionShown = shown; projectQuestionBelow = below; }"
                 />
               </template>
               <template v-if="supportsReplyFeedback" #assistant-reply-actions="{ turn }">
@@ -1236,6 +1238,7 @@ defineExpose({ revealMessage, loadComposerForEdit, fillComposerDraft, insertComp
         :has-dock-work="hasDockWork"
         :todos="todos"
         :pending-question="isProjectSession ? undefined : pendingQuestion"
+        :answer-placeholder="projectQuestion ? t('projects.thread.ownAnswer') : undefined"
         :question-busy-kind="questionBusyKind"
         :pending-approval="pendingApproval"
         :approval-busy="approvalBusy"
@@ -1261,7 +1264,7 @@ defineExpose({ revealMessage, loadComposerForEdit, fillComposerDraft, insertComp
       >
         <template #notice>
           <HostNotice class="dock-host-notice" :host-id="activeHostId" />
-          <ProjectQuestionHint v-if="projectQuestion && !projectQuestionShown" :count="projectQuestionsOpen" @show="projectQuestionCard?.reveal()" />
+          <ProjectQuestionHint v-if="projectQuestion && !projectQuestionShown" :count="projectQuestionsOpen" :below="projectQuestionBelow" @show="projectQuestionCard?.reveal()" />
           <ProjectDock v-if="isProjectSession" />
         </template>
       </ChatDock>

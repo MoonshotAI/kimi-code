@@ -182,7 +182,7 @@ watch(() => archive.value && archived.value.length === 0 && query.value === '', 
             <Icon name="arrow-left" size="md" />
           </IconButton>
           <h2>{{ archive ? t('projects.page.archivedTitle') : t('projects.page.title') }}</h2>
-          <Button v-if="!archive && current.length > 0" class="new" icon="plus" @click="emit('new')">{{ t('projects.sidebar.new') }}</Button>
+          <Button v-if="!archive && current.length > 0" class="new" icon="tower-new-project" @click="emit('new')">{{ t('projects.sidebar.new') }}</Button>
         </header>
 
         <div v-if="hasTools" class="tools">

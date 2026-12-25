@@ -5,7 +5,7 @@ import RoleIcon from '../projects/RoleIcon.vue';
 import { roleColorVar } from '../projects/roleIcons';
 import { useProjectChatContext } from './projectChatContext';
 
-const props = defineProps<{ agent?: string; tile?: boolean }>();
+const props = defineProps<{ agent?: string; tile?: boolean; icon?: string }>();
 
 const { roleOf } = useProjectChatContext();
 const isCoordinator = computed(() => props.agent === 'main');
@@ -27,7 +27,7 @@ const tint = computed(() => (props.tile && found.value?.role ? { '--peer-tint': 
   >
     <Icon v-if="isCoordinator" name="coordinator" />
     <RoleIcon v-else-if="found?.role" :icon="found.role.icon" :color="found.role.color" :size="tile ? 15 : 16" />
-    <Icon v-else name="thread" />
+    <Icon v-else :name="icon ?? 'thread'" />
   </span>
 </template>
 

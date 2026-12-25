@@ -65,7 +65,7 @@ const open = useHistoryState(`tool:${props.tool.id}:open`, false);
   <template v-if="steps.length > 0">
     <ThreadSteps v-if="card" class="tp-card" :steps="steps" :intro="intro" :live="live" />
     <ToolDisclosure v-else status="ok" :open="open" expandable @toggle="open = !open">
-      <template #leading><Icon name="list" size="sm" /></template>
+      <template #leading><Icon name="tower-plan-steps" size="sm" /></template>
       <span class="tl-name">{{ title }}</span>
       <template #body>
         <ThreadSteps :steps="steps" :intro="intro" />

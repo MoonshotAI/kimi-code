@@ -185,6 +185,7 @@ const props = defineProps<{
   deferSubmitReset?: boolean;
   draftScopeKey?: string;
   placeholderText?: string;
+  answering?: boolean;
   extraBuiltinCommands?: readonly SlashCommand[];
   onCaptureScreenshot?: () => void;
   screenshotShortcutKeys?: string[];
@@ -2224,7 +2225,7 @@ function handleSubmit(): void {
         ...(decision.kind === 'multi-skill-activation' ? { skills: decision.skills } : {}),
       };
       if (props.deferSubmitReset !== true) clearAfterDispatch();
-      if (!isSideChat.value && running.value) {
+      if (!isSideChat.value && running.value && props.answering !== true) {
         if (runningSendMode.value === 'steer') {
           noteDefaultRunningSteerTriggered();
           emit('steer', payload);

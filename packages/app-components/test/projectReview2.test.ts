@@ -193,14 +193,14 @@ describe('a thread that reached a usage limit', () => {
   const view = (thread: AppProjectThread) => mount(ThreadView, { sessionId: SESSION, thread, expanded: false, turns: [], running: false }).host;
 
   it('can be started again from the thread', () => {
-    expect([...view(guide).querySelectorAll('.thread-notice button')].map(words)).toContain('Try again');
+    expect([...view(guide).querySelectorAll('.thread-notice button')].map(words)).toContain('Retry now');
   });
 
   it('can be started again from its menu', async () => {
     const { instance } = mount(ThreadMenu, {});
     await instance.value.show(guide, new MouseEvent('contextmenu'));
     await nextTick();
-    expect(words(document.body)).toMatch(/Try again|Continue/);
+    expect(words(document.body)).toMatch(/Retry now|Continue/);
   });
 
   it('promises to go on only when the project allows that', () => {

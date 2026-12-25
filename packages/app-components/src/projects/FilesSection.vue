@@ -94,7 +94,7 @@ const title = computed(() => t(`projectDetails.files.${props.kind === 'made' ? '
     <template v-if="kind === 'files'" #action>
       <MoreMenu
         class="dt-icon files-add"
-        icon="plus"
+        icon="tower-add-file"
         :items="addMenu"
         :label="t('projectDetails.files.add.label')"
         @select="emit('add', $event as AddKind)"

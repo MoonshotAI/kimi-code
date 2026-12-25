@@ -194,7 +194,7 @@ describe('thread view', () => {
   });
 
   it.each([
-    ['failed', 'This thread couldn’t finish', 'Try again', 'retryThread', [sessionId, 'tests']],
+    ['failed', 'This thread couldn’t finish', 'Retry now', 'retryThread', [sessionId, 'tests']],
     ['interrupted', 'This thread was interrupted', 'Continue', 'continueInterrupted', [sessionId, ['tests']]],
   ] as const)('offers the next step when a thread is %s', async (status, title, label, action, args) => {
     const run = vi.spyOn(projectsStore(), action).mockResolvedValue(undefined as never);
@@ -437,7 +437,7 @@ describe('the coordinator without a model it can use', () => {
   it('says when its usage limit resets', () => {
     project({ continueAfterLimitReset: false, waitReason: { kind: 'usage_limit', resumeAt: new Date(new Date().setHours(23, 58, 0, 0)).toISOString() } });
     const { host } = mount(ProjectChatNotices, { sessionId });
-    expect([...host.querySelectorAll('b, p, button')].map(words)).toEqual(['Usage limit reached', 'Continues 23:58', 'Try again']);
+    expect([...host.querySelectorAll('b, p, button')].map(words)).toEqual(['Usage limit reached', 'Continues 23:58', 'Retry now']);
   });
 });
 

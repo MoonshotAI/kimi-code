@@ -39,8 +39,8 @@ const lines = computed<PinLine[]>(() => {
   const done = result.ok === true;
   const args = parseArgRecord(props.tool.arg) ?? {};
   return [
-    ...linesOf(done ? result.pinned : args.pin, 'projects.activity.pinned', 'pin'),
-    ...linesOf(done ? result.unpinned : args.unpin, 'projects.activity.unpinned', 'unpin'),
+    ...linesOf(done ? result.pinned : args.pin, 'projects.activity.pinned', 'tower-pin-file'),
+    ...linesOf(done ? result.unpinned : args.unpin, 'projects.activity.unpinned', 'tower-unpin-file'),
   ];
 });
 

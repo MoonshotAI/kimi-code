@@ -156,11 +156,12 @@ export interface RetryableWait {
   title: string;
   text?: string;
   action: string;
+  icon: 'tower-waiting-for-network' | 'tower-usage-limit';
 }
 
 export function retryableWait(t: ThreadTranslator, locale: string, reason: AppThreadWaitReason | undefined, limitContinues = true): RetryableWait | undefined {
   if (reason?.kind === 'offline') {
-    return { title: t('projects.wait.offlineTitle'), text: t('projects.wait.offlineBody'), action: t('projects.wait.retryNow') };
+    return { title: t('projects.wait.offlineTitle'), text: t('projects.wait.offlineBody'), action: t('projects.wait.retryNow'), icon: 'tower-waiting-for-network' };
   }
   if (reason?.kind !== 'usage_limit') return undefined;
   const continuesAt = limitContinues ? reason.resumeAt : undefined;
@@ -168,11 +169,29 @@ export function retryableWait(t: ThreadTranslator, locale: string, reason: AppTh
     title: t('projects.wait.usageLimit'),
     ...(continuesAt === undefined ? {} : { text: t('projects.wait.usageLimitAt', { time: clockTime(locale, continuesAt) }) }),
     action: t('projects.thread.retry'),
+    icon: 'tower-usage-limit',
   };
 }
 
 export function canRetryWait(thread: AppProjectThread): boolean {
   return thread.status === 'queued' && (thread.waitReason?.kind === 'usage_limit' || thread.waitReason?.kind === 'offline');
+}
+
+export type WaitReasonIcon =
+  | 'tower-waiting-its-turn' | 'tower-needs-disk-space' | 'tower-usage-limit' | 'tower-waiting-for-network' | 'tower-new-worktree' | 'tower-setting-up';
+
+export function waitReasonIcon(thread: AppProjectThread): WaitReasonIcon {
+  const reason = thread.waitReason;
+  switch (reason?.kind) {
+    case 'disk': return 'tower-needs-disk-space';
+    case 'usage_limit': return 'tower-usage-limit';
+    case 'offline': return 'tower-waiting-for-network';
+    case 'worktree': return reason.step === 'setup' ? 'tower-setting-up' : 'tower-new-worktree';
+    case 'slot':
+    case undefined:
+    default:
+      return 'tower-waiting-its-turn';
+  }
 }
 
 export function waitReasonText(t: ThreadTranslator, locale: string, thread: AppProjectThread, limitContinues = true): string {
@@ -240,7 +259,7 @@ export function threadNote(
 }
 
 export interface ThreadPlace {
-  icon: 'worktree-branch' | 'folder-closed' | 'eye';
+  icon: 'tower-worktree' | WaitReasonIcon | 'folder-closed' | 'eye';
   text: string;
   detail?: string;
   tone: 'quiet' | 'warning';
@@ -255,13 +274,13 @@ export function threadPlace(
   const { workspace } = thread;
   if (thread.waitReason?.kind === 'worktree' || thread.waitReason?.kind === 'disk') {
     const disk = thread.waitReason.kind === 'disk';
-    return { icon: 'worktree-branch', text: waitReasonText(t, locale, thread), tone: disk ? 'warning' : 'quiet' };
+    return { icon: waitReasonIcon(thread), text: waitReasonText(t, locale, thread), tone: disk ? 'warning' : 'quiet' };
   }
   if (workspace?.kind === 'worktree') {
     const problem = worktreeProblem(t, thread, context.worktree);
-    if (problem !== undefined) return { icon: 'worktree-branch', text: problem, detail: workspace.path, tone: 'warning' };
+    if (problem !== undefined) return { icon: 'tower-worktree', text: problem, detail: workspace.path, tone: 'warning' };
     const branch = workspace.branch ?? t('projects.place.worktree');
-    return { icon: 'worktree-branch', text: branch, detail: workspace.path, tone: 'quiet' };
+    return { icon: 'tower-worktree', text: branch, detail: workspace.path, tone: 'quiet' };
   }
   const users = context.mainFolderUsers ?? [];
   const others = users.filter((user) => user.threadId !== thread.id);

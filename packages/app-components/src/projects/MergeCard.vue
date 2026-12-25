@@ -58,7 +58,7 @@ function leaveTo(target: 'openThread' | 'viewChanges', threadId: string): void {
     </template>
   </NoticeCard>
   <button v-else-if="ready > 0" type="button" class="ready" @click="open = true">
-    <Icon class="branch" name="worktree-branch" size="md" />
+    <Icon class="branch" name="tower-merge" size="md" />
     <span class="text">{{ t('projectWorktrees.merge.ready', { n: ready, branch }, ready) }}</span>
     <Icon class="chevron" name="chevron-right" size="sm" />
   </button>

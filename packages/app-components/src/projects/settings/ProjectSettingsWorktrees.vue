@@ -231,6 +231,7 @@ onMounted(load);
               v-if="script.status === 'needs_review'"
               class="ps-small-button ps-row-button"
               variant="secondary"
+              icon="tower-review-script"
               :disabled="!built('scripts')"
               @click="dialog = { what: 'review', kind: script.kind }"
             >

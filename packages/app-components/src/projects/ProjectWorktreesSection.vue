@@ -236,7 +236,7 @@ function leaveTo(where: 'openThread' | 'viewChanges', threadId: string): void {
         :title="target.state === 'spare' ? t('projectWorktrees.list.noThread') : undefined"
         @click="act('thread')"
       >
-        <template #icon><Icon name="message" size="md" /></template>
+        <template #icon><Icon name="tower-thread" size="md" /></template>
         {{ t('projectWorktrees.list.openThread') }}
       </MenuItem>
       <MenuItem
@@ -254,7 +254,7 @@ function leaveTo(where: 'openThread' | 'viewChanges', threadId: string): void {
         :title="can('merge') ? (canMerge(target) ? undefined : t('projectWorktrees.list.nothingToMerge')) : t('projectWorktrees.notBuilt')"
         @click="act('merge')"
       >
-        <template #icon><Icon name="worktree-branch" size="md" /></template>
+        <template #icon><Icon name="tower-merge" size="md" /></template>
         {{ t('projectWorktrees.list.merge') }}
       </MenuItem>
       <MenuItem separator />
@@ -270,7 +270,7 @@ function leaveTo(where: 'openThread' | 'viewChanges', threadId: string): void {
         :title="removable ? undefined : t('projectWorktrees.list.stillUsed')"
         @click="act('remove')"
       >
-        <template #icon><Icon name="trash" size="md" /></template>
+        <template #icon><Icon name="tower-remove-worktree" size="md" /></template>
         {{ t('projectWorktrees.list.remove') }}
       </MenuItem>
     </Menu>

@@ -1,6 +1,6 @@
 export default {
   loadFailed: '无法加载这个项目。',
-  retry: '重试',
+  retry: '立即重试',
   actionFailed: '操作没有成功。{reason}',
   more: '更多',
   instructions: {
