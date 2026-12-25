@@ -1,10 +1,15 @@
+import { stripVTControlCharacters } from 'node:util';
+
+import { visibleWidth } from '@moonshot-ai/pi-tui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { handleLoginCommand } from '#/tui/commands/auth';
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
+import { setLocale } from '#/tui/i18n';
 
 const ENTER = '\r';
 const DOWN = '\u001B[B';
+const ESC = '\u001B';
 const API_KEY = 'YOUR_API_KEY';
 
 interface Dialog {
@@ -29,6 +34,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  setLocale('en');
 });
 
 function setup(options: { config?: Record<string, unknown>; login?: () => Promise<void> } = {}) {
@@ -71,6 +77,11 @@ function setup(options: { config?: Record<string, unknown>; login?: () => Promis
   };
   return {
     answer,
+    columnOf: (text: string) => {
+      const rows = dialog!.render(120).map(stripVTControlCharacters);
+      const row = rows.find((line) => line.includes(text))!;
+      return visibleWidth(row.slice(0, row.indexOf(text)));
+    },
     config: () => config,
     login: () => handleLoginCommand(host as unknown as SlashCommandHost),
     messages,
@@ -135,6 +146,18 @@ describe('/login with an API key', () => {
     ]);
     expect(config()).toEqual(before);
   });
+});
+
+it('starts the values below the Chinese key dialog title in one column', async () => {
+  setLocale('zh');
+  const { answer, columnOf, login } = setup();
+
+  const done = login();
+  await answer('选择平台', DOWN, DOWN, ENTER);
+  await answer('保存到');
+  expect(columnOf('~/.kimi-code/config.toml')).toBe(columnOf('https://api.moonshot.cn/v1'));
+  await answer('保存到', ESC);
+  await done;
 });
 
 it('says why signing in to a Kimi account failed', async () => {

@@ -54,14 +54,15 @@ import {
   type TuiModeResolution,
   type WheelScrollLines,
 } from '../config';
-import { DEFAULT_LOCALE, t, type Locale } from '#/tui/i18n';
-import type { ThemeName } from '#/tui/theme';
+import { DEFAULT_LOCALE, t, type Locale, type LocalizedText } from '#/tui/i18n';
+import type { BuiltInTheme, ThemeName } from '#/tui/theme';
 import { currentTheme, isBuiltInTheme, lightColors, loadCustomThemeMerged } from '#/tui/theme';
 import {
   matchModelSwitchRule,
   needsModelSwitchConfirmConfigRefresh,
   peekModelSwitchConfirmConfig,
   refreshModelSwitchConfirmConfig,
+  localizedConfigText,
   resolveModelSwitchHint,
   resolveModelSwitchWarning,
   type ModelSwitchAction,
@@ -90,6 +91,7 @@ import {
   hasConversationHistory,
   MODEL_SWITCH_CACHE_WARNING,
   performModelSwitch,
+  thinkingEffortText,
   type ModelSwitchPersistence,
 } from '../utils/model-switch';
 import { PERMISSION_MODE_DESCRIPTIONS, PERMISSION_MODE_DISPLAY_NAMES } from '../utils/permission-mode';
@@ -101,8 +103,26 @@ const MODEL_PICKER_REFRESH_TIMEOUT_MS = 2_000;
 
 const MODEL_SWITCH_COMPACT_TIMEOUT_MS = 10 * 60 * 1000;
 
-const EFFORT_SWITCH_CACHE_WARNING =
-  'Note: Switching effort invalidates the existing prompt cache. Use /new to avoid extra token costs.';
+const EFFORT_SWITCH_CACHE_WARNING: LocalizedText = {
+  en: 'Note: Switching effort invalidates the existing prompt cache. Use /new to avoid extra token costs.',
+  zh: '注意：切换思考强度会让已有的提示词缓存失效。用 /new 新建会话，可以避免额外的 tokens 消耗。',
+};
+
+const BUILT_IN_THEME_NAMES: Readonly<Record<BuiltInTheme, LocalizedText>> = {
+  auto: { en: 'auto', zh: '自动' },
+  dark: { en: 'dark', zh: '深色' },
+  light: { en: 'light', zh: '浅色' },
+};
+
+const TUI_MODE_NAMES: Readonly<Record<TuiMode, LocalizedText>> = {
+  regular: { en: 'regular', zh: '常规' },
+  fullscreen: { en: 'fullscreen', zh: '全屏' },
+};
+
+const FOLLOW_UP_BEHAVIOR_NAMES: Readonly<Record<FollowUpBehavior, LocalizedText>> = {
+  queue: { en: 'queue', zh: '排队' },
+  steer: { en: 'steer', zh: '注入' },
+};
 
 export function currentTuiConfig(host: Pick<SlashCommandHost, 'state'>): TuiConfig {
   return {
@@ -143,7 +163,7 @@ export async function handlePlanCommand(host: SlashCommandHost, args: string): P
   const subcmd = args.trim().toLowerCase();
   if (subcmd === 'clear') {
     await session.clearPlan();
-    host.showNotice('Plan cleared');
+    host.showNotice(t({ en: 'Plan cleared', zh: '计划已清空' }));
     return;
   }
 
@@ -152,12 +172,19 @@ export async function handlePlanCommand(host: SlashCommandHost, args: string): P
   else if (subcmd === 'on') enabled = true;
   else if (subcmd === 'off') enabled = false;
   else {
-    host.showError(`Unknown plan subcommand: ${subcmd}`);
+    host.showError(
+      t({ en: `Unknown plan subcommand: ${subcmd}`, zh: `未知的 /plan 子命令：${subcmd}` }),
+    );
     return;
   }
 
   if (host.state.appState.planMode === enabled) {
-    host.showNotice(`Plan mode is already ${enabled ? 'on' : 'off'}`);
+    host.showNotice(
+      t({
+        en: `Plan mode is already ${enabled ? 'on' : 'off'}`,
+        zh: enabled ? 'Plan 模式已经是开启状态' : 'Plan 模式已经是关闭状态',
+      }),
+    );
     return;
   }
 
@@ -171,15 +198,17 @@ async function applyPlanMode(host: SlashCommandHost, session: Session, enabled: 
     if (enabled) {
       const plan = await session.getPlan().catch(() => null);
       host.showNotice(
-        'Plan mode: ON',
-        plan?.path !== undefined ? `Plan will be created here: ${plan.path}` : undefined,
+        t({ en: 'Plan mode: ON', zh: 'Plan 模式：开启' }),
+        plan?.path !== undefined
+          ? t({ en: `Plan will be created here: ${plan.path}`, zh: `计划会保存在：${plan.path}` })
+          : undefined,
       );
       return;
     }
-    host.showNotice('Plan mode: OFF');
+    host.showNotice(t({ en: 'Plan mode: OFF', zh: 'Plan 模式：关闭' }));
   } catch (error) {
     const msg = formatErrorMessage(error);
-    host.showError(`Failed to set plan mode: ${msg}`);
+    host.showError(t({ en: `Failed to set plan mode: ${msg}`, zh: `切换 Plan 模式失败：${msg}` }));
   }
 }
 
@@ -193,7 +222,9 @@ export async function handleCompactCommand(host: SlashCommandHost, args: string)
   try {
     const result = await session.compact({ instruction: customInstruction });
     if (result.acceptedAs === 'queue') {
-      host.showNotice('Scheduled /compact after current turn.');
+      host.showNotice(
+        t({ en: 'Scheduled /compact after current turn.', zh: '本轮结束后会执行 /compact。' }),
+      );
     }
   } catch (error) {
     const message = formatErrorMessage(error);
@@ -224,7 +255,7 @@ export async function handleThemeCommand(host: SlashCommandHost, args: string): 
   if (!isBuiltInTheme(theme)) {
     const custom = await loadCustomThemeMerged(theme);
     if (custom === null) {
-      host.showError(`Unknown theme: ${theme}`);
+      host.showError(t({ en: `Unknown theme: ${theme}`, zh: `未知主题：${theme}` }));
       return;
     }
   }
@@ -239,7 +270,7 @@ export async function handleModelCommand(host: SlashCommandHost, args: string): 
     return;
   }
   if (host.state.appState.availableModels[alias] === undefined) {
-    host.showError(`Unknown model alias: ${alias}`);
+    host.showError(t({ en: `Unknown model alias: ${alias}`, zh: `未知的模型别名：${alias}` }));
     return;
   }
   await showModelPicker(host, alias);
@@ -301,30 +332,44 @@ export async function handleSecondaryModelCommand(host: SlashCommandHost, args: 
       await host.harness.setConfig({ secondaryModel: null });
     } catch (error) {
       trackSecondaryModelSaved(host, props, error);
-      host.showError(`Failed to reset secondary model: ${formatErrorMessage(error)}`);
+      host.showError(
+        t({
+          en: `Failed to reset secondary model: ${formatErrorMessage(error)}`,
+          zh: `重置 subagent 模型失败：${formatErrorMessage(error)}`,
+        }),
+      );
       return;
     }
     trackSecondaryModelSaved(host, props);
-    host.showStatus('Subagents now follow the primary model.', 'success');
+    host.showStatus(
+      t({ en: 'Subagents now follow the primary model.', zh: 'subagent 现在跟随主模型。' }),
+      'success',
+    );
     return;
   }
   if (Object.keys(models).length === 0) {
     host.showNotice(
-      'No models configured',
-      'Run /login to sign in to Kimi, or /provider to add another provider from a model catalog.',
+      t({ en: 'No models configured', zh: '还没有配置模型' }),
+      t({
+        en: 'Run /login to sign in to Kimi, or /provider to add another provider from a model catalog.',
+        zh: '运行 /login 登录 Kimi，或运行 /provider 从模型目录添加其他供应商。',
+      }),
     );
     return;
   }
   if (alias.length > 0 && models[alias] === undefined) {
-    host.showError(`Unknown model alias: ${alias}`);
+    host.showError(t({ en: `Unknown model alias: ${alias}`, zh: `未知的模型别名：${alias}` }));
     return;
   }
   const { isPool, alias: current } = currentSecondarySelection(
     (await host.harness.getConfig()).secondaryModel,
   );
   const title = isPool
-    ? ' Select a subagent model (replaces current pool)'
-    : ' Select a secondary model (subagents)';
+    ? t({
+        en: ' Select a subagent model (replaces current pool)',
+        zh: ' 选择 subagent 模型（会替换现有的候选模型）',
+      })
+    : t({ en: ' Select a secondary model (subagents)', zh: ' 选择 subagent 模型' });
   showSecondaryModelPicker(host, models, current, alias.length > 0 ? alias : undefined, title);
 }
 
@@ -332,7 +377,12 @@ export async function handleEffortCommand(host: SlashCommandHost, args: string):
   const alias = host.state.appState.model;
   const model = host.state.appState.availableModels[alias];
   if (model === undefined) {
-    host.showError('No model selected. Run /model to select one first.');
+    host.showError(
+      t({
+        en: 'No model selected. Run /model to select one first.',
+        zh: '还没有选择模型。先运行 /model 选择一个。',
+      }),
+    );
     return;
   }
   const effective = effectiveModelForHost(host, model);
@@ -348,13 +398,23 @@ export async function handleEffortCommand(host: SlashCommandHost, args: string):
     const protocol = effective.protocol ?? providerType;
     if (protocol !== 'anthropic') {
       host.showError(
-        `Unsupported thinking effort "${arg}" for ${alias}. Available: ${segments.join(', ')}`,
+        t({
+          en: `Unsupported thinking effort "${arg}" for ${alias}. Available: ${segments.join(', ')}`,
+          zh: `${alias} 不支持思考强度「${arg}」。可选：${segments.join('、')}`,
+        }),
       );
       return;
     }
-    const knownEfforts = effective.supportEfforts?.join(', ') ?? 'none declared';
+    const { supportEfforts } = effective;
+    const knownEfforts = t({
+      en: supportEfforts?.join(', ') ?? 'none declared',
+      zh: supportEfforts?.join('、') ?? '无',
+    });
     host.showStatus(
-      `Thinking effort "${arg}" is not listed for ${alias} (known: ${knownEfforts}). Sending "${arg}" unchanged; the configured provider will validate it.`,
+      t({
+        en: `Thinking effort "${arg}" is not listed for ${alias} (known: ${knownEfforts}). Sending "${arg}" unchanged; the configured provider will validate it.`,
+        zh: `${alias} 没有声明支持思考强度「${arg}」（已声明：${knownEfforts}）。会原样发送「${arg}」，由供应商校验。`,
+      }),
       'warning',
     );
   }
@@ -372,7 +432,7 @@ function showEffortPicker(
     new EffortSelectorComponent({
       efforts: segments,
       currentValue,
-      warning: hasConversationHistory(host) ? EFFORT_SWITCH_CACHE_WARNING : undefined,
+      warning: hasConversationHistory(host) ? t(EFFORT_SWITCH_CACHE_WARNING) : undefined,
       descriptions: model.provider === DEFAULT_OAUTH_PROVIDER_NAME ? effortDescriptions() : undefined,
       onSelect: (effort) => {
         host.restoreEditor();
@@ -416,7 +476,8 @@ function effortDescriptions(): Record<string, string> | undefined {
   if (config?.descriptions?.enable !== true) return undefined;
   const descriptions: Record<string, string> = {};
   for (const [effort, localized] of Object.entries(config.descriptions.items ?? {})) {
-    if (localized.en !== undefined) descriptions[effort] = localized.en;
+    const description = localizedConfigText(localized);
+    if (description !== undefined) descriptions[effort] = description;
   }
   return descriptions;
 }
@@ -452,10 +513,22 @@ async function refreshModelsForPicker(host: SlashCommandHost): Promise<void> {
     );
     if (result === undefined) return;
     for (const f of result.failed) {
-      host.showStatus(`Skipped refreshing ${f.provider}: ${f.reason}`, 'warning');
+      host.showStatus(
+        t({
+          en: `Skipped refreshing ${f.provider}: ${f.reason}`,
+          zh: `已跳过刷新 ${f.provider}：${f.reason}`,
+        }),
+        'warning',
+      );
     }
   } catch (error) {
-    host.showStatus(`Skipped refreshing models: ${formatErrorMessage(error)}`, 'warning');
+    host.showStatus(
+      t({
+        en: `Skipped refreshing models: ${formatErrorMessage(error)}`,
+        zh: `已跳过刷新模型列表：${formatErrorMessage(error)}`,
+      }),
+      'warning',
+    );
   }
 }
 
@@ -478,7 +551,12 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
 async function applyEditorChoice(host: SlashCommandHost, value: string): Promise<void> {
   const previous = host.state.appState.editorCommand ?? '';
   if (value === previous && value.length > 0) {
-    host.showStatus(`Editor unchanged: ${value.length > 0 ? value : 'auto-detect'}`);
+    host.showStatus(
+      t({
+        en: `Editor unchanged: ${value.length > 0 ? value : 'auto-detect'}`,
+        zh: value.length > 0 ? `编辑器没有变化：${value}` : '编辑器没有变化：自动检测',
+      }),
+    );
     return;
   }
 
@@ -490,7 +568,10 @@ async function applyEditorChoice(host: SlashCommandHost, value: string): Promise
     });
   } catch (error) {
     host.showStatus(
-      `Failed to save editor: ${formatErrorMessage(error)}`,
+      t({
+        en: `Failed to save editor: ${formatErrorMessage(error)}`,
+        zh: `保存编辑器设置失败：${formatErrorMessage(error)}`,
+      }),
       'error',
     );
     return;
@@ -499,8 +580,11 @@ async function applyEditorChoice(host: SlashCommandHost, value: string): Promise
   host.setAppState({ editorCommand });
   host.showStatus(
     value.length > 0
-      ? `Editor set to "${value}".`
-      : 'Editor set to auto-detect ($VISUAL / $EDITOR).',
+      ? t({ en: `Editor set to "${value}".`, zh: `编辑器已设为「${value}」。` })
+      : t({
+          en: 'Editor set to auto-detect ($VISUAL / $EDITOR).',
+          zh: '编辑器已设为自动检测（$VISUAL / $EDITOR）。',
+        }),
   );
 }
 
@@ -529,8 +613,11 @@ export async function showModelPicker(host: SlashCommandHost, selectedValue: str
   const entries = Object.entries(models);
   if (entries.length === 0) {
     host.showNotice(
-      'No models configured',
-      'Run /login to sign in to Kimi, or /provider to add another provider from a model catalog.',
+      t({ en: 'No models configured', zh: '还没有配置模型' }),
+      t({
+        en: 'Run /login to sign in to Kimi, or /provider to add another provider from a model catalog.',
+        zh: '运行 /login 登录 Kimi，或运行 /provider 从模型目录添加其他供应商。',
+      }),
     );
     return;
   }
@@ -541,7 +628,7 @@ export async function showModelPicker(host: SlashCommandHost, selectedValue: str
       currentValue: host.state.appState.model,
       selectedValue,
       currentThinkingEffort: host.state.appState.thinkingEffort,
-      warning: hasConversationHistory(host) ? MODEL_SWITCH_CACHE_WARNING : undefined,
+      warning: hasConversationHistory(host) ? t(MODEL_SWITCH_CACHE_WARNING) : undefined,
       effortDescriptions: effortDescriptions(),
       onSelect: ({ alias, thinking }) => {
         confirmThenPerformModelSwitch(host, alias, thinking, 'model');
@@ -564,7 +651,7 @@ export async function showModelPicker(host: SlashCommandHost, selectedValue: str
         host.state.dockContainer === undefined
           ? undefined
           : { maxBodyRows: DOCK_MODEL_SELECTOR_ROWS },
-      warning: hasConversationHistory(host) ? MODEL_SWITCH_CACHE_WARNING : undefined,
+      warning: hasConversationHistory(host) ? t(MODEL_SWITCH_CACHE_WARNING) : undefined,
       effortDescriptions: effortDescriptions(),
       onSelect: ({ alias, thinking }) => {
         host.restoreEditor();
@@ -595,9 +682,11 @@ export function confirmThenPerformModelSwitch(
   }
   const availableModels = host.state.appState.availableModels;
   const fromModel = effortOnly
-    ? host.state.appState.thinkingEffort
+    ? thinkingEffortText(host.state.appState.thinkingEffort)
     : modelDisplayName(host.state.appState.model, availableModels[host.state.appState.model]);
-  const toModel = effortOnly ? thinking : modelDisplayName(alias, availableModels[alias]);
+  const toModel = effortOnly
+    ? thinkingEffortText(thinking)
+    : modelDisplayName(alias, availableModels[alias]);
   const sessionType = hasConversationHistory(host) ? 'old' : 'new';
   const dismiss = (): void => {
     if (host.state.activeDialog !== 'model-switch-confirm') return;
@@ -682,22 +771,41 @@ export async function compactForModelSwitch(
     const outcome = await settled;
     if (outcome === 'completed' && host.session === session) return true;
     if (outcome === 'completed') {
-      host.showNotice('Model switch aborted — session changed.');
+      host.showNotice(
+        t({ en: 'Model switch aborted — session changed.', zh: '会话已变化，模型没有切换。' }),
+      );
     } else if (outcome === 'timeout') {
-      host.showError('Timed out waiting for compaction — model unchanged.');
+      host.showError(
+        t({
+          en: 'Timed out waiting for compaction — model unchanged.',
+          zh: '等待压缩超时，模型没有切换。',
+        }),
+      );
     } else if (outcome === 'cancelled') {
-      host.showNotice('Compaction cancelled — model unchanged.');
+      host.showNotice(
+        t({ en: 'Compaction cancelled — model unchanged.', zh: '已取消压缩，模型没有切换。' }),
+      );
     } else {
-      host.showNotice('Model switch aborted — model unchanged.');
+      host.showNotice(
+        t({ en: 'Model switch aborted — model unchanged.', zh: '切换已中止，模型没有变化。' }),
+      );
     }
     return false;
   } catch (error) {
     if (isKimiError(error) && error.code === ErrorCodes.COMPACTION_UNABLE) {
       host.showError(
-        "Couldn't compact while the agent is still running — model unchanged. Pause the goal or switch with Continue as-is.",
+        t({
+          en: "Couldn't compact while the agent is still running — model unchanged. Pause the goal or switch with Continue as-is.",
+          zh: 'Agent 还在运行，无法压缩，模型没有切换。先暂停目标，或选择「直接继续」来切换。',
+        }),
       );
     } else {
-      host.showError(`Failed to compact: ${formatErrorMessage(error)}. Model unchanged.`);
+      host.showError(
+        t({
+          en: `Failed to compact: ${formatErrorMessage(error)}. Model unchanged.`,
+          zh: `压缩失败：${formatErrorMessage(error)}。模型没有切换。`,
+        }),
+      );
     }
     return false;
   } finally {
@@ -741,7 +849,12 @@ export async function runQueuedModelSwitch(
       await compactThenPerformModelSwitch(host, item.alias, item.thinking, item.persist);
       return;
     }
-    host.showNotice('Skipped compaction — context was already compacted. Switching model.');
+    host.showNotice(
+      t({
+        en: 'Skipped compaction — context was already compacted. Switching model.',
+        zh: '上下文已经压缩过，直接切换模型。',
+      }),
+    );
     await performModelSwitch(host, item.alias, item.thinking, item.persist, {
       appliesNextTurn: false,
     });
@@ -788,7 +901,7 @@ function showSecondaryModelPicker(
   models: Record<string, ModelAlias>,
   currentValue: string,
   selectedValue?: string,
-  title = ' Select a secondary model (subagents)',
+  title = t({ en: ' Select a secondary model (subagents)', zh: ' 选择 subagent 模型' }),
 ): void {
   if (host.state.ui instanceof TuiDomScreen) {
     new ModelPickerDialog(host.state.ui, host.state, {
@@ -866,13 +979,23 @@ async function performSecondaryModelSave(host: SlashCommandHost, alias: string):
     });
   } catch (error) {
     trackSecondaryModelSaved(host, props, error);
-    host.showError(`Failed to save secondary model: ${formatErrorMessage(error)}`);
+    host.showError(
+      t({
+        en: `Failed to save secondary model: ${formatErrorMessage(error)}`,
+        zh: `保存 subagent 模型失败：${formatErrorMessage(error)}`,
+      }),
+    );
     return;
   }
   trackSecondaryModelSaved(host, props);
-  const replacedNote = replacedPool ? ' Replaced the previous candidate pool.' : '';
+  const replacedNote = replacedPool
+    ? t({ en: ' Replaced the previous candidate pool.', zh: '已替换之前的候选模型。' })
+    : '';
   host.showStatus(
-    `Subagents now run only on ${displayName}.${replacedNote} Run /secondary-model follow to reset.`,
+    t({
+      en: `Subagents now run only on ${displayName}.${replacedNote} Run /secondary-model follow to reset.`,
+      zh: `${replacedNote}subagent 现在只使用 ${displayName}。运行 /secondary-model follow 可以恢复跟随主模型。`,
+    }),
     'success',
   );
 }
@@ -893,16 +1016,20 @@ function showThemePicker(host: SlashCommandHost): void {
 }
 
 async function applyThemeChoice(host: SlashCommandHost, theme: ThemeName): Promise<void> {
+  const name = isBuiltInTheme(theme) ? t(BUILT_IN_THEME_NAMES[theme]) : theme;
   if (theme === host.state.appState.theme) {
     if (theme === 'auto') host.refreshTerminalThemeTracking();
-    host.showStatus(`Theme unchanged: "${theme}".`);
+    host.showStatus(t({ en: `Theme unchanged: "${name}".`, zh: `主题没有变化：「${name}」。` }));
     return;
   }
 
   if (!isBuiltInTheme(theme)) {
     const palette = await loadCustomThemeMerged(theme);
     if (palette === null) {
-      host.showStatus(`Theme "${theme}" could not be loaded.`, 'error');
+      host.showStatus(
+        t({ en: `Theme "${theme}" could not be loaded.`, zh: `无法加载主题「${theme}」。` }),
+        'error',
+      );
       return;
     }
   }
@@ -914,7 +1041,10 @@ async function applyThemeChoice(host: SlashCommandHost, theme: ThemeName): Promi
     });
   } catch (error) {
     host.showStatus(
-      `Failed to save theme: ${formatErrorMessage(error)}`,
+      t({
+        en: `Failed to save theme: ${formatErrorMessage(error)}`,
+        zh: `保存主题失败：${formatErrorMessage(error)}`,
+      }),
       'error',
     );
     return;
@@ -926,8 +1056,17 @@ async function applyThemeChoice(host: SlashCommandHost, theme: ThemeName): Promi
   await host.applyTheme(theme, resolved);
   host.refreshTerminalThemeTracking();
   host.track('theme_switch', { theme });
-  const detail = theme === 'auto' ? ` (tracking terminal; current: ${resolved})` : '';
-  host.showStatus(`Theme set to "${theme}"${detail}.`);
+  if (resolved === undefined) {
+    host.showStatus(t({ en: `Theme set to "${name}".`, zh: `主题已设为「${name}」。` }));
+    return;
+  }
+  const current = t(BUILT_IN_THEME_NAMES[resolved]);
+  host.showStatus(
+    t({
+      en: `Theme set to "${name}" (tracking terminal; current: ${current}).`,
+      zh: `主题已设为「${name}」（跟随终端，当前：${current}）。`,
+    }),
+  );
 }
 
 function showLanguagePicker(host: SlashCommandHost): void {
@@ -1012,15 +1151,25 @@ export async function showExperimentsPanel(host: SlashCommandHost): Promise<void
       host.harness.getExperimentalBetaState?.(),
     ]);
   } catch (error) {
-    host.showError(`Failed to load experimental features: ${formatErrorMessage(error)}`);
+    host.showError(
+      t({
+        en: `Failed to load experimental features: ${formatErrorMessage(error)}`,
+        zh: `加载实验性功能失败：${formatErrorMessage(error)}`,
+      }),
+    );
     return;
   }
   mountExperimentsPanel(host, features, betaState);
 }
 
-const AUTO_REVIEW_FALLBACK_NOTICE_TITLE = 'Tool approval review will use your main model';
-const AUTO_REVIEW_FALLBACK_NOTICE_DETAIL =
-  'Run /login to use the default Kimi Code review setup, or customize `[auto_review]` in config.toml.';
+const AUTO_REVIEW_FALLBACK_NOTICE_TITLE: LocalizedText = {
+  en: 'Tool approval review will use your main model',
+  zh: '工具审批复核会使用你的主模型',
+};
+const AUTO_REVIEW_FALLBACK_NOTICE_DETAIL: LocalizedText = {
+  en: 'Run /login to use the default Kimi Code review setup, or customize `[auto_review]` in config.toml.',
+  zh: '运行 /login 使用 Kimi Code 默认的复核配置，或在 config.toml 的 `[auto_review]` 中自定义。',
+};
 
 async function shouldShowAutoReviewFallbackNotice(
   host: SlashCommandHost,
@@ -1047,7 +1196,7 @@ export async function applyExperimentalFeatureChanges(
 ): Promise<void> {
   if (changes.length === 0) {
     host.showStatus(
-      'No experimental feature changes to apply.',
+      t({ en: 'No experimental feature changes to apply.', zh: '没有需要应用的实验性功能更改。' }),
       'textMuted',
     );
     return;
@@ -1087,10 +1236,16 @@ export async function applyExperimentalFeatureChanges(
       const reloadedSession = await host.harness.reloadSession({ id: host.session.id });
       await host.reloadCurrentSessionView(
         reloadedSession,
-        'Experimental features updated. Session reloaded.',
+        t({
+          en: 'Experimental features updated. Session reloaded.',
+          zh: '实验性功能已更新，会话已重新加载。',
+        }),
       );
     } else {
-      host.showStatus('Experimental features updated.', 'success');
+      host.showStatus(
+        t({ en: 'Experimental features updated.', zh: '实验性功能已更新。' }),
+        'success',
+      );
     }
 
     const noticedIds = new Set<string>();
@@ -1105,7 +1260,12 @@ export async function applyExperimentalFeatureChanges(
         if (noticedIds.has(feature.id)) continue;
         if (feature.effectTiming === 'restart' && feature.enabled && !feature.active) {
           noticedIds.add(feature.id);
-          host.showNotice(`${feature.title} takes effect after restarting Kimi Code.`);
+          host.showNotice(
+            t({
+              en: `${feature.title} takes effect after restarting Kimi Code.`,
+              zh: `重启 Kimi Code 后，${feature.title} 才会生效。`,
+            }),
+          );
         } else if (
           host.session !== undefined &&
           feature.effectTiming === 'next-session' &&
@@ -1113,7 +1273,10 @@ export async function applyExperimentalFeatureChanges(
         ) {
           noticedIds.add(feature.id);
           host.showNotice(
-            `Start a new session to use ${feature.title} if this session was created with the feature disabled.`,
+            t({
+              en: `Start a new session to use ${feature.title} if this session was created with the feature disabled.`,
+              zh: `如果当前会话创建时没有开启 ${feature.title}，需要新建会话才能使用。`,
+            }),
           );
         }
       }
@@ -1127,7 +1290,7 @@ export async function applyExperimentalFeatureChanges(
       featureById.get('auto_review')?.enabled !== false &&
       (await shouldShowAutoReviewFallbackNotice(host, updatedConfig))
     ) {
-      host.showNotice(AUTO_REVIEW_FALLBACK_NOTICE_TITLE, AUTO_REVIEW_FALLBACK_NOTICE_DETAIL);
+      host.showNotice(t(AUTO_REVIEW_FALLBACK_NOTICE_TITLE), t(AUTO_REVIEW_FALLBACK_NOTICE_DETAIL));
     }
 
     const betaChange = changes.find((change) => change.id === BETA_MASTER_CONFIG_KEY);
@@ -1145,7 +1308,12 @@ export async function applyExperimentalFeatureChanges(
         .join(','),
     });
   } catch (error) {
-    host.showError(`Failed to update experimental features: ${formatErrorMessage(error)}`);
+    host.showError(
+      t({
+        en: `Failed to update experimental features: ${formatErrorMessage(error)}`,
+        zh: `更新实验性功能失败：${formatErrorMessage(error)}`,
+      }),
+    );
   }
 }
 
@@ -1185,7 +1353,12 @@ export async function applyUpdatePreferenceChoice(
   autoInstall: boolean,
 ): Promise<void> {
   if (autoInstall === host.state.appState.upgrade.autoInstall) {
-    host.showStatus(`Automatic updates already ${autoInstall ? 'enabled' : 'disabled'}.`);
+    host.showStatus(
+      t({
+        en: `Automatic updates already ${autoInstall ? 'enabled' : 'disabled'}.`,
+        zh: autoInstall ? '自动更新已经是开启状态。' : '自动更新已经是关闭状态。',
+      }),
+    );
     return;
   }
 
@@ -1197,7 +1370,10 @@ export async function applyUpdatePreferenceChoice(
     });
   } catch (error) {
     host.showStatus(
-      `Failed to save automatic update setting: ${formatErrorMessage(error)}`,
+      t({
+        en: `Failed to save automatic update setting: ${formatErrorMessage(error)}`,
+        zh: `保存自动更新设置失败：${formatErrorMessage(error)}`,
+      }),
       'error',
     );
     return;
@@ -1205,12 +1381,22 @@ export async function applyUpdatePreferenceChoice(
 
   host.setAppState({ upgrade });
   host.track('upgrade_preference_changed', { auto_install: autoInstall });
-  host.showStatus(`Automatic updates ${autoInstall ? 'enabled' : 'disabled'}.`);
+  host.showStatus(
+    t({
+      en: `Automatic updates ${autoInstall ? 'enabled' : 'disabled'}.`,
+      zh: autoInstall ? '自动更新已开启。' : '自动更新已关闭。',
+    }),
+  );
 }
 
 async function applyPermissionChoice(host: SlashCommandHost, mode: PermissionMode): Promise<void> {
   if (mode === host.state.appState.permissionMode) {
-    host.showStatus(`Permission mode unchanged: ${t(PERMISSION_MODE_DISPLAY_NAMES[mode])}.`);
+    host.showStatus(
+      t({
+        en: `Permission mode unchanged: ${t(PERMISSION_MODE_DISPLAY_NAMES[mode])}.`,
+        zh: `权限模式没有变化：${t(PERMISSION_MODE_DISPLAY_NAMES[mode])}。`,
+      }),
+    );
     return;
   }
 
@@ -1220,12 +1406,19 @@ async function applyPermissionChoice(host: SlashCommandHost, mode: PermissionMod
     }
   } catch (error) {
     const msg = formatErrorMessage(error);
-    host.showError(`Failed to set permission mode: ${msg}`);
+    host.showError(
+      t({ en: `Failed to set permission mode: ${msg}`, zh: `设置权限模式失败：${msg}` }),
+    );
     return;
   }
 
   host.setAppState({ permissionMode: mode });
-  host.showNotice(`Permission mode: ${t(PERMISSION_MODE_DISPLAY_NAMES[mode])}`);
+  host.showNotice(
+    t({
+      en: `Permission mode: ${t(PERMISSION_MODE_DISPLAY_NAMES[mode])}`,
+      zh: `权限模式：${t(PERMISSION_MODE_DISPLAY_NAMES[mode])}`,
+    }),
+  );
   if (mode !== 'manual') {
     host.showStatus(t(PERMISSION_MODE_DESCRIPTIONS[mode]), 'warning');
   }
@@ -1265,7 +1458,12 @@ export async function applySurveyPreferenceChoice(
 ): Promise<void> {
   const disableFeedbackSurvey = !enabled;
   if (disableFeedbackSurvey === (host.state.appState.disableFeedbackSurvey === true)) {
-    host.showStatus(`Feedback survey already ${enabled ? 'enabled' : 'disabled'}.`);
+    host.showStatus(
+      t({
+        en: `Feedback survey already ${enabled ? 'enabled' : 'disabled'}.`,
+        zh: enabled ? '反馈问卷已经是开启状态。' : '反馈问卷已经是关闭状态。',
+      }),
+    );
     return;
   }
 
@@ -1273,14 +1471,22 @@ export async function applySurveyPreferenceChoice(
     await host.harness.setConfig({ disableFeedbackSurvey });
   } catch (error) {
     host.showStatus(
-      `Failed to save session rating setting: ${formatErrorMessage(error)}`,
+      t({
+        en: `Failed to save session rating setting: ${formatErrorMessage(error)}`,
+        zh: `保存反馈问卷设置失败：${formatErrorMessage(error)}`,
+      }),
       'error',
     );
     return;
   }
 
   host.setAppState({ disableFeedbackSurvey });
-  host.showStatus(`Feedback survey ${enabled ? 'enabled' : 'disabled'}.`);
+  host.showStatus(
+    t({
+      en: `Feedback survey ${enabled ? 'enabled' : 'disabled'}.`,
+      zh: enabled ? '反馈问卷已开启。' : '反馈问卷已关闭。',
+    }),
+  );
 }
 
 export function showMermaidPreferencePicker(host: SlashCommandHost): void {
@@ -1317,7 +1523,12 @@ export async function applyMermaidPreferenceChoice(
 ): Promise<void> {
   const mermaid: MermaidRenderMode = enabled ? 'final' : 'off';
   if (mermaid === (host.state.appState.markdown?.mermaid ?? DEFAULT_MARKDOWN_CONFIG.mermaid)) {
-    host.showStatus(`Mermaid diagrams already ${enabled ? 'enabled' : 'disabled'}.`);
+    host.showStatus(
+      t({
+        en: `Mermaid diagrams already ${enabled ? 'enabled' : 'disabled'}.`,
+        zh: enabled ? 'Mermaid 图表已经是开启状态。' : 'Mermaid 图表已经是关闭状态。',
+      }),
+    );
     return;
   }
 
@@ -1329,7 +1540,10 @@ export async function applyMermaidPreferenceChoice(
     });
   } catch (error) {
     host.showStatus(
-      `Failed to save mermaid diagram setting: ${formatErrorMessage(error)}`,
+      t({
+        en: `Failed to save mermaid diagram setting: ${formatErrorMessage(error)}`,
+        zh: `保存 Mermaid 图表设置失败：${formatErrorMessage(error)}`,
+      }),
       'error',
     );
     return;
@@ -1339,7 +1553,12 @@ export async function applyMermaidPreferenceChoice(
   host.setAppState({ markdown });
   host.state.transcriptContainer.invalidate();
   host.state.ui.requestRender(true);
-  host.showStatus(`Mermaid diagrams ${enabled ? 'enabled' : 'disabled'}.`);
+  host.showStatus(
+    t({
+      en: `Mermaid diagrams ${enabled ? 'enabled' : 'disabled'}.`,
+      zh: enabled ? 'Mermaid 图表已开启。' : 'Mermaid 图表已关闭。',
+    }),
+  );
 }
 
 function showCopyOnSelectPicker(host: SlashCommandHost): void {
@@ -1362,20 +1581,36 @@ export async function applyCopyOnSelectChoice(
   enabled: boolean,
 ): Promise<void> {
   if (enabled === (host.state.appState.copyOnSelect !== false)) {
-    host.showStatus(`Copy on select already ${enabled ? 'enabled' : 'disabled'}.`);
+    host.showStatus(
+      t({
+        en: `Copy on select already ${enabled ? 'enabled' : 'disabled'}.`,
+        zh: enabled ? '选中即复制已经是开启状态。' : '选中即复制已经是关闭状态。',
+      }),
+    );
     return;
   }
 
   try {
     await saveTuiConfig({ ...currentTuiConfig(host), copyOnSelect: enabled });
   } catch (error) {
-    host.showStatus(`Failed to save copy on select setting: ${formatErrorMessage(error)}`, 'error');
+    host.showStatus(
+      t({
+        en: `Failed to save copy on select setting: ${formatErrorMessage(error)}`,
+        zh: `保存选中即复制设置失败：${formatErrorMessage(error)}`,
+      }),
+      'error',
+    );
     return;
   }
 
   host.setAppState({ copyOnSelect: enabled });
   if (isViewportTUI(host.state.ui)) host.state.ui.setCopyOnSelect(enabled);
-  host.showStatus(`Copy on select ${enabled ? 'enabled' : 'disabled'}.`);
+  host.showStatus(
+    t({
+      en: `Copy on select ${enabled ? 'enabled' : 'disabled'}.`,
+      zh: enabled ? '选中即复制已开启。' : '选中即复制已关闭。',
+    }),
+  );
 }
 
 function showScrollSpeedPicker(host: SlashCommandHost): void {
@@ -1399,20 +1634,31 @@ export async function applyScrollSpeedChoice(
 ): Promise<void> {
   const label = formatWheelScrollSpeedLabel(lines);
   if (lines === resolveWheelScrollLines(host.state.appState.wheelScrollLines)) {
-    host.showStatus(`Scroll speed already ${label}.`);
+    host.showStatus(
+      t({ en: `Scroll speed already ${label}.`, zh: `滚动速度已经是「${label}」。` }),
+    );
     return;
   }
 
   try {
     await saveTuiConfig({ ...currentTuiConfig(host), wheelScrollLines: lines });
   } catch (error) {
-    host.showStatus(`Failed to save scroll speed setting: ${formatErrorMessage(error)}`, 'error');
+    host.showStatus(
+      t({
+        en: `Failed to save scroll speed setting: ${formatErrorMessage(error)}`,
+        zh: `保存滚动速度设置失败：${formatErrorMessage(error)}`,
+      }),
+      'error',
+    );
     return;
   }
 
   host.setAppState({ wheelScrollLines: lines });
   if (isViewportTUI(host.state.ui)) host.state.ui.setWheelScrollLines(lines);
-  host.showStatus(`Scroll speed set to ${label}.`, 'success');
+  host.showStatus(
+    t({ en: `Scroll speed set to ${label}.`, zh: `滚动速度已设为「${label}」。` }),
+    'success',
+  );
 }
 
 function showToolCallDensityPicker(host: SlashCommandHost): void {
@@ -1462,7 +1708,9 @@ export async function applyTranscriptConfigChoice(
     transcript.toolCallDensity === current.toolCallDensity &&
     transcript.thinking === current.thinking
   ) {
-    host.showStatus('Transcript display settings unchanged.');
+    host.showStatus(
+      t({ en: 'Transcript display settings unchanged.', zh: '对话内容的显示设置没有变化。' }),
+    );
     return;
   }
   try {
@@ -1472,7 +1720,10 @@ export async function applyTranscriptConfigChoice(
     });
   } catch (error) {
     host.showStatus(
-      `Failed to save transcript display settings: ${formatErrorMessage(error)}`,
+      t({
+        en: `Failed to save transcript display settings: ${formatErrorMessage(error)}`,
+        zh: `保存对话内容的显示设置失败：${formatErrorMessage(error)}`,
+      }),
       'error',
     );
     return;
@@ -1484,7 +1735,10 @@ export async function applyTranscriptConfigChoice(
     thinking: transcript.thinking,
     source: 'settings',
   });
-  host.showStatus('Transcript display settings updated.', 'success');
+  host.showStatus(
+    t({ en: 'Transcript display settings updated.', zh: '对话内容的显示设置已更新。' }),
+    'success',
+  );
 }
 
 export function showTuiModePicker(host: SlashCommandHost): void {
@@ -1523,12 +1777,24 @@ export function tuiModeOverrideNotice(
   }
   if (source === 'reload') {
     return resolution.overriddenByEnv
-      ? 'Unset KIMI_CODE_TUI_FULL_SCREEN for tui_mode in tui.toml to take effect.'
-      : 'This terminal automatically falls back to regular mode unless KIMI_CODE_TUI_FULL_SCREEN=1 is set.';
+      ? t({
+          en: 'Unset KIMI_CODE_TUI_FULL_SCREEN for tui_mode in tui.toml to take effect.',
+          zh: '删除环境变量 KIMI_CODE_TUI_FULL_SCREEN 后，tui.toml 中的 tui_mode 才会生效。',
+        })
+      : t({
+          en: 'This terminal automatically falls back to regular mode unless KIMI_CODE_TUI_FULL_SCREEN=1 is set.',
+          zh: '这个终端会自动退回常规模式，除非设置 KIMI_CODE_TUI_FULL_SCREEN=1。',
+        });
   }
   return resolution.overriddenByEnv
-    ? 'Saved to tui.toml; unset KIMI_CODE_TUI_FULL_SCREEN for it to take effect.'
-    : 'Saved to tui.toml; this terminal automatically falls back to regular mode unless KIMI_CODE_TUI_FULL_SCREEN=1 is set.';
+    ? t({
+        en: 'Saved to tui.toml; unset KIMI_CODE_TUI_FULL_SCREEN for it to take effect.',
+        zh: '已保存到 tui.toml，删除环境变量 KIMI_CODE_TUI_FULL_SCREEN 后生效。',
+      })
+    : t({
+        en: 'Saved to tui.toml; this terminal automatically falls back to regular mode unless KIMI_CODE_TUI_FULL_SCREEN=1 is set.',
+        zh: '已保存到 tui.toml。这个终端会自动退回常规模式，除非设置 KIMI_CODE_TUI_FULL_SCREEN=1。',
+      });
 }
 
 export async function applyTuiModeChoice(host: TuiModeHost, tuiMode: TuiMode): Promise<void> {
@@ -1541,7 +1807,13 @@ export async function applyTuiModeChoice(host: TuiModeHost, tuiMode: TuiMode): P
         tuiMode,
       });
     } catch (error) {
-      host.showStatus(`Failed to save TUI mode: ${formatErrorMessage(error)}`, 'error');
+      host.showStatus(
+        t({
+          en: `Failed to save TUI mode: ${formatErrorMessage(error)}`,
+          zh: `保存 TUI 模式失败：${formatErrorMessage(error)}`,
+        }),
+        'error',
+      );
       return;
     }
 
@@ -1549,11 +1821,13 @@ export async function applyTuiModeChoice(host: TuiModeHost, tuiMode: TuiMode): P
     host.track?.('tui_mode_switch', { tui_mode: tuiMode });
   }
 
+  const name = t(TUI_MODE_NAMES[tuiMode]);
+  const setLabel = t({ en: `TUI mode set to ${name}.`, zh: `TUI 模式已设为「${name}」。` });
   const reportConfigStatus = (): void => {
     if (configChanged) {
-      host.showStatus(`TUI mode set to ${tuiMode}.`, 'success');
+      host.showStatus(setLabel, 'success');
     } else {
-      host.showStatus(`TUI mode already ${tuiMode}.`);
+      host.showStatus(t({ en: `TUI mode already ${name}.`, zh: `TUI 模式已经是「${name}」。` }));
     }
   };
 
@@ -1568,7 +1842,9 @@ export async function applyTuiModeChoice(host: TuiModeHost, tuiMode: TuiMode): P
   switch (switchResult.status) {
     case 'switched':
       host.showStatus(
-        configChanged ? `TUI mode set to ${tuiMode}.` : `Switched TUI mode to ${tuiMode}.`,
+        configChanged
+          ? setLabel
+          : t({ en: `Switched TUI mode to ${name}.`, zh: `TUI 模式已切换到「${name}」。` }),
         'success',
       );
       return;
@@ -1610,8 +1886,11 @@ export async function applyFollowUpBehaviorChoice(
   host: FollowUpBehaviorHost,
   followUpBehavior: FollowUpBehavior,
 ): Promise<void> {
+  const name = t(FOLLOW_UP_BEHAVIOR_NAMES[followUpBehavior]);
   if (followUpBehavior === host.state.appState.followUpBehavior) {
-    host.showStatus(`Follow-up behavior already ${followUpBehavior}.`);
+    host.showStatus(
+      t({ en: `Follow-up behavior already ${name}.`, zh: `后续消息行为已经是「${name}」。` }),
+    );
     return;
   }
 
@@ -1621,12 +1900,21 @@ export async function applyFollowUpBehaviorChoice(
       followUpBehavior,
     });
   } catch (error) {
-    host.showStatus(`Failed to save follow-up behavior: ${formatErrorMessage(error)}`, 'error');
+    host.showStatus(
+      t({
+        en: `Failed to save follow-up behavior: ${formatErrorMessage(error)}`,
+        zh: `保存后续消息行为失败：${formatErrorMessage(error)}`,
+      }),
+      'error',
+    );
     return;
   }
 
   host.setAppState({ followUpBehavior });
-  host.showStatus(`Follow-up behavior set to ${followUpBehavior}.`, 'success');
+  host.showStatus(
+    t({ en: `Follow-up behavior set to ${name}.`, zh: `后续消息行为已设为「${name}」。` }),
+    'success',
+  );
 }
 
 export function showSettingsSelector(host: SlashCommandHost): void {

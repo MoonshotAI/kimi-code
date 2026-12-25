@@ -10,6 +10,7 @@ import { Span, themeColor, type Box, type TextBlock } from '@moonshot-ai/pi-tui/
 import type { ThinkingEffort } from '@moonshot-ai/kimi-code-sdk';
 
 import { finishDialogLines, warningLines } from '#/tui/components/chrome/dock-section';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import {
   focusOnUnfocusedMouse,
@@ -165,13 +166,17 @@ export class EffortSelectorComponent extends ElementDialog<EffortElements> {
   }
 
   private title(): string {
-    return this.opts.title ?? 'Select thinking effort';
+    return this.opts.title ?? t({ en: 'Select thinking effort', zh: '选择思考强度' });
   }
 
   private hint(): string {
-    const hintParts = ['←→ switch', 'Enter select'];
-    if (this.opts.onSessionOnlySelect !== undefined) hintParts.push('Alt+S session-only');
-    hintParts.push('Esc cancel');
+    const hintParts = [
+      t({ en: '←→ switch', zh: '←→ 切换' }),
+      t({ en: 'Enter select', zh: 'Enter 确认' }),
+    ];
+    if (this.opts.onSessionOnlySelect !== undefined)
+      hintParts.push(t({ en: 'Alt+S session-only', zh: 'Alt+S 仅本次会话' }));
+    hintParts.push(t({ en: 'Esc cancel', zh: 'Esc 取消' }));
     return hintParts.join(' · ');
   }
 

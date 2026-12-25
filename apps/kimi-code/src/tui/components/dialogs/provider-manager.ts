@@ -15,7 +15,7 @@ import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '#/constant/app';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
-import { t } from '#/tui/i18n';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
@@ -70,10 +70,13 @@ interface AddRow {
 
 type Row = SourceRow | AddRow;
 
-const ADD_ROW_LABEL = '[ Add New Platform ]';
+const ADD_ROW_LABEL: LocalizedText = { en: '[ Add New Platform ]', zh: '[ 添加平台 ]' };
 const PAGE_SIZE = 8;
-const HEADER_HINT = '↑↓ navigate · D delete · Esc cancel';
-const NO_PROVIDERS = 'No providers configured.';
+const HEADER_HINT: LocalizedText = {
+  en: '↑↓ navigate · D delete · Esc cancel',
+  zh: '↑↓ 移动 · D 删除 · Esc 取消',
+};
+const NO_PROVIDERS: LocalizedText = { en: 'No providers configured.', zh: '还没有配置供应商。' };
 
 function buildRows(opts: ProviderManagerOptions): readonly Row[] {
   const sources: SourceRow[] = [];
@@ -141,7 +144,7 @@ function buildRows(opts: ProviderManagerOptions): readonly Row[] {
     });
   }
 
-  return [...sources, { kind: 'add', id: '__add__', label: ADD_ROW_LABEL }];
+  return [...sources, { kind: 'add', id: '__add__', label: t(ADD_ROW_LABEL) }];
 }
 
 interface RowElements {
@@ -277,8 +280,11 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
     const ids = selected.providerIds;
     const prompt =
       ids.length === 1
-        ? `Delete platform "${selected.label}"?`
-        : `Delete platform "${selected.label}" and all ${String(ids.length)} providers?`;
+        ? t({ en: `Delete platform "${selected.label}"?`, zh: `删除平台「${selected.label}」？` })
+        : t({
+            en: `Delete platform "${selected.label}" and all ${String(ids.length)} providers?`,
+            zh: `删除平台「${selected.label}」和它的 ${String(ids.length)} 个供应商？`,
+          });
     this.confirm = {
       label: prompt,
       providerIds: ids,
@@ -308,13 +314,13 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
 
     const border = currentTheme.fg('primary', '─'.repeat(width));
     lines.push(border);
-    lines.push(currentTheme.boldFg('primary', ' Providers'));
-    lines.push(currentTheme.fg('textMuted', ' ' + HEADER_HINT));
+    lines.push(currentTheme.boldFg('primary', t({ en: ' Providers', zh: ' 供应商' })));
+    lines.push(currentTheme.fg('textMuted', ' ' + t(HEADER_HINT)));
     lines.push('');
 
     const rows = this.rows;
     if (rows.length === 0) {
-      lines.push(currentTheme.fg('textMuted', `  ${NO_PROVIDERS}`));
+      lines.push(currentTheme.fg('textMuted', `  ${t(NO_PROVIDERS)}`));
     } else {
       const view = this.page();
       for (let i = view.start; i < view.end; i++) {
@@ -352,7 +358,12 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
 
   private pageNote(): string | undefined {
     const view = this.page();
-    return view.pageCount > 1 ? `Page ${String(view.page + 1)}/${String(view.pageCount)}` : undefined;
+    return view.pageCount > 1
+      ? t({
+          en: `Page ${String(view.page + 1)}/${String(view.pageCount)}`,
+          zh: `第 ${String(view.page + 1)}/${String(view.pageCount)} 页`,
+        })
+      : undefined;
   }
 
   protected createElements(): ManagerElements {
@@ -368,8 +379,14 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
     };
     this.press.watch(elements.root);
     elements.root.append(
-      indented(1, singleLine('Providers', { color: themeColor('primary'), bold: true })),
-      new KeyHints('textMuted', { paddingLeft: 1 }, HEADER_HINT).element,
+      indented(
+        1,
+        singleLine(t({ en: 'Providers', zh: '供应商' }), {
+          color: themeColor('primary'),
+          bold: true,
+        }),
+      ),
+      new KeyHints('textMuted', { paddingLeft: 1 }, t(HEADER_HINT)).element,
       blankRow(),
       elements.rows,
       blankRow(),
@@ -403,7 +420,7 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
       });
       elements.rows.replaceChildren(
         ...(shown.length === 0
-          ? [indented(2, singleLine(NO_PROVIDERS, { color: themeColor('textMuted') }))]
+          ? [indented(2, singleLine(t(NO_PROVIDERS), { color: themeColor('textMuted') }))]
           : elements.shown.map((row) => row.element)),
       );
     }

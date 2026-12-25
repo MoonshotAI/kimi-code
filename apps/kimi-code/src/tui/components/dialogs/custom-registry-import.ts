@@ -1,6 +1,7 @@
 import { Key, matchesKey, truncateToWidth } from '@moonshot-ai/pi-tui';
 import { Box, Input as DomInput, themeColor, type TextBlock } from '@moonshot-ai/pi-tui/dom';
 
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 
 import { blankRow, singleLine } from './dialog-elements';
@@ -27,13 +28,28 @@ export type CustomRegistryImportResult =
   | { readonly kind: 'ok'; readonly value: CustomRegistryImportValue }
   | { readonly kind: 'cancel' };
 
-const TITLE = 'Import custom provider registry';
-const SUBTITLE_DEFAULT = 'Paste an api.json URL; the Bearer token is optional.';
-const SUBTITLE_URL_EMPTY = 'Registry URL cannot be empty.';
-const FOOTER_NOT_LAST = 'Tab / ↑↓ to switch  ·  Enter for next field  ·  Esc to cancel';
-const FOOTER_LAST = 'Tab / ↑↓ to switch  ·  Enter to submit  ·  Esc to cancel';
-const URL_LABEL = 'Registry URL';
-const TOKEN_LABEL = 'Bearer token (optional)';
+const TITLE: LocalizedText = {
+  en: 'Import custom provider registry',
+  zh: '导入自定义供应商 registry',
+};
+const SUBTITLE_DEFAULT: LocalizedText = {
+  en: 'Paste an api.json URL; the Bearer token is optional.',
+  zh: '粘贴 api.json 的地址，Bearer token 选填。',
+};
+const SUBTITLE_URL_EMPTY: LocalizedText = {
+  en: 'Registry URL cannot be empty.',
+  zh: 'registry 地址不能为空。',
+};
+const FOOTER_NOT_LAST: LocalizedText = {
+  en: 'Tab / ↑↓ to switch  ·  Enter for next field  ·  Esc to cancel',
+  zh: 'Tab / ↑↓ 切换  ·  Enter 下一项  ·  Esc 取消',
+};
+const FOOTER_LAST: LocalizedText = {
+  en: 'Tab / ↑↓ to switch  ·  Enter to submit  ·  Esc to cancel',
+  zh: 'Tab / ↑↓ 切换  ·  Enter 提交  ·  Esc 取消',
+};
+const URL_LABEL: LocalizedText = { en: 'Registry URL', zh: 'registry 地址' };
+const TOKEN_LABEL: LocalizedText = { en: 'Bearer token (optional)', zh: 'Bearer token（选填）' };
 
 type FieldId = 'url' | 'token';
 
@@ -141,9 +157,9 @@ export class CustomRegistryImportDialogComponent extends FormDialogContainer<Reg
   }
 
   protected override createDom(): RegistryDomElements {
-    const url = this.buildFieldDom('url', URL_LABEL);
-    const token = this.buildFieldDom('token', TOKEN_LABEL);
-    const shell = createFormCardShell(TITLE, [url.box, blankRow(), token.box]);
+    const url = this.buildFieldDom('url', t(URL_LABEL));
+    const token = this.buildFieldDom('token', t(TOKEN_LABEL));
+    const shell = createFormCardShell(t(TITLE), [url.box, blankRow(), token.box]);
     bindPanelKeys(shell.root, (data) => {
       if (this.done) return false;
       if (matchesKey(data, Key.enter)) this.confirmField();
@@ -174,9 +190,9 @@ export class CustomRegistryImportDialogComponent extends FormDialogContainer<Reg
     const dom = this.dom;
     if (dom === undefined) return;
     syncCardSubtitles(dom.shell, [
-      this.hint === 'url-empty' ? SUBTITLE_URL_EMPTY : SUBTITLE_DEFAULT,
+      t(this.hint === 'url-empty' ? SUBTITLE_URL_EMPTY : SUBTITLE_DEFAULT),
     ]);
-    dom.shell.footer.text = this.activeField === 'url' ? FOOTER_NOT_LAST : FOOTER_LAST;
+    dom.shell.footer.text = t(this.activeField === 'url' ? FOOTER_NOT_LAST : FOOTER_LAST);
 
     const styleField = (entry: RegistryFieldDom, active: boolean): void => {
       Object.assign(entry.label.style, {
@@ -205,19 +221,19 @@ export class CustomRegistryImportDialogComponent extends FormDialogContainer<Reg
     tokenInput.focused = dialogActive && this.activeField === 'token';
 
     return renderFramedCard(width, (innerWidth) => {
-      const subtitleText = this.hint === 'url-empty' ? SUBTITLE_URL_EMPTY : SUBTITLE_DEFAULT;
+      const subtitleText = t(this.hint === 'url-empty' ? SUBTITLE_URL_EMPTY : SUBTITLE_DEFAULT);
       const urlLabelStyled =
         this.activeField === 'url'
-          ? currentTheme.boldFg('accent', URL_LABEL)
-          : currentTheme.fg('textDim', URL_LABEL);
+          ? currentTheme.boldFg('accent', t(URL_LABEL))
+          : currentTheme.fg('textDim', t(URL_LABEL));
       const tokenLabelStyled =
         this.activeField === 'token'
-          ? currentTheme.boldFg('accent', TOKEN_LABEL)
-          : currentTheme.fg('textDim', TOKEN_LABEL);
+          ? currentTheme.boldFg('accent', t(TOKEN_LABEL))
+          : currentTheme.fg('textDim', t(TOKEN_LABEL));
       const urlInputLine = urlInput.render(innerWidth)[0] ?? '> ';
       const rawTokenInputLine = tokenInput.render(innerWidth)[0] ?? '> ';
       return [
-        truncateToWidth(currentTheme.boldFg('textStrong', TITLE), innerWidth, '…'),
+        truncateToWidth(currentTheme.boldFg('textStrong', t(TITLE)), innerWidth, '…'),
         '',
         truncateToWidth(currentTheme.fg('textDim', subtitleText), innerWidth, '…'),
         '',
@@ -228,7 +244,7 @@ export class CustomRegistryImportDialogComponent extends FormDialogContainer<Reg
         maskInputLine(rawTokenInputLine),
         '',
         truncateToWidth(
-          currentTheme.fg('textDim', this.activeField === 'url' ? FOOTER_NOT_LAST : FOOTER_LAST),
+          currentTheme.fg('textDim', t(this.activeField === 'url' ? FOOTER_NOT_LAST : FOOTER_LAST)),
           innerWidth,
           '…',
         ),
