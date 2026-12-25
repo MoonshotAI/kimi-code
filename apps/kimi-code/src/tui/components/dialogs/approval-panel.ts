@@ -21,7 +21,10 @@ import {
 
 import type { DockLayout, DockPart } from '#/tui/components/chrome/dock-section';
 import { highlightLines, langFromPath } from '#/tui/components/media/code-highlight';
-import { renderDiffLinesClustered } from '#/tui/components/media/diff-preview';
+import {
+  renderClusteredDiff,
+  renderDiffLinesClustered,
+} from '#/tui/components/media/diff-preview';
 import { t, type LocalizedText } from '#/tui/i18n';
 import type {
   ApprovalPanelChoice,
@@ -282,19 +285,23 @@ function splitAnsiPrefixUnselectable(
 function buildDisplayBlockElements(block: DisplayBlock): Box[] {
   switch (block.type) {
     case 'diff': {
-      const rendered = renderDiffLinesClustered(block.old_text, block.new_text, block.path, {
-        contextLines: 3,
-        expandKeyHint: t({ en: 'ctrl+e to preview', zh: '按 ctrl+e' }),
-        maxLines: DIFF_SUMMARY_MAX_LINES,
-      });
-      if (rendered.length === 0) return [];
+      const { lines, hiddenHint } = renderClusteredDiff(
+        block.old_text,
+        block.new_text,
+        block.path,
+        {
+          contextLines: 3,
+          expandKeyHint: t({ en: 'ctrl+e to preview', zh: '按 ctrl+e' }),
+          maxLines: DIFF_SUMMARY_MAX_LINES,
+        },
+      );
+      if (lines.length === 0) return [];
       const header = singleLine('');
-      header.append(...spansFromAnsi(rendered[0]!));
+      header.append(...spansFromAnsi(lines[0]!));
       const out: Box[] = [];
       const wrap = new Box();
       wrap.append(header);
-      const bodyLines = rendered.slice(1);
-      const hiddenChanges = bodyLines.length > DIFF_SUMMARY_MAX_LINES ? bodyLines.pop() : undefined;
+      const bodyLines = lines.slice(1);
       if (bodyLines.length > 0) {
         const diffBlock = new TextBlock('');
         diffBlock.style.textWrap = 'nowrap';
@@ -323,8 +330,8 @@ function buildDisplayBlockElements(block: DisplayBlock): Box[] {
         });
         wrap.append(diffBlock);
       }
-      if (hiddenChanges !== undefined) {
-        wrap.append(new HintRow(ONE_ROW, {}, ...spansFromAnsi(hiddenChanges)).element);
+      if (hiddenHint !== undefined) {
+        wrap.append(new HintRow(ONE_ROW, {}, ...spansFromAnsi(hiddenHint)).element);
       }
       out.push(wrap);
       return out;
@@ -557,6 +564,10 @@ function descriptionAreaHeight(choices: readonly ApprovalPanelChoice[], width: n
   );
 }
 
+function subagentLabel(name: string): string {
+  return t({ en: `sub agent · ${name}`, zh: `subagent · ${name}` });
+}
+
 function headerFor(toolName: string): string {
   switch (toolName) {
     case 'Bash':
@@ -744,7 +755,7 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
       title.append(span(`  ${environment}`, { color: themeColor('textDim') }));
     }
     if (subagent !== undefined) {
-      title.append(span(`  sub agent · ${subagent}`, { color: themeColor('textDim') }));
+      title.append(span(`  ${subagentLabel(subagent)}`, { color: themeColor('textDim') }));
     }
     const head = new Box();
     Object.assign(head.style, { borderTopStyle: 'solid' });
@@ -1059,7 +1070,7 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
       currentTheme.fg(this.isFocused ? 'borderFocus' : 'border', '─'.repeat(width)),
       `  ${borderColorBold('▶')} ${borderColorBold(headerFor(this.request.data.tool_name))}` +
         (environment === undefined ? '' : `  ${dim(environment)}`) +
-        (subagent === undefined ? '' : `  ${dim(`sub agent · ${subagent}`)}`),
+        (subagent === undefined ? '' : `  ${dim(subagentLabel(subagent))}`),
     ];
     if (this.visibleBlocks().length > 0 || this.request.data.description) lines.push('');
     return lines.map((line) => truncateToWidth(line, width));

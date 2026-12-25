@@ -13,7 +13,7 @@ import {
   type ToolInputDisplay,
 } from '@moonshot-ai/kimi-code-sdk/lite';
 
-import { t } from '#/tui/i18n';
+import { t, type LocalizedText } from '#/tui/i18n';
 
 import { isAgentSwarmRejection } from '../components/messages/agent-swarm-progress';
 import { ToolCallComponent } from '../components/messages/tool-call';
@@ -956,7 +956,8 @@ export class SessionReplayRenderer {
       origin.status === 'completed' ? 'completed' : 'failed',
       meta,
     );
-    const headline = unfinishedAgentHeadline(origin.status) ?? status.headline;
+    const unfinished = UNFINISHED_AGENT_HEADLINES[origin.status];
+    const headline = unfinished === undefined ? status.headline : t(unfinished);
     this.host.appendTranscriptEntry({
       ...replayEntry(context, 'status', headline, 'plain'),
       detail: status.detail,
@@ -966,20 +967,13 @@ export class SessionReplayRenderer {
   }
 }
 
-function unfinishedAgentHeadline(
-  status: BackgroundTaskNotificationOrigin['status'],
-): string | undefined {
-  switch (status) {
-    case 'lost':
-      return t({ en: 'agent lost in background', zh: '后台 Agent 已丢失' });
-    case 'killed':
-      return t({ en: 'agent stopped', zh: '后台 Agent 已停止' });
-    case 'timed_out':
-      return t({ en: 'agent timed out', zh: '后台 Agent 超时' });
-    default:
-      return undefined;
-  }
-}
+const UNFINISHED_AGENT_HEADLINES: Readonly<
+  Partial<Record<BackgroundTaskNotificationOrigin['status'], LocalizedText>>
+> = {
+  lost: { en: 'agent lost in background', zh: 'Agent 已丢失' },
+  killed: { en: 'agent stopped', zh: 'Agent 已停止' },
+  timed_out: { en: 'agent timed out', zh: 'Agent 已超时' },
+};
 
 const RESUME_NORMALIZATION_GOAL_PAUSE_REASONS = new Set([
   'Paused after agent resume',
