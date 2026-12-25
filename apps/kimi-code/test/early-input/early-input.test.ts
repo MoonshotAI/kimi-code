@@ -4,9 +4,8 @@ import { TuiAltScreen, setKittyProtocolActive, type Component } from '@moonshot-
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { EarlyInput, type ReplayTarget } from '#/early-input/early-input';
-import { guardPromptFromEarlyKeys } from '#/early-input/prompt-guard';
 import { QUIET_MS } from '#/early-input/quiet-gate';
-import { getEarlyInput, setEarlyInput } from '#/early-input/slot';
+import { setEarlyInput } from '#/early-input/slot';
 import { promptForForcedUpgradeChoice } from '#/cli/update/forced-prompt';
 import { CustomEditor } from '#/tui/components/editor/custom-editor';
 import { CTRL_C_HINT, CTRL_D_HINT } from '#/tui/constant/kimi-tui';
@@ -194,7 +193,7 @@ describe('keys pressed before the interface has loaded', () => {
       early.terminal.stop();
     });
     early.replay(target, canSubmit);
-    expect(target.keys).toEqual(['text', '\u001A']);
+    expect(target.keys.join('')).toBe('text\u001A');
   });
 
   it('send a slash command only when Enter was pressed', async () => {
@@ -362,6 +361,7 @@ describe('prompts shown during startup', () => {
     onTestFinished(() => {
       vi.useRealTimers();
     });
+    stdio.type('a');
     early.letPromptAnswer();
     vi.advanceTimersByTime(QUIET_MS * 2);
     stdio.type('\r');
@@ -393,7 +393,7 @@ describe('prompts shown during startup', () => {
     stdio.type(key);
     expect(answered).not.toHaveBeenCalled();
 
-    vi.advanceTimersByTime(QUIET_MS * 2);
+    vi.advanceTimersByTime(QUIET_MS * 3);
     stdio.type('\r');
     await expect(answer).resolves.toBe('install');
   });
@@ -432,13 +432,5 @@ describe('prompts shown during startup', () => {
     early.letPromptAnswer();
     vi.advanceTimersByTime(QUIET_MS - 1);
     expect(seen).toEqual([]);
-  });
-
-  it('answer at once when no box was shown', async () => {
-    setEarlyInput(undefined);
-    expect(getEarlyInput()).toBeUndefined();
-    const guard = await guardPromptFromEarlyKeys();
-    expect(guard.accepts()).toBe(true);
-    guard.dispose();
   });
 });

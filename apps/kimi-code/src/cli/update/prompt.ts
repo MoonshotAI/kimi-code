@@ -13,6 +13,7 @@ import {
 } from '#/constant/update';
 
 import { guardPromptFromEarlyKeys } from '#/early-input/prompt-guard';
+import { getEarlyInput } from '#/early-input/slot';
 
 import { type ActionableUpdatePlan, type InstallSource } from './types';
 
@@ -148,7 +149,8 @@ export async function promptForInstallChoice(
   const input = options.input ?? process.stdin;
   const output = options.output ?? process.stdout;
   const choices = createInstallPromptChoices(options.plan);
-  const guard = await guardPromptFromEarlyKeys();
+  const early = getEarlyInput();
+  const guard = early && (await guardPromptFromEarlyKeys(early));
   let selectedIndex = getDefaultInstallPromptSelection(choices);
 
   return new Promise<InstallPromptChoiceValue>((resolve) => {
@@ -157,7 +159,7 @@ export async function promptForInstallChoice(
     const canSetRawMode = typeof input.setRawMode === 'function';
 
     const cleanup = (): void => {
-      guard.dispose();
+      guard?.dispose();
       input.off('keypress', onKeypress);
       if (canSetRawMode) {
         input.setRawMode(hadRawMode);
@@ -180,7 +182,7 @@ export async function promptForInstallChoice(
     };
 
     const onKeypress = (_input: string, key: { name?: string; ctrl?: boolean }): void => {
-      if (!guard.accepts()) return;
+      if (guard?.accepts() === false) return;
       if (key.name === 'up') {
         selectedIndex = moveInstallPromptSelection(selectedIndex, 'up', choices.length);
         render();

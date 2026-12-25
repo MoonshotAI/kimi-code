@@ -304,8 +304,10 @@ export class EarlyInput {
         else Object.defineProperty(stream, 'write', own);
       });
     }
+    const { restoreFlowControl } = this;
+    if (restoreFlowControl === undefined) return;
     process.once('exit', () => {
-      if (!this.flowControlClaimed) this.restoreFlowControl?.();
+      if (!this.flowControlClaimed) restoreFlowControl();
     });
   }
 

@@ -4789,12 +4789,13 @@ describe('KimiTUI startup', () => {
         expect(mountSpy).toHaveBeenCalled();
       });
       useFakeWaits();
+      stdio.type('!');
       vi.advanceTimersByTime(QUIET_MS * 2);
       vi.useRealTimers();
       stdio.type('\u001B[A');
       stdio.type('\r');
       await started;
-      expect(driver.state.editor.getText()).toBe('first\nsecond');
+      expect(driver.state.editor.getText()).toBe('first\nsecond!');
       expect(send).not.toHaveBeenCalled();
     });
   });

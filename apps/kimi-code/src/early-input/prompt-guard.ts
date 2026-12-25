@@ -1,18 +1,15 @@
+import type { EarlyInput } from './early-input';
 import { QuietGate } from './quiet-gate';
-import { getEarlyInput } from './slot';
 
 export interface PromptGuard {
   accepts(): boolean;
   dispose(): void;
 }
 
-export async function guardPromptFromEarlyKeys(): Promise<PromptGuard> {
-  const early = getEarlyInput();
-  const unguarded = { accepts: () => true, dispose: () => {} };
-  if (early === undefined) return unguarded;
+export async function guardPromptFromEarlyKeys(early: EarlyInput): Promise<PromptGuard | undefined> {
   const pressed = await early.takeWaitingKeys();
   early.withdraw();
-  if (!pressed) return unguarded;
+  if (!pressed) return undefined;
   let open = false;
   const gate = new QuietGate(() => {
     open = true;
