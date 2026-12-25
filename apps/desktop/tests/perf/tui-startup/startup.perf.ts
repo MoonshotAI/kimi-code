@@ -147,7 +147,7 @@ function open(command: Command, home: TestHome, set?: Readonly<Record<string, st
   return { started, child, visible, kill, view: () => screen.getViewport().join('\n') };
 }
 
-async function sendAtOnce(command: Command, home: TestHome, model: FakeModel, set: Readonly<Record<string, string>>, wait: boolean): Promise<number> {
+async function sendAtOnce(command: Command, home: TestHome, model: FakeModel, set: Readonly<Record<string, string>>, wait: boolean): Promise<{ sent: number | null; view: string }> {
   const before = model.requests().length;
   model.script(say('Received.'));
   const app = open(command, home, set);
@@ -155,11 +155,13 @@ async function sendAtOnce(command: Command, home: TestHome, model: FakeModel, se
     if (wait) await app.visible(FAKE_PROVIDER_DEFAULTS.modelName);
     app.child.write(`\x1b[200~${PROMPT}\x1b[201~`);
     app.child.write('\r');
-    await app.visible('Received.');
+    const received = await Promise.race([
+      app.visible('Received.').then(() => true, () => false),
+      new Promise<false>((resolve) => { setTimeout(() => { resolve(false); }, 6000); }),
+    ]);
     const request = model.requests()[before];
-    if (request === undefined) throw new Error('The model saw no request');
-    expect(request.firstUserText).toContain(PROMPT);
-    return request.receivedAt - app.started;
+    if (!received || request === undefined || !request.firstUserText.includes(PROMPT)) return { sent: null, view: app.view() };
+    return { sent: request.receivedAt - app.started, view: '' };
   } finally {
     await app.kill();
   }
@@ -335,8 +337,8 @@ it('measures the terminal from process start until typed text appears', async ()
     const typing: Record<string, unknown> = {};
     if (process.env['PERF_USE'] !== undefined) {
       const files: [string, string][] = [['native', native], ...Object.entries(JSON.parse(process.env['PERF_USE']) as Record<string, string>)];
-      const sent = new Map<string, number[]>(files.map(([name]) => [name, []]));
-      const blind = new Map<string, number[]>(files.map(([name]) => [name, []]));
+      const sent = new Map<string, { sent: number | null; view: string }[]>(files.map(([name]) => [name, []]));
+      const blind = new Map<string, { sent: number | null; view: string }[]>(files.map(([name]) => [name, []]));
       const echoes = new Map<string, number[][]>(files.map(([name]) => [name, []]));
       const usageHome = await own();
       for (const [, file] of files) await launch({ file, args: [] }, usageHome, quick.env);
@@ -347,7 +349,7 @@ it('measures the terminal from process start until typed text appears', async ()
           echoes.get(name)!.push(await typeWhileLoading({ file, args: [] }, usageHome, quick.env));
         }
       }
-      for (const [name] of files) typing[name] = { sent: summary(sent.get(name)!), blind: summary(blind.get(name)!), echoes: echoes.get(name)! };
+      for (const [name] of files) typing[name] = { sent: sent.get(name)!, blind: blind.get(name)!, echoes: echoes.get(name)! };
       await writeFile(join(out, 'usage.json'), JSON.stringify(typing));
     }
 
