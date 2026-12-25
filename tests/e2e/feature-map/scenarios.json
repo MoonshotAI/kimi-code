@@ -75,6 +75,7 @@
     {"file": "cache/turning-the-browser-control-off-and-on-keeps-the-prefix.spec.ts", "features": ["93", "123"]},
     {"file": "cache/undo-breaks-only-the-history.spec.ts", "features": ["61", "123", "K128", "L01", "T34", "T65"]},
     {"file": "changes/changes-comment-covers-several-lines.spec.ts", "features": ["86", "K117"]},
+    {"file": "changes/changes-comment-stays-when-the-mouse-slips.spec.ts", "features": ["86", "K117"]},
     {"file": "changes/changes-comment-survives-live-edits.spec.ts", "features": ["86", "K117"]},
     {"file": "changes/changes-view-checks-the-base-first.spec.ts", "features": ["86", "K117"]},
     {"file": "changes/changes-view-warns-while-git-is-broken.spec.ts", "features": ["86", "K117"]},
