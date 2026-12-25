@@ -518,6 +518,54 @@ describe('what the coordinator did', () => {
     expect(kinds([start('a', 'error')])).toEqual(['tool']);
   });
 
+  describe('adding finished work', () => {
+    const add = (ids: string[], results: object[] | undefined, args: object = {}, overrides: Partial<ToolCall> = {}) =>
+      tool('MergeThreads', { thread_ids: ids, ...args }, results && { results, pushed: false }, overrides);
+    const shown = (call: ToolCall, locale?: 'en' | 'zh') => mount(ChatPane, { turns: [assistant([call, 'Done.'])], sessionId: 's1' }, locale).host;
+    const [one, two, three] = atlasProjectFixture().threads;
+    const merged = (thread: typeof one, branch = 'trunk') => ({ thread_id: thread!.id, title: thread!.title, result: 'merged', branch, branch_was_at: '0123456789abcdef' });
+
+    it('says what went where, and opens the sub-session', () => {
+      const host = shown(add([one!.id], [merged(one)]));
+      expect(lines(host)).toEqual([`Added ${one!.title} to trunk`]);
+      clickText(host, one!.title);
+      expect(links).toEqual([[one!.id, undefined]]);
+      expect(lines(shown(add([one!.id], [merged(one)]), 'zh'))[0]).toMatch(/^已把.*加到 trunk$/);
+    });
+
+    it('has one line for each outcome, with names and reasons but no ids inside', async () => {
+      const host = shown(add([one!.id, two!.id, three!.id, 'thread-gone-1234'], [
+        { thread_id: three!.id, title: three!.title, result: 'blocked', blocked_by: 'main_dirty', reason: 'x', user_files_in_the_way: ['a', 'b'] },
+        { thread_id: 'thread-gone-1234', result: 'blocked', blocked_by: 'pull_request', reason: 'x', pull_request: { number: 7 } },
+        merged(one), { thread_id: two!.id, title: two!.title, result: 'conflict_being_solved', conflict_files: ['a'] },
+      ]));
+      expect(lines(host)).toEqual([
+        `Added ${one!.title} to trunk`, `${two!.title} is solving a conflict with trunk`, '2 sub-sessions are not in trunk yet',
+      ]);
+      host.querySelector<HTMLElement>('.act-toggle')!.click();
+      await nextTick();
+      expect(words(host.querySelector('.act-body'))).toBe(`${three!.title} · your changes in 2 files are in the waya sub-session · it has an open pull request`);
+      expect(host.textContent).not.toMatch(/thread_ids|thread-gone|0123456/);
+    });
+
+    it.each([
+      [{ status: 'running' }, {}, /^Adding .+ to /],
+      [{ status: 'running' }, { commit_user_changes: 'Save' }, /^Adding .+ · your own changes are committed first$/],
+      [{ status: 'running' }, { cancel: true }, /^Keeping .+ out of /],
+      [{ status: 'error', output: ['The user wrote nothing in this turn and no auto-review could confirm that they want this.'] }, {}, /is not in .+ yet · you haven’t decided yet$/],
+      [{ status: 'error', output: ['Something with thread-x-1234'] }, {}, /is not in .+ yet$/],
+    ] as const)('%o %o', (overrides, args, text) => {
+      expect(lines(shown(add([one!.id], undefined, args, { ...overrides } as Partial<ToolCall>)))[0]).toMatch(text);
+    });
+
+    it('says when the user takes it back, and which of their files were committed', () => {
+      const back = tool('MergeThreads', { thread_ids: [one!.id, two!.id], cancel: true }, { cancelled: [one!.id], not_waiting: [two!.id] });
+      expect(lines(shown(back))).toEqual([`${one!.title} won’t be added to main`, `${two!.title} wasn’t about to be added to main`]);
+      const host = shown(add([one!.id], [{ ...merged(one), user_files_committed: ['a.ts', 'b.ts'] }], { commit_user_changes: 'Save' }));
+      expect(lines(host)).toEqual(['Committed your changes in 2 files', `Added ${one!.title} to trunk`]);
+    });
+  });
+
   it('shows a recap only when the turn has no text of its own', () => {
     const recap = tool('WrapUp', { recap: 'All done.' });
     expect(kinds(['The answer.', recap])).toEqual(['text']);

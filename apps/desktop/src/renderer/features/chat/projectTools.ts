@@ -9,6 +9,7 @@ const LINE_TOOLS = new Set([
   'threadcreate',
   'threadstop',
   'threadcompact',
+  'mergethreads',
   'resolvethreadinteraction',
   'rolewrite',
   'roledelete',
@@ -16,7 +17,9 @@ const LINE_TOOLS = new Set([
   'pinfiles',
 ]);
 
-const hidesFailure = (tool: ToolCall): boolean => tool.status === 'error' && projectToolKind(tool) !== 'threadcompact';
+const FAILS_IN_ITS_OWN_LINE: ReadonlySet<string> = new Set(['threadcompact', 'mergethreads']);
+
+const hidesFailure = (tool: ToolCall): boolean => tool.status === 'error' && !FAILS_IN_ITS_OWN_LINE.has(projectToolKind(tool));
 
 export interface ProjectLineScope {
   readonly outputsDir?: string;

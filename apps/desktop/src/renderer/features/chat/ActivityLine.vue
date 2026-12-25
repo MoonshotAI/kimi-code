@@ -5,7 +5,7 @@ import { Icon, StatusDot } from '../../ui';
 import { spaceAround } from '../projects/titleSpacing';
 
 export type ActivityKind =
-  | 'started' | 'stopped' | 'compacted' | 'failed' | 'answered' | 'role' | 'file' | 'work' | 'browser' | 'interrupted' | 'worktree' | 'model';
+  | 'started' | 'stopped' | 'compacted' | 'failed' | 'answered' | 'role' | 'file' | 'work' | 'browser' | 'interrupted' | 'worktree' | 'model' | 'merge';
 
 const KIND_ICONS: Record<ActivityKind, string> = {
   started: 'tower-start-thread',
@@ -20,6 +20,7 @@ const KIND_ICONS: Record<ActivityKind, string> = {
   interrupted: 'pause',
   worktree: 'worktree-branch',
   model: 'model',
+  merge: 'tower-merge',
 };
 
 export interface ActivityItem {
@@ -31,6 +32,7 @@ const props = defineProps<{
   kind: ActivityKind;
   title: string;
   name?: string;
+  branch?: string;
   target?: string;
   suffix?: string;
   note?: string;
@@ -49,7 +51,7 @@ const glyph = computed(() => props.icon ?? KIND_ICONS[props.kind]);
 const expandable = computed(() => slots.default !== undefined || (props.items?.length ?? 0) > 0);
 const parts = computed(() => {
   const mark = '\u0000';
-  const text = t(props.title, { name: mark, threads: mark });
+  const text = t(props.title, { name: mark, threads: mark, branch: props.branch ?? '' });
   const at = text.indexOf(mark);
   return at < 0 ? { before: text, after: '' } : spaceAround(text.slice(0, at), props.name ?? '', text.slice(at + 1));
 });
