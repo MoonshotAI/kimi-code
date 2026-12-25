@@ -307,7 +307,7 @@ onUnmounted(() => {
   <div class="sc-panel">
     <label class="sc-search">
       <Icon name="search" size="md" />
-      <input v-model="query" :placeholder="t('shortcuts.searchPlaceholder')" />
+      <input v-model="query" type="search" :aria-label="t('shortcuts.searchPlaceholder')" :placeholder="t('shortcuts.searchPlaceholder')" />
     </label>
 
     <SettingsSection>
@@ -400,14 +400,14 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  height: 36px;
+  height: var(--space-8);
   padding: 0 var(--space-3);
   margin-bottom: var(--space-3);
-  border: var(--p-hairline) solid var(--color-line);
+  border: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
   border-radius: var(--radius-md);
-  background: var(--color-surface-overlay);
+  background: transparent;
   color: var(--color-text-faint);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
 }
 .sc-search:focus-within {
