@@ -1,6 +1,6 @@
 {
   "spansFromAnsi": {
-    "apps/kimi-code/src/tui/components/chrome/footer.ts": 2,
+    "apps/kimi-code/src/tui/components/chrome/footer.ts": 1,
     "apps/kimi-code/src/tui/components/chrome/moon-loader.ts": 3,
     "apps/kimi-code/src/tui/components/dialogs/approval-panel.ts": 4,
     "apps/kimi-code/src/tui/components/dialogs/choice-picker.ts": 1,

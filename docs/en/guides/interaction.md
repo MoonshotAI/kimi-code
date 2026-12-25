@@ -153,6 +153,16 @@ Queued messages stay in the queue through follow-up turns triggered by backgroun
 
 When the agent is waiting for background tasks through a positive-timeout `TaskOutput` call, sending a message with `Enter` steers it in and ends that wait early; messages already queued when the wait starts are steered in automatically as well. If the queue holds a shell command or a skill, automatic steering is skipped and the queue and new input stay queued until the turn ends. Press `Ctrl-S` to manually steer non-shell inputs from the editor and the queue. Background tasks keep running and existing tool results are preserved. If other foreground tools remain in the same batch, the agent processes your message after they return.
 
+## Click to copy (Beta)
+
+With the new fullscreen renderer (**New fullscreen renderer**, Beta) turned on in `/lab`, one click in fullscreen mode copies text you may want to paste elsewhere:
+
+- **Working directory**: click it in the status bar to copy its full path, even when the status bar shortens it
+- **Git branch**: click it in the status bar to copy the branch name
+- **Retry error**: while a request is being retried, click the error under `Retrying` to copy the whole error
+
+Each of them lights up under the pointer and darkens while you press it. After a copy, the top-right corner shows `Copied!`, or `Copied via terminal` when no system clipboard was available and your terminal copied the text instead. If the copy fails, it shows the error.
+
 ## External editor
 
 Press `Ctrl-G` to send the current input content to an external editor. When you save and close, the text is written back into the input box; if you close without saving, the original content is preserved. This is handy when you need to enter large blocks of text or content with complex formatting.

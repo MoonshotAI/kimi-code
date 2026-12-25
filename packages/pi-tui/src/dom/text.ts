@@ -24,7 +24,7 @@ import {
 	styleChangedSymbol,
 	type TextBlockStyle,
 } from "./element.ts";
-import { TextLayout } from "./text-layout.ts";
+import { TextLayout, type VisualLine } from "./text-layout.ts";
 
 type InlineNode = Span | string;
 
@@ -303,7 +303,7 @@ function runIndexAt(runs: readonly StyleRun[], offset: number): number {
 	return low;
 }
 
-function blockAround(node: TextBlock | Span): TextBlock | undefined {
+export function blockAround(node: TextBlock | Span): TextBlock | undefined {
 	let element: Element | null = node;
 	while (element instanceof Span) element = element.parent;
 	return element instanceof TextBlock ? element : undefined;
@@ -482,18 +482,22 @@ class RowCells implements ParsedLine {
 const row = new RowCells();
 const unitStrings: string[] = [];
 
+function ellipsisColumn(content: BlockContent, line: VisualLine, width: number): number {
+	const ellipsis = content.block[layoutSymbol].style.textOverflow === "ellipsis";
+	return ellipsis && line.width > width ? width - 1 : Number.POSITIVE_INFINITY;
+}
+
 function paintText(content: BlockContent, layout: TextLayout, context: PaintContext): void {
 	const { renderedText: text, runs, fill } = content;
 	const lines = text === "" ? [] : layout.lines;
 	const { visible } = context;
 	const end = visible.y + visible.height;
-	const ellipsis = content.block[layoutSymbol].style.textOverflow === "ellipsis";
 	for (let y = visible.y; y < (fill === 0 ? Math.min(end, lines.length) : end); y++) {
 		const line = lines[y];
 		row.reserve(Math.max(line?.width ?? 0, context.width));
 		let x = 0;
 		if (line) {
-			const cut = ellipsis && line.width > context.width ? context.width - 1 : Number.POSITIVE_INFINITY;
+			const cut = ellipsisColumn(content, line, context.width);
 			let runIndex = runIndexAt(runs, line.start);
 			let style = runs[runIndex]!.style;
 			let nextRun = runs[runIndex + 1]?.start ?? text.length;
@@ -558,6 +562,43 @@ function textRects(layout: TextLayout, start: number, end: number): Rect[] {
 		if (left >= 0) rects.push({ x: left, y: line, width: right - left, height: 1 });
 	}
 	return rects;
+}
+
+function offsetPaintedAt(
+	content: BlockContent,
+	layout: TextLayout,
+	width: number,
+	column: number,
+	lineIndex: number,
+): number | undefined {
+	const line = layout.lines[lineIndex];
+	if (!line) return undefined;
+	const cut = ellipsisColumn(content, line, width);
+	let x = 0;
+	for (let index = layout.graphemeIndexAt(line.start); layout.graphemeStart(index) < line.end; index++) {
+		const cells = layout.graphemeWidth(index);
+		if (cells === 0) continue;
+		if (x + cells > cut) return column === x ? layout.graphemeStart(index) : undefined;
+		if (column < x + cells) return layout.graphemeStart(index);
+		x += cells;
+	}
+	return undefined;
+}
+
+function spanContaining(container: TextBlock | Span, offset: number): Span | undefined {
+	for (const span of childrenOf(container)) {
+		const { renderedStart, renderedEnd } = span[contentSymbol];
+		if (offset >= renderedStart && offset < renderedEnd) return spanContaining(span, offset) ?? span;
+	}
+	return undefined;
+}
+
+export function spanAt(block: TextBlock, column: number, lineIndex: number): Span | undefined {
+	if (childrenOf(block).length === 0) return undefined;
+	const content = block[contentSymbol];
+	const width = Math.max(1, block[layoutSymbol].rect.width);
+	const offset = withTemporaryText(() => offsetPaintedAt(content, layOut(content, width), width, column, lineIndex));
+	return offset === undefined ? undefined : spanContaining(block, offset);
 }
 
 export interface SelectableText {
@@ -672,7 +713,10 @@ export class TextBlock extends Element {
 	}
 }
 
-/** A stretch of text inside a TextBlock. With an href it is a link, as <a href> is. */
+/**
+ * A stretch of text inside a TextBlock. With an href it is a link, as <a href> is. Pointer events over its text go to
+ * it, as to an inline element in a browser.
+ */
 export class Span extends Element {
 	declare readonly style: SpanStyle;
 	/** @internal */

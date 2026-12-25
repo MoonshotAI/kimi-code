@@ -10,7 +10,7 @@ import { setTerminalColors } from "../src/dom/document.ts";
 import { Box, type Element, ScrollView } from "../src/dom/element.ts";
 import type { TuiPointerEvent, TuiWheelEvent } from "../src/dom/events.ts";
 import { Popover } from "../src/dom/popover.ts";
-import { TextBlock } from "../src/dom/text.ts";
+import { Span, TextBlock } from "../src/dom/text.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import type { Component, TuiMouseEvent, TuiMouseEventResult } from "../src/tui.ts";
 import type { TuiDomScreenOptions } from "../src/tui-dom-screen.ts";
@@ -279,6 +279,63 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 			await screen.tui.draw();
 			await screen.input(release([1, 0]));
 			assert.strictEqual(clicks.length, 6);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("sends the pointer events over the text of a span to the span, and those over the rest of its block to the block, as a browser does with an inline element", async () => {
+		const screen = new Screen(10, 3);
+		const span = new Span("error text here");
+		const text = block("x ");
+		text.append(span);
+		const names = new Map<Element, string>([
+			[span, "span"],
+			[text, "text"],
+		]);
+		const clicks: string[] = [];
+		try {
+			await screen.show(new VStack([{ component: mounted(column(text)), basis: 3, shrink: 0 }]));
+			assert.deepStrictEqual(screen.tui.screen().slice(0, 2), ["x error", "text here"]);
+			const hover = hovers(span);
+			record(clicks, "root", screen.root, names, { types: ["click"] });
+
+			await screen.input(move([3, 0]), move([8, 0]), move([4, 1]), move([9, 1]));
+			assert.deepStrictEqual(hover, ["enter", "leave", "enter", "leave"]);
+			for (const cell of [[3, 0], [8, 0], [0, 0], [4, 1], [9, 1]] as const) await screen.click(cell);
+			assert.deepStrictEqual(clicks, [
+				"root click span 3,0 1",
+				"root click text 8,0 1",
+				"root click text 0,0 1",
+				"root click span 4,1 1",
+				"root click text 9,1 1",
+			]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("clicks the text block of a pressed span that left the document before the release while the block stayed, as when the block shows new text", async () => {
+		const screen = new Screen(10, 2);
+		const text = block("");
+		text.append(new Span("before"));
+		const names = new Map<Element, string>([[text, "text"]]);
+		const clicks: string[] = [];
+		try {
+			await screen.show(new VStack([{ component: mounted(column(text)), basis: 2, shrink: 0 }]));
+			record(clicks, "root", screen.root, names, { types: ["click"] });
+
+			await screen.input(press([2, 0]));
+			text.replaceChildren(new Span("after"));
+			await screen.tui.draw();
+			await screen.input(release([2, 0]));
+			assert.deepStrictEqual(clicks, ["root click text 2,0 1"]);
+
+			await screen.input(press([2, 0]));
+			text.remove();
+			await screen.tui.draw();
+			await screen.input(release([2, 0]));
+			assert.deepStrictEqual(clicks, ["root click text 2,0 1"]);
 		} finally {
 			screen.stop();
 		}
