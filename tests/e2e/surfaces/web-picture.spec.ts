@@ -120,6 +120,24 @@ function stepsDrawnAgain(idleFor: number): readonly PictureEvent[] {
   return frames;
 }
 
+function shownWhileChanging(rows: readonly SampledRow[]): readonly PictureEvent[] {
+  const start = clock + 5000;
+  const sent = { sends: 1, working: 'Requesting…' };
+  const frames = [
+    frame({ path: '/sessions/a', composer: 'text 1', at: start }),
+    frame({ ...sent, at: start + 100 }),
+    frame({ ...sent, rows: [asked[0]!], settled: false, at: start + 200 }),
+    frame({ ...sent, rows: [asked[0]!], settled: false, at: start + 1100 }),
+    frame({ ...sent, rows, at: start + 1250 }),
+  ];
+  clock = start + 1250;
+  return frames;
+}
+
+function sentUnderACard(rows: readonly SampledRow[]): readonly PictureEvent[] {
+  return [frame({ rows: asked, composer: 'text 3' }), frame({ rows, sends: 1, covered: true, working: 'Working…' })];
+}
+
 const opened = (...texts: readonly string[]): readonly SampledRow[] => [asked[0]!, row(2, 'assistant', 80, 200, { texts: written(...texts) })];
 function commandDrawnAgain(actedAgo: number): readonly PictureEvent[] {
   const start = clock + 5000;
@@ -219,6 +237,8 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'a wheel turn at the end that moves the conversation a slow frame later': [scrolledUp(0), scrolledUp(0, { wheeled: -400, inputs: 1 }), { ...scrolledUp(400, { wheeled: -400, inputs: 1 }), at: clock + 2200 }],
   'a wheel turn at the end that moves the conversation in a frame that changed again': [scrolledUp(0), scrolledUp(0, { wheeled: -400, inputs: 1 }), scrolledUp(400, { wheeled: -400, inputs: 1, settled: false }), scrolledUp(400, { wheeled: -400, inputs: 1 })],
   'a smooth scroll to the end with a slow frame in it': [...later([scrolledUp(1400)], 0), scrolledUp(1000, { inputs: 1, commands: 1 }), { ...scrolledUp(80, { inputs: 1, commands: 1 }), at: clock + 200 }, { ...scrolledUp(0, { inputs: 1, commands: 1 }), at: clock + 220 }],
+  'a first message that is only shown in frames that keep changing for more than a second': shownWhileChanging([asked[0]!]),
+  'another conversation opened while an approval card covers the message just sent': [...sentUnderACard(followed), frame({ path: '/sessions/b', rows: asked, sends: 1 })],
 };
 
 for (const [name, events] of Object.entries(steady)) {
@@ -295,6 +315,9 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'a scroll that goes twice as far as the wheel': ['jump', [frame({ rows: asked, scrollTop: 500, scrollRange: 500 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 80, bottom: item.bottom + 80 })), scrollTop: 420, scrollRange: 500, wheeled: -40, inputs: 1, areas: [area('conversation', [], 1)] })]],
   'live steps that close and open again while the user acts elsewhere': ['flash', [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt') })], working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 20, { texts: written('Read 1 file') })], working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 130, { texts: written('Read', 'a.txt') })], working: 'Working…', areas: [area('dock', [], 1)] })]],
   'steps of a running turn that stay hidden while it waits': ['lost', [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt', 'Run') })], working: 'Working…', composer: undefined, areas: [area('dock', written('Run command?'))] }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 20, { texts: written('Work details') })], working: 'Working…', composer: undefined, areas: [area('dock', written('Run command?'))], at: clock + 1000 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 60, { texts: written('Work details') })], working: 'Working…', composer: undefined, areas: [area('dock', written('Run command?'))], at: clock + 1700 })]],
+  'a first message that is gone again once the page stops changing': ['message-nowhere', [...shownWhileChanging([]), frame({ sends: 1, at: clock + 2300 })]],
+  'a message that is gone once the approval card over it closes': ['message-nowhere', [...sentUnderACard(followed), frame({ rows: asked, sends: 1 })]],
+  'another conversation opened when the message just sent was never shown': ['message-nowhere', [...sentUnderACard(asked), frame({ path: '/sessions/b', rows: asked, sends: 1 })]],
   'a message that never reaches the queue of a running turn': ['message-nowhere', [frame({ rows: asked, working: 'Working…', composer: 'next' }), frame({ rows: asked, working: 'Working…', sends: 1 }), frame({ rows: asked, working: 'Working…', sends: 1, at: clock + 5100 })]],
   'an approval card that leaves and comes back unchanged': ['flash', [frame({ areas: [area('dock', written('Run command?', 'rm a'))], at: clock + 5000 }), frame({ areas: [area('dock', [])], at: clock + 5016 }), frame({ areas: [area('dock', written('Run command?', 'rm a'))], at: clock + 5032 })]],
   'a title that changes back to one that only showed while the page was still changing': ['flash', [frame({ areas: [area('sidebar', sessions('New session'))] }), frame({ settled: false, areas: [area('sidebar', sessions('Fix the bug'))] }), frame({ areas: [area('sidebar', sessions('Bug fix'))] }), frame({ areas: [area('sidebar', sessions('Fix the bug'))] })]],

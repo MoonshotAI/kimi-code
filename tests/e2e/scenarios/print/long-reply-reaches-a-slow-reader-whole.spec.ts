@@ -10,7 +10,7 @@ scenario(
   async ({ product, model, workspace }) => {
     model.script(say(LINES.join('\n')));
 
-    await product.typeCommand("kimi -p 'Export every row.' | (sleep 3; cat) > rows.txt");
+    await product.typeCommand("set -o pipefail; kimi -p 'Export every row.' | (sleep 3; cat) > rows.txt");
     await product.expectExitCode(0);
 
     await workspace.expectFile('rows.txt', `• ${LINES.join('\n  ')}\n\n`);

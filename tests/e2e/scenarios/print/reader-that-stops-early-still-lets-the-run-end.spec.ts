@@ -10,7 +10,7 @@ scenario(
   async ({ product, model }) => {
     model.script(say(LINES.join('\n')), say('There are 6000 rows.'));
 
-    await product.typeCommand("kimi -p 'Export every row.' | head -n 1");
+    await product.typeCommand("set -o pipefail; kimi -p 'Export every row.' | head -n 1");
     await product.expectExitCode(0);
     await product.expectOnTerminal('• Row 1 of the export');
     await product.expectNotOnTerminal('Row 2 of the export');
