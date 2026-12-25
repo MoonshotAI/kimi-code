@@ -101,7 +101,9 @@ function cloneAsJson(input: unknown, key: string): unknown {
       break;
     case 'bigint':
       throw new TypeError('A BigInt cannot be sent to a client');
-    default:
+    case 'undefined':
+    case 'function':
+    case 'symbol':
       return undefined;
   }
   if (value === null) return null;
