@@ -2,7 +2,7 @@ import { stripVTControlCharacters } from 'node:util';
 
 import { visibleWidth, type TuiMouseEvent } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   ChoicePickerComponent,
@@ -14,6 +14,7 @@ import { PermissionSelectorComponent } from '#/tui/components/dialogs/permission
 import { SettingsSelectorComponent } from '#/tui/components/dialogs/settings-selector';
 import { ThemeSelectorComponent } from '#/tui/components/dialogs/theme-selector';
 import { UpdatePreferenceSelectorComponent } from '#/tui/components/dialogs/update-preference-selector';
+import { DEFAULT_LOCALE, setLocale } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 
 const ANSI_SGR = /\[[0-9;]*m/g;
@@ -49,6 +50,10 @@ function useMouseClock(): void {
     vi.useRealTimers();
   });
 }
+
+afterEach(() => {
+  setLocale(DEFAULT_LOCALE);
+});
 
 describe('ChoicePickerComponent', () => {
   it('keeps ordinary notices as plain text', () => {
@@ -314,6 +319,15 @@ describe('ChoicePickerComponent', () => {
     const upgradePreferenceOutput = upgradePreference.render(120).map(strip);
     expect(upgradePreferenceOutput).toContain('  ❯ On ← current');
     expect(upgradePreferenceOutput).toContain('    Install new versions in the background.');
+  });
+
+  it('wraps a Chinese description that is wider than the terminal', () => {
+    setLocale('zh');
+    const picker = new SettingsSelectorComponent({ onSelect: vi.fn(), onCancel: vi.fn() });
+
+    expect(picker.render(40).map(strip).join('\n')).toContain(
+      '\n    更改界面语言，不影响 Kimi 回复使用的\n    语言。\n',
+    );
   });
 
   it('routes Space into the query for searchable lists instead of selecting', () => {

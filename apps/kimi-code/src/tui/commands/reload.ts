@@ -71,6 +71,7 @@ export async function applyReloadedTuiConfig(
     : undefined;
   await host.applyTheme(config.theme, resolved);
   host.refreshTerminalThemeTracking();
+  host.applyLanguage(config.language);
   host.setAppState({
     editorCommand: config.editorCommand,
     tuiMode: config.tuiMode,

@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 
 import { loadTuiConfig, resolveTuiMode } from '#/tui/config';
+import { DEFAULT_LOCALE, setLocale } from '#/tui/i18n';
 import { currentTheme, getColorPalette } from '#/tui/theme';
 import { getNativeStagedStateFile } from '#/utils/paths';
 
@@ -20,6 +21,7 @@ async function createEarlyInput(): Promise<EarlyInput | undefined> {
   try {
     const config = await loadTuiConfig(undefined, () => {});
     if (resolveTuiMode(config.tuiMode).mode !== 'fullscreen') return undefined;
+    setLocale(config.language ?? DEFAULT_LOCALE);
     if (config.theme !== 'auto') currentTheme.setPalette(await getColorPalette(config.theme));
     return new EarlyInput({ detectTheme: config.theme === 'auto', disablePasteBurst: config.disablePasteBurst });
   } catch {

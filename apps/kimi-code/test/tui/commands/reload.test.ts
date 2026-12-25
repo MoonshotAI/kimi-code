@@ -466,6 +466,7 @@ function makeHost({
     applyTheme: vi.fn((theme: string) => {
       state.appState.theme = theme;
     }),
+    applyLanguage: vi.fn(),
     refreshTerminalThemeTracking: vi.fn(),
     refreshSlashCommandAutocomplete: vi.fn(),
     reloadCurrentSessionView: vi.fn(async () => {}),
