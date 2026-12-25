@@ -13,7 +13,7 @@ import { MarkdownRender, enableKatex, enableMermaid, languageMap } from 'markstr
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
 import { useIsDark } from '../core/composables';
 import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '../core/contracts';
-import { fileUrlPath, hasDesktopBridge, isAbsoluteLocalPath, isHomePathInput } from '../core/lib';
+import { fileUrlPath, hasDesktopBridge, isAbsoluteLocalPath, isHomePathInput, retainImageObjectUrl } from '../core/lib';
 import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '../editor/model';
 import { mentionHrefToPath, mentionIconSvg, truncateMentionName } from '../editor/features/mention';
 import { collectFilePathAliases, findFilePathLinks, isRelativeLinkCandidate, type FilePathResolution } from './lib/filePathLinks';
@@ -208,14 +208,43 @@ function isDirectImage(url: string): boolean {
   return url.startsWith('blob:') || /^data:image\/(?:png|gif|jpe?g|webp|avif|bmp);base64,/i.test(url);
 }
 
-provide(MarkdownImageUrlsKey, (token) => {
+function directImage(token: string): { url: string; path?: string } | undefined {
   const index = pendingImageIndex(token);
   if (index === null) return;
   const original = images.value[index]?.src;
   if (!original || !isLocalImageSrc(original)) return;
   const url = resolvedImages.get(original);
   if (url && isDirectImage(url)) return { url, path: localImagePath(original) };
-});
+}
+
+provide(MarkdownImageUrlsKey, directImage);
+
+const htmlImages = new Map<HTMLImageElement, { token: string; url: string; release?: () => void }>();
+
+function processHtmlImages(): void {
+  if (!mdRef.value) return;
+  for (const img of mdRef.value.querySelectorAll('img')) {
+    if (img.closest('.image-node-container')) continue;
+    const src = img.getAttribute('src') ?? '';
+    const shown = htmlImages.get(img);
+    const token = shown?.url === src ? shown.token : src;
+    const url = directImage(token)?.url;
+    if (url === src) continue;
+    if (url !== undefined) {
+      htmlImages.set(img, { token, url, release: retainImageObjectUrl(url) });
+      img.setAttribute('src', url);
+    } else if (shown !== undefined) {
+      htmlImages.delete(img);
+      if (token !== src) img.setAttribute('src', token);
+    }
+    shown?.release?.();
+  }
+  for (const [img, { release }] of htmlImages) {
+    if (mdRef.value.contains(img)) continue;
+    release?.();
+    htmlImages.delete(img);
+  }
+}
 
 function isLocalImageSrc(src: string): boolean {
   return !/^(https?:|data:|blob:)/i.test(src);
@@ -273,8 +302,7 @@ function rewriteImageSrcs(text: string, shown: readonly ImagePlacement[]): strin
     if (!shown.includes(placements.value[index]!) || !isLocalImageSrc(src)) return null;
     const resolved = resolvedImages.get(src);
     if (resolved === undefined) return pendingImageSrc(index);
-    // Raw HTML bypasses the custom Markdown image node and needs its real URL.
-    if (!images.value[index]?.html && isDirectImage(resolved)) return pendingImageSrc(index);
+    if (isDirectImage(resolved)) return pendingImageSrc(index);
     return resolved || null;
   };
   return rewriteImageSources(text, images.value, sub);
@@ -742,6 +770,7 @@ function scheduleFileLinkProcessing(): void {
       processInlinePunctuation();
       processOrderedListMarkers();
     }
+    processHtmlImages();
     processFileLinks();
     processMarkdownLinks();
     processTableWideToggles();
@@ -755,6 +784,7 @@ function scheduleFileLinkProcessing(): void {
 
 watch(() => props.text, scheduleFileLinkProcessing);
 watch(() => props.streaming, scheduleFileLinkProcessing);
+watch(resolvedImages, scheduleFileLinkProcessing);
 watch(previewSources, scheduleFileLinkProcessing);
 watch(() => props.resolveFilePath, refreshFileLinkResolutions);
 watch(
@@ -785,6 +815,7 @@ let codeScrollbars: ReturnType<typeof createCodeScrollbars> | null = null;
 let observer: MutationObserver | null = null;
 let tableWideResizeObserver: ResizeObserver | null = null;
 onMounted(() => {
+  processHtmlImages();
   ensureCodeTooltip();
   ensureLinkTooltip({
     openExternalLabel: () => t('conversation.openLinkExternally'),
@@ -822,6 +853,8 @@ onBeforeUnmount(() => {
     destroyTableWideToggles(mdRef.value);
     destroyTableSelections(mdRef.value);
   }
+  for (const { release } of htmlImages.values()) release?.();
+  htmlImages.clear();
   observer?.disconnect();
   tableWideResizeObserver?.disconnect();
   mdRef.value?.removeEventListener('click', onLocalFileLinkClick);

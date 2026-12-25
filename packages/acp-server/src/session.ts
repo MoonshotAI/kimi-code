@@ -11,7 +11,7 @@ import type {
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { onCoreLoopEvent, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore, type TodoItem } from '@moonshot-ai/agent-core-v2';
+import { HookResult, onCoreLoopEvent, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore, type TodoItem } from '@moonshot-ai/agent-core-v2';
 import type { TurnEndedPayload } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { toCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
@@ -201,6 +201,8 @@ interface CompactionPrompt {
   cancelRequested: boolean;
 }
 
+const COMPACTED_CALL_ID_PREFIX = 'compacted:';
+
 export class AcpSession {
   private readonly klient: Klient;
   private readonly session: SessionHandle;
@@ -238,6 +240,7 @@ export class AcpSession {
   private readonly bashCallsAwaitingTerminal = new Map<string, string>();
   private readonly terminalBackedCalls = new Map<string, string>();
   private readonly terminalsAwaitingCall: AcpTerminalCreatedEvent[] = [];
+  private readonly heldTerminals = new Map<string, () => void>();
   private readonly liveArgs = new LiveToolArgs();
   private readonly liveOutput = new LiveToolOutput((toolCallId, text) => {
     this.emit(liveToolOutputToSessionUpdate(this.sessionId, toolCallId, text));
@@ -256,6 +259,7 @@ export class AcpSession {
       | ReadonlyArray<AvailableCommand>
       | HostSlashCommandsSnapshot = [],
     private readonly notices = false,
+    private readonly resolveTranscript?: (sessionId: string) => Promise<readonly ContextMessage[] | undefined>,
   ) {
     this.klient = klient;
     this.session = klient.session(sessionId);
@@ -346,6 +350,11 @@ export class AcpSession {
       throw new Error(`acp: main agent event bus is unavailable for session ${this.sessionId}`);
     }
     this.subscriptions.push(
+      bus.subscribe(HookResult, ({ hookEvent, content, blocked, failed }) => {
+        if (blocked !== true && failed !== true) return;
+        const title = `${hookEvent} hook ${blocked === true ? 'blocked' : 'failed'}`;
+        this.emitWarning(title, content, blocked === true ? `${title}: ${content}` : undefined);
+      }),
       onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
           this.onStreamPart(event);
@@ -437,7 +446,7 @@ export class AcpSession {
       this.dispatchUnscoped(() => {
         this.onTerminalCreated(event);
       });
-    });
+    }, (terminalId) => this.holdTerminal(terminalId));
     this.subscriptions.push({ dispose: unsubscribeTerminal });
     await this.readModelSelection();
     this.chosenModelId = this.currentModelId;
@@ -476,12 +485,14 @@ export class AcpSession {
     for (const subscription of this.subscriptions.splice(0)) {
       subscription.dispose();
     }
+    for (const terminalId of this.heldTerminals.keys()) this.letGoOfTerminal(terminalId);
   }
 
   async replayHistory(cwd?: string): Promise<void> {
     let messages: readonly ContextMessage[];
+    let history: readonly ContextMessage[];
     try {
-      messages = (await this.agent.getContext()).history.map((message) => ({
+      history = (await this.agent.getContext()).history.map((message) => ({
         ...toCoreMessage(toLlmMessage(message)),
         id: message.id,
         providerMessageId: message.providerMessageId,
@@ -495,6 +506,7 @@ export class AcpSession {
         llmTiming: message.llmTiming,
         durationMs: message.durationMs,
       }));
+      messages = await this.withCompactedMessages(history);
     } catch (error) {
       log.warn('acp: replayHistory could not read context memory', {
         sessionId: this.sessionId,
@@ -506,6 +518,7 @@ export class AcpSession {
       cwd,
       skillCommandMap: this.resolveCommands().skillCommandMap,
       images: await readUserImages(messages, this.resolveMediaStore?.(this.sessionId)),
+      callIdPrefix: messages === history ? undefined : COMPACTED_CALL_ID_PREFIX,
     });
     for (const update of updates) {
       try {
@@ -516,6 +529,19 @@ export class AcpSession {
           error: error instanceof Error ? error.message : String(error),
         });
       }
+    }
+  }
+
+  private async withCompactedMessages(history: readonly ContextMessage[]): Promise<readonly ContextMessage[]> {
+    if (!history.some((message) => message.origin?.kind === 'compaction_summary')) return history;
+    try {
+      return (await this.resolveTranscript?.(this.sessionId)) ?? history;
+    } catch (error) {
+      log.warn('acp: could not read the messages before the compaction', {
+        sessionId: this.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return history;
     }
   }
 
@@ -615,7 +641,7 @@ export class AcpSession {
     return model !== undefined && MISSING_MODEL_FAILURE.test(message) ? unavailableModelMessage(model) : message;
   }
 
-  private emitWarning(title: string, description: string): void {
+  private emitWarning(title: string, description: string, text = `Warning: ${description}`): void {
     if (this.notices) {
       this.emit({
         sessionId: this.sessionId,
@@ -623,7 +649,7 @@ export class AcpSession {
       });
       return;
     }
-    this.emitLocalChunk(`\n\nWarning: ${description}\n\n`);
+    this.emitLocalChunk(`\n\n${text}\n\n`);
   }
 
   async emitAvailableCommandsUpdate({ onlyIfChanged = false } = {}): Promise<void> {
@@ -1187,6 +1213,7 @@ export class AcpSession {
           locations,
         },
       });
+      this.letGoOfTerminal(terminalId);
       return;
     }
     this.emit(
@@ -1228,8 +1255,10 @@ export class AcpSession {
     for (const key of this.toolCallStreamArgs.keys()) {
       if (!key.startsWith(`${turnId}:`) || this.detachedCalls.has(key)) continue;
       this.forgetCall(key);
+      const terminalId = this.terminalBackedCalls.get(key);
       this.terminalBackedCalls.delete(key);
       this.emit(toolCallAbandonedToSessionUpdate(this.sessionId, key));
+      if (terminalId !== undefined) this.letGoOfTerminal(terminalId);
     }
   }
 
@@ -1241,6 +1270,24 @@ export class AcpSession {
       return;
     }
     this.terminalsAwaitingCall.push(event);
+  }
+
+  private holdTerminal(terminalId: string): Promise<void> | undefined {
+    const held = new Promise<void>((resolve) => {
+      this.heldTerminals.set(terminalId, resolve);
+    });
+    this.dispatchUnscoped(() => {
+      if ([...this.terminalBackedCalls.values()].includes(terminalId)) return;
+      const awaiting = this.terminalsAwaitingCall.findIndex((terminal) => terminal.terminalId === terminalId);
+      if (awaiting >= 0) this.terminalsAwaitingCall.splice(awaiting, 1);
+      this.letGoOfTerminal(terminalId);
+    });
+    return this.heldTerminals.has(terminalId) ? held : undefined;
+  }
+
+  private letGoOfTerminal(terminalId: string): void {
+    this.heldTerminals.get(terminalId)?.();
+    this.heldTerminals.delete(terminalId);
   }
 
   private attachTerminal(key: string, terminalId: string): void {

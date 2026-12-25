@@ -6,6 +6,7 @@ import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { HistoryStateKey, OpenMarkdownImageKey, type OpenMarkdownImage } from '../core/contracts';
 import { createImageObjectUrl, releaseImageObjectUrl, retainImageObjectUrl } from '../core/lib';
 import Markdown from './Markdown.vue';
+import { createHistoryImageCache, HistoryImageCacheKey } from './lib/historyImages';
 
 vi.mock('./lib/markdownWorkers', () => ({ ensureMarkdownWorkers() {} }));
 
@@ -116,6 +117,119 @@ it('keeps the real source of a local Markdown and HTML image next to an external
   expect(resolveImage).toHaveBeenCalledExactlyOnceWith('docs/pic.png');
   host.querySelector('img')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   expect(open).toHaveBeenCalledWith(expect.objectContaining({ src: url, path: 'docs/pic.png' }));
+});
+
+it('shows large local images written as HTML and keeps their bytes out of the Markdown renderer', async () => {
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: () => 'blob:large', revokeObjectURL: revoke }));
+  const large = createImageObjectUrl(new Blob(['large']));
+  const small = 'data:image/png;base64,' + 'AAAA'.repeat(4096);
+  const text = '<p align="center"><img src="large.png" alt="Large" width="200"></p>\n\nBefore <img src="small.png" alt="Small"> after';
+  const visible = shallowRef(true);
+  const content = new Set<string>();
+  app = createApp({ render: () => visible.value ? h(Markdown, { text, resolveImage: async (path: string) => path === 'large.png' ? large : small }) : null });
+  app.mixin({
+    beforeUpdate() {
+      if ('content' in this.$props && typeof this.$props.content === 'string') content.add(this.$props.content);
+    },
+  });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.mount(host);
+  const image = (alt: string) => host.querySelector(`img[alt="${alt}"]`);
+  await vi.waitFor(() => {
+    expect(image('Large')?.getAttribute('src')).toBe(large);
+    expect(image('Small')?.getAttribute('src')).toBe(small);
+  });
+  expect(image('Large')?.getAttribute('width')).toBe('200');
+  expect([...content].some((value) => value.includes(small))).toBe(false);
+
+  releaseImageObjectUrl(large);
+  expect(revoke).not.toHaveBeenCalled();
+  visible.value = false;
+  await nextTick();
+  expect(revoke).toHaveBeenCalledExactlyOnceWith(large);
+});
+
+it('replaces an HTML image when the text or the file it points to changes', async () => {
+  const text = shallowRef('<img src="a.png" alt="Shot">');
+  const version = shallowRef('1');
+  const url = (path: string) => `data:image/png;base64,${btoa(path + version.value)}`;
+  const resolver = shallowRef(async (path: string) => url(path));
+  app = createApp({ render: () => h(Markdown, { text: text.value, resolveImage: resolver.value }) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.mount(host);
+  const source = () => host.querySelector('img[alt="Shot"]')?.getAttribute('src');
+  await vi.waitFor(() => expect(source()).toBe(url('a.png')));
+
+  text.value = '<img src="b.png" alt="Shot">';
+  await vi.waitFor(() => expect(source()).toBe(url('b.png')));
+
+  version.value = '2';
+  resolver.value = async (path) => url(path);
+  await vi.waitFor(() => expect(source()).toBe(url('b.png')));
+});
+
+it('keeps a large HTML image readable when more text replaces its element', async () => {
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: () => 'blob:large', revokeObjectURL: revoke }));
+  const large = createImageObjectUrl(new Blob(['large']));
+  const text = shallowRef('<img src="large.png" alt="Large">');
+  app = createApp({ render: () => h(Markdown, { text: text.value, resolveImage: async () => large }) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.mount(host);
+  const image = () => host.querySelector('img[alt="Large"]');
+  await vi.waitFor(() => expect(image()?.getAttribute('src')).toBe(large));
+  releaseImageObjectUrl(large);
+  const first = image();
+
+  text.value += '\nA line of text';
+  await vi.waitFor(() => {
+    expect(host.textContent).toContain('A line of text');
+    expect(image()?.getAttribute('src')).toBe(large);
+  });
+
+  expect(image()).not.toBe(first);
+  expect(revoke).not.toHaveBeenCalled();
+  text.value = 'No image';
+  await vi.waitFor(() => expect(revoke).toHaveBeenCalledExactlyOnceWith(large));
+});
+
+it('stops showing an HTML image as soon as the text points to another file', async () => {
+  const pending = deferred<string>();
+  const url = 'data:image/png;base64,Zm9v';
+  const text = shallowRef('<img src="a.png" alt="Shot">');
+  app = createApp({ render: () => h(Markdown, { text: text.value, resolveImage: (path: string) => path === 'a.png' ? Promise.resolve(url) : pending.promise }) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.mount(host);
+  const source = () => host.querySelector('img[alt="Shot"]')?.getAttribute('src');
+  await vi.waitFor(() => expect(source()).toBe(url));
+
+  text.value = '<img src="b.png" alt="Shot">';
+  await vi.waitFor(() => expect(source()).not.toBe(url));
+
+  pending.resolve('data:image/png;base64,YmFy');
+  await vi.waitFor(() => expect(source()).toBe('data:image/png;base64,YmFy'));
+});
+
+it('shows an already loaded HTML image as soon as its message is mounted again', async () => {
+  const url = 'data:image/png;base64,Zm9v';
+  const history = new Map();
+  const images = createHistoryImageCache();
+  const mount = () => {
+    app = createApp({ render: () => h(Markdown, { text: '<img src="a.png" alt="Shot">', resolveImage: async () => url }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(HistoryStateKey, history);
+    app.provide(HistoryImageCacheKey, images);
+    app.mount(host);
+  };
+  const source = () => host.querySelector('img[alt="Shot"]')?.getAttribute('src');
+  mount();
+  await vi.waitFor(() => expect(source()).toBe(url));
+  app.unmount();
+
+  mount();
+
+  expect(source()).toBe(url);
 });
 
 it('keeps the working preview when another file is missing and retries it with a new resolver', async () => {

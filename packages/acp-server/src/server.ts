@@ -46,7 +46,7 @@ import type {
   SessionHandle,
   SessionSummary,
 } from '@moonshot-ai/klient';
-import { ErrorCodes, isError2, type IEventBus, type ISessionMediaStore, type TodoItem, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
+import { ErrorCodes, isError2, type ContextMessage, type IEventBus, type ISessionMediaStore, type TodoItem, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
 import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { RPCError } from '@moonshot-ai/klient';
 
@@ -95,6 +95,7 @@ export interface AcpServerOptions {
   readonly resolvePolicyWarnings?: (sessionId: string) => readonly string[];
   readonly resolveTodos?: (sessionId: string) => readonly TodoItem[];
   readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined;
+  readonly resolveTranscript?: (sessionId: string) => Promise<readonly ContextMessage[] | undefined>;
   readonly slashCommands?: SlashCommandsResolver;
   readonly agentProfile?: string;
 }
@@ -116,6 +117,7 @@ export class AcpServer {
   private readonly shownPolicyWarnings = new Set<string>();
   private readonly resolveTodos: AcpServerOptions['resolveTodos'];
   private readonly resolveMainAgentBus: AcpServerOptions['resolveMainAgentBus'];
+  private readonly resolveTranscript: AcpServerOptions['resolveTranscript'];
   private readonly resolveSlashCommands: (
     session: SessionHandle,
   ) => Promise<ReadonlyArray<AvailableCommand> | SlashCommandsSnapshot>;
@@ -138,6 +140,7 @@ export class AcpServer {
     this.resolvePolicyWarnings = opts.resolvePolicyWarnings;
     this.resolveTodos = opts.resolveTodos;
     this.resolveMainAgentBus = opts.resolveMainAgentBus;
+    this.resolveTranscript = opts.resolveTranscript;
     this.agentProfile = opts.agentProfile;
     const slashCommands = opts.slashCommands;
     this.resolveSlashCommands =
@@ -286,9 +289,8 @@ export class AcpServer {
   async listSessions(params: ListSessionsRequest): Promise<ListSessionsResponse> {
     const cwd = params.cwd ?? undefined;
     const page = await this.klient.global.sessions.list({ visibility: ACP_VISIBILITY_KIND });
-    const sessions: SessionInfo[] = filterSessionSummariesByCwd(page.items, cwd).map(
-      sessionSummaryToSessionInfo,
-    );
+    const items = cwd === undefined ? page.items : await summariesInDirectory(page.items, cwd);
+    const sessions: SessionInfo[] = items.map(sessionSummaryToSessionInfo);
     return { sessions, nextCursor: page.nextCursor ?? null };
   }
 
@@ -518,6 +520,7 @@ export class AcpServer {
       this.resolveMainAgentBus,
       hostCommands,
       Boolean(this.clientCapabilities?.session?.notices),
+      this.resolveTranscript,
     );
     await acpSession.init(() => this.resolveSessionMode?.(sessionId));
     return acpSession;
@@ -664,6 +667,17 @@ async function realpathOrUndefined(path: string): Promise<string | undefined> {
   } catch {
     return undefined;
   }
+}
+
+async function summariesInDirectory(items: readonly SessionSummary[], cwd: string): Promise<readonly SessionSummary[]> {
+  const target = await realpathOrUndefined(cwd);
+  if (target === undefined) return filterSessionSummariesByCwd(items, cwd);
+  const aliases = new Set<string>();
+  await Promise.all([...new Set(items.flatMap((item) => item.cwd ?? []))].map(async (dir) => {
+    const resolved = await realpathOrUndefined(dir);
+    if (resolved !== undefined && sameDir(resolved, target)) aliases.add(dir);
+  }));
+  return items.filter((item) => item.cwd === undefined || sameDir(item.cwd, cwd) || aliases.has(item.cwd));
 }
 
 export function filterSessionSummariesByCwd(
