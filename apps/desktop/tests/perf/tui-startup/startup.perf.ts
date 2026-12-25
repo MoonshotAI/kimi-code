@@ -218,7 +218,7 @@ function open(command: Command, home: TestHome, set?: Readonly<Record<string, st
 async function sendAtOnce(command: Command, home: TestHome, model: FakeModel, set: Readonly<Record<string, string>>, wait: boolean): Promise<{ sent: number | null; view: string }> {
   const before = model.requests().length;
   model.script(say('Received.'));
-  await resetSavedEvents(home, 0);
+  await resetSavedEvents(home, Number(process.env['PERF_USAGE_SAVED'] ?? 0));
   const app = open(command, home, set);
   try {
     if (wait) await app.visible(BOX);
@@ -237,7 +237,7 @@ async function sendAtOnce(command: Command, home: TestHome, model: FakeModel, se
 }
 
 async function typeWhileLoading(command: Command, home: TestHome, set: Readonly<Record<string, string>>): Promise<number[]> {
-  await resetSavedEvents(home, 0);
+  await resetSavedEvents(home, Number(process.env['PERF_USAGE_SAVED'] ?? 0));
   const app = open(command, home, set);
   const text = 'abcdefghijklmnopqrstuvwxyz0123456789';
   try {
@@ -359,6 +359,7 @@ it('measures the terminal from process start until typed text appears', async ()
       ...Object.entries(ABLATIONS).map(([name, env]) => ({ name: `native, ${name}`, command: nativeCommand, home: shared, env })),
       { name: 'native, 20 saved', command: nativeCommand, home: shared, env: { PERF_SAVED_EVENTS: '20' } },
       { name: 'native, 100 saved', command: nativeCommand, home: shared, env: { PERF_SAVED_EVENTS: '100' } },
+      ...(base === undefined ? [] : ['20', '100'].map((count) => ({ name: `native-base, ${count} saved`, command: { file: base, args: [] }, home: shared, env: { PERF_SAVED_EVENTS: count } }))),
       { name: 'native-again', command: nativeCommand, home: shared },
       { name: 'native+50', command: nativeCommand, home: shared, env: { PERF_INJECT_MS: '50' } },
       { name: 'native+200', command: nativeCommand, home: shared, env: { PERF_INJECT_MS: '200' } },
