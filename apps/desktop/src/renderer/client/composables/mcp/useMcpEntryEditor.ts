@@ -3,11 +3,13 @@ import type {
   AppMcpEditTarget,
   AppMcpEntry,
   AppMcpEntryConfig,
+  AppMcpEntryTransport,
   AppMcpParseError,
   AppMcpParsedServer,
   AppMcpServerConflict,
 } from '../../../core/api';
 import { getClientApi } from '../../client/api';
+import { summarizeMcpConfig, type McpOverwritePair } from './mcpPresentation';
 import { mcpConflictDetails, mcpErrorMessage, mcpTargetOf } from './useMcpEntries';
 
 export interface McpEditorSubmitError {
@@ -23,9 +25,14 @@ export interface McpEditorFailure {
   readonly error?: unknown;
 }
 
+export interface McpProjectScopeConflict {
+  projectName: string;
+  names: readonly string[];
+}
+
 interface PendingSave {
   target: AppMcpEditTarget;
-  servers: { name: string; entry: AppMcpEntryConfig }[];
+  servers: { name: string; transport: AppMcpEntryTransport; entry: AppMcpEntryConfig }[];
 }
 
 const RECOGNIZE_DEBOUNCE_MS = 300;
@@ -33,6 +40,8 @@ const RECOGNIZE_DEBOUNCE_MS = 300;
 export function useMcpEntryEditor(options: {
   open: MaybeRefOrGetter<boolean>;
   entry: MaybeRefOrGetter<AppMcpEntry | null>;
+  globalEntries?: () => readonly AppMcpEntry[];
+  projectScope?: () => { name: string; serverNames: ReadonlySet<string> } | null;
   onSaved?: (mode: 'create' | 'update', transport?: string) => void;
   onFailed?: (failure: McpEditorFailure) => void;
 }) {
@@ -46,6 +55,8 @@ export function useMcpEntryEditor(options: {
   const submitting = ref(false);
   const submitError = ref<McpEditorSubmitError | null>(null);
   const overwriteConflicts = ref<readonly AppMcpServerConflict[]>([]);
+  const overwritePairs = ref<readonly McpOverwritePair[]>([]);
+  const projectConflict = ref<McpProjectScopeConflict | null>(null);
   const recognizedCount = ref<number | null>(null);
 
   let pendingSave: PendingSave | null = null;
@@ -76,13 +87,19 @@ export function useMcpEntryEditor(options: {
     }
   }
 
+  function clearPrompts(): void {
+    overwriteConflicts.value = [];
+    overwritePairs.value = [];
+    projectConflict.value = null;
+    pendingSave = null;
+  }
+
   function clearValidation(): void {
     validationFailed.value = false;
     parseErrors.value = [];
     parsedServers.value = [];
     submitError.value = null;
-    overwriteConflicts.value = [];
-    pendingSave = null;
+    clearPrompts();
   }
 
   function cancelRecognize(): void {
@@ -172,13 +189,15 @@ export function useMcpEntryEditor(options: {
     activeController?.abort();
     activeController = undefined;
     submitting.value = false;
-    overwriteConflicts.value = [];
-    pendingSave = null;
+    clearPrompts();
   }
 
   function dismissOverwrite(): void {
-    overwriteConflicts.value = [];
-    pendingSave = null;
+    clearPrompts();
+  }
+
+  function dismissProjectConflict(): void {
+    clearPrompts();
   }
 
   function fail(
@@ -199,10 +218,10 @@ export function useMcpEntryEditor(options: {
     transport: string | undefined,
   ): Promise<boolean> {
     try {
-      await getClientApi().saveMcpEntries(pending.target, mode, pending.servers, overwrite ? { overwrite: true } : undefined);
+      const payload = pending.servers.map((server) => ({ name: server.name, entry: server.entry }));
+      await getClientApi().saveMcpEntries(pending.target, mode, payload, overwrite ? { overwrite: true } : undefined);
       if (controller.signal.aborted) return false;
-      overwriteConflicts.value = [];
-      pendingSave = null;
+      clearPrompts();
       options.onSaved?.(mode, transport);
       return true;
     } catch (error) {
@@ -216,9 +235,41 @@ export function useMcpEntryEditor(options: {
       ) {
         pendingSave = pending;
         overwriteConflicts.value = conflicts;
+        const existing = options.globalEntries?.() ?? [];
+        overwritePairs.value = conflicts.flatMap((conflict) => {
+          const incoming = pending.servers.find((server) => server.name === conflict.name);
+          if (incoming === undefined) return [];
+          const match = existing.find((item) => item.name === conflict.name && item.scope === conflict.scope);
+          return [{
+            incoming: {
+              name: incoming.name,
+              transport: incoming.transport,
+              summary: summarizeMcpConfig(incoming.entry, incoming.transport),
+            },
+            ...(match === undefined ? {} : { existing: match }),
+          }];
+        });
         return false;
       }
       return fail(mcpErrorMessage(error), { reason: 'other', transport, error }, conflicts);
+    }
+  }
+
+  async function confirmProjectConflict(): Promise<boolean> {
+    const pending = pendingSave;
+    if (pending === null || submitting.value) return false;
+    const controller = new AbortController();
+    activeController = controller;
+    projectConflict.value = null;
+    submitting.value = true;
+    submitError.value = null;
+    try {
+      return await saveNow(pending, 'create', false, controller, pendingTransport);
+    } finally {
+      if (activeController === controller) {
+        submitting.value = false;
+        activeController = undefined;
+      }
     }
   }
 
@@ -261,11 +312,33 @@ export function useMcpEntryEditor(options: {
       const currentEntry = toValue(options.entry);
       const mode: 'create' | 'update' = currentEntry !== null ? 'update' : 'create';
       const target = currentEntry === null ? { scope: 'global' as const } : mcpTargetOf(currentEntry);
-      const servers = result.servers.map((server) => ({ name: server.name, entry: server.entry }));
+      const servers = result.servers.map((server) => ({
+        name: server.name,
+        transport: server.transport,
+        entry: server.entry,
+      }));
       const transport = result.servers[0]?.transport;
       pendingTransport = transport;
 
-      return await saveNow({ target, servers }, mode, false, controller, transport);
+      const pending: PendingSave = { target, servers };
+      const project = mode === 'create' && target.scope === 'global' ? options.projectScope?.() ?? null : null;
+      if (project !== null) {
+        const globalNames = new Set(
+          (options.globalEntries?.() ?? [])
+            .filter((item) => item.source === 'custom' && item.scope === 'global')
+            .map((item) => item.name),
+        );
+        const names = servers
+          .filter((server) => project.serverNames.has(server.name) && !globalNames.has(server.name))
+          .map((server) => server.name);
+        if (names.length > 0) {
+          pendingSave = pending;
+          projectConflict.value = { projectName: project.name, names };
+          return false;
+        }
+      }
+
+      return await saveNow(pending, mode, false, controller, transport);
     } catch (error) {
       if (controller.signal.aborted) return false;
       return fail(mcpErrorMessage(error), { reason: 'other', error });
@@ -287,11 +360,15 @@ export function useMcpEntryEditor(options: {
     submitError,
     editStructureError,
     overwriteConflicts,
+    overwritePairs,
+    projectConflict,
     recognizedCount,
     canSave,
     cancel,
     submit,
     confirmOverwrite,
     dismissOverwrite,
+    confirmProjectConflict,
+    dismissProjectConflict,
   };
 }

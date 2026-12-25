@@ -21,10 +21,11 @@ export function useExtensionsPageData(options: {
   skills: ReturnType<typeof useSkills>;
   mcp: ReturnType<typeof useMcpEntries>;
   localProjects: ComputedRef<readonly LocalProjectOption[]>;
+  currentProjectId: ComputedRef<string | null>;
   refreshAuthorizations: () => Promise<void>;
   connectEvents: () => void;
 }) {
-  const { active, plugins, skills, mcp, localProjects, refreshAuthorizations, connectEvents } = options;
+  const { active, plugins, skills, mcp, localProjects, currentProjectId, refreshAuthorizations, connectEvents } = options;
   const { state, refresh, clearRowErrors } = plugins;
   const { t } = useKimiI18n();
 
@@ -62,10 +63,10 @@ export function useExtensionsPageData(options: {
     try {
       let failed = false;
       if (topTab.value === 'installed' && installedTab.value === 'mcp') {
-        await mcp.refresh(mcpProjectId.value);
+        await mcp.refresh(mcpProjectId.value, currentProjectId.value);
         failed = mcp.error.value !== null;
       } else if (topTab.value === 'installed' && installedTab.value === 'skills') {
-        await skills.refresh(skillsProjectId.value);
+        await skills.refresh(skillsProjectId.value, currentProjectId.value);
         failed = skills.error.value !== null;
       } else {
         await refresh(true);
@@ -94,11 +95,11 @@ export function useExtensionsPageData(options: {
   function ensureSkillsLoaded(): void {
     if (skillsLoadedOnce) return;
     skillsLoadedOnce = true;
-    void skills.refresh(skillsProjectId.value);
+    void skills.refresh(skillsProjectId.value, currentProjectId.value);
   }
 
   async function refreshMcpList(projectId: string | null): Promise<void> {
-    await mcp.refresh(projectId);
+    await mcp.refresh(projectId, currentProjectId.value);
     if (mcp.error.value !== null && active.value && topTab.value === 'installed' && installedTab.value === 'mcp') {
       showRefreshFailureToast();
     }
@@ -121,7 +122,7 @@ export function useExtensionsPageData(options: {
       }
       void refreshAuthorizations();
     } else if (installedTab.value === 'skills') {
-      void skills.refresh(skillsProjectId.value);
+      void skills.refresh(skillsProjectId.value, currentProjectId.value);
     } else {
       void refreshMcpList(mcpProjectId.value);
     }
@@ -173,7 +174,7 @@ export function useExtensionsPageData(options: {
   watch(skillsProjectId, (projectId, previous) => {
     if (previous === undefined) return;
     trackExtensionManageScopeFiltered('skill', projectId === null ? 'global' : 'project');
-    if (skillsLoadedOnce) void skills.refresh(projectId);
+    if (skillsLoadedOnce) void skills.refresh(projectId, currentProjectId.value);
   });
 
   watch(mcpProjectId, (projectId, previous) => {
@@ -182,9 +183,14 @@ export function useExtensionsPageData(options: {
     if (mcpLoadedOnce) void refreshMcpList(projectId);
   });
 
+  watch(currentProjectId, () => {
+    if (skillsLoadedOnce && skillsProjectId.value === null) void skills.refresh(null, currentProjectId.value);
+    if (mcpLoadedOnce && mcpProjectId.value === null) void refreshMcpList(null);
+  });
+
   watch(installedTab, (tab) => {
     if (tab === 'skills') {
-      if (skillsLoadedOnce) void skills.refresh(skillsProjectId.value);
+      if (skillsLoadedOnce) void skills.refresh(skillsProjectId.value, currentProjectId.value);
       else ensureSkillsLoaded();
     } else if (tab === 'mcp') {
       if (mcpLoadedOnce) void refreshMcpList(mcpProjectId.value);
@@ -205,7 +211,7 @@ export function useExtensionsPageData(options: {
     () => state.installed.map((plugin) => `${plugin.id}:${plugin.enabled}`).join(','),
     (next, previous) => {
       if (previous === undefined || next === previous) return;
-      if (skillsLoadedOnce) void skills.refresh(skillsProjectId.value);
+      if (skillsLoadedOnce) void skills.refresh(skillsProjectId.value, currentProjectId.value);
       if (mcpLoadedOnce) void refreshMcpList(mcpProjectId.value);
     },
   );

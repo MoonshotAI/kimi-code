@@ -94,7 +94,7 @@ describe('useSkills', () => {
     const skills = useSkills();
     await skills.refresh('proj-1');
 
-    expect(apiMock.listSkillEntries).toHaveBeenCalledWith({ sources: ['custom'], scopes: ['project'], projectId: 'proj-1' });
+    expect(apiMock.listSkillEntries).toHaveBeenCalledWith({ sources: ['custom'], scopes: ['project', 'global'], projectId: 'proj-1' });
     expect(skills.groups.value.custom[0]?.scope).toBe('project');
     expect(skills.groups.value.plugin).toHaveLength(1);
     expect(skills.groups.value.builtin).toHaveLength(1);

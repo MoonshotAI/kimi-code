@@ -6,6 +6,7 @@ import type { AppMcpEntry } from '../../../core/api';
 import { copyTextToClipboard } from '../../../core/lib';
 import { toast } from '../../../client/client';
 import {
+  mcpOverwriteItems,
   useMcpEntryEditor,
   type McpEditorFailure,
   classifyMcpAddFailure,
@@ -15,15 +16,19 @@ import {
   type McpSourceType,
   useDeleteConfirm,
 } from '../../../client/composables';
-import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
+import SameNameConfirmDialog from '../SameNameConfirmDialog.vue';
 import McpDeleteDialog from './McpDeleteDialog.vue';
 import { describeMcpConflicts } from './mcpErrorText';
 
 const props = withDefaults(defineProps<{
   open: boolean;
   entry: AppMcpEntry | null;
+  globalEntries?: readonly AppMcpEntry[];
+  projectScope?: { name: string; serverNames: ReadonlySet<string> } | null;
   deleteBusy?: boolean;
 }>(), {
+  globalEntries: undefined,
+  projectScope: null,
   deleteBusy: false,
 });
 
@@ -50,6 +55,8 @@ let lastSourceType: McpSourceType = 'http';
 const editor = useMcpEntryEditor({
   open: toRef(props, 'open'),
   entry: toRef(props, 'entry'),
+  globalEntries: () => props.globalEntries ?? [],
+  projectScope: () => props.projectScope,
   onSaved: (mode, transport) => {
     if (mode === 'create') {
       settled = true;
@@ -100,12 +107,16 @@ const {
   submitError,
   editStructureError,
   overwriteConflicts,
+  overwritePairs,
+  projectConflict,
   recognizedCount,
   canSave,
   cancel,
   submit,
   confirmOverwrite,
   dismissOverwrite,
+  confirmProjectConflict,
+  dismissProjectConflict,
 } = editor;
 
 const isEdit = computed(() => props.entry !== null);
@@ -149,7 +160,14 @@ const submitErrorMessage = computed(() => {
 
 const visibleError = computed(() => submitErrorMessage.value ?? loadError.value ?? parseErrorMessage.value);
 const showOverwrite = computed(() => overwriteConflicts.value.length > 0);
+const showProjectConflict = computed(() => projectConflict.value !== null);
 const overwriteNames = computed(() => overwriteConflicts.value.map((conflict) => conflict.name).join('、'));
+const overwriteItems = computed(() => mcpOverwriteItems(overwritePairs.value, t));
+const projectConflictMessage = computed(() =>
+  projectConflict.value === null
+    ? ''
+    : t('plugins.mcp.shadowedByProject', { project: projectConflict.value.projectName }),
+);
 
 function onDeleteClick(): void {
   if (props.entry !== null) openDelete(props.entry);
@@ -191,7 +209,7 @@ async function copyError(): Promise<void> {
 
 <template>
   <Dialog
-    v-if="open && !showOverwrite"
+    v-if="open && !showOverwrite && !showProjectConflict"
     :open="true"
     :title="title"
     size="md"
@@ -276,19 +294,26 @@ async function copyError(): Promise<void> {
       </Button>
     </template>
   </Dialog>
-  <ConfirmDialog
+  <SameNameConfirmDialog
     :open="open && showOverwrite"
     :title="t('plugins.mcp.overwriteConfirmTitle')"
     :message="t('plugins.mcp.overwriteConfirmMessage', { names: overwriteNames })"
     :confirm-label="t('plugins.mcp.overwriteConfirmAction')"
-    :loading="submitting"
+    :items="overwriteItems"
+    :busy="submitting"
     variant="danger"
-    size="sm"
-    panel-class="ext-dialog"
-    initial-focus="cancel"
-    @update:open="(value) => { if (!value) dismissOverwrite(); }"
     @confirm="confirmOverwrite"
     @cancel="dismissOverwrite"
+  />
+  <SameNameConfirmDialog
+    :open="open && showProjectConflict"
+    :title="t('plugins.mcp.projectConflictTitle')"
+    :message="projectConflictMessage"
+    :confirm-label="t('plugins.mcp.projectConflictAction')"
+    :busy="submitting"
+    variant="primary"
+    @confirm="confirmProjectConflict"
+    @cancel="dismissProjectConflict"
   />
   <McpDeleteDialog
     :entry="deleteTarget"

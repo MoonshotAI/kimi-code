@@ -15,6 +15,7 @@ import EnableSwitch from '../EnableSwitch.vue';
 import ExtensionRow from '../ExtensionRow.vue';
 import ListState from '../ListState.vue';
 import McpAuthActions from '../McpAuthActions.vue';
+import OverrideInfoIcon from '../OverrideInfoIcon.vue';
 import RowMenu from '../RowMenu.vue';
 import SectionList from '../SectionList.vue';
 import SourceTag from '../SourceTag.vue';
@@ -22,6 +23,8 @@ import McpAuthStatusBadge from '../McpAuthStatusBadge.vue';
 import PageEmptyState from '../PageEmptyState.vue';
 import StatusBadge from '../StatusBadge.vue';
 import McpDeleteDialog from './McpDeleteDialog.vue';
+
+const EMPTY_NAMES: ReadonlySet<string> = new Set();
 
 const props = withDefaults(defineProps<{
   search?: string;
@@ -33,6 +36,9 @@ const props = withDefaults(defineProps<{
   busy?: Record<string, boolean>;
   projectId?: string | null;
   projectNameOf?: (projectId: string | undefined) => string | undefined;
+  enabledGlobalNames?: ReadonlySet<string>;
+  enabledProjectNames?: ReadonlySet<string>;
+  shadowProjectId?: string | null;
   expansion?: SectionExpansion;
 }>(), {
   search: '',
@@ -43,6 +49,9 @@ const props = withDefaults(defineProps<{
   busy: undefined,
   projectId: null,
   projectNameOf: undefined,
+  enabledGlobalNames: undefined,
+  enabledProjectNames: undefined,
+  shadowProjectId: null,
   expansion: undefined,
 });
 
@@ -65,6 +74,7 @@ const {
   displayName,
   transportLabel,
   projectLabel,
+  overrideHint,
   authState,
   authVisible,
   isMcpAuthAuthorized,
@@ -84,6 +94,9 @@ const {
   busy: () => props.busy,
   projectId: () => props.projectId,
   projectNameOf: () => props.projectNameOf,
+  enabledGlobalNames: () => props.enabledGlobalNames ?? EMPTY_NAMES,
+  enabledProjectNames: () => props.enabledProjectNames ?? EMPTY_NAMES,
+  shadowProjectId: () => props.shadowProjectId,
   authorization: useMcpAuthorization(),
   onEdit: (entry) => emit('edit', entry),
   onDelete: (entry) => emit('delete', entry),
@@ -144,6 +157,7 @@ const {
               :project-dir="entry.scope === 'project' ? entry.projectDir : undefined"
               :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
             />
+            <OverrideInfoIcon v-if="overrideHint(entry)" :text="overrideHint(entry)!" />
           </template>
           <template v-if="isMcpAuthInProgress(authState(entry)) || !entry.description" #detail>
             <McpAuthStatusBadge v-if="isMcpAuthInProgress(authState(entry))" :state="authState(entry)!" />
@@ -171,12 +185,6 @@ const {
               :label="t('plugins.mcp.enableServer')"
               :tooltip="t(entry.enabled ? 'plugins.clickToDisable' : 'plugins.clickToEnable')"
               @update:model-value="emit('toggle', entry, $event)"
-            />
-            <EnableSwitch
-              v-else-if="entry.editable"
-              :model-value="false"
-              disabled
-              :label="t('plugins.mcp.enableServer')"
             />
           </template>
         </ExtensionRow>

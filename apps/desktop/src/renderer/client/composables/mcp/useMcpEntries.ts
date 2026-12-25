@@ -1,4 +1,4 @@
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import {
   isDaemonApiError,
   type AppMcpEditTarget,
@@ -9,6 +9,7 @@ import {
 } from '../../../core/api';
 import { getClientApi } from '../../client/api';
 import { extensionListErrorMessage, useExtensionList } from '../plugins/useExtensionList';
+import { customScopeNames } from '../plugins/itemUtils';
 import { customMcpAuthStateKey, useMcpAuthorization } from './useMcpAuthorization';
 import { useEnabledPluginEntries } from '../plugins/usePlugins';
 
@@ -46,8 +47,21 @@ export function useMcpEntries() {
   const authorization = useMcpAuthorization();
   const list = useExtensionList<AppMcpEntry>();
   const { entries, loaded, busy, rowErrors } = list;
-  const visibleEntries = useEnabledPluginEntries(entries);
-  let loadedProjectId: string | null | undefined;
+  const allEntries = useEnabledPluginEntries(entries);
+  const viewScope = ref<'global' | 'project'>('global');
+  const shadowProjectId = ref<string | null>(null);
+  let loadedKey: string | undefined;
+
+  const visibleEntries = computed(() =>
+    allEntries.value.filter((entry) => entry.source !== 'custom' || entry.scope === viewScope.value),
+  );
+
+  const globalCustomEntries = computed(() =>
+    allEntries.value.filter((entry) => entry.source === 'custom' && entry.scope === 'global'),
+  );
+  const enabledGlobalNames = computed(() => customScopeNames(allEntries.value, 'global'));
+  const projectServerNames = computed(() => customScopeNames(allEntries.value, 'project', { enabledOnly: false }));
+  const enabledProjectNames = computed(() => customScopeNames(allEntries.value, 'project'));
 
   const groups = computed(() => ({
     custom: visibleEntries.value.filter((entry) => entry.source === 'custom'),
@@ -75,10 +89,14 @@ export function useMcpEntries() {
     void authorization.refreshServers(targets).catch(() => undefined);
   }
 
-  async function refresh(projectId: string | null): Promise<void> {
-    const customQuery: AppMcpEntriesQuery = projectId === null
-      ? { sources: ['custom'], scopes: ['global'] }
-      : { sources: ['custom'], scopes: ['project'], projectId };
+  async function refresh(projectId: string | null, currentProjectId: string | null = null): Promise<void> {
+    const contextProjectId = projectId ?? currentProjectId;
+    const key = `${projectId ?? ''}|${contextProjectId ?? ''}`;
+    const customQuery: AppMcpEntriesQuery = projectId !== null
+      ? { sources: ['custom'], scopes: ['project', 'global'], projectId }
+      : contextProjectId !== null
+        ? { sources: ['custom'], scopes: ['global', 'project'], projectId: contextProjectId }
+        : { sources: ['custom'], scopes: ['global'] };
     await list.runRefresh(
       async () => {
         const api = getClientApi();
@@ -89,11 +107,13 @@ export function useMcpEntries() {
         return [...custom, ...fixed];
       },
       (merged) => {
-        loadedProjectId = projectId;
+        loadedKey = key;
+        viewScope.value = projectId === null ? 'global' : 'project';
+        shadowProjectId.value = contextProjectId;
         refreshAuthorization(merged);
       },
       () => {
-        if (loadedProjectId === projectId) return;
+        if (loadedKey === key) return;
         entries.value = [];
         loaded.value = false;
       },
@@ -143,6 +163,11 @@ export function useMcpEntries() {
     ...list,
     entries: visibleEntries,
     groups,
+    globalCustomEntries,
+    enabledGlobalNames,
+    projectServerNames,
+    enabledProjectNames,
+    shadowProjectId,
     refresh,
     setEnabled,
     remove,

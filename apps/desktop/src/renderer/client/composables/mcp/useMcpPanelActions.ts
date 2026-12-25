@@ -9,8 +9,9 @@ import { showRetryToast, showSuccessToast } from '../plugins/retryToast';
 export function useMcpPanelActions(options: {
   mcp: ReturnType<typeof useMcpEntries>;
   mcpProjectId: Ref<string | null>;
+  currentProjectId: Ref<string | null>;
 }) {
-  const { mcp, mcpProjectId } = options;
+  const { mcp, mcpProjectId, currentProjectId } = options;
   const { t } = useKimiI18n();
 
   const dialogOpen = ref(false);
@@ -71,7 +72,7 @@ export function useMcpPanelActions(options: {
   async function onSaved(mode: 'create' | 'update'): Promise<void> {
     dialogOpen.value = false;
     if (mode === 'create' && mcpProjectId.value !== null) mcpProjectId.value = null;
-    await mcp.refresh(mcpProjectId.value);
+    await mcp.refresh(mcpProjectId.value, currentProjectId.value);
     showSuccessToast(t('plugins.mcp.saved'));
   }
 

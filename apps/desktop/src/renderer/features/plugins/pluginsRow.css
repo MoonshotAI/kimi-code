@@ -121,6 +121,19 @@
   color: var(--color-text-quaternary);
 }
 
+.ext-override-info {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: var(--color-text-faint);
+  cursor: help;
+}
+
+.ext-override-info:hover,
+.ext-override-info:focus-visible {
+  color: var(--color-text-muted);
+}
+
 .ext-inline-empty {
   display: flex;
   flex-direction: column;

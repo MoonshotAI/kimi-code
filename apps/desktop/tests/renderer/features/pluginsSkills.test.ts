@@ -15,7 +15,8 @@ const fakes = vi.hoisted(() => ({
     { id: 'p-1', name: 'KC 项目 1', root: '/work/kimi-code' },
     { id: 'p-2', name: 'web-app', root: '/work/web-app' },
     { id: 'p-ssh', name: 'remote-box', root: '/srv/app', hostId: 'ssh-1' },
-  ],
+  ] as { id: string; name: string; root: string; hostId?: string }[],
+  activeWorkspaceId: null as string | null,
   track: vi.fn(),
   toast: vi.fn(),
   macos: false,
@@ -36,7 +37,10 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
   return {
     ...actual,
     useKimiConnection: () => ({ connectEventsIfNeeded: vi.fn() }),
-    useWorkspaceViews: () => ({ workspacesView: computed(() => fakes.workspaces) }),
+    useWorkspaceViews: () => ({
+      workspacesView: computed(() => fakes.workspaces),
+      visibleWorkspace: computed(() => fakes.workspaces.find((item) => item.id === fakes.activeWorkspaceId) ?? null),
+    }),
   };
 });
 
@@ -130,6 +134,19 @@ function rowByTitle(title: string): HTMLElement {
   return row!;
 }
 
+async function readTooltip(element: HTMLElement): Promise<string | undefined> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+  try {
+    document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 10, clientY: 10 }));
+    element.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 24, clientY: 18 }));
+    vi.advanceTimersByTime(200);
+  } finally {
+    vi.useRealTimers();
+  }
+  await settle();
+  return document.querySelector('.ui-tip__bubble')?.textContent ?? undefined;
+}
+
 let stopToastListener: (() => void) | undefined;
 
 beforeEach(() => {
@@ -142,6 +159,7 @@ beforeEach(() => {
   });
   vi.clearAllMocks();
   fakes.macos = false;
+  fakes.activeWorkspaceId = null;
   initClientApi(createFakeKimiWebApi(apiMock as never));
   fakes.track.mockReset();
   fakes.toast.mockReset();
@@ -379,7 +397,7 @@ describe('ExtensionsView skills tab', () => {
     [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][0]!.click();
     await settle();
 
-    expect(apiMock.listSkillEntries).toHaveBeenCalledWith({ sources: ['custom'], scopes: ['project'], projectId: 'p-1' });
+    expect(apiMock.listSkillEntries).toHaveBeenCalledWith({ sources: ['custom'], scopes: ['project', 'global'], projectId: 'p-1' });
     expect(group('custom')?.textContent).toContain('project-notes');
     expect(group('custom')?.textContent).not.toContain('global-notes');
     expect(rowByTitle('project-notes').querySelector('.ext-source')?.textContent?.trim()).toBe('kimi-code');
@@ -766,16 +784,84 @@ describe('ExtensionsView skills tab', () => {
     expect(toggle.getAttribute('aria-checked')).toBe('false');
     expect(toggle.disabled).toBe(true);
 
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
-    try {
-      document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 10, clientY: 10 }));
-      badge.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 24, clientY: 18 }));
-      vi.advanceTimersByTime(200);
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(await readTooltip(badge)).toBe('插件 Acme Tools 里有同名技能，当前生效的是插件版本');
+  });
+
+  it('shows an info hint on a global skill shadowed by the current project and keeps its switch usable', async () => {
+    fakes.activeWorkspaceId = 'p-1';
+    const globalPath = '/Users/me/.kimi-code/skills/deploy/SKILL.md';
+    apiMock.listSkillEntries.mockImplementation(async (query?: AppSkillEntriesQuery) => {
+      if (!query?.sources?.includes('custom')) return [];
+      return [skill({
+        name: 'deploy',
+        description: 'Global deploy',
+        path: globalPath,
+        overriddenBy: { source: 'custom', scope: 'project', projectId: 'p-1' },
+      })];
+    });
+    apiMock.setSkillEntryEnabled.mockResolvedValue(skill({ name: 'deploy', path: globalPath, enabled: false }));
+    await mountView();
+    await openSkillsTab();
+
+    const row = rowByTitle('deploy');
+    const info = row.querySelector<HTMLElement>('.ext-override-info')!;
+    expect(info.getAttribute('aria-label'))
+      .toBe('「KC 项目 1」项目中存在同名 Skill，在该项目会话中当前同名全局 Skill 将被项目 Skill 覆盖');
+    expect(await readTooltip(info))
+      .toBe('「KC 项目 1」项目中存在同名 Skill，在该项目会话中当前同名全局 Skill 将被项目 Skill 覆盖');
+
+    const toggle = row.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    toggle.click();
     await settle();
-    expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe('插件 Acme Tools 里有同名技能，当前生效的是插件版本');
+    expect(apiMock.setSkillEntryEnabled).toHaveBeenCalledWith(globalPath, false);
+  });
+
+  it('shows an info hint after the source tag on a project skill overriding an enabled global one', async () => {
+    apiMock.listSkillEntries.mockImplementation(async (query?: AppSkillEntriesQuery) => {
+      if (!query?.sources?.includes('custom')) return [];
+      const global = skill({
+        name: 'deploy',
+        description: 'Global deploy',
+        path: '/Users/me/.kimi-code/skills/deploy/SKILL.md',
+      });
+      if (query.projectId !== 'p-1') return [global];
+      return [
+        global,
+        skill({
+          name: 'deploy',
+          description: 'Project deploy',
+          scope: 'project',
+          projectId: 'p-1',
+          projectDir: '/work/kimi-code',
+          path: '/work/kimi-code/.kimi-code/skills/deploy/SKILL.md',
+        }),
+      ];
+    });
+    await mountView();
+    await openSkillsTab();
+
+    host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')][1]!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][0]!.click();
+    await settle();
+
+    const title = rowByTitle('deploy').querySelector<HTMLElement>('.ext-item__title')!;
+    expect(
+      [...title.querySelectorAll<HTMLElement>('.ext-item__name, .ext-source, .ext-override-info')]
+        .map((item) => item.className),
+    ).toEqual(['ext-item__name', 'ext-source', 'ext-override-info']);
+    expect(await readTooltip(title.querySelector<HTMLElement>('.ext-override-info')!))
+      .toBe('在该项目中会覆盖同名全局 Skill');
+
+    rowByTitle('deploy').querySelector<HTMLElement>('.ext-item__main')!.click();
+    await settle();
+    const detailsInfo = host.querySelector<HTMLElement>('.skill-details__name-line .ext-override-info')!;
+    expect(detailsInfo.getAttribute('aria-label')).toBe('在该项目中会覆盖同名全局 Skill');
+    expect(host.querySelector<HTMLButtonElement>('.skill-details__actions [role="switch"]')!.disabled).toBe(false);
   });
 
   it('clears the overridden state of a same-named extra skill after disabling the winning user skill', async () => {
