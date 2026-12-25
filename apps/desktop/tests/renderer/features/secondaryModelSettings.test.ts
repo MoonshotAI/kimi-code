@@ -410,6 +410,28 @@ describe('SecondaryModelSettings', () => {
     expect(host.querySelector('.sm-rule-body')?.textContent).toContain('复杂任务用 K2');
   });
 
+  it('confirms switching back to follow-main when unchecking the last provider-wide selection', async () => {
+    mount({ providers: ['managed:kimi-code'] });
+    const allProviderRow = (): HTMLButtonElement =>
+      menu()!.querySelector<HTMLElement>('.mpm-row__label--all')!.closest('button')!;
+    await openDropdown();
+    allProviderRow().click();
+    await nextTick();
+
+    expect(useConfirmDialog().current.value?.title).toBe('切回跟随主模型');
+    expect(updates).toHaveLength(0);
+    await confirmDialogClick('取消');
+    expect(updates).toHaveLength(0);
+
+    if (!menu()) await openDropdown();
+    expect(allProviderRow().getAttribute('aria-selected')).toBe('true');
+    allProviderRow().click();
+    await nextTick();
+    await confirmDialogClick('切回');
+    expect(updates.at(-1)).toBeNull();
+    expect(trigger().textContent?.trim()).toBe('跟随主模型');
+  });
+
   it('collapses a long selected-model list by default and toggles it with ExpandToggle', async () => {
     mount({
       models: {

@@ -245,8 +245,29 @@ watch([() => props.config, () => props.groups], () => syncFromConfig(props.confi
   deep: true,
 });
 
-function onToggleProvider(provider: string): void {
+function isLastProviderCandidate(provider: string): boolean {
+  if (followMain.value) return false;
+  const group = props.groups.find((entry) => entry.provider === provider);
+  const groupIds = new Set(group?.options.map((option) => option.id) ?? []);
+  if (items.value.some((item) => !groupIds.has(item.alias))) return false;
+  return !allProviders.value.some((id) => {
+    if (id === provider) return false;
+    const other = props.groups.find((entry) => entry.provider === id);
+    return (other?.options.length ?? 0) > 0;
+  });
+}
+
+async function onToggleProvider(provider: string): Promise<void> {
   if (allProviders.value.includes(provider)) {
+    if (isLastProviderCandidate(provider)) {
+      if (!(await confirmSwitchToFollow()) || !isLastProviderCandidate(provider)) return;
+      editingDescAlias.value = null;
+      followMain.value = true;
+      allProviders.value = [];
+      items.value = [];
+      emitSelection();
+      return;
+    }
     const group = props.groups.find((entry) => entry.provider === provider);
     const groupIds = new Set(group?.options.map((option) => option.id) ?? []);
     if (editingDescAlias.value !== null && groupIds.has(editingDescAlias.value)) {
