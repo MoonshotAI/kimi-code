@@ -1,6 +1,6 @@
 import { toDisposable } from '#/_base/di/lifecycle';
 import { appendContext } from '../../agent/contextMemory/stubs';
-import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
+import { isCompactionSummaryMessage } from '#/agent/contextMemory/types';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IEventBus } from '#/app/event/eventBus';

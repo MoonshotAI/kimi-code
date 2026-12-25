@@ -59,11 +59,11 @@
 //     environmentBinding                                src/agent/environmentBinding/environmentBindingOps.ts
 //     fileHistory                                       src/features/fileHistory/fileHistoryOps.ts
 //     fullCompaction                                    src/features/compaction/compactionOps.ts
-//     fullCompaction.activeTurnId                       src/features/compaction/fullCompactionService.ts
-//     fullCompaction.compactionCountInTurn              src/features/compaction/fullCompactionService.ts
-//     fullCompaction.consecutiveOverflowCompactions     src/features/compaction/fullCompactionService.ts
-//     fullCompaction.lastCompactedTokenCount            src/features/compaction/fullCompactionService.ts
-//     fullCompaction.observedMaxContextTokensByModel    src/features/compaction/fullCompactionService.ts
+//     fullCompaction.activeTurnId                       src/features/compaction/compactionOps.ts
+//     fullCompaction.compactionCountInTurn              src/features/compaction/compactionOps.ts
+//     fullCompaction.consecutiveOverflowCompactions     src/features/compaction/compactionOps.ts
+//     fullCompaction.lastCompactedTokenCount            src/features/compaction/compactionOps.ts
+//     fullCompaction.observedMaxContextTokensByModel    src/features/compaction/compactionOps.ts
 //     fullCompaction.wireRanges                         src/features/compaction/compactionOps.ts
 //     interruptionReminder                              src/features/interruptionReminder/interruptionReminderOps.ts
 //     llm.requestTrace                                  src/agent/loop/llmRequestOps.ts
@@ -1283,19 +1283,18 @@ export interface AgentStateSnapshot {
   // src/features/compaction/compactionOps.ts
   // replayable · durable — folds: FullCompactionBegin, FullCompactionCancel, FullCompactionComplete
   'fullCompaction': /* CompactionState — packages/agent-core-v2/src/features/compaction/compactionOps.ts */ {
-    readonly phase: /* CompactionPhase — packages/agent-core-v2/src/features/compaction/compactionOps.ts */ 'completed' | 'cancelled' | 'idle' | 'running';
+    readonly phase: /* CompactionPhase — packages/agent-core-v2/src/features/compaction/compactionOps.ts */ 'idle' | 'running';
   };
-  // replayable · durable — folds: ContextApplyCompaction, ContextClear
-  'fullCompaction.wireRanges': readonly /* WireLineRange — packages/agent-core-v2/src/wire/record.ts */ {
-    readonly start: number;
-    readonly end: number;
-  }[];
-  // src/features/compaction/fullCompactionService.ts
   'fullCompaction.activeTurnId': number | undefined;
   'fullCompaction.compactionCountInTurn': number;
   'fullCompaction.consecutiveOverflowCompactions': number;
   'fullCompaction.lastCompactedTokenCount': number | null;
   'fullCompaction.observedMaxContextTokensByModel': Map<string, number>;
+  // replayable · durable — folds: ContextApplyCompaction, ContextClear
+  'fullCompaction.wireRanges': readonly /* WireLineRange — packages/agent-core-v2/src/wire/record.ts */ {
+    readonly start: number;
+    readonly end: number;
+  }[];
   // src/features/fileHistory/fileHistoryOps.ts
   // replayable · durable — folds: FileHistoryCheckpointed, FileHistoryTracked
   'fileHistory': /* FileHistoryState — packages/agent-core-v2/src/features/fileHistory/fileHistory.ts */ {

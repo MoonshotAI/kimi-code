@@ -1,19 +1,19 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
-import { AgentEvent2, type AgentDomainTrait } from '#/app/event/event2';
-import { defineState } from '#/state/state';
+import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import {
   ContextApplyCompaction,
   ContextClear,
   type ContextApplyCompactionPayload,
 } from '#/agent/contextMemory/contextEvents';
+import { AgentEvent2, type AgentDomainTrait } from '#/app/event/event2';
+import { defineState } from '#/state/state';
 import type { WireLineRange } from '#/wire/record';
-import type { KimiErrorPayload } from '#/_base/errors/serialize';
 
 import type { CompactionBeginData, CompactionResult, CompactionSource } from './types';
 
-export type CompactionPhase = 'idle' | 'running' | 'cancelled' | 'completed';
+export type CompactionPhase = 'idle' | 'running';
 
 export interface CompactionState {
   readonly phase: CompactionPhase;
@@ -143,7 +143,8 @@ export interface CompactionCompletedEvent extends Omit<CompactionCompletedPayloa
 export const fullCompactionKey = defineState(
   'fullCompaction',
   (): CompactionState => ({ phase: 'idle' }),
-).replayable({ schema: z.custom<CompactionState>() })
+)
+  .replayable({ schema: z.custom<CompactionState>() })
   .on(FullCompactionBegin, (s, e, ctx) => {
     if (s.phase !== 'running') {
       s.phase = 'running';
@@ -177,3 +178,28 @@ export const fullCompactionWireRangesKey = defineState<readonly WireLineRange[]>
     return wireLines === undefined ? undefined : [...s, wireLines];
   })
   .on(ContextClear, (s) => (s.length === 0 ? undefined : []));
+
+export const fullCompactionCompactionCountInTurnKey = defineState<number>(
+  'fullCompaction.compactionCountInTurn',
+  () => 0,
+);
+
+export const fullCompactionObservedMaxContextTokensByModelKey = defineState<Map<string, number>>(
+  'fullCompaction.observedMaxContextTokensByModel',
+  () => new Map(),
+);
+
+export const fullCompactionLastCompactedTokenCountKey = defineState<number | null>(
+  'fullCompaction.lastCompactedTokenCount',
+  () => null,
+);
+
+export const fullCompactionConsecutiveOverflowCompactionsKey = defineState<number>(
+  'fullCompaction.consecutiveOverflowCompactions',
+  () => 0,
+);
+
+export const fullCompactionActiveTurnIdKey = defineState<number | undefined>(
+  'fullCompaction.activeTurnId',
+  () => undefined as number | undefined,
+);

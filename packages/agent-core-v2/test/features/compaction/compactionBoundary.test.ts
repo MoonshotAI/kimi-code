@@ -6,7 +6,7 @@ import { useTestkitModel, openTestAgent } from '../../harness';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IWireService } from '#/wire/wire';
-import { COMPACTION_SUMMARY_PREFIX } from '#/agent/contextMemory/compactionHandoff';
+import { COMPACTION_SUMMARY_PREFIX } from '#/features/compaction/compactionHandoff';
 
 const CATALOGUED_PROVIDER = {
   type: 'kimi',

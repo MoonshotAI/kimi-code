@@ -1,39 +1,13 @@
 import { grandTotal, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { isRealUserInput, type ContextMessage } from '#/agent/contextMemory/types';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import {
   defaultTokenEstimate,
-  isRealUserInput,
   resolveCompactionRetentionStrategy,
   type CompactionRetentionStrategy,
   type TokenEstimate,
 } from './compactionRetention';
 import summaryPrefixTemplate from './compaction-summary-prefix.md?raw';
-import type { ContextMessage } from './types';
-
-export {
-  COMPACT_USER_MESSAGE_HEAD_TOKENS,
-  COMPACT_USER_MESSAGE_MAX_TOKENS,
-  COMPACTION_ELISION_VARIANT,
-  COMPACTION_SUFFIX_ELISION_VARIANT,
-  HEAD_TAIL_RETENTION_STRATEGY_ID,
-  buildCompactionElisionText,
-  collectCompactableUserMessages,
-  compactionUserMessageDisposition,
-  createCompactionElisionMessage,
-  createCompactionSuffixElisionMessage,
-  defaultCompactionRetention,
-  defaultTokenEstimate,
-  isCompactionSummaryMessage,
-  isRealUserInput,
-  resolveCompactionRetentionStrategy,
-  selectCompactionUserMessages,
-  truncatePendingUserMessage,
-  type CompactionRetentionInput,
-  type CompactionRetentionResult,
-  type CompactionRetentionStrategy,
-  type CompactionUserSelection,
-  type TokenEstimate,
-} from './compactionRetention';
 
 export const COMPACTION_SUMMARY_PREFIX = summaryPrefixTemplate.trimEnd();
 export const COMPACTION_CONTINUATION_VARIANT = 'compaction_continuation';

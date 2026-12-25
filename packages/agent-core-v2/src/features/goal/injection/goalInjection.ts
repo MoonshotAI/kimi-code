@@ -1,8 +1,7 @@
 import { Service } from '#/_base/di/service';
 import { renderPrompt } from '#/_base/utils/render-prompt';
-import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import { isCompactionSummaryMessage, type ContextMessage } from '#/agent/contextMemory/types';
 import type { GoalSnapshot } from '#/features/goal/types';
 import type { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';

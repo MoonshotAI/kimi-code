@@ -22,7 +22,7 @@ import {
   reduceLoopProfileBind,
   reduceLoopActiveTools,
 } from '#/agent/profile/profileOps';
-import { applyContextCompactionRecord } from '#/agent/contextMemory/contextOps';
+import { applyContextCompactionRecord } from '#/features/compaction/compactionRecord';
 import { cutTurnUndo, wireLinesOf } from '#/agent/undo/turnUndo';
 import {
   foldAppendMessage,

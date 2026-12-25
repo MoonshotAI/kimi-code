@@ -1,7 +1,7 @@
 import {
   buildContextCompactionShape,
-} from '@moonshot-ai/agent-core-v2/agent/contextMemory/compactionHandoff';
-import { readContextCompactionShapeInput } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextOps';
+} from '@moonshot-ai/agent-core-v2/features/compaction/compactionHandoff';
+import { readContextCompactionShapeInput } from '@moonshot-ai/agent-core-v2/features/compaction/compactionRecord';
 import { cutTurnUndo } from '@moonshot-ai/agent-core-v2/agent/undo/turnUndo';
 import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
 import { createLoopEventFold } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';

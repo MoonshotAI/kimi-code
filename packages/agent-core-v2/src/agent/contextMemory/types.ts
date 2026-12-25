@@ -154,3 +154,38 @@ export interface AgentContextData {
   history: readonly ContextMessage[];
   tokenCount: number;
 }
+
+export function isCompactionSummaryMessage(message: ContextMessage): boolean {
+  return message.origin?.kind === 'compaction_summary';
+}
+
+export function isRealUserInput(message: ContextMessage): boolean {
+  return message.role === 'user' && compactionUserMessageDisposition(message.origin) === 'keep';
+}
+
+export function compactionUserMessageDisposition(
+  origin: PromptOrigin | undefined,
+): 'keep' | 'drop' {
+  if (origin === undefined) return 'keep';
+  switch (origin.kind) {
+    case 'user':
+      return 'keep';
+    case 'skill_activation':
+    case 'plugin_command':
+      return origin.trigger === 'user-slash' ? 'keep' : 'drop';
+    case 'injection':
+    case 'shell_command':
+    case 'compaction_summary':
+    case 'system_trigger':
+    case 'task':
+    case 'cron_job':
+    case 'cron_missed':
+    case 'hook_result':
+    case 'retry':
+      return 'drop';
+    default: {
+      const _exhaustive: never = origin;
+      return 'drop';
+    }
+  }
+}

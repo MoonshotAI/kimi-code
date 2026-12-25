@@ -12,10 +12,14 @@ import {
   type ContentPart,
 } from '@moonshot-ai/core/llm/message';
 import { isSkillActivationPart } from '@moonshot-ai/core/llm/origin';
+import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
+import {
+  isCompactionSummaryMessage,
+  isRealUserInput,
+  type ContextMessage,
+} from '#/agent/contextMemory/types';
 import { ErrorCodes, Error2 } from '#/errors';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
-import { isUserPromptSubmitHookPart } from './hookParts';
-import type { ContextMessage, PromptOrigin } from './types';
 
 export const COMPACT_USER_MESSAGE_MAX_TOKENS = 20_000;
 export const COMPACT_USER_MESSAGE_HEAD_TOKENS = 2_000;
@@ -596,39 +600,4 @@ export function collectCompactableUserMessages<T extends ContextMessage>(message
   return messages.filter(
     (message) => isRealUserInput(message) && !isCompactionSummaryMessage(message),
   );
-}
-
-export function isCompactionSummaryMessage(message: ContextMessage): boolean {
-  return message.origin?.kind === 'compaction_summary';
-}
-
-export function isRealUserInput(message: ContextMessage): boolean {
-  return message.role === 'user' && compactionUserMessageDisposition(message.origin) === 'keep';
-}
-
-export function compactionUserMessageDisposition(
-  origin: PromptOrigin | undefined,
-): 'keep' | 'drop' {
-  if (origin === undefined) return 'keep';
-  switch (origin.kind) {
-    case 'user':
-      return 'keep';
-    case 'skill_activation':
-    case 'plugin_command':
-      return origin.trigger === 'user-slash' ? 'keep' : 'drop';
-    case 'injection':
-    case 'shell_command':
-    case 'compaction_summary':
-    case 'system_trigger':
-    case 'task':
-    case 'cron_job':
-    case 'cron_missed':
-    case 'hook_result':
-    case 'retry':
-      return 'drop';
-    default: {
-      const _exhaustive: never = origin;
-      return 'drop';
-    }
-  }
 }

@@ -25,19 +25,21 @@ import { compactionRequestUsedTokens } from '#/features/compaction/compactionBud
 import {
   COMPACTION_TOOL_RESULT_STUB,
   planCompactionCut,
+} from '#/features/compaction/compactionCut';
+import {
+  buildCompactionContinuationText,
+  COMPACTION_SUMMARY_PREFIX,
+} from '#/features/compaction/compactionHandoff';
+import {
   fullCompactionActiveTurnIdKey,
   fullCompactionCompactionCountInTurnKey,
   fullCompactionConsecutiveOverflowCompactionsKey,
   fullCompactionLastCompactedTokenCountKey,
-} from '#/features/compaction/fullCompactionService';
+} from '#/features/compaction/compactionOps';
 import { DEFAULT_COMPACTION_CONFIG } from '#/features/compaction/strategy';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IEventBus } from '#/app/event/eventBus';
 import { IAgentStateService } from '#/agent/state/agentState';
-import {
-  buildCompactionContinuationText,
-  COMPACTION_SUMMARY_PREFIX,
-} from '#/agent/contextMemory/compactionHandoff';
 import type { SystemTriggerOrigin } from '#/agent/contextMemory/types';
 import { makeHookRunner } from '../../features/externalHooks/runner-stub';
 import type { IExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunner';

@@ -1,10 +1,11 @@
 import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import type { Message } from '@moonshot-ai/core/llm/message';
+import type { ProfileModelContext } from '#/agent/profile/profile';
+
 import {
   defaultCompactionRetention,
   type CompactionRetentionStrategy,
-} from '#/agent/contextMemory/compactionRetention';
-import type { ProfileModelContext } from '#/agent/profile/profile';
+} from './compactionRetention';
 
 export interface CompactionConfig {
   triggerRatio: number;
@@ -37,7 +38,7 @@ export class RuntimeCompactionStrategy implements CompactionStrategy {
     private readonly context: () => ProfileModelContext,
     private readonly estimateMessage: (message: Message) => number = estimateMessageTokens,
     readonly retentionStrategy: CompactionRetentionStrategy = defaultCompactionRetention,
-  ) { }
+  ) {}
 
   shouldCompact(usedSize: number): boolean {
     return this.delegate().shouldCompact(usedSize);
@@ -91,7 +92,7 @@ export class DefaultCompactionStrategy implements CompactionStrategy {
     protected readonly config: CompactionConfig = DEFAULT_COMPACTION_CONFIG,
     protected readonly estimateMessage: (message: Message) => number = estimateMessageTokens,
     readonly retentionStrategy: CompactionRetentionStrategy = defaultCompactionRetention,
-  ) { }
+  ) {}
 
   protected get maxSize(): number {
     return this.maxSizeProvider();
@@ -99,10 +100,7 @@ export class DefaultCompactionStrategy implements CompactionStrategy {
 
   shouldCompact(usedSize: number): boolean {
     if (this.maxSize <= 0) return false;
-    return (
-      usedSize >= this.ratioThreshold() ||
-      this.shouldUseReservedContext(usedSize)
-    );
+    return usedSize >= this.ratioThreshold() || this.shouldUseReservedContext(usedSize);
   }
 
   shouldBlock(usedSize: number): boolean {
@@ -116,9 +114,10 @@ export class DefaultCompactionStrategy implements CompactionStrategy {
   postCompactionMessageBudget(baseOverheadTokens: number): number {
     if (!Number.isFinite(this.maxSize) || this.maxSize <= 0) return Number.POSITIVE_INFINITY;
     const reservedSize = this.config.reservedContextSize;
-    const softTarget = reservedSize > 0 && reservedSize < this.maxSize
-      ? Math.min(this.ratioThreshold(), this.maxSize - reservedSize)
-      : this.ratioThreshold();
+    const softTarget =
+      reservedSize > 0 && reservedSize < this.maxSize
+        ? Math.min(this.ratioThreshold(), this.maxSize - reservedSize)
+        : this.ratioThreshold();
     const overhead = Math.max(0, baseOverheadTokens);
     const outputReserve = Math.min(2_048, Math.floor(this.maxSize * 0.05));
     const hardBudget = Math.max(0, this.maxSize - outputReserve - overhead);
