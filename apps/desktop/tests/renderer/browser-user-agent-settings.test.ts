@@ -134,13 +134,12 @@ function dialogError(): string {
 
 it('renders the default user agent as read-only text with a copy action', async () => {
   await mount(snapshot(null));
-  const value = host.querySelector('.bua-readonly')!;
-  expect(value.tagName).toBe('P');
-  expect(value.getAttribute('aria-readonly')).toBe('true');
-  expect(value.textContent).toBe(DEFAULT_UA);
+  const block = host.querySelector('.ui-log-block')!;
+  expect(block.getAttribute('aria-label')).toBe(browser.settings.userAgentDefaultValue);
+  expect(block.querySelector('.ui-log-block__content')?.textContent).toBe(DEFAULT_UA);
   expect(host.querySelector('textarea, input')).toBeNull();
   expect(host.textContent?.trim()).not.toContain('Read-only');
-  const copy = host.querySelector<HTMLButtonElement>('.bua-readonly-block .bua-copy')!;
+  const copy = host.querySelector<HTMLButtonElement>('.ui-log-block .ui-log-block__copy')!;
   expect(copy.getAttribute('aria-label')).toBe('Copy');
   copy.click();
   await settle();
@@ -150,7 +149,7 @@ it('renders the default user agent as read-only text with a copy action', async 
 
 it('shows an editable field in custom mode', async () => {
   await mount(snapshot(CUSTOM_UA));
-  expect(host.querySelector('.bua-readonly')).toBeNull();
+  expect(host.querySelector('.ui-log-block')).toBeNull();
   expect(draft().readOnly).toBe(false);
   expect(draft().value).toBe(CUSTOM_UA);
 });
@@ -161,7 +160,7 @@ it('stays in custom mode with an error when resetting to default fails', async (
   button('Default').click();
   await settle();
   expect(mocks.update).toHaveBeenCalledWith({ customUserAgent: null });
-  expect(host.querySelector('.bua-readonly')).toBeNull();
+  expect(host.querySelector('.ui-log-block')).toBeNull();
   expect(draft().value).toBe(CUSTOM_UA);
   expect(host.querySelector('.bua-error')?.textContent?.trim()).toBe(browser.settings.userAgentSaveFailed);
   expect(mocks.track).not.toHaveBeenCalled();
@@ -173,7 +172,7 @@ it('stays in custom mode with an error when the reset is not persisted', async (
   button('Default').click();
   await settle();
   expect(mocks.update).toHaveBeenCalledWith({ customUserAgent: null });
-  expect(host.querySelector('.bua-readonly')).toBeNull();
+  expect(host.querySelector('.ui-log-block')).toBeNull();
   expect(draft().value).toBe(CUSTOM_UA);
   expect(host.querySelector('.bua-error')?.textContent?.trim()).toBe(browser.settings.userAgentSaveFailed);
   expect(mocks.track).not.toHaveBeenCalled();

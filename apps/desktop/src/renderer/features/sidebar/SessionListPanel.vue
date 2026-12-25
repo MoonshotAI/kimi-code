@@ -30,7 +30,7 @@ import { usePinnedOrdering, useSessionViews, useWorkspaceNavigation, useWorkspac
 import { cliSessionImportStore, hostsStore, sessionsStore, workspacesStore, sessionListStore } from '../../client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { track } from '../../client/contracts';
-import { Icon, IconButton, Menu, MenuItem, Tooltip, useOverlayScrollbar } from '../../ui';
+import { Icon, IconButton, Menu, MenuItem, ShowMoreRow, Tooltip, useOverlayScrollbar } from '../../ui';
 import PinnedSessionList from '../PinnedSessionList.vue';
 import SessionRow from '../SessionRow.vue';
 import WorkspaceGroup from '../WorkspaceGroup.vue';
@@ -898,18 +898,14 @@ defineExpose({
           >
             {{ t('sidebar.noSessions') }}
           </div>
-          <div v-if="flatHasMore" class="show-more-row">
-            <button
-              class="show-more"
-              :disabled="flatLoadingMore"
-              @click.stop="loadMoreSidebarFlatSessions()"
-            >
-              <span class="show-more-label">{{
-                flatLoadingMore ? t('sidebar.loadingMore') : t('sidebar.loadMore')
-              }}</span>
-              <Icon name="chevron-down" size="sm" />
-            </button>
-          </div>
+          <ShowMoreRow
+            v-if="flatHasMore"
+            :expanded="false"
+            :divided="false"
+            :expand-label="t('sidebar.loadMore')"
+            :loading="flatLoadingMore"
+            @toggle="loadMoreSidebarFlatSessions()"
+          />
         </template>
         <template v-else>
           <div v-if="groups.length === 0 && pinnedWorkspaceGroups.length === 0" class="empty">
@@ -1009,18 +1005,14 @@ defineExpose({
         <div v-if="doneSessions.length === 0 && !doneHasMore" class="empty">
           {{ t('sidebar.noDoneSessions') }}
         </div>
-        <div v-if="doneHasMore" class="show-more-row">
-          <button
-            class="show-more"
-            :disabled="doneLoadingMore"
-            @click.stop="void loadMoreDoneSessions()"
-          >
-            <span class="show-more-label">{{
-              doneLoadingMore ? t('sidebar.loadingMore') : t('sidebar.loadMore')
-            }}</span>
-            <Icon name="chevron-down" size="sm" />
-          </button>
-        </div>
+        <ShowMoreRow
+          v-if="doneHasMore"
+          :expanded="false"
+          :divided="false"
+          :expand-label="t('sidebar.loadMore')"
+          :loading="doneLoadingMore"
+          @toggle="void loadMoreDoneSessions()"
+        />
       </template>
 
       <template v-else>
@@ -1309,38 +1301,6 @@ defineExpose({
   transition:
     opacity var(--duration-fast) var(--ease-out),
     visibility 0s linear var(--duration-fast);
-}
-
-.show-more-row {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.show-more {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-1);
-  margin: 0;
-  padding: 6px var(--space-3);
-  min-width: 0;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-muted);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  line-height: var(--leading-tight);
-  cursor: pointer;
-}
-.show-more:hover { background: var(--sb-hover, var(--color-hover)); }
-.show-more:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
-.show-more-label {
-  flex: none;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 </style>

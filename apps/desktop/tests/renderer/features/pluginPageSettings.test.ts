@@ -319,22 +319,29 @@ describe('choosing the plugin to add', () => {
     expect(api.installPlugin).not.toHaveBeenCalled();
   });
 
-  it('frames the form only while a folder is held over it', async () => {
+  it('shows the drop overlay only while files are held over the form', async () => {
     render(AddPluginDialog, { open: true }, { plugins: [clientPinia] });
     await settle();
-    const framed = () => source().closest('form')!.classList.contains('pp-custom-form--drag');
-    const hold = async (type: 'dragover' | 'dragleave') => {
-      source().dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+    const overlay = () => source().closest('form')!.querySelector('.ui-drop-overlay')!;
+    const active = () => overlay().classList.contains('ui-drop-overlay--active');
+    const hold = async (type: 'dragenter' | 'dragover' | 'dragleave', types: string[] = ['Files']) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.assign(event, { dataTransfer: { types } });
+      source().dispatchEvent(event);
       await settle();
     };
-    expect(framed()).toBe(false);
-    await hold('dragover');
-    expect(framed()).toBe(true);
+    expect(active()).toBe(false);
+    expect(overlay().textContent!.trim()).toBe(msg('settings.plugins.dropToInstall'));
+    await hold('dragenter', ['text/plain']);
+    expect(active()).toBe(false);
+    await hold('dragenter');
+    expect(active()).toBe(true);
     await hold('dragleave');
-    expect(framed()).toBe(false);
+    expect(active()).toBe(false);
     await hold('dragover');
+    expect(active()).toBe(true);
     await drop(dropped('notes', '/plugins/notes', true));
-    expect(framed()).toBe(false);
+    expect(active()).toBe(false);
     expect(source().value).toBe('/plugins/notes');
   });
 

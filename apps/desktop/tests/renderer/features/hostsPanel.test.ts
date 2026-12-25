@@ -239,7 +239,7 @@ describe('HostsPanel', () => {
 
     expect(host.querySelector('.etr-reason')?.textContent).toContain('0.40.0');
     expect(host.querySelector('.etr-hint')).not.toBeNull();
-    expect(host.querySelector('.etr-detail')?.textContent).toContain("unknown option '--probe'");
+    expect(host.querySelector('.ui-log-block__content')?.textContent).toContain("unknown option '--probe'");
     expect(host.querySelector('.etr-step')).toBeNull();
   });
 
@@ -979,9 +979,9 @@ describe('HostsPanel connection test steps', () => {
     saveButton().click();
     await vi.waitFor(() => expect(host.querySelector('.etr-failure')).not.toBeNull());
     expect(host.querySelector('.etr-reason')).toBeNull();
-    expect(host.querySelector('.etr-detail')?.textContent).toContain('ssh: Could not connect');
+    expect(host.querySelector('.ui-log-block__content')?.textContent).toContain('ssh: Could not connect');
 
-    host.querySelector<HTMLButtonElement>('.etr-copy')!.click();
+    host.querySelector<HTMLButtonElement>('.ui-log-block__copy')!.click();
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith('ssh: Could not connect'));
   });
 

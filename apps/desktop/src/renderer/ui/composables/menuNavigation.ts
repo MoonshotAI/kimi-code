@@ -72,3 +72,29 @@ export function handleMenuKeydown(event: KeyboardEvent, handlers: MenuKeydownHan
     handlers.moveEdge(event.key);
   }
 }
+
+export function resolveRovingIndex(
+  key: string,
+  index: number,
+  count: number,
+  isDisabled: (index: number) => boolean,
+  axis: 'horizontal' | 'both' = 'both',
+): number | null {
+  if (count === 0) return null;
+  let from = index;
+  let delta: number;
+  if ((axis === 'both' && key === 'ArrowDown') || key === 'ArrowRight') delta = 1;
+  else if ((axis === 'both' && key === 'ArrowUp') || key === 'ArrowLeft') delta = -1;
+  else if (key === 'Home') {
+    from = -1;
+    delta = 1;
+  } else if (key === 'End') {
+    from = 0;
+    delta = -1;
+  } else return null;
+  for (let step = 1; step <= count; step += 1) {
+    const next = (from + delta * step + count * step) % count;
+    if (!isDisabled(next)) return next;
+  }
+  return null;
+}

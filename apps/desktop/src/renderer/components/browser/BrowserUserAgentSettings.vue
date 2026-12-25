@@ -1,20 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue';
 import { useI18n } from 'vue-i18n';
-import {
-  Button,
-  Dialog,
-  FormField,
-  Icon,
-  IconButton,
-  Input,
-  Menu,
-  MenuItem,
-  SegmentedControl,
-  Textarea,
-  menuNavigationIndex,
-} from '../../ui';
-import { copyTextToClipboard } from '../../core/lib';
+import { Button, Dialog, FormField, Icon, IconButton, Input, LogBlock, Menu, MenuItem, menuNavigationIndex, SegmentedControl, Textarea } from '../../ui';
 import { InlineNotice, SettingsRow, SettingsSection } from '../../features/settings/ui';
 import type { BrowserDataSnapshot, BrowserPreferencesPatch } from '../../../shared/browser-data';
 import {
@@ -38,7 +25,6 @@ const mode = ref<'default' | 'custom'>(props.snapshot.preferences.customUserAgen
 const draft = ref(props.snapshot.preferences.customUserAgent ?? props.snapshot.defaultUserAgent);
 const saving = ref(false);
 const failed = ref(false);
-const copied = ref(false);
 const presetDialogOpen = ref(false);
 const presetName = ref('');
 const presetNameTouched = ref(false);
@@ -49,9 +35,6 @@ const presetMenuOpen = ref(false);
 const presetTriggerRef = ref<ComponentPublicInstance | null>(null);
 const presetMenuRef = ref<HTMLElement | null>(null);
 const presetMenuStyle = ref<Record<string, string>>({});
-let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-
-onBeforeUnmount(() => clearTimeout(copiedTimer));
 
 watch(() => props.snapshot.preferences.customUserAgent, (value) => {
   if (value !== null) {
@@ -164,13 +147,6 @@ function applyPreset(value: string): void {
 
 function save(): void {
   if (valid.value && dirty.value) void update(draft.value);
-}
-
-async function copyDefault(): Promise<void> {
-  if (!(await copyTextToClipboard(props.snapshot.defaultUserAgent))) return;
-  copied.value = true;
-  clearTimeout(copiedTimer);
-  copiedTimer = setTimeout(() => { copied.value = false; }, 1500);
 }
 
 function openPresetDialog(): void {
@@ -339,23 +315,13 @@ onBeforeUnmount(() => closePresetMenu());
       </template>
     </SettingsRow>
     <div class="bua-editor">
-      <div v-if="mode === 'default'" class="bua-readonly-block">
-        <p
-          class="bua-readonly"
-          role="textbox"
-          aria-readonly="true"
-          :aria-label="t('browser.settings.userAgentDefaultValue')"
-        >{{ snapshot.defaultUserAgent }}</p>
-        <IconButton
-          size="sm"
-          class="bua-copy"
-          :label="copied ? t('browser.settings.userAgentCopied') : t('browser.settings.userAgentCopy')"
-          :tooltip="copied ? t('browser.settings.userAgentCopied') : t('browser.settings.userAgentCopy')"
-          @click="copyDefault"
-        >
-          <Icon :name="copied ? 'check' : 'copy'" size="md" />
-        </IconButton>
-      </div>
+      <LogBlock
+        v-if="mode === 'default'"
+        :text="snapshot.defaultUserAgent"
+        :copy-label="t('browser.settings.userAgentCopy')"
+        :copied-label="t('browser.settings.userAgentCopied')"
+        :aria-label="t('browser.settings.userAgentDefaultValue')"
+      />
       <template v-else>
         <div class="bua-field">
           <Textarea
@@ -493,7 +459,6 @@ onBeforeUnmount(() => closePresetMenu());
   font-size: var(--text-xs);
   word-break: break-all;
 }
-.bua-readonly,
 .bua-preset-preview {
   margin: 0;
   max-height: calc(9em + 2 * var(--space-2));
@@ -507,27 +472,6 @@ onBeforeUnmount(() => closePresetMenu());
   line-height: 1.5;
   word-break: break-all;
   user-select: text;
-}
-.bua-readonly-block {
-  position: relative;
-}
-.bua-readonly {
-  padding-inline-end: calc(var(--icon-button-sm) + var(--space-3));
-  border: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
-  background: transparent;
-  line-height: 18px;
-  cursor: default;
-}
-.bua-copy {
-  position: absolute;
-  top: var(--space-1);
-  right: var(--space-1);
-  opacity: 0;
-  transition: opacity var(--duration-fast) var(--ease-out);
-}
-.bua-readonly-block:hover .bua-copy,
-.bua-readonly-block:focus-within .bua-copy {
-  opacity: 1;
 }
 .bua-error {
   margin: 0;

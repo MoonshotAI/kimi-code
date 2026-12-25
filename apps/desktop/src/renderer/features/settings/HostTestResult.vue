@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppHostConnectFailure } from '../../core/api';
 import { copyTextToClipboard } from '../../core/lib';
-import { Icon, IconButton, Link, Spinner, Tooltip } from '../../ui';
+import { Link, LogBlock, Spinner, Tooltip } from '../../ui';
 import { InlineNotice } from './ui';
 
 const UPDATE_COMMAND = 'kimi upgrade';
@@ -19,9 +19,7 @@ const props = defineProps<{
 }>();
 
 const { t } = useI18n();
-const copied = ref(false);
 const commandCopied = ref(false);
-let copiedTimer = 0;
 let commandCopiedTimer = 0;
 
 const command = computed(() => props.failure === 'executor_not_found'
@@ -41,15 +39,6 @@ watch(
   },
 );
 
-async function copyDetail(): Promise<void> {
-  if (!await copyTextToClipboard(props.detail ?? '')) return;
-  copied.value = true;
-  window.clearTimeout(copiedTimer);
-  copiedTimer = window.setTimeout(() => {
-    copied.value = false;
-  }, 1200);
-}
-
 async function copyCommand(): Promise<void> {
   if (!await copyTextToClipboard(command.value)) return;
   commandCopied.value = true;
@@ -60,7 +49,6 @@ async function copyCommand(): Promise<void> {
 }
 
 onUnmounted(() => {
-  window.clearTimeout(copiedTimer);
   window.clearTimeout(commandCopiedTimer);
 });
 </script>
@@ -82,18 +70,7 @@ onUnmounted(() => {
           @click.stop="copyCommand"
         >{{ t(commandCopied ? 'settings.copied' : commandLabel) }}</Link></Tooltip>
       </p>
-      <div v-if="detail" class="etr-detail-block">
-        <pre class="etr-detail">{{ detail }}</pre>
-        <IconButton
-          size="sm"
-          class="etr-copy"
-          :label="t('common.copy')"
-          :tooltip="t('common.copy')"
-          @click="copyDetail"
-        >
-          <Icon :name="copied ? 'check' : 'copy'" size="md" />
-        </IconButton>
-      </div>
+      <LogBlock v-if="detail" :text="detail" />
     </div>
   </div>
 </template>
@@ -111,9 +88,4 @@ onUnmounted(() => {
 .etr-action:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
 .etr-command { display: inline; vertical-align: baseline; white-space: nowrap; }
 .etr-hint + .etr-command { margin-inline-start: var(--space-1-5); }
-.etr-detail-block { position: relative; display: flex; box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; max-height: 120px; align-items: flex-start; padding: var(--space-2) 34px var(--space-2) var(--space-3); overflow: auto; overscroll-behavior: contain; border: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent); border-radius: var(--radius-md); color: var(--color-text-muted); }
-.etr-detail { flex: 1 1 0; width: 0; min-width: 0; margin: 0; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-.etr-copy { position: absolute; top: var(--space-1); right: var(--space-1); color: var(--color-text-muted); opacity: 0; transition: opacity var(--duration-fast) var(--ease-out); }
-.etr-detail-block:hover .etr-copy,
-.etr-detail-block:focus-within .etr-copy { opacity: 1; }
 </style>

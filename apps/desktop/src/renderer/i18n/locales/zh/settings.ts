@@ -155,6 +155,7 @@ export default {
     capabilityUnavailable: '能力状态暂不可用，请重试后再安装',
     cloudOnly: '暂不支持云端安装',
     customInstall: '安装自定义插件',
+    dropToInstall: '松开鼠标安装插件',
     customInstallPlaceholder: "https://…、git{'@'}… 或 /本地/目录",
     customInstallHint: '支持 Git / GitHub / GitLab 仓库或子目录地址、HTTPS zip 链接或本地目录路径',
     missingManifest: '无法从 {source} 安装插件：缺少插件声明文件。请在插件根目录添加 kimi.plugin.json，或添加 .kimi-plugin/plugin.json 后重试',

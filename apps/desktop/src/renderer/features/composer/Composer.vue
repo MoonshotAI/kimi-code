@@ -50,14 +50,7 @@ import {
   planFolderAttachment,
 } from '../../client/lib';
 import { composerSessionScope } from '../../core/lib';
-import {
-  Icon,
-  IconButton,
-  Input,
-  Spinner,
-  Tooltip,
-  trackMenuSurface,
-} from '../../ui';
+import { DropOverlay, Icon, IconButton, Input, Spinner, Tooltip, trackMenuSurface } from '../../ui';
 import { MobilePredictionHostKey, resolveComposerBinding } from '../../client/contracts';
 import BottomSheet from '../dialogs/BottomSheet.vue';
 import MediaLightbox from '../chat/MediaLightbox.vue';
@@ -1656,16 +1649,7 @@ function openHostSetup(): void {
   <div v-if="$slots.footer" class="composer-footer">
     <slot name="footer" />
   </div>
-  <!-- Full-window drop target affordance: shown while files are dragged anywhere
-       over the app (document-level listeners in useAttachmentUpload). Pure CSS
-       show/hide — a Vue <Transition> can strand an invisible node when the drag
-       ends before the enter transition starts. -->
-  <div class="drop-overlay" :class="{ show: isDragOver }" aria-hidden="true">
-    <div class="drop-card">
-      <Icon name="file-plus" size="lg" />
-      <span>{{ t('composer.dropToAttach') }}</span>
-    </div>
-  </div>
+  <DropOverlay :active="isDragOver" icon="file-plus" :label="t('composer.dropToAttach')" fixed />
 
   <!-- Mobile menu sheets: the slash / mention / add popups as grab-handle
        bottom sheets (the inline popups' viewport clamp is unreliable under
@@ -1765,29 +1749,6 @@ function openHostSetup(): void {
 
 .composer.drag-over {
   background: var(--color-accent-soft);
-}
-
-.drop-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-modal);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: color-mix(in srgb, var(--color-bg) 72%, transparent);
-  pointer-events: none;
-  opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity var(--duration-base) ease,
-    visibility var(--duration-base);
-}
-.drop-overlay.show {
-  opacity: 1;
-  visibility: visible;
-}
-.drop-card {
-  padding: var(--space-4) var(--space-6);
 }
 
 .m-pred-chip {
@@ -2285,5 +2246,3 @@ function openHostSetup(): void {
   }
 }
 </style>
-
-<style scoped src="../lib/drop-card.css"></style>

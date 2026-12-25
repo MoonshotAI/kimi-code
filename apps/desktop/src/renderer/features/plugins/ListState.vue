@@ -1,8 +1,6 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton, Spinner } from '../../ui';
-import { copyTextToClipboard } from '../../core/lib';
+import { Button, Icon, LogBlock, Spinner } from '../../ui';
 import { toast } from '../../client/client';
 
 withDefaults(defineProps<{
@@ -23,21 +21,8 @@ withDefaults(defineProps<{
 
 const emit = defineEmits<{ retry: [] }>();
 const { t } = useI18n();
-const copied = ref(false);
-let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
-onBeforeUnmount(() => {
-  if (copiedTimer !== undefined) clearTimeout(copiedTimer);
-});
-
-async function copyError(error: string): Promise<void> {
-  const ok = await copyTextToClipboard(error);
-  if (!ok) return;
-  copied.value = true;
-  if (copiedTimer !== undefined) clearTimeout(copiedTimer);
-  copiedTimer = setTimeout(() => {
-    copied.value = false;
-  }, 1_500);
+function notifyCopied(): void {
   toast({
     layout: 'bar',
     mode: 'replace',
@@ -55,18 +40,14 @@ async function copyError(error: string): Promise<void> {
   </div>
   <div v-else-if="error && !loaded" class="ext-load-error" role="alert">
     <Icon name="alert-triangle" size="lg" class="ext-load-error__icon" />
-    <div v-if="errorMode === 'raw'" class="ext-load-error__raw-box">
-      <pre class="ext-load-error__raw-text">{{ error }}</pre>
-      <IconButton
-        size="sm"
-        class="ext-load-error__copy"
-        :label="t('plugins.copyErrorDetails')"
-        :tooltip="t('plugins.copyErrorDetails')"
-        @click="copyError(error)"
-      >
-        <Icon :name="copied ? 'check' : 'copy'" size="sm" />
-      </IconButton>
-    </div>
+    <LogBlock
+      v-if="errorMode === 'raw'"
+      class="ext-load-error__raw"
+      :text="error"
+      :copy-label="t('plugins.copyErrorDetails')"
+      :copied-label="t('plugins.copiedError')"
+      @copy="notifyCopied"
+    />
     <template v-else>
       <p class="ext-load-error__title">{{ errorTitle ?? t('plugins.loadFailedTitle') }}</p>
       <p v-if="errorHint" class="ext-load-error__hint">{{ errorHint }}</p>
@@ -120,59 +101,10 @@ async function copyError(error: string): Promise<void> {
   line-height: 18px;
 }
 
-.ext-load-error__raw-box {
-  position: relative;
+.ext-load-error__raw {
   width: fit-content;
   max-width: min(480px, 100%);
-  border: var(--p-hairline) solid transparent;
-  border-radius: var(--radius-md);
-  box-sizing: border-box;
-  transition: border-color var(--duration-base) var(--ease-out);
-}
-
-.ext-load-error__raw-box:hover,
-.ext-load-error__raw-box:focus-within {
-  border-color: var(--color-line);
-}
-
-.ext-load-error__raw-text {
-  max-height: 132px;
-  margin: 0;
-  padding: 12px 40px;
-  overflow-y: auto;
-  color: var(--color-text-faint);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  line-height: 18px;
   text-align: left;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.ext-load-error__copy {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--duration-base) var(--ease-out);
-}
-
-.ext-load-error__raw-box:hover .ext-load-error__copy,
-.ext-load-error__raw-box:focus-within .ext-load-error__copy {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-@media (hover: none) {
-  .ext-load-error__raw-box {
-    border-color: var(--color-line);
-  }
-
-  .ext-load-error__copy {
-    opacity: 1;
-    pointer-events: auto;
-  }
 }
 
 .ext-load-error__actions {

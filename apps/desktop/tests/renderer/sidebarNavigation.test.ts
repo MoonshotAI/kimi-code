@@ -777,7 +777,7 @@ describe('dropping folders on the sidebar', () => {
   };
 
   function highlighted(): boolean {
-    return document.querySelector('.folder-drop-overlay')!.classList.contains('show');
+    return document.querySelector('.ui-drop-overlay')!.classList.contains('ui-drop-overlay--active');
   }
 
   it('is offered only while a folder is held over the sidebar and never reaches the prompt', async () => {
@@ -801,7 +801,7 @@ describe('dropping folders on the sidebar', () => {
     const folders = new DragPayload([item('docs', true)]);
     await drag('dragenter', outer, folders);
     expect(highlighted()).toBe(true);
-    expect(document.querySelector('.folder-drop-overlay')!.textContent!.trim()).toBe(msg('sidebar.dropToAddWorkspace'));
+    expect(document.querySelector('.ui-drop-overlay')!.textContent!.trim()).toBe(msg('sidebar.dropToAddWorkspace'));
     await drag('dragenter', inner, folders);
     await drag('dragleave', outer, folders);
     expect(highlighted()).toBe(true);

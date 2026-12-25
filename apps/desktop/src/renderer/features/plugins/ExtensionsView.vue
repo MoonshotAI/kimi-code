@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton, Spinner, Tooltip } from '../../ui';
+import { Button, Icon, IconButton, PageTabs, Spinner, Tooltip } from '../../ui';
 import type { AppSkillEntry } from '../../core/api';
 import { doesPluginHavePendingApproval, isMacosDesktop } from '../../core/lib';
 import {
@@ -27,6 +27,7 @@ import {
   usePluginDetails,
   isCustomMarketplaceTab,
   type CustomMarketplaceTabKey,
+  type PluginSourceView,
   usePluginRowStates,
   showSuccessToast,
   shouldOpenMcpAfterInstall,
@@ -170,6 +171,16 @@ const { selectedRow, openDetails, closeDetails, clearDetails } = usePluginDetail
     closeMcpDialog();
   },
 });
+
+const pageTabItems = computed(() => [
+  { value: 'marketplace', label: t('plugins.marketplace') },
+  ...customMarketplaceGroups.value.map((group) => ({ value: group.key, label: group.title })),
+  { value: 'installed', label: t('plugins.installed') },
+]);
+
+function onSelectTopTab(value: string): void {
+  selectTopTab(value as PluginSourceView);
+}
 
 const activeCustomMarketplaceGroup = computed(() =>
   isCustomMarketplaceTab(topTab.value)
@@ -663,40 +674,12 @@ function onPluginInstalledInView(row: PluginViewModel): void {
       <div class="ext-fixed">
         <div class="ext-container ext-container--fixed">
           <div class="ext-header">
-            <div class="ext-page-tabs" role="tablist" :aria-label="t('plugins.title')">
-              <button
-                type="button"
-                role="tab"
-                class="ext-page-tab"
-                :class="{ 'is-active': topTab === 'marketplace' }"
-                :aria-selected="topTab === 'marketplace'"
-                @click="selectTopTab('marketplace')"
-              >
-                {{ t('plugins.marketplace') }}
-              </button>
-              <button
-                v-for="group in customMarketplaceGroups"
-                :key="group.key"
-                type="button"
-                role="tab"
-                class="ext-page-tab"
-                :class="{ 'is-active': topTab === group.key }"
-                :aria-selected="topTab === group.key"
-                @click="selectTopTab(group.key as CustomMarketplaceTabKey)"
-              >
-                {{ group.title }}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                class="ext-page-tab"
-                :class="{ 'is-active': topTab === 'installed' }"
-                :aria-selected="topTab === 'installed'"
-                @click="selectTopTab('installed')"
-              >
-                {{ t('plugins.installed') }}
-              </button>
-            </div>
+            <PageTabs
+              :model-value="topTab"
+              :items="pageTabItems"
+              :aria-label="t('plugins.title')"
+              @update:model-value="onSelectTopTab"
+            />
             <Tooltip :text="t('plugins.refresh')">
               <IconButton
                 class="ext-header__refresh"
@@ -1171,48 +1154,13 @@ function onPluginInstalledInView(row: PluginViewModel): void {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  height: 26px;
+  height: 32px;
   margin-bottom: 8px;
 }
 
 .ext-header .ext-header__refresh :deep(svg) {
   width: 18px;
   height: 18px;
-}
-
-.ext-page-tabs {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.ext-page-tabs::-webkit-scrollbar {
-  display: none;
-}
-
-.ext-page-tab {
-  flex: none;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--color-text-faint);
-  font-family: var(--font-ui);
-  font-size: var(--text-lg);
-  font-weight: var(--weight-medium);
-  line-height: 24px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.ext-page-tab.is-active {
-  color: var(--color-text);
-}
-
-.ext-page-tab:hover:not(.is-active) {
-  color: var(--color-text-muted);
 }
 
 .ext-toolbar {
@@ -1264,7 +1212,7 @@ function onPluginInstalledInView(row: PluginViewModel): void {
   font-weight: var(--weight-medium);
 }
 
-.ext-page :deep(:is(button, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="switch"]):focus-visible) {
+.ext-page :deep(:is(button, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="switch"]):not(:where(.ui-page-tabs__tab)):focus-visible) {
   outline: none;
   box-shadow: none;
 }

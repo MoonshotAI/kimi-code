@@ -16,8 +16,11 @@ export { default as Icon } from './components/ui/Icon.vue';
 export { default as IconButton } from './components/ui/IconButton.vue';
 export { default as Input } from './components/ui/Input.vue';
 export { default as NumberInput } from './components/ui/NumberInput.vue';
+export { default as DropOverlay } from './components/ui/DropOverlay.vue';
+export { default as PageTabs } from './components/ui/PageTabs.vue';
 export { default as Kbd } from './components/ui/Kbd.vue';
 export { default as Link } from './components/ui/Link.vue';
+export { default as LogBlock } from './components/ui/LogBlock.vue';
 export { default as Menu } from './components/ui/Menu.vue';
 export { default as MenuItem } from './components/ui/MenuItem.vue';
 export { default as MenuSearch } from './components/ui/MenuSearch.vue';
@@ -28,6 +31,7 @@ export { default as ScrollArea } from './components/ui/ScrollArea.vue';
 export { default as SearchField } from './components/ui/SearchField.vue';
 export { default as SegmentedControl } from './components/ui/SegmentedControl.vue';
 export { default as Select, SelectCheckPlacementKey } from './components/ui/Select.vue';
+export { default as ShowMoreRow } from './components/ui/ShowMoreRow.vue';
 export { default as Skeleton } from './components/ui/Skeleton.vue';
 export { default as ProgressBar } from './components/ui/ProgressBar.vue';
 export { default as Spinner } from './components/ui/Spinner.vue';
@@ -43,6 +47,7 @@ export { default as TooltipBubble } from './components/ui/TooltipBubble.vue';
 export { openDialogCount, openSheetCount, pushDialog, removeDialog } from './composables/dialogStack';
 export { handleMenuKeydown, type MenuKeydownHandlers } from './composables/menuNavigation';
 export { useMenuDismiss } from './composables/useMenuDismiss';
+export { useFileDrop, hasDraggedFiles } from './composables/useFileDrop';
 export {
   openMenuCount,
   anyMenuOpen,

@@ -365,21 +365,31 @@ describe('Worktrees settings page', () => {
     expect(textOf(row('demo'))).toContain(msg(key));
   });
 
-  it('expands and collapses the raw output of a failed deletion', async () => {
-    mount({ removals: [failedRemoval('demo', 'in_use', 'Directory not empty')] });
-    const show = rowButton('demo', msg('worktreeManage.viewOutput'))!;
-    expect(show.getAttribute('aria-expanded')).toBe('false');
-    expect(within(row('demo')).queryByText('Directory not empty')).toBeNull();
+  it('expands and collapses the raw output of a failed deletion and copies it', async () => {
+    const writeClipboardText = vi.fn(async () => true);
+    (window as { kimiDesktop?: unknown }).kimiDesktop = { writeClipboardText };
+    try {
+      mount({ removals: [failedRemoval('demo', 'in_use', 'Directory not empty')] });
+      const show = rowButton('demo', msg('worktreeManage.viewOutput'))!;
+      expect(show.getAttribute('aria-expanded')).toBe('false');
+      expect(within(row('demo')).queryByText('Directory not empty')).toBeNull();
 
-    show.click();
-    await nextTick();
-    const hide = rowButton('demo', msg('worktreeManage.hideOutput'))!;
-    expect(hide.getAttribute('aria-expanded')).toBe('true');
-    expect(within(row('demo')).getByText('Directory not empty')).toBeTruthy();
+      show.click();
+      await nextTick();
+      const hide = rowButton('demo', msg('worktreeManage.hideOutput'))!;
+      expect(hide.getAttribute('aria-expanded')).toBe('true');
+      expect(within(row('demo')).getByText('Directory not empty')).toBeTruthy();
 
-    hide.click();
-    await nextTick();
-    expect(within(row('demo')).queryByText('Directory not empty')).toBeNull();
+      row('demo').querySelector<HTMLButtonElement>('.manage-row__output .ui-log-block__copy')!.click();
+      await settle();
+      expect(writeClipboardText).toHaveBeenCalledExactlyOnceWith('Directory not empty');
+
+      hide.click();
+      await nextTick();
+      expect(within(row('demo')).queryByText('Directory not empty')).toBeNull();
+    } finally {
+      delete (window as { kimiDesktop?: unknown }).kimiDesktop;
+    }
   });
 
   it('labels a deleted session in neutral wording so the failure stays the only alert', () => {

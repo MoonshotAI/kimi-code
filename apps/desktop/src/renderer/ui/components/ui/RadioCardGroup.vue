@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue';
+import { resolveRovingIndex } from '../../composables/menuNavigation';
 import Icon from './Icon.vue';
 
 type RadioCardOption = {
@@ -47,26 +48,13 @@ function onCardClick(event: MouseEvent, option: RadioCardOption): void {
   select(option);
 }
 
-function stepIndex(from: number, delta: number): number | undefined {
-  const count = props.options.length;
-  for (let step = 1; step <= count; step += 1) {
-    const next = (from + delta * step + count * step) % count;
-    const option = props.options[next];
-    if (option !== undefined && !isOptionDisabled(option)) return next;
-  }
-  return undefined;
-}
-
 function onKeydown(event: KeyboardEvent, index: number): void {
-  if (props.options.length === 0) return;
-  let next: number | undefined;
-  if (event.key === 'ArrowDown' || event.key === 'ArrowRight') next = stepIndex(index, 1);
-  else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') next = stepIndex(index, -1);
-  else if (event.key === 'Home') next = stepIndex(-1, 1);
-  else if (event.key === 'End') next = stepIndex(0, -1);
-  else return;
+  const next = resolveRovingIndex(event.key, index, props.options.length, (i) => {
+    const option = props.options[i];
+    return option === undefined || isOptionDisabled(option);
+  });
+  if (next === null) return;
   event.preventDefault();
-  if (next === undefined) return;
   const option = props.options[next];
   if (option === undefined) return;
   select(option);

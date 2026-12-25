@@ -1,0 +1,18 @@
+.ui-quiet-row {
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ui-quiet-row:hover:not(:disabled) {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.ui-quiet-row:focus-visible {
+  outline: none;
+  box-shadow: var(--p-focus-ring);
+}

@@ -162,7 +162,9 @@ describe('longer lists', () => {
     expect(listSessions.mock.calls).toEqual([
       [{ workspaceId: web.id, pageSize: 5, beforeId: listed[4]!.id, hasPrompt: true }],
     ]);
-    expect((screen.getByRole('button', { name: 'Loading…' }) as HTMLButtonElement).disabled).toBe(true);
+    const loadingMore = screen.getByRole('button', { name: 'Show more' }) as HTMLButtonElement;
+    expect(loadingMore.disabled).toBe(true);
+    expect(loadingMore.getAttribute('aria-busy')).toBe('true');
     answers[0]!();
     await eventually(() => expect(order(names)).toEqual(names));
     expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
@@ -285,7 +287,9 @@ describe('longer lists', () => {
     await openSidebar({ workspaces: [web], sessions: [first], tabs: true, api: { listSessions } });
     await choose(await viewMenu(), 'Flat list');
     await eventually(() => expect(answers).toHaveLength(1));
-    expect((screen.getByRole('button', { name: 'Loading…' }) as HTMLButtonElement).disabled).toBe(true);
+    const loadingFlat = screen.getByRole('button', { name: 'Load more' }) as HTMLButtonElement;
+    expect(loadingFlat.disabled).toBe(true);
+    expect(loadingFlat.getAttribute('aria-busy')).toBe('true');
     answers.shift()!();
     await eventually(() => expect(order(['First page', 'Second page'])).toEqual(['First page', 'Second page']));
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
@@ -299,7 +303,9 @@ describe('longer lists', () => {
     expect(listSessions.mock.calls.map(([input]) => input)).toEqual([
       { pageSize: 50, pageToken: 'next', include: 'git', archived: true },
     ]);
-    expect((screen.getByRole('button', { name: 'Loading…' }) as HTMLButtonElement).disabled).toBe(true);
+    const loadingDone = screen.getByRole('button', { name: 'Load more' }) as HTMLButtonElement;
+    expect(loadingDone.disabled).toBe(true);
+    expect(loadingDone.getAttribute('aria-busy')).toBe('true');
     answers.shift()!();
     await eventually(() => expect(order(['Finished one', 'Finished two'])).toEqual(['Finished one', 'Finished two']));
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();

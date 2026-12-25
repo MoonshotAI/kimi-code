@@ -9,11 +9,13 @@ defineExpose({ el });
 </script>
 
 <template>
-  <button ref="el" type="button" class="back-link">
+  <button ref="el" type="button" class="back-link ui-quiet-row">
     <Icon name="chevron-left" class="back-link__icon" />
     <span class="back-link__label"><slot>{{ label }}</slot></span>
   </button>
 </template>
+
+<style scoped src="../../../ui/components/ui/quiet-row.css"></style>
 
 <style scoped>
 .back-link {
@@ -22,24 +24,8 @@ defineExpose({ el });
   gap: var(--space-05);
   height: 26px;
   padding: 0 var(--space-2) 0 var(--space-1);
-  border: none;
   border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--color-text-muted);
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  line-height: 20px;
-  white-space: nowrap;
-  cursor: pointer;
   transition: var(--motion-hover);
-}
-.back-link:hover {
-  background: var(--color-hover);
-  color: var(--color-text);
-}
-.back-link:focus-visible {
-  outline: none;
-  box-shadow: var(--p-focus-ring);
 }
 .back-link__icon {
   width: 18px;

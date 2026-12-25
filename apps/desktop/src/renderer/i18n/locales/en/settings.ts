@@ -155,6 +155,7 @@ export default {
     capabilityUnavailable: 'Capability status is unavailable. Retry before installing',
     cloudOnly: 'Cloud installation isn’t supported yet',
     customInstall: 'Install custom plugin',
+    dropToInstall: 'Drop to install plugin',
     customInstallPlaceholder: "https://…, git{'@'}…, or /path/to/plugin",
     customInstallHint: 'Accepts a Git / GitHub / GitLab repo or subdirectory URL, an HTTPS zip URL, or a local directory path',
     missingManifest: 'Cannot install plugin from {source}: No manifest at kimi.plugin.json or .kimi-plugin/plugin.json',

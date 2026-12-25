@@ -196,8 +196,6 @@ function onSelect(): void {
 }
 .manage-row__output {
   margin-top: var(--space-2);
-  max-height: 120px;
-  background: var(--color-fill-2);
 }
 .manage-row__trail {
   position: relative;
