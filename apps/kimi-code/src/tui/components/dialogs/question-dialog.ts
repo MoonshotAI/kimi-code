@@ -626,13 +626,15 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
       2,
       multiLine(UNANSWERED_WARNING, { color: themeColor('warning') }),
     );
+    const title = indented(1, singleLine(REVIEW_TITLE, { color: themeColor('text'), bold: true }));
+    title.style.userSelect = 'none';
     const { questions } = this.request.data;
     const answers = questions.map(() => buildAnswerRow());
     const actions = SUBMIT_ACTIONS.map((_label, index) => this.buildSubmitActionDom(index));
     return {
       kind: 'submit',
       children: [
-        indented(1, singleLine(REVIEW_TITLE, { color: themeColor('text'), bold: true })),
+        title,
         warningRow,
         blankRow(),
         ...answers.flatMap(({ row }, index) => [
@@ -675,8 +677,9 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
 
   private syncSubmitView(view: SubmitViewDom): void {
     view.warningRow.hidden = !this.hasUnansweredQuestions();
-    view.answers.forEach(({ prefix, text }, index) => {
+    view.answers.forEach(({ row, prefix, text }, index) => {
       const answered = this.isAnswered(index);
+      row.style.userSelect = answered ? undefined : 'none';
       prefix.style.color = themeColor(answered ? 'primary' : 'textDim');
       showText(text, answered ? (this.answers[index] ?? '') : NOT_ANSWERED_LABEL);
       text.style.color = themeColor(answered ? 'text' : 'textDim');

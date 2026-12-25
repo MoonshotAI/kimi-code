@@ -326,13 +326,18 @@ describe('TrustPromptComponent on the new host', () => {
     expect(asksAt[1]).toEqual(asksAt[0]);
   });
 
-  it('copies the project and its sources without the choices, the pointer or the indentation', async () => {
+  it('copies the project and its sources without the title, the choices, the pointer or the indentation, and selects nothing from a drag that starts on the title', async () => {
     const screen = await showOnDomHost(prompt(MIXED, vi.fn()), { width: 80 });
     try {
-      expect(await copyRows(screen, copies, 'Trust this project?', 'Exit')).toBe(
+      const rows = screen.vt.getViewport();
+      const title = rows.findIndex((row) => row.includes('Trust this project?'));
+      const below = rows.findIndex((row) => row.includes('Exit')) + 1;
+      expect(await drag(screen, copies, { x: rows[title]!.indexOf('Trust'), y: title }, { x: 0, y: below })).toEqual({
+        copied: undefined,
+        highlighted: [],
+      });
+      expect((await drag(screen, copies, { x: 0, y: title - 1 }, { x: 0, y: below })).copied).toBe(
         [
-          'Trust this project?',
-          '',
           '/tmp/example-project',
           '',
           'Start 2 MCP servers automatically',
@@ -382,10 +387,8 @@ describe('TrustPromptComponent on the new host', () => {
       const viewport = screen.vt.getViewport();
       const warning = viewport.findIndex((row) => row.includes('Could not read   /tmp/example'));
       expect(viewport[warning + 1]).toContain('project/.kimi-code/broken.toml');
-      expect(await copyRows(screen, copies, 'Trust this project?', 'Exit')).toBe(
+      expect(await copyRows(screen, copies, spacedRoot, 'Exit')).toBe(
         [
-          'Trust this project?',
-          '',
           spacedRoot,
           '',
           spacedWarning,

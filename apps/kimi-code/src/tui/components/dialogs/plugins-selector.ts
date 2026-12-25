@@ -46,6 +46,7 @@ import {
   keepScrollbarOffText,
   listView,
   multiLine,
+  ONE_ROW,
   PointerPressTracker,
   revealRow,
   RULED_FRAME_STYLE,
@@ -56,7 +57,7 @@ import {
   textRows,
   wrappedText,
 } from './dialog-elements';
-import { hintRows, inlineHint, KeyHints, lineWithHints } from './key-hints';
+import { HintRow, hintRows, inlineHint, KeyHints, lineWithHints } from './key-hints';
 import {
   bindHoverBackground,
   bindPanelKeys,
@@ -542,7 +543,7 @@ interface PluginsListView {
   readonly partnerBox: Box;
   readonly noticeBox: Box;
   readonly rowsBox: Box;
-  readonly summaryText: TextBlock;
+  readonly summary: HintRow;
   readonly sourceBox: Box;
   readonly sourceText: TextBlock;
 }
@@ -576,12 +577,12 @@ function buildListView(): PluginsListView {
   );
   const noticeBox = new Box();
   const rowsBox = new Box();
-  const summaryText = singleLine('', { color: themeColor('textMuted') });
+  const summary = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
   const sourceText = singleLine('', { color: themeColor('textMuted') });
   const sourceBox = indented(1, sourceText);
   const listView = new Box();
-  listView.append(partnerBox, noticeBox, rowsBox, blankRow(), indented(1, summaryText), sourceBox);
-  return { listView, partnerBox, noticeBox, rowsBox, summaryText, sourceBox, sourceText };
+  listView.append(partnerBox, noticeBox, rowsBox, blankRow(), summary.element, sourceBox);
+  return { listView, partnerBox, noticeBox, rowsBox, summary, sourceBox, sourceText };
 }
 
 export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> {
@@ -1081,7 +1082,7 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
     dom.sourceBox.hidden = true;
     const position =
       view.start > 0 || view.end < installed.length ? `${String(this.selectedIndex + 1)} / ` : '';
-    showText(dom.summaryText, `${position}${String(installed.length)} installed`);
+    dom.summary.text = `${position}${String(installed.length)} installed`;
 
     const slice = installed.slice(view.start, view.end);
     this.rebuildRowsIfChanged(
@@ -1113,7 +1114,7 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
       dom.listKey = `market-empty:${market.status}`;
       dom.rowBindings = [];
       dom.rowsBox.replaceChildren();
-      showText(dom.summaryText, '');
+      dom.summary.text = '';
       return noticeRows + 1;
     }
 
@@ -1131,7 +1132,7 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
     const installedCount = entries.filter((entry) => this.isMarketplaceEntryInstalled(entry)).length;
     const position =
       entries.length > 0 ? `${String(this.selectedIndex + 1)} / ${String(entries.length)} · ` : '';
-    showText(dom.summaryText, `${position}${String(installedCount)} installed`);
+    dom.summary.text = `${position}${String(installedCount)} installed`;
     if (market.status === 'loaded') showText(dom.sourceText, `Source: ${market.source}`);
 
     const slice = entries.slice(view.start, view.end);

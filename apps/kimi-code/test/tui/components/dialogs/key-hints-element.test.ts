@@ -376,7 +376,9 @@ const HINT_TEXTS: readonly HintedText[] = [
     hint: 'Press Ctrl+X to remove the git record.',
   },
   { panel: 'the trust prompt in a short terminal', make: trustPrompt, height: 8, from: 'Enlarge terminal', hint: 'Esc exit.' },
-  { panel: 'the trust prompt with more sources than fit', make: trustPrompt, from: 'Trust this project?', hint: '←→ page' },
+  { panel: 'the trust prompt with more sources than fit', make: trustPrompt, from: '/tmp/example', hint: '←→ page' },
+  { panel: '/plugins', make: pluginsPanel, from: 'Alpha Plugin', hint: '2 installed' },
+  { panel: '/plugins past the rows shown', make: pluginsPanel, height: 16, from: 'Alpha Plugin', hint: '1 / 2 installed' },
 ];
 
 const NOTHING = { copied: undefined, highlighted: [] };
