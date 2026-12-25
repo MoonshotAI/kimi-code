@@ -8,7 +8,9 @@ import { eventually, KEY, openCommandTerminal, type CommandTerminal } from './co
 const release = vi.hoisted(() => ({ catalog: undefined as string | undefined }));
 
 vi.mock('#/built-in-catalog', () => ({
-  builtInCatalogJson: () => release.catalog,
+  get BUILT_IN_CATALOG_JSON() {
+    return release.catalog;
+  },
 }));
 
 useKimiServices();
