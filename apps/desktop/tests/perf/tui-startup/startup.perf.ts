@@ -47,8 +47,23 @@ interface Condition {
 const nativeCommand: Command = { file: native, args: [] };
 const npmCommand: Command = { file: process.execPath, args: [npmEntry] };
 
+const TEST_SWITCHES = { PERF_TEST_SWITCHES: '1' };
+let trustAnswers = 0;
+
 function launchEnv(home: TestHome, set: Readonly<Record<string, string>> = {}): Record<string, string> {
+  const userDefaults = set['PERF_TEST_SWITCHES'] === '1' ? {} : {
+    KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START: undefined,
+    KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS: undefined,
+    KIMI_DISABLE_TELEMETRY: undefined,
+    KIMI_CODE_NO_AUTO_UPDATE: undefined,
+    KIMI_CODE_TRUST_WORKSPACE: undefined,
+    GIT_CONFIG_NOSYSTEM: undefined,
+    GIT_CONFIG_GLOBAL: undefined,
+    CI: undefined,
+    GITHUB_ACTIONS: undefined,
+  };
   const env = kimiCliEnv(home, {
+    ...userDefaults,
     TERM: 'xterm-256color',
     TERM_PROGRAM: undefined,
     TMUX: undefined,
@@ -89,6 +104,7 @@ async function launch(command: Command, home: TestHome, set?: Readonly<Record<st
     const at = performance.now();
     firstByte ??= at;
     screen.write(text);
+    answerLikeATerminal(child, text);
     void screen.flush().then(() => {
       if (watchers.size === 0) return;
       const lines = screen.getViewport();
@@ -118,6 +134,30 @@ async function launch(command: Command, home: TestHome, set?: Readonly<Record<st
   }
 }
 
+function answerLikeATerminal(child: { write(text: string): void }, text: string): void {
+  if (text.includes('\x1b]11;?')) child.write('\x1b]11;rgb:1e1e/1e1e/1e1e\x07');
+}
+
+async function trustWorkspace(command: Command, home: TestHome): Promise<void> {
+  const app = open(command, home, TEST_SERVICE);
+  try {
+    const asked = await Promise.race([
+      app.visible('Trust and continue').then(() => true),
+      app.visible(FAKE_PROVIDER_DEFAULTS.modelName).then(() => false),
+    ]);
+    if (asked) {
+      trustAnswers += 1;
+      app.child.write('\x1b[A');
+      app.child.write('\r');
+      await app.visible(FAKE_PROVIDER_DEFAULTS.modelName);
+    }
+  } finally {
+    await app.kill();
+  }
+}
+
+const TEST_SERVICE: Record<string, string> = {};
+
 function open(command: Command, home: TestHome, set?: Readonly<Record<string, string>>) {
   const screen = new VirtualTerminal(120, 40);
   const started = performance.now();
@@ -129,6 +169,7 @@ function open(command: Command, home: TestHome, set?: Readonly<Record<string, st
   child.onData((text) => {
     const at = performance.now();
     screen.write(text);
+    answerLikeATerminal(child, text);
     void screen.flush().then(() => { for (const check of checks) check(at); });
   });
   const visible = (text: string) => within(`"${text}"`, new Promise<number>((resolve) => {
@@ -268,8 +309,10 @@ it('measures the terminal from process start until typed text appears', async ()
   const slow = await startService(200);
   const model = createFakeModel({ checkPromptCache: false, checkRequests: false, checkMessages: false, checkCalls: false });
   await model.listen();
+  Object.assign(TEST_SERVICE, quick.env);
   const own = async () => {
     const home = await newHome(model);
+    await trustWorkspace(nativeCommand, home);
     homes.push(home);
     return home;
   };
@@ -283,6 +326,7 @@ it('measures the terminal from process start until typed text appears', async ()
     const shared = await kept();
     const conditions: Condition[] = [
       { name: 'native', command: nativeCommand, home: shared },
+      { name: 'native, test switches', command: nativeCommand, home: shared, env: TEST_SWITCHES },
       { name: 'native-again', command: nativeCommand, home: shared },
       { name: 'native+50', command: nativeCommand, home: shared, env: { PERF_INJECT_MS: '50' } },
       { name: 'native+200', command: nativeCommand, home: shared, env: { PERF_INJECT_MS: '200' } },
@@ -292,6 +336,7 @@ it('measures the terminal from process start until typed text appears', async ()
       { name: 'npm', command: npmCommand, home: shared },
       ...(base === undefined ? [] : [
         { name: 'native-base', command: { file: base, args: [] }, home: shared },
+        { name: 'native-base, test switches', command: { file: base, args: [] }, home: shared, env: TEST_SWITCHES },
         { name: 'native-base, service+200', command: { file: base, args: [] }, home: shared, env: slow.env },
       ]),
       ...(baseNpm === undefined ? [] : [{ name: 'npm-base', command: { file: process.execPath, args: [baseNpm] }, home: shared }]),
@@ -371,7 +416,8 @@ it('measures the terminal from process start until typed text appears', async ()
 
     const report = {
       platform: process.platform, arch: process.arch, node: process.version, commit: process.env['GITHUB_SHA'], run: process.env['GITHUB_RUN_ID'],
-      cpu: cpus()[0]?.model, cores: cpus().length, load: loadavg(), rounds, policyRequests,
+      cpu: cpus()[0]?.model, cores: cpus().length, load: loadavg(), rounds, policyRequests, trustAnswers,
+      environment: Object.fromEntries(Object.entries(launchEnv(floorHome, quick.env)).filter(([key]) => /^(KIMI_|CI$|GIT|TERM|NODE_|COLOR|NO_COLOR|FORCE_COLOR)/.test(key))),
       conditions: Object.fromEntries([...samples].map(([name, rows]) => [name, {
         ready: summary(rows.map((row) => row.ready)),
         shown: summary(rows.map((row) => row.shown)),
