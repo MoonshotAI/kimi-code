@@ -1537,7 +1537,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       waitReason: undefined,
       ...(carried === undefined ? { turnProgress: undefined, turnIntro: undefined, wrapUp: undefined } : {}),
     }));
-    if (carried === undefined) void this.mainFolderWatch.turnStarted(this.requireThread(threadId));
+    if (carried === undefined) this.mainFolderWatch.turnStarted(this.requireThread(threadId));
     this.updateGates();
     void this.save();
   }

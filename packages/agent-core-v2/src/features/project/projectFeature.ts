@@ -16,6 +16,7 @@ import {
   AgentProjectGuardService,
   IAgentProjectGuardService,
 } from './projectPermissions';
+import { AgentMainFolderCallsService, IAgentMainFolderCallsService } from './mainFolderCalls';
 import { ISessionMainFolderWatch, SessionMainFolderWatch } from './mainFolderWatch';
 import { PROJECT_THREAD_PROFILE_DEF } from './projectProfiles';
 import { ISessionProjectService } from './projectSession';
@@ -121,6 +122,9 @@ export class ProjectFeature extends Feature {
       AgentProjectGuardService,
       { activation: ScopeActivation.OnScopeCreated },
     );
+    this.contributeService(LifecycleScope.Agent, IAgentMainFolderCallsService, AgentMainFolderCallsService, {
+      activation: ScopeActivation.OnScopeCreated,
+    });
     this.contributeService(
       LifecycleScope.Agent,
       IAgentProjectContextInjectionService,

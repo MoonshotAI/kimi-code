@@ -370,7 +370,7 @@ export interface ThreadUsage {
   readonly updatedAt: number;
 }
 
-/** Files of the main folder that changed during the turn of a thread that should have left them alone. */
+/** Files of the main folder that a thread changed during its turn although it should have left them alone. */
 export interface ThreadMainFolderChanges {
   readonly files: readonly string[];
   readonly at: number;

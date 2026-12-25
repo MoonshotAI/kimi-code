@@ -41,7 +41,7 @@ import { NO_ACCESS } from './roleFields';
 import { ISessionThreadsService } from './sessionThreads';
 import { readShellPaths, type ShellReading, type ShellScope, shellReaches } from './shellPaths';
 
-const FILE_MUTATION_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'NotebookEdit']);
+export const FILE_MUTATION_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'NotebookEdit']);
 const NO_PROJECT_MESSAGE =
   'The project of this conversation was deleted or cannot be read, so its agents may not use tools.';
 const ROLE_UNREADABLE_MESSAGE =
@@ -441,7 +441,7 @@ async function reaches(
   return false;
 }
 
-function stringLeaves(value: unknown): readonly string[] {
+export function stringLeaves(value: unknown): readonly string[] {
   if (typeof value === 'string') return [value];
   if (Array.isArray(value)) return value.flatMap(stringLeaves);
   if (value !== null && typeof value === 'object') return Object.values(value).flatMap(stringLeaves);
