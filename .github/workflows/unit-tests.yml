@@ -94,18 +94,17 @@ jobs:
       # Node 25 起默认开启 Web Storage，Vitest 4 的 jsdom 环境就不再换上 jsdom 的 localStorage（Vitest 5 才修，见 vitest-dev/vitest#10867）；
       # Node 26 对 module.register() 报弃用警告 DEP0205，源码模式启动 CLI 时加载的 tsx 和 build/register-raw-text-loader.mjs 都调用它，装好的 CLI 不加载它们。
       - name: Replace a file the way credentials are saved
-        if: false
         shell: pwsh
         continue-on-error: true
         run: |
           function State { $s = Get-MpComputerStatus; "PROBE defender realtime=$($s.RealTimeProtectionEnabled) onaccess=$($s.OnAccessProtectionEnabled) mode=$($s.AMRunningMode)" }
           State
-          node tests/scenarios/support/save-loop.cjs "$env:USERPROFILE\.kimi-probe" as-is
+          node tests/scenarios/support/unpack-loop.cjs "$env:LOCALAPPDATA\kimi-probe" as-is
           Get-MpPreference | Select-Object -ExpandProperty ExclusionPath | ForEach-Object { "PROBE exclusion $_" }
           try { Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop; Get-MpPreference | Select-Object -ExpandProperty ExclusionPath | ForEach-Object { Remove-MpPreference -ExclusionPath $_ } } catch { "PROBE cannot turn on: $_" }
           Start-Sleep -Seconds 10
           State
-          node tests/scenarios/support/save-loop.cjs "$env:USERPROFILE\.kimi-probe2" realtime-requested
+          node tests/scenarios/support/unpack-loop.cjs "$env:LOCALAPPDATA\kimi-probe2" realtime-requested
       - name: Run tests
         shell: pwsh
         env:
