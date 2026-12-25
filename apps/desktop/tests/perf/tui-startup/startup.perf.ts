@@ -18,6 +18,7 @@ const AGED_SESSIONS = 40;
 const executable = process.platform === 'win32' ? 'kimi.exe' : 'kimi';
 const native = process.env['PERF_NATIVE'] ?? repoPath('apps', 'kimi-code', 'dist-native', 'bin', `${process.platform}-${process.arch}`, executable);
 const base = process.env['PERF_BASE_NATIVE'];
+const baseNpm = process.env['PERF_BASE_NPM'];
 const npmEntry = repoPath('apps', 'kimi-code', 'dist', 'main.mjs');
 const rounds = Number(process.env['PERF_ROUNDS'] ?? 10);
 const profiles = Number(process.env['PERF_PROFILES'] ?? 3);
@@ -225,6 +226,7 @@ it('measures the terminal from process start until typed text appears', async ()
         { name: 'native-base', command: { file: base, args: [] }, home: shared },
         { name: 'native-base, service+200', command: { file: base, args: [] }, home: shared, env: slow.env },
       ]),
+      ...(baseNpm === undefined ? [] : [{ name: 'npm-base', command: { file: process.execPath, args: [baseNpm] }, home: shared }]),
     ].filter(({ name }) => !process.env['PERF_CONDITIONS'] || process.env['PERF_CONDITIONS'].split(';').includes(name));
     for (const { command, home, env } of conditions) for (let i = 0; i < 2; i += 1) await launch(command, await home(), { ...quick.env, ...env });
 

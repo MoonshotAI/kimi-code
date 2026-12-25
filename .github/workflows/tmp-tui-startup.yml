@@ -257,3 +257,76 @@ jobs:
           name: diag
           path: ${{ runner.temp }}/diag
           retention-days: 7
+
+  final:
+    needs: plan
+    if: contains(github.event.head_commit.message, '[final]')
+    name: final ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    env:
+      KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
+      BASE: ace1d13a70
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 100
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build both sides, each in its own checkout
+        env:
+          NODE_OPTIONS: ${{ runner.os == 'macOS' && '--max-old-space-size=4096' || '' }}
+        run: |
+          node apps/kimi-code/scripts/update-catalog.mjs --out "$RUNNER_TEMP/catalog.json"
+          export KIMI_CODE_BUILT_IN_CATALOG_FILE="$RUNNER_TEMP/catalog.json"
+          build() {
+            git worktree add --detach "$RUNNER_TEMP/$1" "$2"
+            cd "$RUNNER_TEMP/$1"
+            pnpm install --frozen-lockfile --prefer-offline
+            node scripts/perf-inject-startup-delay.mjs
+            pnpm --filter @moonshot-ai/kimi-code run build
+            pnpm --filter @moonshot-ai/kimi-code run build:native:sea
+            mv apps/kimi-code/dist-native/bin/*/ "$RUNNER_TEMP/$1/native"
+            ls -l "$RUNNER_TEMP/$1/native"
+          }
+          (build old "$BASE")
+          (build new "$GITHUB_SHA")
+      - name: Build the npm bundle the floor measurement starts
+        run: pnpm --filter @moonshot-ai/kimi-code run build
+      - name: Keep background requests on this machine
+        run: |
+          hosts=/etc/hosts
+          if [[ "$RUNNER_OS" == Windows ]]; then hosts=/c/Windows/System32/drivers/etc/hosts; fi
+          entries=$'\n'
+          for host in code.kimi.com code.kimi.ai code-rc.kimi.com code-rc.kimi.ai cdn.kimi.com api.kimi.com api.kimi.ai www.kimi.com www.kimi.ai telemetry-logs.kimi.com telemetry-logs.kimi.ai models.dev kimi-services.example.test; do
+            entries+="127.0.0.1 $host"$'\n'
+          done
+          if [[ "$RUNNER_OS" == Windows ]]; then printf '%s' "$entries" >> "$hosts"; else printf '%s' "$entries" | sudo tee -a "$hosts" > /dev/null; fi
+      - name: Measure
+        env:
+          PERF_SAMPLES_DIR: ${{ runner.temp }}/tui-startup
+          PERF_NATIVE: ${{ runner.temp }}/new/native/kimi${{ runner.os == 'Windows' && '.exe' || '' }}
+          PERF_BASE_NATIVE: ${{ runner.temp }}/old/native/kimi${{ runner.os == 'Windows' && '.exe' || '' }}
+          PERF_BASE_NPM: ${{ runner.temp }}/old/apps/kimi-code/dist/main.mjs
+          PERF_ROUNDS: '12'
+          PERF_CONDITIONS: 'native;native-again;native-base;native, service+200;native-base, service+200;npm;npm-base'
+        run: pnpm exec vitest run --config apps/desktop/tests/perf/tui-startup/vitest.config.ts
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: final-${{ runner.os }}
+          path: ${{ runner.temp }}/tui-startup
+          retention-days: 30
