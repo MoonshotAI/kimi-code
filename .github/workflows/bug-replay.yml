@@ -1,0 +1,169 @@
+name: Bug replay
+
+# Puts bugs that were already fixed back into a build and runs the tests on it,
+# to count how many of them the tests would catch today. Started by hand, about
+# once per release. It reports numbers only: no pull request, merge or release
+# waits for it, and it posts nothing.
+#
+# The patches come in with the plan input and are never committed. The plan is
+# gzipped JSON in base64:
+#   { "patches": { "<id>": "<unified diff>" },
+#     "jobs": [{ "id": "g1", "patches": ["<id>"], "surface": "web",
+#                "shard": 1, "shards": 4, "cases": "scenarios/", "repeat": 1 }] }
+# A job applies its patches to ref in order, builds, and runs the cases on one
+# surface: tui, acp, web, desktop or unit. An empty list of patches is the
+# control. Red cases are the result here, so a job fails only when it could not
+# measure: a patch that does not apply, a broken build, or no results file.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: The commit, tag or branch to measure
+        type: string
+        default: main
+      plan:
+        description: Patches and jobs as base64 of gzipped JSON (see the comment at the top of the workflow)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Read the plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.read.outputs.jobs }}
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+      # Every job measures the same commit, even when the branch moves meanwhile.
+      - id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - id: read
+        shell: node {0}
+        run: |
+          const { appendFileSync, readFileSync } = require('node:fs');
+          const { gunzipSync } = require('node:zlib');
+          const { inputs } = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+          const plan = JSON.parse(gunzipSync(Buffer.from(inputs.plan, 'base64')));
+          const seen = new Set();
+          const builds = new Map();
+          const jobs = plan.jobs.map(({ id, patches, surface, shard, shards, cases, repeat }) => {
+            const key = `${id}-${surface}-${shard}`;
+            if (!/^[A-Za-z0-9_-]+$/.test(id) || seen.has(key)) throw new Error(`Bad or repeated job: ${key}`);
+            seen.add(key);
+            // Results are read by id and surface, so those jobs must hold the same bugs and run the same cases.
+            const build = JSON.stringify([patches, shards, cases, repeat]);
+            if ((builds.get(`${id}-${surface}`) ?? build) !== build) throw new Error(`Jobs ${id}-${surface} do not agree on patches, shards, cases or repeat`);
+            builds.set(`${id}-${surface}`, build);
+            if (!['tui', 'acp', 'web', 'desktop', 'unit'].includes(surface)) throw new Error(`Unknown surface: ${surface}`);
+            for (const patch of patches) if (typeof plan.patches[patch] !== 'string') throw new Error(`Job ${key} names a patch the plan does not hold: ${patch}`);
+            for (const name of cases.split(' ').filter(Boolean)) if (!/^[A-Za-z0-9_][A-Za-z0-9_./:-]*$/.test(name)) throw new Error(`cases takes paths separated by spaces: ${name}`);
+            return { id, surface, shard: Number(shard), shards: Number(shards), cases, repeat: Number(repeat) };
+          });
+          if (jobs.length === 0 || jobs.length > 256) throw new Error(`A plan holds 1 to 256 jobs, this one ${jobs.length}`);
+          appendFileSync(process.env.GITHUB_OUTPUT, `jobs=${JSON.stringify(jobs)}\n`);
+
+  replay:
+    name: ${{ matrix.id }} ${{ matrix.surface }} ${{ matrix.shard }}/${{ matrix.shards }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      # Per run. Leaves most of the shared runners to pull requests.
+      max-parallel: 12
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    env:
+      CASES: ${{ matrix.cases }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Put the bugs back
+        shell: node {0}
+        env:
+          ID: ${{ matrix.id }}
+          SURFACE: ${{ matrix.surface }}
+        run: |
+          const { execFileSync } = require('node:child_process');
+          const { readFileSync } = require('node:fs');
+          const { gunzipSync } = require('node:zlib');
+          const { inputs } = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+          const plan = JSON.parse(gunzipSync(Buffer.from(inputs.plan, 'base64')));
+          const job = plan.jobs.find(({ id, surface }) => id === process.env.ID && surface === process.env.SURFACE);
+          for (const id of job.patches) {
+            execFileSync('git', ['apply', '-'], { input: plan.patches[id], stdio: ['pipe', 'inherit', 'inherit'] });
+            console.log(`applied ${id}`);
+          }
+      - run: pnpm run build
+        if: matrix.surface != 'unit'
+      - name: Install the browser
+        if: matrix.surface == 'web' || matrix.surface == 'desktop'
+        run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+      - name: Install a virtual display and Electron
+        if: matrix.surface == 'desktop'
+        run: |
+          bash scripts/test-infra/install-desktop-deps.sh
+          pnpm --filter kimi-code-app exec node -e "require('electron')"
+      # The runners stop by themselves before the job limit, which would drop the results.
+      - name: Run the scenarios
+        if: matrix.surface != 'unit'
+        shell: bash
+        env:
+          TESTKIT_CLI_BUILD: dist
+          E2E_SCENARIOS_ONLY: '1'
+          E2E_SUITE_MINUTES: '65'
+          E2E_DESKTOP_SOFTWARE_RENDERING: ${{ matrix.surface == 'desktop' && '1' || '' }}
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/results.json
+        run: |
+          read -ra cases <<<"$CASES"
+          display=()
+          if [[ '${{ matrix.surface }}' == desktop ]]; then display=(xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24'); fi
+          "${display[@]}" pnpm --filter @moonshot-ai/e2e exec playwright test "${cases[@]}" --pass-with-no-tests \
+            --project=${{ matrix.surface }} --shard=${{ matrix.shard }}/${{ matrix.shards }} --repeat-each=${{ matrix.repeat }} \
+            --trace=off --reporter=list,json || echo "Playwright ended with $?"
+      - name: Run the unit tests
+        if: matrix.surface == 'unit'
+        shell: bash
+        run: |
+          read -ra cases <<<"$CASES"
+          for ((turn = 1; turn <= ${{ matrix.repeat }}; turn++)); do
+            pnpm run test "${cases[@]}" --shard=${{ matrix.shard }}/${{ matrix.shards }} --passWithNoTests --testTimeout=30000 \
+              --exclude='**/tests/renderer/core/reconnect/**' --no-color --silent --reporter=default --reporter=json \
+              "--outputFile.json=$RUNNER_TEMP/results-$turn.json" || echo "Vitest ended with $?"
+          done
+      # The report carries every screenshot and log inline, up to 100 MB a job. Only the verdicts are needed.
+      - name: Check that there are results and keep only the verdicts
+        shell: node {0}
+        run: |
+          const { readdirSync, readFileSync, writeFileSync } = require('node:fs');
+          const { join } = require('node:path');
+          const dir = process.env.RUNNER_TEMP;
+          const files = readdirSync(dir).filter(name => /^results(-\d+)?\.json$/.test(name));
+          if (files.length === 0) throw new Error('The run wrote no results');
+          const heavy = new Set(['attachments', 'stdout', 'stderr', 'steps']);
+          for (const name of files) {
+            const report = JSON.parse(readFileSync(join(dir, name), 'utf8'));
+            writeFileSync(join(dir, name), JSON.stringify(report, (key, value) => (heavy.has(key) ? undefined : value)));
+          }
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: replay-${{ matrix.id }}-${{ matrix.surface }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/results*.json
+          if-no-files-found: ignore
+          retention-days: 14
