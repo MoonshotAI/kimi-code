@@ -11,7 +11,6 @@ import {
   Tooltip,
 } from '../../ui';
 import {
-  beginForegroundPluginInstallFlow,
   canReinstallBrokenPlugin,
   isCapabilityRepairNeeded,
   pluginRowShowsInstall,
@@ -56,7 +55,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ installed: [row: PluginViewModel]; details: [] }>();
 const { t, locale } = useI18n();
 const plugins = usePlugins({ locale });
-const { state, remove, setEnabled, reinstallPlugin, approvePendingPermissions, busyKey } = plugins;
+const { state, remove, setEnabled, approvePendingPermissions, busyKey } = plugins;
 const { authorizePlugin } = useMcpAuthorization();
 const membership = useCodeMembership();
 
@@ -106,9 +105,6 @@ const canMenuReload = computed(() =>
   canManageUiRuntime.value && (state.uiPluginsEnabled || isLocalPathPlugin.value),
 );
 const canOpenDebugWindow = computed(() => canManageUiRuntime.value && state.uiPluginsEnabled);
-const canReinstall = computed(() =>
-  canManageUiRuntime.value && Boolean(props.row.installedPlugin?.originalSource),
-);
 const showInlineReload = computed(() =>
   canManageUiRuntime.value &&
   props.surface !== 'marketplace' &&
@@ -243,7 +239,6 @@ const removeConfirmOpen = ref(false);
 const deleteDataOnRemove = ref(false);
 
 const permissionDialogConfirmLabel = computed(() => {
-  if (permissionDialog.mode === 'reinstall') return t('settings.plugins.reinstall');
   if (permissionDialog.mode === 'install') {
     if (
       permissionDialog.overwriteWarning &&
@@ -283,38 +278,11 @@ function openApprovePendingDialog(): void {
   });
 }
 
-async function executeReinstall(id: string): Promise<void> {
-  const releaseFlow =
-    typeof beginForegroundPluginInstallFlow === 'function'
-      ? beginForegroundPluginInstallFlow()
-      : () => {};
-  try {
-    const updated = await reinstallPlugin(id);
-    if (updated === undefined) return;
-    const needsTrust = isPluginLocalProcessUntrusted(updated);
-    if (doesPluginHavePendingApproval(updated)) {
-      const initial = doesPluginNeedInitialApproval(updated);
-      openPermissionDialog(initial ? 'enable' : 'approve', {
-        permissions: resolvePendingPermissionsForDialog(updated, initial),
-        ui: initial ? updated.ui : undefined,
-        trustLevel: needsTrust ? 'local-process' : 'sandbox',
-      });
-    }
-  } finally {
-    releaseFlow();
-  }
-}
-
 async function confirmPermissionDialog(payload?: { trustLocalProcess: boolean }): Promise<void> {
   const trustLocal = payload?.trustLocalProcess === true;
   const id = props.row.installedPlugin?.id;
   if (permissionDialog.mode === 'install') {
     await confirmPermissionInstall(payload);
-    return;
-  }
-  if (permissionDialog.mode === 'reinstall') {
-    closePermissionDialog();
-    if (id) await executeReinstall(id);
     return;
   }
   if (!id) return;
@@ -347,17 +315,6 @@ async function requestOpenDebugWindow(): Promise<void> {
   if (!id || rowBusy.value) return;
   close();
   await openPluginDebugWindow({ pluginId: id, pluginName: props.row.displayName });
-}
-
-async function requestReinstall(): Promise<void> {
-  const id = props.row.installedPlugin?.id;
-  if (!id || rowBusy.value) return;
-  close();
-  if (props.row.installedPlugin?.locallyModified === true) {
-    openPermissionDialog('reinstall', { overwriteWarning: true });
-    return;
-  }
-  await executeReinstall(id);
 }
 
 function onSwitchChange(enabled: boolean): void {
@@ -702,11 +659,7 @@ async function removePlugin(): Promise<void> {
               <Icon name="terminal" size="sm" />
               {{ t('settings.plugins.openDebugWindow') }}
             </MenuItem>
-            <MenuItem v-if="canReinstall" :disabled="rowBusy" @click="requestReinstall">
-              <Icon name="refresh" size="sm" />
-              {{ t('settings.plugins.reinstall') }}
-            </MenuItem>
-            <MenuItem v-if="canMenuReload || canOpenDebugWindow || canReinstall" separator />
+            <MenuItem v-if="canMenuReload || canOpenDebugWindow" separator />
             <MenuItem danger :disabled="rowBusy" @click="requestRemove">
               <Icon name="trash" size="sm" />
               {{ t('plugins.uninstallPlugin') }}

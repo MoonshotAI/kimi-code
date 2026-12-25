@@ -1565,31 +1565,6 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
       return installEntry(row.catalogEntry, options);
     },
     installSource: installFromSource,
-    reinstallPlugin: async (
-      id: string,
-      opts?: { grantPermissions?: boolean; trustLocalProcess?: boolean },
-    ): Promise<AppPluginSummary | undefined> => {
-      const existing = state.installed.find((candidate) => candidate.id === id);
-      const source = existing?.originalSource;
-      if (!source) return undefined;
-      let installed: AppPluginSummary | undefined;
-      const completed = await run(id, 'install', async () => {
-        installed = await getClientApi().installPlugin({
-          source,
-          ...(opts?.grantPermissions !== undefined
-            ? { grantPermissions: opts.grantPermissions }
-            : {}),
-          ...(opts?.trustLocalProcess !== undefined
-            ? { trustLocalProcess: opts.trustLocalProcess }
-            : {}),
-        }, { overwrite: true });
-        applyInstalledLocally(installed);
-      });
-      if (completed && installed !== undefined) {
-        emitPluginsShelfMutated({ kind: 'install', pluginId: installed.id });
-      }
-      return completed ? installed : undefined;
-    },
     reloadLocalPlugin: async (id: string): Promise<AppPluginSummary | undefined> => {
       const existing = state.installed.find((candidate) => candidate.id === id);
       if (existing?.source !== 'local-path' || !existing.originalSource) return undefined;
