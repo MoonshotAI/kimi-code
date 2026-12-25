@@ -24,6 +24,7 @@ import {
   OverflowScrollView,
 } from '#/tui/components/chrome/dock-section';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import {
   focusOnUnfocusedMouse,
@@ -36,6 +37,7 @@ import { printableChar } from '#/tui/utils/printable-key';
 import { formatRelativeTime } from '#/tui/utils/relative-time';
 import { sanitizeShellOutput } from '#/tui/utils/shell-output';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
+import { padEndToWidth } from '#/tui/utils/text-width';
 import {
   fitViewerLine as fitExactly,
   formatActionHint,
@@ -87,6 +89,11 @@ const FALLBACK_MIN_PANE_HEIGHT = 3;
 const DETAIL_MAX_RATIO = 0.4;
 
 const paintPrimary = (text: string): string => currentTheme.fg('primary', text);
+
+const listTitle = (filter: TasksFilter): string =>
+  filter === 'all'
+    ? t({ en: 'Tasks [all]', zh: '任务 [全部]' })
+    : t({ en: 'Tasks [active]', zh: '任务 [运行中]' });
 
 function formatFrameTitle(title: string, innerWidth?: number): string | undefined {
   const titleStyled = currentTheme.boldFg('textStrong', title);
@@ -141,8 +148,8 @@ interface StatusCounts {
 
 function countByStatus(tasks: readonly BackgroundTaskInfo[]): StatusCounts {
   const counts: StatusCounts = { running: 0, completed: 0, terminalFailed: 0 };
-  for (const t of tasks) {
-    switch (t.status) {
+  for (const task of tasks) {
+    switch (task.status) {
       case 'running':
         counts.running += 1;
         break;
@@ -269,7 +276,7 @@ export class TasksBrowserApp extends VStack implements Focusable {
     });
     this.leftBox = new ScrollFrameBox(this.listScrollView, {
       borderColor: paintPrimary,
-      title: formatFrameTitle(`Tasks [${props.filter}]`),
+      title: formatFrameTitle(listTitle(props.filter)),
       onPointerEnter: clearHover,
     });
 
@@ -283,7 +290,7 @@ export class TasksBrowserApp extends VStack implements Focusable {
     this.detailScrollView = new OverflowScrollView(detailBodyView);
     this.detailBox = new ScrollFrameBox(this.detailScrollView, {
       borderColor: paintPrimary,
-      title: formatFrameTitle('Detail'),
+      title: formatFrameTitle(t({ en: 'Detail', zh: '详情' })),
       onPointerEnter: clearHover,
     });
 
@@ -295,7 +302,7 @@ export class TasksBrowserApp extends VStack implements Focusable {
     this.previewScrollView = new OverflowScrollView(previewBodyView, { follow: 'end' });
     this.previewBox = new ScrollFrameBox(this.previewScrollView, {
       borderColor: paintPrimary,
-      title: formatFrameTitle('Preview Output'),
+      title: formatFrameTitle(t({ en: 'Preview Output', zh: '输出预览' })),
       onPointerEnter: clearHover,
     });
 
@@ -353,7 +360,7 @@ export class TasksBrowserApp extends VStack implements Focusable {
       this.ensureSelectedTaskVisibleInScrollView();
     }
     if (this.pendingStopTaskId !== undefined) {
-      const task = next.tasks.find((t) => t.taskId === this.pendingStopTaskId);
+      const task = next.tasks.find((candidate) => candidate.taskId === this.pendingStopTaskId);
       if (task === undefined || isTerminal(task.status)) this.clearPendingStop();
     }
     this.invalidate();
@@ -378,7 +385,7 @@ export class TasksBrowserApp extends VStack implements Focusable {
       return;
     }
     if (this.props.selectedTaskId !== undefined) {
-      const idx = this.sortedVisible.findIndex((t) => t.taskId === this.props.selectedTaskId);
+      const idx = this.sortedVisible.findIndex((task) => task.taskId === this.props.selectedTaskId);
       if (idx !== -1) {
         this.selectedIndex = idx;
         return;
@@ -574,8 +581,11 @@ export class TasksBrowserApp extends VStack implements Focusable {
   }
 
   private renderHeader(width: number): string {
-    const title = currentTheme.boldFg('primary', ' TASK BROWSER ');
-    const filterLabel = `filter=${this.props.filter === 'all' ? 'ALL' : 'ACTIVE'}`;
+    const title = currentTheme.boldFg('primary', t({ en: ' TASK BROWSER ', zh: ' 任务面板 ' }));
+    const filterLabel =
+      this.props.filter === 'all'
+        ? t({ en: 'filter=ALL', zh: '筛选：全部' })
+        : t({ en: 'filter=ACTIVE', zh: '筛选：运行中' });
     const titleWidth = visibleWidth(title);
     const filterWidth = visibleWidth(` ${filterLabel} `);
     const filterInteractive = this.pendingStopTaskId === undefined && titleWidth < width;
@@ -602,14 +612,39 @@ export class TasksBrowserApp extends VStack implements Focusable {
     const counts = countByStatus(visible);
     const countSegments: string[] = [];
     if (counts.running > 0)
-      countSegments.push(currentTheme.fg('success', ` ${String(counts.running)} running `));
+      countSegments.push(
+        currentTheme.fg(
+          'success',
+          t({
+            en: ` ${String(counts.running)} running `,
+            zh: ` ${String(counts.running)} 个运行中 `,
+          }),
+        ),
+      );
     if (counts.completed > 0)
-      countSegments.push(currentTheme.fg('textDim', ` ${String(counts.completed)} completed `));
+      countSegments.push(
+        currentTheme.fg(
+          'textDim',
+          t({
+            en: ` ${String(counts.completed)} completed `,
+            zh: ` ${String(counts.completed)} 个已完成 `,
+          }),
+        ),
+      );
     if (counts.terminalFailed > 0)
       countSegments.push(
-        currentTheme.fg('error', ` ${String(counts.terminalFailed)} interrupted `),
+        currentTheme.fg(
+          'error',
+          t({
+            en: ` ${String(counts.terminalFailed)} interrupted `,
+            zh: ` ${String(counts.terminalFailed)} 个已中断 `,
+          }),
+        ),
       );
-    const totals = currentTheme.fg('textMuted', ` ${String(visible.length)} total `);
+    const totals = currentTheme.fg(
+      'textMuted',
+      t({ en: ` ${String(visible.length)} total `, zh: ` 共 ${String(visible.length)} 个 ` }),
+    );
 
     const composed = title + filterText + countSegments.join('') + totals;
     return fitExactly(composed, width);
@@ -621,11 +656,16 @@ export class TasksBrowserApp extends VStack implements Focusable {
 
     if (this.pendingStopTaskId !== undefined) {
       const warn = (text: string): string => currentTheme.boldFg('warning', text);
-      const prefix = ` ${warn('Stop')} ${currentTheme.fg('text', this.pendingStopTaskId)}? `;
+      const question = t({ en: '? ', zh: '？' });
+      const prefix = ` ${warn(t({ en: 'Stop', zh: '停止' }))} ${currentTheme.fg('text', this.pendingStopTaskId)}${question}`;
       const prefixW = visibleWidth(prefix);
       const spans: MouseActionSpan[] = [];
       const confirmHovered = this.hover.zone === 'footer' && this.hover.index === 0;
-      const confirmItem = formatActionHint('Y', 'confirm', confirmHovered ? 'hovered' : 'clickable');
+      const confirmItem = formatActionHint(
+        'Y',
+        t({ en: 'confirm', zh: '确认' }),
+        confirmHovered ? 'hovered' : 'clickable',
+      );
       const confirmW = visibleWidth(confirmItem);
       if (prefixW < width) {
         spans.push({
@@ -638,8 +678,11 @@ export class TasksBrowserApp extends VStack implements Focusable {
       }
       const cancelStart = prefixW + confirmW + 2;
       const cancelHovered = this.hover.zone === 'footer' && this.hover.index === spans.length;
+      const cancelLabel = t({ en: 'cancel', zh: '取消' });
       const cancelBase = `${key('N')}${dim('/')}${key('esc')} ${
-        cancelHovered ? currentTheme.boldFg('textStrong', 'cancel') : currentTheme.fg('text', 'cancel')
+        cancelHovered
+          ? currentTheme.boldFg('textStrong', cancelLabel)
+          : currentTheme.fg('text', cancelLabel)
       }`;
       const cancelItem = cancelHovered ? currentTheme.underline(cancelBase) : cancelBase;
       const cancelW = visibleWidth(cancelItem);
@@ -659,24 +702,32 @@ export class TasksBrowserApp extends VStack implements Focusable {
     }
 
     const items: ViewerFooterItem[] = [
-      { keys: '↑↓', label: 'select' },
+      { keys: '↑↓', label: t({ en: 'select', zh: '移动' }) },
       {
         keys: 'Enter/O',
-        label: 'output',
+        label: t({ en: 'output', zh: '输出' }),
         onClick: () => {
           const selected = this.sortedVisible[this.selectedIndex];
           if (selected) this.props.onOpenOutput(selected.taskId);
         },
       },
-      { keys: 'R', label: 'refresh', onClick: () => this.props.onRefresh() },
-      { keys: 'Tab', label: 'filter', onClick: () => this.props.onToggleFilter() },
-      { keys: 'Q/Esc', label: 'cancel', onClick: () => this.props.onCancel() },
+      { keys: 'R', label: t({ en: 'refresh', zh: '刷新' }), onClick: () => this.props.onRefresh() },
+      {
+        keys: 'Tab',
+        label: t({ en: 'filter', zh: '筛选' }),
+        onClick: () => this.props.onToggleFilter(),
+      },
+      {
+        keys: 'Q/Esc',
+        label: t({ en: 'cancel', zh: '关闭' }),
+        onClick: () => this.props.onCancel(),
+      },
     ];
     const selectedTask = this.sortedVisible[this.selectedIndex];
     if (selectedTask !== undefined && selectedTask.detached !== false) {
       items.splice(2, 0, {
         keys: 'S',
-        label: 'stop',
+        label: t({ en: 'stop', zh: '停止' }),
         onClick: () => this.requestStopSelected(),
       });
     }
@@ -752,8 +803,8 @@ export class TasksBrowserApp extends VStack implements Focusable {
       this.taskRegions = [];
       const empty =
         this.props.filter === 'active'
-          ? 'No active tasks. Tab = show all.'
-          : 'No tasks in this session.';
+          ? t({ en: 'No active tasks. Tab = show all.', zh: '没有任务运行。Tab 全部。' })
+          : t({ en: 'No tasks in this session.', zh: '这个会话还没有任务。' });
       return [fitExactly(currentTheme.fg('textMuted', empty), innerWidth)];
     }
 
@@ -783,7 +834,7 @@ export class TasksBrowserApp extends VStack implements Focusable {
   }
 
   private renderListFrame(width: number, height: number): string[] {
-    const title = `Tasks [${this.props.filter}]`;
+    const title = listTitle(this.props.filter);
     const innerHeight = Math.max(0, height - 2);
     const innerWidth = Math.max(1, width - 2);
     const allLines = this.buildListLines(innerWidth);
@@ -820,7 +871,7 @@ export class TasksBrowserApp extends VStack implements Focusable {
         : currentTheme.fg(idColor, task.taskId);
     const idPad = ' '.repeat(Math.max(0, 17 - task.taskId.length));
 
-    const status = STATUS_LABEL[task.status];
+    const status = t(STATUS_LABEL[task.status]);
     const statusBadge = currentTheme.fg(statusColor(task.status), status);
 
     const prefix = `${pointerStyled}${idText}${idPad} ${statusBadge}`;
@@ -831,7 +882,7 @@ export class TasksBrowserApp extends VStack implements Focusable {
     const description =
       singleLine(task.description) ||
       (task.kind === 'process' ? singleLine(task.command) : '') ||
-      '(no description)';
+      t({ en: '(no description)', zh: '（无描述）' });
     const desc = truncateToWidth(description, descBudget, ELLIPSIS);
     return fitExactly(
       `${prefix} ${currentTheme.fg(hovered && !selected ? 'textStrong' : 'text', desc)}`,
@@ -890,9 +941,11 @@ export class TasksBrowserApp extends VStack implements Focusable {
     const detailLines = this.buildDetailLines(this.detailContentWidth(rightWidth));
     this.middleRow.setFirstBasis(listWidth);
     this.rightStack.setFirstBasis(computeDetailHeight(bodyHeight, detailLines.length));
-    this.leftBox.setTitle(formatFrameTitle(`Tasks [${this.props.filter}]`, listWidth - 2));
-    this.detailBox.setTitle(formatFrameTitle('Detail', rightWidth - 2));
-    this.previewBox.setTitle(formatFrameTitle('Preview Output', rightWidth - 2));
+    this.leftBox.setTitle(formatFrameTitle(listTitle(this.props.filter), listWidth - 2));
+    this.detailBox.setTitle(formatFrameTitle(t({ en: 'Detail', zh: '详情' }), rightWidth - 2));
+    this.previewBox.setTitle(
+      formatFrameTitle(t({ en: 'Preview Output', zh: '输出预览' }), rightWidth - 2),
+    );
   }
 
   private renderRightStack(width: number, height: number): string[] {
@@ -908,10 +961,16 @@ export class TasksBrowserApp extends VStack implements Focusable {
   private buildDetailLines(innerWidth = Number.MAX_SAFE_INTEGER): string[] {
     const task = this.sortedVisible[this.selectedIndex];
     if (task === undefined) {
-      return [currentTheme.fg('textMuted', 'Select a task from the list.')];
+      return [
+        currentTheme.fg(
+          'textMuted',
+          t({ en: 'Select a task from the list.', zh: '从列表中选择一个任务。' }),
+        ),
+      ];
     }
 
-    const label = (text: string): string => currentTheme.fg('textMuted', text.padEnd(DETAIL_LABEL_WIDTH));
+    const label = (text: string): string =>
+      currentTheme.fg('textMuted', padEndToWidth(text, DETAIL_LABEL_WIDTH));
     const value = (text: string): string => currentTheme.fg('text', text);
     const indent = ' '.repeat(DETAIL_LABEL_WIDTH);
     const valueWidth = innerWidth - DETAIL_LABEL_WIDTH;
@@ -928,47 +987,62 @@ export class TasksBrowserApp extends VStack implements Focusable {
       }
     };
 
-    pushField('Task ID:', value(task.taskId));
-    pushField('Status:', currentTheme.fg(statusColor(task.status), STATUS_LABEL[task.status]));
-    pushField('Description:', value(singleLine(task.description) || '—'));
+    pushField(t({ en: 'Task ID:', zh: '任务 ID：' }), value(task.taskId));
+    pushField(
+      t({ en: 'Status:', zh: '状态：' }),
+      currentTheme.fg(statusColor(task.status), t(STATUS_LABEL[task.status])),
+    );
+    pushField(t({ en: 'Description:', zh: '描述：' }), value(singleLine(task.description) || '—'));
     if (task.detached === false) {
-      pushField('Mode:', value('Foreground'));
+      pushField(t({ en: 'Mode:', zh: '模式：' }), value(t({ en: 'Foreground', zh: '前台' })));
     }
     if (task.kind === 'process' && task.command && task.command !== task.description) {
-      pushField('Command:', value(singleLine(task.command)));
+      pushField(t({ en: 'Command:', zh: '命令：' }), value(singleLine(task.command)));
     }
     if (task.kind === 'agent' && task.agentId !== undefined) {
-      pushField('Agent ID:', value(task.agentId));
+      pushField(t({ en: 'Agent ID:', zh: 'Agent ID：' }), value(task.agentId));
     }
     if (task.kind === 'agent' && task.subagentType !== undefined) {
-      pushField('Agent type:', value(task.subagentType));
+      pushField(t({ en: 'Agent type:', zh: 'Agent 类型：' }), value(task.subagentType));
     }
     if (task.kind === 'agent' && task.model !== undefined) {
-      pushField('Model:', value(this.agentModelText(task) ?? task.model));
+      pushField(t({ en: 'Model:', zh: '模型：' }), value(this.agentModelText(task) ?? task.model));
     }
     if (task.kind === 'agent' && task.thinkingEffort !== undefined) {
-      pushField('Effort:', value(task.thinkingEffort));
+      pushField(t({ en: 'Effort:', zh: '思考强度：' }), value(task.thinkingEffort));
     }
     if (task.kind === 'question') {
-      pushField('Questions:', currentTheme.fg('textMuted', String(task.questionCount)));
+      pushField(
+        t({ en: 'Questions:', zh: '问题数：' }),
+        currentTheme.fg('textMuted', String(task.questionCount)),
+      );
       if (task.toolCallId !== undefined) {
-        pushField('Tool call:', currentTheme.fg('textMuted', task.toolCallId));
+        pushField(
+          t({ en: 'Tool call:', zh: '工具调用：' }),
+          currentTheme.fg('textMuted', task.toolCallId),
+        );
       }
     }
     const timing = formatRelativeTime(
       task.status === 'running' ? task.startedAt : (task.endedAt ?? undefined),
     );
     if (timing.length > 0) {
-      pushField('Time:', currentTheme.fg('textMuted', timing));
+      pushField(t({ en: 'Time:', zh: '时间：' }), currentTheme.fg('textMuted', timing));
     }
     if (task.kind === 'process' && task.pid > 0) {
-      pushField('Pid:', currentTheme.fg('textMuted', String(task.pid)));
+      pushField(t({ en: 'Pid:', zh: '进程 ID：' }), currentTheme.fg('textMuted', String(task.pid)));
     }
     if (task.kind === 'process' && task.exitCode !== null) {
-      pushField('Exit code:', currentTheme.fg('textMuted', String(task.exitCode)));
+      pushField(
+        t({ en: 'Exit code:', zh: '退出码：' }),
+        currentTheme.fg('textMuted', String(task.exitCode)),
+      );
     }
     if (task.stopReason !== undefined && task.stopReason.length > 0) {
-      pushField('Reason:', currentTheme.fg('textMuted', singleLine(task.stopReason)));
+      pushField(
+        t({ en: 'Reason:', zh: '原因：' }),
+        currentTheme.fg('textMuted', singleLine(task.stopReason)),
+      );
     }
     return lines;
   }
@@ -981,19 +1055,24 @@ export class TasksBrowserApp extends VStack implements Focusable {
     const innerHeight = Math.max(0, height - DETAIL_CHROME_ROWS);
     const maxScroll = Math.max(0, detailLines.length - innerHeight);
     const start = Math.max(0, Math.min(this.detailScrollView.scrollTop, maxScroll));
-    return this.renderFrame('Detail', detailLines.slice(start, start + innerHeight), width, height);
+    return this.renderFrame(
+      t({ en: 'Detail', zh: '详情' }),
+      detailLines.slice(start, start + innerHeight),
+      width,
+      height,
+    );
   }
 
   private buildPreviewLines(): string[] {
     const task = this.sortedVisible[this.selectedIndex];
     if (task === undefined) {
-      return [currentTheme.fg('textMuted', 'No task selected.')];
+      return [currentTheme.fg('textMuted', t({ en: 'No task selected.', zh: '没有选中任务。' }))];
     }
 
     let body: string;
-    if (this.props.tailLoading) body = '[loading…]';
+    if (this.props.tailLoading) body = t({ en: '[loading…]', zh: '[正在加载…]' });
     else if (this.props.tailOutput === undefined || this.props.tailOutput.length === 0)
-      body = '[no output captured]';
+      body = t({ en: '[no output captured]', zh: '[没有输出]' });
     else body = sanitizeShellOutput(this.props.tailOutput);
 
     return body.split('\n').map((line) => currentTheme.fg('textDim', line));
@@ -1003,14 +1082,17 @@ export class TasksBrowserApp extends VStack implements Focusable {
     const innerHeight = Math.max(0, height - 2);
     const allLines = this.buildPreviewLines();
     const tailLines = innerHeight > 0 ? allLines.slice(-innerHeight) : [];
-    return this.renderFrame('Preview Output', tailLines, width, height);
+    return this.renderFrame(t({ en: 'Preview Output', zh: '输出预览' }), tailLines, width, height);
   }
 
   private renderTooSmall(width: number, rows: number): string[] {
     const lines: string[] = [];
     const msg = currentTheme.fg(
       'error',
-      `Terminal too small (need ≥ ${String(MIN_WIDTH)} × ${String(MIN_HEIGHT)})`,
+      t({
+        en: `Terminal too small (need ≥ ${String(MIN_WIDTH)} × ${String(MIN_HEIGHT)})`,
+        zh: `终端太小（至少需要 ${String(MIN_WIDTH)} × ${String(MIN_HEIGHT)}）`,
+      }),
     );
     lines.push(fitExactly(msg, width));
     for (let i = 1; i < rows; i++) lines.push(' '.repeat(width));

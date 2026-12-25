@@ -2,7 +2,24 @@ import type { BackgroundTaskInfo, BackgroundTaskStatus } from '@moonshot-ai/kimi
 
 import type { BackgroundAgentStatusData, BackgroundAgentStatusPhase } from '@/tui/types';
 
+import { t, type LocalizedText } from '#/tui/i18n';
+
 const MAX_DETAIL_LENGTH = 240;
+
+const SUBJECT: Record<BackgroundTaskInfo['kind'], LocalizedText> = {
+  agent: { en: 'agent task', zh: 'Agent 任务' },
+  question: { en: 'question task', zh: '提问任务' },
+  process: { en: 'bash task', zh: 'Bash 任务' },
+};
+
+const PREDICATE: Record<BackgroundTaskStatus, LocalizedText> = {
+  running: { en: ' started in background', zh: '已在后台启动' },
+  completed: { en: ' completed in background', zh: '已在后台完成' },
+  failed: { en: ' failed in background', zh: '在后台运行失败' },
+  timed_out: { en: ' timed out', zh: '已超时' },
+  killed: { en: ' stopped', zh: '已停止' },
+  lost: { en: ' lost', zh: '已丢失' },
+};
 
 function truncate(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
@@ -28,28 +45,8 @@ function phaseFromStatus(status: BackgroundTaskStatus): BackgroundAgentStatusPha
   }
 }
 
-function subjectFor(info: BackgroundTaskInfo): string {
-  if (info.kind === 'agent') return 'agent task';
-  if (info.kind === 'question') return 'question task';
-  return 'bash task';
-}
-
 function headlineFor(info: BackgroundTaskInfo): string {
-  const subject = subjectFor(info);
-  switch (info.status) {
-    case 'running':
-      return `${subject} started in background`;
-    case 'completed':
-      return `${subject} completed in background`;
-    case 'failed':
-      return `${subject} failed in background`;
-    case 'timed_out':
-      return `${subject} timed out`;
-    case 'killed':
-      return `${subject} stopped`;
-    case 'lost':
-      return `${subject} lost`;
-  }
+  return `${t(SUBJECT[info.kind])}${t(PREDICATE[info.status])}`;
 }
 
 function detailFor(info: BackgroundTaskInfo): string | undefined {
@@ -59,20 +56,24 @@ function detailFor(info: BackgroundTaskInfo): string | undefined {
 
   if (info.status === 'completed' || info.status === 'failed') {
     if (info.kind === 'process' && info.exitCode !== null) {
-      parts.push(`exit ${info.exitCode}`);
+      parts.push(t({ en: `exit ${info.exitCode}`, zh: `退出码 ${info.exitCode}` }));
     }
   }
   if (info.status === 'killed') {
     const reason = truncate(info.stopReason);
-    parts.push(reason !== undefined ? `stopped — ${reason}` : 'stopped');
+    parts.push(
+      reason !== undefined
+        ? t({ en: `stopped — ${reason}`, zh: `已停止：${reason}` })
+        : t({ en: 'stopped', zh: '已停止' }),
+    );
   }
   if (info.status === 'failed') {
     const reason = truncate(info.stopReason);
     if (reason !== undefined) parts.push(reason);
   }
-  if (info.status === 'timed_out') parts.push('timed out');
+  if (info.status === 'timed_out') parts.push(t({ en: 'timed out', zh: '超时' }));
   if (info.status === 'lost') {
-    parts.push('session restarted before completion');
+    parts.push(t({ en: 'session restarted before completion', zh: '任务完成前会话已重启' }));
   }
 
   return parts.length > 0 ? parts.join(' · ') : undefined;

@@ -7,6 +7,7 @@ import type {
   SubagentActivityRecord,
   SubToolCallActivity,
 } from '#/tui/controllers/subagent-activity-store';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { ToolCallBlockData } from '#/tui/types';
 
@@ -83,7 +84,7 @@ export class AgentActivityViewer extends FramedScrollViewer {
   }
 
   protected renderHeaderLine(width: number): string {
-    const title = currentTheme.boldFg('primary', ' Agent activity ');
+    const title = currentTheme.boldFg('primary', t({ en: ' Agent activity ', zh: ' Agent 活动 ' }));
     const record = this.props.record;
     const info = this.props.info;
     const segments: string[] = [];
@@ -99,15 +100,19 @@ export class AgentActivityViewer extends FramedScrollViewer {
     }
     const status = info?.status ?? record?.status;
     if (status === 'cancelled') {
-      segments.push(currentTheme.fg('error', 'cancelled'));
+      segments.push(currentTheme.fg('error', t({ en: 'cancelled', zh: '已取消' })));
     } else if (status !== undefined) {
-      segments.push(currentTheme.fg(statusColor(status), STATUS_LABEL[status]));
+      segments.push(currentTheme.fg(statusColor(status), t(STATUS_LABEL[status])));
     }
     if (record !== undefined && record.steps.length > 0) {
       const from = record.steps[0]!.step;
       const to = record.steps.at(-1)!.step;
-      let range = `step ${String(from)}–${String(to)} / ${String(record.totalSteps)}`;
-      if (record.totalSteps > record.steps.length) range += ' · earlier steps discarded';
+      let range = t({
+        en: `step ${String(from)}–${String(to)} / ${String(record.totalSteps)}`,
+        zh: `第 ${String(from)}–${String(to)} 步，共 ${String(record.totalSteps)} 步`,
+      });
+      if (record.totalSteps > record.steps.length)
+        range += t({ en: ' · earlier steps discarded', zh: ' · 更早的步骤已省略' });
       segments.push(currentTheme.fg('textMuted', range));
     }
 
@@ -117,15 +122,19 @@ export class AgentActivityViewer extends FramedScrollViewer {
 
   protected getFooterItems(): readonly ViewerFooterItem[] {
     return [
-      { keys: '↑↓', label: 'line' },
-      { keys: 'PgUp/PgDn', label: 'page' },
-      { keys: 'g/G', label: 'top/bot' },
+      { keys: '↑↓', label: t({ en: 'line', zh: '逐行' }) },
+      { keys: 'PgUp/PgDn', label: t({ en: 'page', zh: '翻页' }) },
+      { keys: 'g/G', label: t({ en: 'top/bot', zh: '顶部/底部' }) },
       {
         keys: 'Ctrl+O',
-        label: this.expanded ? 'collapse' : 'expand',
+        label: this.expanded ? t({ en: 'collapse', zh: '收起' }) : t({ en: 'expand', zh: '展开' }),
         onClick: () => this.toggleExpanded(),
       },
-      { keys: 'Q/Esc', label: 'cancel', onClick: () => this.props.onClose() },
+      {
+        keys: 'Q/Esc',
+        label: t({ en: 'cancel', zh: '关闭' }),
+        onClick: () => this.props.onClose(),
+      },
     ];
   }
 
@@ -147,20 +156,26 @@ export class AgentActivityViewer extends FramedScrollViewer {
     const record = this.props.record;
     if (record === undefined) {
       const message =
-        this.props.info?.detached === false ? 'Waiting for activity…' : '[no activity recorded]';
+        this.props.info?.detached === false
+          ? t({ en: 'Waiting for activity…', zh: '正在等待 Agent 活动…' })
+          : t({ en: '[no activity recorded]', zh: '[没有活动记录]' });
       return [currentTheme.dim(`${MESSAGE_INDENT}${message}`)];
     }
 
     const out: string[] = [];
     for (const step of record.steps) {
-      out.push(currentTheme.dim(`── step ${String(step.step)} ──`));
+      out.push(
+        currentTheme.dim(
+          t({ en: `── step ${String(step.step)} ──`, zh: `── 第 ${String(step.step)} 步 ──` }),
+        ),
+      );
       if (step.retrying !== undefined) {
         out.push(currentTheme.fg('warning', `${MESSAGE_INDENT}↻ ${step.retrying}`));
       }
       if (step.thinkingTail !== undefined && step.thinkingTail.trim().length > 0) {
         const thinking = new ThinkingComponent(step.thinkingTail);
         out.push(
-          currentTheme.dim(`${MESSAGE_INDENT}Thinking`),
+          currentTheme.dim(`${MESSAGE_INDENT}${t({ en: 'Thinking', zh: '思考' })}`),
           ...thinking.renderRowDetail(innerWidth),
         );
       }
@@ -177,19 +192,23 @@ export class AgentActivityViewer extends FramedScrollViewer {
     }
 
     if (record.error !== undefined && record.error.length > 0) {
-      out.push(currentTheme.fg('error', 'Failed'));
+      out.push(currentTheme.fg('error', t({ en: 'Failed', zh: '失败' })));
       const message = new AssistantMessageComponent();
       message.updateContent(record.error);
       out.push(...message.render(innerWidth));
     } else if (record.resultSummary !== undefined && record.resultSummary.length > 0) {
-      out.push(currentTheme.boldFg('primary', 'Result'));
+      out.push(currentTheme.boldFg('primary', t({ en: 'Result', zh: '结果' })));
       const message = new AssistantMessageComponent();
       message.updateContent(record.resultSummary);
       out.push(...message.render(innerWidth));
     }
 
     if (out.length === 0 && record.status === 'running') {
-      out.push(currentTheme.dim(`${MESSAGE_INDENT}Waiting for activity…`));
+      out.push(
+        currentTheme.dim(
+          `${MESSAGE_INDENT}${t({ en: 'Waiting for activity…', zh: '正在等待 Agent 活动…' })}`,
+        ),
+      );
     }
     return out;
   }
@@ -203,7 +222,10 @@ export class AgentActivityViewer extends FramedScrollViewer {
     } else {
       bullet = currentTheme.fg('text', STATUS_BULLET);
     }
-    const verb = call.status === 'running' ? 'Using' : 'Used';
+    const verb =
+      call.status === 'running'
+        ? t({ en: 'Using', zh: '正在调用' })
+        : t({ en: 'Used', zh: '已调用' });
     const name = currentTheme.boldFg('primary', call.name);
     const keyArg = extractKeyArgument(call.name, call.args);
     const argStr = keyArg === null || keyArg.length === 0 ? '' : currentTheme.dim(` (${keyArg})`);
@@ -232,7 +254,14 @@ export class AgentActivityViewer extends FramedScrollViewer {
       call.result.is_error !== true &&
       (call.name === 'ReadMediaFile' || (call.name === 'Read' && parseReadMediaOutput(call.result.output) !== null))
     ) {
-      return [currentTheme.dim(`${MESSAGE_INDENT}[media output omitted]`)];
+      return [
+        currentTheme.dim(
+          t({
+            en: `${MESSAGE_INDENT}[media output omitted]`,
+            zh: `${MESSAGE_INDENT}[已省略媒体输出]`,
+          }),
+        ),
+      ];
     }
     const components = pickResultRenderer(call.name)(
       this.toToolCallBlockData(call),
@@ -254,7 +283,9 @@ export class AgentActivityViewer extends FramedScrollViewer {
 export function formatSubagentActivityPreview(record: SubagentActivityRecord): string {
   const lines: string[] = [];
   for (const step of record.steps) {
-    lines.push(`── step ${String(step.step)} ──`);
+    lines.push(
+      t({ en: `── step ${String(step.step)} ──`, zh: `── 第 ${String(step.step)} 步 ──` }),
+    );
     if (step.retrying !== undefined) lines.push(`${MESSAGE_INDENT}↻ ${step.retrying}`);
     if (step.textTail.trim().length > 0) lines.push(...step.textTail.trimEnd().split('\n'));
     for (const call of step.toolCalls) {
@@ -269,19 +300,24 @@ export function formatSubagentActivityPreview(record: SubagentActivityRecord): s
     }
   }
   if (record.error !== undefined && record.error.length > 0) {
-    lines.push('Failed:', ...record.error.trimEnd().split('\n'));
+    lines.push(t({ en: 'Failed:', zh: '失败：' }), ...record.error.trimEnd().split('\n'));
   } else if (record.resultSummary !== undefined && record.resultSummary.length > 0) {
-    lines.push('Result:', ...record.resultSummary.trimEnd().split('\n'));
+    lines.push(t({ en: 'Result:', zh: '结果：' }), ...record.resultSummary.trimEnd().split('\n'));
   }
   if (lines.length === 0) {
-    return record.status === 'running' ? 'Waiting for activity…' : '';
+    return record.status === 'running'
+      ? t({ en: 'Waiting for activity…', zh: '正在等待 Agent 活动…' })
+      : '';
   }
   return lines.join('\n');
 }
 
 function formatPreviewToolCall(call: SubToolCallActivity): string {
   const mark = call.status === 'done' ? '✓' : call.status === 'error' ? '✗' : '●';
-  const verb = call.status === 'running' ? 'Using' : 'Used';
+  const verb =
+    call.status === 'running'
+      ? t({ en: 'Using', zh: '正在调用' })
+      : t({ en: 'Used', zh: '已调用' });
   const keyArg = extractKeyArgument(call.name, call.args);
   const argStr = keyArg === null || keyArg.length === 0 ? '' : ` (${keyArg})`;
 
