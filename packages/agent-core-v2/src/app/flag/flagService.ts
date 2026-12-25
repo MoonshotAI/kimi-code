@@ -7,6 +7,7 @@ import { ILogService } from '#/_base/log/log';
 import { parseBooleanEnv } from '#/_base/utils/env';
 import {
   IBootstrapService,
+  isPreReleaseOrDevBootstrap,
   resolveConfigPath,
   resolveExperimentalProfile,
   resolveExperimentalSurface,
@@ -343,12 +344,24 @@ export class FlagService extends Disposable implements IFlagService {
       .map((def) => def.id);
   }
 
+  private get isPreReleaseOrDevChannel(): boolean {
+    return isPreReleaseOrDevBootstrap(this.bootstrap);
+  }
+
+  private isVisibleInSurfaceCatalog(def: FlagDefinitionInput): boolean {
+    if (def.stages[this.surface] === undefined) return false;
+    if (def.channelPolicy === 'canary-only-default-on' && !this.isPreReleaseOrDevChannel) {
+      return false;
+    }
+    return true;
+  }
+
   exposedIds(): readonly FlagId[] {
     return this.registry
       .list()
       .filter((def) => {
         const stage = def.stages[this.surface];
-        return stage !== undefined && stage !== 'ga';
+        return stage !== undefined && stage !== 'ga' && this.isVisibleInSurfaceCatalog(def);
       })
       .filter((def) => this.enabled(def.id))
       .filter((def) => def.isExposed?.(this) ?? true)
@@ -358,7 +371,7 @@ export class FlagService extends Disposable implements IFlagService {
   explainAll(): readonly ExperimentalFeatureState[] {
     return this.registry
       .list()
-      .filter((def) => def.stages[this.surface] !== undefined)
+      .filter((def) => this.isVisibleInSurfaceCatalog(def))
       .map((def) => this.explain(def.id))
       .filter((state): state is ExperimentalFeatureState => state !== undefined);
   }
@@ -376,6 +389,15 @@ export class FlagService extends Disposable implements IFlagService {
     const envOverride = parseBooleanEnv(this.bootstrap.getEnv(def.env));
     if (envOverride !== undefined) {
       return { enabled: envOverride, source: 'env', env: def.env, configValue };
+    }
+    if (def.channelPolicy === 'canary-only-default-on') {
+      if (!this.isPreReleaseOrDevChannel) {
+        return { enabled: false, source: 'default', env: def.env, configValue };
+      }
+      if (configValue !== undefined) {
+        return { enabled: configValue, source: 'config', env: def.env, configValue };
+      }
+      return { enabled: true, source: 'default', env: def.env, configValue: undefined };
     }
     if (stage === 'ga') {
       return { enabled: true, source: 'default', env: def.env, configValue };

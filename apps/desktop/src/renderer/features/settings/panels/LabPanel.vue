@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppConfig } from '../../../api/types';
-import { useConfirmDialog, usePlugins } from '../../../client/composables';
+import { useCanaryChannel, useConfirmDialog, usePlugins } from '../../../client/composables';
 import { configStore } from '../../../client/stores';
 import { useContextInspector, useSessionMentions, useSidebarTabs } from '../../../core/composables';
 import { hasDesktopBridge } from '../../../core/lib';
@@ -16,6 +16,7 @@ const props = defineProps<{
 
 const { t } = useI18n();
 const { confirm } = useConfirmDialog();
+const canary = useCanaryChannel();
 const desktopBridge = hasDesktopBridge();
 
 const { sidebarTabs } = useSidebarTabs();
@@ -92,8 +93,16 @@ const towerLockedByEnv = computed(() => towerFeature.value?.source === 'env');
 const towerLocked = computed(() => towerLockedByEnv.value || labProfilePending.value);
 
 const uiPluginsFeature = computed(() => findExperimentalFeature('ui_plugins'));
+const showUiPlugins = computed(() =>
+  configStore().experimentalFeatures.length > 0
+    ? uiPluginsFeature.value !== undefined
+    : canary.enabled.value,
+);
 const uiPluginsToggleEnabled = computed(
-  () => uiPluginsFeature.value?.enabled ?? configStore().experimentalFlags['ui_plugins'] === true,
+  () =>
+    uiPluginsFeature.value?.enabled ??
+    configStore().experimentalFlags['ui_plugins'] ??
+    canary.enabled.value,
 );
 const uiPluginsLockedByEnv = computed(() => uiPluginsFeature.value?.source === 'env');
 const uiPluginsLocked = computed(() => uiPluginsLockedByEnv.value || labProfilePending.value);
@@ -313,7 +322,7 @@ async function onAutoReviewChange(on: boolean): Promise<void> {
           @update:model-value="onTowerChange"
         />
       </label>
-      <label class="row">
+      <label v-if="showUiPlugins" class="row">
         <span class="rlabel">
           {{ t('settings.lab.uiPlugins') }}
           <span class="hint">{{ t('settings.lab.uiPluginsHint') }}</span>

@@ -14,6 +14,7 @@ export const uiPluginsFlag: FlagDefinitionInput = {
     web: 'experimental',
   },
   effectTiming: 'immediate',
+  channelPolicy: 'canary-only-default-on',
 };
 
 registerFlagDefinition(uiPluginsFlag);

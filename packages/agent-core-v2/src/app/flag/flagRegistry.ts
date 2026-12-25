@@ -18,6 +18,8 @@ export type ExperimentalEffectTiming = (typeof EXPERIMENTAL_EFFECT_TIMINGS)[numb
 
 export type FlagId = string;
 
+export type FlagChannelPolicy = 'canary-only-default-on';
+
 export interface FlagDefinitionInput {
   readonly id: FlagId;
   readonly title: string;
@@ -25,6 +27,7 @@ export interface FlagDefinitionInput {
   readonly env: string;
   readonly stages: Partial<Record<ExperimentalSurface, ExperimentalStage>>;
   readonly effectTiming?: ExperimentalEffectTiming;
+  readonly channelPolicy?: FlagChannelPolicy;
   readonly isExposed?: (flags: IFlagService) => boolean;
 }
 
