@@ -1255,16 +1255,6 @@ a.mention-folder {
   text-decoration: none;
 }
 
-/* A thread named in a sent message reads as part of the sentence: bold, in
-   the message's own colour, wrapping like the words around it. */
-.mention-pill.mention-thread:not(.ProseMirror *),
-.mention-pill.mention-thread:not(.ProseMirror *):hover {
-  display: inline;
-  color: inherit;
-  font-weight: var(--weight-medium);
-  white-space: inherit;
-}
-
 /* The 32-grapheme truncation counts CHARACTERS, not width — a CJK/full-width
    name can still outgrow a narrow bubble (the pill is nowrap), so the label
    also caps by inline size and ellipsizes instead of stretching the message
