@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppProjectThread } from '../../../src/renderer/core/api';
 import { createPinia, setActivePinia } from 'pinia';
-import { PROJECT_NEWS_STORAGE_KEY, useProjectNewsStore } from '../../../src/renderer/client/stores/projectNews';
+import { projectsStore } from '../../../src/renderer/client/stores/projects';
+import { projectThreadFixture } from '../../../src/renderer/client/testing';
+import { PROJECT_NEWS_STORAGE_KEY, projectNewsStore, useProjectNewsStore } from '../../../src/renderer/client/stores/projectNews';
 
 const START = Date.parse('2026-12-24T10:00:00.000Z');
 const at = (minutes: number): string => new Date(START + minutes * 60_000).toISOString();
@@ -63,9 +65,21 @@ describe('project news', () => {
       expect(store.threadHasNews(ended(1, { lastTurn: { outcome, at: at(1) } }))).toBe(true);
     }
     expect(store.threadHasNews(ended(1, { lastTurn: { outcome: 'stopped', at: at(1) } }))).toBe(false);
-    for (const status of ['working', 'queued', 'waiting_on_you'] as const) {
+    for (const status of ['working', 'queued', 'waiting_on_you', 'done'] as const) {
       expect(store.threadHasNews(ended(1, { status }))).toBe(false);
     }
+  });
+
+  it('counts a done thread as read, also after it is reopened, until its next turn ends', () => {
+    const store = projectNewsStore();
+    store.reloadSeen();
+    const done = projectThreadFixture({ ...ended(2), title: 'A', status: 'done' });
+    expect(store.projectNews({ recentFinishes: [{ threadId: 'a', at: at(2) }] }).finished).toBe(1);
+    projectsStore().setSessionThreads('chat', [done]);
+    expect(store.projectNews({ recentFinishes: [{ threadId: 'a', at: at(2) }] }).finished).toBe(0);
+    expect(store.threadHasNews(ended(2))).toBe(false);
+    expect(fresh().threadHasNews(ended(2))).toBe(false);
+    expect(store.threadHasNews(ended(3))).toBe(true);
   });
 
   it('sums a project up, each thread once', () => {

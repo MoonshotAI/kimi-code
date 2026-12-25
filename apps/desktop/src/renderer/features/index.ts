@@ -58,6 +58,7 @@ export { default as ThreadList } from './projects/ThreadList.vue';
 export { default as ThreadMark } from './projects/ThreadMark.vue';
 export { default as ThreadNotice } from './projects/ThreadNotice.vue';
 export { default as ThreadRow } from './projects/ThreadRow.vue';
+export { default as ThreadsDot } from './projects/ThreadsDot.vue';
 export { default as ThreadSwitcher } from './projects/ThreadSwitcher.vue';
 export { default as ThreadView } from './projects/ThreadView.vue';
 export { default as QuestionStrip } from './chat/QuestionStrip.vue';

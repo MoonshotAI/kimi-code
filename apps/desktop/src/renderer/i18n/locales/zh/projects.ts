@@ -63,6 +63,7 @@ export default {
     interrupted: '已中断',
     queued: '等待开始',
     news: '已完成，还没打开过',
+    notOpened: '还没打开过',
   },
   wait: {
     slot: '排队中',

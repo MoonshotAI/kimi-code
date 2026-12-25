@@ -34,6 +34,7 @@ import { THREAD_SLASH_COMMANDS } from '../../core/lib';
 import { PROJECT_PERMISSION_MODES, projectThreadMentions } from './projectComposer';
 import ModelSwitchLine from './ModelSwitchLine.vue';
 import ThreadNotice from './ThreadNotice.vue';
+import ThreadsDot from './ThreadsDot.vue';
 import ThreadTitle from './ThreadTitle.vue';
 import { provideLimitContinues } from './limitContinues';
 import { hasThreadQuotes, takeThreadQuotes } from './threadQuotes';
@@ -87,6 +88,7 @@ const wait = computed(() =>
 const queuedIcon = computed(() => waitReasonIcon(props.thread));
 const draftScope = computed(() => `project-thread:${props.sessionId}:${threadId.value}`);
 const threads = computed(() => store.threadsFor(props.sessionId));
+const otherThreads = computed(() => threads.value.filter((thread) => thread.id !== props.thread.id));
 const roles = computed(() => props.roles ?? []);
 const agentState = computed(() => agentStatesStore().stateOf(props.sessionId, threadId.value));
 const agentUsage = computed(() => agentStatesStore().usageOf(props.sessionId, threadId.value));
@@ -379,7 +381,10 @@ defineExpose({ focusComposer });
         </button>
         <span class="thread-view-rule" />
       </template>
-      <IconButton v-else size="sm" :label="t('projects.thread.back')" :tooltip="t('projects.thread.back')" @click="emit('back')"><Icon name="arrow-left" /></IconButton>
+      <span v-else class="thread-view-back">
+        <IconButton size="sm" :label="t('projects.thread.back')" :tooltip="t('projects.thread.back')" @click="emit('back')"><Icon name="arrow-left" /></IconButton>
+        <ThreadsDot corner :threads="otherThreads" />
+      </span>
       <ThreadTitle :thread="thread" :threads="threads" :roles="roles" @switch="emit('switch', $event)" @rename="actions.rename(thread.id, $event)" @act="(action, target) => actions.act(action, target)" />
       <span class="thread-view-space" />
       <span class="thread-view-place" :class="{ 'is-warning': place.tone === 'warning' }" :title="[place.text, place.detail].filter(Boolean).join('\n')">
@@ -482,6 +487,7 @@ defineExpose({ focusComposer });
   user-select: none;
 }
 .is-expanded > .thread-view-head { height: 48px; padding-left: 16px; }
+.thread-view-back { position: relative; flex: none; display: flex; }
 .thread-view-up {
   flex: 0 1 auto;
   min-width: 60px;

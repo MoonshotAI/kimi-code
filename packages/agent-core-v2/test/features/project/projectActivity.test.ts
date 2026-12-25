@@ -41,7 +41,7 @@ test('the activity of a project is known without opening its chat, and each turn
   await model.hold('cut').reached();
   const live = await activity();
   expect(live.recentFinishes.map(({ threadId }) => threadId)).toEqual([broken.id, done.id]);
-  for (const status of ['working', 'waiting_on_you', 'queued'] as const) {
+  for (const status of ['working', 'waiting_on_you', 'queued', 'done'] as const) {
     await engine.threads.updateStatus(done.id, status);
     expect((await activity()).recentFinishes.map(({ threadId }) => threadId), status).toEqual([broken.id]);
   }

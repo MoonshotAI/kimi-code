@@ -2,7 +2,7 @@
 import { computed, inject, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { PermissionMode } from '../../types';
-import { BottomSheet } from '../../features';
+import { BottomSheet, ThreadsDot } from '../../features';
 import { Button, Icon, IconButton, Input, isImeKeyEvent } from '../../ui';
 import { ProjectShellKey } from '../projects/useProjectShell';
 
@@ -100,16 +100,18 @@ function onRenameEnter(event: KeyboardEvent): void {
     </div>
 
     <div class="mch-right">
-      <IconButton
-        v-if="inProject"
-        class="mch-threads-btn"
-        size="md"
-        :label="t('projects.pane.threads')"
-        data-testid="mobile-project-threads"
-        @click="projectShell?.showThreads()"
-      >
-        <Icon name="list" size="lg" />
-      </IconButton>
+      <span v-if="inProject" class="mch-threads">
+        <IconButton
+          class="mch-threads-btn"
+          size="md"
+          :label="t('projects.pane.threads')"
+          data-testid="mobile-project-threads"
+          @click="projectShell?.showThreads()"
+        >
+          <Icon name="list" size="lg" />
+        </IconButton>
+        <ThreadsDot class="mch-threads-dot" corner :threads="projectShell?.threads.value ?? []" />
+      </span>
       <IconButton
         class="mch-perm-btn"
         :class="`perm-${permission}`"
@@ -226,6 +228,14 @@ function onRenameEnter(event: KeyboardEvent): void {
   width: 28px;
   height: 28px;
   stroke-width: 2.2;
+}
+.mch-threads {
+  position: relative;
+  display: flex;
+}
+.mch-threads-dot.is-corner {
+  top: 7px;
+  right: 3px;
 }
 .mch-threads-btn,
 .mch-more-btn {
