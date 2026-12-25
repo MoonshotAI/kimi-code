@@ -353,13 +353,15 @@ function refreshActiveLayouts(): void {
   }
 }
 
-export function attachBrowserToastWindow(win: MainWindow): void {
+export function attachBrowserToastWindow(win: MainWindow, warmUp: (create: () => void) => void = (create) => create()): void {
   if (hostWindow === win) return;
   if (hostWindow !== null) destroyBrowserToast();
   hostWindow = win;
   hostEpoch += 1;
   latestSync = { groups: [] };
-  if (entries.length === 0) createEntry(win);
+  warmUp(() => {
+    if (hostWindow === win && !win.isDestroyed() && entries.length === 0) createEntry(win);
+  });
 
   const trackHostFocus = (): void => {
     if (!win.isDestroyed() && !win.webContents.isDestroyed()) {

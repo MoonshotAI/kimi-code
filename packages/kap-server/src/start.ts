@@ -47,6 +47,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { installErrorHandler } from './error-handler';
 import { trackHttpConnections } from './httpConnections';
 import { createInstanceRegistry, type InstanceRegistration } from './instanceRegistry';
+import { documentRouteSchema } from './middleware/defineRoute';
 import { transformAsyncApiDocument, transformOpenApiDocument } from './openapi/transforms';
 import { registerRequestLogging } from './requestLogging';
 import { resolveRequestId } from './request-id';
@@ -564,6 +565,10 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
           { name: 'remote-control', description: 'Remote Control tunnel' },
         ],
       },
+      transform: ({ schema, url }) => ({
+        schema: schema === undefined ? schema : documentRouteSchema(schema as Record<string, unknown>),
+        url,
+      }),
       transformObject: (documentObject) => {
         if (!('openapiObject' in documentObject)) {
           return documentObject.swaggerObject;
