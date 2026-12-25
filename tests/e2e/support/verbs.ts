@@ -254,6 +254,7 @@ export const VERBS = {
   lookBack: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
   expectNotifications: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: true },
   queue: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
+  queueSkill: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
   steer: { on: SURFACES, checksInterface: false },
   steerQueued: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
   expectQueued: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: true },
@@ -817,6 +818,7 @@ interface VerbSignatures {
   addAttachment(path: string): Promise<void>;
   removeAttachment(path: string): Promise<void>;
   queue(text: string): Promise<void>;
+  queueSkill(name: string, args?: string): Promise<void>;
   steer(text: string): Promise<void>;
   steerQueued(): Promise<void>;
   expectQueued(text: string): Promise<void>;

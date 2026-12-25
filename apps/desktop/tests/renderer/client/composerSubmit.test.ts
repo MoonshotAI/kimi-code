@@ -243,13 +243,52 @@ describe('decideComposerSubmit — single skill pill auto-activation', () => {
   });
 
   it.each([
-    ['working', { working: true }],
-    ['running', { running: true }],
-    ['a non-empty queue', { queueLength: 1 }],
     ['an armed goal intent', { goalMode: true }],
     ['a stale pill (skill gone from a loaded catalog)', { skills: [] }],
   ])('degrades to a plain submit when vetoed by %s', (_label, veto) => {
     expect(decideComposerSubmit(activation(veto)).kind).toBe('submit');
+  });
+
+  it.each([
+    ['working', { working: true }],
+    ['running', { running: true }],
+    ['a non-empty queue', { queueLength: 1 }],
+  ])('travels with the message as an attached skill while %s', (_label, busy) => {
+    const pill = '[deploy](kimi-code://skill/deploy)';
+    const text = `${pill} "to staging" now`;
+    expect(decideComposerSubmit(activation({ ...busy, text, rewritten: text }))).toMatchObject({
+      kind: 'multi-skill-activation',
+      text,
+      skills: [{ name: 'deploy', args: '"to staging" now' }],
+      restoreText: text,
+      editText: text,
+    });
+  });
+
+  it('attaches the picked variant and no arguments when only the pill is sent while busy', () => {
+    const variant = { name: 'deploy', description: 'Secondary', path: '/work/B/deploy/SKILL.md' };
+    const text = `[deploy](kimi-code://skill/deploy?path=${encodeURIComponent(variant.path)})`;
+    const plan = decideComposerSubmit(
+      activation({ running: true, text, rewritten: text, skillMentions: [{ name: 'deploy', path: variant.path }], skills: [variant] }),
+    );
+    expect(plan).toMatchObject({ kind: 'multi-skill-activation', skills: [{ name: 'deploy', path: variant.path }] });
+    expect(plan.kind === 'multi-skill-activation' && 'args' in plan.skills[0]!).toBe(false);
+  });
+
+  it('gives the whole message as the arguments when the pill does not open it, as an idle send does', () => {
+    const text = 'please [deploy](kimi-code://skill/deploy) this';
+    expect(decideComposerSubmit(activation({ running: true, text, rewritten: text }))).toMatchObject({
+      kind: 'multi-skill-activation',
+      skills: [{ name: 'deploy', args: text }],
+    });
+  });
+
+  it.each([
+    ['a blocked composer', { blocked: true }, 'noop'],
+    ['an armed goal intent', { goalMode: true }, 'submit'],
+    ['a stale pill', { skills: [] }, 'submit'],
+  ])('does not attach the skill while busy with %s', (_label, veto, kind) => {
+    expect(decideComposerSubmit(activation({ running: true, ...veto })).kind).toBe(kind);
   });
 
   it('still activates on an unverifiable pill while the catalog is loading', () => {

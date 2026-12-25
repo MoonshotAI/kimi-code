@@ -21,7 +21,7 @@ export interface ComposerSubmitPayload {
   attachments: PromptAttachment[];
   restoreEntries: AttachmentEntry[];
   snapshot?: ComposerDocumentSnapshot;
-  skills?: { name: string; path?: string }[];
+  skills?: { name: string; path?: string; args?: string }[];
   forceQueue?: boolean;
 }
 
@@ -32,7 +32,7 @@ export interface ComposerSteerPayload {
   attachments: PromptAttachment[];
   restoreEntries: AttachmentEntry[];
   snapshot?: ComposerDocumentSnapshot;
-  skills?: { name: string; path?: string }[];
+  skills?: { name: string; path?: string; args?: string }[];
 }
 
 export type ComposerCommandPayload = CommandPayload;

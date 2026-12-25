@@ -3483,6 +3483,11 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (evidence) evidence.observed = 'queued';
   }
 
+  async queueSkill(name: string, args?: string): Promise<void> {
+    this.assertTurnRunning('queueSkill()', await this.read());
+    await this.queue(args === undefined ? `${SKILL_COMMAND}${name}` : `${SKILL_COMMAND}${name} ${args}`);
+  }
+
   async steer(text: string): Promise<void> {
     const screen = await this.read();
     this.assertTurnRunning('steer()', screen);

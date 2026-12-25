@@ -101,10 +101,11 @@ export function skillActivationsEditText(
   opts: { revivePill: boolean; defaultPath?: (name: string) => string | undefined },
 ): string | null {
   if (!opts.revivePill) return null;
-  if (acts.some((act) => (act.args ?? '') !== '')) return null;
   if (new Set(acts.map(skillIdentity)).size !== acts.length) return null;
   const pillCount = [...skillPillCounts(text).values()].reduce((sum, count) => sum + count, 0);
-  if (pillCount < 2) return null;
+  const picked = acts.length === 1 && pillCount === 1 ? acts[0] : undefined;
+  if (acts.some((act) => (act.args ?? '') !== '' && (act !== picked || act.args !== skillArgsAfterLeadingPill(text.trim(), act)))) return null;
+  if (pillCount < 2 && picked === undefined) return null;
   if (parseSlash(text) !== null) return null;
   const matches = parseMentionLinks(text).filter((match) => match.attrs.kind === 'skill');
   const actByPill = bindSkillActivations(acts, matches.map((match) => match.attrs), opts.defaultPath);
@@ -187,7 +188,7 @@ export function skillActivationsBubbleText(
     const occurrence = occurrences[index];
     if (occurrence === undefined) continue;
     const args = act.args ?? '';
-    if (args === '') continue;
+    if (args === '' || args === text.trim()) continue;
     const visibleFromPill =
       occurrence === undefined
         ? text

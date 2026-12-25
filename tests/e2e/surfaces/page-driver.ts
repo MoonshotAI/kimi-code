@@ -170,6 +170,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().queue(text, evidence);
   }
 
+  queueSkill(name: string, args?: string): Promise<void> {
+    return this.window().queueSkill(name, args);
+  }
+
   steer(text: string): Promise<void> {
     return this.window().steer(text);
   }

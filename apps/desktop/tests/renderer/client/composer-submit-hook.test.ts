@@ -79,6 +79,23 @@ describe('sending from the composer', () => {
     expect(rig.text.value).toBe('');
   });
 
+  it('sends a skill picked during a turn as the message with the skill and its arguments attached', () => {
+    const skills = [{ name: 'quote', description: 'Quote a price.' }];
+    const text = '[quote](kimi-code://skill/quote) "budget $5" USD';
+    const attached = { text, restoreText: text, editText: text, skills: [{ name: 'quote', args: '"budget $5" USD' }] };
+
+    const steered = setup(text, skills, [{ name: 'quote', path: '' }]);
+    steered.state.running = true;
+    steered.submitComposer();
+    expect(steered.steer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(attached));
+    expect(steered.command).not.toHaveBeenCalled();
+
+    const queued = setup(text, skills, [{ name: 'quote', path: '' }]);
+    queued.state.running = true;
+    queued.sendWhileRunning('queue');
+    expect(queued.submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...attached, forceQueue: true }));
+  });
+
   it('says the skill was picked as a pill, so the pill is not sent as its first argument', () => {
     const skills = [{ name: 'quote', description: 'Quote a price.' }];
     const picked = setup('[quote](kimi-code://skill/quote) "budget $5" USD', skills, [{ name: 'quote', path: '' }]);
