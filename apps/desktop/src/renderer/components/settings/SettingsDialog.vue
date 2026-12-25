@@ -546,6 +546,19 @@ defineExpose({ confirmDiscard });
 .body :deep(.ui-input:not(.has-error)) {
   border-color: color-mix(in srgb, var(--color-text) 14.4%, transparent);
 }
+.body :deep(.ui-badge--sm) {
+  height: 20px;
+  padding: 0 var(--space-1);
+  border: none;
+  border-radius: var(--radius-xs);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  line-height: 18px;
+}
+.body :deep(.ui-badge--sm.ui-badge--neutral) {
+  background: var(--color-hover);
+  color: var(--color-text-muted);
+}
 .body :deep(.ui-button) {
   border-width: var(--p-hairline);
 }

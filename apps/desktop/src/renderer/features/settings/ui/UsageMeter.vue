@@ -104,7 +104,7 @@ const percent = computed(() => {
   width: 160px;
   height: 6px;
   flex: none;
-  border-radius: var(--radius-full);
+  border-radius: 2px;
   background: var(--color-fill-2);
   overflow: hidden;
 }

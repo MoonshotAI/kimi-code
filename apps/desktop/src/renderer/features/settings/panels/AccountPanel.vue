@@ -91,8 +91,8 @@ const quotaResetCards = useQuotaResetCards({
           </span>
           <span class="account-sub">{{ accountSubtitle }}</span>
           <template #trail>
-            <Button v-if="signedIn && !rcMode" variant="secondary" danger size="xs" @click="emit('logout')">{{ t('sidebar.signOut') }}</Button>
-            <Button v-else-if="!signedIn" variant="primary" size="xs" @click="emit('login')">{{ t('sidebar.signIn') }}</Button>
+            <Button v-if="signedIn && !rcMode" variant="secondary" danger size="md" @click="emit('logout')">{{ t('sidebar.signOut') }}</Button>
+            <Button v-else-if="!signedIn" variant="primary" size="md" @click="emit('login')">{{ t('sidebar.signIn') }}</Button>
           </template>
         </SettingsRow>
       </SettingsSection>
@@ -120,7 +120,7 @@ const quotaResetCards = useQuotaResetCards({
 .account-name-row {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
   min-width: 0;
 }
 .account-level {
@@ -139,6 +139,7 @@ const quotaResetCards = useQuotaResetCards({
   white-space: nowrap;
 }
 .account-sub {
+  margin-top: 2px;
   font-size: var(--text-xs);
   line-height: 18px;
   color: var(--color-text-faint);
