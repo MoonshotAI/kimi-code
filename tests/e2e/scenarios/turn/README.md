@@ -27,6 +27,7 @@ ACP 上编辑器在一个回合里只能发一个 `session/prompt`，所以排�
 | `skill-picked-during-a-turn-runs-with-its-arguments` | 回合进行中用户把技能排进队列，从菜单选或手打整句命令都算，回合结束后模型收到技能正文，参数按用户打的填入 | #7227：Web 和 Desktop 忙的时候选的技能只当普通文字发出，手打命令按排队键没有反应 | 契约：忙不忙，技能都要激活。从模型收到的请求里取正文；ACP 没有队列 |
 | `skill-queued-during-a-turn-comes-back-on-undo` | 排队时选的技能跑完后，撤销把技能和参数放回输入框，再发一次，模型收到同样的技能正文 | #7227：修之前只带一个技能的消息不能撤销重发 | 契约：队列里和对话里都看得出是技能。只在 Desktop 和 Web 跑，终端发的是整句命令 |
 | `skill-queued-during-a-turn-survives-a-page-refresh` | 排队时选的技能，刷新页面后还在队列里、看得出是技能，回合结束后模型收到技能正文和参数 | #7227 | 契约：队列存在服务端，刷新不丢技能和参数。只有 Web 能在回合进行中刷新页面 |
+| `command-that-cannot-be-queued-stays-in-the-input` | 回合进行中打错名字的技能命令按排队键：不进队列，字留在输入框里，界面说明没有这个技能 | #7227：以前按排队键没有任何反应，用户不知道消息没发出 | 契约：不能排队的输入要有提示，不能丢字。提示文字是界面文案，改文案时一起改 |
 | `queued-message-can-steer-after-a-page-refresh` | Web 回复中排队一条消息，刷新页面再将它转为插话。原请求中止，插话生效，追问时不能再执行一遍 | 延伸 #6042 的队列恢复与 #5623 的插话 | 契约。刷新时服务进程保持运行。按消息在界面和模型历史里的出现次数检查 |
 | `queued-message-is-steered-into-the-running-turn` | 把排队的消息改成插话后，它进入正在跑的回合，跟在命令结果后面 | #5623，迁自旧 Desktop journey | 契约 |
 | `message-steered-while-offline-stays-in-the-input` | 回合进行中断网时插话，界面提示连不上服务，写的内容回到输入框；网络恢复后再发，模型只收到一次 | #6847，插话失败后内容丢了没有测试发现 | 契约：没发出去的内容不能丢。只在 Web 上跑：其他面和回合之间没有会断的网络 |

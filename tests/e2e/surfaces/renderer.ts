@@ -1174,6 +1174,27 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
+  async queueRefused(command: string, notice: string): Promise<void> {
+    await this.assertTurnRunning('queueRefused()');
+    await this.assertEmptyInput('queueRefused()');
+    if (await this.queueShown()) throw new Error(`queueRefused() needs an empty queue to tell that nothing joined it.\n${await this.describe()}`);
+    await this.press('queueRefused()', 'the message input', this.composer());
+    await this.page.keyboard.type(command);
+    await this.wait(`the message input to hold ${JSON.stringify(command)}`, async () => ((await this.composerText()) === command ? true : undefined));
+    await this.page.keyboard.press('ControlOrMeta+Enter');
+    const shown = this.notices(notice);
+    const outcome = await this.settle(
+      `the product to answer the queue key on ${JSON.stringify(command)}`,
+      async () => (await shown.count()) > 0 || (await this.queueShown()) || (await this.composerText()) !== command,
+    );
+    if (await this.queueShown()) throw new Error(`queueRefused() expected ${JSON.stringify(command)} to stay out of the queue, but the product queued it.\n${await this.describe()}`);
+    const held = await this.composerText();
+    if (held !== command) throw new Error(`queueRefused() expected ${JSON.stringify(command)} to stay in the message input, but it holds ${JSON.stringify(held)}.\n${await this.describe()}`);
+    if (outcome === 'over' || (await shown.count()) !== 1) {
+      throw new Error(`queueRefused() expected one notice showing ${JSON.stringify(notice)}; the notices on screen are ${JSON.stringify(await this.notices().allTextContents())}.\n${await this.describe()}`);
+    }
+  }
+
   async steer(text: string): Promise<void> {
     await this.assertTurnRunning('steer()');
     await this.assertEmptyInput('steer()');
