@@ -83,7 +83,7 @@ const title = computed(() => t(`projectDetails.files.${props.kind === 'made' ? '
     class="files"
     :class="`is-${kind}`"
     :title="title"
-    :count="items.length + others"
+    :count="items.length"
     :folded="folded"
     @toggle="emit('toggle')"
     v-on="dropListeners"
