@@ -36,6 +36,7 @@ import { type FrameLayer, type ImagePlacement, placeImageLine, uncoveredImages }
 import { LegacyComponentBridge } from "./dom/legacy-bridge.ts";
 import { DocumentPointer, type PointerRoute } from "./dom/pointer.ts";
 import { Popover } from "./dom/popover.ts";
+import { deliverResizeObservations } from "./dom/resize-observer.ts";
 import { ElementSelectionModel, PageSelection } from "./dom/selection.ts";
 import { handleKeySymbol, handlePasteSymbol, TextControl } from "./dom/text-control.ts";
 import { decodePastedControlKeys, describeKeyEvent, isKeyRelease, matchesKey } from "./keys.ts";
@@ -693,6 +694,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		super.beforeTerminalStop(options);
 		this.pointer.leave();
 		this.bridge.detach(this.document);
+		deliverResizeObservations(this.document.root, () => {});
 	}
 
 	protected override getExitRestorePrefix(): string {
