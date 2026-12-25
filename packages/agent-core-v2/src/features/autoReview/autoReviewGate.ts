@@ -17,6 +17,9 @@ import { AUTO_REVIEW_FLAG_ID } from './flag';
 import type { AutoReviewOutcome, IAutoReviewService } from './review';
 
 const AUTO_REVIEW_ORIGIN = 'auto-review';
+/** A sub-session of a project gets its approvals from the project chat, and the next review reads them there. */
+const PROJECT_THREAD_GUIDANCE =
+  'Do not work around the review. Do what you can without this action, then report to the coordinator that it waits for the user: state the exact command and its target, so that the user can approve just that. When you hear that the user approved it, run the same command again: the new review reads what the user wrote in the project chat and here.';
 
 type AskPolicyResult = Extract<PermissionPolicyResult, { readonly kind: 'ask' }>;
 
@@ -25,6 +28,7 @@ export function createAutoReviewReviewer(
   modes: IAgentPermissionModeService,
   policies: IAgentPermissionPolicyService,
   reviewService: Pick<IAutoReviewService, 'review'>,
+  inProjectThread = false,
 ): PermissionGateReviewer {
   return async (context, evaluation) => {
     const mode = modes.mode;
@@ -49,7 +53,7 @@ export function createAutoReviewReviewer(
     if (review.decision === 'failed' && review.kind === 'unavailable') {
       return undefined;
     }
-    return resolveAutoReview(context, evaluation, askEval.result, review, mode);
+    return resolveAutoReview(context, evaluation, askEval.result, review, mode, inProjectThread);
   };
 }
 
@@ -65,6 +69,7 @@ export function resolveAutoReview(
   baseAsk: AskPolicyResult,
   review: AutoReviewOutcome,
   mode: PermissionMode,
+  inProjectThread = false,
 ): PermissionPolicyEvaluation {
   if (review.decision === 'allow') {
     return {
@@ -77,15 +82,16 @@ export function resolveAutoReview(
     };
   }
   if (review.decision === 'deny' || mode === 'auto') {
-    return { policyName: AUTO_REVIEW_ORIGIN, result: denial(context, review, baseAsk.reason) };
+    return { policyName: AUTO_REVIEW_ORIGIN, result: denial(context, review, baseAsk.reason, inProjectThread) };
   }
-  return { policyName: AUTO_REVIEW_ORIGIN, result: fallbackAsk(context, review, baseAsk) };
+  return { policyName: AUTO_REVIEW_ORIGIN, result: fallbackAsk(context, review, baseAsk, inProjectThread) };
 }
 
 function denial(
   context: PermissionPolicyContext,
   review: Exclude<AutoReviewOutcome, { readonly decision: 'allow' }>,
-  baseReason?: PermissionDecisionReason,
+  baseReason: PermissionDecisionReason | undefined,
+  inProjectThread: boolean,
 ): Extract<PermissionPolicyResult, { kind: 'deny' }> {
   if (review.decision === 'failed') {
     return {
@@ -95,6 +101,16 @@ function denial(
     };
   }
   const suffix = review.reason !== undefined && review.reason.length > 0 ? ` ${review.reason}` : '';
+  if (inProjectThread && review.risk !== 'high') {
+    const verdict = review.decision === 'escalate'
+      ? `did not auto-run tool "${context.toolCall.name}" because user authorization is ambiguous`
+      : `denied tool "${context.toolCall.name}"; it was not executed`;
+    return {
+      kind: 'deny',
+      message: `Auto Review ${verdict}.${suffix} ${PROJECT_THREAD_GUIDANCE}`,
+      reason: { ...baseReason, review_risk: review.risk },
+    };
+  }
   if (review.decision === 'escalate') {
     return {
       kind: 'deny',
@@ -116,6 +132,7 @@ function fallbackAsk(
   context: PermissionPolicyContext,
   review: Extract<AutoReviewOutcome, { readonly decision: 'escalate' | 'failed' }>,
   baseAsk: AskPolicyResult,
+  inProjectThread: boolean,
 ): AskPolicyResult {
   const isFailed = review.decision === 'failed';
   const reviewReason = review.reason ?? 'The reviewer did not provide a reason.';
@@ -128,7 +145,7 @@ function fallbackAsk(
     approvalDetail: isFailed
       ? { outcome: 'failed', reason: review.reason }
       : { outcome: 'escalated', risk: review.risk, reason: reviewReason },
-    resolveNonInteractive: () => denial(context, review, baseAsk.reason),
+    resolveNonInteractive: () => denial(context, review, baseAsk.reason, inProjectThread),
     resolveApproval: (response) => {
       if (response.decision === 'approved') return baseAsk.resolveApproval?.(response);
       const cause = response.decision === 'cancelled'

@@ -123,7 +123,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     }));
     this._register(
       permissionGate.registerReviewer(
-        createAutoReviewReviewer(flags, modeService, policyService, this),
+        createAutoReviewReviewer(flags, modeService, policyService, this, isProjectThreadAgent(this.scopeContext.meta)),
       ),
     );
   }

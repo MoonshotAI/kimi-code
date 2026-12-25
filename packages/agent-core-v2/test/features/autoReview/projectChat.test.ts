@@ -315,6 +315,37 @@ describe('a review in a running project', () => {
     await engine.untilStatus(id, 'idle');
   });
 
+  test('shows the review of a second try the block, the question about it and the yes of the user', async ({ open, model }) => {
+    const engine = await openWithReviews(open, model);
+    model.lane('main').unscripted({ reply: say('Noted.') });
+    const push = call('Bash', { command: 'git push origin feat/x' });
+    await chat(engine, model, 'Fix the login bug and make a PR.');
+    engine.lane('Api').script(push, say('The push waits for the user.'), push, say('Pushed.'));
+    const { id } = await engine.create('Api', { brief: 'Fix the login bug, push feat/x and open a PR.' });
+    const blocked = historyOf((await model.lane('review').waitForRequest(0)).rawBody);
+    expect(outline(blocked)[0]).toBe('chat human-instruction: Fix the login bug and make a PR.');
+    await engine.untilStatus(id, 'idle');
+    await coordinatorIdle(engine, model, 2);
+    const told = model.requests('thread Api')[1]!.texts('tool').at(-1)!;
+    expect(told).toContain('run the same command again');
+    expect(told).not.toContain('Do not retry');
+
+    model.script(say('Auto review stopped `git push origin feat/x`. May Api run it?'));
+    await chat(engine, model, 'What is it waiting for?');
+    model.script(call('ForwardMessage', { to: id }), say('Passed on.'));
+    await engine.prompt(MAIN_AGENT_ID, 'yes, push it');
+    const request = await model.lane('review').waitForRequest(1);
+    expect(historyOf(request.rawBody).slice(-3)).toMatchObject([
+      { kind: 'tool-call', outcome: 'review-denied', arguments: '{"command":"git push origin feat/x"}' },
+      { source: 'project-chat', role: 'human-instruction', content: [{ text: 'What is it waiting for?' }] },
+      {
+        source: 'project-chat', role: 'human-instruction', forwardedHere: true, content: [{ text: 'yes, push it' }],
+        replyTo: 'Auto review stopped `git push origin feat/x`. May Api run it?',
+      },
+    ]);
+    await engine.untilStatus(id, 'idle');
+  });
+
   const reviewedPush = [call('Bash', { command: 'git push origin feat/x' }), say('Blocked.')] as const;
 
   test('takes the brief for the words of the coordinator when a thread starts without its first message', async ({ open, model }) => {
