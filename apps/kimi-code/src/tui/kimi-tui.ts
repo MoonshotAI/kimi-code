@@ -954,9 +954,7 @@ export class KimiTUI {
       startupSpinner.dismiss();
       startupTrace('initMainTui:end');
       if (early !== undefined) {
-        stopHolding?.();
         this.state.editor.setText(early.text);
-        for (const data of early.held) (this.state.ui as unknown as { handleInput(data: string): void }).handleInput(data);
       }
       if (process.env['KIMI_TUI_INPUT_LATENCY']) this.inputLatencyProbe = installInputLatencyProbe(this.state.ui);
       startupTrace('eventLoop:started');
@@ -965,6 +963,8 @@ export class KimiTUI {
         startupTrace('finishStartup:begin');
         await this.finishStartup(shouldReplayHistory);
         startupTrace('finishStartup:end');
+        stopHolding?.();
+        for (const data of early?.held ?? []) (this.state.ui as unknown as { handleInput(data: string): void }).handleInput(data);
       } catch (error) {
         if (!trustPromptStartedLoop) {
           this.disposeTerminalTracking();

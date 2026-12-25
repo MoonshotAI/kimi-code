@@ -111,7 +111,7 @@ async function launch(command: Command, home: TestHome, set?: Readonly<Record<st
     const leaving = performance.now();
     child.write('\x03');
     child.write('\x1b[200~/exit\x1b[201~\r');
-    expect(await within('exit', closed, () => screen.getViewport().join('\n'))).toBe(0);
+    expect(await within('exit', closed, () => screen.getViewport().join('\n')), screen.getScrollBuffer().join('\n')).toBe(0);
     return { firstByte: firstByte! - started, shown: shown - started, ready: ready - started, exit: performance.now() - leaving };
   } finally {
     if (!exited) child.kill();
