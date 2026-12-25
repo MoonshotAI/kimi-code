@@ -12,12 +12,23 @@ export function wrapStartupSource(bundle) {
   return `(function (exports, require, module, __filename, __dirname) {${bundle.replace(/^#![^\n]*/, '')}\n})`;
 }
 
+export function toOneByteSource(source) {
+  if (/String\.raw`[^`]*[^\x00-\xff]/.test(source)) {
+    throw new Error('A String.raw template contains characters that cannot be escaped.');
+  }
+  return source.replace(/\\?[^\x00-\xff]|\\[^]/g, (match) => {
+    const unit = match.charCodeAt(match.length - 1);
+    return unit > 0xff ? `\\u${unit.toString(16).padStart(4, '0')}` : match;
+  });
+}
+
 export async function buildStartupAssets() {
   const outDir = resolve(nativeIntermediatesDir(), 'startup');
   const sourcePath = resolve(outDir, 'main.cjs');
   const cachePath = resolve(outDir, 'main.cache');
   await mkdir(outDir, { recursive: true });
-  await writeFile(sourcePath, wrapStartupSource(await readFile(nativeJsBundlePath(), 'utf8')));
+  const source = toOneByteSource(wrapStartupSource(await readFile(nativeJsBundlePath(), 'utf8')));
+  await writeFile(sourcePath, source, 'latin1');
 
   const home = await mkdtemp(join(tmpdir(), 'kimi-code-cache-'));
   try {

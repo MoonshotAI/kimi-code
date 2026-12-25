@@ -1,7 +1,7 @@
 const { getRawAsset } = require('node:sea');
 const { Script, constants } = require('node:vm');
 
-const script = new Script(Buffer.from(getRawAsset('startup/main.cjs')).toString('utf8'), {
+const script = new Script(Buffer.from(getRawAsset('startup/main.cjs')).toString('latin1'), {
   filename: 'main.cjs',
   cachedData: Buffer.from(getRawAsset('startup/main.cache')),
   importModuleDynamically: constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
