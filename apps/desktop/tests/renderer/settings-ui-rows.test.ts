@@ -230,3 +230,25 @@ describe('IconButton inline size', () => {
     expect(onClick).toHaveBeenCalledOnce();
   });
 });
+
+describe('SettingsRow as label', () => {
+  it('renders a label element so clicking the row text activates the trailing switch', () => {
+    const onToggle = vi.fn();
+    const root = mount(() =>
+      h(
+        SettingsRow,
+        { as: 'label', variant: 'two-line', label: 'Notifications', description: 'Send a system notification' },
+        {
+          trail: () =>
+            h('button', { type: 'button', role: 'switch', 'aria-checked': 'false', onClick: onToggle }),
+        },
+      ),
+    );
+
+    const row = root.querySelector('label.settings-row')!;
+    expect(row).not.toBeNull();
+    expect(row.getAttribute('role')).toBeNull();
+    (root.querySelector('.settings-row__title') as HTMLElement).click();
+    expect(onToggle).toHaveBeenCalledOnce();
+  });
+});

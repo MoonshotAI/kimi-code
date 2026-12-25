@@ -255,6 +255,26 @@ describe('useRemoteControl', () => {
     expect(control.status.value?.enabled).toBe(true);
   });
 
+  it('keeps the last known status when a refresh fails and clears the error after a retry', async () => {
+    const getRemoteControlStatus = vi
+      .fn<() => Promise<RemoteControlStatus>>()
+      .mockResolvedValueOnce(status(true))
+      .mockRejectedValueOnce(new Error('relay unreachable'))
+      .mockResolvedValue(status(false));
+    const control = useRemoteControl(apiStub({ getRemoteControlStatus }));
+
+    await control.loadStatus();
+    expect(control.statusError.value).toBeNull();
+
+    await control.loadStatus();
+    expect(control.status.value?.enabled).toBe(true);
+    expect(control.statusError.value).toBe('relay unreachable');
+
+    await control.loadStatus();
+    expect(control.status.value?.enabled).toBe(false);
+    expect(control.statusError.value).toBeNull();
+  });
+
   it('stops scheduling polls after dispose even with a request in flight', async () => {
     vi.useFakeTimers();
     try {

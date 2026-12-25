@@ -116,20 +116,50 @@ describe('font family menu', () => {
     expect(document.querySelectorAll('.fs-chip-origin')).toHaveLength(0);
   });
 
-  it('badges each saved family by where it comes from', async () => {
+  it('labels each saved family by where it comes from', async () => {
     local.families.value = ['Menlo'];
     useFontPrefs().setFontPref('code', { families: ['ui-monospace', 'test', 'Menlo', 'JetBrains Mono Variable'] });
     await openMenu('ready');
-    const badges = [...document.querySelectorAll<HTMLElement>('.fs-chip-origin')].map((badge) => [
-      badge.textContent?.trim(),
-      [...badge.classList].find((name) => name.startsWith('ui-badge--') && name !== 'ui-badge--sm'),
+    const labels = [...document.querySelectorAll<HTMLElement>('.fs-chip-origin')].map((label) => [
+      label.textContent?.trim(),
+      label.dataset['tone'],
     ]);
-    expect(badges).toEqual([
-      ['System default', 'ui-badge--neutral'],
-      ['Manual', 'ui-badge--warning'],
-      ['Installed', 'ui-badge--success'],
-      ['Bundled', 'ui-badge--info'],
+    expect(labels).toEqual([
+      ['System default', 'muted'],
+      ['Manual', 'warning'],
+      ['Installed', 'muted'],
+      ['Bundled', 'muted'],
     ]);
+  });
+
+  it('closes the menu and marks a manually added family with a warning origin label', async () => {
+    local.families.value = ['Menlo'];
+    const input = await openMenu('ready', 'Helv');
+    addRow()!.click();
+    await flush();
+    expect(families()).toEqual(['Helv']);
+    expect(input.value).toBe('');
+    expect(input.getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelector('.fs-menu')).toBeNull();
+    const origin = document.querySelector<HTMLElement>('.fs-chip .fs-chip-origin');
+    expect(origin?.textContent?.trim()).toBe('Manual');
+    expect(origin?.dataset['tone']).toBe('warning');
+  });
+
+  it('hides the origin label until the local font list has finished loading', async () => {
+    useFontPrefs().setFontPref('code', { families: ['Helv'] });
+    for (const state of ['idle', 'querying', 'unavailable'] as const) {
+      await openMenu(state);
+      expect(document.querySelector('.fs-chip .nm')?.textContent).toBe('Helv');
+      expect(document.querySelector('.fs-chip .fs-chip-origin')).toBeNull();
+      app?.unmount();
+      document.querySelectorAll('.fs-menu').forEach((menu) => menu.remove());
+    }
+    app = null;
+    await openMenu('ready');
+    const origin = document.querySelector<HTMLElement>('.fs-chip .fs-chip-origin');
+    expect(origin?.textContent?.trim()).toBe('Manual');
+    expect(origin?.dataset['tone']).toBe('warning');
   });
 
   it('explains the missing font list only when it is unavailable', async () => {

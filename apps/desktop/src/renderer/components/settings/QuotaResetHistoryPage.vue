@@ -7,7 +7,8 @@ import {
   formatQuotaResetTimestamp,
 } from '../../core/lib';
 import SettingsSubpage from '../../features/settings/SettingsSubpage.vue';
-import { Button, Spinner, StatusDot } from '../../ui';
+import { BlockState, SettingsRow, SettingsSection, StatusLabel } from '../../features/settings/ui';
+import { Button } from '../../ui';
 
 withDefaults(
   defineProps<{
@@ -58,45 +59,36 @@ function statusLabel(card: QuotaResetCard): string {
     "
     @back="emit('back')"
   >
-    <div v-if="controller.loading.value" class="settings-group">
-      <div class="pu-row pu-state">
-        <Spinner size="sm" />
-      </div>
-    </div>
+    <BlockState v-if="controller.loading.value" state="loading" />
 
-    <div v-else-if="controller.loadError.value !== null" class="settings-group">
-      <div class="pu-row pu-state">
-        <span class="pu-error-text">{{ controller.loadError.value }}</span>
-        <Button variant="secondary" size="xs" @click="void controller.reload()">
-          {{ t('settings.quotaReset.retry') }}
-        </Button>
-      </div>
-    </div>
+    <BlockState
+      v-else-if="controller.loadError.value !== null"
+      state="error"
+      :title="controller.loadError.value"
+      :retry-label="t('settings.quotaReset.retry')"
+      @retry="void controller.reload()"
+    />
 
-    <p
+    <BlockState
       v-else-if="controller.historyCards.value.length === 0"
-      class="qr-history-empty"
-    >
-      {{ t('settings.quotaReset.emptyHistory') }}
-    </p>
+      state="empty"
+      :title="t('settings.quotaReset.emptyHistory')"
+    />
 
     <template v-else>
-      <div class="settings-group settings-group-divided">
-        <div
+      <SettingsSection class="qr-history-list">
+        <SettingsRow
           v-for="card in controller.historyCards.value"
           :key="card.id"
-          class="pu-row"
+          :variant="historyHint(card) ? 'two-line' : 'one-line'"
+          :label="rowTitle(card)"
+          :description="historyHint(card)"
         >
-          <span class="pu-main">
-            <span class="pu-label">{{ rowTitle(card) }}</span>
-            <span v-if="historyHint(card)" class="pu-hint">{{ historyHint(card) }}</span>
-          </span>
-          <span class="qr-history-status">
-            <StatusDot status="idle" size="sm" />
-            <span>{{ statusLabel(card) }}</span>
-          </span>
-        </div>
-      </div>
+          <template #trail>
+            <StatusLabel type="muted" :label="statusLabel(card)" />
+          </template>
+        </SettingsRow>
+      </SettingsSection>
 
       <div v-if="controller.nextPageToken.value !== undefined" class="qr-history-more">
         <Button
@@ -114,29 +106,9 @@ function statusLabel(card: QuotaResetCard): string {
   </component>
 </template>
 
-<style scoped src="../../features/settings/settings-common.css"></style>
-
-<style scoped src="../../features/settings/plan-usage.css"></style>
-
 <style scoped>
-.pu-hint {
+.qr-history-list :deep(.settings-row__hint) {
   font-variant-numeric: tabular-nums;
-}
-.qr-history-status {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  white-space: nowrap;
-}
-.qr-history-empty {
-  margin: 0;
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  color: var(--color-text-faint);
 }
 .qr-history-more {
   display: flex;

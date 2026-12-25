@@ -37,7 +37,7 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => ({
 
 import AddProviderPage from '../../../src/renderer/features/settings/AddProviderPage.vue';
 import ProviderForm from '../../../src/renderer/features/settings/ProviderForm.vue';
-import { cleanup, getByRole, getByText, isHidden, msg, queryAllByText, render, settle, typeInto } from './helpers/dom';
+import { cleanup, containing, getByRole, getByText, isHidden, msg, press, queryAllByText, render, settle, typeInto } from './helpers/dom';
 
 const acme: AppCatalogProvider = {
   id: 'acme',
@@ -98,6 +98,18 @@ const fill = async (placeholder: string, value: string): Promise<void> => {
   await nextTick();
 };
 const notices = (): [string, string][] => fake.notify.mock.calls.map(([notice]) => [notice.severity, notice.title]);
+const chooseSource = async (label: string): Promise<void> => {
+  getByRole(host, 'combobox', { name: msg('providers.fieldSource') }).click();
+  await settle();
+  getByRole(document.body, 'option', { name: label }).click();
+  await settle();
+};
+const idInput = (): HTMLInputElement => {
+  const found = visible<HTMLInputElement>('.pid input');
+  if (found.length !== 1) throw new Error(`Found ${found.length} provider ID inputs`);
+  return found[0]!;
+};
+const idValue = (): string | null | undefined => visible<HTMLElement>('.pid-value')[0]?.textContent;
 
 beforeEach(() => {
   added.mockReset();
@@ -116,8 +128,8 @@ describe('adding a provider from the catalog', () => {
   beforeEach(async () => {
     host = render(AddProviderPage, { onAdded: added, onCancel: cancel }).host;
     await settle();
-    await click(msg('providers.catalog.sourceCatalog'));
-    getByText(host, 'Acme AI').closest('button')!.click();
+    await chooseSource(msg('providers.catalog.sourceCatalog'));
+    getByRole(host, 'button', { name: containing('Acme AI') }).click();
     await settle();
   });
   const importIt = (): Promise<void> => click(msg('providers.catalog.importAction'));
@@ -172,13 +184,54 @@ describe('adding a provider from the catalog', () => {
   });
 });
 
+describe('moving between the directory and the import form', () => {
+  beforeEach(async () => {
+    host = render(AddProviderPage, { onAdded: added, onCancel: cancel }).host;
+    await settle();
+    await chooseSource(msg('providers.catalog.sourceCatalog'));
+  });
+
+  it('keeps the search term when returning from the import form', async () => {
+    await fill(msg('providers.catalog.searchPlaceholder'), 'acme');
+    getByRole(host, 'button', { name: containing('Acme AI') }).click();
+    await settle();
+    await click(msg('providers.addProvider'));
+
+    expect(field(msg('providers.catalog.searchPlaceholder')).value).toBe('acme');
+    getByRole(host, 'button', { name: containing('Acme AI') });
+  });
+
+  it('restores the directory ID when the ID edit is cancelled or escaped', async () => {
+    getByRole(host, 'button', { name: containing('Acme AI') }).click();
+    await settle();
+    expect(idValue()).toBe('Acme AI');
+
+    await click(msg('providers.editProviderId'));
+    typeInto(idInput(), 'acme-edited');
+    await nextTick();
+    await click(msg('common.cancel'));
+    expect(visible('.pid input')).toEqual([]);
+    expect(idValue()).toBe('Acme AI');
+
+    await click(msg('providers.editProviderId'));
+    typeInto(idInput(), 'acme-escaped');
+    await nextTick();
+    press(idInput(), 'Escape');
+    await settle();
+    expect(visible('.pid input')).toEqual([]);
+    expect(idValue()).toBe('Acme AI');
+    getByRole(host, 'button', { name: msg('providers.catalog.importAction') });
+    expect(cancel).not.toHaveBeenCalled();
+  });
+});
+
 describe('adding providers from an api.json address', () => {
   const ADDRESS = 'https://example.com/api.json';
 
   beforeEach(async () => {
     host = render(AddProviderPage, { onAdded: added, onCancel: cancel }).host;
     await settle();
-    await click('api.json');
+    await chooseSource('api.json');
   });
   const importIt = (): Promise<void> => click(msg('providers.catalog.importAction'));
 

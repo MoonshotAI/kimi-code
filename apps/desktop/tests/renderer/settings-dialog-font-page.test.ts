@@ -63,14 +63,18 @@ it('grows the real Settings dialog to fit a font page and handles Escape from it
   });
   expect(dialog().classList.contains('settings-dialog')).toBe(true);
   expect(dialog().style.height).toBe('');
+  expect(document.querySelector('.settings-page-title')?.textContent).toBe('General');
   document.querySelector<HTMLButtonElement>('[data-settings-subpage-origin="transcript"]')!.click();
   await flush();
   expect(document.querySelector('.settings-subpage')).not.toBeNull();
   const back = document.querySelector<HTMLButtonElement>('.settings-subpage-back')!;
-  expect(back.closest('.settings-region-header')).not.toBeNull();
-  expect(document.querySelector('.settings-subpage')?.contains(back)).toBe(false);
+  expect(back.closest('.body')).toBe(body);
+  expect(document.querySelector('.settings-subpage')?.contains(back)).toBe(true);
+  expect(document.querySelector('.settings-subpage-headline')?.firstElementChild).toBe(back);
   expect(document.querySelectorAll('.settings-subpage-back')).toHaveLength(1);
   expect(back.textContent).toContain('Typefaces and Fonts');
+  expect(document.querySelector('.settings-page-head')).toBeNull();
+  expect(document.querySelector('.settings-tab-list [role="tab"][aria-selected="true"]')?.textContent?.trim()).toBe('General');
   await vi.waitFor(() => expect(dialog().style.height).toBe('960px'));
   expect(document.activeElement).toBe(back);
   const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
@@ -78,6 +82,7 @@ it('grows the real Settings dialog to fit a font page and handles Escape from it
   await flush();
   expect(event.defaultPrevented).toBe(true);
   expect(document.querySelector('.settings-subpage')).toBeNull();
+  expect(document.querySelector('.settings-page-title')?.textContent).toBe('General');
   expect(dialog().style.height).toBe('');
 }, 60_000);
 
@@ -123,9 +128,9 @@ it('opens Agent & Sessions on initialTab="agent", scrolls to and highlights runn
 
   const control = document.querySelector<HTMLElement>('[aria-label="Send while running"]')!;
   expect(control).not.toBeNull();
-  const row = control.closest<HTMLElement>('.row')!;
+  const row = control.closest<HTMLElement>('[data-setting-highlighted]')!;
   expect(row.getAttribute('data-setting-highlighted')).toBe('true');
-  expect(row.classList.contains('row-highlighted')).toBe(true);
+  expect(row.classList.contains('is-highlighted')).toBe(true);
   expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' });
   expect(scrollIntoView.mock.contexts).toContain(row);
 

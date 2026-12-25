@@ -4,7 +4,8 @@ import { useI18n } from 'vue-i18n';
 
 import type { RcDevice } from '../../core/lib';
 import { useAnchoredMenu } from '../../features';
-import { Button, Icon, IconButton, Input, Link, Menu, MenuItem, Spinner, StatusDot } from '../../ui';
+import { BlockState, InlineNotice, SettingsRow, SettingsSection, StatusLabel } from '../../features/settings/ui';
+import { Badge, Icon, IconButton, Input, Link, Menu, MenuItem, Spinner } from '../../ui';
 
 import { track } from '../../lib/track';
 
@@ -115,9 +116,8 @@ function deviceMeta(device: RcDevice): string {
 </script>
 
 <template>
-  <section class="rc-devices">
-    <div class="rc-devices__head">
-      <div class="rc-devices__title">{{ t('remoteControl.devicesTitle') }}</div>
+  <SettingsSection :title="t('remoteControl.devicesTitle')">
+    <template #action>
       <IconButton
         size="sm"
         :label="t('remoteControl.refreshDevices')"
@@ -128,111 +128,122 @@ function deviceMeta(device: RcDevice): string {
         <Spinner v-if="refreshing" size="xs" />
         <Icon v-else name="refresh" />
       </IconButton>
-    </div>
+    </template>
 
-    <div v-if="devices === null && loading" class="rc-devices__center">
-      <Spinner size="md" />
-    </div>
+    <BlockState v-if="devices === null && loading" state="loading" />
 
-    <div v-else-if="devices === null && error" class="rc-devices__center">
-      <span class="rc-devices__error-title">{{ t('remoteControl.devicesLoadFailed') }}</span>
-      <span class="rc-devices__error-detail">{{ error }}</span>
-      <Button variant="secondary" @click="onRefresh">
-        {{ t('remoteControl.retry') }}
-      </Button>
-    </div>
+    <BlockState
+      v-else-if="devices === null && error"
+      state="error"
+      :title="t('remoteControl.devicesLoadFailed')"
+      :hint="error"
+      :retry-label="t('remoteControl.retry')"
+      @retry="onRefresh"
+    />
 
-    <div v-else-if="devices !== null && devices.length === 0" class="rc-devices__empty">
-      <Icon name="device-desktop" size="lg" />
-      <strong>{{ t('remoteControl.emptyDevicesTitle') }}</strong>
-      <span>{{ t('remoteControl.emptyDevicesHint') }}</span>
-    </div>
+    <BlockState
+      v-else-if="devices !== null && devices.length === 0"
+      state="empty"
+      :title="t('remoteControl.emptyDevicesTitle')"
+      :hint="t('remoteControl.emptyDevicesHint')"
+    >
+      <template #icon>
+        <Icon name="device-desktop" />
+      </template>
+    </BlockState>
 
     <template v-else-if="devices !== null">
-      <div v-if="error" class="rc-devices__inline-error">
-        <span>{{ t('remoteControl.devicesLoadFailed') }}</span>
-        <Link @click="onRefresh">{{ t('remoteControl.retry') }}</Link>
-      </div>
-      <div class="rc-devices__list">
-        <div
-          v-for="device in devices"
-          :key="device.device_id"
-          class="rc-device"
-          :class="{ 'rc-device--offline': device.status !== 'online' }"
-        >
-          <div class="rc-device__icon">
+      <InlineNotice v-if="error" tone="error">
+        {{ t('remoteControl.devicesLoadFailed') }}
+        <template #action>
+          <Link variant="muted" @click="onRefresh">{{ t('remoteControl.retry') }}</Link>
+        </template>
+      </InlineNotice>
+      <SettingsRow
+        v-for="device in devices"
+        :key="device.device_id"
+        class="rc-device"
+        :class="{ 'rc-device--offline': device.status !== 'online' }"
+        variant="two-line"
+      >
+        <template #lead>
+          <span class="rc-device__icon">
             <Icon name="device-desktop" />
-          </div>
+          </span>
+        </template>
 
-          <form
-            v-if="renamingId === device.device_id"
-            class="rc-device__rename"
-            @submit.prevent="void submitRename(device)"
+        <form
+          v-if="renamingId === device.device_id"
+          class="rc-device__rename"
+          @submit.prevent="void submitRename(device)"
+        >
+          <Input
+            :ref="
+              (el) => {
+                renameInput = el as InstanceType<typeof Input> | null;
+              }
+            "
+            v-model="renameValue"
+            size="sm"
+            maxlength="50"
+            :error="renameFailed"
+            :disabled="renameSubmitting"
+            :placeholder="t('remoteControl.renamePlaceholder')"
+            :aria-label="t('remoteControl.rename')"
+            @keydown.esc.prevent="cancelRename"
+          />
+          <IconButton
+            size="sm"
+            type="submit"
+            :label="t('remoteControl.save')"
+            :tooltip="t('remoteControl.save')"
+            :disabled="renameSubmitting || renameValue.trim().length === 0"
           >
-            <Input
-              :ref="
-                (el) => {
-                  renameInput = el as InstanceType<typeof Input> | null;
-                }
-              "
-              v-model="renameValue"
-              size="sm"
-              maxlength="50"
-              :error="renameFailed"
-              :disabled="renameSubmitting"
-              :placeholder="t('remoteControl.renamePlaceholder')"
-              :aria-label="t('remoteControl.rename')"
-              @keydown.esc.prevent="cancelRename"
-            />
-            <IconButton
-              size="sm"
-              type="submit"
-              :label="t('remoteControl.save')"
-              :tooltip="t('remoteControl.save')"
-              :disabled="renameSubmitting || renameValue.trim().length === 0"
-            >
-              <Icon name="check" />
-            </IconButton>
-            <IconButton
-              size="sm"
-              :label="t('remoteControl.cancel')"
-              :tooltip="t('remoteControl.cancel')"
-              :disabled="renameSubmitting"
-              @click="cancelRename"
-            >
-              <Icon name="close" />
-            </IconButton>
-          </form>
+            <Icon name="check" />
+          </IconButton>
+          <IconButton
+            size="sm"
+            :label="t('remoteControl.cancel')"
+            :tooltip="t('remoteControl.cancel')"
+            :disabled="renameSubmitting"
+            @click="cancelRename"
+          >
+            <Icon name="close" />
+          </IconButton>
+        </form>
 
-          <template v-else>
-            <div class="rc-device__info">
-              <div class="rc-device__name-line">
-                <span class="rc-device__name" :title="device.alias">{{ device.alias }}</span>
-                <span v-if="device.device_id === currentDeviceId" class="rc-device__current">
-                  {{ t('remoteControl.currentDevice') }}
-                </span>
-              </div>
-              <div class="rc-device__meta" :title="deviceMeta(device)">{{ deviceMeta(device) }}</div>
-            </div>
-            <div class="rc-device__status">
-              <StatusDot :status="device.status === 'online' ? 'ok' : undefined" />
-              <span>{{ device.status === 'online' ? t('remoteControl.online') : t('remoteControl.offline') }}</span>
-            </div>
-            <IconButton
-              class="rc-device__menu-button"
-              size="sm"
-              :label="t('remoteControl.deviceMenu')"
-              :tooltip="t('remoteControl.deviceMenu')"
-              @click="void toggleMenu(device, $event)"
-            >
-              <Icon name="dots-horizontal" size="sm" />
-            </IconButton>
-          </template>
-        </div>
-      </div>
-      <p v-if="renameFailed" class="rc-device__rename-error">{{ t('remoteControl.renameFailed') }}</p>
+        <template v-else>
+          <div class="rc-device__name-line">
+            <span class="rc-device__name" :title="device.alias">{{ device.alias }}</span>
+            <Badge v-if="device.device_id === currentDeviceId" variant="neutral" size="sm">
+              {{ t('remoteControl.currentDevice') }}
+            </Badge>
+          </div>
+          <div class="rc-device__meta" :title="deviceMeta(device)">{{ deviceMeta(device) }}</div>
+        </template>
+
+        <template v-if="renamingId !== device.device_id" #trail>
+          <StatusLabel
+            class="rc-device__status"
+            :type="device.status === 'online' ? 'success' : 'muted'"
+            :label="device.status === 'online' ? t('remoteControl.online') : t('remoteControl.offline')"
+          />
+          <IconButton
+            class="rc-device__menu-button"
+            size="sm"
+            :label="t('remoteControl.deviceMenu')"
+            :tooltip="t('remoteControl.deviceMenu')"
+            @click="void toggleMenu(device, $event)"
+          >
+            <Icon name="dots-horizontal" />
+          </IconButton>
+        </template>
+      </SettingsRow>
+      <InlineNotice v-if="renameFailed" tone="error" class="rc-devices__notice">
+        {{ t('remoteControl.renameFailed') }}
+      </InlineNotice>
     </template>
-  </section>
+  </SettingsSection>
 
   <Teleport to="body">
     <Transition name="ui-menu-pop">
@@ -272,83 +283,9 @@ function deviceMeta(device: RcDevice): string {
 </template>
 
 <style scoped>
-.rc-devices {
-  min-width: 0;
-}
-.rc-devices__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
-.rc-devices__title {
-  color: var(--color-text);
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-}
-.rc-devices__center,
-.rc-devices__empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  min-height: 132px;
-  padding: var(--space-4);
-  border-radius: var(--radius-xl);
-  background: var(--color-surface);
-  text-align: center;
-}
-.rc-devices__error-title {
-  color: var(--color-text);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-}
-.rc-devices__error-detail {
-  max-width: 100%;
-  overflow: hidden;
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.rc-devices__empty {
-  color: var(--color-text-faint);
-}
-.rc-devices__empty strong {
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-}
-.rc-devices__empty span {
-  font-size: var(--text-xs);
-  line-height: var(--leading-normal);
-}
-.rc-devices__inline-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-top: var(--space-2);
-  color: var(--color-danger);
-  font-size: var(--text-xs);
-}
-.rc-devices__list {
-  margin-top: var(--space-2);
-  overflow: hidden;
-  border-radius: var(--radius-xl);
-  background: var(--color-surface);
-}
-.rc-device {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: 56px;
-  padding: var(--space-2) var(--space-4);
-  border-bottom: var(--p-hairline) solid var(--color-line);
-}
-.rc-device:last-child {
-  border-bottom: 0;
+.rc-devices__notice {
+  min-height: 42px;
+  padding: var(--space-2) 0;
 }
 .rc-device__icon {
   display: flex;
@@ -358,70 +295,41 @@ function deviceMeta(device: RcDevice): string {
   height: 32px;
   flex: none;
   border-radius: var(--radius-md);
-  background: var(--color-bg);
+  background: var(--color-fill-2);
   color: var(--color-text-muted);
-}
-.rc-device__info {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
 }
 .rc-device__name-line {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
+  line-height: 20px;
 }
 .rc-device__name {
   overflow: hidden;
   color: var(--color-text);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
+  font-size: var(--text-base);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.rc-device__current {
-  flex: none;
-  padding: 1px 6px;
-  border-radius: var(--radius-xs);
-  background: var(--color-selected);
-  color: var(--color-text-muted);
-  font-size: 10px;
-  font-weight: var(--weight-medium);
-}
 .rc-device__meta {
-  margin-top: 2px;
+  margin-top: var(--space-05);
   overflow: hidden;
   color: var(--color-text-faint);
   font-size: var(--text-xs);
+  line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.rc-device__status {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-1);
-  flex: none;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-}
-.rc-device--offline .rc-device__name,
-.rc-device--offline .rc-device__status {
+.rc-device--offline .rc-device__name {
   color: var(--color-text-faint);
 }
 .rc-device__rename {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  flex: 1;
+  max-width: 100%;
   min-width: 0;
-}
-.rc-device__rename-error {
-  margin: var(--space-2) 0 0;
-  color: var(--color-danger);
-  font-size: var(--text-xs);
 }
 .rc-device__menu {
   position: fixed;
@@ -431,7 +339,7 @@ function deviceMeta(device: RcDevice): string {
   user-select: none;
 }
 @media (max-width: 720px) {
-  .rc-device__status span:last-child {
+  .rc-device__status :deep(.status-label__text) {
     display: none;
   }
   .rc-device__meta {

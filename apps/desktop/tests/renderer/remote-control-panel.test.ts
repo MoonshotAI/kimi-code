@@ -47,6 +47,7 @@ const makeApi = (enabled: boolean) => ({
 const { t } = createKimiI18n({ locale: 'en' }).global;
 const onLogin = vi.fn<() => void>();
 let app: App | undefined;
+let activeController: ReturnType<typeof useRemoteControl> | undefined;
 
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 6; i += 1) await nextTick();
@@ -58,20 +59,30 @@ const button = (name: string, root: ParentNode = document): HTMLButtonElement =>
   if (found.length !== 1) throw new Error(`Found ${found.length} buttons named ${name}`);
   return found[0]!;
 };
-const remoteSwitch = (): HTMLElement => {
-  const found = document.querySelector<HTMLElement>(`[role="switch"][aria-label="${t('remoteControl.title')}"]`);
+const remoteSwitch = (): HTMLButtonElement => {
+  const found = document.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${t('remoteControl.title')}"]`);
   if (found === null) throw new Error('The remote control switch is missing');
   return found;
 };
+const restoreSwitch = (): HTMLButtonElement => {
+  const found = document.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${t('remoteControl.restoreState')}"]`);
+  if (found === null) throw new Error('The restore switch is missing');
+  return found;
+};
 
-async function mount(options: { enabled: boolean; signedIn: boolean }): Promise<ReturnType<typeof makeApi>> {
+async function mount(
+  options: { enabled: boolean; signedIn: boolean },
+  configure?: (api: ReturnType<typeof makeApi>) => void,
+): Promise<ReturnType<typeof makeApi>> {
   onLogin.mockReset();
   const api = makeApi(options.enabled);
+  configure?.(api);
   const host = document.createElement('div');
   document.body.append(host);
   app = createApp(
     defineComponent(() => {
       const controller = useRemoteControl(api);
+      activeController = controller;
       return () => [h(RemoteControlPanel, { controller, signedIn: options.signedIn, onLogin }), h(ConfirmDialogHost)];
     }),
   );
@@ -82,10 +93,16 @@ async function mount(options: { enabled: boolean; signedIn: boolean }): Promise<
   return api;
 }
 
-async function askToRemove(alias: string, action: 'deactivate' | 'delete'): Promise<void> {
-  const row = [...document.querySelectorAll('.rc-device')].find((el) => el.textContent?.includes(alias));
+const deviceRow = (alias: string): HTMLElement => {
+  const row = [...document.querySelectorAll<HTMLElement>('.rc-device')].find((el) =>
+    el.textContent?.includes(alias),
+  );
   if (row === undefined) throw new Error(`No device ${alias}`);
-  button(t('remoteControl.deviceMenu'), row).click();
+  return row;
+};
+
+async function openDeviceMenu(alias: string, action: 'rename' | 'deactivate' | 'delete'): Promise<void> {
+  button(t('remoteControl.deviceMenu'), deviceRow(alias)).click();
   await flush();
   const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
     (el) => el.textContent?.trim() === t(`remoteControl.${action}`),
@@ -95,10 +112,14 @@ async function askToRemove(alias: string, action: 'deactivate' | 'delete'): Prom
   await flush();
 }
 
+const askToRemove = (alias: string, action: 'deactivate' | 'delete'): Promise<void> =>
+  openDeviceMenu(alias, action);
+
 afterEach(() => {
   useConfirmDialog().settle(false);
   app?.unmount();
   app = undefined;
+  activeController = undefined;
   document.body.innerHTML = '';
 });
 
@@ -114,6 +135,53 @@ describe('the remote control switch', () => {
     await vi.waitFor(() => expect(remoteSwitch().getAttribute('aria-checked')).toBe('false'));
     expect(api.setRemoteControlEnabled).toHaveBeenLastCalledWith(false);
     expect(onLogin).not.toHaveBeenCalled();
+  });
+
+  it('turns remote control on when the row text is clicked', async () => {
+    const api = await mount({ enabled: false, signedIn: true });
+    const row = remoteSwitch().closest('label');
+    if (row === null) throw new Error('The remote control switch row is not a label');
+    const title = [...row.querySelectorAll<HTMLElement>('div')].find(
+      (el) => el.textContent?.trim() === t('remoteControl.title'),
+    );
+    if (title === undefined) throw new Error('The remote control row title is missing');
+
+    title.click();
+    await vi.waitFor(() => expect(api.setRemoteControlEnabled).toHaveBeenLastCalledWith(true));
+  });
+
+  it('disables the switch when the first status load fails and re-enables it after a retry', async () => {
+    const api = await mount({ enabled: false, signedIn: true }, (stub) => {
+      stub.getRemoteControlStatus
+        .mockRejectedValueOnce(new Error('daemon unreachable'))
+        .mockResolvedValue(status(false));
+    });
+
+    expect(document.querySelector('.rcp')?.textContent).toContain(t('remoteControl.statusLoadFailed'));
+    expect(remoteSwitch().disabled).toBe(true);
+    expect(restoreSwitch().disabled).toBe(false);
+
+    button(t('remoteControl.retry')).click();
+    await vi.waitFor(() => expect(remoteSwitch().disabled).toBe(false));
+    expect(api.getRemoteControlStatus).toHaveBeenCalledTimes(2);
+
+    remoteSwitch().click();
+    await vi.waitFor(() => expect(api.setRemoteControlEnabled).toHaveBeenLastCalledWith(true));
+  });
+
+  it('keeps the switch usable when a later status refresh fails', async () => {
+    const api = await mount({ enabled: true, signedIn: true });
+    api.getRemoteControlStatus.mockRejectedValueOnce(new Error('relay unreachable'));
+
+    await activeController!.loadStatus();
+    await flush();
+
+    expect(document.querySelector('.rcp')?.textContent).toContain(t('remoteControl.statusLoadFailed'));
+    expect(remoteSwitch().getAttribute('aria-checked')).toBe('true');
+    expect(remoteSwitch().disabled).toBe(false);
+
+    remoteSwitch().click();
+    await vi.waitFor(() => expect(api.setRemoteControlEnabled).toHaveBeenLastCalledWith(false));
   });
 
   it('asks a signed-out user to sign in instead of turning it on', async () => {
@@ -171,6 +239,28 @@ describe('removing a remote control device', () => {
     await askToRemove('Office Mac', 'deactivate');
     button(t('remoteControl.deactivate'), dialog()).click();
     await vi.waitFor(() => expect(document.querySelector('.rcp')?.textContent).toContain('The cloud is unavailable'));
+  });
+});
+
+describe('renaming a remote control device', () => {
+  it('tells the user when renaming fails and keeps the editor open', async () => {
+    const api = await mount({ enabled: true, signedIn: true });
+    api.renameRemoteControlDevice.mockRejectedValueOnce(new Error('cloud unavailable'));
+
+    const row = deviceRow('Office Mac');
+    await openDeviceMenu('Office Mac', 'rename');
+    const input = row.querySelector<HTMLInputElement>('input');
+    if (input === null) throw new Error('The rename input is missing');
+    input.value = 'Studio Mac';
+    input.dispatchEvent(new Event('input'));
+    await flush();
+    row.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+
+    await vi.waitFor(() =>
+      expect(document.querySelector('.rcp')?.textContent).toContain(t('remoteControl.renameFailed')),
+    );
+    expect(api.renameRemoteControlDevice).toHaveBeenCalledExactlyOnceWith('office', 'Studio Mac');
+    expect(row.querySelector<HTMLInputElement>('input')?.value).toBe('Studio Mac');
   });
 });
 

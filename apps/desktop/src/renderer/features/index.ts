@@ -131,7 +131,9 @@ export { default as FontSettingsPage } from './settings/FontSettingsPage.vue';
 export { default as FontSettingsRow } from './settings/FontSettingsRow.vue';
 export { default as GlobalAgentsMdSetting } from './settings/GlobalAgentsMdSetting.vue';
 export { default as SettingsSubpage } from './settings/SettingsSubpage.vue';
+export { default as SettingsPageAction, SettingsPageActionsKey } from './settings/SettingsPageAction.vue';
 export {
+  SettingsSubpageDepthKey,
   SettingsSubpageHostKey,
   useSettingsSubpage,
   type SettingsSubpage as SettingsSubpageState,

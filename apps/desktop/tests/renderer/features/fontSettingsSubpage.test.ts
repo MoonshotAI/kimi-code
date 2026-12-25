@@ -28,6 +28,7 @@ afterEach(() => {
   host = null;
   platform.windows = false;
   useFontPrefs().setFontPref('ui', { mode: 'kimi', families: [] });
+  useFontPrefs().setFontPref('terminal', { size: null });
 });
 
 const TARGETS: FontTarget[] = ['ui', 'transcript', 'code', 'terminal'];
@@ -79,6 +80,19 @@ describe('font settings child page', () => {
     expect(row('ui').textContent).toContain('Kimi Code default');
     expect(row('transcript').textContent).toContain('Same as UI font');
     expect(row('ui').querySelector('[data-icon="chevron-right"]')).not.toBeNull();
+  });
+
+  it('edits the terminal font size inline without opening the child page', async () => {
+    const { row, page } = mount();
+    const input = row('terminal').querySelector<HTMLInputElement>('input[role="spinbutton"]')!;
+    input.click();
+    input.value = '16';
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await flush();
+    expect(useFontPrefs().fontPrefs.value.terminal.size).toBe(16);
+    expect(page()).toBeNull();
+    expect(row('ui').querySelector('input[role="spinbutton"]')).toBeNull();
   });
 
   it('opens the child page from a row and focuses its back link', async () => {

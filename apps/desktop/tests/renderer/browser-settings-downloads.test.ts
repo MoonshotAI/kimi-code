@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   getDownloads: vi.fn(),
   clear: vi.fn(),
+  clearHistory: vi.fn(),
   watch: vi.fn(),
   open: vi.fn(),
   remove: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock('../../src/renderer/lib/nativeBrowser', () => ({
     browserOpenDownload: mocks.open,
     browserRemoveDownload: mocks.remove,
     browserClearDownloads: mocks.clear,
+    browserClearHistory: mocks.clearHistory,
     browserGetDownloads: mocks.getDownloads,
     browserWatchDownloads: mocks.watch,
     onBrowserDownloads: (cb: (downloads: BrowserDownloadItem[]) => void) => { mocks.push = cb; return mocks.off; },
@@ -77,11 +79,11 @@ async function mount(initialSection = 'downloads', data = snapshot()): Promise<v
   await nextTick();
 }
 
-function rows(): HTMLLIElement[] {
-  return [...host.querySelectorAll<HTMLLIElement>('.bsp-item')];
+function rows(): HTMLElement[] {
+  return [...host.querySelectorAll<HTMLElement>('.bsp-item')];
 }
 
-function row(filename: string): HTMLLIElement {
+function row(filename: string): HTMLElement {
   return rows().find((item) => item.textContent?.includes(filename))!;
 }
 
@@ -166,17 +168,18 @@ it('shows the size of a completed download only when it is known', async () => {
 });
 
 it('offers clear only when there is a finished download to clear', async () => {
-  const clearButton = () => [...host.querySelectorAll<HTMLButtonElement>('.bsp-section-head button')].find((button) => button.textContent?.includes('Clear downloads'));
+  const clearButton = () => [...host.querySelectorAll<HTMLButtonElement>('.bsp-toolbar button')].find((button) => button.textContent?.includes('Clear downloads'));
   mocks.getDownloads.mockResolvedValue([{ ...running, active: true }, { ...interrupted, active: true }]);
   await mount();
   expect(clearButton()).toBeUndefined();
   mocks.push!([{ ...running, active: true }, interrupted]);
   await nextTick();
   expect(clearButton()).toBeDefined();
-  expect(host.querySelector('.bsp-foot')).toBeNull();
-  const head = host.querySelector('.bsp-section-head')!;
-  expect(head.querySelector('button[aria-label="Refresh downloads"]')).not.toBeNull();
-  expect(clearButton()!.compareDocumentPosition(head.querySelector('button[aria-label="Refresh downloads"]')!) & Node.DOCUMENT_POSITION_PRECEDING).not.toBe(0);
+  const toolbar = host.querySelector('.bsp-toolbar')!;
+  expect(toolbar.querySelector('[role="tablist"]')).not.toBeNull();
+  expect(toolbar.querySelector('input[type="search"][aria-label="Search downloads"]')).not.toBeNull();
+  expect(toolbar.querySelector('button[aria-label="Refresh downloads"]')).not.toBeNull();
+  expect(clearButton()!.compareDocumentPosition(toolbar.querySelector('button[aria-label="Refresh downloads"]')!) & Node.DOCUMENT_POSITION_PRECEDING).not.toBe(0);
 
   mocks.clear.mockResolvedValue(snapshot());
   mocks.getDownloads.mockResolvedValue([{ ...running, active: true }]);
@@ -187,23 +190,40 @@ it('offers clear only when there is a finished download to clear', async () => {
   expect(clearButton()).toBeUndefined();
 });
 
-it('renders each date group as its own card', async () => {
+it('renders each date group as its own section', async () => {
   const yesterday = { ...completed, id: 'old', url: 'https://example.com/old.zip', filename: 'old.zip', startedAt: now - 86_400_000 };
   mocks.getDownloads.mockResolvedValue([completed, running, yesterday]);
   await mount();
-  const cards = [...host.querySelectorAll<HTMLElement>('.bsp-download-group.settings-group')];
-  expect(cards).toHaveLength(2);
-  expect(host.querySelector('.bsp-date-group')).toBeNull();
-  const [today, earlier] = cards;
-  expect(today!.querySelector('.bsp-date-title')!.textContent).toBe('Today');
+  const groups = [...host.querySelectorAll<HTMLElement>('.bsp-download-group')];
+  expect(groups).toHaveLength(2);
+  const [today, earlier] = groups;
+  expect(today!.querySelector('.settings-section__title')!.textContent).toBe('Today');
   expect(today!.querySelectorAll('.bsp-item')).toHaveLength(2);
   expect(today!.textContent).toContain('done.zip');
   expect(today!.textContent).toContain('run.zip');
   expect(today!.textContent).not.toContain('old.zip');
-  expect(earlier!.querySelector('.bsp-date-title')!.textContent).toBe('Yesterday');
+  expect(earlier!.querySelector('.settings-section__title')!.textContent).toBe('Yesterday');
   expect(earlier!.querySelectorAll('.bsp-item')).toHaveLength(1);
   expect(earlier!.textContent).toContain('old.zip');
   expect(earlier!.textContent).not.toContain('done.zip');
+});
+
+it('places the history clear button in the toolbar alongside the section tabs, search and refresh', async () => {
+  const data = snapshot();
+  data.history = [{ id: 'h1', url: 'https://example.com/', title: 'Example', visitedAt: now }];
+  mocks.clearHistory.mockResolvedValue({ ...data, history: [] });
+  await mount('history', data);
+  const toolbar = host.querySelector('.bsp-toolbar')!;
+  expect(toolbar.querySelector('[role="tablist"]')).not.toBeNull();
+  expect(toolbar.querySelector('input[type="search"][aria-label="Search history"]')).not.toBeNull();
+  expect(toolbar.querySelector('button[aria-label="Refresh history"]')).not.toBeNull();
+  const clear = [...toolbar.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Clear history')!;
+  expect(clear).toBeDefined();
+  expect([...host.querySelectorAll<HTMLButtonElement>('button')].filter((button) => button.textContent?.trim() === 'Clear history')).toEqual([clear]);
+
+  clear.click();
+  await vi.waitFor(() => expect(mocks.clearHistory).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect([...toolbar.querySelectorAll<HTMLButtonElement>('button')].some((button) => button.textContent?.trim() === 'Clear history')).toBe(false));
 });
 
 it('hides remove while an interrupted download is still active', async () => {
@@ -419,7 +439,7 @@ it('shows the agent control switch first in settings and saves its new value', a
   mocks.getDownloads.mockResolvedValue([]);
   mocks.update.mockResolvedValue({ history: [], preferences: { agentControl: false, subagentControl: false, agentLocalFiles: false, askWhereToSave: false, autoplay: 'block', sound: 'muted', defaultZoomFactor: 1, searchEngine: 'google', customUserAgent: null, userAgentPresets: [] }, defaultUserAgent: 'Mozilla/5.0' });
   await mount('settings');
-  const first = host.querySelector('.settings-group .row')!;
+  const first = host.querySelector('.settings-row')!;
   expect(first.textContent).toContain('Let agents control the built-in browser');
   const toggle = first.querySelector<HTMLButtonElement>('[role="switch"]')!;
   expect(toggle.getAttribute('aria-checked')).toBe('true');
@@ -432,7 +452,7 @@ it('shows default-off subagent control directly below agent control and saves it
   const data = snapshot();
   mocks.update.mockImplementation(async (patch) => ({ ...data, preferences: { ...data.preferences, ...patch } }));
   await mount('settings');
-  const rows = host.querySelectorAll('.settings-group .row');
+  const rows = host.querySelectorAll('.settings-row');
   const second = rows[1]!;
   expect(rows[0]!.textContent).toContain('Let agents control the built-in browser');
   expect(second.textContent).toContain('Let subagents control the built-in browser');
@@ -452,7 +472,7 @@ it('shows default-off agent local files below subagent control and saves it', as
   const data = snapshot();
   mocks.update.mockImplementation(async (patch) => ({ ...data, preferences: { ...data.preferences, ...patch } }));
   await mount('settings');
-  const row = host.querySelectorAll('.settings-group .row')[2]!;
+  const row = host.querySelectorAll('.settings-row')[2]!;
   expect(row.textContent).toContain('Let agents open local files');
   expect(row.textContent).toContain('read any local file the browser can display');
   expect(browserZh.settings.agentLocalFiles).toBe('允许智能体打开本地文件');
@@ -468,7 +488,7 @@ it('disables subagent control while agent control is off without changing its st
   data.preferences.agentControl = false;
   data.preferences.subagentControl = true;
   await mount('settings', data);
-  const toggle = host.querySelectorAll('.settings-group .row')[1]!.querySelector<HTMLButtonElement>('[role="switch"]')!;
+  const toggle = host.querySelectorAll('.settings-row')[1]!.querySelector<HTMLButtonElement>('[role="switch"]')!;
   expect(toggle.disabled).toBe(true);
   expect(toggle.getAttribute('aria-checked')).toBe('true');
   toggle.click();

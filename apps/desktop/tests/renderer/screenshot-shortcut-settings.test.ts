@@ -6,6 +6,8 @@ import ComposerScreenshotShortcut from '../../src/renderer/features/composer/Com
 import ShortcutsPanel from '../../src/renderer/components/settings/ShortcutsPanel.vue';
 import { osGlobalFailures } from '../../src/renderer/composables/useShortcuts';
 import shortcuts from '../../src/renderer/i18n/locales/zh/shortcuts';
+import { IconResolverKey } from '../../src/renderer/ui';
+import { iconStub } from './features/helpers/dom';
 
 vi.mock('../../src/renderer/lib/track', () => ({ track: vi.fn() }));
 
@@ -34,6 +36,7 @@ function mount(component: App): void {
     locale: 'zh',
     messages: { zh: { shortcuts, settings: { tabs: { shortcuts: '快捷键' } } } },
   }));
+  app.provide(IconResolverKey, iconStub);
   app.mount(host);
 }
 
@@ -87,15 +90,31 @@ describe('screenshot shortcut settings entry', () => {
 
   it('shows the inline error from the failure state and clears it when registration recovers', async () => {
     mount(createApp(ShortcutsPanel, { initialAction: 'captureScreenshot' }));
+    const notice = () => host.querySelector('.sc-row [role="status"]');
+    const noticeIcon = () => notice()?.querySelector('svg')?.getAttribute('data-icon');
+
     osGlobalFailures.captureScreenshot = 'conflicted';
     await nextTick();
     expect(host.querySelector('.sc-row')?.textContent).toContain(shortcuts.globalTaken);
+    expect(notice()?.getAttribute('data-tone')).toBe('error');
+    expect(noticeIcon()).toBe('exclamation');
+
+    osGlobalFailures.captureScreenshot = 'invalid';
+    await nextTick();
+    expect(host.querySelector('.sc-row')?.textContent).toContain(shortcuts.invalid);
+    expect(notice()?.getAttribute('data-tone')).toBe('error');
+    expect(noticeIcon()).toBe('exclamation');
+
     osGlobalFailures.captureScreenshot = 'channel-disabled';
     await nextTick();
     expect(host.querySelector('.sc-row')?.textContent).toContain(shortcuts.channelDisabled);
+    expect(notice()?.getAttribute('data-tone')).toBe('warning');
+    expect(noticeIcon()).toBe('alert-triangle');
+
     delete osGlobalFailures.captureScreenshot;
     await nextTick();
     expect(host.querySelector('.sc-row')?.textContent).not.toContain(shortcuts.globalTaken);
     expect(host.querySelector('.sc-row')?.textContent).not.toContain(shortcuts.channelDisabled);
+    expect(notice()).toBeNull();
   });
 });

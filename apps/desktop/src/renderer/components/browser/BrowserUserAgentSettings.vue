@@ -15,6 +15,7 @@ import {
   menuNavigationIndex,
 } from '../../ui';
 import { copyTextToClipboard } from '../../core/lib';
+import { InlineNotice, SettingsRow, SettingsSection } from '../../features/settings/ui';
 import type { BrowserDataSnapshot, BrowserPreferencesPatch } from '../../../shared/browser-data';
 import {
   BROWSER_USER_AGENT_MAX,
@@ -320,56 +321,58 @@ onBeforeUnmount(() => closePresetMenu());
 </script>
 
 <template>
-  <div class="settings-group bua-group">
-    <div class="row">
-      <span class="rlabel">
-        {{ t('browser.settings.userAgent') }}
-        <small>{{ t('browser.settings.userAgentHint') }}</small>
-      </span>
-      <SegmentedControl
-        size="xs"
-        :model-value="mode"
-        :options="modeOptions"
-        :disabled="saving"
-        :aria-label="t('browser.settings.userAgent')"
-        @update:model-value="setMode"
-      />
-    </div>
-    <div class="row bua-editor">
-      <template v-if="mode === 'default'">
-        <div class="bua-readonly-block">
-          <p
-            class="bua-readonly"
-            role="textbox"
-            aria-readonly="true"
-            :aria-label="t('browser.settings.userAgentDefaultValue')"
-          >{{ snapshot.defaultUserAgent }}</p>
-          <IconButton
-            size="sm"
-            class="bua-copy"
-            :label="copied ? t('browser.settings.userAgentCopied') : t('browser.settings.userAgentCopy')"
-            :tooltip="copied ? t('browser.settings.userAgentCopied') : t('browser.settings.userAgentCopy')"
-            @click="copyDefault"
-          >
-            <Icon :name="copied ? 'check' : 'copy'" size="sm" />
-          </IconButton>
-        </div>
-      </template>
-      <template v-else>
-        <Textarea
-          v-model="draft"
-          class="bua-value"
+  <SettingsSection class="bua-group">
+    <SettingsRow
+      variant="two-line"
+      :label="t('browser.settings.userAgent')"
+      :description="t('browser.settings.userAgentHint')"
+    >
+      <template #trail>
+        <SegmentedControl
           size="sm"
-          :rows="2"
-          autosize
-          :error="!valid"
+          :model-value="mode"
+          :options="modeOptions"
           :disabled="saving"
-          :placeholder="t('browser.settings.userAgentPlaceholder')"
-          :aria-label="t('browser.settings.userAgentCustomValue')"
+          :aria-label="t('browser.settings.userAgent')"
+          @update:model-value="setMode"
         />
-        <p v-if="!valid" class="bua-error" role="alert">{{ errorText }}</p>
-        <p v-else-if="failed" class="bua-error" role="alert">{{ t('browser.settings.userAgentSaveFailed') }}</p>
-        <p v-if="presetDeleteFailed" class="bua-error" role="alert">{{ t('browser.settings.userAgentPresetDeleteFailed') }}</p>
+      </template>
+    </SettingsRow>
+    <div class="bua-editor">
+      <div v-if="mode === 'default'" class="bua-readonly-block">
+        <p
+          class="bua-readonly"
+          role="textbox"
+          aria-readonly="true"
+          :aria-label="t('browser.settings.userAgentDefaultValue')"
+        >{{ snapshot.defaultUserAgent }}</p>
+        <IconButton
+          size="sm"
+          class="bua-copy"
+          :label="copied ? t('browser.settings.userAgentCopied') : t('browser.settings.userAgentCopy')"
+          :tooltip="copied ? t('browser.settings.userAgentCopied') : t('browser.settings.userAgentCopy')"
+          @click="copyDefault"
+        >
+          <Icon :name="copied ? 'check' : 'copy'" size="sm" />
+        </IconButton>
+      </div>
+      <template v-else>
+        <div class="bua-field">
+          <Textarea
+            v-model="draft"
+            class="bua-value"
+            size="sm"
+            :rows="2"
+            autosize
+            :error="!valid"
+            :disabled="saving"
+            :placeholder="t('browser.settings.userAgentPlaceholder')"
+            :aria-label="t('browser.settings.userAgentCustomValue')"
+          />
+          <p v-if="!valid" class="bua-error" role="alert">{{ errorText }}</p>
+          <InlineNotice v-else-if="failed" tone="error" class="bua-error" role="alert">{{ t('browser.settings.userAgentSaveFailed') }}</InlineNotice>
+          <InlineNotice v-if="presetDeleteFailed" tone="error" class="bua-error" role="alert">{{ t('browser.settings.userAgentPresetDeleteFailed') }}</InlineNotice>
+        </div>
         <div class="bua-actions">
           <span class="bua-preset-actions">
             <Button
@@ -469,25 +472,21 @@ onBeforeUnmount(() => closePresetMenu());
         </Button>
       </template>
     </Dialog>
-  </div>
+  </SettingsSection>
 </template>
 
-<style scoped src="../../features/settings/settings-common.css"></style>
-
 <style scoped>
-.bua-group {
-  margin-top: var(--space-4);
-}
-.bua-group > .row {
-  min-height: var(--browser-settings-row-min-height);
-}
-.bua-group > .row:first-child > .rlabel {
-  flex: 1;
-  min-width: 0;
-}
 .bua-editor {
+  display: flex;
   flex-direction: column;
   align-items: stretch;
+  gap: var(--space-3);
+  padding: var(--space-3) 0 var(--space-4);
+}
+.bua-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
 }
 .bua-value {
   font-family: var(--font-mono);
@@ -497,6 +496,8 @@ onBeforeUnmount(() => closePresetMenu());
 .bua-readonly,
 .bua-preset-preview {
   margin: 0;
+  max-height: calc(9em + 2 * var(--space-2));
+  overflow-y: auto;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--color-fill-2);
@@ -523,6 +524,7 @@ onBeforeUnmount(() => closePresetMenu());
   margin: 0;
   font-family: var(--font-ui);
   font-size: var(--text-xs);
+  line-height: 18px;
   color: var(--color-danger);
 }
 .bua-actions {
@@ -567,6 +569,9 @@ onBeforeUnmount(() => closePresetMenu());
 .bua-preset-form {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-1);
+}
+.bua-preset-form :deep(.ui-field) {
+  gap: var(--space-1);
 }
 </style>

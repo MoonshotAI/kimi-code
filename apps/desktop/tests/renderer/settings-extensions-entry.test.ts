@@ -95,3 +95,40 @@ it('jumps to the main-window extensions page from the settings nav without selec
     }).success,
   ).toBe(true);
 });
+
+it('separates the three web nav groups without stray separators after hiding desktop-only tabs', async () => {
+  i18n.global.locale.value = 'zh';
+  initClientApi(createFakeKimiWebApi());
+  setKimiClientDeps({ t: (key: string) => key } as never);
+  stopClient = startKimiClient();
+  const host = document.createElement('div');
+  document.body.append(host);
+  app = createApp({
+    render: () =>
+      h(SettingsDialog, {
+        colorScheme: 'light',
+        fontScale: 'medium',
+        notify: false,
+        notifySound: false,
+        onFetchUsage: async () => ({ kind: 'error' }) as never,
+      }),
+  });
+  app.use(i18n);
+  app.use(clientPinia);
+  app.provide(KimiI18nKey, { t: (key: string) => key });
+  app.provide(IconResolverKey, () => defineComponent({ render: () => h('svg') }));
+  app.mount(host);
+  await flush();
+
+  const children = [...document.querySelectorAll<HTMLElement>('.settings-tab-list > *')];
+  const runs: string[][] = [[]];
+  for (const child of children) {
+    if (child.getAttribute('role') === 'separator') runs.push([]);
+    else runs[runs.length - 1]!.push(child.textContent?.trim() ?? '');
+  }
+  expect(runs).toEqual([
+    ['通用', '账户', '智能体与会话', '模型供应商'],
+    ['SSH', '工作树', '扩展'],
+    ['关于', '实验室', '已归档的会话'],
+  ]);
+});

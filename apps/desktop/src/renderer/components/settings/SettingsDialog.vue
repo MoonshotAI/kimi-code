@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type {
   AppConfig,
@@ -18,6 +18,8 @@ import { hasDesktopBridge } from '../../core/lib';
 import {
   HostsPanel,
   ProvidersPanel,
+  SettingsPageActionsKey,
+  SettingsSubpageDepthKey,
   useDialogFocus,
   useSettingsSubpage,
   WorktreesPanel,
@@ -32,7 +34,7 @@ import { canOpenInNative, openTextFileInNative } from '../../lib/nativeOpenIn';
 import { canPickWorkspaceDirectory, pickNativeFile } from '../../lib/nativeWorkspacePicker';
 import { createRuntimeEnvironmentVersionTrigger } from '../../lib/runtimeEnvironment';
 import {
-  visibleSettingsTabs,
+  visibleSettingsNavGroups,
   type SettingsTab,
 } from '../../lib/settingsTabs';
 import { track } from '../../lib/track';
@@ -150,7 +152,21 @@ function onBodyScroll(): void {
 }
 
 const remoteControl = useRemoteControl();
-const visibleTabs = computed(() => visibleSettingsTabs(desktopBridge));
+const navGroups = computed(() => visibleSettingsNavGroups(desktopBridge));
+const activeTabDef = computed(() => {
+  for (const group of navGroups.value) {
+    for (const item of group.items) {
+      if (item.kind === 'tab' && item.id === activeTab.value) return item;
+    }
+  }
+  return null;
+});
+
+const pageActionsRef = ref<HTMLElement | null>(null);
+provide(SettingsPageActionsKey, pageActionsRef);
+const subpageDepth = ref(0);
+provide(SettingsSubpageDepthKey, subpageDepth);
+const subpageOpen = computed(() => subpageDepth.value > 0);
 
 const dialogRef = ref<HTMLElement | null>(null);
 useDialogFocus(dialogRef);
@@ -233,53 +249,59 @@ defineExpose({ confirmDiscard });
 <template>
   <Dialog :open="true" :close-on-esc="false" forward-esc :aria-label="t('settings.title')" size="xl" height="fixed" :panel-class="'settings-dialog'" :panel-style="settingsSubpage.fitHeight.value === null ? undefined : { height: `${settingsSubpage.fitHeight.value}px` }" :padded="false" level="grouped" @close="requestClose">
     <div ref="dialogRef" class="sd">
+      <header class="settings-topbar">
+        <h2 class="settings-dialog-title settings-heading">{{ t('settings.title') }}</h2>
+        <IconButton size="sm" :label="t('settings.close')" :tooltip="t('settings.close')" @click="requestClose">
+          <Icon name="close" size="md" />
+        </IconButton>
+      </header>
+
       <nav class="settings-tabs" role="tablist" :aria-label="t('settings.title')">
-        <header class="settings-tabs-header">
-          <h2 class="settings-dialog-title">{{ t('settings.title') }}</h2>
-        </header>
         <div class="settings-tab-list">
-          <template v-for="tb in visibleTabs" :key="tb.id">
-            <button
-              type="button"
-              class="tab"
-              role="tab"
-              :aria-selected="activeTab === tb.id"
-              :class="{ on: activeTab === tb.id }"
-              @click="setTab(tb.id)"
-            >
-              <Icon :name="tb.icon" size="md" />
-              <span>{{ t(tb.labelKey) }}</span>
-            </button>
-            <div
-              v-if="tb.id === 'worktrees'"
-              class="tab tab--external"
-              data-settings-link="extensions"
-              @click="openExtensionsInMainWindow"
-            >
-              <Icon name="plugin" size="md" />
-              <span>{{ t('settings.tabs.extensions') }}</span>
-              <IconButton
-                size="sm"
-                class="tab__external-btn"
-                :label="t('settings.openExtensionsInMainWindow')"
-                :tooltip="t('settings.openExtensionsInMainWindow')"
-                tooltip-arrow
-                @click.stop="openExtensionsInMainWindow"
+          <template v-for="(group, groupIndex) in navGroups" :key="group.id">
+            <div v-if="groupIndex > 0" class="settings-tab-sep" role="separator" />
+            <template v-for="item in group.items" :key="item.id">
+              <button
+                v-if="item.kind === 'tab'"
+                type="button"
+                class="tab"
+                role="tab"
+                :aria-selected="activeTab === item.id"
+                :class="{ on: activeTab === item.id }"
+                @click="setTab(item.id)"
               >
-                <Icon name="arrow-up-right" size="sm" />
-              </IconButton>
-            </div>
+                <Icon :name="item.icon" size="md" />
+                <span>{{ t(item.labelKey) }}</span>
+              </button>
+              <div
+                v-else
+                class="tab tab--external"
+                :data-settings-link="item.id"
+                @click="openExtensionsInMainWindow"
+              >
+                <Icon :name="item.icon" size="md" />
+                <span>{{ t(item.labelKey) }}</span>
+                <IconButton
+                  size="sm"
+                  class="tab__external-btn"
+                  :label="t('settings.openExtensionsInMainWindow')"
+                  :tooltip="t('settings.extensionsMovedTooltip')"
+                  tooltip-arrow
+                  @click.stop="openExtensionsInMainWindow"
+                >
+                  <Icon :name="item.externalIcon" />
+                </IconButton>
+              </div>
+            </template>
           </template>
         </div>
       </nav>
 
-      <section class="settings-region">
-        <header class="settings-region-header">
-          <IconButton size="sm" :label="t('settings.close')" :tooltip="t('settings.close')" @click="requestClose">
-            <Icon name="close" size="md" />
-          </IconButton>
+      <div ref="bodyRef" class="body" :class="{ scrolling: bodyScrolling }" @scroll="onBodyScroll">
+        <header v-if="!subpageOpen" class="settings-page-head">
+          <h3 v-if="activeTabDef" class="settings-page-title settings-heading">{{ t(activeTabDef.labelKey) }}</h3>
+          <div ref="pageActionsRef" class="settings-page-actions" />
         </header>
-        <div ref="bodyRef" class="body" :class="{ scrolling: bodyScrolling }" @scroll="onBodyScroll">
         <GeneralPanel
           v-show="activeTab === 'general'"
           :color-scheme="colorScheme"
@@ -376,51 +398,42 @@ defineExpose({ confirmDiscard });
         <section v-if="activeTab === 'shortcuts'" class="panel">
           <ShortcutsPanel :initial-action="props.initialShortcutAction" />
         </section>
-
-        </div>
-      </section>
+      </div>
     </div>
     <RuntimeEnvironmentDialog v-model:open="runtimeEnvironmentOpen" />
   </Dialog>
 </template>
 
-<style scoped src="../../features/settings/settings-common.css"></style>
+<style scoped src="../../features/settings/settings-heading.css"></style>
 
 <style scoped>
 .sd {
   display: grid;
-  grid-template-columns: 184px 1fr;
-  grid-template-areas: "tabs region";
+  grid-template-columns: 200px minmax(0, 1fr);
+  grid-template-rows: var(--space-12) minmax(0, 1fr);
+  grid-template-areas:
+    "topbar topbar"
+    "tabs region";
   min-height: 0;
   height: 100%;
   user-select: none;
 }
-.settings-region { display: flex; min-width: 0; min-height: 0; flex-direction: column; grid-area: region; }
-.settings-region-header,
-.settings-tabs-header {
+.settings-topbar {
   display: flex;
   align-items: center;
-  height: calc(var(--space-4) + var(--icon-button-sm) + var(--space-2));
-  box-sizing: border-box;
-}
-.settings-region-header { justify-content: flex-end; padding-right: var(--space-5); }
-.settings-tabs-header { padding-inline: var(--space-3); flex: none; }
-.settings-dialog-title {
-  margin: 0;
-  font-family: var(--font-ui);
-  font-size: var(--text-lg);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-tight);
-  color: var(--color-text);
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-inline: var(--space-4) calc((var(--space-12) - var(--icon-button-sm)) / 2);
+  border-bottom: var(--p-hairline) solid var(--color-line);
+  grid-area: topbar;
 }
 
 .settings-tabs {
   display: flex;
   flex-direction: column;
-  width: 184px;
-  padding: 0 var(--space-2) var(--space-2);
-  gap: 2px;
+  min-width: 0;
   min-height: 0;
+  padding: var(--space-4) var(--space-2) var(--space-2);
   overflow: hidden;
   border-right: var(--p-hairline) solid var(--color-line);
   grid-area: tabs;
@@ -429,36 +442,55 @@ defineExpose({ confirmDiscard });
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   min-height: 0;
   overflow-y: auto;
   padding-block: var(--p-focus-ring-w);
   margin-block: calc(-1 * var(--p-focus-ring-w));
 }
+.settings-tab-sep {
+  flex: none;
+  height: 0;
+  margin: var(--space-1) var(--space-2);
+  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+}
 .tab {
   display: flex;
   flex: none;
   align-items: center;
-  gap: var(--space-2);
-  text-align: left;
-  padding: 8px 10px;
+  gap: var(--space-1-5);
+  height: var(--space-8);
+  padding: 0 var(--space-2);
   border: none;
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--color-text);
   font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-ui-strong);
+  font-size: var(--text-base);
+  font-weight: var(--weight-regular);
+  line-height: 20px;
+  text-align: left;
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
-.tab:hover { background: var(--color-hover); color: var(--color-text-strong); }
-.tab.on { background: var(--color-hover); color: var(--color-text); }
+.tab:hover { background: var(--color-hover); }
+.tab.on { background: var(--color-selected); }
 .tab:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
-.tab--external { padding-block: 5px; }
-.tab__external-btn { margin-left: auto; }
+.tab :deep(.kw-icon) { width: 18px; height: 18px; }
+.tab--external { padding-right: 1.5px; }
+.tab__external-btn { margin-left: auto; border-radius: var(--radius-md); }
 
-.body { display: flex; flex-direction: column; overflow-y: auto; scrollbar-gutter: stable; padding: var(--space-2) 32px var(--space-5); flex: 1; min-width: 0; }
+.body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: var(--space-4) var(--space-10) var(--space-10);
+  grid-area: region;
+}
 .body::-webkit-scrollbar { width: 4px; }
 .body::-webkit-scrollbar-track { background: transparent; }
 .body::-webkit-scrollbar-thumb {
@@ -472,9 +504,24 @@ defineExpose({ confirmDiscard });
 .body.scrolling::-webkit-scrollbar-thumb:hover {
   background: color-mix(in srgb, var(--color-text) 25%, transparent);
 }
+.settings-page-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: var(--space-8);
+  margin-bottom: var(--space-6);
+}
+.settings-page-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+}
+.settings-page-actions:empty { display: none; }
 .panel { display: block; }
 
-.body :deep(.ui-seg),
 .body :deep(.ui-select__trigger),
 .body :deep(.ui-button) {
   border-width: var(--p-hairline);
@@ -482,44 +529,45 @@ defineExpose({ confirmDiscard });
 
 @media (max-width: 640px) {
   .sd {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--space-12) auto minmax(0, 1fr);
     grid-template-areas:
+      "topbar"
       "tabs"
       "region";
   }
   .settings-tabs {
-    width: auto;
-    min-width: 0;
     padding: 0;
     border-right: none;
     border-bottom: var(--p-hairline) solid var(--color-line);
-  }
-  .settings-tabs-header {
-    padding: var(--space-3);
   }
   .settings-tab-list {
     flex: none;
     flex-direction: row;
     gap: var(--space-1);
     overflow-x: auto;
-    padding: 0 var(--space-3) var(--space-2);
+    padding: var(--space-2) var(--space-3);
     margin-block: 0;
   }
-  .settings-region-header { padding: var(--space-3); }
-  .body { padding-inline: var(--space-3); }
+  .settings-tab-sep { display: none; }
+  .body { padding: var(--space-4) var(--space-3) var(--space-6); }
   .tab { white-space: nowrap; }
 }
-:deep(.ui-dialog--fixed-height) { height: min(780px, calc(var(--app-height, 100vh) - var(--space-8) * 2)); }
 </style>
 
 <style>
 .ui-dialog.settings-dialog {
   width: min(980px, 96vw);
-  max-width: min(880px, 96vw);
+  max-width: 96vw;
 }
 .ui-dialog.ui-dialog--fixed-height.settings-dialog {
+  height: min(780px, calc(var(--app-height, 100vh) - var(--space-8) * 2));
   transition: height var(--duration-slow) var(--ease-in-out);
+}
+@media (max-width: 640px) {
+  .ui-dialog.ui-dialog--fixed-height.settings-dialog {
+    height: calc(var(--app-height, 100dvh) * 0.86);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .ui-dialog.ui-dialog--fixed-height.settings-dialog { transition: none; }

@@ -99,11 +99,13 @@ afterEach(() => {
   app = null;
   host?.remove();
   host = null;
+  Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
 });
 
 async function mount(editing: AppProvider | 'panel', all: AppProvider[]) {
   const fake = makeClient(all);
   client.current = fake;
+  Element.prototype.scrollIntoView = vi.fn();
   host = document.createElement('div');
   document.body.append(host);
   app = createApp({
@@ -121,7 +123,12 @@ async function mount(editing: AppProvider | 'panel', all: AppProvider[]) {
     if (found === undefined) throw new Error(`button "${label}" not found in: ${buttons().map((b) => b.textContent?.trim()).join(' | ')}`);
     return found;
   };
-  return { root, fake, button, buttons };
+  const row = (text: string): HTMLElement => {
+    const found = [...root.querySelectorAll<HTMLElement>('.pp-row')].find((el) => el.textContent?.includes(text));
+    if (found === undefined) throw new Error(`provider row "${text}" not found`);
+    return found;
+  };
+  return { root, fake, button, buttons, row };
 }
 
 describe('ProviderForm for a provider managed by an api.json source', () => {
@@ -206,9 +213,9 @@ describe('ProviderForm for a provider managed by an api.json source', () => {
 
   it('saves the source-owned fields the source currently has after it changed while the form was open', async () => {
     const corpA = provider('corp-a');
-    const { fake, buttons, button } = await mount('panel', [corpA]);
+    const { fake, row, button } = await mount('panel', [corpA]);
 
-    buttons().find((b) => b.textContent?.includes('corp-a'))!.click();
+    row('corp-a').click();
     await nextTick();
     fake.providers.value = [provider('corp-a', { baseUrl: 'https://llm.corp.example.test/v2', models: ['corp-a/m2'] })];
     fake.config.value = {
@@ -237,25 +244,29 @@ describe('ProviderForm for a provider managed by an api.json source', () => {
     expect(buttons().some((b) => b.textContent?.trim() === 'Fetch model list')).toBe(true);
   });
 
-  it('keeps the inline delete confirmation for a provider outside any source', async () => {
+  it('asks in its own dialog before deleting a provider outside any source', async () => {
     const manual = provider('manual', { registry: undefined });
-    const { root, button } = await mount(manual, [manual]);
+    const { fake, button } = await mount(manual, [manual]);
 
     button('Delete provider').click();
     await nextTick();
     expect(useConfirmDialog().current.value).toBeNull();
-    expect(root.textContent).toContain('Delete manual and its 1 models?');
+    const confirm = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Delete provider"]');
+    expect(confirm?.textContent).toContain('Delete manual and its 1 models?');
+    const yes = [...(confirm?.querySelectorAll('button') ?? [])].find((b) => b.textContent?.trim() === 'Delete');
+    yes!.click();
+    await vi.waitFor(() => expect(fake.deleteProvider).toHaveBeenCalledWith('manual'));
   });
 
   it('drops the hidden-providers notice once restoring brings them back', async () => {
     const corpA = provider('corp-a', { registry: { ...REGISTRY, excluded: ['corp-b'] } });
-    const { root, fake, buttons, button } = await mount('panel', [corpA]);
+    const { root, fake, row, button } = await mount('panel', [corpA]);
     fake.importCustomRegistry.mockImplementation(async () => {
       fake.providers.value = [provider('corp-a'), provider('corp-b')];
       return { providers: [], modelsImported: 0 };
     });
 
-    buttons().find((b) => b.textContent?.includes('corp-a'))!.click();
+    row('corp-a').click();
     await nextTick();
     button('Show hidden providers (1)').click();
     await nextTick();
@@ -264,5 +275,60 @@ describe('ProviderForm for a provider managed by an api.json source', () => {
     await nextTick();
     expect(root.textContent).not.toContain('Show hidden providers');
     expect(root.textContent).toContain('Changing the API key also applies to the other providers of this api.json source');
+  });
+});
+
+describe('ProviderForm in edit mode', () => {
+  async function typeInto(input: HTMLInputElement, value: string): Promise<void> {
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+    await nextTick();
+  }
+
+  it('shows the provider ID read-only without an edit button', async () => {
+    const manual = provider('manual', { registry: undefined });
+    const { root, buttons } = await mount(manual, [manual]);
+
+    expect(root.querySelector('.pid-value')?.textContent).toBe('manual');
+    expect(root.querySelector('.pid input')).toBeNull();
+    expect(buttons().some((b) => b.textContent?.trim() === 'Edit')).toBe(false);
+    expect(root.querySelector('.pid [data-icon="pencil"]')).toBeNull();
+  });
+
+  it('shows a model table error both in the top banner and right under the failing row', async () => {
+    const manual = provider('manual', { registry: undefined });
+    const { root, button } = await mount(manual, [manual]);
+
+    button('Add model').click();
+    await nextTick();
+    button('Save').click();
+    await nextTick();
+
+    expect(root.querySelector('.pf [role="status"]')?.textContent).toContain('Model ID cannot be empty');
+    const rows = [...root.querySelectorAll<HTMLElement>('.pmt-row')];
+    expect(rows[0]!.querySelector('.pmt-error')).toBeNull();
+    expect(rows[1]!.querySelector('.pmt-grid')?.nextElementSibling?.textContent).toBe('Model ID cannot be empty');
+    expect(rows[1]!.nextElementSibling?.textContent).toContain('Add model');
+  });
+
+  it('shows only the first error when several model rows are invalid', async () => {
+    const manual = provider('manual', { registry: undefined });
+    const { root, button } = await mount(manual, [manual]);
+
+    button('Add model').click();
+    await nextTick();
+    button('Add model').click();
+    await nextTick();
+    const grids = [...root.querySelectorAll<HTMLElement>('.pmt-grid:not(.pmt-head)')];
+    const thirdRowInputs = [...grids[2]!.querySelectorAll('input')];
+    await typeInto(thirdRowInputs[0]!, 'm3');
+    await typeInto(thirdRowInputs[1]!, 'not-a-number');
+    button('Save').click();
+    await nextTick();
+
+    const errors = [...root.querySelectorAll<HTMLElement>('.pmt-error')];
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.textContent).toBe('Model ID cannot be empty');
+    expect(errors[0]!.closest('.pmt-row')).toBe(root.querySelectorAll('.pmt-row')[1]);
   });
 });

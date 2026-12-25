@@ -1,11 +1,15 @@
 <script setup lang="ts">
+import { ref } from 'vue';
 import { Icon } from '../../../ui';
 
 defineProps<{ label?: string }>();
+
+const el = ref<HTMLButtonElement>();
+defineExpose({ el });
 </script>
 
 <template>
-  <button type="button" class="back-link">
+  <button ref="el" type="button" class="back-link">
     <Icon name="chevron-left" class="back-link__icon" />
     <span class="back-link__label"><slot>{{ label }}</slot></span>
   </button>

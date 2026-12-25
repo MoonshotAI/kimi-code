@@ -16,6 +16,8 @@ import { isBrowserAutoplay } from '../../../shared/browser-autoplay';
 import { isBrowserSound } from '../../../shared/browser-sound';
 import BrowserSitesPanel from './BrowserSitesPanel.vue';
 import BrowserUserAgentSettings from './BrowserUserAgentSettings.vue';
+import { BlockState, SettingsRow, SettingsSection } from '../../features/settings/ui';
+import { splitSearchMatches } from '../../lib/highlightMatch';
 import { getNativeBrowserBridge } from '../../lib/nativeBrowser';
 import { track } from '../../lib/track';
 import {
@@ -319,167 +321,208 @@ onUnmounted(() => {
 
 <template>
   <div class="browser-settings-panel">
-    <header class="bsp-head">
-      <h3 class="sec-title">{{ t('settings.tabs.browser') }}</h3>
+    <div v-if="activeSection !== 'sites'" class="bsp-toolbar">
       <SegmentedControl
         class="bsp-nav"
-        size="xs"
+        size="sm"
         :model-value="activeSection"
         :options="sectionOptions"
         :aria-label="t('browser.settings.sectionAria')"
         @update:model-value="setSection"
       />
-    </header>
+      <Input
+        v-if="activeSection === 'downloads'"
+        v-model="downloadQuery"
+        class="bsp-search"
+        type="search"
+        size="sm"
+        :aria-label="t('browser.records.searchDownloads')"
+        :placeholder="t('browser.records.searchDownloads')"
+      />
+      <Input
+        v-else-if="activeSection === 'history'"
+        v-model="historyQuery"
+        class="bsp-search"
+        type="search"
+        size="sm"
+        :aria-label="t('browser.records.searchHistory')"
+        :placeholder="t('browser.records.searchHistory')"
+      />
+      <IconButton
+        v-if="activeSection === 'downloads' || activeSection === 'history'"
+        size="sm"
+        :label="t(activeSection === 'downloads' ? 'browser.downloads.refresh' : 'browser.history.refresh')"
+        :tooltip="t(activeSection === 'downloads' ? 'browser.downloads.refresh' : 'browser.history.refresh')"
+        :disabled="loading"
+        @click="refresh"
+      >
+        <Icon name="refresh" />
+      </IconButton>
+      <Button
+        v-if="activeSection === 'downloads' && downloads.some(canRemoveDownload)"
+        variant="secondary"
+        @click="clearDownloads"
+      >
+        {{ t('browser.downloads.clear') }}
+      </Button>
+      <Button
+        v-else-if="activeSection === 'history' && snapshot && snapshot.history.length > 0"
+        variant="secondary"
+        @click="clearHistory"
+      >
+        {{ t('browser.history.clear') }}
+      </Button>
+    </div>
 
     <section v-if="activeSection === 'settings'" class="bsp-section">
-      <div v-if="snapshot" class="settings-group">
-        <label class="row">
-          <span class="rlabel">
-            {{ t('browser.settings.agentControl') }}
-            <small>{{ t('browser.settings.agentControlHint') }}</small>
-          </span>
-          <Switch
-            :model-value="snapshot.preferences.agentControl"
-            :label="t('browser.settings.agentControl')"
-            @update:model-value="setAgentControl"
-          />
-        </label>
-        <label class="row">
-          <span class="rlabel">
-            {{ t('browser.settings.subagentControl') }}
-            <small>{{ t('browser.settings.subagentControlHint') }}</small>
-          </span>
-          <Switch
-            :model-value="snapshot.preferences.subagentControl"
-            :label="t('browser.settings.subagentControl')"
-            :disabled="!snapshot.preferences.agentControl"
-            @update:model-value="setSubagentControl"
-          />
-        </label>
-        <label class="row">
-          <span class="rlabel">
-            {{ t('browser.settings.agentLocalFiles') }}
-            <small>{{ t('browser.settings.agentLocalFilesHint') }}</small>
-          </span>
-          <Switch
-            :model-value="snapshot.preferences.agentLocalFiles"
-            :label="t('browser.settings.agentLocalFiles')"
-            :disabled="!snapshot.preferences.agentControl"
-            @update:model-value="setAgentLocalFiles"
-          />
-        </label>
-        <div class="row">
-          <span class="rlabel">{{ t('browser.settings.searchEngine') }}<small>{{ t('browser.settings.searchEngineHint') }}</small></span>
-          <span class="bsp-select-control"><Select size="sm" :model-value="snapshot.preferences.searchEngine" :options="searchOptions" :aria-label="t('browser.settings.searchEngine')" @update:model-value="setSearchEngine" /></span>
-        </div>
-        <div class="row">
-          <span class="rlabel">{{ t('browser.settings.autoplay') }}<small>{{ t('browser.settings.autoplayHint') }}</small></span>
-          <span class="bsp-select-control"><Select size="sm" :model-value="snapshot.preferences.autoplay" :options="autoplayOptions" :aria-label="t('browser.settings.autoplay')" @update:model-value="setAutoplay" /></span>
-        </div>
-        <div class="row">
-          <span class="rlabel">{{ t('browser.settings.sound') }}<small>{{ t('browser.settings.soundHint') }}</small></span>
-          <span class="bsp-select-control"><Select size="sm" :model-value="snapshot.preferences.sound" :options="soundOptions" :aria-label="t('browser.settings.sound')" @update:model-value="setSound" /></span>
-        </div>
-        <label class="row">
-          <span class="rlabel">
-            {{ t('browser.settings.downloadsPrompt') }}
-            <small>{{ t('browser.settings.downloadsPromptHint') }}</small>
-          </span>
-          <Switch
-            :model-value="snapshot.preferences.askWhereToSave"
-            :label="t('browser.settings.downloadsPrompt')"
-            @update:model-value="setAskWhereToSave"
-          />
-        </label>
-        <div v-if="agentDownloads" class="row bsp-agent-downloads">
-          <span class="rlabel">
-            {{ t('browser.settings.agentDownloadLocation') }}
-            <small>{{ t('browser.settings.agentDownloadLocationHint') }}</small>
-            <code class="bsp-agent-path">{{ agentDownloads.path }}</code>
-            <small v-if="agentDownloads.fallback" class="bsp-agent-note">{{ t('browser.settings.agentDownloadFallback') }}</small>
-            <small v-else-if="!agentDownloads.custom && agentDownloads.access === 'unknown'" class="bsp-agent-note">{{ t('browser.settings.agentDownloadAccessHint') }}</small>
-          </span>
-          <span class="bsp-agent-actions">
+      <SettingsSection v-if="snapshot">
+        <SettingsRow
+          as="label"
+          variant="two-line"
+          :label="t('browser.settings.agentControl')"
+          :description="t('browser.settings.agentControlHint')"
+        >
+          <template #trail>
+            <Switch
+              :model-value="snapshot.preferences.agentControl"
+              :label="t('browser.settings.agentControl')"
+              @update:model-value="setAgentControl"
+            />
+          </template>
+        </SettingsRow>
+        <SettingsRow
+          as="label"
+          variant="two-line"
+          :disabled="!snapshot.preferences.agentControl"
+          :label="t('browser.settings.subagentControl')"
+          :description="t('browser.settings.subagentControlHint')"
+        >
+          <template #trail>
+            <Switch
+              :model-value="snapshot.preferences.subagentControl"
+              :label="t('browser.settings.subagentControl')"
+              :disabled="!snapshot.preferences.agentControl"
+              @update:model-value="setSubagentControl"
+            />
+          </template>
+        </SettingsRow>
+        <SettingsRow
+          as="label"
+          variant="two-line"
+          :disabled="!snapshot.preferences.agentControl"
+          :label="t('browser.settings.agentLocalFiles')"
+          :description="t('browser.settings.agentLocalFilesHint')"
+        >
+          <template #trail>
+            <Switch
+              :model-value="snapshot.preferences.agentLocalFiles"
+              :label="t('browser.settings.agentLocalFiles')"
+              :disabled="!snapshot.preferences.agentControl"
+              @update:model-value="setAgentLocalFiles"
+            />
+          </template>
+        </SettingsRow>
+        <SettingsRow variant="two-line" :label="t('browser.settings.searchEngine')" :description="t('browser.settings.searchEngineHint')">
+          <template #trail>
+            <span class="bsp-select-control"><Select size="sm" :model-value="snapshot.preferences.searchEngine" :options="searchOptions" :aria-label="t('browser.settings.searchEngine')" @update:model-value="setSearchEngine" /></span>
+          </template>
+        </SettingsRow>
+        <SettingsRow variant="two-line" :label="t('browser.settings.autoplay')" :description="t('browser.settings.autoplayHint')">
+          <template #trail>
+            <span class="bsp-select-control"><Select size="sm" :model-value="snapshot.preferences.autoplay" :options="autoplayOptions" :aria-label="t('browser.settings.autoplay')" @update:model-value="setAutoplay" /></span>
+          </template>
+        </SettingsRow>
+        <SettingsRow variant="two-line" :label="t('browser.settings.sound')" :description="t('browser.settings.soundHint')">
+          <template #trail>
+            <span class="bsp-select-control"><Select size="sm" :model-value="snapshot.preferences.sound" :options="soundOptions" :aria-label="t('browser.settings.sound')" @update:model-value="setSound" /></span>
+          </template>
+        </SettingsRow>
+        <SettingsRow
+          as="label"
+          variant="two-line"
+          :label="t('browser.settings.downloadsPrompt')"
+          :description="t('browser.settings.downloadsPromptHint')"
+        >
+          <template #trail>
+            <Switch
+              :model-value="snapshot.preferences.askWhereToSave"
+              :label="t('browser.settings.downloadsPrompt')"
+              @update:model-value="setAskWhereToSave"
+            />
+          </template>
+        </SettingsRow>
+        <SettingsRow v-if="agentDownloads" variant="two-line" class="bsp-agent-downloads">
+          <div class="bsp-row-title">{{ t('browser.settings.agentDownloadLocation') }}</div>
+          <div class="bsp-row-hint">{{ t('browser.settings.agentDownloadLocationHint') }}</div>
+          <div class="bsp-agent-path">{{ agentDownloads.path }}</div>
+          <div v-if="agentDownloads.fallback" class="bsp-row-hint bsp-agent-note">{{ t('browser.settings.agentDownloadFallback') }}</div>
+          <div v-else-if="!agentDownloads.custom && agentDownloads.access === 'unknown'" class="bsp-row-hint bsp-agent-note">{{ t('browser.settings.agentDownloadAccessHint') }}</div>
+          <template #trail>
             <Button v-if="!agentDownloads.custom && agentDownloads.access !== 'granted'" variant="secondary" :loading="checkingAccess" @click="checkDownloadsAccess">
               {{ agentDownloads.fallback ? t('browser.settings.agentDownloadAccessRetry') : t('browser.settings.agentDownloadAccess') }}
             </Button>
             <Button variant="secondary" @click="chooseAgentDownloadDirectory">{{ t('browser.settings.agentDownloadChoose') }}</Button>
             <Button v-if="agentDownloads.custom" variant="outline" @click="resetAgentDownloadDirectory">{{ t('browser.settings.agentDownloadReset') }}</Button>
-          </span>
-        </div>
-        <div class="row">
-          <span class="rlabel">
-            {{ t('browser.settings.agentDownloadLimit') }}
-            <small>{{ t('browser.settings.agentDownloadLimitHint') }}</small>
-          </span>
-          <span class="bsp-select-control">
-            <Select size="sm" :model-value="agentLimitValue" :options="agentLimitOptions" :aria-label="t('browser.settings.agentDownloadLimit')" @update:model-value="setAgentDownloadLimit" />
-          </span>
-        </div>
-        <div class="row">
-          <span class="rlabel">
-            {{ t('browser.settings.defaultZoom') }}
-            <small>{{ t('browser.settings.defaultZoomHint') }}</small>
-          </span>
-          <span class="bsp-select-control">
-            <Select
-              size="sm"
-              :model-value="String(snapshot.preferences.defaultZoomFactor)"
-              :options="zoomOptions"
-              :aria-label="t('browser.settings.defaultZoom')"
-              @update:model-value="setDefaultZoom"
-            />
-          </span>
-        </div>
-      </div>
+          </template>
+        </SettingsRow>
+        <SettingsRow variant="two-line" :label="t('browser.settings.agentDownloadLimit')" :description="t('browser.settings.agentDownloadLimitHint')">
+          <template #trail>
+            <span class="bsp-select-control">
+              <Select size="sm" :model-value="agentLimitValue" :options="agentLimitOptions" :aria-label="t('browser.settings.agentDownloadLimit')" @update:model-value="setAgentDownloadLimit" />
+            </span>
+          </template>
+        </SettingsRow>
+        <SettingsRow variant="two-line" :label="t('browser.settings.defaultZoom')" :description="t('browser.settings.defaultZoomHint')">
+          <template #trail>
+            <span class="bsp-select-control">
+              <Select
+                size="sm"
+                :model-value="String(snapshot.preferences.defaultZoomFactor)"
+                :options="zoomOptions"
+                :aria-label="t('browser.settings.defaultZoom')"
+                @update:model-value="setDefaultZoom"
+              />
+            </span>
+          </template>
+        </SettingsRow>
+      </SettingsSection>
       <BrowserUserAgentSettings v-if="snapshot" :snapshot="snapshot" @update="snapshot = $event" />
     </section>
 
     <section v-else-if="activeSection === 'downloads'" class="bsp-section">
-      <header class="bsp-section-head">
-        <IconButton
-          size="sm"
-          :label="t('browser.downloads.refresh')"
-          :tooltip="t('browser.downloads.refresh')"
-          :disabled="loading"
-          @click="refresh"
-        >
-          <Icon name="refresh" />
-        </IconButton>
-        <Button v-if="downloads.some(canRemoveDownload)" variant="secondary" @click="clearDownloads">
-          {{ t('browser.downloads.clear') }}
-        </Button>
-      </header>
-      <Input v-model="downloadQuery" class="bsp-search" type="search" size="sm" :aria-label="t('browser.records.searchDownloads')" :placeholder="t('browser.records.searchDownloads')" />
       <template v-if="snapshot">
-        <div v-if="downloadGroups.length === 0" class="settings-group">
-          <p class="bsp-empty">
-            {{ t(downloads.length === 0 ? 'browser.downloads.empty' : 'browser.records.noResults') }}
-          </p>
-        </div>
+        <BlockState
+          v-if="downloadGroups.length === 0"
+          state="empty"
+          :title="t(downloads.length === 0 ? 'browser.downloads.empty' : 'browser.records.noResults')"
+        />
         <template v-else>
-          <section v-for="group in downloadGroups" :key="group.date" class="bsp-download-group settings-group">
-            <h4 class="bsp-date-title">{{ formatGroupDate(group.date) }}</h4>
-            <ul class="bsp-list">
-              <li v-for="entry in group.entries" :key="entry.id" class="bsp-item bsp-download-item">
+          <SettingsSection
+            v-for="group in downloadGroups"
+            :key="group.date"
+            class="bsp-download-group"
+            :title="formatGroupDate(group.date)"
+          >
+            <SettingsRow v-for="entry in group.entries" :key="entry.id" variant="two-line" class="bsp-item bsp-download-item">
+              <template #lead>
                 <Icon name="download" />
-                <span class="bsp-item-main">
-                  <button
-                    v-if="canOpenDownload(entry)"
-                    type="button"
-                    class="bsp-download-name"
-                    @click="openDownload(entry, 'open')"
-                  >{{ entry.filename }}</button>
-                  <strong v-else :class="{ 'bsp-download-deleted': isDeletedDownload(entry) }">{{ entry.filename }}</strong>
-                  <small class="bsp-download-status">{{ downloadStatus(entry) }}</small>
-                  <ProgressBar
-                    v-if="entry.state === 'progressing'"
-                    class="bsp-progress"
-                    :class="{ 'bsp-progress-paused': isPausedDownload(entry) }"
-                    :value="downloadProgress(entry)"
-                    :label="`${t(isPausedDownload(entry) ? 'browser.downloads.paused' : 'browser.downloads.progressing')} ${entry.filename}`"
-                  />
-                </span>
+              </template>
+              <button
+                v-if="canOpenDownload(entry)"
+                type="button"
+                class="bsp-item-title bsp-download-name"
+                @click="openDownload(entry, 'open')"
+              ><span v-for="(segment, index) in splitSearchMatches(entry.filename, downloadQuery)" :key="index" :class="{ 'bsp-match': segment.match }">{{ segment.text }}</span></button>
+              <strong v-else class="bsp-item-title" :class="{ 'bsp-download-deleted': isDeletedDownload(entry) }"><span v-for="(segment, index) in splitSearchMatches(entry.filename, downloadQuery)" :key="index" :class="{ 'bsp-match': segment.match }">{{ segment.text }}</span></strong>
+              <small class="bsp-download-status">{{ downloadStatus(entry) }}</small>
+              <ProgressBar
+                v-if="entry.state === 'progressing'"
+                class="bsp-progress"
+                :class="{ 'bsp-progress-paused': isPausedDownload(entry) }"
+                :value="downloadProgress(entry)"
+                :label="`${t(isPausedDownload(entry) ? 'browser.downloads.paused' : 'browser.downloads.progressing')} ${entry.filename}`"
+              />
+              <template #trail>
                 <span class="bsp-item-actions">
                   <IconButton
                     v-if="canPauseDownload(entry)"
@@ -545,134 +588,132 @@ onUnmounted(() => {
                     <Icon name="close" />
                   </IconButton>
                 </span>
-              </li>
-            </ul>
-          </section>
+              </template>
+            </SettingsRow>
+          </SettingsSection>
         </template>
       </template>
     </section>
 
-    <BrowserSitesPanel v-else-if="activeSection === 'sites'" />
+    <BrowserSitesPanel v-else-if="activeSection === 'sites'">
+      <template #nav>
+        <SegmentedControl
+          class="bsp-nav"
+          size="sm"
+          :model-value="activeSection"
+          :options="sectionOptions"
+          :aria-label="t('browser.settings.sectionAria')"
+          @update:model-value="setSection"
+        />
+      </template>
+    </BrowserSitesPanel>
 
     <section v-else class="bsp-section">
-      <header class="bsp-section-head">
-        <IconButton
-          size="sm"
-          :label="t('browser.history.refresh')"
-          :tooltip="t('browser.history.refresh')"
-          :disabled="loading"
-          @click="refresh"
-        >
-          <Icon name="refresh" />
-        </IconButton>
-      </header>
-      <Input v-model="historyQuery" class="bsp-search" type="search" size="sm" :aria-label="t('browser.records.searchHistory')" :placeholder="t('browser.records.searchHistory')" />
-      <div v-if="snapshot" class="settings-group">
-        <p v-if="historyGroups.length === 0" class="bsp-empty">
-          {{ t(snapshot.history.length === 0 ? 'browser.history.empty' : 'browser.records.noResults') }}
-        </p>
-        <div v-else>
-          <section v-for="group in historyGroups" :key="group.date" class="bsp-date-group">
-            <h4 class="bsp-date-title">{{ formatGroupDate(group.date) }}</h4>
-            <ul class="bsp-list">
-              <li v-for="entry in group.entries" :key="entry.id">
-                <button class="bsp-item bsp-history-item" type="button" @click="emit('openUrl', entry.url)">
-              <Favicon v-if="entry.favicon && !failedFavicons.has(entry.favicon)" :src="entry.favicon" @error="onFaviconError(entry.favicon)" />
-                  <Icon v-else name="browser" />
-                  <span class="bsp-item-main">
-                    <strong>{{ entry.title }}</strong>
-                    <small>{{ entry.url }} · {{ formatDate(entry.visitedAt) }}</small>
-                  </span>
-                </button>
-              </li>
-            </ul>
-          </section>
-        </div>
-        <footer v-if="snapshot.history.length > 0" class="bsp-foot">
-          <Button variant="secondary" @click="clearHistory">
-            {{ t('browser.history.clear') }}
-          </Button>
-        </footer>
-      </div>
+      <template v-if="snapshot">
+        <BlockState
+          v-if="historyGroups.length === 0"
+          state="empty"
+          :title="t(snapshot.history.length === 0 ? 'browser.history.empty' : 'browser.records.noResults')"
+        />
+        <template v-else>
+          <SettingsSection
+            v-for="group in historyGroups"
+            :key="group.date"
+            class="bsp-date-group"
+            :title="formatGroupDate(group.date)"
+          >
+            <SettingsRow
+              v-for="entry in group.entries"
+              :key="entry.id"
+              variant="two-line"
+              interactive
+              class="bsp-item bsp-history-item"
+              @click="emit('openUrl', entry.url)"
+            >
+              <template #lead>
+                <Favicon v-if="entry.favicon && !failedFavicons.has(entry.favicon)" :src="entry.favicon" @error="onFaviconError(entry.favicon)" />
+                <Icon v-else name="browser" />
+              </template>
+              <div class="bsp-item-title"><span v-for="(segment, index) in splitSearchMatches(entry.title, historyQuery)" :key="index" :class="{ 'bsp-match': segment.match }">{{ segment.text }}</span></div>
+              <div class="bsp-item-sub"><span v-for="(segment, index) in splitSearchMatches(entry.url, historyQuery)" :key="index" :class="{ 'bsp-match': segment.match }">{{ segment.text }}</span> · {{ formatDate(entry.visitedAt) }}</div>
+            </SettingsRow>
+          </SettingsSection>
+        </template>
+      </template>
     </section>
   </div>
 </template>
-
-<style scoped src="../../features/settings/settings-common.css"></style>
 
 <style scoped>
 .browser-settings-panel {
   display: block;
   color: var(--color-text);
 }
-.bsp-head {
+.bsp-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-bottom: var(--space-4);
+  gap: var(--space-2);
+  min-height: var(--space-8);
+  margin-bottom: var(--space-3);
 }
-.bsp-head .sec-title {
-  margin: 0;
+.bsp-nav {
+  flex: none;
+}
+.bsp-search {
+  flex: 1 1 160px;
+  width: auto;
+  min-width: 160px;
 }
 .bsp-section {
   padding: 0 0 var(--space-4);
 }
-.bsp-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
+.bsp-row-title {
+  color: var(--color-text);
+  font-size: var(--text-base);
+  line-height: 20px;
+}
+.bsp-row-hint {
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+.bsp-item :deep(.settings-row__main) {
   gap: var(--space-3);
-  margin-bottom: var(--space-3);
 }
-.bsp-item {
-  min-height: var(--browser-settings-row-min-height);
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-4);
-}
-.bsp-list > li + li,
-.bsp-foot {
-  border-top: var(--p-hairline) solid var(--color-line);
-}
-.bsp-section .row > .rlabel {
-  flex: 1;
-  min-width: 0;
-}
-.bsp-section .settings-group > .row {
-  min-height: var(--browser-settings-row-min-height);
-  border-top: var(--p-hairline) solid var(--color-line);
-}
-.bsp-section .settings-group > .row:first-child { border-top: none; }
-.bsp-item-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-}
-.bsp-download-item {
-  --bsp-download-name-line: calc(var(--text-sm) * var(--leading-normal));
-  align-items: flex-start;
-}
-.bsp-download-item > :deep(svg) {
-  margin-top: calc((var(--bsp-download-name-line) - var(--p-ic-md)) / 2);
-}
-.bsp-download-item .bsp-item-main > :first-child {
-  line-height: var(--bsp-download-name-line);
-}
-.bsp-download-item .bsp-item-actions {
-  margin-top: calc((var(--bsp-download-name-line) - var(--icon-button-sm)) / 2);
-}
-.bsp-download-item .bsp-item-main {
-  gap: var(--space-05);
-}
-.bsp-download-item .bsp-download-status {
+.bsp-item :deep(.settings-row__lead) {
   color: var(--color-text-muted);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-caption);
+}
+.bsp-item :deep(.settings-row__lead) img,
+.bsp-item :deep(.settings-row__lead) svg {
+  width: var(--p-ic-md);
+  height: var(--p-ic-md);
+  flex: none;
+  object-fit: contain;
+}
+.bsp-item-title {
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: var(--text-base);
+  font-weight: var(--weight-regular);
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bsp-item-sub,
+.bsp-download-status {
+  overflow: hidden;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bsp-match {
+  color: var(--color-accent);
+}
+.bsp-download-status {
+  color: var(--color-text-muted);
 }
 .bsp-progress {
   margin-top: var(--space-1);
@@ -692,81 +733,20 @@ onUnmounted(() => {
   flex: 0 1 var(--browser-settings-control-width);
   min-width: var(--browser-settings-control-min-width);
 }
-.bsp-agent-downloads {
-  align-items: flex-start;
+.bsp-agent-downloads :deep(.settings-row__trail) {
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .bsp-agent-path {
-  display: block;
   margin-top: var(--space-1);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
   color: var(--color-text);
+  font-size: var(--text-xs);
+  line-height: 18px;
   overflow-wrap: anywhere;
   word-break: break-all;
 }
 .bsp-agent-note {
-  display: block;
-  margin-top: var(--space-1);
-}
-.bsp-agent-actions {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-1);
-  max-width: 50%;
-}
-.rlabel small {
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  line-height: var(--leading-normal);
-}
-.bsp-item-main small {
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  line-height: var(--leading-tight);
-}
-.bsp-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.bsp-search { margin-bottom: var(--space-3); }
-.bsp-date-title { margin: 0; padding: var(--space-3) var(--space-4) var(--space-1); font-size: var(--ui-c1); font-weight: var(--weight-medium); color: var(--color-text-muted); }
-.bsp-date-group + .bsp-date-group { border-top: var(--p-hairline) solid var(--color-line); }
-.bsp-download-group + .bsp-download-group { margin-top: var(--space-3); }
-.bsp-history-item {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-out);
-}
-.bsp-history-item:hover {
-  background: var(--color-hover);
-}
-.bsp-history-item:focus-visible {
-  outline: none;
-  box-shadow: inset var(--p-focus-ring);
-}
-.bsp-item > img,
-.bsp-item > :deep(svg) {
-  width: var(--p-ic-md);
-  height: var(--p-ic-md);
-  flex: none;
-  object-fit: contain;
-}
-.bsp-item-main strong,
-.bsp-item-main small,
-.bsp-download-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.bsp-item-main strong {
-  font-weight: var(--weight-medium);
+  margin-top: var(--space-05);
 }
 .bsp-download-name {
   align-self: flex-start;
@@ -775,9 +755,7 @@ onUnmounted(() => {
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--color-text);
-  font: inherit;
-  font-weight: var(--weight-medium);
+  font-family: inherit;
   text-align: left;
   cursor: pointer;
 }
@@ -790,18 +768,5 @@ onUnmounted(() => {
 }
 .bsp-download-deleted {
   text-decoration: line-through;
-}
-.bsp-empty {
-  margin: 0;
-  padding: var(--space-6) var(--space-4);
-  color: var(--color-text-muted);
-  text-align: center;
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-}
-.bsp-foot {
-  display: flex;
-  justify-content: flex-end;
-  padding: var(--space-3) var(--space-4);
 }
 </style>

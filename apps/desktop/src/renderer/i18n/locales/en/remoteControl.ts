@@ -1,6 +1,5 @@
 export default {
   title: 'Remote Control',
-  enable: 'Turn on Remote Control',
   enableHint: 'Once turned on, open the link on another device to control the agent on this computer',
   restoreState: 'Restore Remote Control state after restart',
   restoreStateHint: 'When turned on, restore the previous Remote Control switch state after the app restarts',
@@ -12,7 +11,6 @@ export default {
   conflictHint: 'You can use the existing link directly, or take that process offline and turn it on here',
   takeover: 'Stop the existing process and turn on here',
   continueUsing: 'Keep the existing process',
-  turnOff: 'Turn off Remote Control',
   qrAlt: 'QR code for the remote access link',
   qrCaption: 'Scan with your phone to open',
   copyLink: 'Copy link',

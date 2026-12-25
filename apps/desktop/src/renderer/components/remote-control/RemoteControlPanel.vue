@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 
 import type { RcDevice } from '../../core/lib';
 import { useConfirmDialog } from '../../client/composables';
+import { InlineNotice, SettingsRow, SettingsSection } from '../../features/settings/ui';
 import { Button, Dialog, Icon, Switch } from '../../ui';
 
 import {
@@ -185,64 +186,61 @@ async function requestConfirm(device: RcDevice): Promise<void> {
 
 <template>
   <div class="rcp">
-    <section class="rcp-sec">
-      <h3 class="rcp-title">{{ t('remoteControl.title') }}</h3>
-      <div class="rcp-group">
-        <label class="rcp-row">
-          <span class="rcp-row__label">
-            <span class="rcp-row__title">
-              {{ enabled ? t('remoteControl.statusOn') : t('remoteControl.title') }}
-            </span>
-            <span class="rcp-row__desc">
-              {{ t('remoteControl.enableHint') }}
-            </span>
-          </span>
+    <SettingsSection>
+      <SettingsRow
+        as="label"
+        variant="two-line"
+        :label="enabled ? t('remoteControl.statusOn') : t('remoteControl.title')"
+        :description="t('remoteControl.enableHint')"
+      >
+        <template #trail>
           <Switch
             :model-value="enabled"
-            :disabled="initialLoading || opening || closing"
+            :disabled="initialLoading || initialError || opening || closing"
             :label="t('remoteControl.title')"
             @update:model-value="onSwitch"
           />
-        </label>
-        <div v-if="enabled && status?.url" class="rcp-expand">
-          <RemoteControlShare :url="status.url" source="panel" />
-          <div class="rcp-note">
-            <Icon name="info" size="sm" />
-            <span>{{ t('remoteControl.securityNote') }}</span>
-          </div>
+        </template>
+      </SettingsRow>
+      <div v-if="enabled && status?.url" class="rcp-share">
+        <RemoteControlShare :url="status.url" source="panel" />
+        <div class="rcp-note">
+          <Icon name="info" size="sm" />
+          <span>{{ t('remoteControl.securityNote') }}</span>
         </div>
       </div>
-      <div class="rcp-group rcp-restore">
-        <label class="rcp-row">
-          <span class="rcp-row__label">
-            <span class="rcp-row__title">{{ t('remoteControl.restoreState') }}</span>
-            <span class="rcp-row__desc">{{ t('remoteControl.restoreStateHint') }}</span>
-          </span>
+      <SettingsRow
+        as="label"
+        variant="two-line"
+        :label="t('remoteControl.restoreState')"
+        :description="t('remoteControl.restoreStateHint')"
+      >
+        <template #trail>
           <Switch
             :model-value="restoreEnabled"
             :disabled="initialLoading || opening || closing || restoreStateLoading || restoreStateSaving"
             :label="t('remoteControl.restoreState')"
             @update:model-value="void controller.setRestoreEnabled($event)"
           />
-        </label>
-      </div>
-      <p v-if="restoreStateError" class="rcp-error">{{ restoreStateError }}</p>
-      <p v-if="toggleError" class="rcp-error">{{ toggleError }}</p>
-      <p v-if="initialError" class="rcp-error">
+        </template>
+      </SettingsRow>
+      <InlineNotice v-if="restoreStateError" tone="error" class="rcp-notice">
+        {{ restoreStateError }}
+      </InlineNotice>
+      <InlineNotice v-if="toggleError" tone="error" class="rcp-notice">
+        {{ toggleError }}
+      </InlineNotice>
+      <InlineNotice v-if="initialError || refreshError" tone="error" divided>
         {{ t('remoteControl.statusLoadFailed') }}：{{ statusError }}
-        <Button variant="secondary" @click="void controller.loadStatus()">
-          {{ t('remoteControl.retry') }}
-        </Button>
-      </p>
-      <p v-if="refreshError" class="rcp-error">
-        {{ t('remoteControl.statusLoadFailed') }}：{{ refreshError }}
-        <Button variant="secondary" @click="void controller.loadStatus()">
-          {{ t('remoteControl.retry') }}
-        </Button>
-      </p>
-    </section>
+        <template #action>
+          <Button variant="secondary" size="xs" @click="void controller.loadStatus()">
+            {{ t('remoteControl.retry') }}
+          </Button>
+        </template>
+      </InlineNotice>
+    </SettingsSection>
 
-    <section v-if="signedIn" class="rcp-sec">
+    <section v-if="signedIn" class="rcp-devices">
       <RemoteControlDeviceList
         :devices="devices"
         :loading="devicesLoading"
@@ -253,7 +251,9 @@ async function requestConfirm(device: RcDevice): Promise<void> {
         :rename="controller.renameDevice"
         @confirm="requestConfirm"
       />
-      <p v-if="deactivateError" class="rcp-error">{{ deactivateError }}</p>
+      <InlineNotice v-if="deactivateError" tone="error" divided class="rcp-notice">
+        {{ deactivateError }}
+      </InlineNotice>
     </section>
   </div>
 
@@ -270,7 +270,9 @@ async function requestConfirm(device: RcDevice): Promise<void> {
       </p>
       <p class="rcp-conflict__hint">{{ t('remoteControl.conflictHint') }}</p>
       <RemoteControlShare :url="dialogHolder.url" source="conflict_dialog" />
-      <p v-if="takeoverError" class="rcp-conflict__error">{{ takeoverError }}</p>
+      <InlineNotice v-if="takeoverError" tone="error" class="rcp-conflict__error">
+        {{ takeoverError }}
+      </InlineNotice>
     </div>
     <template #foot>
       <Button variant="secondary" :disabled="takingOver" @click="closeConflictDialog">
@@ -284,59 +286,11 @@ async function requestConfirm(device: RcDevice): Promise<void> {
 </template>
 
 <style scoped>
-.rcp-sec {
+.rcp > * + * {
+  margin-top: var(--space-6);
+}
+.rcp-share {
   padding: var(--space-4) 0;
-}
-.rcp-sec:first-child {
-  padding-top: 0;
-}
-.rcp-title {
-  margin: 0 0 var(--space-3);
-  color: var(--color-text);
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-}
-.rcp-group {
-  overflow: hidden;
-  border-radius: var(--radius-xl);
-  background: var(--color-surface);
-}
-.rcp-restore {
-  margin-top: var(--space-3);
-}
-@media (max-width: 900px) {
-  .rcp-restore .rcp-row__desc {
-    max-width: 48ch;
-  }
-}
-.rcp-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  min-height: 52px;
-  padding: var(--space-4);
-  cursor: pointer;
-}
-.rcp-row:has(> .ui-switch:disabled) { cursor: not-allowed; }
-.rcp-row__label {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.rcp-row__title {
-  color: var(--color-text);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-option-label);
-}
-.rcp-row__desc {
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-}
-.rcp-expand {
-  padding: var(--space-4) var(--space-4) var(--space-3);
-  border-top: var(--p-hairline) solid var(--color-line);
 }
 .rcp-note {
   display: flex;
@@ -347,14 +301,9 @@ async function requestConfirm(device: RcDevice): Promise<void> {
   color: var(--color-text-faint);
   font-size: var(--text-xs);
 }
-.rcp-error {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin: var(--space-3) 0 0;
-  color: var(--color-danger);
-  font-size: var(--text-sm);
+.rcp-notice {
+  min-height: 42px;
+  padding: var(--space-2) 0;
 }
 .rcp-conflict {
   display: flex;
@@ -377,9 +326,6 @@ async function requestConfirm(device: RcDevice): Promise<void> {
 }
 .rcp-conflict__error {
   align-self: flex-start;
-  margin: 0;
-  color: var(--color-danger);
-  font-size: var(--text-xs);
 }
 :global(.rcp-conflict-dialog .ui-dialog__foot) {
   flex-wrap: wrap;

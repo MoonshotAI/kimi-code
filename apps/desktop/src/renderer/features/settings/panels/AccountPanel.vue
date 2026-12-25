@@ -12,6 +12,7 @@ import { useQuotaResetCards } from '../../../composables/useQuotaResetCards';
 import { isRcLocation } from '../../../core/lib';
 import { Avatar, Badge, Button } from '../../../ui';
 import PlanUpgradeCard from '../PlanUpgradeCard.vue';
+import { SettingsRow, SettingsSection } from '../ui';
 
 const props = defineProps<{
   active: boolean;
@@ -42,6 +43,8 @@ const accountLevel = computed(() => props.managedUserInfo?.userLevelName?.trim()
 const accountSubtitle = computed(() =>
   signedIn.value ? t('settings.signedIn') : t('settings.signedOutHint'),
 );
+
+const accountAvatar = computed(() => (signedIn.value ? props.managedUserInfo?.avatar : undefined));
 
 const { managedMembership } = storeToRefs(authStore());
 
@@ -77,23 +80,22 @@ const quotaResetCards = useQuotaResetCards({
       @back="emit('back')"
     />
     <div v-show="!historyOpen">
-      <section class="sec">
-        <h3 class="sec-title">{{ t('settings.account') }}</h3>
-        <div class="settings-group">
-        <div class="account-row">
-          <Avatar :src="props.managedUserInfo?.avatar" size="lg" shape="circle" aria-hidden="true" />
-          <span class="account-meta">
-            <span class="account-name-row">
-              <span class="account-name">{{ accountName }}</span>
-              <Badge v-if="accountLevel" class="account-level" variant="neutral" size="sm">{{ accountLevel }}</Badge>
-            </span>
-            <span class="account-sub">{{ accountSubtitle }}</span>
+      <SettingsSection>
+        <SettingsRow class="account-row" variant="two-line">
+          <template #lead>
+            <Avatar :src="accountAvatar" size="lg" shape="circle" aria-hidden="true" />
+          </template>
+          <span class="account-name-row">
+            <span class="account-name">{{ accountName }}</span>
+            <Badge v-if="accountLevel" class="account-level" variant="neutral" size="sm">{{ accountLevel }}</Badge>
           </span>
-          <Button v-if="signedIn && !rcMode" variant="secondary" danger @click="emit('logout')">{{ t('sidebar.signOut') }}</Button>
-          <Button v-else-if="!signedIn" variant="primary" @click="emit('login')">{{ t('sidebar.signIn') }}</Button>
-        </div>
-        </div>
-      </section>
+          <span class="account-sub">{{ accountSubtitle }}</span>
+          <template #trail>
+            <Button v-if="signedIn && !rcMode" variant="secondary" danger size="xs" @click="emit('logout')">{{ t('sidebar.signOut') }}</Button>
+            <Button v-else-if="!signedIn" variant="primary" size="xs" @click="emit('login')">{{ t('sidebar.signIn') }}</Button>
+          </template>
+        </SettingsRow>
+      </SettingsSection>
       <PlanUpgradeCard v-if="showPlanUpgrade" />
       <PlanUsageCard
         v-else-if="signedIn"
@@ -111,16 +113,9 @@ const quotaResetCards = useQuotaResetCards({
   </section>
 </template>
 
-<style scoped src="../settings-common.css"></style>
-<style scoped src="./panel-common.css"></style>
-
 <style scoped>
-.sec { padding: var(--space-4) 0; }
-.account-row {
-  display: flex;
-  align-items: center;
+.account-row :deep(.settings-row__main) {
   gap: var(--space-3);
-  padding: var(--space-4);
 }
 .account-name-row {
   display: flex;
@@ -134,26 +129,18 @@ const quotaResetCards = useQuotaResetCards({
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.account-meta {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  flex-direction: column;
-  gap: 2px;
-}
 .account-name {
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   font-weight: var(--weight-medium);
+  line-height: 20px;
   color: var(--color-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .account-sub {
-  font-family: var(--font-ui);
   font-size: var(--text-xs);
-  line-height: var(--leading-tight);
+  line-height: 18px;
   color: var(--color-text-faint);
   overflow: hidden;
   text-overflow: ellipsis;

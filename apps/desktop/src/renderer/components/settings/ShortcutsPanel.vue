@@ -29,6 +29,8 @@ import {
   setGlobalShortcutRecording,
   useShortcutOverrides,
 } from '../../composables/useShortcuts';
+import { InlineNotice, SettingsRow, SettingsSection, type SettingsRowVariant } from '../../features/settings/ui';
+import { splitSearchMatches, type HighlightMatchSegment } from '../../lib/highlightMatch';
 import { track } from '../../lib/track';
 import { isDebugModeEnabled } from '../../client/lib/trace';
 import type { ShortcutActionId } from '../../../shared/action-ids';
@@ -126,6 +128,55 @@ function osGlobalFailureMessage(id: string): string {
   if (reason === 'invalid') return t('shortcuts.invalid');
   return t('shortcuts.globalTaken');
 }
+
+interface RowNotice {
+  tone: 'warning' | 'error';
+  message: string;
+}
+
+function rowNotice(id: ShortcutActionId): RowNotice | null {
+  if (rowError.value?.id === id) return { tone: 'error', message: rowError.value.message };
+  if (recordingId.value === id && recordError.value !== null) {
+    return { tone: 'error', message: recordError.value };
+  }
+  const reason = osGlobalFailures[id];
+  if (reason === undefined) return null;
+  return {
+    tone: reason === 'channel-disabled' ? 'warning' : 'error',
+    message: osGlobalFailureMessage(id),
+  };
+}
+
+interface ShortcutRowModel {
+  action: ShortcutAction;
+  variant: SettingsRowVariant;
+  notice: RowNotice | null;
+  keys: string[];
+  customized: boolean;
+  bound: boolean;
+  recording: boolean;
+  titleSegments: HighlightMatchSegment[];
+  descSegments: HighlightMatchSegment[];
+}
+
+const rows = computed<ShortcutRowModel[]>(() =>
+  filteredActions.value.map((action) => {
+    const notice = rowNotice(action.id);
+    const variant: SettingsRowVariant =
+      notice === null ? 'two-line' : notice.tone === 'warning' ? 'two-line-warning' : 'two-line-error';
+    return {
+      action,
+      variant,
+      notice,
+      keys: bindingKeys(action.id),
+      customized: isShortcutCustomized(action.id),
+      bound: resolvedBinding(action.id) !== null,
+      recording: recordingId.value === action.id,
+      titleSegments: splitSearchMatches(t(action.labelKey), query.value),
+      descSegments: splitSearchMatches(t(action.descKey), query.value),
+    };
+  }),
+);
 
 function onRecordKeydown(e: KeyboardEvent): void {
   const id = recordingId.value;
@@ -254,64 +305,81 @@ onUnmounted(() => {
 
 <template>
   <div class="sc-panel">
-    <h3 class="sec-title">{{ t('settings.tabs.shortcuts') }}</h3>
-
     <label class="sc-search">
       <Icon name="search" size="md" />
       <input v-model="query" :placeholder="t('shortcuts.searchPlaceholder')" />
     </label>
 
-    <section class="sec">
-      <div class="sc-group">
-        <div v-for="action in filteredActions" :key="action.id" class="sc-row">
-          <span class="rlabel">
-            {{ t(action.labelKey) }}
-            <span class="hint">{{ t(action.descKey) }}</span>
-            <span v-if="rowError?.id === action.id" class="hint sc-error">{{ rowError.message }}</span>
-            <span v-else-if="recordingId === action.id && recordError !== null" class="hint sc-error">{{ recordError }}</span>
-            <span v-else-if="osGlobalFailures[action.id]" class="hint sc-error">{{ osGlobalFailureMessage(action.id) }}</span>
+    <SettingsSection>
+      <SettingsRow
+        v-for="row in rows"
+        :key="row.action.id"
+        class="sc-row"
+        :variant="row.variant"
+      >
+        <div class="sc-row__title">
+          <template v-for="(segment, index) in row.titleSegments" :key="index">
+            <mark v-if="segment.match" class="sc-match">{{ segment.text }}</mark>
+            <template v-else>{{ segment.text }}</template>
+          </template>
+        </div>
+        <InlineNotice v-if="row.notice" :tone="row.notice.tone" :data-tone="row.notice.tone">
+          {{ row.notice.message }}
+        </InlineNotice>
+        <div v-else class="sc-row__hint">
+          <template v-for="(segment, index) in row.descSegments" :key="index">
+            <mark v-if="segment.match" class="sc-match">{{ segment.text }}</mark>
+            <template v-else>{{ segment.text }}</template>
+          </template>
+        </div>
+        <template #trail>
+          <span v-if="row.recording" class="sc-recording">
+            <span class="sc-record-box">
+              <Kbd v-if="liveKeys.length > 0" :keys="liveKeys" />
+              <span v-else class="sc-record-placeholder">{{ t('shortcuts.recording') }}</span>
+            </span>
+            <button type="button" class="sc-record-cancel" @click="stopRecording">
+              {{ t('common.cancel') }}
+            </button>
           </span>
-          <span class="sc-binding">
-            <template v-if="recordingId === action.id">
-              <span class="sc-record-box">
-                <Kbd v-if="liveKeys.length > 0" :keys="liveKeys" />
-                <span v-else>{{ t('shortcuts.recording') }}</span>
-              </span>
-              <Button variant="secondary" size="xs" @click="stopRecording">
-                {{ t('common.cancel') }}
-              </Button>
-            </template>
-            <template v-else>
-              <Kbd v-if="bindingKeys(action.id).length > 0" :keys="bindingKeys(action.id)" />
-              <span v-else class="sc-unassigned">{{ t('shortcuts.unassigned') }}</span>
-              <IconButton size="sm" :disabled="saving || recordingId !== null" :label="t('shortcuts.edit')" :tooltip="t('shortcuts.edit')" @click="startRecording(action)">
+          <template v-else>
+            <Kbd v-if="row.keys.length > 0" :keys="row.keys" />
+            <span v-else class="sc-unassigned">{{ t('shortcuts.unassigned') }}</span>
+            <span class="sc-actions">
+              <IconButton
+                size="sm"
+                :disabled="saving || recordingId !== null"
+                :label="t('shortcuts.edit')"
+                :tooltip="t('shortcuts.edit')"
+                @click="startRecording(row.action)"
+              >
                 <Icon name="pencil" />
               </IconButton>
               <IconButton
-                v-if="isShortcutCustomized(action.id)"
+                v-if="row.customized"
                 size="sm"
                 :disabled="saving || recordingId !== null"
                 :label="t('shortcuts.reset')"
                 :tooltip="t('shortcuts.reset')"
-                @click="onReset(action)"
+                @click="onReset(row.action)"
               >
                 <Icon name="undo" />
               </IconButton>
               <IconButton
-                v-else-if="resolvedBinding(action.id) !== null"
+                v-else-if="row.bound"
                 size="sm"
                 :disabled="saving || recordingId !== null"
                 :label="t('shortcuts.unassign')"
                 :tooltip="t('shortcuts.unassign')"
-                @click="onClear(action)"
+                @click="onClear(row.action)"
               >
                 <Icon name="trash" />
               </IconButton>
-            </template>
-          </span>
-        </div>
-      </div>
-    </section>
+            </span>
+          </template>
+        </template>
+      </SettingsRow>
+    </SettingsSection>
 
     <div class="sc-footer">
       <Button variant="secondary" :disabled="saving || recordingId !== null" @click="onResetAll">
@@ -321,8 +389,6 @@ onUnmounted(() => {
     </div>
   </div>
 </template>
-
-<style scoped src="../../features/settings/settings-common.css"></style>
 
 <style scoped>
 .sc-panel {
@@ -336,7 +402,7 @@ onUnmounted(() => {
   gap: var(--space-2);
   height: 36px;
   padding: 0 var(--space-3);
-  margin-bottom: var(--space-2);
+  margin-bottom: var(--space-3);
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-md);
   background: var(--color-surface-overlay);
@@ -357,57 +423,82 @@ onUnmounted(() => {
   font: inherit;
   color: var(--color-text);
 }
-.sec {
-  padding: var(--space-4) 0 0;
+.sc-row__title {
+  font-size: var(--text-base);
+  line-height: 20px;
+  color: var(--color-text);
 }
-.sc-group {
-  overflow: hidden;
-  border-radius: var(--radius-xl);
-  background: var(--color-surface);
-}
-.sc-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  min-height: 52px;
-  padding: var(--space-4);
-  border-top: var(--p-hairline) solid var(--color-line);
-}
-.sc-row:first-child {
-  border-top: none;
-}
-.hint {
+.sc-row__hint {
   font-size: var(--text-xs);
-  font-weight: var(--weight-regular);
-  line-height: var(--leading-normal);
+  line-height: 18px;
   color: var(--color-text-faint);
 }
-.sc-error {
-  color: var(--color-danger);
+.sc-match {
+  background: transparent;
+  color: var(--color-accent);
 }
-.sc-binding {
-  display: flex;
+.sc-recording {
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  flex: none;
+  gap: var(--space-3);
 }
 .sc-record-box {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   min-width: 148px;
   height: var(--space-8);
-  padding: 0 var(--space-4);
+  padding: 0 var(--space-3);
   border: var(--p-hairline) solid var(--color-accent);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--color-surface-overlay);
   color: var(--color-text);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
+  line-height: 20px;
+}
+.sc-record-placeholder {
+  color: var(--color-text-faint);
+}
+.sc-record-cancel {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--text-base);
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--duration-base) var(--ease-out);
+}
+.sc-record-cancel:hover {
+  color: var(--color-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.sc-record-cancel:focus-visible {
+  outline: none;
+  border-radius: var(--radius-xs);
+  box-shadow: var(--p-focus-ring);
 }
 .sc-unassigned {
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
+  line-height: 20px;
   color: var(--color-text-faint);
+}
+.sc-actions {
+  display: inline-flex;
+  align-items: center;
+  width: calc(var(--icon-button-sm) * 2);
+  flex: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.sc-row:hover .sc-actions,
+.sc-row:focus-within .sc-actions {
+  opacity: 1;
+  pointer-events: auto;
 }
 .sc-footer {
   display: flex;

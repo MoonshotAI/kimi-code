@@ -8,6 +8,10 @@ defineProps<{
   disabled?: boolean;
 }>();
 
+defineSlots<{
+  icon?: (props: { option: { value: string; label: string; icon?: string; swatch?: string } }) => unknown;
+}>();
+
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 </script>
 
@@ -25,8 +29,10 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
       :disabled="disabled"
       @click="emit('update:modelValue', opt.value)"
     >
-      <Icon v-if="opt.icon" class="ui-seg__icon" :name="opt.icon" size="sm" />
-      <span v-if="opt.swatch" class="ui-seg__swatch" :style="{ backgroundColor: opt.swatch }" />
+      <slot name="icon" :option="opt">
+        <Icon v-if="opt.icon" class="ui-seg__icon" :name="opt.icon" size="sm" />
+        <span v-if="opt.swatch" class="ui-seg__swatch" :style="{ backgroundColor: opt.swatch }" />
+      </slot>
       {{ opt.label }}
     </button>
   </div>
@@ -50,6 +56,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
   z-index: 1;
   display: inline-flex;
   flex: 1 0 auto;
+  box-sizing: border-box;
   align-items: center;
   justify-content: center;
   gap: var(--space-1);
@@ -75,7 +82,19 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 }
 .ui-seg__icon { flex: none; }
 .ui-seg--md .ui-seg__item { padding: 5px var(--space-3); font-size: var(--text-sm); }
-.ui-seg--sm .ui-seg__item { height: 24px; padding: 0 var(--space-2); font-size: var(--text-sm); }
+.ui-seg--sm {
+  background: var(--color-selected);
+  border: none;
+}
+.ui-seg--sm .ui-seg__item {
+  height: 24px;
+  padding: 3px 10px;
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+  line-height: 18px;
+}
+.ui-seg--sm .ui-seg__item.is-on { box-shadow: none; }
 .ui-seg--xs .ui-seg__item { height: 20px; padding: 0 var(--space-2); font-size: var(--text-xs); }
 .ui-seg__item:hover:not(.is-on):not(:disabled) { color: var(--color-text); }
 .ui-seg--disabled { opacity: 0.5; }

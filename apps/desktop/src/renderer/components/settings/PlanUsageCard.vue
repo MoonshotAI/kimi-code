@@ -11,9 +11,15 @@ import {
   usagePercent,
   usageSeverity,
 } from '../../core/lib';
-import { track } from '../../lib/track';
 import PlanUpgradeCard from '../../features/settings/PlanUpgradeCard.vue';
-import { Button, Spinner, Tooltip } from '../../ui';
+import {
+  BlockState,
+  SettingsRow,
+  SettingsSection,
+  UsageMeter,
+  type UsageMeterSegment,
+} from '../../features/settings/ui';
+import { track } from '../../lib/track';
 
 const props = defineProps<{
   onFetchUsage: () => Promise<ManagedQuotaResult>;
@@ -54,6 +60,25 @@ const isFreeAccountError = computed(
 const hasMonthlyLimit = computed(
   () => wallet.value !== null && wallet.value.monthlyChargeLimitEnabled && wallet.value.monthlyChargeLimitCents > 0,
 );
+
+const monthlySegments = computed<UsageMeterSegment[]>(() => {
+  const split = breakdown.value;
+  if (split === null) return [];
+  return [
+    {
+      label: 'Kimi',
+      ratio: split.kimiRatio,
+      tone: 'primary',
+      tooltip: t('settings.planUsage.segmentUsage', { name: 'Kimi', pct: usagePercent(split.kimiRatio) }),
+    },
+    {
+      label: 'Code',
+      ratio: split.codeRatio,
+      tone: 'accent',
+      tooltip: t('settings.planUsage.segmentUsage', { name: 'Code', pct: usagePercent(split.codeRatio) }),
+    },
+  ];
+});
 
 const usageBucket = computed<'ok' | 'warn' | 'danger' | null>(() => {
   if (quota.value === null) return null;
@@ -97,160 +122,81 @@ defineExpose({
 <template>
   <PlanUpgradeCard v-if="isFreeAccountError" />
   <template v-else>
-  <section class="sec">
-    <h3 class="sec-title">{{ t('settings.planUsage.title') }}</h3>
-    <div class="settings-group settings-group-divided">
-      <div v-if="loading" class="pu-row pu-state">
-        <Spinner size="sm" />
-      </div>
+    <SettingsSection :title="t('settings.planUsage.title')">
+      <BlockState v-if="loading" state="loading" />
 
-      <div v-else-if="quota === null" class="pu-row pu-state">
-        <span class="pu-error-text">{{ errorMessage }}</span>
-        <Button variant="secondary" @click="load">{{ t('settings.planUsage.retry') }}</Button>
-      </div>
+      <BlockState
+        v-else-if="quota === null"
+        state="error"
+        :title="errorMessage"
+        :retry-label="t('settings.planUsage.retry')"
+        @retry="load"
+      />
 
-      <div v-else-if="!hasUsageRows" class="pu-row pu-state pu-empty">{{ t('settings.planUsage.empty') }}</div>
+      <BlockState v-else-if="!hasUsageRows" state="empty" :title="t('settings.planUsage.empty')" />
 
-      <div v-for="row in usageRows" v-else :key="row.key" class="pu-row">
-        <span class="pu-main">
-          <span class="pu-label">{{ formatQuotaLabel(row.key, t) }}</span>
-          <span v-if="resetHint(row.entry.resetAt)" class="pu-hint">{{ resetHint(row.entry.resetAt) }}</span>
-          <span v-if="row.key === 'monthTotal' && breakdown !== null" class="pu-legend">
-            <span class="pu-legend-item"><i class="pu-swatch pu-swatch-text" />Kimi</span>
-            <span class="pu-legend-item"><i class="pu-swatch pu-swatch-blue" />Code</span>
-          </span>
-        </span>
-        <span class="pu-value">
-          {{ t('settings.planUsage.usedPct', { pct: usagePercent(row.entry.usedRatio) }) }}
-        </span>
-        <span
-          v-if="row.key === 'monthTotal' && breakdown !== null"
-          class="pu-meter pu-meter-stacked"
-          role="progressbar"
-          :aria-valuenow="usagePercent(row.entry.usedRatio)"
-          aria-valuemax="100"
+      <template v-else>
+        <SettingsRow
+          v-for="row in usageRows"
+          :key="row.key"
+          :variant="resetHint(row.entry.resetAt) ? 'two-line' : 'one-line'"
+          :label="formatQuotaLabel(row.key, t)"
+          :description="resetHint(row.entry.resetAt)"
         >
-          <Tooltip :text="t('settings.planUsage.segmentUsage', { name: 'Kimi', pct: usagePercent(breakdown.kimiRatio) })">
-            <i class="seg-kimi" :class="{ 'seg-tip': breakdown.codeRatio <= 0 }" :style="{ width: `${usagePercent(breakdown.kimiRatio)}%` }" />
-          </Tooltip>
-          <Tooltip :text="t('settings.planUsage.segmentUsage', { name: 'Code', pct: usagePercent(breakdown.codeRatio) })">
-            <i class="seg-code" :style="{ width: `${usagePercent(breakdown.codeRatio)}%` }" />
-          </Tooltip>
-        </span>
-        <span v-else class="pu-meter" role="progressbar" :aria-valuenow="usagePercent(row.entry.usedRatio)" aria-valuemax="100">
-          <i :style="{ width: `${usagePercent(row.entry.usedRatio)}%` }" />
-        </span>
-      </div>
-    </div>
-  </section>
+          <template #trail>
+            <UsageMeter
+              v-if="row.key === 'monthTotal' && breakdown !== null"
+              :segments="monthlySegments"
+              :value-text="t('settings.planUsage.usedPct', { pct: usagePercent(row.entry.usedRatio) })"
+              :label="formatQuotaLabel(row.key, t)"
+            />
+            <UsageMeter
+              v-else
+              :ratio="row.entry.usedRatio"
+              :value-text="t('settings.planUsage.usedPct', { pct: usagePercent(row.entry.usedRatio) })"
+              :label="formatQuotaLabel(row.key, t)"
+            />
+          </template>
+        </SettingsRow>
+      </template>
+    </SettingsSection>
 
-  <section v-if="wallet !== null" class="sec">
-    <h3 class="sec-title">{{ t('settings.planUsage.boosterTitle') }}</h3>
-    <div class="settings-group settings-group-divided">
-      <div class="pu-row">
-        <span class="pu-main">
-          <span class="pu-label">{{ t('settings.planUsage.monthlyUsed') }}</span>
-        </span>
-        <span class="pu-value">
-          {{ money(wallet.monthlyUsedCents, wallet.currency) }}<template v-if="hasMonthlyLimit"><span class="pu-value-sub"> / {{ money(wallet.monthlyChargeLimitCents, wallet.currency) }}</span></template>
-        </span>
-        <span v-if="hasMonthlyLimit" class="pu-meter">
-          <i
-            :style="{ width: `${usagePercent(wallet.monthlyUsedCents / wallet.monthlyChargeLimitCents)}%` }"
+    <SettingsSection v-if="wallet !== null" :title="t('settings.planUsage.boosterTitle')">
+      <SettingsRow :label="t('settings.planUsage.monthlyUsed')">
+        <template #trail>
+          <UsageMeter
+            v-if="hasMonthlyLimit"
+            :ratio="wallet.monthlyUsedCents / wallet.monthlyChargeLimitCents"
+            :value-text="`${money(wallet.monthlyUsedCents, wallet.currency)} / ${money(wallet.monthlyChargeLimitCents, wallet.currency)}`"
+            :label="t('settings.planUsage.monthlyUsed')"
           />
-        </span>
-      </div>
-      <div class="pu-row">
-        <span class="pu-main">
-          <span class="pu-label">{{ t('settings.planUsage.boosterLimit') }}</span>
-        </span>
-        <span class="pu-value">
-          <template v-if="hasMonthlyLimit">{{ money(wallet.monthlyChargeLimitCents, wallet.currency) }}</template>
-          <template v-else>{{ t('settings.planUsage.unlimited') }}</template>
-        </span>
-      </div>
-      <div class="pu-row">
-        <span class="pu-main">
-          <span class="pu-label">{{ t('settings.planUsage.boosterBalance') }}</span>
-        </span>
-        <span class="pu-value">
-          {{ money(wallet.balanceCents, wallet.currency) }}
-        </span>
-      </div>
-    </div>
-  </section>
+          <span v-else class="pu-value">{{ money(wallet.monthlyUsedCents, wallet.currency) }}</span>
+        </template>
+      </SettingsRow>
+      <SettingsRow :label="t('settings.planUsage.boosterLimit')">
+        <template #trail>
+          <span class="pu-value">
+            <template v-if="hasMonthlyLimit">{{ money(wallet.monthlyChargeLimitCents, wallet.currency) }}</template>
+            <template v-else>{{ t('settings.planUsage.unlimited') }}</template>
+          </span>
+        </template>
+      </SettingsRow>
+      <SettingsRow :label="t('settings.planUsage.boosterBalance')">
+        <template #trail>
+          <span class="pu-value">{{ money(wallet.balanceCents, wallet.currency) }}</span>
+        </template>
+      </SettingsRow>
+    </SettingsSection>
   </template>
 </template>
 
-<style scoped src="../../features/settings/settings-common.css"></style>
-
-<style scoped src="../../features/settings/plan-usage.css"></style>
-
 <style scoped>
-.pu-legend {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-.pu-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--text-xs);
-  color: var(--color-text-faint);
-}
-.pu-swatch {
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-}
-.pu-swatch-blue {
-  background: var(--color-accent);
-}
-.pu-swatch-text {
-  background: var(--color-text);
-}
-.pu-meter-stacked {
-  display: flex;
-}
-.pu-meter.pu-meter-stacked i {
-  border-radius: 0;
-}
-.pu-meter.pu-meter-stacked i.seg-kimi {
-  background: var(--color-text);
-}
-.pu-meter.pu-meter-stacked i.seg-kimi.seg-tip {
-  border-radius: 0 var(--radius-full) var(--radius-full) 0;
-}
-.pu-meter.pu-meter-stacked i.seg-code {
-  background: var(--color-accent);
-  border-radius: 0 var(--radius-full) var(--radius-full) 0;
-}
 .pu-value {
   flex: none;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  font-size: var(--text-base);
+  line-height: 20px;
   color: var(--color-text);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.pu-value-sub {
-  font-weight: var(--weight-regular);
-  color: var(--color-text-faint);
-}
-.pu-meter {
-  flex: none;
-  width: 120px;
-  height: 5px;
-  border-radius: var(--radius-full);
-  background: var(--color-line);
-  overflow: hidden;
-}
-.pu-meter i {
-  display: block;
-  height: 100%;
-  border-radius: var(--radius-full);
-  background: var(--color-accent);
-  transition: width var(--duration-base) var(--ease-out);
 }
 </style>
