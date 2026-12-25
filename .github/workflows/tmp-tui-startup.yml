@@ -477,10 +477,11 @@ jobs:
         env:
           PERF_SAMPLES_DIR: ${{ runner.temp }}/tui-startup
           PERF_ROUNDS: '20'
-          PERF_CONDITIONS: 'native;native-again;bare;input'
+          PERF_CONDITIONS: 'native;native-again;staged'
         run: |
           floor="$PWD/apps/kimi-code/dist-floor"
-          export PERF_EXTRA="{\"bare\":\"$floor/bare/kimi\",\"input\":\"$floor/input/kimi\"}"
+          export PERF_EXTRA="{\"staged\":\"$floor/staged/kimi\"}"
+          export PERF_USE="$PERF_EXTRA"
           export PERF_PRINTERS="{\"hello\":\"$floor/hello/kimi\",\"hello-all-assets\":\"$floor/hello-all-assets/kimi\"}"
           export PERF_PHASES_NATIVE="$floor/phases/kimi"
           pnpm exec vitest run --config apps/desktop/tests/perf/tui-startup/vitest.config.ts

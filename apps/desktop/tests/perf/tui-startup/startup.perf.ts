@@ -118,6 +118,71 @@ async function launch(command: Command, home: TestHome, set?: Readonly<Record<st
   }
 }
 
+function open(command: Command, home: TestHome, set?: Readonly<Record<string, string>>) {
+  const screen = new VirtualTerminal(120, 40);
+  const started = performance.now();
+  const child = spawn(command.file, [...command.args], { name: 'xterm-256color', cols: 120, rows: 40, cwd: home.workspace, env: launchEnv(home, set) });
+  let exited = false;
+  const closed = new Promise<void>((resolve) => child.onExit(() => { exited = true; resolve(); }));
+  const checks = new Set<(at: number) => void>();
+  screen.onReply((reply) => { if (!exited) child.write(reply); });
+  child.onData((text) => {
+    const at = performance.now();
+    screen.write(text);
+    void screen.flush().then(() => { for (const check of checks) check(at); });
+  });
+  const visible = (text: string) => within(`"${text}"`, new Promise<number>((resolve) => {
+    const check = (at: number) => {
+      if (!screen.getViewport().some((line) => line.includes(text))) return;
+      checks.delete(check);
+      resolve(at);
+    };
+    checks.add(check);
+    check(performance.now());
+  }), () => screen.getViewport().join('\n'));
+  const kill = async () => {
+    if (!exited) child.kill('SIGKILL');
+    await closed;
+  };
+  return { started, child, visible, kill, view: () => screen.getViewport().join('\n') };
+}
+
+async function sendAtOnce(command: Command, home: TestHome, model: FakeModel, set: Readonly<Record<string, string>>, wait: boolean): Promise<number> {
+  const before = model.requests().length;
+  model.script(say('Received.'));
+  const app = open(command, home, set);
+  try {
+    if (wait) await app.visible(FAKE_PROVIDER_DEFAULTS.modelName);
+    app.child.write(`\x1b[200~${PROMPT}\x1b[201~`);
+    app.child.write('\r');
+    await app.visible('Received.');
+    const request = model.requests()[before];
+    if (request === undefined) throw new Error('The model saw no request');
+    expect(request.firstUserText).toContain(PROMPT);
+    return request.receivedAt - app.started;
+  } finally {
+    await app.kill();
+  }
+}
+
+async function typeWhileLoading(command: Command, home: TestHome, set: Readonly<Record<string, string>>): Promise<number[]> {
+  const app = open(command, home, set);
+  const text = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  try {
+    await app.visible(FAKE_PROVIDER_DEFAULTS.modelName);
+    const waits: Promise<number>[] = [];
+    for (let index = 0; index < text.length; index += 1) {
+      const written = performance.now();
+      waits.push(app.visible(`> ${text.slice(0, index + 1)}`).then((at) => at - written));
+      app.child.write(text[index]!);
+      await new Promise((resolve) => { setTimeout(resolve, 25); });
+    }
+    return await Promise.all(waits);
+  } finally {
+    await app.kill();
+  }
+}
+
 async function firstOutput(command: Command, home: TestHome): Promise<number> {
   const started = performance.now();
   const child = spawn(command.file, [...command.args], { name: 'xterm-256color', cols: 120, rows: 40, cwd: home.workspace, env: launchEnv(home) });
@@ -267,6 +332,25 @@ it('measures the terminal from process start until typed text appears', async ()
       }
       floorSamples.set(name, values);
     }
+    const typing: Record<string, unknown> = {};
+    if (process.env['PERF_USE'] !== undefined) {
+      const files: [string, string][] = [['native', native], ...Object.entries(JSON.parse(process.env['PERF_USE']) as Record<string, string>)];
+      const sent = new Map<string, number[]>(files.map(([name]) => [name, []]));
+      const blind = new Map<string, number[]>(files.map(([name]) => [name, []]));
+      const echoes = new Map<string, number[][]>(files.map(([name]) => [name, []]));
+      const usageHome = await own();
+      for (const [, file] of files) await launch({ file, args: [] }, usageHome, quick.env);
+      for (let round = 0; round < rounds; round += 1) {
+        for (const [name, file] of round % 2 === 0 ? files : files.toReversed()) {
+          sent.get(name)!.push(await sendAtOnce({ file, args: [] }, usageHome, model, quick.env, true));
+          blind.get(name)!.push(await sendAtOnce({ file, args: [] }, usageHome, model, quick.env, false));
+          echoes.get(name)!.push(await typeWhileLoading({ file, args: [] }, usageHome, quick.env));
+        }
+      }
+      for (const [name] of files) typing[name] = { sent: summary(sent.get(name)!), blind: summary(blind.get(name)!), echoes: echoes.get(name)! };
+      await writeFile(join(out, 'usage.json'), JSON.stringify(typing));
+    }
+
     const diagnosticHome = await own();
     const phases = process.env['PERF_PHASES_NATIVE'];
     for (let index = 0; phases !== undefined && index <= rounds; index += 1) {

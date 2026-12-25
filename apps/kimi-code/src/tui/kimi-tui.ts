@@ -929,6 +929,15 @@ export class KimiTUI {
       }
 
       startupTrace('initMainTui:begin');
+      const early = (globalThis as { __kimiEarly?: { release(): { text: string; held: string[] } } }).__kimiEarly?.release();
+      const stopHolding =
+        early === undefined
+          ? undefined
+          : this.state.ui.addInputListener((data) => {
+              if (/^\u001B(?:\]|\[\?)/u.test(data)) return undefined;
+              early.held.push(data);
+              return { consume: true };
+            });
       if (!trustPromptStartedLoop) this.startEventLoop();
       const startupSpinner = this.showProgressSpinner(this.startupProgressLabel());
       let shouldReplayHistory: boolean;
@@ -944,6 +953,11 @@ export class KimiTUI {
       }
       startupSpinner.dismiss();
       startupTrace('initMainTui:end');
+      if (early !== undefined) {
+        stopHolding?.();
+        this.state.editor.setText(early.text);
+        for (const data of early.held) (this.state.ui as unknown as { handleInput(data: string): void }).handleInput(data);
+      }
       if (process.env['KIMI_TUI_INPUT_LATENCY']) this.inputLatencyProbe = installInputLatencyProbe(this.state.ui);
       startupTrace('eventLoop:started');
       try {

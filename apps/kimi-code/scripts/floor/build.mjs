@@ -28,7 +28,7 @@ await pack('hello', resolve(here, 'hello.cjs'), {});
 await pack('hello-all-assets', resolve(here, 'hello.cjs'), shipped.assets);
 await pack('phases', resolve(here, 'phases-loader.cjs'), shipped.assets);
 
-for (const entry of ['bare', 'input']) {
+for (const entry of ['bare', 'input', 'early']) {
   await run(process.execPath, [tsdown, '--config', 'tsdown.native.config.ts'], { env: { ...process.env, FLOOR_ENTRY: entry } });
   const dir = resolve(appRoot, 'dist-floor', entry);
   const source = resolve(dir, 'startup.cjs');
@@ -37,5 +37,9 @@ for (const entry of ['bare', 'input']) {
   await writeFile(source, text);
   await run(process.execPath, [...SEA_EXEC_ARGV, resolve(here, '../native/record-code-cache.cjs'), source, cache, 'startup-cache-model']);
   console.log(`FLOOR ${entry}: source ${Buffer.byteLength(text)} bytes, cache ${(await stat(cache)).size} bytes`);
+  if (entry === 'early') {
+    await pack('staged', resolve(here, 'staged-loader.cjs'), { ...shipped.assets, 'startup/early.cjs': source, 'startup/early.cache': cache });
+    continue;
+  }
   await pack(entry, loader, { ...shipped.assets, 'startup/main.cjs': source, 'startup/main.cache': cache });
 }
