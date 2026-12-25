@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { inject } from 'vue';
-import { DeleteProjectDialog, DeleteThreadsDialogHost, NewProjectDialog, ProjectSettings } from '../../features';
+import { DeleteProjectDialog, DeleteThreadsDialogHost, NewProjectDialog, ProjectHints, ProjectSettings } from '../../features';
 import { useBackStep } from '../../client/composables';
 import { ProjectShellKey, type ProjectSettingsTab } from './useProjectShell';
 
@@ -57,4 +57,5 @@ async function openThread(threadId: string, view: 'thread' | 'changes' = 'thread
     />
   </template>
   <DeleteThreadsDialogHost />
+  <ProjectHints />
 </template>

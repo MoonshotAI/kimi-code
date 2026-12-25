@@ -65,7 +65,7 @@ const name = computed(() =>
   <div
     class="thread-row"
     :class="{ 'is-active': active, 'is-compact': compact, 'is-menu-open': menuOpen, 'is-long-time': locale.startsWith('zh') }"
-    :title="thread.title"
+    :data-hint="[thread.title, note?.text].filter(Boolean).join('\n')"
     @contextmenu="!compact && emit('menu', $event)"
   >
     <component
@@ -92,15 +92,15 @@ const name = computed(() =>
         type="button"
         class="thread-row-side"
         :aria-label="t('projects.list.openBrowser')"
-        :title="browserLabel"
+        :data-hint="browserLabel"
         :tabindex="focusable ? 0 : -1"
         @click="emit('openBrowser', browser.browserId)"
       ><Icon name="globe" size="sm" /></button>
-      <span v-else-if="browser" class="thread-row-side is-still" :title="browserLabel"><Icon name="globe" size="sm" /></span>
-      <span v-else-if="sharedCount > 1" class="thread-row-side is-still" :title="sharedLabel"><Icon name="folder-closed" size="sm" /></span>
+      <span v-else-if="browser" class="thread-row-side is-still" :data-hint="browserLabel" @click="emit('open')"><Icon name="globe" size="sm" /></span>
+      <span v-else-if="sharedCount > 1" class="thread-row-side is-still" :data-hint="sharedLabel" @click="emit('open')"><Icon name="folder-closed" size="sm" /></span>
       <span v-else />
     </template>
-    <span v-if="note" class="thread-row-role is-note" :class="{ 'is-warning': note.tone === 'warning' }" :title="note.text" aria-hidden="true"><span>{{ note.text }}</span></span>
+    <span v-if="note" class="thread-row-role is-note" :class="{ 'is-warning': note.tone === 'warning' }" aria-hidden="true"><span>{{ note.text }}</span></span>
     <span v-else class="thread-row-role" aria-hidden="true">
       <RoleIcon v-if="role" :icon="role.icon" :color="role.color" />
       <MatchText v-if="roleName" :text="roleName" :query="query" />
@@ -112,6 +112,7 @@ const name = computed(() =>
         type="button"
         class="thread-row-side thread-row-more"
         :aria-label="t('projects.thread.more')"
+        :data-hint="t('projects.thread.more')"
         :aria-expanded="menuOpen === true"
         aria-haspopup="menu"
         :tabindex="focusable ? 0 : -1"
@@ -173,7 +174,7 @@ const name = computed(() =>
   color: var(--color-text-muted);
   cursor: pointer;
 }
-.thread-row button.thread-row-side { pointer-events: auto; }
+.thread-row .thread-row-side:is(button, .is-still) { pointer-events: auto; }
 button.thread-row-side:hover, .is-menu-open .thread-row-more { background: var(--color-fill-3); color: var(--color-text); }
 .thread-row-role {
   display: flex;

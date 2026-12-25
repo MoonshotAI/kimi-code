@@ -34,13 +34,13 @@ const rows = computed(() =>
         class="dt-icon"
         size="sm"
         :label="t('projectDetails.memory.add')"
-        :title="t('projectDetails.memory.add')"
+        :tooltip="t('projectDetails.memory.add')"
         @click="emit('add')"
       >
         <Icon name="tower-add-note" size="sm" />
       </IconButton>
     </template>
-    <div v-for="row in rows" :key="row.file" class="dt-row" :title="row.file">
+    <div v-for="row in rows" :key="row.file" class="dt-row" :data-hint="row.file">
       <Icon name="file-text" size="sm" />
       <button type="button" class="dt-main" @click="emit('open', row.file)">
         <span class="dt-name">{{ row.file }}</span>

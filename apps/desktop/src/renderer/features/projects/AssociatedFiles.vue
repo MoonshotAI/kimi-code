@@ -253,7 +253,7 @@ function onSearchEscape(event: KeyboardEvent): void {
 <template>
   <div class="files is-page" v-on="dropListeners">
     <div class="files-top">
-      <IconButton size="sm" :label="t('projectDetails.files.back')" :title="t('projectDetails.files.back')" @click="emit('back')">
+      <IconButton size="sm" :label="t('projectDetails.files.back')" :tooltip="t('projectDetails.files.back')" @click="emit('back')">
         <Icon name="arrow-left" size="md" />
       </IconButton>
       <div v-if="folder === undefined" class="files-tabs" role="group" :aria-label="t('projectDetails.files.title')">
@@ -278,8 +278,8 @@ function onSearchEscape(event: KeyboardEvent): void {
         </template>
         <template v-for="(crumb, index) in shownCrumbs" :key="crumb.path">
           <i>/</i>
-          <b v-if="index === shownCrumbs.length - 1" aria-current="page" :title="crumb.name">{{ crumb.name }}</b>
-          <button v-else type="button" :title="crumb.name" @click="goTo(crumb.path)">{{ crumb.name }}</button>
+          <b v-if="index === shownCrumbs.length - 1" aria-current="page" :data-hint="crumb.name">{{ crumb.name }}</b>
+          <button v-else type="button" :data-hint="crumb.name" @click="goTo(crumb.path)">{{ crumb.name }}</button>
         </template>
       </nav>
     </div>

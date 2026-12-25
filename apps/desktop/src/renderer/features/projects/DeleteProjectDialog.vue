@@ -120,7 +120,7 @@ onMounted(async () => {
         <ul>
           <li v-for="loss in losses" :key="loss.id" :data-loss="loss.id">
             {{ loss.text }}
-            <small v-if="loss.names?.length" :title="loss.names.join('\n')">{{ namesText(loss.names) }}</small>
+            <small v-if="loss.names?.length" :data-hint="loss.names.join('\n')">{{ namesText(loss.names) }}</small>
           </li>
         </ul>
       </div>

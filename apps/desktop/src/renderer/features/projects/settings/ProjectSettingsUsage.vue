@@ -182,7 +182,7 @@ onMounted(load);
               :key="part.id"
               :data-part="part.id"
               :style="{ flexGrow: (part.tokens / total) * 100 }"
-              :title="part.text"
+              :data-hint="part.text"
             />
           </div>
           <div class="legend">
@@ -228,7 +228,7 @@ onMounted(load);
       </div>
       <ProjectEmpty v-else class="ps-empty" kind="usage-search" :query="query.trim()" @act="clearSearch" />
       <div v-for="row in rows" :key="row.key" class="line" role="row" :data-row="row.key">
-        <span class="name" role="cell" :title="row.name">
+        <span class="name" role="cell" :data-hint="row.name">
           <RoleIcon v-if="by === 'role' && row.role" :icon="row.role.icon" :color="row.role.color" />
           <b v-if="row.coordinator">{{ row.name }}</b>
           <!-- eslint-disable-next-line vue/no-v-html -->

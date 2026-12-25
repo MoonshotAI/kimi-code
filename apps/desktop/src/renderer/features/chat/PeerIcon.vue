@@ -23,7 +23,7 @@ const tint = computed(() => (props.tile && found.value?.role ? { '--peer-tint': 
     :role="name ? 'img' : undefined"
     :aria-label="name"
     :aria-hidden="name ? undefined : true"
-    :title="name"
+    :data-hint="name"
   >
     <Icon v-if="isCoordinator" name="coordinator" />
     <RoleIcon v-else-if="found?.role" :icon="found.role.icon" :color="found.role.color" :size="tile ? 15 : 16" />

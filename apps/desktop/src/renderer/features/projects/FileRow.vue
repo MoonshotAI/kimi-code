@@ -30,14 +30,14 @@ const pieces = computed(() => {
 </script>
 
 <template>
-  <div class="dt-row file-row" :class="{ 'is-full': full, 'is-active': menuOpen, 'has-note': item.note }" :title="item.name">
+  <div class="dt-row file-row" :class="{ 'is-full': full, 'is-active': menuOpen, 'has-note': item.note }" :data-hint="[item.name, item.note, maker].filter(Boolean).join('\n')">
     <Icon :name="fileIconName(item)" size="sm" />
     <button type="button" class="dt-main" :aria-label="label" @click="emit('open')">
       <span v-if="pieces" class="dt-name">{{ pieces[0] }}<mark>{{ pieces[1] }}</mark>{{ pieces[2] }}<small v-if="where">{{ where }}</small></span>
       <MiddleName v-else :name="item.name" />
-      <span v-if="item.note" class="file-note" :title="item.note">{{ item.note }}</span>
+      <span v-if="item.note" class="file-note">{{ item.note }}</span>
     </button>
-    <span v-if="maker" class="dt-meta file-maker is-kept" :title="maker">{{ maker }}</span>
+    <span v-if="maker" class="dt-meta file-maker is-kept">{{ maker }}</span>
     <button v-if="item.missing && item.top && !item.made" type="button" class="dt-more" @click="emit('locate')">
       {{ t('projectDetails.files.locate') }}
     </button>

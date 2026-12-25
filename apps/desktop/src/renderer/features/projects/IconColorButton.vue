@@ -55,7 +55,7 @@ function onPickerKeydown(event: KeyboardEvent): void {
       :class="{ 'is-open': open }"
       :disabled="disabled"
       :aria-label="t('projectDetails.roleDialog.iconAndColour')"
-      :title="t('projectDetails.roleDialog.iconAndColour')"
+      :data-hint="t('projectDetails.roleDialog.iconAndColour')"
       :aria-expanded="open"
       @click="toggle"
     >

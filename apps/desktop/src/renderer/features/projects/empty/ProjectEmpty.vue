@@ -103,7 +103,7 @@ const more = computed(() => sentences(empty.value.more));
       class="project-empty-dismiss"
       size="xs"
       :label="t('projectEmpty.dismiss')"
-      :title="t('projectEmpty.dismiss')"
+      :tooltip="t('projectEmpty.dismiss')"
       @click="emit('dismiss')"
     >
       <Icon name="close" size="sm" />
