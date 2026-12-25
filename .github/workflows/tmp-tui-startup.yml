@@ -267,7 +267,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15, windows-latest]
+        os: ${{ fromJSON(contains(github.event.head_commit.message, '[macos-only]') && '["macos-15"]' || '["ubuntu-latest","macos-15","windows-latest"]') }}
     defaults:
       run:
         shell: bash
@@ -305,6 +305,8 @@ jobs:
           (build old "$BASE")
           (build new "$GITHUB_SHA")
       - name: Build the npm bundle the floor measurement starts
+        env:
+          NODE_OPTIONS: ${{ runner.os == 'macOS' && '--max-old-space-size=4096' || '' }}
         run: pnpm --filter @moonshot-ai/kimi-code run build
       - name: Keep background requests on this machine
         run: |
