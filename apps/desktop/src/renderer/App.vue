@@ -55,7 +55,7 @@ import {
   type UiPluginHostViewKind,
 } from './client/plugins';
 import { getKimiWebApi } from './api';
-import { useAccount, useConfirmDialog, useExtensionsNavigation, useProjectsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useActiveSkills, useQueuedPrompts, usePromptPipeline, useSendDrafts, useSendGates, registerSendFlowHost, useSideChat, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission, phoneArrivedFromList, phoneStepsSettled, projectActions, usePhoneSteps } from './client/composables';
+import { useAccount, useConfirmDialog, useExtensionsNavigation, useProjectsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useActiveSkills, useQueuedPrompts, usePromptPipeline, useSendDrafts, useSendGates, registerSendFlowHost, useSideChat, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission, phoneArrivedFromList, phoneLeaveToList, phoneStepsSettled, projectActions, usePhoneSteps } from './client/composables';
 import { runComposerMenuEdit } from './editor/runtime';
 import { startMentionTooltip } from './editor/transcript';
 import { sweepPendingQuotes, captureQuoteSource, PANEL_QUOTE_CONTAINER, type SelectionActionPayload } from './client/lib';
@@ -877,7 +877,7 @@ async function openProjectChatOnPhone(sessionId: string, keepPanel: boolean): Pr
 }
 
 async function leaveProjectOnPhone(): Promise<void> {
-  await phoneStepsSettled();
+  await phoneLeaveToList();
   leaveProjectChat();
   mobileAppShellRef.value?.showTower();
 }

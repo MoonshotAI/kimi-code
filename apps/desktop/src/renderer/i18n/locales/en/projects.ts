@@ -16,7 +16,7 @@ export default {
     searchCount: 'Search {n} Tower Project | Search {n} Tower Projects',
     clearSearch: 'Clear search',
     waiting: '{n} waiting on you',
-    finished: '{n} finished',
+    finished: '{n} unread',
     working: '{n} working',
     folderNotFound: 'Folder not found',
     locateFolder: 'Locate folder',

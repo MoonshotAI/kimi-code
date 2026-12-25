@@ -27,6 +27,7 @@
 
 .global-preview.mobile .thread-view-head { gap: 0; height: 50px; padding: 0 var(--space-1); }
 .global-preview.mobile .thread-view-back > .ui-icon-button { width: 40px; height: 44px; }
+.global-preview.mobile .thread-view-back > .threads-dot.is-corner { top: 11px; right: 9px; }
 .global-preview.mobile .thread-view-head .thread-title { flex: 1; }
 .global-preview.mobile .thread-view-head .thread-title-pick { height: 44px; font-size: var(--text-base); }
 .global-preview.mobile .thread-view-head .thread-title > .ui-icon-button { width: 40px; height: 44px; margin-left: auto; }

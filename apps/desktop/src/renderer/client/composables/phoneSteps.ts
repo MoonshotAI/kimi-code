@@ -73,6 +73,14 @@ export async function phoneStepsSettled(): Promise<void> {
   await popping;
 }
 
+export async function phoneLeaveToList(): Promise<void> {
+  await phoneStepsSettled();
+  const step = readStep();
+  if (step?.under[0] !== LIST) return;
+  goBack(step.under.length);
+  await popping;
+}
+
 export function useBackStep(isOpen: () => boolean, leave: () => unknown): void {
   const overlay: Overlay = { leave };
   const drop = (): void => {

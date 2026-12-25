@@ -16,7 +16,7 @@ export default {
     searchCount: '搜索 {n} 个 Tower 项目',
     clearSearch: '清除搜索',
     waiting: '{n} 个子会话在等你',
-    finished: '{n} 个已完成',
+    finished: '{n} 个子会话未读',
     working: '{n} 个进行中',
     folderNotFound: '找不到文件夹',
     locateFolder: '找到文件夹',
