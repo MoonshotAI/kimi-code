@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { titled } from '../titleSpacing';
 import { Button, Icon, Input, Spinner, Textarea, isImeKeyEvent } from '../../../ui';
 import type { AppProjectMemoryEntry } from '../../../core/api';
 import { useCoordinatorRequest } from '../../../client/composables';
@@ -84,9 +85,9 @@ function firstLine(text: string): string {
 
 function tooLong(name: string, text: string): string {
   const lines = text.split('\n').length;
-  if (lines > MAX_LINES) return t('projectSettings.memory.tooManyLines', { name, n: lines });
+  if (lines > MAX_LINES) return titled(t, 'projectSettings.memory.tooManyLines', { name, n: lines });
   const kb = new TextEncoder().encode(text).length / 1024;
-  return kb > MAX_KB ? t('projectSettings.memory.tooLarge', { name, n: Math.round(kb) }) : '';
+  return kb > MAX_KB ? titled(t, 'projectSettings.memory.tooLarge', { name, n: Math.round(kb) }) : '';
 }
 
 const askedAt = ref<Record<string, string> | null>(null);

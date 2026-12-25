@@ -2,6 +2,7 @@
 import { computed, useSlots } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, StatusDot } from '../../ui';
+import { spaceAround } from '../projects/titleSpacing';
 
 export type ActivityKind =
   | 'started' | 'stopped' | 'compacted' | 'failed' | 'answered' | 'role' | 'file' | 'work' | 'browser' | 'interrupted' | 'worktree' | 'model';
@@ -50,7 +51,7 @@ const parts = computed(() => {
   const mark = '\u0000';
   const text = t(props.title, { name: mark, threads: mark });
   const at = text.indexOf(mark);
-  return at < 0 ? { before: text, after: '' } : { before: text.slice(0, at), after: text.slice(at + 1) };
+  return at < 0 ? { before: text, after: '' } : spaceAround(text.slice(0, at), props.name ?? '', text.slice(at + 1));
 });
 const label = computed(() => `${parts.value.before}${props.name ?? ''}${parts.value.after}${props.note ? ` · ${props.note}` : ''}`);
 

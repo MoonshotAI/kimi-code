@@ -1,5 +1,6 @@
 import type { AppProjectMessageReport, AppProjectReportPin } from '../../core/api';
 import type { ChatTurn, ProjectMessageTurnData } from '../../core/client/types';
+import { joinLines } from '../projects/titleSpacing';
 
 export type ProjectMessagePeer =
   | { kind: 'coordinator' }
@@ -136,11 +137,11 @@ export const THREAD_BRIEF_REF = 'brief';
 
 export function previewText(markdown: string): string {
   const paragraph = markdown.trim().split(/\n\s*\n/, 1)[0] ?? '';
-  return paragraph
+  const text = paragraph
     .replaceAll(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replaceAll(/^\s*(?:#{1,6}|>|[-*+]|\d+\.)\s+/gm, '')
     .replaceAll(/`+/g, '')
     .replaceAll(/\*\*|__/g, '')
-    .replaceAll(/\s+/g, ' ')
     .trim();
+  return joinLines(text);
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { titled } from '../../projects/titleSpacing';
 import { Icon } from '../../../ui';
 import { Markdown } from '../../../markdown';
 import type { AppProjectThread, AppProjectThreadStatus } from '../../../core/api';
@@ -112,7 +113,7 @@ const body = computed(() => {
 });
 
 const quiet = computed(() => {
-  if (kind.value === 'threadconfigure') return { icon: 'sliders', text: t('projects.activity.configured', { name: first.value.title }) };
+  if (kind.value === 'threadconfigure') return { icon: 'sliders', text: titled(t, 'projects.activity.configured', { name: first.value.title }) };
   if (kind.value === 'listmodels') return { icon: 'model', text: t('projects.activity.listedModels') };
   return { icon: 'tower-check-threads', text: t('projects.activity.listed') };
 });
@@ -122,15 +123,15 @@ const failure = computed(() => {
   const reason = (props.tool.resultText ?? props.tool.output?.join('\n') ?? '').trim();
   switch (kind.value) {
     case 'threadcreate':
-      return { icon: 'tower-start-thread', text: name ? t('projects.activity.startFailed', { name }) : t('projects.activity.startFailedOne'), reason };
+      return { icon: 'tower-start-thread', text: name ? titled(t, 'projects.activity.startFailed', { name }) : t('projects.activity.startFailedOne'), reason };
     case 'threadstop':
-      return { icon: 'tower-stop-thread', text: t('projects.activity.stopFailed', { name }), reason };
+      return { icon: 'tower-stop-thread', text: titled(t, 'projects.activity.stopFailed', { name }), reason };
     case 'resolvethreadinteraction':
-      return { icon: 'tower-answer-thread', text: t('projects.activity.answerFailed', { name }), reason };
+      return { icon: 'tower-answer-thread', text: titled(t, 'projects.activity.answerFailed', { name }), reason };
     case 'rolewrite':
-      return { icon: str(args.value.role) === undefined ? 'tower-add-role' : 'pencil', text: t('projects.activity.roleWriteFailed', { name }), reason };
+      return { icon: str(args.value.role) === undefined ? 'tower-add-role' : 'pencil', text: titled(t, 'projects.activity.roleWriteFailed', { name }), reason };
     case 'roledelete':
-      return { icon: 'trash', text: t('projects.activity.roleDeleteFailed', { name }), reason };
+      return { icon: 'trash', text: titled(t, 'projects.activity.roleDeleteFailed', { name }), reason };
     default:
       return { icon: quiet.value.icon, text: quiet.value.text, reason };
   }

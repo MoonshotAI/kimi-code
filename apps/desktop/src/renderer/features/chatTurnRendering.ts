@@ -3,6 +3,7 @@ import type { ChatTurn, ContextCue, TaskNotification, ToolCall, TurnBlock, TurnF
 import type { ConversationRequestDebug } from '../core/conversation';
 import { isNotifyUserTool, normalizeToolName } from '../core/lib';
 import { isProjectLineTool, projectToolKind, sentMessage, type ProjectLineScope } from './chat/projectTools';
+import { parseAskOutput } from './chat/tool-calls/askUserToolParse';
 import { mayContainThreadLink, parseMentionLinks, stripAttachmentLinks } from '../editor/model';
 import { skillActivationsBubbleText } from '../editor/features/mention';
 
@@ -196,6 +197,16 @@ export interface AssistantRenderOptions {
   keepOrderAfterLines?: boolean;
 }
 
+function isAnswerRecord(tool: ToolCall, project: ProjectLineScope | undefined): boolean {
+  if (project === undefined || tool.status !== 'ok' || normalizeToolName(tool.name) !== 'askuserquestion') return false;
+  const output = parseAskOutput(tool.output);
+  return output.recognized && Object.keys(output.answers).length > 0;
+}
+
+function standsOut(block: AssistantRenderBlock, project: ProjectLineScope | undefined): boolean {
+  return block.kind === 'project' || (block.kind === 'tool' && isAnswerRecord(block.tool, project));
+}
+
 export function assistantRenderBlocks(turn: ChatTurn, options?: AssistantRenderOptions): AssistantRenderBlock[] {
   const blocks = turnBlocks(turn);
   const rendered: AssistantRenderBlock[] = [];
@@ -260,7 +271,8 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: AssistantRenderO
       block.kind === 'tool' &&
       !block.tool.mcpAuth &&
       !rendersProgressRow(block, options?.notifyUserEnabled) &&
-      normalizeToolName(block.tool.name) !== 'task'
+      normalizeToolName(block.tool.name) !== 'task' &&
+      !isAnswerRecord(block.tool, options?.project)
     ) {
       run.push({ kind: 'tool', tool: block.tool, sourceIndex, debug: block.debug });
       return;
@@ -314,14 +326,14 @@ export function splitAssistantFold(turn: ChatTurn, options?: AssistantRenderOpti
 
 function computeAssistantFold(turn: ChatTurn, options: AssistantRenderOptions): AssistantFold {
   const fold = foldBeforeFinalText(turn, options);
-  const lines = fold.folded.filter((block) => block.kind === 'project');
+  const lines = fold.folded.filter((block) => standsOut(block, options.project));
   if (lines.length === 0) return fold;
   if (options.keepOrderAfterLines === true) {
     const first = fold.folded.indexOf(lines[0]!);
     const folds = (block: AssistantRenderBlock, index: number): boolean => index < first || block.kind === 'thinking';
     return { folded: fold.folded.filter(folds), visible: [...fold.folded.filter((block, index) => !folds(block, index)), ...fold.visible] };
   }
-  return { folded: fold.folded.filter((block) => block.kind !== 'project'), visible: [...lines, ...fold.visible] };
+  return { folded: fold.folded.filter((block) => !standsOut(block, options.project)), visible: [...lines, ...fold.visible] };
 }
 
 function foldBeforeFinalText(turn: ChatTurn, options: AssistantRenderOptions): AssistantFold {
