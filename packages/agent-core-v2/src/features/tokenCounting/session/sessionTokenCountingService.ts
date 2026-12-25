@@ -20,10 +20,11 @@ import {
   TOKEN_COUNTING_SECTION,
   type TokenCountingConfig,
 } from '../agent/configSection';
-import type {
-  ContextSize,
-  TokenCountingRequest,
-  TokenCountingStrategy,
+import {
+  shouldKeepUnsignedThinking,
+  type ContextSize,
+  type TokenCountingRequest,
+  type TokenCountingStrategy,
 } from '../agent/tokenCounting';
 import { ISessionTokenCountingService } from './sessionTokenCounting';
 
@@ -45,7 +46,7 @@ export class SessionTokenCountingService extends Disposable implements ISessionT
   }
 
   get(agent: AgentContext, start?: number, end?: number): ContextSize {
-    const history = this.historyOf(agent);
+    const { history, loop } = this.contextOf(agent);
     const from = normalizeSliceIndex(start ?? 0, history.length);
     const to = normalizeSliceIndex(end ?? history.length, history.length);
     if (to <= from) return { size: 0, measured: 0, estimated: 0 };
@@ -53,16 +54,21 @@ export class SessionTokenCountingService extends Disposable implements ISessionT
     const boundary = anchorIndex >= 0 ? anchorIndex + 1 : 0;
     const measuredEnd = Math.min(to, boundary);
     const estimatedStart = Math.max(from, boundary);
+    if (from === 0 && to === boundary) {
+      const measured = messageUsageTotal(history[anchorIndex]!);
+      return { size: measured, measured, estimated: 0 };
+    }
+    const options = { keepThinking: shouldKeepUnsignedThinking(loop) };
     const measured =
       from === 0 && measuredEnd === boundary
         ? (anchorIndex >= 0 ? messageUsageTotal(history[anchorIndex]!) : 0)
-        : estimateMessagesTokens(history.slice(from, measuredEnd));
-    const estimated = estimateMessagesTokens(history.slice(estimatedStart, to));
+        : estimateMessagesTokens(history.slice(from, measuredEnd), options);
+    const estimated = estimateMessagesTokens(history.slice(estimatedStart, to), options);
     return { size: measured + estimated, measured, estimated };
   }
 
   latestMeasured(agent: AgentContext): number {
-    const history = this.historyOf(agent);
+    const { history } = this.contextOf(agent);
     for (let i = history.length - 1; i >= 0; i--) {
       const usage = assistantUsageOf(history[i]!);
       if (usage !== undefined && usageSourceOf(usage) !== 'estimated') {
@@ -74,16 +80,16 @@ export class SessionTokenCountingService extends Disposable implements ISessionT
 
   statusSize(agent: AgentContext): number {
     if (this.strategy === 'measured') return this.latestMeasured(agent);
-    const history = this.historyOf(agent);
-    if (this.strategy === 'estimated') return estimateMessagesTokens(history);
+    const { history, loop } = this.contextOf(agent);
     if (history.length === 0) return 0;
+    if (this.strategy === 'estimated') {
+      return estimateMessagesTokens(history, { keepThinking: shouldKeepUnsignedThinking(loop) });
+    }
     const projected = this.get(agent);
-    if (projected.measured > 0) return projected.size;
-    const loop = this.agentLifecycle.handleOf(agent.agentId)?.accessor.get(IAgentLoopService);
-    if (loop === undefined) return estimateMessagesTokens(history);
+    if (projected.measured > 0 || loop === undefined) return projected.size;
     const systemPrompt = loop.getSystemPrompt();
     const tools = loop.previewRequestContent().tools.filter((tool) => tool.deferred !== true);
-    return estimateContextUsagePrefixTokens({ systemPrompt, tools }) + estimateMessagesTokens(history);
+    return estimateContextUsagePrefixTokens({ systemPrompt, tools }) + projected.size;
   }
 
   requestSize(request: TokenCountingRequest): number {
@@ -109,10 +115,10 @@ export class SessionTokenCountingService extends Disposable implements ISessionT
     return estimateToolsTokens(tools);
   }
 
-  private historyOf(agent: AgentContext): readonly Message[] {
+  private contextOf(agent: AgentContext) {
     const loop = this.agentLifecycle.handleOf(agent.agentId)?.accessor.get(IAgentLoopService);
-    if (loop !== undefined) return loop.history();
-    return (agent.space as AgentSpaceImpl).readHistory?.() ?? [];
+    const history = loop?.history() ?? (agent.space as AgentSpaceImpl).readHistory?.() ?? [];
+    return { loop, history };
   }
 }
 

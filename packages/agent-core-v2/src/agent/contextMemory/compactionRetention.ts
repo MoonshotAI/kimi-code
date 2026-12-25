@@ -71,6 +71,7 @@ export interface PlanCompactionCutOptions {
   readonly postCompactionBudget?: number;
   readonly estimateMessage?: (message: Message) => number;
   readonly hasDanglingToolCalls?: boolean;
+  readonly requiresSignedToolThinking?: boolean;
   readonly strategy?: CompactionRetentionStrategy;
 }
 
@@ -95,6 +96,7 @@ export interface CompactionRetentionInput {
   readonly compactedCount: number;
   readonly droppedCount?: number;
   readonly preserveLatestStep?: boolean;
+  readonly expandPreservedStepBudget?: boolean;
   readonly summaryMessage: ContextMessage;
   readonly maxTokens: number;
   readonly estimate: TokenEstimate;
@@ -108,6 +110,7 @@ export interface CompactionRetentionResult {
   readonly keptUserMessageCount: number;
   readonly keptHeadUserMessageCount?: number;
   readonly suffixVerbatim?: boolean;
+  readonly expandedBudget?: number;
 }
 
 export interface CompactionRetentionStrategy {
@@ -289,7 +292,8 @@ function retainHeadTailV2(input: CompactionRetentionInput): CompactionRetentionR
   const continuationTokens = continuationIndex([...suffix, ...(input.exemptTail ?? [])]) < 0
     ? 0
     : estimate.message(createCompactionContinuationMessage());
-  const available = Math.max(0, maxTokens - estimate.message(input.summaryMessage) - continuationTokens);
+  const fixedTokens = estimate.message(input.summaryMessage) + continuationTokens;
+  const available = Math.max(0, maxTokens - fixedTokens);
   const fullSuffixTokens = estimate.messages(fullSuffix);
   const preserveLeadingExchange = input.preserveLatestStep === true;
 
@@ -312,9 +316,10 @@ function retainHeadTailV2(input: CompactionRetentionInput): CompactionRetentionR
     }
   }
 
+  const canExpand = preserveLeadingExchange && input.expandPreservedStepBudget === true;
   const unsummarized = takeUnsummarizedLeadingMessages(
     collectCompactableUserMessages(prefix.slice(0, droppedCount)),
-    available,
+    canExpand ? Number.POSITIVE_INFINITY : available,
     estimate.message,
   );
   const summarizedUsers = collectCompactableUserMessages(prefix.slice(droppedCount));
@@ -322,11 +327,12 @@ function retainHeadTailV2(input: CompactionRetentionInput): CompactionRetentionR
   const laterUsers = firstUser === undefined ? summarizedUsers : summarizedUsers.slice(1);
   const firstUserTokens = firstUser === undefined ? 0 : estimate.message(firstUser);
   const summarizedTotal = sumTokens(summarizedUsers, estimate.message);
-  const remaining = available - unsummarized.usedTokens - firstUserTokens;
+  const pinnedTokens = unsummarized.usedTokens + firstUserTokens;
+  let remaining = available - pinnedTokens;
   const laterTokens = summarizedTotal - firstUserTokens;
   const needsElision = unsummarized.omittedCount > 0 ||
     (laterUsers.length > 0 && laterTokens + fullSuffixTokens > remaining);
-  const elisionTokens = needsElision
+  let elisionTokens = needsElision
     ? estimate.message(createCompactionElisionMessage(unsummarized.omittedTokens + laterTokens, {
       hasHead: unsummarized.messages.length > 0 || firstUser !== undefined,
       droppedBeforeSummary: unsummarized.omittedCount > 0,
@@ -334,7 +340,13 @@ function retainHeadTailV2(input: CompactionRetentionInput): CompactionRetentionR
     : 0;
   let head: MessageSpan;
   let suffixSpan: SuffixRetentionSpan;
+  let expandedBudget: number | undefined;
   if (preserveLeadingExchange) {
+    if (canExpand && fullSuffixTokens + elisionTokens > remaining) {
+      remaining = fullSuffixTokens + Math.min(laterTokens, elisionTokens);
+      if (fullSuffixTokens + laterTokens <= remaining) elisionTokens = 0;
+      expandedBudget = fixedTokens + pinnedTokens + remaining;
+    }
     const suffixBudget = Math.max(0, remaining - elisionTokens);
     suffixSpan = fullSuffixTokens <= suffixBudget
       ? { messages: fullSuffix, usedTokens: fullSuffixTokens, verbatim: true }
@@ -371,6 +383,7 @@ function retainHeadTailV2(input: CompactionRetentionInput): CompactionRetentionR
       suffixSpan.messages,
     ),
     suffixVerbatim: suffixSpan.verbatim,
+    expandedBudget,
   };
 }
 
@@ -1026,6 +1039,11 @@ function canPreserveLatestStep(
     .some((message) => message.role === 'assistant' && !isPartialAssistant(message));
   if (!hasEarlierAssistant) return false;
 
+  if (
+    options?.requiresSignedToolThinking &&
+    stepAnchor.toolCalls.length > 0 &&
+    stepAnchor.content.some((part) => part.type === 'think' && part.encrypted !== undefined)
+  ) return false;
   const noTrailingAssistantOrTool = messages
     .slice(stepEnd)
     .every((message) => message.role !== 'assistant' && message.role !== 'tool');

@@ -1072,6 +1072,28 @@ describe('Agent context', () => {
     const replay = (history: readonly ContextMessage[], shape: ContextCompactionShape): readonly ContextMessage[] =>
       applyContextCompactionRecord(history, { type: 'context.apply_compaction', agentId: 'main', ...shape });
 
+    it('borrows only enough for the pinned prompt, summary, latest exchange and pending input', () => {
+      const optional = userMessage('already summarized '.repeat(400));
+      const pending = userMessage('pending '.repeat(200));
+      const history = [prefix[0]!, prefix[1]!, optional, preservedAssistant, preservedTool, pending];
+      const live = buildContextCompactionShape(history, {
+        summary: 'summary '.repeat(200),
+        compactedCount: 3,
+        preservedStepCount: 1,
+        tokensBefore: 40_000,
+        postCompactionBudget: 800,
+        expandPreservedStepBudget: true,
+        retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
+      });
+
+      expect(live.postCompactionBudget).toBeGreaterThan(800);
+      expect(live.postCompactionBudget).toBe(estimateTokensForMessages(live.messages));
+      expect(live.messages[0]).toEqual(prefix[0]);
+      expect(live.messages).not.toContain(optional);
+      expect(live.messages.slice(-2)).toEqual([preservedTool, pending]);
+      expect(replay(history, live)).toEqual(live.messages);
+    });
+
     it('appends the preserved-tail notice to contextSummary, strips stale usage, and replays identically', () => {
       const summary = 'Earlier work covered u1.';
       const contextSummary = buildCompactionSummaryText(summary, { hasPreservedTail: true });

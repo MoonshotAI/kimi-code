@@ -2,4 +2,4 @@
 "@moonshot-ai/kimi-code": patch
 ---
 
-Keep the most recent assistant step and its tool results verbatim after context compaction when they fit within the post-compaction budget.
+Keep the latest step, its tool results, and your pending message together when space allows after context compression.

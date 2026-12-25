@@ -67,6 +67,7 @@ export interface ContextCompactionShapeInput {
   readonly droppedCount?: number;
   readonly legacyTail?: boolean;
   readonly postCompactionBudget?: number;
+  readonly expandPreservedStepBudget?: boolean;
   readonly protectedTailStart?: number;
   readonly retentionStrategy?: string;
   readonly keepThinking?: boolean;
@@ -132,6 +133,7 @@ export function buildContextCompactionShape(
     compactedCount: input.compactedCount,
     droppedCount: input.droppedCount,
     preserveLatestStep: (input.preservedStepCount ?? 0) > 0,
+    expandPreservedStepBudget: input.expandPreservedStepBudget,
     summaryMessage,
     maxTokens: input.postCompactionBudget ?? Number.POSITIVE_INFINITY,
     estimate: resolvedEstimate,
@@ -168,7 +170,7 @@ export function buildContextCompactionShape(
     keptHeadUserMessageCount,
     appendedInjectionCount,
     droppedCount: input.droppedCount,
-    postCompactionBudget: input.postCompactionBudget,
+    postCompactionBudget: retained.expandedBudget ?? input.postCompactionBudget,
     protectedTailStart: input.protectedTailStart,
     retentionStrategy: input.retentionStrategy,
     ...(input.keepThinking === true ? { keepThinking: true } : {}),
