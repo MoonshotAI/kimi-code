@@ -1,0 +1,382 @@
+// @vitest-environment jsdom
+import { createApp, h, nextTick, ref, type Component, type Ref } from 'vue';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createKimiI18n } from '../../../src/renderer/i18n';
+import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
+import { projectsStore, warningsStore } from '../../../src/renderer/client/stores';
+import { resetProjectPanes, useConfirmDialog } from '../../../src/renderer/client/composables';
+import {
+  atlasProjectFixture,
+  createFakeKimiWebApi,
+  emptyProjectFixture,
+  PROJECT_FIXTURE_ID,
+} from '../../../src/renderer/client/testing';
+import type { KimiWebApi } from '../../../src/renderer/core/api';
+import NewProjectDialog from '../src/projects/NewProjectDialog.vue';
+import ProjectDetailsPane from '../src/projects/ProjectDetailsPane.vue';
+import { clearProjectDrafts } from '../src/projects/settings/drafts';
+
+const cleanups: Array<() => void> = [];
+
+interface Exposed {
+  editRole: (roleId: string) => void;
+}
+
+function mount(component: Component, props: Record<string, unknown>, locale: 'en' | 'zh' = 'en') {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const exposed: Ref<Exposed | null> = ref(null);
+  const app = createApp({ setup: () => () => h(component, { ref: exposed, ...props }) });
+  app.use(createKimiI18n({ locale }));
+  app.mount(host);
+  cleanups.push(() => {
+    app.unmount();
+    host.remove();
+  });
+  return { host, exposed };
+}
+
+let api: KimiWebApi;
+let scripted: Partial<KimiWebApi> = {};
+
+beforeEach(() => {
+  scripted = {};
+  api = createFakeKimiWebApi(scripted, { projects: true });
+  initClientApi(api);
+  localStorage.clear();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  );
+});
+
+afterEach(() => {
+  while (cleanups.length > 0) cleanups.pop()!();
+  clearProjectDrafts(PROJECT_FIXTURE_ID);
+  projectsStore().resetProjects();
+  resetClientApi();
+  resetProjectPanes();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function details(locale: 'en' | 'zh' = 'en', extra: Record<string, unknown> = {}) {
+  const mounted = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID, ...extra }, locale);
+  await vi.waitFor(() => expect(mounted.host.querySelector('.ds')).not.toBeNull());
+  return mounted;
+}
+
+function button(scope: ParentNode, name: string): HTMLButtonElement {
+  const found = [...scope.querySelectorAll<HTMLButtonElement>('button')].find(
+    (b) => b.textContent?.trim() === name || b.getAttribute('aria-label') === name,
+  );
+  if (!found) throw new Error(`No button "${name}"`);
+  return found;
+}
+
+async function choose(scope: ParentNode, trigger: string, item: string): Promise<void> {
+  button(scope, trigger).click();
+  await vi.waitFor(() => button(document.querySelector('.more-menu')!, item).click());
+  await vi.waitFor(() => expect(document.querySelector('.more-menu')).toBeNull());
+}
+
+function type(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  input.value = value;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+const dialog = (): HTMLElement | null => document.querySelector('.ui-dialog');
+
+function rowOf(host: HTMLElement, name: string): HTMLElement {
+  const row = host.querySelector<HTMLElement>(`.dt-row[title="${name}"]`);
+  if (!row) throw new Error(`No row "${name}"`);
+  return row;
+}
+
+const titles = (host: HTMLElement): (string | undefined)[] =>
+  [...host.querySelectorAll('.ds-title')].map((el) => el.textContent?.replaceAll(/\s+/g, ' ').trim());
+
+describe('project details', () => {
+  it('shows instructions, files, roles and memory', async () => {
+    const { host } = await details();
+    expect(titles(host)).toEqual(['Instructions', 'Associated Files 27', 'Made by threads 3', 'Roles 4', 'Memory 3']);
+    expect(host.textContent).toContain('Use strict TypeScript');
+    expect(rowOf(host, 'Reviewer').textContent).toContain('kimi-k2.5');
+    expect(rowOf(host, 'MEMORY.md')).toBeTruthy();
+  });
+
+  it('says what the memory is for before the first note', async () => {
+    const { host } = await details();
+    const store = projectsStore();
+    store.detailById = { ...store.detailById, [PROJECT_FIXTURE_ID]: { ...store.detailById[PROJECT_FIXTURE_ID]!, memory: [] } };
+    await vi.waitFor(() => expect(host.querySelector('[data-empty="memory"]')).not.toBeNull());
+    host.querySelector<HTMLElement>('[data-empty="memory"] button')!.click();
+    await vi.waitFor(() => expect(dialog()?.querySelector('.note-name')).toBeTruthy());
+  });
+
+  it('is fully translated', async () => {
+    const { host } = await details('zh');
+    expect(titles(host)).toEqual(['指令', '关联文件 27', '由线程生成 15', '角色 4', '记忆 3']);
+    expect(host.innerHTML).not.toContain('projectDetails.');
+  });
+
+  it('saves edited instructions and returns to reading them', async () => {
+    const { host } = await details();
+    button(host, 'Edit instructions').click();
+    await vi.waitFor(() => expect(document.activeElement?.tagName).toBe('TEXTAREA'));
+    type(host.querySelector('textarea')!, 'Write short sentences.');
+    button(host, 'Save').click();
+    await vi.waitFor(() => expect(host.querySelector('textarea')).toBeNull());
+    expect(host.textContent).toContain('Write short sentences.');
+    expect((await api.getProject(PROJECT_FIXTURE_ID)).instructions).toBe('Write short sentences.');
+  });
+
+  it('keeps the draft and says why when saving fails', async () => {
+    scripted.updateProjectInstructions = () => Promise.reject(new Error('disk full'));
+    const push = vi.spyOn(warningsStore(), 'pushWarning');
+    const { host } = await details();
+    button(host, 'Edit instructions').click();
+    await nextTick();
+    type(host.querySelector('textarea')!, 'New text');
+    button(host, 'Save').click();
+    await vi.waitFor(() => expect(push).toHaveBeenCalled());
+    expect(push.mock.calls[0]![0].title).toContain('disk full');
+    expect(host.querySelector('textarea')!.value).toBe('New text');
+  });
+
+  it('shows both versions of instructions that were changed elsewhere, and saves the chosen one', async () => {
+    const { host } = await details();
+    const stored = async () => (await api.getProject(PROJECT_FIXTURE_ID)).instructions;
+    button(host, 'Edit instructions').click();
+    await nextTick();
+    type(host.querySelector('textarea')!, 'mine');
+    await api.updateProjectInstructions(PROJECT_FIXTURE_ID, 'theirs');
+    button(host, 'Save').click();
+    await vi.waitFor(() => expect(host.querySelector('.conflict-text')?.textContent?.trim()).toBe('theirs'));
+    expect(host.querySelector('textarea')!.value).toBe('mine');
+    expect(button(host, 'Save').disabled).toBe(true);
+    button(host, 'Keep mine').click();
+    await nextTick();
+
+    await api.updateProjectInstructions(PROJECT_FIXTURE_ID, 'theirs again');
+    button(host, 'Save').click();
+    await vi.waitFor(() => expect(host.querySelector('.conflict-text')?.textContent?.trim()).toBe('theirs again'));
+    expect(await stored()).toBe('theirs again');
+    button(host, 'Keep mine').click();
+    await nextTick();
+    button(host, 'Save').click();
+    await vi.waitFor(async () => expect(await stored()).toBe('mine'));
+  });
+
+  it('opens unsaved instructions again when the pane comes back, and forgets them on Cancel', async () => {
+    let { host } = await details();
+    button(host, 'Edit instructions').click();
+    await nextTick();
+    type(host.querySelector('textarea')!, 'half a page');
+    await nextTick();
+    cleanups.pop()!();
+    ({ host } = await details());
+    expect(host.querySelector('textarea')?.value).toBe('half a page');
+    button(host, 'Cancel').click();
+    await vi.waitFor(() => expect(host.querySelector('textarea')).toBeNull());
+    cleanups.pop()!();
+    ({ host } = await details());
+    expect(host.querySelector('textarea')).toBeNull();
+  });
+
+  it('takes the other version of a note when that is chosen', async () => {
+    const { host } = await details();
+    rowOf(host, 'ci-quirks.md').querySelector<HTMLElement>('.dt-main')!.click();
+    await vi.waitFor(() => expect(dialog()?.querySelector('textarea')?.value).toBeTruthy());
+    type(dialog()!.querySelector('textarea')!, 'mine');
+    await api.putProjectMemory(PROJECT_FIXTURE_ID, 'ci-quirks.md', 'theirs');
+    await nextTick();
+    button(dialog()!, 'Save').click();
+    await vi.waitFor(() => button(dialog()!, 'Use this version').click());
+    await nextTick();
+    expect(dialog()!.querySelector('textarea')!.value).toBe('theirs');
+    expect(dialog()!.querySelector('.conflict')).toBeNull();
+    expect(button(dialog()!, 'Save').disabled).toBe(true);
+  });
+
+  it('does not write a new note over one that appeared meanwhile', async () => {
+    const { host } = await details();
+    button(host, 'Add a note').click();
+    await vi.waitFor(() => expect(dialog()?.querySelector('.note-name')).toBeTruthy());
+    type(dialog()!.querySelector<HTMLInputElement>('.note-name')!, 'releases');
+    type(dialog()!.querySelector('textarea')!, 'mine');
+    await api.putProjectMemory(PROJECT_FIXTURE_ID, 'releases.md', 'theirs');
+    await nextTick();
+    button(dialog()!, 'Save').click();
+    await vi.waitFor(() => expect(dialog()!.textContent).toContain('There is already a note with this name.'));
+    expect((await api.getProjectMemory(PROJECT_FIXTURE_ID, 'releases.md')).content).toBe('theirs');
+  });
+
+  it('asks for a role in words, or for a change to one', async () => {
+    const asked: unknown[] = [];
+    const { host } = await details('en', { onRequestRolePrompt: (request: unknown) => asked.push(request) });
+    await choose(host, 'Add a role', 'Have the coordinator create it');
+    const reviewer = atlasProjectFixture().detail.roles.find((role) => role.name === 'Reviewer')!;
+    await choose(rowOf(host, 'Reviewer'), 'More', 'Change with a prompt');
+    expect(asked).toEqual([{ mode: 'describe' }, { roleId: reviewer.id, mode: 'change' }]);
+  });
+
+  it('adds a role with the form', async () => {
+    const { host } = await details();
+    await choose(host, 'Add a role', 'Create it yourself');
+    await vi.waitFor(() => expect(dialog()?.textContent).toContain('New role'));
+    type(dialog()!.querySelector<HTMLInputElement>('.role-name-input')!, 'Designer');
+    await nextTick();
+    button(dialog()!, 'Save').click();
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    await vi.waitFor(() => rowOf(host, 'Designer'));
+  });
+
+  it('deletes a role only after it is confirmed', async () => {
+    const { host } = await details();
+    const { current, settle } = useConfirmDialog();
+    await choose(rowOf(host, 'Writer'), 'More', 'Delete');
+    await vi.waitFor(() => expect(current.value?.title).toBe('Delete the role “Writer”?'));
+    settle(false);
+    await nextTick();
+    expect(rowOf(host, 'Writer')).toBeTruthy();
+    await choose(rowOf(host, 'Writer'), 'More', 'Delete');
+    await vi.waitFor(() => expect(current.value?.title).toBe('Delete the role “Writer”?'));
+    settle(true);
+    await vi.waitFor(() => expect(host.querySelector('.dt-row[title="Writer"]')).toBeNull());
+  });
+
+  it('opens a role when asked, also before the project has loaded', async () => {
+    const { exposed } = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID });
+    const role = atlasProjectFixture().detail.roles[1]!;
+    exposed.value!.editRole(role.id);
+    await vi.waitFor(() => expect(dialog()?.querySelector<HTMLInputElement>('.role-name-input')?.value).toBe(role.name));
+    button(dialog()!, 'Cancel').click();
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+  });
+
+  it('edits a memory note and adds one under a free name', async () => {
+    const { host } = await details();
+    rowOf(host, 'ci-quirks.md').querySelector<HTMLElement>('.dt-main')!.click();
+    await vi.waitFor(() => expect(dialog()?.querySelector('textarea')?.value).toBeTruthy());
+    expect(button(dialog()!, 'Save').disabled).toBe(true);
+    type(dialog()!.querySelector('textarea')!, 'CI runs in UTC.');
+    await nextTick();
+    button(dialog()!, 'Save').click();
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect((await api.getProjectMemory(PROJECT_FIXTURE_ID, 'ci-quirks.md')).content).toBe('CI runs in UTC.');
+
+    button(host, 'Add a note').click();
+    await vi.waitFor(() => expect(dialog()?.querySelector('.note-name')).toBeTruthy());
+    const name = dialog()!.querySelector<HTMLInputElement>('.note-name')!;
+    type(name, 'CI-quirks');
+    await nextTick();
+    expect(dialog()!.textContent).toContain('There is already a note with this name.');
+    expect(button(dialog()!, 'Save').disabled).toBe(true);
+    type(name, 'releases');
+    type(dialog()!.querySelector('textarea')!, 'Fridays only.');
+    await nextTick();
+    button(dialog()!, 'Save').click();
+    await vi.waitFor(() => rowOf(host, 'releases.md'));
+  });
+
+  it.each([
+    ['empty', () => api.putProjectMemory(PROJECT_FIXTURE_ID, 'MEMORY.md', '')],
+    ['missing', () => api.deleteProjectMemory(PROJECT_FIXTURE_ID, 'MEMORY.md')],
+  ])('opens and writes MEMORY.md while it is %s', async (_name, prepare) => {
+    await prepare();
+    const { host } = await details();
+    expect(rowOf(host, 'MEMORY.md').textContent).toContain('Empty');
+    rowOf(host, 'MEMORY.md').querySelector<HTMLElement>('.dt-main')!.click();
+    await vi.waitFor(() => expect(dialog()?.querySelector('textarea')).toBeTruthy());
+    type(dialog()!.querySelector('textarea')!, '# Atlas');
+    await nextTick();
+    button(dialog()!, 'Save').click();
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect((await api.getProjectMemory(PROJECT_FIXTURE_ID, 'MEMORY.md')).content).toBe('# Atlas');
+  });
+
+  it('writes a new note named MEMORY.md into the empty index, and only adds to one that has content', async () => {
+    await api.putProjectMemory(PROJECT_FIXTURE_ID, 'MEMORY.md', '');
+    const { host } = await details();
+    const add = async (text: string): Promise<void> => {
+      button(host, 'Add a note').click();
+      await vi.waitFor(() => expect(dialog()?.querySelector('.note-name')).toBeTruthy());
+      type(dialog()!.querySelector<HTMLInputElement>('.note-name')!, 'memory');
+      type(dialog()!.querySelector('textarea')!, text);
+      await nextTick();
+      button(dialog()!, 'Save').click();
+    };
+    await add('First fact');
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect((await api.getProjectMemory(PROJECT_FIXTURE_ID, 'MEMORY.md')).content).toBe('First fact');
+    await add('Second fact');
+    await vi.waitFor(() => expect(dialog()?.querySelector('.note-name')).toBeNull());
+    await vi.waitFor(() => expect(dialog()?.querySelector('textarea')?.value).toBe('First fact\n\nSecond fact'));
+    expect((await api.getProjectMemory(PROJECT_FIXTURE_ID, 'MEMORY.md')).content).toBe('First fact');
+    button(dialog()!, 'Save').click();
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect((await api.getProject(PROJECT_FIXTURE_ID)).memory.filter((entry) => /^memory/i.test(entry.file)).length).toBe(1);
+  });
+
+  it('says that the project did not load, and tries again', async () => {
+    const load = vi.fn().mockRejectedValue(new Error('offline'));
+    scripted.getProject = load;
+    const { host } = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID });
+    await vi.waitFor(() => expect(host.textContent).toContain('Couldn’t load this project.'));
+    load.mockResolvedValue(emptyProjectFixture({ id: PROJECT_FIXTURE_ID }).detail);
+    button(host, 'Retry now').click();
+    await vi.waitFor(() => expect(host.textContent).toContain('Files here are shared with every thread.'));
+  });
+});
+
+describe('new project', () => {
+  it('needs a name and a folder, and creates the project', async () => {
+    const created: string[] = [];
+    let closed = 0;
+    mount(NewProjectDialog, {
+      open: true,
+      onPickWorkspaceFolder: async () => '/home/user/Developer/reading-lists',
+      onCreated: (project: { name: string; workspacePath?: string }) =>
+        created.push(`${project.name} ${project.workspacePath}`),
+      onClose: () => (closed += 1),
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(dialog()!.querySelector('.np-name')));
+    expect(button(dialog()!, 'Create').disabled).toBe(true);
+    type(dialog()!.querySelector<HTMLInputElement>('.np-name')!, '  Reading lists ');
+    await nextTick();
+    expect(button(dialog()!, 'Create').disabled).toBe(true);
+    dialog()!.querySelector<HTMLElement>('.np-folder')!.click();
+    await vi.waitFor(() => expect(dialog()!.textContent).toContain('~/Developer/reading-lists'));
+    await vi.waitFor(() => expect(button(dialog()!, 'Create').disabled).toBe(false));
+    button(dialog()!, 'Create').click();
+    await vi.waitFor(() => expect(created).toEqual(['Reading lists /home/user/Developer/reading-lists']));
+    expect(closed).toBe(1);
+  });
+
+  it('sends the language, so the first roles are written in it', async () => {
+    const create = vi.spyOn(projectsStore(), 'createProject').mockResolvedValue(atlasProjectFixture().detail);
+    mount(NewProjectDialog, { open: true, defaultFolder: '/home/user/a' }, 'zh');
+    await nextTick();
+    type(dialog()!.querySelector<HTMLInputElement>('.np-name')!, '阅读');
+    await nextTick();
+    button(dialog()!, '创建').click();
+    expect(create).toHaveBeenCalledWith({ name: '阅读', workspacePath: '/home/user/a', locale: 'zh' });
+  });
+
+  it('stays open with the reason when creating fails', async () => {
+    vi.spyOn(projectsStore(), 'createProject').mockRejectedValue(new Error('The folder does not exist'));
+    mount(NewProjectDialog, { open: true, defaultFolder: '/home/user/a' });
+    await nextTick();
+    type(dialog()!.querySelector<HTMLInputElement>('.np-name')!, 'A');
+    await nextTick();
+    button(dialog()!, 'Create').click();
+    await vi.waitFor(() =>
+      expect(dialog()!.querySelector('[role="alert"]')?.textContent).toBe('The folder does not exist'),
+    );
+  });
+});

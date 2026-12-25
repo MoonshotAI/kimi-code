@@ -445,6 +445,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
       };
     },
     promptSnapshot: (id) => snapshots.get(id),
+    restoredPrompt: () => undefined,
     cancel(target, reason) { cancels.push({ turnId: target?.turnId, reason }); if (target?.promptId !== undefined) return true; if (active === undefined || (target?.turnId !== undefined && active.id !== target.turnId)) return false; active.cancel(reason); return true; },
     detachTool: () => {},
     suppressTaskNotifications: () => {},
@@ -533,6 +534,7 @@ export function stubToolExecutor(): IAgentToolExecutorService {
     registerHook: () => toDisposable(() => {}),
     registerArgumentRewriter: () => toDisposable(() => {}),
     registerPermitting: () => toDisposable(() => {}),
+    registerConfirming: () => toDisposable(() => {}),
     registerResultSettler: () => toDisposable(() => {}),
     registerRetiredTool: () => toDisposable(() => {}),
     handlers: () => [],

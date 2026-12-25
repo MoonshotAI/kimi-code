@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
-import { createDomAnchors, HOLD_MS, type AnchorPath, type ScrollMode } from '../../../../src/renderer/core/lib/transcriptScroll';
+import { createDomAnchors, HOLD_MS, VISIBLE_MARGIN, type AnchorPath, type ScrollMode } from '../../../../src/renderer/core/lib/transcriptScroll';
 import { blockRows, DOCK_GAP, LayoutSim, mulberry32, textRows, type SimRow } from './layoutSim';
 
 const ROW = 278;
@@ -653,6 +653,64 @@ describe('navigate', () => {
     s.frame();
     s.frame();
     expect(s.visualTop(el)).toBe(visible);
+  });
+
+  describe('with keepVisible', () => {
+    const target = { row: 'r4', block: 'head' };
+    const top = (s: LayoutSim): number => s.visualTop(s.blockEl('r4', 'head'));
+
+    it('stays on the target of a fresh, following view while the content around it gets its height', async () => {
+      const s = setup();
+      s.mutate();
+      await s.controller.navigate(target, { keepVisible: true });
+      expect(top(s)).toBe(185);
+      s.setBlockHeight('r2', 'head', 900);
+      s.setChildHeight('r11', 'md', 3, 700);
+      s.insertRows(12, textRows(3, 300, 'streamed'));
+      s.frame();
+      s.frame();
+      expect(top(s)).toBe(185);
+      expect(s.controller.state).toMatchObject({ following: false, showJump: true });
+      s.controller.follow();
+      expect(s.distanceFromBottom()).toBe(0);
+      s.insertRows(15, textRows(1, 300, 'later'));
+      s.frame();
+      expect(s.distanceFromBottom()).toBe(0);
+    });
+
+    it('moves only as far as needed when the view gets smaller', async () => {
+      const s = setup();
+      await s.controller.navigate(target, { keepVisible: true });
+      s.setViewport(300);
+      s.frame();
+      expect(top(s)).toBe(185);
+      s.setViewport(150);
+      s.frame();
+      expect(top(s)).toBe(150 - 30 - VISIBLE_MARGIN);
+    });
+
+    it('shows the start of a target that is taller than the view', async () => {
+      const s = setup();
+      await s.controller.navigate({ row: 'r4' }, { keepVisible: true });
+      s.setChildHeight('r4', 'md', 1, 900);
+      s.frame();
+      expect(s.visualTop(s.rowEl('r4'))).toBe(VISIBLE_MARGIN);
+    });
+
+    it('gives way to the user at once', async () => {
+      const s = setup();
+      await s.controller.navigate(target, { keepVisible: true });
+      s.controller.onInput(wheel(-100));
+      s.userScroll(s.scrollTop - 300);
+      s.frame();
+      const at = top(s);
+      expect(at).toBe(485);
+      s.setBlockHeight('r1', 'head', 500);
+      s.setViewport(380);
+      s.frame();
+      s.frame();
+      expect(top(s)).toBe(at);
+    });
   });
 
   it('uses the model position for an unmounted target and settles once it mounts', async () => {

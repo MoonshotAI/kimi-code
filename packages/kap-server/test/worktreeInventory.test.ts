@@ -1,17 +1,18 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync } from 'node:fs';
-import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
+import { existsSync, writeFileSync } from 'node:fs';
+import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 
-import { IProjectService, ISessionIndex, ISessionManager, IWorktreeService, SESSION_PRESENCE_DIR } from '@moonshot-ai/agent-core-v2';
+import { IProjectService, ISessionAdmission, ISessionIndex, ISessionManager, IWorktreeService, SESSION_PRESENCE_DIR } from '@moonshot-ai/agent-core-v2';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { gitOutput, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import type { Session } from '../src/protocol/session';
 import { authedFetch } from './helpers/auth';
+import { storeDeletedProjectWorktrees, storeProjectWorktrees } from './helpers/projectWorktreeRecords';
 import { useWorktreeServer, withResolvers, type Envelope } from './helpers/worktreeServer';
 
 interface WorktreeWire {
@@ -24,6 +25,16 @@ interface WorktreeWire {
   origin: 'product' | 'external';
   size_bytes?: number;
   sessions: { id: string; title: string; archived: boolean; busy: boolean }[];
+  project?: {
+    id: string;
+    name: string;
+    archived: boolean;
+    deleted: boolean;
+    worktree_id: string;
+    state: string;
+    thread_id?: string;
+    thread_title?: string;
+  };
 }
 
 interface Deletion {
@@ -554,5 +565,182 @@ describe('server-v2 worktree inventory', () => {
     expect(await lookupOf(repo)).toBeNull();
     expect(await lookupOf(fixture.scratch)).toBeNull();
     expect(await lookupOf(join(fixture.scratch, 'nowhere'))).toBeNull();
+  });
+
+  describe('worktrees that belong to a project', () => {
+    async function threadWorktree(name: string) {
+      const root = await createRepo(name);
+      const created = await post<{ id: string }>('/projects', { name, workspace_path: root });
+      expect(created.code).toBe(0);
+      await fixture.createWorkspace(root);
+      const path = join(fixture.scratch, `${name}-thread`);
+      const branch = `kimi/${name}`;
+      gitOutput(root, 'worktree', 'add', '-q', '-b', branch, path);
+      await writeFile(join(path, 'work.txt'), 'unsaved\n');
+      return { root, path, branch, projectId: created.data.id };
+    }
+
+    async function expectRefused(path: string): Promise<void> {
+      const removed = await post('/worktrees:remove', { path, delete_branch: true });
+      expect(removed.code).toBe(ErrorCode.PROJECT_WORKTREE_OWNED);
+      const inspected = await post<{ items: unknown[]; errors: Record<string, { code: number }> }>(
+        '/worktrees:inspect',
+        { paths: [path] },
+      );
+      expect(inspected.data.items).toEqual([]);
+      expect(inspected.data.errors[path]?.code).toBe(ErrorCode.PROJECT_WORKTREE_OWNED);
+    }
+
+    it('lists the owning project and refuses to inspect or remove the worktree', async () => {
+      const { root, path, branch, projectId } = await threadWorktree('owned');
+      const plain = join(fixture.scratch, 'owned-plain');
+      gitOutput(root, 'worktree', 'add', '-q', '-b', 'plain', plain);
+      await storeProjectWorktrees(fixture.home, projectId, [
+        { path, repoRoot: root, branch, threadId: 'thread-1', lastThreadTitle: 'Fix login' },
+      ]);
+
+      expect((await listedAt(path))?.project).toEqual({
+        id: projectId,
+        name: 'owned',
+        archived: false,
+        deleted: false,
+        worktree_id: 'wt-00000000',
+        state: 'in_use',
+        thread_id: 'thread-1',
+        thread_title: 'Fix login',
+      });
+      expect((await listedAt(plain))?.project).toBeUndefined();
+      await expectRefused(path);
+      expect(existsSync(join(path, 'work.txt'))).toBe(true);
+      expect(gitOutput(root, 'branch', '--list', branch)).toContain(branch);
+      expect((await post('/worktrees:remove', { path: plain })).code).toBe(0);
+    });
+
+    it.each(['kept', 'spare', 'attention', 'preparing', 'removing'])(
+      'refuses a worktree in state %s',
+      async (state) => {
+        const { root, path, projectId } = await threadWorktree(`state-${state}`);
+        await storeProjectWorktrees(fixture.home, projectId, [{ path, repoRoot: root, state }]);
+
+        await expectRefused(path);
+        expect(existsSync(join(path, 'work.txt'))).toBe(true);
+      },
+    );
+
+    it('recognises the worktree through a symlink, a trailing slash and another letter case', async () => {
+      const { root, path, projectId } = await threadWorktree('spelling');
+      const link = join(fixture.scratch, 'spelling-link');
+      await symlink(fixture.scratch, link, 'dir');
+      const spellings = [join(link, 'spelling-thread'), `${path}/`];
+      if (existsSync(path.toUpperCase())) spellings.push(path.toUpperCase());
+      for (const stored of spellings) {
+        await storeProjectWorktrees(fixture.home, projectId, [{ path: stored, repoRoot: root }]);
+        expect((await listedAt(path))?.project?.id, stored).toBe(projectId);
+        await expectRefused(path);
+      }
+      await storeProjectWorktrees(fixture.home, projectId, [{ path, repoRoot: root }]);
+      for (const asked of spellings) await expectRefused(asked);
+      expect(existsSync(join(path, 'work.txt'))).toBe(true);
+    });
+
+    it('protects the branch of a worktree whose folder is gone', async () => {
+      const { root, path, branch, projectId } = await threadWorktree('gone');
+      const link = join(fixture.scratch, 'gone-link');
+      await symlink(fixture.scratch, link, 'dir');
+      await storeProjectWorktrees(fixture.home, projectId, [
+        { path: join(link, 'gone-thread'), repoRoot: root },
+      ]);
+      await rm(path, { recursive: true, force: true });
+
+      const removed = await post('/worktrees:remove', { path, delete_branch: true });
+
+      expect(removed.code).toBe(ErrorCode.PROJECT_WORKTREE_OWNED);
+      expect(gitOutput(root, 'branch', '--list', branch)).toContain(branch);
+    });
+
+    it('follows a worktree that was moved with git', async () => {
+      const { root, path, branch, projectId } = await threadWorktree('moved');
+      await storeProjectWorktrees(fixture.home, projectId, [{ path, repoRoot: root, branch }]);
+      const target = `${path}-elsewhere`;
+      gitOutput(root, 'worktree', 'move', path, target);
+
+      expect((await listedAt(target))?.project?.id).toBe(projectId);
+      await expectRefused(target);
+      expect(existsSync(join(target, 'work.txt'))).toBe(true);
+    });
+
+    it('refuses a worktree that holds the worktree of a project', async () => {
+      const { root, projectId } = await threadWorktree('nested');
+      const outer = join(fixture.scratch, 'nested-outer');
+      const inner = join(outer, 'threads', 'inner');
+      gitOutput(root, 'worktree', 'add', '-q', '-b', 'outer', outer);
+      gitOutput(root, 'worktree', 'add', '-q', '-b', 'inner', inner);
+      await storeProjectWorktrees(fixture.home, projectId, [{ path: inner, repoRoot: root }]);
+
+      expect((await listedAt(outer))?.project).toBeUndefined();
+      await expectRefused(outer);
+      expect(existsSync(inner)).toBe(true);
+    });
+
+    it('refuses worktrees of the repository while the records of its project cannot be read', async () => {
+      const broken = await threadWorktree('unreadable');
+      const other = await threadWorktree('unreadable-other');
+      await writeFile(join(fixture.home, 'projects', broken.projectId, 'worktrees.json'), '{"version":1,"work');
+
+      await expectRefused(broken.path);
+      expect(existsSync(join(broken.path, 'work.txt'))).toBe(true);
+      expect((await post('/worktrees:remove', { path: other.path })).code).toBe(0);
+    });
+
+    it('checks the owner again right before it removes the folder', async () => {
+      const { root, path, projectId } = await threadWorktree('late');
+      const worktrees = fixture.server.core.accessor.get(IWorktreeService);
+      const remove = vi.spyOn(worktrees, 'remove');
+      const admission = fixture.server.core.accessor.get(ISessionAdmission);
+      const suspend = admission.suspend.bind(admission);
+      const suspended = vi.spyOn(admission, 'suspend').mockImplementation((ids, reason) => {
+        writeFileSync(
+          join(fixture.home, 'projects', projectId, 'worktrees.json'),
+          JSON.stringify({ version: 1, worktrees: [{ id: 'wt-late', path, repoRoot: root }] }),
+        );
+        return suspend(ids, reason);
+      });
+      onTestFinished(() => {
+        remove.mockRestore();
+        suspended.mockRestore();
+      });
+
+      const removed = await post('/worktrees:remove', { path });
+
+      expect(removed.code).toBe(ErrorCode.PROJECT_WORKTREE_OWNED);
+      expect(remove).not.toHaveBeenCalled();
+      expect(existsSync(join(path, 'work.txt'))).toBe(true);
+    });
+
+    it('keeps the worktree when a session that ran in it is deleted with its worktree', async () => {
+      const { root, path, projectId } = await threadWorktree('session-delete');
+      await storeProjectWorktrees(fixture.home, projectId, [{ path, repoRoot: root }]);
+      const session = await post<Session>('/sessions', { metadata: { cwd: path } });
+      expect(session.code).toBe(0);
+
+      const deleted = await deleteSession(session.data.id, { remove_worktree: true, delete_branch: true });
+
+      expect(deleted.data).toMatchObject({ deleted: true, worktree: { outcome: 'kept_in_use' } });
+      expect(existsSync(join(path, 'work.txt'))).toBe(true);
+    });
+
+    it('removes what a deleted project left behind', async () => {
+      const { root, path, branch, projectId } = await threadWorktree('leftover');
+      await rm(join(fixture.home, 'projects', projectId), { recursive: true });
+      await storeDeletedProjectWorktrees(fixture.home, projectId, [{ path, repoRoot: root, branch, state: 'kept' }]);
+
+      expect((await listedAt(path))?.project).toMatchObject({ id: projectId, deleted: true, state: 'kept' });
+      const inspected = await post<{ items: { path: string; uncommitted_files: number }[] }>('/worktrees:inspect', {
+        paths: [path],
+      });
+      expect(inspected.data.items).toMatchObject([{ path, uncommitted_files: 1 }]);
+      expect((await post('/worktrees:remove', { path })).code).toBe(0);
+      expect(existsSync(path)).toBe(false);
+    });
   });
 });

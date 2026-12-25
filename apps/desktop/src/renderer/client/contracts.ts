@@ -81,6 +81,7 @@ export const FetchTurnFileContentKey: InjectionKey<
     path: string,
     phase: 'start' | 'end',
     sessionId?: string,
+    agentId?: string,
   ) => Promise<TurnFileHistoryContent | undefined>
 > = Symbol('fetchTurnFileContent');
 

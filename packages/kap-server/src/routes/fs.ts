@@ -1,11 +1,17 @@
-import { isAbsolute } from 'node:path';
+import { realpath } from 'node:fs/promises';
+import { isAbsolute, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 
 import {
   ErrorCodes,
   IHostFileSystem,
   IEnvironmentService,
+  IProjectStoreService,
+  ISessionContext,
+  ISessionProjectService,
+  ISessionThreadsService,
   ISessionWorkdir,
+  MAIN_AGENT_ID,
   IProjectFsService,
   IProjectService,
   getLiveSessionById,
@@ -19,6 +25,7 @@ import {
   type Scope,
   type Project,
 } from '@moonshot-ai/agent-core-v2';
+import type { ISessionScopeHandle } from '@moonshot-ai/agent-core-v2/_base/di/scope';
 import { Event } from '@moonshot-ai/agent-core-v2/_base/event';
 import { IGitService } from '@moonshot-ai/agent-core-v2/app/git/git';
 import { encodeWorkDirKey, sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
@@ -41,6 +48,8 @@ import {
   fsStatRequestSchema,
   fsSuggestRequestSchema,
   fsSuggestResponseSchema,
+  type FsGitStatusBatchRequest,
+  type FsGitStatusBatchResponse,
   type FsSuggestRequest,
 } from '../protocol/project-fs';
 import type { EnvironmentCapability, EnvironmentLease } from '@moonshot-ai/agent-core-v2/environment/environment';
@@ -65,6 +74,11 @@ import {
   fsRevealRequestSchema,
 } from '../protocol/rest-fs';
 import { sendEnvironmentError } from '../lib/environmentError';
+import {
+  isPlainDirectory,
+  isWithin,
+  ProjectWorktreeOwners,
+} from '../services/worktrees/projectWorktreeOwners';
 
 interface FsPostReply {
   send(payload: unknown): unknown;
@@ -190,6 +204,82 @@ function acquireLocalRootedFs(
   }
 }
 
+interface ThreadFs {
+  readonly root: string;
+  readonly scope: FsScope;
+}
+
+type OpenThread = (agentId: string | undefined) => Promise<ThreadFs | undefined>;
+
+async function threadWorktree(
+  core: Scope,
+  session: ISessionScopeHandle,
+  agentId: string,
+): Promise<string | undefined> {
+  if (agentId === MAIN_AGENT_ID) return undefined;
+  const thread = await session.accessor.get(ISessionThreadsService).get(agentId);
+  if (thread === undefined) {
+    throw new Error2(ErrorCodes.THREAD_NOT_FOUND, `thread ${agentId} does not exist`);
+  }
+  const { workspace } = thread;
+  if (workspace?.kind !== 'worktree') return undefined;
+  const owners = await ProjectWorktreeOwners.load(core.accessor.get(IProjectStoreService).projectsDir);
+  const owner = await owners.recordAt(workspace.path);
+  if (
+    owner?.id !== session.accessor.get(ISessionProjectService).projectId ||
+    owner?.worktree_id !== workspace.worktreeId ||
+    owner.thread_id !== agentId ||
+    !(await isPlainDirectory(workspace.path))
+  ) {
+    throw new Error2(ErrorCodes.FS_DIRECTORY_NOT_FOUND, `thread ${agentId} has no worktree at ${workspace.path}`);
+  }
+  return resolve(workspace.path);
+}
+
+async function acquireThreadFs(
+  core: Scope,
+  session: ISessionScopeHandle,
+  agentId: string,
+): Promise<ThreadFs | undefined> {
+  const root = await threadWorktree(core, session, agentId);
+  if (root === undefined) return undefined;
+  const roots = { workDir: root, additionalDirs: [await realpath(root)] };
+  const { workspaceId } = session.accessor.get(ISessionContext);
+  return { root, scope: acquireLocalRootedFs(core, workspaceId, roots, ['fs', 'process']) };
+}
+
+async function rootedFs(
+  sessionFs: IProjectFsService,
+  thread: ThreadFs | undefined,
+  root: string | undefined,
+): Promise<IProjectFsService> {
+  if (thread === undefined) return sessionFs;
+  const inThread = root === undefined || !isAbsolute(root) || (await isWithin(thread.root, root));
+  return inThread ? thread.scope.fs : sessionFs;
+}
+
+async function gitStatusBatch(
+  sessionFs: IProjectFsService,
+  thread: ThreadFs | undefined,
+  request: FsGitStatusBatchRequest,
+): Promise<FsGitStatusBatchResponse> {
+  const rootsByFs = new Map<IProjectFsService, string[]>();
+  for (const root of request.roots) {
+    const fs = await rootedFs(sessionFs, thread, root);
+    rootsByFs.set(fs, [...(rootsByFs.get(fs) ?? []), root]);
+  }
+  const parts = await Promise.all(
+    [...rootsByFs].map(([fs, roots]) => fs.gitStatusBatch({ ...request, roots })),
+  );
+  const results = Object.create(null) as FsGitStatusBatchResponse['results'];
+  const errors = Object.create(null) as FsGitStatusBatchResponse['errors'];
+  for (const part of parts) {
+    Object.assign(results, part.results);
+    Object.assign(errors, part.errors);
+  }
+  return { results, errors };
+}
+
 async function resolveWorkspaceFs(
   core: Scope,
   ref: string,
@@ -277,6 +367,7 @@ export function registerFsRoutes(app: FsRouteHost, core: Scope): void {
       errors: {
         [ErrorCode.VALIDATION_FAILED]: {},
         [ErrorCode.SESSION_NOT_FOUND]: {},
+        [ErrorCode.THREAD_NOT_FOUND]: {},
         [ErrorCode.WIRE_VERSION_TOO_LOW]: {},
         [ErrorCode.ENVIRONMENT_NOT_FOUND]: {},
         [ErrorCode.ENVIRONMENT_UNAVAILABLE]: {},
@@ -292,7 +383,7 @@ export function registerFsRoutes(app: FsRouteHost, core: Scope): void {
         [ErrorCode.FS_ALREADY_EXISTS]: {},
       },
       description:
-        'Filesystem action dispatcher. Supported actions: list, read, list_many, stat, stat_many, mkdir, search, grep, git_status, git_status:batch, pull_request, pull_request:batch, diff, open, open-in, reveal.',
+        'Filesystem action dispatcher. Supported actions: list, read, list_many, stat, stat_many, mkdir, search, grep, git_status, git_status:batch, pull_request, pull_request:batch, diff, open, open-in, reveal. git_status, git_status:batch and diff accept agent_id, the id of a Project thread: their root then defaults to the worktree of that thread, which they may read in addition to the session folders.',
       tags: ['fs'],
       operationId: 'fsAction',
     },
@@ -317,6 +408,7 @@ export function registerFsRoutes(app: FsRouteHost, core: Scope): void {
 
       const session = await resumeSessionById(core.accessor, session_id);
       let environmentFs: FsScope | undefined;
+      let thread: ThreadFs | undefined;
       try {
         const required: EnvironmentCapability[] = ['fs'];
         if (
@@ -344,6 +436,10 @@ export function registerFsRoutes(app: FsRouteHost, core: Scope): void {
         if ((fsAction === 'open' || fsAction === 'open-in' || fsAction === 'reveal') && environmentFs.environmentId !== LOCAL_ENVIRONMENT_ID) {
           throw new Error(`filesystem action ${fsAction} is unavailable on environment ${environmentFs.environmentId}`);
         }
+        const openThread: OpenThread = async (agentId) => {
+          if (session !== undefined && agentId !== undefined) thread = await acquireThreadFs(core, session, agentId);
+          return thread;
+        };
         switch (fsAction) {
           case 'list':
             await handleList(environmentFs.fs, req, reply);
@@ -370,10 +466,10 @@ export function registerFsRoutes(app: FsRouteHost, core: Scope): void {
             await handleGrep(environmentFs.fs, req, reply);
             return;
           case 'git_status':
-            await handleGitStatus(environmentFs.fs, req, reply);
+            await handleGitStatus(environmentFs.fs, openThread, req, reply);
             return;
           case 'git_status:batch':
-            await handleGitStatusBatch(environmentFs.fs, req, reply);
+            await handleGitStatusBatch(environmentFs.fs, openThread, req, reply);
             return;
           case 'pull_request':
             await handlePullRequest(environmentFs.fs, req, reply);
@@ -382,7 +478,7 @@ export function registerFsRoutes(app: FsRouteHost, core: Scope): void {
             await handlePullRequestBatch(environmentFs.fs, req, reply);
             return;
           case 'diff':
-            await handleDiff(environmentFs.fs, req, reply);
+            await handleDiff(environmentFs.fs, openThread, req, reply);
             return;
           case 'open':
             await handleOpen(environmentFs.fs, req, reply);
@@ -397,6 +493,7 @@ export function registerFsRoutes(app: FsRouteHost, core: Scope): void {
       } catch (error) {
         sendMappedError(reply, req, error);
       } finally {
+        thread?.scope.lease.dispose();
         environmentFs?.lease.dispose();
       }
     },
@@ -867,23 +964,34 @@ async function handleGrep(fs: IProjectFsService, req: Req, reply: Reply): Promis
   reply.send(okEnvelope(data, req.id));
 }
 
-async function handleGitStatus(fs: IProjectFsService, req: Req, reply: Reply): Promise<void> {
+async function handleGitStatus(
+  fs: IProjectFsService,
+  openThread: OpenThread,
+  req: Req,
+  reply: Reply,
+): Promise<void> {
   const parsed = fsGitStatusRequestSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
     reply.send(buildValidationEnvelope(parsed.error.issues, req.id));
     return;
   }
-  const data = await fs.gitStatus(parsed.data);
+  const thread = await openThread(parsed.data.agent_id);
+  const data = await (await rootedFs(fs, thread, parsed.data.root)).gitStatus(parsed.data);
   reply.send(okEnvelope(data, req.id));
 }
 
-async function handleGitStatusBatch(fs: IProjectFsService, req: Req, reply: Reply): Promise<void> {
+async function handleGitStatusBatch(
+  fs: IProjectFsService,
+  openThread: OpenThread,
+  req: Req,
+  reply: Reply,
+): Promise<void> {
   const parsed = fsGitStatusBatchRequestSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
     reply.send(buildValidationEnvelope(parsed.error.issues, req.id));
     return;
   }
-  const data = await fs.gitStatusBatch(parsed.data);
+  const data = await gitStatusBatch(fs, await openThread(parsed.data.agent_id), parsed.data);
   reply.send(okEnvelope(data, req.id));
 }
 
@@ -910,13 +1018,19 @@ async function handlePullRequest(fs: IProjectFsService, req: Req, reply: Reply):
   });
 }
 
-async function handleDiff(fs: IProjectFsService, req: Req, reply: Reply): Promise<void> {
+async function handleDiff(
+  fs: IProjectFsService,
+  openThread: OpenThread,
+  req: Req,
+  reply: Reply,
+): Promise<void> {
   const parsed = fsDiffRequestSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
     reply.send(buildValidationEnvelope(parsed.error.issues, req.id));
     return;
   }
-  const data = await fs.diff(parsed.data);
+  const thread = await openThread(parsed.data.agent_id);
+  const data = await (await rootedFs(fs, thread, parsed.data.root)).diff(parsed.data);
   reply.send(okEnvelope(data, req.id));
 }
 
@@ -1025,6 +1139,9 @@ export function sendMappedError(reply: Reply, req: { id: string }, err: unknown,
         return;
       case ErrorCodes.SESSION_NOT_FOUND:
         reply.send(errEnvelope(ErrorCode.SESSION_NOT_FOUND, err.message, requestId));
+        return;
+      case ErrorCodes.THREAD_NOT_FOUND:
+        reply.send(errEnvelope(ErrorCode.THREAD_NOT_FOUND, err.message, requestId));
         return;
       case ErrorCodes.CONFIG_INVALID:
         reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, err.message, requestId, err.stack));

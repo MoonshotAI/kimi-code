@@ -20,6 +20,11 @@ export type ActivateSkillAttachment = z.infer<typeof activateSkillAttachmentSche
 export const activateSkillRequestSchema = z.object({
   path: z.string().optional(),
   args: z.string().optional(),
+  agent_id: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('The project thread that gets the skill; the main agent when absent. A working thread takes it after its turn.'),
   prompt_id: z.string().min(1).optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
   attachments: z.array(activateSkillAttachmentSchema).optional(),

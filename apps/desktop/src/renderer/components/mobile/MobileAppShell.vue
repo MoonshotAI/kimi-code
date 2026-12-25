@@ -42,6 +42,7 @@ const props = withDefaults(
     workspaceName?: string;
     userAvatar?: string;
     addProjectError?: string | null;
+    allowForkAndSideChat?: boolean;
     addWorkspaces: (paths: string[]) => Promise<boolean>;
     browseFs: (path: string | undefined, signal: AbortSignal) => Promise<FsBrowseResult>;
     searchFs: (root: string, query: string, signal: AbortSignal) => Promise<{ path: string; label: string }[]>;
@@ -58,6 +59,7 @@ const props = withDefaults(
     workspaceName: '',
     userAvatar: '',
     addProjectError: null,
+    allowForkAndSideChat: true,
   },
 );
 
@@ -613,6 +615,7 @@ defineExpose({ openAddProject });
         :show-back="!isWideMobile"
         :can-manage-session="Boolean(activeId)"
         :pinned="pinnedIds.includes(activeId)"
+        :allow-fork-and-side-chat="allowForkAndSideChat"
         @back="backToList()"
         @set-permission="(m) => emit('setPermission', m)"
         @toggle-pin="emit('togglePin', activeId)"

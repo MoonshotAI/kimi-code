@@ -12,12 +12,14 @@ import {
   IAgentToolPolicyService,
   IAgentSkillService,
   IAgentSwarmService,
+  IAgentFullCompactionService,
   CoreLoopEvent,
   IEventBus,
   IEventService,
   IFileService,
   ISessionManager,
   ISessionMediaStore,
+  ISessionMessagingService,
   ISessionMetadata,
   ISessionSkillCatalog,
   isUserActivatableSkillType,
@@ -79,6 +81,7 @@ import {
   environmentMediaTargets,
   type PromptMediaPreparation,
 } from '../lib/promptMedia';
+import { acceptedPromptOf, isSamePrompt, promptIdConflict } from '../lib/promptResend';
 import { callerClientKind } from '../lib/requestClientKind';
 import { requestLog } from '../lib/requestLog';
 import { defineRoute, type GetRouteHost, type PostRouteHost, type PutRouteHost } from '../middleware/defineRoute';
@@ -137,6 +140,7 @@ async function resolvePromptFromSession(session: ISessionScopeHandle, agentId?: 
     binding: agent.accessor.get(IAgentEnvironmentBindingService),
     environment: agent.accessor.get(IAgentEnvironmentService),
     swarm: agent.accessor.get(IAgentSwarmService),
+    compaction: agent.accessor.get(IAgentFullCompactionService),
   };
 }
 
@@ -252,12 +256,9 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, _conver
           clientKind,
         );
         if (legacy) {
-          const statusPromise = waitForLegacyPromptStatus(
-            outcome.prompt,
-            outcome.events,
-            outcome.promptId,
-            outcome.acceptedAs,
-          );
+          const statusPromise = outcome.wasAcceptedEarlier === true && outcome.acceptedAs !== 'queue'
+            ? Promise.resolve<PromptStatus>('running')
+            : waitForLegacyPromptStatus(outcome.prompt, outcome.events, outcome.promptId, outcome.acceptedAs);
           void statusPromise.then((status) => {
             attempt.succeed(projectLegacyPromptItem(outcome, status));
           });
@@ -447,14 +448,16 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, _conver
         tail: z.string().min(1),
       }),
       body: queueMoveRequestSchema.default({}),
-      success: { data: promptAbortResponseSchema.partial() },
+      success: { data: queueActionResponseSchema },
       errors: {
         [ErrorCode.VALIDATION_FAILED]: {},
         [ErrorCode.SESSION_NOT_FOUND]: {},
         [ErrorCode.PROMPT_NOT_FOUND]: {},
+        [ErrorCode.SESSION_BUSY]: {},
         ...sessionConflictErrors,
       },
-      description: 'Move or abort a queued prompt by prompt_id',
+      description:
+        'Move, abort or send_now a queued prompt by prompt_id. send_now hands it to the running turn; without a running turn it fails and the prompt stays queued',
       tags: ['prompts'],
       operationId: 'queueAction',
     },
@@ -495,9 +498,12 @@ const promptActions: ActionTable<'abort', PromptActionExtra> = {
   abort: { handle: abortPromptAction },
 };
 
-const queueActions: ActionTable<'move' | 'abort', PromptActionExtra> = {
+const queueActionResponseSchema = promptAbortResponseSchema.partial().extend({ sent: z.literal(true).optional() });
+
+const queueActions: ActionTable<'move' | 'abort' | 'send_now', PromptActionExtra> = {
   move: { body: queueMoveRequestSchema, handle: moveQueuedAction },
   abort: { handle: abortQueuedAction },
+  send_now: { handle: sendQueuedNowAction },
 };
 
 function moveQueuedAction(ctx: PromptActionCtx): void {
@@ -511,11 +517,31 @@ function moveQueuedAction(ctx: PromptActionCtx): void {
 
 function abortQueuedAction(ctx: PromptActionCtx): void {
   const { resolved, session_id, req, reply, id } = ctx;
-  if (!resolved.prompt.loop.cancel(id)?.canceled) {
+  if (!resolved.prompt.loop.cancel(id)?.canceled && !resolved.compaction.cancel(id)) {
     throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${id} is not queued`);
   }
   requestLog(req)?.info({ session_id, agent_id: resolved.agentId, prompt_id: id }, 'queued prompt aborted');
   reply.send(okEnvelope({ aborted: true }, req.id));
+}
+
+async function sendQueuedNowAction(ctx: PromptActionCtx): Promise<void> {
+  const { resolved, session_id, req, reply, id } = ctx;
+  const loop = resolved.prompt;
+  const isQueued = () => loop.snapshot().queue.some((item) => item.attributes?.promptId === id);
+  if (!isQueued()) throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${id} is not queued`);
+  if (loop.snapshot().activeTurnId === undefined) throw noRunningTurn();
+  try {
+    await loop.sendNow([id]);
+  } catch (error) {
+    const kept = isError2(error) && error.code === ErrorCodes.PROMPT_NOT_FOUND && isQueued();
+    throw kept ? noRunningTurn() : error;
+  }
+  requestLog(req)?.info({ session_id, agent_id: resolved.agentId, prompt_id: id }, 'queued prompt sent now');
+  reply.send(okEnvelope({ sent: true }, req.id));
+}
+
+function noRunningTurn(): Error2 {
+  return new Error2(ErrorCodes.SESSION_BUSY, 'no turn is running; the prompt stays queued');
 }
 
 async function abortPromptAction(ctx: PromptActionCtx): Promise<void> {
@@ -540,6 +566,7 @@ function projectPromptList(loop: IAgentLoopService) {
   return {
     active: active === undefined ? null : projectPromptSnapshot(active),
     queued: snapshot.queue
+      .filter((item) => (item.attributes?.origin as PromptOrigin | undefined)?.kind !== 'project_message')
       .map((item) => {
         const { attributes: _attributes, ...coreMessage } = item;
         return projectPromptSnapshot({
@@ -581,6 +608,7 @@ interface SubmissionOutcome {
   readonly createdAt: string;
   readonly metadata?: Record<string, unknown>;
   readonly acceptedAs: 'turn' | 'steer' | 'queue';
+  readonly wasAcceptedEarlier?: boolean;
   readonly prompt: IAgentLoopService;
   readonly events: IEventBus;
 }
@@ -733,6 +761,33 @@ export async function runPromptSubmission(
   return projectSubmissionAck(outcome);
 }
 
+async function acceptedBeforeRestart(
+  resolved: { readonly prompt: IAgentLoopService; readonly events: IEventBus },
+  promptId: string,
+  body: PromptSubmission,
+  submission: PromptSubmission,
+  media: ISessionMediaStore,
+): Promise<SubmissionOutcome | undefined> {
+  const { prompt, events } = resolved;
+  const accepted = acceptedPromptOf(prompt, promptId);
+  if (accepted === undefined) return undefined;
+  const isSent = ({ skills = [] }: PromptSubmission) => isSamePrompt(accepted, { content: body.content, skills }, media);
+  if (!(await isSent(body)) && !(await isSent(submission))) throw promptIdConflict(promptId);
+  const { waiting } = accepted;
+  const message = waiting?.message ?? prompt.history().find((entry) => entry.id === promptId);
+  return {
+    promptId,
+    userMessageId: waiting?.userMessageId ?? promptId,
+    content: message === undefined ? projectPromptContentParts(contentToCoreParts(body.content)) : projectUserContent(message),
+    createdAt: waiting?.createdAt ?? new Date().toISOString(),
+    ...(body.metadata === undefined ? {} : { metadata: body.metadata }),
+    acceptedAs: waiting === undefined ? 'turn' : 'queue',
+    wasAcceptedEarlier: true,
+    prompt,
+    events,
+  };
+}
+
 async function performPromptSubmission(
   core: Scope,
   session_id: string,
@@ -750,6 +805,11 @@ async function performPromptSubmission(
   };
   const submitOnce = async (): Promise<SubmissionOutcome> => {
     const session = await resolveSession(core, session_id);
+    const media = session.accessor.get(ISessionMediaStore);
+    try {
+      session.accessor.get(ISessionMessagingService).resetBounceCounter();
+    } catch {
+    }
     let resolved: Awaited<ReturnType<typeof resolvePromptFromSession>> | undefined;
     if (contentHasPathRefs(body.content)) {
       resolved = await resolvePromptFromSession(session, body.agent_id);
@@ -760,20 +820,33 @@ async function performPromptSubmission(
         );
       }
     }
-    await assertPromptFileRefs(body.content, core.accessor.get(IFileService));
-    await assertPromptPathRefs(body.content);
-    if (body.skills !== undefined) {
-      await assertActivatableSkills(
-        session.accessor.get(ISessionSkillCatalog),
-        body.skills,
+    let resolvedSessionMedia: Awaited<ReturnType<typeof resolvePromptSessionMediaRefs>>;
+    try {
+      await assertPromptFileRefs(body.content, core.accessor.get(IFileService));
+      await assertPromptPathRefs(body.content);
+      if (body.skills !== undefined) {
+        await assertActivatableSkills(
+          session.accessor.get(ISessionSkillCatalog),
+          body.skills,
+        );
+      }
+      resolvedSessionMedia = await resolvePromptSessionMediaRefs(
+        body.content,
+        media,
+        core.accessor.get(IFileService),
       );
+    } catch (error) {
+      const agents = (await session.accessor.get(ISessionMetadata).read()).agents;
+      if (agents?.[body.agent_id ?? MAIN_AGENT_ID] !== undefined) {
+        resolved ??= await resolvePromptFromSession(session, body.agent_id).catch(() => undefined);
+      }
+      const earlier = resolved === undefined ? undefined : await acceptedBeforeRestart(resolved, promptId, body, submission, media);
+      if (earlier !== undefined) return earlier;
+      throw error;
     }
-    const resolvedSessionMedia = await resolvePromptSessionMediaRefs(
-      body.content,
-      session.accessor.get(ISessionMediaStore),
-      core.accessor.get(IFileService),
-    );
     resolved ??= await resolvePromptFromSession(session, body.agent_id);
+    const earlier = await acceptedBeforeRestart(resolved, promptId, body, submission, media);
+    if (earlier !== undefined) return earlier;
     let preparedMedia: PromptMediaPreparation | undefined;
     let enqueued = false;
     try {
@@ -821,7 +894,7 @@ async function performPromptSubmission(
         }
       }
       checkpoint();
-      await preparedMedia.materializeToSession(session.accessor.get(ISessionMediaStore));
+      await preparedMedia.materializeToSession(media);
       checkpoint();
       await resolved.prompt.ready();
       checkpoint();
@@ -941,7 +1014,7 @@ export function beginPromptAttempt(
   const earlier = attempts.get(promptId);
   if (earlier !== undefined) {
     if (earlier.fingerprint !== fingerprint) {
-      throw new Error2(ErrorCodes.PROMPT_ID_CONFLICT, `prompt_id '${promptId}' is already used by a different request`);
+      throw promptIdConflict(promptId);
     }
     return { id: promptId, earlier: earlier.response, ...UNTRACKED_ATTEMPT };
   }

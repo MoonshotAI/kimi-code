@@ -45,6 +45,11 @@ import worktreeSession from './en/worktreeSession';
 import worktreeManage from './en/worktreeManage';
 import inspector from './en/inspector';
 import cliSessionImport from './en/cliSessionImport';
+import projects from './en/projects';
+import projectDetails from './en/projectDetails';
+import projectEmpty from './en/projectEmpty';
+import projectSettings from './en/projectSettings';
+import projectWorktrees from './en/projectWorktrees';
 import plugins from './en/plugins';
 
 export default {
@@ -95,5 +100,10 @@ export default {
   worktreeManage,
   inspector,
   cliSessionImport,
+  projects,
+  projectDetails,
+  projectEmpty,
+  projectSettings,
+  projectWorktrees,
   plugins,
 };

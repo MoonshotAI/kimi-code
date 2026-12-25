@@ -8,7 +8,7 @@ const GB = 1024 * MB;
 export function formatWorktreeSize(bytes: number | null | undefined): string {
   if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return '';
   if (bytes >= GB) return `${(bytes / GB).toFixed(1)} GB`;
-  return `${Math.round(bytes / MB)} MB`;
+  return `${bytes > 0 ? Math.max(1, Math.round(bytes / MB)) : 0} MB`;
 }
 
 export interface WorktreeDeleteRisk {
@@ -239,6 +239,10 @@ export interface WorktreeManageRow {
   deletable: boolean;
 }
 
+export function isLiveProjectWorktree(worktree: Pick<AppWorktree, 'project'>): boolean {
+  return worktree.project !== undefined && !worktree.project.deleted;
+}
+
 export function worktreeManageRow(
   worktree: AppWorktree,
   removal?: WorktreeRemovalItem,
@@ -263,7 +267,7 @@ export function worktreeManageRow(
     noSession: primary === undefined && !sessionGone,
     busy,
     status,
-    deletable: !busy && status !== 'deleting',
+    deletable: !busy && status !== 'deleting' && !isLiveProjectWorktree(worktree),
   };
   if (worktree.branch !== undefined) row.branch = worktree.branch;
   if (worktree.sizeBytes !== undefined) row.sizeBytes = worktree.sizeBytes;

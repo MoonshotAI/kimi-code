@@ -18,6 +18,7 @@ import {
   type ToolDidExecuteContext,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolResult';
 import { IAgentToolRegistryService } from '@moonshot-ai/agent-core-v2/agent/toolRegistry/toolRegistry';
+import { IAgentToolPolicyService } from '@moonshot-ai/agent-core-v2/agent/toolPolicy/toolPolicy';
 import { IAgentToolSelectService } from '@moonshot-ai/agent-core-v2/features/toolSelect/toolSelect';
 import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
 import { IEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
@@ -25,9 +26,11 @@ import { MCP_SECTION, type McpSection } from '@moonshot-ai/agent-core-v2/feature
 import { ITelemetryService } from '@moonshot-ai/agent-core-v2/app/telemetry/telemetry';
 import { IAgentReminderService } from '@moonshot-ai/agent-core-v2/features/reminder/reminderService';
 import type { ContextInjectionContext } from '@moonshot-ai/agent-core-v2/features/reminder/types';
-import { MAIN_AGENT_ID } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
+import { IAgentLifecycleService, MAIN_AGENT_ID } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '@moonshot-ai/agent-core-v2/session/sessionContext/sessionContext';
 
+import { ISessionProjectService } from '@moonshot-ai/agent-core-v2/features/project/projectSession';
+import { subagentParentAgentId } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/subagentMetadata';
 import { BrowserMainTurns } from './browser-main-turn';
 import {
   ISessionHostBrowserService,
@@ -88,6 +91,7 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
 
   private registration: IDisposable | undefined;
   private readonly mainTurns = new BrowserMainTurns();
+  private projectOwned = false;
 
   constructor(
     @IInstantiationService private readonly instantiation: IInstantiationService,
@@ -112,6 +116,7 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
     const squatter = registry.listReferences().find((ref) => ref.name === host.tool.name && ref.source === 'mcp');
     if (squatter !== undefined) registry.unregister(host.tool.name);
     this._register(reminders.register(HOST_BROWSER_REMINDER_VARIANT, (context: ContextInjectionContext<HostBrowserDisclosure>) => {
+      if (this.isBrowserToolDenied(host.tool.name)) return undefined;
       const enabled = session.available();
       if (context.lastInjection !== undefined && context.lastDisclosure?.enabled === enabled) return undefined;
       const enabledReminder = this.loadsToolsOnDemand() ? host.messages.enabledReminder : host.messages.directReminder;
@@ -124,19 +129,26 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
       const guidance = blockedHostBrowserGuidance(host, didExecuteContextOf(context), session.available());
       return guidance === undefined ? undefined : rejectedToolResult(context, guidance);
     }));
-    if (scope.agentId === MAIN_AGENT_ID) {
+    if (this.isFirstClassBrowserAgent()) {
       this._register(reminders.register(HOST_BROWSER_DIALOGS_REMINDER_VARIANT, async (context: ContextInjectionContext) => {
-        if (!context.isNewTurn) return undefined;
-        return host.dialogReminder(sessionId);
+        if (!context.isNewTurn || this.isBrowserToolDenied(host.tool.name)) return undefined;
+        return host.dialogReminder(sessionId, ...this.ownerArgument());
       }));
       this._register(onCoreTurnLifecycle(eventBus, {
         onStarted: (turnId) => {
           this.mainTurns.start(turnId);
-          host.observeMainTurn(sessionId, turnId);
+          this.projectOwned = this.pageOwnerId() !== undefined;
+          host.observeMainTurn(sessionId, turnId, ...this.ownerArgument());
         },
-        onEnded: event => this.mainTurns.finish(event.turnId),
+        onEnded: (event) => {
+          this.mainTurns.finish(event.turnId);
+          this.finishAgentTurn(host);
+        },
       }));
-      this._register({ dispose: () => this.mainTurns.finish() });
+      this._register({ dispose: () => {
+        this.mainTurns.finish();
+        this.finishAgentTurn(host);
+      } });
     }
     if (this.isSubagent()) {
       const { agentId, generation } = scope.agentContext;
@@ -169,6 +181,51 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
     this.syncTool(host);
   }
 
+  private isFirstClassBrowserAgent(): boolean {
+    return this.scope.agentId === MAIN_AGENT_ID || this.scope.meta?.type === 'independent';
+  }
+
+  private pageOwnerId(): string | undefined {
+    try {
+      return this.instantiation.invokeFunction((accessor) => {
+        if (accessor.get(ISessionProjectService).projectId === undefined) return undefined;
+        if (this.isFirstClassBrowserAgent()) return this.scope.agentId;
+        if (!this.isSubagent()) return undefined;
+        const lifecycle = accessor.get(IAgentLifecycleService);
+        const seen = new Set<string>([this.scope.agentId]);
+        let parentId = subagentParentAgentId(this.scope.meta);
+        while (parentId !== undefined && parentId !== MAIN_AGENT_ID && !seen.has(parentId)) {
+          seen.add(parentId);
+          const meta = lifecycle.handleOf(parentId)?.accessor.get(IAgentScopeContext).meta;
+          if (meta?.type === 'independent') return parentId;
+          parentId = subagentParentAgentId(meta);
+        }
+        return MAIN_AGENT_ID;
+      });
+    } catch {
+      return undefined;
+    }
+  }
+
+  private ownerArgument(): [] | [string] {
+    const ownerId = this.pageOwnerId();
+    return ownerId === undefined ? [] : [ownerId];
+  }
+
+  private finishAgentTurn(host: IHostBrowser): void {
+    if (this.projectOwned) host.finishAgentTurn(this.sessionContext.sessionId, this.scope.agentId);
+  }
+
+  private isBrowserToolDenied(toolName: string): boolean {
+    try {
+      return this.instantiation.invokeFunction((accessor) =>
+        accessor.get(IAgentToolPolicyService).isToolDenied(toolName, 'mcp'),
+      );
+    } catch {
+      return false;
+    }
+  }
+
   private isSubagent(): boolean {
     const meta = this.scope.meta;
     return this.scope.agentId !== MAIN_AGENT_ID && meta?.type === 'sub' && meta.labels?.['btw'] !== 'true';
@@ -198,8 +255,10 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
 
   private browserRequest(args: unknown, turnId: number, signal: AbortSignal): HostBrowserRunRequest {
     const { agentId, generation } = this.scope.agentContext;
+    const ownerId = this.pageOwnerId();
     return {
       sessionId: this.sessionContext.sessionId,
+      ...(ownerId === undefined ? {} : { agentId: ownerId }),
       args,
       signal,
       imageMaxEdgePx: this.imageLimits.maxEdgePx(),
@@ -208,7 +267,7 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
   }
 
   private async refuseAfterTakeover(host: IHostBrowser, context: AgentToolDecisionContext) {
-    if (context.call.name !== host.tool.name) return undefined;
+    if (context.call.name !== host.tool.name || this.pageOwnerId() !== undefined) return undefined;
     const refusal = await host.refuseBeforeApproval(this.browserRequest(context.args, context.context.turnId, context.signal));
     if (refusal === undefined) return undefined;
     const data = await mcpResultToToolResultData(refusal, host.tool.name, {
@@ -232,11 +291,18 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
       }),
       execute: async (ctx) => {
         const { args, signal } = ctx;
-        const result = await withDeadline(this.toolTimeoutMs(), signal, (deadlineSignal) => {
+        const run = () => withDeadline(this.toolTimeoutMs(), signal, (deadlineSignal) => {
           const request = this.browserRequest(args, ctx.context.turnId, deadlineSignal);
-          if (this.scope.agentId !== MAIN_AGENT_ID) return host.run(request);
+          if (!this.isFirstClassBrowserAgent()) return host.run(request);
           return host.run({ ...request, ...this.mainTurns.bind(ctx.context.turnId, deadlineSignal) });
         });
+        const request = this.browserRequest(args, ctx.context.turnId, signal);
+        const { agentId } = request;
+        const result = agentId === undefined ? await run() : await host.runHeld({
+          ...request,
+          agentId,
+          ...(this.isFirstClassBrowserAgent() ? this.mainTurns.bind(ctx.context.turnId, signal) : {}),
+        }, run);
         return mcpResultToToolReturn(ctx, result, name, {
           signal,
           attachmentStore: this.attachmentStore,

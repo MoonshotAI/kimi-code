@@ -26,9 +26,12 @@ import {
   ISessionContext,
   ISessionIndex,
   ISessionManager,
+  ISessionMessagingService,
   ISessionMetadata,
+  ISessionThreadsService,
   ISessionStateService,
   IProjectService,
+  IProjectStoreService,
   followSessionLifecycles,
   isVisibleToClient,
   visibilityClientKind,
@@ -64,6 +67,7 @@ import type { InteractionEventMessage, InteractionOutcome } from '../../../proto
 import {
   approvalExpiresAt,
   interactionAgentId,
+  interactionThreadId,
   interactionOutcome,
 } from '../../../services/conversation/interactionWire';
 import { toWireQuestion } from '../../../services/conversation/questionWire';
@@ -182,6 +186,8 @@ export class SessionEventBroadcaster {
   private readonly createSubscription: IDisposable | undefined;
   private readonly lifecycleSubscription: IDisposable;
   private readonly feedSubscription: IDisposable;
+  private readonly projectStoreSubscription: IDisposable | undefined;
+  private readonly threadSubscriptions = new Map<string, IDisposable>();
   private closed = false;
 
   constructor(
@@ -231,6 +237,18 @@ export class SessionEventBroadcaster {
     this.feedSubscription = opts.conversations.onDidCreateFeed((created) => {
       this.onFeedCreated(created);
     });
+    try {
+      const projectStore = opts.core.accessor.get(IProjectStoreService);
+      this.projectStoreSubscription = projectStore.onDidChangeProject((event) => {
+        this.enqueueGlobal('project.updated', () => ({
+          type: 'project.updated',
+          project_id: event.projectId,
+          areas: [...event.areas],
+        }));
+      });
+    } catch {
+      this.projectStoreSubscription = undefined;
+    }
   }
 
   publishHostChanged(hosts: HostChangedEvent['hosts']): void {
@@ -467,6 +485,9 @@ export class SessionEventBroadcaster {
     this.createSubscription?.dispose();
     this.lifecycleSubscription.dispose();
     this.feedSubscription.dispose();
+    this.projectStoreSubscription?.dispose();
+    for (const sub of this.threadSubscriptions.values()) sub.dispose();
+    this.threadSubscriptions.clear();
     for (const sessionId of this.workTrackers.keys()) this.untrackWork(sessionId);
     for (const state of this.sessions.values()) disposeSessionState(state);
     this.sessions.clear();
@@ -640,9 +661,46 @@ export class SessionEventBroadcaster {
       }),
     };
     this.workTrackers.set(sessionId, tracker);
+    try {
+      const subs: IDisposable[] = [];
+      const threads = session.accessor.get(ISessionThreadsService);
+      subs.push(
+        threads.onDidChangeThreads((event) => {
+          this.enqueueGlobal('session.threads.updated', () => ({
+            type: 'session.threads.updated',
+            session_id: event.sessionId,
+            ...(event.threadId === undefined ? {} : { thread_id: event.threadId }),
+          }));
+        }),
+      );
+      try {
+        const messaging = session.accessor.get(ISessionMessagingService);
+        subs.push(
+          messaging.onDidChangePendingMessages(() => {
+            this.enqueueGlobal('session.threads.updated', () => ({
+              type: 'session.threads.updated',
+              session_id: sessionId,
+            }));
+          }),
+        );
+      } catch {
+      }
+      this.threadSubscriptions.set(
+        sessionId,
+        toDisposable(() => {
+          for (const sub of subs) sub.dispose();
+        }),
+      );
+    } catch {
+    }
   }
 
   private untrackWork(sessionId: string): void {
+    const threadSub = this.threadSubscriptions.get(sessionId);
+    if (threadSub !== undefined) {
+      this.threadSubscriptions.delete(sessionId);
+      threadSub.dispose();
+    }
     const tracker = this.workTrackers.get(sessionId);
     if (tracker === undefined) return;
     this.workTrackers.delete(sessionId);
@@ -691,6 +749,7 @@ export class SessionEventBroadcaster {
               lastTurnReason: meta.lastTurnReason,
               clientKind: meta.clientKind,
               visibility: meta.visibility,
+              kimiProjectId: meta.kimiProjectId,
             };
           } catch {
             summary = undefined;
@@ -948,7 +1007,7 @@ export class SessionEventBroadcaster {
     const state = this.sessions.get(sessionId);
     if (state === undefined || state.detached === true) return;
     for (const interaction of pendingInteractionsOf(sessionId)) {
-      const message = interactionMessage(interaction, sessionId);
+      const message = this.interactionMessage(interaction, sessionId);
       if (message !== undefined) target.send(message, 'immediate');
     }
   }
@@ -963,7 +1022,7 @@ export class SessionEventBroadcaster {
           for (const i of pendingInteractionsOf(sessionId)) {
             if (state.knownInteractions.has(i.id)) continue;
             state.knownInteractions.set(i.id, i);
-            this.sendInteraction(state, interactionMessage(i, sessionId));
+            this.sendInteraction(state, this.interactionMessage(i, sessionId));
           }
         }),
       ),
@@ -972,10 +1031,18 @@ export class SessionEventBroadcaster {
           const known = state.knownInteractions.get(id);
           if (known === undefined) return;
           state.knownInteractions.delete(id);
-          this.sendInteraction(state, interactionMessage(known, sessionId, { response }));
+          this.sendInteraction(state, this.interactionMessage(known, sessionId, { response }));
         }),
       ),
     );
+  }
+
+  private interactionMessage(
+    interaction: Interaction,
+    sessionId: string,
+    resolution?: { readonly response: unknown },
+  ): InteractionEventMessage | undefined {
+    return interactionMessage(interaction, sessionId, interactionThreadId(interaction, getLiveSessionById(this.opts.core.accessor, sessionId)), resolution);
   }
 
   private sendInteraction(state: SessionState, message: InteractionEventMessage | undefined): void {
@@ -1009,6 +1076,7 @@ function pendingInteractionsOf(sessionId: string): readonly Interaction[] {
 function interactionMessage(
   interaction: Interaction,
   sessionId: string,
+  threadId: string | undefined,
   resolution?: { readonly response: unknown },
 ): InteractionEventMessage | undefined {
   const kind = interaction.kind;
@@ -1020,6 +1088,7 @@ function interactionMessage(
     type: 'interaction' as const,
     session_id: sessionId,
     agent_id: interactionAgentId(interaction),
+    thread_id: threadId,
     event_created_at: now,
     interaction_id: interaction.id,
     status: outcome === undefined ? ('pending' as const) : ('ended' as const),

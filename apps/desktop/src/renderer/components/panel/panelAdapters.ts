@@ -18,6 +18,7 @@ import type { OpenMediaRequest } from '../../types';
 import { isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '../../core/lib';
 import { useWorkspaceTrust, useWorkspaceViews } from '../../client/composables';
 import { filesStore } from '../../client/stores';
+import { projectFileLabel } from '../../features';
 import { focusAfterTabClose } from './tabCloseFocus';
 
 export interface PanelAdapterClient {
@@ -43,6 +44,16 @@ export interface PanelAdapterCtx {
   onOpenMedia: (payload: OpenMediaRequest) => void;
   onQuoteAction?: (payload: SelectionActionPayload, source?: string) => void;
   openFile: (target: FilePreviewRequest) => void;
+  project?: () => ProjectPanelContext | undefined;
+}
+
+export interface ProjectPanelContext {
+  projectId: string;
+  changes?: { agentId: string; path: string };
+  previewFile: (request: { fileId: string; path?: string }) => void;
+  requestRolePrompt: (request: { roleId?: string; mode: 'describe' | 'change' }) => void;
+  openSettings: (section?: string) => void;
+  openBrowserTab: (browserId: string) => void;
 }
 
 type LineSpan = readonly [from: number, to: number];
@@ -103,6 +114,8 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
       const workspaceId = activeWorkspaceId.value;
       const { root: panelRoot, roots } = activePanelRoots.value;
       const root = filesStore().resolveFileTreeRoot(workspaceId, roots, panelRoot);
+      const displayPath = filePreview.previewAbsolutePath.value ?? undefined;
+      const label = displayPath === undefined ? undefined : projectFileLabel(sessionId);
       return {
         preview: {
           file: filePreview.previewFile.value,
@@ -111,10 +124,11 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
           line: payload.line,
           downloadUrl: filePreview.previewDownloadUrl.value,
           mediaUrl: filePreview.previewMediaUrl.value,
-          displayPath: filePreview.previewAbsolutePath.value ?? undefined,
+          displayPath,
+          ...(label === undefined ? {} : { displayTitle: `\u2066${label(displayPath!)}\u2069` }),
           closable: true,
           externalActions: filePreview.previewExternalActions.value,
-          assumed: filePreview.previewTarget.value?.assumed === true,
+          assumed: filePreview.previewTarget.value?.assumed === true && label === undefined,
           stale: ctx.previewStale.value,
           refreshing: filePreview.previewRefreshing.value,
           openFile: ctx.openFile,
@@ -152,7 +166,8 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
     case 'files':
       return {};
     case 'diff': {
-      const root = (tab.payload as DiffTabPayload | undefined)?.root;
+      const { root, agentId } = (tab.payload as DiffTabPayload | undefined) ?? {};
+      const threadRoot = agentId === undefined ? undefined : ctx.project?.()?.changes?.path;
       const sessionId = client.activeSessionId.value;
       const { root: panelRoot, roots } = activePanelRoots.value;
       const turns = client.turns?.value ?? [];
@@ -187,6 +202,7 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         change: payload.change,
         daemonTurnId: payload.daemonTurnId,
         sessionId: payload.sessionId,
+        agentId: payload.agentId,
         cwd: payload.cwd ?? client.status.value.cwd,
         onOpenFile: (path: string) => panel.openFilePreview({ path }),
       };
@@ -212,7 +228,7 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         hasMore: panel.agentPanelHasMoreOf(payload),
         loadingMore: panel.agentPanelLoadingMoreOf(payload),
         loadMoreError: panel.agentPanelLoadMoreErrorOf(payload),
-        cwd: client.status.value.cwd,
+        cwd: payload.cwd ?? client.status.value.cwd,
         onClose: closeThis,
         onLoadOlderMessages: () => panel.loadOlderAgentMessages(payload),
         onOpenMedia: ctx.onOpenMedia,
@@ -241,6 +257,29 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
     }
     case 'inspector':
       return {};
+    case 'project-threads': {
+      const sessionId = client.activeSessionId.value;
+      const project = ctx.project?.();
+      if (!sessionId || project === undefined) return null;
+      return {
+        sessionId,
+        projectId: project.projectId,
+        onOpenMedia: ctx.onOpenMedia,
+        onOpenFile: (path: string) => ctx.openFile({ path }),
+        onOpenBrowserTab: project.openBrowserTab,
+      };
+    }
+    case 'project-details': {
+      const project = ctx.project?.();
+      if (project === undefined) return null;
+      return {
+        projectId: project.projectId,
+        sessionId: client.activeSessionId.value ?? undefined,
+        onPreviewFile: project.previewFile,
+        onRequestRolePrompt: project.requestRolePrompt,
+        onOpenSettings: project.openSettings,
+      };
+    }
     default:
       return null;
   }

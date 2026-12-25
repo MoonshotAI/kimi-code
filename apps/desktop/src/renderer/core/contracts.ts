@@ -17,6 +17,13 @@ export interface AppNoticeCopyLink {
 export const HistoryStateKey: InjectionKey<Map<string, unknown>> = Symbol('history-state');
 export const PinScrollKey: InjectionKey<(el: HTMLElement, ms?: number) => void> = Symbol('pinScroll');
 
+export interface RevealScroll {
+  reveal(el: HTMLElement): void;
+  userScrolls(): number;
+}
+
+export const RevealScrollKey: InjectionKey<RevealScroll> = Symbol('revealScroll');
+
 export type TranscriptRefreshSource = 'scroll' | 'model';
 
 export interface TranscriptListHandle {
@@ -145,11 +152,21 @@ export type OpenFileLink = (target: FileLinkTarget, open: (target: FileLinkTarge
 
 export const OpenFileLinkKey: InjectionKey<OpenFileLink | undefined> = Symbol('openFileLink');
 
+export type FilePathLabel = (path: string) => string;
+
+export const FilePathLabelKey: InjectionKey<Readonly<Ref<FilePathLabel>> | undefined> = Symbol('filePathLabel');
+
 export type OpenSessionLink = (sessionId: string) => void;
 
 export type ResolveOpenSessionLink = () => OpenSessionLink | undefined;
 
 export const OpenSessionLinkKey: InjectionKey<ResolveOpenSessionLink> = Symbol('openSessionLink');
+
+export type OpenThreadLink = (threadId: string, messageId?: string) => void;
+
+export type ResolveOpenThreadLink = () => OpenThreadLink | undefined;
+
+export const OpenThreadLinkKey: InjectionKey<ResolveOpenThreadLink> = Symbol('openThreadLink');
 
 export type OpenPluginLink = (rawUrl: string) => void;
 

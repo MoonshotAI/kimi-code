@@ -64,6 +64,8 @@ const props = defineProps<{
   downloadUrl?: string | null;
   mediaUrl?: string | null;
   displayPath?: string;
+  /** A shorter name of `displayPath` for the header; copy, reveal and open keep the full path. */
+  displayTitle?: string;
   closable?: boolean;
   externalActions?: boolean;
   assumed?: boolean;
@@ -293,7 +295,7 @@ function parseCsvLine(line: string): string[] {
 
 const csvRows = computed<string[][]>(() => lines.value.slice(0, 200).map(parseCsvLine));
 
-const fileTitle = computed(() => stripLeadingSlash(props.displayPath || props.file?.path || ''));
+const fileTitle = computed(() => props.displayTitle || stripLeadingSlash(props.displayPath || props.file?.path || ''));
 
 const openTargetPath = computed(() => props.displayPath || props.file?.path || '');
 

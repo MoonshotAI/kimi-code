@@ -29,12 +29,14 @@ import { uiPreferencesStore } from '../stores/uiPreferences';
 import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
 import { createChatMcpAutoOpen } from './chatMcpAuthorization';
+import { handleProjectPushEvent, refreshProjectsAfterReconnect } from './projectEvents';
 import { useConversations } from './useConversations';
 import { useHostWorkspaceRefresh } from './useHostWorkspaceRefresh';
 import { useInteractionNotifications } from './useInteractionNotifications';
 import { useMainConversation } from './useMainConversation';
 import { useModelProvider } from './useModelProvider';
 import { useOptimisticPrompts } from './useOptimisticPrompts';
+import { useProjectNotifications } from './useProjectNotifications';
 import { usePinnedOrdering } from './usePinnedOrdering';
 import { useSessionHost } from './useSessionHost';
 import { useSessionMutations } from './useSessionMutations';
@@ -60,6 +62,7 @@ function createKimiEvents() {
     onApprovalRequested,
     onQuestionRequested,
   } = useInteractionNotifications();
+  useProjectNotifications(isUserWatching);
   const { loadWorkspaces } = useWorkspaceLoader();
   const { unpinWorkspace } = usePinnedOrdering();
   const { reconcileSessionWorkAfterReconnect } = useSessionWorkReconcile();
@@ -184,6 +187,7 @@ function createKimiEvents() {
       case 'hostsChanged':
       case 'interactionEnded':
       case 'interactionsReset':
+      case 'projectUpdated':
       case 'questionRequested':
       case 'sessionAccessChanged':
       case 'sessionArchived':
@@ -191,6 +195,7 @@ function createKimiEvents() {
       case 'sessionDeleted':
       case 'sessionMetaUpdated':
       case 'sessionRestored':
+      case 'sessionThreadsUpdated':
       case 'sessionWorkChanged':
       case 'uiPreferencesChanged':
       case 'unknown':
@@ -203,6 +208,7 @@ function createKimiEvents() {
 
   function createOnEventHandler(): KimiEventHandlers['onEvent'] {
     return (appEvent, meta) => {
+      if (handleProjectPushEvent(appEvent)) return;
       if (appEvent.type === 'uiPreferencesChanged') {
         if (meta.hostId === undefined) uiPreferencesStore().applyServerEvent(appEvent.revision, appEvent.changed);
         return;
@@ -362,6 +368,7 @@ function createKimiEvents() {
           noteAgentUpdatesMissed();
           void loadWorkspaces();
           void reconcileSessionWorkAfterReconnect();
+          refreshProjectsAfterReconnect();
         }
       } else {
         if (connectionStore().markDisconnected()) {

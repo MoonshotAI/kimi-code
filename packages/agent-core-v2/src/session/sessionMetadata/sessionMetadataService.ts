@@ -41,7 +41,8 @@ export async function drainSessionMetadataWrites(): Promise<void> {
   await Promise.all(pendingWrites);
 }
 
-function trackPendingWrite(write: Promise<unknown>): Promise<void> {
+/** Makes a write of a session file part of what `drainSessionMetadataWrites` waits for at shutdown. */
+export function trackPendingWrite(write: Promise<unknown>): Promise<void> {
   const tracked = write.then(
     () => undefined,
     () => undefined,
@@ -370,6 +371,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
           lastTurnReason: this.data.lastTurnReason,
           clientKind: this.data.clientKind,
           visibility: this.data.visibility,
+          kimiProjectId: this.data.kimiProjectId,
         }),
       );
     } catch (error) {
@@ -482,6 +484,7 @@ export function normalizeSessionMeta(raw: SessionMeta, sessionId: string): Sessi
     additionalDirs: parseAdditionalDirs(clean.additionalDirs),
     clientKind: parseClientKind(clean.clientKind),
     visibility: parseVisibility(clean.visibility),
+    kimiProjectId: typeof clean.kimiProjectId === 'string' && clean.kimiProjectId.length > 0 ? clean.kimiProjectId : undefined,
   });
 }
 

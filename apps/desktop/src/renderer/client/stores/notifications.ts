@@ -101,6 +101,17 @@ export const useNotificationsStore = defineStore('kimi.notifications', () => {
     } catch {}
   }
 
+  function notify(input: {
+    title: string;
+    body: string;
+    tag: string;
+    isUserWatching: boolean;
+    onClick: () => void;
+  }): void {
+    const { title, body, tag, isUserWatching, onClick } = input;
+    maybeNotify({ isUserWatching, sessionTitle: title, onClick }, { title, body }, tag);
+  }
+
   function maybeNotifyCompletion(sid: string, ctx: NotifyCompletionCtx): void {
     maybeNotify(
       ctx,
@@ -131,6 +142,7 @@ export const useNotificationsStore = defineStore('kimi.notifications', () => {
     notifyPermission,
     setNotifyEnabled,
     setNotifySound,
+    notify,
     maybeNotifyCompletion,
     maybeNotifyQuestion,
     maybeNotifyApproval,

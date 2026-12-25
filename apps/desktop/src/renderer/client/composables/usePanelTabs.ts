@@ -6,7 +6,6 @@ import type { BrowserPanelSession } from '../../core/client';
 import { panelCloseTargets } from '../panel/panelCloseTargets';
 import type { OpenChangesPanelOptions } from '../panel/panelApi';
 import { changesStore, changesViewKey } from '../stores/changes';
-import { sessionsStore } from '../stores/sessions';
 import { reorderedPanelTabs } from '../lib/panelTabDrag';
 import { defaultPanelStorage, onPanelBtwDestroyed, onPanelContextDestroyed, onPanelWorkspaceDestroyed, panelContextsOfWorkspace, readPanelSnapshot, removeStoredBtwTab, writePanelSnapshot, type PanelStorage, type StoredPanelSnapshot } from '../panel/panelPersistence';
 
@@ -21,6 +20,8 @@ import type { SideChatOpenResult, SideChatTarget } from '../client/useSideChat';
 import type { TaskOutputState } from '../client/useTaskOutputStream';
 import { sideChatDrafts } from '../client/sideChatDrafts';
 import {
+  fixedPanelTabTypes,
+  isFixedPanelTab,
   panelRegistry,
   type AgentTabPayload,
   type BrowserTabController,
@@ -29,12 +30,15 @@ import {
   type CompactionTabPayload,
   type DiffTabPayload,
   type FileTabPayload,
+  type FixedPanelTabType,
   type PanelTabType,
   type PluginTabPayload,
   type TurnDiffTabPayload,
 } from '../panel/panelRegistry';
 import { clampPanelWidth, panelMaxWidth, useViewportWidth } from './useViewportWidth';
 import { filesStore } from '../stores/files';
+import { sessionsStore } from '../stores/sessions';
+import { projectPaneReveal, projectPaneState } from './useProjectPane';
 import { useFileDiffs } from './useFileDiffs';
 import { useWorkspaceFiles } from './useWorkspaceFiles';
 import { useWorkspaceViews } from './useWorkspaceViews';
@@ -177,7 +181,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   const activeTabId = ref<string | null>(null);
   const panelVisible = ref(false);
   const panelExpanded = ref(false);
-  const panelAllowed = computed(() => client.mainView?.value !== 'extensions');
+  const panelAllowed = computed(() => client.mainView?.value !== 'extensions' && client.mainView?.value !== 'projects');
 
   const conversationWidth = computed(() =>
     Math.max(0, previewAreaWidth.value - (panelVisible.value && !panelExpanded.value ? previewPanelWidth.value : 0)),
@@ -200,8 +204,38 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
 
   const panelInteractionVersion = ref(0);
 
+  const activeSession = computed(() =>
+    sessionsStore().sessions.find((session) => session.id === client.activeSessionId.value),
+  );
+  const isProjectSession = computed(() => Boolean(activeSession.value?.projectId));
+  const fixedTabs = computed<PanelTab[]>(() =>
+    isProjectSession.value
+      ? fixedPanelTabTypes.map((type) => ({ id: type, type, title: tabTitle(type, undefined) }))
+      : [],
+  );
+  const allTabs = computed<PanelTab[]>(() => [...fixedTabs.value, ...panelTabs.value]);
+
+  function lastFixedTab(): FixedPanelTabType | null {
+    const sessionId = client.activeSessionId.value;
+    if (sessionId === null || !isProjectSession.value) return null;
+    return projectPaneState(sessionId).view === 'details' ? 'project-details' : 'project-threads';
+  }
+
   const activeTab = computed<PanelTab | null>(
-    () => panelTabs.value.find((tab) => tab.id === activeTabId.value) ?? null,
+    () => allTabs.value.find((tab) => tab.id === activeTabId.value) ?? null,
+  );
+
+  watch(
+    [panelVisible, activeTab, isProjectSession, activeSession],
+    () => {
+      if (activeTab.value !== null) return;
+      if (isProjectSession.value) {
+        if (panelVisible.value) activeTabId.value = lastFixedTab();
+      } else if (activeSession.value !== undefined && isFixedPanelTab(activeTabId.value)) {
+        activeTabId.value = panelTabs.value.at(-1)?.id ?? null;
+      }
+    },
+    { flush: 'sync' },
   );
 
   const panelCanExpand = computed(() => {
@@ -249,12 +283,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }
 
   function makeTab(type: PanelTabType, payload?: unknown): PanelTab {
-    return {
-      id: nextTabId(),
-      type,
-      title: tabTitle(type, payload),
-      payload,
-    };
+    return { id: nextTabId(), type, title: tabTitle(type, payload), payload };
   }
 
   function createTab(type: PanelTabType, payload?: unknown): PanelTab {
@@ -337,10 +366,12 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
 
   function syncAgentConversation(): void {
     const active = activeTab.value;
-    const want =
-      panelVisible.value && active?.type === 'agent' && active.payload !== undefined
-        ? (active.payload as AgentTabPayload)
-        : null;
+    const want: AgentTabPayload | null =
+      !panelVisible.value || active?.payload === undefined
+        ? null
+        : active.type === 'agent'
+          ? (active.payload as AgentTabPayload)
+          : null;
     const same =
       subscribedAgent !== null &&
       want !== null &&
@@ -380,6 +411,10 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
 
   function openTab(type: PanelTabType, payload?: unknown): PanelTab {
     const def = panelRegistry[type];
+    if (isFixedPanelTab(type)) {
+      activateTab(type);
+      return { id: type, type, title: tabTitle(type, undefined) };
+    }
     let tab: PanelTab | undefined;
     if (def.policy === 'singleton') {
       tab = panelTabs.value.find((candidate) => candidate.type === type);
@@ -405,7 +440,11 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }
 
   function activateTab(id: string): void {
-    if (!panelAllowed.value || !panelTabs.value.some((tab) => tab.id === id)) return;
+    if (!panelAllowed.value || !allTabs.value.some((tab) => tab.id === id)) return;
+    const sessionId = client.activeSessionId.value;
+    if (isFixedPanelTab(id) && sessionId !== null) {
+      projectPaneState(sessionId).view = id === 'project-details' ? 'details' : 'threads';
+    }
     activeTabId.value = id;
     panelVisible.value = true;
     panelInteractionVersion.value += 1;
@@ -463,7 +502,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
 
   function addTabInBackground(type: PanelTabType, payload?: unknown): PanelTab {
     const tab = createTab(type, payload);
-    if (activeTabId.value === null) {
+    if (activeTabId.value === null && !isProjectSession.value) {
       activeTabId.value = tab.id;
       panelVisible.value = false;
     }
@@ -531,24 +570,34 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     return true;
   }
 
-  function controlBrowserTab(sessionId: string, id: string | null, turnId: string, controller?: BrowserTabController): boolean {
-    if (id !== null && !sessionBrowserTabs(sessionId).some(tab => tab.id === id)) return false;
+  function browserTabAgentId(payload: BrowserTabPayload): string {
+    return payload.agentId ?? MAIN_AGENT_ID;
+  }
+
+  function controlBrowserTab(sessionId: string, id: string | null, turnId: string, controller?: BrowserTabController, agentId?: string): boolean {
+    const owner = agentId ?? MAIN_AGENT_ID;
+    if (id !== null) {
+      const target = sessionBrowserTabs(sessionId).find(tab => tab.id === id)?.payload as BrowserTabPayload | undefined;
+      if (target === undefined || (target.controlled !== undefined && browserTabAgentId(target) !== owner)) return false;
+    }
     updateSessionBrowserTabs(sessionId, tabs => tabs.map(tab => {
       if (tab.type !== 'browser' || tab.payload === undefined) return tab;
       const payload = tab.payload as BrowserTabPayload;
+      if (tab.id !== id && browserTabAgentId(payload) !== owner) return tab;
       const controlled = tab.id === id
         ? { leaseId: randomUUID(), turnId, status: 'running' as const, ...(controller === undefined ? {} : { controller }) }
         : undefined;
       if (controlled !== undefined) suspendedBrowsers.delete(payload.browserId);
-      return { ...tab, payload: { ...payload, controlled } };
+      return { ...tab, payload: { ...payload, controlled, ...(controlled === undefined || agentId === undefined ? {} : { agentId }) } };
     }));
     return true;
   }
 
   function releaseBrowserTab(sessionId: string, id: string, expectedLeaseId: string): boolean {
     const tab = sessionBrowserTabs(sessionId).find(tab => tab.id === id);
-    if ((tab?.payload as BrowserTabPayload | undefined)?.controlled?.leaseId !== expectedLeaseId) return false;
-    return controlBrowserTab(sessionId, null, '');
+    const payload = tab?.payload as BrowserTabPayload | undefined;
+    if (payload?.controlled?.leaseId !== expectedLeaseId) return false;
+    return controlBrowserTab(sessionId, null, '', undefined, payload.agentId);
   }
 
   function releaseBrowserRun(sessionId: string, run: { agentId: string; generation: number; turnId: number }): void {
@@ -564,12 +613,12 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     if (released) trimParkedBrowserTabs();
   }
 
-  function releaseBrowserMainControl(sessionId: string): void {
+  function releaseBrowserMainControl(sessionId: string, agentId: string = MAIN_AGENT_ID): void {
     let released = false;
     updateSessionBrowserTabs(sessionId, tabs => tabs.map(tab => {
       if (tab.type !== 'browser' || tab.payload === undefined) return tab;
       const payload = tab.payload as BrowserTabPayload;
-      if (payload.controlled === undefined || payload.controlled.controller !== undefined) return tab;
+      if (payload.controlled === undefined || payload.controlled.controller !== undefined || browserTabAgentId(payload) !== agentId) return tab;
       released = true;
       return { ...tab, payload: { ...payload, controlled: undefined } };
     }));
@@ -596,7 +645,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     return [...sessions].filter(isBrowserSessionControlled);
   }
 
-  function syncBrowserControls(getState: (sessionId: string) => {
+  function syncBrowserControls(getState: (sessionId: string, agentId?: string) => {
     turnId: string | null; status: 'running' | 'paused' | 'unknown' | 'idle';
   }): void {
     const sessions = new Set(Object.keys(snapshotBySession));
@@ -605,11 +654,11 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     for (const sessionId of sessions) {
       const controls = sessionBrowserTabs(sessionId).filter(tab => (tab.payload as BrowserTabPayload).controlled !== undefined);
       if (controls.length === 0) continue;
-      const state = getState(sessionId);
       for (const tab of controls) {
         const payload = tab.payload as BrowserTabPayload;
         const control = payload.controlled!;
         if (control.controller !== undefined) continue;
+        const state = payload.agentId === undefined ? getState(sessionId) : getState(sessionId, payload.agentId);
         const ended = state.status !== 'unknown' && (state.status === 'idle' || state.turnId !== control.turnId);
         if (!ended && control.status === state.status) continue;
         const controlled = ended ? undefined : { ...control, status: state.status as 'running' | 'paused' | 'unknown' };
@@ -635,9 +684,9 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     panelTabs.value = panelTabs.value.filter((candidate) => candidate.id !== id);
     if (activeTabId.value === id) {
       const next = panelTabs.value[Math.min(index, panelTabs.value.length - 1)];
-      activeTabId.value = next?.id ?? null;
+      activeTabId.value = next?.id ?? lastFixedTab();
     }
-    if (panelTabs.value.length === 0 && !options.keepVisible) {
+    if (allTabs.value.length === 0 && !options.keepVisible) {
       panelVisible.value = false;
       panelExpanded.value = false;
     }
@@ -647,26 +696,27 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }
 
   function cycleTab(direction: 1 | -1): boolean {
-    if (!panelVisible.value || panelTabs.value.length < 2) return false;
-    const index = panelTabs.value.findIndex(tab => tab.id === activeTabId.value);
-    const next = (index + direction + panelTabs.value.length) % panelTabs.value.length;
-    activateTab(panelTabs.value[next]!.id);
+    const tabs = allTabs.value;
+    if (!panelVisible.value || tabs.length < 2) return false;
+    const index = tabs.findIndex(tab => tab.id === activeTabId.value);
+    const next = (index + direction + tabs.length) % tabs.length;
+    activateTab(tabs[next]!.id);
     return true;
   }
 
   function moveTab(id: string, index: number): void {
-    const next = reorderedPanelTabs(panelTabs.value, id, index);
+    const next = reorderedPanelTabs(allTabs.value, id, index);
     if (next === null) return;
-    panelTabs.value = next;
+    panelTabs.value = next.filter((tab) => !isFixedPanelTab(tab.id));
     panelInteractionVersion.value += 1;
   }
 
   function closeOtherTabs(id: string): void {
-    for (const tab of panelCloseTargets(panelTabs.value, 'others', id)) closeTab(tab.id);
+    for (const tab of panelCloseTargets(allTabs.value, 'others', id)) closeTab(tab.id);
   }
 
   function closeTabsToRight(id: string): void {
-    for (const tab of panelCloseTargets(panelTabs.value, 'right', id)) closeTab(tab.id);
+    for (const tab of panelCloseTargets(allTabs.value, 'right', id)) closeTab(tab.id);
   }
 
   function closeAllTabs(): void {
@@ -897,12 +947,12 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     if (entry) void client.auxiliaryConversations.loadOlder(entry);
   }
 
-  function openAgentPanel(target: string): void {
+  function openAgentPanel(target: string, cwd?: string): void {
     const sessionId = client.activeSessionId.value;
     if (!target || !sessionId) return;
     const resolved = resolveAgentTarget(target);
     const shellTask = agentTaskOf(target)?.kind === 'bash' || undefined;
-    openTab('agent', { sessionId, subagentId: resolved, shellTask } satisfies AgentTabPayload);
+    openTab('agent', { sessionId, subagentId: resolved, shellTask, ...(cwd === undefined ? {} : { cwd }) } satisfies AgentTabPayload);
   }
 
   const detailDiffMode = ref<'list' | 'detail'>('list');
@@ -911,12 +961,15 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     const tab = activeTab.value;
     const sessionId = client.activeSessionId.value;
     if (!panelVisible.value || tab?.type !== 'diff' || sessionId === null) return null;
-    return { sessionId, root: (tab.payload as DiffTabPayload | undefined)?.root };
+    const { root, agentId } = (tab.payload as DiffTabPayload | undefined) ?? {};
+    return { sessionId, root, agentId };
   });
   watch(diffStatusTarget, (target) => {
     if (target === null) return;
-    if (target.root === undefined) void loadGitStatus(target.sessionId);
-    else void loadGitStatus(target.sessionId, { root: target.root });
+    const { sessionId, root, agentId } = target;
+    if (agentId !== undefined) void loadGitStatus(sessionId, { root, agentId });
+    else if (root === undefined) void loadGitStatus(sessionId);
+    else void loadGitStatus(sessionId, { root });
   }, { immediate: true, flush: 'sync' });
 
   function resetDiffState(): void {
@@ -924,10 +977,11 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     detailDiffPath.value = null;
   }
 
-  function openDiffDetail(root?: string, options?: OpenChangesPanelOptions): void {
+  function openDiffDetail(root?: string, options?: OpenChangesPanelOptions & { agentId?: string }): void {
+    const agentId = options?.agentId;
     const existing = panelTabs.value.find((tab) => tab.type === 'diff');
-    const currentRoot = (existing?.payload as DiffTabPayload | undefined)?.root;
-    if (!existing || currentRoot !== root) {
+    const current = existing?.payload as DiffTabPayload | undefined;
+    if (!existing || current?.root !== root || current?.agentId !== agentId) {
       resetDiffState();
       if (existing) filesStore().clearFileDiff();
     }
@@ -943,7 +997,10 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
         });
       }
     }
-    openTab('diff', root === undefined ? {} : { root } satisfies DiffTabPayload);
+    openTab('diff', {
+      ...(root === undefined ? {} : { root }),
+      ...(agentId === undefined ? {} : { agentId }),
+    } satisfies DiffTabPayload);
   }
 
   function closeDiffDetail(): void {
@@ -951,10 +1008,11 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     if (tab) closeTab(tab.id);
   }
 
-  async function selectDiffFile(path: string, root?: string): Promise<void> {
+  async function selectDiffFile(path: string, root?: string, agentId?: string): Promise<void> {
     detailDiffMode.value = 'detail';
     detailDiffPath.value = path;
-    if (root === undefined) await loadFileDiff(path);
+    if (agentId !== undefined) await loadFileDiff(path, { root, agentId });
+    else if (root === undefined) await loadFileDiff(path);
     else await loadFileDiff(path, { root });
   }
 
@@ -962,6 +1020,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     turnId: string;
     daemonTurnId?: number;
     sessionId?: string;
+    agentId?: string;
     cwd?: string;
     change: TurnFileChange;
   }): void {
@@ -971,6 +1030,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
       turnId: target.turnId,
       daemonTurnId: target.daemonTurnId,
       sessionId,
+      ...(target.agentId === undefined ? {} : { agentId: target.agentId }),
       cwd: target.cwd,
       change: target.change,
     };
@@ -1032,7 +1092,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
             ? Math.min(snap.activeIndex ?? 0, kept.length - 1)
             : null
           : kept.findIndex((tab) => tab.id === selected.id);
-      const visible = kept.length > 0 && snap.visible;
+      const visible = (kept.length > 0 || snap.activeFixed !== undefined) && snap.visible;
       snapshotBySession[sessionKey] = {
         ...snap,
         tabs: kept,
@@ -1111,6 +1171,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     workspaceId?: string | null;
     tabs: PanelTab[];
     activeIndex: number | null;
+    activeFixed?: FixedPanelTabType;
     visible: boolean;
     expanded: boolean;
   }
@@ -1190,7 +1251,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     try {
       for (const [index, tab] of sourceSnapshot.tabs.entries()) {
         if (tab.type !== 'browser' || tab.payload === undefined) continue;
-        const payload = { ...await clone({ ...tab.payload as BrowserTabPayload }), controlled: undefined };
+        const payload = { ...await clone({ ...tab.payload as BrowserTabPayload }), controlled: undefined, agentId: undefined };
         if (index === sourceSnapshot.activeIndex) clonedActiveIndex = cloned.length;
         cloned.push({ id: nextTabId(), type: 'browser', payload, title: tabTitle('browser', payload) });
       }
@@ -1236,6 +1297,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
       workspaceId: displayedWorkspaceId,
       tabs: restorable.map(tab => ({ ...tab })),
       activeIndex: activeIndex === -1 ? null : activeIndex,
+      ...(isFixedPanelTab(activeTabId.value) ? { activeFixed: activeTabId.value } : {}),
       visible: panelVisible.value,
       expanded: panelExpanded.value,
     };
@@ -1278,7 +1340,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     if (activeIndex < 0 && activeBrowserId !== null) {
       activeIndex = tabs.findIndex(tab => tab.type === 'browser' && browserIdOf(tab) === activeBrowserId);
     }
-    return { ...snapshot, tabs, activeIndex: activeIndex < 0 ? null : activeIndex, visible: activeIndex >= 0 && snapshot.visible };
+    return { ...snapshot, tabs, activeIndex: activeIndex < 0 ? null : activeIndex, visible: (activeIndex >= 0 || snapshot.activeFixed !== undefined) && snapshot.visible };
   }
 
   function restoreSnapshot(sessionId: string): void {
@@ -1323,12 +1385,13 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
         if (dedupKey !== null) survivorByKey.set(dedupKey, tab.id);
         if (snap.activeIndex === index) restoredActiveId = tab.id;
       });
-      if (panelTabs.value.length === 0) {
+      const { activeFixed } = snap;
+      if (panelTabs.value.length === 0 && activeFixed === undefined) {
         panelVisible.value = panelAllowed.value && snap.tabs.length === 0 && snap.visible;
         panelExpanded.value = panelVisible.value && snap.expanded;
         return;
       }
-      activeTabId.value = restoredActiveId ?? panelTabs.value.at(-1)!.id;
+      activeTabId.value = activeFixed ?? restoredActiveId ?? panelTabs.value.at(-1)?.id ?? null;
       panelVisible.value = panelAllowed.value && snap.visible;
       panelExpanded.value = panelVisible.value && snap.expanded;
       syncAgentConversation();
@@ -1489,7 +1552,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
                 ? Math.min(snapshot.activeIndex ?? 0, tabs.length - 1)
                 : null
               : tabs.findIndex(tab => tab.id === selected.id);
-        const visible = tabs.length > 0 && snapshot.visible;
+        const visible = (tabs.length > 0 || snapshot.activeFixed !== undefined) && snapshot.visible;
         snapshotBySession[sessionId] = {
           ...snapshot,
           tabs,
@@ -1515,6 +1578,14 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     for (const key of keys) destroyContext(key);
   });
   restoreSnapshot(displayedContextKey);
+  let shownReveal: unknown = projectPaneReveal.value;
+  watch([projectPaneReveal, panelContextKey, isProjectSession, panelAllowed], () => {
+    const reveal = projectPaneReveal.value;
+    if (reveal === undefined || reveal === shownReveal) return;
+    if (reveal.sessionId !== client.activeSessionId.value || !isProjectSession.value || !panelAllowed.value) return;
+    shownReveal = reveal;
+    activateTab(reveal.view === 'details' ? 'project-details' : 'project-threads');
+  });
   const saveCurrent = (): void => captureSnapshot(displayedContextKey);
   watch([panelTabs, activeTabId, panelVisible, panelExpanded], saveCurrent, { flush: 'post' });
   if (typeof window !== 'undefined') window.addEventListener('pagehide', saveCurrent);
@@ -1543,7 +1614,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     previewWidth,
     previewPanelWidth,
     panelDragging,
-    panelTabs,
+    panelTabs: allTabs,
     activeTabId,
     activeTab,
     panelVisible,

@@ -286,6 +286,30 @@ describe('diff panel adapter workspace roots', () => {
     expect(panel.openDiffDetail).toHaveBeenCalledExactlyOnceWith('/a');
     expect(panel.openFilePreview).toHaveBeenCalledExactlyOnceWith({ path: '/b/src/a.ts' });
   });
+
+  it('reads and opens the files of a thread in its own worktree', () => {
+    const status = { branch: 'kimi/fix', ahead: 1, behind: 0, entries: { 'src/a.ts': 'modified' }, additions: 1, deletions: 0, pullRequest: null };
+    filesStore().setAgentGitStatus('s1', 't1', status as never);
+    filesStore().selectedDiffPath = 'src/a.ts';
+    const panel = { detailDiffMode: ref('list'), detailDiffPath: ref(null), selectDiffFile: vi.fn(), openFilePreview: vi.fn() };
+    const ctx = {
+      panel, client: { ...storeBackedClient(), changes: ref([{ path: 'other.ts', status: 'added' }]), gitInfo: ref(null) },
+      filePreview: {}, previewStale: ref(false), diffStale: ref(false),
+      project: () => ({ projectId: 'p1', changes: { agentId: 't1', path: '/worktrees/fix' } }),
+    } as unknown as PanelAdapterCtx;
+    fileDiffs.loadFileDiff.mockClear();
+
+    const props = panelTabProps({ id: 'd', type: 'diff', title: '', payload: { agentId: 't1' } }, ctx) as Record<string, any>;
+    expect(props['changes']).toEqual([{ path: 'src/a.ts', status: 'modified' }]);
+    expect(props['cwd']).toBe('/worktrees/fix');
+    expect(props['roots']).toEqual(['/worktrees/fix']);
+    props['onOpen']('src/a.ts');
+    props['onRefresh']();
+    props['onOpenFile']('src/a.ts');
+    expect(panel.selectDiffFile).toHaveBeenCalledExactlyOnceWith('src/a.ts', undefined, 't1');
+    expect(fileDiffs.loadFileDiff).toHaveBeenCalledExactlyOnceWith('src/a.ts', { preserveCurrent: true, agentId: 't1' });
+    expect(panel.openFilePreview).toHaveBeenCalledExactlyOnceWith({ path: '/worktrees/fix/src/a.ts' });
+  });
 });
 
 describe('choosing a file in the tree next to an open file', () => {

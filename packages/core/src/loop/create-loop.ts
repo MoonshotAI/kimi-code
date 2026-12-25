@@ -51,6 +51,12 @@ export interface Loop {
   readonly baseRequester: FullLoopLlmRequester | undefined;
   readonly requester: FullLoopLlmRequester;
   setRequester(requester: FullLoopLlmRequester | undefined): void;
+  /**
+   * Lets the active turn use the present requester from its next step on.
+   * A turn otherwise keeps the requester it was created with, whatever
+   * {@link Loop.setRequester} sets meanwhile. No-op without an active turn.
+   */
+  applyRequesterToTurn(): void;
   setContext(
     messages: Message[],
     reason?: string,

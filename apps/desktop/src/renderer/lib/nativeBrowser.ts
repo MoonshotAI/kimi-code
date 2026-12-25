@@ -4,6 +4,7 @@ import type { BrowserToastEvent, BrowserToastSync } from '../../shared/browser-t
 import type { BrowserPanelSession } from '../core/client/browserPanelState';
 import type { BrowserDeviceModeRequest } from '../../shared/browser-device';
 import type { BrowserDataBridgeMethods, BrowserDataSnapshot } from '../../shared/browser-data';
+import type { BrowserAgentActivity } from '../../shared/browser-control';
 import type { BrowserUiRequest, BrowserUiResponse } from '../../shared/browser-automation';
 
 export interface NativeBrowserBridge extends BrowserDataBridgeMethods, BrowserSiteBridgeMethods {
@@ -126,6 +127,19 @@ export function getNativeBrowserAutomationBridge(): NativeBrowserAutomationBridg
     return null;
   }
   return bridge as NativeBrowserAutomationBridge;
+}
+
+export interface BrowserPageControlBridge {
+  onBrowserAgentActivity: (cb: (activity: BrowserAgentActivity) => void) => () => void;
+  browserTakeOver: (browserId: BrowserId) => Promise<void>;
+  browserHandBack: (browserId: BrowserId) => Promise<void>;
+}
+
+export function getBrowserPageControlBridge(): BrowserPageControlBridge | null {
+  const bridge = (window as { kimiDesktop?: Partial<BrowserPageControlBridge> }).kimiDesktop;
+  return typeof bridge?.browserHandBack === 'function' && typeof bridge.browserTakeOver === 'function' && typeof bridge.onBrowserAgentActivity === 'function'
+    ? bridge as BrowserPageControlBridge
+    : null;
 }
 
 export interface BrowserToastHostBridge {

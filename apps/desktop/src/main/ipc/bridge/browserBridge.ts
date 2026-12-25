@@ -50,7 +50,9 @@ import {
 } from '../../../shared/browser-dialogs';
 import {
   isBrowserControlConfig,
+  isBrowserAgentActivity,
   isBrowserControlOwnership,
+  type BrowserAgentActivity,
   type BrowserControlOwnership,
   type BrowserControlConfig,
 } from '../../../shared/browser-control';
@@ -154,6 +156,9 @@ export type BrowserBridge = BrowserDataBridgeMethods & BrowserSiteBridgeMethods 
   browserSetFocusEmulation: (browserId: BrowserId, enabled: boolean) => Promise<BrowserState>;
   browserSetControls: (config: BrowserControlConfig) => void;
   onBrowserControlOwnership: (cb: (state: BrowserControlOwnership) => void) => () => void;
+  onBrowserAgentActivity: (cb: (activity: BrowserAgentActivity) => void) => () => void;
+  browserTakeOver: (browserId: BrowserId) => Promise<void>;
+  browserHandBack: (browserId: BrowserId) => Promise<void>;
   browserSetVisible: (browserId: BrowserId, visible: boolean) => void;
   browserGetSessions: () => Promise<BrowserPanelSession[]>;
   browserSaveSessions: (sessions: BrowserPanelSession[]) => Promise<void>;
@@ -487,6 +492,19 @@ export const browserBridge: BrowserBridge = {
     const listener = (_event: unknown, state: unknown) => { if (isBrowserControlOwnership(state)) cb(state); };
     ipcRenderer.on('kimi:browser-control-ownership', listener);
     return () => ipcRenderer.removeListener('kimi:browser-control-ownership', listener);
+  },
+  onBrowserAgentActivity: (cb) => {
+    const listener = (_event: unknown, activity: unknown) => { if (isBrowserAgentActivity(activity)) cb(activity); };
+    ipcRenderer.on('kimi:browser-agent-activity', listener);
+    return () => ipcRenderer.removeListener('kimi:browser-agent-activity', listener);
+  },
+  browserTakeOver: async (browserId) => {
+    const id = asBrowserId(browserId);
+    if (id !== null) await ipcRenderer.invoke('kimi:browser-take-over', id);
+  },
+  browserHandBack: async (browserId) => {
+    const id = asBrowserId(browserId);
+    if (id !== null) await ipcRenderer.invoke('kimi:browser-hand-back', id);
   },
   browserSetControls: (config) => {
     if (isBrowserControlConfig(config)) ipcRenderer.send('kimi:browser-set-controls', config);

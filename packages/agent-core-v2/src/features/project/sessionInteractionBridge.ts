@@ -1,0 +1,297 @@
+import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
+import { Disposable } from '#/_base/di/lifecycle';
+import { ILogService } from '#/_base/log/log';
+import type { ApprovalDecision, ApprovalRequest } from '#/features/interaction/approval';
+import type { QuestionAnswers, QuestionRequest } from '#/features/interaction/question';
+import { interactions } from '#/human/interaction/facade';
+import {
+  INTERACTION_TAG_AGENT_ID,
+  INTERACTION_TAG_SESSION_ID,
+  type Interaction,
+} from '#/human/interaction/interaction';
+import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { Error2, ErrorCodes } from '#/errors';
+
+import { ISessionMessagingService } from './sessionMessaging';
+import { ISessionProjectService } from './projectSession';
+import { ISessionThreadsService } from './sessionThreads';
+import { openQuestions } from './threadQuestions';
+
+export interface ResolveThreadInteractionInput {
+  readonly interactionId: string;
+  readonly answers?: QuestionAnswers;
+  readonly decision?: ApprovalDecision;
+  readonly feedback?: string;
+}
+
+export interface ResolveThreadInteractionResult {
+  readonly resolved: boolean;
+  readonly alreadyResolved: boolean;
+  readonly interactionId: string;
+  readonly threadId?: string;
+  readonly kind?: 'question' | 'approval';
+  readonly message: string;
+}
+
+export interface ISessionInteractionBridge {
+  readonly _serviceBrand: undefined;
+
+  pendingForThread(threadId: string): readonly Interaction[];
+  pendingThreadInteractions(): readonly Interaction[];
+  resolveInteraction(input: ResolveThreadInteractionInput): Promise<ResolveThreadInteractionResult>;
+}
+
+export const ISessionInteractionBridge: ServiceIdentifier<ISessionInteractionBridge> =
+  createDecorator<ISessionInteractionBridge>('sessionInteractionBridge');
+
+export class SessionInteractionBridge extends Disposable implements ISessionInteractionBridge {
+  declare readonly _serviceBrand: undefined;
+
+  private disposed = false;
+  private readonly forwardedIds = new Set<string>();
+  private readonly trackedThreadByInteraction = new Map<string, string>();
+
+  constructor(
+    @ISessionContext private readonly sessionCtx: ISessionContext,
+    @ISessionProjectService private readonly sessionProject: ISessionProjectService,
+    @ISessionThreadsService private readonly threads: ISessionThreadsService,
+    @ISessionMessagingService private readonly messaging: ISessionMessagingService,
+    @ILogService private readonly log: ILogService,
+  ) {
+    super();
+    const unsubPending = interactions.onDidChangePending(() => {
+      void this.reconcilePendingInteractions();
+    });
+    const unsubResolve = interactions.onDidResolve((resolution) => {
+      void this.handleInteractionResolved(resolution.id);
+    });
+    this._register({
+      dispose: () => {
+        this.disposed = true;
+        unsubPending();
+        unsubResolve();
+        this.forwardedIds.clear();
+        this.trackedThreadByInteraction.clear();
+      },
+    });
+    this._register(
+      this.threads.onDidChangeThreads(({ threadId }) => {
+        if (threadId !== undefined && this.hasNewForCoordinator(threadId)) void this.reconcilePendingInteractions();
+      }),
+    );
+  }
+
+  pendingForThread(threadId: string): readonly Interaction[] {
+    return this.pendingThreadInteractions().filter((item) => this.threadIdOf(item) === threadId);
+  }
+
+  pendingThreadInteractions(): readonly Interaction[] {
+    return openQuestions(this.sessionCtx.sessionId).filter((item) => this.threadIdOf(item) !== undefined);
+  }
+
+  private threadIdOf(interaction: Interaction): string | undefined {
+    const agentId = interaction.tags[INTERACTION_TAG_AGENT_ID];
+    return typeof agentId === 'string' ? this.threads.threadIdOf(agentId) : undefined;
+  }
+
+  async resolveInteraction(
+    input: ResolveThreadInteractionInput,
+  ): Promise<ResolveThreadInteractionResult> {
+    const id = input.interactionId.trim();
+    if (id.length === 0) {
+      throw new Error2(ErrorCodes.REQUEST_INVALID, 'interaction_id must not be empty');
+    }
+
+    const pending = interactions.findOne({
+      id,
+      resolved: false,
+      tags: { [INTERACTION_TAG_SESSION_ID]: this.sessionCtx.sessionId },
+    });
+    if (pending === undefined) {
+      const existing = interactions.findOne({
+        id,
+        tags: { [INTERACTION_TAG_SESSION_ID]: this.sessionCtx.sessionId },
+      });
+      if (existing !== undefined) {
+        return {
+          resolved: false,
+          alreadyResolved: true,
+          interactionId: id,
+          message: 'Interaction was already resolved (likely by the user). No further action needed.',
+        };
+      }
+      throw new Error2(
+        ErrorCodes.REQUEST_INVALID,
+        `Pending thread interaction "${id}" was not found in this session`,
+      );
+    }
+
+    const threadId = this.threadIdOf(pending);
+    if (threadId === undefined) {
+      throw new Error2(
+        ErrorCodes.REQUEST_INVALID,
+        `Interaction "${id}" does not belong to a Project Thread`,
+      );
+    }
+
+    if (pending.kind === 'question') {
+      if (input.answers === undefined || Object.keys(input.answers).length === 0) {
+        throw new Error2(
+          ErrorCodes.REQUEST_INVALID,
+          'answers object is required to resolve a thread question interaction',
+        );
+      }
+      const ok = interactions.respond(id, { answers: input.answers });
+      return {
+        resolved: ok,
+        alreadyResolved: !ok,
+        interactionId: id,
+        threadId,
+        kind: 'question',
+        message: ok
+          ? `Answered question for thread "${threadId}".`
+          : 'Interaction was already resolved before your response arrived.',
+      };
+    }
+
+    if (pending.kind === 'approval') {
+      if (this.threads.permissionModeOf(threadId) !== 'auto') {
+        throw new Error2(
+          ErrorCodes.REQUEST_INVALID,
+          'The user decides about the approvals of this thread, and it waits for them. Do not approve or reject it.',
+        );
+      }
+      if (input.decision !== 'approved' && input.decision !== 'rejected') {
+        throw new Error2(
+          ErrorCodes.REQUEST_INVALID,
+          'decision ("approved" or "rejected") is required to resolve a thread approval interaction',
+        );
+      }
+      const ok = interactions.respond(id, {
+        decision: input.decision,
+        ...(input.feedback !== undefined && input.feedback.trim().length > 0
+          ? { feedback: input.feedback.trim() }
+          : {}),
+      });
+      return {
+        resolved: ok,
+        alreadyResolved: !ok,
+        interactionId: id,
+        threadId,
+        kind: 'approval',
+        message: ok
+          ? `Recorded approval decision "${input.decision}" for thread "${threadId}".`
+          : 'Interaction was already resolved before your decision arrived.',
+      };
+    }
+
+    throw new Error2(
+      ErrorCodes.REQUEST_INVALID,
+      `Interaction "${id}" of kind "${pending.kind}" cannot be resolved by ResolveThreadInteraction`,
+    );
+  }
+
+  /** The thread asked the user while it still could; now the coordinator has to answer. */
+  private hasNewForCoordinator(threadId: string): boolean {
+    if (this.threads.permissionModeOf(threadId) !== 'auto') return false;
+    return this.pendingForThread(threadId).some(({ id }) => !this.forwardedIds.has(id));
+  }
+
+  private async reconcilePendingInteractions(): Promise<void> {
+    if (this.sessionProject.projectId === undefined) return;
+    const pending = this.pendingThreadInteractions();
+
+    for (const item of pending) {
+      const threadId = this.threadIdOf(item);
+      const thread = threadId === undefined ? undefined : this.threads.getSync(threadId);
+      if (threadId === undefined || thread === undefined) continue;
+
+      this.trackedThreadByInteraction.set(item.id, threadId);
+      await this.threads.showQuestions(threadId).catch(() => undefined);
+      if (this.disposed) return;
+
+      if (this.threads.permissionModeOf(threadId) === 'auto' && !this.forwardedIds.has(item.id)) {
+        this.forwardedIds.add(item.id);
+        await this.forwardToCoordinator(threadId, thread.title, item);
+      }
+    }
+  }
+
+  private async forwardToCoordinator(
+    threadId: string,
+    threadTitle: string,
+    interaction: Interaction,
+  ): Promise<void> {
+    const content = formatForwardedInteractionPrompt(threadId, threadTitle, interaction);
+    const summary =
+      interaction.kind === 'question'
+        ? `Question awaiting auto decision (${threadTitle})`
+        : `Approval awaiting auto review (${threadTitle})`;
+    try {
+      await this.messaging.sendMessage({
+        fromAgentId: threadId,
+        to: 'coordinator',
+        summary,
+        content,
+        delivery: 'turn',
+        isSystemFallback: true,
+      });
+    } catch (error) {
+      this.forwardedIds.delete(interaction.id);
+      this.log.warn('failed to forward thread interaction to coordinator', {
+        sessionId: this.sessionCtx.sessionId,
+        threadId,
+        interactionId: interaction.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private async handleInteractionResolved(interactionId: string): Promise<void> {
+    this.forwardedIds.delete(interactionId);
+    const threadId = this.trackedThreadByInteraction.get(interactionId);
+    if (threadId === undefined) return;
+    this.trackedThreadByInteraction.delete(interactionId);
+    await this.threads.showQuestions(threadId).catch(() => undefined);
+  }
+}
+
+function formatForwardedInteractionPrompt(
+  threadId: string,
+  threadTitle: string,
+  interaction: Interaction,
+): string {
+  const lines: string[] = [
+    `Thread "${threadTitle}" (${threadId}) has a pending ${interaction.kind} that requires your decision, because the thread may not ask the user.`,
+    `interaction_id: ${interaction.id}`,
+    '',
+  ];
+  if (interaction.kind === 'question') {
+    const payload = interaction.payload as QuestionRequest;
+    for (const q of payload.questions) {
+      lines.push(`Question: ${q.question}`);
+      if (q.multiSelect === true) lines.push('(multi-select allowed)');
+      for (const option of q.options) {
+        const rec = option.recommended === true ? ' [Recommended]' : '';
+        const desc = option.description ? ` — ${option.description}` : '';
+        lines.push(`- ${option.label}${rec}${desc}`);
+      }
+      lines.push('');
+    }
+    lines.push(
+      `Evaluate this against the project instructions and memory, then call ResolveThreadInteraction({ interaction_id: "${interaction.id}", answers: { "<question>": "<selected label or custom answer>" } }).`,
+    );
+  } else {
+    const payload = interaction.payload as ApprovalRequest;
+    lines.push(`Tool: ${payload.toolName}`);
+    lines.push(`Action: ${payload.action}`);
+    if (payload.display !== undefined) {
+      lines.push(`Details: ${JSON.stringify(payload.display)}`);
+    }
+    lines.push(
+      '',
+      `Review the risk carefully. Call ResolveThreadInteraction({ interaction_id: "${interaction.id}", decision: "approved" }) if safe and aligned with the project, or decision: "rejected" with clear feedback otherwise.`,
+    );
+  }
+  return lines.join('\n');
+}

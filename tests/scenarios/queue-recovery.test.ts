@@ -1,10 +1,17 @@
-import type { KapFrame, KapSocket } from '@moonshot-ai/testkit/kap';
-import { held, say } from '@moonshot-ai/testkit/model';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import { createTestHome, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { KapProcess, type KapContentPart, type KapFrame, type KapSocket } from '@moonshot-ai/testkit/kap';
+import { fakeModelConfig, held, say } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
 
 import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
 
 const test = base.extend<ScenarioFixtures>(scenarioFixtures());
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+const OTHER_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
 function queueOf(frame: KapFrame, id: string): boolean {
   return frame.type === 'queue' && frame['session_id'] === id && frame['agent_id'] === 'main';
@@ -164,4 +171,129 @@ test('retrying a withdrawn queued prompt does not enqueue it again or displace a
     { text: first, prompt_ids: ['build'] },
     { text: last, prompt_ids: ['save'] },
   ]);
+});
+
+test('a prompt sent again after a restart is recognised, also once a compaction has replaced it', { timeout: 90_000 }, async ({ model }) => {
+  const home = await createTestHome('prompt-ids');
+  await model.listen();
+  await writeKimiConfig(home.dataDir, fakeModelConfig(model));
+  model.lane('main').unscripted({ reply: say('Done.') });
+  model.lane('compaction').script(say('Summary: the build was checked.'));
+  const kap = await KapProcess.start({ home });
+  try {
+    const { id } = await kap.createSession();
+    const prompts = `/api/v1/sessions/${id}/prompts`;
+    const submit = async (text: string, promptId: string) => {
+      const receipt = await kap.prompt(id, text, { promptId });
+      await kap.waitIdle(id);
+      return receipt;
+    };
+    await submit('Check the build.', 'build');
+    await kap.compact(id);
+    await kap.waitIdle(id);
+    await submit('Save a local copy.', 'save');
+    const before = model.requests('main').length;
+    await kap.restart();
+
+    await expect(submit('Check the', 'build')).rejects.toMatchObject({ code: 40927 });
+    await expect(submit('Check the build.', 'build')).resolves.toMatchObject({ prompt_id: 'build', submitted: true });
+    await expect(submit('Share the draft.', 'save')).rejects.toMatchObject({ code: 40927 });
+    await expect(kap.rest.post(prompts, { prompt_id: 'save', content: [{ type: 'text', text: 'Save a local copy.' }] }))
+      .resolves.toMatchObject({ prompt_id: 'save', status: 'running' });
+    await kap.waitIdle(id);
+    expect(model.requests('main')).toHaveLength(before);
+
+    await submit('Share the draft.', 'share');
+    expect(model.requests('main')).toHaveLength(before + 1);
+  } finally {
+    await kap.close();
+    await home.remove();
+  }
+});
+
+test('after a restart a prompt id takes the same message again and refuses any other text or attachment', { timeout: 120_000 }, async ({ model }) => {
+  const home = await createTestHome('prompt-resend');
+  await model.listen();
+  const addContext = `"${process.execPath}" -e "process.stdout.write('Remember the house style.')"`;
+  await writeKimiConfig(home.dataDir, { ...fakeModelConfig(model), hooks: [{ event: 'UserPromptSubmit', command: addContext }] });
+  model.lane('main').unscripted({ reply: say('Done.') });
+  const kap = await KapProcess.start({ home });
+  try {
+    const { id } = await kap.createSession();
+    const plan = join(home.workspace, 'plan.md');
+    const other = join(home.workspace, 'other.md');
+    await writeFile(plan, 'Ship on Friday.');
+    await writeFile(other, 'Ship on Monday.');
+    const shot = join(home.workspace, 'shot.png');
+    await writeFile(shot, PNG);
+    const skill = join(home.workspace, '.kimi-code', 'skills', 'stamp');
+    await mkdir(skill, { recursive: true });
+    await writeFile(join(skill, 'SKILL.md'), '---\nname: stamp\ndescription: stamps letters\n---\n\nPut a stamp on every letter. $ARGUMENTS\n');
+    const upload = async (name: string, data: Uint8Array, type: string) => ({ name, ...(await kap.uploadFile(name, data, type)) });
+    const [notes, copy, photo, twin] = [
+      await upload('notes.txt', Buffer.from('one'), 'text/plain'),
+      await upload('notes.txt', Buffer.from('two'), 'text/plain'),
+      await upload('photo.png', PNG, 'image/png'),
+      await upload('photo.png', PNG, 'image/png'),
+    ];
+    const text = (value: string) => ({ type: 'text', text: value });
+    const file = ({ id: file_id, name, media_type, size }: typeof notes) => ({ type: 'file', file_id, name, media_type, size });
+    const svg = (color: string) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg"><path fill="${color}"/></svg>`).toString('base64');
+    const image = (source: Record<string, unknown>) => ({ type: 'image', source });
+    const messages: Record<string, { readonly sent: KapContentPart[]; readonly different: KapContentPart[][] }> = {
+      plain: { sent: [text('  Delete the logs of last year.\n')], different: [[text('Delete the logs')], [text('Delete the logs of last year. Now.')]] },
+      several: { sent: [text('First.'), text('Second.')], different: [[text('First.')], [text('Second.'), text('First.')]] },
+      file: {
+        sent: [text('Read this.'), file(notes)],
+        different: [[text('Read this.')], [text('Read this.'), file(copy)], [text('Read'), file(notes)]],
+      },
+      path: { sent: [{ type: 'file', path: plan }, text('Check the plan.')], different: [[{ type: 'file', path: other }, text('Check the plan.')]] },
+      photo: {
+        sent: [text('What is it?'), image({ kind: 'file', file_id: photo.id })],
+        different: [[text('What is it?')], [text('What is it?'), image({ kind: 'file', file_id: twin.id })]],
+      },
+      pasted: {
+        sent: [text('And this?'), image({ kind: 'base64', media_type: 'image/png', data: PNG.toString('base64') })],
+        different: [[text('And this?'), image({ kind: 'base64', media_type: 'image/png', data: OTHER_PNG.toString('base64') })]],
+      },
+      shot: { sent: [image({ kind: 'path', path: shot }), text('Crop it.')], different: [[image({ kind: 'path', path: plan }), text('Crop it.')]] },
+      drawing: {
+        sent: [text('Trace it.'), image({ kind: 'base64', media_type: 'image/svg+xml', data: svg('red') })],
+        different: [[text('Trace it.'), image({ kind: 'base64', media_type: 'image/svg+xml', data: svg('blue') })]],
+      },
+    };
+    for (const [promptId, { sent }] of Object.entries(messages)) {
+      await kap.prompt(id, sent, { promptId });
+      await kap.waitIdle(id);
+    }
+    const session = `/api/v1/sessions/${id}`;
+    const withSkill = (args: string, name = 'stamp') =>
+      kap.rest.put(`${session}/prompts/bundled`, { content: [text('Post them.')], skills: [{ name, args }] });
+    const activate = (attached: typeof notes) =>
+      kap.rest.post(`${session}/skills/stamp:activate`, { prompt_id: 'activated', args: 'blue', attachments: [file(attached)] });
+    await withSkill('blue');
+    await kap.waitIdle(id);
+    await activate(notes);
+    await kap.waitIdle(id);
+    const ran = model.requests('main').length;
+    expect(ran).toBe(Object.keys(messages).length + 2);
+    await kap.restart();
+
+    for (const [promptId, { sent, different }] of Object.entries(messages)) {
+      for (const content of different) {
+        await expect(kap.prompt(id, content, { promptId }), `${promptId}: ${JSON.stringify(content).slice(0, 120)}`).rejects.toMatchObject({ code: 40927 });
+      }
+      await expect(kap.prompt(id, sent, { promptId }), promptId).resolves.toMatchObject({ prompt_id: promptId, submitted: true });
+    }
+    await expect(withSkill('red')).rejects.toMatchObject({ code: 40927 });
+    await expect(kap.prompt(id, 'Post them.', { promptId: 'bundled' })).rejects.toMatchObject({ code: 40927 });
+    await expect(withSkill('blue')).resolves.toMatchObject({ prompt_id: 'bundled', submitted: true });
+    await expect(activate(copy)).rejects.toMatchObject({ code: 40927 });
+    await expect(activate(notes)).resolves.toMatchObject({ activated: true, prompt_id: 'activated' });
+    await kap.waitIdle(id);
+    expect(model.requests('main')).toHaveLength(ran);
+  } finally {
+    await kap.close();
+    await home.remove();
+  }
 });

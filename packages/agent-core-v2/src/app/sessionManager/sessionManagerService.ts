@@ -12,6 +12,7 @@ import { ISessionIndex, type SessionSummary } from '#/app/sessionIndex/sessionIn
 import { IAgentCronService } from '#/features/cron/cronService';
 import type { SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { ISessionLockService, type SessionLockLease } from '#/persistence/interface/sessionLock';
+import { ISessionThreadsService } from '#/features/project/sessionThreads';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { workDirToPin } from '#/session/workspaceContext/workspaceRoots';
@@ -379,7 +380,7 @@ export class SessionManager implements ISessionManager {
     const hasCron = agents
       .list()
       .some((agent) => (agents.handleOf(agent.agentId)?.accessor.get(IAgentCronService).list().length ?? 0) > 0);
-    if (hasCron) return true;
+    if (hasCron || waitsForProjectThreads(handle)) return true;
     const activity = handle.accessor.get(ISessionActivityView).state();
     return activity.busy || activity.pendingInteraction !== 'none';
   }
@@ -596,5 +597,13 @@ export class SessionManager implements ISessionManager {
     return unlessProjectGone(
       this.controllerForWorkspace({ workspaceId: summary.projectId, reviveFrom: summary.cwd }),
     );
+  }
+}
+
+function waitsForProjectThreads(handle: ISessionScopeHandle): boolean {
+  try {
+    return handle.accessor.get(ISessionThreadsService).startsByItself();
+  } catch {
+    return false;
   }
 }

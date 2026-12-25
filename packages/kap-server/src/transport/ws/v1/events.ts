@@ -1,6 +1,7 @@
 import type { HostSnapshot } from '../../../protocol/events-zod';
 import type { CapabilityInstallProgressWire } from '../../../protocol/rest-capability';
 import type { ConfigResponse } from '../../../protocol/rest-config';
+import type { ProjectChangeArea } from '../../../protocol/rest-project';
 import type { Session, SessionLockHolderWire } from '../../../protocol/session';
 import type { Workspace } from '../../../protocol/workspace';
 
@@ -79,6 +80,18 @@ export interface UiPreferencesGlobalEvent {
   readonly client_id?: string;
 }
 
+export interface ProjectUpdatedGlobalEvent {
+  readonly type: 'project.updated';
+  readonly project_id: string;
+  readonly areas: readonly ProjectChangeArea[];
+}
+
+export interface SessionThreadsUpdatedGlobalEvent {
+  readonly type: 'session.threads.updated';
+  readonly session_id: string;
+  readonly thread_id?: string;
+}
+
 export interface SessionAccessChangedEvent {
   readonly type: 'event.session.access_changed';
   readonly session_id: string;
@@ -94,7 +107,9 @@ export type PushEvent =
   | InvalidatedGlobalEvent
   | CapabilityChangedEvent
   | HostChangedEvent
-  | UiPreferencesGlobalEvent;
+  | UiPreferencesGlobalEvent
+  | ProjectUpdatedGlobalEvent
+  | SessionThreadsUpdatedGlobalEvent;
 
 export type Event = PushEvent & {
   readonly agentId?: string;

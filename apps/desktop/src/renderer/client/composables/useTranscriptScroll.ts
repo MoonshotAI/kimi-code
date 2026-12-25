@@ -1,8 +1,9 @@
 import { nextTick, onMounted, onUnmounted, provide, ref, shallowRef, watch, type Ref } from 'vue';
-import { PinScrollKey, TranscriptScrollKey, type TranscriptListHandle, type TranscriptScrollHost } from '../../core/contracts';
+import { PinScrollKey, RevealScrollKey, TranscriptScrollKey, type TranscriptListHandle, type TranscriptScrollHost } from '../../core/contracts';
 import {
   createDomScrollAdapter,
   createScrollController,
+  isUserScroll,
   LayoutModel,
   type AnchorPath,
   type AuxKind,
@@ -91,6 +92,7 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
   let syncQueued = false;
   let scrollingTimer: ReturnType<typeof setTimeout> | null = null;
   let publishFrame = 0;
+  let userScrolls = 0;
   const published = { following: true, showJump: false, activeRowKey: null as string | null, dockHeight: 0, scrollbarWidth: 0 };
 
   function publish(): void {
@@ -162,7 +164,7 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
       return;
     }
     adapter = createDomScrollAdapter({ scroller: el, model, list: () => list?.root ?? null, applyLayout });
-    const next = createScrollController(adapter, { followThreshold: TRANSCRIPT_FOLLOW_THRESHOLD_PX, ...options.controller, onChange });
+    const next = createScrollController(adapter, { followThreshold: TRANSCRIPT_FOLLOW_THRESHOLD_PX, dockOverlap: () => published.dockHeight, ...options.controller, onChange });
     controller.value = next;
     for (const [key, row] of rows) next.observeRow(key, row);
     for (const entry of aux.values()) next.observeAux(entry.kind, entry.el, entry.id);
@@ -222,7 +224,16 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
   provide(TranscriptScrollKey, host);
   provide(PinScrollKey, (el: HTMLElement, ms?: number) => controller.value?.hold(el, ms));
 
+  provide(RevealScrollKey, {
+    reveal(el) {
+      const path = adapter?.pathOf(el);
+      if (path) void controller.value?.navigate(path, { keepVisible: true });
+    },
+    userScrolls: () => userScrolls,
+  });
+
   function onInput(event: Event): void {
+    if (scroller.value && isUserScroll(event, scroller.value)) userScrolls++;
     controller.value?.onInput(event);
   }
 

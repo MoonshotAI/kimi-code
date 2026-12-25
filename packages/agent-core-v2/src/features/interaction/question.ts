@@ -1,6 +1,7 @@
 export interface QuestionOption {
   readonly label: string;
   readonly description?: string;
+  readonly recommended?: boolean;
 }
 
 export interface QuestionItem {

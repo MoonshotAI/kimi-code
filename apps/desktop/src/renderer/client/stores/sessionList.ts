@@ -502,7 +502,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
           (s) =>
             !archivedTombstoneIds.has(s.id) &&
             !deletedTombstoneIds.has(s.id) &&
-            (s.lastPrompt ?? '').length > 0,
+            ((s.lastPrompt ?? '').length > 0 || Boolean(s.projectId)),
         )
         .map((s) => withFallbackSessionTitle(s.cwd === '' ? { ...s, cwd: workspace.root } : s));
       for (const session of items) {
@@ -762,7 +762,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     options.signal.throwIfAborted();
     const seen = new Set<string>();
     const fresh = page.items
-      .filter((s) => (s.lastPrompt ?? '').length > 0)
+      .filter((s) => (s.lastPrompt ?? '').length > 0 || Boolean(s.projectId))
       .filter((s) => !restoredRecentlyIds.has(s.id))
       .filter((s) => !deletedTombstoneIds.has(s.id))
       .filter((s) => {
@@ -834,7 +834,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
               !existing.has(s.id) &&
               !restoredRecentlyIds.has(s.id) &&
               !deletedTombstoneIds.has(s.id) &&
-              (s.lastPrompt ?? '').length > 0,
+              ((s.lastPrompt ?? '').length > 0 || Boolean(s.projectId)),
           )
           .map(withFallbackSessionTitle);
         if (fresh.length > 0) doneSessions.value = [...doneSessions.value, ...fresh];

@@ -1,0 +1,101 @@
+import { z } from 'zod';
+
+import { createDecorator } from '#/_base/di/instantiation';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import type { AgentToolContext, AgentToolFields, NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import { failedToolReturn, textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import { toInputJsonSchema } from '#/tool/input-schema';
+
+import { ISessionMessagingService } from '../sessionMessaging';
+
+export const SendMessageInputSchema = z.object({
+  to: z
+    .union([z.string().min(1), z.array(z.string().min(1)).min(1)])
+    .describe('Recipient: a thread_id, or an array of thread_ids to send the same message to several threads (Coordinator only); "coordinator" when called by a Thread.'),
+  summary: z
+    .string()
+    .min(1)
+    .max(120)
+    .describe('Concise 5–10 word headline summarizing the message (displayed in UI cards).'),
+  content: z.string().min(1).describe('Full Markdown message body.'),
+  delivery: z
+    .enum(['turn', 'steer'])
+    .optional()
+    .describe('Delivery timing when target is busy: "turn" queues cleanly at turn boundary (default, cache-friendly); "steer" injects between steps for urgent redirection.'),
+});
+
+export type SendMessageInput = z.infer<typeof SendMessageInputSchema>;
+
+export interface ISendMessageTool extends NativeAgentTool<SendMessageInput> {
+  readonly _serviceBrand: undefined;
+}
+
+export const ISendMessageTool = createDecorator<ISendMessageTool>('projectSendMessageTool');
+
+const DESCRIPTION =
+  'Send a synthesized Markdown message between the Project Coordinator and a Project Thread. For Coordinator: if you want to pass the user message as-is to an existing Thread and finish your turn immediately, prefer ForwardMessage instead. After messaging a Thread, do NOT poll ThreadList—the Thread runs asynchronously and will message you back when done.';
+
+export class SendMessageTool implements ISendMessageTool {
+  declare readonly _serviceBrand: undefined;
+  readonly name = 'SendMessage' as const;
+  readonly description = DESCRIPTION;
+  readonly parameters: Record<string, unknown> = toInputJsonSchema(SendMessageInputSchema);
+
+  constructor(
+    @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
+    @ISessionMessagingService private readonly messaging: ISessionMessagingService,
+  ) {}
+
+  prepare({ args }: ToolPrepareContext<SendMessageInput>): ToolPreparation<AgentToolPrepared> {
+    return {
+      type: 'execute',
+      prepared: {
+        description: `Sending message to ${typeof args.to === 'string' ? args.to : `${String(args.to.length)} threads`}: ${args.summary}`,
+        concurrencySafe: false,
+        approvalRule: this.name,
+      },
+    };
+  }
+
+  async execute(
+    ctx: ToolExecuteContext<SendMessageInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
+    const { args, context } = ctx;
+    try {
+      const sent = await this.messaging.sendMessage({
+        fromAgentId: this.scopeContext.agentId,
+        to: args.to,
+        summary: args.summary,
+        content: args.content,
+        delivery: args.delivery,
+        turnId: context.turnId,
+      });
+      return textToolReturn(
+        JSON.stringify({
+          ok: true,
+          message_id: sent.message.id,
+          to: sent.message.recipients ?? sent.targetAgentId,
+          target_label: sent.deliveries.map((item) => item.targetLabel).join(', '),
+          summary: sent.message.summary,
+          delivery: sent.message.delivery,
+          accepted_as: sent.acceptedAs,
+          ...(sent.deliveries.length > 1
+            ? {
+                deliveries: sent.deliveries.map((item) => ({
+                  thread_id: item.targetAgentId,
+                  accepted_as: item.acceptedAs,
+                })),
+              }
+            : {}),
+          note:
+            sent.targetAgentId !== 'main'
+              ? 'Thread will process this asynchronously and report back automatically. Do not poll ThreadList.'
+              : undefined,
+        }),
+      );
+    } catch (error) {
+      return failedToolReturn(error instanceof Error ? error.message : String(error));
+    }
+  }
+}

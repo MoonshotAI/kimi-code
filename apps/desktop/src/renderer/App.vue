@@ -1,11 +1,8 @@
 <script setup lang="ts">
-import { browserCommandTakesControl, browserControlTurn, createBrowserCommandGate, prepareBrowserExecution } from './lib/browserExecutionReadiness';
-import { createBrowserUiCommandQueue, createBrowserUiRequestTracker } from './lib/browserUiCommandQueue';
 import { observeBrowserPermissions } from './lib/browserPermissions';
 import { browserApprovalBrowserIds, observeBrowserPageDialogs } from './lib/browserPageDialogs';
-import { watchBrowserControlPresentation } from './lib/browserControlPresentation';
 import { showBrowserTab, openBrowserLinkTab } from './lib/browserTabVisibility';
-import { browserControlOutOfView, createBrowserLiveView } from './lib/browserLiveView';
+import { useBrowserAutomation } from './components/browser/useBrowserAutomation';
 import { browserFaviconSignature, createBrowserFaviconSource } from './lib/browserFavicons';
 import { setBrowserSeeThroughCovered } from './lib/browserSeeThrough';
 import { composerSnapshotFromMetadata } from './client/lib';
@@ -27,7 +24,7 @@ import PluginDebugBanner from './components/plugins/PluginDebugBanner.vue';
 import PluginPageView from './components/plugins/PluginPageView.vue';
 import PluginSandboxStage from './components/plugins/PluginSandboxStage.vue';
 import { focusAfterTabClose, focusClosedPanelToggle } from './components/panel/tabCloseFocus';
-import { ExtensionsView, SessionAdminView, useSessionAdminBatch, PluginDeepLinkInstallDialog, PluginRuntimePermissionHost } from './features';
+import { EditProjectRoleKey, ExtensionsView, SessionAdminView, ThreadApprovalCardKey, TowerProjectsView, useSessionAdminBatch, PluginDeepLinkInstallDialog, PluginRuntimePermissionHost } from './features';
 import { SelectionActionBubble } from './features';
 import { MediaLightbox } from './features';
 import { FileContextMenuHost } from './features';
@@ -80,7 +77,12 @@ import type { OpenMediaRequest, ToolMedia, TurnAttachment, WorkspaceView } from 
 import { usePageTitle } from './client/composables';
 import { useSidebarLayout } from './client/composables';
 import { useFilePreview } from './client/composables';
-import { usePanelTabs } from './client/composables';
+import { usePanelTabs, useViewportWidth } from './client/composables';
+import ApprovalCard from './components/chat/ApprovalCard.vue';
+import ProjectDialogs from './components/projects/ProjectDialogs.vue';
+import ProjectExpandedThread from './components/projects/ProjectExpandedThread.vue';
+import { ProjectShellKey, useProjectShell, type ProjectSettingsTab } from './components/projects/useProjectShell';
+import { useProjectFilePreview } from './components/projects/useProjectFilePreview';
 import { panelApiKey, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type PluginTabPayload, type TermTabPayload, type TurnDiffTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from './client/panel';
 import { isRightPanelAction, panelLauncherItems } from './lib/panelLauncher';
 import { useIsMobile } from './client/composables';
@@ -117,7 +119,6 @@ import { useQuitConfirm } from './composables/useQuitConfirm';
 import {
   canUseNativeBrowser,
   getLocalFileBrowserBridge,
-  getNativeBrowserAutomationBridge,
   getNativeBrowserBridge,
 } from './lib/nativeBrowser';
 import { createLocalHtmlOpener, createLocalPagesCapability, localHtmlLinkHandler, openFileOrLocalHtml, reportLocalHtmlOpenFailure } from './lib/localHtmlFiles';
@@ -140,8 +141,6 @@ import { resolveUpgradeRegion, setUpgradeRegionProbe } from './core/lib';
 import { setSessionIntent } from './lib/session-intent';
 import type { SessionCreatedSource } from '../shared/track-events';
 import { isAppActionId, type AppActionId } from '../shared/action-ids';
-import { createBrowserId } from '../shared/browser';
-import type { BrowserUiCommandRequest, BrowserUiState } from '../shared/browser-automation';
 import type { BrowserSettingsSection } from '../shared/browser-data';
 
 const pluginDebugId = parsePluginDebugQuery(window.location.search);
@@ -283,6 +282,7 @@ provide(RevealInFolderKey, (path: string) => {
 });
 provide(OpenWithDefaultAppKey, canOpenInNative() ? (path: string) => openInNativeApp('system', path) : undefined);
 provide(InsertPathMentionKey, (path: string, kind: 'file' | 'folder') => {
+  if (expandedThreadId.value !== undefined) projectShell.showChat();
   conversationPaneRef.value?.insertComposerPathMention(path, kind);
 });
 provide(
@@ -535,17 +535,6 @@ onMounted(() => {
       }
       runShortcutAction(actionId, 'menu');
     }) ?? null;
-  const browserAutomationBridge = getNativeBrowserAutomationBridge();
-  offBrowserAutomationUiRequest =
-    browserAutomationBridge?.onBrowserAutomationUiRequest((request) => {
-      if ('cancel' in request) {
-        browserUiRequests.cancel(request.requestId);
-        return;
-      }
-      browserUiRequests.accept(request.requestId);
-      const receivedAt = Date.now();
-      void enqueueBrowserUiCommand(request.sessionId ?? '', () => handleBrowserAutomationUiRequest(request, receivedAt));
-    }) ?? null;
   offScreenshotHotkey =
     (window as { kimiDesktop?: { onScreenshotHotkey?: (cb: () => void) => () => void } })
       .kimiDesktop?.onScreenshotHotkey?.(() => {
@@ -573,10 +562,6 @@ onUnmounted(() => {
     offMenuAction();
     offMenuAction = null;
   }
-  if (offBrowserAutomationUiRequest !== null) {
-    offBrowserAutomationUiRequest();
-    offBrowserAutomationUiRequest = null;
-  }
   if (offScreenshotHotkey !== null) {
     offScreenshotHotkey();
     offScreenshotHotkey = null;
@@ -603,7 +588,6 @@ onUnmounted(() => {
 
 let offMenuAction: (() => void) | null = null;
 let cancelPendingFeedbackMenu: (() => void) | null = null;
-let offBrowserAutomationUiRequest: (() => void) | null = null;
 let offScreenshotHotkey: (() => void) | null = null;
 let offScreenshotHotkeyResult: (() => void) | null = null;
 
@@ -699,6 +683,7 @@ const resolvedPluginTheme = computed<'light' | 'dark'>(() =>
         : 'light',
 );
 const { openExtensions } = useExtensionsNavigation();
+const { clearChatBehindProjects } = useProjectsNavigation();
 
 const { openInService, openWorkspaceInDefaultApp } = createWorkspaceOpenIn({
   isLocalWorkspace: () => isLocalWorkspace.value,
@@ -760,6 +745,7 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
         closePluginPage();
         break;
       }
+      if (!anyOverlayOpen.value && mainView.value === 'chat' && projectShell.closeActiveView()) break;
       if (!anyOverlayOpen.value && panel.panelVisible.value && panel.activeTabId.value) {
         if (panelTabsRef.value?.requestClose) void panelTabsRef.value.requestClose('close', panel.activeTabId.value);
         else panel.closeTab(panel.activeTabId.value);
@@ -908,6 +894,7 @@ function onShortcutKeydown(e: KeyboardEvent): void {
     }
   }
   if (id === 'toggleTerminal' && !terminalStore.available) return;
+  if (id === 'toggleSideChat' && activeProjectId.value) return;
   if (id === 'toggleDebugContext' && !useDebugContextOverlay().debugModeEnabled.value) return;
   if (id === 'captureScreenshot') {
     const bridge = (window as { kimiDesktop?: { captureScreenshot?: unknown } }).kimiDesktop;
@@ -1189,6 +1176,7 @@ onUnmounted(() => {
 });
 
 function toggleBtwPanel(): void {
+  if (activeProjectId.value) return;
   if (panel.activeTab.value?.type === 'btw' && panel.panelVisible.value) {
     const panelRoot = panelTabsRef.value?.rootEl ?? null;
     const focusInside = panelRoot !== null && panelRoot.contains(document.activeElement);
@@ -1304,6 +1292,62 @@ watch(deadBtwTabIds, reapPanelTabs);
 
 const canOpenTermTab = computed(() => terminalStore.available && !isMobile.value && panel.panelAllowed.value);
 const canOpenBrowserTab = computed(() => canUseNativeBrowser() && !isMobile.value && panel.panelAllowed.value);
+const activeSession = computed(() => sessionsStore().sessions.find((s) => s.id === activeSessionId.value));
+const { viewportWidth } = useViewportWidth();
+const projectShell = useProjectShell({
+  activeSession,
+  panel,
+  areaWidth: computed(() => Math.max(0, viewportWidth.value - sidebarOccupiedWidth.value)),
+  mobile: isMobile,
+  chat: () => ({
+    appendToComposer: (text) => {
+      conversationPaneRef.value?.fillComposerDraft(text, 'append');
+      conversationPaneRef.value?.focusComposer();
+    },
+    revealMessage: (messageId) => conversationPaneRef.value?.revealMessage(messageId),
+  }),
+  details: () => panelTabsRef.value?.projectDetails() ?? null,
+  selectSession: (sessionId) => handleSelectSession({ sessionId, source: 'sidebar' }),
+  leaveSession: () => { if (!clearChatBehindProjects()) handleCreateSession(); },
+  pickFolder: pickProjectFolder,
+  notifyWarning: (title) => client.notify({ severity: 'warning', title }),
+  modelName: (id) => modelDisplayName(id, client.models.value) ?? id,
+  notifyError: (title, error, retry) => {
+    const message = error instanceof Error ? error.message : undefined;
+    if (retry === undefined) client.notify({ severity: 'error', title, message });
+    else toast({ variant: 'danger', title, message, actions: [{ label: t('projectDetails.retry'), onClick: ({ dismiss }) => { dismiss(); retry(); } }] });
+  },
+  locale,
+  t: (key, params) => (params === undefined ? t(key) : t(key, params)),
+});
+provide(ProjectShellKey, projectShell);
+provide(EditProjectRoleKey, (roleId) => void projectShell.editRole(roleId));
+provide(ThreadApprovalCardKey, ApprovalCard);
+const { projectId: activeProjectId, expandedThreadId, covering: projectPanelCovers } = projectShell;
+const previewProjectFile = useProjectFilePreview({
+  shell: projectShell,
+  openFile: (request) => panel.openFilePreview(request),
+  openMedia: onOpenMedia,
+  notifyError: (error) => client.notify({ severity: 'warning', title: t('filePreview.openFailed'), message: error instanceof Error ? error.message : undefined }),
+});
+const projectPanel = computed(() => activeProjectId.value === undefined ? undefined : {
+  projectId: activeProjectId.value,
+  changes: projectShell.changes.value,
+  previewFile: previewProjectFile,
+  openBrowserTab: openBrowserPage,
+  requestRolePrompt: projectShell.requestRolePrompt,
+  openSettings: (section?: string) => projectShell.openSettings(activeProjectId.value!, section as ProjectSettingsTab | undefined),
+});
+
+function openBrowserPage(browserId: string): void {
+  const page = panel.panelTabs.value.find((tab) => tab.type === 'browser' && (tab.payload as BrowserTabPayload).browserId === browserId);
+  if (page !== undefined) panel.activateTab(page.id);
+}
+
+async function pickProjectFolder(): Promise<string | undefined> {
+  return (await pickMoreWorkspaceDirs())[0];
+}
+
 const sessionInfoAvailableTabs = computed(() => panelLauncherItems({
   diff: Boolean(activeSessionId.value),
   files: Boolean(activeWorkspaceId.value),
@@ -1416,11 +1460,12 @@ function closeDockWorkPanel(): void {
 }
 function toggleRightPanel(): void {
   track('session_menu_action', { action: 'togglePanel' });
-  if (panel.panelVisible.value) panel.hidePanel();
-  else panel.showPanel();
+  if (!panel.panelVisible.value) panel.showPanel();
+  else if (activeProjectId.value !== undefined) projectShell.closePanel();
+  else panel.hidePanel();
 }
 
-const rightPanelToggleLabel = computed(() => (panel.panelVisible.value ? t('panel.hide') : t('panel.openPanel')));
+const rightPanelToggleLabel = computed(() => projectPanelCovers.value ? t('projects.pane.back') : (panel.panelVisible.value ? t('panel.hide') : t('panel.openPanel')));
 const rightPanelTooltip = computed(() => shortcutTooltip(browserOutOfView.value ? `${t('browser.controlOutOfView')} · ${rightPanelToggleLabel.value}` : rightPanelToggleLabel.value, 'toggleRightPanel'));
 
 const sidebarToggleLabel = computed(() => (sidebarCollapsed.value ? t('sidebar.expandSidebar') : t('sidebar.collapseSidebar')));
@@ -1432,9 +1477,9 @@ provide(panelApiKey, {
     closeDockWorkPanel();
     panel.openFilePreview(req);
   },
-  openAgent: (id) => {
+  openAgent: (id, cwd) => {
     closeDockWorkPanel();
-    panel.openAgentPanel(id);
+    panel.openAgentPanel(id, cwd);
   },
   openTurnDiff: (payload) => {
     closeDockWorkPanel();
@@ -2093,6 +2138,9 @@ const openSessionFromMention = (sessionId: string): void => {
   void openSessionLink(sessionId, 'mention');
 };
 provide(OpenSessionLinkKey, () => (sessionMentions.value ? openSessionFromMention : undefined));
+provide(OpenThreadLinkKey, () => {
+  return activeProjectId.value === undefined ? undefined : projectShell.openThread;
+});
 provide(OpenPluginLinkKey, () => (rawUrl: string) => {
   dispatchPluginDeepLink(rawUrl);
 });
@@ -2224,6 +2272,7 @@ watch(
 );
 
 function handleQuoteAction(payload: SelectionActionPayload, quoteSource?: string): void {
+  if (expandedThreadId.value !== undefined) projectShell.showChat();
   const comment = payload.action === 'comment' ? payload.comment : undefined;
   if (conversationPaneRef.value?.insertComposerQuote(payload.quote, comment, quoteSource) !== true) {
     pendingQuoteInserts.value = [
@@ -2608,7 +2657,8 @@ function openPr(url: string): void {
         'custom-titlebar': hasCustomTitleBar,
         vibrancy: isMacosDesktop && vibrancy,
         fullscreen: isFullscreen,
-        'panel-expanded': panel.panelExpanded.value,
+        'panel-expanded': panel.panelExpanded.value || projectPanelCovers,
+        'project-session': activeProjectId !== undefined,
         'right-panel-open': panel.panelVisible.value,
         'layout-moving': layoutMotion.layoutMoving.value,
       }"
@@ -2631,6 +2681,12 @@ function openPr(url: string): void {
         :col-width="sideWidth"
         @select="handleSelectSession($event)"
         @create="runShortcutAction('newSession', 'button')"
+        @open-project="void projectShell.openProject($event)"
+        @new-project="projectShell.newProjectOpen.value = true"
+        @project-settings="projectShell.openSettings($event)"
+        @rename-project="(id, name) => void projectShell.renameProject(id, name)"
+        @archive-project="void projectShell.archiveProject($event)"
+        @delete-project="projectShell.deletingId.value = $event"
         @create-in-workspace="handleCreateSessionInWorkspace($event)"
         @add-workspace="requestWorkspaceDialog()"
         @edit-workspace="openWorkspaceEditor($event)"
@@ -2675,6 +2731,7 @@ function openPr(url: string): void {
       :workspace-name="visibleWorkspace?.name ?? ''"
       :user-avatar="managedUserInfo?.avatar ?? ''"
       :add-project-error="mobileAddWorkspaceError"
+      :allow-fork-and-side-chat="!Boolean(activeProjectId)"
       :add-workspaces="handleMobileAddWorkspaces"
       :browse-fs="(path, signal) => browseFs(path, signal)"
       :search-fs="(root, query, signal) => searchFs(root, query, signal)"
@@ -2703,7 +2760,8 @@ function openPr(url: string): void {
 
     <ConversationPane
       ref="conversationPaneRef"
-      v-show="mainView === 'chat' && activePluginPageKey === null && (!isMobile || mobileChatVisible)"
+      v-show="mainView === 'chat' && activePluginPageKey === null && expandedThreadId === undefined && (!isMobile || mobileChatVisible)"
+      :covered="expandedThreadId !== undefined"
       :mobile="isMobile"
       :right-panel-open="panel.panelVisible.value"
       :conversation-width="panel.conversationWidth.value"
@@ -2742,6 +2800,13 @@ function openPr(url: string): void {
       @restore-sessions="(ids) => void runSessionAdminBatch('restore', ids)"
     />
 
+    <ProjectExpandedThread
+      v-if="expandedThreadId !== undefined && mainView === 'chat' && activePluginPageKey === null"
+      @open-media="onOpenMedia"
+      @open-file="openFileTarget({ path: $event })"
+      @open-browser-tab="openBrowserPage"
+    />
+
     <PluginPageView
       v-show="activePluginPageKey !== null"
       ref="pluginPageViewRef"
@@ -2754,6 +2819,19 @@ function openPr(url: string): void {
       :active="mainView === 'extensions'"
       @marketplace-slot-change="extensionsMarketplaceSlotEl = $event"
       @marketplace-host-view-change="extensionsMarketplaceHostView = $event"
+    />
+
+    <TowerProjectsView
+      v-show="mainView === 'projects' && activePluginPageKey === null"
+      :active="mainView === 'projects'"
+      @open="void projectShell.openProject($event)"
+      @new="projectShell.newProjectOpen.value = true"
+      @settings="projectShell.openSettings($event)"
+      @rename="(id, name) => void projectShell.renameProject(id, name)"
+      @archive="void projectShell.archiveProject($event)"
+      @restore="void projectShell.restoreProject($event)"
+      @locate="void projectShell.locateProject($event)"
+      @delete="projectShell.deletingId.value = $event"
     />
 
     <PanelTabs
@@ -2778,7 +2856,7 @@ function openPr(url: string): void {
     />
 
     <IconButton
-      v-if="!isMobile && activePluginPageKey === null && panel.panelAllowed.value"
+      v-if="!isMobile && activePluginPageKey === null && panel.panelAllowed.value && (activeProjectId === undefined || panel.panelVisible.value)"
       class="right-panel-toggle"
       size="sm"
       :label="rightPanelToggleLabel"
@@ -2787,7 +2865,7 @@ function openPr(url: string): void {
       :aria-expanded="panel.panelVisible.value"
       @click="toggleRightPanel"
     >
-      <Icon :name="panel.panelVisible.value ? 'panel-collapse-right' : 'panel-expand-right'" size="sm" />
+      <Icon :name="projectPanelCovers ? 'close' : panel.panelVisible.value ? 'panel-collapse-right' : 'panel-expand-right'" size="sm" />
       <span v-if="browserOutOfView" class="right-panel-live" aria-hidden="true"><StatusDot status="running" /></span>
     </IconButton>
 
@@ -2925,6 +3003,7 @@ function openPr(url: string): void {
       @set-notify-sound="setNotifySound($event)"
       @update-config="handleUpdateConfig($event)"
       @open-browser-url="openBrowserUrlFromSettings"
+      @manage-project="showSettings = false; settingsInitialTab = undefined; projectShell.openSettings($event, 'worktrees')"
       @create-project="showSettings = false; settingsInitialTab = undefined; requestWorkspaceDialog($event)"
       @open-extensions="showSettings = false; settingsInitialTab = undefined; settingsBrowserSection = 'settings'; openExtensions()"
       @login="() => { showSettings = false; openLogin(); }"
@@ -2932,6 +3011,12 @@ function openPr(url: string): void {
       @close="showSettings = false; settingsInitialTab = undefined; settingsBrowserSection = 'settings'"
     />
     </ErrorBoundary>
+
+    <ProjectDialogs
+      :default-folder="visibleWorkspace?.root"
+      :pick-folder="pickProjectFolder"
+      @open-app-settings="settingsInitialTab = undefined; showSettings = true"
+    />
 
     <WorkspaceEditDialog
       v-if="workspaceDialog"
@@ -3163,7 +3248,6 @@ function openPr(url: string): void {
 .app > .side { grid-column: 1; grid-row: 1 / -1; }
 .side-handle { grid-column: 2; grid-row: 1 / -1; }
 .app:not(.mobile) > .con { grid-column: 3; grid-row: 1; }
-
 .right-panel-live {
   position: absolute;
   top: var(--space-1);
@@ -3192,6 +3276,9 @@ function openPr(url: string): void {
 .app:not(.mobile):not(.right-panel-open) :deep(.chat-header),
 .app:not(.mobile):not(.right-panel-open) :deep(.session-admin .sa-head) {
   padding-right: calc(var(--panel-head-inset) + var(--icon-button-sm) + var(--space-2));
+}
+.app.project-session:not(.mobile):not(.right-panel-open) :deep(.chat-header) {
+  padding-right: var(--space-3);
 }
 .app:not(.mobile) :deep(.panel-tab-bar) {
   padding-right: calc(var(--panel-head-inset) + var(--icon-button-sm) + var(--space-05));
@@ -3306,6 +3393,24 @@ function openPr(url: string): void {
 }
 .app.fullscreen.sidebar-collapsed.macos-desktop .session-admin .sa-head,
 .app.fullscreen.sidebar-collapsed.macos-desktop .plugin-page-view .ppv-head {
+  padding-left: var(--header-collapsed-clearance);
+}
+.app.macos-desktop .project-thread-head {
+  -webkit-app-region: drag;
+}
+.app.macos-desktop .project-thread-head :is(button, input, .menu) {
+  -webkit-app-region: no-drag;
+}
+.app.sidebar-collapsed .project-left .project-thread-head {
+  padding-left: var(--header-collapsed-clearance);
+}
+.app.sidebar-collapsed.custom-titlebar .project-left .project-thread-head {
+  padding-left: var(--space-4);
+}
+.app.sidebar-collapsed.macos-desktop .project-left .project-thread-head {
+  padding-left: var(--header-collapsed-clearance-macos);
+}
+.app.fullscreen.sidebar-collapsed.macos-desktop .project-left .project-thread-head {
   padding-left: var(--header-collapsed-clearance);
 }
 .app.panel-expanded.sidebar-collapsed .panel-tab-bar {

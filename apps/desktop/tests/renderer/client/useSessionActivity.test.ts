@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { nextTick } from 'vue';
 
-import type { AppApprovalRequest, AppMessage, AppQuestionRequest } from '../../../src/renderer/core/api';
+import type { AppApprovalRequest, AppMessage, AppQuestionRequest, AppSession } from '../../../src/renderer/core/api';
 import type { ConversationTurn } from '../../../src/renderer/core/conversation';
 import { setConversationHooks, useConversations } from '../../../src/renderer/client/composables/useConversations';
 import { useSessionActivity } from '../../../src/renderer/client/composables/useSessionActivity';
@@ -73,6 +73,20 @@ describe('useSessionActivity', () => {
 
     approvalsStore().setSessionApprovals(SID, [{ approvalId: 'a1' } as AppApprovalRequest]);
     expect(activity.value).toBe('awaiting-approval');
+  });
+
+  it("leaves the project chat idle while only its threads wait on the user", () => {
+    sessionsStore().setSessions([{ id: SID, projectId: 'p1' } as AppSession]);
+    onTestFinished(() => { sessionsStore().setSessions([]); });
+    sessionsStore().setActiveSessionId(SID);
+    const { activity } = useSessionActivity();
+
+    approvalsStore().setSessionQuestions(SID, [{ questionId: 'q1', agentId: 't1' } as AppQuestionRequest]);
+    approvalsStore().setSessionApprovals(SID, [{ approvalId: 'a1', agentId: 'helper-of-t1' } as AppApprovalRequest]);
+    expect(activity.value).toBe('idle');
+
+    approvalsStore().setSessionQuestions(SID, [{ questionId: 'q2', agentId: 'main' } as AppQuestionRequest]);
+    expect(activity.value).toBe('awaiting-question');
   });
 
   it('counts an unechoed prompt and a starting continue turn as work', () => {

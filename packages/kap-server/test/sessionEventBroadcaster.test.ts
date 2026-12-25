@@ -33,6 +33,7 @@ import {
   ISessionActivityView,
   ISessionContext,
   ISessionMetadata,
+  ISessionThreadsService,
   ISessionLifecycleService,
   ISessionIndex,
   ISessionManager,
@@ -268,6 +269,7 @@ interface FakeLiveSessionMeta {
 }
 
 class FakeLifecycle {
+  readonly threadIds = new Map<string, string>();
   readonly handles: FakeAgentHandle[] = [];
   readonly workView: FakeSessionActivityView;
   visibility?: readonly ClientKind[];
@@ -520,6 +522,7 @@ function makeCore(
       get: (t: unknown) => {
         if (t === IAgentLifecycleService) return lifecycle;
         if (t === ISessionActivityView) return lifecycle.workView;
+        if (t === ISessionThreadsService) return { threadIdOf: (agentId: string) => lifecycle.threadIds.get(agentId) };
         if (t === ISessionMetadata) {
           return {
             read: async () => ({ agents: metaAgents, ...lifecycle.meta?.fields }),
@@ -1981,6 +1984,7 @@ describe('SessionEventBroadcaster', () => {
     const lc = new FakeLifecycle();
     lc.addAgent('main');
     lc.addAgent('agent-0');
+    lc.threadIds.set('agent-0', 'thread-1');
     sessions.set('s1', lc);
     const { target, interactionMessages } = collectingTarget();
     await bc.subscribe('s1', target, ['main']);
@@ -1994,8 +1998,8 @@ describe('SessionEventBroadcaster', () => {
     interactions.respond('a-sub', { decision: 'rejected' });
 
     expect(interactionMessages).toMatchObject([
-      { agent_id: 'agent-0', interaction_id: 'a-sub', status: 'pending' },
-      { agent_id: 'agent-0', interaction_id: 'a-sub', status: 'ended', outcome: 'rejected' },
+      { agent_id: 'agent-0', thread_id: 'thread-1', interaction_id: 'a-sub', status: 'pending' },
+      { agent_id: 'agent-0', thread_id: 'thread-1', interaction_id: 'a-sub', status: 'ended', outcome: 'rejected' },
     ]);
   });
 

@@ -177,6 +177,7 @@ export function buildSessionSummary(fields: {
   lastTurnReason?: 'completed' | 'cancelled' | 'failed';
   clientKind?: ClientKind;
   visibility?: readonly VisibilityClientKind[];
+  kimiProjectId?: string;
 }): SessionSummary {
   return {
     id: fields.id,
@@ -195,6 +196,7 @@ export function buildSessionSummary(fields: {
     lastTurnReason: fields.lastTurnReason,
     clientKind: fields.clientKind,
     visibility: fields.visibility,
+    ...(fields.kimiProjectId === undefined ? {} : { kimiProjectId: fields.kimiProjectId }),
   };
 }
 
@@ -226,6 +228,7 @@ export function summaryEquals(a: SessionSummary, b: SessionSummary): boolean {
     a.archivedAt === b.archivedAt &&
     a.lastTurnReason === b.lastTurnReason &&
     a.clientKind === b.clientKind &&
+    a.kimiProjectId === b.kimiProjectId &&
     visibilityEquals(a.visibility, b.visibility) &&
     JSON.stringify(a.custom) === JSON.stringify(b.custom)
   );
@@ -301,6 +304,7 @@ export async function readSessionSummary(
     lastTurnReason: parseTurnOutcome(meta['lastTurnReason']),
     clientKind: parseClientKind(meta['clientKind']),
     visibility: parseVisibility(meta['visibility']),
+    kimiProjectId: typeof meta['kimiProjectId'] === 'string' && meta['kimiProjectId'].length > 0 ? meta['kimiProjectId'] : undefined,
   });
 }
 

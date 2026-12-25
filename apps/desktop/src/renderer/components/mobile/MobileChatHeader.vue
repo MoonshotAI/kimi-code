@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, inject, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { PermissionMode } from '../../types';
 import { BottomSheet } from '../../features';
 import { Button, Icon, IconButton, Input, isImeKeyEvent } from '../../ui';
+import { ProjectShellKey } from '../projects/useProjectShell';
 
 const props = withDefaults(
   defineProps<{
@@ -13,6 +14,7 @@ const props = withDefaults(
     showBack?: boolean;
     canManageSession?: boolean;
     pinned?: boolean;
+    allowForkAndSideChat?: boolean;
   }>(),
   {
     subtitle: '',
@@ -20,6 +22,7 @@ const props = withDefaults(
     showBack: true,
     canManageSession: false,
     pinned: false,
+    allowForkAndSideChat: true,
   },
 );
 
@@ -35,6 +38,8 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const projectShell = inject(ProjectShellKey, null);
+const inProject = computed(() => projectShell?.projectId.value !== undefined);
 
 const PERM_OPTIONS: { mode: PermissionMode; icon: string; labelKey: string; descKey: string }[] = [
   { mode: 'manual', icon: 'hand', labelKey: 'status.permissionManual', descKey: 'status.permissionManualDesc' },
@@ -96,6 +101,16 @@ function onRenameEnter(event: KeyboardEvent): void {
 
     <div class="mch-right">
       <IconButton
+        v-if="inProject"
+        class="mch-threads-btn"
+        size="md"
+        :label="t('projects.pane.threads')"
+        data-testid="mobile-project-threads"
+        @click="projectShell?.showThreads()"
+      >
+        <Icon name="list" size="lg" />
+      </IconButton>
+      <IconButton
         class="mch-perm-btn"
         :class="`perm-${permission}`"
         size="md"
@@ -156,11 +171,11 @@ function onRenameEnter(event: KeyboardEvent): void {
             <Icon name="pencil" size="sm" />
             <span>{{ t('sidebar.rename') }}</span>
           </button>
-          <button type="button" class="m-sheet-row" @click="menuOpen = false; emit('fork')">
+          <button v-if="allowForkAndSideChat" type="button" class="m-sheet-row" @click="menuOpen = false; emit('fork')">
             <Icon name="git-fork" size="sm" />
             <span>{{ t('header.forkSession') }}</span>
           </button>
-          <button type="button" class="m-sheet-row" @click="menuOpen = false; emit('openSideChat')">
+          <button v-if="allowForkAndSideChat" type="button" class="m-sheet-row" @click="menuOpen = false; emit('openSideChat')">
             <Icon name="side-chat" size="sm" />
             <span>{{ t('sideChat.title') }}</span>
           </button>
@@ -212,10 +227,12 @@ function onRenameEnter(event: KeyboardEvent): void {
   height: 28px;
   stroke-width: 2.2;
 }
+.mch-threads-btn,
 .mch-more-btn {
   width: 40px;
   height: 44px;
 }
+.mch-threads-btn svg,
 .mch-more-btn svg {
   width: 28px;
   height: 28px;

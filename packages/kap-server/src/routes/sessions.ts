@@ -4,6 +4,7 @@ import {
   ISessionAdditionalDirs,
   IAgentLoopService,
   IAgentFullCompactionService,
+  ISessionThreadsService,
   IAgentLifecycleService,
   IAgentPluginService,
   IAuthSummaryService,
@@ -24,6 +25,7 @@ import {
   patchSessionMetadata,
   IHostFileSystem,
   IProjectService,
+  IProjectStoreService,
   IWireService,
   drainSessionMetadataWrites,
   followSessionLifecycles,
@@ -232,7 +234,7 @@ export function registerSessionsRoutes(
         return;
       }
       const rootPath = requestedRoots[0]?.path ?? 'workspace_root';
-      const workspaceId = body.workspace_id;
+      let workspaceId = body.workspace_id;
 
       const registry = core.accessor.get(IProjectService);
       let workDir: string;
@@ -278,6 +280,35 @@ export function registerSessionsRoutes(
         workDir = requestedRoot?.value ?? workspace.root;
       } else if (requestedRoot !== undefined) {
         workDir = requestedRoot.value;
+      } else if (body.project_id !== undefined) {
+        const projectStore = core.accessor.get(IProjectStoreService);
+        const project = await projectStore.get(body.project_id);
+        if (project === undefined) {
+          reply.send(
+            errEnvelope(
+              ErrorCode.PROJECT_NOT_FOUND,
+              `project ${body.project_id} does not exist`,
+              req.id,
+            ),
+          );
+          return;
+        }
+        const linkedWorkspace =
+          project.workspaceId !== undefined ? await registry.get(project.workspaceId) : undefined;
+        if (linkedWorkspace !== undefined) {
+          workspaceId = linkedWorkspace.id;
+          workDir = linkedWorkspace.root;
+        } else if (project.workspacePath !== undefined && project.workspacePath.trim().length > 0) {
+          workDir = project.workspacePath.trim();
+        } else {
+          reply.send(
+            buildValidationEnvelope(
+              [{ path: rootPath, message: 'project has no linked local workspace directory' }],
+              req.id,
+            ),
+          );
+          return;
+        }
       } else {
         reply.send(
           buildValidationEnvelope(
@@ -319,6 +350,7 @@ export function registerSessionsRoutes(
           workDir,
           environmentId: LOCAL_ENVIRONMENT_ID,
           mainAgentBinding,
+          kimiProjectId: body.project_id,
           clientKind,
           prepare: async (session) => {
             if (Object.keys(custom).length > 0) {
@@ -693,7 +725,7 @@ async function readWaitSnapshot(
   live: ISessionScopeHandle | undefined;
 }> {
   const live = getLiveSessionById(core.accessor, id);
-  const pendingInteractions = listPendingInteractions(id);
+  const pendingInteractions = listPendingInteractions(id, live);
   let baseSession: Session;
   if (live !== undefined) {
     baseSession = await toLiveWireSession(core, live);
@@ -892,17 +924,35 @@ async function compactSessionAction(
   ctx: SessionActionCtx<z.infer<typeof compactSessionRequestSchema>>,
 ): Promise<void> {
   const { core, req, reply, id, body } = ctx;
+  const agentId = body.agent_id ?? MAIN_AGENT_ID;
+  const input = {
+    ...(body.prompt_id === undefined ? {} : { promptId: body.prompt_id }),
+    instruction: normalizeOptional(body.instruction),
+  };
   const ack = await reloadOnStale(core.accessor, id, async () => {
+    if (agentId !== MAIN_AGENT_ID) return compactThread(core, id, agentId, input);
     const agent = await resolveMainAgent(core, id);
-    return agent.accessor
-      .get(IAgentFullCompactionService)
-      .submitManual({
-        ...(body.prompt_id === undefined ? {} : { promptId: body.prompt_id }),
-        instruction: normalizeOptional(body.instruction),
-      });
+    return agent.accessor.get(IAgentFullCompactionService).submitManual(input);
   });
-  requestLog(req)?.info({ session_id: id, action: 'compact', accepted_as: ack.acceptedAs }, 'session action completed');
+  requestLog(req)?.info({ session_id: id, agent_id: agentId, action: 'compact', accepted_as: ack.acceptedAs }, 'session action completed');
   reply.send(okEnvelope({ accepted_as: ack.acceptedAs, prompt_id: ack.promptId }, req.id));
+}
+
+async function compactThread(
+  core: Scope,
+  sessionId: string,
+  threadId: string,
+  input: { readonly promptId?: string; readonly instruction?: string },
+) {
+  const session = await resumeSessionById(core.accessor, sessionId);
+  if (session === undefined) {
+    throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
+  }
+  const threads = session.accessor.get(ISessionThreadsService);
+  if ((await threads.get(threadId)) === undefined) {
+    throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `agent ${threadId} does not exist`);
+  }
+  return threads.compact(threadId, { ...input, by: 'user' });
 }
 
 async function undoSessionAction(
@@ -1354,6 +1404,7 @@ export function toWireSession(
     metadata: buildWireMetadata(fields.custom),
     git,
     worktree: sessionWorktreeWire(fields.custom),
+    ...(fields.kimiProjectId === undefined ? {} : { project_id: fields.kimiProjectId }),
     client_kind: fields.clientKind,
     visibility: fields.visibility === undefined ? undefined : [...fields.visibility],
   };

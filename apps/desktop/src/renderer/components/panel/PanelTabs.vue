@@ -27,6 +27,7 @@ import PanelTermTab from '../terminal/PanelTermTab.vue';
 import PanelBrowserTab from '../browser/PanelBrowserTab.vue';
 import type {
   BrowserTabPayload,
+  DiffTabPayload,
   PanelLauncherType,
   PluginTabPayload,
   TermTabPayload,
@@ -36,7 +37,8 @@ import { isDebugModeEnabled, setTraceEnabled } from '../../client/lib/trace';
 import { createSideChatCloseGuard, panelCloseTargets, type PanelCloseAction } from '../../client/panel';
 import type { SelectionActionPayload } from '../../client/lib';
 import { panelComponents } from './panelComponents';
-import { panelTabProps, type PanelAdapterCtx } from './panelAdapters';
+import { panelTabProps, type PanelAdapterCtx, type ProjectPanelContext } from './panelAdapters';
+import type { ProjectDetailsHandle } from '../projects/useProjectShell';
 import type { OpenMediaRequest } from '../../types';
 import { getNativeBrowserBridge } from '../../lib/nativeBrowser';
 import { registerBrowserOverlayDialog } from '../../lib/browserOverlayDialog';
@@ -57,6 +59,9 @@ const props = defineProps<{
   canOpenBrowser: boolean;
   browserOccluded: boolean;
   browserFloatingOccluded?: boolean;
+  activeProjectId?: string;
+  project?: ProjectPanelContext;
+  covering?: boolean;
   onQuoteAction: (payload: SelectionActionPayload, source?: string) => void;
 }>();
 const emit = defineEmits<{
@@ -97,6 +102,7 @@ const {
   dismissPluginCrashError,
 } = useUiPlugins();
 const presentedTabs = computed(() => props.panel.panelTabs.value.filter(tab => {
+  if (tab.type === 'btw' && props.activeProjectId) return false;
   return desktopBridge || (tab.type !== 'browser' && tab.type !== 'term');
 }).map(tab => {
   if (tab.type === 'plugin') {
@@ -224,6 +230,7 @@ const adapterCtx: PanelAdapterCtx = {
   onOpenMedia: props.onOpenMedia,
   onQuoteAction: (payload, source) => props.onQuoteAction(payload, source),
   openFile: (target) => (props.openFile ?? props.panel.openFilePreview)(target),
+  project: () => props.project,
 };
 
 const activeBinding = computed(() => {
@@ -246,6 +253,8 @@ const activeBinding = computed(() => {
     key = `${tab.id}:${(tab.payload as TurnDiffTabPayload).turnId}:${(tab.payload as TurnDiffTabPayload).change.path}`;
   } else if (tab.type === 'diff') {
     key = `${tab.id}:${activeSessionId.value ?? ''}:${bindings['root'] ?? ''}`;
+  } else if (tab.type === 'project-threads' || tab.type === 'project-details') {
+    key = `${tab.id}:${activeSessionId.value ?? ''}`;
   }
   const cache = tab.type === 'agent' || tab.type === 'turn-diff' ? tab.type : null;
   return { tabId: tab.id, key, component, props: bindings, cache };
@@ -276,6 +285,18 @@ watch(browserBindings, bindings => {
 function onBrowserStateChange(tabId: string, state: BrowserState): void {
   browserStates.value[tabId] = state;
 }
+watch(
+  () => {
+    const tab = props.panel.activeTab.value;
+    if (props.project === undefined || !contentVisible.value || tab?.type !== 'diff') return null;
+    const payload = tab.payload as DiffTabPayload | undefined;
+    const agentId = props.project.changes?.agentId;
+    return payload?.root !== undefined || payload?.agentId === agentId ? null : { agentId };
+  },
+  (target) => {
+    if (target !== null) props.panel.openDiffDetail(undefined, target);
+  },
+);
 let renameTabId: string | null = null;
 const renameDialog = registerBrowserOverlayDialog({
   id: 'browser.tab.rename',
@@ -419,7 +440,8 @@ async function onAddTab(type: PanelLauncherType): Promise<void> {
     return;
   }
   let landed: Promise<unknown> | void = undefined;
-  if (type === 'diff') props.panel.openDiffDetail();
+  if (type === 'diff' && props.project?.changes) props.panel.openDiffDetail(undefined, { agentId: props.project.changes.agentId });
+  else if (type === 'diff') props.panel.openDiffDetail();
   else if (type === 'files') props.panel.openFilesPanel();
   else if (type === 'inspector') props.panel.openTab('inspector');
   else if (type === 'term') landed = props.onOpenTerm();
@@ -471,9 +493,13 @@ function activatePanelTab(id: string): void {
   props.panel.activateTab(id);
 }
 
-const activePanelRef = ref<{
+const activePanelRef = ref<({
   focusInput?: () => void;
-} | null>(null);
+} & Partial<ProjectDetailsHandle>) | null>(null);
+function projectDetails(): ProjectDetailsHandle | null {
+  const pane = activePanelRef.value;
+  return pane?.editRole ? { editRole: pane.editRole } : null;
+}
 function focusSideChatInput(): void {
   activePanelRef.value?.focusInput?.();
 }
@@ -632,7 +658,7 @@ function onOpenPluginPanel(entry: UiPluginPanelEntry): void {
   });
 }
 
-defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl, pluginHostSlotEl, activePluginHostEntry });
+defineExpose({ projectDetails, focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl, pluginHostSlotEl, activePluginHostEntry });
 const pfcHostH = ref(0);
 const terminalArea = ref<HTMLElement | null>(null);
 useTerminalArea('panelTabs', terminalArea, () => !props.panel.panelVisible.value || props.layoutMoving, pfcHostH);
@@ -666,7 +692,7 @@ watch(() => props.layoutMoving === true, (moving, _wasMoving, onCleanup) => {
   follow();
   onCleanup(() => cancelAnimationFrame(frame));
 });
-watch([props.panel.panelVisible, props.panel.panelExpanded], () => void nextTick(syncActiveBrowserBounds));
+watch([props.panel.panelVisible, props.panel.panelExpanded, () => props.covering], () => void nextTick(syncActiveBrowserBounds));
 function setPreviewWidth(width: number): void {
   rootEl.value?.style.setProperty('--preview-w', `${width}px`);
   shellEl.value?.style.setProperty('--preview-w', `${width}px`);
@@ -689,14 +715,14 @@ watch(
   <aside
     ref="rootEl"
     class="global-preview"
-    :class="{ open: panel.panelVisible.value, mobile: isMobile, expanded: panel.panelExpanded.value, moving: layoutMoving && !panel.panelDragging.value }"
+    :class="{ open: panel.panelVisible.value, mobile: isMobile, expanded: panel.panelExpanded.value || covering, covering, moving: layoutMoving && !panel.panelDragging.value }"
     role="complementary"
     :aria-label="t('layout.detailPanelAria')"
     :aria-hidden="!panel.panelVisible.value"
     :inert="!panel.panelVisible.value"
   >
     <ResizeHandle
-      v-if="panel.panelVisible.value && !isMobile && !panel.panelExpanded.value"
+      v-if="panel.panelVisible.value && !isMobile && !panel.panelExpanded.value && !covering"
       class="panel-resize"
       :storage-key="panel.PREVIEW_WIDTH_KEY"
       :default-width="panel.previewDefaultWidth.value"
@@ -715,14 +741,14 @@ watch(
         :revealed-tab-id="panel.revealedTabId.value"
         :expanded="panel.panelExpanded.value"
         :visible="panel.panelVisible.value"
-        :can-expand="props.panel.panelCanExpand.value && (!isMobile || isWideMobile)"
+        :can-expand="!covering && props.panel.panelCanExpand.value && (!isMobile || isWideMobile)"
         :can-open-diff="Boolean(activeSessionId)"
         :can-open-files="Boolean(activeWorkspaceId)"
         :can-open-term="canOpenTerm"
         :can-open-browser="canOpenBrowser"
-        :can-fork-browser="Boolean(activeSessionId)"
+        :can-fork-browser="Boolean(activeSessionId) && !Boolean(activeProjectId)"
         :browser-states="browserStates"
-        :can-open-btw="Boolean(activeSessionId)"
+        :can-open-btw="Boolean(activeSessionId) && !Boolean(activeProjectId)"
         @activate="activatePanelTab"
         @move="panel.moveTab"
         @move-to-bottom="moveTerminalToBottom"
@@ -887,7 +913,7 @@ watch(
           :can-open-files="Boolean(activeWorkspaceId)"
           :can-open-term="canOpenTerm"
           :can-open-browser="canOpenBrowser"
-          :can-open-btw="Boolean(activeSessionId)"
+          :can-open-btw="Boolean(activeSessionId) && !Boolean(activeProjectId)"
           @open="onAddTab"
           @open-plugin="onOpenPluginPanel"
         />
@@ -927,6 +953,9 @@ watch(
 }
 .global-preview.expanded {
   width: auto;
+}
+.global-preview:is(.covering, .mobile) :deep(.thread-view-expand) {
+  display: none;
 }
 .global-preview.mobile {
   position: fixed;

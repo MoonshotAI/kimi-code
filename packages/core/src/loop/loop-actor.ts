@@ -1031,6 +1031,13 @@ class LoopActor implements Loop {
     });
   }
 
+  applyRequesterToTurn(): void {
+    if (!this.open()) return;
+    this.actor.act(() => {
+      this.turn?.machine.useRequester(this.requesterTemplate);
+    });
+  }
+
   setContext(
     messages: Message[],
     reason?: string,

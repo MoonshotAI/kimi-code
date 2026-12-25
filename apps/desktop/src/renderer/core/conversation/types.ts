@@ -1,3 +1,5 @@
+import type { AppProjectThreadStatus, AppThreadTurnEnd } from '../api/types';
+
 export type ConversationItemStatus = 'running' | 'ended';
 
 export type ConversationOutcome = 'completed' | 'interrupted' | 'failed';
@@ -87,6 +89,28 @@ export type ConversationOrigin =
     }
   | { readonly kind: 'hook'; readonly hook_event: string }
   | { readonly kind: 'goal' }
+  | {
+      readonly kind: 'project_message';
+      readonly message_id?: string;
+      readonly from_agent_id: string;
+      readonly from_label?: string;
+      readonly summary?: string;
+      readonly delivery?: 'turn' | 'steer';
+      readonly forwarded?: boolean;
+      readonly note?: string;
+      readonly report?: {
+        readonly status: AppProjectThreadStatus;
+        readonly outcome: AppThreadTurnEnd['outcome'];
+        readonly reason?: string;
+        readonly step_index?: number;
+        readonly step_count?: number;
+        readonly turn_number?: number;
+        readonly branch?: string;
+        readonly full_content?: string;
+        readonly pins?: readonly { readonly name: string; readonly path: string; readonly kind: 'file' | 'folder' }[];
+      };
+      readonly recipients?: readonly string[];
+    }
   | { readonly kind: 'retry' }
   | { readonly kind: 'system' };
 

@@ -1,4 +1,4 @@
-import { panelRegistry, type PanelTabType } from './panelRegistry';
+import { isFixedPanelTab, panelRegistry, type FixedPanelTabType, type PanelTabType } from './panelRegistry';
 
 export interface StoredPanelTab {
   type: PanelTabType;
@@ -9,6 +9,7 @@ export interface StoredPanelSnapshot {
   workspaceId?: string | null;
   tabs: StoredPanelTab[];
   activeIndex: number | null;
+  activeFixed?: FixedPanelTabType;
   visible: boolean;
   expanded: boolean;
 }
@@ -49,11 +50,12 @@ export function removeStoredBtwTab(storage: PanelStorage | undefined, sessionId:
   if (activeIndex === null && current.activeIndex !== null && kept.length > 0) {
     activeIndex = Math.min(current.activeIndex, kept.length - 1);
   }
-  const visible = kept.length > 0 && current.visible;
+  const visible = (kept.length > 0 || current.activeFixed !== undefined) && current.visible;
   writePanelSnapshot(storage, sessionId, {
     ...(current.workspaceId !== undefined ? { workspaceId: current.workspaceId } : {}),
     tabs: kept,
     activeIndex,
+    ...(current.activeFixed !== undefined ? { activeFixed: current.activeFixed } : {}),
     visible,
     expanded: visible && current.expanded,
   });
@@ -128,6 +130,8 @@ function payloadOf(type: PanelTabType, value: unknown): Record<string, unknown> 
     case 'diff': return {};
     case 'files': return {};
     case 'inspector': return {};
+    case 'project-threads':
+    case 'project-details': return null;
     case 'plugin':
       return string('pluginId') && string('panelId') && string('title')
         ? {
@@ -184,7 +188,10 @@ export function readPanelSnapshot(storage: PanelStorage | undefined, key: string
       if (index === data['activeIndex']) activeIndex = tabs.length;
       tabs.push({ type, payload });
     }
-    return { ...(typeof data['workspaceId'] === 'string' ? { workspaceId: data['workspaceId'] } : {}), tabs, activeIndex, visible: data['visible'], expanded: data['expanded'] === true };
+    const activeFixed = typeof data['activeFixed'] === 'string' && isFixedPanelTab(data['activeFixed'])
+      ? { activeFixed: data['activeFixed'] }
+      : {};
+    return { ...activeFixed, ...(typeof data['workspaceId'] === 'string' ? { workspaceId: data['workspaceId'] } : {}), tabs, activeIndex, visible: data['visible'], expanded: data['expanded'] === true };
   } catch { return undefined; }
 }
 
@@ -205,7 +212,10 @@ export function writePanelSnapshot(storage: PanelStorage | undefined, key: strin
     let inlineBudget = INLINE_SNAPSHOT_LIMIT;
     const tabs = snapshot.tabs.map(tab => {
       const payload = payloadOf(tab.type, tab.payload ?? {});
-      const stored = { type: tab.type, payload };
+      const stored: StoredPanelTab = {
+        type: tab.type,
+        payload,
+      };
       const field = tab.type === 'file' ? 'content' : tab.type === 'compaction' ? 'text' : undefined;
       const content = field === undefined ? undefined : payload?.[field];
       if (typeof content !== 'string') return stored;

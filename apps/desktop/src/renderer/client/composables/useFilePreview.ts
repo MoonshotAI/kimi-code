@@ -223,11 +223,6 @@ export function useFilePreview({ client, t, root }: UseFilePreviewOptions) {
       if (home) target = { ...target, path: expandWorkspacePathTilde(target.path, home) };
     }
 
-    if (!isAbsoluteLocalPath(target.path) && target.path.split(/[\\/]+/).includes('..')) {
-      const cwd = trimTrailingSlash(currentRoot());
-      if (cwd) target = { ...target, path: normalizeAbsolutePath(`${cwd}/${target.path}`) };
-    }
-
     if (isAbsoluteLocalPath(target.path)) {
       target = { ...target, path: normalizeAbsolutePath(target.path) };
       previewTarget.value = target;

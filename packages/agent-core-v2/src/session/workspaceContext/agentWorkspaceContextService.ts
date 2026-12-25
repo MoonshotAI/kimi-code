@@ -5,7 +5,11 @@ import { ISessionStateService } from '#/session/state/sessionState';
 
 import { ISessionWorkspaceContext, type PathAccessOperation } from './workspaceContext';
 import {
+  mergeWorkspaceDirs,
+  mergeWorkspaceEnv,
   workspaceContextAdditionalDirsKey,
+  workspaceContextExtraDirsKey,
+  workspaceContextExtraEnvKey,
   workspaceContextWorkDirKey,
 } from './workspaceContextService';
 import {
@@ -52,11 +56,36 @@ export class AgentWorkspaceContextService implements ISessionWorkspaceContext {
   }
 
   get additionalDirs(): readonly string[] {
-    return this.roots().additionalDirs ?? [];
+    const base = this.roots().additionalDirs ?? [];
+    if (!this.states.has(workspaceContextExtraDirsKey)) return base;
+    return mergeWorkspaceDirs(base, this.states.get(workspaceContextExtraDirsKey));
+  }
+
+  get envOverrides(): Readonly<Record<string, string>> {
+    if (!this.states.has(workspaceContextExtraEnvKey)) return {};
+    return mergeWorkspaceEnv(this.states.get(workspaceContextExtraEnvKey));
   }
 
   setWorkDir(workDir: string): void {
     this.states.set(workspaceContextWorkDirKey, workDir);
+  }
+
+  setExtraDirs(source: string, dirs: readonly string[], env?: Readonly<Record<string, string>>): void {
+    const nextDirs = { ...this.states.get(workspaceContextExtraDirsKey) };
+    if (dirs.length === 0) {
+      delete nextDirs[source];
+    } else {
+      nextDirs[source] = [...dirs];
+    }
+    this.states.set(workspaceContextExtraDirsKey, nextDirs);
+
+    const nextEnv = { ...this.states.get(workspaceContextExtraEnvKey) };
+    if (env === undefined || Object.keys(env).length === 0) {
+      delete nextEnv[source];
+    } else {
+      nextEnv[source] = { ...env };
+    }
+    this.states.set(workspaceContextExtraEnvKey, nextEnv);
   }
 
   resolve(rel: string): string {

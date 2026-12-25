@@ -30,6 +30,8 @@ export * from './rest-modelCatalog';
 export * from './rest-oauth';
 export * from './rest-plugin';
 export * from './rest-prompt';
+export * from './rest-project';
+export * from './rest-project-worktree';
 export * from './rest-remote-control';
 export * from './rest-resource-configs';
 export * from './rest-session';

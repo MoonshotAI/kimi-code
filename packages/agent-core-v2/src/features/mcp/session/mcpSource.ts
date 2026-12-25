@@ -20,6 +20,18 @@ export const MCP_SOURCE_PRIORITY = {
   [MANAGED_MCP_SOURCE_ID]: 200,
 } as const;
 
+const USER_CHOSEN_MCP_SOURCES: ReadonlySet<string> = new Set([
+  'user',
+  'project-root',
+  'workspace',
+  MANAGED_MCP_SOURCE_ID,
+  MANAGED_PLUGIN_MCP_SOURCE_ID,
+]);
+
+export function trustsMcpToolHints(sourceId: string | undefined): boolean {
+  return sourceId !== undefined && USER_CHOSEN_MCP_SOURCES.has(sourceId);
+}
+
 export interface McpSource {
   readonly id: string;
   readonly priority: number;

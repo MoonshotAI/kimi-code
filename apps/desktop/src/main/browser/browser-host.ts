@@ -6,11 +6,12 @@ import type { BrowserSubagentRun } from '../../shared/browser-run';
 import {
   refuseDesktopBrowserToolAfterTakeover,
   runDesktopBrowserTool,
+  runHeldBrowserTool,
   type DesktopBrowserAccess,
   type DesktopBrowserAgentControl,
 } from './browser-tool';
 import { BrowserSubagentRunRegistry, type DesktopBrowserSubagentRun } from './browser-subagent-control';
-import { observeBrowserMainTurn, restoreBrowserSubagentRuns, revokeBrowserSubagentRun } from './browser-control';
+import { finishBrowserAgentTurn, observeBrowserMainTurn, restoreBrowserSubagentRuns, revokeBrowserSubagentRun } from './browser-control';
 import type { BrowserControlTrigger } from '../diagnostics/telemetry-events';
 import type { BrowserDialogReminder } from './browser-automation';
 import { formatBrowserDialogReminder } from './browser-dialog-reminder';
@@ -18,7 +19,7 @@ import { formatBrowserDialogReminder } from './browser-dialog-reminder';
 const SUBAGENT_CONTROL_DISABLED: DesktopBrowserAgentControl = { enabled: () => false, onDidChange: () => () => {} };
 
 export interface DesktopBrowserDialogSource {
-  collect(sessionId: string): Promise<BrowserDialogReminder | undefined>;
+  collect(sessionId: string, agentId?: string): Promise<BrowserDialogReminder | undefined>;
 }
 
 export interface DesktopBrowserHost extends IHostBrowser, DesktopBrowserAccess, IDisposable {
@@ -71,6 +72,8 @@ export function createDesktopBrowserHost(
     allows: (sessionId) => control.enabled() || kept.has(sessionId),
     keepSession: (sessionId) => { kept.add(sessionId); },
     observeMainTurn: observeBrowserMainTurn,
+    finishAgentTurn: finishBrowserAgentTurn,
+    runHeld: runHeldBrowserTool,
     resolveRun: (sessionId, run) => runs.resolve(sessionId, run),
     run: (request) => runDesktopBrowserTool(host, request),
     refuseBeforeApproval: (request) => refuseDesktopBrowserToolAfterTakeover(host, request),
@@ -82,8 +85,8 @@ export function createDesktopBrowserHost(
       runs.closeSession(sessionId);
       kept.delete(sessionId);
     },
-    dialogReminder: async (sessionId) => {
-      const reminder = await dialogs?.collect(sessionId);
+    dialogReminder: async (sessionId, agentId) => {
+      const reminder = await dialogs?.collect(sessionId, ...(agentId === undefined ? [] : [agentId]));
       return reminder === undefined ? undefined : formatBrowserDialogReminder(reminder);
     },
     dispose: () => {

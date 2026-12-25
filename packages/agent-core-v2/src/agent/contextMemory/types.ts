@@ -2,6 +2,7 @@ import type { ContentPart, Message } from '@moonshot-ai/core/llm/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
+import type { ProjectMessageRecord } from '#/features/project/projectTypes';
 import type { AgentTaskStatus } from '#/features/task/agent/task';
 
 export type SkillSource = 'project' | 'user' | 'extra' | 'builtin';
@@ -18,6 +19,7 @@ export interface UserPromptOrigin {
   readonly clientMetadata?: readonly Readonly<Record<string, unknown>>[];
   readonly skillActivations?: readonly BundledSkillActivation[];
   readonly attachments?: readonly PromptFileAttachment[];
+  readonly inTurn?: boolean;
 }
 
 export const USER_PROMPT_ORIGIN: UserPromptOrigin = { kind: 'user' };
@@ -42,6 +44,7 @@ export interface SkillActivationOrigin {
   readonly skillPath?: string | undefined;
   readonly skillSource?: SkillSource | undefined;
   readonly attachments?: readonly PromptFileAttachment[];
+  readonly inTurn?: boolean;
 }
 
 export interface PluginCommandOrigin {
@@ -51,6 +54,7 @@ export interface PluginCommandOrigin {
   readonly commandName: string;
   readonly commandArgs?: string | undefined;
   readonly trigger: 'user-slash';
+  readonly inTurn?: boolean;
 }
 
 export interface InjectionOrigin {
@@ -107,6 +111,20 @@ export interface RetryOrigin {
   readonly trigger?: string;
 }
 
+export interface ProjectMessageOrigin {
+  readonly kind: 'project_message';
+  readonly messageId: string;
+  readonly fromAgentId: string;
+  readonly fromLabel: string;
+  readonly summary: string;
+  readonly delivery: 'turn' | 'steer';
+  readonly forwarded?: boolean;
+  readonly note?: string;
+  readonly inTurn?: boolean;
+  readonly report?: ProjectMessageRecord['report'];
+  readonly recipients?: readonly string[];
+}
+
 export type PromptOrigin =
   | UserPromptOrigin
   | SkillActivationOrigin
@@ -119,7 +137,8 @@ export type PromptOrigin =
   | CronJobOrigin
   | CronMissedOrigin
   | HookResultOrigin
-  | RetryOrigin;
+  | RetryOrigin
+  | ProjectMessageOrigin;
 
 export interface ContextMessageTiming {
   readonly llmFirstTokenLatencyMs?: number;
