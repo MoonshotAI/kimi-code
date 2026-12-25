@@ -103,8 +103,8 @@ describe('font settings child page', () => {
     expect(overviewHidden()).toBe(true);
     expect(page()?.querySelector('.settings-subpage-title')?.textContent).toBe('Code font');
     expect(page()?.textContent).toContain('Code blocks, diffs, and file previews');
-    expect(back()?.textContent).toContain('Typefaces and Fonts');
-    expect(back()?.getAttribute('aria-label')).toBe('Back to Typefaces and Fonts');
+    expect(back()?.textContent).toContain('General');
+    expect(back()?.getAttribute('aria-label')).toBe('Back to General');
     expect(document.activeElement).toBe(back());
     expect(page()?.querySelectorAll('[role="radio"]')).toHaveLength(3);
   });

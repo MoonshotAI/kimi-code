@@ -33,6 +33,7 @@ import {
 } from '../../ui';
 import FontOptionPreview from './FontOptionPreview.vue';
 import SettingsSubpage from './SettingsSubpage.vue';
+import { SettingsSection } from './ui';
 import {
   FONT_CHIP_ORIGINS,
   FONT_HINT_KEYS,
@@ -90,7 +91,6 @@ const draftText = ref('');
 const comboOpen = ref(false);
 const activeIndex = ref(-1);
 const listboxId = `fs-fonts-${Math.random().toString(36).slice(2, 9)}`;
-const modeLabelId = `${listboxId}-mode`;
 const menuRef = ref<{ el?: HTMLElement }>();
 const fieldRef = ref<HTMLElement>();
 const tokenInputRef = ref<HTMLInputElement>();
@@ -401,7 +401,6 @@ const onSize = useFontSizePref(props.target, props.sourcePanel);
   <SettingsSubpage
     :parent-title="t('settings.tabs.general')"
     :title="t(FONT_TITLE_KEYS[target])"
-    :description="t(FONT_HINT_KEYS[target])"
     fit
     @back="emit('back')"
   >
@@ -421,151 +420,156 @@ const onSize = useFontSizePref(props.target, props.sourcePanel);
           />
         </span>
       </div>
-      <span :id="modeLabelId" class="fs-section-label">{{ t('settings.fontModeLabel') }}</span>
-      <RadioCardGroup
-        :model-value="mode"
-        :options="modeOptions"
-        :aria-labelledby="modeLabelId"
-        @update:model-value="setMode"
+      <SettingsSection
+        class="fs-mode-section"
+        :title="t('settings.fontModeLabel')"
+        :description="t(FONT_HINT_KEYS[target])"
       >
-        <template #description-addon="{ option }">
-          <IconButton
-            v-if="option.value === 'custom'"
-            class="fs-fallback-info"
-            size="inline"
-            :label="t('settings.fontFamilyHintFull')"
-            :tooltip="t('settings.fontFamilyHintFull')"
-            @click.stop
-          >
-            <Icon name="info" size="sm" />
-          </IconButton>
-        </template>
-        <template #detail="{ option }">
-          <div v-if="option.value === 'custom'" class="fs-custom">
-            <span class="fs-hint fs-hint--inline">{{ t('settings.fontFamilyHint') }}</span>
-            <div
-              ref="fieldRef"
-              class="fs-combo fs-tokens"
-              :class="{ 'is-reordering': chipDrag.draggingId.value !== null }"
-              @mousedown.self.prevent="tokenInputRef?.focus()"
+        <RadioCardGroup
+          :model-value="mode"
+          :options="modeOptions"
+          :aria-label="t('settings.fontModeLabel')"
+          @update:model-value="setMode"
+        >
+          <template #description-addon="{ option }">
+            <IconButton
+              v-if="option.value === 'custom'"
+              class="fs-fallback-info"
+              size="inline"
+              :label="t('settings.fontFamilyHintFull')"
+              :tooltip="t('settings.fontFamilyHintFull')"
+              @click.stop
             >
-              <template v-for="(f, i) in families" :key="f">
-                <span
-                  class="fs-chip"
-                  :class="{ 'is-dragging': chipDrag.draggingId.value === f }"
-                  :style="chipDrag.styleFor(f)"
-                  :data-reorder-id="f"
-                  tabindex="0"
-                  :title="displayFamily(f) === f ? f : `${displayFamily(f)} (${f})`"
-                  @pointerdown="onChipPointerDown($event, f)"
-                  @keydown="onChipKeydown($event, i)"
-                >
-                  <span class="fs-grip" aria-hidden="true"><Icon name="grip" /></span>
-                  <span class="fs-ord" aria-hidden="true">{{ i + 1 }}</span>
-                  <span class="nm">{{ displayFamily(f) }}</span>
+              <Icon name="info" size="sm" />
+            </IconButton>
+          </template>
+          <template #detail="{ option }">
+            <div v-if="option.value === 'custom'" class="fs-custom">
+              <span class="fs-hint fs-hint--inline">{{ t('settings.fontFamilyHint') }}</span>
+              <div
+                ref="fieldRef"
+                class="fs-combo fs-tokens"
+                :class="{ 'is-reordering': chipDrag.draggingId.value !== null }"
+                @mousedown.self.prevent="tokenInputRef?.focus()"
+              >
+                <template v-for="(f, i) in families" :key="f">
                   <span
-                    v-if="chipOrigins[i]"
-                    class="fs-chip-origin"
-                    :class="`fs-chip-origin--${chipOrigins[i]?.tone}`"
-                    :data-tone="chipOrigins[i]?.tone"
+                    class="fs-chip"
+                    :class="{ 'is-dragging': chipDrag.draggingId.value === f }"
+                    :style="chipDrag.styleFor(f)"
+                    :data-reorder-id="f"
+                    tabindex="0"
+                    :title="displayFamily(f) === f ? f : `${displayFamily(f)} (${f})`"
+                    @pointerdown="onChipPointerDown($event, f)"
+                    @keydown="onChipKeydown($event, i)"
                   >
-                    {{ t(chipOrigins[i]?.key ?? '') }}
+                    <span class="fs-grip" aria-hidden="true"><Icon name="grip" /></span>
+                    <span class="fs-ord" aria-hidden="true">{{ i + 1 }}</span>
+                    <span class="nm">{{ displayFamily(f) }}</span>
+                    <span
+                      v-if="chipOrigins[i]"
+                      class="fs-chip-origin"
+                      :class="`fs-chip-origin--${chipOrigins[i]?.tone}`"
+                      :data-tone="chipOrigins[i]?.tone"
+                    >
+                      {{ t(chipOrigins[i]?.key ?? '') }}
+                    </span>
+                    <IconButton
+                      size="sm"
+                      class="fs-chip-x"
+                      :label="t('settings.fontRemoveFamily', { font: displayFamily(f) })"
+                      :tooltip="t('settings.fontRemoveFamilyTooltip')"
+                      @mousedown.prevent
+                      @click="onRemoveChip(i)"
+                    >
+                      <Icon name="close" size="sm" />
+                    </IconButton>
                   </span>
-                  <IconButton
-                    size="sm"
-                    class="fs-chip-x"
-                    :label="t('settings.fontRemoveFamily', { font: displayFamily(f) })"
-                    :tooltip="t('settings.fontRemoveFamilyTooltip')"
-                    @mousedown.prevent
-                    @click="onRemoveChip(i)"
+                </template>
+                <input
+                  ref="tokenInputRef"
+                  class="fs-token-input"
+                  :value="draftText"
+                  :placeholder="families.length === 0 ? t('settings.fontFamilyEmpty') : undefined"
+                  :aria-label="t('settings.fontFamily')"
+                  role="combobox"
+                  :aria-expanded="comboOpen"
+                  :aria-controls="listboxId"
+                  :aria-activedescendant="activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined"
+                  aria-autocomplete="list"
+                  @input="onDraft(($event.target as HTMLInputElement).value)"
+                  @focus="onDraftFocus"
+                  @blur="onDraftBlur"
+                  @keydown="onDraftKeydown"
+                />
+                <Teleport to="body">
+                  <Menu
+                    v-if="menuVisible"
+                    ref="menuRef"
+                    :id="listboxId"
+                    role="listbox"
+                    class="ui-menu-floating fs-menu"
+                    :style="menuStyle"
+                    :aria-busy="fontsLoading"
+                    @scroll="onMenuScroll"
                   >
-                    <Icon name="close" size="sm" />
-                  </IconButton>
-                </span>
-              </template>
-              <input
-                ref="tokenInputRef"
-                class="fs-token-input"
-                :value="draftText"
-                :placeholder="families.length === 0 ? t('settings.fontFamilyEmpty') : undefined"
-                :aria-label="t('settings.fontFamily')"
-                role="combobox"
-                :aria-expanded="comboOpen"
-                :aria-controls="listboxId"
-                :aria-activedescendant="activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined"
-                aria-autocomplete="list"
-                @input="onDraft(($event.target as HTMLInputElement).value)"
-                @focus="onDraftFocus"
-                @blur="onDraftBlur"
-                @keydown="onDraftKeydown"
-              />
-              <Teleport to="body">
-                <Menu
-                  v-if="menuVisible"
-                  ref="menuRef"
-                  :id="listboxId"
-                  role="listbox"
-                  class="ui-menu-floating fs-menu"
-                  :style="menuStyle"
-                  :aria-busy="fontsLoading"
-                  @scroll="onMenuScroll"
-                >
-                  <template v-for="(f, i) in visibleFamilyMatches" :key="f">
-                    <div v-if="i === 0 && bundledMatches.length > 0" class="fs-menu-label" role="presentation">
-                      {{ t('settings.fontsKimiCode') }}
-                    </div>
-                    <template v-if="i === bundledMatches.length">
-                      <div v-if="i > 0" class="fs-menu-separator" role="separator" />
+                    <template v-for="(f, i) in visibleFamilyMatches" :key="f">
+                      <div v-if="i === 0 && bundledMatches.length > 0" class="fs-menu-label" role="presentation">
+                        {{ t('settings.fontsKimiCode') }}
+                      </div>
+                      <template v-if="i === bundledMatches.length">
+                        <div v-if="i > 0" class="fs-menu-separator" role="separator" />
+                        <div class="fs-menu-label" role="presentation">{{ t('settings.fontsSystem') }}</div>
+                      </template>
+                      <MenuItem
+                        :id="`${listboxId}-opt-${i}`"
+                        role="option"
+                        :active="i === activeIndex && !isSelectedFamily(f)"
+                        :aria-selected="isSelectedFamily(f)"
+                        :aria-disabled="isSelectedFamily(f) || undefined"
+                        @mousedown.prevent
+                        @click="isSelectedFamily(f) ? undefined : addFamily(f)"
+                        @mouseenter="isSelectedFamily(f) ? undefined : (activeIndex = i)"
+                      >
+                        <FontOptionPreview
+                          :family="f"
+                          :label="fontFamilyKind(f) === 'font' ? undefined : displayFamily(f)"
+                        />
+                        <Icon v-if="isSelectedFamily(f)" name="check" size="sm" />
+                      </MenuItem>
+                    </template>
+                    <template v-if="systemMatches.length === 0 && fontsLoading">
+                      <div v-if="bundledMatches.length > 0" class="fs-menu-separator" role="separator" />
                       <div class="fs-menu-label" role="presentation">{{ t('settings.fontsSystem') }}</div>
                     </template>
-                    <MenuItem
-                      :id="`${listboxId}-opt-${i}`"
-                      role="option"
-                      :active="i === activeIndex && !isSelectedFamily(f)"
-                      :aria-selected="isSelectedFamily(f)"
-                      :aria-disabled="isSelectedFamily(f) || undefined"
-                      @mousedown.prevent
-                      @click="isSelectedFamily(f) ? undefined : addFamily(f)"
-                      @mouseenter="isSelectedFamily(f) ? undefined : (activeIndex = i)"
-                    >
-                      <FontOptionPreview
-                        :family="f"
-                        :label="fontFamilyKind(f) === 'font' ? undefined : displayFamily(f)"
-                      />
-                      <Icon v-if="isSelectedFamily(f)" name="check" size="sm" />
-                    </MenuItem>
-                  </template>
-                  <template v-if="systemMatches.length === 0 && fontsLoading">
-                    <div v-if="bundledMatches.length > 0" class="fs-menu-separator" role="separator" />
-                    <div class="fs-menu-label" role="presentation">{{ t('settings.fontsSystem') }}</div>
-                  </template>
-                  <div v-if="fontsLoading" class="fs-loading" role="status">
-                    <Spinner size="sm" />
-                    <span>{{ t('settings.fontsLoading') }}</span>
-                  </div>
-                  <template v-if="addCandidate !== null">
-                    <div v-if="familyMatches.length > 0" class="fs-menu-separator" role="separator" />
-                    <MenuItem
-                      :id="`${listboxId}-opt-${addIndex}`"
-                      role="option"
-                      class="fs-menu-add"
-                      :active="activeIndex === addIndex"
-                      :aria-selected="false"
-                      @mousedown.prevent
-                      @click="addFamily(addCandidate, true)"
-                      @mouseenter="activeIndex = addIndex"
-                    >
-                      <Icon name="plus" size="sm" />
-                      <span class="fs-menu-add-label">{{ t('settings.fontAddFamily', { font: addCandidate }) }}</span>
-                    </MenuItem>
-                  </template>
-                  <p v-if="showUnavailableNote" class="fs-menu-note" role="note">{{ t('settings.fontsUnavailableNote') }}</p>
-                </Menu>
-              </Teleport>
+                    <div v-if="fontsLoading" class="fs-loading" role="status">
+                      <Spinner size="sm" />
+                      <span>{{ t('settings.fontsLoading') }}</span>
+                    </div>
+                    <template v-if="addCandidate !== null">
+                      <div v-if="familyMatches.length > 0" class="fs-menu-separator" role="separator" />
+                      <MenuItem
+                        :id="`${listboxId}-opt-${addIndex}`"
+                        role="option"
+                        class="fs-menu-add"
+                        :active="activeIndex === addIndex"
+                        :aria-selected="false"
+                        @mousedown.prevent
+                        @click="addFamily(addCandidate, true)"
+                        @mouseenter="activeIndex = addIndex"
+                      >
+                        <Icon name="plus" size="sm" />
+                        <span class="fs-menu-add-label">{{ t('settings.fontAddFamily', { font: addCandidate }) }}</span>
+                      </MenuItem>
+                    </template>
+                    <p v-if="showUnavailableNote" class="fs-menu-note" role="note">{{ t('settings.fontsUnavailableNote') }}</p>
+                  </Menu>
+                </Teleport>
+              </div>
             </div>
-          </div>
-        </template>
-      </RadioCardGroup>
+          </template>
+        </RadioCardGroup>
+      </SettingsSection>
     </div>
   </SettingsSubpage>
 </template>
@@ -600,13 +604,8 @@ const onSize = useFontSizePref(props.target, props.sourcePanel);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.fs-section-label {
+.fs-mode-section {
   margin-top: var(--space-6);
-  margin-bottom: var(--space-2);
-  font-size: var(--text-lg);
-  font-weight: var(--weight-medium);
-  line-height: var(--space-6);
-  color: var(--color-text);
 }
 .fs-custom {
   display: flex;
