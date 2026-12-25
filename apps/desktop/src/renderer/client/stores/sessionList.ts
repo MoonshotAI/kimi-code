@@ -17,6 +17,7 @@ import type {
 } from '../../core/api';
 import { logWarn, workspaceRootKey } from '../../core/lib';
 import { t } from '../client/deps';
+import { notifySessionDestroyed } from '../client/sessionLifecycle';
 import type { OperationFailureReporter } from '../contracts';
 import { clientPinia } from './pinia';
 import { configStore } from './config';
@@ -292,13 +293,13 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     return (await deleteSessionWithOptions(id)) !== null;
   }
 
-  async function readArchivedOnServer(
+  async function readSessionWithRetries(
     sessionId: string,
     options: ReadRequestOptions & { signal: AbortSignal },
-  ): Promise<boolean | undefined> {
+  ): Promise<AppSession | undefined> {
     for (let attempt = 0; ; attempt += 1) {
       try {
-        return (await getClientApi().getSession(sessionId, options)).archived;
+        return await getClientApi().getSession(sessionId, options);
       } catch {
         const pause = ARCHIVE_CHECK_RETRY_PAUSES_MS[attempt];
         if (pause === undefined || options.signal.aborted) return undefined;
@@ -320,7 +321,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     const check = async (): Promise<boolean> =>
       archivedInUpdate
         ? applyRemoteSessionArchived(sessionId, workspaceId)
-        : (await applyRemoteSessionRestored(sessionId), false);
+        : (await applyRemoteSessionRestored(sessionId, { keepOnFailure: true }), false);
     const running = archiveChecks.get(sessionId);
     if (running !== undefined) {
       running.again = async () => {
@@ -331,7 +332,9 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     const mine: { again: (() => Promise<void>) | undefined } = { again: undefined };
     archiveChecks.set(sessionId, mine);
     try {
-      return await check();
+      const archivedNow = await check();
+      if (archivedNow) notifySessionDestroyed(sessionId);
+      return archivedNow;
     } finally {
       archiveChecks.delete(sessionId);
       await mine.again?.();
@@ -344,8 +347,8 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
   ): Promise<boolean> {
     if (restoredAtBySession.has(sessionId)) {
       const options = backgroundReadOptions();
-      const archivedOnServer = await readArchivedOnServer(sessionId, options);
-      if (options.signal.aborted || archivedOnServer !== true) return false;
+      const onServer = await readSessionWithRetries(sessionId, options);
+      if (options.signal.aborted || onServer?.archived !== true) return false;
     }
     if (archiveInFlightIds.delete(sessionId)) archiveConfirmedIds.add(sessionId);
     clearRestoredRecently(sessionId);
@@ -361,19 +364,27 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     return true;
   }
 
-  async function applyRemoteSessionRestored(sessionId: string): Promise<void> {
+  async function applyRemoteSessionRestored(
+    sessionId: string,
+    { keepOnFailure = false }: { keepOnFailure?: boolean } = {},
+  ): Promise<void> {
     if (deletedTombstoneIds.has(sessionId)) return;
     if (!archivedTombstoneIds.has(sessionId) && sessionsStore().sessions.some((s) => s.id === sessionId && !s.archived)) return;
     const serial = archiveSerialById.get(sessionId);
     const options = backgroundReadOptions();
-    let restored: AppSession;
-    try {
-      restored = await getClientApi().getSession(sessionId, options);
-    } catch {
-      if (!options.signal.aborted && archiveSerialById.get(sessionId) === serial) {
-        await applySessionsArchivedLocally([sessionId], false);
+    let restored: AppSession | undefined;
+    if (keepOnFailure) {
+      restored = await readSessionWithRetries(sessionId, options);
+      if (restored === undefined) return;
+    } else {
+      try {
+        restored = await getClientApi().getSession(sessionId, options);
+      } catch {
+        if (!options.signal.aborted && archiveSerialById.get(sessionId) === serial) {
+          await applySessionsArchivedLocally([sessionId], false);
+        }
+        return;
       }
-      return;
     }
     if (options.signal.aborted || archiveSerialById.get(sessionId) !== serial) return;
     if (restored.archived || deletedTombstoneIds.has(sessionId)) return;

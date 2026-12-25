@@ -334,11 +334,7 @@ function createKimiEvents() {
       }
 
       if (isWorkEvent && appEvent.session !== undefined) {
-        void sessionListStore()
-          .checkArchivedAgainstUpdate(appEvent.sessionId, appEvent.session.archived, appEvent.session.workspaceId)
-          .then((archivedNow) => {
-            if (archivedNow) notifySessionDestroyed(appEvent.sessionId);
-          });
+        void sessionListStore().checkArchivedAgainstUpdate(appEvent.sessionId, appEvent.session.archived, appEvent.session.workspaceId);
       }
 
       processEvent(appEvent, meta);

@@ -20,7 +20,7 @@ import { createKimiI18n } from '../../../src/renderer/i18n';
 const i18n = createKimiI18n({ locale: 'en' });
 const AT = '2026-12-01T00:00:00.000Z';
 const ALREADY_ANSWERED = 40902;
-const rows: AppSession[] = ['asks', 'waits', 'queue', 'goal', 'moves', 'work', 'tree', 'late', 'flaky', 'away', 'kept', 'reread'].map((id) => appSession({
+const rows: AppSession[] = ['asks', 'waits', 'queue', 'goal', 'moves', 'work', 'tree', 'late', 'flaky', 'away', 'kept', 'reread', 'burst', 'cleans', 'reads', 'stays', 'down'].map((id) => appSession({
   id, title: id, workspaceId: 'ws', cwd: '/ws', model: 'kimi-k3', lastPrompt: 'hello',
 }));
 const MODEL = { id: 'kimi-k3', model: 'kimi-k3', provider: 'managed:kimi-code', maxContextSize: 1000 };
@@ -391,6 +391,10 @@ describe('changes made somewhere else', () => {
     await vi.waitFor(() => expect(listed()).toContain(id));
     getSession.mockClear();
   };
+  const settledExceptHeld = async (): Promise<void> => {
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    await nextTick();
+  };
   const settled = async (): Promise<void> => {
     for (const asked of getSession.mock.results) await Promise.resolve(asked.value).catch(() => undefined);
     for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
@@ -462,6 +466,69 @@ describe('changes made somewhere else', () => {
     await vi.waitFor(() => expect(getSession).toHaveBeenCalledTimes(2));
     await settled();
     expect(listed()).toContain('reread');
+  });
+
+  it('asks the server once at a time for a session, once more for updates that came meanwhile, and cleans up when that one archives it', async () => {
+    await archiveThenReopen('burst');
+    const onSessionDestroyed = vi.fn();
+    setSessionLifecycleHandlers({ onSessionDestroyed });
+    onTestFinished(() => setSessionLifecycleHandlers(null));
+    let answer: ((session: AppSession) => void) | undefined;
+    getSession.mockImplementationOnce(() => new Promise<AppSession>((resolve) => { answer = resolve; }));
+    getSession.mockResolvedValueOnce({ ...row('burst'), archived: true });
+    update('burst', true);
+    update('burst', true);
+    update('burst', true);
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    await settledExceptHeld();
+    expect(getSession).toHaveBeenCalledTimes(1);
+    answer!({ ...row('burst'), archived: false });
+    await vi.waitFor(() => expect(listed()).not.toContain('burst'));
+    await settled();
+    expect(getSession).toHaveBeenCalledTimes(2);
+    expect(onSessionDestroyed.mock.calls).toEqual([['burst']]);
+  });
+
+  it('cleans up after a session once when an update is the first word that it was archived elsewhere', async () => {
+    const onSessionDestroyed = vi.fn();
+    setSessionLifecycleHandlers({ onSessionDestroyed });
+    onTestFinished(() => setSessionLifecycleHandlers(null));
+    update('cleans', true);
+    await vi.waitFor(() => expect(listed()).not.toContain('cleans'));
+    await settled();
+    expect(onSessionDestroyed.mock.calls).toEqual([['cleans']]);
+  });
+
+  it('takes a session out of the list and cleans up when a reading of its row says it was archived elsewhere', async () => {
+    const onSessionDestroyed = vi.fn();
+    setSessionLifecycleHandlers({ onSessionDestroyed });
+    onTestFinished(() => setSessionLifecycleHandlers(null));
+    getSession.mockResolvedValueOnce({ ...row('reads'), archived: true, archivedAt: AT });
+    useSessionMutations().scheduleSessionRowRefresh('reads');
+    await vi.waitFor(() => expect(listed()).not.toContain('reads'));
+    await settled();
+    expect(onSessionDestroyed.mock.calls).toEqual([['reads']]);
+  });
+
+  it('puts a session that is listed as archived back when it was reopened elsewhere, even if asking the server fails once', async () => {
+    sessionsStore().updateSession('stays', (entry) => ({ ...entry, archived: true }));
+    getSession.mockRejectedValueOnce(new Error('offline'));
+    getSession.mockResolvedValueOnce({ ...row('stays'), archived: false });
+    update('stays', false);
+    await vi.waitFor(() => expect(listed()).toContain('stays'), { timeout: 3000 });
+  });
+
+  it('leaves a session that is listed as archived as it was when the server cannot be asked whether it was reopened', async () => {
+    sessionsStore().updateSession('down', (entry) => ({ ...entry, archived: true }));
+    getSession.mockClear();
+    getSession.mockRejectedValueOnce(new Error('offline'));
+    getSession.mockRejectedValueOnce(new Error('offline'));
+    getSession.mockRejectedValueOnce(new Error('offline'));
+    update('down', false);
+    await vi.waitFor(() => expect(getSession).toHaveBeenCalledTimes(3), { timeout: 4000 });
+    await settled();
+    expect(sessionsStore().sessions.find((entry) => entry.id === 'down')).toMatchObject({ archived: true });
+    expect(listed()).not.toContain('down');
   });
 
   it('reads models, providers and sign-in again when the model list changes on the server', async () => {
