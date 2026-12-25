@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { unlink } from 'node:fs/promises';
@@ -1517,8 +1518,15 @@ export class KimiTUI {
     this.unregisterSignalHandlers();
 
     const signals: NodeJS.Signals[] = ['SIGTERM', 'SIGINT'];
-    if (process.platform !== 'win32') {
+    if (process.platform !== 'win32' || process.env['PROBE_HUP'] === '1') {
       signals.push('SIGHUP');
+    }
+    const probeLog = process.env['PROBE_LOG'];
+    if (probeLog !== undefined) {
+      const note = (text: string): void => { appendFileSync(probeLog, `${text} at=${Date.now()}\n`); };
+      note(`pid=${process.pid} signals=${signals.join(',')}`);
+      process.prependListener('exit', () => { note('exit begins'); });
+      process.on('exit', () => { note('exit ends'); });
     }
 
     for (const signal of signals) {
