@@ -94,6 +94,31 @@ test('reports the compaction start time to live and newly subscribed clients unt
   expect(idleFrame['compacting_started_at']).toBeUndefined();
 });
 
+test('broadcasts session activity while a manual compaction runs on an idle session', { timeout: 30_000 }, async ({ kap, model }) => {
+  model.script(say('Ready to compact.'));
+  const session = await kap.createSession();
+  await kap.prompt(session.id, 'Hello');
+  await kap.waitIdle(session.id);
+
+  const client = await kap.connect();
+  const before = client.mark();
+  const activityOf = (frame: Record<string, unknown>) =>
+    frame.type === 'session' ? (frame['session'] as { id?: string; activity?: string } | undefined) : undefined;
+  model.lane('compaction').script(held('activity-summary', say('Summary: greeted.')));
+  await kap.compact(session.id);
+  await model.hold('activity-summary').reached();
+  try {
+    const busy = await client.waitFor((frame) => activityOf(frame)?.id === session.id && activityOf(frame)?.activity === 'background', { after: before });
+    expect(busy).toMatchObject({ type: 'session', change: 'updated', session: { id: session.id, activity: 'background' } });
+  } finally {
+    model.hold('activity-summary').release();
+  }
+
+  await kap.waitIdle(session.id);
+  const idle = await client.waitFor((frame) => activityOf(frame)?.id === session.id && activityOf(frame)?.activity === 'idle', { after: before });
+  expect(idle).toMatchObject({ type: 'session', change: 'updated', session: { id: session.id, activity: 'idle' } });
+});
+
 test('lets a second client stop a turn and continue with the interrupted prompt once', { timeout: 30_000 }, async ({ kap, model }) => {
   model.script(held('client-a-reply', say('Late answer.')), say('Client B continued.'));
   const session = await kap.createSession();
