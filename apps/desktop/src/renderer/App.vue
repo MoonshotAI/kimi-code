@@ -433,7 +433,10 @@ function toggleSessionUnread(id: string): void {
   });
 });
 
-usePageTitle({ title: desktopBridge ? 'Kimi Code' : client.documentBaseTitle });
+const pageTitle = computed(() =>
+  client.mainView.value === 'projects' ? t('projects.page.title') : client.documentBaseTitle.value,
+);
+usePageTitle({ title: desktopBridge ? 'Kimi Code' : pageTitle });
 
 let appHeightRaf = 0;
 const writeAppViewportVars = createAppViewportVarsWriter(document.documentElement.style);

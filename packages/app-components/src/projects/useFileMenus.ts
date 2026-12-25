@@ -49,7 +49,7 @@ export function useFileMenus(actions: FileActions): FileMenus {
     }
     if (item.made) {
       if (item.maker !== undefined) {
-        list.push({ id: 'thread', icon: 'tower-thread', label: t('projectDetails.files.openThread'), separated: true });
+        list.push({ id: 'thread', icon: 'thread', label: t('projectDetails.files.openThread'), separated: true });
       }
       if (item.target !== undefined) {
         list.push({
