@@ -35,6 +35,7 @@ import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { formatPluginSourceLabel, pluginTrustLabel } from '#/tui/utils/plugin-source-label';
 import { printableChar } from '#/tui/utils/printable-key';
 import { renderTabStrip } from '#/tui/utils/tab-strip';
+import { wrapWords } from '#/tui/utils/text-width';
 import { computeUpdateStatus, pluginMarketplaceCliDescription, type PluginMarketplaceEntry } from '#/utils/plugin-marketplace';
 
 import { ChoicePickerComponent } from './choice-picker';
@@ -221,7 +222,7 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
     const descriptionWidth = Math.max(1, width - 4);
     const description = item.key === undefined ? item.description : `${item.key} · ${item.description}`;
     const lines = [line];
-    for (const descLine of wrapOverviewDescription(description, descriptionWidth)) {
+    for (const descLine of wrapWords(description, descriptionWidth)) {
       lines.push(mutedHintLine(`    ${descLine}`, colors));
     }
     return lines;
@@ -1071,7 +1072,7 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
     const { installed } = this.opts;
     const descWidth = Math.max(1, width - 4);
     const rowCounts = installed.map(
-      (plugin) => 1 + wrapOverviewDescription(overviewPluginDescription(plugin), descWidth).length,
+      (plugin) => 1 + wrapWords(overviewPluginDescription(plugin), descWidth).length,
     );
     const view = this.visibleListRange(
       rowCounts,
@@ -1253,7 +1254,7 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
       this.activeTab.id === 'official'
         ? officialMarketplaceEntryDescription(entry)
         : marketplaceEntryDescription(entry);
-    const lines = wrapOverviewDescription(description, descWidth);
+    const lines = wrapWords(description, descWidth);
     const visible = lines.slice(0, 3);
     if (lines.length > 3) visible[2] = truncateToWidth(`${visible[2]}…`, descWidth, ELLIPSIS);
     return visible;
@@ -1396,7 +1397,7 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
     }
     const descWidth = Math.max(1, width - 4);
     const out = [line];
-    for (const descLine of wrapOverviewDescription(overviewPluginDescription(plugin), descWidth)) {
+    for (const descLine of wrapWords(overviewPluginDescription(plugin), descWidth)) {
       out.push(mutedHintLine(`    ${descLine}`, colors));
     }
     return out;
@@ -1598,27 +1599,4 @@ function mutedHintLine(text: string, colors?: ColorPalette): string {
     return chalk.hex(colors.textMuted)(text);
   }
   return currentTheme.fg('textMuted', text);
-}
-
-function wrapOverviewDescription(text: string, width: number): string[] {
-  const maxWidth = Math.max(1, width);
-  const words = text
-    .trim()
-    .split(/\s+/)
-    .filter((word) => word.length > 0);
-  const lines: string[] = [];
-  let current = '';
-
-  for (const word of words) {
-    const candidate = current.length === 0 ? word : `${current} ${word}`;
-    if (visibleWidth(candidate) <= maxWidth) {
-      current = candidate;
-      continue;
-    }
-    if (current.length > 0) lines.push(current);
-    current = visibleWidth(word) <= maxWidth ? word : truncateToWidth(word, maxWidth, ELLIPSIS);
-  }
-
-  if (current.length > 0) lines.push(current);
-  return lines;
 }

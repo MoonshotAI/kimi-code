@@ -2,7 +2,6 @@ import {
   Key,
   matchesKey,
   truncateToWidth,
-  visibleWidth,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
@@ -19,6 +18,7 @@ import { currentTheme } from '#/tui/theme';
 import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
 import { renderSearchableListStatus, SearchableList } from '#/tui/utils/searchable-list';
+import { wrapWords } from '#/tui/utils/text-width';
 
 import {
   blankRow,
@@ -447,7 +447,7 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
       currentTheme.fg('textMuted', `    ${detail}`),
     ];
     const descriptionWidth = Math.max(1, width - 4);
-    for (const line of wrapText(item.description, descriptionWidth)) {
+    for (const line of wrapWords(item.description, descriptionWidth)) {
       lines.push(currentTheme.fg('textMuted', `    ${line}`));
     }
     return lines;
@@ -531,27 +531,4 @@ function effectTimingLabel(timing: ExperimentalFeatureState['effectTiming']): st
     case 'restart':
       return ' · restart required';
   }
-}
-
-function wrapText(text: string, width: number): string[] {
-  const maxWidth = Math.max(1, width);
-  const words = text
-    .trim()
-    .split(/\s+/)
-    .filter((word) => word.length > 0);
-  const lines: string[] = [];
-  let current = '';
-
-  for (const word of words) {
-    const candidate = current.length === 0 ? word : `${current} ${word}`;
-    if (visibleWidth(candidate) <= maxWidth) {
-      current = candidate;
-      continue;
-    }
-    if (current.length > 0) lines.push(current);
-    current = visibleWidth(word) <= maxWidth ? word : truncateToWidth(word, maxWidth, ELLIPSIS);
-  }
-
-  if (current.length > 0) lines.push(current);
-  return lines;
 }
