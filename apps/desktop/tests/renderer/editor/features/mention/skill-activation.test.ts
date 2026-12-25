@@ -85,7 +85,7 @@ describe('skillArgsAfterLeadingPill', () => {
 
   it('drops the pill the user picked the skill with and keeps what they typed after it', () => {
     expect(skillArgsAfterLeadingPill(`${pill} "budget $5" USD`, { name: 'deploy', path: '/work/A/deploy/SKILL.md' })).toBe('"budget $5" USD');
-    expect(skillArgsAfterLeadingPill(`${PILL_ARGS}`, { name: 'deploy' })).toBe(BARE_ARGS);
+    expect(skillArgsAfterLeadingPill(PILL_ARGS, { name: 'deploy' })).toBe(BARE_ARGS);
     expect(skillArgsAfterLeadingPill(`${pill} go`, { name: 'Deploy' })).toBe('go');
   });
 
