@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp, rename } from 'node:fs/promises';
+import { copyFile, mkdtemp, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,7 +16,9 @@ import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { drainAppendLogRetirements } from '#/persistence/backends/node-fs/appendLogStore';
 import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
+import { ensureMainAgent } from '#/session/agentLifecycle/mainAgent';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
+import { AGENT_WIRE_RECORD_KEY } from '#/wire/record';
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';
 
@@ -79,5 +81,26 @@ describe('forking a session while its files are being written', () => {
 
     expect(replaced).toBe(true);
     expect(await app.accessor.get(ISessionIndex).get('session-fork')).toMatchObject({ id: 'session-fork' });
+  });
+
+  it('reports an error instead of returning a fork without history when the history file is missing while it is copied', async () => {
+    const sessions = app.accessor.get(ISessionManager);
+    await ensureMainAgent(await sessions.create({ workDir, sessionId: 'session-source' }));
+    const hostFs = app.accessor.get(IHostFileSystem);
+    const list = hostFs.readdir.bind(hostFs);
+    let removed = false;
+    vi.spyOn(hostFs, 'readdir').mockImplementation(async (path) => {
+      const entries = await list(path);
+      if (!removed && entries.some((entry) => entry.name === AGENT_WIRE_RECORD_KEY)) {
+        await rm(join(path, AGENT_WIRE_RECORD_KEY));
+        removed = true;
+      }
+      return entries;
+    });
+
+    const forked = sessions.fork({ sourceSessionId: 'session-source', newSessionId: 'session-fork' });
+
+    await expect(forked).rejects.toThrow('path does not exist');
+    expect(removed).toBe(true);
   });
 });
