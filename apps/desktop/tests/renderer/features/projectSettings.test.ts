@@ -11,7 +11,7 @@ import { createFakeKimiWebApi, createFakeProjects, type FakeProjects } from '../
 import DeleteProjectDialog from '../../../src/renderer/features/projects/DeleteProjectDialog.vue';
 import ProjectSettings from '../../../src/renderer/features/projects/ProjectSettings.vue';
 import { clearProjectDrafts } from '../../../src/renderer/features/projects/settings/drafts';
-import { cleanup, containing, msg, press, render, screen, settle, textOf, type Rendered } from './helpers/dom';
+import { cleanup, containing, msg, press, render, screen, settle, textOf, within, type Rendered } from './helpers/dom';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 import { projectWorktreeActions } from '../../../src/renderer/client/composables/projectWorktreeActions';
 
@@ -269,7 +269,11 @@ describe('general', () => {
     start();
     await open({ onPickFolder: async () => '/Users/me/other' });
     screen.getByRole('button', { name: msg('projectSettings.folders.change') }).click();
+    await settle();
+    const folders = screen.getByRole('dialog', { name: msg('projectSettings.folders.change') });
+    within(folders).getByRole('button', { name: 'Add folder' }).click();
     await settle(12);
+    await vi.waitFor(() => expect(folders.isConnected).toBe(false));
     expect(textOf(screen.getByRole('alert'))).toBe(msg('projectSettings.errors.busy'));
     expect(calls.updateProject!.mock.calls[0]![1]).toEqual({ workspacePath: '/Users/me/other' });
   });

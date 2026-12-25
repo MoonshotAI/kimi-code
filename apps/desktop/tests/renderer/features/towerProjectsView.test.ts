@@ -91,14 +91,14 @@ it('shows every project with its folder, goal, threads and last activity, the mo
   expect(host.querySelector('.archived-link')?.textContent).toBe('Archived1');
 });
 
-it('says how many threads finished since you last looked, unless one waits for you', () => {
+it('says how many sub-sessions are unread, unless one waits for you', () => {
   const later = new Date(Date.now() + MINUTE).toISOString();
   const finishes = [{ threadId: 'a', at: later }, { threadId: 'a', at: later }, { threadId: 'b', at: later }, { threadId: 'c', at: ago(9_999) }];
   const { card } = mount([
     project('p', 'P', { recentFinishes: finishes }),
     project('q', 'Q', { recentFinishes: finishes, threadCounts: { ...COUNTS, waitingOnYou: 1 } }),
   ]);
-  expect(card('p').querySelector('.news')?.textContent).toBe('2 finished');
+  expect(card('p').querySelector('.news')?.textContent).toBe('2 unread');
   expect(card('q').querySelector('.news')?.textContent).toBe('1 waiting on you');
 });
 

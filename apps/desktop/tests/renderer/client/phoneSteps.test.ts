@@ -3,6 +3,7 @@ import { effectScope, nextTick, ref, type EffectScope } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   phoneArrivedFromList,
+  phoneLeaveToList,
   phoneStepBack,
   phoneStepsSettled,
   useBackStep,
@@ -55,6 +56,13 @@ it('goes back one screen at a time, down to the list', async () => {
   await press(phoneStepBack);
   expect(place.value).toEqual({});
   await press(phoneStepBack);
+  expect(window.location.pathname).toBe('/projects');
+});
+
+it('leaves for the list the chat was opened from, without a page in between', async () => {
+  phoneArrivedFromList();
+  await show(subs);
+  await phoneLeaveToList();
   expect(window.location.pathname).toBe('/projects');
 });
 

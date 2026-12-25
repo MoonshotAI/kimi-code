@@ -72,7 +72,7 @@ afterEach(() => {
 describe('thread list', () => {
   it('groups 128 threads with counts, shows eight of a long group, and keeps Done folded', () => {
     const { host } = mountList();
-    expect(host.querySelector('input')!.placeholder).toBe('Search 128 threads');
+    expect(host.querySelector('input')!.placeholder).toBe('Search 128 sub-sessions');
     expect([...host.querySelectorAll('.thread-group-label')].map((item) => item.textContent.replaceAll(/\s+/g, ' ').trim()))
       .toEqual(['Waiting on you3', 'Working14', 'Idle25', 'Done86']);
     expect(rows(section(host, 'Waiting on you'))).toHaveLength(3);
@@ -100,7 +100,7 @@ describe('thread list', () => {
     const { host, state } = mountList();
     state.search = 'review the';
     await nextTick();
-    expect(host.querySelector('[role=status]')!.textContent).toBe('9 threads');
+    expect(host.querySelector('[role=status]')!.textContent).toBe('9 sub-sessions');
     expect(rows(host)).toHaveLength(9);
     expect([...host.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(Array.from({ length: 9 }, () => 'Review the'));
     state.search = 'writer';
@@ -117,7 +117,7 @@ describe('thread list', () => {
 
   it('says what threads are for, and starts one', () => {
     const { host, events } = mountList({ threads: [] });
-    expect(host.querySelector('[data-empty="threads"]')!.textContent).toContain('threads that run side by side');
+    expect(host.querySelector('[data-empty="threads"]')!.textContent).toContain('sub-sessions that run side by side');
     button(host.querySelector<HTMLElement>('[data-empty="threads"]')!, 'New sub-session').click();
     expect(events).toEqual([['new']]);
   });
@@ -200,7 +200,7 @@ describe('a very long list', () => {
     const { host, state } = mountList({ threads: many });
     state.search = 'thread';
     await nextTick();
-    expect(host.querySelector('[role=status]')!.textContent).toBe('1000 threads');
+    expect(host.querySelector('[role=status]')!.textContent).toBe('1000 sub-sessions');
     expect(rows(host)).toHaveLength(40);
     const chunks = [...host.querySelectorAll<HTMLElement>('[data-chunk]')];
     expect(chunks.reduce((height, chunk) => height + Number.parseInt(chunk.style.height, 10), 0)).toBe(30_000);
@@ -227,7 +227,7 @@ describe('what a row and the header say', () => {
     expect(place({ status: 'queued', waitReason: { kind: 'worktree', step: 'setup' } }).text).toBe('Setting up');
     const users = [{ threadId: 'a', title: 'A' }, { threadId: 'b', title: 'B' }, { threadId: 'c', title: 'C' }];
     expect(place({ workspace: { kind: 'main', path: '/p' } }, { mainFolderUsers: users })).toMatchObject({
-      text: 'Main folder, shared by 3 threads',
+      text: 'Main folder, shared by 3 sub-sessions',
       detail: 'Shared with B and C',
     });
     expect(place({ workspace: { kind: 'main', path: '/p' } }, { mainFolderUsers: users.slice(0, 1) }).text).toBe('Main folder');
