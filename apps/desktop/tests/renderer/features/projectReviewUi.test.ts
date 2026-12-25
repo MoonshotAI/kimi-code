@@ -139,6 +139,41 @@ describe('review: notes and instructions', () => {
     expect((await api.getProject(PROJECT_FIXTURE_ID)).instructions).toBe('changed in another window');
   });
 
+  it('sends instructions that were not edited, but not a text changed meanwhile or an empty one', async () => {
+    await api.updateProjectInstructions(PROJECT_FIXTURE_ID, 'as in the file');
+    const { host, props } = mount(InstructionsSection, { projectId: PROJECT_FIXTURE_ID, instructions: 'as in the file' });
+    const put = vi.spyOn(api, 'updateProjectInstructions');
+    button('Edit instructions', host).click();
+    await settle();
+    button('Save', host).click();
+    await settle(20);
+    expect(put.mock.calls).toEqual([[PROJECT_FIXTURE_ID, 'as in the file']]);
+    expect(host.querySelector('[data-edit]')).not.toBeNull();
+
+    await api.updateProjectInstructions(PROJECT_FIXTURE_ID, 'changed outside');
+    put.mockClear();
+    button('Edit instructions', host).click();
+    await settle();
+    button('Save', host).click();
+    await settle(20);
+    expect(put).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="textbox"]')!.textContent).toBe('changed outside');
+    button('Save', host).click();
+    await settle(20);
+    expect(put.mock.calls).toEqual([[PROJECT_FIXTURE_ID, 'changed outside']]);
+
+    await api.updateProjectInstructions(PROJECT_FIXTURE_ID, '');
+    props['instructions'] = '';
+    put.mockClear();
+    await settle();
+    button('Write instructions', host).click();
+    await settle();
+    button('Save', host).click();
+    await settle(20);
+    expect(put).not.toHaveBeenCalled();
+    expect(button('Write instructions', host)).toBeDefined();
+  });
+
   it('keeps instructions being typed when the panel shows Threads and comes back', async () => {
     const first = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID });
     await vi.waitFor(() => expect(first.host.querySelector('.ds')).not.toBeNull());

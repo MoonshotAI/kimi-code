@@ -33,6 +33,7 @@ const { text, dirty, theirs, undecided, saving, failure, input, discard, keepMin
     return latest.instructions;
   },
   save: (projectId, value) => projectActions().updateInstructions(projectId, value),
+  saveUnchanged: true,
 });
 
 const view = computed(() => (editing.value ? 'editor' : props.instructions ? 'text' : 'empty'));
