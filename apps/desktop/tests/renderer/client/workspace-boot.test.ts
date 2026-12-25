@@ -510,6 +510,23 @@ describe('workspace boot cancellation', () => {
     expect(bootLogs.info).toHaveBeenCalledWith('[boot] session.select ok', { runId: 1, durationMs: expect.any(Number) });
   });
 
+  it('asks for the session list alongside the server details on the first load only', async () => {
+    const { boot, deps } = setup();
+    for (const requested of [1, 1]) {
+      const models = deferred<void>();
+      deps.modelProvider.loadModels.mockClear();
+      deps.modelProvider.loadModels.mockReturnValueOnce(models.promise);
+      const pending = boot.load();
+      await vi.waitFor(() => expect(deps.modelProvider.loadModels).toHaveBeenCalledOnce());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(api.listSessionGroups).toHaveBeenCalledTimes(requested);
+
+      models.resolve();
+      await pending;
+    }
+    expect(api.listSessionGroups).toHaveBeenCalledTimes(2);
+  });
+
   it('logs a pending request and its eventual API error details', async () => {
     vi.useFakeTimers();
     try {
