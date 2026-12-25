@@ -150,7 +150,6 @@ export default {
     threads: '{n} thread | {n} threads',
     forwardedTo: 'Forwarded to {name}',
     forwardedFrom: 'Forwarded from the project chat',
-    sentTo: 'Sent to {name}',
     withYourMessage: 'with your message',
     finished: 'Finished',
     finishedAt: 'Finished, {time}',

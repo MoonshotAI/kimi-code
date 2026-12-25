@@ -150,7 +150,6 @@ export default {
     threads: '{n} 个线程',
     forwardedTo: '已转发给 {name}',
     forwardedFrom: '从项目对话转发',
-    sentTo: '已发给 {name}',
     withYourMessage: '随你的消息发出',
     finished: '已结束',
     finishedAt: '已结束，{time}',
