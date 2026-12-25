@@ -445,7 +445,7 @@ describe('questions of several threads', () => {
     expect(host.querySelector('.qs-thread')!.textContent).toBe('Upgrade to Node 24');
     const options = host.querySelector('.pq-options')!;
     press(options, '1');
-    button(host, 'reply in chat').click();
+    button(host, 'reply in the thread').click();
     expect(events).toEqual([
       ['answer', 'q0', { answers: { item: { kind: 'single', optionId: 'a' } }, method: 'number_key' }],
       ['open', 'node', true],

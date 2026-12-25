@@ -286,6 +286,8 @@ export default {
     forYou: '{n} question for you | {n} questions for you',
     orReply: 'Or just {reply}.',
     replyInChat: 'reply in chat',
+    orReplyThread: 'Or {reply}.',
+    replyInThread: 'reply in the thread',
     skip: 'Skip',
     continue: 'Continue',
     chooseMany: 'Choose one or more',

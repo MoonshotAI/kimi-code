@@ -1329,9 +1329,9 @@ provide(panelApiKey, {
     closeDockWorkPanel();
     panel.openFilePreview(req);
   },
-  openAgent: (id) => {
+  openAgent: (id, cwd) => {
     closeDockWorkPanel();
-    panel.openAgentPanel(id);
+    panel.openAgentPanel(id, cwd);
   },
   openTurnDiff: (payload) => {
     closeDockWorkPanel();

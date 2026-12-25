@@ -115,7 +115,7 @@ import {
 } from './sessionThreads';
 import { changesNothing, mayBeChangingFiles, percentFull, shorten, sortByAttention } from './threadOverview';
 import { dropThreadPins, pinsMadeSince } from './pinnedFiles';
-import { formatThreadTurnReport, threadReportOf, turnStepOf } from './threadReport';
+import { fileLink, formatThreadTurnReport, threadReportOf, turnStepOf } from './threadReport';
 import { offerThreadProjectTools } from './threadProjectTools';
 import {
   readThreadsFile,
@@ -2311,11 +2311,11 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       const pins = owed.pinsSince === undefined
         ? []
         : await pinsMadeSince(this.projectStore, this.sessionProject.projectId, threadId, owed.pinsSince);
-      const pinned = pins.map((pin) => (pin.note === undefined ? pin.name : `${pin.name} (${pin.note})`));
+      const pinned = pins.map((pin) => `${fileLink(pin.name, pin.path)}${pin.note === undefined ? '' : ` (${pin.note})`}`);
       const thread = this.threadsById.get(threadId);
       if (thread === undefined || messaging === undefined || this.closing || this.disposed || this.stoppingAll) return;
       const ended = { ...thread, status: owed.status };
-      const { summary, content, fullContent } = formatThreadTurnReport(ended, owed.turn, owed.recap, pinned);
+      const { summary, content, fullContent } = formatThreadTurnReport(ended, owed.turn, owed.recap, pinned, this.project?.workspacePath);
       await messaging
         .sendMessage({
           id: owed.messageId,

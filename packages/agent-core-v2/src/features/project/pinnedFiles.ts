@@ -183,7 +183,6 @@ export async function listPins(store: IProjectStoreService, projectId: string): 
   return entries.toSorted((a, b) => b.pinnedAt - a.pinnedAt);
 }
 
-/** For the thread's report to the coordinator; empty when the pins cannot be read. */
 /** The pins a thread made since `since`, its turn's start: a report names only what that turn pinned. */
 export async function pinsMadeSince(
   store: IProjectStoreService,
@@ -222,7 +221,7 @@ async function refusalOf(
   const [projectRoot, outputs] = await Promise.all([canonicalPath(paths.rootDir), canonicalPath(paths.outputsDir)]);
   const inProjectData = isSameOrInsidePath(real, projectRoot) && !isSameOrInsidePath(real, outputs);
   if (root === undefined || inProjectData || isSameOrInsidePath(real, await canonicalPath(paths.approvalsDir))) {
-    return `${path} is not in the project's folders or outputs/. Only files there can be pinned; settings, roles, memory and scripts cannot.`;
+    return `${path} is not in the project's folders or its outputs folder. Only files there can be pinned; settings, roles, memory and scripts cannot.`;
   }
   const revoked = await Promise.all((meta?.revokedPaths ?? []).map((closed) => canonicalPath(closed)));
   if (revoked.some((closed) => isSameOrInsidePath(real, closed))) return `${path} is in a folder that the user closed to the project.`;

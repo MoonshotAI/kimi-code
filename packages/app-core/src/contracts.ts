@@ -152,6 +152,10 @@ export type OpenFileLink = (target: FileLinkTarget, open: (target: FileLinkTarge
 
 export const OpenFileLinkKey: InjectionKey<OpenFileLink | undefined> = Symbol('openFileLink');
 
+export type FilePathLabel = (path: string) => string;
+
+export const FilePathLabelKey: InjectionKey<Readonly<Ref<FilePathLabel>> | undefined> = Symbol('filePathLabel');
+
 export type OpenSessionLink = (sessionId: string) => void;
 
 export type ResolveOpenSessionLink = () => OpenSessionLink | undefined;

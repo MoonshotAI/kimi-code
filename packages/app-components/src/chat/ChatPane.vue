@@ -17,7 +17,8 @@ import { CronToolContextKey, cronToolContexts } from './tool-calls/cronToolConte
 import BlockList from './BlockList.vue';
 import TranscriptList from './TranscriptList.vue';
 import { settledSteerTurnIdsFor, syncSettledSteerTurnIds } from './steerContinuationState';
-import { PinScrollKey, RevealScrollKey, TranscriptScrollKey } from '@moonshot-ai/app-core/contracts';
+import { FilePathLabelKey, PinScrollKey, RevealScrollKey, TranscriptScrollKey } from '@moonshot-ai/app-core/contracts';
+import { foldersOfReader, shortFilePath } from '../lib/displayPath';
 import ActivityRun from './ActivityRun.vue';
 import CreateProgressBlock from '../worktree/CreateProgressBlock.vue';
 import TurnFold from './TurnFold.vue';
@@ -50,7 +51,7 @@ import { useProjectTranscript } from './useProjectTranscript';
 import MessageTime from './MessageTime.vue';
 import MediaLightbox from './MediaLightbox.vue';
 import { openFileContextMenu } from './fileContextMenu';
-import { createChatFilePathResolver, turnToolFilePaths } from './turnFilePathIndex';
+import { createChatFilePathResolver, imageSourceIn, turnToolFilePaths } from './turnFilePathIndex';
 import MediaRail from './MediaRail.vue';
 import WorkingIndicator from './WorkingIndicator.vue';
 import TurnFailedCard from './TurnFailedCard.vue';
@@ -841,8 +842,7 @@ function turnResolvers(turn: ChatTurn): TurnResolvers {
   if (hit?.key === key) return hit;
   const fn = createChatFilePathResolver(turn, cwd);
   const imageFn = (src: string): Promise<string> => {
-    const resolved = fn(src);
-    return resolved !== null && !resolved.assumed ? client.resolveImageUrl(resolved.path) : client.resolveImageUrl(src);
+    return client.resolveImageUrl(imageSourceIn(src, fn));
   };
   const entry = { key, fn, imageFn };
   turnResolverCache.set(id, entry);
@@ -1228,6 +1228,10 @@ const projectChat = createProjectChatContext({
 });
 const isProjectChat = computed(() => projectChat.scope.value !== undefined);
 provide(ProjectChatContextKey, projectChat);
+provide(FilePathLabelKey, computed(() => {
+  const folders = foldersOfReader(props.cwd, projectChat.folders.value);
+  return (path: string) => shortFilePath(path, folders);
+}));
 const projectTranscript = useProjectTranscript({
   turns: () => props.turns,
   threadId: () => props.threadId,
