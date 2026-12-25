@@ -3189,13 +3189,13 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .a-msg > :deep(.project-line:where(:has(.act.is-open)) + :is(.tool-line, .think, .activity-run)),
 .a-msg > :deep(.block-list > .history-row:where(:has(> .project-line .act.is-open, > .tool-line.open)) + .history-row > .project-line),
 .a-msg > :deep(.block-list > .history-row:where(:has(> .project-line .act.is-open)) + .history-row > :is(.tool-line, .think, .activity-run)) { margin-top: var(--chat-group-gap); }
-/* A message card or the steps card inside a reply keeps 12px to whatever sits around it. */
-.a-msg :deep(.project-line:has(> :is(.pm, .thread-steps))),
-.a-msg :deep(.project-line:has(> :is(.pm, .thread-steps)) + *),
-.a-msg > :deep(.block-list > .history-row:has(> .project-line > :is(.pm, .thread-steps)) > .project-line),
-.a-msg > :deep(.block-list > .history-row:has(> .project-line > :is(.pm, .thread-steps)) + .history-row > *) { margin-top: 12px; }
-.a-msg > :deep(.project-line:first-child:has(> :is(.pm, .thread-steps))),
-.a-msg > :deep(.block-list > .history-row:first-child:has(> .project-line > :is(.pm, .thread-steps)) > .project-line) { margin-top: 0; }
+/* A message card, the steps card or an open question inside a reply keeps 12px to whatever sits around it. */
+.a-msg :deep(.project-line:has(> :is(.pm, .thread-steps, .wrap-up.is-open))),
+.a-msg :deep(.project-line:has(> :is(.pm, .thread-steps, .wrap-up.is-open)) + *),
+.a-msg > :deep(.block-list > .history-row:has(> .project-line > :is(.pm, .thread-steps, .wrap-up.is-open)) > .project-line),
+.a-msg > :deep(.block-list > .history-row:has(> .project-line > :is(.pm, .thread-steps, .wrap-up.is-open)) + .history-row > *) { margin-top: 12px; }
+.a-msg > :deep(.project-line:first-child:has(> :is(.pm, .thread-steps, .wrap-up.is-open))),
+.a-msg > :deep(.block-list > .history-row:first-child:has(> .project-line > :is(.pm, .thread-steps, .wrap-up.is-open)) > .project-line) { margin-top: 0; }
 /* Text after a card: the 12px above stand for the paragraph's own space. */
 .a-msg :deep(.project-line:has(> :is(.pm, .thread-steps)) + .msg .markdown-renderer > .node-slot:first-child),
 .a-msg > :deep(.block-list > .history-row:has(> .project-line > :is(.pm, .thread-steps)) + .history-row > .msg .markdown-renderer > .node-slot:first-child),
