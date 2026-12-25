@@ -78,7 +78,7 @@ export interface OpaqueRange {
 	getBoundingClientRect(): Rect;
 }
 
-export interface TextControlEventMap<TSelf = TextControl> extends ElementEventMap<TSelf> {
+export interface TextControlEventMap<TSelf extends Element = TextControl> extends ElementEventMap<TSelf> {
 	/** Sent after a key, a paste, a cut, undo() or redo() changed the text, not after code set it. Bubbles. */
 	input: TuiEvent<TSelf, TSelf>;
 	/**

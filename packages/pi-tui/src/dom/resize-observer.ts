@@ -191,7 +191,7 @@ export function deliverResizeObservations(root: Element, layOut: () => void): vo
 	}
 }
 
-function capturingRenderRequests(extras: LayoutExtras, host: DocumentHost, run: () => void): boolean {
+export function capturingRenderRequests(extras: LayoutExtras, host: DocumentHost, run: () => void): boolean {
 	let requested = false;
 	extras.host = Object.create(host, {
 		requestRender: {

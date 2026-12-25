@@ -5,6 +5,7 @@ import {
 	type BoxStyle,
 	bordersOf,
 	type CanvasHooks,
+	dispatchEvent,
 	type Element,
 	EMPTY_RECT,
 	ensureExtras,
@@ -31,7 +32,8 @@ import {
 	topLayerHooksOf,
 	viewsShowFocus,
 } from "./element.ts";
-import { deliverResizeObservations } from "./resize-observer.ts";
+import { TuiEvent } from "./events.ts";
+import { capturingRenderRequests, deliverResizeObservations } from "./resize-observer.ts";
 import { inDocumentFrame, textSweepSymbol } from "./text.ts";
 
 export function canvasHooksOf(element: Element): CanvasHooks | undefined {
@@ -99,7 +101,39 @@ export function layoutDocument(document: TuiDocument, columns: number, rows: num
 		};
 		layOut(pollLeaves);
 		deliverResizeObservations(root, () => layOut(false));
+		deliverScrollEvents(root, () => {
+			layOut(false);
+			deliverResizeObservations(root, () => layOut(false));
+		});
 	});
+}
+
+function deliverScrollEvents(root: Box, layOut: () => void): void {
+	const extras = root[layoutSymbol].extras;
+	const host = extras?.host;
+	const views = extras?.scrolledViews;
+	if (!extras || host === undefined || views === undefined) return;
+	extras.scrolledViews = undefined;
+	let failure: { readonly error: unknown } | undefined;
+	const changed = capturingRenderRequests(extras, host, () => {
+		for (const view of views) {
+			if (rootOf(view) !== root) continue;
+			try {
+				dispatchEvent(view, new TuiEvent("scroll"), false);
+			} catch (error) {
+				failure ??= { error };
+			}
+		}
+	});
+	if (failure !== undefined) {
+		const { error } = failure;
+		queueMicrotask(() => {
+			throw error;
+		});
+	}
+	if (!changed) return;
+	layOut();
+	if (extras.scrolledViews !== undefined) host.requestRender();
 }
 
 /** Places the elements of the top layer, in the order they were shown, once the elements they anchor to are placed. */
