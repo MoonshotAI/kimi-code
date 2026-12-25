@@ -27,7 +27,7 @@ vi.mock('../src/composer/Composer.vue', async () => {
   return {
     default: vue.defineComponent({
       name: 'Composer',
-      props: ['placeholderText', 'permissionOverride', 'workingOverride', 'targetAgentId'],
+      props: ['placeholderText', 'thread', 'workingOverride'],
       emits: ['submit', 'steer', 'steerQueued', 'interrupt', 'selectPermission'],
       setup(props, { emit, expose }) {
         const input = vue.ref<HTMLTextAreaElement>();
@@ -36,7 +36,7 @@ vi.mock('../src/composer/Composer.vue', async () => {
           vue.h('textarea', { ref: input, placeholder: props.placeholderText }),
           vue.h('button', { class: 'submit', onClick: () => emit('submit', { text: input.value?.value ?? '', attachments: [] }) }),
           ...['yolo', 'auto'].map((mode) =>
-            vue.h('button', { class: `mode-${mode}`, 'aria-pressed': props.permissionOverride === mode, onClick: () => emit('selectPermission', mode) })),
+            vue.h('button', { class: `mode-${mode}`, 'aria-pressed': props.thread?.permission === mode, onClick: () => emit('selectPermission', mode) })),
         ]);
       },
     }),

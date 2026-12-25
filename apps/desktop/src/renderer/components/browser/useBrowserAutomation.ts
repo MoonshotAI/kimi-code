@@ -1,7 +1,6 @@
-import { computed, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch, watchEffect, type ComputedRef } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch, watchEffect, type ComputedRef, type Ref } from 'vue';
 import { BrowserLiveViewKey } from '../../features';
-import type { useKimiWebClient } from '../../client/client';
-import type { usePanelTabs } from '../../client/composables';
+import type { useMainConversation, usePanelTabs } from '../../client/composables';
 import type { BrowserTabPayload } from '../../client/panel';
 import type { SessionExecutionState } from '../../client/lib';
 import { permissionsStore, projectsStore } from '../../client/stores';
@@ -21,8 +20,18 @@ import { createThreadBrowserReporter, reportedPageUrl, type ThreadBrowserPage } 
 
 const ACTIVITY_LINGER_MS = 1000;
 
+type MainConversation = ReturnType<typeof useMainConversation>;
+
+export interface BrowserAutomationClient {
+  activeSessionId: Readonly<Ref<string | null>>;
+  sessions: Readonly<Ref<readonly { id: string; cwd?: string | null }[]>>;
+  getSessionExecutionState: MainConversation['sessionExecutionState'];
+  awaitSessionExecutionState: MainConversation['awaitSessionExecutionState'];
+  retainSessionExecution: MainConversation['retainSessionExecution'];
+}
+
 export interface BrowserAutomationOptions {
-  client: Pick<ReturnType<typeof useKimiWebClient>, 'activeSessionId' | 'sessions' | 'getSessionExecutionState' | 'awaitSessionExecutionState' | 'retainSessionExecution'>;
+  client: BrowserAutomationClient;
   panel: ReturnType<typeof usePanelTabs>;
   t: (key: string, params?: Record<string, string>) => string;
   whenLayoutSettled: () => Promise<unknown>;

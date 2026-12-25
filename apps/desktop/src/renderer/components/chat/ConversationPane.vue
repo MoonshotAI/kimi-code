@@ -6,7 +6,7 @@ import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, TaskItem, TurnAttachment, UIQuestion } from '../../types';
 import type { QuestionResponse } from '../../api/types';
 import { useSidebarTabs } from '../../core/composables';
-import { BottomSheet, ChatPane, JumpToBottomPill, TurnFailedCard } from '../../features';
+import { BottomSheet, ChatPane, JumpToBottomPill, ModelSwitchLine, openQuestions, ProjectQuestionCard, ProjectQuestionHint, questionDraft, replyToQuestion, TurnFailedCard, useCoordinatorSwitches } from '../../features';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '../../features/support';
 import { hostsStore, configStore, sessionShellStore, promptStore } from '../../client/stores';
 import { ErrorBoundary } from '../../features';
@@ -46,8 +46,8 @@ import type { AttachmentEntry } from '../../editor/features/attachment';
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '../../client/contracts';
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '../../client/client';
 import { track } from '../../lib/track';
-import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews, useSidebarSessionLists, useSessionActions, useMainComposerEvents, useMessageEdit, usePromptPipeline, usePromptSubmission, useCompactionStatus, useMainTranscript, useTaskViews, useConversationViews, usePendingInteractions, useSessionActivity, useActiveSession } from '../../client/composables';
-import { sessionRuntimeStore } from '../../client/stores';
+import { isProjectChatRequest, useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews, useSidebarSessionLists, useSessionActions, useMainComposerEvents, useMessageEdit, usePromptPipeline, usePromptSubmission, useCompactionStatus, useMainTranscript, useTaskViews, useConversationViews, usePendingInteractions, useSessionActivity, useActiveSession, type ComposerSubmitPayload } from '../../client/composables';
+import { approvalsStore, sessionRuntimeStore } from '../../client/stores';
 import { useAppDialogs } from '../../client/composables';
 import { restoreSendDraftAtOrigin, seedEntriesForTurnAttachments, type SelectionActionPayload } from '../../client/lib';
 import type { PanelTab } from '../../client/composables';
@@ -117,7 +117,9 @@ const screenshotProps = computed(() => ({
   onConfigureScreenshotShortcut: configureScreenshotShortcut,
 }));
 const { draftEntry, draftEntryNonce } = storeToRefs(promptStore());
-const { turns, activeModelContext: modelContext } = useMainTranscript();
+const projectShell = inject(ProjectShellKey, null);
+const isProjectSession = computed(() => projectShell?.projectId.value !== undefined);
+const { turns, activeModelContext: modelContext, revealTurnId } = useMainTranscript();
 const { tasks } = useTaskViews();
 const {
   goal,
@@ -146,11 +148,16 @@ const { compaction, pendingCompaction } = useCompactionStatus();
 const { config } = storeToRefs(configStore());
 const { recentSessionsForWorkspace } = useSidebarSessionLists();
 const { forkSession } = useSessionActions();
-const { respondQuestion, respondApproval } = useApprovalActions();
+const { respondQuestion, respondApproval, dismissQuestion } = useApprovalActions();
 const { anyOverlayOpen } = useAppDialogs();
 const { debugModeEnabled, showDebugContext, toggleDebugContext } = useDebugContextOverlay();
 
 const compactPhase = computed(() => resolveCompactPhase(compaction.value, pendingCompaction?.value));
+const modelSwitches = useCoordinatorSwitches({
+  sessionId: () => props.sessionId,
+  turns: () => turns.value,
+  hasEarlierTurns: () => hasMoreMessages.value,
+});
 const {
   workspacesView: workspaces,
   activeWorkspaceId,
@@ -537,14 +544,16 @@ const projectQuestionsOpen = computed(() => {
 });
 watch(() => projectQuestion.value?.questionId, () => { projectQuestionShown.value = true; });
 
-function sendOrReply<P extends ComposerSubmitPayload | ComposerSteerPayload>(payload: P, send: (payload: P) => void): void {
-  if (projectQuestion.value === undefined) {
+function sendOrReply(payload: ComposerSubmitPayload, send: (payload: ComposerSubmitPayload) => void): void {
+  const question = projectQuestion.value;
+  if (question === undefined) {
     send(payload);
     return;
   }
-  void replyToQuestion(projectQuestion.value, payload, respondQuestion).then((replied) => {
+  const asking = turnActive.value;
+  void replyToQuestion(question, payload, respondQuestion).then((replied) => {
     if (replied === 'answered') clearComposerAfterDispatch(payload.snapshot);
-    else if (replied === 'skipped') send(payload);
+    else if (replied === 'skipped') send(asking ? { ...payload, forceQueue: true } : payload);
   });
 }
 
@@ -813,7 +822,7 @@ async function handleResumeTurn(): Promise<void> {
 }
 
 function handleForkTurn(payload: { turnIndex: number }): void {
-  if (!props.sessionId) return;
+  if (!props.sessionId || isProjectSession.value) return;
   void forkSession(props.sessionId, payload.turnIndex);
 }
 
@@ -1209,6 +1218,7 @@ defineExpose({ revealMessage, loadComposerForEdit, fillComposerDraft, insertComp
         :todos="todos"
         :pending-question="isProjectSession ? undefined : pendingQuestion"
         :answer-placeholder="projectQuestion ? t('projects.thread.ownAnswer') : undefined"
+        :send-through="projectQuestion ? sendOrReply : undefined"
         :question-busy-kind="questionBusyKind"
         :pending-approval="pendingApproval"
         :approval-busy="approvalBusy"

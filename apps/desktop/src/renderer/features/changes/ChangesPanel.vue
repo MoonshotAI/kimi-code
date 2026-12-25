@@ -47,6 +47,7 @@ const props = withDefaults(
     root?: string;
     roots?: readonly string[];
     turnNumber?: number | null;
+    agentId?: string;
   }>(),
   { sessionId: null, roots: () => [], turnNumber: null },
 );
@@ -228,6 +229,14 @@ const scopeCounts = computed(() => {
     branch: countFor('branch'),
   };
 });
+
+watch(
+  [viewKey, () => props.agentId],
+  ([key, agentId]) => {
+    if (props.sessionId) store.setViewAgent(key, agentId ?? null);
+  },
+  { immediate: true },
+);
 
 watch(
   () => props.turnNumber,

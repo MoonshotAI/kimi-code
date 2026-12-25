@@ -166,9 +166,29 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
     case 'files':
       return {};
     case 'diff': {
-      const { root, agentId } = (tab.payload as DiffTabPayload | undefined) ?? {};
-      const threadRoot = agentId === undefined ? undefined : ctx.project?.()?.changes?.path;
+      const payload = (tab.payload as DiffTabPayload | undefined) ?? {};
+      const threadChanges = ctx.project?.()?.changes;
+      const thread = payload.agentId !== undefined && threadChanges?.agentId === payload.agentId ? threadChanges : undefined;
       const sessionId = client.activeSessionId.value;
+      if (thread !== undefined) {
+        return {
+          sessionId,
+          cwd: thread.path,
+          root: thread.path,
+          roots: [thread.path],
+          agentId: thread.agentId,
+          turnNumber: null,
+          onOpenFile: (path: string) => panel.openFilePreview({ path: resolveLocalPath(thread.path, path) }),
+          onOpenFileTab: (path: string) => panel.openFilePreview({ path: resolveLocalPath(thread.path, path) }),
+          onAttachComment: (comment: DiffCommentPayload) => {
+            ctx.onQuoteAction?.(
+              { action: 'comment', quote: comment.code, comment: comment.comment },
+              `${resolveLocalPath(thread.path, comment.path)}:${diffCommentPlace(comment)}`,
+            );
+          },
+        };
+      }
+      const root = payload.root;
       const { root: panelRoot, roots } = activePanelRoots.value;
       const turns = client.turns?.value ?? [];
       let latestTurnNumber: number | null = null;
