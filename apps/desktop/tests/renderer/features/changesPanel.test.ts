@@ -1435,6 +1435,146 @@ describe('ChangesPanel', () => {
     expect(changesStore().viewOf('s1\u0000/repo').baseRef).toBe('v1');
   });
 
+  describe('while another base loads', () => {
+    interface Held { readonly base: string; readonly path: string; readonly answer: (line: string) => void; readonly fail: () => void }
+    let held: Held[];
+    let holding: boolean;
+
+    beforeEach(() => {
+      held = [];
+      holding = false;
+      apiMock.getGitStatus.mockImplementation(async () => ({ ...statusFixture(), revision: { files: statusFixture().files, additions: 6, deletions: 2 } }));
+      apiMock.getFileDiff.mockImplementation((_sid: string, path: string, input: { base: string }, options: { signal: AbortSignal }) => {
+        const answerOf = (line: string) => ({ path, diff: `@@ -10,1 +10,1 @@\n-old line\n+${line}\n`, truncated: false });
+        if (!holding) return Promise.resolve(answerOf(`from ${input.base}`));
+        return new Promise((done, fail) => {
+          options.signal.addEventListener('abort', () => fail(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+          held.push({ base: input.base, path, answer: (line) => done(answerOf(line)), fail: () => fail(new Error('git broke')) });
+        });
+      });
+    });
+
+    const cardOf = (el: HTMLElement): HTMLElement => el.querySelector<HTMLElement>('.cfc[data-path="src/gitService.ts"]')!;
+    const last = (base: string): Held => held.findLast((one) => one.base === base && one.path === 'src/gitService.ts')!;
+    const compareWith = async (baseRef: string): Promise<void> => {
+      changesStore().setScope('s1\0/repo', 'branch', { baseRef });
+      await flush();
+    };
+    const openOn = async (baseRef: string): Promise<HTMLElement> => {
+      const el = mountPanel();
+      await flush();
+      await compareWith(baseRef);
+      expect(cardOf(el).textContent).toContain(`from ${baseRef}`);
+      holding = true;
+      return el;
+    };
+
+    it('keeps the lines on screen, marked as loading and closed to comments, until the new ones arrive', async () => {
+      const el = await openOn('main');
+      await compareWith('older');
+      expect(cardOf(el).querySelector('.cfc-loading')).toBeNull();
+      expect(cardOf(el).textContent).toContain('from main');
+      expect(cardOf(el).querySelector('.cfc-pending')?.textContent).toContain('Loading');
+      expect(cardOf(el).querySelector('.cfc-body')?.hasAttribute('inert')).toBe(true);
+
+      last('older').answer('from older');
+      await flush();
+      expect(cardOf(el).textContent).toContain('from older');
+      expect(cardOf(el).textContent).not.toContain('from main');
+      expect(cardOf(el).querySelector('.cfc-pending')).toBeNull();
+      expect(cardOf(el).querySelector('.cfc-body')?.hasAttribute('inert')).toBe(false);
+    });
+
+    it('leaves the lines alone when the new base has the same ones', async () => {
+      const el = await openOn('main');
+      const store = changesStore();
+      const linesFor = (base: string): unknown => store.diffOf(store.diffCacheKey('s1\0/repo', `branch:${base}`, 'src/gitService.ts'))!.lines;
+      await compareWith('older');
+      last('older').answer('from main');
+      await flush();
+      expect(linesFor('older')).toBe(linesFor('main'));
+      expect(cardOf(el).querySelector('.cfc-pending')).toBeNull();
+    });
+
+    it('ends on the base chosen last when bases are changed quickly and answers come late', async () => {
+      const el = await openOn('main');
+      await compareWith('older');
+      const older = last('older');
+      await compareWith('oldest');
+      expect(cardOf(el).querySelector('.cfc-loading')).toBeNull();
+      expect(cardOf(el).textContent).toContain('from main');
+
+      last('oldest').answer('from oldest');
+      await flush();
+      older.answer('from older');
+      await flush();
+      expect(cardOf(el).textContent).toContain('from oldest');
+      expect(cardOf(el).textContent).not.toMatch(/from (main|older)/);
+      expect(cardOf(el).querySelector('.cfc-pending')).toBeNull();
+    });
+
+    it('says that the new lines could not be loaded instead of leaving the old ones, also while it tries again', async () => {
+      const el = await openOn('main');
+      await compareWith('older');
+      last('older').fail();
+      await flush();
+      expect(cardOf(el).textContent).toContain('Could not load diff');
+      expect(cardOf(el).textContent).not.toContain('from main');
+
+      cardOf(el).querySelector<HTMLButtonElement>('.cfc-link')!.click();
+      await flush();
+      expect(cardOf(el).querySelector('.cfc-loading')).not.toBeNull();
+      expect(cardOf(el).textContent).not.toContain('from main');
+    });
+
+    it('keeps the hidden lines that were opened open until the new ones arrive', async () => {
+      const el = await openOn('main');
+      const store = changesStore();
+      store.revealLines(store.diffCacheKey('s1\0/repo', 'branch:main', 'src/gitService.ts'), [1, 9]);
+      await flush();
+      const before = cardOf(el).querySelector('.cfc-body')!.textContent;
+      await compareWith('older');
+      expect(cardOf(el).querySelector('.cfc-body')!.textContent).toBe(before);
+    });
+
+    it('shows the placeholder for a file that was closed, and for another view', async () => {
+      const el = await openOn('main');
+      const store = changesStore();
+      store.setFileCollapsed('s1\0/repo', 'src/gitService.ts', true);
+      await compareWith('older');
+      expect(cardOf(el).querySelector('.cfc-loading')).not.toBeNull();
+      expect(cardOf(el).textContent).not.toContain('from main');
+
+      await compareWith('main');
+      store.setFileCollapsed('s1\0/repo', 'src/gitService.ts', false);
+      await compareWith('oldest');
+      store.setScope('s1\0/repo', 'staged');
+      await flush();
+      expect(cardOf(el).querySelector('.cfc-loading')).not.toBeNull();
+      expect(cardOf(el).textContent).not.toContain('from main');
+    });
+
+    it('never shows lines of another session or folder', async () => {
+      const el = await openOn('main');
+      const store = changesStore();
+      await compareWith('older');
+      expect(cardOf(el).textContent).toContain('from main');
+      app!.unmount();
+      el.remove();
+      for (const over of [{ sessionId: 's2' }, { root: '/other', roots: ['/other'], cwd: '/other' }]) {
+        const key = `${over.sessionId ?? 's1'}\0${over.root ?? '/repo'}`;
+        store.setScope(key, 'branch', { baseRef: 'older' });
+        const other = mountPanel(4, over);
+        await flush();
+        expect(cardOf(other).querySelector('.cfc-loading')).not.toBeNull();
+        expect(cardOf(other).textContent).not.toContain('from main');
+        app!.unmount();
+        other.remove();
+      }
+      app = undefined;
+    });
+  });
+
   it('names a base that disappeared and offers another one instead of old files', async () => {
     apiMock.getGitStatus.mockImplementation(async (_sid, input) => {
       if (input?.revision) throw new DaemonApiError({ code: 40409, msg: 'unknown commit: gone', requestId: 'r' });
