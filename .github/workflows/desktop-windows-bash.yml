@@ -1,7 +1,15 @@
 name: Windows Desktop Bash runtime
 
+# Desktop picks the Bash it runs commands with at startup: Git Bash when Git
+# for Windows is installed and TEMP is the standard one, its own bundled Bash
+# otherwise. The E2E jobs keep TEMP on the runner's work disk, so every Desktop
+# scenario there runs the bundled Bash. This workflow covers the other two
+# machines a user can have: one with Git, where the scenarios about commands
+# run with Git Bash, and one where Git cannot be found. The nightly E2E run
+# calls it, and it also runs on pull requests that touch the paths below.
 on:
   workflow_dispatch:
+  workflow_call:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -30,7 +38,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-windows-bash-${{ github.event.pull_request.number || github.ref }}
+  # A run of its own keeps one run per pull request or branch. Called from
+  # another workflow it joins a group of that run, so two nightly runs on main
+  # do not cancel each other's job.
+  group: desktop-windows-bash-${{ github.event.pull_request.number || (github.workflow == 'Windows Desktop Bash runtime' && github.ref) || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -67,12 +78,12 @@ jobs:
           exit 0
       - name: Start the built Desktop and resume a local session after restart
         run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop scenarios/conversation/continues-after-restart.spec.ts
-      - name: Read workspace and user profile files through the Desktop Bash tool
+      - name: Run, stop and background commands through Git Bash in Desktop
         env:
           E2E_EXPECT_WINDOWS_BASH: system
         run: |
           $env:TMP = $env:TEMP = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AppData\Local\Temp'
-          pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop scenarios/shell/read-workspace-and-home.spec.ts
+          pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop scenarios/shell scenarios/turn/stop-running-command.spec.ts scenarios/turn/stopping-a-command-ends-the-script-it-started.spec.ts
       - name: Complete a Desktop Bash session without discoverable Git or Git Bash
         shell: pwsh
         env:

@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { CLI_BUILD_ENV, CLI_ENTRY_ENV, createTestHome, isolateProcessEnv, solidPng } from '@moonshot-ai/testkit/fixtures';
@@ -7,9 +7,10 @@ import { expect, test } from '@playwright/test';
 
 import { StartupFailure } from '../support/verbs';
 import { hostedClipboard } from '../surfaces/clipboard';
+import { windowsProfileEnv } from '../surfaces/environment';
 import { loadNodePty } from '../surfaces/terminal-process';
 import { startTui, TuiDriver } from '../surfaces/tui';
-import { windowsLauncher } from '../surfaces/windows-console';
+import { typedCommand, windowsLauncher } from '../surfaces/windows-console';
 
 const marker = 'PROBE_EXIT=';
 
@@ -127,6 +128,32 @@ test('a partial startup trace records only known phases and stays with its own l
     expect(timeline).not.toMatch(/secret|cli-st|preflight:end|finishStartup:end/);
     expect(timeline).toContain('Not observed: first nonblank screen, editor and model ready');
     expect(await next.startup.describe()).toContain('Not observed: PowerShell trace, CLI trace, first PTY output');
+  } finally {
+    await home.remove();
+  }
+});
+
+test('on Windows the product gets the profile variables a signed-in user has, and no HOME', () => {
+  expect(windowsProfileEnv('D:\\a\\_temp\\home of 用户')).toEqual({ HOME: undefined, HOMEDRIVE: 'D:', HOMEPATH: '\\a\\_temp\\home of 用户' });
+});
+
+test('the launcher types the command by name in PowerShell when the installed command is under test, and starts node itself otherwise', async () => {
+  const home = await createTestHome('tui-typed');
+  try {
+    const typed = typedCommand('C:\\Program Files\\nodejs\\kimi.cmd', ['file:///guard.mjs', 'file:///stall.mjs'], '--max-old-space-size=4096');
+    const { file } = await windowsLauncher(home, ["it's", '--yolo'], marker, { image: undefined, readsConsole: false, typed });
+    const script = await readFile(file, 'utf8');
+    expect(script).toContain('& kimi.cmd @typedArgs');
+    expect(script).toContain("$typedArgs = @('it''s', '--yolo')");
+    expect(script).toContain("$env:Path = 'C:\\Program Files\\nodejs' + ';' + $env:Path");
+    expect(script).toContain("$env:NODE_OPTIONS = '--max-old-space-size=4096 --import file:///guard.mjs --import file:///stall.mjs'");
+    expect(script).toContain('$code = $LASTEXITCODE');
+    expect(script).not.toContain('ProcessStartInfo');
+    const direct = await readFile((await windowsLauncher(home, ['main.mjs'], marker, { image: undefined, readsConsole: false })).file, 'utf8');
+    expect(direct).toContain('ProcessStartInfo');
+    expect(direct).not.toContain('typedArgs');
+    expect(typedCommand('', [], undefined)).toBeUndefined();
+    expect(typedCommand(undefined, [], undefined)).toBeUndefined();
   } finally {
     await home.remove();
   }
