@@ -224,6 +224,8 @@ import {
   environmentEntryInfo,
   snapshotAgentEnvironmentBinding,
   sessionWorktreeProperties,
+  worktreeSessionProperties,
+  LOCAL_ENVIRONMENT_ID,
   reloadProgramForSession,
   resumeSessionById,
   sessionDirOf,
@@ -3520,15 +3522,28 @@ export function createKimiHarness(options: KimiHarnessOptions): KimiHarness {
     sessionStartedDynamicProperties: async ({ sessionId }) => {
       const session = getLiveSessionById(rpc.engineAccessor, sessionId);
       const worktrees = rpc.engineAccessor.get(IWorktreeService);
+      const checkoutOf = (cwd: string) => worktrees.resolveCheckout(cwd);
       return {
         experimental_flags: rpc.enabledExperimentalFlags(),
         experimental_beta: rpc.experimentalBetaEnabled(),
         ...(session === undefined
-          ? {}
-          : await sessionWorktreeProperties(session, (cwd) => worktrees.resolveCheckout(cwd))),
+          ? await storedSessionWorktreeProperties(rpc, sessionId, checkoutOf)
+          : await sessionWorktreeProperties(session, checkoutOf)),
       };
     },
   });
+}
+
+async function storedSessionWorktreeProperties(
+  rpc: SDKRpcClientV2,
+  sessionId: string,
+  checkoutOf: (cwd: string) => ReturnType<IWorktreeService['resolveCheckout']>,
+) {
+  const stored = await rpc.engineAccessor.get(ISessionIndex).get(sessionId);
+  if (stored === undefined) return {};
+  const local = stored.environmentId === undefined || stored.environmentId === LOCAL_ENVIRONMENT_ID;
+  if (!local || stored.cwd === undefined) return worktreeSessionProperties(undefined);
+  return worktreeSessionProperties(await checkoutOf(stored.cwd).catch(() => undefined));
 }
 
 /** v1's `requiredWorkDir`: reject blank and normalize to the canonical spelling. */

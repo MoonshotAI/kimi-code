@@ -517,6 +517,7 @@ export * from '#/app/projectSessions/projectSessions';
 export * from '#/features/worktree/app/worktree';
 export {
   sessionWorktreeProperties,
+  worktreeSessionProperties,
   unpushedCommitsBucket,
   worktreeOriginOf,
   type UnpushedCommitsBucket,

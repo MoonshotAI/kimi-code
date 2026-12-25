@@ -209,7 +209,6 @@ function makeHarness(initialSession: Session) {
     onConfigDiagnosticsChanged: vi.fn(() => vi.fn()),
     createSession: vi.fn(async () => initialSession),
     resumeSession: vi.fn(async () => initialSession),
-    forkSession: vi.fn(async () => initialSession),
     listSessions: vi.fn(async () => []),
     close: vi.fn(async () => {}),
     track: vi.fn(),

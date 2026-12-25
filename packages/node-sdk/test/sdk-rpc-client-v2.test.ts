@@ -6163,9 +6163,15 @@ describe('KimiHarness worktrees', () => {
       const external = join(repoDir, 'external-wt');
       await git(repo, 'worktree', 'add', '-q', '--detach', external);
       const linked = await harness.createSession({ workDir: external });
+      const copied = await harness.copySession({ id: linked.id });
 
       const started = records.filter((record) => record.event === 'session_started');
-      expect(started).toHaveLength(3);
+      expect(started).toHaveLength(4);
+      expect(started.find((row) => row.sessionId === copied.id)?.properties).toMatchObject({
+        source: 'fork',
+        is_worktree: true,
+        worktree_origin: 'external',
+      });
       expect(started.find((row) => row.sessionId === plain.id)?.properties).toMatchObject({
         is_worktree: false,
       });
