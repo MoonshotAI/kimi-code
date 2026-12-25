@@ -274,6 +274,17 @@ async function journey(page: Page, session: Session, id: string, turns: number, 
       await run(pass === 1 ? 'stream-scroll' : `stream-scroll-${pass}`, () => scrollUp(page, devtools));
       streaming();
     }
+    const heights = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.md-sections > .markdown-renderer')].map(el => {
+      const shown = el.getBoundingClientRect().height;
+      const marked = el.hasAttribute('data-md-measured');
+      const value = getComputedStyle(el).contentVisibility;
+      el.style.contentVisibility = 'visible';
+      const full = el.getBoundingClientRect().height;
+      el.style.contentVisibility = '';
+      return { shown, full, marked, value };
+    }));
+    streaming();
+    process.stdout.write(`HEIGHTS ${JSON.stringify({ sections: heights.length, marked: heights.filter(row => row.marked).length, auto: heights.filter(row => row.value === 'auto').length, off: Math.max(0, ...heights.slice(0, -1).map(row => Math.abs(row.shown - row.full))) })}\n`);
     expect((await server.waitIdle(id, { timeoutMs: 60_000 })).last_turn_outcome).toBe('completed');
     await toBottom(page, devtools);
     await page.getByText(finalLine, { exact: true }).last().waitFor();
