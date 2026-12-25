@@ -157,7 +157,10 @@ test('auto does not lift the role, a role that changes nothing, a folder taken b
   const engine = await start(open, model);
   const store = engine.get(IProjectStoreService);
   await store.writeRole(engine.projectId, 'writer', { access: { off: ['commands'], servers: {}, newServers: true } });
-  await store.writeRole(engine.projectId, 'reader', { access: { off: ['edit', 'commands'], servers: {}, newServers: true } });
+  const { role: readerRole } = await store.writeRole(engine.projectId, undefined, {
+    name: 'Reader',
+    access: { off: ['edit', 'commands'], servers: {}, newServers: true },
+  });
   engine.lane('Role').script(bash('ls'), say('No.'));
   engine.lane('Reader').script(bash(risky), call('Write', { path: `${engine.home.workspace}/x.ts`, content: 'x' }), say('No.'));
   const folder = join(engine.home.home, 'extra');
@@ -168,7 +171,7 @@ test('auto does not lift the role, a role that changes nothing, a folder taken b
   modeOf(engine, MAIN_AGENT_ID).setMode('auto');
   const role = await engine.create('Role', { role: 'writer' });
   await engine.untilStatus(role.id, 'idle');
-  const reader = await engine.create('Reader', { role: 'reader' });
+  const reader = await engine.create('Reader', { role: readerRole.id });
   await engine.untilStatus(reader.id, 'idle');
   const free = await engine.create('Free');
   await engine.untilStatus(free.id, 'idle');

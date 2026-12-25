@@ -525,10 +525,12 @@ describe('project permissions through the real policy chain', () => {
         `cd "${homeDir}" && cat approvals/x`,
         `ls ${homeDir}/app\\rovals`,
       ];
+      // A role without commands refuses every command before the folder is looked at.
+      const refusal = agentId === NO_CHANGES ? NO_CHANGES_REFUSAL : 'approvals';
       for (const command of commands) {
-        expect(await decide(bash(command)), command).toContain('approvals');
+        expect(await decide(bash(command)), command).toContain(refusal);
       }
-      expect(await decide(bash('cat approvals/x', homeDir))).toContain('approvals');
+      expect(await decide(bash('cat approvals/x', homeDir))).toContain(refusal);
     });
   });
 
@@ -637,7 +639,9 @@ describe('project permissions through the real policy chain', () => {
     await store.revokeAuthorizedPath(projectId, extra);
     expect(await decide(read)).toContain('took back access');
     expect(await decide(file('Grep', extra))).toContain('took back access');
-    expect(await decide(bash(`cat "${extra}/notes.txt"`))).toContain('took back access');
+    expect(await decide(bash(`cat "${extra}/notes.txt"`))).toContain(
+      agentId === NO_CHANGES_CHILD ? NO_CHANGES_REFUSAL : 'took back access',
+    );
     expect(await decide(file('Read', join(root, 'elsewhere.txt')))).toBe('allowed');
     await store.grantPathAccess(projectId, kept);
     expect(await decide(file('Read', join(kept, 'a.txt')))).toBe('allowed');
