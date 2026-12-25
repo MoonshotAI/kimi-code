@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { cpus, loadavg } from 'node:os';
@@ -96,7 +96,23 @@ async function within<T>(label: string, work: Promise<T>, describe: () => string
   }
 }
 
+let savedEvents: string | undefined;
+
+async function resetSavedEvents(home: TestHome, copies: number): Promise<void> {
+  const dir = join(home.dataDir, 'telemetry');
+  if (savedEvents === undefined) {
+    const file = (await readdir(dir).catch(() => [])).find((name) => name.startsWith('failed_') && name.endsWith('.jsonl'));
+    if (file !== undefined) savedEvents = await readFile(join(dir, file), 'utf8');
+  }
+  await rm(dir, { recursive: true, force: true });
+  if (copies === 0) return;
+  if (savedEvents === undefined) throw new Error('No launch has saved unsent events yet');
+  await mkdir(dir, { recursive: true });
+  for (let index = 0; index < copies; index += 1) await writeFile(join(dir, `failed_${index.toString(16).padStart(12, '0')}.jsonl`), savedEvents);
+}
+
 async function launch(command: Command, home: TestHome, set?: Readonly<Record<string, string>>): Promise<Launch> {
+  await resetSavedEvents(home, Number(set?.['PERF_SAVED_EVENTS'] ?? 0));
   const screen = new VirtualTerminal(120, 40);
   const env = launchEnv(home, set);
   const started = performance.now();
@@ -202,6 +218,7 @@ function open(command: Command, home: TestHome, set?: Readonly<Record<string, st
 async function sendAtOnce(command: Command, home: TestHome, model: FakeModel, set: Readonly<Record<string, string>>, wait: boolean): Promise<{ sent: number | null; view: string }> {
   const before = model.requests().length;
   model.script(say('Received.'));
+  await resetSavedEvents(home, 0);
   const app = open(command, home, set);
   try {
     if (wait) await app.visible(BOX);
@@ -220,6 +237,7 @@ async function sendAtOnce(command: Command, home: TestHome, model: FakeModel, se
 }
 
 async function typeWhileLoading(command: Command, home: TestHome, set: Readonly<Record<string, string>>): Promise<number[]> {
+  await resetSavedEvents(home, 0);
   const app = open(command, home, set);
   const text = 'abcdefghijklmnopqrstuvwxyz0123456789';
   try {
@@ -339,6 +357,8 @@ it('measures the terminal from process start until typed text appears', async ()
       { name: 'native', command: nativeCommand, home: shared },
       { name: 'native, test switches', command: nativeCommand, home: shared, env: TEST_SWITCHES },
       ...Object.entries(ABLATIONS).map(([name, env]) => ({ name: `native, ${name}`, command: nativeCommand, home: shared, env })),
+      { name: 'native, 20 saved', command: nativeCommand, home: shared, env: { PERF_SAVED_EVENTS: '20' } },
+      { name: 'native, 100 saved', command: nativeCommand, home: shared, env: { PERF_SAVED_EVENTS: '100' } },
       { name: 'native-again', command: nativeCommand, home: shared },
       { name: 'native+50', command: nativeCommand, home: shared, env: { PERF_INJECT_MS: '50' } },
       { name: 'native+200', command: nativeCommand, home: shared, env: { PERF_INJECT_MS: '200' } },
@@ -428,7 +448,7 @@ it('measures the terminal from process start until typed text appears', async ()
 
     const report = {
       platform: process.platform, arch: process.arch, node: process.version, commit: process.env['GITHUB_SHA'], run: process.env['GITHUB_RUN_ID'],
-      cpu: cpus()[0]?.model, cores: cpus().length, load: loadavg(), rounds, policyRequests, trustAnswers,
+      cpu: cpus()[0]?.model, cores: cpus().length, load: loadavg(), rounds, policyRequests, trustAnswers, savedEvents: savedEvents?.length,
       environment: Object.fromEntries(Object.entries(launchEnv(floorHome, quick.env)).filter(([key]) => /^(KIMI_|CI$|GIT|TERM|NODE_|COLOR|NO_COLOR|FORCE_COLOR)/.test(key))),
       conditions: Object.fromEntries([...samples].map(([name, rows]) => [name, {
         ready: summary(rows.map((row) => row.ready)),
