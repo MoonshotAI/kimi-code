@@ -7,7 +7,6 @@ scenario(
   {
     onlyOn: ['tui'],
     reason: 'Only the terminal UI scrolls the draft and places the cursor of the terminal itself; Desktop and Web leave both to the browser, and an ACP editor keeps its own input.',
-    exceptPlatforms: { win32: 'The driver cannot read where the hidden terminal cursor stands in the Windows console.' },
   },
   async ({ product, model }) => {
     const steps = Array.from({ length: 18 }, (_, index) => `Step ${String(index + 1).padStart(2, '0')}: check a crate.`);
