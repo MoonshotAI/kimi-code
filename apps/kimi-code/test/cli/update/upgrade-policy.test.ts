@@ -10,8 +10,20 @@ import { getUpgradePolicyFile } from '#/utils/paths';
 import { resetKimiRegionCache } from '#/utils/region';
 
 const prompt = vi.hoisted(() => vi.fn());
+const refreshes = vi.hoisted((): Promise<unknown>[] => []);
 
 vi.mock('#/cli/update/forced-prompt', () => ({ promptForForcedUpgradeChoice: prompt }));
+vi.mock(import('#/cli/update/upgrade-policy'), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    refreshUpgradePolicy: () => {
+      const refresh = actual.refreshUpgradePolicy();
+      refreshes.push(refresh);
+      return refresh;
+    },
+  };
+});
 vi.mock('#/cli/update/source', () => ({ detectInstallSource: async () => 'npm-global' }));
 vi.mock('#/cli/update/refresh', () => ({
   refreshUpdateCache: async () => ({ source: 'cdn', channel: 'latest', checkedAt: null, latest: '9.0.0', manifest: null }),
@@ -31,7 +43,8 @@ beforeEach(() => {
   vi.stubGlobal('fetch', () => respond());
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await Promise.all(refreshes.splice(0));
   resetKimiRegionCache();
   rmSync(home, { recursive: true, force: true });
 });
