@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from 'node:util';
+
 import { visibleWidth, wrapTextWithAnsi } from '@moonshot-ai/pi-tui';
 import {
   AnsiComponentElement,
@@ -6,6 +8,7 @@ import {
   type DomComponent,
   type Element,
   Image,
+  Span,
   spansFromAnsi,
   TextBlock,
   themeColor,
@@ -13,7 +16,7 @@ import {
 
 import { ImageThumbnail } from '#/tui/components/media/image-thumbnail';
 import { USER_MESSAGE_BULLET } from '#/tui/constant/symbols';
-import { currentTheme } from '#/tui/theme';
+import { currentTheme, type ColorToken } from '#/tui/theme';
 import { imageSource, type ImageAttachment } from '#/tui/utils/image-attachment-store';
 import { findInlineSkillTokens } from '#/tui/utils/inline-skill-tokens';
 import { renderMessageLines } from '#/tui/utils/message-lines';
@@ -45,14 +48,26 @@ interface MessageTree {
   readonly renderCache: WidthRenderCache;
 }
 
-export class UserMessageComponent implements DomComponent {
+interface MessageElements {
+  readonly markerBlock: TextBlock;
+  readonly body: TextBlock;
+}
+
+interface TextSegment {
+  readonly text: string;
+  readonly skill: boolean;
+}
+
+export class UserMessageComponent extends Box implements DomComponent {
   private text: string;
   private readonly marker: string;
   private readonly skillNames?: readonly string[];
   private readonly attachments: readonly ImageAttachment[];
   private steerPending: boolean;
+  private readonly color: ColorToken | undefined;
   private thumbnails: readonly ImageThumbnail[] = [];
-  private domTree: MessageTree | undefined;
+  private dom: MessageElements | undefined;
+  private readonly elementLines = new WidthRenderCache();
   private lineTree: MessageTree | undefined;
 
   constructor(
@@ -61,11 +76,14 @@ export class UserMessageComponent implements DomComponent {
     bullet?: string,
     skillNames?: readonly string[],
     steerPending = false,
+    color?: ColorToken,
   ) {
+    super();
     this.text = text;
     this.marker = bullet ?? USER_MESSAGE_BULLET;
     this.skillNames = skillNames;
     this.steerPending = steerPending;
+    this.color = color;
     this.attachments = images ?? [];
   }
 
@@ -93,17 +111,25 @@ export class UserMessageComponent implements DomComponent {
   private styleText(tree: MessageTree): void {
     const text = this.colorText(this.text);
     const shown = text.trim() !== '';
-    const style = (styled: string): string => (this.steerPending ? currentTheme.fade(styled) : styled);
     const marker = shown && this.marker.length > 0 ? currentTheme.boldFg('roleUser', this.marker) : '';
     tree.renderCache.clear();
-    tree.markerBlock.replaceChildren(...spansFromAnsi(style(marker)));
-    tree.body.replaceChildren(...(shown ? spansFromAnsi(style(text)) : []));
+    tree.markerBlock.replaceChildren(...spansFromAnsi(this.faded(marker)));
+    tree.body.replaceChildren(...(shown ? spansFromAnsi(this.faded(text)) : []));
+  }
+
+  private faded(styled: string): string {
+    return this.steerPending ? currentTheme.fade(styled) : styled;
   }
 
   private restyleTrees(): void {
-    for (const tree of [this.domTree, this.lineTree]) {
-      if (tree !== undefined) this.styleText(tree);
-    }
+    this.elementLines.clear();
+    if (this.lineTree !== undefined) this.styleText(this.lineTree);
+  }
+
+  private bodyNodes(): (Span | string)[] {
+    if (this.text.length === 0) return [];
+    if (this.color !== undefined) return [stripVTControlCharacters(this.text)];
+    return this.segments(this.text).map(({ text, skill }) => (skill ? skillSpan(text) : text));
   }
 
   isSteerPending(): boolean {
@@ -113,35 +139,37 @@ export class UserMessageComponent implements DomComponent {
   setSteerPending(pending: boolean): void {
     if (this.steerPending === pending) return;
     this.steerPending = pending;
+    if (this.dom !== undefined) {
+      this.dom.markerBlock.style.dim = pending;
+      this.dom.body.style.dim = pending;
+    }
     this.restyleTrees();
   }
 
   colorText(text: string): string {
+    return this.segments(text)
+      .map((segment) => currentTheme.boldFg(segment.skill ? 'primary' : 'roleUser', segment.text))
+      .join('');
+  }
+
+  private segments(text: string): TextSegment[] {
     const names = this.skillNames;
-    if (names === undefined || names.length === 0) {
-      return currentTheme.boldFg('roleUser', text);
-    }
+    if (names === undefined || names.length === 0) return [{ text, skill: false }];
     const known = new Set(names.map(normalizeSkillTokenName));
     const tokens = findInlineSkillTokens(text, {
       isKnownSkill: (commandName) => known.has(normalizeSkillTokenName(commandName)),
       includeLeading: true,
     });
-    if (tokens.length === 0) {
-      return currentTheme.boldFg('roleUser', text);
-    }
-    const segments: string[] = [];
+    if (tokens.length === 0) return [{ text, skill: false }];
+    const segments: TextSegment[] = [];
     let cursor = 0;
     for (const token of tokens) {
-      if (token.start > cursor) {
-        segments.push(currentTheme.boldFg('roleUser', text.slice(cursor, token.start)));
-      }
-      segments.push(currentTheme.boldFg('primary', text.slice(token.start, token.end)));
+      if (token.start > cursor) segments.push({ text: text.slice(cursor, token.start), skill: false });
+      segments.push({ text: text.slice(token.start, token.end), skill: true });
       cursor = token.end;
     }
-    if (cursor < text.length) {
-      segments.push(currentTheme.boldFg('roleUser', text.slice(cursor)));
-    }
-    return segments.join('');
+    if (cursor < text.length) segments.push({ text: text.slice(cursor), skill: false });
+    return segments;
   }
 
   invalidate(): void {
@@ -150,12 +178,37 @@ export class UserMessageComponent implements DomComponent {
   }
 
   [DOM_ELEMENT](): Box {
-    if (this.domTree === undefined) this.domTree = this.messageTree(this.attachments.map(thumbnailImage));
-    return this.domTree.element;
+    this.dom ??= this.buildElement();
+    return this;
+  }
+
+  private buildElement(): MessageElements {
+    const dom = { markerBlock: new TextBlock(), body: new TextBlock() };
+    const role = { bold: true, color: themeColor('roleUser'), dim: this.steerPending } as const;
+    Object.assign(dom.markerBlock.style, {
+      ...role,
+      width: visibleWidth(this.marker),
+      flexShrink: 0,
+      userSelect: 'none',
+    });
+    Object.assign(dom.body.style, { ...role, color: themeColor(this.color ?? 'roleUser') });
+    if (this.text.length > 0) dom.markerBlock.textContent = this.marker;
+    dom.body.append(...this.bodyNodes());
+    const content = new Box();
+    Object.assign(content.style, { flexGrow: 1, flexBasis: 0 });
+    content.append(dom.body, ...this.attachments.map(thumbnailImage));
+    Object.assign(this.style, { flexDirection: 'row', paddingTop: 1 });
+    this.append(dom.markerBlock, content);
+    return dom;
   }
 
   render(width: number): string[] {
-    const tree = this.domTree?.element.isConnected ? this.domTree : this.ensureLineTree();
+    if (this.dom !== undefined && this.isConnected) {
+      return this.elementLines.render(width, (safeWidth) =>
+        markOsc133Zone(renderMessageLines(this, safeWidth, visibleWidth(this.marker))),
+      );
+    }
+    const tree = this.ensureLineTree();
     return tree.renderCache.render(width, (safeWidth) =>
       markOsc133Zone(renderMessageLines(tree.element, safeWidth, visibleWidth(this.marker))),
     );
@@ -182,6 +235,12 @@ function thumbnailImage(attachment: ImageAttachment): Image {
     color: themeColor('accent'),
   });
   return image;
+}
+
+function skillSpan(text: string): Span {
+  const span = new Span(text);
+  span.style.color = themeColor('primary');
+  return span;
 }
 
 function normalizeSkillTokenName(name: string): string {

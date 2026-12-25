@@ -1710,6 +1710,7 @@ export class KimiTUI {
       turnId: undefined,
       renderMode: 'plain',
       content: currentTheme.fg('shellMode', `$ ${command}`),
+      color: 'shellMode',
       bullet: '',
     });
     const commandId = nextTranscriptId();
@@ -4299,6 +4300,7 @@ export class KimiTUI {
           entry.bullet,
           [...skillNames],
           entry.steerPending === true,
+          entry.color,
         );
       }
       case 'skill_activation':

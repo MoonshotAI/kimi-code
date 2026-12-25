@@ -2,7 +2,15 @@ import type { TextAttributes } from "../colors.ts";
 import { getCapabilities, MAX_HYPERLINK_URL_LENGTH } from "../terminal-image.ts";
 import { graphemesOf, graphemeWidth, normalizeTerminalOutput, THAI_LAO_AM_REGEX } from "../utils.ts";
 import type { ParsedLine } from "./ansi-line.ts";
-import { backgroundOver, CellAttr, CONTINUATION, cellColor, SPACE } from "./cell-buffer.ts";
+import {
+	backgroundOver,
+	CellAttr,
+	CONTINUATION,
+	cellColor,
+	mixTableGeneration,
+	refersToMix,
+	SPACE,
+} from "./cell-buffer.ts";
 import {
 	type BoxStyle,
 	boxAround,
@@ -76,6 +84,7 @@ class BlockContent implements CanvasHooks {
 	runs: readonly StyleRun[] = NO_RUNS;
 	fill = 0;
 	hasThaiLaoAm = false;
+	mixGeneration: number | undefined = undefined;
 	layout: TextLayout | undefined = undefined;
 	laidOutIn = NO_FRAME;
 	previouslyLaidOutIn = NO_FRAME;
@@ -171,6 +180,10 @@ function flatten(content: BlockContent): void {
 	content.renderedText = text;
 	content.runs = runs;
 	content.fill = base.bg;
+	content.mixGeneration =
+		refersToMix(base.bg) || runs.some(({ style }) => refersToMix(style.fg) || refersToMix(style.bg))
+			? mixTableGeneration()
+			: undefined;
 	content.hasThaiLaoAm = THAI_LAO_AM_REGEX.test(text);
 	content.stale = false;
 }
@@ -277,7 +290,9 @@ const NO_WRAP = 0x3fffffff;
 
 function layOut(content: BlockContent, width: number): TextLayout {
 	const built = content.layout === undefined;
-	if (content.stale) flatten(content);
+	if (content.stale || (content.mixGeneration !== undefined && content.mixGeneration !== mixTableGeneration())) {
+		flatten(content);
+	}
 	const wrapWidth = content.block[layoutSymbol].style.textWrap === "nowrap" ? NO_WRAP : width;
 	if (content.layout) content.layout.update(content.renderedText, wrapWidth);
 	else content.layout = new TextLayout(content.renderedText, wrapWidth);
