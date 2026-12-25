@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 env:
-  REFERENCE: ${{ contains(github.event.head_commit.message, '[on 7c]') && '79efb9bb3715f6bfca3df8adf150b3a46edef625' || '415a0a45debd2bb057676880c24abb1ec56b5ff4' }}
+  REFERENCE: 415a0a45debd2bb057676880c24abb1ec56b5ff4
   PROFILE: ${{ contains(github.event.head_commit.message, '[profile]') }}
   TRACE: ${{ contains(github.event.head_commit.message, '[trace]') }}
   PAY: ${{ contains(github.event.head_commit.message, '[pay]') }}
