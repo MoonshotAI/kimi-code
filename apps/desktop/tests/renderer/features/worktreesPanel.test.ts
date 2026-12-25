@@ -7,7 +7,10 @@ import { resetWorktreeManageDialogs, useWorktreeManageDialogs } from '../../../s
 import { noopProductTracker, setProductTracker } from '../../../src/renderer/client/contracts';
 import { worktreesStore, type WorktreeRemovalItem } from '../../../src/renderer/client/stores';
 import { createFakeKimiWebApi, appWorktree, memoryStorage, sessionRef, worktreeManageApi, worktreeRisk } from '../../../src/renderer/client/testing';
-import { SettingsPageActionsKey } from '../../../src/renderer/features/settings/SettingsPageAction.vue';
+import {
+  SettingsPageActionsKey,
+  SettingsPageSubtitleKey,
+} from '../../../src/renderer/features/settings/SettingsPageAction.vue';
 import WorktreesPanel from '../../../src/renderer/features/settings/WorktreesPanel.vue';
 import { cleanup, msg, render, screen, settle, textOf, translator, within, type Rendered } from './helpers/dom';
 
@@ -18,6 +21,7 @@ const api = worktreeManageApi();
 const dialogs = useWorktreeManageDialogs();
 let rendered: Rendered;
 let pageActions: HTMLElement;
+let pageSubtitle: HTMLElement;
 let openSession: ReturnType<typeof vi.fn>;
 const trackMock = vi.fn();
 
@@ -65,12 +69,22 @@ function mount(options: {
   const refreshSizes = vi.spyOn(store, 'refreshSizes').mockResolvedValue(true);
   const markReminded = vi.spyOn(store, 'markDiskUsageReminded');
   pageActions = document.createElement('div');
+  pageSubtitle = document.createElement('div');
   rendered = render(
     WorktreesPanel,
     { onOpenSession: openSession },
-    { provide: [[SettingsPageActionsKey, ref(pageActions)]] },
+    {
+      provide: [
+        [SettingsPageActionsKey, ref(pageActions)],
+        [SettingsPageSubtitleKey, ref(pageSubtitle)],
+      ],
+    },
   );
+  const pageTitle = document.createElement('h2');
+  pageTitle.textContent = msg('worktreeManage.title');
   rendered.host.prepend(pageActions);
+  rendered.host.prepend(pageSubtitle);
+  rendered.host.prepend(pageTitle);
   return { store, load, ensureLoaded, refreshSizes, markReminded };
 }
 
@@ -380,9 +394,7 @@ describe('Worktrees settings page', () => {
     expect(msg('worktreeManage.labelArchived')).toBe('Session archived');
     expect(translator('zh')('worktreeManage.labelDeleted')).toBe('会话已删除');
     expect(translator('zh')('worktreeManage.labelArchived')).toBe('会话已归档');
-    expect(deleted.classList.contains('ui-badge--neutral')).toBe(true);
-    expect(deleted.classList.contains('ui-badge--warning')).toBe(false);
-    expect(deleted.classList.contains('ui-badge--danger')).toBe(false);
+    expect(deleted.closest('.status-label')?.classList.contains('status-label--muted')).toBe(true);
   });
 
   it('renders the failure line and its raw output full width outside the two-column row body', async () => {

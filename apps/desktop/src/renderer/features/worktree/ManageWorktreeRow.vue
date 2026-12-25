@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Checkbox, Icon, IconButton, Spinner, Tooltip } from '../../ui';
+import { Checkbox, Icon, IconButton, Spinner, Tooltip } from '../../ui';
 import { formatWorktreeSize, worktreeFailureText, type WorktreeManageRow } from '../../client/lib';
-import { ExpandToggle } from '../settings/ui';
+import { ExpandToggle, StatusLabel } from '../settings/ui';
 import WorktreeOutput from './WorktreeOutput.vue';
 
 const props = defineProps<{
@@ -66,13 +66,15 @@ function onSelect(): void {
       <div class="manage-row__main">
         <div class="manage-row__title">
           <span class="manage-row__name" :class="{ 'is-directory': row.titleIsDirectory }">{{ row.title }}</span>
-          <Badge v-if="row.label" variant="neutral" size="sm">
-            {{ t(row.label === 'deleted' ? 'worktreeManage.labelDeleted' : 'worktreeManage.labelArchived') }}
-          </Badge>
+          <StatusLabel
+            v-if="row.label"
+            type="muted"
+            :label="t(row.label === 'deleted' ? 'worktreeManage.labelDeleted' : 'worktreeManage.labelArchived')"
+          />
         </div>
         <div class="manage-row__meta">
           <span v-if="row.branch !== undefined" class="manage-row__branch">{{ row.branch }}</span>
-          <span v-if="row.branch !== undefined && details" class="manage-row__sep" aria-hidden="true"> · </span>
+          <span v-if="row.branch !== undefined && details" class="manage-row__sep" aria-hidden="true">｜</span>
           <span v-if="details" class="manage-row__details">{{ details }}</span>
         </div>
       </div>
@@ -127,7 +129,7 @@ function onSelect(): void {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: var(--space-3) 0;
+  padding: 10px var(--space-3) 10px var(--space-4);
   font-family: var(--font-ui);
 }
 .manage-row__top {
@@ -147,7 +149,7 @@ function onSelect(): void {
 .manage-row__title {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
   min-width: 0;
 }
 .manage-row__name {
@@ -167,6 +169,10 @@ function onSelect(): void {
   font-size: var(--text-xs);
   line-height: 18px;
   color: var(--color-text-muted);
+}
+.manage-row__sep,
+.manage-row__details {
+  color: var(--color-text-faint);
 }
 .manage-row__failure {
   display: flex;

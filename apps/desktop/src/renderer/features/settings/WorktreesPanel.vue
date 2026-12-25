@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Checkbox, Icon, IconButton, Spinner, Tooltip } from '../../ui';
 import { WORKTREE_DISK_REMINDER_THRESHOLD_BYTES } from '../../core/lib';
@@ -8,8 +8,10 @@ import { track } from '../../client/contracts';
 import { formatWorktreeSize, worktreeManageRow, type WorktreeManageRow } from '../../client/lib';
 import { worktreesStore } from '../../client/stores';
 import ManageWorktreeRow from '../worktree/ManageWorktreeRow.vue';
-import SettingsPageAction from './SettingsPageAction.vue';
+import SettingsPageAction, { SettingsPageActionsKey } from './SettingsPageAction.vue';
 import { BlockState, InlineNotice, SettingsSection } from './ui';
+
+const hasPageActionHost = inject(SettingsPageActionsKey, null) !== null;
 
 const emit = defineEmits<{
   openSession: [sessionId: string];
@@ -163,13 +165,13 @@ onBeforeUnmount(() => {
     <SettingsPageAction>
       <template v-if="batchMode">
         <span class="wtp-selected">{{ t('worktreeManage.selectedCount', { n: selectedPaths.length }) }}</span>
-        <Button class="wtp-batch-cancel" variant="secondary" size="xs" @click="exitBatch">
+        <Button class="wtp-batch-cancel" variant="secondary" size="md" @click="exitBatch">
           {{ t('worktreeManage.cancelBatch') }}
         </Button>
         <Button
           class="wtp-batch-delete"
           variant="primary" danger
-          size="xs"
+          size="md"
           icon="trash"
           :disabled="selectedPaths.length === 0 || deleteRequestPending"
           @click="requestDelete(selectedPaths)"
@@ -182,7 +184,7 @@ onBeforeUnmount(() => {
           <Button
             class="wtp-batch"
             variant="secondary" danger
-            size="xs"
+            size="md"
             :disabled="deletablePaths.size === 0"
             @click="batchMode = true"
           >
@@ -203,7 +205,11 @@ onBeforeUnmount(() => {
       </template>
     </SettingsPageAction>
 
-    <header class="wtp-head">
+    <SettingsPageAction v-if="hasPageActionHost" slot="subtitle">
+      <InlineNotice v-if="reminder && totalText" tone="warning">{{ totalText }}</InlineNotice>
+      <p v-else-if="totalText" class="wtp-total"><span>{{ totalText }}</span></p>
+    </SettingsPageAction>
+    <header v-else class="wtp-head">
       <h3 class="wtp-title">{{ t('worktreeManage.title') }}</h3>
       <InlineNotice v-if="reminder && totalText" tone="warning">{{ totalText }}</InlineNotice>
       <p v-else-if="totalText" class="wtp-total"><span>{{ totalText }}</span></p>
@@ -222,7 +228,7 @@ onBeforeUnmount(() => {
     <BlockState v-else-if="groups.length === 0" state="empty" :title="t('worktreeManage.empty')" />
 
     <template v-else>
-      <SettingsSection v-for="group in groups" :key="group.key">
+      <SettingsSection v-for="group in groups" :key="group.key" class="wtp-group">
         <div class="wtp-group-head">
           <span v-if="batchMode" class="wtp-group-check">
             <Checkbox
@@ -274,7 +280,15 @@ onBeforeUnmount(() => {
 <style scoped src="../lib/disclosure-head.css"></style>
 <style scoped>
 .worktrees-panel > * + * {
-  margin-top: var(--space-6);
+  margin-top: var(--space-4);
+}
+.wtp-group {
+  border: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.wtp-group :deep(.settings-section__list > * + *) {
+  border-top: none;
 }
 .wtp-head {
   min-width: 0;
@@ -301,8 +315,9 @@ onBeforeUnmount(() => {
 .wtp-group-head {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  min-height: 42px;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding-left: var(--space-4);
 }
 .wtp-group-check {
   display: inline-flex;
@@ -310,7 +325,7 @@ onBeforeUnmount(() => {
 }
 .wtp-group-toggle {
   flex: 1;
-  padding: 11px 0;
+  padding: var(--space-3) var(--space-3) var(--space-2) 0;
   font-family: inherit;
   color: var(--color-text-faint);
 }

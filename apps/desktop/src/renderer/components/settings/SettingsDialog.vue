@@ -19,6 +19,7 @@ import {
   HostsPanel,
   ProvidersPanel,
   SettingsPageActionsKey,
+  SettingsPageSubtitleKey,
   SettingsSubpageDepthKey,
   useDialogFocus,
   useSettingsSubpage,
@@ -160,11 +161,17 @@ const PAGE_TITLE_TABS: ReadonlySet<SettingsTab> = new Set([
   'hosts',
   'remoteControl',
   'browser',
+  'worktrees',
   'shortcuts',
   'archived',
 ]);
+const PAGE_TITLE_KEY_OVERRIDES: Partial<Record<SettingsTab, string>> = {
+  worktrees: 'worktreeManage.title',
+};
 const pageTitle = computed(() => {
   if (!PAGE_TITLE_TABS.has(activeTab.value)) return '';
+  const override = PAGE_TITLE_KEY_OVERRIDES[activeTab.value];
+  if (override) return t(override);
   const tab = navGroups.value
     .flatMap((group) => group.items)
     .find((item) => item.kind === 'tab' && item.id === activeTab.value);
@@ -172,7 +179,9 @@ const pageTitle = computed(() => {
 });
 
 const pageActionsRef = ref<HTMLElement | null>(null);
+const pageSubtitleRef = ref<HTMLElement | null>(null);
 provide(SettingsPageActionsKey, pageActionsRef);
+provide(SettingsPageSubtitleKey, pageSubtitleRef);
 provide(SelectCheckPlacementKey, 'end');
 const subpageDepth = ref(0);
 provide(SettingsSubpageDepthKey, subpageDepth);
@@ -309,7 +318,10 @@ defineExpose({ confirmDiscard });
 
       <div ref="bodyRef" class="body" :class="{ scrolling: bodyScrolling }" @scroll="onBodyScroll">
         <header v-if="!subpageOpen" class="settings-page-head">
-          <h2 v-if="pageTitle" class="settings-page-title settings-heading">{{ pageTitle }}</h2>
+          <div v-if="pageTitle" class="settings-page-headings">
+            <h2 class="settings-page-title settings-heading">{{ pageTitle }}</h2>
+            <div ref="pageSubtitleRef" class="settings-page-subtitle" />
+          </div>
           <div ref="pageActionsRef" class="settings-page-actions" />
         </header>
         <GeneralPanel
@@ -527,6 +539,15 @@ defineExpose({ confirmDiscard });
 }
 .settings-page-head:not(:has(.settings-page-title)):has(.settings-page-actions:empty) { display: none; }
 .settings-page-head:not(:has(.settings-page-title)) { justify-content: flex-end; }
+.settings-page-headings {
+  min-width: 0;
+}
+.settings-page-subtitle:empty {
+  display: none;
+}
+.settings-page-subtitle {
+  margin-top: var(--space-05);
+}
 .settings-page-actions {
   display: flex;
   flex: none;
