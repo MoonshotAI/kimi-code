@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, containing, msg, screen, settle, typeInto, within } from './features/helpers/dom';
 import { openAllPluginsManager, useAppDialogs } from '../../src/renderer/client/composables/useAppDialogs';
+import { clearMarketplaceFocus, getRequestedMarketplaceFocus } from '../../src/renderer/client/composables/plugins/pluginDetailsFocus';
 import { useActiveSession, useSessionRoute, useWorkspaceNavigation } from '../../src/renderer/client/composables';
 import { toastWithManage } from '../../src/renderer/client/composables/useWorktreeManageDialogs';
 import { useUiPlugins } from '../../src/renderer/client/plugins';
@@ -697,6 +698,27 @@ describe('the buttons around the list', () => {
     expect(sessionShellStore().mainView).toBe('extensions');
     button.click();
     await settle();
+  });
+
+  it('asks for the marketplace home each time the extensions entry opens it', async () => {
+    await openSidebar({ workspaces: [web] });
+    const button = screen.getByRole('button', { name: 'Extensions' });
+    clearMarketplaceFocus();
+
+    button.click();
+    await settle();
+    expect(getRequestedMarketplaceFocus().value).toBe(true);
+
+    clearMarketplaceFocus();
+    button.click();
+    await settle();
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(getRequestedMarketplaceFocus().value).toBe(false);
+
+    button.click();
+    await settle();
+    expect(getRequestedMarketplaceFocus().value).toBe(true);
+    clearMarketplaceFocus();
   });
 });
 
