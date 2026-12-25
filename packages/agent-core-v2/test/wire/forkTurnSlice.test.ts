@@ -241,6 +241,7 @@ describe('sliceMainRecordsAtTurn', () => {
     const queued = { type: 'agent.input.submitted', entry: { meta: { promptId: 'queued' } } };
     expect(sliceRecordsBeforePendingWork([...records, queued], undefined, ['queued'])).toEqual(records);
     expect(sliceRecordsBeforePendingWork([...records, { type: 'turn.prompt', turnId: 9 }], 9, [])).toEqual(records);
+    expect(sliceRecordsBeforePendingWork([...records, queued], 9, ['queued'])).toEqual(records);
 
     const running = sliceMainRecordsForRunningFork([
       ...records,

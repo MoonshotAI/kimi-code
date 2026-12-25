@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { access, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 
@@ -11,6 +11,7 @@ import {
   ISessionManager,
   ISessionMediaStore,
 } from '@moonshot-ai/agent-core-v2';
+import { nodeShellCommand } from '@moonshot-ai/testkit/fixtures';
 import { agent, askUserQuestion, bash, batch, say, thinkSigned } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, useNetworkGuard, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, onTestFinished, test as base, vi } from 'vitest';
@@ -278,6 +279,35 @@ test.for(['session/resume', 'session/load'])('leaves no card of a background com
 
   await vi.waitFor(() => { expect(session.shownTexts().at(-1)).toBe('It ended.'); }, T);
   expect([...lastStatuses(session.updates().slice(before)).values()]).toEqual(['completed']);
+});
+
+test('forks the finished conversation while a hook still checks the message just sent', T, async ({ openEditor, model, testHome }) => {
+  const [hold, checking] = [join(testHome.workspace, 'hold'), join(testHome.workspace, 'checking')];
+  const command = nodeShellCommand(`
+    const { existsSync, writeFileSync } = require('node:fs');
+    if (existsSync(${JSON.stringify(hold)})) {
+      writeFileSync(${JSON.stringify(checking)}, '');
+      setInterval(() => { if (!existsSync(${JSON.stringify(hold)})) process.exit(0); }, 20);
+    }
+  `);
+  const { client, openSession } = await openEditor({ config: { hooks: [{ event: 'UserPromptSubmit', command }] } });
+  const session = await openSession();
+  model.script(say('Blue it is.'), say('Red it is.'));
+  await session.prompt('My colour is blue.');
+  await writeFile(hold, '');
+  const prompt = session.prompt('Make it red.');
+  await vi.waitFor(() => access(checking), T);
+
+  const { sessionId } = (await client.send('session/fork', { sessionId: session.id, cwd: testHome.workspace })) as { sessionId: string };
+  await rm(hold);
+  expect(await prompt).toEqual({ stopReason: 'end_turn' });
+
+  await client.send('session/load', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+  const forked = client.sessionUpdates()
+    .map((message) => message.params as SessionNotification)
+    .filter((update) => update.sessionId === sessionId)
+    .flatMap(({ update }) => ((update.sessionUpdate === 'user_message_chunk' || update.sessionUpdate === 'agent_message_chunk') && update.content.type === 'text' ? [update.content.text] : []));
+  expect(forked).toEqual(['My colour is blue.', 'Blue it is.']);
 });
 
 test('does not find a session that is being deleted', T, async ({ openEditor, model }) => {
