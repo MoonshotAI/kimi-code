@@ -194,8 +194,7 @@ function headerContent({ marker, head, flex, tail }: HeaderPieces): HeaderConten
 function headerParts({ marker, head, flex, tail }: HeaderPieces): CardHeaderParts {
   return {
     marker: cardText(marker),
-    head: head.map(cardText),
-    flex: flex === undefined ? undefined : cardText(flex),
+    title: [...head, flex ?? { text: '' }].map(cardText),
     tail: tail === undefined ? undefined : cardText(tail),
   };
 }

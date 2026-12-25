@@ -182,7 +182,7 @@ describe('a group of file reads on the fullscreen renderer', () => {
     expect(shown.highlighted(row)).toBe('src/alpha.ts');
   });
 
-  it('cuts the line count of its header with … and keeps the failures in view, at the width it is laid out at', () => {
+  it('cuts the line count of its header, then its title, with … and keeps the failures in view, at the width it is laid out at', () => {
     const group = new ReadGroupComponent(undefined);
     const ok = readCall('ok', 'src/very/deeply/nested/directory/alpha-component.ts');
     const bad = readCall('bad', 'src/very/deeply/nested/directory/missing.ts');
@@ -197,6 +197,24 @@ describe('a group of file reads on the fullscreen renderer', () => {
     expect(openMessage(group, 'fullscreen', 120)()).toEqual(['● Read 2 files · 120 lines · 1 failed']);
     expect(openMessage(group, 'fullscreen', 30)()).toEqual(['● Read 2 files · 1… · 1 failed']);
     expect(openMessage(group, 'fullscreen', 26)()).toEqual(['● Read 2 files… · 1 failed']);
+    expect(openMessage(group, 'fullscreen', 24)()).toEqual(['● Read 2 fil… · 1 failed']);
+    expect(openMessage(group, 'fullscreen', 16)()).toEqual(['● Re… · 1 failed']);
+    expect(openMessage(group, 'fullscreen', 13)()).toEqual(['●  · 1 failed']);
+    const widths = Array.from({ length: 27 }, (_, index) => 14 + index).filter((width) => width !== 25);
+    for (const width of widths) {
+      expect(openMessage(group, 'fullscreen', width)()).toEqual(openMessage(group, 'regular', width)());
+    }
+    expect(openMessage(group, 'regular', 25)()).toEqual(['● Read 2 files · 1 failed']);
+    expect(openMessage(group, 'fullscreen', 25)()).toEqual(['● Read 2 file… · 1 failed']);
+  });
+
+  it('cuts the title of files it is still reading with …, as the header drawn as lines does', () => {
+    const group = new ReadGroupComponent(undefined);
+    group.attach('r1', readCall('r1', 'src/alpha.ts'));
+    group.attach('r2', readCall('r2', 'src/beta.ts'));
+
+    expect(openMessage(group, 'fullscreen', 12)()).toEqual(['● Reading 2…']);
+    expect(openMessage(group, 'regular', 12)()).toEqual(['● Reading 2…']);
   });
 
   it('lights its whole header row under the pointer once there are files to show', async () => {

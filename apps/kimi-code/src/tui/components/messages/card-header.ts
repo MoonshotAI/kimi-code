@@ -9,29 +9,26 @@ const NO_TEXT: CardText = { text: '' };
 
 export interface CardHeaderParts {
   readonly marker: CardText;
-  readonly head: readonly CardText[];
-  readonly flex?: CardText;
+  readonly title: readonly CardText[];
   readonly tail?: CardText;
 }
 
 export class CardHeader extends Box {
   private readonly markerBlock = headerBlock(0);
-  private readonly headBlock = headerBlock(0);
-  private readonly flexBlock = headerBlock(1);
+  private readonly titleBlock = headerBlock(1);
   private readonly tailBlock = headerBlock(0);
 
   constructor() {
     super();
     this.style.flexDirection = 'row';
     this.markerBlock.style.userSelect = 'none';
-    this.flexBlock.style.textOverflow = 'ellipsis';
-    this.append(this.markerBlock, this.headBlock, this.flexBlock, this.tailBlock);
+    this.titleBlock.style.textOverflow = 'ellipsis';
+    this.append(this.markerBlock, this.titleBlock, this.tailBlock);
   }
 
-  setParts({ marker, head, flex, tail }: CardHeaderParts): void {
+  setParts({ marker, title, tail }: CardHeaderParts): void {
     showCardTexts(this.markerBlock, [marker]);
-    showCardTexts(this.headBlock, head);
-    showCardTexts(this.flexBlock, [flex ?? NO_TEXT]);
+    showCardTexts(this.titleBlock, title);
     showCardTexts(this.tailBlock, [tail ?? NO_TEXT]);
   }
 }
