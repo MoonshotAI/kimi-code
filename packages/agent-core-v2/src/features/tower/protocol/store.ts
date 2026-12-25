@@ -1887,10 +1887,6 @@ export class TowerStore {
     return items.slice(0, Math.max(1, limit));
   }
 
-  async hasIncomingUnread(): Promise<boolean> {
-    return (await this.incomingUnreadIds()).length > 0;
-  }
-
   async incomingUnreadIds(): Promise<readonly string[]> {
     const state = await this.load();
     const reader = this.inboxReader(state, TOWER_NAME);

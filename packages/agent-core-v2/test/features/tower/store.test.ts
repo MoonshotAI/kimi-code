@@ -1198,18 +1198,18 @@ describe('inbox read tracking', () => {
     await seedOwnedMission();
     await store.send('tower', { to: 'w1', subject: 'guidance', body: 'stay in scope' });
     await store.send('tower', { to: 'all', subject: 'policy', body: 'no rush' });
-    expect(await store.hasIncomingUnread()).toBe(false);
+    expect(await store.incomingUnreadIds()).toHaveLength(0);
 
     await store.registerAgent(
       rosterEntry({ name: 'w2', kind: 'worker', spawnedAt: '2026-09-20T00:00:00.000Z' }),
     );
     await store.send('w1', { to: 'w2', subject: 'peer note', body: 'fyi' });
-    expect(await store.hasIncomingUnread()).toBe(false);
+    expect(await store.incomingUnreadIds()).toHaveLength(0);
 
     await store.send('w2', { to: 'tower', subject: 'question', body: 'blocked' });
-    expect(await store.hasIncomingUnread()).toBe(true);
+    expect((await store.incomingUnreadIds()).length > 0).toBe(true);
     await store.ackInbox('tower', (await store.readUnreadInbox('tower', 10)).map((item) => item.messageId));
-    expect(await store.hasIncomingUnread()).toBe(false);
+    expect(await store.incomingUnreadIds()).toHaveLength(0);
   });
 
   it('refuses a worker completion while unread inbox messages wait and names the count', async () => {
