@@ -6613,6 +6613,9 @@
             "minLength": 1,
             "type": "string"
           },
+          "turn_intro": {
+            "type": "string"
+          },
           "turn_progress": {
             "$ref": "#/components/schemas/PostSessionsThreadsResponseOkTurnProgress"
           },
@@ -30096,6 +30099,9 @@
                             },
                             "title": {
                               "minLength": 1,
+                              "type": "string"
+                            },
+                            "turn_intro": {
                               "type": "string"
                             },
                             "turn_progress": {

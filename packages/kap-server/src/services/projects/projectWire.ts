@@ -361,6 +361,7 @@ export function toWireProjectThread(
     last_summary: thread.lastSummary,
     wait_reason: thread.waitReason === undefined ? undefined : toWireWaitReason(thread.waitReason),
     last_turn: thread.lastTurn === undefined ? undefined : toWireTurnEnd(thread.lastTurn),
+    turn_intro: thread.turnIntro,
     turn_progress: thread.turnProgress?.map((item) => ({ ...item })),
     wrap_up:
       thread.wrapUp === undefined

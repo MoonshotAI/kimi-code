@@ -111,7 +111,6 @@ export default {
     message: '发消息给 {title}',
     ownAnswer: '或者自己写回答',
     empty: '写一条消息，让这个线程开始。',
-    stepOf: '第 {current} 步，共 {total} 步',
     steps: '步骤',
     continue: '继续',
     continueAll: '全部继续',
@@ -242,7 +241,12 @@ export default {
     configured: '修改了 {name} 的设置',
     listed: '查看了线程',
     listedModels: '查看了模型',
-    steps: '规划了步骤',
+  },
+  steps: {
+    label: '步骤',
+    count: '{n} 个步骤',
+    done: '{n} 个步骤，完成了 {done} 个',
+    state: { done: '已完成', now: '进行中', todo: '未完成' },
   },
   question: {
     waiting: '{n} 个线程在等你',

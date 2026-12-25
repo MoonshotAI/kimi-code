@@ -8,6 +8,7 @@ import { Icon, IconButton, isImeKeyEvent, Menu, StatusDot } from '@moonshot-ai/a
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import { startProjectDrag, useRowReorder } from '../composables/useSessionDrag';
 import ProjectEmpty from '../projects/empty/ProjectEmpty.vue';
+import FoldBody from '../projects/FoldBody.vue';
 import { isRoleIconId, roleColorVar, roleIconName } from '../projects/roleIcons';
 import ProjectMenu from './ProjectMenu.vue';
 import SidebarSectionHeader from './SidebarSectionHeader.vue';
@@ -54,6 +55,12 @@ const openMenuId = ref<string | null>(null);
 const localRenamingId = ref<string | null>(null);
 const renameValue = ref('');
 const listRef = ref<HTMLElement | null>(null);
+const toggledAt = ref<number>();
+
+function toggleCollapsed(): void {
+  toggledAt.value = performance.now();
+  emit('update:collapsed', props.collapsed !== true);
+}
 
 const sortMenuRef = ref<InstanceType<typeof Menu> | null>(null);
 const {
@@ -153,7 +160,7 @@ defineExpose({ startRename });
       :title="t('projects.sidebar.title')"
       :collapsed="collapsed === true"
       :toggle-label="t('projects.sidebar.title')"
-      @toggle="emit('update:collapsed', collapsed !== true)"
+      @toggle="toggleCollapsed"
     >
       <template #actions>
         <IconButton
@@ -180,80 +187,81 @@ defineExpose({ startRename });
         </IconButton>
       </template>
     </SidebarSectionHeader>
-    <div
-      v-if="collapsed !== true"
-      ref="listRef"
-      class="project-list"
-      @dragover="onDragOver"
-      @drop="onDrop"
-      @dragleave="onDragLeave"
-    >
-      <ProjectEmpty
-        v-if="loaded && projects.length === 0 && !hintDismissed"
-        class="project-none"
-        kind="projects"
-        boxed
-        @act="emit('new')"
-        @dismiss="emit('dismissHint')"
-      />
-      <template v-for="project in projects" :key="project.id">
+    <FoldBody :open="collapsed !== true" :toggled-at="toggledAt">
       <div
-        class="project-row"
-        :class="{
-          on: project.id === activeProjectId,
-          'menu-open': openMenuId === project.id,
-          'is-dragged': dragId === project.id,
-          'drop-before': over?.id === project.id && over.position === 'before',
-          'drop-after': over?.id === project.id && over.position === 'after',
-        }"
-        :draggable="localRenamingId !== project.id"
-        role="button"
-        tabindex="0"
-        :aria-current="project.id === activeProjectId ? 'page' : undefined"
-        :data-project-id="project.id"
-        :data-session-id="project.coordinatorSessionId"
-        @click="openRow(project.id)"
-        @keydown="onRowKeydown($event, project.id)"
-        @dragstart="startProjectDrag(project.id, $event)"
-        @contextmenu.prevent.stop="menuRef?.openContext($event, project.id)"
+        ref="listRef"
+        class="project-list"
+        @dragover="onDragOver"
+        @drop="onDrop"
+        @dragleave="onDragLeave"
       >
-        <Icon
-          class="project-icon"
-          :name="iconOf(project)"
-          :style="project.color ? { color: roleColorVar(project.color) } : undefined"
+        <ProjectEmpty
+          v-if="loaded && projects.length === 0 && !hintDismissed"
+          class="project-none"
+          kind="projects"
+          boxed
+          @act="emit('new')"
+          @dismiss="emit('dismissHint')"
         />
-        <input
-          v-if="localRenamingId === project.id"
-          v-model="renameValue"
-          class="project-rename"
-          :aria-label="t('projects.sidebar.rename')"
-          @click.stop
-          @keydown.enter.stop="onRenameEnter"
-          @keydown.esc.stop.prevent="finishRename(false)"
-          @blur="finishRename(true)"
+        <template v-for="project in projects" :key="project.id">
+        <div
+          class="project-row"
+          :class="{
+            on: project.id === activeProjectId,
+            'menu-open': openMenuId === project.id,
+            'is-dragged': dragId === project.id,
+            'drop-before': over?.id === project.id && over.position === 'before',
+            'drop-after': over?.id === project.id && over.position === 'after',
+          }"
+          :draggable="localRenamingId !== project.id"
+          role="button"
+          tabindex="0"
+          :aria-current="project.id === activeProjectId ? 'page' : undefined"
+          :data-project-id="project.id"
+          :data-session-id="project.coordinatorSessionId"
+          @click="openRow(project.id)"
+          @keydown="onRowKeydown($event, project.id)"
+          @dragstart="startProjectDrag(project.id, $event)"
+          @contextmenu.prevent.stop="menuRef?.openContext($event, project.id)"
         >
-        <span v-else class="project-name" :title="newsText(project) || undefined" @dblclick.stop="startRename(project.id)">{{ project.name }}</span>
-        <span v-if="newsText(project)" class="project-news" role="img" :aria-label="newsText(project)">
-          <span v-if="project.waiting > 1" class="project-news-count">{{ project.waiting }}</span>
-          <span class="project-news-dot"><StatusDot status="unread" /></span>
-        </span>
-        <span v-if="localRenamingId !== project.id" class="project-acts">
-          <IconButton
-            size="sm"
-            :class="{ open: openMenuId === project.id }"
-            :label="t('projects.sidebar.more')"
-            :tooltip="t('projects.sidebar.more')"
-            aria-haspopup="menu"
-            :aria-expanded="openMenuId === project.id"
-            @click.stop="menuRef?.toggle($event, project.id)"
+          <Icon
+            class="project-icon"
+            :name="iconOf(project)"
+            :style="project.color ? { color: roleColorVar(project.color) } : undefined"
+          />
+          <input
+            v-if="localRenamingId === project.id"
+            v-model="renameValue"
+            class="project-rename"
+            :aria-label="t('projects.sidebar.rename')"
+            @click.stop
+            @keydown.enter.stop="onRenameEnter"
+            @keydown.esc.stop.prevent="finishRename(false)"
+            @blur="finishRename(true)"
           >
-            <Icon name="dots-horizontal" size="sm" />
-          </IconButton>
-        </span>
+          <span v-else class="project-name" :title="newsText(project) || undefined" @dblclick.stop="startRename(project.id)">{{ project.name }}</span>
+          <span v-if="newsText(project)" class="project-news" role="img" :aria-label="newsText(project)">
+            <span v-if="project.waiting > 1" class="project-news-count">{{ project.waiting }}</span>
+            <span class="project-news-dot"><StatusDot status="unread" /></span>
+          </span>
+          <span v-if="localRenamingId !== project.id" class="project-acts">
+            <IconButton
+              size="sm"
+              :class="{ open: openMenuId === project.id }"
+              :label="t('projects.sidebar.more')"
+              :tooltip="t('projects.sidebar.more')"
+              aria-haspopup="menu"
+              :aria-expanded="openMenuId === project.id"
+              @click.stop="menuRef?.toggle($event, project.id)"
+            >
+              <Icon name="dots-horizontal" size="sm" />
+            </IconButton>
+          </span>
+        </div>
+        <slot name="chats" :project-id="project.id" />
+        </template>
       </div>
-      <slot name="chats" :project-id="project.id" />
-      </template>
-    </div>
+    </FoldBody>
     <ProjectMenu
       ref="menuRef"
       @update:open-id="openMenuId = $event"

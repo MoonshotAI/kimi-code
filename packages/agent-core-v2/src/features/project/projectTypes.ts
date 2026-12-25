@@ -493,6 +493,8 @@ export interface ProjectThreadRecord extends ModelUse {
   readonly waitReason?: ThreadWaitReason;
   readonly lastTurn?: ThreadTurnEnd;
   readonly turnProgress?: readonly TurnProgressItem[];
+  /** The sentence above the steps of the current turn: what the thread is doing. */
+  readonly turnIntro?: string;
   readonly wrapUp?: ThreadWrapUp;
   /** The user's own choice; absent while the thread follows the project chat. */
   readonly permissionMode?: ThreadPermissionMode;
