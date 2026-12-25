@@ -80,8 +80,8 @@ export default {
   roles: {
     title: '角色',
     add: '添加角色',
-    describeIt: '用文字描述',
-    fillInForm: '填写表单',
+    describeIt: '让协调者创建',
+    fillInForm: '自己创建',
     edit: '编辑',
     changeWithPrompt: '用提示词修改',
     delete: '删除',

@@ -178,7 +178,7 @@ describe('review: text being typed in a dialog', () => {
     await vi.waitFor(() => expect(host.querySelector('.ds')).not.toBeNull());
     const newRole = async (): Promise<void> => {
       button('Add a role', host).click();
-      await vi.waitFor(() => button('Fill in a form', document.querySelector('.more-menu')!).click());
+      await vi.waitFor(() => button('Create it yourself', document.querySelector('.more-menu')!).click());
       await settle();
     };
     await newRole();

@@ -219,7 +219,7 @@ describe('project details', () => {
   it('asks for a role in words, or for a change to one', async () => {
     const asked: unknown[] = [];
     const { host } = await details('en', { onRequestRolePrompt: (request: unknown) => asked.push(request) });
-    await choose(host, 'Add a role', 'Describe it');
+    await choose(host, 'Add a role', 'Have the coordinator create it');
     const reviewer = atlasProjectFixture().detail.roles.find((role) => role.name === 'Reviewer')!;
     await choose(rowOf(host, 'Reviewer'), 'More', 'Change with a prompt');
     expect(asked).toEqual([{ mode: 'describe' }, { roleId: reviewer.id, mode: 'change' }]);
@@ -227,7 +227,7 @@ describe('project details', () => {
 
   it('adds a role with the form', async () => {
     const { host } = await details();
-    await choose(host, 'Add a role', 'Fill in a form');
+    await choose(host, 'Add a role', 'Create it yourself');
     await vi.waitFor(() => expect(dialog()?.textContent).toContain('New role'));
     type(dialog()!.querySelector<HTMLInputElement>('.role-name-input')!, 'Designer');
     await nextTick();
