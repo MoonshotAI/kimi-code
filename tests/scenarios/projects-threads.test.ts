@@ -119,6 +119,7 @@ describe('Project threads', () => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     const progress = call('TurnProgress', {
+      intro: 'I am comparing them.',
       items: [{ content: 'Read', status: 'completed' }, { content: 'Compare', status: 'in_progress' }, { content: 'Write', status: 'pending' }],
     });
     model.scriptFor('Compare the drafts.', progress, held('drafts', say('Never said.')));
