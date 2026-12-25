@@ -10,7 +10,7 @@ export default {
   worktreesSearch: 'No worktrees match “{query}”. Search looks at sub-sessions and branches.',
   instructions: 'Every sub-session reads these before it starts. Write down what you would otherwise repeat.',
   files: 'Files here are shared with every sub-session. Drop some in, or ask the agent to add them.',
-  made: 'Sub-sessions put their finished results here.',
+  made: 'Reports, plans and other files worth opening show up here.',
   roles: 'A role gives a sub-session its own instructions, models and tools, for example to review or to write.',
   memory: 'What the agent learns about this project is noted here, so the next sub-session already knows it.',
   worktrees:

@@ -299,13 +299,15 @@ export function aboutResult(item: FileItem, t: Translate): string | undefined {
     result.fileCount === undefined ? undefined : text('fileCount', { count: result.fileCount }, result.fileCount),
     result.size === undefined ? undefined : formatSize(result.size),
   ];
+  const added = timeOf(result.addedAt, t);
+  const replaced = result.replacedAt === undefined ? added : timeOf(result.replacedAt, t);
   return [
     item.name,
     item.note,
     facts.filter((fact) => fact !== undefined).join(text('comma')),
     item.maker && text('madeBy', { thread: item.maker.title }),
-    text('addedAt', { time: timeOf(result.addedAt, t) }),
-    result.replacedAt && text('replacedAt', { time: timeOf(result.replacedAt, t) }),
+    text('addedAt', { time: added }),
+    replaced !== added && text('replacedAt', { time: replaced }),
     result.copiedFrom && text('copiedFrom', { path: result.copiedFrom }),
     result.writtenAsText && text(result.threadId === undefined ? 'writtenByCoordinator' : 'writtenBySession'),
   ].filter(Boolean).join('\n');
