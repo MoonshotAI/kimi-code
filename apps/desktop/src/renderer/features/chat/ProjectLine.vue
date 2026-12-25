@@ -3,9 +3,12 @@ import { computed } from 'vue';
 import type { ToolCall } from '../../core/client/types';
 import ProjectTool from './tool-calls/ProjectTool.vue';
 
-const props = defineProps<{ tools: readonly ToolCall[] }>();
+const props = defineProps<{ tools: readonly ToolCall[]; question?: 'alone' | 'after-recap' }>();
 const tool = computed(() => props.tools[0]!);
-const extra = computed(() => (props.tools.length > 1 ? { tools: props.tools } : {}));
+const extra = computed(() => {
+  if (props.question !== undefined) return { question: props.question };
+  return props.tools.length > 1 ? { tools: props.tools } : {};
+});
 </script>
 
 <template>

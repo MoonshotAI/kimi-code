@@ -1,4 +1,5 @@
-import type { ToolCall } from '../../core/client/types';
+import type { ComputedRef, InjectionKey } from 'vue';
+import type { ChatTurn, ToolCall } from '../../core/client/types';
 import { normalizeToolName } from '../../core/lib';
 import { argFilePath, parseArgRecord, str } from './tool-calls/toolArgs';
 
@@ -68,6 +69,43 @@ export function toolThread(tool: ToolCall): { id?: string; title?: string } {
     title: str(thread.title) ?? str(thread.thread_title) ?? str(args.title),
   };
 }
+
+export interface WrapUpQuestion {
+  toolId: string;
+  ask: string;
+  options: readonly string[];
+}
+
+export function wrapUpQuestion(tool: ToolCall): WrapUpQuestion | undefined {
+  if (tool.status !== 'ok' || projectToolKind(tool) !== 'wrapup') return undefined;
+  const { ask, options } = projectToolResult(tool);
+  const isText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
+  if (!isText(ask) || !Array.isArray(options) || options.length < 2 || !options.every(isText)) return undefined;
+  return { toolId: tool.id, ask, options };
+}
+
+export function openWrapUpQuestion(turns: readonly ChatTurn[]): WrapUpQuestion | undefined {
+  let leftOutIn: number | undefined;
+  for (const turn of turns.toReversed()) {
+    if (turn.role === 'user') return undefined;
+    if (turn.role !== 'assistant' || (leftOutIn !== undefined && turn.daemonTurnId === leftOutIn)) continue;
+    const tools = turn.tools ?? turn.blocks?.flatMap((block) => (block.kind === 'tool' ? [block.tool] : [])) ?? [];
+    const wrapUp = tools.findLast((tool) => tool.status === 'ok' && projectToolKind(tool) === 'wrapup');
+    if (wrapUp === undefined) continue;
+    const question = wrapUpQuestion(wrapUp);
+    if (question !== undefined) return question;
+    leftOutIn = turn.daemonTurnId;
+  }
+  return undefined;
+}
+
+export interface WrapUpChoices {
+  openId: ComputedRef<string | undefined>;
+  disabled: ComputedRef<boolean>;
+  choose: (question: WrapUpQuestion, option: string) => void;
+}
+
+export const WrapUpChoicesKey: InjectionKey<WrapUpChoices> = Symbol('wrapUpChoices');
 
 export interface SentMessage {
   id: string;

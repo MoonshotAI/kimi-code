@@ -7,7 +7,7 @@ scenario(
   {
     onlyOn: ['tui'],
     reason: 'Only the new fullscreen renderer of the terminal UI edits the text the mouse selects; Desktop and Web leave that to the browser, and an ACP editor keeps its own input.',
-    exceptPlatforms: { win32: 'The driver cannot read where the hidden terminal cursor stands in the Windows console.' },
+    exceptPlatforms: { win32: 'Beside a selection the driver cannot tell the cursor the input box draws from the selected cells, and the Windows console does not report the terminal cursor.' },
     copyOnSelect: false,
   },
   async ({ product, model }) => {

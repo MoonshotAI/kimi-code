@@ -1335,6 +1335,26 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait(`the Changes view to switch to ${name}`, async () => (squashed((await button.textContent()) ?? '').startsWith(name) ? true : undefined));
   }
 
+  async expectUnchangedLines(path: string, lines: readonly string[]): Promise<void> {
+    const verb = 'expectUnchangedLines()';
+    const panel = await this.openChanges(verb);
+    const context = panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(path)}]`).locator(CHANGES_CONTEXT);
+    let shown: string[] = [];
+    try {
+      await until(
+        `the diff of ${JSON.stringify(path)} to show ${lines.length} unchanged lines`,
+        async () => {
+          shown = await context.allTextContents();
+          return JSON.stringify(shown) === JSON.stringify(lines) ? true : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(`${verb} wanted ${JSON.stringify(path)} to show ${lines.length} unchanged lines, but it shows ${shown.length}: missing ${JSON.stringify(lines.filter((line) => !shown.includes(line)))}, unexpected ${JSON.stringify(shown.filter((line) => !lines.includes(line)))}.\n${await this.describe()}`, { cause });
+    }
+  }
+
   async expandUnchangedLines(path: string, lines: readonly string[]): Promise<void> {
     const verb = 'expandUnchangedLines()';
     const panel = await this.openChanges(verb);
@@ -2897,7 +2917,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (outcome === 'failed') throw new Error(`reload() saw the session fail to reload.\n${await this.describe()}`);
   }
 
-  async useSkill(name: string): Promise<void> {
+  async useSkill(name: string, args?: string): Promise<void> {
     if (!(await this.idle())) {
       throw new Error(`useSkill() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
@@ -2905,7 +2925,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const before = await this.conversationSize();
     await this.pickCommand('useSkill()', `${SKILL_COMMAND}${name}`, name);
     await this.wait(`the message input to hold the skill ${JSON.stringify(name)}`, async () => ((await this.composerText()) === name ? true : undefined));
-    await this.enter(name, before);
+    if (args === undefined) return this.enter(name, before);
+    const typed = `${name} ${args}`;
+    await this.page.keyboard.type(args);
+    await this.wait(`the message input to hold ${JSON.stringify(typed)}`, async () => ((await this.composerText()) === typed ? true : undefined));
+    await this.enter(typed, before);
   }
 
   async mention(path: string, text: string): Promise<void> {

@@ -61,13 +61,21 @@ export function toLegacyDisplay(display: ToolInputDisplay): DisplayBlock[] {
           status: item.status === "done" || item.status === "in_progress" ? item.status : "pending",
         })),
       }];
+    case "plan_review":
+      return [{
+        type: "plan",
+        plan: display.plan,
+        ...(display.path === undefined ? {} : { path: display.path }),
+        ...(display.options === undefined || display.options.length === 0
+          ? {}
+          : { options: display.options.map((option) => ({ label: option.label, description: option.description })) }),
+      }];
     case "search":
     case "url_fetch":
     case "agent_call":
     case "skill_call":
     case "task":
     case "task_stop":
-    case "plan_review":
     case "goal_start":
     case "generic":
       return [{ type: "brief", text: describeToolDisplay(display) }];

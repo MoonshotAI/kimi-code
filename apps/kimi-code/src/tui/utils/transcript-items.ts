@@ -217,21 +217,8 @@ export function foregroundBashHintAt(
 }
 
 export function transcriptProjectionVersion(component: Component): number {
-  if (
-    component instanceof ThinkingComponent ||
-    component instanceof ToolCallComponent ||
-    component instanceof AssistantMessageComponent
-  ) {
-    return component.transcriptProjectionVersion;
-  }
-  if (
-    component instanceof ReadGroupComponent ||
-    component instanceof AgentGroupComponent ||
-    component instanceof AgentSwarmProgressComponent
-  ) {
-    return component.transcriptProjectionVersion;
-  }
-  return 0;
+  const version = (component as { readonly transcriptProjectionVersion?: unknown }).transcriptProjectionVersion;
+  return typeof version === 'number' ? version : 0;
 }
 
 function transparent(component: Component, sourceIndex: number): TransparentTranscriptItem {

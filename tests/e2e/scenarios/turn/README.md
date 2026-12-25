@@ -14,6 +14,7 @@ ACP 上编辑器在一个回合里只能发一个 `session/prompt`，所以排�
 | `stopping-a-reply-does-not-inflate-the-context` | 对话只用了一半窗口时停下一条回复，下一条消息不会引发压缩 | 守 #6257 | 契约：没有压缩请求。造景：两份日志的字数估算比模型报告的用量大，窗口调到 10 万 |
 | `stopped-reply-stays-after-restart` | 停止正在流出的回复后，已经流出的半截和「已停止」标记重启后还在，没流出的部分不出现；之后接着问，模型照常回答 | 守修 bug #5617（TUI 恢复后看不出回合被停止）；迁自旧 Desktop journey `transcript-failures` | 契约：半截回复和停止标记重启后还在。ACP 排除：`session/load` 的回放里没有停止的痕迹 |
 | `stop-running-command` | 停止正在跑的命令后，它已经打印的内容留在卡片上，也交给了模型 | #5365 | 契约。被停的命令显示为 `failed` 是现状 |
+| `stopping-a-command-ends-the-script-it-started` | 命令先启动了一个脚本，用户停止命令后这个脚本也结束，不再继续跑；接着提问，模型照常回答 | 守 #6808（Windows 上停掉命令后，它启动的脚本还在跑） | 契约：停止命令时，它启动的进程一起结束。造景：脚本把自己的进程号写进工作区，场景等这个进程退出；Windows 上记的是系统的进程号。命令写成 `bash watch.sh; true`，脚本不是 shell 的最后一步，shell 不会把自己换成它。ACP 排除：命令由编辑器的终端来跑和结束，它启动的进程归编辑器管；驱动里代替编辑器的终端在 Windows 上结束不了这个脚本 |
 | `stop-right-after-approving` | 刚批准命令就停止，随即关掉重开：没有命令留在后台，卡片显示 `failed`，停止和重启都不自动请求模型，下一条消息照常回答 | 守 #5880 修的 bug（ACP 里命令还在启动时停止，回合先结束，编辑器一关命令就一直跑），原来只有 `expectTool` 自测碰到过 | 契约：回合结束时命令已经停下，由场景的收尾检查判断。停止后要马上重启，中间加别的步骤会给产品补杀命令的时间，就抓不到了。显示为 `failed` 是现状 |
 | `stop-while-the-prompt-hook-runs-drops-the-prompt` | 发出提示后 `UserPromptSubmit` hook 还在跑时立即停止：提示被取消、不发给模型，下一条提示照常回答 | #5587（并入 #5831） | 契约：被停的提示不进任何模型请求，hook 子进程随取消结束 |
 | `stop-in-hook-then-steer-and-restart` | 在 `UserPromptSubmit` hook 运行期停止并撤回首问后，下一问中途插话再重启：被撤回的提示不进任何请求，插话中断旧流，未输出的尾文在重启前后和模型历史中都不出现 | #5831（477 C09b / C11b） | 契约：撤回回合复用编号、插话只进当前回合；ACP 排除是协议不支持插话 |

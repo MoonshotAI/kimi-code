@@ -72,6 +72,7 @@ export {
   type ThreadInteraction,
   type WaitingThreadQuestion,
 } from './chat/threadInteraction';
+export { openWrapUpQuestion, WrapUpChoicesKey } from './chat/projectTools';
 export { EditProjectRoleKey } from './chat/projectChatContext';
 export { default as ActivityNotice } from './chat/ActivityNotice.vue';
 export { default as ActivityRun } from './chat/ActivityRun.vue';

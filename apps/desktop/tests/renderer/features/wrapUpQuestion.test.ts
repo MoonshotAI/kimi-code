@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest';
+
+import type { ToolCall } from '../../../src/renderer/core/client/types';
+import { openWrapUpQuestion, wrapUpQuestion } from '../../../src/renderer/features/chat/projectTools';
+import { assistantRenderBlocks } from '../../../src/renderer/features/chatTurnRendering';
+import { assistant, incoming, tool, user } from './fixtures/projectTurns';
+
+const wrapUp = (ask?: string, options?: unknown, overrides: Partial<ToolCall> = {}) =>
+  tool('WrapUp', { recap: 'Both are ready.', ask, options }, { ok: true, recap: 'Both are ready.', ask, options }, overrides);
+const choice = (ask = 'Merge now?') => wrapUp(ask, ['Merge PR 12 into main', 'Wait']);
+
+describe('which wrap-up shows buttons', () => {
+  it('takes the last one, also with text or a compaction after it', () => {
+    const open = choice();
+    const turns = [user('Go'), assistant([choice('Earlier?')]), user('Next'), assistant(['Ready.', open, 'Over to you.'], { daemonTurnId: 2 })];
+    expect(openWrapUpQuestion(turns)).toEqual({ toolId: open.id, ask: 'Merge now?', options: ['Merge PR 12 into main', 'Wait'] });
+    expect(openWrapUpQuestion([...turns, { ...user(''), role: 'compaction' }])?.toolId).toBe(open.id);
+  });
+
+  it('takes none once the user wrote after it', () => {
+    const turns = [user('Go'), assistant([choice()], { daemonTurnId: 1 })];
+    expect(openWrapUpQuestion([...turns, user('Something else')])).toBeUndefined();
+    expect(openWrapUpQuestion([...turns, user('Thanks'), assistant(['Welcome.'], { daemonTurnId: 2 })])).toBeUndefined();
+  });
+
+  it('keeps it through reports of sub-sessions, until a newer question with options', () => {
+    const open = choice();
+    const report = (id: number, ...parts: (string | ToolCall)[]) => [incoming(`m${id}`, 'Done.', { fromAgentId: 'tests' }), assistant(parts, { daemonTurnId: id })];
+    const turns = [user('Go'), assistant([open], { daemonTurnId: 1 }), ...report(2, 'Tests pass.'), ...report(3, 'All in.', wrapUp()), ...report(4, 'So far so good.')];
+    expect(openWrapUpQuestion(turns)?.toolId).toBe(open.id);
+    const newer = choice('Release now?');
+    expect(openWrapUpQuestion([...turns, ...report(5, 'Ready.', newer)])?.toolId).toBe(newer.id);
+  });
+
+  it('does not go back to a question that a later wrap-up of the turn left out', () => {
+    expect(openWrapUpQuestion([user('Go'), assistant([choice(), wrapUp()])])).toBeUndefined();
+    const kept = choice();
+    expect(openWrapUpQuestion([user('Go'), assistant([kept, { ...choice(), status: 'error' }])])?.toolId).toBe(kept.id);
+  });
+
+  it('needs a question, two options and an accepted call', () => {
+    for (const call of [wrapUp('Merge now?'), wrapUp(undefined, ['A', 'B']), wrapUp('Merge now?', ['A']), wrapUp('Merge now?', ['A', 2]), wrapUp('Merge now?', ['A', 'B'], { status: 'error' }), wrapUp('Merge now?', ['A', 'B'], { status: 'running' })]) {
+      expect(wrapUpQuestion(call)).toBeUndefined();
+    }
+  });
+});
+
+describe('the question in the answer', () => {
+  const drawn = (parts: (string | ToolCall)[], state: 'completed' | 'running' = 'completed') =>
+    assistantRenderBlocks(assistant(parts, { daemonTurnState: state }), { project: {} }).map((block) => (block.kind === 'project' ? block.question : block.kind));
+
+  it('stands last, without the recap when the turn has text, and only once the turn has ended', () => {
+    expect(drawn([choice(), 'Ready.'])).toEqual(['text', 'alone']);
+    expect(drawn([choice()])).toEqual(['after-recap']);
+    expect(drawn(['Ready.', choice(), choice()])).toEqual(['text', 'alone']);
+    expect(drawn(['Ready.', choice()], 'running')).toEqual(['text']);
+    expect(drawn(['Ready.', wrapUp('Merge now?')])).toEqual(['text']);
+  });
+});

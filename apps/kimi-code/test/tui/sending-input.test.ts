@@ -1,9 +1,11 @@
 import { stripVTControlCharacters } from 'node:util';
 
 import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk';
+import { DOM_ELEMENT, themeColor, type Element } from '@moonshot-ai/pi-tui/dom';
 import { solidPng } from '@moonshot-ai/testkit/fixtures';
 import { describe, expect, it, vi } from 'vitest';
 
+import { UserMessageComponent } from '#/tui/components/messages/user-message';
 import type { KimiTUI } from '#/tui/kimi-tui';
 
 import { ClipboardMediaError, readClipboardMedia } from '#/utils/clipboard/clipboard-image';
@@ -194,6 +196,19 @@ describe('a shell command typed with !', () => {
     });
     expect(live.screen()).toContain('$ make');
     expect(live.state.appState.streamingPhase).toBe('idle');
+  });
+
+  it('echoes the command in the shell color, held as a theme color', async () => {
+    const { live } = await start({ runShellCommand: async () => ({ stdout: 'built', stderr: '', isError: false }) });
+    const colors = (element: Element): unknown[] => [element.style.color, ...element.children.flatMap(colors)];
+
+    type(live, '!make');
+
+    await vi.waitFor(() => {
+      expect(live.screen()).toContain('built');
+    });
+    const echo = live.state.transcriptContainer.children.find((child) => child instanceof UserMessageComponent);
+    expect(colors(echo![DOM_ELEMENT]())).toContainEqual(themeColor('shellMode'));
   });
 
   it('runs what the user typed meanwhile in the same order', async () => {

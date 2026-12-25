@@ -2,14 +2,19 @@ import type { TurnFileHistoryChange } from '../core/api';
 import type { ChatTurn, ContextCue, TaskNotification, ToolCall, TurnBlock, TurnFileChange } from '../core/client/types';
 import type { ConversationRequestDebug } from '../core/conversation';
 import { isNotifyUserTool, normalizeToolName } from '../core/lib';
-import { isProjectLineTool, projectToolKind, sentMessage, type ProjectLineScope } from './chat/projectTools';
+import { isProjectLineTool, projectToolKind, sentMessage, wrapUpQuestion, type ProjectLineScope } from './chat/projectTools';
 import { parseAskOutput } from './chat/tool-calls/askUserToolParse';
-import { mayContainThreadLink, parseMentionLinks, stripAttachmentLinks } from '../editor/model';
-import { skillActivationsBubbleText } from '../editor/features/mention';
+import { mayContainThreadLink, parseMentionLinks, serializeMention, stripAttachmentLinks } from '../editor/model';
+import { skillActivationHasPill, skillActivationsBubbleText } from '../editor/features/mention';
 
 export function userTurnDisplayText(turn: ChatTurn): string {
   if (turn.skillActivations && turn.skillActivations.length > 0) {
     return skillActivationsBubbleText(turn.skillActivations, turn.text);
+  }
+  const skill = turn.skillActivation;
+  if (skill !== undefined && !skillActivationHasPill(skill)) {
+    const pill = serializeMention({ kind: 'skill', name: skill.name, path: skill.path ?? '' });
+    return skill.args ? `${pill} ${skill.args}` : pill;
   }
   return turn.text;
 }
@@ -168,7 +173,7 @@ export type AssistantRenderBlock =
   | ({ kind: 'text'; text: string; final?: boolean; sourceIndex: number } & RequestDebugs)
   | ({ kind: 'tool'; tool: ToolStackItem['tool']; sourceIndex: number } & RequestDebugs)
   | { kind: 'activity-run'; items: ActivityItem[] }
-  | { kind: 'project'; tools: ToolCall[]; sourceIndex: number }
+  | { kind: 'project'; tools: ToolCall[]; sourceIndex: number; question?: 'alone' | 'after-recap' }
   | { kind: 'notification'; items: TaskNotification[]; sourceIndex: number }
   | { kind: 'context'; cue: ContextCue; sourceIndex: number };
 
@@ -229,6 +234,7 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: AssistantRenderO
 
   const hasText = blocks.some((block) => block.kind === 'text' && block.text.trim().length > 0);
   const steps: ToolCall[] = [];
+  let question: ToolCall | undefined;
 
   blocks.forEach((block, sourceIndex) => {
     if (block.kind === 'tool' && options?.project !== undefined && projectToolKind(block.tool) === 'turnprogress') {
@@ -237,7 +243,10 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: AssistantRenderO
     }
     if (block.kind === 'tool' && isProjectLineTool(block.tool, options?.project)) {
       const kind = projectToolKind(block.tool);
-      if (kind === 'wrapup' && hasText) return;
+      if (kind === 'wrapup') {
+        question = wrapUpQuestion(block.tool) === undefined ? undefined : block.tool;
+        if (hasText || question !== undefined) return;
+      }
       if (kind === 'forwardmessage' && sentMessage(block.tool).note === undefined) return;
       flushRun();
       flushNotifications();
@@ -298,6 +307,9 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: AssistantRenderO
   flushRun();
   flushNotifications();
   if (steps.length > 0) rendered.push({ kind: 'project', tools: steps, sourceIndex: Number.MAX_SAFE_INTEGER });
+  if (question !== undefined && turn.daemonTurnState !== 'running') {
+    rendered.push({ kind: 'project', tools: [question], sourceIndex: Number.MAX_SAFE_INTEGER, question: hasText ? 'alone' : 'after-recap' });
+  }
   return rendered;
 }
 

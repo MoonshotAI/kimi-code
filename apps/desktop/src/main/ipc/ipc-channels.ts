@@ -30,6 +30,7 @@ export const IPC = {
   prPreviewGetState: 'kimi:pr-preview-get-state',
   prPreviewCheckUpdate: 'kimi:pr-preview-check-update',
   prPreviewStart: 'kimi:pr-preview-start',
+  prPreviewOpenWindow: 'kimi:pr-preview-open-window',
   prPreviewCancel: 'kimi:pr-preview-cancel',
   prPreviewExit: 'kimi:pr-preview-exit',
   prPreviewDismissRollback: 'kimi:pr-preview-dismiss-rollback',

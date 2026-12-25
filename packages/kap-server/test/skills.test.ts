@@ -1007,6 +1007,42 @@ describe('server-v2 /api/v1 skills', () => {
       );
     });
 
+    it('hands the model an amount inside a quoted argument exactly as the user typed it', async () => {
+      const root = await makeWorkspaceDir();
+      for (const [name, slot] of [['e2e-budget-short', '$0'], ['e2e-budget-indexed', '$ARGUMENTS[0]'], ['e2e-budget-named', '$target']] as const) {
+        const dir = join(root, '.kimi-code', 'skills', name);
+        await mkdir(dir, { recursive: true });
+        await writeFile(
+          join(dir, 'SKILL.md'),
+          `---\nname: ${name}\ndescription: quote review ${name}\narguments: target mode\n---\n\n<${name}>${slot}</${name}> in $mode\n`,
+        );
+      }
+      const wid = await registerWorkspace(root);
+      const created = await postJson<{ id: string }>('/api/v1/sessions', { workspace_id: wid });
+      expect(created.body.code).toBe(0);
+      const sid = created.body.data.id;
+      await createMainAgent(sid);
+
+      for (const name of ['e2e-budget-short', 'e2e-budget-indexed', 'e2e-budget-named']) {
+        const activated = await postJson<{ activated: boolean }>(
+          `/api/v1/sessions/${sid}/skills/${name}:activate`,
+          { args: '"budget $5" USD' },
+        );
+        expect(activated.body.code).toBe(0);
+        await vi.waitFor(
+          () => {
+            const text = readMainMessages(sid)
+              .filter((message) => message.role === 'user')
+              .flatMap((message) => message.content)
+              .map((part) => (part.type === 'text' ? part.text : ''))
+              .join('\n');
+            expect(text).toContain(`<${name}>budget $5</${name}> in USD`);
+          },
+          { timeout: 5_000 },
+        );
+      }
+    });
+
     it('validates bundled activation against the selected variant path', async () => {
       const primary = await makeWorkspaceDir();
       const secondary = await makeWorkspaceDir();

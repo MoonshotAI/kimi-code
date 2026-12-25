@@ -330,8 +330,8 @@ const CONVERSATION = `
     </script>
   </body>`;
 
-async function watch(page: Page, steps: string): Promise<readonly string[]> {
-  const observer = await PageObserver.attach(page.context());
+async function watch(page: Page, steps: string, watching?: PageObserver): Promise<readonly string[]> {
+  const observer = watching ?? (await PageObserver.attach(page.context()));
   await page.goto(`data:text/html,${encodeURIComponent(CONVERSATION.replace('STEPS', steps))}`);
   await expect.poll(() => observer.describe()).toContain('Plan the trip.');
   await page.getByRole('button', { name: 'Go' }).click();
@@ -363,33 +363,25 @@ test('the page observer sees a conversation that fades out without any change to
 });
 
 test('the page observer sees text outside the conversation that leaves and comes back', async ({ page }) => {
-  const problems = await watch(page, "const title = document.createElement('header'); title.className = 'chat-header'; title.textContent = 'Trip plan'; document.body.prepend(title); inFrames(() => {}, () => { title.textContent = 'New session'; }, () => { title.textContent = 'Trip plan'; });");
+  const observer = await PageObserver.attach(page.context());
+  const problems = await watch(page, "const title = document.createElement('header'); title.className = 'chat-header'; title.textContent = 'Trip plan'; document.body.prepend(title); const steps = []; const step = (text) => { title.textContent = text; steps.push(`${Math.round(performance.now())} ms: ${text}`); document.body.dataset.steps = steps.join(', '); }; inFrames(() => {}, () => step('New session'), () => step('Trip plan'));", observer);
+  if (problems.length !== 1) await test.info().attach('what the page showed and what was read', { body: `shown: ${await page.locator('body').getAttribute('data-steps')}\nread:\n${observer.readings()}`, contentType: 'text/plain' });
   expect(problems).toHaveLength(1);
   expect(problems[0]).toContain('(flash)');
   expect(problems[0]).toContain('Trip plan');
 });
 
 const changesPanel = (steps: string): string => `
-  document.body.insertAdjacentHTML('beforeend', '<aside class="global-preview" role="complementary" aria-label="Detail panel" style="position:fixed;left:800px;top:40px;width:360px;height:480px;background:white"><div class="cp"><div class="chdr"><button class="chdr-scope" type="button"><b>Uncommitted</b><span class="chdr-fc">0 files</span></button></div><div class="cp-body" data-panel-content><p>Working tree clean</p><p>There is nothing to commit.</p></div></div></aside>');
+  document.body.insertAdjacentHTML('beforeend', '<aside class="global-preview" role="complementary" aria-label="Detail panel" style="position:fixed;left:800px;top:40px;width:360px;height:480px;background:white"><div class="cp"><div class="chdr"><button class="chdr-scope" type="button"><b>Uncommitted</b><span class="chdr-fc">0 files</span></button></div><div class="cp-body" data-panel-content><div class="cp-empty"><p>Working tree clean</p><p>There is nothing to commit.</p></div></div></div></aside>');
   const fileCount = document.querySelector('.chdr-fc');
   const panelBody = document.querySelector('.cp-body');
-  const clean = () => { fileCount.textContent = '0 files'; panelBody.innerHTML = '<p>Working tree clean</p><p>There is nothing to commit.</p>'; };
+  const clean = () => { fileCount.textContent = '0 files'; panelBody.innerHTML = '<div class="cp-empty"><p>Working tree clean</p><p>There is nothing to commit.</p></div>'; };
   const frames = async (total) => { for (let shown = 0; shown < total; shown += 1) await new Promise((done) => requestAnimationFrame(done)); };
   document.querySelector('button').onclick = async () => {
     await frames(20);
     ${steps}
     document.querySelector('output').textContent = 'done';
   };`;
-
-test('the page observer accepts a Changes panel that updates for external edits and a commit', async ({ page }) => {
-  expect(await watch(page, changesPanel(`
-    fileCount.textContent = '2 files';
-    panelBody.innerHTML = '<div class="cfc">draft.md</div><div class="cfc">notes.md</div>';
-    await frames(20);
-    clean();
-    await frames(20);
-  `))).toEqual([]);
-});
 
 test('the page observer still flags a Changes panel that disappears and comes back without user action', async ({ page }) => {
   const problems = await watch(page, changesPanel(`
@@ -400,6 +392,29 @@ test('the page observer still flags a Changes panel that disappears and comes ba
   `));
   expect(problems.join('\n')).toContain('(flash)');
 });
+
+const DIRTY = "fileCount.textContent = '2 files'; panelBody.innerHTML = '<div class=\"cp-list\"><section class=\"cfc\" data-path=\"draft.md\"><span>draft.md</span></section><section class=\"cfc\" data-path=\"notes.md\"><span>notes.md</span></section></div>';";
+
+test('the page observer accepts a Changes panel that updates for external edits and a commit', async ({ page }) => {
+  expect(await watch(page, changesPanel(`${DIRTY} await frames(20); clean(); await frames(20);`))).toEqual([]);
+});
+
+const COMPARED = "document.querySelector('.chdr').insertAdjacentHTML('beforeend', '<button class=\"chdr-base\" type=\"button\">vs <span>main</span></button><span class=\"chdr-bn\">main</span>'); const base = document.querySelector('.chdr-base span'); const card = document.querySelector('[data-path=\"draft.md\"]'); card.insertAdjacentHTML('beforeend', '<p>Old intro line.</p>'); const line = card.querySelector('p'); await frames(20);";
+
+for (const [name, steps] of [
+  ['a file that is away from the Changes panel for a whole second', `const card = document.querySelector('[data-path="draft.md"]'); card.remove(); await frames(60); document.querySelector('.cp-list').prepend(card);`],
+  ['a file that leaves the Changes panel and comes back', `const card = document.querySelector('[data-path="draft.md"]'); card.remove(); await frames(3); document.querySelector('.cp-list').prepend(card);`],
+  ['a file count and files that turn into a clean panel and come back', `clean(); await frames(3); ${DIRTY}`],
+  ['a file that loads again for a base with another name than the branch', `${COMPARED} base.textContent = 'older'; line.remove(); await frames(5); card.append(line);`],
+  ['a file that loads again for the same base', `${COMPARED} line.remove(); await frames(5); card.append(line);`],
+  ['a file and its base that leave together and come back', `${COMPARED} base.remove(); line.remove(); await frames(5); document.querySelector('.chdr-base').append(base); card.append(line);`],
+  ['a file that loads again long after another base was chosen', `${COMPARED} base.textContent = 'older'; await frames(20); line.remove(); await frames(5); card.append(line);`],
+  ['a clean panel that goes empty and comes back', `clean(); await frames(20); panelBody.innerHTML = ''; await frames(3); clean();`],
+] as const) {
+  test(`the page observer sees ${name}`, async ({ page }) => {
+    expect((await watch(page, changesPanel(`${DIRTY} await frames(20); ${steps} await frames(20);`))).join('\n')).toContain('(flash)');
+  });
+}
 
 const cardThatFadesIn = (steps: string): string => `
   const card = document.createElement('p');
@@ -422,7 +437,28 @@ test('the page observer accepts a card that stays hidden until its fade-in start
   expect(await watch(page, cardThatFadesIn("show(); await startLater('backwards');"))).toEqual([]);
 });
 
+const readAsNotStarted = `
+  await frame();
+  show();
+  const fade = fadeIn();
+  await fade.ready;
+  await frame();
+  const styleOf = window.getComputedStyle;
+  Object.defineProperty(fade, 'currentTime', { configurable: true, value: -0.05 });
+  window.getComputedStyle = (element) => (element === card ? new Proxy(styleOf(card), { get: (style, name) => (name === 'opacity' ? '1' : style[name]) }) : styleOf(element));
+  await frame();
+  delete fade.currentTime;
+  window.getComputedStyle = styleOf;`;
+
+test('the page observer accepts a card whose fade-in is read as not started, because the clock of the page is rounded down', async ({ page }) => {
+  expect(await watch(page, cardThatFadesIn(readAsNotStarted))).toEqual([]);
+});
+
 for (const [name, steps] of [
+  ['is drawn once before its fade-in starts', 'await frame(); show(); fadeIn().startTime = document.timeline.currentTime + 0.05;'],
+  ['is drawn once because its fade-in has a tiny delay', 'await frame(); show(); card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600, delay: 0.05 });'],
+  ['is drawn once because its fade-in is put off a little after it started', 'await frame(); show(); const fade = fadeIn(); await fade.ready; await frame(); fade.startTime = document.timeline.currentTime + 0.05;'],
+  ['is drawn once because its fade-in is put off by more than the rounding', 'await frame(); show(); const fade = fadeIn(); await fade.ready; await frame(); fade.startTime = document.timeline.currentTime + 5;'],
   ['is shown before it fades in', 'show(); await frames(10); fadeIn();'],
   ['is fully shown until its fade-in starts', 'show(); await startLater();'],
   ['fades in twice', 'show(); await fadeIn().finished; await frames(10); fadeIn();'],

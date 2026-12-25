@@ -1,6 +1,7 @@
 
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
+import { v4 as randomUUID } from 'uuid';
 import { buildRestUrl, buildWsUrl } from '../config';
 import { noopTracer } from '../../contracts';
 import { camelKeys, snakeKeys } from '../../lib/caseKeys';
@@ -199,7 +200,7 @@ import type {
 } from '../types';
 import type { RcDeviceList } from '../../lib/rcDevicesApi';
 import { DaemonHttpClient, FORK_TIMEOUT_MS, type DaemonRequestOptions, type RestQuery } from './http';
-import { DaemonApiError, FileTooLargeError, isDaemonApiError } from '../errors';
+import { DaemonApiError, FileTooLargeError, isDaemonApiError, isDaemonTimeoutError } from '../errors';
 
 const HOST_READ_MAX_BYTES = 10_485_760;
 
@@ -239,6 +240,10 @@ function fromWireQuotaResetCard(entry: WireQuotaResetCard): QuotaResetCard {
   };
 }
 
+const CREATE_ID_KEY = 'client_create_id';
+const CREATED_SESSION_LOOKUP_MS = 30_000;
+const CREATED_SESSION_LOOKUP_PAUSE_MS = 2_000;
+const CREATED_SESSION_LOOKUP_PAGE = 20;
 const VALIDATION_FAILED_CODE = 40001;
 import {
   toAppAgentState,
@@ -767,7 +772,8 @@ export class DaemonKimiWebApi implements KimiWebApi {
     worktree?: AppWorktreeSetupRequest;
     agentProfileId?: string;
   }): Promise<AppSession> {
-    const metadata: Record<string, unknown> = {};
+    const createId = randomUUID();
+    const metadata: Record<string, unknown> = { [CREATE_ID_KEY]: createId };
     if (input.cwd !== undefined) metadata['cwd'] = input.cwd;
     const body: Record<string, unknown> = {
       metadata,
@@ -783,8 +789,34 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input.agentProfileId !== undefined) agentConfig['profile'] = input.agentProfileId;
     if (input.tools !== undefined) agentConfig['tools'] = input.tools;
     if (Object.keys(agentConfig).length > 0) body['agent_config'] = agentConfig;
-    const data = await this.http.post<WireSession>('/sessions', body);
-    return toAppSession(data);
+    try {
+      return toAppSession(await this.http.post<WireSession>('/sessions', body));
+    } catch (error) {
+      if (!isDaemonTimeoutError(error)) throw error;
+      const made = await this.findCreatedSession(createId, input.worktree === undefined ? input.workspaceId : undefined);
+      if (made === undefined) throw error;
+      return toAppSession(made);
+    }
+  }
+
+  private async findCreatedSession(createId: string, workspaceId: string | undefined): Promise<WireSession | undefined> {
+    const giveUpAt = Date.now() + CREATED_SESSION_LOOKUP_MS;
+    for (;;) {
+      const outOfTime = new AbortController();
+      const timer = setTimeout(() => outOfTime.abort(), giveUpAt - Date.now());
+      const newest = await this.http
+        .get<WireSessionsPage>(
+          '/sessions',
+          { sort: 'created_at_desc', page_size: CREATED_SESSION_LOOKUP_PAGE, workspace_id: workspaceId },
+          { signal: outOfTime.signal },
+        )
+        .catch(() => undefined)
+        .finally(() => clearTimeout(timer));
+      const made = newest?.items.find((item) => item.metadata?.[CREATE_ID_KEY] === createId);
+      if (made !== undefined) return made;
+      if (Date.now() + CREATED_SESSION_LOOKUP_PAUSE_MS > giveUpAt) return undefined;
+      await new Promise((resolve) => setTimeout(resolve, CREATED_SESSION_LOOKUP_PAUSE_MS));
+    }
   }
 
   async getSession(sessionId: string, options?: ReadRequestOptions): Promise<AppSession> {

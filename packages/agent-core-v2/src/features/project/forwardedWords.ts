@@ -49,7 +49,7 @@ export function wordsToForward(
   ) {
     first -= 1;
   }
-  const replyTo = replyTarget(history, found[first]!.index);
+  const replyTo = replyTarget(history, found[first]!.index, found[first]!.words.text);
   return {
     messages: found.slice(first).map((item) => item.words),
     ...(replyTo === undefined ? {} : { replyTo }),
@@ -109,9 +109,70 @@ function isAttachmentText(text: string): boolean {
   );
 }
 
-function replyTarget(history: readonly ContextMessage[], index: number): string | undefined {
+/** Whether the agent has written to the user since the last message that came in. */
+export function hasWrittenAnswer(history: readonly ContextMessage[]): boolean {
+  return lastProse(history.slice(history.findLastIndex(cameIn) + 1)) !== undefined;
+}
+
+function cameIn(message: ContextMessage): boolean {
+  return message.role === 'user' && message.origin?.kind !== 'injection';
+}
+
+/**
+ * What the user had before them: the last text, and the question with buttons if one stood there, in the order they appeared.
+ * A click on a button answers the question alone, whatever was said since.
+ */
+function replyTarget(history: readonly ContextMessage[], index: number, answer: string): string | undefined {
   const before = history.slice(0, index);
-  return lastProse(before.slice(before.findLastIndex(isFromUser) + 1));
+  const messages = before.slice(before.findLastIndex(isFromUser) + 1);
+  const question = standingQuestion(messages);
+  if (question === undefined) return endOf(lastProse(messages), REPLY_TO_MAX_CHARS);
+  const { ask, options } = question;
+  const room = REPLY_TO_MAX_CHARS - ask.length;
+  const next = messages.findIndex((message, at) => at > question.index && cameIn(message));
+  const since = next < 0 || options.includes(answer) ? undefined : lastProse(messages.slice(next));
+  if (since !== undefined) return `${ask}\n\n${endOf(since, room)!}`;
+  const turn = messages.slice(0, next < 0 ? undefined : next);
+  const text = endOf(lastProse(turn.slice(turn.findLastIndex(cameIn) + 1)), room);
+  return text === undefined || text.includes(ask) ? (text ?? ask) : `${text}\n\n${ask}`;
+}
+
+interface StandingQuestion {
+  readonly index: number;
+  readonly ask: string;
+  readonly options: readonly string[];
+}
+
+/** The last question with options, unless a later WrapUp of the same turn left it out. */
+function standingQuestion(messages: readonly ContextMessage[]): StandingQuestion | undefined {
+  const calls = new Set(
+    messages.flatMap((message) =>
+      message.role === 'assistant' ? message.toolCalls.flatMap((call) => (call.name === 'WrapUp' ? [call.id] : [])) : [],
+    ),
+  );
+  let leftOut = false;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]!;
+    if (cameIn(message)) leftOut = false;
+    if (leftOut || message.role !== 'tool' || message.toolCallId === undefined || !calls.has(message.toolCallId)) continue;
+    const wrapUp = acceptedWrapUp(message);
+    if (wrapUp?.ask !== undefined && wrapUp.options !== undefined) return { index, ask: wrapUp.ask, options: wrapUp.options };
+    leftOut = wrapUp !== undefined;
+  }
+  return undefined;
+}
+
+function acceptedWrapUp(message: ContextMessage): { readonly ask?: string; readonly options?: readonly string[] } | undefined {
+  try {
+    const result = JSON.parse(message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')) as {
+      readonly ok?: boolean;
+      readonly ask?: string;
+      readonly options?: readonly string[];
+    } | null;
+    return result?.ok === true ? result : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function lastProse(messages: readonly ContextMessage[]): string | undefined {
@@ -121,10 +182,12 @@ function lastProse(messages: readonly ContextMessage[]): string | undefined {
       .flatMap((part) => (part.type === 'text' ? [part.text] : []))
       .join('\n')
       .trim();
-    if (text === '') continue;
-    return text.length > REPLY_TO_MAX_CHARS
-      ? `…${text.slice(codePointBoundaryStart(text, text.length - REPLY_TO_MAX_CHARS))}`
-      : text;
+    if (text !== '') return text;
   }
   return undefined;
+}
+
+function endOf(text: string | undefined, maxChars: number): string | undefined {
+  if (text === undefined || text.length <= maxChars) return text;
+  return `…${text.slice(codePointBoundaryStart(text, text.length - maxChars))}`;
 }
