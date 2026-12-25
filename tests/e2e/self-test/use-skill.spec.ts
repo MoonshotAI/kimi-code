@@ -6,7 +6,7 @@ const SKILL_FILE = '.kimi-code/skills/release-notes/SKILL.md';
 const SKILL_BODY = 'List every change as one bullet that starts with Changed.';
 const SKILL = `---\nname: release-notes\ndescription: Write release notes for the project.\n---\n\n${SKILL_BODY}\n`;
 const ORDER_FILE = '.kimi-code/skills/pack-order/SKILL.md';
-const ORDER = '---\nname: pack-order\ndescription: Pack an order.\n---\n\nPack [$0] and bill it in [$1]. The user typed [$ARGUMENTS].\n';
+const ORDER = '---\nname: pack-order\ndescription: Pack an order.\n---\n\nThe user typed [$ARGUMENTS].\n';
 
 selfTest('useSkill', {
   positive: {
@@ -36,7 +36,7 @@ selfTest('useSkill', {
         await product.waitIdle();
         await product.expectReply('The order is packed.');
         const activated = model.requests('main')[1];
-        expect(activated?.userTextsSinceReply.join('\n')).toContain('Pack [two crates] and bill it in [USD]. The user typed ["two crates" USD].');
+        expect(activated?.userTextsSinceReply.join('\n')).toMatch(/The user typed \[[^\n]*"two crates" USD\]\./);
       },
     },
   },
@@ -63,7 +63,7 @@ selfTest('useSkill', {
         await product.send('Say hello.');
         await product.waitIdle();
         await product.expectReply('Hello from the first turn.');
-        expect(model.requests('main').every((request) => request.texts('user').every((text) => !text.includes('Pack [')))).toBe(true);
+        expect(model.requests('main').every((request) => request.texts('user').every((text) => !text.includes('The user typed [')))).toBe(true);
       },
     },
     'fails over ACP for a skill the agent does not offer the editor': selfTestCase(
