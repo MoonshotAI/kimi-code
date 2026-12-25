@@ -20,6 +20,7 @@ import {
 import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
 import { Input } from "../src/dom/text-control.ts";
+import type { ScreenLabels } from "../src/screen-labels.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import type { Component, TuiMouseEvent, TuiMouseEventResult } from "../src/tui.ts";
 import { visibleWidth } from "../src/utils.ts";
@@ -1009,6 +1010,66 @@ describe("TuiDomScreen search", () => {
 		await tui.flush();
 		assert.deepStrictEqual(boxes(), []);
 		assert.strictEqual(tui.screen()[1], "");
+		tui.stop();
+	});
+
+	it("shows the search labels the app gives, and lays out and clicks them by the columns they take", async () => {
+		let labels: Partial<ScreenLabels> = {
+			searchPlaceholder: "在对话中查找",
+			searchNoMatches: "没有匹配",
+			searchPrevious: "上一个",
+			searchNext: "下一个",
+		};
+		const mounted = new Mounted();
+		// Rows 1 to 3 show the search box.
+		mounted.box.style.paddingTop = 4;
+		mounted.box.append(new TextBlock("needle one"), new TextBlock("needle two"));
+		const tui = new TestTui(80, 8, { labels: () => labels });
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		const box = () => tui.screen().slice(1, 4).map((line) => line.trim());
+		const clickLastColumnOf = async (text: string) => {
+			const line = tui.screen()[3] ?? "";
+			assert.ok(line.includes(text), line);
+			await click(tui, visibleWidth(line.slice(0, line.indexOf(text) + text.length)) - 1, 3);
+		};
+
+		tui.host.openSearch();
+		await tui.flush();
+		assert.deepStrictEqual(box(), [
+			`┌${"─".repeat(30)}┐`,
+			`│ 在对话中查找${" ".repeat(17)}│`,
+			`└${"─".repeat(8)} ↑ 上一个 · ↓ 下一个 ─┘`,
+		]);
+		tui.terminal.sendInput("zz");
+		await tui.flush();
+		assert.strictEqual(box()[1], `│ zz${" ".repeat(17)} 没有匹配 │`);
+
+		tui.host.openSearch("needle");
+		await tui.flush();
+		assert.match(box()[1] ?? "", / 1\/2 │$/);
+		await clickLastColumnOf("下一个");
+		assert.match(box()[1] ?? "", / 2\/2 │$/);
+		await clickLastColumnOf(" ·");
+		assert.match(box()[1] ?? "", / 2\/2 │$/);
+		await clickLastColumnOf("上一个");
+		assert.match(box()[1] ?? "", / 1\/2 │$/);
+
+		await tui.resize(26, 8);
+		assert.strictEqual(box()[2], "└ ↑ 上一个 · ↓ 下一个 ─┘");
+		await tui.resize(25, 8);
+		assert.strictEqual(box()[2], `└${"─".repeat(15)} ↑ ↓ ─┘`);
+		await clickLastColumnOf("↓");
+		assert.match(box()[1] ?? "", / 2\/2 │$/);
+
+		await tui.resize(80, 8);
+		tui.terminal.sendInput("\x1b");
+		labels = { searchPlaceholder: "Rechercher", searchNext: "Suivant" };
+		tui.host.openSearch();
+		await tui.flush();
+		assert.match(box()[1] ?? "", /^│ Rechercher +│$/);
+		assert.match(box()[2] ?? "", /^└─+ ↑ Previous · ↓ Suivant ─┘$/);
 		tui.stop();
 	});
 

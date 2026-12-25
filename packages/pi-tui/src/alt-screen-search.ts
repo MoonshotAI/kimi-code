@@ -1,6 +1,7 @@
 import { Input } from "./components/input.ts";
 import { getKeybindings } from "./keybindings.ts";
 import type { KeyId } from "./keys.ts";
+import { completeScreenLabels, type ScreenLabels } from "./screen-labels.ts";
 import type { Component, Focusable, TuiMouseEvent, TuiMouseEventResult } from "./tui.ts";
 import { getGraphemeSegmenter, stripTerminalSequences, truncateToWidth, visibleWidth } from "./utils.ts";
 
@@ -227,9 +228,9 @@ function formatKey(key: KeyId | undefined): string {
 		: "Unbound";
 }
 
-function formatSearchNavigationLabel(direction: -1 | 1, key: KeyId | undefined): string {
-	if (direction === -1 && key?.toLowerCase() === "up") return "↑ Previous";
-	if (direction === 1 && key?.toLowerCase() === "down") return "↓ Next";
+function formatSearchNavigationLabel(direction: -1 | 1, key: KeyId | undefined, labels: ScreenLabels): string {
+	if (direction === -1 && key?.toLowerCase() === "up") return `↑ ${labels.searchPrevious}`;
+	if (direction === 1 && key?.toLowerCase() === "down") return `↓ ${labels.searchNext}`;
 	return `${direction < 0 ? "↑" : "↓"} ${formatKey(key)}`;
 }
 
@@ -245,11 +246,8 @@ export interface AltScreenSearchBoxLayout {
 }
 
 export class AltScreenSearchComponent implements Component, Focusable {
-	private readonly input = new Input({
-		prompt: " ",
-		placeholder: "Find in transcript",
-		placeholderStyle: (text) => `\x1b[2m${text}\x1b[22m`,
-	});
+	readonly labels: ScreenLabels;
+	private readonly input: Input;
 	private readonly onQueryChange: (query: string) => void;
 	private readonly navigationButtonStyle: (text: string, hovered: boolean) => string;
 	private resultCount = 0;
@@ -267,9 +265,16 @@ export class AltScreenSearchComponent implements Component, Focusable {
 	constructor(
 		onQueryChange: (query: string) => void,
 		navigationButtonStyle: (text: string, hovered: boolean) => string = (text) => text,
+		labels: ScreenLabels = completeScreenLabels(),
 	) {
 		this.onQueryChange = onQueryChange;
 		this.navigationButtonStyle = navigationButtonStyle;
+		this.labels = labels;
+		this.input = new Input({
+			prompt: " ",
+			placeholder: labels.searchPlaceholder,
+			placeholderStyle: (text) => `\x1b[2m${text}\x1b[22m`,
+		});
 	}
 
 	get focused(): boolean {
@@ -342,15 +347,17 @@ export class AltScreenSearchComponent implements Component, Focusable {
 		const result = !query.trim()
 			? ""
 			: this.resultCount === 0
-				? "No matches"
+				? this.labels.searchNoMatches
 				: `${this.resultIndex + 1}/${this.resultCount}`;
 		const visibleResult = truncateToWidth(result, Math.max(0, innerWidth - 3), "");
 		const inputWidth = Math.max(0, innerWidth - (visibleResult ? visibleWidth(visibleResult) + 2 : 0));
 		this.inputAreaWidth = inputWidth;
 
 		const keybindings = getKeybindings();
-		let previous = formatSearchNavigationLabel(-1, keybindings.getKeys("tui.altScreen.searchPrevious")[0]);
-		let next = formatSearchNavigationLabel(1, keybindings.getKeys("tui.altScreen.searchNext")[0]);
+		const previousKey = keybindings.getKeys("tui.altScreen.searchPrevious")[0];
+		const nextKey = keybindings.getKeys("tui.altScreen.searchNext")[0];
+		let previous = formatSearchNavigationLabel(-1, previousKey, this.labels);
+		let next = formatSearchNavigationLabel(1, nextKey, this.labels);
 		let separator = " · ";
 		// One column of rule at each end, and a space at each side of the buttons.
 		const controlsSpace = Math.max(0, innerWidth - 3);
