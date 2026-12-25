@@ -8,7 +8,7 @@ export default {
     delete: '删除',
     more: '更多',
     waiting: '{n} 个子会话在等你',
-    finished: '{n} 个子会话已完成，还没打开过',
+    finished: '{n} 个子会话未读',
   },
   page: {
     title: 'Tower 项目',

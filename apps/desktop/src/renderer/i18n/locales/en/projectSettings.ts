@@ -1,5 +1,5 @@
 export default {
-  title: 'Tower Project settings',
+  title: 'Project settings',
   loading: 'Loading the project',
   loadFailed: 'The project couldn’t be loaded.',
   retry: 'Retry now',

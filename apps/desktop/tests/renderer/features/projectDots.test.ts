@@ -95,7 +95,7 @@ describe('the dot for something new', () => {
     const waiting = projectThreadFixture({ id: 'w', title: 'w', status: 'waiting_on_you' });
     const label = (threads: AppProjectThread[]) => mount(ThreadsDot, { threads }).querySelector('[role="img"]')?.getAttribute('aria-label');
     expect(label([finished('d', { status: 'done' }), finished('g', { status: 'working' })])).toBeUndefined();
-    expect(label([waiting, finished('n')])).toBe('1 sub-session is waiting on you\n1 finished, not opened yet');
+    expect(label([waiting, finished('n')])).toBe('1 sub-session is waiting on you\n1 unread sub-session');
   });
 
   it('marks a group that hides a dot, folded or behind "Show all"', () => {

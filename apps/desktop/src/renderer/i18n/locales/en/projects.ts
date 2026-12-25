@@ -8,7 +8,7 @@ export default {
     delete: 'Delete',
     more: 'More',
     waiting: '{n} sub-session is waiting on you | {n} sub-sessions are waiting on you',
-    finished: '{n} finished, not opened yet',
+    finished: '{n} unread sub-session | {n} unread sub-sessions',
   },
   page: {
     title: 'Tower Projects',

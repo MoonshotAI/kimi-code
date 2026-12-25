@@ -256,8 +256,8 @@ function onRenameEnter(event: KeyboardEvent): void {
   display: flex;
 }
 .mch-threads-dot.is-corner {
-  top: 10px;
-  right: 7px;
+  top: 12px;
+  right: 11px;
 }
 .mch-threads-btn,
 .mch-more-btn {

@@ -58,7 +58,7 @@ it('shows the same blue dot for one waiting thread and for finished ones, withou
     expect(row(id).querySelector('.kw-dot--unread')).not.toBeNull();
   }
   expect(row('one').querySelector('.project-news')?.getAttribute('aria-label')).toBe('1 sub-session is waiting on you');
-  expect(row('done').querySelector('.project-news')?.getAttribute('aria-label')).toBe('2 finished, not opened yet');
+  expect(row('done').querySelector('.project-news')?.getAttribute('aria-label')).toBe('2 unread sub-sessions');
 });
 
 it('says what projects are for in a box with a new one, which can be dismissed', async () => {
