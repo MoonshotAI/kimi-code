@@ -48,6 +48,7 @@ let observer: MutationObserver | null = null;
 let paneResizeObserver: ResizeObserver | null = null;
 let scrollRingTimer: ReturnType<typeof setTimeout> | null = null;
 let lastAutoRefreshAt = 0;
+let reveals = 0;
 
 interface RingRect {
   top: string;
@@ -188,12 +189,13 @@ function firstMatchInView(ranges: Range[]): number {
 }
 
 async function revealMatch(): Promise<void> {
-  const range = matches.value[current.value];
+  const reveal = ++reveals;
   setSearchHighlights(matches.value, current.value);
-  // A folded message with the match in it unfolds first.
-  const unfolds = range?.startContainer.parentElement?.dispatchEvent(new Event('beforematch', { bubbles: true, cancelable: true })) === false;
+  // A folded message with the match in it unfolds first. That changes the chat, so the ranges may be new afterwards.
+  const unfolds = matches.value[current.value]?.startContainer.parentElement?.dispatchEvent(new Event('beforematch', { bubbles: true, cancelable: true })) === false;
   if (unfolds) await nextTick();
-  if (range !== matches.value[current.value]) return;
+  if (reveal !== reveals) return;
+  const range = matches.value[current.value];
   if (range !== undefined) props.reveal(range);
   updateRings();
 }
