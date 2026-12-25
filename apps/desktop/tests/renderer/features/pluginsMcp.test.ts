@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { computed, createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
@@ -59,6 +61,7 @@ const apiMock = {
   listMcpEntries: vi.fn(),
   readMcpEntry: vi.fn(),
   parseMcpEntries: vi.fn(),
+  testMcpEntry: vi.fn(),
   saveMcpEntries: vi.fn(),
   setMcpEntryEnabled: vi.fn(),
   deleteMcpEntry: vi.fn(),
@@ -176,6 +179,27 @@ function dialogButton(label: string): HTMLButtonElement {
   return button!;
 }
 
+function testBanner(): HTMLElement {
+  const banner = dialog()?.querySelector<HTMLElement>('.mcp-form__test-result');
+  expect(banner).toBeDefined();
+  return banner!;
+}
+
+function serverRows(): HTMLElement[] {
+  return [...(dialog()?.querySelectorAll<HTMLElement>('.mcp-form__server-row') ?? [])];
+}
+
+function reasonLines(): string[] {
+  return [...testBanner().querySelectorAll<HTMLElement>('.mcp-form__test-reason')]
+    .map((item) => item.textContent?.trim() ?? '');
+}
+
+function serversJson(names: readonly string[]): string {
+  return JSON.stringify({
+    mcpServers: Object.fromEntries(names.map((name) => [name, { url: `https://${name}.example.com/mcp` }])),
+  });
+}
+
 async function openAddMcpDialog(): Promise<void> {
   host.querySelector<HTMLButtonElement>('.ext-add-btn')!.click();
   await settle();
@@ -277,6 +301,7 @@ beforeEach(() => {
     return { servers, errors: [] };
   });
   apiMock.saveMcpEntries.mockResolvedValue([entry({ name: 'pg' })]);
+  apiMock.testMcpEntry.mockResolvedValue({ status: 'connected', message: 'Connected to MCP server with 2 tools', toolCount: 2 });
 
   host = document.createElement('div');
   document.body.append(host);
@@ -586,7 +611,7 @@ describe('ExtensionsView MCP tab', () => {
     expect(group('plugin')?.textContent).toContain('supabase');
   });
 
-  it('shows the recognized server count in place of the example hint while adding', async () => {
+  it('shows a selectable list for multiple servers and keeps the example hint for one', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await mountView();
     await openMcpTab();
@@ -595,19 +620,303 @@ describe('ExtensionsView MCP tab', () => {
 
     const exampleHint = '参考示例格式填写，支持远程（Streamable HTTP）与本地命令（stdio）配置';
     const hintText = () => dialog()!.querySelector('.mcp-form__hint')?.textContent?.trim();
+    const recognizedHead = () => dialog()!.querySelector('.mcp-form__recognized-head')?.textContent?.trim();
     expect(hintText()).toBe(exampleHint);
+    expect(dialogButton('测试连接').disabled).toBe(true);
 
     await typeJson('bad-json');
     expect(hintText()).toBe(exampleHint);
+    expect(dialogButton('测试连接').disabled).toBe(true);
 
-    await typeJson('{"mcpServers":{"context7":{"url":"https://mcp.context7.com/mcp"},"local":{"command":"npx"}}}');
-    expect(hintText()).toBe('已识别 2 个 MCP 服务器');
+    await typeJson(serversJson(['context7', 'local']));
+    expect(recognizedHead()).toBe('已识别 2 个 MCP 服务器');
+    expect(serverRows().map((row) => row.querySelector('.mcp-form__server-name')?.textContent?.trim())).toEqual(['context7', 'local']);
+    expect(serverRows().map((row) => row.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked)).toEqual([true, true]);
+    expect(dialogButton('测试连接').disabled).toBe(false);
 
-    await typeJson('{"mcpServers":{"context7":{"url":"https://mcp.context7.com/mcp"}}}');
-    expect(hintText()).toBe('已识别 1 个 MCP 服务器');
+    for (const row of serverRows()) row.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await settle();
+    expect(dialogButton('测试连接').disabled).toBe(true);
+    expect(dialogButton('保存').disabled).toBe(true);
+
+    serverRows()[0]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await settle();
+    expect(dialogButton('测试连接').disabled).toBe(false);
+    expect(dialogButton('保存').disabled).toBe(false);
+
+    await typeJson(serversJson(['context7']));
+    expect(hintText()).toBe(exampleHint);
+    expect(dialogButton('测试连接').disabled).toBe(false);
 
     await typeJson('');
     expect(hintText()).toBe(exampleHint);
+    expect(dialogButton('测试连接').disabled).toBe(true);
+  });
+
+  it('shows the connecting state on the footer test button and checked rows, then the all-success banner', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const pending = new Map<string, (result: { status: 'connected'; message: string; toolCount: number }) => void>();
+    apiMock.testMcpEntry.mockImplementation((name: string) => new Promise((resolve) => {
+      pending.set(name, resolve);
+    }));
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+    await settle();
+
+    await typeJson(serversJson(['docs', 'remote-api', 'context7']));
+    serverRows()[2]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await settle();
+
+    dialogButton('测试连接').click();
+    await settle();
+
+    const testingButton = dialogButton('连接中…');
+    expect(testingButton.disabled).toBe(true);
+    expect(testingButton.querySelector('.ui-spinner')).toBeDefined();
+    expect(dialogButton('保存').disabled).toBe(false);
+    expect(serverRows().map((row) => row.querySelector('.mcp-form__server-status')?.className)).toEqual([
+      'mcp-form__server-status mcp-form__server-status--testing',
+      'mcp-form__server-status mcp-form__server-status--testing',
+      'mcp-form__server-status mcp-form__server-status--idle',
+    ]);
+    expect(apiMock.testMcpEntry.mock.calls.map(([name]) => name)).toEqual(['docs', 'remote-api']);
+
+    for (const resolve of pending.values()) resolve({ status: 'connected', message: 'ok', toolCount: 1 });
+    await settle();
+
+    expect(testBanner().classList.contains('mcp-form__test-result--success')).toBe(true);
+    expect(testBanner().querySelector('.mcp-form__test-result-title')?.textContent?.trim()).toBe('全部连接成功（2 个）');
+    expect(dialogButton('测试连接').disabled).toBe(false);
+  });
+
+  it('shows a single-server success banner and replaces it with the failure banner after editing and retesting', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+    await settle();
+
+    await typeJson(serversJson(['docs']));
+    dialogButton('测试连接').click();
+    await settle();
+
+    expect(testBanner().classList.contains('mcp-form__test-result--success')).toBe(true);
+    expect(testBanner().textContent?.trim()).toBe('连接成功');
+    expect(dialogButton('保存').disabled).toBe(false);
+
+    apiMock.testMcpEntry.mockResolvedValue({ status: 'failed', message: 'HTTP 404 Not Found' });
+    await typeJson(serversJson(['docs-v2']));
+    dialogButton('测试连接').click();
+    await settle();
+
+    expect(testBanner().classList.contains('mcp-form__test-result--failed')).toBe(true);
+    expect(testBanner().querySelector('.mcp-form__test-result-title')?.textContent?.trim()).toBe('连接失败');
+    expect(reasonLines()).toEqual(['Not Found，请检查服务器地址']);
+  });
+
+  it('copies sanitized raw error details for a single failure and switches the action to copied', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    apiMock.testMcpEntry.mockResolvedValue({
+      status: 'failed',
+      message: 'Streamable HTTP error: 404 at /Users/alice/mcp?token=abc123',
+    });
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+    await settle();
+
+    await typeJson(serversJson(['docs']));
+    dialogButton('测试连接').click();
+    await settle();
+
+    expect(reasonLines()).toEqual(['Not Found，请检查服务器地址']);
+    dialogButton('复制错误详情').click();
+    await settle();
+
+    expect(writeText).toHaveBeenCalledWith('docs：\nStreamable HTTP error: 404 at ~/mcp?token=[redacted]');
+    expect(dialogButton('已复制').textContent?.trim()).toBe('已复制');
+  });
+
+  it('caps a mixed failure banner at two reason lines with an ellipsis and keeps the success note below', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const longUpstream = 'Streamable HTTP error: Error POSTing to endpoint (HTTP 502): upstream connect error or disconnect/reset before headers';
+    const messages: Record<string, { status: 'connected' | 'failed'; message: string }> = {
+      docs: { status: 'failed', message: 'HTTP 404 Not Found' },
+      'remote-api': { status: 'failed', message: longUpstream },
+      'local-db': { status: 'failed', message: 'Timed out after 1200ms' },
+      search: { status: 'failed', message: 'HTTP 401 Unauthorized' },
+      files: { status: 'failed', message: 'spawn ENOENT' },
+      analytics: { status: 'failed', message: 'connection refused' },
+      context7: { status: 'connected', message: 'Connected' },
+    };
+    apiMock.testMcpEntry.mockImplementation(async (name: string) => messages[name]!);
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+    await settle();
+
+    const names = Object.keys(messages);
+    await typeJson(serversJson(names));
+    dialogButton('测试连接').click();
+    await settle();
+
+    expect(testBanner().classList.contains('mcp-form__test-result--failed')).toBe(true);
+    expect(testBanner().querySelector('.mcp-form__test-result-title')?.textContent?.trim()).toBe('6 个连接失败');
+    expect(reasonLines()).toEqual([
+      'docs：Not Found，请检查服务器地址',
+      `remote-api：${longUpstream}…`,
+    ]);
+    expect(testBanner().querySelector('.mcp-form__test-others')?.textContent?.trim()).toBe('其余 1 个连接成功');
+    expect(serverRows().map((row) => row.querySelector('.mcp-form__server-status')?.classList[1])).toEqual([
+      'mcp-form__server-status--failed',
+      'mcp-form__server-status--failed',
+      'mcp-form__server-status--failed',
+      'mcp-form__server-status--failed',
+      'mcp-form__server-status--failed',
+      'mcp-form__server-status--failed',
+      'mcp-form__server-status--success',
+    ]);
+
+    dialogButton('复制错误详情').click();
+    await settle();
+    expect(writeText).toHaveBeenCalledWith([
+      'docs：\nHTTP 404 Not Found',
+      `remote-api：\n${longUpstream}`,
+      'local-db：\nTimed out after 1200ms',
+      'search：\nHTTP 401 Unauthorized',
+      'files：\nspawn ENOENT',
+      'analytics：\nconnection refused',
+    ].join('\n\n'));
+  });
+
+  it('drops a trailing period before the overflow ellipsis and maps timeout and authorization reasons', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const messages: Record<string, string> = {
+      docs: 'Timed out after 1200ms',
+      'remote-api': 'upstream reset.',
+      search: 'HTTP 403 Forbidden',
+    };
+    apiMock.testMcpEntry.mockImplementation(async (name: string) => ({ status: 'failed', message: messages[name]! }));
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+    await settle();
+
+    await typeJson(serversJson(Object.keys(messages)));
+    dialogButton('测试连接').click();
+    await settle();
+
+    expect(testBanner().querySelector('.mcp-form__test-result-title')?.textContent?.trim()).toBe('3 个连接失败');
+    expect(reasonLines()).toEqual([
+      'docs：连接超时，请检查网络或服务器地址',
+      'remote-api：upstream reset…',
+    ]);
+  });
+
+  it('bounds the failure banner and the recognized list height with single-line ellipsis', () => {
+    const sfc = readFileSync(resolve(__dirname, '../../../src/renderer/features/plugins/mcp/McpEntryDialog.vue'), 'utf8');
+    const css = Array.from(sfc.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g), (match) => match[1]).join('\n');
+    const rule = (selector: string) => css.match(new RegExp(`\\${selector}\\s*\\{([^}]*)\\}`))?.[1] ?? '';
+
+    expect(rule('.mcp-form__test-result')).toContain('max-height: 106px');
+    expect(rule('.mcp-form__test-result')).toContain('overflow: hidden');
+    expect(rule('.mcp-form__test-result')).toContain('border-radius: var(--radius-md)');
+    expect(rule('.mcp-form__test-result')).not.toMatch(/^\s*border(-color|-width|-style)?:/m);
+    expect(rule('.mcp-form__test-result--failed')).toContain('background: var(--color-danger-soft)');
+    expect(rule('.mcp-form__test-result--success')).toContain('background: var(--color-success-soft)');
+    expect(rule('.mcp-form__test-reason')).toContain('text-overflow: ellipsis');
+    expect(rule('.mcp-form__test-reason')).toContain('white-space: nowrap');
+    expect(rule('.mcp-form__server-list')).toContain('max-height: 154px');
+    expect(rule('.mcp-form__server-list')).toContain('overflow-y: auto');
+  });
+
+  it('cancels an in-flight test when the JSON changes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let observedSignal: AbortSignal | undefined;
+    apiMock.testMcpEntry.mockImplementation((_name: string, _entry: unknown, _target: unknown, options?: { signal?: AbortSignal }) => {
+      observedSignal = options?.signal;
+      return new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+      });
+    });
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+    await settle();
+
+    await typeJson(serversJson(['docs']));
+    dialogButton('测试连接').click();
+    await settle();
+    expect(dialogButton('连接中…').disabled).toBe(true);
+
+    await typeJson(serversJson(['docs', 'remote-api']));
+    expect(observedSignal?.aborted).toBe(true);
+    expect(dialogButton('测试连接').disabled).toBe(false);
+  });
+
+  it('saves only the checked servers', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+    await settle();
+
+    await typeJson(serversJson(['docs', 'remote-api', 'context7']));
+    serverRows()[1]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await settle();
+    dialogButton('保存').click();
+    await vi.advanceTimersByTimeAsync(10);
+    await settle();
+
+    expect(apiMock.saveMcpEntries).toHaveBeenCalledWith(
+      { scope: 'global' },
+      'create',
+      [
+        { name: 'docs', entry: { url: 'https://docs.example.com/mcp' } },
+        { name: 'context7', entry: { url: 'https://context7.example.com/mcp' } },
+      ],
+      undefined,
+    );
+  });
+
+  it('tests the edited server from the footer-left button and shows the failure banner', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    apiMock.readMcpEntry.mockResolvedValue({
+      name: 'pg',
+      scope: 'global',
+      configPath: '/Users/me/.kimi-code/mcp.json',
+      entry: { command: 'npx', args: ['-y', 'pg'] },
+    });
+    apiMock.testMcpEntry.mockResolvedValue({ status: 'failed', message: 'HTTP 404 Not Found' });
+    await mountView();
+    await openMcpTab();
+
+    rowByTitle('pg').querySelector<HTMLElement>('.ext-item__main')!.click();
+    await settle();
+    await vi.advanceTimersByTimeAsync(350);
+    await settle();
+
+    const footerLabels = [...dialog()!.querySelectorAll<HTMLButtonElement>('.ui-dialog__foot button')]
+      .map((button) => button.textContent?.trim());
+    expect(footerLabels).toEqual(['测试连接', '删除', '取消', '保存']);
+
+    dialogButton('测试连接').click();
+    await settle();
+
+    expect(apiMock.testMcpEntry).toHaveBeenCalledWith(
+      'pg',
+      { command: 'npx', args: ['-y', 'pg'] },
+      { scope: 'global' },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(testBanner().querySelector('.mcp-form__test-result-title')?.textContent?.trim()).toBe('连接失败');
+    expect(reasonLines()).toEqual(['Not Found，请检查服务器地址']);
+    expect(dialogButton('保存').disabled).toBe(false);
   });
 
   it('validates JSON on save, rejects type sse, and saves without probing the connection', async () => {
