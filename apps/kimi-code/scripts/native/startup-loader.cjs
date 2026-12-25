@@ -1,6 +1,15 @@
 const { getRawAsset } = require('node:sea');
 const { Script, constants } = require('node:vm');
 
+const { emitWarning } = process;
+process.emitWarning = (warning, ...rest) => {
+  if (!String(warning).startsWith('vm.USE_MAIN_CONTEXT_DEFAULT_LOADER ')) {
+    emitWarning.call(process, warning, ...rest);
+    return;
+  }
+  process.emitWarning = emitWarning;
+};
+
 const script = new Script(Buffer.from(getRawAsset('startup/main.cjs')).toString('utf8'), {
   filename: 'main.cjs',
   cachedData: Buffer.from(getRawAsset('startup/main.cache')),
