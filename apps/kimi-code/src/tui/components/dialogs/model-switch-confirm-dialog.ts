@@ -1,3 +1,4 @@
+import { t, type LocalizedText } from '#/tui/i18n';
 import type { ModelSwitchAction } from '#/utils/model-switch-confirm-config';
 
 import {
@@ -7,30 +8,48 @@ import {
   type AlignedChoiceItem,
 } from './aligned-choice-dialog';
 
-const MODEL_TITLE = 'Switch model?';
+const MODEL_TITLE: LocalizedText = { en: 'Switch model?', zh: '切换模型？' };
 
-const OLD_SESSION_OPTIONS: readonly AlignedChoiceItem<ModelSwitchAction>[] = [
+const oldSessionOptions = (): readonly AlignedChoiceItem<ModelSwitchAction>[] => [
   {
     value: 'compact',
-    label: 'Compact and continue',
-    description: 'Lower cost and better output quality when continuing this session',
+    label: t({ en: 'Compact and continue', zh: '压缩后继续' }),
+    description: t({
+      en: 'Lower cost and better output quality when continuing this session',
+      zh: '继续这个会话时成本更低，输出质量更好',
+    }),
   },
   {
     value: 'continue',
-    label: 'Continue as-is',
-    description: 'Output quality may suffer · cache loss may increase token usage',
+    label: t({ en: 'Continue as-is', zh: '直接继续' }),
+    description: t({
+      en: 'Output quality may suffer · cache loss may increase token usage',
+      zh: '输出质量可能下降 · 缓存失效可能增加 tokens 用量',
+    }),
   },
-  { value: 'cancel', label: 'Cancel', description: 'Stay on the current model' },
+  {
+    value: 'cancel',
+    label: t({ en: 'Cancel', zh: '取消' }),
+    description: t({ en: 'Stay on the current model', zh: '继续使用当前模型' }),
+  },
 ];
 
-const NEW_SESSION_OPTIONS: readonly AlignedChoiceItem<ModelSwitchAction>[] = [
-  { value: 'continue', label: 'Confirm switch' },
-  { value: 'cancel', label: 'Cancel', description: 'Stay on the current model' },
+const newSessionOptions = (): readonly AlignedChoiceItem<ModelSwitchAction>[] => [
+  { value: 'continue', label: t({ en: 'Confirm switch', zh: '确认切换' }) },
+  {
+    value: 'cancel',
+    label: t({ en: 'Cancel', zh: '取消' }),
+    description: t({ en: 'Stay on the current model', zh: '继续使用当前模型' }),
+  },
 ];
 
-const EFFORT_SESSION_OPTIONS: readonly AlignedChoiceItem<ModelSwitchAction>[] = [
-  { value: 'continue', label: 'Confirm switch' },
-  { value: 'cancel', label: 'Cancel', description: 'Stay on the current effort' },
+const effortSessionOptions = (): readonly AlignedChoiceItem<ModelSwitchAction>[] => [
+  { value: 'continue', label: t({ en: 'Confirm switch', zh: '确认切换' }) },
+  {
+    value: 'cancel',
+    label: t({ en: 'Cancel', zh: '取消' }),
+    description: t({ en: 'Stay on the current effort', zh: '保持当前思考强度' }),
+  },
 ];
 
 export interface ModelSwitchConfirmDialogOptions {
@@ -50,10 +69,10 @@ export class ModelSwitchConfirmDialogComponent extends AlignedChoiceDialogCompon
   constructor(opts: ModelSwitchConfirmDialogOptions) {
     super(
       opts.kind === 'effort'
-        ? EFFORT_SESSION_OPTIONS
+        ? effortSessionOptions()
         : opts.sessionType === 'old'
-          ? OLD_SESSION_OPTIONS
-          : NEW_SESSION_OPTIONS,
+          ? oldSessionOptions()
+          : newSessionOptions(),
       opts.onSelect,
       opts.onCancel,
     );
@@ -63,7 +82,12 @@ export class ModelSwitchConfirmDialogComponent extends AlignedChoiceDialogCompon
   protected header(): AlignedChoiceHeader {
     const effort = this.opts.kind === 'effort';
     return {
-      title: effort ? `Switch effort from ${this.opts.fromModel} to ${this.opts.toModel}?` : MODEL_TITLE,
+      title: effort
+        ? t({
+            en: `Switch effort from ${this.opts.fromModel} to ${this.opts.toModel}?`,
+            zh: `切换思考强度：${this.opts.fromModel} → ${this.opts.toModel}？`,
+          })
+        : t(MODEL_TITLE),
       titleNote: effort ? undefined : `${this.opts.fromModel} → ${this.opts.toModel}`,
       notes: [...noteLines(this.opts.hint, 'text'), ...noteLines(this.opts.warning, 'warning', true)],
     };

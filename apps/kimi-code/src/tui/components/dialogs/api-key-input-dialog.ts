@@ -1,6 +1,7 @@
 import { Key, matchesKey, truncateToWidth } from '@moonshot-ai/pi-tui';
 import { Input as DomInput } from '@moonshot-ai/pi-tui/dom';
 
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 
 import { renderFramedCard, SingleFieldCardDialog } from './form-elements';
@@ -10,7 +11,10 @@ export type ApiKeyInputResult =
   | { readonly kind: 'ok'; readonly value: string }
   | { readonly kind: 'cancel' };
 
-const FOOTER = 'Enter to submit  ·  Esc to cancel';
+const FOOTER: LocalizedText = {
+  en: 'Enter to submit  ·  Esc to cancel',
+  zh: 'Enter 提交  ·  Esc 取消',
+};
 
 function maskInputLine(raw: string, fakeCursorIndex: number): string {
   const prefix = '> ';
@@ -61,10 +65,13 @@ export class ApiKeyInputDialogComponent extends SingleFieldCardDialog {
   ) {
     super();
     this.onDone = onDone;
-    this.title = options?.title ?? `Enter API key for ${platformName}`;
+    this.title =
+      options?.title ??
+      t({ en: `Enter API key for ${platformName}`, zh: `输入 ${platformName} 的 API 密钥` });
     this.subtitleLines = subtitleLines;
     this.mask = options?.mask ?? true;
-    this.emptyHint = options?.emptyHint ?? 'API key cannot be empty.';
+    this.emptyHint =
+      options?.emptyHint ?? t({ en: 'API key cannot be empty.', zh: 'API 密钥不能为空。' });
   }
 
   protected override cardTitle(): string {
@@ -72,7 +79,7 @@ export class ApiKeyInputDialogComponent extends SingleFieldCardDialog {
   }
 
   protected override cardFooter(): string {
-    return FOOTER;
+    return t(FOOTER);
   }
 
   protected override cardSubtitleState(): { readonly lines: readonly string[]; readonly tone: ColorToken } {
@@ -110,7 +117,7 @@ export class ApiKeyInputDialogComponent extends SingleFieldCardDialog {
         '',
         inputLine,
         '',
-        truncateToWidth(currentTheme.fg('textDim', FOOTER), innerWidth, '…'),
+        truncateToWidth(currentTheme.fg('textDim', t(FOOTER)), innerWidth, '…'),
       ];
     });
   }

@@ -37,7 +37,7 @@ export interface PermissionSelectorOptions {
 export class PermissionSelectorComponent extends ChoicePickerComponent {
   constructor(opts: PermissionSelectorOptions) {
     super({
-      title: 'Select permission mode',
+      title: t({ en: 'Select permission mode', zh: '选择权限模式' }),
       options: permissionOptions(),
       currentValue: opts.currentValue,
       initialValue: opts.initialValue,

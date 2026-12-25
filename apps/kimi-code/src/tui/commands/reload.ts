@@ -21,7 +21,7 @@ export async function handleReloadTuiCommand(host: SlashCommandHost): Promise<vo
     host.showStatus(message, 'warning'),
   );
   await applyReloadedTuiConfig(host, tuiConfig);
-  host.showStatus('TUI config reloaded.', 'success');
+  host.showStatus(t({ en: 'TUI config reloaded.', zh: 'TUI 配置已重新加载。' }), 'success');
 }
 
 export async function handleReloadCommand(host: SlashCommandHost): Promise<void> {
@@ -35,7 +35,10 @@ export async function handleReloadCommand(host: SlashCommandHost): Promise<void>
       id: session.id,
       forcePluginSessionStartReminder: true,
     });
-    await host.reloadCurrentSessionView(reloadedSession, 'Session reloaded.');
+    await host.reloadCurrentSessionView(
+      reloadedSession,
+      t({ en: 'Session reloaded.', zh: '会话已重新加载。' }),
+    );
   }
 
   const config = await host.harness.getConfig({ reload: true });
@@ -54,7 +57,10 @@ export async function handleReloadCommand(host: SlashCommandHost): Promise<void>
   if (session === undefined) {
     await host.hydrateLazyConfigDefaults();
     host.showStatus(
-      'Environment and TUI config reloaded; no active session.',
+      t({
+        en: 'Environment and TUI config reloaded; no active session.',
+        zh: '环境和 TUI 配置已重新加载，当前没有会话。',
+      }),
       'success',
     );
   }
