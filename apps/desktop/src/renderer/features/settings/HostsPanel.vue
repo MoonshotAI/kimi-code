@@ -659,7 +659,7 @@ void loadHosts();
           :data-host-id="row.id"
           role="listitem"
         >
-          <div class="re-row" :class="{ flash: flashId === row.id }">
+          <div class="re-row" :class="{ flash: flashId === row.id, 'settings-row-hover': !failureOpen(row) && !noticeOpen(row) && isExpandable(row) }">
             <div class="re-row-lead" :class="{ expandable: isExpandable(row) }" @click="onRowLeadClick(row)">
               <span class="re-row-copy">
                 <span class="re-row-title">
@@ -799,25 +799,15 @@ void loadHosts();
 </template>
 
 <style scoped src="./settings-heading.css"></style>
+<style scoped src="./row-hover.css"></style>
 
 <style scoped>
 .re { display: flex; flex-direction: column; min-width: 0; }
 .re-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: var(--space-8); margin-bottom: var(--space-6); }
 .re-title { flex: 1; }
 .re-subpage { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
-.re-item > .re-row { position: relative; display: flex; align-items: center; gap: var(--space-3); min-width: 0; min-height: 62px; padding: var(--space-3) 0; transition: background var(--duration-fast) var(--ease-out); }
-.re-item > .re-row > * { position: relative; }
+.re-item > .re-row { display: flex; align-items: center; gap: var(--space-3); min-width: 0; min-height: 62px; padding: var(--space-3) 0; transition: background var(--duration-fast) var(--ease-out); }
 .re-item.is-expanded > .re-row { min-height: 58px; }
-.re-item:not(.is-expanded) > .re-row:has(.re-row-lead.expandable)::before {
-  content: '';
-  position: absolute;
-  inset: 0 calc(-1 * var(--space-2));
-  border-radius: var(--radius-md);
-  background: transparent;
-  pointer-events: none;
-  transition: background var(--duration-fast) var(--ease-out);
-}
-.re-item:not(.is-expanded) > .re-row:has(.re-row-lead.expandable):hover::before { background: var(--color-hover); }
 .re-row.flash { animation: ui-row-flash var(--duration-flash) var(--ease-out); }
 .re-row-lead { display: flex; flex: 1; align-items: center; gap: var(--space-2); min-width: 0; align-self: stretch; }
 .re-row-lead.expandable { cursor: pointer; }

@@ -42,7 +42,7 @@ function onKeydown(event: KeyboardEvent): void {
   <component
     :is="as"
     class="settings-row"
-    :class="[`settings-row--${variant}`, { 'is-interactive': interactive, 'is-disabled': disabled }]"
+    :class="[`settings-row--${variant}`, { 'is-interactive': interactive, 'settings-row-hover': interactive, 'is-disabled': disabled }]"
     :role="clickable ? 'button' : undefined"
     :tabindex="clickable ? 0 : undefined"
     :aria-disabled="interactive && disabled ? true : undefined"
@@ -66,6 +66,8 @@ function onKeydown(event: KeyboardEvent): void {
   </component>
 </template>
 
+<style scoped src="../row-hover.css"></style>
+
 <style scoped>
 .settings-row {
   display: flex;
@@ -79,21 +81,10 @@ function onKeydown(event: KeyboardEvent): void {
 .settings-row--two-line-warning,
 .settings-row--two-line-error { min-height: 62px; padding: var(--space-3) 0; }
 
-.settings-row.is-interactive { position: relative; cursor: pointer; }
-.settings-row.is-interactive::before {
-  content: '';
-  position: absolute;
-  inset: 0 calc(-1 * var(--space-2));
-  border-radius: var(--radius-md);
-  background: transparent;
-  pointer-events: none;
-  transition: background var(--duration-fast) var(--ease-out);
-}
-.settings-row.is-interactive:hover:not(.is-disabled)::before { background: var(--color-hover); }
+.settings-row.is-interactive { cursor: pointer; }
 .settings-row.is-disabled { cursor: default; }
 
 .settings-row__main {
-  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -142,7 +133,6 @@ function onKeydown(event: KeyboardEvent): void {
 .settings-row.is-disabled .settings-row__hint { color: var(--color-text-quaternary); }
 
 .settings-row__trail {
-  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-2);
