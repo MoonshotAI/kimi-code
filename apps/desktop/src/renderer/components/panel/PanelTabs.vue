@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton } from '../../ui';
+import { Button, Icon, IconButton, RefreshIconButton } from '../../ui';
 import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, usePlugins, useWarningActions, useWorkspaceViews, useSessionActions, useConversationStatus, useSideChat, useMainTranscript, useActiveSession } from '../../client/composables';
 import {
   isPluginPanelKeptAlive,
@@ -737,17 +737,15 @@ watch(
         @hide="panel.hidePanel()"
       >
         <template #tail-leading>
-          <IconButton
+          <RefreshIconButton
             v-if="activePluginEntry && activePluginIsLocalPath && !activePluginEntry.needsPermissionApproval"
             size="sm"
             :label="t('settings.plugins.reloadPlugin')"
             :tooltip="t('settings.plugins.reloadPlugin')"
-            :disabled="activePluginReloadBusy"
+            :loading="activePluginReloadBusy"
             data-testid="plugin-panel-reload-btn"
             @click="onReloadActivePluginPanel"
-          >
-            <Icon name="refresh" />
-          </IconButton>
+          />
         </template>
       </PanelTabBar>
       <div ref="terminalArea" class="pt-body">

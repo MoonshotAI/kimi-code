@@ -6,7 +6,7 @@ import type { FileItem } from '../core/client';
 import { fileTypeIcon, pathDirname } from '../core/lib';
 import { filesStore } from '../client/stores';
 import { useWorkspaceFiles } from '../client/composables';
-import { Button, Icon, IconButton, Input, MenuItem, ScrollArea, Spinner } from '../ui';
+import { Button, Icon, Input, MenuItem, RefreshIconButton, ScrollArea, Spinner } from '../ui';
 import FileTree from './FileTree.vue';
 import { openFileContextMenu } from './chat/fileContextMenu';
 
@@ -172,16 +172,13 @@ onBeforeUnmount(() => {
   <div class="file-tree-sidebar">
     <div class="fts-head">
       <Input v-model="query" size="sm" :placeholder="t('fileTree.searchPlaceholder')" />
-      <IconButton
+      <RefreshIconButton
         size="sm"
         :label="t('fileTree.refresh')"
         :tooltip="t('fileTree.refresh')"
-        :disabled="anyLoading"
+        :loading="anyLoading"
         @click="refresh"
-      >
-        <Spinner v-if="anyLoading" size="xs" />
-        <Icon v-else name="refresh" size="md" />
-      </IconButton>
+      />
     </div>
     <div v-if="rootFailed && !searchActive" class="fts-error">
       <span>{{ t('fileTree.loadError') }}</span>
