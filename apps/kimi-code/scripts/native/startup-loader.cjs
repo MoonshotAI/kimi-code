@@ -3,8 +3,12 @@ const { Script } = require('node:vm');
 
 const importModule = (specifier, options) => import(specifier, options);
 
-function load(name) {
-  const script = new Script(Buffer.from(getRawAsset(`startup/${name}.cjs`)).toString('utf8'), {
+function read(name) {
+  return Buffer.from(getRawAsset(`startup/${name}.cjs`)).toString('utf8');
+}
+
+function compile(name, source) {
+  const script = new Script(source, {
     filename: `${name}.cjs`,
     cachedData: Buffer.from(getRawAsset(`startup/${name}.cache`)),
   });
@@ -14,16 +18,25 @@ function load(name) {
   return script.runInThisContext();
 }
 
-function runMain() {
-  load('main')(exports, require, module, __filename, __dirname, importModule);
+function run(wrapper, target) {
+  wrapper(target.exports, require, target, __filename, __dirname, importModule);
+}
+
+async function runAfterEarlyInput() {
+  const early = { exports: {} };
+  run(compile('early', read('early')), early);
+  const { shown, drawWaitingKeys } = early.exports;
+  await shown;
+  await drawWaitingKeys();
+  const source = read('main');
+  await drawWaitingKeys();
+  const main = compile('main', source);
+  await drawWaitingKeys();
+  run(main, module);
 }
 
 if (process.argv.length === 2 && process.stdin.isTTY && process.stdout.isTTY) {
-  const early = { exports: {} };
-  load('early')(early.exports, require, early, __filename, __dirname, importModule);
-  early.exports.shown.then(() => {
-    setImmediate(runMain);
-  });
+  void runAfterEarlyInput();
 } else {
-  runMain();
+  run(compile('main', read('main')), module);
 }

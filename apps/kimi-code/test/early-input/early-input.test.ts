@@ -113,6 +113,19 @@ describe('the box shown before the interface has loaded', () => {
     expect(box(after)).toEqual(box(before));
   });
 
+  it('draws a waiting key between two loading steps without waiting for a timer', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const stdio = useFakeStdio();
+    const early = showEarly();
+    stdio.type('hello');
+    expect(stdio.output()).not.toContain('hello');
+    await early.drawWaitingKeys();
+    expect(stdio.output()).toContain('hello');
+  });
+
   it('shows typed, pasted and split characters while it waits, and keeps terminal reports out of the text', async () => {
     const stdio = useFakeStdio();
     const early = showEarly();

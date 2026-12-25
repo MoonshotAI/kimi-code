@@ -14,7 +14,7 @@ import {
   PROMPT_PADDING_X,
   wrapWithSideBorders,
 } from '#/tui/components/editor/prompt-frame';
-import { CTRL_C_HINT, CTRL_D_HINT, EXIT_CONFIRM_WINDOW_MS } from '#/tui/constant/kimi-tui';
+import { CTRL_C_HINT, CTRL_D_HINT, EXIT_CONFIRM_WINDOW_MS } from '#/tui/constant/exit-confirm';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { OSC11_QUERY } from '#/tui/constant/terminal';
 import { getBuiltInPalette, type ResolvedTheme } from '#/tui/theme/colors';
@@ -76,6 +76,7 @@ export class EarlyInput {
   private state: 'shown' | 'taken' | 'withdrawn' = 'shown';
   private holding = true;
   private pressed = false;
+  private drawn = true;
   private echoing = true;
   private gate: QuietGate | undefined;
   private flowControlClaimed = false;
@@ -135,6 +136,15 @@ export class EarlyInput {
     this.clearPendingExit();
     this.log.keepTextOnly();
     this.ui.stop();
+  }
+
+  async drawWaitingKeys(): Promise<void> {
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
+    if (this.state !== 'shown' || this.drawn) return;
+    this.drawn = true;
+    this.ui.renderNow();
   }
 
   async takeWaitingKeys(): Promise<boolean> {
@@ -198,6 +208,7 @@ export class EarlyInput {
     if (!this.holding) return false;
     if (isKeyRelease(data)) return true;
     this.pressed = true;
+    this.drawn = false;
     this.gate?.touch();
     if (this.state === 'shown' && this.echoing && this.handleExitKey(data)) return true;
     this.clearPendingExit();
