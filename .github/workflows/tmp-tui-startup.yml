@@ -493,3 +493,47 @@ jobs:
             ${{ runner.temp }}/tui-startup
             apps/kimi-code/dist-floor/*/main.cjs
           retention-days: 30
+
+  warning:
+    needs: plan
+    if: contains(github.event.head_commit.message, '[warning]')
+    name: warning ${{ matrix.os }} ${{ matrix.side }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, side: ace1d13a70 }
+          - { os: ubuntu-latest, side: d22a9de851 }
+          - { os: ubuntu-latest, side: head }
+          - { os: windows-latest, side: head }
+          - { os: macos-15, side: head }
+    defaults:
+      run:
+        shell: bash
+    env:
+      KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
+      NODE_OPTIONS: ${{ matrix.os == 'macos-15' && '--max-old-space-size=4096' || '' }}
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 200
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: |
+          cp apps/kimi-code/scripts/native/smoke.mjs "$RUNNER_TEMP/smoke.mjs"
+          if [[ "${{ matrix.side }}" != head ]]; then git checkout -q "${{ matrix.side }}"; fi
+          cp "$RUNNER_TEMP/smoke.mjs" apps/kimi-code/scripts/native/smoke.mjs
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          node apps/kimi-code/scripts/update-catalog.mjs --out "$RUNNER_TEMP/catalog.json"
+          export KIMI_CODE_BUILT_IN_CATALOG_FILE="$RUNNER_TEMP/catalog.json"
+          pnpm --filter @moonshot-ai/kimi-code run build
+          pnpm --filter @moonshot-ai/kimi-code run build:native:sea
+      - run: pnpm --filter @moonshot-ai/kimi-code run test:native:smoke
