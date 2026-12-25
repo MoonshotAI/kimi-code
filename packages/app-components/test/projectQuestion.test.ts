@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { UIQuestion } from '@moonshot-ai/app-core/client/types';
-import { questionDraft, replyToQuestion } from '../src/projects/projectQuestion';
+import { answerRecord, questionDraft, replyToQuestion } from '../src/projects/projectQuestion';
 
 const asked: UIQuestion = {
   questionId: 'q1',
@@ -33,5 +33,16 @@ describe('answering a project question with a chat message', () => {
     expect(await replyToQuestion(asked, { text: 'see this', attachments: [{}] }, respond)).toBe('skipped');
     expect(await replyToQuestion(asked, { text: '  ', attachments: [] }, respond)).toBe('skipped');
     expect(respond).not.toHaveBeenCalled();
+  });
+
+  it('shows one typed message once in the record, without the note meant for the model', () => {
+    expect(answerRecord([
+      { question: 'How often?', answer: 'Every morning' },
+      { question: 'Where?', answer: 'Only for me, by mail' },
+      { question: 'For whom?', answer: 'Answered together with "Where?" in the same reply.' },
+    ])).toEqual([
+      { questions: ['How often?'], answer: 'Every morning' },
+      { questions: ['Where?', 'For whom?'], answer: 'Only for me, by mail' },
+    ]);
   });
 });
