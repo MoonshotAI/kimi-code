@@ -175,7 +175,6 @@ const props = defineProps<{
   workingOverride?: boolean;
   queuedOverride?: readonly { id: string }[];
   permissionOverride?: PermissionMode;
-  readOnlyReason?: string;
   interruptArmed?: boolean;
   hideContext?: boolean;
   submitDisabled?: boolean;
@@ -4003,13 +4002,6 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
             </Menu>
           </Transition>
 
-          <Tooltip v-if="readOnlyReason" :text="readOnlyReason">
-            <span class="read-only-note" tabindex="0" role="note" :aria-label="`${t('composer.readOnly')}. ${readOnlyReason}`">
-              <Icon name="eye" size="md" />
-              <span class="read-only-label">{{ t('composer.readOnly') }}</span>
-            </span>
-          </Tooltip>
-
           <span v-if="swarmOn && !isSecondary && !isProjectSession" class="swarm-chip">
             <Tooltip :text="t('status.swarmTooltip')">
               <Icon class="swarm-ic" name="sparkles" size="md" />
@@ -5264,22 +5256,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   justify-content: center;
   flex: none;
 }
-.labels-collapsed .perm-pill-label,
-.labels-collapsed .read-only-label { display: none; }
-.read-only-note {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: var(--composer-control-size);
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-full);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  white-space: nowrap;
-  cursor: default;
-}
-.read-only-note:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
+.labels-collapsed .perm-pill-label { display: none; }
 .labels-collapsed .swarm-chip,
 .labels-collapsed .tower-chip,
 .labels-collapsed .plugin-dev-chip {

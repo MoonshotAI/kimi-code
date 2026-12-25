@@ -88,5 +88,4 @@ export default {
   linkEditSave: '确定',
   linkRemove: '移除链接',
   messageProject: '给 {name} 发消息',
-  readOnly: '只读',
 } as const;
