@@ -466,12 +466,12 @@ function lineCheck(verb: 'scrollBack' | 'scrollDown' | 'expectWindowTitle' | 'ex
   };
 }
 
-function assertSkillUse(name: string, args?: string): void {
+function assertSkillUse(name: string, args?: string, verb = 'useSkill'): void {
   if (!/^(?:[a-z0-9][a-z0-9-]*:)?[a-z0-9][a-z0-9-]*$/.test(name)) {
-    throw new Error(`useSkill() takes the name of a skill in lowercase letters, digits and dashes, like "release-notes", or a plugin skill after its plugin, like "release-kit:release-notes", got ${JSON.stringify(name)}`);
+    throw new Error(`${verb}() takes the name of a skill in lowercase letters, digits and dashes, like "release-notes", or a plugin skill after its plugin, like "release-kit:release-notes", got ${JSON.stringify(name)}`);
   }
   if (args !== undefined && (!/^[ -~]+$/.test(args) || args !== args.trim() || args.endsWith('\\'))) {
-    throw new Error(`useSkill() takes the arguments the user types after the skill as one line of printable ASCII without surrounding spaces or a closing backslash, got ${JSON.stringify(args)}`);
+    throw new Error(`${verb}() takes the arguments the user types after the skill as one line of printable ASCII without surrounding spaces or a closing backslash, got ${JSON.stringify(args)}`);
   }
 }
 
@@ -724,6 +724,18 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     if (!Number.isInteger(count) || count < 0) throw new Error(`expectNotifications() needs a whole number of notifications. Got ${count}`);
   },
   queue: promptCheck('queue'),
+  queueSkill: (name, args, entry, file) => {
+    assertSkillUse(name, args, 'queueSkill');
+    if (file !== undefined && (!/^[\w./-]+$/.test(file) || file.startsWith('/'))) throw new Error(`queueSkill() takes the file as a path inside the workspace, got ${JSON.stringify(file)}`);
+    if (entry !== undefined && entry !== 'picked' && entry !== 'typed') throw new Error(`queueSkill() takes "picked" or "typed" for how the user enters the skill, got ${JSON.stringify(entry)}`);
+  },
+  queueRefused: (command, notice) => {
+    for (const [label, text] of [['a command', command], ['the notice', notice]] as const) {
+      if (!/^[ -~]+$/.test(text) || text !== text.trim()) throw new Error(`queueRefused() takes ${label} as one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
+    }
+    if (!command.startsWith('/')) throw new Error(`queueRefused() takes a slash command, got ${JSON.stringify(command)}; a plain message is queued, use queue() for it.`);
+  },
+  sendSkillWithGoalArmed: (name, args) => assertSkillUse(name, args, 'sendSkillWithGoalArmed'),
   steer: promptCheck('steer'),
   expectTool: assertToolExpectation,
   rejectWithFeedback: lineCheck('rejectWithFeedback'),

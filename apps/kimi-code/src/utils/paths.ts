@@ -19,6 +19,7 @@ import {
   KIMI_CODE_UPDATE_DIR_NAME,
   KIMI_CODE_UPDATE_ROLLOUT_LOG_FILE_NAME,
   KIMI_CODE_UPDATE_STATE_FILE_NAME,
+  KIMI_CODE_UPGRADE_POLICY_FILE_NAME,
 } from '#/constant/app';
 
 export function getDataDir(): string {
@@ -39,6 +40,10 @@ export function getBinDir(): string {
 
 export function getUpdateStateFile(): string {
   return join(getDataDir(), KIMI_CODE_UPDATE_DIR_NAME, KIMI_CODE_UPDATE_STATE_FILE_NAME);
+}
+
+export function getUpgradePolicyFile(): string {
+  return join(getDataDir(), KIMI_CODE_UPDATE_DIR_NAME, KIMI_CODE_UPGRADE_POLICY_FILE_NAME);
 }
 
 export function getUpdateInstallStateFile(): string {

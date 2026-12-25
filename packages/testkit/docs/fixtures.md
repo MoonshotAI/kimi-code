@@ -98,6 +98,8 @@ KAP 场景把配置交给 `scenarioFixtures({ mcpServers: { docs: fakeMcpServer(
 | 用假时钟测超时边界，要先确认被测代码已经安排了那个定时器 | `const armed = nextTimeout(3_000)`（`@moonshot-ai/testkit/vitest/timers`）在触发被测代码之前调用，等 `armed` 之后再 `vi.advanceTimersByTimeAsync`。它在被测代码调用延时正好为 3000 毫秒的 `setTimeout` 时兑现，不推进时钟；`vi.waitFor` 和 `expect.poll` 在假时钟下每次检查都会把时钟推进一个间隔，用它们等定时器会让边界偏移。被测代码只经过 mock 的 promise 就到达定时器时不需要它，`vi.advanceTimersByTimeAsync` 会先跑完这些微任务。同一时间只能有一个 `nextTimeout` 或 `holdTimeout` 在等，第二个会直接报错；测试结束时还没等到，也会把 `setTimeout` 还原 |
 | 被测代码有一个超时，但测试还要发真实的 HTTP 请求（`fetch`） | `const deadline = holdTimeout(3_000)`，触发被测代码后等 `deadline.scheduled`，再调用 `deadline.fire()` 让这个超时立即发生；其余定时器照常走真实时间。不要在这种测试里全局假 `setTimeout`：Node 自带的 undici 有一个模块级的定时器，在假时钟期间被创建后，换回真时钟就再也不触发，同一文件后面的 keep-alive 连接关不掉，`server.close()` 会一直等。要连 `Date` 一起控制时，只假 `Date`（`vi.useFakeTimers({ toFake: ['Date'] })`）配合 `vi.setSystemTime` |
 
+`TIMEOUTS` 是这些等待默认的上限：一次等待、一次请求、一帧各 10 秒，启动一个服务 30 秒，Windows 上全部乘 2。把环境变量 `TESTKIT_TIMEOUT_FACTOR` 设成 `1`，Windows 上就用和别的平台一样的上限。它只接受 `1`，别的值在加载时直接报错，所以不能用它把上限调长。新 E2E 的终端和 ACP 在 Windows 上这样跑，依据见[新 E2E 的说明](../../../tests/e2e/README.md#windows-上和别的平台不一样的地方)。
+
 测取消时，先等脚本进入、请求到达挂起点或客户端收到帧，再发取消操作。这样测试断言的是一个可观察的先后顺序，慢机器上也有相同含义。[生成回复时取消与流中插话](../../../tests/scenarios/conversation.test.ts) · [等待夹具](../src/fixtures/wait.ts)
 
 ## 让断言稳定，同时保留对象之间的关系
