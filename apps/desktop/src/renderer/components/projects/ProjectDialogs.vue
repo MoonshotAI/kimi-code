@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { inject } from 'vue';
-import { DeleteProjectDialog, DeleteThreadsDialogHost, NewProjectDialog, ProjectSettings } from '../../features';
+import { DeleteProjectDialog, DeleteThreadsDialogHost, NewProjectDialog, ProjectHints, ProjectSettings } from '../../features';
 import { useBackStep } from '../../client/composables';
 import { ProjectShellKey, type ProjectSettingsTab } from './useProjectShell';
 
@@ -65,4 +65,5 @@ async function ask(title: string): Promise<void> {
     />
   </template>
   <DeleteThreadsDialogHost />
+  <ProjectHints />
 </template>

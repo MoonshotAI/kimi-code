@@ -332,7 +332,7 @@ describe('a role whose choice of tools cannot be read', () => {
   it('has a warning mark in its row, with the reason on hover and for a screen reader', () => {
     const host = mount(RoleRow, () => ({ role: broken }));
     const reason = 'The tools in this role’s file can’t be read, so its sub-sessions can’t use any.';
-    expect(host.querySelector('.role-problem')!.getAttribute('title')).toBe(reason);
+    expect(host.querySelector('.role-problem')!.getAttribute('data-hint')).toBe(reason);
     expect(host.querySelector('.dt-main')!.getAttribute('aria-label')).toBe(`Reviewer, flash, ${reason}`);
     expect(mount(RoleRow, () => ({ role: roleWith({}) })).querySelector('.role-problem')).toBeNull();
   });

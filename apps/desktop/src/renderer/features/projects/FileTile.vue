@@ -19,7 +19,7 @@ const label = computed(() =>
 </script>
 
 <template>
-  <div class="file-tile" :class="{ 'is-active': menuOpen }" :title="item.note ? `${item.name}\n${item.note}` : item.name">
+  <div class="file-tile" :class="{ 'is-active': menuOpen }" :data-hint="[item.name, item.note, maker].filter(Boolean).join('\n')">
     <FileThumb class="file-tile-thumb" :project-id="projectId" :item="item" />
     <button type="button" class="dt-main" :aria-label="label" @click="emit('open')">
       <MiddleName :name="item.name" />
@@ -27,7 +27,7 @@ const label = computed(() =>
     <span v-if="item.note" class="file-tile-note" aria-hidden="true">{{ item.note }}</span>
     <span class="file-tile-meta" :class="{ 'has-maker': maker }">
       <span class="file-tile-under">{{ under }}</span>
-      <span v-if="maker" class="file-tile-maker" :title="maker">{{ maker }}</span>
+      <span v-if="maker" class="file-tile-maker">{{ maker }}</span>
       <template v-if="item.missing && item.top && !item.made">
         <span> · </span><button type="button" class="dt-more" @click="emit('locate')">{{ t('projectDetails.files.locate') }}</button>
       </template>

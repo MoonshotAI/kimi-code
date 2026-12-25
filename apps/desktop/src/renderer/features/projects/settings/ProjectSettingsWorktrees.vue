@@ -246,7 +246,7 @@ onMounted(load);
                 <span v-else class="ps-status">{{ t(`projectWorktrees.scripts.${script.status}`) }}</span>
               </div>
               <div class="ps-hint">{{ t(`projectWorktrees.scripts.${script.kind}When`) }}</div>
-              <div v-if="script.path" class="ps-hint ps-mono path" :title="script.path">{{ pathText(script.path) }}</div>
+              <div v-if="script.path" class="ps-hint ps-mono path" :data-hint="script.path">{{ pathText(script.path) }}</div>
             </div>
             <Button
               v-if="script.status === 'needs_review'"
@@ -288,7 +288,7 @@ onMounted(load);
           <div class="line" data-folder>
             <div class="ps-main">
               <div class="label">{{ t('projectWorktrees.folder.label') }}</div>
-              <div v-if="folder" class="ps-hint ps-mono path" :title="folder">{{ pathText(folder) }}</div>
+              <div v-if="folder" class="ps-hint ps-mono path" :data-hint="folder">{{ pathText(folder) }}</div>
               <div v-else class="ps-hint">{{ t('projectWorktrees.folder.default') }}</div>
               <div class="ps-hint">
                 {{ outside > 0 ? t('projectWorktrees.folder.stay', { n: outside }, outside) : t('projectWorktrees.folder.note') }}

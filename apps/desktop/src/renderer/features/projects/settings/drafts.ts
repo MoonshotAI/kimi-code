@@ -30,6 +30,7 @@ export function useDraftText<Target>(options: {
   current: () => string;
   refresh: (target: Target) => Promise<string>;
   save: (target: Target, text: string) => Promise<unknown>;
+  saveUnchanged?: boolean;
 }) {
   const openKey = (): string => options.key(options.target());
   const savingKeys = reactive(new Set<string>());
@@ -63,7 +64,7 @@ export function useDraftText<Target>(options: {
   async function save(): Promise<boolean> {
     const target = options.target();
     const key = options.key(target);
-    const pending = draftOf(key);
+    const pending = draftOf(key) ?? (options.saveUnchanged ? { text: text.value, base: text.value } : undefined);
     if (pending === undefined || savingKeys.has(key)) return false;
     const known = seen.value;
     const isOpen = (): boolean => openKey() === key;

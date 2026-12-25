@@ -18,7 +18,7 @@ const label = computed(() => {
 </script>
 
 <template>
-  <span v-if="label" class="threads-dot" :class="{ 'is-corner': corner }" role="img" :aria-label="label" :title="label"><StatusDot status="unread" size="sm" /></span>
+  <span v-if="label" class="threads-dot" :class="{ 'is-corner': corner }" role="img" :aria-label="label" :data-hint="label"><StatusDot status="unread" size="sm" /></span>
 </template>
 
 <style scoped>

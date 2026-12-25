@@ -144,7 +144,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
         <h2>{{ t('projectSettings.title') }}</h2>
         <div class="who">
           <ProjectIcon :icon="overlay.icon ?? project?.icon" :color="overlay.color ?? project?.color" :size="16" />
-          <span :title="name">{{ name }}</span>
+          <span :data-hint="name">{{ name }}</span>
         </div>
         <button
           v-for="tab in TABS"

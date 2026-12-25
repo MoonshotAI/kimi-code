@@ -21,7 +21,7 @@ const OPTIONS = [
       class="dt-icon"
       size="sm"
       :label="t(`projectDetails.files.${option.id}`)"
-      :title="t(`projectDetails.files.${option.id}`)"
+      :tooltip="t(`projectDetails.files.${option.id}`)"
       :pressed="view === option.id"
       @click="emit('change', option.id)"
     >

@@ -35,12 +35,12 @@ function onSelect(id: string): void {
 </script>
 
 <template>
-  <div class="dt-row" :class="{ 'is-active': menuOpen }" :title="role.name">
+  <div class="dt-row" :class="{ 'is-active': menuOpen }" :data-hint="models.length > 1 ? `${role.name}\n${all}` : role.name">
     <RoleIcon :icon="role.icon" :color="role.color" />
-    <button type="button" class="dt-main" :aria-label="label" :title="models.length > 1 ? all : undefined" @click="emit('edit')">
+    <button type="button" class="dt-main" :aria-label="label" @click="emit('edit')">
       <span class="dt-name">{{ role.name }}</span>
     </button>
-    <span v-if="problem" class="role-problem" :title="problem" aria-hidden="true" @click="emit('edit')"><Icon name="alert-triangle" size="sm" /></span>
+    <span v-if="problem" class="role-problem" :data-hint="problem" aria-hidden="true" @click="emit('edit')"><Icon name="alert-triangle" size="sm" /></span>
     <span class="dt-meta">{{ first }}<i v-if="models.length > 1" class="role-more">+{{ models.length - 1 }}</i></span>
     <span class="dt-acts">
       <MoreMenu

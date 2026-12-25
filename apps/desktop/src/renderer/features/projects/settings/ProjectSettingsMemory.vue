@@ -362,6 +362,7 @@ defineExpose({
           type="button"
           class="send"
           :aria-label="t('projectSettings.memory.send')"
+          :data-hint="t('projectSettings.memory.send')"
           :disabled="ask.trim() === '' || asking || coordinator === undefined"
           @click="send"
         >

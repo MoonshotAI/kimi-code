@@ -177,7 +177,8 @@ function onRemoved(worktree: AppProjectWorktree, result: AppProjectWorktreeRemov
         class="ps-small-button"
         variant="secondary"
         data-action="space"
-        :title="can('space') ? undefined : t('projectWorktrees.notBuilt')"
+        :data-hint="can('space') ? undefined : t('projectWorktrees.notBuilt')"
+        :aria-description="can('space') ? undefined : t('projectWorktrees.notBuilt')"
         :disabled="!can('space') || items.length === 0"
         @click="dialog = { what: 'space' }"
       >
@@ -225,7 +226,8 @@ function onRemoved(worktree: AppProjectWorktree, result: AppProjectWorktreeRemov
       <MenuItem
         data-item="thread"
         :disabled="target.state === 'spare' || threadOf(target) === undefined"
-        :title="target.state === 'spare' ? t('projectWorktrees.list.noThread') : undefined"
+        :data-hint="target.state === 'spare' ? t('projectWorktrees.list.noThread') : undefined"
+        :aria-description="target.state === 'spare' ? t('projectWorktrees.list.noThread') : undefined"
         @click="act('thread')"
       >
         <template #icon><Icon name="thread" size="md" /></template>
@@ -234,7 +236,8 @@ function onRemoved(worktree: AppProjectWorktree, result: AppProjectWorktreeRemov
       <MenuItem
         data-item="reveal"
         :disabled="target.attention === 'missing' || reveal === undefined"
-        :title="target.attention === 'missing' ? t('projectWorktrees.list.folderGone') : undefined"
+        :data-hint="target.attention === 'missing' ? t('projectWorktrees.list.folderGone') : undefined"
+        :aria-description="target.attention === 'missing' ? t('projectWorktrees.list.folderGone') : undefined"
         @click="act('reveal')"
       >
         <template #icon><Icon name="folder-jump" size="md" /></template>
@@ -243,7 +246,8 @@ function onRemoved(worktree: AppProjectWorktree, result: AppProjectWorktreeRemov
       <MenuItem
         data-item="ask"
         :disabled="!can('merge') || !canMerge(target) || askBlocked"
-        :title="can('merge') ? (canMerge(target) ? undefined : t('projectWorktrees.list.nothingToMerge')) : t('projectWorktrees.notBuilt')"
+        :data-hint="can('merge') ? (canMerge(target) ? undefined : t('projectWorktrees.list.nothingToMerge')) : t('projectWorktrees.notBuilt')"
+        :aria-description="can('merge') ? (canMerge(target) ? undefined : t('projectWorktrees.list.nothingToMerge')) : t('projectWorktrees.notBuilt')"
         @click="act('ask')"
       >
         <template #icon><Icon name="tower-ask-coordinator" size="md" /></template>
@@ -259,7 +263,8 @@ function onRemoved(worktree: AppProjectWorktree, result: AppProjectWorktreeRemov
         data-item="remove"
         danger
         :disabled="!removable"
-        :title="removable ? undefined : t('projectWorktrees.list.stillUsed')"
+        :data-hint="removable ? undefined : t('projectWorktrees.list.stillUsed')"
+        :aria-description="removable ? undefined : t('projectWorktrees.list.stillUsed')"
         @click="act('remove')"
       >
         <template #icon><Icon name="tower-remove-worktree" size="md" /></template>

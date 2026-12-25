@@ -93,17 +93,17 @@ function onClick(): void {
           @keydown.esc.stop.prevent="finishRename(false, true)"
           @blur="finishRename(true, false)"
         >
-        <span v-else-if="archivedAt !== undefined" class="name" :title="project.name"><MatchText :text="project.name" :query="query" /></span>
+        <span v-else-if="archivedAt !== undefined" class="name" :data-hint="project.name"><MatchText :text="project.name" :query="query" /></span>
         <button
           v-else
           type="button"
           class="name open"
-          :title="project.name"
+          :data-hint="project.name"
           :aria-describedby="`${id}-folder ${id}-goal ${id}-state`"
           @keydown.f2.prevent="emit('startRename')"
         ><MatchText :text="project.name" :query="query" /></button>
-        <span v-if="project.folderMissing" :id="`${id}-folder`" class="place gone" :title="folder">{{ t('projects.page.folderNotFound') }}</span>
-        <span v-else :id="`${id}-folder`" class="place" :title="folder"><MatchText :text="basename(folder)" :query="query" /></span>
+        <span v-if="project.folderMissing" :id="`${id}-folder`" class="place gone" :data-hint="folder">{{ t('projects.page.folderNotFound') }}</span>
+        <span v-else :id="`${id}-folder`" class="place" :data-hint="folder"><MatchText :text="basename(folder)" :query="query" /></span>
       </div>
     </div>
     <span class="acts" @click.stop>

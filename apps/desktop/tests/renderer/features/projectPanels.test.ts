@@ -85,15 +85,18 @@ async function choose(scope: ParentNode, trigger: string, item: string): Promise
   await vi.waitFor(() => expect(document.querySelector('.more-menu')).toBeNull());
 }
 
-function type(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
-  input.value = value;
+const editor = (host: HTMLElement): HTMLElement | null => host.querySelector('[role="textbox"]');
+
+function type(input: HTMLElement, value: string): void {
+  if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) input.value = value;
+  else input.textContent = value;
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 const dialog = (): HTMLElement | null => document.querySelector('.ui-dialog');
 
 function rowOf(host: HTMLElement, name: string): HTMLElement {
-  const row = host.querySelector<HTMLElement>(`.dt-row[title="${name}"]`);
+  const row = host.querySelector<HTMLElement>(`.dt-row[data-hint^="${name}"]`);
   if (!row) throw new Error(`No row "${name}"`);
   return row;
 }
@@ -128,10 +131,10 @@ describe('project details', () => {
   it('saves edited instructions and returns to reading them', async () => {
     const { host } = await details();
     button(host, 'Edit instructions').click();
-    await vi.waitFor(() => expect(document.activeElement?.tagName).toBe('TEXTAREA'));
-    type(host.querySelector('textarea')!, 'Write short sentences.');
+    await vi.waitFor(() => expect(document.activeElement).toBe(editor(host)));
+    type(editor(host)!, 'Write short sentences.');
     button(host, 'Save').click();
-    await vi.waitFor(() => expect(host.querySelector('textarea')).toBeNull());
+    await vi.waitFor(() => expect(editor(host)).toBeNull());
     expect(host.textContent).toContain('Write short sentences.');
     expect((await api.getProject(PROJECT_FIXTURE_ID)).instructions).toBe('Write short sentences.');
   });
@@ -142,11 +145,11 @@ describe('project details', () => {
     const { host } = await details();
     button(host, 'Edit instructions').click();
     await nextTick();
-    type(host.querySelector('textarea')!, 'New text');
+    type(editor(host)!, 'New text');
     button(host, 'Save').click();
     await vi.waitFor(() => expect(push).toHaveBeenCalled());
     expect(push.mock.calls[0]![0].title).toContain('disk full');
-    expect(host.querySelector('textarea')!.value).toBe('New text');
+    expect(editor(host)!.textContent).toBe('New text');
   });
 
   it('shows both versions of instructions that were changed elsewhere, and saves the chosen one', async () => {
@@ -154,11 +157,11 @@ describe('project details', () => {
     const stored = async () => (await api.getProject(PROJECT_FIXTURE_ID)).instructions;
     button(host, 'Edit instructions').click();
     await nextTick();
-    type(host.querySelector('textarea')!, 'mine');
+    type(editor(host)!, 'mine');
     await api.updateProjectInstructions(PROJECT_FIXTURE_ID, 'theirs');
     button(host, 'Save').click();
     await vi.waitFor(() => expect(host.querySelector('.conflict-text')?.textContent?.trim()).toBe('theirs'));
-    expect(host.querySelector('textarea')!.value).toBe('mine');
+    expect(editor(host)!.textContent).toBe('mine');
     expect(button(host, 'Save').disabled).toBe(true);
     button(host, 'Keep mine').click();
     await nextTick();
@@ -177,16 +180,16 @@ describe('project details', () => {
     let { host } = await details();
     button(host, 'Edit instructions').click();
     await nextTick();
-    type(host.querySelector('textarea')!, 'half a page');
+    type(editor(host)!, 'half a page');
     await nextTick();
     cleanups.pop()!();
     ({ host } = await details());
-    expect(host.querySelector('textarea')?.value).toBe('half a page');
+    expect(editor(host)?.textContent).toBe('half a page');
     button(host, 'Cancel').click();
-    await vi.waitFor(() => expect(host.querySelector('textarea')).toBeNull());
+    await vi.waitFor(() => expect(editor(host)).toBeNull());
     cleanups.pop()!();
     ({ host } = await details());
-    expect(host.querySelector('textarea')).toBeNull();
+    expect(editor(host)).toBeNull();
   });
 
   it('takes the other version of a note when that is chosen', async () => {
@@ -248,7 +251,7 @@ describe('project details', () => {
     await choose(rowOf(host, 'Writer'), 'More', 'Delete');
     await vi.waitFor(() => expect(current.value?.title).toBe('Delete the role “Writer”?'));
     settle(true);
-    await vi.waitFor(() => expect(host.querySelector('.dt-row[title="Writer"]')).toBeNull());
+    await vi.waitFor(() => expect(host.querySelector('.dt-row[data-hint^="Writer"]')).toBeNull());
   });
 
   it('opens a role when asked, also before the project has loaded', async () => {

@@ -69,9 +69,9 @@ function onLine(): void {
         v-if="name && target !== undefined"
         type="button"
         class="act-name"
-        :title="name"
+        :data-hint="name"
         @click.stop="emit('open', target)"
-      >{{ name }}</button><span v-else-if="name" class="act-name">{{ name }}</span>{{ parts.after }}<template v-if="suffix"> · <button v-if="target !== undefined && !name" type="button" class="act-name" :aria-label="t('projects.activity.openPage')" :title="t('projects.activity.openPage')" @click.stop="emit('open', target)">{{ suffix }}</button><span v-else class="act-name">{{ suffix }}</span></template><template v-if="note"> · {{ note }}</template></span>
+      >{{ name }}</button><span v-else-if="name" class="act-name">{{ name }}</span>{{ parts.after }}<template v-if="suffix"> · <button v-if="target !== undefined && !name" type="button" class="act-name" :aria-label="t('projects.activity.openPage')" :data-hint="t('projects.activity.openPage')" @click.stop="emit('open', target)">{{ suffix }}</button><span v-else class="act-name">{{ suffix }}</span></template><template v-if="note"> · {{ note }}</template></span>
       <button v-if="expandable" type="button" class="act-toggle" :aria-expanded="open === true" :aria-label="label" @click.stop="emit('toggle')">
         <Icon name="chevron-right" />
       </button>
@@ -84,7 +84,7 @@ function onLine(): void {
     <div v-if="expandable && open" class="act-body">
       <slot>
         <div class="act-items">
-          <button v-for="item in items" :key="item.id" type="button" class="act-name" :title="item.title" @click="emit('open', item.id)">{{ item.title }}</button>
+          <button v-for="item in items" :key="item.id" type="button" class="act-name" :data-hint="item.title" @click="emit('open', item.id)">{{ item.title }}</button>
         </div>
       </slot>
     </div>

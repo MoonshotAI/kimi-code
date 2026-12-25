@@ -83,10 +83,11 @@ async function showAll(host: HTMLElement): Promise<HTMLElement> {
   await nextTick();
   return host;
 }
+const nameOf = (el: Element): string => el.getAttribute('data-hint')?.split('\n')[0] ?? '';
 const names = (host: HTMLElement): string[] =>
-  [...files(host).querySelectorAll('.file-row, .file-tile')].map((el) => el.getAttribute('title') ?? '');
+  [...files(host).querySelectorAll('.file-row, .file-tile')].map(nameOf);
 const item = (host: HTMLElement, name: string): HTMLElement => {
-  const found = [...files(host).querySelectorAll<HTMLElement>('.file-row, .file-tile')].find((el) => el.title === name);
+  const found = [...files(host).querySelectorAll<HTMLElement>('.file-row, .file-tile')].find((el) => nameOf(el) === name);
   if (!found) throw new Error(`No item "${name}"`);
   return found;
 };
@@ -174,7 +175,7 @@ describe('Associated Files in Details', () => {
     const add = vi.spyOn(projectActions(), 'addFile').mockResolvedValue(projectFileFixture());
     const host = await open();
     const tile = (): HTMLElement =>
-      [...made(host).querySelectorAll<HTMLElement>('.file-tile')].find((el) => el.title.startsWith(output.name))!;
+      [...made(host).querySelectorAll<HTMLElement>('.file-tile')].find((el) => nameOf(el) === output.name)!;
     expect(tile().querySelector('.dt-main')!.getAttribute('aria-label')).toContain(`Made by ${thread.title}`);
     expect(tile().querySelector('.file-tile-maker')!.textContent).toBe(thread.title);
     await choose(tile(), 'More', 'Open sub-session');
@@ -185,7 +186,7 @@ describe('Associated Files in Details', () => {
     scripted.getProject = async () => ({ ...detail, files: [...detail.files, projectFileFixture({ id: 'kept', name: output.name, path })] });
     await projectActions().loadProject(PROJECT_FIXTURE_ID, { background: true });
     await nextTick();
-    expect([...made(host).querySelectorAll('.file-tile')].map((el) => el.getAttribute('title')?.split('\n')[0])).not.toContain(output.name);
+    expect([...made(host).querySelectorAll('.file-tile')].map(nameOf)).not.toContain(output.name);
   });
 
   it('opens a file, and a file inside a folder by its path', async () => {
@@ -301,7 +302,7 @@ describe('Associated Files in Details', () => {
     await vi.waitFor(() => expect(names(host)).not.toContain('architecture.md'));
     expect(current.value).toBeNull();
     const pin = atlasProjectFixture().detail.pins[0]!;
-    await choose(made(host).querySelector<HTMLElement>(`[title^="${pin.name}"]`)!, 'More', 'Unpin');
+    await choose(made(host).querySelector<HTMLElement>(`[data-hint^="${pin.name}"]`)!, 'More', 'Unpin');
     await vi.waitFor(() => expect(unpin).toHaveBeenLastCalledWith(PROJECT_FIXTURE_ID, pin.id));
     expect(current.value).toBeNull();
     const output = atlasProjectFixture().detail.outputs.find((o) => !atlasProjectFixture().detail.pins.some((p) => p.name === o.name))!;

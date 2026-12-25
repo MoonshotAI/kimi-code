@@ -216,6 +216,7 @@ export { usePluginCapabilityGuides, usePluginDetails, type PluginSourceView } fr
 export { pluginErrorMessage } from './plugins/pluginErrorMessage';
 export { default as HostsPanel } from './settings/HostsPanel.vue';
 export { default as WorktreesPanel } from './settings/WorktreesPanel.vue';
+export { default as ProjectHints } from './projects/ProjectHints.vue';
 export { default as ProjectSettings } from './projects/ProjectSettings.vue';
 export { default as DeleteProjectDialog } from './projects/DeleteProjectDialog.vue';
 export { default as DeleteThreadsDialog } from './projects/DeleteThreadsDialog.vue';
