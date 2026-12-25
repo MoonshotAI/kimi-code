@@ -334,8 +334,8 @@ function resolvedOpenTarget(rawPath: string, line?: number): FilePreviewRequest 
 }
 
 function fileLinkTitle(rawPath: string, line?: number): string {
-  const resolved = resolveCandidate(rawPath)?.path;
-  const base = resolved === undefined ? rawPath : (filePathLabel?.value(resolved) ?? resolved);
+  const resolved = resolveCandidate(rawPath);
+  const base = resolved === null ? rawPath : resolved.assumed ? resolved.path : (filePathLabel?.value(resolved.path) ?? resolved.path);
   return line !== undefined ? `${base}:${line}` : base;
 }
 

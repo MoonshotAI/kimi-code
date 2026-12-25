@@ -1,6 +1,6 @@
 
 import type { ChatTurn, ToolCall } from '@moonshot-ai/app-core/client/types';
-import { isAbsoluteLocalPath, resolveRelativePath } from '@moonshot-ai/app-core/lib';
+import { isAbsoluteLocalPath, pathRelativeTo, resolveRelativePath } from '@moonshot-ai/app-core/lib';
 import { argFilePath, parseArgRecord } from './tool-calls/toolArgs';
 
 export interface FilePathResolution {
@@ -42,7 +42,14 @@ function trimBaseDir(cwd: string): string {
 }
 
 function inBaseDir(base: string, rel: string): FilePathResolution | null {
-  return base.length === 0 ? null : { path: resolveRelativePath(rel, base), assumed: true };
+  if (base.length === 0) return null;
+  const path = resolveRelativePath(rel, base);
+  return { path, assumed: pathRelativeTo(path, base) !== null };
+}
+
+export function imageSourceIn(src: string, resolve: (path: string) => FilePathResolution | null): string {
+  const local = !/^[a-z][a-z\d+.-]*:/i.test(src) && !src.startsWith('~') && !isAbsoluteLocalPath(src);
+  return local ? (resolve(src)?.path ?? src) : src;
 }
 
 export function createCwdAssumedResolver(cwd: string): (path: string) => FilePathResolution | null {

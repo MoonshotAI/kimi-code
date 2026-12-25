@@ -133,7 +133,7 @@ function openPeer(threadId: string, id?: string): void {
         <p>{{ stoppedText }} <i18n-t v-if="outcome?.branch" keypath="projects.activity.stoppedBody.branch" scope="global"><template #branch><code>{{ outcome.branch }}</code></template></i18n-t></p>
         <p v-if="outcome?.reason">{{ outcome.reason }}</p>
         <p v-if="stop.violation">{{ t('projects.activity.stoppedBody.changedFiles', { files: stop.violation }) }}</p>
-        <Markdown v-if="stop.recap" :text="stop.recap" :open-file="recapLinks.openFile.value" :resolve-file-path="recapLinks.resolveFilePath.value" />
+        <Markdown v-if="stop.recap" :text="stop.recap" :open-file="recapLinks.openFile.value" :resolve-file-path="recapLinks.resolveFilePath.value" :resolve-image="recapLinks.resolveImage.value" />
       </template>
       <p v-else>{{ outcome?.reason || view.body || t('projects.activity.failedBody') }}</p>
     </ActivityLine>

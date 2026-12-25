@@ -1,12 +1,12 @@
 import { computed, inject, type ComputedRef, type InjectionKey } from 'vue';
-import { OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
+import { OpenThreadLinkKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import type { AppProjectRole, AppProjectThread, AppThreadCompaction } from '@moonshot-ai/app-core/api';
 import { threadRole, threadRoleName } from '../projects/threadPresentation';
 import type { ProjectLineScope } from './projectTools';
 import { projectFolders, type PathFolder } from '../lib/displayPath';
-import { createCwdAssumedResolver } from './turnFilePathIndex';
+import { createCwdAssumedResolver, imageSourceIn } from './turnFilePathIndex';
 import { isCoordinatorAgent } from './projectMessageView';
 
 export interface ProjectChatContext {
@@ -98,9 +98,15 @@ export function useWriterFileLinks(writer: () => string | undefined) {
   const context = useProjectChatContext();
   const panelApi = inject(panelApiKey, undefined);
   const folder = computed(() => context.folderOf(writer()));
+  const resolveImage = inject(ResolveImageKey, undefined);
+  const resolveFilePath = computed(() => (folder.value === undefined ? undefined : createCwdAssumedResolver(folder.value)));
   return {
+    resolveImage: computed(() => {
+      const resolve = resolveFilePath.value;
+      return resolve === undefined || resolveImage === undefined ? undefined : (src: string) => resolveImage(imageSourceIn(src, resolve));
+    }),
     panelOpenFile: panelApi?.openFile,
     openFile: computed(() => (folder.value === undefined ? undefined : panelApi?.openFile)),
-    resolveFilePath: computed(() => (folder.value === undefined ? undefined : createCwdAssumedResolver(folder.value))),
+    resolveFilePath,
   };
 }

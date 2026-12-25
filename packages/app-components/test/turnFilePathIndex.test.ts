@@ -77,7 +77,7 @@ describe('createChatFilePathResolver', () => {
   it('takes .. steps from the cwd and gives the full path', () => {
     const turn = turnFromBlocks(['{"path":"/tmp/b/package.json"}']);
     const resolve = createChatFilePathResolver(turn, '/Users/me/repo-a');
-    expect(resolve('../b/package.json')).toEqual({ path: '/Users/me/b/package.json', assumed: true });
+    expect(resolve('../b/package.json')).toEqual({ path: '/Users/me/b/package.json', assumed: false });
   });
 
   it('collects paths from turn.tools when blocks are absent', () => {
@@ -213,6 +213,6 @@ describe('createCwdAssumedResolver', () => {
   });
 
   it('takes .. steps from the cwd and gives the full path', () => {
-    expect(createCwdAssumedResolver('/ws/a')('../x.ts')).toEqual({ path: '/ws/x.ts', assumed: true });
+    expect(createCwdAssumedResolver('/ws/a')('../x.ts')).toEqual({ path: '/ws/x.ts', assumed: false });
   });
 });

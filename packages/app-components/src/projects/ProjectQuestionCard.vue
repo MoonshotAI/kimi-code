@@ -168,8 +168,8 @@ defineExpose({ reveal });
     <section ref="rootRef" class="pq-card" tabindex="-1" :style="{ scrollMarginBottom: `${Math.round(bottomInset ?? 0) + 12}px` }" :aria-label="t('projects.question.card')" :aria-busy="busy || undefined" @keydown="onKeydown">
       <span class="pq-sr" role="status" aria-live="polite">{{ announcement }}</span>
       <div v-if="$slots.head" class="pq-head"><slot name="head" /></div>
-      <Markdown class="pq-question" :text="current.question" :open-file="links.openFile.value" :resolve-file-path="links.resolveFilePath.value" />
-      <Markdown v-if="current.body" class="pq-body" :text="current.body" :open-file="links.openFile.value" :resolve-file-path="links.resolveFilePath.value" />
+      <Markdown class="pq-question" :text="current.question" :open-file="links.openFile.value" :resolve-file-path="links.resolveFilePath.value" :resolve-image="links.resolveImage.value" />
+      <Markdown v-if="current.body" class="pq-body" :text="current.body" :open-file="links.openFile.value" :resolve-file-path="links.resolveFilePath.value" :resolve-image="links.resolveImage.value" />
       <p v-if="current.multiSelect" class="pq-many">{{ t('projects.question.chooseMany') }}</p>
       <div ref="optionsRef" class="pq-options" role="group" :aria-label="plain(current.question)">
         <button

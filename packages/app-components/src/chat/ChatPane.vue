@@ -51,7 +51,7 @@ import { useProjectTranscript } from './useProjectTranscript';
 import MessageTime from './MessageTime.vue';
 import MediaLightbox from './MediaLightbox.vue';
 import { openFileContextMenu } from './fileContextMenu';
-import { createChatFilePathResolver, turnToolFilePaths } from './turnFilePathIndex';
+import { createChatFilePathResolver, imageSourceIn, turnToolFilePaths } from './turnFilePathIndex';
 import MediaRail from './MediaRail.vue';
 import WorkingIndicator from './WorkingIndicator.vue';
 import TurnFailedCard from './TurnFailedCard.vue';
@@ -842,8 +842,7 @@ function turnResolvers(turn: ChatTurn): TurnResolvers {
   if (hit?.key === key) return hit;
   const fn = createChatFilePathResolver(turn, cwd);
   const imageFn = (src: string): Promise<string> => {
-    const resolved = fn(src);
-    return resolved !== null && !resolved.assumed ? client.resolveImageUrl(resolved.path) : client.resolveImageUrl(src);
+    return client.resolveImageUrl(imageSourceIn(src, fn));
   };
   const entry = { key, fn, imageFn };
   turnResolverCache.set(id, entry);
