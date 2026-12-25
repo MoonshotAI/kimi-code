@@ -31,7 +31,7 @@ const isPlanUnsupported = computed(
   () => props.planUnsupported || props.controller.eligibilityUnsupported.value,
 );
 
-const availableDescription = computed(() =>
+const availableCount = computed(() =>
   props.controller.availableCards.value.length > 0
     ? t('settings.quotaReset.availableCount', { count: props.controller.availableCards.value.length })
     : undefined,
@@ -87,7 +87,7 @@ function onNoQuotaOpenChange(open: boolean): void {
   <SettingsSection
     class="qr-sec"
     :title="t('settings.quotaReset.title')"
-    :description="availableDescription"
+    :title-suffix="availableCount"
   >
     <template #action>
       <Link
@@ -114,6 +114,7 @@ function onNoQuotaOpenChange(open: boolean): void {
     <BlockState
       v-else-if="controller.availableCards.value.length === 0"
       state="empty"
+      inline
       :title="t('settings.quotaReset.emptyAvailable')"
     />
 
@@ -195,7 +196,7 @@ function onNoQuotaOpenChange(open: boolean): void {
   <Dialog
     :open="noQuotaCard !== null"
     :title="noQuotaTitle"
-    size="md"
+    size="sm"
     height="auto"
     hide-close
     initial-focus=".qr-no-quota-ack"
@@ -216,9 +217,9 @@ function onNoQuotaOpenChange(open: boolean): void {
 
 <style scoped>
 .qr-history-link {
-  gap: var(--space-05);
-  font-size: var(--text-xs);
-  line-height: 18px;
+  gap: var(--space-1);
+  font-size: var(--text-base);
+  line-height: 20px;
 }
 .qr-sec :deep(.settings-row__hint) {
   font-variant-numeric: tabular-nums;
@@ -236,21 +237,18 @@ function onNoQuotaOpenChange(open: boolean): void {
 }
 .qr-confirm-rules {
   margin: 0;
-  padding-inline-start: 18px;
+  padding-inline-start: 21px;
   list-style-type: disc;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
   font-family: var(--font-ui);
   font-size: var(--text-base);
-  line-height: var(--leading-normal);
-  color: var(--color-text-muted);
+  line-height: 20px;
+  color: var(--color-text);
 }
 .qr-no-quota-msg {
   margin: 0;
   font-family: var(--font-ui);
   font-size: var(--text-base);
-  line-height: var(--leading-normal);
-  color: var(--color-text-muted);
+  line-height: 20px;
+  color: var(--color-text);
 }
 </style>

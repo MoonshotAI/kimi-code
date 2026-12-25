@@ -1,6 +1,7 @@
 <script setup lang="ts">
 defineProps<{
   title?: string;
+  titleSuffix?: string;
   description?: string;
 }>();
 </script>
@@ -9,7 +10,9 @@ defineProps<{
   <section class="settings-section">
     <header v-if="title || description || $slots.action" class="settings-section__head">
       <div class="settings-section__titles">
-        <h3 v-if="title" class="settings-section__title">{{ title }}</h3>
+        <h3 v-if="title" class="settings-section__title">
+          {{ title }}<span v-if="titleSuffix" class="settings-section__title-suffix">{{ titleSuffix }}</span>
+        </h3>
         <p v-if="description" class="settings-section__description">{{ description }}</p>
       </div>
       <div v-if="$slots.action" class="settings-section__action"><slot name="action" /></div>
@@ -43,6 +46,13 @@ defineProps<{
   font-weight: var(--weight-medium);
   line-height: var(--space-6);
   color: var(--color-text);
+}
+.settings-section__title-suffix {
+  margin-left: var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  line-height: 18px;
+  color: var(--color-text-faint);
 }
 .settings-section__description {
   margin: 2px 0 0;

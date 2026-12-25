@@ -10,7 +10,7 @@ import QuotaResetCardsSection from '../../../components/settings/QuotaResetCards
 import QuotaResetHistoryPage from '../../../components/settings/QuotaResetHistoryPage.vue';
 import { useQuotaResetCards } from '../../../composables/useQuotaResetCards';
 import { isRcLocation } from '../../../core/lib';
-import { Avatar, Badge, Button } from '../../../ui';
+import { Avatar, Badge, Button, Icon } from '../../../ui';
 import PlanUpgradeCard from '../PlanUpgradeCard.vue';
 import { SettingsRow, SettingsSection } from '../ui';
 
@@ -83,7 +83,17 @@ const quotaResetCards = useQuotaResetCards({
       <SettingsSection>
         <SettingsRow class="account-row" variant="two-line">
           <template #lead>
-            <Avatar :src="accountAvatar" size="lg" shape="circle" aria-hidden="true" />
+            <Avatar
+              v-if="accountAvatar"
+              class="account-avatar"
+              :src="accountAvatar"
+              size="lg"
+              shape="circle"
+              aria-hidden="true"
+            />
+            <Avatar v-else class="account-avatar" size="lg" shape="circle" aria-hidden="true">
+              <Icon v-if="!signedIn" class="account-avatar__icon" name="user" aria-hidden="true" />
+            </Avatar>
           </template>
           <span class="account-name-row">
             <span class="account-name">{{ accountName }}</span>
@@ -116,6 +126,14 @@ const quotaResetCards = useQuotaResetCards({
 <style scoped>
 .account-row :deep(.settings-row__main) {
   gap: var(--space-3);
+}
+.account-avatar {
+  background: var(--color-selected);
+}
+.account-avatar__icon {
+  width: 24px;
+  height: 24px;
+  color: var(--color-text-faint);
 }
 .account-name-row {
   display: flex;

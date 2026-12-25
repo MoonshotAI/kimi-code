@@ -10,14 +10,15 @@ defineProps<{
   title?: string;
   hint?: string;
   retryLabel?: string;
+  inline?: boolean;
 }>();
 
 const emit = defineEmits<{ retry: [] }>();
 </script>
 
 <template>
-  <div class="block-state" :class="`block-state--${state}`">
-    <Spinner v-if="state === 'loading'" size="lg" />
+  <div class="block-state" :class="[`block-state--${state}`, { 'block-state--inline': inline }]">
+    <Spinner v-if="state === 'loading'" class="block-state__spinner" size="lg" />
     <template v-else>
       <span v-if="state === 'error'" class="block-state__icon" aria-hidden="true">
         <Icon name="alert-triangle" size="lg" />
@@ -47,17 +48,29 @@ const emit = defineEmits<{ retry: [] }>();
   text-align: center;
   font-family: var(--font-ui);
 }
+.block-state__spinner {
+  width: 24px;
+  height: 24px;
+}
 .block-state__icon {
   display: inline-flex;
   color: var(--color-text-faint);
 }
-.block-state__icon :deep(svg) {
-  width: var(--p-empty-ico);
-  height: var(--p-empty-ico);
-}
 .block-state__title {
   font-size: var(--text-base);
   line-height: 20px;
+  color: var(--color-text-muted);
+}
+.block-state--empty .block-state__title {
+  color: var(--color-text-faint);
+}
+.block-state--inline {
+  align-items: flex-start;
+  min-height: 0;
+  padding: var(--space-3) 0;
+  text-align: left;
+}
+.block-state--inline .block-state__title {
   color: var(--color-text-muted);
 }
 .block-state__hint {

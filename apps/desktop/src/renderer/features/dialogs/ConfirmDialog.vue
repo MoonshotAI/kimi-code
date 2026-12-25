@@ -23,6 +23,7 @@ const props = withDefaults(defineProps<{
   panelClass?: string;
 }>(), {
   variant: 'danger',
+  size: 'sm',
   initialFocus: 'confirm',
   checked: false,
 });
@@ -160,8 +161,8 @@ onBeforeUnmount(() => {
   white-space: pre-line;
   overflow-wrap: anywhere;
   font-size: var(--text-base);
-  line-height: var(--leading-normal);
-  color: var(--color-text-muted);
+  line-height: 20px;
+  color: var(--color-text);
 }
 .confirm-dialog__message + .confirm-dialog__blocks { margin-top: var(--space-2); }
 .confirm-dialog__blocks > .confirm-dialog__message + .confirm-dialog__list-group { margin-top: var(--space-1-5); }

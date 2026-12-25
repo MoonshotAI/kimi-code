@@ -15,7 +15,7 @@ const { t } = useI18n();
       :description="t('settings.planUsage.freeHint')"
     >
       <template #trail>
-        <Button variant="primary" size="xs" @click="openUpgrade()">{{ t('login.upgradeNow') }}</Button>
+        <Button variant="primary" size="md" @click="openUpgrade()">{{ t('login.upgradeNow') }}</Button>
       </template>
     </SettingsRow>
   </SettingsSection>

@@ -111,6 +111,7 @@ const percent = computed(() => {
 .usage-meter__segment {
   display: block;
   height: 100%;
+  border-radius: 2px;
 }
 .usage-meter__segment.is-accent,
 .usage-meter__swatch.is-accent { background: var(--color-accent); }

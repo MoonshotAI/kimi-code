@@ -72,6 +72,7 @@ function statusLabel(card: QuotaResetCard): string {
     <BlockState
       v-else-if="controller.historyCards.value.length === 0"
       state="empty"
+      inline
       :title="t('settings.quotaReset.emptyHistory')"
     />
 

@@ -196,7 +196,7 @@ defineExpose({
   white-space: nowrap;
   font-size: var(--text-base);
   line-height: 20px;
-  color: var(--color-text);
+  color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
 }
 </style>
