@@ -2,7 +2,7 @@
 import { computed, inject, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { PermissionMode } from '../../types';
-import { BottomSheet, ThreadsDot } from '../../features';
+import { BottomSheet, ProjectMenu, ThreadsDot } from '../../features';
 import { Button, Icon, IconButton, Input, isImeKeyEvent } from '../../ui';
 import { ProjectShellKey } from '../projects/useProjectShell';
 
@@ -42,6 +42,8 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const projectShell = inject(ProjectShellKey, null);
 const inProject = computed(() => projectShell?.projectId.value !== undefined);
+const headTitle = computed(() => (inProject.value ? projectShell?.name.value : undefined) || props.title);
+const projectMenuRef = ref<InstanceType<typeof ProjectMenu> | null>(null);
 
 const PERM_OPTIONS: { mode: PermissionMode; icon: string; labelKey: string; descKey: string }[] = [
   { mode: 'manual', icon: 'hand', labelKey: 'status.permissionManual', descKey: 'status.permissionManualDesc' },
@@ -63,16 +65,25 @@ function choosePerm(mode: PermissionMode): void {
   permOpen.value = false;
 }
 
+/** In a Tower Project the menu acts on the project: its chat is no session to rename, archive or delete by itself. */
+function openMenu(event: MouseEvent): void {
+  const id = projectShell?.projectId.value;
+  if (id === undefined) menuOpen.value = true;
+  else void projectMenuRef.value?.toggle(event, id);
+}
+
 function startRename(): void {
   menuOpen.value = false;
-  renameValue.value = props.title;
+  renameValue.value = headTitle.value;
   renameOpen.value = true;
 }
 
 function submitRename(): void {
   const title = renameValue.value.trim();
   if (!title) return;
-  emit('rename', title);
+  const id = projectShell?.projectId.value;
+  if (id === undefined) emit('rename', title);
+  else if (title !== projectShell?.name.value) void projectShell?.renameProject(id, title);
   renameOpen.value = false;
 }
 function onRenameEnter(event: KeyboardEvent): void {
@@ -97,7 +108,7 @@ function onRenameEnter(event: KeyboardEvent): void {
     </div>
 
     <div class="mch-center">
-      <div class="mch-title">{{ title }}</div>
+      <div class="mch-title">{{ headTitle }}</div>
       <div v-if="subtitle" class="mch-sub">{{ subtitle }}</div>
     </div>
 
@@ -130,11 +141,20 @@ function onRenameEnter(event: KeyboardEvent): void {
         size="md"
         :label="t('sidebar.options')"
         :aria-label="t('sidebar.options')"
-        @click="menuOpen = true"
+        @click="openMenu"
       >
         <Icon name="dots-horizontal" size="lg" />
       </IconButton>
     </div>
+
+    <ProjectMenu
+      v-if="projectShell && inProject"
+      ref="projectMenuRef"
+      @settings="projectShell.openSettings($event)"
+      @rename="startRename"
+      @archive="void projectShell.archiveProject($event)"
+      @delete="projectShell.deletingId.value = $event"
+    />
 
     <Teleport to="body">
       <BottomSheet
