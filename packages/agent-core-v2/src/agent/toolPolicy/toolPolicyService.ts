@@ -27,6 +27,8 @@ import { TOOLS_SECTION, type ToolsConfig } from './configSection';
 import { isToolActive, isToolActiveComposed, type ToolActivationPolicy } from './evaluate';
 import { IAgentToolPolicyService } from './toolPolicy';
 
+const COORDINATOR_TOOL_NAMES: readonly string[] = [...COORDINATOR_TOOLS];
+
 export class AgentToolPolicyService extends Disposable implements IAgentToolPolicyService {
   declare readonly _serviceBrand: undefined;
   private globalPolicy: ToolsConfig | undefined;
@@ -121,10 +123,13 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
   }
 
   isToolActive(name: string, source: ToolSource = 'builtin'): boolean {
-    return !this.isProjectExcluded(name, source) && this.isActiveApartFromProject(name, source);
+    if (this.isProjectExcluded(name, source)) return false;
+    // A chat stores the tools of its profile when it is created; the coordinator gets those of the running version.
+    const allowed = this.projectAgent() === 'coordinator' ? COORDINATOR_TOOL_NAMES : undefined;
+    return this.isActiveApartFromProject(name, source, allowed);
   }
 
-  private isActiveApartFromProject(name: string, source: ToolSource): boolean {
+  private isActiveApartFromProject(name: string, source: ToolSource, allowed?: readonly string[]): boolean {
     if (this.isToolRetired(name, source)) {
       if (this.isToolDenied(name, source)) return false;
       return this.states.get(toolSelectKey).initial?.some((tool) => tool.name === name) === true;
@@ -133,7 +138,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     const profile = this.profile.data();
     return this.isActiveForProfileApartFromProject(
       {
-        tools: profile.activeToolNames,
+        tools: allowed ?? profile.activeToolNames,
         disallowedTools: profile.disallowedTools,
       },
       name,
