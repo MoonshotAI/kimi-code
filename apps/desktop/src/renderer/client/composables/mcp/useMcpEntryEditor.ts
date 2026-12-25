@@ -253,6 +253,21 @@ export function useMcpEntryEditor(options: {
     return servers.filter((server) => selectedNames.value.includes(server.name));
   }
 
+  async function parseDraft(
+    controller: AbortController,
+  ): Promise<{ servers: AppMcpParsedServer[]; errors: AppMcpParseError[]; valid: boolean } | null> {
+    const result = await parseNow(text.value);
+    if (controller.signal.aborted) return null;
+    parseErrors.value = result.errors;
+    parsedServers.value = result.servers;
+    const valid = result.errors.length === 0 && result.servers.length > 0 && editStructureError.value === undefined;
+    if (!valid) {
+      validationFailed.value = true;
+      draftValid.value = false;
+    }
+    return { ...result, valid };
+  }
+
   async function testConnections(): Promise<boolean> {
     if (!canTest.value) return false;
     cancelTest();
@@ -262,21 +277,14 @@ export function useMcpEntryEditor(options: {
     testResult.value = null;
     submitError.value = null;
     try {
-      const result = await parseNow(text.value);
-      if (controller.signal.aborted) return false;
-      parseErrors.value = result.errors;
-      parsedServers.value = result.servers;
-      if (result.errors.length > 0 || result.servers.length === 0 || editStructureError.value !== undefined) {
-        validationFailed.value = true;
-        draftValid.value = false;
-        return false;
-      }
+      const draft = await parseDraft(controller);
+      if (draft === null || !draft.valid) return false;
       const currentEntry = toValue(options.entry);
       if (currentEntry === null && recognizedServers.value.length === 0) {
-        recognizedServers.value = result.servers;
-        selectedNames.value = result.servers.map((server) => server.name);
+        recognizedServers.value = draft.servers;
+        selectedNames.value = draft.servers.map((server) => server.name);
       }
-      const servers = serversToActOn(result.servers);
+      const servers = serversToActOn(draft.servers);
       if (servers.length === 0) return false;
       const target = currentEntry === null ? { scope: 'global' as const } : mcpTargetOf(currentEntry);
       const results = await Promise.all(servers.map(async (server) => {
@@ -377,22 +385,19 @@ export function useMcpEntryEditor(options: {
     submitError.value = null;
 
     try {
-      const result = await parseNow(text.value);
-      if (controller.signal.aborted) return false;
-      parseErrors.value = result.errors;
-      parsedServers.value = result.servers;
-      if (result.errors.length > 0 || result.servers.length === 0 || editStructureError.value !== undefined) {
-        validationFailed.value = true;
-        const detail = result.errors[0]?.message ?? 'Invalid MCP configuration';
-        options.onFailed?.({ detail, reason: 'invalid_config', transport: result.servers[0]?.transport });
+      const draft = await parseDraft(controller);
+      if (draft === null) return false;
+      if (!draft.valid) {
+        const detail = draft.errors[0]?.message ?? 'Invalid MCP configuration';
+        options.onFailed?.({ detail, reason: 'invalid_config', transport: draft.servers[0]?.transport });
         return false;
       }
 
       const currentEntry = toValue(options.entry);
       const mode: 'create' | 'update' = currentEntry !== null ? 'update' : 'create';
       const target = currentEntry === null ? { scope: 'global' as const } : mcpTargetOf(currentEntry);
-      const servers = serversToActOn(result.servers).map((server) => ({ name: server.name, entry: server.entry }));
-      const transport = result.servers[0]?.transport;
+      const servers = serversToActOn(draft.servers).map((server) => ({ name: server.name, entry: server.entry }));
+      const transport = draft.servers[0]?.transport;
       pendingTransport = transport;
 
       return await saveNow({ target, servers }, mode, false, controller, transport);
