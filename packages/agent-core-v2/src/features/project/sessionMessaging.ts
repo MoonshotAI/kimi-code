@@ -1,3 +1,5 @@
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
+
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { Event } from '#/_base/event';
 
@@ -18,8 +20,13 @@ export interface SendProjectMessageInput {
   /** The first message of a new thread; never counts as a bounce. */
   readonly isThreadBrief?: boolean;
   readonly report?: ProjectMessageReport;
+  /** The content is the user's own words, word for word. Set by ForwardMessage alone, because it counts as said by the user. */
   readonly forwarded?: boolean;
   readonly note?: string;
+  /** For a forwarded message: the end of what the coordinator had said before it. */
+  readonly replyTo?: string;
+  /** Media and file notices that came with the user's words. */
+  readonly attachments?: readonly ContentPart[];
 }
 
 export interface SendProjectMessageResult {

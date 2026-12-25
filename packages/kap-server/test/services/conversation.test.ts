@@ -17,6 +17,7 @@ import { LlmToolsSnapshot } from '@moonshot-ai/agent-core-v2/agent/loop/llmReque
 import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { ConfigUpdate, ProfileBind, WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 import { TaskStarted } from '@moonshot-ai/agent-core-v2/features/task/agent/taskOps';
+import { projectMessageEntry } from '@moonshot-ai/agent-core-v2/features/project/projectMessages';
 import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
 import { AgentStateService } from '@moonshot-ai/agent-core-v2/agent/state/agentStateService';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
@@ -280,6 +281,24 @@ describe('conversation fold', () => {
       protocol: 'openai',
       model: 'kimi-k3',
       request_id: 'req_example_1',
+    });
+  });
+
+  it('shows a forwarded message with its attachments and without the quote of the coordinator', () => {
+    const entry = projectMessageEntry({
+      id: 'm1', from: 'main', fromLabel: 'Coordinator', to: 't1', targetLabel: 'Api', summary: 'yes', content: 'yes', delivery: 'turn',
+      forwarded: true, replyTo: 'Shall it push?', createdAt: 1,
+      attachments: [{ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA', name: 'a.png' } }],
+    }, { steer: false });
+    expect(JSON.stringify(entry.content)).toContain('Shall it push?');
+    const state = fold([
+      turnPrompt(0, 'm1'),
+      record('context.append_message', { message: { role: 'user', id: 'm1', content: entry.content, origin: entry.attributes?.origin, toolCalls: [] } }),
+    ]);
+    expect(state.turns[0]?.items[0]).toMatchObject({
+      text: '[Forwarded from User via Coordinator]\n\nyes',
+      attachments: [{ kind: 'image', name: 'a.png' }],
+      origin: { kind: 'project_message', forwarded: true },
     });
   });
 

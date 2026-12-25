@@ -120,6 +120,8 @@ export interface ProjectMessageOrigin {
   readonly delivery: 'turn' | 'steer';
   readonly forwarded?: boolean;
   readonly note?: string;
+  /** For a forwarded message: the end of what the coordinator had said before the user wrote it. The coordinator's words, not the user's. */
+  readonly replyTo?: string;
   readonly inTurn?: boolean;
   readonly report?: ProjectMessageRecord['report'];
   readonly recipients?: readonly string[];

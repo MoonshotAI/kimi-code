@@ -89,7 +89,9 @@ export class SessionMessagingService extends Disposable implements ISessionMessa
     const summary = plainThreadMentions(input.summary).trim();
     const content = input.content.trim();
     const forwarded = input.forwarded === true;
-    const note = input.note?.trim();
+    // On one line: the note stands in the head of the message, above the user's words.
+    const note = input.note?.trim().replaceAll(/\s*[\r\n]\s*/g, ' ');
+    const attachments = input.attachments ?? [];
 
     if (to.length === 0 || to.includes('')) {
       throw new Error2(ErrorCodes.REQUEST_INVALID, 'Target "to" must not be empty');
@@ -100,8 +102,12 @@ export class SessionMessagingService extends Disposable implements ISessionMessa
     if (summary.length === 0) {
       throw new Error2(ErrorCodes.REQUEST_INVALID, 'Message summary must not be empty');
     }
-    if (content.length === 0) {
+    if (content.length === 0 && attachments.length === 0) {
       throw new Error2(ErrorCodes.REQUEST_INVALID, 'Message content must not be empty');
+    }
+
+    if (forwarded && fromAgentId !== MAIN_AGENT_ID) {
+      throw new Error2(ErrorCodes.REQUEST_INVALID, 'Only the Coordinator can forward messages of the user.');
     }
 
     const targets: Endpoints[] = [];
@@ -118,6 +124,7 @@ export class SessionMessagingService extends Disposable implements ISessionMessa
       delivery: input.delivery ?? 'turn',
       ...(forwarded ? { forwarded: true } : {}),
       ...(note === undefined || note.length === 0 ? {} : { note }),
+      ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
       ...(input.report === undefined ? {} : { report: input.report }),
       ...(targets.length > 1 ? { recipients: targets.map((target) => target.targetAgentId) } : {}),
       createdAt: Date.now(),
@@ -126,7 +133,13 @@ export class SessionMessagingService extends Disposable implements ISessionMessa
 
     const deliveries: SendProjectMessageResult['deliveries'][number][] = [];
     for (const { targetAgentId, targetLabel, fromLabel } of targets) {
-      const acceptedAs = await this.threads.deliver({ ...record, to: targetAgentId, fromLabel, targetLabel });
+      const acceptedAs = await this.threads.deliver({
+        ...record,
+        to: targetAgentId,
+        fromLabel,
+        targetLabel,
+        ...(attachments.length === 0 ? {} : { attachments }),
+      });
       deliveries.push({ targetAgentId, targetLabel, acceptedAs });
     }
 

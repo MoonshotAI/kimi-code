@@ -1,4 +1,5 @@
 import {
+  ATTACHED_FILE_NOTICE,
   IMAGE_COMPRESSION_CAPTION_OPENING,
   matchSingleMediaPathTag,
   parseDaemonFileUrl,
@@ -52,7 +53,6 @@ const EXIT_PLAN_MODE = 'ExitPlanMode';
 const PLAN_SAVED_TO_MARKER = 'Plan saved to: ';
 const PLAN_BODY_MARKERS = ['## Approved Plan:\n', '## Plan (auto-approved, not user-reviewed):\n'];
 const CRON_FIRE_ENVELOPE = /^<cron-fire [^\n]*>\n<prompt>\n([\s\S]*)\n<\/prompt>\n<\/cron-fire>$/;
-const ATTACHED_FILE_NOTICE = /^Attached file "(.+)" \((.+), (\d+) bytes\): (.+) — open it with the Read tool$/s;
 const FILE_ID = String.raw`f_(?:[0-9A-Za-z]{26}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})`;
 const UPLOADED_FILE_PATH = new RegExp(String.raw`(?:^|[\\/])(${FILE_ID})-[^\\/]*$`);
 const CACHED_MEDIA_PATH = new RegExp(String.raw`(?:^|[\\/])(${FILE_ID})\.[^\\/.]+$`);

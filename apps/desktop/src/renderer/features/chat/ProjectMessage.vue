@@ -155,7 +155,7 @@ function openPeer(): void {
 <template>
   <div v-if="message.forwarded" class="pm-forwarded" :data-message-id="message.id" :data-block-key="`message:${message.id}`">
     <button type="button" class="pm-label" :disabled="linked === false" @click="emit('openPeer', COORDINATOR, message.id)"><Icon name="tower-forwarded-message" size="sm" />{{ t('projects.message.forwardedFrom') }}</button>
-    <div class="pm-bubble" :class="{ 'is-marked': highlight }" @copy="copyBubble"><template v-if="mention"><span class="mention-pill mention-thread" data-mention-kind="thread" :data-mention-name="mention"><span class="mention-pill-icon" aria-hidden="true" v-html="mentionIconSvg('thread', '', mention)" /><span class="mention-pill-name">{{ mention }}</span></span>{{ message.body.slice(mention.length + 1) }}</template><template v-else>{{ message.body }}</template></div>
+    <div class="pm-bubble" :class="{ 'is-marked': highlight }" @copy="copyBubble"><slot name="attachments" /><template v-if="mention"><span class="mention-pill mention-thread" data-mention-kind="thread" :data-mention-name="mention"><span class="mention-pill-icon" aria-hidden="true" v-html="mentionIconSvg('thread', '', mention)" /><span class="mention-pill-name">{{ mention }}</span></span>{{ message.body.slice(mention.length + 1) }}</template><template v-else>{{ message.body }}</template></div>
     <div v-if="message.queued" class="pm-receipt">
       <span class="pm-queue"><span class="pm-queue-label"><Icon name="tower-queued-message" size="sm" />{{ t('projects.message.queued') }}</span><button type="button" class="pm-now" @click="emit('sendNow', message.id)"><Icon name="tower-send-now" size="sm" />{{ t('projects.message.sendNow') }}</button></span>
     </div>

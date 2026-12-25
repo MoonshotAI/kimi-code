@@ -1,3 +1,5 @@
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
+
 export const PROJECT_THREAD_PROFILE = 'project-thread';
 
 export const PROJECT_THREAD_LABEL_KEY = 'project_thread';
@@ -569,6 +571,8 @@ export interface ProjectMessageRecord {
   readonly delivery: 'turn' | 'steer';
   readonly forwarded?: boolean;
   readonly note?: string;
+  /** For a forwarded message: the end of what the coordinator had said before the user wrote it. */
+  readonly replyTo?: string;
   readonly report?: ProjectMessageReport;
   readonly recipients?: readonly string[];
   readonly createdAt: number;
@@ -577,6 +581,8 @@ export interface ProjectMessageRecord {
 export interface PendingProjectMessage extends ProjectMessageRecord {
   readonly fromLabel: string;
   readonly targetLabel: string;
+  /** Media and file notices that came with a forwarded message; media are references into the session where the app can make them. */
+  readonly attachments?: readonly ContentPart[];
 }
 
 export interface PersistedQueuedPrompt {

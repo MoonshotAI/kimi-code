@@ -81,9 +81,7 @@ export function useProjectTranscript(options: {
       if (turn.role !== 'assistant' || user === undefined) continue;
       for (const tool of toolsOf(turn).filter(isForward)) {
         const sent = sentMessage(tool);
-        const [threadId] = sent.to;
-        const list = receipts.get(user) ?? [];
-        if (threadId !== undefined) receipts.set(user, [...list, { threadId, messageId: sent.id }]);
+        receipts.set(user, [...(receipts.get(user) ?? []), ...sent.to.map((threadId) => ({ threadId, messageId: sent.id }))]);
       }
     }
     return receipts;

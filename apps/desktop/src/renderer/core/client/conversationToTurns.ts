@@ -354,8 +354,11 @@ function projectTurns(
             ...(origin.recipients !== undefined ? { recipients: [...origin.recipients] } : {}),
           },
         };
-        out.push(chat);
-        return chat;
+        const shown = origin.forwarded === true
+          ? withAttachments(chat, item.attachments.flatMap((attachment) => turnAttachmentOf(attachment, options)))
+          : chat;
+        out.push(shown);
+        return shown;
       }
       case 'user':
         if (item.text.length === 0 && item.attachments.length === 0 && item.skills.length === 0) return undefined;
