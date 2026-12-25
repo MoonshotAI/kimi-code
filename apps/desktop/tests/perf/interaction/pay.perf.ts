@@ -34,6 +34,8 @@ function section(turn: number) {
   ].join('\n\n');
 }
 
+const longCode = process.env['PAY_SCENE'] === 'code';
+
 function pastTurn(turn: number) {
   return {
     prompt: `Check part ${turn} of the module and tell me what is left.`,
@@ -41,9 +43,23 @@ function pastTurn(turn: number) {
       read(LONG_SESSION_NOTES, { text: `Reading the notes for part ${turn}.` }),
       grep({ pattern: 'notes', path: LONG_SESSION_NOTES }, { text: 'Looking for other call sites.' }),
       read(LONG_SESSION_NOTES),
-      say(`${section(turn)}\n\n${section(turn + 1)}`),
+      say(`${section(turn)}\n\n${longCode ? section(turn + 1).replace(code(turn + 1, 8 + ((turn + 1) % 8)), code(turn + 1, 120)) : section(turn + 1)}`),
     ],
   };
+}
+
+async function colored(page: Page, last: number) {
+  return page.evaluate(name => new Promise<number>((done, fail) => {
+    const start = performance.now();
+    const look = () => {
+      const lines = [...document.querySelectorAll('diffs-container')].flatMap(host => [...host.shadowRoot?.querySelectorAll('[data-line]') ?? []]);
+      const line = lines.find(row => row.textContent?.includes(name));
+      if (line && line.querySelectorAll('span').length > 2) done(performance.now() - start);
+      else if (performance.now() - start > 20_000) fail(new Error(`No colored ${name}`));
+      else requestAnimationFrame(look);
+    };
+    look();
+  }), `handle${last}_0(`);
 }
 
 async function open(page: Page, id: string, last: number) {
@@ -113,16 +129,18 @@ it('opens conversations, types right away and keeps memory while reading back', 
             const devtools = await page.context().newCDPSession(page);
             await devtools.send('Performance.enable');
             const openMs = await open(page, ids[0]!, turns + 1);
+            const colorMs = openMs + await colored(page, turns + 1);
             const settle = await measure(page, devtools, () => scheduler.wait(4000));
             const opened = await memory(devtools, memoryMb);
             const switchMs = await open(page, ids[1]!, other + turns + 1);
+            const switchColorMs = switchMs + await colored(page, other + turns + 1);
             await input(page).click();
             const typing = await measure(page, devtools, () => typeSlowly(page), draft);
             expect(typing.keys).toBe(draft.length);
             await readBack(page, devtools);
             const readBackMemory = await memory(devtools, memoryMb);
             await devtools.detach();
-            return { openMs, switchMs, settle, typing, opened, readBack: readBackMemory };
+            return { openMs, colorMs, switchMs, switchColorMs, settle, typing, opened, readBack: readBackMemory };
           });
           const name = `pay-${side}-${turns}-${round}.json`;
           if (directory) await writeFile(join(directory, name), JSON.stringify({ side, turns, round, platform: process.platform, ...result }));

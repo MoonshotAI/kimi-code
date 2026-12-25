@@ -75,6 +75,8 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then prefix=(xvfb-run --auto-servernum --server-args="-screen 0 1600x1200x24"); fi
           feel() { ${prefix[@]+"${prefix[@]}"} pnpm exec vitest run --config apps/desktop/tests/perf/interaction/vitest.config.ts feel; }
           mkdir -p "$PERF_SAMPLES_DIR/maps"
+          ls -l apps/desktop/desktop-dist/assets/*worker*.js; du -sk apps/desktop/desktop-dist
+          if [[ -d reference ]]; then du -sk reference/apps/desktop/desktop-dist; fi
           cp apps/desktop/desktop-dist/assets/*.map "$PERF_SAMPLES_DIR/maps/"
           if [[ "$COMPARE" == true ]]; then cp -n reference/apps/desktop/desktop-dist/assets/*.map "$PERF_SAMPLES_DIR/maps/" || true; fi
           if [[ "$SCENES" == true && "$COMPARE" == true ]]; then
@@ -92,6 +94,7 @@ jobs:
             export PERF_REFERENCE_ENTRY="$PWD/reference/apps/kimi-code/dist/main.mjs"
             if [[ "$PAY" == true ]]; then
               ${prefix[@]+"${prefix[@]}"} pnpm exec vitest run --config apps/desktop/tests/perf/interaction/vitest.config.ts pay
+              PAY_SCENE=code FEEL_TURNS=10 PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/code" ${prefix[@]+"${prefix[@]}"} pnpm exec vitest run --config apps/desktop/tests/perf/interaction/vitest.config.ts pay
             elif [[ "$PROFILE" == true ]]; then
               FEEL_CPU=1 FEEL_TURNS=10 FEEL_ROUNDS=2 feel
             else
@@ -138,8 +141,8 @@ jobs:
         name: The new tests fail on the old source
         run: |
           git fetch --depth 1 origin "$REFERENCE"
-          git checkout FETCH_HEAD -- apps/desktop/src/renderer/features/chat/ChatPane.vue apps/desktop/src/renderer/features/chat/TranscriptList.vue
-          if pnpm --filter kimi-code-app exec vitest run tests/renderer/features/transcriptList.test.ts tests/renderer/features/chatPaneTranscriptList.test.ts; then exit 1; fi
+          git checkout FETCH_HEAD -- apps/desktop/src/renderer/markdown/Markdown.vue
+          if pnpm --filter kimi-code-app exec vitest run src/renderer/markdown/MarkdownCodeHighlight.test.ts; then exit 1; fi
           git checkout HEAD -- apps/desktop/src
   history:
     name: Mounted history budget
