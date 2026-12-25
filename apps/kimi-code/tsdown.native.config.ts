@@ -29,10 +29,12 @@ function buildTarget(): string {
   return process.env['KIMI_CODE_BUILD_TARGET'] ?? `${process.platform}-${process.arch}`;
 }
 
+const floor = process.env['FLOOR_ENTRY'];
+
 export default defineConfig({
-  entry: ['./src/main.ts'],
+  entry: [floor === undefined ? './src/main.ts' : `./scripts/floor/${floor}.ts`],
   format: ['cjs'],
-  outDir: 'dist-native/intermediates',
+  outDir: floor === undefined ? 'dist-native/intermediates' : `dist-floor/${floor}`,
   clean: true,
   dts: false,
   fixedExtension: true,

@@ -29,7 +29,7 @@ await pack('hello-all-assets', resolve(here, 'hello.cjs'), shipped.assets);
 await pack('phases', resolve(here, 'phases-loader.cjs'), shipped.assets);
 
 for (const entry of ['bare', 'input']) {
-  await run(process.execPath, [tsdown, '--config', 'tsdown.floor.config.ts'], { env: { ...process.env, FLOOR_ENTRY: entry } });
+  await run(process.execPath, [tsdown, '--config', 'tsdown.native.config.ts'], { env: { ...process.env, FLOOR_ENTRY: entry } });
   const dir = resolve(appRoot, 'dist-floor', entry);
   const source = resolve(dir, 'startup.cjs');
   const cache = resolve(dir, 'startup.cache');
