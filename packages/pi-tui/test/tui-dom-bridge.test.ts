@@ -759,6 +759,30 @@ describe("TuiDomScreen component bridge", () => {
 		tui.stop();
 	});
 
+	it("keeps the element of the root, once in the document, when the next root holds that root", async () => {
+		const old = new Text("old", 0, 0);
+		const tui = new TestTui(10, 3);
+		await tui.start();
+		tui.host.setLayoutRoot(old);
+		assert.deepStrictEqual(await tui.draw(), ["old", "", ""]);
+		const [element] = tui.document.root.children;
+		tui.host.setLayoutRoot(
+			new VStack([
+				{ component: new Text("new", 0, 0), basis: 1 },
+				{ component: old, basis: 1 },
+			]),
+		);
+		assert.deepStrictEqual(await tui.draw(), ["new", "old", ""]);
+		const [tree, ...others] = tui.document.root.children;
+		assert.deepStrictEqual(others, []);
+		assert.strictEqual(tree!.children[1], element);
+		assert.ok(element!.isConnected);
+		tui.host.setLayoutRoot(old);
+		assert.deepStrictEqual(await tui.draw(), ["old", "", ""]);
+		assert.deepStrictEqual(tui.document.root.children, [element]);
+		tui.stop();
+	});
+
 	it("shows a component that moves out of a collapsed box into a scroll view right away, as TuiAltScreen does", async () => {
 		const screens: Record<"alt" | "dom", string[][]> = { alt: [], dom: [] };
 		for (const host of ["alt", "dom"] as const) {

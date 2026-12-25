@@ -1217,6 +1217,30 @@ describe('pointer events in the transcript on the DOM host', () => {
     screen.stop();
   });
 
+  it('shows the transcript and the footer unlit after a viewer took the screen while the pointer was on them', async () => {
+    currentTheme.setTerminalBackground('#1E1E1E');
+    const { vt, screen } = await mountGroup();
+    const hovered = await lightUp(vt);
+    const title: Cell = [CHROME_GUTTER + 4, rowOf(vt, 'Read 3 files')];
+    const pathRow = rowOf(vt, '/tmp/kimi-test');
+    const path: Cell = [screenRows(vt)[pathRow]!.indexOf('/tmp/kimi-test') + 2, pathRow];
+    const idle = backgroundAt(vt, title);
+    const looks: string[] = [];
+    for (const lit of [title, path]) {
+      await pointer(vt, 35, 'M', lit);
+      looks.push(backgroundAt(vt, lit));
+      const takeover = beginScreenTakeover(screen, new Text('temporary viewer', 0, 0));
+      await vt.waitForRender();
+      expect(rowOf(vt, 'temporary viewer')).toBe(0);
+      await pointer(vt, 35, 'M', [0, 0]);
+      endScreenTakeover(screen, takeover);
+      await vt.waitForRender();
+      looks.push(backgroundAt(vt, lit));
+    }
+    expect(looks).toEqual([hovered, idle, hovered, idle]);
+    screen.stop();
+  });
+
   it('keeps active requestAnimationFrame callbacks bounded across 40 live folded Thinking frames and drains to zero after finalize', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(100_000);

@@ -291,6 +291,22 @@ function reparent(element: Element, parent: Box | null): void {
 	if (parent) insertChild(parent, element, parent[layoutSymbol].children.length);
 }
 
+/**
+ * Drops `element` from the children of `parent`, where it stayed after setChildren moved it into a box of the new
+ * tree. The element stays in the document, in the box it moved to.
+ */
+function forgetMovedChild(parent: Box, element: Element): void {
+	const children = ensureChildArray(parent);
+	const index = children.indexOf(element);
+	if (index === -1) return;
+	removingChildren(rootOf(parent), parent, (child) => child === element);
+	children.splice(index, 1);
+	recountChildren(parent);
+	const node = parent[layoutSymbol];
+	node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
+	invalidateLayout(parent);
+}
+
 class ScrollLayoutBox implements LayoutBox {
 	readonly component: Component;
 	readonly rect: Rect;
@@ -587,7 +603,11 @@ export class LegacyComponentBridge implements LegacyMeasures {
 	}
 
 	private attachRoot(parent: Box, element: Element | undefined): void {
-		if (this.attached && this.attached !== element) reparent(this.attached, null);
+		const previous = this.attached;
+		if (previous && previous !== element) {
+			if (previous[layoutSymbol].parent === parent) reparent(previous, null);
+			else forgetMovedChild(parent, previous);
+		}
 		if (element) reparent(element, parent);
 		this.attached = element;
 	}
