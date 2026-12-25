@@ -37,8 +37,6 @@ const DIMMER = 0.2;
 const FRAMES_BEFORE = 6;
 const FRAMES_AFTER = 4;
 const CHANGES = 'changes';
-const CHANGES_STATE = 'changes-state';
-const CHANGES_FILES = 'changes-files';
 const REGIONS = new Set(['sidebar', 'header', 'input', 'info', 'panel']);
 const SHARED_ACTS = new Set(['popup', 'toast', 'panel', 'info']);
 
@@ -225,8 +223,7 @@ function watch(watched: Watched, texts: readonly SampledText[], at: number, heig
   }
   const leaving = [...watched.texts].filter(([key, seen]) => seen.gone === undefined && !now.has(key));
   const changed = texts.some(({ slot }) => slot === CHANGES);
-  const filled = texts.some(({ slot }) => slot === CHANGES_FILES);
-  const keys = leaving.map(([key]) => key).filter((key) => !PASSING.test(textOf(key)) && !(changed && key.startsWith(`${CHANGES}\n`)) && !(filled && key.startsWith(`${CHANGES_STATE}\n`)));
+  const keys = leaving.map(([key]) => key).filter((key) => !PASSING.test(textOf(key)) && !(changed && key.startsWith(`${CHANGES}\n`)));
   const loading = leaving.some(([key]) => textOf(key).startsWith('Loading'));
   for (const [, seen] of leaving) seen.gone = { at, counts: keys.length > 0 && !acted && !loading && (finished || height < seen.height - JUMP), answered: answer.before && !answer.now, keys };
   const returnedTexts = [...back].flatMap(({ keys: returned }) => returned.map(textOf));
