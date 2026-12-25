@@ -123,6 +123,8 @@ const label = computed(() => extensionOf(props.item.name).toUpperCase() || t('pr
   height: calc(100% - 2 * var(--thumb-inset));
   border-radius: 3px;
   box-shadow: 0 0 0 var(--p-hairline) var(--color-line);
+  /* Shows only through transparent parts, so they read as paper in both themes rather than black. */
+  background: color-mix(in srgb, black 4%, white);
   object-fit: cover;
 }
 

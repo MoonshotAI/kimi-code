@@ -61,7 +61,7 @@ const pieces = computed(() => {
 .file-row mark { background: none; color: inherit; font-weight: var(--weight-section-label); }
 .file-row.has-note { height: auto; min-height: 28px; padding-top: 4px; padding-bottom: 4px; }
 .file-note { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); line-height: 16px; color: var(--color-text-muted); }
-.file-maker { flex: 0 0 32%; overflow: hidden; text-overflow: ellipsis; }
+.file-maker { flex: 0 1 auto; max-width: 32%; overflow: hidden; text-overflow: ellipsis; }
 .file-size { min-width: 56px; text-align: right; }
 .is-full:is(:hover, :focus-within, .is-active) .dt-acts { position: relative; right: auto; }
 .is-full .file-day { min-width: 48px; text-align: right; }

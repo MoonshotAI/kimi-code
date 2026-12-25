@@ -298,6 +298,7 @@ function onSearchKeydown(event: KeyboardEvent): void {
   overflow-y: auto;
   overscroll-behavior: contain;
   scroll-padding: 22px 0 2px;
+  scrollbar-gutter: stable;
 }
 .icp-section + .icp-section { margin-top: var(--space-1); }
 .icp-heading {

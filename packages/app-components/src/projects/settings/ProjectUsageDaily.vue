@@ -12,6 +12,7 @@ const props = defineProps<{ projectId: string }>();
 
 const RANGE_KEY = 'kimi.projectSettings.usageDays';
 const LABEL_WIDTH = 52;
+const SLOT_GAP = 2;
 
 const { t, locale } = useI18n();
 const store = projectsStore();
@@ -23,7 +24,6 @@ const active = ref<number | undefined>(undefined);
 const focused = ref(false);
 const width = ref(0);
 const plot = ref<HTMLElement | null>(null);
-const slots = ref<HTMLElement[]>([]);
 let observer: ResizeObserver | undefined;
 
 const report = computed(() => store.dailyUsageById[props.projectId]);
@@ -39,6 +39,11 @@ const days = computed(() => (report.value === undefined ? [] : chartDays(report.
 const shown = computed(() => KINDS.filter((kind) => !hidden.value.has(kind)));
 const scale = computed(() => chartScale(Math.max(0, ...days.value.map((day) => day.shownTotal(shown.value)))));
 const step = computed(() => labelStep(range.value, width.value, LABEL_WIDTH));
+/** When a day's slot is wide enough, every label sits centred under its bar. */
+const centred = computed(() => {
+  const count = days.value.length;
+  return count > 0 && (width.value - SLOT_GAP * (count - 1)) / count >= LABEL_WIDTH;
+});
 
 const monthDay = computed(() => new Intl.DateTimeFormat(locale.value, { month: 'short', day: 'numeric' }));
 const longDay = computed(() => new Intl.DateTimeFormat(locale.value, { weekday: 'short', month: 'short', day: 'numeric' }));
@@ -92,7 +97,8 @@ async function move(event: KeyboardEvent): Promise<void> {
   event.preventDefault();
   active.value = next;
   await nextTick();
-  slots.value[next]?.focus();
+  // Array refs in a v-for keep no order across re-renders, so the day is found by its index.
+  plot.value?.querySelector<HTMLElement>(`[data-index="${next}"]`)?.focus();
 }
 
 function onFocusIn(index: number): void {
@@ -103,6 +109,7 @@ function onFocusIn(index: number): void {
 function onFocusOut(event: FocusEvent): void {
   if (plot.value?.contains(event.relatedTarget as Node | null)) return;
   focused.value = false;
+  active.value = undefined;
 }
 
 const tooltipDay = computed(() => (active.value === undefined ? undefined : days.value[active.value]));
@@ -193,7 +200,7 @@ function watchPlot(element: unknown): void {
             <div
               v-for="(day, index) in days"
               :key="day.key"
-              ref="slots"
+              :data-index="index"
               class="slot"
               :class="{ before: !day.inProject, active: active === index && day.inProject }"
               :role="day.inProject ? 'img' : undefined"
@@ -217,7 +224,7 @@ function watchPlot(element: unknown): void {
             <div v-if="tooltipVisible && tooltipDay" class="tip" :style="tooltipStyle" aria-hidden="true">
               <b>{{ longDay.format(tooltipDay.date) }}</b>
               <span class="tip-total">
-                {{ tooltipDay.total === 0 ? t('projectSettings.usage.noUse') : countText(tooltipDay.total) }}
+                {{ tooltipDay.total === 0 ? t('projectSettings.usage.noUse') : countText(tooltipDay.shownTotal(shown)) }}
               </span>
               <span v-for="kind in KINDS" :key="kind" class="tip-row" :class="{ off: hidden.has(kind) }">
                 <i :data-kind="kind" />{{ kindLabels[kind] }}<em>{{ countText(tooltipDay.tokens[kind]) }}</em>
@@ -225,7 +232,7 @@ function watchPlot(element: unknown): void {
             </div>
           </div>
         </div>
-        <div class="days" aria-hidden="true">
+        <div class="days" :class="{ centred }" aria-hidden="true">
           <span
             v-for="(day, index) in days"
             :key="day.key"
@@ -285,6 +292,7 @@ function watchPlot(element: unknown): void {
 .days span:not(:empty) { display: flex; justify-content: center; }
 .days span.end:not(:empty) { justify-content: flex-end; }
 .days span.edge:not(:empty) { justify-content: flex-start; }
+.days.centred span:not(:empty) { justify-content: center; }
 .kinds { display: flex; flex-wrap: wrap; gap: 2px var(--space-1); margin: var(--space-2) 0 0 34px; }
 .kinds button { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-md); background: none; color: var(--color-text-muted); font: inherit; font-size: var(--text-xs); cursor: pointer; }
 .kinds button:hover:not(:disabled) { background: var(--color-fill-1); color: var(--color-text); }

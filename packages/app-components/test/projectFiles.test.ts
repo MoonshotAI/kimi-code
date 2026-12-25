@@ -110,14 +110,14 @@ describe('Associated Files in Details', () => {
     const detail = atlasProjectFixture().detail;
     expect([...host.querySelectorAll('.ds.files .ds-fold')].map((el) => el.textContent?.replaceAll(/\s+/g, ' ').trim())).toEqual([
       `Associated Files ${detail.files.length}`,
-      `Made by threads ${detail.pins.length}`,
+      `Made by threads ${detail.outputs.length}`,
     ]);
     expect(names(host)).toHaveLength(4);
     expect(names(host).slice(0, 3)).toEqual(['research', 'screens', 'old-exports']);
     button(host, `Show all ${detail.files.length}`).click();
     await nextTick();
     expect(names(host)).toHaveLength(detail.files.length);
-    button(host, `Made by threads${detail.pins.length}`).click();
+    button(host, `Made by threads${detail.outputs.length}`).click();
     await nextTick();
     const shown = names(host).map((title) => title.split('\n')[0]);
     expect(shown.slice(0, detail.pins.length)).toEqual(detail.pins.map((pin) => pin.name));

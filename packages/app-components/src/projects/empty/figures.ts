@@ -84,7 +84,7 @@ const DRAWINGS: Record<FigureName, (id: string) => string> = {
     + placed('rotate(-5 24 40)', rect(13, 8.5, 22, 36, 3, 's'), rect(16.5, 12.5, 15, 11, 1.5, 'q g'), hill(17.5, 14, 13, 8.5), path('M17 28.5h12', 'q'))
     + placed('rotate(5 72 40)', rect(61, 8.5, 22, 36, 3, 's'), placed('translate(72 18) scale(.72)', path(CODE, 'q')), lines(65.5, 26.5, 5, [13, 9]))
     + cut(
-      0, -40, 96, 99,
+      0, 0, 96, 59,
       group(
         'drop',
         path('M39.5 4.75H53L59.5 11.25V44H36.5V7.75a3 3 0 0 1 3-3Z', 's x'),
@@ -142,7 +142,8 @@ const DRAWINGS: Record<FigureName, (id: string) => string> = {
     + path('M69 49.25h17M69 54h8', 'q'),
   worktrees: () =>
     path('M4.75 55.5H91.25')
-    + ink('M13 55.5C25 55.5 20 18 31 18M65 18C76 18 71 55.5 83 55.5', 'x branch')
+    + ink('M13 55.5C25 55.5 20 18 31 18', 'x branch')
+    + ink('M65 18C76 18 71 55.5 83 55.5', 'x branch2')
     + path('M29 55.5C38 55.5 35 41 43 41H53C61 41 58 55.5 67 55.5', 'q')
     + group('tree', folder(31, 4.75, 34, 26.5, 's x'), path('M31 13.25h34', 'x'), placed('translate(48 22.25) scale(.75)', path(CODE, 'x')))
     + [13, 29, 67].map((x) => circle(x, 55.5, 3.1, 's')).join('')
