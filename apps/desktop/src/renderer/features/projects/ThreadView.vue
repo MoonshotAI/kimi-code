@@ -41,6 +41,7 @@ import { switchesByTurn } from './modelSwitches';
 import { retryableWait, threadPlace, waitReasonIcon, waitReasonText } from './threadPresentation';
 import { useThreadActions } from './useThreadActions';
 import { useThreadCommands } from './useThreadCommands';
+import { projectActions } from '../../client/composables/projectActions';
 
 const props = defineProps<{
   sessionId: string;
@@ -95,9 +96,9 @@ const compaction = computed(() => (agentState.value?.compacting === true
   : null));
 const pendingCompaction = computed(() => agentState.value?.pendingCompaction);
 const busy = computed(() => working.value || compaction.value !== null);
-const turns = computed(() => store.mergedThreadTurns(props.sessionId, threadId.value, props.turns));
+const turns = computed(() => projectActions().mergedThreadTurns(props.sessionId, threadId.value, props.turns));
 const switches = computed(() => switchesByTurn(turns.value, props.thread.modelSwitches ?? [], props.hasMore === true));
-const queued = computed(() => store.queuedThreadPromptsFor(props.sessionId, threadId.value));
+const queued = computed(() => projectActions().queuedThreadPromptsFor(props.sessionId, threadId.value));
 provide(ThreadStepsKey, provideThreadSteps(turns, working));
 const modelId = computed(() => props.thread.model ?? agentState.value?.model);
 const thinking = computed(() => (props.thread.thinking ?? agentState.value?.thinking) as ThinkingLevel | undefined);
@@ -220,7 +221,7 @@ const { armed: escArmed, press: pressEsc, reset: resetEsc } = useEscInterrupt({
 
 function interrupt(): void {
   resetEsc();
-  void actions.run('stopThread', () => store.stopThread(props.sessionId, threadId.value));
+  void actions.run('stopThread', () => projectActions().stopThread(props.sessionId, threadId.value));
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -278,7 +279,7 @@ async function send(payload: ComposerPayload, delivery: 'queue' | 'steer'): Prom
   const target = threadId.value;
   const scope = draftScope.value;
   try {
-    await store.submitThreadPrompt(sessionId, {
+    await projectActions().submitThreadPrompt(sessionId, {
       promptId: `thread_${randomUUID()}`,
       agentId: target,
       delivery: payload.skills === undefined ? delivery : 'queue',
@@ -312,7 +313,7 @@ async function continueInNewWorktree(): Promise<void> {
   if (status === 'interrupted') await actions.continueAll([id]);
   else if (status === 'failed' || status === 'stopped') await actions.retry(id);
   else {
-    await actions.run('submitPrompt', () => store.submitThreadPrompt(props.sessionId, {
+    await actions.run('submitPrompt', () => projectActions().submitThreadPrompt(props.sessionId, {
       promptId: `thread_${randomUUID()}`,
       agentId: id,
       delivery: 'queue',
@@ -329,7 +330,7 @@ function titleFrom(text: string): string {
 }
 
 async function onModel(model: string, effort?: ThinkingLevel): Promise<void> {
-  await actions.run('updateThread', () => store.updateThread(props.sessionId, threadId.value, {
+  await actions.run('updateThread', () => projectActions().updateThread(props.sessionId, threadId.value, {
     model,
     ...(effort !== undefined ? { thinking: effort } : {}),
   }));
@@ -351,7 +352,7 @@ const threadMentions = computed(() => projectThreadMentions(props.sessionId, thr
 
 function onPermission(mode: PermissionMode): void {
   if (mode === 'manual' || (mode === permission.value && props.thread.permissionMode === undefined)) return;
-  void actions.run('updateThread', () => store.updateThread(props.sessionId, threadId.value, { permissionMode: mode }));
+  void actions.run('updateThread', () => projectActions().updateThread(props.sessionId, threadId.value, { permissionMode: mode }));
 }
 
 function onAnswer(questionId: string, response: QuestionResponse): void {
@@ -412,7 +413,7 @@ defineExpose({ focusComposer });
           @quote-action="quote"
           @load-older-messages="emit('loadOlder')"
           @cancel-compaction="commands.cancelScheduled"
-          @reorder-queue="({ from, to }) => store.reorderQueuedThreadPrompt(sessionId, thread.id, from, to)"
+          @reorder-queue="({ from, to }) => projectActions().reorderQueuedThreadPrompt(sessionId, thread.id, from, to)"
         >
           <template #after-turn="{ turn }">
             <ModelSwitchLine v-for="item in switches.get(turn.id)" :key="`${item.at}:${item.to}`" class="thread-view-line" :item="item" />
@@ -458,7 +459,7 @@ defineExpose({ focusComposer });
         @submit="send($event, 'queue')"
         @steer="send($event, 'steer')"
         @command="commands.run"
-        @steer-queued="actions.run('sendQueuedNow', () => store.sendQueuedNow(sessionId, thread.id, $event))"
+        @steer-queued="actions.run('sendQueuedNow', () => projectActions().sendQueuedNow(sessionId, thread.id, $event))"
         @interrupt="interrupt"
       />
     </div>

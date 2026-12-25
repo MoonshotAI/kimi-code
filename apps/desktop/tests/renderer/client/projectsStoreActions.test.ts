@@ -6,10 +6,9 @@ import {
   type KimiWebApi,
   type SessionThreadsSnapshot,
 } from '../../../src/renderer/core/api';
-import { initClientApi, resetClientApi } from '../src/client/api';
-import { handleProjectPushEvent } from '../src/composables/projectEvents';
-import { projectsStore } from '../src/stores/projects';
-import { projectWorktreesStore } from '../src/stores/projectWorktrees';
+import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
+import { handleProjectPushEvent } from '../../../src/renderer/client/composables/projectEvents';
+import { projectsStore } from '../../../src/renderer/client/stores/projects';
 import {
   createFakeKimiWebApi,
   createFakeProjects,
@@ -18,7 +17,9 @@ import {
   projectDetailFixture,
   projectSummaryOf,
   projectThreadFixture,
-} from '../src/testing';
+} from '../../../src/renderer/client/testing';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
+import { projectWorktreeActions } from '../../../src/renderer/client/composables/projectWorktreeActions';
 
 const store = projectsStore();
 
@@ -55,38 +56,38 @@ async function settle(): Promise<void> {
 }
 
 beforeEach(() => {
-  store.resetProjects();
-  projectWorktreesStore().reset();
+  projectActions().resetProjects();
+  projectWorktreeActions().reset();
 });
 
 afterEach(() => {
-  store.resetProjects();
-  projectWorktreesStore().reset();
+  projectActions().resetProjects();
+  projectWorktreeActions().reset();
   resetClientApi();
 });
 
 describe('sidebar projects', () => {
   it('list archived ones too, with the number that wait on the user', async () => {
     start();
-    await store.loadProjects();
-    await store.archiveProject('billing', true);
-    await store.renameProject('web', 'Website');
+    await projectActions().loadProjects();
+    await projectActions().archiveProject('billing', true);
+    await projectActions().renameProject('web', 'Website');
     const times = { createdAt: expect.any(String), lastActivityAt: expect.any(String), recentFinishes: expect.any(Array) };
     expect(store.sidebarProjects).toEqual([
       { id: 'atlas', name: 'Atlas Reader', icon: 'file-text', color: 'indigo', waiting: 3, ...times, archived: false, coordinatorSessionId: SID },
       { id: 'web', name: 'Website', icon: undefined, color: undefined, waiting: 1, ...times, archived: false, coordinatorSessionId: 'session_web' },
       { id: 'billing', name: 'Billing API v2', icon: undefined, color: undefined, waiting: 0, ...times, archived: true, coordinatorSessionId: 'session_billing' },
     ]);
-    await store.archiveProject('billing', false);
+    await projectActions().archiveProject('billing', false);
     expect(store.sidebarProjects[2]?.archived).toBe(false);
   });
 
   it('keep the count when a project answers without one', async () => {
     const { api } = start();
-    await store.loadProjects();
+    await projectActions().loadProjects();
     const detail = await api.getProject('web');
     initClientApi(createFakeKimiWebApi({ getProject: async () => ({ ...detail, threadCounts: undefined }) }));
-    await store.loadProject('web');
+    await projectActions().loadProject('web');
     expect(store.sidebarProjects.find((project) => project.id === 'web')?.waiting).toBe(1);
   });
 });
@@ -95,12 +96,12 @@ describe('a failed load', () => {
   it('of the list is not an empty list, and is tried again after a reconnect', async () => {
     const listProjects = vi.fn<KimiWebApi['listProjects']>().mockRejectedValueOnce(new Error('Offline'));
     start({ listProjects });
-    store.refreshLoaded();
+    projectActions().refreshLoaded();
     expect(listProjects).not.toHaveBeenCalled();
-    await expect(store.loadProjects()).rejects.toThrow('Offline');
+    await expect(projectActions().loadProjects()).rejects.toThrow('Offline');
     expect(store.listLoaded).toBe(false);
     listProjects.mockResolvedValue([summary('atlas')]);
-    store.refreshLoaded();
+    projectActions().refreshLoaded();
     await vi.waitFor(() => expect(store.listLoaded).toBe(true));
     expect(store.sidebarProjects.map((project) => project.id)).toEqual(['atlas']);
   });
@@ -108,23 +109,23 @@ describe('a failed load', () => {
   it('is an error, not an empty project, and clears on the next success', async () => {
     const getProject = vi.fn<KimiWebApi['getProject']>().mockRejectedValueOnce(new Error('The file is damaged'));
     start({ getProject });
-    await expect(store.loadProject(ID)).resolves.toBeNull();
+    await expect(projectActions().loadProject(ID)).resolves.toBeNull();
     expect(store.loadErrorById[ID]).toBe('The file is damaged');
     expect(store.detailLoadingById[ID]).toBeUndefined();
     getProject.mockResolvedValueOnce(projectDetailFixture({ id: ID }));
-    await store.loadProject(ID);
+    await projectActions().loadProject(ID);
     expect(store.loadErrorById[ID]).toBeUndefined();
   });
 
   it('keeps what was on screen, unless the project is gone', async () => {
     const { backend } = start();
-    await store.loadProject(ID);
+    await projectActions().loadProject(ID);
     initClientApi(createFakeKimiWebApi({ getProject: async () => Promise.reject(new Error('Offline')) }));
-    await store.loadProject(ID, { background: true });
+    await projectActions().loadProject(ID, { background: true });
     expect(store.detailById[ID]?.name).toBe('Atlas Reader');
     backend.projects.delete(ID);
     initClientApi(createFakeKimiWebApi({}, { projects: backend }));
-    await store.loadProject(ID, { background: true });
+    await projectActions().loadProject(ID, { background: true });
     expect(store.detailById[ID]).toBeUndefined();
   });
 });
@@ -147,13 +148,13 @@ describe('events refetch only what they name', () => {
   it.each(table)('%s', async (area, expected) => {
     const { api } = start({}, { events: false });
     await Promise.all([
-      store.loadProjects(),
-      store.loadProject(ID),
-      store.loadUsage(ID),
-      projectWorktreesStore().load(ID),
-      projectWorktreesStore().loadMergePreview(ID),
-      projectWorktreesStore().loadFreeSpace(ID),
-      projectWorktreesStore().loadScripts(ID),
+      projectActions().loadProjects(),
+      projectActions().loadProject(ID),
+      projectActions().loadUsage(ID),
+      projectWorktreeActions().load(ID),
+      projectWorktreeActions().loadMergePreview(ID),
+      projectWorktreeActions().loadFreeSpace(ID),
+      projectWorktreeActions().loadScripts(ID),
     ]);
     const called: string[] = [];
     const counting = Object.fromEntries(
@@ -194,9 +195,9 @@ describe('events during a refetch', () => {
     const { calls, next } = deferredCalls<SessionThreadsSnapshot>();
     start({ listSessionThreadsSnapshot: next }, { events: false });
     const event = { type: 'sessionThreadsUpdated', sessionId: SID } as const;
-    const first = store.loadSessionThreads(SID);
+    const first = projectActions().loadSessionThreads(SID);
     for (let count = 0; count < 5; count += 1) handleProjectPushEvent(event);
-    const afterEvents = store.loadSessionThreads(SID);
+    const afterEvents = projectActions().loadSessionThreads(SID);
     calls[0]?.resolve(snapshot('old'));
     await first;
     expect(store.threadsFor(SID).map((thread) => thread.title)).toEqual(['old']);
@@ -210,9 +211,9 @@ describe('events during a refetch', () => {
   it('an answer from before a change of our own is not shown', async () => {
     const { calls, next } = deferredCalls<SessionThreadsSnapshot>();
     start({ listSessionThreadsSnapshot: next }, { events: false });
-    store.setSessionThreads(SID, snapshot('a', 'b').threads);
-    const load = store.loadSessionThreads(SID, { background: true });
-    store.setSessionThreads(SID, snapshot('a').threads);
+    projectActions().setSessionThreads(SID, snapshot('a', 'b').threads);
+    const load = projectActions().loadSessionThreads(SID, { background: true });
+    projectActions().setSessionThreads(SID, snapshot('a').threads);
     calls[0]?.resolve(snapshot('a', 'b'));
     await settle();
     expect(store.threadsFor(SID)).toHaveLength(1);
@@ -225,8 +226,8 @@ describe('events during a refetch', () => {
     const at = (minute: string) => `2026-12-24T10:${minute}:00.000Z`;
     const answer = projectThreadFixture({ id: 't1', status: 'working', updatedAt: at('01') });
     start({ updateSessionThread: async () => answer });
-    store.setSessionThreads(SID, [projectThreadFixture({ id: 't1', status: 'failed', updatedAt: at('02') })]);
-    await store.retryThread(SID, 't1');
+    projectActions().setSessionThreads(SID, [projectThreadFixture({ id: 't1', status: 'failed', updatedAt: at('02') })]);
+    await projectActions().retryThread(SID, 't1');
     expect(store.threadsFor(SID)[0]?.status).toBe('failed');
   });
 
@@ -234,8 +235,8 @@ describe('events during a refetch', () => {
     const lists = deferredCalls<AppProjectSummary[]>();
     const details = deferredCalls<ReturnType<typeof projectDetailFixture>>();
     start({ listProjects: lists.next, getProject: details.next }, { events: false });
-    const list = store.loadProjects();
-    const detail = store.loadProject('p1');
+    const list = projectActions().loadProjects();
+    const detail = projectActions().loadProject('p1');
     updated('p1', 'deleted');
     details.calls[0]?.resolve(projectDetailFixture({ id: 'p1' }));
     lists.calls[0]?.resolve([summary('p1'), summary('p2')]);
@@ -251,8 +252,8 @@ describe('events during a refetch', () => {
   it('a failed request does not stop the next one', async () => {
     const { calls, next } = deferredCalls<SessionThreadsSnapshot>();
     start({ listSessionThreadsSnapshot: next }, { events: false });
-    const first = store.loadSessionThreads(SID);
-    const second = store.loadSessionThreads(SID);
+    const first = projectActions().loadSessionThreads(SID);
+    const second = projectActions().loadSessionThreads(SID);
     calls[0]?.reject(new Error('Offline'));
     await expect(first).resolves.toEqual([]);
     await settle();
@@ -262,21 +263,21 @@ describe('events during a refetch', () => {
 
   it('several open projects do not mix', async () => {
     start();
-    await Promise.all([store.loadSessionThreads(SID), store.loadSessionThreads('session_web')]);
+    await Promise.all([projectActions().loadSessionThreads(SID), projectActions().loadSessionThreads('session_web')]);
     expect(store.threadsFor(SID)).toHaveLength(128);
     expect(store.threadsFor('session_web').map((thread) => thread.id)).toEqual(['img', 'font']);
     expect(store.mainFolderUsersBySession['session_web']).toEqual([{ threadId: 'img', title: 'Shrink the hero images' }]);
-    store.$resetSession('session_web');
+    projectActions().$resetSession('session_web');
     expect(store.threadsFor('session_web')).toEqual([]);
     expect(store.threadsFor(SID)).toHaveLength(128);
   });
 
   it('after a reconnect everything on screen is read again', async () => {
     const { backend } = start({}, { events: false });
-    await Promise.all([store.loadProjects(), store.loadProject(ID), store.loadSessionThreads(SID)]);
+    await Promise.all([projectActions().loadProjects(), projectActions().loadProject(ID), projectActions().loadSessionThreads(SID)]);
     backend.setThread(SID, 'tests', { status: 'waiting_on_you' });
     backend.projects.get(ID)!.detail.instructions = 'Changed elsewhere';
-    store.refreshLoaded();
+    projectActions().refreshLoaded();
     await vi.waitFor(() => {
       expect(store.detailById[ID]?.instructions).toBe('Changed elsewhere');
       expect(store.sidebarProjects[0]?.waiting).toBe(4);
@@ -288,62 +289,62 @@ describe('events during a refetch', () => {
 describe('project actions', () => {
   it('roles, files and folders', async () => {
     start();
-    await store.loadProject(ID);
-    const { role, created } = await store.putRole(ID, 'new', { name: 'Tester', prompt: 'Try it' });
+    await projectActions().loadProject(ID);
+    const { role, created } = await projectActions().putRole(ID, 'new', { name: 'Tester', prompt: 'Try it' });
     expect(created).toBe(true);
     expect(store.detailById[ID]?.roles.at(-1)?.id).toBe(role.id);
-    const { changes } = await store.putRole(ID, role.id, { name: 'QA' });
+    const { changes } = await projectActions().putRole(ID, role.id, { name: 'QA' });
     expect(changes).toEqual([{ field: 'name', before: 'Tester', after: 'QA' }]);
-    await store.deleteRole(ID, role.id);
+    await projectActions().deleteRole(ID, role.id);
     expect(store.detailById[ID]?.roles).toHaveLength(4);
 
     expect(store.detailById[ID]?.files.find((file) => file.id === 'f3')?.missing).toBe(true);
-    await store.relocateFile(ID, 'f3', '/home/user/exports');
+    await projectActions().relocateFile(ID, 'f3', '/home/user/exports');
     expect(store.detailById[ID]?.files.find((file) => file.id === 'f3')).toMatchObject({ path: '/home/user/exports' });
     expect(store.detailById[ID]?.files.find((file) => file.id === 'f3')?.missing).toBeUndefined();
-    expect((await store.loadFolder(ID, 'f1')).map((entry) => entry.name).slice(0, 2)).toEqual(['figures', 'survey']);
-    expect(await store.searchFiles(ID, 'answers')).toHaveLength(2);
-    const head = await store.downloadFile(ID, 'f4', { head: 14 });
+    expect((await projectActions().loadFolder(ID, 'f1')).map((entry) => entry.name).slice(0, 2)).toEqual(['figures', 'survey']);
+    expect(await projectActions().searchFiles(ID, 'answers')).toHaveLength(2);
+    const head = await projectActions().downloadFile(ID, 'f4', { head: 14 });
     expect(await head.text()).toBe('# Architecture');
 
     const [path = ''] = store.detailById[ID]?.authorizedPaths ?? [];
-    await store.revokeFileAccess(ID, path);
+    await projectActions().revokeFileAccess(ID, path);
     expect(store.detailById[ID]?.authorizedPaths).not.toContain(path);
-    expect((await store.loadUsage(ID)).threads).toHaveLength(128);
+    expect((await projectActions().loadUsage(ID)).threads).toHaveLength(128);
     expect(store.usageById[ID]?.threadsDone).toBe(86);
   });
 
   it('threads', async () => {
     const { backend } = start();
-    await store.loadSessionThreads(SID);
+    await projectActions().loadSessionThreads(SID);
     const status = (id: string) => store.threadsFor(SID).find((thread) => thread.id === id)?.status;
-    await store.stopThread(SID, 'tests');
+    await projectActions().stopThread(SID, 'tests');
     expect(status('tests')).toBe('stopped');
-    await store.retryThread(SID, 'i22');
+    await projectActions().retryThread(SID, 'i22');
     expect(status('i22')).toBe('working');
-    await store.continueInterrupted(SID, ['i16']);
+    await projectActions().continueInterrupted(SID, ['i16']);
     expect([status('i16'), status('i18')]).toEqual(['working', 'interrupted']);
-    await store.continueInterrupted(SID);
+    await projectActions().continueInterrupted(SID);
     expect(status('i18')).toBe('working');
 
-    await store.setThreadBrowser(SID, 'queue', { browserId: 'b9', control: 'user' });
+    await projectActions().setThreadBrowser(SID, 'queue', { browserId: 'b9', control: 'user' });
     expect(backend.projects.get(ID)?.threads.find((thread) => thread.id === 'queue')?.browser?.control).toBe('user');
-    await store.setThreadBrowser(SID, 'queue', null);
+    await projectActions().setThreadBrowser(SID, 'queue', null);
     expect(store.threadsFor(SID).find((thread) => thread.id === 'queue')?.browser).toBeUndefined();
-    await expect(store.setThreadBrowser(SID, 'gone', null)).rejects.toMatchObject({ code: 40425 });
+    await expect(projectActions().setThreadBrowser(SID, 'gone', null)).rejects.toMatchObject({ code: 40425 });
 
     expect(store.pendingMessagesFor(SID)).toHaveLength(1);
-    await store.sendPendingNow(SID, 'pm-queue-1');
+    await projectActions().sendPendingNow(SID, 'pm-queue-1');
     expect(store.pendingMessagesFor(SID)).toEqual([]);
-    expect((await store.deleteThread(SID, 'w9')).worktree?.state).toBe('spare');
+    expect((await projectActions().deleteThread(SID, 'w9')).worktree?.state).toBe('spare');
     expect(status('w9')).toBeUndefined();
   });
 
   it('a replaced model is told to the caller and not kept on the thread', async () => {
     const modelFallback = { setting: 'default_thread_model', requested: 'old', used: 'new' } as const;
     start({ createSessionThread: async () => ({ ...projectThreadFixture({ id: 't-new' }), modelFallback }) }, { events: false });
-    store.setSessionThreads(SID, []);
-    const created = await store.createThread(SID, { title: 'T', brief: 'B' });
+    projectActions().setSessionThreads(SID, []);
+    const created = await projectActions().createThread(SID, { title: 'T', brief: 'B' });
     expect(created.modelFallback).toEqual(modelFallback);
     expect(store.threadsFor(SID)).toHaveLength(1);
     expect(store.threadsFor(SID)[0]).not.toHaveProperty('modelFallback');
@@ -356,7 +357,7 @@ describe('project actions', () => {
       .mockRejectedValueOnce(error(40901))
       .mockRejectedValueOnce(error(40401));
     start({ sendQueuedPromptNow });
-    await expect(store.sendQueuedNow(SID, 'main', 'q1')).resolves.toBeUndefined();
-    await expect(store.sendQueuedNow(SID, 'main', 'q1')).rejects.toMatchObject({ code: 40401 });
+    await expect(projectActions().sendQueuedNow(SID, 'main', 'q1')).resolves.toBeUndefined();
+    await expect(projectActions().sendQueuedNow(SID, 'main', 'q1')).rejects.toMatchObject({ code: 40401 });
   });
 });

@@ -1,15 +1,15 @@
 import { afterEach, expect, it } from 'vitest';
 import type { AppProjectThread, SessionTask } from '../../../src/renderer/core/api';
 import { projectRequestThread } from '../src/composables/projectRequests';
-import { projectsStore } from '../src/stores/projects';
 import { tasksStore } from '../src/stores/tasks';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
-afterEach(() => { projectsStore().resetProjects(); tasksStore().resetTasks(); });
+afterEach(() => { projectActions().resetProjects(); tasksStore().resetTasks(); });
 
 const helper = (agentId: string) => ({ taskId: `task-${agentId}`, kind: 'subagent', state: 'running', agentId }) as SessionTask;
 
 it('finds the thread behind a request, also through helpers of helpers', () => {
-  projectsStore().setSessionThreads('s1', [{ id: 't1' }] as AppProjectThread[]);
+  projectActions().setSessionThreads('s1', [{ id: 't1' }] as AppProjectThread[]);
   tasksStore().upsertTask('s1', 't1', helper('a'));
   tasksStore().upsertTask('s1', 'a', helper('b'));
   tasksStore().upsertTask('s1', 'main', helper('c'));

@@ -9,6 +9,7 @@ import { addToMemoryIndex, isMemoryIndexName, MEMORY_INDEX, readNoteText } from 
 import { reportFailure } from './reportFailure';
 import { useDiscardQuestion } from './useDiscardQuestion';
 import { useSharedText } from './useSharedText';
+import { projectActions } from '../../client/composables/projectActions';
 
 const props = defineProps<{ projectId: string; file?: string; taken?: readonly string[] }>();
 const emit = defineEmits<{ saved: [file: string]; open: [file: string]; close: [] }>();
@@ -29,7 +30,7 @@ const note = useSharedText({
   key: ({ projectId, file }) => `${projectId}:note:${file}`,
   current: () => stored.value,
   refresh: ({ projectId, file }) => readNoteText(projectId, file, props.taken ?? []),
-  save: ({ projectId, file }, text) => store.writeMemory(projectId, file, text),
+  save: ({ projectId, file }, text) => projectActions().writeMemory(projectId, file, text),
 });
 const { undecided, theirs } = note;
 const content = computed(() => (props.file === undefined ? newText.value : note.text.value));
@@ -93,13 +94,13 @@ async function create(): Promise<boolean> {
   const file = fileName.value;
   creating.value = true;
   try {
-    const latest = await store.loadProject(projectId, { background: true });
+    const latest = await projectActions().loadProject(projectId, { background: true });
     if (latest === null) throw new Error(store.loadErrorById[projectId] ?? '');
     if (latest.memory.some((entry) => entry.file.toLowerCase() === file.toLowerCase())) {
       nameTaken.value = file.toLowerCase();
       return false;
     }
-    await store.writeMemory(projectId, file, newText.value);
+    await projectActions().writeMemory(projectId, file, newText.value);
     return true;
   } catch (error) {
     reportFailure(t, error);
@@ -161,7 +162,7 @@ async function remove(): Promise<void> {
   });
   if (!ok) return;
   try {
-    await store.deleteMemory(props.projectId, file);
+    await projectActions().deleteMemory(props.projectId, file);
     note.discard();
     emit('close');
   } catch (error) {

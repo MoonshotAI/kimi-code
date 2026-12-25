@@ -6,6 +6,7 @@ import type { AppProjectWorktree, AppProjectWorktreeRemoval } from '../../core/a
 import { projectWorktreesStore } from '../../client/stores';
 import { lossBlock, lossKind, worktreeTitle } from './settings/worktreeView';
 import { useLossChecks } from './settings/useLossChecks';
+import { projectWorktreeActions } from '../../client/composables/projectWorktreeActions';
 
 const props = defineProps<{ projectId: string; worktree: AppProjectWorktree }>();
 const emit = defineEmits<{ close: []; done: [result: AppProjectWorktreeRemoval] }>();
@@ -44,7 +45,7 @@ async function remove(): Promise<void> {
     const { id } = props.worktree;
     if (!(await stillTrue([id]))) return;
     const allow = missing.value ? 'unmerged' : kind.value;
-    const [result] = await projectWorktreesStore().remove(props.projectId, {
+    const [result] = await projectWorktreeActions().remove(props.projectId, {
       worktreeIds: [id],
       allow,
       ...(allow === 'files' ? { saveCopies: true } : {}),

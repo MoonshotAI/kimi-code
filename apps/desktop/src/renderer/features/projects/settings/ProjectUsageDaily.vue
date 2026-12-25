@@ -7,6 +7,7 @@ import { projectsStore } from '../../../client/stores';
 import SettingsSection from './SettingsSection.vue';
 import { countText } from './format';
 import { chartDays, chartScale, labelStep, type Kind, KINDS, shortCount } from './dailyUsage';
+import { projectActions } from '../../../client/composables/projectActions';
 
 const props = defineProps<{ projectId: string }>();
 
@@ -125,7 +126,7 @@ const tooltipStyle = computed(() => {
 async function load(): Promise<void> {
   failed.value = false;
   try {
-    await store.loadDailyUsage(props.projectId);
+    await projectActions().loadDailyUsage(props.projectId);
   } catch {
     failed.value = report.value === undefined;
   }

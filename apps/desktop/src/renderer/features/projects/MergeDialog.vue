@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Button, Checkbox, Dialog, Icon, IconButton, Link, Spinner } from '../../ui';
 import type { AppProjectMergePreview, AppProjectMergeResult } from '../../core/api';
 import { projectWorktreesStore } from '../../client/stores';
+import { projectWorktreeActions } from '../../client/composables/projectWorktreeActions';
 
 type Item = AppProjectMergePreview['items'][number];
 
@@ -84,7 +85,7 @@ function fail(error: unknown): void {
 async function load(): Promise<void> {
   loading.value = true;
   try {
-    preview.value = await store.loadMergePreview(props.projectId, props.threadIds);
+    preview.value = await projectWorktreeActions().loadMergePreview(props.projectId, props.threadIds);
   } catch (error) {
     fail(error);
   } finally {
@@ -97,7 +98,7 @@ async function merge(): Promise<void> {
   merging.value = true;
   problem.value = '';
   try {
-    const done = await store.merge(props.projectId, chosen.value.map((item) => item.threadId));
+    const done = await projectWorktreeActions().merge(props.projectId, chosen.value.map((item) => item.threadId));
     results.value = { ...results.value, ...Object.fromEntries(done.map((result) => [result.threadId, result])) };
     open.value = null;
   } catch (error) {
@@ -112,7 +113,7 @@ async function leave(item: Item): Promise<void> {
   leaving.value = item.threadId;
   problem.value = '';
   try {
-    await store.leaveOnBranch(props.projectId, [item.worktreeId]);
+    await projectWorktreeActions().leaveOnBranch(props.projectId, [item.worktreeId]);
     await load();
     if (items.value.length === 0) emit('close');
   } catch (error) {

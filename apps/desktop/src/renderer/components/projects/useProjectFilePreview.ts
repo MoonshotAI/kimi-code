@@ -3,11 +3,11 @@ import { onScopeDispose } from 'vue';
 const OUTPUT_FILE_ID_PREFIX = 'output:';
 import type { AppProjectDetail, AppProjectFile, AppProjectOutput, AppProjectPin } from '../../core/api';
 import type { FilePreviewRequest } from '../../core/client';
-import { projectsStore } from '../../client/stores';
 import { isWindowsPath } from '../../core/lib';
 import { PIN_FILE_ID_PREFIX } from '../../features/projects/fileItems';
 import type { OpenMediaRequest } from '../../types';
 import type { ProjectShell } from './useProjectShell';
+import { projectActions } from '../../client/composables/projectActions';
 
 export function projectEntryPath(root: string, relative?: string): string {
   if (relative === undefined || relative === '') return root;
@@ -26,7 +26,7 @@ export function useProjectFilePreview(options: {
   onScopeDispose(() => { for (const url of urls) URL.revokeObjectURL(url); });
 
   async function previewMedia(projectId: string, output: AppProjectOutput, kind: 'image' | 'video'): Promise<void> {
-    const url = URL.createObjectURL(await projectsStore().downloadFile(projectId, output.id));
+    const url = URL.createObjectURL(await projectActions().downloadFile(projectId, output.id));
     urls.push(url);
     options.openMedia({ media: { kind, url, name: output.name } });
   }

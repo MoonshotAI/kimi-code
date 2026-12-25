@@ -24,6 +24,7 @@ vi.mock('../../src/renderer/client/client', async (importOriginal) => {
 
 import ProjectDock from '../../src/renderer/components/projects/ProjectDock.vue';
 import { ProjectShellKey, useProjectShell, type ProjectShell } from '../../src/renderer/components/projects/useProjectShell';
+import { projectActions } from '../../src/renderer/client/composables/projectActions';
 
 const fixture = atlasProjectFixture();
 const { sessionId } = fixture;
@@ -46,7 +47,7 @@ afterEach(() => {
   approvalsStore().approvalsBySession = {};
   sessionsStore().sessions = [];
   sessionsStore().activeSessionId = undefined;
-  projectsStore().resetProjects();
+  projectActions().resetProjects();
   resetProjectPanes();
   resetClientApi();
   vi.restoreAllMocks();
@@ -63,7 +64,7 @@ async function settle(): Promise<void> {
 const session = (id: string, projectId?: string): AppSession => ({ id, title: id, projectId, cwd: '/tmp/atlas', updatedAt: '2026-12-24T00:00:00.000Z' }) as AppSession;
 
 function dock(request: Partial<AppApprovalRequest>, beside?: string) {
-  projectsStore().setSessionThreads(sessionId, fixture.threads);
+  projectActions().setSessionThreads(sessionId, fixture.threads);
   approvalsStore().approvalsBySession = {
     [sessionId]: [{
       approvalId: 'approval-1', sessionId, toolCallId: 'call-1', toolName: 'Bash', action: 'Run a command',

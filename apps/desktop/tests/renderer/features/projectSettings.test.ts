@@ -5,8 +5,6 @@ import { initClientApi, resetClientApi } from '../../../src/renderer/client/clie
 import {
   modelsStore,
   notificationsStore,
-  projectWorktreesStore,
-  projectsStore,
 } from '../../../src/renderer/client/stores';
 import { handleProjectPushEvent } from '../../../src/renderer/client/composables';
 import { createFakeKimiWebApi, createFakeProjects, type FakeProjects } from '../../../src/renderer/client/testing';
@@ -14,6 +12,8 @@ import DeleteProjectDialog from '../src/projects/DeleteProjectDialog.vue';
 import ProjectSettings from '../src/projects/ProjectSettings.vue';
 import { clearProjectDrafts } from '../src/projects/settings/drafts';
 import { cleanup, containing, msg, press, render, screen, settle, textOf, type Rendered } from './helpers/dom';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
+import { projectWorktreeActions } from '../../../src/renderer/client/composables/projectWorktreeActions';
 
 vi.mock('../../../src/renderer/markdown', () => ({ Markdown: { template: '<div />' } }));
 
@@ -81,8 +81,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   resetClientApi();
-  projectsStore().resetProjects();
-  projectWorktreesStore().reset();
+  projectActions().resetProjects();
+  projectWorktreeActions().reset();
   modelsStore().models = [];
 });
 

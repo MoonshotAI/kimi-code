@@ -15,6 +15,7 @@ import { canShowOnDisk, showOnDisk } from './showOnDisk';
 import { useDropZone } from './useDropZone';
 import type { AddKind } from './useFileAdding';
 import { showOnDiskKey, useFileMenus } from './useFileMenus';
+import { projectActions } from '../../client/composables/projectActions';
 
 export interface FolderPlace {
   readonly fileId: string;
@@ -102,7 +103,7 @@ async function loadFolder(): Promise<void> {
   entries.value = [];
   try {
     const path = place.path === '' ? undefined : place.path;
-    const found = await projectsStore().loadFolder(props.projectId, place.fileId, path);
+    const found = await projectActions().loadFolder(props.projectId, place.fileId, path);
     if (signal.aborted) return;
     entries.value = foldersFirst(found.map((entry) => itemOfEntry(place.fileId, rootFile.value, entry)));
     folderState.value = 'ready';
@@ -142,7 +143,7 @@ async function searchMade(text: string, signal: AbortSignal): Promise<AppProject
     for (const folder of level) {
       if (signal.aborted || visited >= MADE_SEARCH_FOLDERS) return hits;
       visited += 1;
-      const entries = await projectsStore().loadFolder(props.projectId, folder.fileId, folder.path).catch(() => []);
+      const entries = await projectActions().loadFolder(props.projectId, folder.fileId, folder.path).catch(() => []);
       for (const entry of entries) {
         if (nameMatches(entry.name, text)) {
           hits.push({ fileId: folder.fileId, path: entry.path, name: entry.name, isDirectory: entry.isDirectory, size: entry.size, updatedAt: entry.updatedAt });
@@ -159,7 +160,7 @@ async function searchMade(text: string, signal: AbortSignal): Promise<AppProject
 async function searchInside(text: string): Promise<void> {
   const { signal } = (searchRequest = new AbortController());
   try {
-    const hits = madeScope.value ? await searchMade(text, signal) : await projectsStore().searchFiles(props.projectId, text);
+    const hits = madeScope.value ? await searchMade(text, signal) : await projectActions().searchFiles(props.projectId, text);
     if (signal.aborted) return;
     inside.value = hits
       .filter((hit) => hit.path !== undefined && hit.path !== '')

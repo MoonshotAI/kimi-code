@@ -64,10 +64,11 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
 import type { AppProjectThread, KimiWebApi } from '../../../src/renderer/core/api';
 import type { ChatTurn } from '../../../src/renderer/core/client/types';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
-import { agentStatesStore, approvalsStore, projectsStore, sessionsStore, warningsStore } from '../../../src/renderer/client/stores';
+import { agentStatesStore, approvalsStore, sessionsStore, warningsStore } from '../../../src/renderer/client/stores';
 import { discardStashedEditorState, liveComposerEditorFor } from '../../../src/renderer/editor/runtime';
 import ChatPane from '../src/chat/ChatPane.vue';
 import ThreadView from '../src/projects/ThreadView.vue';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 const fixture = atlasProjectFixture();
 const { sessionId } = fixture;
@@ -96,7 +97,7 @@ beforeEach(() => {
   api = createFakeKimiWebApi({}, { projects: true });
   initClientApi(api);
   sessionsStore().activeSessionId = sessionId;
-  projectsStore().setSessionThreads(sessionId, fixture.threads);
+  projectActions().setSessionThreads(sessionId, fixture.threads);
   host = document.createElement('div');
   document.body.append(host);
 });
@@ -109,7 +110,7 @@ afterEach(async () => {
   approvalsStore().questionsBySession = {};
   agentStatesStore().resetAgentStates();
   toggles.locale = 'en';
-  projectsStore().resetProjects();
+  projectActions().resetProjects();
   sessionsStore().activeSessionId = undefined;
   resetClientApi();
   vi.restoreAllMocks();

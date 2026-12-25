@@ -1,8 +1,8 @@
 import { onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue';
 import { getClientApi } from '../../client/client';
-import { projectsStore } from '../../client/stores';
 import { createImageObjectUrl, releaseImageObjectUrl } from '../../core/lib';
 import { extensionOf, isImage, itemOfEntry, type FileItem } from './fileItems';
+import { projectActions } from '../../client/composables/projectActions';
 
 const HEAD_BYTES = 2048;
 const MAX_ACTIVE = 4;
@@ -27,7 +27,7 @@ async function inTurn(signal: AbortSignal, task: () => Promise<void>): Promise<v
 }
 
 function readContent(projectId: string, item: FileItem, signal: AbortSignal, head?: number): Promise<Blob> {
-  return projectsStore().downloadFile(projectId, item.fileId, {
+  return projectActions().downloadFile(projectId, item.fileId, {
     signal,
     ...(item.path === undefined ? {} : { path: item.path }),
     ...(head === undefined ? {} : { head }),

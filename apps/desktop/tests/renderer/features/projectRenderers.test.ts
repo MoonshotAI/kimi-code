@@ -39,6 +39,7 @@ import { EditProjectRoleKey } from '../src/chat/projectChatContext';
 import { previewText, projectMessageReportOf } from '../src/chat/projectMessageView';
 import { assistantRenderBlocks, splitAssistantFold } from '../src/chatTurnRendering';
 import { assistant, chatTurns, forward, incoming, manyReports, reported, send, TEXT, threadTurns, tool, TWELVE, user } from './fixtures/projectTurns';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 const mounted: (() => void)[] = [];
 const links: [string, string | undefined][] = [];
@@ -79,12 +80,12 @@ beforeEach(() => {
   edited.length = 0;
   sessionsStore().activeSessionId = 's1';
   sessionsStore().sessions = [{ id: 's1', projectId: 'atlas', cwd: '/work' }, { id: 'plain', cwd: '/work' }] as never;
-  projectsStore().setSessionThreads('s1', atlasProjectFixture().threads);
+  projectActions().setSessionThreads('s1', atlasProjectFixture().threads);
 });
 
 afterEach(() => {
   while (mounted.length > 0) mounted.pop()!();
-  projectsStore().resetProjects();
+  projectActions().resetProjects();
   sessionsStore().activeSessionId = null;
   sessionsStore().sessions = [];
   resetClientApi();
@@ -146,7 +147,7 @@ describe('messages in the project chat', () => {
   });
 
   it('sends a queued message now', () => {
-    const sendNow = vi.spyOn(projectsStore(), 'sendPendingNow').mockResolvedValue(undefined);
+    const sendNow = vi.spyOn(projectActions(), 'sendPendingNow').mockResolvedValue(undefined);
     projectsStore().setSessionPendingMessages('s1', [{
       id: 'm4', from: 'main', fromLabel: 'Coordinator', to: 'tests', targetLabel: 'tests', summary: '', content: TEXT.gift, delivery: 'turn', createdAt: '2026-12-24T10:12:00.000Z',
     }]);
@@ -425,8 +426,8 @@ describe('the same messages in the thread', () => {
   });
 
   it('gives every queued message its own Send now, and removes it from the thread', () => {
-    const sendNow = vi.spyOn(projectsStore(), 'sendQueuedNow').mockResolvedValue(undefined);
-    const remove = vi.spyOn(projectsStore(), 'removeQueuedThreadPrompt').mockResolvedValue(undefined);
+    const sendNow = vi.spyOn(projectActions(), 'sendQueuedNow').mockResolvedValue(undefined);
+    const remove = vi.spyOn(projectActions(), 'removeQueuedThreadPrompt').mockResolvedValue(undefined);
     const { host } = thread(threadTurns(), { queued: [{ id: 'q1', text: 'One' }, { id: 'q2', text: 'Two' }] });
     const buttons = [...host.querySelectorAll<HTMLElement>('.q-stack .u-forward-now')];
     expect(buttons).toHaveLength(2);

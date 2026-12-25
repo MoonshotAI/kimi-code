@@ -29,7 +29,7 @@
     "apps/desktop/src/renderer/screenshot/ScreenshotOverlay.vue": 1
   },
   "view-direct-ipc": {
-    "apps/desktop/src/renderer/App.vue": 23,
+    "apps/desktop/src/renderer/App.vue": 19,
     "apps/desktop/src/renderer/components/DesktopAppToasts.vue": 1,
     "apps/desktop/src/renderer/components/ServerAuthDialog.vue": 1,
     "apps/desktop/src/renderer/components/chat/ConversationPane.vue": 1,

@@ -1,7 +1,7 @@
 import { computed, nextTick, ref, watch, type InjectionKey, type Ref } from 'vue';
 import type { Translator } from '../../core/contracts';
 import type { AppProjectDetail, AppProjectModelFallback, AppSession } from '../../core/api';
-import { openProjectThread as revealThread, useProject, useProjectPane, type usePanelTabs } from '../../client/composables';
+import { openProjectThread as revealThread, projectActions, useProject, useProjectPane, type usePanelTabs } from '../../client/composables';
 import { projectsStore, sessionsStore } from '../../client/stores';
 
 export const PROJECT_PANEL_BESIDE_MIN = 800;
@@ -168,7 +168,7 @@ export function useProjectShell(options: ProjectShellOptions) {
   function createChat(id: string): Promise<AppSession> {
     const running = creating.get(id);
     if (running !== undefined) return running;
-    const task = store.createProjectSession(id, { setAsPrimary: true, locale: options.locale.value })
+    const task = projectActions().createProjectSession(id, { setAsPrimary: true, locale: options.locale.value })
       .then((result) => {
         sessionsStore().upsertSessionSorted(result.session);
         if (result.modelFallback !== undefined) options.notifyWarning(modelFallbackText(result.modelFallback));
@@ -188,7 +188,7 @@ export function useProjectShell(options: ProjectShellOptions) {
     if (chatId === undefined && projectId.value === id && sessionId.value !== undefined) return sessionId.value;
     if (chatId === undefined) return (await createChat(id)).id;
     if (sessionsStore().sessions.some((session) => session.id === chatId)) return chatId;
-    const fetched = await store.fetchProjectSession(chatId);
+    const fetched = await projectActions().fetchProjectSession(chatId);
     if (fetched === null) return (await createChat(id)).id;
     sessionsStore().upsertSessionSorted(fetched);
     return chatId;
@@ -244,24 +244,24 @@ export function useProjectShell(options: ProjectShellOptions) {
   }
 
   function renameProject(id: string, next: string): Promise<void> {
-    return run(t('sidebar.projectRenameFailed'), () => store.renameProject(id, next));
+    return run(t('sidebar.projectRenameFailed'), () => projectActions().renameProject(id, next));
   }
 
   function archiveProject(id: string): Promise<void> {
     return run(t('sidebar.projectArchiveFailed'), async () => {
-      await store.archiveProject(id, true);
+      await projectActions().archiveProject(id, true);
       onArchived(id);
     });
   }
 
   function restoreProject(id: string): Promise<void> {
-    return run(t('sidebar.projectRestoreFailed'), () => store.archiveProject(id, false));
+    return run(t('sidebar.projectRestoreFailed'), () => projectActions().archiveProject(id, false));
   }
 
   function locateProject(id: string): Promise<void> {
     return run(t('sidebar.projectLocateFailed'), async () => {
       const workspacePath = await options.pickFolder();
-      if (workspacePath) await store.updateProject(id, { workspacePath });
+      if (workspacePath) await projectActions().updateProject(id, { workspacePath });
     });
   }
 

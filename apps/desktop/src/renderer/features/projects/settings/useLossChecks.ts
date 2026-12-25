@@ -1,7 +1,7 @@
 import { ref, toValue, type MaybeRefOrGetter } from 'vue';
 import type { AppWorktreeLossCheck } from '../../../core/api';
-import { projectWorktreesStore } from '../../../client/stores';
 import { sameLoss } from './worktreeView';
+import { projectWorktreeActions } from '../../../client/composables/projectWorktreeActions';
 
 const BATCH = 256;
 
@@ -14,7 +14,7 @@ export function useLossChecks(projectId: MaybeRefOrGetter<string>) {
   async function inspect(ids: readonly string[]): Promise<Record<string, AppWorktreeLossCheck>> {
     const found: Record<string, AppWorktreeLossCheck> = {};
     for (let start = 0; start < ids.length; start += BATCH) {
-      const batch = await projectWorktreesStore().inspect(toValue(projectId), ids.slice(start, start + BATCH));
+      const batch = await projectWorktreeActions().inspect(toValue(projectId), ids.slice(start, start + BATCH));
       for (const check of batch) found[check.worktreeId] = check;
     }
     return found;

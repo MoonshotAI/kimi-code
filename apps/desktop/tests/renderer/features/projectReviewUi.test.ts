@@ -19,6 +19,7 @@ import InstructionsSection from '../src/projects/InstructionsSection.vue';
 import ProjectDetailsPane from '../src/projects/ProjectDetailsPane.vue';
 import ProjectSettings from '../src/projects/ProjectSettings.vue';
 import { clearProjectDrafts } from '../src/projects/settings/drafts';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 const cleanups: (() => void)[] = [];
 let api: KimiWebApi;
@@ -70,7 +71,7 @@ beforeEach(() => {
 afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()!();
   clearProjectDrafts(PROJECT_FIXTURE_ID);
-  projectsStore().resetProjects();
+  projectActions().resetProjects();
   resetProjectPanes();
   resetClientApi();
   vi.restoreAllMocks();
@@ -160,7 +161,7 @@ describe('review: roles', () => {
     const role: AppProjectRole = projectsStore().detailById[PROJECT_FIXTURE_ID]!.roles[0]!;
     exposed.value!['editRole']!(role.id as never);
     await settle();
-    await projectsStore().putRole(PROJECT_FIXTURE_ID, role.id, { name: role.name, prompt: 'newer prompt from the coordinator' });
+    await projectActions().putRole(PROJECT_FIXTURE_ID, role.id, { name: role.name, prompt: 'newer prompt from the coordinator' });
     await settle();
     type(document.querySelector<HTMLInputElement>('.role-name-input input, input.role-name-input')!, 'Renamed');
     await settle();

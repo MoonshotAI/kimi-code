@@ -55,6 +55,7 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
   const { computed, toRef } = await import('vue');
   return {
     ...(await importOriginal<Record<string, unknown>>()),
+    projectActions: () => fakes.projects,
     useWorkspaceViews: () => ({ activeWorkspaceId: toRef(() => fakes.workspaceViews.activeWorkspaceId) }),
     useSessionViews: () => ({
       workspaceGroups: computed(() => fakes.views.workspaceGroups),
