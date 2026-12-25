@@ -59,6 +59,7 @@ interface Driver {
     handleEvent(event: Record<string, unknown>, sendQueued: () => void): void;
     clearStepRetryAttemptTimer(): void;
   };
+  session: { cancel(): Promise<void> } | undefined;
   beginSessionRequest(): void;
 }
 
@@ -285,25 +286,25 @@ async function show(
   return { driver, vt, git };
 }
 
-function emitRetry({ driver }: Screen, nextAttempt: number, errorMessage: string): void {
-  driver.sessionEventHandler.handleEvent(
-    {
-      agentId: 'main',
-      sessionId: 'ses-1',
-      turnId: 1,
-      type: 'turn.step.retrying',
-      step: 1,
-      failedAttempt: nextAttempt - 1,
-      nextAttempt,
-      maxAttempts: 6,
-      delayMs: 30_000,
-      errorName: 'RateLimitError',
-      errorMessage,
-      statusCode: 429,
-    },
-    () => {},
-  );
+function emitTurnEvents({ driver }: Screen, ...events: Record<string, unknown>[]): void {
+  for (const event of events) {
+    driver.sessionEventHandler.handleEvent({ agentId: 'main', sessionId: 'ses-1', turnId: 1, ...event }, () => {});
+  }
   driver.state.ui.requestRender();
+}
+
+function emitRetry(screen: Screen, nextAttempt: number, errorMessage: string): void {
+  emitTurnEvents(screen, {
+    type: 'turn.step.retrying',
+    step: 1,
+    failedAttempt: nextAttempt - 1,
+    nextAttempt,
+    maxAttempts: 6,
+    delayMs: 30_000,
+    errorName: 'RateLimitError',
+    errorMessage,
+    statusCode: 429,
+  });
 }
 
 async function retry(screen: Screen, errorMessage = ERROR_MESSAGE): Promise<void> {
@@ -736,6 +737,52 @@ describe('pointer looks of what a click copies on the DOM host', () => {
         await click(vt, [start - 1, y]);
       }
       expect(copied()).toEqual([copiedText]);
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it.each([
+    ['hovered', 'the retry succeeded and the turn ended'],
+    ['pressed', 'Esc cancelled the turn'],
+  ] as const)('shows the next retry error unlit while the pointer is elsewhere, after the last one was %s when %s, and lights it once the pointer is on it', async (look, _how) => {
+    const screen = await show(true);
+    try {
+      const looks = await reportDarkBackground(screen);
+      const { driver, vt } = screen;
+      await retry(screen);
+      const cell = cellOf(vt, '429 · Rate limit reached', 8);
+      await pointAt(vt, cell);
+      if (look === 'pressed') await press(vt, cell);
+      expect(backgroundAt(vt, cell)).toBe(looks[look]);
+      const cancel = vi.fn(async () => {});
+      if (look === 'hovered') {
+        emitTurnEvents(
+          screen,
+          { type: 'assistant.delta', delta: 'Fine.' },
+          { type: 'turn.step.completed', step: 1, finishReason: 'stop' },
+          { type: 'turn.ended', reason: 'completed', continuation: 'none' },
+        );
+      } else {
+        driver.session = { cancel };
+        vt.sendInput('\u001B');
+        await vt.waitForRender();
+        driver.session = undefined;
+        emitTurnEvents(screen, { type: 'turn.ended', reason: 'cancelled', continuation: 'none' });
+      }
+      expect(cancel).toHaveBeenCalledTimes(look === 'pressed' ? 1 : 0);
+      await until(vt, (rows) => !rows.some((row) => row.includes('429 · ')));
+      if (look === 'pressed') await press(vt, cell, 'm');
+      await pointAt(vt, cellOf(vt, 'transcript line one', 4, 'top'));
+
+      await retry(screen, NEXT_ERROR_MESSAGE);
+      const rows = errorRows(vt);
+      const shown = (): string[][] => rows.map(({ y }) => backgroundsOf(vt, [0, y], WIDTH));
+      const lit = (shade: string): string[][] => rows.map(({ start, end }) => rowLitBetween(WIDTH, start, end, shade));
+      expect(shown()).toEqual(lit(UNLIT));
+      await pointAt(vt, cellOf(vt, '429 · Rate limit reached again', 8));
+      expect(shown()).toEqual(lit(looks.hovered));
+      expect(copied()).toEqual([]);
     } finally {
       stop(screen);
     }

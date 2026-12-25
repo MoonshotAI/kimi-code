@@ -130,7 +130,6 @@ import { UserMessageComponent } from './components/messages/user-message';
 import {
   ActivityPaneComponent,
   type ActivityPaneMode,
-  type ActivityPaneOptions,
   LastTurnSummary,
 } from './components/panes/activity-pane';
 import {
@@ -4860,11 +4859,13 @@ export class KimiTUI {
 
     this.lastActivityMode = activityModeKey;
     this.state.activityContainer.clear();
+    this.state.activityContainer.addChild(this.activityPane);
     const { timeline } = this.streamingUI;
     const working: SpinnerLabel = (now) => workingLabel(timeline.turn(), instant(now));
 
     switch (effectiveMode) {
       case 'hidden':
+        this.activityPane.update({ mode: 'hidden' });
         this.stopActivitySpinner();
         this.syncAgentSwarmActivitySpinner(undefined);
         this.state.ui.requestRender();
@@ -4874,7 +4875,7 @@ export class KimiTUI {
           currentTheme.fg('primary', s),
         );
         this.syncAgentSwarmActivitySpinner(undefined);
-        this.showActivityPane({
+        this.activityPane.update({
           mode: 'compacting',
           spinner,
           tip: this.currentLoadingTip?.tip,
@@ -4885,8 +4886,11 @@ export class KimiTUI {
         const stepRetry = this.state.appState.stepRetry;
         const spinner = this.ensureActivitySpinner('moon', waitingSpinnerLabel(stepRetry));
         this.syncAgentSwarmActivitySpinner(placeSpinnerInAgentSwarm ? spinner : undefined);
-        if (placeSpinnerInAgentSwarm) break;
-        this.showActivityPane({
+        if (placeSpinnerInAgentSwarm) {
+          this.activityPane.update({ mode: 'hidden' });
+          break;
+        }
+        this.activityPane.update({
           mode: 'waiting',
           spinner,
           tip: stepRetry === null ? this.currentLoadingTip?.tip : undefined,
@@ -4907,7 +4911,7 @@ export class KimiTUI {
           currentTheme.fg('primary', s),
         );
         this.syncAgentSwarmActivitySpinner(undefined);
-        this.showActivityPane({
+        this.activityPane.update({
           mode: 'thinking',
           spinner,
           tip: this.currentLoadingTip?.tip,
@@ -4919,7 +4923,7 @@ export class KimiTUI {
           currentTheme.fg('primary', s),
         );
         this.syncAgentSwarmActivitySpinner(undefined);
-        this.showActivityPane({
+        this.activityPane.update({
           mode: 'composing',
           spinner,
           tip: this.currentLoadingTip?.tip,
@@ -4929,8 +4933,11 @@ export class KimiTUI {
       case 'tool': {
         const spinner = this.ensureActivitySpinner('moon');
         this.syncAgentSwarmActivitySpinner(placeSpinnerInAgentSwarm ? spinner : undefined);
-        if (placeSpinnerInAgentSwarm) break;
-        this.showActivityPane({
+        if (placeSpinnerInAgentSwarm) {
+          this.activityPane.update({ mode: 'hidden' });
+          break;
+        }
+        this.activityPane.update({
           mode: 'tool',
           spinner,
           tip: this.currentLoadingTip?.tip,
@@ -4939,6 +4946,7 @@ export class KimiTUI {
       }
       case 'idle':
       case 'session': {
+        this.activityPane.update({ mode: 'hidden' });
         this.stopActivitySpinner();
         this.syncAgentSwarmActivitySpinner(undefined);
         this.lastTurnRows ??= [new Spacer(1), new LastTurnSummary(timeline)];
@@ -4953,11 +4961,6 @@ export class KimiTUI {
     }
     this.syncActivityBackgroundHintTimer(hintAt);
     this.state.ui.requestRender();
-  }
-
-  private showActivityPane(options: ActivityPaneOptions): void {
-    this.activityPane.update(options);
-    this.state.activityContainer.addChild(this.activityPane);
   }
 
   private resolveActivityPaneMode(): EffectiveActivityPaneMode {
