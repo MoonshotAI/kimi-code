@@ -171,10 +171,10 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     storeSummary(summary);
     const detail = detailById.value[summary.id];
     if (detail === undefined) return;
-    const { instructions, memory, outputs, roles, paths } = detail;
+    const { instructions, memory, outputs, pins, roles, paths } = detail;
     detailById.value = {
       ...detailById.value,
-      [summary.id]: { ...summary, instructions, memory, outputs, roles, paths },
+      [summary.id]: { ...summary, instructions, memory, outputs, pins, roles, paths },
     };
   }
 

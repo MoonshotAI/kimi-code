@@ -29,10 +29,8 @@ export interface FileItem {
   readonly top?: boolean;
   readonly made?: boolean;
   readonly maker?: FileMaker;
-  /** What the thread that pinned it says it is. */
   readonly note?: string;
   readonly pinId?: string;
-  /** A subfolder of outputs/, shown as one item. */
   readonly outputsFolder?: boolean;
 }
 
@@ -203,7 +201,6 @@ export function itemOfPin(pin: AppProjectPin, maker?: FileMaker): FileItem {
   };
 }
 
-/** The pins of the threads, newest first, without those kept with the Associated Files. */
 export function filesPinned(
   pins: readonly AppProjectPin[],
   files: readonly AppProjectFile[],
@@ -214,7 +211,6 @@ export function filesPinned(
   return newestFirst(pins.filter((pin) => !kept.has(pin.path)).map((pin) => itemOfPin(pin, makerOf(pin.threadId, titles))));
 }
 
-/** What else is in outputs/: its files, and each subfolder as one item, newest first. Pinned ones are left out. */
 export function otherOutputs(
   outputs: readonly AppProjectOutput[],
   pins: readonly AppProjectPin[],
@@ -225,11 +221,11 @@ export function otherOutputs(
   const pinned = new Set([...pins.map((pin) => pin.path), ...files.map((file) => file.path)]);
   const titles = new Map(threads.map((thread) => [thread.id, thread.title]));
   const folders = new Map<string, { count: number; size: number; at: string; threads: Set<string | undefined> }>();
-  const files: FileItem[] = [];
+  const loose: FileItem[] = [];
   for (const output of outputs) {
     const parts = pathParts(output.path.replace(/^outputs[\\/]/, ''));
     if (parts.length <= 1) {
-      files.push(itemOfOutput(output, outputsDir, makerOf(output.threadId, titles)));
+      loose.push(itemOfOutput(output, outputsDir, makerOf(output.threadId, titles)));
       continue;
     }
     const folder = folders.get(parts[0]!) ?? { count: 0, size: 0, at: output.updatedAt, threads: new Set() };
@@ -256,7 +252,7 @@ export function otherOutputs(
       ...(maker === undefined ? {} : { maker }),
     };
   });
-  return newestFirst([...subfolders, ...files].filter((item) => item.target === undefined || !pinned.has(item.target)));
+  return newestFirst([...subfolders, ...loose].filter((item) => item.target === undefined || !pinned.has(item.target)));
 }
 
 export function nameMatches(name: string, query: string): boolean {

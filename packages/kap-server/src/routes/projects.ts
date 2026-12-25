@@ -778,7 +778,6 @@ function registerFileRoutes(app: ProjectsRouteHost, core: Scope): void {
         const project = await requireProject(store(), req.params.project_id);
         const path = folderSubPath(req.query.path);
         const fileId = req.params.file_id;
-        // Pinned folders and subfolders of outputs/ open like folders of the project.
         const made = await listMadeFolder(store(), project.id, fileId, path);
         const entries = made ?? (await store().listFileEntries(project.id, requireProjectFolder(project, fileId).id, path));
         return {

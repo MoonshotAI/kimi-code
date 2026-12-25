@@ -619,7 +619,6 @@ function atlasOutputs(): AppProjectOutput[] {
 
 const PIN_NOTES = ['The plan to move PDF import to a queue', 'Checkout before and after the redesign', 'What changes with Node 24'];
 
-/** Three threads pinned one result each. */
 function atlasPins(
   outputs: readonly AppProjectOutput[],
   outputsDir: string,

@@ -119,7 +119,6 @@ describe('Associated Files in Details', () => {
     expect(names(host)).toHaveLength(detail.files.length);
     button(host, `Made by threads${detail.pins.length}`).click();
     await nextTick();
-    // The pins first, then the other files in outputs/.
     const shown = names(host).map((title) => title.split('\n')[0]);
     expect(shown.slice(0, detail.pins.length)).toEqual(detail.pins.map((pin) => pin.name));
     expect(shown.toSorted()).toEqual(detail.outputs.map((output) => output.name).toSorted());
