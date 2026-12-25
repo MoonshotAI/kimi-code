@@ -5,6 +5,7 @@ import { Button, Icon } from '../../ui';
 import { projectWorktreesStore } from '../../client/stores';
 import MergeDialog from './MergeDialog.vue';
 import NoticeCard from './settings/NoticeCard.vue';
+import { projectWorktreeActions } from '../../client/composables/projectWorktreeActions';
 
 const props = defineProps<{ projectId: string }>();
 const emit = defineEmits<{ openThread: [threadId: string]; viewChanges: [threadId: string]; done: [] }>();
@@ -29,11 +30,11 @@ const files = computed(() => {
   return all.length > SHOWN_FILES ? t('projectWorktrees.merge.andMore', { files: shown, n: all.length - SHOWN_FILES }) : shown;
 });
 
-onMounted(() => void store.load(props.projectId).catch(() => undefined));
+onMounted(() => void projectWorktreeActions().load(props.projectId).catch(() => undefined));
 watch(
   ready,
   (count) => {
-    if (count > 0) void store.loadMergePreview(props.projectId).catch(() => undefined);
+    if (count > 0) void projectWorktreeActions().loadMergePreview(props.projectId).catch(() => undefined);
   },
   { immediate: true },
 );

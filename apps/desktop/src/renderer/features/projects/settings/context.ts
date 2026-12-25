@@ -1,6 +1,7 @@
 import { computed, inject, ref, type ComputedRef, type InjectionKey, type Ref } from 'vue';
 import type { AppProjectDetail, UpdateProjectInput } from '../../../core/api';
 import { projectsStore } from '../../../client/stores';
+import { projectActions } from '../../../client/composables/projectActions';
 
 export interface ProjectSettingsContext {
   projectId: string;
@@ -45,7 +46,7 @@ export function useProjectPatch(projectId: string) {
     };
     const saved = chain.then(async () => {
       try {
-        await store.updateProject(projectId, input);
+        await projectActions().updateProject(projectId, input);
         error.value = null;
         return true;
       } catch (failure) {

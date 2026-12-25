@@ -8,6 +8,7 @@ import { logWarn, nativePath, workspaceRootKey } from '../../../core/lib';
 import { Button, Icon, SegmentedControl, Select } from '../../../ui';
 import ArchivedProjects from '../../../components/settings/ArchivedProjects.vue';
 import ProjectEmpty from '../../projects/empty/ProjectEmpty.vue';
+import { projectActions } from '../../../client/composables/projectActions';
 
 const props = defineProps<{
   active: boolean;
@@ -42,7 +43,7 @@ watch(
   () => props.active,
   (active) => {
     if (!active) return;
-    void projectsStore().loadProjects({ background: true }).catch(() => undefined);
+    void projectActions().loadProjects({ background: true }).catch(() => undefined);
     if (!archivedLoaded.value) void loadAllArchived();
   },
   { immediate: true },

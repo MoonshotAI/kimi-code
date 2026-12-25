@@ -14,6 +14,7 @@ import SettingsSection from './SettingsSection.vue';
 import { useProjectSettings } from './context';
 import { clearDraft, draftOf, setDraft, useDraftText } from './drafts';
 import { dayText } from './format';
+import { projectActions } from '../../../client/composables/projectActions';
 
 const MAX_LINES = 200;
 const MAX_KB = 25;
@@ -71,7 +72,7 @@ const note = useDraftText({
   current: () => (open.value === null ? '' : contents.value[open.value]?.text ?? ''),
   refresh: read,
   save: async (file, text) => {
-    const entry = await store.writeMemory(projectId, file, text);
+    const entry = await projectActions().writeMemory(projectId, file, text);
     contents.value = { ...contents.value, [file]: { text, updatedAt: entry.updatedAt } };
   },
 });
@@ -166,7 +167,7 @@ async function create(): Promise<void> {
       if (outcome === 'unsaved') await read(name);
       else contents.value = { ...contents.value, [name]: { text, updatedAt: '' } };
     } else {
-      await store.writeMemory(projectId, name, text);
+      await projectActions().writeMemory(projectId, name, text);
       contents.value = { ...contents.value, [name]: { text, updatedAt: '' } };
     }
     if (newText.value === text) {
@@ -189,7 +190,7 @@ async function remove(): Promise<void> {
   if (file === null) return;
   removing.value = true;
   try {
-    await store.deleteMemory(projectId, file);
+    await projectActions().deleteMemory(projectId, file);
     clearDraft(noteKey(file));
     deleting.value = false;
     if (open.value === file) leave();
@@ -235,7 +236,7 @@ watch(changed, (files) => {
   if (!coordinatorRunning.value) asking.value = false;
 });
 
-onMounted(() => void store.loadProject(projectId, { background: true }));
+onMounted(() => void projectActions().loadProject(projectId, { background: true }));
 
 function onEnter(event: KeyboardEvent): void {
   if (isImeKeyEvent(event)) return;

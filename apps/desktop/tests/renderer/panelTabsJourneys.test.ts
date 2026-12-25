@@ -220,6 +220,8 @@ async function mount(options: { desktop?: boolean; canOpenTerm?: boolean } = {})
         h('input', { 'aria-label': 'Message' }),
         h(PanelTabs, {
           ref: tabs as never,
+          activeProjectId: undefined,
+          project: undefined,
           panel,
           filePreview: filePreview as never,
           canOpenTerm: options.canOpenTerm !== false,

@@ -6,6 +6,7 @@ import { nativePath, workspaceRootKey } from '../../core/lib';
 import { projectsStore, workspacesStore } from '../../client/stores';
 import { Button, Dialog, Field, Icon, Input, isImeKeyEvent } from '../../ui';
 import { shortenHomePath } from '../worktree/sessionDirectoryDisplay';
+import { projectActions } from '../../client/composables/projectActions';
 
 const props = defineProps<{
   open: boolean;
@@ -55,7 +56,7 @@ async function create(): Promise<void> {
     (ws) => !ws.hostId && ws.additionalDirs.length === 0 && workspaceRootKey(ws.root) === workspaceRootKey(workspacePath),
   );
   try {
-    const project = await projectsStore().createProject({
+    const project = await projectActions().createProject({
       name: name.value.trim(),
       workspacePath,
       ...(workspace === undefined ? {} : { workspaceId: workspace.id }),

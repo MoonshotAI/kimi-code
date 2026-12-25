@@ -12,6 +12,7 @@ import ProjectSettingsWorktrees from './settings/ProjectSettingsWorktrees.vue';
 import ProjectIcon from './settings/ProjectIcon.vue';
 import { ProjectSettingsKey, useProjectPatch } from './settings/context';
 import { errorText } from './settings/format';
+import { projectActions } from '../../client/composables/projectActions';
 
 type Tab = 'general' | 'notifications' | 'memory' | 'worktrees' | 'usage';
 
@@ -84,7 +85,7 @@ async function load(): Promise<void> {
   loading.value = true;
   failed.value = false;
   try {
-    failed.value = (await store.loadProject(props.projectId)) === null && project.value === undefined;
+    failed.value = (await projectActions().loadProject(props.projectId)) === null && project.value === undefined;
   } catch {
     failed.value = project.value === undefined;
   } finally {

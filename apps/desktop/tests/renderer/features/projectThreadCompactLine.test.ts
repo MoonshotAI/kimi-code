@@ -6,24 +6,25 @@ vi.mock('../../../src/renderer/markdown', () => ({ Markdown: { props: ['text'], 
 
 import type { AppProjectThread, AppThreadCompaction } from '../../../src/renderer/core/api';
 import type { ToolCall } from '../../../src/renderer/core/client/types';
-import { projectsStore, sessionsStore } from '../../../src/renderer/client/stores';
+import { sessionsStore } from '../../../src/renderer/client/stores';
 import { atlasProjectFixture } from '../../../src/renderer/client/testing';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { isProjectLineTool } from '../src/chat/projectTools';
 import ProjectThreadTool from '../src/chat/tool-calls/ProjectThreadTool.vue';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 const fixture = atlasProjectFixture();
 let unmount = (): void => {};
 
 afterEach(() => {
   unmount();
-  projectsStore().resetProjects();
+  projectActions().resetProjects();
   sessionsStore().activeSessionId = undefined;
 });
 
 function show(tool: ToolCall, compactions: AppThreadCompaction[], locale: 'en' | 'zh') {
   const threads: AppProjectThread[] = fixture.threads.map((thread) => (thread.id === 'tests' ? { ...thread, title: 'Tests', compactions } : thread));
-  projectsStore().setSessionThreads(fixture.sessionId, threads);
+  projectActions().setSessionThreads(fixture.sessionId, threads);
   sessionsStore().activeSessionId = fixture.sessionId;
   const host = document.createElement('div');
   const app = createApp({ render: () => h(ProjectThreadTool, { tool }) });

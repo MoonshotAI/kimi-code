@@ -1,7 +1,7 @@
 import { effectScope, ref } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
-import { projectsStore } from '../../src/renderer/client/stores';
 import { useProjectFilePreview } from '../../src/renderer/components/projects/useProjectFilePreview';
+import { projectActions } from '../../src/renderer/client/composables/projectActions';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -18,13 +18,13 @@ function setup() {
   };
   const scope = effectScope();
   const preview = scope.run(() => useProjectFilePreview({
-    shell: { projectId: ref('p1'), project: ref(project) } as never, openFile, openMedia, notifyError,
+    shell: { projectId: ref('p1'), project: ref(project) } as never, openFile, openMedia, notifyError, notifyMissing: vi.fn(),
   }))!;
   return { preview, openFile, openMedia, notifyError, scope };
 }
 
 it('opens what a thread made from its file on disk, so a PDF is shown as a PDF', () => {
-  const download = vi.spyOn(projectsStore(), 'downloadFile');
+  const download = vi.spyOn(projectActions(), 'downloadFile');
   const { preview, openFile } = setup();
   preview({ fileId: 'output:reports/q4.pdf' });
   preview({ fileId: 'output:plan.md' });
@@ -36,7 +36,7 @@ it('opens what a thread made from its file on disk, so a PDF is shown as a PDF',
 });
 
 it('shows a picture in the viewer and reports one that cannot be read', async () => {
-  const download = vi.spyOn(projectsStore(), 'downloadFile').mockResolvedValueOnce(new Blob(['x'], { type: 'image/png' }));
+  const download = vi.spyOn(projectActions(), 'downloadFile').mockResolvedValueOnce(new Blob(['x'], { type: 'image/png' }));
   const { preview, openMedia, notifyError, scope } = setup();
   preview({ fileId: 'output:shot.png' });
   await vi.waitFor(() => expect(openMedia).toHaveBeenCalledWith({ media: { kind: 'image', url: expect.stringMatching(/^blob:/), name: 'shot.png' } }));

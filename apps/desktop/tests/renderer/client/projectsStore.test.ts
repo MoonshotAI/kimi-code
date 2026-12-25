@@ -1,15 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick, ref, watch } from 'vue';
 import type { AppProjectDetail, AppProjectSummary, AppProjectThread, AppSession } from '../../../src/renderer/core/api';
-import { initClientApi, resetClientApi } from '../src/client/api';
-import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
-import { handleProjectPushEvent } from '../src/composables/projectEvents';
-import { projectsStore } from '../src/stores/projects';
-import { sessionsStore } from '../src/stores/sessions';
-import { configStore } from '../src/stores/config';
-import { threadMentionCandidates, withThreadReferences } from '../src/lib/threadReferences';
-import { useMentionMenu } from '../src/composables/useMentionMenu';
-import { useSessionViews } from '../src/composables/useSessionViews';
+import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
+import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
+import { handleProjectPushEvent } from '../../../src/renderer/client/composables/projectEvents';
+import { projectsStore } from '../../../src/renderer/client/stores/projects';
+import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
+import { configStore } from '../../../src/renderer/client/stores/config';
+import { threadMentionCandidates, withThreadReferences } from '../../../src/renderer/client/lib/threadReferences';
+import { useMentionMenu } from '../../../src/renderer/client/composables/useMentionMenu';
+import { useSessionViews } from '../../../src/renderer/client/composables/useSessionViews';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 const SAMPLE_SUMMARY: AppProjectSummary = {
   id: 'proj_1',
@@ -58,14 +59,14 @@ const SAMPLE_THREAD_WAITING: AppProjectThread = {
 
 describe('projectsStore and thread references', () => {
   beforeEach(() => {
-    projectsStore().resetProjects();
+    projectActions().resetProjects();
     sessionsStore().sessions = [];
     sessionsStore().activeSessionId = null;
     configStore().homeDir = '/home/kimi';
   });
 
   afterEach(() => {
-    projectsStore().resetProjects();
+    projectActions().resetProjects();
     sessionsStore().sessions = [];
     sessionsStore().activeSessionId = null;
     resetClientApi();
@@ -81,8 +82,8 @@ describe('projectsStore and thread references', () => {
 
     initClientApi(createFakeKimiWebApi({ listProjects, getProject, listSessionThreads }));
 
-    await projectsStore().loadProjects();
-    await projectsStore().loadProject('proj_1');
+    await projectActions().loadProjects();
+    await projectActions().loadProject('proj_1');
     expect(projectsStore().projects).toHaveLength(1);
     expect(projectsStore().detailById['proj_1']?.instructions).toBe('Follow rules');
 
@@ -130,10 +131,10 @@ describe('projectsStore and thread references', () => {
       continueSessionThreads: async () => before.map((_, index) => thread(index, 'working', '2026-02-01T00:00:00.000Z')),
     }));
     const store = projectsStore();
-    store.setSessionThreads('sess_many', before);
+    projectActions().setSessionThreads('sess_many', before);
     let changes = 0;
     const stop = watch(() => store.threadsBySession['sess_many'], () => { changes += 1; }, { flush: 'sync' });
-    await store.continueInterrupted('sess_many');
+    await projectActions().continueInterrupted('sess_many');
     stop();
     expect(changes).toBe(1);
     const statuses = store.threadsFor('sess_many').map((item) => item.status);
@@ -170,7 +171,7 @@ describe('projectsStore and thread references', () => {
     };
     sessionsStore().sessions = [session];
     sessionsStore().activeSessionId = 'sess_1';
-    projectsStore().setSessionThreads('sess_1', [SAMPLE_THREAD, SAMPLE_THREAD_WAITING]);
+    projectActions().setSessionThreads('sess_1', [SAMPLE_THREAD, SAMPLE_THREAD_WAITING]);
 
     const expanded = withThreadReferences('Check [Frontend UI](kimi-code://threads/thread_fe) please');
     expect(expanded).toContain('<referenced_threads>');
@@ -279,6 +280,6 @@ describe('projectsStore and thread references', () => {
     projectsStore().setThreadQueue('sess_proj', 'thread_fe', [
       { promptId: 'q_1', content: [{ type: 'text', text: 'Check dark mode too' }] },
     ]);
-    expect(projectsStore().queuedThreadPromptsFor('sess_proj', 'thread_fe')).toHaveLength(1);
+    expect(projectActions().queuedThreadPromptsFor('sess_proj', 'thread_fe')).toHaveLength(1);
   });
 });

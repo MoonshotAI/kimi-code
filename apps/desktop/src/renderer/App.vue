@@ -1204,6 +1204,7 @@ const previewProjectFile = useProjectFilePreview({
   openFile: (request) => panel.openFilePreview(request),
   openMedia: onOpenMedia,
   notifyError: (error) => pushWarning({ severity: 'warning', title: t('filePreview.openFailed'), message: error instanceof Error ? error.message : undefined }),
+  notifyMissing: () => pushWarning({ severity: 'warning', title: t('filePreview.openFailed'), message: t('filePreview.notFound') }),
 });
 const projectPanel = computed(() => activeProjectId.value === undefined ? undefined : {
   projectId: activeProjectId.value,
@@ -2724,6 +2725,9 @@ function openPr(url: string): void {
       :can-open-browser="canOpenBrowserTab"
       :browser-occluded="browserOccluded"
       :browser-floating-occluded="browserFloatingOccluded"
+      :active-project-id="activeProjectId"
+      :project="projectPanel"
+      :covering="projectPanelCovers"
       @open-browser-settings="openBrowserSettings"
       :on-quote-action="handleQuoteAction"
       @mouseup="onPreviewQuoteMouseup"

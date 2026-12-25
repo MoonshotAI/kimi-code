@@ -8,6 +8,7 @@ import type { ProjectLineScope } from './projectTools';
 import { projectFolders, type PathFolder } from '../lib/displayPath';
 import { createCwdAssumedResolver, imageSourceIn } from './turnFilePathIndex';
 import { isCoordinatorAgent } from './projectMessageView';
+import { projectActions } from '../../client/composables/projectActions';
 
 export interface ProjectChatContext {
   scope: ComputedRef<ProjectLineScope | undefined>;
@@ -84,7 +85,7 @@ export function createProjectChatContext(options: {
     openPeer: (threadId, messageId) => resolveThreadLink?.()?.(threadId, messageId),
     sendNow: (messageId) => {
       const sid = sessionId();
-      if (sid !== undefined) void store.sendPendingNow(sid, messageId).catch(() => {});
+      if (sid !== undefined) void projectActions().sendPendingNow(sid, messageId).catch(() => {});
     },
     ...(editRole === undefined ? {} : { editRole }),
   };

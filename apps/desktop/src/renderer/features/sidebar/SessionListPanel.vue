@@ -25,7 +25,7 @@ import {
 } from '../../core/lib';
 import { useSidebarTabs, useAppearance } from '../../core/composables';
 import { SESSIONS_EXPAND_BATCH } from '../../client/client';
-import { usePinnedOrdering, useSessionViews, useWorkspaceNavigation, useWorkspaceViews, useSidebarSessionLists, useFlatSessions, useSessionActions, useSessionToasts, useSessionAdmin, useWorkspaceBoot } from '../../client/composables';
+import { usePinnedOrdering, useSessionViews, useWorkspaceNavigation, useWorkspaceViews, useSidebarSessionLists, useFlatSessions, useSessionActions, useSessionToasts, useSessionAdmin, useWorkspaceBoot, projectActions } from '../../client/composables';
 import { cliSessionImportStore, hostsStore, projectNewsStore, projectsStore, sessionViewsStore, sessionsStore, sidebarOrderStore, sortProjects, workspacesStore, sessionListStore, type ProjectOrder } from '../../client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { track } from '../../client/contracts';
@@ -532,7 +532,7 @@ watch(
       void ensureFlatSessions();
     }
     void ensureDoneSessions();
-    void projects.loadProjects({ background: true }).catch(() => undefined);
+    void projectActions().loadProjects({ background: true }).catch(() => undefined);
   },
   { immediate: true },
 );

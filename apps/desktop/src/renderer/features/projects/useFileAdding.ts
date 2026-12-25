@@ -3,9 +3,10 @@ import { useI18n } from 'vue-i18n';
 import { projectUploadLimit, type AppProjectFile } from '../../core/api';
 import { hasDesktopBridge, partitionDroppedItems, resolveFilePath } from '../../core/lib';
 import { useConfirmDialog } from '../../client/composables';
-import { projectsStore, warningsStore } from '../../client/stores';
+import { warningsStore } from '../../client/stores';
 import { formatSize } from './fileItems';
 import { reportFailure } from './reportFailure';
+import { projectActions } from '../../client/composables/projectActions';
 
 export type AddKind = 'files' | 'folder' | 'link' | 'text';
 export type AddForm = 'file' | 'folder' | 'link' | 'text' | 'locate';
@@ -56,7 +57,6 @@ export function useFileAdding(projectId: () => string): {
   paste: (data: DataTransfer) => Promise<void>;
 } {
   const { t } = useI18n();
-  const store = projectsStore();
   const { confirm } = useConfirmDialog();
   const request = ref<AddRequest>();
   const busy = ref(false);
@@ -90,7 +90,7 @@ export function useFileAdding(projectId: () => string): {
     const ready: string[] = [];
     const outside: string[] = [];
     for (const path of paths) {
-      const found = await store.checkFileAccess(id, path);
+      const found = await projectActions().checkFileAccess(id, path);
       if (found.status === 'not_found') {
         throw new Error(t('projectDetails.files.missingPath', { path: found.resolvedPath }));
       }
@@ -104,7 +104,7 @@ export function useFileAdding(projectId: () => string): {
         });
         if (!choose || openDialogBridge() === undefined) continue;
         for (const chosen of await pick(kind, { defaultPath: found.resolvedPath })) {
-          await store.grantFileAccess(id, chosen);
+          await projectActions().grantFileAccess(id, chosen);
           ready.push(chosen);
         }
       } else if (found.status === 'outside_workspace') outside.push(found.resolvedPath);
@@ -126,18 +126,18 @@ export function useFileAdding(projectId: () => string): {
       variant: 'primary',
     });
     if (!ok) return ready;
-    for (const path of outside) await store.grantFileAccess(id, path);
+    for (const path of outside) await projectActions().grantFileAccess(id, path);
     return [...ready, ...outside];
   }
 
   async function addPaths(paths: readonly string[], kind: PathKind): Promise<void> {
-    for (const path of await allowed(paths, kind)) await store.addFile(projectId(), { kind, path });
+    for (const path of await allowed(paths, kind)) await projectActions().addFile(projectId(), { kind, path });
   }
 
   async function relocate(file: AppProjectFile, path: string): Promise<void> {
     const [target] = await allowed([path], file.kind === 'folder' ? 'folder' : 'file');
     if (target === undefined) return;
-    await store.relocateFile(projectId(), file.id, target);
+    await projectActions().relocateFile(projectId(), file.id, target);
   }
 
   async function add(kind: AddKind): Promise<void> {
@@ -174,8 +174,8 @@ export function useFileAdding(projectId: () => string): {
     const named = name.trim() === '' ? {} : { name: name.trim() };
     const ok = await run(async () => {
       if (current.form === 'locate') await relocate(current.file!, value.trim());
-      else if (current.form === 'link') await store.addFile(projectId(), { kind: 'link', url: value.trim(), ...named });
-      else if (current.form === 'text') await store.addFile(projectId(), { kind: 'text', content: value, ...named });
+      else if (current.form === 'link') await projectActions().addFile(projectId(), { kind: 'link', url: value.trim(), ...named });
+      else if (current.form === 'text') await projectActions().addFile(projectId(), { kind: 'text', content: value, ...named });
       else await addPaths([value.trim()], current.form);
     });
     if (ok) request.value = undefined;
@@ -184,7 +184,7 @@ export function useFileAdding(projectId: () => string): {
 
   async function upload(file: File): Promise<void> {
     try {
-      await store.uploadFile(projectId(), { file, name: file.name });
+      await projectActions().uploadFile(projectId(), { file, name: file.name });
     } catch (error) {
       const limit = projectUploadLimit(error);
       if (limit === undefined) throw error;
@@ -209,9 +209,9 @@ export function useFileAdding(projectId: () => string): {
     if (paths.length > 0) return addPaths(paths, 'file');
     const links = (uris.length > 0 ? uris : [data.text]).flatMap((uri) => webLink(uri) ?? []);
     if (links.length > 0) {
-      for (const url of links) await store.addFile(projectId(), { kind: 'link', url });
+      for (const url of links) await projectActions().addFile(projectId(), { kind: 'link', url });
     } else if (data.text.trim() !== '') {
-      await store.addFile(projectId(), { kind: 'text', content: data.text.trim() });
+      await projectActions().addFile(projectId(), { kind: 'text', content: data.text.trim() });
     }
   }
 

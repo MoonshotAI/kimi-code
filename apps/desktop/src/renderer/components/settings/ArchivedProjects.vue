@@ -6,6 +6,7 @@ import { useWarningActions } from '../../client/composables';
 import { projectsStore } from '../../client/stores';
 import { DeleteProjectDialog, RoleIcon } from '../../features';
 import { Button, Icon } from '../../ui';
+import { projectActions } from '../../client/composables/projectActions';
 
 defineProps<{ projects: readonly AppProjectSummary[]; formatTime: (iso: string) => string }>();
 const { t } = useI18n();
@@ -17,7 +18,7 @@ async function restore(id: string): Promise<void> {
   if (restoringId.value !== null) return;
   restoringId.value = id;
   try {
-    await projectsStore().archiveProject(id, false);
+    await projectActions().archiveProject(id, false);
   } catch (error) {
     pushOperationFailure('restore-project', error, { title: t('sidebar.projectRestoreFailed') });
   } finally {

@@ -6,9 +6,9 @@ import { usePanelTabs } from '../src/composables/usePanelTabs';
 import { openProjectThread, resetProjectPanes, useProjectPane } from '../src/composables/useProjectPane';
 import { destroyPanelBtwTab, type PanelStorage } from '../src/panel/panelPersistence';
 import { filesStore } from '../src/stores/files';
-import { projectsStore } from '../src/stores/projects';
 import { sessionsStore } from '../src/stores/sessions';
 import { appSession, createFakeKimiWebApi, memoryStorage, projectThreadFixture } from '../src/testing';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 const KEY = 'kimi-web.panel-tabs.v1:';
 const project = appSession({ id: 'p1', projectId: 'atlas' });
@@ -86,7 +86,7 @@ beforeEach(() => {
   activeSessionId.value = 'p1';
   mainView.value = 'chat';
   resetProjectPanes();
-  projectsStore().resetProjects();
+  projectActions().resetProjects();
   initClientApi(createFakeKimiWebApi());
 });
 
@@ -279,7 +279,7 @@ describe('the changes of a thread', () => {
       throw new Error('not needed');
     });
     initClientApi(createFakeKimiWebApi({ getGitStatus, getFileDiff, readFile }));
-    projectsStore().setSessionThreads('p1', [
+    projectActions().setSessionThreads('p1', [
       projectThreadFixture({ id: 't1', workspace: { kind: 'main', path: '/thread-folder' } }),
     ]);
     const panel = open();

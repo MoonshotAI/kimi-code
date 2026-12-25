@@ -1,10 +1,11 @@
 import { onScopeDispose } from 'vue';
-import type { AppProjectOutput } from '../../core/api';
+import type { AppProjectDetail, AppProjectFile, AppProjectOutput, AppProjectPin } from '../../core/api';
 import type { FilePreviewRequest } from '../../core/client';
-import { projectsStore } from '../../client/stores';
 import { isWindowsPath } from '../../core/lib';
+import { PIN_FILE_ID_PREFIX } from '../../features/projects/fileItems';
 import type { OpenMediaRequest } from '../../types';
 import type { ProjectShell } from './useProjectShell';
+import { projectActions } from '../../client/composables/projectActions';
 
 export function projectEntryPath(root: string, relative?: string): string {
   if (relative === undefined || relative === '') return root;
@@ -17,12 +18,13 @@ export function useProjectFilePreview(options: {
   openFile: (request: FilePreviewRequest) => void;
   openMedia: (request: OpenMediaRequest) => void;
   notifyError: (error: unknown) => void;
+  notifyMissing: () => void;
 }): (request: { fileId: string; path?: string }) => void {
   const urls: string[] = [];
   onScopeDispose(() => { for (const url of urls) URL.revokeObjectURL(url); });
 
   async function previewMedia(projectId: string, output: AppProjectOutput, kind: 'image' | 'video'): Promise<void> {
-    const url = URL.createObjectURL(await projectsStore().downloadFile(projectId, output.id));
+    const url = URL.createObjectURL(await projectActions().downloadFile(projectId, output.id));
     urls.push(url);
     options.openMedia({ media: { kind, url, name: output.name } });
   }
@@ -37,12 +39,20 @@ export function useProjectFilePreview(options: {
     const id = options.shell.projectId.value;
     const project = options.shell.project.value;
     if (id === undefined || project === undefined) return;
-    const file = project.files.find((item) => item.id === fileId);
-    if (file === undefined) {
-      const output = project.outputs.find((item) => item.id === fileId);
-      if (output !== undefined) previewOutput(id, project.paths.outputsDir, output);
+    const entry = projectEntryOf(project, fileId);
+    if (entry === undefined || (entry.kind === 'pin' && entry.pin.missing === true)) {
+      options.notifyMissing();
       return;
     }
+    if (entry.kind === 'output') {
+      previewOutput(id, project.paths.outputsDir, entry.output);
+      return;
+    }
+    if (entry.kind === 'pin') {
+      options.openFile({ path: projectEntryPath(entry.pin.path, path) });
+      return;
+    }
+    const file = entry.file;
     if (file.kind === 'link') {
       const openExternal = (window as { kimiDesktop?: { openExternal?: (url: string) => Promise<void> } }).kimiDesktop?.openExternal;
       if (openExternal) void openExternal(file.path);
@@ -55,4 +65,18 @@ export function useProjectFilePreview(options: {
     }
     options.openFile({ path: projectEntryPath(file.path, path) });
   };
+}
+
+type ProjectEntry =
+  | { readonly kind: 'file'; readonly file: AppProjectFile }
+  | { readonly kind: 'output'; readonly output: AppProjectOutput }
+  | { readonly kind: 'pin'; readonly pin: AppProjectPin };
+
+function projectEntryOf(project: AppProjectDetail, fileId: string): ProjectEntry | undefined {
+  const file = project.files.find((item) => item.id === fileId);
+  if (file !== undefined) return { kind: 'file', file };
+  const output = project.outputs.find((item) => item.id === fileId);
+  if (output !== undefined) return { kind: 'output', output };
+  const pin = fileId.startsWith(PIN_FILE_ID_PREFIX) ? project.pins.find((item) => item.id === fileId.slice(PIN_FILE_ID_PREFIX.length)) : undefined;
+  return pin === undefined ? undefined : { kind: 'pin', pin };
 }

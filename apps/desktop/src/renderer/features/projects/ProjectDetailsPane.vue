@@ -21,6 +21,7 @@ import { firstOf, projectModelChoice } from './roleModels';
 import RoleDialog from './RoleDialog.vue';
 import RoleRow from './RoleRow.vue';
 import { useFileAdding } from './useFileAdding';
+import { projectActions } from '../../client/composables/projectActions';
 
 const TALL_PANE = 1000;
 
@@ -63,7 +64,7 @@ watch(
     const projectId = props.projectId;
     outputCounts.value = {};
     for (const folder of outputFolders.value) {
-      void store.loadFolder(projectId, folder.fileId).then(
+      void projectActions().loadFolder(projectId, folder.fileId).then(
         (entries) => {
           if (props.projectId === projectId) outputCounts.value = { ...outputCounts.value, [folder.key]: entries.length };
         },
@@ -137,7 +138,7 @@ async function keepFile(item: FileItem): Promise<void> {
 
 async function unpin(pinId: string): Promise<void> {
   try {
-    await store.unpinFile(props.projectId, pinId);
+    await projectActions().unpinFile(props.projectId, pinId);
   } catch (error) {
     reportFailure(t, error);
   }
@@ -156,7 +157,7 @@ async function removeFile(fileId: string): Promise<void> {
     if (!ok) return;
   }
   try {
-    await store.deleteFile(props.projectId, fileId);
+    await projectActions().deleteFile(props.projectId, fileId);
   } catch (error) {
     reportFailure(t, error);
   }
@@ -193,14 +194,14 @@ function addRole(how: string): void {
 }
 
 async function refreshRoles(): Promise<void> {
-  const loaded = await store.loadProject(props.projectId, { background: true });
+  const loaded = await projectActions().loadProject(props.projectId, { background: true });
   if (loaded === null) throw new Error(store.loadErrorById[props.projectId] ?? '');
 }
 
 async function saveRole(input: PutProjectRoleInput): Promise<void> {
   savingRole.value = true;
   try {
-    await store.putRole(props.projectId, editedRole.value?.id ?? 'new', input);
+    await projectActions().putRole(props.projectId, editedRole.value?.id ?? 'new', input);
     roleOpen.value = false;
   } catch (error) {
     reportFailure(t, error);
@@ -220,7 +221,7 @@ async function deleteRole(role: AppProjectRole | undefined): Promise<void> {
   });
   if (!ok) return;
   try {
-    await store.deleteRole(props.projectId, role.id);
+    await projectActions().deleteRole(props.projectId, role.id);
     roleOpen.value = false;
   } catch (error) {
     reportFailure(t, error);
@@ -254,7 +255,7 @@ const failed = ref(false);
 async function load(): Promise<void> {
   failed.value = false;
   const id = props.projectId;
-  const loaded = await store.loadProject(id).catch(() => null);
+  const loaded = await projectActions().loadProject(id).catch(() => null);
   if (id === props.projectId) failed.value = loaded === null;
 }
 watch(
@@ -393,7 +394,7 @@ watch(
       :project-thinking="inherited.thinking"
       :saving="savingRole"
       :refresh="refreshRoles"
-      :load-servers="() => store.projectTools(projectId)"
+      :load-servers="() => projectActions().projectTools(projectId)"
       @save="saveRole"
       @delete="deleteRole(editedRole)"
       @close="roleOpen = false"
