@@ -138,7 +138,7 @@ function onKeydown(event: KeyboardEvent): void {
   flex: none;
 }
 .settings-row__trail :deep(.ui-select) {
-  min-width: 220px;
+  width: auto;
   max-width: min(320px, 50vw);
 }
 </style>

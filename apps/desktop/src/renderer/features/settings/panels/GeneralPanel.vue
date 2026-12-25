@@ -460,7 +460,7 @@ function setSessionRatingPrompts(enabled: boolean): void {
   line-height: 18px;
   color: var(--color-text-faint);
 }
-.general-select { min-width: 220px; max-width: min(320px, 50vw); flex: none; }
+.general-select { max-width: min(320px, 50vw); flex: none; }
 
 .general-tab-title :deep(.bt-setting) { border-top: none; }
 .general-tab-title :deep(.bt-row) { min-height: 62px; padding: var(--space-3) 0; }

@@ -513,7 +513,25 @@ defineExpose({ confirmDiscard });
 }
 .panel { display: block; }
 
-.body :deep(.ui-select__trigger),
+.body :deep(.ui-select .ui-select__trigger) {
+  gap: var(--space-1);
+  height: var(--space-8);
+  padding: var(--space-1-5) 10px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--color-hover);
+  font-size: var(--text-base);
+  font-weight: var(--weight-regular);
+  line-height: 20px;
+}
+.body :deep(.ui-select .ui-select__trigger:hover:not(:disabled)) {
+  background: var(--color-selected);
+}
+.body :deep(.ui-select .ui-select__chevron) {
+  width: 16px;
+  height: 16px;
+  color: var(--color-text-faint);
+}
 .body :deep(.ui-button) {
   border-width: var(--p-hairline);
 }
