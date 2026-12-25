@@ -5,7 +5,7 @@ import { usingClipboard } from './clipboard';
 import { dropFile } from './drop-file';
 import { Notices, type NoticeWindows } from './notices';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
-import type { Locator, Page } from '@playwright/test';
+import type { FrameLocator, Locator, Page } from '@playwright/test';
 
 import { mostlyColored } from '../support/pasted-image';
 import type { DriverEvidence } from '../support/record-data';
@@ -359,6 +359,11 @@ const SWARM_MEMBER_STATE = '.sw-row .sw-state';
 const SWARM_WAITING = 'Waiting for subagents…';
 const SWARM_MEMBER_LABELS: { readonly [S in SwarmMemberStatus]: string } = { running: 'Running', finished: 'Finished' };
 const PLUGIN_DEV_ITEM = /^Plugin Dev\b/;
+const PLUGIN_PAGE_ENTRY = '[data-plugin-page]';
+const PLUGIN_PAGE = 'main.plugin-page-view';
+const PLUGIN_FRAME = `${PLUGIN_PAGE} iframe, iframe[data-plugin-host-frame]`;
+const PLUGIN_PERMISSIONS = 'Grant plugin permissions';
+const AUTHORIZE_PLUGIN = 'Authorize & install';
 const UI_EXTENSIONS = 'UI extensions';
 const LAB_SETTINGS = 'Lab';
 const DESKTOP_PAGE = 'app://';
@@ -2331,7 +2336,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.closeSettings(verb, settings);
   }
 
-  async installPlugin(name: string, { asksToAuthorize }: InstallPluginOptions = {}): Promise<void> {
+  async installPlugin(name: string, { asksToAuthorize, grants }: InstallPluginOptions = {}): Promise<void> {
     const extensions = await this.openPlugins('installPlugin()', 'marketplace');
     try {
       const row = await this.pluginRow('installPlugin()', extensions, name, 'marketplace');
@@ -2341,7 +2346,13 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       }
       await (await reach(row)).hover({ timeout: TIMEOUTS.wait });
       await this.press('installPlugin()', `${INSTALL_PLUGIN} on ${name}`, install);
+      if (grants !== undefined) await this.grantPluginPermissions('installPlugin()', name, grants);
       const failure = await this.wait(`${name} to finish installing`, async () => {
+        const asked = await this.pluginPermissionsAsked();
+        if (asked !== undefined) {
+          await this.cancelPluginPermissions('installPlugin()');
+          return [`it asks for permissions the scenario did not grant: ${JSON.stringify(asked)}`];
+        }
         if (await extensions.getByRole('tab', { name: MCP_TAB, exact: true, selected: true }).isVisible()) return [];
         const error = row.getByRole('alert');
         if ((await error.count()) > 0) return (await error.allTextContents()).map(squashed);
@@ -2352,6 +2363,31 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     } finally {
       await this.closePlugins('installPlugin()', extensions);
     }
+  }
+
+  private async pluginPermissionsAsked(): Promise<string[] | undefined> {
+    const dialog = this.page.getByRole('dialog', { name: PLUGIN_PERMISSIONS, exact: true });
+    return (await dialog.isVisible()) ? (await dialog.getByRole('listitem').allInnerTexts()).map(squashed) : undefined;
+  }
+
+  private async cancelPluginPermissions(verb: string): Promise<void> {
+    const dialog = this.page.getByRole('dialog', { name: PLUGIN_PERMISSIONS, exact: true });
+    await this.press(verb, 'Cancel in the permission dialog', dialog.getByRole('button', { name: 'Cancel', exact: true }));
+    await this.wait('the permission dialog to close', async () => ((await dialog.isVisible()) ? undefined : true));
+  }
+
+  private async grantPluginPermissions(verb: string, name: string, grants: readonly string[]): Promise<void> {
+    const dialog = this.page.getByRole('dialog', { name: PLUGIN_PERMISSIONS, exact: true });
+    const asked = await this.wait(`${name} to ask for its permissions`, async () => {
+      const shown = await this.pluginPermissionsAsked();
+      return shown === undefined || shown.length === 0 ? undefined : shown;
+    });
+    if (JSON.stringify(asked) !== JSON.stringify(grants)) {
+      await this.cancelPluginPermissions(verb);
+      throw new Error(`${verb} expected ${name} to ask for ${JSON.stringify(grants)}, but it asks for ${JSON.stringify(asked)}.\n${await this.describe()}`);
+    }
+    await this.press(verb, AUTHORIZE_PLUGIN, dialog.getByRole('button', { name: AUTHORIZE_PLUGIN, exact: true }));
+    await this.wait('the permission dialog to close', async () => ((await dialog.isVisible()) ? undefined : true));
   }
 
   async setPluginEnabled(name: string, enabled: boolean): Promise<void> {
@@ -2502,6 +2538,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   private async openPlugins(verb: string, tab: 'marketplace' | 'installed'): Promise<Locator> {
+    await this.leavePluginPage(verb);
     if (!(await this.idle())) {
       throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
@@ -4895,6 +4932,78 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await close.waitForElementState('hidden', { timeout: TIMEOUTS.server });
       return undefined;
     });
+  }
+
+  async expectPluginPages(titles: readonly string[]): Promise<void> {
+    const verb = 'expectPluginPages()';
+    let shown: string[] = [];
+    try {
+      await until(`the sidebar to list the plugin pages ${JSON.stringify(titles)}`, async () => {
+        shown = await this.pluginPagesListed();
+        return JSON.stringify(shown) === JSON.stringify(titles) ? true : undefined;
+      }, { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`${verb} expected the sidebar to list the plugin pages ${JSON.stringify(titles)}, but it lists ${JSON.stringify(shown)}.\n${await this.describe()}`, { cause });
+    }
+  }
+
+  private async pluginPagesListed(): Promise<string[]> {
+    return (await this.page.locator(PLUGIN_PAGE_ENTRY).filter({ visible: true }).allInnerTexts()).map(squashed);
+  }
+
+  async openPluginPage(title: string): Promise<void> {
+    const verb = 'openPluginPage()';
+    const entry = this.page.locator(PLUGIN_PAGE_ENTRY).filter({ has: this.page.getByText(title, { exact: true }) });
+    try {
+      await until(`the sidebar to offer ${JSON.stringify(title)}`, async () => ((await entry.count()) === 1 ? true : undefined), { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`${verb} found no plugin page ${JSON.stringify(title)} in the sidebar; it lists ${JSON.stringify(await this.pluginPagesListed())}.\n${await this.describe()}`, { cause });
+    }
+    await this.press(verb, title, entry);
+    const page = this.page.locator(PLUGIN_PAGE);
+    await this.wait(`the page ${JSON.stringify(title)} to open`, async () => ((await page.getByRole('heading', { name: title, exact: true }).isVisible()) ? true : undefined));
+    await this.wait(`the plugin to draw its page ${JSON.stringify(title)}`, async () => ((await this.pluginPageText(verb)) === '' ? undefined : true));
+  }
+
+  private async leavePluginPage(verb: string): Promise<void> {
+    const page = this.page.locator(PLUGIN_PAGE);
+    if (!(await page.isVisible())) return;
+    await this.press(verb, 'Close on the plugin page', page.getByRole('button', { name: 'Close', exact: true }));
+    await this.wait('the plugin page to close', async () => ((await page.isVisible()) || !(await this.composer().isVisible()) ? undefined : true));
+  }
+
+  private async pluginPageFrame(verb: string): Promise<FrameLocator> {
+    if (!(await this.page.locator(PLUGIN_PAGE).isVisible())) throw new Error(`${verb} found no open plugin page.\n${await this.describe()}`);
+    return this.page.locator(PLUGIN_FRAME).filter({ visible: true }).contentFrame();
+  }
+
+  private async pluginPageText(verb: string): Promise<string> {
+    const frame = await this.pluginPageFrame(verb);
+    if ((await this.page.locator(PLUGIN_FRAME).filter({ visible: true }).count()) !== 1) return '';
+    return squashed(await frame.locator('body').innerText({ timeout: TIMEOUTS.wait }));
+  }
+
+  async pressInPluginPage(button: string): Promise<void> {
+    const verb = 'pressInPluginPage()';
+    const frame = await this.pluginPageFrame(verb);
+    try {
+      await frame.getByRole('button', { name: button, exact: true }).click({ timeout: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`${verb} could not press ${JSON.stringify(button)} in the plugin page, which reads ${JSON.stringify(await this.pluginPageText(verb))}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
+  }
+
+  async expectInPluginPage(text: string): Promise<void> {
+    const verb = 'expectInPluginPage()';
+    let shown = '';
+    try {
+      await until(`the plugin page to show ${JSON.stringify(text)}`, async () => {
+        shown = await this.pluginPageText(verb);
+        return shown.includes(text) ? true : undefined;
+      }, { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`${verb} expected the plugin page to show ${JSON.stringify(text)}, but it reads ${JSON.stringify(shown)}.\n${await this.describe()}`, { cause });
+    }
   }
 
   async expectUiExtensions(state: UiExtensionsState): Promise<void> {

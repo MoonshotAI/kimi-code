@@ -268,6 +268,10 @@ export const VERBS = {
   expectSubagents: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SUBAGENTS, checksInterface: true },
   setSwarmMode: { on: ['tui', 'desktop', 'web'], absentBecause: { acp: 'ACP has no request that turns Swarm mode on.' }, checksInterface: false },
   expectSwarm: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_DRAWS_THE_SWARM_CARD, checksInterface: true },
+  expectPluginPages: { on: ['desktop', 'web'], absentBecause: UI_EXTENSIONS_LIVE_IN_THE_APP, checksInterface: true },
+  expectInPluginPage: { on: ['desktop', 'web'], absentBecause: UI_EXTENSIONS_LIVE_IN_THE_APP, checksInterface: true },
+  openPluginPage: { on: ['desktop', 'web'], absentBecause: UI_EXTENSIONS_LIVE_IN_THE_APP, checksInterface: false },
+  pressInPluginPage: { on: ['desktop', 'web'], absentBecause: UI_EXTENSIONS_LIVE_IN_THE_APP, checksInterface: false },
   expectUiExtensions: { on: ['desktop', 'web'], absentBecause: UI_EXTENSIONS_LIVE_IN_THE_APP, checksInterface: true },
   expectSubagentConversation: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SUBAGENTS, checksInterface: true },
   expectComposerLayout: { on: ['desktop', 'web'], absentBecause: ONLY_THE_DOCK_HAS_WORK_PILLS, checksInterface: true },
@@ -834,6 +838,10 @@ interface VerbSignatures {
   expectSubagents(agents: readonly SubagentExpectation[], control?: Control<readonly SubagentExpectation[]>): Promise<void>;
   setSwarmMode(state: SwarmModeState): Promise<void>;
   expectSwarm(description: string, members: readonly SwarmMemberStatus[]): Promise<void>;
+  expectPluginPages(titles: readonly string[]): Promise<void>;
+  expectInPluginPage(text: string): Promise<void>;
+  openPluginPage(title: string): Promise<void>;
+  pressInPluginPage(button: string): Promise<void>;
   expectUiExtensions(state: UiExtensionsState): Promise<void>;
   expectSubagentConversation(description: string, conversation: SubagentConversation, control?: Control<readonly string[]>): Promise<void>;
   expectComposerLayout(): Promise<void>;
@@ -1052,6 +1060,7 @@ export interface SecondClientDriver extends SecondClient {
 export type PictureColor = readonly [red: number, green: number, blue: number];
 
 export interface InstallPluginOptions {
+  readonly grants?: readonly string[];
   readonly asksToAuthorize?: string;
 }
 
