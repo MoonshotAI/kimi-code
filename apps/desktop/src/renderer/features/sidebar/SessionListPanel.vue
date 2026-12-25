@@ -168,6 +168,13 @@ const pinnedEntries = computed<PinnedEntry[]>(() => {
   ];
 });
 const { activeWorkspaceId } = useWorkspaceViews();
+const pendingBySession = computed(() => {
+  const pending: Record<string, { approvals: number; questions: number }> = {};
+  for (const row of [...pinnedSessions.value, ...projectSessions.value, ...workspaceGroups.value.flatMap((group) => group.sessions)]) {
+    pending[row.id] = { approvals: row.approvals ?? 0, questions: row.questions ?? 0 };
+  }
+  return pending;
+});
 const { sortSessions, sortGroups, groupOrder } = useSessionSorting(pendingBySession);
 const allGroups = computed(() => sortGroups(workspaceGroups.value));
 const groups = computed(() => sortGroups(unpinnedWorkspaceGroups.value));
@@ -939,9 +946,9 @@ defineExpose({
             :session="s"
             nested
             :active="s.id === activeId"
-            :approval-count="pendingBySession[s.id]?.approvals ?? 0"
-            :question-count="pendingBySession[s.id]?.questions ?? 0"
-            :unread="unreadBySession[s.id] ?? false"
+            :approval-count="s.approvals ?? 0"
+            :question-count="s.questions ?? 0"
+            :unread="s.unread ?? false"
             state-tag="open"
             v-bind="projectChatListeners"
           />
@@ -1030,9 +1037,9 @@ defineExpose({
           :class="{ 'se-locate-flash': flashSessionId === s.id }"
           :session="s"
           :active="s.id === activeId"
-          :approval-count="pendingBySession[s.id]?.approvals ?? 0"
-          :question-count="pendingBySession[s.id]?.questions ?? 0"
-          :unread="unreadBySession[s.id] ?? false"
+          :approval-count="s.approvals ?? 0"
+          :question-count="s.questions ?? 0"
+          :unread="s.unread ?? false"
           state-tag="open"
           v-bind="projectChatListeners"
         />
