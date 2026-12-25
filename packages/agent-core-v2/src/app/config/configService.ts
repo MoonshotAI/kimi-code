@@ -4,7 +4,7 @@ import { join, normalize } from 'pathe';
 import { parse as parseToml } from 'smol-toml';
 
 import { type CollectionView } from '#/_base/di/collection';
-import { Disposable } from '#/_base/di/lifecycle';
+import { Disposable, toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { Emitter, type Event } from '#/_base/event';
 import { withoutByteOrderMark } from '#/_base/text/encoding';
 import { TimeoutTimer } from '#/_base/utils/timer';
@@ -223,6 +223,8 @@ export class ConfigRegistry extends Disposable implements IConfigRegistry {
   );
   readonly onDidRegisterOverlay: Event<ConfigOverlayRegisteredEvent> =
     this._onDidRegisterOverlay.event;
+  private readonly _onDidChangeOverlays = this._register(new Emitter<void>());
+  readonly onDidChangeOverlays: Event<void> = this._onDidChangeOverlays.event;
   private readonly foldDomains = new Set<string>();
 
   constructor(
@@ -316,9 +318,19 @@ export class ConfigRegistry extends Disposable implements IConfigRegistry {
     return [...this.sections.values()];
   }
 
-  registerEffectiveOverlay(overlay: ConfigEffectiveOverlay): void {
+  registerEffectiveOverlay(overlay: ConfigEffectiveOverlay): IDisposable {
     this.overlays.push(overlay);
     this._onDidRegisterOverlay.fire({ overlay });
+    return toDisposable(() => {
+      const index = this.overlays.indexOf(overlay);
+      if (index === -1) return;
+      this.overlays.splice(index, 1);
+      this._onDidChangeOverlays.fire();
+    });
+  }
+
+  refreshEffectiveOverlays(): void {
+    this._onDidChangeOverlays.fire();
   }
 
   listEffectiveOverlays(): readonly ConfigEffectiveOverlay[] {
@@ -381,6 +393,7 @@ export class ConfigService extends Disposable implements IConfigService {
     this._register(this.registry.onDidRegisterSection((e) => this.revalidateDomain(e.domain)));
     this._register(this.registry.onDidUnregisterSection((e) => this.devalidateDomain(e.domain)));
     this._register(this.registry.onDidRegisterOverlay(() => this.reapplyOverlays()));
+    this._register(this.registry.onDidChangeOverlays(() => this.reapplyOverlays()));
     if (this.managedPolicy?.onDidReload !== undefined) {
       this._register(this.managedPolicy.onDidReload(() => this.reapplyManaged()));
     }
@@ -549,6 +562,7 @@ export class ConfigService extends Disposable implements IConfigService {
           stagedRaw[domain] = stripped;
         }
       });
+      this.notifyPersistedUserValues([domain]);
       this.rebuildEffective('set', [domain]);
     });
   }
@@ -579,6 +593,7 @@ export class ConfigService extends Disposable implements IConfigService {
           stagedRaw[domain] = this.registry.validate(domain, stripped);
         }
       });
+      this.notifyPersistedUserValues([domain]);
       this.rebuildEffective('set', [domain]);
     });
   }
@@ -635,8 +650,19 @@ export class ConfigService extends Disposable implements IConfigService {
         options.exactKeys,
         options.expectedValues,
       );
+      this.notifyPersistedUserValues(domains);
       this.rebuildEffective('set', domains);
     });
+  }
+
+  private notifyPersistedUserValues(domains: readonly string[]): void {
+    const overlays = this.registry.listEffectiveOverlays();
+    for (const domain of domains) {
+      const userValue = this.raw[domain];
+      for (const overlay of overlays) {
+        overlay.onDidPersistUserValue?.(domain, userValue);
+      }
+    }
   }
 
   private assertExpectedValues(
