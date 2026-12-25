@@ -824,6 +824,7 @@ defaultCwd = "/workspace"
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `theme` | `string` | `auto` | 配色主题：`auto`、`dark`、`light` 或[自定义主题](../customization/themes.md)名 |
+| `language` | `string` | `en` | 终端界面的语言：`en`（英文）或 `zh`（简体中文）；不影响 Kimi 回复使用的语言 |
 | `tui_mode` | `string` | `fullscreen` | 界面布局：`regular` 渲染进终端滚动缓冲区；`fullscreen` 部分组件支持鼠标交互，交互更顺手 |
 | `copy_on_select` | `boolean` | `true` | 仅全屏模式：选中文本即复制；也可以按 `Ctrl-C` 复制 |
 | `wheel_scroll_lines` | `"auto" \| integer` | `"auto"` | 仅全屏模式：每次鼠标滚轮事件滚动的行数（`"auto"` 或正整数）；`"auto"` 会在快速滚动时自动提速 |
@@ -851,6 +852,7 @@ model、cwd、git 分支、permission 模式、plan 模式、上下文用量、s
 ```toml
 # ~/.kimi-code/tui.toml
 theme = "auto" # "auto" | "dark" | "light" | 自定义主题名
+# language = "en" # "en" | "zh"
 # tui_mode = "fullscreen" # "fullscreen" | "regular"
 copy_on_select = true # 仅全屏模式：false 表示按 Ctrl-C 才复制
 # wheel_scroll_lines = "auto" # 仅全屏模式："auto" 或每次滚轮事件滚动的行数（如 1、2、3、5、10）
