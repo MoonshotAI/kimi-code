@@ -63,7 +63,7 @@ function paintLeaf(element: Element, rect: Rect, clip: Rect, bound: Rect, paint:
 	if (!ranges) return;
 	if (element instanceof TextBlock) paintText(element, ranges, rect, clip, paint);
 	else if (element instanceof AnsiComponentElement) paintLines(element, ranges, rect, clip, paint);
-	else if (element instanceof Image) paintCells(ranges, 0, rect.x, rect.y, clip, paint);
+	else if (element instanceof Image) paintCells(element, ranges, 0, rect.x, rect.y, clip, paint);
 }
 
 /** Paints the ranges over the graphemes of a TextBlock, at the cells paintText puts them in. */
@@ -90,7 +90,7 @@ function paintText(block: TextBlock, ranges: readonly HighlightRange[], rect: Re
 			const offset = layout.graphemeStart(grapheme);
 			while (next < ranges.length && ranges[next]!.end <= offset) next++;
 			for (let covering = next; covering < ranges.length && ranges[covering]!.start <= offset; covering++) {
-				addAttrs(paint.buffer, y, rect.x + x, width, clip, ranges[covering]!.attrs);
+				addAttrs(paint.buffer, block, y, rect.x + x, width, clip, ranges[covering]!.attrs);
 			}
 			x += width;
 		}
@@ -118,15 +118,24 @@ function paintLines(
 		if (isImageLine(lines[line]!)) continue;
 		for (let index = first; index < next; index++) {
 			const range = ranges[index]!;
-			addAttrs(paint.buffer, rect.y + shown, rect.x + range.start, range.end - range.start, clip, range.attrs);
+			addAttrs(paint.buffer, leaf, rect.y + shown, rect.x + range.start, range.end - range.start, clip, range.attrs);
 		}
 	}
 }
 
-function paintCells(ranges: readonly HighlightRange[], line: number, x: number, y: number, clip: Rect, paint: Paint): void {
+function paintCells(
+	image: Image,
+	ranges: readonly HighlightRange[],
+	line: number,
+	x: number,
+	y: number,
+	clip: Rect,
+	paint: Paint,
+): void {
 	if (y < clip.y || y >= clip.y + clip.height) return;
 	for (const range of ranges) {
-		if (range.line === line) addAttrs(paint.buffer, y, x + range.start, range.end - range.start, clip, range.attrs);
+		if (range.line !== line) continue;
+		addAttrs(paint.buffer, image, y, x + range.start, range.end - range.start, clip, range.attrs);
 	}
 }
 
@@ -142,10 +151,20 @@ function firstRange(ranges: readonly HighlightRange[], follows: (range: Highligh
 	return low;
 }
 
-function addAttrs(buffer: CellBuffer, y: number, x: number, width: number, clip: Rect, attrs: number): void {
+function addAttrs(
+	buffer: CellBuffer,
+	leaf: Element,
+	y: number,
+	x: number,
+	width: number,
+	clip: Rect,
+	attrs: number,
+): void {
 	if (y < 0 || y >= buffer.height) return;
 	const start = Math.max(x, clip.x, 0);
 	const end = Math.min(x + width, clip.x + clip.width, buffer.width);
 	const row = y * buffer.width;
-	for (let cell = start; cell < end; cell++) buffer.attrs[row + cell]! |= attrs;
+	for (let cell = row + start; cell < row + end; cell++) {
+		if (!buffer.paintedOver(cell, leaf)) buffer.attrs[cell]! |= attrs;
+	}
 }

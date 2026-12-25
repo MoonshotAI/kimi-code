@@ -990,7 +990,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 						const text = selectableText(child, inner);
 						const from = childOnStart && start.kind === "text" ? start.offset : 0;
 						const to = childOnEnd && end.kind === "text" ? endOffset(text, end) : Number.POSITIVE_INFINITY;
-						highlightText(text, childScreen, childClip, from, to, buffer, rowShift);
+						highlightText(child, text, childScreen, childClip, from, to, buffer, rowShift);
 					} else if (child instanceof AnsiComponentElement && selectableBy(child[layoutSymbol].style.userSelect, inner)) {
 						const rowStart = childOnStart && start.kind === "row" ? start : undefined;
 						const rowEnd = childOnEnd && end.kind === "row" ? end : undefined;
@@ -1061,15 +1061,18 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	}
 }
 
-function invertCells(buffer: CellBuffer, y: number, from: number, to: number, clip: Rect): void {
+function invertCells(buffer: CellBuffer, leaf: Element, y: number, from: number, to: number, clip: Rect): void {
 	if (y < 0 || y >= buffer.height) return;
 	const start = Math.max(from, clip.x, 0);
 	const end = Math.min(to, clip.x + clip.width, buffer.width);
 	const row = y * buffer.width;
-	for (let x = start; x < end; x++) buffer.attrs[row + x]! |= CellAttr.Inverse;
+	for (let cell = row + start; cell < row + end; cell++) {
+		if (!buffer.paintedOver(cell, leaf)) buffer.attrs[cell]! |= CellAttr.Inverse;
+	}
 }
 
 function highlightText(
+	leaf: TextBlock,
 	text: SelectableText,
 	rect: Rect,
 	clip: Rect,
@@ -1089,7 +1092,7 @@ function highlightText(
 			if (offset >= to) break;
 			const width = layout.graphemeWidth(index);
 			if (width > 0 && offset >= from && isSelectable(ranges, offset)) {
-				invertCells(buffer, rect.y + line - rowShift, x, x + width, clip);
+				invertCells(buffer, leaf, rect.y + line - rowShift, x, x + width, clip);
 			}
 			x += width;
 		}
@@ -1114,7 +1117,7 @@ function highlightRows(
 		const line = lines[row]!;
 		if (isImageLine(line)) continue;
 		const columns = rowColumns(line, row, start, end);
-		invertCells(buffer, rect.y + shown - rowShift, rect.x + columns.start, rect.x + columns.end, clip);
+		invertCells(buffer, leaf, rect.y + shown - rowShift, rect.x + columns.start, rect.x + columns.end, clip);
 	}
 }
 

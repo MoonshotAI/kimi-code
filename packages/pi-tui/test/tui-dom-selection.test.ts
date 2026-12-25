@@ -451,6 +451,20 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("highlights none of the selected text that an absolutely positioned element paints over, and still copies it", async () => {
+		const screen = new Screen(20, 3);
+		try {
+			const label = block("[x]");
+			Object.assign(label.style, { position: "absolute", top: 0, left: 6, userSelect: "none" });
+			const frame = box({}, block("first line"), block("second line"), label);
+			assert.deepStrictEqual(await screen.show(frame), ["first [x]e", "second line", ""]);
+			assert.strictEqual(await screen.select([0, 0], [19, 1]), "first line\nsecond line");
+			assert.deepStrictEqual(screen.highlighted(), ["first e", "second line", ""]);
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("selects the text of an element moved by its insets where the element shows", async () => {
 		const screen = new Screen(20, 3);
 		try {

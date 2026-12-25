@@ -2,6 +2,7 @@ import { type Color, colorToRgb, indexedColor } from "../colors.ts";
 import type { RgbColor, TerminalColors } from "../terminal-colors.ts";
 import type { ParsedLine } from "./ansi-line.ts";
 import type { StyleColor, Theme } from "./color.ts";
+import type { Element } from "./element.ts";
 
 export const ColorMode = {
 	Default: 0,
@@ -344,6 +345,7 @@ export class CellBuffer {
 	readonly links: string[];
 	/** The URL each cell links to, which a click opens also where `links` writes no OSC 8 for it. */
 	readonly hrefs: string[];
+	readonly painters: (Element | undefined)[];
 	/** Resolves the theme colors and the colors with an opacity that lines written into the buffer paint. */
 	colors = PLAIN_CELL_COLORS;
 
@@ -357,6 +359,7 @@ export class CellBuffer {
 		this.attrs = new Uint8Array(size);
 		this.links = new Array<string>(size).fill("");
 		this.hrefs = new Array<string>(size).fill("");
+		this.painters = new Array<Element | undefined>(size).fill(undefined);
 	}
 
 	clear(): void {
@@ -366,6 +369,7 @@ export class CellBuffer {
 		this.attrs.fill(0);
 		this.links.fill("");
 		this.hrefs.fill("");
+		this.forgetPainters();
 	}
 
 	copyFrom(source: CellBuffer): void {
@@ -379,7 +383,7 @@ export class CellBuffer {
 		this.attrs.set(source.attrs);
 	}
 
-	writeLine(line: ParsedLine, x: number, y: number, clipStart: number, clipEnd: number): void {
+	writeLine(line: ParsedLine, x: number, y: number, clipStart: number, clipEnd: number, painter?: Element): void {
 		const start = Math.max(clipStart, x, 0);
 		const end = Math.min(clipEnd, x + line.width, this.width);
 		if (y < 0 || y >= this.height || start >= end) return;
@@ -393,6 +397,7 @@ export class CellBuffer {
 			this.chars[cell] = line.chars[source]!;
 			this.links[cell] = line.links[source]!;
 			this.hrefs[cell] = line.hrefs[source]!;
+			this.painters[cell] = painter;
 			let bg = line.bg[source]!;
 			if (bg === TRANSPARENT) bg = this.bg[cell]!;
 			else if (bg >= THEME_REFERENCE) bg = colors.background(bg, this.bg[cell]!);
@@ -412,7 +417,7 @@ export class CellBuffer {
 		}
 	}
 
-	paintBackground(color: number, area: CellArea): void {
+	paintBackground(color: number, area: CellArea, painter: Element): void {
 		const opaque = !isAlphaReference(color) || alphaColors[colorValue(color)]!.alpha >= 1;
 		const start = Math.max(0, area.x);
 		const end = Math.min(this.width, area.x + area.width);
@@ -428,8 +433,18 @@ export class CellBuffer {
 				this.attrs[cell] = 0;
 				this.links[cell] = "";
 				this.hrefs[cell] = "";
+				this.painters[cell] = painter;
 			}
 		}
+	}
+
+	paintedOver(cell: number, element: Element): boolean {
+		const painter = this.painters[cell];
+		return painter !== undefined && painter !== element;
+	}
+
+	forgetPainters(): void {
+		this.painters.fill(undefined);
 	}
 
 	rowText(y: number): string {

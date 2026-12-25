@@ -167,7 +167,7 @@ export function paintTopLayer(
 			if (clip.width === 0 || clip.height === 0) continue;
 			const blank = cellLine(" ".repeat(clip.width), 0);
 			for (let y = clip.y; y < clip.y + clip.height; y++) {
-				buffer.writeLine(blank, clip.x, y, clip.x, clip.x + clip.width);
+				buffer.writeLine(blank, clip.x, y, clip.x, clip.x + clip.width, rect.element);
 			}
 			const images: ImagePlacement[] = [];
 			frame.images = images;
@@ -311,16 +311,16 @@ function paintElement(element: Element, rect: Rect, clip: Rect, bound: Rect, fra
 		const { opacity = 1 } = style;
 		const covered = opacity < 1 ? coveredCells(buffer, overflows(element) ? bound : clip) : undefined;
 		if (shows && style.backgroundColor !== undefined) {
-			buffer.paintBackground(cellColor(style.backgroundColor), clip);
+			buffer.paintBackground(cellColor(style.backgroundColor), clip, element);
 		}
-		if (shows) paintBorder(style, rect, clip, buffer);
+		if (shows) paintBorder(style, rect, clip, buffer, element);
 		forEachVisibleChild(element, rect, clip, bound, paintElement, frame);
 		if (shows && element instanceof ScrollView) {
 			paintScrollbars(element, rect, clip, buffer, element[scrollMetricsSymbol].dragged);
 		}
 		if (covered) fadeOver(buffer, covered, Math.max(0, opacity));
 	} else if (shows && frame.topLayer && element instanceof AnsiComponentElement) {
-		const context = paintContext(rect, clip, frame);
+		const context = paintContext(element, rect, clip, frame);
 		const { lines, lineOffset } = element[renderedSymbol];
 		for (let y = 0; y < context.height && lineOffset + y < lines.length; y++) {
 			const cells = parseAnsiLine(lines[lineOffset + y]!, context.width);
@@ -332,8 +332,8 @@ function paintElement(element: Element, rect: Rect, clip: Rect, bound: Rect, fra
 		const { buffer } = frame;
 		const { opacity = 1 } = style;
 		const covered = opacity < 1 ? coveredCells(buffer, clip) : undefined;
-		if (element instanceof TextControl) paintBorder(style, rect, clip, buffer);
-		canvasHooksOf(element)?.paint(paintContext(rect, clip, frame));
+		if (element instanceof TextControl) paintBorder(style, rect, clip, buffer, element);
+		canvasHooksOf(element)?.paint(paintContext(element, rect, clip, frame));
 		if (element instanceof TextArea && isScrollableElement(element)) {
 			paintScrollbars(element, rect, clip, buffer, element[scrollMetricsSymbol].dragged);
 		}
@@ -351,7 +351,7 @@ const CORNERS = {
 } as const;
 
 /** Paints the sides a box draws; a corner goes with its top or bottom side and needs the side next to it too. */
-function paintBorder(style: BoxStyle, rect: Rect, clip: Rect, buffer: CellBuffer): void {
+function paintBorder(style: BoxStyle, rect: Rect, clip: Rect, buffer: CellBuffer, painter: Element): void {
 	const borders = bordersOf(style);
 	if (borders.top + borders.right + borders.bottom + borders.left === 0) return;
 	const color = style.borderColor;
@@ -366,7 +366,7 @@ function paintBorder(style: BoxStyle, rect: Rect, clip: Rect, buffer: CellBuffer
 		(borders.right && rect.width > 1 ? right : "─");
 	if (borders.top) {
 		const line = cellLine(edge(corners.topLeft, corners.topRight), cellColor(style.borderTopColor ?? color), TRANSPARENT);
-		paintEdge(buffer, line, rect.x, rect.y, clip);
+		paintEdge(buffer, line, rect.x, rect.y, clip, painter);
 	}
 	// On a box too short for both, the top side shows.
 	if (borders.bottom && bottom >= rect.y + borders.top) {
@@ -375,18 +375,18 @@ function paintBorder(style: BoxStyle, rect: Rect, clip: Rect, buffer: CellBuffer
 			cellColor(style.borderBottomColor ?? color),
 			TRANSPARENT,
 		);
-		paintEdge(buffer, line, rect.x, bottom, clip);
+		paintEdge(buffer, line, rect.x, bottom, clip, painter);
 	}
 	const left = cellLine("│", cellColor(style.borderLeftColor ?? color), TRANSPARENT);
 	const right = cellLine("│", cellColor(style.borderRightColor ?? color), TRANSPARENT);
 	for (let y = Math.max(sideTop, clip.y); y < Math.min(sideEnd, clip.y + clip.height); y++) {
-		if (borders.left) buffer.writeLine(left, rect.x, y, clip.x, clipEnd);
-		if (borders.right) buffer.writeLine(right, rect.x + rect.width - 1, y, clip.x, clipEnd);
+		if (borders.left) buffer.writeLine(left, rect.x, y, clip.x, clipEnd, painter);
+		if (borders.right) buffer.writeLine(right, rect.x + rect.width - 1, y, clip.x, clipEnd, painter);
 	}
 }
 
-function paintEdge(buffer: CellBuffer, line: ParsedLine, x: number, y: number, clip: Rect): void {
-	if (y >= clip.y && y < clip.y + clip.height) buffer.writeLine(line, x, y, clip.x, clip.x + clip.width);
+function paintEdge(buffer: CellBuffer, line: ParsedLine, x: number, y: number, clip: Rect, painter: Element): void {
+	if (y >= clip.y && y < clip.y + clip.height) buffer.writeLine(line, x, y, clip.x, clip.x + clip.width, painter);
 }
 
 /**
@@ -575,7 +575,7 @@ function bottomAt(children: readonly Element[], index: number, from: number): nu
 	return undefined;
 }
 
-function paintContext(rect: Rect, clip: Rect, frame: Frame): PaintContext {
+function paintContext(element: Element, rect: Rect, clip: Rect, frame: Frame): PaintContext {
 	const { buffer } = frame;
 	const visible = { x: clip.x - rect.x, y: clip.y - rect.y, width: clip.width, height: clip.height };
 	return {
@@ -585,7 +585,7 @@ function paintContext(rect: Rect, clip: Rect, frame: Frame): PaintContext {
 		writeLine(line, x, y) {
 			const row = rect.y + y;
 			if (row < clip.y || row >= clip.y + clip.height) return;
-			buffer.writeLine(line, rect.x + x, row, clip.x, clip.x + clip.width);
+			buffer.writeLine(line, rect.x + x, row, clip.x, clip.x + clip.width, element);
 		},
 		setHardwareCursor(x, y) {
 			const col = rect.x + x;

@@ -858,6 +858,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		const topLayerCursor = paintTopLayer(this.document, buffer, contentOffset, layers, (element) => {
 			if (selected && element === selectedLayer) this.selectionModel.highlight(selected, buffer, contentOffset);
 		});
+		buffer.forgetPainters();
 		const images = uncoveredImages(layers);
 
 		let cursor: { row: number; col: number } | null;
@@ -1106,6 +1107,7 @@ function moveRowsUp(buffer: CellBuffer, rows: number): void {
 	buffer.chars.copyWithin(0, offset).fill(SPACE, fillFrom);
 	buffer.links.copyWithin(0, offset).fill("", fillFrom);
 	buffer.hrefs.copyWithin(0, offset).fill("", fillFrom);
+	buffer.painters.copyWithin(0, offset).fill(undefined, fillFrom);
 	buffer.fg.copyWithin(0, offset).fill(0, fillFrom);
 	buffer.bg.copyWithin(0, offset).fill(0, fillFrom);
 	buffer.attrs.copyWithin(0, offset).fill(0, fillFrom);

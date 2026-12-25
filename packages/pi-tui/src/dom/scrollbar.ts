@@ -137,7 +137,7 @@ function paintScrollbar(
 					TRANSPARENT,
 				);
 		if (thin) line.attrs[0] = CellAttr.Bold;
-		buffer.writeLine(line, across ? at : geometry.line, across ? geometry.line : at, clip.x, clip.x + clip.width);
+		buffer.writeLine(line, across ? at : geometry.line, across ? geometry.line : at, clip.x, clip.x + clip.width, view);
 	}
 }
 
