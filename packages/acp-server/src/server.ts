@@ -583,8 +583,13 @@ export class AcpServer {
     if (await couldPickModel(this.klient)) return;
     const summaries = await this.klient.global.auth.summarize();
     if (!summaries.some((s) => s.loggedIn)) {
-      throw RequestError.authRequired();
+      throw RequestError.authRequired(undefined, await this.unreadableConfig());
     }
+  }
+
+  private async unreadableConfig(): Promise<string | undefined> {
+    const diagnostics = await this.klient.global.config.diagnostics();
+    return diagnostics.find(({ severity }) => severity === 'error')?.message;
   }
 }
 
