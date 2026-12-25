@@ -442,7 +442,7 @@ defineExpose({ confirmDiscard });
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   min-height: 0;
   overflow-y: auto;
   padding-block: var(--p-focus-ring-w);
@@ -451,31 +451,34 @@ defineExpose({ confirmDiscard });
 .settings-tab-sep {
   flex: none;
   height: 0;
-  margin: var(--space-1-5) var(--space-2);
-  border-top: var(--p-hairline) solid var(--color-line);
+  margin: var(--space-1) var(--space-2);
+  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
 }
 .tab {
   display: flex;
   flex: none;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
   height: var(--space-8);
   padding: 0 var(--space-2);
   border: none;
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--color-text);
   font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-ui-strong);
+  font-size: var(--text-base);
+  font-weight: var(--weight-regular);
+  line-height: 20px;
   text-align: left;
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
-.tab:hover { background: var(--color-hover); color: var(--color-text-strong); }
-.tab.on { background: var(--color-selected); color: var(--color-text); }
+.tab:hover { background: var(--color-hover); }
+.tab.on { background: var(--color-selected); }
 .tab:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
-.tab__external-btn { margin-left: auto; }
+.tab :deep(.kw-icon) { width: 18px; height: 18px; }
+.tab--external { padding-right: 1.5px; }
+.tab__external-btn { margin-left: auto; border-radius: var(--radius-md); }
 
 .body {
   display: flex;
