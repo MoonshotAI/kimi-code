@@ -278,6 +278,42 @@ describe('SessionLockService', () => {
     degraded.dispose();
   });
 
+  describe('while its lock file cannot be read', () => {
+    function blockReads(): () => void {
+      const read = readFileSync;
+      const spy = vi.spyOn(fs, 'readFileSync').mockImplementation(((path: string, encoding: 'utf8') => {
+        if (path === lockPath(homeDir, SID)) throw Object.assign(new Error('too many open files'), { code: 'EMFILE' });
+        return read(path, encoding);
+      }) as typeof readFileSync);
+      return () => { spy.mockRestore(); };
+    }
+
+    it('keeps a session it holds', () => {
+      serviceA.hold(SID);
+      const { token } = readLockFile(homeDir, SID);
+
+      const unblock = blockReads();
+      expect(serviceA.held(SID)).toBe(true);
+      expect(serviceA.tryHold(SID)).toBe(true);
+      unblock();
+
+      expect(readLockFile(homeDir, SID).token).toBe(token);
+      expect(serviceB.tryHold(SID)).toBe(false);
+    });
+
+    it('can hold a session again that it released meanwhile', () => {
+      serviceA.hold(SID);
+      const unblock = blockReads();
+      serviceA.release(SID);
+      unblock();
+
+      expect(serviceA.tryHold(SID)).toBe(true);
+      expect(serviceB.tryHold(SID)).toBe(false);
+      serviceA.release(SID);
+      expect(existsSync(lockPath(homeDir, SID))).toBe(false);
+    });
+  });
+
   it('releases held locks when the process exit hook fires', () => {
     const onSpy = vi.spyOn(process, 'on');
     const offSpy = vi.spyOn(process, 'off');

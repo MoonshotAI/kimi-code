@@ -4,12 +4,17 @@ import type { ConversationRequestDebug } from '../core/conversation';
 import { isNotifyUserTool, normalizeToolName } from '../core/lib';
 import { isProjectLineTool, projectToolKind, sentMessage, type ProjectLineScope } from './chat/projectTools';
 import { parseAskOutput } from './chat/tool-calls/askUserToolParse';
-import { mayContainThreadLink, parseMentionLinks, stripAttachmentLinks } from '../editor/model';
-import { skillActivationsBubbleText } from '../editor/features/mention';
+import { mayContainThreadLink, parseMentionLinks, serializeMention, stripAttachmentLinks } from '../editor/model';
+import { skillActivationHasPill, skillActivationsBubbleText } from '../editor/features/mention';
 
 export function userTurnDisplayText(turn: ChatTurn): string {
   if (turn.skillActivations && turn.skillActivations.length > 0) {
     return skillActivationsBubbleText(turn.skillActivations, turn.text);
+  }
+  const skill = turn.skillActivation;
+  if (skill !== undefined && !skillActivationHasPill(skill)) {
+    const pill = serializeMention({ kind: 'skill', name: skill.name, path: skill.path ?? '' });
+    return skill.args ? `${pill} ${skill.args}` : pill;
   }
   return turn.text;
 }

@@ -363,6 +363,53 @@ describe('FlagService', () => {
     expect(flags.explain('graduated_on_tui')?.source).toBe('env');
   });
 
+  it('evaluates canary stage by host release channel and excludes it from exposedIds', async () => {
+    const canaryStageFlag: FlagDefinitionInput = {
+      id: 'canary_feature',
+      title: 'Canary feature',
+      description: 'On in Canary, off in Stable.',
+      env: 'KIMI_CODE_EXPERIMENTAL_CANARY_FEATURE',
+      stages: { desktop: 'canary' },
+    };
+
+    const canaryDesktop = makeFlags({}, 'desktop');
+    canaryDesktop.flagRegistry.register(canaryStageFlag);
+    expect(canaryDesktop.flags.enabled('canary_feature')).toBe(true);
+    expect(canaryDesktop.flags.exposedIds()).not.toContain('canary_feature');
+    expect(canaryDesktop.flags.explainAll()).toContainEqual(
+      expect.objectContaining({
+        id: 'canary_feature',
+        stage: 'canary',
+        enabled: true,
+        active: true,
+        source: 'default',
+      }),
+    );
+    await canaryDesktop.config.set(EXPERIMENTAL_SECTION, { desktop: { canary_feature: false } });
+    expect(canaryDesktop.flags.enabled('canary_feature')).toBe(false);
+
+    const stableIx = disposables.add(new TestInstantiationService());
+    const baseBootstrap = stubBootstrap(homeDir, {}, { surface: 'desktop', experimentalProfile: 'desktop' });
+    stableIx.stub(IBootstrapService, {
+      ...baseBootstrap,
+      clientIdentity: { ...baseBootstrap.clientIdentity, platform: 'kimi_code_desktop', version: '1.8.0' },
+    });
+    stableIx.stub(ILogService, stubLog());
+    stableIx.stub(IFileSystemStorageService, new InMemoryStorageService());
+    stableIx.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
+    stableIx.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    registerTestConfigService(stableIx);
+    stableIx.set(IFlagRegistry, new SyncDescriptor(FlagRegistryService));
+    stableIx.set(IFlagService, new SyncDescriptor(FlagService));
+    stableIx.get(IFlagRegistry).register(canaryStageFlag);
+    await stableIx.get(IConfigService).set(EXPERIMENTAL_SECTION, { desktop: { canary_feature: true } });
+
+    const stableFlags = stableIx.get(IFlagService);
+    expect(stableFlags.enabled('canary_feature')).toBe(false);
+    expect(stableFlags.explainAll().map((f) => f.id)).not.toContain('canary_feature');
+    expect(stableFlags.exposedIds()).not.toContain('canary_feature');
+  });
+
   it('filters explainAll and exposedIds to flags declared for the active surface while keeping enabled() functional across surfaces', async () => {
     const { config, flags: webFlags } = makeFlags({}, 'web');
     expect(webFlags.explainAll().map((f) => f.id)).toEqual(['example_beta']);

@@ -41,6 +41,7 @@ import {
 	EMPTY_RECT,
 	ensureChildArray,
 	ensureExtras,
+	enteredWithObservations,
 	hooksSymbol,
 	insertChild,
 	insetsOf,
@@ -48,6 +49,7 @@ import {
 	invalidateLayout,
 	layoutSymbol,
 	leaveTopLayerIfRemoved,
+	leftWithObservations,
 	markContainsPolled,
 	type Rect,
 	recountChildren,
@@ -258,14 +260,24 @@ function setChildren(box: Box, nodes: readonly BridgeNode[]): void {
 	const children = ensureChildArray(box);
 	if (children.length === nodes.length && nodes.every((node, index) => children[index] === node.element)) return;
 	removingChildren(rootOf(box), box, () => true);
+	let observed: Set<Element> | undefined;
 	for (const child of children) {
-		if (child[layoutSymbol].parent === box) child[layoutSymbol].parent = null;
+		const node = child[layoutSymbol];
+		if (node.parent !== box) continue;
+		node.parent = null;
+		if (node.mayBeObserved || node.mayHoldObserved) (observed ??= new Set()).add(child);
 	}
 	children.length = 0;
-	for (const node of nodes) {
-		children.push(node.element);
-		node.element[layoutSymbol].parent = box;
-		markContainsPolled(box, node.element);
+	for (const { element } of nodes) {
+		const stays = element[layoutSymbol].parent === null && observed?.has(element) === true;
+		children.push(element);
+		element[layoutSymbol].parent = box;
+		markContainsPolled(box, element);
+		if (!stays) enteredWithObservations(element, box);
+	}
+	if (observed) {
+		const root = rootOf(box);
+		for (const child of observed) if (child[layoutSymbol].parent === null) leftWithObservations(child, root);
 	}
 	recountChildren(box);
 	box[layoutSymbol].firstDirtyChild = 0;

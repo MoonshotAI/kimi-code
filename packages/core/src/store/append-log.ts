@@ -654,7 +654,8 @@ export class AppendLogStore {
       }
       const start = this.checkAppend(scope, key, state);
       if (start === undefined) return wrote;
-      const baseLength = recovery?.baseLength ?? start.length;
+      const baseLength = recovery?.baseLength ?? start.length ?? (await this.storage.size(scope, key)) ?? 0;
+      if (state.cutoverEpoch !== cutoverEpoch) return wrote;
       const externallyModifiedAtStart = recovery?.externallyModifiedAtStart ?? start.modified;
       try {
         state.inFlightBytes = encoded.length - offset;
@@ -671,13 +672,6 @@ export class AppendLogStore {
         if (wroteBox !== undefined) wroteBox.value = true;
       } catch (error) {
         state.inFlightBytes = 0;
-        if (baseLength === undefined) {
-          if (state.storageFailure === undefined) {
-            state.storageFailure = { error };
-            state.failureWarned = false;
-          }
-          throw state.storageFailure.error;
-        }
         state.recovery = { batch, encoded, baseLength, externallyModifiedAtStart };
         throw error;
       }

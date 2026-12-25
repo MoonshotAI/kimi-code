@@ -3,6 +3,7 @@ import type { StyleColor } from "./color.ts";
 import type { StackSizing } from "../components/stack.ts";
 import type { ParsedLine } from "./ansi-line.ts";
 import type { DocumentHost } from "./document.ts";
+import type { ResizeObserver } from "./resize-observer.ts";
 import {
 	addListener,
 	dispatch,
@@ -93,10 +94,10 @@ export interface FlexItemStyle {
 	 *
 	 * "absolute" takes the element out of its parent's flow, so it takes no room there, and places it by its insets from
 	 * the parent's padding box. With both insets of an axis set, it stretches between them, unless it sets its size on
-	 * that axis, and then top or left places it. On an axis without insets, it goes at the start of the parent's content
-	 * box, or, across the parent's flexDirection, where the parent's alignItems puts it, with "stretch" at the start. It
-	 * can paint over the parent's border and outside the parent, unless the parent is a ScrollView, a Dialog or a
-	 * Popover, which clip it to their padding box, as overflow: auto does.
+	 * that axis, and then top or left places it. On an axis without insets, it goes where the parent's justifyContent
+	 * puts children along its flexDirection, or, across it, where the parent's alignItems puts it, with "stretch" at the
+	 * start. It can paint over the parent's border and outside the parent, unless the parent is a ScrollView, a Dialog
+	 * or a Popover, which clip it to their padding box, as overflow: auto does.
 	 *
 	 * Children paint in tree order, a later one over an earlier one, and the pointer hits a later one first.
 	 *
@@ -147,6 +148,19 @@ export interface BoxStyle extends FlexItemStyle {
 	 * sits where alignItems puts it, with "stretch" at the start.
 	 */
 	alignItems?: "stretch" | "start" | "center" | "end";
+	/**
+	 * Where the children in flow sit along flexDirection, as CSS justify-content does: "start", the default, packs them
+	 * at the start of the content box, and "end" at its end, so children that do not fit stick out past its start, where
+	 * the box cuts them off. Each line of a row that wraps is packed on its own. An absolutely positioned child without
+	 * an inset along flexDirection goes to the same end, as its static position does in CSS.
+	 *
+	 * Unlike CSS:
+	 * - A child shrinks below the size of its content to fit, down to its minimum size, so children stick out only when
+	 *   they cannot shrink further, as with flexShrink 0.
+	 * - In a ScrollView, children that do not fit start at its start, so all of them can be scrolled to, as with
+	 *   justify-content: safe end.
+	 */
+	justifyContent?: "start" | "end";
 	paddingTop?: number;
 	paddingRight?: number;
 	paddingBottom?: number;
@@ -409,6 +423,16 @@ export class LayoutExtras {
 	scrollRequests: Map<Element | null, ScrollAlignment> | undefined = undefined;
 	/** On a document root: the elements that scrolled while they were laid out, to be told once the frame ends. */
 	scrolledInLayout: Set<Element> | undefined = undefined;
+	resizeObservations: ResizeObservation[] | undefined = undefined;
+	pendingResizeChecks: Set<Element> | undefined = undefined;
+	resizeLeavers: WeakRef<Element>[] | undefined = undefined;
+}
+
+export interface ResizeObservation {
+	readonly link: { observer: ResizeObserver | undefined };
+	readonly order: number;
+	width: number | undefined;
+	height: number | undefined;
 }
 
 const HIDDEN = 1;
@@ -421,6 +445,8 @@ const FOCUSABLE = 64;
 const AUTO_FOCUS = 128;
 const SHRINKS = 256;
 const SIDEWAYS = 512;
+const OBSERVED = 1024;
+const OBSERVED_WITHIN = 2048;
 
 export class LayoutNode {
 	parent: Element | null = null;
@@ -503,6 +529,22 @@ export class LayoutNode {
 
 	set sideways(sideways: boolean) {
 		this.flags = sideways ? this.flags | SIDEWAYS : this.flags & ~SIDEWAYS;
+	}
+
+	get mayBeObserved(): boolean {
+		return (this.flags & OBSERVED) !== 0;
+	}
+
+	set mayBeObserved(observed: boolean) {
+		this.flags = observed ? this.flags | OBSERVED : this.flags & ~OBSERVED;
+	}
+
+	get mayHoldObserved(): boolean {
+		return (this.flags & OBSERVED_WITHIN) !== 0;
+	}
+
+	set mayHoldObserved(mayHoldObserved: boolean) {
+		this.flags = mayHoldObserved ? this.flags | OBSERVED_WITHIN : this.flags & ~OBSERVED_WITHIN;
 	}
 
 	/** Whether the parent lays the element out among its other children. */
@@ -1037,7 +1079,9 @@ const LONGHANDS: ReadonlyMap<PropertyKey, readonly PropertyKey[]> = new Map([
 function isStyleColor(value: unknown): value is StyleColor {
 	if (typeof value !== "object" || value === null) return false;
 	const kind = (value as { readonly kind?: unknown }).kind;
-	return kind === "theme" || kind === "alpha" || kind === "rgb" || kind === "indexed" || kind === "oklch";
+	return (
+		kind === "theme" || kind === "alpha" || kind === "mix" || kind === "rgb" || kind === "indexed" || kind === "oklch"
+	);
 }
 
 function sameStyleColor(color: StyleColor, other: StyleColor): boolean {
@@ -1050,6 +1094,14 @@ function sameStyleColor(color: StyleColor, other: StyleColor): boolean {
 	if (color.kind === "oklch") {
 		const { l, c, h } = color;
 		return other.kind === "oklch" && Object.is(l, other.l) && Object.is(c, other.c) && Object.is(h, other.h);
+	}
+	if (color.kind === "mix") {
+		return (
+			other.kind === "mix" &&
+			Object.is(color.ratio, other.ratio) &&
+			sameStyleColor(color.a, other.a) &&
+			sameStyleColor(color.b, other.b)
+		);
 	}
 	return other.kind === "alpha" && Object.is(color.alpha, other.alpha) && sameStyleColor(color.color, other.color);
 }
@@ -1110,6 +1162,7 @@ export function detach(element: Element): DocumentHost | undefined {
 	node.rect = EMPTY_RECT;
 	recount(parent, childKinds(element, parent), 0);
 	const host = childrenChanged(parent, index);
+	leftWithObservations(element, root);
 	leaveTopLayerIfRemoved(root);
 	return host;
 }
@@ -1121,6 +1174,7 @@ export function insertChild(box: Box, element: Element, index: number): Document
 	else ensureChildArray(box).splice(index, 0, element);
 	element[layoutSymbol].parent = box;
 	markContainsPolled(box, element);
+	enteredWithObservations(element, box);
 	recount(box, 0, childKinds(element, box));
 	return childrenChanged(box, index);
 }
@@ -1141,9 +1195,60 @@ export function appendChildren(box: Box, elements: readonly Element[]): Document
 	for (const element of elements) {
 		element[layoutSymbol].parent = box;
 		markContainsPolled(box, element);
+		enteredWithObservations(element, box);
 		recount(box, 0, childKinds(element, box));
 	}
 	return childrenChanged(box, index);
+}
+
+export function queueResizeCheck(element: Element): void {
+	const extras = rootOf(element)[layoutSymbol].extras;
+	if (extras?.host === undefined) return;
+	extras.pendingResizeChecks ??= new Set();
+	extras.pendingResizeChecks.add(element);
+}
+
+export function forEachObserved(element: Element, visit: (observed: Element) => void): boolean {
+	const node = element[layoutSymbol];
+	let found = false;
+	if (node.mayBeObserved) {
+		visit(element);
+		found = true;
+	}
+	if (!node.mayHoldObserved) return found;
+	let within = false;
+	for (const child of node.children) {
+		const childNode = child[layoutSymbol];
+		if ((childNode.mayBeObserved || childNode.mayHoldObserved) && forEachObserved(child, visit)) within = true;
+	}
+	if (!within) node.mayHoldObserved = false;
+	return found || within;
+}
+
+export function markObservedWithin(parent: Element | null): void {
+	for (let ancestor = parent; ancestor && !ancestor[layoutSymbol].mayHoldObserved; ancestor = ancestor.parent) {
+		ancestor[layoutSymbol].mayHoldObserved = true;
+	}
+}
+
+export function enteredWithObservations(element: Element, parent: Element): void {
+	const node = element[layoutSymbol];
+	if (!node.mayBeObserved && !node.mayHoldObserved) return;
+	markObservedWithin(parent);
+	if (rootOf(parent)[layoutSymbol].extras?.host === undefined) return;
+	forEachObserved(element, queueResizeCheck);
+}
+
+export function leftWithObservations(element: Element, root: Element): void {
+	const node = element[layoutSymbol];
+	if (!node.mayBeObserved && !node.mayHoldObserved) return;
+	const extras = root[layoutSymbol].extras;
+	if (extras?.host === undefined) return;
+	forEachObserved(element, (observed) => {
+		extras.pendingResizeChecks?.delete(observed);
+		extras.resizeLeavers ??= [];
+		extras.resizeLeavers.push(new WeakRef(observed));
+	});
 }
 
 export function ensureChildArray(element: Element): Element[] {
@@ -1400,6 +1505,7 @@ export class Box extends Element {
 			recount(this, childKinds(child, this), 0);
 			child[layoutSymbol].parent = null;
 			child[layoutSymbol].rect = EMPTY_RECT;
+			leftWithObservations(child, root);
 		}
 		if (children.length > 0) ensureChildArray(this).length = 0;
 		this.append(...elements);

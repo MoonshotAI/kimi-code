@@ -42,6 +42,7 @@ import {
   type TranscriptEntry,
   type TUIStartupState,
 } from './types';
+import { copyWithToast } from './utils/copy-selection';
 import { ImageAttachmentStore } from './utils/image-attachment-store';
 import {
   setMarkdownAltScreenActive,
@@ -305,6 +306,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
       ui.requestRender();
     },
     initialMode === 'fullscreen',
+    (text) => copyWithToast(ui, text),
   );
   const layoutShell = new TuiLayoutShell(footer, [
     notifyPanelContainer,

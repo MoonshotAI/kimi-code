@@ -733,6 +733,8 @@ interface ComposerBox {
   readonly scrolled: boolean;
 }
 
+const READS_THE_DRAWN_CURSOR = process.platform === 'win32';
+
 function composerBox(screen: Pick<Screen, 'viewport'>): ComposerBox | undefined {
   const lines = screen.viewport.map((row) => row.trim());
   const top = lines.findLastIndex((line, index) => EDITOR_TOP.test(line) && lines[index + 1]?.startsWith(EDITOR_PROMPT) === true);
@@ -2558,13 +2560,13 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (outcome === 'failed') throw this.failure('init() saw the CLI fail to run /init.', await this.read());
   }
 
-  async useSkill(name: string): Promise<void> {
+  async useSkill(name: string, args?: string): Promise<void> {
     const screen = await this.read();
     if (!this.turnOver(screen)) {
       throw this.failure('useSkill() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
     }
     this.assertEmptyInput('useSkill()', screen);
-    const command = `${SKILL_COMMAND}${name}`;
+    const command = args === undefined ? `${SKILL_COMMAND}${name}` : `${SKILL_COMMAND}${name} ${args}`;
     await this.type(command);
     await this.enter(command, screen);
   }
@@ -3107,12 +3109,11 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       );
     } catch (cause) {
       if (!(cause instanceof WaitTimeoutError)) throw cause;
-      const { x, y } = this.terminal.getCursorPosition();
       const found =
         last === undefined
           ? 'the screen shows no input box'
           : last.caret === undefined
-            ? `the cursor is outside the rows the input box shows, at column ${x + 1} of row ${y + 1}`
+            ? this.cursorOutsideBox(last)
             : `the cursor stands between ${JSON.stringify(last.caret.before)} and ${JSON.stringify(last.caret.after)}`;
       throw new Error(this.failure(`${expected}, but ${found}.`, await this.read()).message, { cause });
     }
@@ -3122,11 +3123,45 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const screen = await this.read();
     const box = composerBox(screen);
     if (box === undefined) return undefined;
-    const { x, y } = this.terminal.getCursorPosition();
+    const at = this.caretCell(box);
+    if (at === undefined) return { ...box, caret: undefined };
+    const { x, y } = at;
     const row = y - box.top;
     if (row < 0 || row >= box.rows.length || x < box.left || x > box.right) return { ...box, caret: undefined };
     const line = screen.viewport[y] ?? '';
     return { ...box, caret: { row, before: sliceColumns(line, box.left, x), after: sliceColumns(line, x, box.right).trimEnd() } };
+  }
+
+  private caretCell(box: ComposerBox): { readonly x: number; readonly y: number } | undefined {
+    const drawn = this.drawnCursor(box);
+    if (READS_THE_DRAWN_CURSOR) return drawn;
+    const cursor = this.terminal.getCursorPosition();
+    return this.drawnElsewhere(box) ? undefined : cursor;
+  }
+
+  private drawnElsewhere(box: ComposerBox): boolean {
+    const drawn = this.drawnCursor(box);
+    const { x, y } = this.terminal.getCursorPosition();
+    const inside = y >= box.top && y < box.top + box.rows.length && x >= box.left && x <= box.right;
+    return inside && drawn?.cells === 1 && (drawn.x !== x || drawn.y !== y);
+  }
+
+  private drawnCursor(box: ComposerBox): { readonly x: number; readonly y: number; readonly cells: number } | undefined {
+    const drawn: { x: number; y: number }[] = [];
+    for (let y = box.top; y < box.top + box.rows.length; y += 1) {
+      for (let x = box.left; x <= box.right; x += 1) {
+        if (this.terminal.getCell(x, y).inverse) drawn.push({ x, y });
+      }
+    }
+    const [first] = drawn;
+    return first !== undefined && drawn.every((cell, index) => cell.y === first.y && cell.x === first.x + index) ? { ...first, cells: drawn.length } : undefined;
+  }
+
+  private cursorOutsideBox(box: ComposerBox): string {
+    if (READS_THE_DRAWN_CURSOR) return 'the rows the input box shows do not draw one cursor';
+    const { x, y } = this.terminal.getCursorPosition();
+    if (this.drawnElsewhere(box)) return `the terminal cursor stands at column ${x + 1} of row ${y + 1}, but the input box draws its cursor in another cell`;
+    return `the cursor is outside the rows the input box shows, at column ${x + 1} of row ${y + 1}`;
   }
 
   private async highlighted(y: number, from: number, to: number): Promise<string | undefined> {

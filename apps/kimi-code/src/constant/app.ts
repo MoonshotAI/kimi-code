@@ -16,11 +16,15 @@ export const WEB_USER_AGENT_SUFFIX = 'web';
 
 export const CLI_SHUTDOWN_TIMEOUT_MS = 3000;
 
+export const PROMPT_FILE_HISTORY_TIMEOUT_MS = 1500;
+
 export const PROMPT_CLEANUP_TIMEOUT_MS = 8000;
 
 export const HEADLESS_FORCE_EXIT_GRACE_MS = 2000;
 
 export const HEADLESS_STDIO_DRAIN_TIMEOUT_MS = 10000;
+
+export const PROMPT_READER_CHECK_TIMEOUT_MS = 1000;
 
 export const NPM_PACKAGE_NAME = '@moonshot-ai/kimi-code';
 
