@@ -1,5 +1,5 @@
 export default {
-  title: 'Project settings',
+  title: 'Tower Project settings',
   loading: 'Loading the project',
   loadFailed: 'The project couldn’t be loaded.',
   retry: 'Retry now',
@@ -141,13 +141,13 @@ export default {
   },
   danger: {
     title: 'Archive or delete',
-    archive: 'Archive project',
+    archive: 'Archive Tower Project',
     archiveHint: 'Hides it from the sidebar and deletes nothing',
     archiveButton: 'Archive',
-    unarchive: 'Archived project',
+    unarchive: 'Archived Tower Project',
     unarchiveHint: 'It’s hidden from the sidebar',
     unarchiveButton: 'Restore',
-    delete: 'Delete project',
+    delete: 'Delete Tower Project',
     deleteHint: 'Your folder and its code stay',
     deleteButton: 'Delete',
     deleteTitle: 'Delete “{name}”?',

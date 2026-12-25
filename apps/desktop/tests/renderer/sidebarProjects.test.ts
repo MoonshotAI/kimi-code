@@ -81,21 +81,21 @@ describe('folding projects', () => {
     const scene = twoProjects();
     await openSidebar(scene);
 
-    screen.getByLabel('Collapse all folders').click();
+    screen.getByLabel('Collapse all projects').click();
     await settle();
     expect(order(everything)).toEqual(['web', 'api']);
-    expect(screen.queryAllByLabel('Collapse all folders')).toEqual([]);
+    expect(screen.queryAllByLabel('Collapse all projects')).toEqual([]);
 
     titled('api').click();
     await settle();
     expect(order(everything)).toEqual(['web', 'api', 'Add cache']);
-    screen.getByLabel('Collapse all folders').click();
+    screen.getByLabel('Collapse all projects').click();
     await settle();
 
     cleanup();
     await openSidebar(scene);
     expect(order(everything)).toEqual(['web', 'api']);
-    screen.getByLabel('Expand all folders').click();
+    screen.getByLabel('Expand all projects').click();
     await settle();
     expect(order(everything)).toEqual(everything);
     cleanup();
@@ -105,8 +105,8 @@ describe('folding projects', () => {
 
   it('opens the folded section again when all projects are folded or unfolded', async () => {
     await openSidebar(twoProjects());
-    for (const [action, listed] of [['Collapse all folders', ['web', 'api']], ['Expand all folders', everything]] as const) {
-      screen.getByRole('button', { name: 'Collapse folders' }).click();
+    for (const [action, listed] of [['Collapse all projects', ['web', 'api']], ['Expand all projects', everything]] as const) {
+      screen.getByRole('button', { name: 'Collapse projects' }).click();
       await settle();
       expect(order(everything)).toEqual([]);
       screen.getByLabel(action).click();
@@ -118,14 +118,14 @@ describe('folding projects', () => {
   it('folds the whole section, remembers it, and opens it again when another view is chosen', async () => {
     const scene = twoProjects();
     await openSidebar(scene);
-    screen.getByRole('button', { name: 'Collapse folders' }).click();
+    screen.getByRole('button', { name: 'Collapse projects' }).click();
     await settle();
     expect(order(everything)).toEqual([]);
 
     cleanup();
     await openSidebar(scene);
     expect(order(everything)).toEqual([]);
-    expect(screen.getByRole('button', { name: 'Expand folders' }).getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByRole('button', { name: 'Expand projects' }).getAttribute('aria-expanded')).toBe('false');
 
     await choose(await viewMenu(), 'Flat list');
     expect(order(['Fix login', 'Add cache'])).toEqual(['Fix login', 'Add cache']);
@@ -311,22 +311,22 @@ describe('choosing how the list is arranged', () => {
     const names = ['Newest', 'Middle', 'Oldest'];
     await openSidebar(scene);
     expect(order(names)).toEqual(['Newest', 'Oldest', 'Middle']);
-    expect(screen.getByRole('button', { name: 'Collapse folders' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Collapse projects' })).toBeTruthy();
 
     const menu = await viewMenu();
-    expect(ticked(menu)).toEqual(['Group by folder', 'Last activity']);
+    expect(ticked(menu)).toEqual(['Group by project', 'Recent activity']);
     await choose(menu, 'Flat list');
     await menuGone();
     expect(order(names)).toEqual(names);
-    expect(screen.queryAllByLabel('Collapse all folders')).toEqual([]);
+    expect(screen.queryAllByLabel('Collapse all projects')).toEqual([]);
 
     cleanup();
     await openSidebar(scene);
     expect(order(names)).toEqual(names);
     const again = await viewMenu();
-    expect(ticked(again)).toEqual(['Flat list', 'Last activity']);
+    expect(ticked(again)).toEqual(['Flat list', 'Recent activity']);
     expect(entries(again)).not.toContain('Manual');
-    await choose(again, 'Group by folder');
+    await choose(again, 'Group by project');
     expect(order(names)).toEqual(['Newest', 'Oldest', 'Middle']);
   });
 
@@ -354,8 +354,8 @@ describe('choosing how the list is arranged', () => {
     expect(localStorage.getItem('kimi-web.workspace-order')).toBe(JSON.stringify(['ws-web', 'ws-docs', 'ws-api']));
 
     const menu = await viewMenu();
-    expect(ticked(menu)).toEqual(['Group by folder', 'Manual']);
-    await choose(menu, 'Last activity');
+    expect(ticked(menu)).toEqual(['Group by project', 'Manual']);
+    await choose(menu, 'Recent activity');
     expect(order(names)).toEqual(names);
   });
 });
@@ -371,10 +371,10 @@ describe('the menu of a project', () => {
     const { emitted } = await openSidebar(twoProjects());
 
     const menu = await options('api');
-    expect(entries(menu)).toEqual(['Pin', 'Copy path', 'Rename', 'Edit folder', 'Remove folder']);
-    await choose(menu, 'Edit folder');
+    expect(entries(menu)).toEqual(['Pin', 'Copy path', 'Rename', 'Edit project', 'Remove project']);
+    await choose(menu, 'Edit project');
     await menuGone();
-    await choose(await rightClick(titled('api')), 'Remove folder');
+    await choose(await rightClick(titled('api')), 'Remove project');
     await menuGone();
 
     expect(emitted).toEqual([
@@ -399,7 +399,7 @@ describe('the menu of a project', () => {
     expect(emitted).toEqual([]);
 
     await options('api');
-    await choose(await options('web'), 'Remove folder');
+    await choose(await options('web'), 'Remove project');
     expect(emitted).toEqual([['deleteWorkspace', web.id]]);
   });
 
@@ -471,8 +471,8 @@ describe('the menu of a project', () => {
   it('starts sessions in the right project and asks for a new project', async () => {
     const { emitted } = await openSidebar(twoProjects());
 
-    buttonNear('api', 'New session in this folder').click();
-    screen.getByLabel('Add folder').click();
+    buttonNear('api', 'New session in this project').click();
+    screen.getByLabel('New Project').click();
     titled('Add cache').click();
     await settle();
 
@@ -485,7 +485,7 @@ describe('the menu of a project', () => {
   });
 
   it.each([
-    ['there is no project', { workspaces: [] }, 'No folder'],
+    ['there is no project', { workspaces: [] }, 'No project'],
     ['a project has no session', { workspaces: [web] }, 'No conversations yet'],
   ])('says so when %s', async (_case, scene, text) => {
     await openSidebar(scene);
@@ -690,7 +690,7 @@ describe('the pinned section', () => {
     expect(chosen(menu)).toEqual(['Compact']);
     screen.getByLabel('Pinned options').click();
     await menuGone();
-    within(await pinnedMenu()).getByRole('menuitemradio', { name: 'Show folder' }).click();
+    within(await pinnedMenu()).getByRole('menuitemradio', { name: 'Show project' }).click();
     await menuGone();
     expect(order(['Pinned', 'web', 'Projects'])).toEqual(['Pinned', 'web', 'Projects', 'web']);
 
@@ -698,7 +698,7 @@ describe('the pinned section', () => {
     await openSidebar({ ...scene, pinnedSessions: [first.id] });
     expect(order(['Pinned', 'web', 'Projects'])).toEqual(['Pinned', 'web', 'Projects', 'web']);
     const again = await rightClick(titled('Pinned'));
-    expect(chosen(again)).toEqual(['Show folder']);
+    expect(chosen(again)).toEqual(['Show project']);
     within(again).getByRole('menuitemradio', { name: 'Compact' }).click();
     await menuGone();
     expect(order(['Pinned', 'web', 'Projects'])).toEqual(['Pinned', 'Projects', 'web']);

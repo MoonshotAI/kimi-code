@@ -402,7 +402,7 @@ describe('free up space', () => {
   it('opens from the disk notice, which counts the waiting threads', async () => {
     atlas().worktrees.waitingThreads = 5;
     await mount(DiskFullCard);
-    expect(document.body.textContent).toContain('5 threads are waiting');
+    expect(document.body.textContent).toContain('5 sub-sessions are waiting');
     screen.getByRole('button', { name: msg('projectWorktrees.freeSpace.title') }).click();
     await settle(16);
     expect(screen.queryByRole('dialog')).not.toBeNull();

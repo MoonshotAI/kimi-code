@@ -825,7 +825,7 @@ function openBrowserPage(browserId: string): void {
 }
 
 async function pickProjectFolder(): Promise<string | undefined> {
-  return (await pickMoreWorkspaceDirs())[0];
+  return (await pickMoreWorkspaceDirs(t('workspace.pickTitle')))[0];
 }
 
 const sessionInfoAvailableTabs = computed(() => panelLauncherItems({
@@ -2089,6 +2089,7 @@ function openPr(url: string): void {
       :get-fs-home="() => getFsHome(folderPickerRequest?.hostId)"
       :default-path="folderPickerRequest.defaultPath"
       :host-id="folderPickerRequest.hostId"
+      :title="folderPickerRequest.title"
       :mkdir-fs="(path) => mkdirFs(path, folderPickerRequest?.hostId)"
       @add="completeWorkspaceFolderPicker([$event])"
       @add-many="completeWorkspaceFolderPicker"

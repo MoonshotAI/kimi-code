@@ -134,11 +134,11 @@ const SESSION_UNTITLED = 'untitled';
 const UNREAD_MARK = 'session-unread';
 const SESSION_BUSY = 'Loading';
 const PROJECT_ID = 'data-ws-id';
-const REMOVE_PROJECT = 'Remove folder';
-const NEW_PROJECT = 'Add folder';
-const NEW_PROJECT_DIALOG = 'Add folder';
+const REMOVE_PROJECT = 'Remove project';
+const NEW_PROJECT = 'New Project';
+const NEW_PROJECT_DIALOG = 'New project';
 const ADD_FOLDERS = 'Click to add folders you can read and write';
-const ADD_PROJECT_DIALOG = 'Choose a folder';
+const ADD_PROJECT_DIALOG = 'Add project';
 const PROJECT_PATH = 'Path or folder search';
 const ADD_ONE_FOLDER = 'Add folder (1)';
 const LOADING_FOLDERS = 'Loading directories…';
@@ -298,7 +298,7 @@ const ARCHIVED_NAME = '.archive-name';
 const ARCHIVED_LOADING = 'Loading all archived sessions…';
 const RESTORE = 'Restore';
 const SEARCH = /^Search\b/;
-const SEARCH_DIALOG = 'Search sessions and folders';
+const SEARCH_DIALOG = 'Search sessions and projects';
 const SEARCH_RESULT_TITLE = '.sd-title';
 const COMPACT_COMMAND = '/compact';
 const COMPACTED = /^Context compacted/;
@@ -3235,7 +3235,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const menu = this.page.getByRole('menu', { name: 'Environment', exact: true });
     const worktree = menu.getByRole('menuitemradio', { name: /^Worktree\b/ });
     await this.wait('the Worktree choice to finish checking the project', async () =>
-      (await worktree.isVisible()) && !(await worktree.getByRole('status', { name: 'Checking whether the folder is a Git repository', exact: true }).isVisible()) ? true : undefined,
+      (await worktree.isVisible()) && !(await worktree.getByRole('status', { name: 'Checking whether the project is a Git repository', exact: true }).isVisible()) ? true : undefined,
     );
     if (await worktree.isDisabled()) {
       const explanation = (await worktree.innerText()).replaceAll('\n', ' ');
@@ -3578,8 +3578,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async importProjectDirectory(directory: string): Promise<void> {
     const verb = 'importProjectDirectory()';
     await this.openProjectOptions(verb, this.workspaceName());
-    await this.press(verb, 'Edit folder', this.page.getByRole('menuitem', { name: 'Edit folder', exact: true }));
-    const dialog = this.page.getByRole('dialog', { name: 'Edit folder' });
+    await this.press(verb, 'Edit project', this.page.getByRole('menuitem', { name: 'Edit project', exact: true }));
+    const dialog = this.page.getByRole('dialog', { name: 'Edit project' });
     const folder = dialog.getByLabel(directory, { exact: true });
     const importButton = dialog.getByRole('button', { name: 'Import config from primary directory' });
     await importButton.waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
@@ -3588,7 +3588,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       throw new Error(`${verb} found ${directory} already listed before import.`);
     }
     await this.press(verb, 'Import config', importButton);
-    const empty = dialog.getByText("No importable directories in this folder's local.toml", { exact: true });
+    const empty = dialog.getByText('No importable directories in this project local.toml', { exact: true });
     await folder.or(empty).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
     if (await empty.isVisible()) {
       await this.press(verb, 'Cancel', dialog.getByRole('button', { name: 'Cancel' }));
@@ -5715,7 +5715,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   private async sessionListView(): Promise<SessionListView | undefined> {
     if (await this.sidebar().getByRole('button', { name: /^(Collapse|Expand) sessions$/ }).isVisible()) return 'flat';
-    if (await this.sidebar().getByRole('button', { name: /^(Collapse|Expand) folders$/ }).isVisible()) return 'grouped';
+    if (await this.sidebar().getByRole('button', { name: /^(Collapse|Expand) projects$/ }).isVisible()) return 'grouped';
     return undefined;
   }
 
@@ -5723,7 +5723,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const verb = 'setSessionListView()';
     if ((await this.sessionListView()) === view) throw new Error(`${verb} found the session list already ${view}.\n${await this.describe()}`);
     await this.press(verb, 'List options', this.sidebar().getByRole('button', { name: 'List options', exact: true }));
-    const choice = view === 'flat' ? 'Flat list' : 'Group by folder';
+    const choice = view === 'flat' ? 'Flat list' : 'Group by project';
     await this.press(verb, choice, this.page.getByRole('menuitem', { name: choice, exact: true }));
     await this.expectSessionListView(view);
   }
@@ -6452,7 +6452,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const verb = 'deleteProject()';
     await this.chooseInProjectMenu(verb, name, 'Delete');
     const dialog = this.page.getByRole('dialog', { name: `Delete “${name}”?`, exact: true });
-    const remove = dialog.getByRole('button', { name: 'Delete project', exact: true });
+    const remove = dialog.getByRole('button', { name: 'Delete Tower Project', exact: true });
     await this.wait('the dialog that says what is deleted', async () => ((await remove.isVisible()) && (await remove.isEnabled()) ? true : undefined));
     const lists = async (title: string): Promise<string[]> =>
       (await dialog.locator('.lists > div').filter({ has: this.page.getByRole('heading', { name: title, exact: true }) }).getByRole('listitem').allInnerTexts()).map((text) => text.replaceAll(/\s+/g, ' ').trim());
@@ -6462,7 +6462,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       throw new Error(`${verb} read ${JSON.stringify(shown)} in the dialog instead of ${JSON.stringify(says)}, so it cancelled.`);
     }
     await this.pictureDialog('删除项目对话框');
-    await this.press(verb, 'Delete project', remove);
+    await this.press(verb, 'Delete Tower Project', remove);
     await this.wait(`the project ${JSON.stringify(name)} to leave the sidebar`, async () => (!(await dialog.isVisible()) && (await this.kimiProjectRow(name).count()) === 0 ? true : undefined));
   }
 
@@ -6492,9 +6492,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if ((await current.count()) !== 1) throw new Error(`${verb} needs an open project.\n${await this.describe()}`);
     const name = (await current.innerText({ timeout: TIMEOUTS.wait })).trim();
     await this.chooseInProjectMenu(verb, name, 'Tower Project settings');
-    const settings = this.page.getByRole('dialog', { name: `Project settings, ${name}`, exact: true });
+    const settings = this.page.getByRole('dialog', { name: `Tower Project settings, ${name}`, exact: true });
     await this.press(verb, tab, settings.getByRole('button', { name: tab, exact: true }));
-    return this.page.getByRole('dialog', { name: /^Project settings, / });
+    return this.page.getByRole('dialog', { name: /^Tower Project settings, / });
   }
 
   private async closeProjectSettings(verb: string, settings: Locator): Promise<void> {
@@ -6652,13 +6652,13 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const settings = await this.openSettings(verb, WORKTREE_SETTINGS);
     try {
       const section = settings.locator('.wtp-project').filter({ has: this.page.getByText(project, { exact: true }) });
-      const manage = section.getByRole('button', { name: 'Manage in project', exact: true });
+      const manage = section.getByRole('button', { name: 'Manage in Tower Project', exact: true });
       await this.wait(`the worktrees of the project ${JSON.stringify(project)}`, async () => ((await manage.isVisible()) ? true : undefined));
       const shown = await section.innerText({ timeout: TIMEOUTS.wait });
       await this.pictureDialog('应用设置的 Worktrees 页');
       const missing = titles.filter((title) => !shown.includes(title));
       if (missing.length > 0) throw new Error(`${verb} did not find ${JSON.stringify(missing)} under the project ${JSON.stringify(project)}; it shows:\n${shown}`);
-      const others = (await section.getByRole('button').allTextContents()).map((text) => text.trim()).filter((text) => text !== 'Manage in project');
+      const others = (await section.getByRole('button').allTextContents()).map((text) => text.trim()).filter((text) => text !== 'Manage in Tower Project');
       if (others.length > 0) throw new Error(`${verb} found other buttons on worktrees that only the project manages: ${JSON.stringify(others)}.`);
       const deletable = (await settings.locator(WORKTREE_ROW).allTextContents()).filter((row) => titles.some((title) => row.includes(title)));
       if (deletable.length > 0) throw new Error(`${verb} found worktrees of the project among those that can be deleted here: ${JSON.stringify(deletable)}.`);
@@ -6854,7 +6854,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   async startChineseProject(name: string): Promise<void> {
     const verb = 'startChineseProject()';
-    const projects = this.page.getByRole('region', { name: '项目', exact: true });
+    const projects = this.page.getByRole('region', { name: 'Tower 项目', exact: true });
     const create = projects.getByRole('button', { name: '新建 Tower 项目', exact: true }).first();
     if (!(await create.isVisible())) throw new Error(`${verb} needs the interface in Chinese.\n${await this.describe()}`);
     await this.press(verb, '新建 Tower 项目', create);

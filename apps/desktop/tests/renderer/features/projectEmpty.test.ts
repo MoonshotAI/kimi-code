@@ -74,7 +74,7 @@ describe('empty states', () => {
     mount(ProjectEmpty, { kind: 'projects-search', query: 'tax', onAct }).querySelector('button')!.click();
     expect(onAct).toHaveBeenCalledTimes(1);
     expect(mount(ProjectEmpty, { kind: 'made' }).querySelector('button')).toBeNull();
-    expect(mount(ProjectEmpty, { kind: 'projects-search', query: 'tax' }).textContent).toContain('No projects match “tax”.');
+    expect(mount(ProjectEmpty, { kind: 'projects-search', query: 'tax' }).textContent).toContain('No Tower Projects match “tax”.');
   });
 });
 

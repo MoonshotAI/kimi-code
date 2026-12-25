@@ -331,7 +331,7 @@ describe('project details', () => {
     await vi.waitFor(() => expect(host.textContent).toContain('Couldn’t load this project.'));
     load.mockResolvedValue(emptyProjectFixture({ id: PROJECT_FIXTURE_ID }).detail);
     button(host, 'Retry now').click();
-    await vi.waitFor(() => expect(host.textContent).toContain('Files here are shared with every thread.'));
+    await vi.waitFor(() => expect(host.textContent).toContain('Files here are shared with every sub-session.'));
   });
 });
 

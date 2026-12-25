@@ -390,10 +390,10 @@ class WebDriver extends PageDriver {
   }
 
   private async addProject(page: Page): Promise<void> {
-    await page.getByRole('complementary').getByRole('button', { name: 'Add folder', exact: true }).click({ timeout: TIMEOUTS.wait });
-    const project = page.getByRole('dialog', { name: 'Add folder' });
+    await page.getByRole('button', { name: 'New Project', exact: true }).click({ timeout: TIMEOUTS.wait });
+    const project = page.getByRole('dialog', { name: 'New project' });
     await project.getByRole('button', { name: 'Click to add folders you can read and write' }).click({ timeout: TIMEOUTS.wait });
-    const folders = page.getByRole('dialog', { name: 'Choose a folder' });
+    const folders = page.getByRole('dialog', { name: 'Add project' });
     const path = folders.getByRole('combobox', { name: 'Path or folder search' });
     await until('the folder picker to show where it starts', async () => ((await path.inputValue({ timeout: TIMEOUTS.wait })) === '' ? undefined : true), {
       timeoutMs: TIMEOUTS.server,

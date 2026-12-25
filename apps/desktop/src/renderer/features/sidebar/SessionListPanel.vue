@@ -390,7 +390,9 @@ const sectionHeaderTitle = computed(() =>
     ? t('sidebar.tabWorkspaces')
     : props.statusTab === 'done'
       ? t('sidebar.tabDone')
-      : t('sidebar.sessionsHeader'),
+      : listMode.value === 'grouped'
+        ? t('sidebar.workspaces')
+        : t('sidebar.sessionsHeader'),
 );
 
 const sectionFoldLabel = computed(() => {

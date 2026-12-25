@@ -92,7 +92,7 @@ it('offers every order in the menu of its header and marks the current one', asy
   host.querySelector<HTMLButtonElement>('.project-sort')!.click();
   await nextTick();
   const items = [...document.querySelectorAll<HTMLButtonElement>('.project-sort-menu [data-sort]')];
-  expect(items.map((item) => item.textContent?.trim())).toEqual(['Last activity', 'Waiting on you first', 'Name', 'Date created', 'Manual']);
+  expect(items.map((item) => item.textContent?.trim())).toEqual(['Recent activity', 'Waiting on you first', 'Name', 'Date created', 'Manual']);
   expect(items.filter((item) => item.getAttribute('aria-checked') === 'true').map((item) => item.dataset['sort'])).toEqual(['waiting']);
   items[2]!.click();
   await nextTick();
