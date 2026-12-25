@@ -17,12 +17,19 @@ describe('which wrap-up shows buttons', () => {
     expect(openWrapUpQuestion([...turns, { ...user(''), role: 'compaction' }])?.toolId).toBe(open.id);
   });
 
-  it('takes none once anything was said or began after it', () => {
+  it('takes none once the user wrote after it', () => {
     const turns = [user('Go'), assistant([choice()], { daemonTurnId: 1 })];
     expect(openWrapUpQuestion([...turns, user('Something else')])).toBeUndefined();
-    expect(openWrapUpQuestion([...turns, incoming('m1', 'Done.', { fromAgentId: 'tests' })])).toBeUndefined();
-    expect(openWrapUpQuestion([...turns, assistant(['More.'], { daemonTurnId: 2 })])).toBeUndefined();
     expect(openWrapUpQuestion([...turns, user('Thanks'), assistant(['Welcome.'], { daemonTurnId: 2 })])).toBeUndefined();
+  });
+
+  it('keeps it through reports of sub-sessions, until a newer question with options', () => {
+    const open = choice();
+    const report = (id: number, ...parts: (string | ToolCall)[]) => [incoming(`m${id}`, 'Done.', { fromAgentId: 'tests' }), assistant(parts, { daemonTurnId: id })];
+    const turns = [user('Go'), assistant([open], { daemonTurnId: 1 }), ...report(2, 'Tests pass.'), ...report(3, 'All in.', wrapUp()), ...report(4, 'So far so good.')];
+    expect(openWrapUpQuestion(turns)?.toolId).toBe(open.id);
+    const newer = choice('Release now?');
+    expect(openWrapUpQuestion([...turns, ...report(5, 'Ready.', newer)])?.toolId).toBe(newer.id);
   });
 
   it('does not go back to a question that a later wrap-up of the turn left out', () => {

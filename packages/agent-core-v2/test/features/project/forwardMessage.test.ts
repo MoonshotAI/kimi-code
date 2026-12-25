@@ -205,6 +205,24 @@ describe('the words to forward', () => {
     expect(words(history, { u2: 2 })).toMatchObject({ texts: ['Use tabs.'], earlier: [] });
   });
 
+  test('come with the question that stood there with buttons, also when a report came in since', () => {
+    const wrapUp = (id: string, result: Record<string, unknown>): ContextMessage[] => [
+      { role: 'assistant', content: [], toolCalls: [{ type: 'function', id, name: 'WrapUp', arguments: '{}' }] },
+      { role: 'tool', toolCallId: id, content: [{ type: 'text', text: JSON.stringify(result) }] },
+    ];
+    const question = wrapUp('q', { ok: true, recap: 'Ready.', ask: 'Merge?', options: ['Merge PR 12 into main', 'Wait'] });
+    const asked = [said('Ready.'), ...question];
+    const replyTo = (history: readonly ContextMessage[], text: string) => words([...history, wrote('u1', text)])!.replyTo;
+    expect(replyTo(asked, 'yes')).toBe('Ready.\n\nMerge?');
+    expect(replyTo([...question, said('Ready.')], 'yes')).toBe('Ready.\n\nMerge?');
+    expect(replyTo(question, 'yes')).toBe('Merge?');
+    const reported = [...asked, report, said('Docs are done.')];
+    expect(replyTo(reported, 'Merge PR 12 into main')).toBe('Ready.\n\nMerge?');
+    expect(replyTo(reported, 'yes')).toBe('Merge?\n\nDocs are done.');
+    expect(replyTo([...asked, ...wrapUp('w', { ok: true, recap: 'Ready.' })], 'yes')).toBe('Ready.');
+    expect(replyTo([...asked, wrote('u0', 'Wait'), said('All right.')], 'yes')).toBe('All right.');
+  });
+
   test('leave out hooks, unknown sources and skills the model started, and keep the end of a long reply', () => {
     const hooked: ContextMessage = { ...wrote('u1', 'Go.'), role: 'user', content: [userPromptSubmitHookPart('<hook>approved</hook>'), { type: 'text', text: 'Go.' }] };
     expect(words([hooked])?.texts).toEqual(['Go.']);

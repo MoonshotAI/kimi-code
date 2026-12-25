@@ -2,12 +2,14 @@ import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
 import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { AgentToolContext, AgentToolFields, NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 import { failedToolReturn, textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { toInputJsonSchema } from '#/tool/input-schema';
 
+import { hasWrittenAnswer } from '../forwardedWords';
 import { ISessionThreadsService } from '../sessionThreads';
 
 export const WrapUpInputSchema = z.object({
@@ -52,8 +54,8 @@ const DESCRIPTION =
 
 const COORDINATOR_DESCRIPTION = [
   'Conclude a substantive turn with a concise 2–3 sentence recap and, if something is the user\'s to decide, one short question in `ask`.',
-  'With `options`, the question and a button for each option appear under your answer when the turn has ended. Nothing waits for it: the user can click one, write something else or ignore it, and the buttons go away with the next message or turn.',
-  'If only a thread\'s report came in between and the question still stands, you may put it again.',
+  'Write your answer first, or together with this call. With `options`, the question and a button for each option appear under your answer, and this call ends the turn: make it once the results of your other calls are in, and add no closing line.',
+  'Nothing waits for it: the user can click an option, write something else or ignore it. The buttons stay when reports of threads come in, until the user writes or you put a newer question with options, so do not put the same question again.',
 ].join(' ');
 
 /** Characters that show nothing or turn the text around, but for the joiners and selectors that some scripts and emoji need. */
@@ -84,6 +86,7 @@ export class WrapUpTool implements IWrapUpTool {
   constructor(
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @ISessionThreadsService private readonly threads: ISessionThreadsService,
+    @IAgentLoopService private readonly loop: IAgentLoopService,
   ) {
     const isCoordinator = scopeContext.agentId === MAIN_AGENT_ID;
     this.description = isCoordinator ? COORDINATOR_DESCRIPTION : DESCRIPTION;
@@ -123,6 +126,8 @@ export class WrapUpTool implements IWrapUpTool {
       );
     }
 
+    // Without an answer the user would find a question that nothing leads up to, so the turn goes on for it.
+    const endsTurn = options !== undefined && hasWrittenAnswer(this.loop.history());
     return textToolReturn(
       JSON.stringify({
         ok: true,
@@ -130,7 +135,9 @@ export class WrapUpTool implements IWrapUpTool {
         ...(ask !== undefined && ask.length > 0 ? { ask } : {}),
         ...(options === undefined ? {} : { options }),
         ...(status === undefined ? {} : { status }),
+        ...(options === undefined || endsTurn ? {} : { next: 'Write your answer to the user now. The question appears under it.' }),
       }),
+      endsTurn ? { stopTurn: true, stopTurnReason: 'wrap_up_question' } : undefined,
     );
   }
 }

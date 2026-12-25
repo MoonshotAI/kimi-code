@@ -107,15 +107,15 @@ describe('messages in the project chat', () => {
   it('shows who wrote to whom: messages both ways as the same card with their text', () => {
     const { host } = chat(chatTurns());
     const text = lines(host);
-    expect(text[0]).toBe('Started 3 threads');
+    expect(text[0]).toBe('Started 3 sub-sessions');
     expect(text[1]).toMatch(/^From Fix checkout tests/);
     expect(words(host.querySelector('[data-message-id="m2"] .pm-body'))).toMatch(/^CI runs in UTC/);
     expect(text[2]).toMatch(/^To Fix checkout tests/);
     expect(words(host.querySelector('[data-message-id="m4"] .pm-body'))).toMatch(/^Gift cards have the same end date problem/);
     expect(text[3]).toMatch(/^From Faster library search ?Finished/);
     expect(text[4]).toMatch(/^To Fix checkout tests ?with your message/);
-    expect(text[5]).toMatch(/^To 12 threads/);
-    expect(text[6]).toMatch(/^From 6 threads ?Finished/);
+    expect(text[5]).toMatch(/^To 12 sub-sessions/);
+    expect(text[6]).toMatch(/^From 6 sub-sessions ?Finished/);
     expect([...host.querySelectorAll('.pm-dir')].map(words)).toEqual(['From', 'To', 'From', 'To', 'To', 'From']);
   });
 

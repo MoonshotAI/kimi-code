@@ -2,7 +2,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { until } from '@moonshot-ai/testkit/fixtures';
-import { call, say, type FakeModel } from '@moonshot-ai/testkit/model';
+import { batch, call, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
 
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
@@ -44,7 +44,7 @@ test('the coordinator puts one question with two to four options, and each optio
     { args: { ask, options: ['1', '2', '3', '4', '5'] }, invalid: true },
     { args: { ask, options: ['x'.repeat(81), 'No'] }, invalid: true },
   ]);
-  expect(JSON.parse(ok!)).toEqual({ ok: true, recap: 'Done.', ask, options: ['Merge PR 12 into main', 'Wait 👩‍💻', '先不合并'] });
+  expect(JSON.parse(ok!)).toEqual({ ok: true, recap: 'Done.', ask, options: ['Merge PR 12 into main', 'Wait 👩‍💻', '先不合并'], next: expect.stringContaining('Write your answer') });
   expect(noAsk).toContain('Give `ask` together with `options`');
   expect(same).toContain('Two options are the same');
   expect(unseen).toContain('cannot see');
@@ -54,6 +54,26 @@ test('the coordinator puts one question with two to four options, and each optio
   expect(one).toContain('must NOT have fewer than 2 items');
   expect(five).toContain('must NOT have more than 4 items');
   expect(long).toContain('must NOT have more than 80 characters');
+});
+
+test('options end the turn once the answer is written, after the other calls of the step ran', async ({ open, model }) => {
+  const engine = await open();
+  const lane = model.lane('main');
+  lane.unscripted({ reply: say('Not asked for.') });
+  const question = call('WrapUp', { recap: 'Ready.', ask: 'Merge?', options: ['Merge PR 12 into main', 'Wait'] });
+  const asked = async (...replies: ReturnType<typeof say>[]) => {
+    const before = model.requests('main').length;
+    model.script(...replies);
+    await engine.prompt(MAIN_AGENT_ID, 'go');
+    await lane.waitForRequest(before);
+    await mainIdle(engine);
+    return { requests: model.requests('main').length - before, roles: (await engine.loop(MAIN_AGENT_ID)).history().slice(-3).map(({ role }) => role) };
+  };
+
+  expect(await asked(batch(say('PR 12 is ready.'), question, call('ThreadList', {})))).toEqual({ requests: 1, roles: ['assistant', 'tool', 'tool'] });
+  expect(await asked(call('ThreadList', {}, { text: 'PR 12 is ready.' }), question)).toMatchObject({ requests: 2 });
+  expect(await asked(question, say('PR 12 is ready.'))).toMatchObject({ requests: 2 });
+  expect(await asked(call('WrapUp', { recap: 'Ready.', ask: 'Merge?' }, { text: 'PR 12 is ready.' }), say('Over to you.'))).toMatchObject({ requests: 2 });
 });
 
 test('a thread is not offered options, and a call with them is refused', async ({ open, model }) => {

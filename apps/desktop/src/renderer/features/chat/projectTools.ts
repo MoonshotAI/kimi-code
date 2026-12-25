@@ -85,20 +85,23 @@ export function wrapUpQuestion(tool: ToolCall): WrapUpQuestion | undefined {
 }
 
 export function openWrapUpQuestion(turns: readonly ChatTurn[]): WrapUpQuestion | undefined {
-  const last = turns.findLast((turn) => turn.role !== 'compaction');
+  let leftOutIn: number | undefined;
   for (const turn of turns.toReversed()) {
-    if (turn.role === 'compaction') continue;
-    if (turn.role !== 'assistant' || turn.daemonTurnId !== last?.daemonTurnId) return undefined;
+    if (turn.role === 'user') return undefined;
+    if (turn.role !== 'assistant' || (leftOutIn !== undefined && turn.daemonTurnId === leftOutIn)) continue;
     const tools = turn.tools ?? turn.blocks?.flatMap((block) => (block.kind === 'tool' ? [block.tool] : [])) ?? [];
     const wrapUp = tools.findLast((tool) => tool.status === 'ok' && projectToolKind(tool) === 'wrapup');
-    if (wrapUp !== undefined) return wrapUpQuestion(wrapUp);
+    if (wrapUp === undefined) continue;
+    const question = wrapUpQuestion(wrapUp);
+    if (question !== undefined) return question;
+    leftOutIn = turn.daemonTurnId;
   }
   return undefined;
 }
 
 export interface WrapUpChoices {
   openId: ComputedRef<string | undefined>;
-  sending: ComputedRef<boolean>;
+  disabled: ComputedRef<boolean>;
   choose: (question: WrapUpQuestion, option: string) => void;
 }
 

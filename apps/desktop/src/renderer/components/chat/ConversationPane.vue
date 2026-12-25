@@ -525,15 +525,17 @@ const approvalBusy = computed<boolean>(() => {
 
 const sendingChoice = ref(false);
 const openChoiceId = computed(() => {
-  if (!isProjectSession.value || sessionLoading.value || props.working || turnActive.value) return undefined;
-  if (pendingQuestion.value !== undefined || pendingApproval.value !== undefined || (props.queued?.length ?? 0) > 0) return undefined;
+  if (!isProjectSession.value || (props.queued?.length ?? 0) > 0) return undefined;
   return openWrapUpQuestion(turns.value)?.toolId;
 });
+const choicesDisabled = computed(() =>
+  sendingChoice.value || sessionLoading.value || props.working === true || turnActive.value
+  || pendingQuestion.value !== undefined || pendingApproval.value !== undefined);
 provide(WrapUpChoicesKey, {
   openId: openChoiceId,
-  sending: computed(() => sendingChoice.value),
+  disabled: choicesDisabled,
   choose: (question, option) => {
-    if (sendingChoice.value || question.toolId !== openChoiceId.value || !question.options.includes(option)) return;
+    if (choicesDisabled.value || question.toolId !== openChoiceId.value || !question.options.includes(option)) return;
     if (trustSubmitBlockedReason.value !== undefined || !gateSubmit()) return;
     sendingChoice.value = true;
     void Promise.resolve(composerEvents.submit({ text: option, attachments: [], preserveDraft: true })).finally(() => {

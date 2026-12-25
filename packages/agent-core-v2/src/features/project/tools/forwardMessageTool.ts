@@ -50,7 +50,7 @@ export interface IForwardMessageTool extends NativeAgentTool<ForwardMessageInput
 export const IForwardMessageTool = createDecorator<IForwardMessageTool>('projectForwardMessageTool');
 
 const DESCRIPTION =
-  "Forward the user's message of this turn, word for word and with its attachments, to one or more existing Project Threads. Use it by default when the user gives instructions, feedback, an answer or an approval about work a thread has: only forwarded words count as said by the user. The thread also sees the end of your last message before it, so a short answer such as \"yes\" keeps its question. Your turn goes on: deal with what is left of the message, then finish with at most one short line. Do not repeat the forwarded text, do the work yourself or poll.";
+  "Forward the user's message of this turn, word for word and with its attachments, to one or more existing Project Threads. Use it by default when the user gives instructions, feedback, an answer or an approval about work a thread has: only forwarded words count as said by the user. The thread also sees the end of your last message before it and the question you asked with WrapUp, so a click on an option or a short answer such as \"yes\" keeps its question. Your turn goes on: deal with what is left of the message, then finish with at most one short line. Do not repeat the forwarded text, do the work yourself or poll.";
 
 const NOTHING_TO_FORWARD =
   'The user wrote nothing in this turn, and only messages of the current turn can be forwarded. Use SendMessage for your own words, and do not say that the user approved something.';

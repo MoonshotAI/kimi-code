@@ -27,7 +27,7 @@ const open = computed(() => asked.value !== undefined && choices?.openId.value =
         :key="option"
         variant="outline"
         class="wrap-up-option"
-        :disabled="choices?.sending.value"
+        :disabled="choices?.disabled.value"
         @click="choices?.choose(asked, option)"
       >{{ option }}</Button>
     </div>
