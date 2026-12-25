@@ -215,8 +215,9 @@ watch(() => archive.value && archived.value.length === 0 && query.value === '', 
             :aria-expanded="sortOpen"
             @click.stop="toggleSort"
           >
-            {{ t(ORDER_LABELS[orders.pageOrder]) }}
-            <Icon name="chevron-down" size="sm" />
+            <span class="sort-label">{{ t(ORDER_LABELS[orders.pageOrder]) }}</span>
+            <Icon name="chevron-down" size="sm" class="sort-chevron" />
+            <Icon name="sort" size="sm" class="sort-icon" />
           </button>
         </div>
 
@@ -360,6 +361,7 @@ watch(() => archive.value && archived.value.length === 0 && query.value === '', 
   cursor: pointer;
 }
 .sort { flex: none; gap: 5px; height: 32px; margin-right: -9px; padding: 0 9px 0 11px; }
+.sort-icon { display: none; }
 :is(.sort, .archived-link):hover, .sort.on { background: var(--color-hover); color: var(--color-text); }
 :is(.sort, .archived-link, .quiet):focus-visible { outline: 2px solid var(--color-accent-bd); outline-offset: -2px; }
 .list { flex: 1; display: flex; flex-direction: column; }
@@ -393,6 +395,7 @@ watch(() => archive.value && archived.value.length === 0 && query.value === '', 
 .nothing-found + .archived-link { align-self: center; margin: 0 0 48px; }
 .quiet { height: 28px; margin-top: -6px; padding: 0 12px; background: var(--color-fill-1); color: var(--color-text); font-weight: var(--weight-medium); }
 .quiet:hover { background: var(--color-fill-2); }
+.is-embedded { container-type: inline-size; }
 .is-embedded .column { padding: 4px var(--space-4) var(--space-4); }
 .is-embedded .find { height: 40px; border-radius: var(--radius-lg); }
 .is-embedded .sort { height: 40px; }
@@ -401,4 +404,18 @@ watch(() => archive.value && archived.value.length === 0 && query.value === '', 
 .is-embedded .restore { min-height: 32px; }
 .is-embedded :deep(.acts) { top: 2px; right: 2px; }
 .is-embedded :deep(.acts .ui-icon-button) { width: 44px; height: 44px; }
+@container (max-width: 320px) {
+  .is-embedded .scroll { scrollbar-gutter: auto; scrollbar-width: none; }
+  .is-embedded .scroll::-webkit-scrollbar { display: none; }
+  .is-embedded .column { padding-inline: var(--space-3); }
+  .is-embedded .sort { width: 40px; justify-content: center; margin-right: 0; padding: 0; }
+  .is-embedded :is(.sort-label, .sort-chevron) { display: none; }
+  .is-embedded .sort-icon { display: block; }
+}
+</style>
+
+<style>
+body.m-duo-wide .app.mobile .projects-page.is-embedded .column {
+  padding-bottom: calc(var(--space-4) + var(--safe-bottom, 0px));
+}
 </style>
