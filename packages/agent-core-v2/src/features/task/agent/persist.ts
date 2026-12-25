@@ -14,8 +14,10 @@ const VALID_TASK_ID: RegExp = /^[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-z]{8}$/;
 const TASKS_SCOPE = 'tasks';
 const OUTPUT_LOG_KEY = 'output.log';
 
-const textEncoder = new TextEncoder();
+const MAX_RECENT_FAILURES = 64;
+const MAX_ERROR_CHARS = 1024;
 const textDecoder = new TextDecoder();
+const textEncoder = new TextEncoder();
 
 export interface AgentTaskPersistenceRoot {
   readonly dir: string;
@@ -53,10 +55,39 @@ export function isTaskOutputFilePath(path: string, agentDir: string, pathApi: Pi
   return parts.length === 3 && parts[0] === TASKS_SCOPE && VALID_TASK_ID.test(parts[1]!) && parts[2] === OUTPUT_LOG_KEY;
 }
 
+interface OutputReader {
+  readonly startOffset: number | (() => number | undefined);
+  readonly listener: (chunk: string, offset: number) => void;
+  dispose?: () => void;
+}
+
+interface ActiveOutput {
+  body?: FileBody;
+  writer?: ToolOutput;
+  readers?: Set<OutputReader>;
+}
+
+function attachReader(body: FileBody, reader: OutputReader): void {
+  const { startOffset, listener } = reader;
+  if (body instanceof ExternalFileBody) {
+    reader.dispose = body.follow(startOffset, listener);
+    return;
+  }
+  const start = typeof startOffset === 'number' ? Math.max(0, Math.trunc(startOffset)) : 0;
+  reader.dispose = body.onAppend((chunk, offset) => {
+    if (offset >= start) {
+      listener(chunk, offset);
+      return;
+    }
+    const bytes = Buffer.from(chunk);
+    if (offset + bytes.length > start) listener(bytes.subarray(start - offset).toString('utf8'), start);
+  });
+}
+
 export class AgentTaskPersistence {
-  private readonly mirrors = new WeakMap<IHostFileSystem, Map<string, { readonly scope: string; readonly size: number }>>();
-  private readonly bodies = new Map<string, FileBody>();
-  private readonly outputs = new Map<string, ToolOutput>();
+  private readonly active = new Map<string, ActiveOutput>();
+  private readonly failures = new Map<string, string>();
+  private readonly lastMirror = new WeakMap<IHostFileSystem, { path: string; scope: string; size: number }>();
   private readonly outputTails = new Map<string, Promise<unknown>>();
 
   constructor(
@@ -98,18 +129,18 @@ export class AgentTaskPersistence {
   }
 
   private async mirrorOutput(taskId: string, output: TaskOutputData, target: AgentTaskSpillTarget): Promise<boolean> {
-    const mirrors = this.mirrors.get(target.fs) ?? new Map<string, { readonly scope: string; readonly size: number }>();
-    this.mirrors.set(target.fs, mirrors);
     const path = (target.path?.join ?? join)(target.dir, `${taskId}.log`);
-    const mirrored = mirrors.get(path);
-    if (mirrored?.scope === output.root.scope && mirrored.size === output.data.byteLength) return true;
+    const previous = this.lastMirror.get(target.fs);
+    const scope = output.root.scope;
+    const size = output.data.byteLength;
+    if (previous?.path === path && previous.scope === scope && previous.size === size) return true;
     try {
       await target.fs.mkdir(target.dir, { recursive: true });
       await target.fs.writeText(path, textDecoder.decode(output.data));
-      mirrors.set(path, { scope: output.root.scope, size: output.data.byteLength });
+      this.lastMirror.set(target.fs, { path, scope, size });
       return true;
     } catch {
-      mirrors.delete(path);
+      this.lastMirror.delete(target.fs);
       return false;
     }
   }
@@ -119,7 +150,10 @@ export class AgentTaskPersistence {
     const run = (this.outputTails.get(taskId) ?? Promise.resolve()).catch(() => undefined).then(operation);
     this.outputTails.set(taskId, run);
     return run.finally(() => {
-      if (this.outputTails.get(taskId) === run) this.outputTails.delete(taskId);
+      if (this.outputTails.get(taskId) !== run) return;
+      this.outputTails.delete(taskId);
+      const entry = this.active.get(taskId);
+      if (entry) this.releaseIdle(taskId, entry);
     });
   }
 
@@ -131,46 +165,110 @@ export class AgentTaskPersistence {
     return this.taskOutputPhysicalFile(taskId);
   }
 
+  private entry(taskId: string): ActiveOutput {
+    validateTaskId(taskId);
+    let entry = this.active.get(taskId);
+    if (entry === undefined) {
+      entry = {};
+      this.active.set(taskId, entry);
+    }
+    return entry;
+  }
+
+  private releaseIdle(taskId: string, entry: ActiveOutput): void {
+    if (entry.writer || entry.readers?.size || this.outputTails.has(taskId)) return;
+    if (this.active.get(taskId) === entry) this.active.delete(taskId);
+  }
+
+  followTaskOutput(
+    taskId: string,
+    startOffset: number | (() => number | undefined),
+    listener: (chunk: string, offset: number) => void,
+  ): () => void {
+    const entry = this.entry(taskId);
+    const reader: OutputReader = { startOffset, listener };
+    const readers = entry.readers ??= new Set();
+    if (entry.writer && entry.body) attachReader(entry.body, reader);
+    readers.add(reader);
+    return () => {
+      if (!readers.delete(reader)) return;
+      reader.dispose?.();
+      this.releaseIdle(taskId, entry);
+    };
+  }
+
   open(taskId: string): ToolOutput {
-    const current = this.outputs.get(taskId);
-    if (current !== undefined && current.closed !== true) return current;
-    const body = this.bodies.get(taskId) ?? new FileBody(this.taskOutputPhysicalFile(taskId), 0o700);
-    this.bodies.set(taskId, body);
-    const output = body.open();
-    this.outputs.set(taskId, output);
-    return output;
+    return this.openWriter(taskId, false);
   }
 
   openExternalFile(taskId: string): ToolOutput {
-    validateTaskId(taskId);
-    if (!(this.bodies.get(taskId) instanceof ExternalFileBody)) {
-      this.bodies.set(taskId, new ExternalFileBody(this.taskOutputPhysicalFile(taskId), 0o700));
-      this.outputs.delete(taskId);
+    return this.openWriter(taskId, true);
+  }
+
+  private openWriter(taskId: string, external: boolean): ToolOutput {
+    const entry = this.entry(taskId);
+    const current = entry.writer;
+    if (current && !current.closed) return current;
+    const Body = external ? ExternalFileBody : FileBody;
+    const body = !external && entry.body && !(entry.body instanceof ExternalFileBody)
+      ? entry.body
+      : new Body(this.taskOutputPhysicalFile(taskId), 0o700);
+    const writer = body.open();
+    if (!external) writer.onAppend = listener => this.followTaskOutput(taskId, 0, listener);
+    entry.body = body;
+    entry.writer = writer;
+    for (const reader of entry.readers ?? []) {
+      reader.dispose?.();
+      attachReader(body, reader);
     }
-    return this.open(taskId);
+    const close = writer.close.bind(writer);
+    let closing: Promise<void> | undefined;
+    writer.close = () => closing ??= close().finally(() => {
+      if (entry.writer !== writer) return;
+      entry.writer = undefined;
+      entry.body = undefined;
+      if (!(body instanceof ExternalFileBody)) {
+        for (const reader of entry.readers ?? []) {
+          reader.dispose?.();
+          reader.dispose = undefined;
+        }
+      }
+      this.failures.delete(taskId);
+      const error = body.error();
+      if (error !== undefined) {
+        this.failures.set(taskId, error.slice(0, MAX_ERROR_CHARS));
+        if (this.failures.size > MAX_RECENT_FAILURES) this.failures.delete(this.failures.keys().next().value!);
+      }
+      this.releaseIdle(taskId, entry);
+    });
+    return writer;
   }
 
   async appendTaskOutput(taskId: string, chunk: string): Promise<void> {
     if (chunk.length === 0) return;
     await this.serializeOutput(taskId, async () => {
-      const previousSize = await this.taskOutputSizeBytes(taskId);
+      const current = this.active.get(taskId)?.writer;
       const output = this.open(taskId);
-      if (output.append(chunk) === undefined) {
-        throw new Error(output.error() ?? `Unable to append task output: ${taskId}`);
+      let offset: number | undefined;
+      try {
+        offset = output.append(chunk);
+        if (offset === undefined) {
+          throw new Error(output.error() ?? `Unable to append task output: ${taskId}`);
+        }
+        if (output === current) await output.flush();
+      } finally {
+        if (output !== current) await output.close();
       }
-      await output.flush();
-      const size = output.preview(0).totalBytes;
       const target = this.spillTarget?.();
       if (target === undefined) return;
       const path = (target.path?.join ?? join)(target.dir, `${taskId}.log`);
-      const mirrors = this.mirrors.get(target.fs);
-      const mirrored = mirrors?.get(path);
-      if (mirrored?.scope === this.agentScope && mirrored.size === previousSize) {
+      const previous = this.lastMirror.get(target.fs);
+      if (previous?.path === path && previous.scope === this.agentScope && previous.size === offset) {
         try {
           await target.fs.appendText(path, chunk);
-          mirrors!.set(path, { scope: this.agentScope, size });
+          this.lastMirror.set(target.fs, { path, scope: this.agentScope, size: offset + Buffer.byteLength(chunk) });
         } catch {
-          mirrors!.delete(path);
+          this.lastMirror.delete(target.fs);
         }
         return;
       }
@@ -186,18 +284,19 @@ export class AgentTaskPersistence {
     });
   }
 
-  async taskOutputSizeBytes(taskId: string): Promise<number> {
+  private async storedSize(taskId: string): Promise<number | undefined> {
     await this.flushTaskOutput(taskId);
-    if (existsSync(this.taskOutputPhysicalFile(taskId))) {
-      const size = await this.physicalFileSize(taskId);
-      if (size !== undefined) return size;
-    }
-    const output = await this.readTaskOutputData(taskId);
-    return output?.data.byteLength ?? 0;
+    const size = await this.physicalFileSize(taskId);
+    if (size !== undefined || this.fallbackRoot === undefined) return size;
+    return this.bytes.size(this.taskOutputScope(taskId, this.fallbackRoot), OUTPUT_LOG_KEY);
+  }
+
+  async taskOutputSizeBytes(taskId: string): Promise<number> {
+    return (await this.storedSize(taskId)) ?? 0;
   }
 
   async taskOutputExists(taskId: string): Promise<boolean> {
-    return (await this.readTaskOutputData(taskId)) !== undefined;
+    return (await this.storedSize(taskId)) !== undefined;
   }
 
   async readTaskOutputBytes(taskId: string, offset: number, maxBytes: number): Promise<string> {
@@ -287,8 +386,10 @@ export class AgentTaskPersistence {
   }
 
   private async flushTaskOutput(taskId: string): Promise<void> {
-    const output = this.outputs.get(taskId);
-    if (output !== undefined && output.error() !== 'Tool output is closed') await output.flush();
+    const writer = this.active.get(taskId)?.writer;
+    if (writer) return writer.flush();
+    const failure = this.failures.get(taskId);
+    if (failure !== undefined) throw new Error(failure);
   }
 
   private async physicalFileSize(taskId: string): Promise<number | undefined> {
@@ -325,12 +426,8 @@ export class AgentTaskPersistence {
 
   private async readTaskOutputData(taskId: string): Promise<TaskOutputData | undefined> {
     await this.flushTaskOutput(taskId);
-    const primaryRoot = this.primaryRoot();
-    if (existsSync(this.taskOutputPhysicalFile(taskId))) {
-      const output = this.open(taskId);
-      const totalBytes = output.preview(0).totalBytes;
-      return { root: primaryRoot, data: textEncoder.encode(await output.read(0, totalBytes)) };
-    }
+    const slice = await this.readPhysicalSlice(taskId, 0, Number.MAX_SAFE_INTEGER);
+    if (slice) return { root: this.primaryRoot(), data: slice.data };
     const fallbackRoot = this.fallbackRoot;
     if (fallbackRoot === undefined) return undefined;
     const fallback = await this.bytes.read(

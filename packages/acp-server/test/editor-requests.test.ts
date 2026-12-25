@@ -105,6 +105,39 @@ test('answers a prompt that a hook blocks as a refusal without calling the model
   expect(model.requests('main')).toEqual([]);
 });
 
+test('tells the user why a hook blocked the prompt', { timeout: 30_000 }, async ({ openEditor }) => {
+  const config = { hooks: [{ event: 'UserPromptSubmit', command: nodeShellCommand(`process.stderr.write('No secrets, please.'); process.exitCode = 2;`) }] };
+  const plain = await (await openEditor({ config })).openSession();
+  const withNotices = await (await openEditor({ config, capabilities: { session: { notices: {} } } })).openSession();
+
+  await plain.prompt('Here is my password.');
+  await withNotices.prompt('Here is my password.');
+
+  expect(plain.shownTexts().join('').trim()).toBe('UserPromptSubmit hook blocked: No secrets, please.');
+  expect(withNotices.shownTexts()).toEqual([]);
+  expect(withNotices.updates()).toContainEqual({
+    sessionUpdate: 'notice', severity: 'warning', title: 'UserPromptSubmit hook blocked', description: 'No secrets, please.',
+  });
+});
+
+test('warns once when hooks cannot run, and stays silent about hooks that ran', { timeout: 30_000 }, async ({ openEditor, model }) => {
+  const { openSession } = await openEditor({
+    config: {
+      defaultPermissionMode: 'yolo',
+      hooks: [
+        { event: 'UserPromptSubmit', command: nodeShellCommand(`console.log('Prefer small changes.');`) },
+        { event: 'PreToolUse', command: nodeShellCommand(`process.exitCode = 7;`) },
+      ],
+    },
+  });
+  const session = await openSession();
+  model.script(bash('echo one'), bash('echo two'), say('Done.'));
+
+  await session.prompt('Run both.');
+
+  expect(session.shownTexts()).toEqual([expect.stringContaining('Warning: A PreToolUse hook failed to execute: exited with exit code 7.'), 'Done.']);
+});
+
 async function cancelWhileSessionStarts(openEditor: EditorFixtures['openEditor'], text: string, config: EditorOptions['config'] = {}) {
   let connect = (): void => {};
   const connected = new Promise<void>((resolve) => { connect = resolve; });

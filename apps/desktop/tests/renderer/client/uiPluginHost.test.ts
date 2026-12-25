@@ -884,6 +884,30 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     channel.port2.close();
   });
 
+  it('forwards disclosure:inline from ctx.tools.register to the host WebSocket bridge', async () => {
+    const { ctx, channel } = await bootConnectedBridge();
+    ctx.tools.register({
+      name: 'acme_inline_tool',
+      description: 'Inline plugin tool',
+      parameters: { type: 'object', properties: {} },
+      disclosure: 'inline',
+      async execute() {
+        return { output: 'ok' };
+      },
+    });
+    await vi.waitFor(() =>
+      expect(fakeWsConn.registerPluginTool).toHaveBeenCalledWith(
+        expect.objectContaining({
+          pluginId: 'acme-board',
+          name: 'acme_inline_tool',
+          disclosure: 'inline',
+        }),
+      ),
+    );
+    channel.port1.close();
+    channel.port2.close();
+  });
+
   it('handles dynamic tools + title(args), hooks, reserved /command protection, multi-plugin command disambiguation, and @ mention timeout', async () => {
     const { ctx, draftedTexts, channel } = await bootConnectedBridge();
     const uiPlugins = useUiPlugins();
@@ -1346,10 +1370,14 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     ).rejects.toThrow(/plugins:manage/);
     await expect(ctx.plugins.reload('acme-board')).rejects.toThrow(/plugins:manage/);
     await expect(ctx.plugins.openDetails('acme-board')).rejects.toThrow(/plugins:manage/);
+    await expect(ctx.plugins.exportPackage('acme-board')).rejects.toThrow(/plugins:manage/);
     expect(() => ctx.plugins.onChange(() => {})).toThrow(/plugins:manage/);
+    expect(() => ctx.ui.registerMarketplacePage('team-catalog', { mount() {} })).toThrow(
+      /plugins:manage/,
+    );
 
     await vi.waitFor(() => {
-      expect((useUiPlugins().pluginDiagnostics['untrusted-widget'] ?? []).length).toBeGreaterThanOrEqual(5);
+      expect((useUiPlugins().pluginDiagnostics['untrusted-widget'] ?? []).length).toBeGreaterThanOrEqual(7);
     });
 
     expect(previewSpy).not.toHaveBeenCalled();
@@ -1363,7 +1391,9 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
         'plugins.install',
         'plugins.reload',
         'plugins.openDetails',
+        'plugins.exportPackage',
         'plugins.onChange',
+        'ui.registerMarketplacePage',
       ]),
     );
 
@@ -1397,6 +1427,9 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       uiGovernance: {
         ...baseGovernance,
         pluginId: 'acme-connector',
+        declaredPermissions: { scopes: ['session:read'] },
+        grantedPermissions: { scopes: ['session:read'] },
+        effectivePermissions: { scopes: ['session:read'] },
         settings: { endpoint: 'https://private.example.com', tokenHint: 'top-secret' },
         secretSetKeys: ['apiKey', 'webhookSecret'],
       },
@@ -1443,6 +1476,22 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
             permissions: {
               scopes: ['tools:register' as const],
             },
+          },
+        };
+      }
+      if (input.source?.includes('connector-v2-extra-scope')) {
+        return {
+          target: {
+            id: 'acme-connector',
+            displayName: 'Connector Extension',
+            version: '2.6.0',
+            hookCount: 0,
+          },
+          skills: [],
+          mcpServers: [],
+          trustLevel: 'sandbox' as const,
+          ui: {
+            permissions: { scopes: ['session:read' as const, 'workspace:read' as const] },
           },
         };
       }
@@ -1707,18 +1756,56 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
 
       installSpy.mockClear();
       const upgradeUrl = 'https://artifacts.example.com/connector-v2.zip';
-      const upgradePromise = storeCtx.plugins.install({ source: upgradeUrl });
+      const upgradeResult = await storeCtx.plugins.install({ source: upgradeUrl });
+      expect(uiPlugins.pendingRuntimePermissionRequest.value).toBeNull();
+      expect(upgradeResult).toEqual({
+        installed: true,
+        pluginId: 'acme-connector',
+      });
+      expect(installSpy).toHaveBeenCalledWith(
+        {
+          source: upgradeUrl,
+          grantPermissions: true,
+          trustLocalProcess: false,
+        },
+        { overwrite: true },
+      );
+
+      installSpy.mockClear();
+      const extraScopeUpgradeUrl = 'https://artifacts.example.com/connector-v2-extra-scope.zip';
+      const extraScopePromise = storeCtx.plugins.install({ source: extraScopeUpgradeUrl });
       await vi.waitFor(() => {
         expect(uiPlugins.pendingRuntimePermissionRequest.value).not.toBeNull();
       });
       expect(uiPlugins.pendingRuntimePermissionRequest.value).toMatchObject({
         kind: 'plugin-upgrade',
         pluginId: 'acme-connector',
-        previousVersion: '2.4.0',
-        targetVersion: '2.5.0',
+        previousVersion: '2.5.0',
+        targetVersion: '2.6.0',
+        permissions: { scopes: ['workspace:read'] },
+      });
+      uiPlugins.pendingRuntimePermissionRequest.value!.resolve(false);
+      await expect(extraScopePromise).resolves.toEqual({ installed: false });
+      expect(installSpy).not.toHaveBeenCalled();
+
+      const idxMod = liveInstalled.findIndex((p) => p.id === 'acme-connector');
+      liveInstalled[idxMod] = {
+        ...liveInstalled[idxMod]!,
+        version: '2.4.0',
+        locallyModified: true,
+      };
+      shelf.state.installed = [...liveInstalled];
+      const overwriteLocalPromise = storeCtx.plugins.install({ source: upgradeUrl });
+      await vi.waitFor(() => {
+        expect(uiPlugins.pendingRuntimePermissionRequest.value).not.toBeNull();
+      });
+      expect(uiPlugins.pendingRuntimePermissionRequest.value).toMatchObject({
+        kind: 'plugin-upgrade',
+        pluginId: 'acme-connector',
+        overwriteLocalChanges: true,
       });
       uiPlugins.pendingRuntimePermissionRequest.value!.resolve(true, { trustLocalProcess: false });
-      await expect(upgradePromise).resolves.toEqual({
+      await expect(overwriteLocalPromise).resolves.toEqual({
         installed: true,
         pluginId: 'acme-connector',
       });
@@ -2879,6 +2966,183 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       ).toBe(true);
     } finally {
       stopHost();
+    }
+  });
+
+  it('registers custom marketplace pages without duplicating left-rail pages, rejects undeclared marketplaceIds, eager-boots marketplace plugins, and supports ctx.plugins.exportPackage', async () => {
+    const exportPackageSpy = vi.fn(async (pluginId: string) => ({
+      pluginId,
+      version: '1.3.0',
+      fileName: `${pluginId}-1.3.0.zip`,
+      zipBase64: 'UEsFBgAAAAAAAAAAAAAAAA==',
+      sizeBytes: 22,
+    }));
+
+    const hubPluginSummary: AppPluginSummary = {
+      ...installedPluginSummary,
+      id: 'team-hub',
+      displayName: 'Team Hub',
+      version: '1.0.0',
+      assetToken: 'token-team-hub',
+      ui: {
+        apiVersion: 1,
+        main: './dist/index.js',
+        entryPath: 'dist/index.js',
+        pages: [
+          { id: 'bound-static-hub', title: 'Static Hub' },
+          { id: 'regular-sidebar-page', title: 'Regular Page' },
+        ],
+        marketplaces: [
+          {
+            id: 'team-catalog',
+            title: 'Team Hub',
+            url: 'https://catalog.example.com/marketplace.json',
+          },
+          {
+            id: 'ops-catalog',
+            title: 'Ops Hub',
+            url: 'https://catalog.example.com/ops.json',
+            page: 'bound-static-hub',
+          },
+        ],
+        permissions: { scopes: ['plugins:manage'] },
+      },
+      uiGovernance: {
+        ...baseGovernance,
+        pluginId: 'team-hub',
+        declaredPermissions: { scopes: ['plugins:manage'] },
+        grantedPermissions: { scopes: ['plugins:manage'] },
+        pendingPermissions: {},
+        hasPendingPermissions: false,
+        effectivePermissions: { scopes: ['plugins:manage'] },
+      },
+    };
+
+    initClientApi(
+      createFakeKimiWebApi({
+        listPlugins: vi.fn(async () => [hubPluginSummary]),
+        exportPluginPackage: exportPackageSpy,
+      }),
+    );
+
+    const uiPlugins = useUiPlugins();
+    usePlugins().state.uiPluginsEnabled = true;
+    usePlugins().state.installed = [hubPluginSummary];
+    registerUiPluginMetadata(hubPluginSummary);
+
+    expect(uiPlugins.hostFrames.value.some((f) => f.pluginId === 'team-hub')).toBe(true);
+    expect(uiPlugins.pages.value.map((p) => p.id)).toEqual(['regular-sidebar-page']);
+    expect(
+      uiPlugins.marketplacePages.value.some(
+        (m) => m.pluginId === 'team-hub' && m.marketplaceId === 'ops-catalog',
+      ),
+    ).toBe(true);
+
+    const { createKimiBridge } = await loadPluginBridgeModule();
+    const channel = new MessageChannel();
+    const container = {
+      innerHTML: '',
+      replaceChildren: vi.fn(function (this: { innerHTML: string }) {
+        this.innerHTML = '';
+      }),
+    };
+    const hubCtx = createKimiBridge(
+      adaptNodePortForBrowserBridge(channel.port2),
+      {
+        pluginId: 'team-hub',
+        version: '1.0.0',
+        effectiveScopes: ['plugins:manage'],
+        declaredMarketplaceIds: ['team-catalog', 'ops-catalog'],
+      },
+      container,
+    );
+    attachUiPluginPort(
+      {
+        pluginId: 'team-hub',
+        displayName: 'Team Hub',
+        version: '1.0.0',
+        manifest: hubPluginSummary.ui,
+        declaredPermissions: { scopes: ['plugins:manage'] },
+        effectivePermissions: { scopes: ['plugins:manage'] },
+      },
+      adaptNodePortForBrowserBridge(channel.port1),
+    );
+
+    try {
+      expect(() =>
+        hubCtx.ui.registerMarketplacePage('foreign-catalog', { mount() {} }),
+      ).toThrow(/does not declare marketplace "foreign-catalog"/);
+
+      await vi.waitFor(() => {
+        expect(
+          (uiPlugins.pluginDiagnostics['team-hub'] ?? []).some(
+            (d) =>
+              d.method === 'ui.registerMarketplacePage' &&
+              d.message.includes('foreign-catalog'),
+          ),
+        ).toBe(true);
+      });
+
+      let mountedCount = 0;
+      let unmountedCount = 0;
+      const disp = hubCtx.ui.registerMarketplacePage('team-catalog', {
+        mount(el: { innerHTML: string }) {
+          mountedCount += 1;
+          el.innerHTML = '<div>Custom Team Hub Catalog</div>';
+          return () => {
+            unmountedCount += 1;
+          };
+        },
+      });
+
+      await vi.waitFor(() => {
+        expect(
+          uiPlugins.marketplacePages.value.some(
+            (m) => m.pluginId === 'team-hub' && m.marketplaceId === 'team-catalog' && m.hasMount,
+          ),
+        ).toBe(true);
+      });
+      expect(uiPlugins.pages.value.some((p) => p.id === 'team-catalog')).toBe(false);
+      expect(uiPlugins.pages.value.some((p) => p.id === 'bound-static-hub')).toBe(false);
+
+      uiPlugins.setActivePluginHostTarget({
+        pluginId: 'team-hub',
+        viewKind: 'marketplacePage',
+        viewId: 'team-catalog',
+      });
+      await vi.waitFor(() => {
+        expect(mountedCount).toBe(1);
+        expect(container.innerHTML).toContain('Custom Team Hub Catalog');
+      });
+
+      uiPlugins.setActivePluginHostTarget(null);
+      await vi.waitFor(() => {
+        expect(unmountedCount).toBe(1);
+      });
+
+      disp.dispose();
+      await vi.waitFor(() => {
+        expect(
+          uiPlugins.marketplacePages.value.some(
+            (m) => m.pluginId === 'team-hub' && m.marketplaceId === 'team-catalog',
+          ),
+        ).toBe(false);
+      });
+
+      const exportedById = await hubCtx.plugins.exportPackage('acme-notes');
+      expect(exportedById).toEqual({
+        pluginId: 'acme-notes',
+        version: '1.3.0',
+        fileName: 'acme-notes-1.3.0.zip',
+        zipBase64: 'UEsFBgAAAAAAAAAAAAAAAA==',
+        sizeBytes: 22,
+      });
+      const exportedByObj = await hubCtx.plugins.exportPackage({ pluginId: 'acme-board' });
+      expect(exportedByObj.pluginId).toBe('acme-board');
+      expect(exportPackageSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      channel.port1.close();
+      channel.port2.close();
     }
   });
 });

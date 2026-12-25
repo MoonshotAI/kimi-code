@@ -89,6 +89,7 @@ export const queuedInputSchema = z.object({
   skills: z.array(promptSkillActivationSchema).optional(),
   client_metadata: z.record(z.string(), z.unknown()).optional(),
   created_at: isoDateTimeSchema,
+  steer: z.enum(['checking', 'refused']).optional(),
 });
 export type QueuedInput = z.infer<typeof queuedInputSchema>;
 

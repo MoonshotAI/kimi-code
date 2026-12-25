@@ -46,7 +46,7 @@ import type {
   SessionHandle,
   SessionSummary,
 } from '@moonshot-ai/klient';
-import { ErrorCodes, isError2, type IEventBus, type ISessionMediaStore, type TodoItem, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
+import { ErrorCodes, isError2, type ContextMessage, type IEventBus, type ISessionMediaStore, type TodoItem, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
 import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { RPCError } from '@moonshot-ai/klient';
 
@@ -92,8 +92,10 @@ export interface AcpServerOptions {
   readonly terminalAuthLegacyCommand?: string;
   readonly resolveMediaStore?: (sessionId: string) => ISessionMediaStore | undefined;
   readonly resolveSessionMode?: (sessionId: string) => AcpModeId | undefined;
+  readonly resolvePolicyWarnings?: (sessionId: string) => readonly string[];
   readonly resolveTodos?: (sessionId: string) => readonly TodoItem[];
   readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined;
+  readonly resolveTranscript?: (sessionId: string) => Promise<readonly ContextMessage[] | undefined>;
   readonly slashCommands?: SlashCommandsResolver;
   readonly agentProfile?: string;
 }
@@ -111,13 +113,17 @@ export class AcpServer {
   private readonly terminalAuthLegacyCommand: string | undefined;
   private readonly resolveMediaStore: ((sessionId: string) => ISessionMediaStore | undefined) | undefined;
   private readonly resolveSessionMode: AcpServerOptions['resolveSessionMode'];
+  private readonly resolvePolicyWarnings: AcpServerOptions['resolvePolicyWarnings'];
+  private readonly shownPolicyWarnings = new Set<string>();
   private readonly resolveTodos: AcpServerOptions['resolveTodos'];
   private readonly resolveMainAgentBus: AcpServerOptions['resolveMainAgentBus'];
+  private readonly resolveTranscript: AcpServerOptions['resolveTranscript'];
   private readonly resolveSlashCommands: (
     session: SessionHandle,
   ) => Promise<ReadonlyArray<AvailableCommand> | SlashCommandsSnapshot>;
   private readonly agentProfile: string | undefined;
   private readonly sessions = new Map<string, AcpSession>();
+  private readonly opening = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly conn: AcpClient,
@@ -131,8 +137,10 @@ export class AcpServer {
     this.terminalAuthLegacyCommand = opts.terminalAuthLegacyCommand;
     this.resolveMediaStore = opts.resolveMediaStore;
     this.resolveSessionMode = opts.resolveSessionMode;
+    this.resolvePolicyWarnings = opts.resolvePolicyWarnings;
     this.resolveTodos = opts.resolveTodos;
     this.resolveMainAgentBus = opts.resolveMainAgentBus;
+    this.resolveTranscript = opts.resolveTranscript;
     this.agentProfile = opts.agentProfile;
     const slashCommands = opts.slashCommands;
     this.resolveSlashCommands =
@@ -237,10 +245,18 @@ export class AcpServer {
         `Unknown sessionId: ${forkedId}`,
       );
     }
-    return { sessionId: forkedId, ...(await this.activateSession(forkedId)) };
+    const state = await this.activateSession(forkedId);
+    setTimeout(() => {
+      void this.sessions.get(forkedId)?.emitUsageUpdate();
+    }, 0);
+    return { sessionId: forkedId, ...state };
   }
 
   async loadSession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
+    return this.whileOpening(params.sessionId, () => this.replaySession(params));
+  }
+
+  private async replaySession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
     await this.ensureAuthed();
     const acpSession = await this.resumeAcpSession(params);
     const summary = await this.klient.global.sessions.get(params.sessionId);
@@ -251,28 +267,42 @@ export class AcpServer {
   }
 
   async resumeSession(params: ResumeSessionRequest): Promise<ResumeSessionResponse> {
-    await this.ensureAuthed();
-    const acpSession = await this.resumeAcpSession(params);
-    await acpSession.emitUsageUpdate();
-    return this.announceSession(acpSession);
+    return this.whileOpening(params.sessionId, async () => {
+      await this.ensureAuthed();
+      const acpSession = await this.resumeAcpSession(params);
+      await acpSession.emitUsageUpdate();
+      return this.announceSession(acpSession);
+    });
+  }
+
+  private async whileOpening<T>(sessionId: string, open: () => Promise<T>): Promise<T> {
+    const opened = open();
+    const settled = Promise.allSettled([this.opening.get(sessionId), opened]);
+    this.opening.set(sessionId, settled);
+    try {
+      return await opened;
+    } finally {
+      if (this.opening.get(sessionId) === settled) this.opening.delete(sessionId);
+    }
   }
 
   async listSessions(params: ListSessionsRequest): Promise<ListSessionsResponse> {
     const cwd = params.cwd ?? undefined;
     const page = await this.klient.global.sessions.list({ visibility: ACP_VISIBILITY_KIND });
-    const sessions: SessionInfo[] = filterSessionSummariesByCwd(page.items, cwd).map(
-      sessionSummaryToSessionInfo,
-    );
+    const items = cwd === undefined ? page.items : await summariesInDirectory(page.items, cwd);
+    const sessions: SessionInfo[] = items.map(sessionSummaryToSessionInfo);
     return { sessions, nextCursor: page.nextCursor ?? null };
   }
 
   async closeSession(params: CloseSessionRequest): Promise<CloseSessionResponse | void> {
+    await this.opening.get(params.sessionId);
     const acpSession = this.sessions.get(params.sessionId);
-    if (acpSession !== undefined) {
-      acpSession.dispose();
-      this.sessions.delete(params.sessionId);
+    this.sessions.delete(params.sessionId);
+    try {
+      await this.klient.session(params.sessionId).close();
+    } finally {
+      acpSession?.dispose();
     }
-    await this.klient.session(params.sessionId).close();
   }
 
   async deleteSession(params: DeleteSessionRequest): Promise<DeleteSessionResponse> {
@@ -329,8 +359,9 @@ export class AcpServer {
     };
     signal.addEventListener('abort', onAbort, { once: true });
     try {
+      const answer = acpSession.prompt(params.prompt);
       if (signal.aborted) onAbort();
-      return await acpSession.prompt(params.prompt);
+      return await answer;
     } finally {
       signal.removeEventListener('abort', onAbort);
     }
@@ -489,6 +520,7 @@ export class AcpServer {
       this.resolveMainAgentBus,
       hostCommands,
       Boolean(this.clientCapabilities?.session?.notices),
+      this.resolveTranscript,
     );
     await acpSession.init(() => this.resolveSessionMode?.(sessionId));
     return acpSession;
@@ -502,10 +534,20 @@ export class AcpServer {
 
   private async announceSession(acpSession: AcpSession): Promise<SessionState> {
     const state = { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
+    const policyWarnings = this.newPolicyWarnings(acpSession.sessionId);
     setTimeout(() => {
-      void acpSession.announced();
+      void acpSession.announced(policyWarnings);
     }, 0);
     return state;
+  }
+
+  private newPolicyWarnings(sessionId: string): readonly string[] {
+    return (this.resolvePolicyWarnings?.(sessionId) ?? []).filter((warning) => {
+      const key = `${sessionId} ${warning}`;
+      if (this.shownPolicyWarnings.has(key)) return false;
+      this.shownPolicyWarnings.add(key);
+      return true;
+    });
   }
 
   private async bindDefaultModel(agent: AgentHandle): Promise<void> {
@@ -625,6 +667,17 @@ async function realpathOrUndefined(path: string): Promise<string | undefined> {
   } catch {
     return undefined;
   }
+}
+
+async function summariesInDirectory(items: readonly SessionSummary[], cwd: string): Promise<readonly SessionSummary[]> {
+  const target = await realpathOrUndefined(cwd);
+  if (target === undefined) return filterSessionSummariesByCwd(items, cwd);
+  const aliases = new Set<string>();
+  await Promise.all([...new Set(items.flatMap((item) => item.cwd ?? []))].map(async (dir) => {
+    const resolved = await realpathOrUndefined(dir);
+    if (resolved !== undefined && sameDir(resolved, target)) aliases.add(dir);
+  }));
+  return items.filter((item) => item.cwd === undefined || sameDir(item.cwd, cwd) || aliases.has(item.cwd));
 }
 
 export function filterSessionSummariesByCwd(

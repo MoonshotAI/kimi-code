@@ -319,6 +319,7 @@ export const PluginContributedMarketplaceSchema = z
         error:
           'Marketplace url must be an http:// or https:// URL without credentials, whitespace, or control characters',
       }),
+    page: contributionIdSchema.optional(),
   })
   .strict();
 export type PluginContributedMarketplace = z.infer<typeof PluginContributedMarketplaceSchema>;

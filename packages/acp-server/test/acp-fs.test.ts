@@ -35,6 +35,7 @@ function makeConnection(
     bindTerminalCapability: () => {},
     notifyTerminalCreated: () => {},
     onTerminalCreated: () => () => {},
+    releaseTerminal: async (handle) => { await handle.release(); },
   };
 }
 

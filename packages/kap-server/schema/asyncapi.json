@@ -1184,6 +1184,13 @@
             "description": {
               "type": "string"
             },
+            "disclosure": {
+              "enum": [
+                "inline",
+                "deferred"
+              ],
+              "type": "string"
+            },
             "has_present": {
               "type": "boolean"
             },
@@ -1377,6 +1384,13 @@
                   },
                   "skills": {
                     "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeHeldPromptSkills"
+                  },
+                  "steer": {
+                    "enum": [
+                      "checking",
+                      "refused"
+                    ],
+                    "type": "string"
                   },
                   "user_message_id": {
                     "minLength": 1,

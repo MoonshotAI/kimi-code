@@ -23,7 +23,7 @@ import type { BrowserCapture, BrowserReference } from '../../core/browserReferen
 import { newAttId, type AttachmentEntry } from '../../editor/features/attachment';
 import { composerSnapshotDocument, docToText, type ComposerDocumentSnapshot } from '../../editor/model';
 import { v4 as randomUUID } from 'uuid';
-import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch, watchEffect } from 'vue';
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, useId, watch, watchEffect } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import { analyzeLeadingSlashCommand, basename, buildSlashItems, formatShortcutText, type SlashCommand } from '../../core/lib';
@@ -58,7 +58,7 @@ import {
   Tooltip,
   trackMenuSurface,
 } from '../../ui';
-import { resolveComposerBinding } from '../../client/contracts';
+import { MobilePredictionHostKey, resolveComposerBinding } from '../../client/contracts';
 import BottomSheet from '../dialogs/BottomSheet.vue';
 import MediaLightbox from '../chat/MediaLightbox.vue';
 import ComposerMediaRail from './ComposerMediaRail.vue';
@@ -201,6 +201,8 @@ const promptPredictionPlaceholder = computed(() =>
   (!isMobile.value ? promptPredictionText.value : undefined) ?? placeholder.value,
 );
 const promptPredictionActionAvailable = computed(() => promptPredictionIdle.value);
+const mobilePredictionHost = inject(MobilePredictionHostKey, undefined);
+const mobilePredictionTarget = computed(() => mobilePredictionHost?.value ?? null);
 const mobilePredictionDismissedId = ref<string | null>(null);
 const mobilePredictionText = computed(() => {
   if (!isMobile.value) return undefined;
@@ -292,7 +294,7 @@ watch(promptPredictionSuggestion, (suggestion) => {
   const revision = `${suggestion.predictionId}:${String(suggestion.acceptedRevision)}`;
   if (insertedPromptPredictionRevision === revision) return;
   insertedPromptPredictionRevision = revision;
-  loadTextForEdit(suggestion.text);
+  loadTextForEdit(suggestion.text, { focus: !isMobile.value });
   handleInput();
 });
 
@@ -1519,18 +1521,20 @@ function openHostSetup(): void {
         <Icon name="close" size="sm" />
       </IconButton>
     </div>
-    <button
-      v-if="mobilePredictionText !== undefined"
-      type="button"
-      class="m-pred-chip"
-      :aria-label="t('composer.promptPredictionChipLabel', { prediction: mobilePredictionText })"
-      @mousedown.prevent
-      @click="applyMobilePrediction"
-    >
-      <Icon name="sparkling" size="md" class="m-pred-spark" aria-hidden="true" />
-      <span class="m-pred-text">{{ mobilePredictionText }}</span>
-      <Icon name="key-tab" size="md" class="m-pred-tab" aria-hidden="true" />
-    </button>
+    <Teleport :to="mobilePredictionTarget" :disabled="mobilePredictionTarget === null">
+      <button
+        v-if="mobilePredictionText !== undefined"
+        type="button"
+        class="m-pred-chip"
+        :aria-label="t('composer.promptPredictionChipLabel', { prediction: mobilePredictionText })"
+        @mousedown.prevent
+        @click="applyMobilePrediction"
+      >
+        <Icon name="sparkling" size="md" class="m-pred-spark" aria-hidden="true" />
+        <span class="m-pred-text">{{ mobilePredictionText }}</span>
+        <Icon name="key-tab" size="md" class="m-pred-tab" aria-hidden="true" />
+      </button>
+    </Teleport>
     <div class="composer-card" :class="{ 'has-media': activeMediaEntries.length > 0 }">
       <ComposerMediaRail
         v-if="activeMediaEntries.length > 0"
@@ -1791,7 +1795,7 @@ function openHostSetup(): void {
   align-items: center;
   width: fit-content;
   max-width: 100%;
-  margin: 0 0 var(--space-2) auto;
+  margin: var(--space-1) 0 var(--space-2) auto;
   padding: var(--space-2) var(--space-3);
   gap: var(--space-2);
   font-family: var(--font-ui);

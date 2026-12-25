@@ -312,6 +312,14 @@ export interface PluginUpdateStatus {
   readonly updateAvailable: boolean;
 }
 
+export interface ExportedPluginPackage {
+  readonly pluginId: string;
+  readonly version: string;
+  readonly fileName: string;
+  readonly zipBase64: string;
+  readonly sizeBytes: number;
+}
+
 export const PLUGIN_NAME_REGEX = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*(?:@[A-Za-z0-9_-]+)?$/;
 
 export function normalizePluginId(name: string): string {

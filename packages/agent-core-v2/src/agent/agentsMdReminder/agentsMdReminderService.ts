@@ -7,7 +7,8 @@ import { IBashParserService } from '#/app/bashParser/bashParser';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { AgentsMdReminderShownEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
+import { IHostEnvironment } from '#/os/interface/hostEnvironment';
+import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { WatchChange } from '#human/utils/watch';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { acquireEnvironmentLease } from '#/agent/permissionPolicy/policies/environment-lease';
@@ -32,7 +33,6 @@ import type {
   ContextInjectionContext,
   ContextInjectionResult,
 } from '#/features/reminder/types';
-import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { changeNotifierSnapshotKey } from '#/agent/changeNotifier/changeNotifierOps';
 import {
   IAgentToolExecutorService,
@@ -48,6 +48,7 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ToolExecutionEvent } from '@moonshot-ai/core/tool/types';
 
 import { IAgentAgentsMdReminderService } from './agentsMdReminder';
+import { registerAgentsMdContextReminder } from './agentsMdContextReminder';
 import { extractBashTargetDirs } from './bashTargets';
 
 const AGENTS_MD_BASENAMES: ReadonlySet<string> = new Set<string>(AGENTS_MD_PLAIN_NAMES);
@@ -83,7 +84,6 @@ export class AgentAgentsMdReminderService
   constructor(
     @IAgentToolExecutorService toolExecutor: IAgentToolExecutorService,
     @IAgentReminderService private readonly reminder: IAgentReminderService,
-    @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionContext private readonly sessionContext: ISessionContext,
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
@@ -94,6 +94,8 @@ export class AgentAgentsMdReminderService
     @ISessionInstructionsProvider private readonly instructions: ISessionInstructionsProvider,
     @ILogService private readonly log: ILogService,
     @IInstantiationService private readonly instantiation: IInstantiationService,
+    @IHostFileSystem localFs: IHostFileSystem,
+    @IHostEnvironment localEnvironment: IHostEnvironment,
   ) {
     super();
     this.states.contributeState(agentsMdReminderKnownKey);
@@ -103,6 +105,18 @@ export class AgentAgentsMdReminderService
       this.reminder.register<readonly string[]>(DISCOVERY_REMINDER_VARIANT, (context) =>
         this.injectReminder(context),
       ),
+    );
+    this._register(
+      registerAgentsMdContextReminder({
+        reminder: this.reminder,
+        environment: this.environment,
+        localFs,
+        localEnvironment,
+        bootstrap: this.bootstrap,
+        sessionContext: this.sessionContext,
+        seedKnownPaths: (paths, cwd) => this.seedInjected(paths, cwd),
+        instructionsOnDidChange: this.instructions.onDidChange,
+      }),
     );
     this._register(
       this.instructions.onDidChange((changes) => {

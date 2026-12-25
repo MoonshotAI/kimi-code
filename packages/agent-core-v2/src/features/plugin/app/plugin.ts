@@ -8,6 +8,7 @@ import type { PluginMarketplace } from './marketplace';
 import type {
   EnabledPluginSessionStart,
   EnabledPluginSystemPrompt,
+  ExportedPluginPackage,
   PluginAgentRoot,
   PluginCapabilities,
   PluginCommandDef,
@@ -69,6 +70,10 @@ export interface GetPluginInfoInput {
   readonly locale?: string;
 }
 
+export interface ExportPluginPackageInput {
+  readonly id: string;
+}
+
 export type PreviewPluginInput =
   | {
       readonly marketplaceId: string;
@@ -95,6 +100,7 @@ export interface IPluginService {
   withMcpServersSuspended<T>(id: string, task: () => Promise<T>): Promise<T>;
   reconcileAvailability(marketplace: PluginMarketplace): Promise<void>;
   getPluginInfo(input: GetPluginInfoInput): Promise<PluginInfo>;
+  exportPluginPackage?(input: ExportPluginPackageInput): Promise<ExportedPluginPackage>;
   previewPlugin(input: PreviewPluginInput): Promise<PluginCapabilities>;
   listPluginCommands(): Promise<readonly PluginCommandDef[]>;
   checkUpdates(): Promise<readonly PluginUpdateStatus[]>;

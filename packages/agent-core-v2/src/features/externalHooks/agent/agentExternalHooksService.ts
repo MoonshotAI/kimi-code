@@ -81,6 +81,7 @@ export interface HookResultPayload {
   readonly hookEvent: string;
   readonly content: string;
   readonly blocked?: boolean;
+  readonly failed?: boolean;
 }
 
 export class HookResult extends AgentEvent2<HookResultPayload> {
@@ -242,6 +243,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         agentId: this.scopeContext.agentId,
         hookEvent: failure.event,
         content: `A ${failure.event} hook failed to execute: ${failure.message}. Hooks always run on this local machine; check that the hook command works locally. Later hook failures in this session are logged without another warning.`,
+        failed: true,
       }),
     );
   }

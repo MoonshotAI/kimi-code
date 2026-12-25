@@ -56,6 +56,7 @@ import {
   startUiPluginHost,
   stopUiPluginHost,
   useUiPlugins,
+  type UiPluginHostViewKind,
 } from './client/plugins';
 import { getKimiWebApi } from './api';
 import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useModelProvider, useActiveSkills, useQueuedPrompts, usePromptPipeline, useSendDrafts, useSendGates, registerSendFlowHost, useSideChat, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, usePendingInteractions, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission } from './client/composables';
@@ -482,9 +483,17 @@ useAppMenu({
 const sidebarRef = ref<InstanceType<typeof Sidebar> | null>(null);
 const settingsDialogRef = ref<InstanceType<typeof SettingsDialog> | null>(null);
 const pluginPageViewRef = ref<InstanceType<typeof PluginPageView> | null>(null);
+const extensionsViewRef = ref<InstanceType<typeof ExtensionsView> | null>(null);
+const extensionsMarketplaceSlotEl = ref<HTMLElement | null>(null);
+const extensionsMarketplaceHostView = ref<{
+  pluginId: string;
+  viewKind: 'marketplacePage';
+  viewId: string;
+} | null>(null);
 const {
   pages: registeredPluginPages,
   panels: registeredPluginPanels,
+  pendingRuntimePermissionRequest,
   activePluginPageKey,
   closePluginPage,
 } = useUiPlugins();
@@ -970,7 +979,7 @@ watch(
 
 const activePluginHostView = computed<{
   pluginId: string;
-  viewKind: 'page' | 'panel';
+  viewKind: UiPluginHostViewKind;
   viewId: string;
 } | null>(() => {
   if (activePluginPageKey.value !== null) {
@@ -981,6 +990,13 @@ const activePluginHostView = computed<{
       return { pluginId: page.pluginId, viewKind: 'page', viewId: page.id };
     }
     return null;
+  }
+  if (mainView.value === 'extensions') {
+    return (
+      extensionsMarketplaceHostView.value ??
+      extensionsViewRef.value?.activeMarketplaceHostView ??
+      null
+    );
   }
   if (!panel.panelVisible.value || mainView.value !== 'chat') {
     return null;
@@ -2147,7 +2163,10 @@ function openPr(url: string): void {
 
     <ExtensionsView
       v-show="mainView === 'extensions' && activePluginPageKey === null"
+      ref="extensionsViewRef"
       :active="mainView === 'extensions'"
+      @marketplace-slot-change="extensionsMarketplaceSlotEl = $event"
+      @marketplace-host-view-change="extensionsMarketplaceHostView = $event"
     />
 
     <PanelTabs
@@ -2497,8 +2516,9 @@ function openPr(url: string): void {
     <PluginSandboxStage
       :page-host-slot-el="pluginPageViewRef?.hostSlotEl ?? null"
       :panel-host-slot-el="panelTabsRef?.pluginHostSlotEl ?? null"
+      :marketplace-host-slot-el="extensionsMarketplaceSlotEl ?? extensionsViewRef?.customMarketplaceSlotEl ?? null"
       :active-host-view="activePluginHostView"
-      :occluded="anyOverlayOpen"
+      :occluded="anyOverlayOpen || pendingRuntimePermissionRequest !== null || extensionsViewRef?.hasOpenDialog === true"
       :layout-moving="layoutMotion.layoutMoving.value || panel.panelDragging.value"
       :layout-sync-key="`${pluginDebugId ?? ''}:${panel.panelVisible.value}:${panel.panelExpanded.value}:${panel.previewPanelWidth.value}:${sidebarCollapsed}:${sessionColWidth}`"
     />

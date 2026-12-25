@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -49,6 +50,8 @@ import {
     mainCheckout,
     type LayoutLab,
 } from '../git/checkoutLayouts';
+
+useFileWatching();
 const scopedTestServices: ScopedTestServices = {
   app: (add) => {
     add(IProjectPersistence, FileProjectPersistence, ScopeActivation.OnDemand, 'workspace');
