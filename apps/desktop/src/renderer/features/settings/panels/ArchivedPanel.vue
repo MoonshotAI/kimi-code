@@ -123,7 +123,7 @@ function archiveTime(iso: string): string {
 
 <template>
   <section class="panel">
-    <SettingsPageAction v-if="hasPageActionHost" slot="subtitle">
+    <SettingsPageAction v-if="hasPageActionHost && active" slot="subtitle">
       <p class="panel-desc">{{ t('settings.archivedDesc') }}</p>
     </SettingsPageAction>
     <p v-else class="panel-desc panel-desc--standalone">{{ t('settings.archivedDesc') }}</p>
