@@ -71,6 +71,6 @@ describe('a first-time user without a project', () => {
       );
     }
     await signOut(running());
-    expect(sidebar().queryByRole('button', { name: label.notSignedIn })).not.toBeNull();
+    sidebar().getByRole('button', { name: label.notSignedIn });
   });
 });

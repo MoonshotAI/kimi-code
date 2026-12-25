@@ -268,6 +268,9 @@ export async function typeMessage(text: string): Promise<void> {
       const line = field.querySelector('p') ?? field;
       line.textContent = (line.textContent ?? '').replace(text, '');
       await settle();
+      process.stderr.write(
+        `\nThe message field did not take ${JSON.stringify(text)} within 0.5 s (it shows ${JSON.stringify(field.textContent)}); typing it again\n`,
+      );
       write();
       written = Date.now();
     }
@@ -398,6 +401,7 @@ export function useApp(options: OpenAppOptions = {}): () => RunningApp {
     });
   });
   afterEach(() => {
+    app?.model.script().clear();
     const errors = takeAppErrors();
     if (errors.length > 0)
       throw new Error(

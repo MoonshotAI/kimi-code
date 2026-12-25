@@ -467,7 +467,7 @@ describe('a returning user with one project', () => {
   it('collapses and expands the sidebar with the shortcut and with its buttons', async () => {
     const expand = () => screen.queryByRole('button', { name: label.expandSidebar });
     pressShortcut('b');
-    await eventually(() => expect(expand()).not.toBeNull());
+    await eventually(() => screen.getByRole('button', { name: label.expandSidebar }));
     pressShortcut('b');
     await eventually(() => expect(expand()).toBeNull());
     await press(() => screen.getByRole('button', { name: label.collapseSidebar }));
@@ -611,6 +611,7 @@ describe('a returning user with one project', () => {
     await eventually(() =>
       expect(
         within(rowOf('Pin the tide chart')).queryByRole('button', { name: label.unpin }),
+        'The row of the pinned conversation has no Unpin button',
       ).not.toBeNull(),
     );
   });
@@ -627,7 +628,10 @@ describe('a returning user with one project', () => {
     const panel = await eventually(() =>
       screen.getByRole('complementary', { name: label.detailPanel }),
     );
-    expect(within(panel).queryByRole('tab', { name: label.filesTab })).not.toBeNull();
+    expect(
+      within(panel).queryByRole('tab', { name: label.filesTab }),
+      'The panel on the right has no Files tab',
+    ).not.toBeNull();
     await press(() => within(panel).getAllByRole('button', { name: label.closeRightPanel })[0]!);
   });
 
