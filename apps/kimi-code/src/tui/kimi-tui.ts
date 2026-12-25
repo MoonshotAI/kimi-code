@@ -1754,7 +1754,7 @@ export class KimiTUI {
     if (stream === undefined) return;
     const text = event.update.text ?? '';
     if (text.length === 0) return;
-    stream.component.append(text);
+    stream.component.appendOutput(text);
   }
 
   handleShellStarted(event: { commandId: string; taskId: string }): void {
@@ -3036,6 +3036,7 @@ export class KimiTUI {
       if (entry === undefined || !targets.has(entry)) continue;
       if (child instanceof UserMessageComponent) child.setSteerPending(pending);
     }
+    this.state.transcriptView?.syncSteerPending();
     this.state.ui.requestRender();
   }
 
