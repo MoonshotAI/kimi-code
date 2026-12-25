@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { allowMissing } from './primitives';
+
 const PLUGIN_SANDBOX_PERMISSIONS_WIRE = [
   'clipboardRead',
   'clipboardWrite',
@@ -458,12 +460,12 @@ export const pluginKvListResponseSchema = z.object({
 
 export const pluginKvGetResponseSchema = z.object({
   key: z.string(),
-  value: z.unknown(),
+  value: allowMissing(z.unknown()),
 });
 
 export const pluginKvPutRequestSchema = z
   .object({
-    value: z.unknown(),
+    value: allowMissing(z.unknown()),
   })
   .strict();
 

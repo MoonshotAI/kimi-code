@@ -13,6 +13,7 @@ import { buildContentDisposition } from '../lib/contentDisposition';
 import { defineRoute } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import { errEnvelope, okEnvelope } from '../protocol/envelope';
+import { allowMissing } from '../protocol/primitives';
 import {
   deleteFileParamSchema,
   deleteFileResponseSchema,
@@ -218,7 +219,7 @@ function sendMappedError(reply: FilesReply, req: { id: string }, err: unknown): 
     );
 }
 
-const fieldValueSchema = z.object({ value: z.unknown() });
+const fieldValueSchema = z.object({ value: allowMissing(z.unknown()) });
 
 function readFieldString(field: unknown): string | undefined {
   const parsed = fieldValueSchema.safeParse(field);

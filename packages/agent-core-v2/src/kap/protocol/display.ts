@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { allowMissing } from './primitives';
+
 export const ToolInputDisplaySchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('command'),
@@ -137,7 +139,7 @@ export const ToolResultDisplaySchema = z.discriminatedUnion('kind', [
     kind: z.literal('todo_list'),
     items: z.array(z.object({ title: z.string(), status: z.string() })),
   }),
-  z.object({ kind: z.literal('structured'), data: z.unknown() }),
+  z.object({ kind: z.literal('structured'), data: allowMissing(z.unknown()) }),
   z.object({
     kind: z.literal('text'),
     text: z.string(),

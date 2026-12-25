@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
 import { abortable } from '#/_base/utils/abort';
+import { allowMissing } from '#/_base/utils/allowMissing';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { kimiRegionEnv } from '#/features/serviceRegion/service';
@@ -279,7 +280,7 @@ async function fetchClientConfig<T>(
     return transportFailure(error, request.signal);
   }
   const parsed = z
-    .object({ name: z.literal(options.name), config: options.schema })
+    .object({ name: z.literal(options.name), config: allowMissing(options.schema) })
     .safeParse(body);
   return parsed.success
     ? { kind: 'success', config: parsed.data.config }

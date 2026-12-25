@@ -1,5 +1,11 @@
 import { z } from 'zod';
 
+/**
+ * Accepts a payload whose key is missing, for schemas that already accept `undefined`.
+ * JSON leaves out `undefined`, so a peer can omit the key although the contract lists it as required.
+ */
+export const allowMissing = <T extends z.ZodType>(schema: T) => z.preprocess((value) => value, schema);
+
 const ISO_8601_REGEX =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}(?::?\d{2})?)$/;
 

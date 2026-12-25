@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+export const allowMissing = <T extends z.ZodType>(schema: T) => z.preprocess((value) => value, schema);
+
 export const pageOf = <T extends z.ZodType>(item: T) =>
   z.object({
     items: z.array(item),

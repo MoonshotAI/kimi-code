@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { isoDateTimeSchema } from './primitives';
+import { allowMissing, isoDateTimeSchema } from './primitives';
 
 export const messageRoleSchema = z.enum(['user', 'assistant', 'tool', 'system']);
 export type MessageRole = z.infer<typeof messageRoleSchema>;
@@ -15,14 +15,14 @@ export const toolUseContentSchema = z.object({
   type: z.literal('tool_use'),
   tool_call_id: z.string().min(1),
   tool_name: z.string().min(1),
-  input: z.unknown(),
+  input: allowMissing(z.unknown()),
 });
 export type ToolUseContent = z.infer<typeof toolUseContentSchema>;
 
 export const toolResultContentSchema = z.object({
   type: z.literal('tool_result'),
   tool_call_id: z.string().min(1),
-  output: z.unknown(),
+  output: allowMissing(z.unknown()),
   is_error: z.boolean().optional(),
 });
 export type ToolResultContent = z.infer<typeof toolResultContentSchema>;
