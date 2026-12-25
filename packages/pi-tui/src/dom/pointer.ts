@@ -385,7 +385,7 @@ export class DocumentPointer {
 				if (textHit.selectable) return "text";
 				return "default";
 			}
-			return nonAutoCursor(inheritedCursor(block)) ?? "default";
+			return nonAutoCursor(inheritedCursor(hit.element)) ?? "default";
 		}
 		if (hit.element instanceof TextControl) return nonAutoCursor(hit.element[layoutSymbol].style.cursor) ?? "text";
 		if (hit.element instanceof AnsiComponentElement) {

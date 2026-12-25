@@ -337,6 +337,49 @@ describe("TuiDomScreen OSC 22 pointer cursor", () => {
 		assert.deepStrictEqual(harness.oscSince(mark), [osc("copy")]);
 	});
 
+	it("takes the pointer shape over an element set to pointerEvents none from what is under it", async (t) => {
+		const harness = setup(t, 40, 8);
+		const marker = new TextBlock("● ");
+		Object.assign(marker.style, { width: 2, flexShrink: 0, pointerEvents: "none", cursor: "pointer" });
+		const help = boxAt(30, 1, "help");
+		help.style.flexDirection = "row";
+		help.append(marker, new TextBlock("reply"));
+		const margin = new Span("  ");
+		Object.assign(margin.style, { userSelect: "none", pointerEvents: "none", cursor: "grab" });
+		const code = new TextBlock();
+		code.append(margin, "code");
+		const icon = new Span("+");
+		icon.style.pointerEvents = "none";
+		const copy = new Span("path ");
+		copy.style.cursor = "pointer";
+		copy.append(icon);
+		const footer = new TextBlock();
+		footer.append(copy);
+		const faded = boxAt(30, 1, "wait");
+		faded.style.pointerEvents = "none";
+		faded.append(new TextBlock("faded"));
+		const cell = boxAt(30, 1, "cell");
+		cell.append(faded);
+		const root = new Box();
+		root.append(help, code, footer, cell, boxAt(30, 1, "crosshair"));
+		await harness.start(root);
+
+		const shapes: [string, number, number, string][] = [
+			["a block under its own cursor", 0, 0, "help"],
+			["selectable text beside it", 3, 0, "help"],
+			["a span in selectable text", 0, 1, "default"],
+			["the text beside that span", 3, 1, "text"],
+			["a span in a span that sets the cursor", 5, 2, "pointer"],
+			["a box and the text in it", 1, 3, "cell"],
+		];
+		for (const [name, x, y, shape] of shapes) {
+			await harness.move(1, 4);
+			const mark = harness.mark();
+			await harness.move(x, y);
+			assert.deepStrictEqual(harness.oscSince(mark), [osc(shape)], name);
+		}
+	});
+
 	it("resolves Input and TextArea content vs scrollbar cursors and auto/thin bars", async (t) => {
 		const harness = setup(t, 50, 24);
 		const outer = boxAt(40, 6, "default");

@@ -57,7 +57,7 @@ function grow<T extends Element>(element: T): T {
 
 function decoration(text: string, width = Math.max(...text.split("\n").map((line) => visibleWidth(line)))): TextBlock {
 	const element = new TextBlock(text);
-	Object.assign(element.style, { width, flexShrink: 0, userSelect: "none" });
+	Object.assign(element.style, { width, flexShrink: 0, userSelect: "none", pointerEvents: "none" });
 	return element;
 }
 
@@ -78,7 +78,11 @@ function list(...items: (readonly [marker: string, ...content: Element[]])[]): B
 
 function codeBlock(language: string, lines: readonly string[]): Box {
 	const code = new TextBlock();
-	lines.forEach((line, index) => code.append(...(index > 0 ? ["\n"] : []), unselectable("  "), line));
+	lines.forEach((line, index) => {
+		const margin = unselectable("  ");
+		margin.style.pointerEvents = "none";
+		code.append(...(index > 0 ? ["\n"] : []), margin, line);
+	});
 	return box({}, decoration(`\`\`\`${language}`), code, decoration("```"));
 }
 
@@ -1929,6 +1933,24 @@ describe("TuiDomScreen text selection", () => {
 			assert.strictEqual(await screen.click([0, 1]), undefined);
 			assert.deepStrictEqual(screen.highlighted().slice(0, 2), ["", ""]);
 			assert.strictEqual(await screen.copy(), undefined);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("starts a selection from a press on a decoration that lets the pointer through, at the text under it, and copies the text without it", async () => {
+		const screen = new Screen(30, 3);
+		try {
+			const marker = new Span("❯ ");
+			Object.assign(marker.style, { userSelect: "none", pointerEvents: "none" });
+			await screen.show(
+				box({ flexDirection: "row" }, decoration("● "), grow(block("one answer"))),
+				block(marker, "first choice"),
+			);
+			assert.strictEqual(await screen.select([0, 0], [7, 0]), "one an");
+			assert.strictEqual(await screen.select([1, 1], [6, 1]), "first");
+			assert.strictEqual(await screen.select([0, 0], [29, 1]), "one answer\nfirst choice");
+			assert.deepStrictEqual(screen.highlighted().slice(0, 2), ["one answer", "first choice"]);
 		} finally {
 			screen.stop();
 		}

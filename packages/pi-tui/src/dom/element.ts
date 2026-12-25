@@ -219,6 +219,8 @@ export interface BoxStyle extends FlexItemStyle {
 	 * OSC 22, which terminals inside a multiplexer do not receive.
 	 */
 	cursor?: Cursor;
+	/** Whether the element takes pointer events; see PointerEvents. */
+	pointerEvents?: PointerEvents;
 }
 
 /**
@@ -274,6 +276,22 @@ export type ConcreteCursor = Exclude<Cursor, "auto">;
  */
 export type UserSelect = "text" | "none" | "contain";
 
+/**
+ * "none" keeps the element from being the target of pointer events, as CSS pointer-events: none does: the pointer goes
+ * to what is under it, which takes the hover, the press, the click and the wheel, sets the pointer shape, and decides
+ * whether a press starts a selection. An element without a value takes the closest one set around it, as in CSS, so a
+ * child set to "auto" takes the pointer again. Selecting and copying do not read it, so a decoration inside selectable
+ * text, such as a list marker, sets userSelect "none" as well: a press on it then starts a selection in the text under
+ * it, and a copy leaves it out.
+ *
+ * Unlike CSS, a span set to "auto" inside a TextBlock that does not take the pointer does not take it either, and an
+ * element of the top layer, such as a Popover or a Dialog, takes the pointer inside its bounds whatever it sets. Over a
+ * span set to "none" inside a link, the pointer shows the cursor set on the link or around it, else the arrow, where
+ * Chrome shows the hand of the link. A box set to userSelect "contain" that does not take the pointer hides its
+ * children set to "auto" from selection: a press on one of them selects as a press on what is under the box would.
+ */
+export type PointerEvents = "auto" | "none";
+
 export interface Insets {
 	readonly top: number;
 	readonly right: number;
@@ -318,6 +336,8 @@ export interface TextBlockStyle extends FlexItemStyle, CharStyle {
 	userSelect?: "text" | "none";
 	/** The pointer shape over the block and its spans, which override it. See BoxStyle.cursor. */
 	cursor?: Cursor;
+	/** Whether the block and its spans take pointer events; see PointerEvents. */
+	pointerEvents?: PointerEvents;
 	/**
 	 * "nowrap" keeps each line of the text on one row, cut at the right edge, as CSS text-wrap: nowrap does. A
 	 * ScrollView whose overflowX is "auto" scrolls to its end instead; see there.
@@ -347,6 +367,8 @@ export interface SpanStyle extends CharStyle {
 	userSelect?: "text" | "none";
 	/** The pointer shape over this span, inherited by inner spans. See BoxStyle.cursor. */
 	cursor?: Cursor;
+	/** Whether the span and its inner spans take pointer events; see PointerEvents. */
+	pointerEvents?: PointerEvents;
 }
 
 export interface PaintContext {
@@ -779,6 +801,18 @@ export function selectableWithin(start: Element | null): boolean {
 	return true;
 }
 
+export function takesPointerBy(value: PointerEvents | undefined, inherited: boolean): boolean {
+	return value === undefined ? inherited : value !== "none";
+}
+
+export function takesPointer(element: Element): boolean {
+	for (let at: Element | null = element; at; at = at.parent) {
+		const value = at[layoutSymbol].style.pointerEvents;
+		if (value !== undefined) return value !== "none";
+	}
+	return true;
+}
+
 /** The elements shown in the top layer of the document whose root is `root`, the last one on top. */
 export function topLayerOf(root: Element): Element[] {
 	const extras = ensureExtras(root[layoutSymbol]);
@@ -1079,6 +1113,7 @@ const REPAINT_ONLY_STYLES: ReadonlySet<PropertyKey> = new Set([
 	"ghostTextColor",
 	"userSelect",
 	"cursor",
+	"pointerEvents",
 ]);
 
 /** Styles that decide which of its children a box counts; see childKinds(). */
@@ -1309,10 +1344,8 @@ export abstract class Element {
 	declare readonly [hooksSymbol]?: LayoutHooks;
 	/** @internal */
 	readonly [layoutSymbol] = new LayoutNode();
-	readonly style: FlexItemStyle & CharStyle & Pick<BoxStyle, "userSelect" | "cursor"> = notifyingStyle(
-		this,
-		this[layoutSymbol].style,
-	);
+	readonly style: FlexItemStyle & CharStyle & Pick<BoxStyle, "userSelect" | "cursor" | "pointerEvents"> =
+		notifyingStyle(this, this[layoutSymbol].style);
 
 	get parent(): Element | null {
 		return this[layoutSymbol].parent;

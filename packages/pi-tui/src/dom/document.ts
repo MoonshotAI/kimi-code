@@ -35,6 +35,8 @@ import {
 	rootOf,
 	ScrollView,
 	scrollMetricsSymbol,
+	takesPointer,
+	takesPointerBy,
 	topLayerHooksOf,
 } from "./element.ts";
 import { TuiEvent } from "./events.ts";
@@ -461,11 +463,6 @@ export function placeChild(box: Box, rect: Rect, clip: Rect, bound: Rect, child:
 	return { element: child, rect: childRect, clip: intersect(childBound, childRect), bound: childBound };
 }
 
-/**
- * The deepest element at a cell, among the element placed at `rect` and its descendants: the one painted there last,
- * and where it is placed. Undefined when none of them shows at the cell. The search does not go into a descendant
- * `opaque` accepts.
- */
 export function elementAt(
 	element: Element,
 	rect: Rect,
@@ -474,13 +471,14 @@ export function elementAt(
 	x: number,
 	y: number,
 	opaque?: (element: Element) => boolean,
+	elementTakesPointer = takesPointer(element),
 ): Placement | undefined {
 	const shows = containsCell(clip, x, y);
 	if (element instanceof Box && (shows || overflows(element))) {
-		const hit = childAt(element, rect, clip, bound, x, y, opaque);
+		const hit = childAt(element, rect, clip, bound, x, y, opaque, elementTakesPointer);
 		if (hit) return hit;
 	}
-	return shows ? { element, rect, clip, bound } : undefined;
+	return shows && elementTakesPointer ? { element, rect, clip, bound } : undefined;
 }
 
 function childAt(
@@ -491,6 +489,7 @@ function childAt(
 	x: number,
 	y: number,
 	opaque: ((element: Element) => boolean) | undefined,
+	boxTakesPointer: boolean,
 ): Placement | undefined {
 	const { children, style } = box[layoutSymbol];
 	if (children.length === 0) return undefined;
@@ -503,7 +502,8 @@ function childAt(
 			if (node.rect === EMPTY_RECT || !node.placedByParent) continue;
 			const childBound = node.absolute ? outside : content.clip;
 			const childRect = childScreenRect(content, node);
-			const hit = hitChild(child, childRect, intersect(childBound, childRect), childBound, x, y, opaque);
+			const childClip = intersect(childBound, childRect);
+			const hit = hitChild(child, childRect, childClip, childBound, x, y, opaque, boxTakesPointer);
 			if (hit) return hit;
 		}
 		return undefined;
@@ -518,7 +518,8 @@ function childAt(
 		const childRect = screenRect(content, node.rect);
 		if (column && childRect.y > y) break;
 		if (containsCell(childRect, x, y)) {
-			return hitChild(child, childRect, intersect(content.clip, childRect), content.clip, x, y, opaque);
+			const childClip = intersect(content.clip, childRect);
+			return hitChild(child, childRect, childClip, content.clip, x, y, opaque, boxTakesPointer);
 		}
 	}
 	return undefined;
@@ -532,9 +533,11 @@ function hitChild(
 	x: number,
 	y: number,
 	opaque: ((element: Element) => boolean) | undefined,
+	parentTakesPointer: boolean,
 ): Placement | undefined {
-	if (!opaque?.(child)) return elementAt(child, rect, clip, bound, x, y, opaque);
-	return containsCell(clip, x, y) ? { element: child, rect, clip, bound } : undefined;
+	const childTakesPointer = takesPointerBy(child[layoutSymbol].style.pointerEvents, parentTakesPointer);
+	if (!opaque?.(child)) return elementAt(child, rect, clip, bound, x, y, opaque, childTakesPointer);
+	return childTakesPointer && containsCell(clip, x, y) ? { element: child, rect, clip, bound } : undefined;
 }
 
 function containsCell(rect: Rect, x: number, y: number): boolean {

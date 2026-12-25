@@ -31,6 +31,8 @@ import {
 	type SpanStyle,
 	selectableWithin,
 	styleChangedSymbol,
+	takesPointer,
+	takesPointerBy,
 	type TextBlockStyle,
 } from "./element.ts";
 import { TextLayout } from "./text-layout.ts";
@@ -45,6 +47,7 @@ interface RunStyle {
 	readonly href: string;
 	readonly userSelect: BoxStyle["userSelect"];
 	readonly cursor: Cursor | undefined;
+	readonly pointerEvents: BoxStyle["pointerEvents"];
 }
 
 // A class rather than an object literal: V8 shares hidden classes between literals that have as many properties and
@@ -114,7 +117,16 @@ class BlockContent implements CanvasHooks {
 	}
 }
 
-const UNSTYLED: RunStyle = { fg: 0, bg: 0, attrs: 0, link: "", href: "", userSelect: undefined, cursor: undefined };
+const UNSTYLED: RunStyle = {
+	fg: 0,
+	bg: 0,
+	attrs: 0,
+	link: "",
+	href: "",
+	userSelect: undefined,
+	cursor: undefined,
+	pointerEvents: undefined,
+};
 
 export const TEXT_ATTRIBUTES: readonly (readonly [keyof TextAttributes, number])[] = [
 	["bold", CellAttr.Bold],
@@ -130,7 +142,7 @@ export const TAB_WIDTH = 3;
 
 function resolveStyle(
 	outer: RunStyle,
-	style: CharStyle & Pick<BoxStyle, "userSelect" | "cursor">,
+	style: CharStyle & Pick<BoxStyle, "userSelect" | "cursor" | "pointerEvents">,
 	href: string | undefined,
 ): RunStyle {
 	let attrs = outer.attrs;
@@ -145,6 +157,7 @@ function resolveStyle(
 	const url = href || outer.href;
 	const userSelect = style.userSelect ?? outer.userSelect;
 	const cursor = href ? (style.cursor ?? "auto") : (style.cursor ?? outer.cursor);
+	const pointerEvents = style.pointerEvents ?? outer.pointerEvents;
 	if (
 		fg === outer.fg &&
 		bg === outer.bg &&
@@ -152,11 +165,12 @@ function resolveStyle(
 		link === outer.link &&
 		url === outer.href &&
 		userSelect === outer.userSelect &&
-		cursor === outer.cursor
+		cursor === outer.cursor &&
+		pointerEvents === outer.pointerEvents
 	) {
 		return outer;
 	}
-	return { fg, bg, attrs, link, href: url, userSelect, cursor };
+	return { fg, bg, attrs, link, href: url, userSelect, cursor, pointerEvents };
 }
 
 function linkOpening(url: string): string {
@@ -669,10 +683,16 @@ function offsetPaintedAt(
 	return undefined;
 }
 
-function spanContaining(container: TextBlock | Span, offset: number): Span | undefined {
+function spanTakingPointerAt(
+	container: TextBlock | Span,
+	offset: number,
+	containerTakesPointer: boolean,
+): Span | undefined {
 	for (const span of childrenOf(container)) {
 		const { renderedStart, renderedEnd } = span[contentSymbol];
-		if (offset >= renderedStart && offset < renderedEnd) return spanContaining(span, offset) ?? span;
+		if (offset < renderedStart || offset >= renderedEnd) continue;
+		const spanTakesPointer = takesPointerBy(span[layoutSymbol].style.pointerEvents, containerTakesPointer);
+		return spanTakingPointerAt(span, offset, spanTakesPointer) ?? (spanTakesPointer ? span : undefined);
 	}
 	return undefined;
 }
@@ -682,7 +702,7 @@ export function spanAt(block: TextBlock, column: number, lineIndex: number): Spa
 	const content = block[contentSymbol];
 	const width = Math.max(1, block[layoutSymbol].rect.width);
 	const offset = withTemporaryText(() => offsetPaintedAt(block, layOut(content, width), width, column, lineIndex));
-	return offset === undefined ? undefined : spanContaining(block, offset);
+	return offset === undefined ? undefined : spanTakingPointerAt(block, offset, takesPointer(block));
 }
 
 export interface SelectableText {
@@ -737,7 +757,7 @@ export function textCursorAt(block: TextBlock, localX: number, localY: number): 
 
 function hitAt(content: BlockContent, offset: number, block: TextBlock): TextHit {
 	const run = content.runs[runIndexAt(content.runs, offset)]?.style;
-	if (!run) return OFF_TEXT;
+	if (!run || run.pointerEvents === "none") return OFF_TEXT;
 	const selectable = run.userSelect !== undefined ? run.userSelect !== "none" : selectableWithin(block.parent);
 	return { onText: true, cursor: run.cursor, hasLink: run.href !== "", selectable };
 }
@@ -789,7 +809,7 @@ export class TextBlock extends Element {
 
 /**
  * A stretch of text inside a TextBlock. With an href it is a link, as <a href> is. Pointer events over its text go to
- * it, as to an inline element in a browser.
+ * it, as to an inline element in a browser, unless it is set to pointerEvents "none".
  */
 export class Span extends Element {
 	declare readonly style: SpanStyle;
