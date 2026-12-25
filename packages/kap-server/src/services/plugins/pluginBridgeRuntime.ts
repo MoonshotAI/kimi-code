@@ -598,6 +598,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
   const pendingRpc = new Map();
   const eventListeners = new Map();
   const pages = new Map();
+  const marketplacePages = new Map();
   const panels = new Map();
   const sessionCards = new Map();
   const sessionCardHandles = new Map();
@@ -627,6 +628,9 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
 
   let effectiveScopes = Array.isArray(initialEnv.effectiveScopes)
     ? [...initialEnv.effectiveScopes]
+    : null;
+  let declaredMarketplaceIds = Array.isArray(initialEnv.declaredMarketplaceIds)
+    ? [...initialEnv.declaredMarketplaceIds]
     : null;
   let sessionEventsSubscribed = false;
   let pluginsChangesSubscribed = false;
@@ -909,8 +913,13 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         ? panels
         : viewKind === 'sessionCard'
           ? sessionCards
-          : pages;
-    const def = store.get(viewId);
+          : viewKind === 'marketplacePage'
+            ? marketplacePages
+            : pages;
+    let def = store.get(viewId);
+    if (!def && viewKind === 'marketplacePage') {
+      def = pages.get(viewId);
+    }
     const container =
       targetContainer ??
       rootContainer ??
@@ -1047,7 +1056,9 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
             ? 'panel'
             : args?.viewKind === 'sessionCard'
               ? 'sessionCard'
-              : 'page';
+              : args?.viewKind === 'marketplacePage'
+                ? 'marketplacePage'
+                : 'page';
         return await mountRegisteredView(viewKind, targetId);
       }
       case 'ui.unmount': {
@@ -1056,7 +1067,9 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
             ? 'panel'
             : args?.viewKind === 'sessionCard'
               ? 'sessionCard'
-              : 'page';
+              : args?.viewKind === 'marketplacePage'
+                ? 'marketplacePage'
+                : 'page';
         return unmountRegisteredView(viewKind, targetId);
       }
       default:
@@ -1097,6 +1110,9 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         if (Array.isArray(msg.payload.effectiveScopes)) {
           effectiveScopes = [...msg.payload.effectiveScopes];
         }
+        if (Array.isArray(msg.payload.declaredMarketplaceIds)) {
+          declaredMarketplaceIds = [...msg.payload.declaredMarketplaceIds];
+        }
         syncDocumentTheme(currentEnv.theme);
         emitChannel('env.change', { ...currentEnv });
         return;
@@ -1104,6 +1120,9 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
       if (msg.channel === 'permissions.change' && msg.payload && typeof msg.payload === 'object') {
         if (Array.isArray(msg.payload.effectiveScopes)) {
           effectiveScopes = [...msg.payload.effectiveScopes];
+        }
+        if (Array.isArray(msg.payload.declaredMarketplaceIds)) {
+          declaredMarketplaceIds = [...msg.payload.declaredMarketplaceIds];
         }
         return;
       }
@@ -1409,6 +1428,67 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
       },
       closePage(id) {
         return rpc('ui.closePage', { id }).then(() => undefined);
+      },
+      registerMarketplacePage(idOrDef, maybeDef) {
+        if (viewMode === 'sessionCard') {
+          return createNoopDisposable();
+        }
+        const isObjFirst = idOrDef !== null && typeof idOrDef === 'object' && !Array.isArray(idOrDef);
+        const marketplaceId = isObjFirst
+          ? String(idOrDef.id ?? idOrDef.marketplaceId ?? '').trim()
+          : String(idOrDef ?? '').trim();
+        const rawDef = isObjFirst
+          ? idOrDef
+          : typeof maybeDef === 'function'
+            ? { mount: maybeDef }
+            : maybeDef && typeof maybeDef === 'object' && !Array.isArray(maybeDef)
+              ? maybeDef
+              : null;
+        if (!marketplaceId) {
+          throw new TypeError('ctx.ui.registerMarketplacePage requires a non-empty marketplaceId');
+        }
+        if (!rawDef) {
+          throw new TypeError('ctx.ui.registerMarketplacePage requires a page definition');
+        }
+        const payload = {
+          marketplaceId,
+          ...(typeof rawDef.title === 'string' && rawDef.title.trim().length > 0
+            ? { title: rawDef.title.trim() }
+            : {}),
+          ...(typeof rawDef.url === 'string' ? { url: rawDef.url } : {}),
+          ...(typeof rawDef.html === 'string' ? { html: rawDef.html } : {}),
+          hasMount: typeof (rawDef.mount ?? rawDef.render) === 'function',
+        };
+        if (Array.isArray(effectiveScopes) && !effectiveScopes.includes('plugins:manage')) {
+          void rpc('ui.registerMarketplacePage', payload).catch(() => {});
+          const err = new Error(
+            'Plugin "' + currentEnv.pluginId + '" lacks permission scope "plugins:manage"',
+          );
+          err.code = 'PERMISSION_DENIED';
+          throw err;
+        }
+        if (Array.isArray(declaredMarketplaceIds) && !declaredMarketplaceIds.includes(marketplaceId)) {
+          void rpc('ui.registerMarketplacePage', payload).catch(() => {});
+          const err = new Error(
+            'Plugin "' + currentEnv.pluginId + '" does not declare marketplace "' + marketplaceId + '"',
+          );
+          err.code = 'INVALID_MARKETPLACE_ID';
+          throw err;
+        }
+        const def = { ...rawDef, id: marketplaceId };
+        marketplacePages.set(marketplaceId, def);
+        void rpc('ui.registerMarketplacePage', payload).catch(() => {
+          if (marketplacePages.get(marketplaceId) === def) {
+            marketplacePages.delete(marketplaceId);
+          }
+        });
+        return toHybridDisposable(() => {
+          if (marketplacePages.get(marketplaceId) === def) {
+            marketplacePages.delete(marketplaceId);
+            unmountRegisteredView('marketplacePage', marketplaceId);
+            void rpc('ui.unregisterMarketplacePage', { marketplaceId }).catch(() => {});
+          }
+        });
       },
       registerPanel(def) {
         if (viewMode === 'sessionCard') {
@@ -1768,6 +1848,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         void rpc('tools.register', {
           name: def.name,
           overwrite: def.overwrite === true,
+          ...(def.disclosure !== undefined ? { disclosure: def.disclosure } : {}),
           description: def.description,
           parameters: def.parameters ?? { type: 'object', properties: {} },
           hasPresent: typeof def.present === 'function',
@@ -1886,6 +1967,17 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         return rpc('plugins.openDetails', {
           pluginId: typeof pluginId === 'string' ? pluginId : '',
         }).then(() => undefined);
+      },
+      exportPackage(pluginIdOrOpts) {
+        const pluginId =
+          typeof pluginIdOrOpts === 'string'
+            ? pluginIdOrOpts
+            : pluginIdOrOpts &&
+                typeof pluginIdOrOpts === 'object' &&
+                typeof pluginIdOrOpts.pluginId === 'string'
+              ? pluginIdOrOpts.pluginId
+              : '';
+        return rpc('plugins.exportPackage', { pluginId });
       },
     }),
   };

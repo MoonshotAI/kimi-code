@@ -125,7 +125,6 @@ export { openPastedTextDialog, usePastedTextStats } from './dialogs/pastedTextDi
 export { default as ModelSwitchConfirmDialog } from './dialogs/ModelSwitchConfirmDialog.vue';
 export { default as SearchSessionsDialog } from './dialogs/SearchSessionsDialog.vue';
 export { default as WorkspaceEditDialog } from './dialogs/WorkspaceEditDialog.vue';
-export { default as MobileTopBar } from './mobile/MobileTopBar.vue';
 export { default as AddProviderPage } from './settings/AddProviderPage.vue';
 export { default as BrowserTabTitleSetting } from './settings/BrowserTabTitleSetting.vue';
 export { default as FontSettingsPage } from './settings/FontSettingsPage.vue';
@@ -165,6 +164,7 @@ export { default as PluginDeepLinkInstallDialog } from './plugins/PluginDeepLink
 export { default as PluginPermissionDialog } from './plugins/PluginPermissionDialog.vue';
 export { default as PluginQuickActionsMenu } from './plugins/PluginQuickActionsMenu.vue';
 export { default as PluginRuntimePermissionHost } from './plugins/PluginRuntimePermissionHost.vue';
+export { default as PluginSandboxStatusGate } from './plugins/PluginSandboxStatusGate.vue';
 export { default as PluginUiGovernanceSection } from './plugins/PluginUiGovernanceSection.vue';
 export { default as SessionInfoPluginCards } from './plugins/SessionInfoPluginCards.vue';
 export {

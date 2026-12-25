@@ -3003,6 +3003,37 @@
         ],
         "type": "object"
       },
+      "GetFsContentResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "GetHostsResponseHost": {
         "additionalProperties": false,
         "properties": {
@@ -3626,6 +3657,9 @@
               "additionalProperties": false,
               "properties": {
                 "id": {
+                  "type": "string"
+                },
+                "page": {
                   "type": "string"
                 },
                 "title": {
@@ -6529,37 +6563,6 @@
         },
         "required": [
           "ids"
-        ],
-        "type": "object"
-      },
-      "PostSessionsExportResponse": {
-        "additionalProperties": false,
-        "properties": {
-          "code": {
-            "maximum": 9007199254740991,
-            "minimum": -9007199254740991,
-            "type": "integer"
-          },
-          "data": {
-            "enum": [
-              null
-            ],
-            "nullable": true,
-            "type": "string"
-          },
-          "details": {},
-          "msg": {
-            "type": "string"
-          },
-          "request_id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "code",
-          "msg",
-          "data",
-          "request_id"
         ],
         "type": "object"
       },
@@ -9479,7 +9482,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -9635,7 +9638,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -9645,7 +9648,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -9655,7 +9658,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -9665,7 +9668,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -9675,7 +9678,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -9685,7 +9688,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -16920,6 +16923,103 @@
         ]
       }
     },
+    "/api/v1/plugins/{plugin_id}/package": {
+      "get": {
+        "description": "Export an installed plugin code directory as a sanitized .zip archive (20 MB cap, excludes secrets and plugin-data)",
+        "operationId": "exportPluginPackage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "file_name": {
+                              "type": "string"
+                            },
+                            "plugin_id": {
+                              "type": "string"
+                            },
+                            "size_bytes": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "version": {
+                              "type": "string"
+                            },
+                            "zip_base64": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "plugin_id",
+                            "version",
+                            "file_name",
+                            "zip_base64",
+                            "size_bytes"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPluginNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorFileTooLarge"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
     "/api/v1/plugins/{plugin_id}/settings": {
       "put": {
         "description": "Update plugin UI settings (secret values are encrypted in ui-secrets.json and masked in the response)",
@@ -21164,11 +21264,6 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
-                }
-              },
               "application/zip": {
                 "schema": {
                   "format": "binary",
@@ -21176,7 +21271,7 @@
                 }
               }
             },
-            "description": "Session export archive or JSON error envelope",
+            "description": "Session export archive",
             "headers": {
               "cache-control": {
                 "schema": {
@@ -21194,6 +21289,36 @@
                 }
               }
             }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorValidationFailed"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorSessionNotFound"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInternalError"
+                }
+              }
+            },
+            "description": "Default Response"
           }
         },
         "tags": [
@@ -21567,7 +21692,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -21577,7 +21702,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -21587,7 +21712,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -21597,7 +21722,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -21607,7 +21732,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },
@@ -21617,7 +21742,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsExportResponse"
+                  "$ref": "#/components/schemas/GetFsContentResponse"
                 }
               }
             },

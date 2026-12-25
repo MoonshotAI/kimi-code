@@ -51,8 +51,9 @@ name: E2E
 # and desktop builds need them too. Those builds run in the Beijing day and
 # evening, well before 04:07, so the nightly run starts up to five macOS jobs
 # at once, while any other run starts at most three and leaves two for them.
-# The macOS Desktop suite took more than an hour in two shards.
-# Run it in three shards and keep Web in two.
+# The macOS Desktop suite took more than an hour in two shards, so it runs in
+# three. In two shards the Web suite ran into its 105-minute limit on a slow
+# machine, and its first shard is the heaviest, so it runs in four.
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
 # minutes past the hour keep it off the top of the hour, when GitHub delays
 # and sometimes drops scheduled runs. If any job does not pass, the notify
@@ -120,7 +121,7 @@ name: E2E
 # other unit tests.
 # The code-coverage jobs run every night and on manual runs with the notify
 # input, on Linux only. They run the TUI, ACP and Web scenarios from source,
-# TUI in two parts and Web in four, with every product process writing
+# TUI in three parts and Web in four, with every product process writing
 # V8 coverage, and each keyboard, terminal and editor variant on a tenth of
 # the suite. Each variant visits all 20 native partitions in ten UTC days.
 # A product process writes about 30 MB of raw coverage, so each job runs its
@@ -382,8 +383,10 @@ jobs:
               { "surface": "desktop", "shard": 1, "shards": 3 },
               { "surface": "desktop", "shard": 2, "shards": 3 },
               { "surface": "desktop", "shard": 3, "shards": 3 },
-              { "surface": "web", "shard": 1, "shards": 2, "extraProjects": "--project=web-insecure" },
-              { "surface": "web", "shard": 2, "shards": 2, "extraProjects": "--project=web-insecure", "savePnpmStore": true },
+              { "surface": "web", "shard": 1, "shards": 4, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 2, "shards": 4, "extraProjects": "--project=web-insecure", "savePnpmStore": true },
+              { "surface": "web", "shard": 3, "shards": 4, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 4, "shards": 4, "extraProjects": "--project=web-insecure" },
               { "surface": "tui", "shard": 1, "shards": 1 },
               { "surface": "acp", "shard": 1, "shards": 1 }
             ]
@@ -1004,7 +1007,7 @@ jobs:
     needs: [gate, build]
     if: needs.gate.outputs.macos == 'true'
     runs-on: macos-15
-    timeout-minutes: 100
+    timeout-minutes: 125
     strategy:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'schedule' && 5 || 3 }}
@@ -1058,7 +1061,7 @@ jobs:
         run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=${{ matrix.surface }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
         env:
           TESTKIT_CLI_BUILD: dist
-          E2E_SUITE_MINUTES: '80'
+          E2E_SUITE_MINUTES: '105'
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_PROGRESS_SOURCE: e2e-results-macos-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
@@ -1279,8 +1282,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: TUI 1/2, id: tui-1, projects: '--project=tui', first: 1, last: 8, of: 16, variants: 'tui-kitty tui-dom' }
-          - { name: TUI 2/2, id: tui-2, projects: '--project=tui', first: 9, last: 16, of: 16, variants: 'tui-regular' }
+          - { name: TUI 1/3, id: tui-1, projects: '--project=tui', first: 1, last: 5, of: 16 }
+          - { name: TUI 2/3, id: tui-2, projects: '--project=tui', first: 6, last: 11, of: 16, variants: 'tui-kitty' }
+          - { name: TUI 3/3, id: tui-3, projects: '--project=tui', first: 12, last: 16, of: 16, variants: 'tui-dom tui-regular' }
           - { name: ACP, id: acp, projects: '--project=acp', first: 1, last: 16, of: 16, variants: 'acp-bare' }
           - { name: Web 1/4, id: web-1, projects: '--project=web --project=web-insecure', first: 1, last: 4, of: 16, browser: true }
           - { name: Web 2/4, id: web-2, projects: '--project=web --project=web-insecure', first: 5, last: 8, of: 16, browser: true }
@@ -1363,7 +1367,7 @@ jobs:
       - name: Sort each product file by whether E2E and the unit tests called a function in it
         run: >-
           node scripts/e2e-code-coverage.mjs report
-          --e2e "$RUNNER_TEMP/e2e-code-coverage" --jobs tui-1,tui-2,acp,web-1,web-2,web-3,web-4
+          --e2e "$RUNNER_TEMP/e2e-code-coverage" --jobs tui-1,tui-2,tui-3,acp,web-1,web-2,web-3,web-4
           --unit-summary "$RUNNER_TEMP/unit-coverage/coverage-summary.json"
           --metrics-out "$RUNNER_TEMP/nightly-metrics/metrics.json"
           --list-out "$RUNNER_TEMP/e2e-code-coverage-report/classes.tsv"

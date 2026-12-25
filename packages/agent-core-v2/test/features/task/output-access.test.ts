@@ -113,6 +113,63 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
     rmSync(sessionDir, { recursive: true, force: true });
   });
 
+  it('catches up a direct file watch if the writer closes before the first tail is delivered', async () => {
+    const id = 'bash-watch002';
+    const writer = persistence.openExternalFile(id);
+    const path = persistence.taskOutputPhysicalPath(id);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, '始');
+    let cursor: number | undefined;
+    const chunks: [string, number][] = [];
+    const stop = persistence.followTaskOutput(id, () => cursor, (text, offset) => chunks.push([text, offset]));
+    try {
+      const first = await persistence.readTaskOutputTail(id, 16);
+      writeFileSync(path, '尾', { flag: 'a' });
+      await writer.close();
+      cursor = first!.offset + first!.data.byteLength;
+      await vi.waitFor(() => expect(chunks).toEqual([['尾', 3]]));
+    } finally {
+      stop();
+    }
+  });
+
+  it.each(['ordinary', 'external'])('keeps early readers through the last %s write and releases the log after unwatch', async (mode) => {
+    const service = new AgentTaskOutputService(
+      new FileStorageService(sessionDir),
+      { sessionDir, scope: () => 'session' } as unknown as ISessionContext,
+      { agentId: 'main', scope: () => 'agent' } as unknown as IAgentScopeContext,
+      undefined,
+      { error: vi.fn() } as unknown as ILogService,
+    );
+    const id = 'bash-watch001';
+    const first: [string, number][] = [];
+    const second: [string, number][] = [];
+    const stopFirst = service.followTaskOutput(id, 0, (text, offset) => first.push([text, offset]));
+    const stopSecond = service.followTaskOutput(id, () => 0, (text, offset) => second.push([text, offset]));
+    const path = service.taskOutputPhysicalPath(id);
+    const writer = mode === 'external' ? service.openExternalFile(id) : service.open(id);
+    if (mode === 'external') {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, '始');
+      await writer.drain?.();
+    } else {
+      writer.append('始');
+    }
+    stopFirst();
+    stopFirst();
+    if (mode === 'external') writeFileSync(path, '尾', { flag: 'a' });
+    else writer.append('尾');
+    await writer.close();
+    stopSecond();
+    expect(first).toEqual([['始', 0]]);
+    expect(second).toEqual([['始', 0], ['尾', 3]]);
+    writeFileSync(path, 'replacement');
+    const next = service.open(id);
+    expect(next.append('!')).toBe(11);
+    await next.close();
+    expect((await service.readTaskOutputSnapshot(id, 20))?.preview).toBe('replacement!');
+  });
+
   it('getOutputSnapshot returns output.log path when persisted output exists', async () => {
     const taskId = await registerProcess(fixture.channel, 'hello\n', 'demo');
 

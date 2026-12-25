@@ -37,7 +37,7 @@ export type ReplyFeedbackCloseReason =
 
 export type FeedbackRating = 'up' | 'down';
 
-interface RecordedRating {
+export interface RecordedRating {
   rating: FeedbackRating;
   feedbackId: number;
   status?: 'thanks';

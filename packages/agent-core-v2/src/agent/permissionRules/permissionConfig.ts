@@ -13,6 +13,7 @@ import { PermissionRuleSchema } from './permissionRuleSchema';
 export const PermissionConfigSchema = z.object({
   rules: z.array(PermissionRuleSchema).optional(),
   dangerousCommandGuard: z.boolean().optional(),
+  sensitiveFileGuard: z.boolean().optional(),
 });
 
 export type PermissionConfig = z.infer<typeof PermissionConfigSchema>;
@@ -29,6 +30,9 @@ export const permissionFromToml = (rawSnake: unknown): unknown => {
   if (rules.length > 0) out['rules'] = rules;
   if (raw['dangerousCommandGuard'] !== undefined) {
     out['dangerousCommandGuard'] = raw['dangerousCommandGuard'];
+  }
+  if (raw['sensitiveFileGuard'] !== undefined) {
+    out['sensitiveFileGuard'] = raw['sensitiveFileGuard'];
   }
   return out;
 };
@@ -80,5 +84,6 @@ export const permissionToToml = (value: unknown, rawSnake: unknown): unknown => 
     delete out['rules'];
   }
   setDefined(out, 'dangerous_command_guard', value['dangerousCommandGuard']);
+  setDefined(out, 'sensitive_file_guard', value['sensitiveFileGuard']);
   return out;
 };

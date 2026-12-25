@@ -31,6 +31,7 @@ export type AgentRunAttemptHandle = {
   readonly profileName: string;
   readonly model?: string;
   readonly thinkingEffort?: string;
+  readonly firstToken?: Promise<void>;
   readonly completion: Promise<{
     readonly result: string;
     readonly usage?: TokenUsage;
@@ -38,7 +39,6 @@ export type AgentRunAttemptHandle = {
   }>;
 };
 
-const INITIAL_LAUNCH_LIMIT = 5;
 const INITIAL_LAUNCH_INTERVAL_MS = 700;
 const RATE_LIMIT_RETRY_BASE_MS = 3000;
 const RATE_LIMIT_RETRY_FACTOR = 2;
@@ -48,6 +48,7 @@ const RATE_LIMIT_SUSPENDED_REASON = 'Provider rate limit; subagent requeued for 
 const MEMBER_STOPPED_MESSAGE = 'The user stopped this subagent.';
 
 const AGENT_SWARM_MAX_CONCURRENCY_ENV = 'KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY';
+const WARMUP_SIGNAL_TIMEOUT_MS = 10_000;
 
 export type QueuedAgentRunTask<T = unknown> = SessionSwarmTask<T>;
 
@@ -119,6 +120,7 @@ export class AgentRunBatch<T> {
   private readonly batchAbortListener: () => void;
   private readonly pendingStopUnlinks: Array<() => void> = [];
   private readonly maxConcurrency: number | undefined;
+  private warmupGateOpen = false;
   private normalLaunchCount = 0;
   private normalLaunchTimer: ReturnType<typeof setTimeout> | undefined;
   private rateLimitLaunchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -200,33 +202,41 @@ export class AgentRunBatch<T> {
   }
 
   private scheduleNormalLaunch(): void {
-    while (
-      this.normalLaunchCount < INITIAL_LAUNCH_LIMIT &&
+    if (this.finished || this.rateLimitMode || this.controller.signal.aborted) return;
+
+    if (
       this.pending.length > 0 &&
-      !this.rateLimitMode &&
-      !this.isAtConcurrencyLimit()
+      !this.isAtConcurrencyLimit() &&
+      (this.normalLaunchCount === 0 || (this.warmupGateOpen && this.normalLaunchCount === 1))
     ) {
       this.startAttempt(this.pending.shift()!);
       this.normalLaunchCount += 1;
     }
 
-    if (
-      this.pending.length === 0 ||
-      this.rateLimitMode ||
-      this.normalLaunchTimer !== undefined ||
-      this.isAtConcurrencyLimit()
-    ) {
+    if (this.pending.length === 0 || this.normalLaunchTimer !== undefined || this.isAtConcurrencyLimit()) return;
+
+    if (!this.warmupGateOpen) {
+      this.normalLaunchTimer = setTimeout(() => {
+        this.normalLaunchTimer = undefined;
+        this.openWarmupGate();
+      }, WARMUP_SIGNAL_TIMEOUT_MS);
       return;
     }
 
     this.normalLaunchTimer = setTimeout(() => {
       this.normalLaunchTimer = undefined;
-      if (this.finished || this.rateLimitMode || this.pending.length === 0) return;
-      if (this.isAtConcurrencyLimit()) return;
+      if (this.finished || this.rateLimitMode || this.pending.length === 0 || this.isAtConcurrencyLimit()) return;
       this.startAttempt(this.pending.shift()!);
       this.normalLaunchCount += 1;
       this.schedule();
     }, INITIAL_LAUNCH_INTERVAL_MS);
+  }
+
+  private openWarmupGate(): void {
+    if (this.warmupGateOpen || this.finished || this.rateLimitMode || this.controller.signal.aborted) return;
+    this.warmupGateOpen = true;
+    if (this.normalLaunchTimer !== undefined) this.clearNormalTimer();
+    this.schedule();
   }
 
   private isAtConcurrencyLimit(): boolean {
@@ -321,6 +331,9 @@ export class AgentRunBatch<T> {
 
     attempt.state.agentId = handle.agentId;
     this.options.onStarted?.(task, handle);
+    if (!this.warmupGateOpen && handle.firstToken !== undefined) {
+      void handle.firstToken.then(() => this.openWarmupGate());
+    }
     try {
       const completion = await handle.completion;
       return {
@@ -397,6 +410,7 @@ export class AgentRunBatch<T> {
     } else {
       this.requeueRateLimited(attempt, outcome.agentId);
     }
+    this.openWarmupGate();
     this.schedule();
   }
 
@@ -409,6 +423,7 @@ export class AgentRunBatch<T> {
       status: 'failed',
       error: error instanceof Error ? error.message : String(error),
     });
+    this.openWarmupGate();
     this.schedule();
   }
 
@@ -737,4 +752,3 @@ export function resolveSwarmMaxConcurrency(
   }
   return value;
 }
-

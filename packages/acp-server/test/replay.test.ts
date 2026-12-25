@@ -91,6 +91,16 @@ describe('projectHistoryToSessionUpdates', () => {
     });
   });
 
+  it('ends a call that was cut off before it had a result', () => {
+    const messages: ContextMessage[] = [
+      { role: 'assistant', content: [], toolCalls: [{ type: 'function', id: 'c1', name: 'Read', arguments: '{"path":"a.ts"}' }] },
+    ];
+
+    const updates = projectHistoryToSessionUpdates(SESSION_ID, messages);
+
+    expect(updates.at(-1)?.update).toMatchObject({ sessionUpdate: 'tool_call_update', toolCallId: '1:c1', status: 'failed' });
+  });
+
   it('marks an errored tool result as failed', () => {
     const messages: ContextMessage[] = [
       {
@@ -354,6 +364,24 @@ describe('projectHistoryToSessionUpdates replays what the user saw', () => {
     const cwd = resolve('/work');
     expect(locations(cwd)).toEqual([[{ path: resolve(cwd, 'notes/a.txt') }], [{ path: '/elsewhere/b.txt' }], undefined, undefined, undefined]);
     expect(locations()).toEqual([undefined, [{ path: '/elsewhere/b.txt' }], undefined, undefined, undefined]);
+  });
+
+  it.each([
+    ['D:/work/app', 'D:\\work\\app'],
+    ['//server/share/app', '\\\\server\\share\\app'],
+    ['/home/dev/app', '/home/dev/app'],
+  ])('names the project %s that a search covered as %s, the way its own system writes it', (cwd, shown) => {
+    const messages: ContextMessage[] = [
+      {
+        role: 'assistant',
+        content: [],
+        toolCalls: [{ type: 'function', id: 'g1', name: 'Grep', arguments: '{"pattern":"two"}' }],
+      },
+      { role: 'tool', toolCallId: 'g1', content: [{ type: 'text', text: 'No matches found' }] },
+    ];
+
+    expect(projectHistoryToSessionUpdates(SESSION_ID, messages, { cwd }).at(-1)?.update)
+      .toMatchObject({ sessionUpdate: 'tool_call_update', title: `Searching for 'two' in ${shown}` });
   });
 
   it('locates a file tool call from the display it recorded, as the live card does', () => {

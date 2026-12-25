@@ -50,7 +50,7 @@ test.for([
   const summaries = model.requests('compaction');
   expect(summaries).toHaveLength(fallback ? 2 : 1);
   expect(summaries[0]!.texts('assistant')).not.toContain(latest);
-  if (fallback) expect(summaries[1]!.texts('assistant')).toContain(latest);
+  expect(summaries[1]?.texts('assistant').includes(latest) ?? false).toBe(fallback);
   const request = model.requests('main').at(-1)!;
   const userText = request.texts('user').join('\n');
   expect(request.texts('user').at(-1)).toContain(pending);

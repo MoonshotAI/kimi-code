@@ -523,7 +523,7 @@ Customizes how the agent identifies itself. Leave it unset and nothing changes.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `name` | `string` | — | Display name the agent calls itself in the system prompt (fills the `${product_name}` slot, including in your own `SYSTEM.md` and agent files) |
+| `name` | `string` | — | Display name the agent calls itself in the built-in system prompt (fills `${product_name}` in the built-in template; custom `SYSTEM.md` and agent files do not expand `${product_name}`) |
 | `slug` | `string` | derived from `name` | Machine identifier in protocol fields (`User-Agent` product token, MCP client name); derived from `name` when omitted: lowercased, non-alphanumeric runs folded to `-` |
 
 ```toml
@@ -688,6 +688,8 @@ If the user `config.toml` cannot be read, parsed, or validated, sessions continu
 Project rules are read from `.kimi-code/local.toml` only in the local environment when the workspace is trusted, with an omitted `scope` defaulting to `project`. Remote project rules are not supported. Project rule changes take effect in a new session and are not hot-reloaded.
 
 You can also set `dangerous_command_guard = false` under `[permission]` to turn off every built-in guard confirmation policy entirely: dangerous commands, access to sensitive files such as `.env` or `id_rsa`, and access to git control paths no longer ask for confirmation in Always Ask and Ask When Needed mode (these policies are never active in Never Ask mode); the default is `true`. An environment variable `KIMI_CODE_DANGEROUS_COMMAND_GUARD=false` overrides the file setting. With all built-in guards off, only `ask` rules you configured yourself can still prompt in Ask When Needed mode; in Always Ask mode, tools that are not auto-approved continue to prompt as before. The hard block that stops `Read`/`Write`/`Edit` from touching secret files stays in effect. Use this switch only for environments that already gate commands outside the agent.
+
+To turn on the sensitive-file confirmation policy, set `sensitive_file_guard = true` under `[permission]` (default `false`, overridden by `KIMI_CODE_SENSITIVE_FILE_GUARD`). When enabled (and `dangerous_command_guard` is not `false`), direct file tools and Bash commands with literal sensitive operands or redirection targets (such as `cat .env` or `echo TOKEN=x > ~/.ssh/id_rsa`) ask for confirmation in Always Ask and Ask When Needed mode; explicit `allow` rules still take precedence. By default (or when set to `false`), these sensitive-file prompts are disabled while dangerous-command and git-control-path guards stay active, and the hard block that stops `Read`/`Write`/`Edit` from touching secret files stays in effect.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
