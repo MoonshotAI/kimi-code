@@ -3691,6 +3691,10 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   async expectRetrying(attempt: number): Promise<void> {
     const shown = (): boolean => this.retries.some((notice) => TUI_RETRYING.exec(notice)?.[1] === String(attempt));
     const outcome = await this.wait(`the CLI to say it is making attempt ${attempt}`, (screen) => {
+      for (const row of screen.viewport) {
+        const match = TUI_RETRYING.exec(row);
+        if (match && !this.retries.includes(match[0])) this.retries.push(match[0]);
+      }
       if (shown()) return 'shown' as const;
       return this.turnOver(screen) ? ('over' as const) : undefined;
     });

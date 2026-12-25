@@ -93,7 +93,7 @@ interface Conversation {
   top: number;
   searchedAt: number;
   last: PageSample | undefined;
-  unanswered: { readonly position: number; readonly at: number } | undefined;
+  unanswered: { readonly position: number; readonly at: number; readonly acted: number } | undefined;
   readonly resting: Map<string, { readonly height: number; left: number | undefined }>;
   readonly workedAt: Map<number, number>;
 }
@@ -578,11 +578,11 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     }
 
     const tail = sample.rows.at(-1);
-    if (current.unanswered !== undefined && tail !== undefined && tail.kind !== 'user' && tail.content && tail.position === current.unanswered.position + 1 && idle(sample) && sample.at - current.unanswered.at > NOTICED_MS) {
+    if (current.unanswered !== undefined && tail !== undefined && tail.kind !== 'user' && tail.content && tail.position === current.unanswered.position + 1 && idle(sample) && current.unanswered.acted === sample.acted && sample.at - current.unanswered.at > NOTICED_MS) {
       report('reply-gone', `the page looked idle for ${sample.at - current.unanswered.at} ms without the answer to message ${current.unanswered.position}, then showed it`);
     }
-    if (missing.length === 0 && tail?.kind === 'user' && tail.content && tail.position === sample.size && idle(sample)) current.unanswered ??= { position: tail.position, at: sample.at };
-    else current.unanswered = undefined;
+    if (missing.length > 0 || tail?.kind !== 'user' || !tail.content || tail.position !== sample.size || !idle(sample) || sample.failed) current.unanswered = undefined;
+    else if (current.unanswered?.position !== tail.position || current.unanswered.acted !== sample.acted) current.unanswered = { position: tail.position, at: sample.at, acted: sample.acted };
 
     const newest = Math.max(0, ...current.members.keys());
     for (const row of sample.rows) {
