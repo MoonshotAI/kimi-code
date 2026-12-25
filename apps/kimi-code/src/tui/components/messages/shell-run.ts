@@ -36,7 +36,7 @@ interface ShellRunElements {
   readonly status: TextBlock;
   readonly notice: Box;
   readonly outputRow: Box;
-  readonly output: TextBlock;
+  output: TextBlock;
   readonly timingRow: Box;
   readonly timing: TextBlock;
   readonly hint: Box;
@@ -210,12 +210,20 @@ export class ShellRunComponent extends Box implements DomComponent {
     dom.status.textContent = this.backgrounded ? 'Moved to background.' : 'Running…';
     dom.notice.hidden = shape?.dropped !== true;
     dom.outputRow.hidden = shape?.output === undefined;
-    dom.output.textContent = shape?.output ?? '';
+    this.showOutput(dom, shape?.output ?? '');
     dom.timingRow.hidden = shape === undefined;
     dom.timing.textContent = shape?.timing ?? '';
     dom.hint.hidden = shape === undefined;
     this.showFinished(this.running || this.backgrounded ? undefined : this.finishedOutput?.[DOM_ELEMENT]());
     this.showTimingLook();
+  }
+
+  private showOutput(dom: ShellRunElements, output: string): void {
+    if (!output.startsWith(dom.output.textContent)) {
+      dom.output = dimBlock();
+      dom.outputRow.replaceChildren(dom.output);
+    }
+    dom.output.textContent = output;
   }
 
   private showFinished(element: Box | undefined): void {

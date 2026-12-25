@@ -298,6 +298,38 @@ describe('a command the user runs with ! on the fullscreen renderer', () => {
     run.dispose();
   });
 
+  it('keeps a selection in its last lines while they only grow, and drops it once they scroll, rather than light other lines', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const run = new ShellRunComponent(() => {});
+    run.appendOutput('line 1\nline 2\n');
+    const shown = await show(60, run);
+    const row = shown.rowOf('line 2');
+    const lit = (): string[] => shown.rows().map((_, y) => shown.highlighted(y)).filter((text) => text !== '');
+
+    await shown.select([2, row], [7, row]);
+    expect(lit()).toEqual(['line 2']);
+
+    run.appendOutput('line 3\nline 4\nline 5\n');
+    vi.advanceTimersByTime(1000);
+    await shown.draw();
+    expect(shown.rowOf('line 2')).toBe(row);
+    expect(lit()).toEqual(['line 2']);
+
+    run.appendOutput('line 6\n');
+    vi.advanceTimersByTime(1000);
+    await shown.draw();
+    expect(shown.rows().slice(row - 1, row + 5)).toEqual([
+      '  line 2',
+      '  line 3',
+      '  line 4',
+      '  line 5',
+      '  line 6',
+      '  +1 lines (2s)',
+    ]);
+    expect(lit()).toEqual([]);
+    run.dispose();
+  });
+
   it('keeps the light on the row with its time under the pointer as the seconds go by', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     const run = new ShellRunComponent(() => {});
