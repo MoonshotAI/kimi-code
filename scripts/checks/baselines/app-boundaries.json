@@ -30,7 +30,6 @@
     "apps/desktop/src/renderer/components/ServerAuthDialog.vue": 1,
     "apps/desktop/src/renderer/components/chat/ConversationPane.vue": 1,
     "apps/desktop/src/renderer/components/dialogs/ScreenshotGuidanceDialog.vue": 1,
-    "apps/desktop/src/renderer/components/panel/PanelTabs.vue": 2,
     "apps/desktop/src/renderer/components/settings/ShortcutsPanel.vue": 2,
     "apps/desktop/src/renderer/components/terminal/TerminalView.vue": 1,
     "apps/desktop/src/renderer/components/window/CustomTitleBar.vue": 1
