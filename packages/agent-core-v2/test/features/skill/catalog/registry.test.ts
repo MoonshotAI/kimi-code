@@ -391,6 +391,39 @@ describe('InMemorySkillCatalog prompt rendering', () => {
     expect(rendered).toBe('a=first-b b=first-bc');
   });
 
+  it('fills placeholders that the skill body writes after a dollar sign or next to each other', () => {
+    const rendered = new InMemorySkillCatalog().renderSkillPrompt(
+      stubSkill('budget', {
+        content: 'price=$$price joined=$0$price',
+        metadata: { arguments: ['price'] },
+      }),
+      '5 9',
+    );
+
+    expect(rendered).toBe('price=$5 joined=55');
+  });
+
+  it('reads $ARGUMENTS[$name] as the raw arguments followed by a bracketed value', () => {
+    const rendered = new InMemorySkillCatalog().renderSkillPrompt(
+      stubSkill('budget', {
+        content: 'picked=$ARGUMENTS[$position]',
+        metadata: { arguments: ['position'] },
+      }),
+      '1 second',
+    );
+
+    expect(rendered).toBe('picked=1 second[1]');
+  });
+
+  it('keeps a skill directory that contains dollar signs as it is', () => {
+    const rendered = new InMemorySkillCatalog().renderSkillPrompt(
+      stubSkill('budget', { dir: '/skills/a$&b$$c', content: 'dir=${KIMI_SKILL_DIR}' }),
+      '',
+    );
+
+    expect(rendered).toBe('dir=/skills/a$&b$$c');
+  });
+
   it('prepends plugin instructions when a skill came from a plugin root', () => {
     const rendered = new InMemorySkillCatalog().renderSkillPrompt(
       stubSkill('brainstorm', {
