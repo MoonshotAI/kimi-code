@@ -344,7 +344,7 @@ export class AcpServer {
       const { sessionsDir } = await this.klient.global.env();
       const folder = await findSessionFolder(sessionsDir, sessionId);
       if (folder === undefined) return undefined;
-      return RequestError.internalError({ sessionId }, `Session ${sessionId} was not deleted: its files are still in ${folder}`);
+      return RequestError.internalError({ sessionId }, `Session ${sessionId} was not deleted: its folder still exists at ${folder}`);
     } catch (error) {
       return error;
     }

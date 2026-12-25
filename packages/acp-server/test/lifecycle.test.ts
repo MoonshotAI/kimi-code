@@ -447,7 +447,7 @@ describe('acp-server session lifecycle', () => {
   );
 
   it(
-    'session/delete reports a failure while files of the session are still on disk',
+    'session/delete reports a failure while the folder of the session still exists',
     async () => {
       const first = await boot();
       const { sessionId } = (await first.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
@@ -461,7 +461,8 @@ describe('acp-server session lifecycle', () => {
       await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
 
       const refused = client.send('session/delete', { sessionId });
-      await expect(refused).rejects.toThrow(/-32603.*was not deleted: its files are still in/);
+      await expect(refused).rejects.toThrow(/-32603.*was not deleted: its folder still exists at/);
+      await expect(refused).rejects.toThrow(JSON.stringify(join(project, sessionId)).slice(1, -1));
       expect(await readdir(folder)).toContain('agents');
 
       await rm(folder, { recursive: true });
