@@ -623,6 +623,8 @@ onBeforeUnmount(() => {
                   >
                     <Select
                       size="sm"
+                      menu-align="end"
+                      :menu-min-width="160"
                       :model-value="effectiveEffort(item.alias)"
                       :options="effortOptionsFor(item.alias)"
                       :aria-label="`${optionLabel(item.alias)} ${t('settings.secondaryModelEffort')}`"

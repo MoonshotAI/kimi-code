@@ -23,6 +23,8 @@ const props = withDefaults(defineProps<{
   size?: 'sm' | 'md';
   disabled?: boolean;
   error?: boolean;
+  menuMinWidth?: number;
+  menuAlign?: 'start' | 'end';
 }>(), {
   placeholder: '',
   size: 'md',
@@ -88,7 +90,8 @@ function positionMenu(): void {
     viewportHeight: window.innerHeight,
     gap: menuGap,
     margin: viewportMargin,
-    minWidth: hasDescriptions.value ? 360 : 0,
+    minWidth: props.menuMinWidth ?? (hasDescriptions.value ? 360 : 0),
+    align: props.menuAlign,
   }).style;
 }
 

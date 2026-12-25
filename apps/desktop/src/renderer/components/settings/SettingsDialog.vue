@@ -524,8 +524,12 @@ defineExpose({ confirmDiscard });
   font-weight: var(--weight-regular);
   line-height: 20px;
 }
-.body :deep(.ui-select .ui-select__trigger:hover:not(:disabled)) {
+.body :deep(.ui-select .ui-select__trigger:hover:not(:disabled)),
+.body :deep(.ui-select.is-open .ui-select__trigger) {
   background: var(--color-selected);
+}
+.body :deep(.ui-select.is-open .ui-select__trigger) {
+  box-shadow: none;
 }
 .body :deep(.ui-select .ui-select__chevron) {
   width: 16px;

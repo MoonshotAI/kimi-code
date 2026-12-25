@@ -306,6 +306,7 @@ function setSessionRatingPrompts(enabled: boolean): void {
           <template #trail>
             <div class="general-select">
               <Select
+                menu-align="end"
                 :model-value="preventSleepState.system"
                 :aria-label="t('settings.preventSystemSleep')"
                 :disabled="preventSleepBusy"
@@ -401,8 +402,10 @@ function setSessionRatingPrompts(enabled: boolean): void {
           <template #trail>
             <div class="general-select">
               <Select
+                menu-align="end"
                 :model-value="openInSelectValue"
                 :options="openInAppOptions"
+                :menu-min-width="200"
                 :aria-label="t('settings.defaultOpenInApp')"
                 @update:model-value="onDefaultOpenInChange"
               />
