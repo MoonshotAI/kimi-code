@@ -25,6 +25,7 @@ import { subagentParentAgentId } from '#/session/agentLifecycle/subagentMetadata
 import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
+import { IWireService } from '#/wire/wire';
 import type { Message } from '@moonshot-ai/core/llm/message';
 import { inputTotal } from '@moonshot-ai/core/llm/usage';
 
@@ -45,7 +46,7 @@ import {
   type ReviewGitStatus,
   type ReviewText,
 } from './context';
-import { conversationOf, projectThreadHistory } from './projectChat';
+import { conversationOf, projectThreadHistory, type Conversation } from './projectChat';
 import {
   IAutoReviewService,
   ISessionAutoReviewService,
@@ -270,10 +271,14 @@ export class AutoReviewService extends Service implements IAutoReviewService {
 
   /** The user's words in the project chat are read for each review: the snapshot of the start gets out of date. */
   private projectThreadHistory(): readonly unknown[] {
-    const chat = this.agentLifecycle.handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService);
+    const conversation = (agentId: string): Conversation | undefined => {
+      const agent = this.agentLifecycle.handleOf(agentId)?.accessor;
+      return agent === undefined ? undefined : conversationOf(agent.get(IAgentLoopService), agent.get(IWireService));
+    };
+    const threadId = this.scopeContext.agentId;
     return projectThreadHistory(
-      { ...conversationOf(this.loop), threadId: this.scopeContext.agentId },
-      chat === undefined ? undefined : conversationOf(chat),
+      { ...(conversation(threadId) ?? { messages: this.loop.history(), times: new Map() }), threadId },
+      conversation(MAIN_AGENT_ID),
       this.bashParser,
       this.callDecisions(),
     );
