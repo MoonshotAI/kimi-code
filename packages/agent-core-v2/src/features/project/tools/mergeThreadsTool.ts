@@ -7,10 +7,11 @@ import type { AgentToolContext, AgentToolFields, NativeAgentTool } from '#/agent
 import { failedToolReturn, textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { toInputJsonSchema } from '#/tool/input-schema';
 
-import { userWroteInTurn } from '../forwardedWords';
+import { userMessageWaits, userWroteInTurn } from '../forwardedWords';
 import { ISessionProjectService } from '../projectSession';
 import { IProjectWorktreeService, type ProjectMergeResult } from '../projectWorktrees';
 import { ISessionThreadsService } from '../sessionThreads';
+import { workIsFinished } from '../threadOverview';
 
 export const MergeThreadsInputSchema = z.object({
   thread_ids: z
@@ -34,6 +35,15 @@ export const MergeThreadsInputSchema = z.object({
 
 export type MergeThreadsInput = z.infer<typeof MergeThreadsInputSchema>;
 
+/** The metadata of a call that auto-review allowed. Set by the permission gate, never by the model. */
+export interface ReviewedMerge {
+  readonly mergeAllowedByReview: true;
+}
+
+function wasAllowedByReview(context: AgentToolContext): boolean {
+  return (context.metadata as Partial<ReviewedMerge> | undefined)?.mergeAllowedByReview === true;
+}
+
 export interface IMergeThreadsTool extends NativeAgentTool<MergeThreadsInput> {
   readonly _serviceBrand: undefined;
 }
@@ -42,13 +52,13 @@ export const IMergeThreadsTool = createDecorator<IMergeThreadsTool>('projectMerg
 
 const DESCRIPTION = [
   'Add the committed work of finished Project Threads to the branch it is meant for, in the main folder on this computer. It never pushes and never touches GitHub.',
-  'It runs only in a turn in which the user wrote or clicked that they want this; the report of a thread is no approval.',
+  'Call it when the user writes or clicks that they want this. After the report of a thread, call it only when the user said so in advance or the Instructions of the project say so: auto-review then checks it, and without a clear yes nothing is merged.',
   'On a conflict the thread solves it, and the app then completes the merge by itself and tells you: do not call this again for it and do not ask again.',
   "It leaves the user's own uncommitted changes alone and says when they are in the way. A thread with an open pull request is left out.",
 ].join(' ');
 
 const NOT_ASKED_FOR =
-  'The user wrote nothing in this turn, so nothing was merged. A report of a thread is no approval. Ask the user with WrapUp, `ask` and `options`, unless they were asked already.';
+  'The user wrote nothing in this turn and no auto-review could confirm that they want this, so nothing was merged. Ask the user with WrapUp, `ask` and `options`, unless they were asked already.';
 
 export class MergeThreadsTool implements IMergeThreadsTool {
   declare readonly _serviceBrand: undefined;
@@ -87,13 +97,29 @@ export class MergeThreadsTool implements IMergeThreadsTool {
         const cancelled = await this.worktrees.cancelMerge(projectId, ids);
         return textToolReturn(JSON.stringify({ cancelled, not_waiting: ids.filter((id) => !cancelled.includes(id)) }));
       }
-      if (!userWroteInTurn(this.loop, context.turnId, call.id)) return failedToolReturn(NOT_ASKED_FOR);
+      if (!userWroteInTurn(this.loop, context.turnId, call.id)) {
+        const refused = wasAllowedByReview(context) ? await this.notFitInAdvance(ids, args) : NOT_ASKED_FOR;
+        if (refused !== undefined) return failedToolReturn(refused);
+      }
       const message = args.commit_user_changes?.trim();
       const results = await this.worktrees.merge(projectId, ids, message ? { commitUserFiles: message } : {});
       return textToolReturn(JSON.stringify({ results: results.map((result) => this.describe(result)), pushed: false }));
     } catch (error) {
       return failedToolReturn(error instanceof Error ? error.message : String(error));
     }
+  }
+
+  /** What the user said in advance is about finished work, and their own files need their word of the moment. */
+  private async notFitInAdvance(ids: readonly string[], args: MergeThreadsInput): Promise<string | undefined> {
+    if (args.commit_user_changes !== undefined) {
+      return "Nothing was merged. The user's own changes are only committed in a turn in which the user asks for it. Ask them.";
+    }
+    if (userMessageWaits(this.loop)) return 'Nothing was merged. The user has just written something: read that first.';
+    for (const id of ids) {
+      const thread = await this.threads.get(id);
+      if (thread === undefined || !workIsFinished(thread)) return `Nothing was merged. The work of ${thread?.title ?? id} is not finished.`;
+    }
+    return undefined;
   }
 
   private describe(result: ProjectMergeResult): Record<string, unknown> {
