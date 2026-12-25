@@ -68,7 +68,7 @@ const RELEASE_BOARD_SCRIPT = `export function activate(ctx) {
           await ctx.storage.set('planned', ((await ctx.storage.get('planned')) ?? 0) + 1);
           await show();
         }),
-        button('Ask Kimi for notes', () => ctx.session.sendPrompt('Write the release notes.').catch(() => undefined)),
+        button('Ask Kimi for notes', () => ctx.session.sendPrompt('Write the release notes.')),
       );
     },
   }));
