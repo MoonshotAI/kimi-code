@@ -23,5 +23,5 @@
 | `ctrl-c-then-continue` | 按一次 Ctrl+C，`kimi` 和它正在跑的命令一起结束，退出码 130；`-c` 能接着问 | 补 `kimi -p` 的用户场景，#7189 | 契约：不留下命令的进程 |
 | `runs-side-by-side-keep-their-own-sessions` | 同一个文件夹里同时跑三个 `kimi -p`，各答各的，都退出 0 | 补 `kimi -p` 的用户场景，#7189 | 契约：会话不串 |
 | `finished-background-command-gets-its-turn` | 后台命令跑完之前 `kimi -p` 不退出，跑完后模型知道结果，第二段回答也写进文件 | 补 `kimi -p` 的用户场景，#7189 | 契约：两段回答都在文件里 |
-| `background-command-ends-with-the-run` | 后台命令一直不结束时，等到 `print_wait_ceiling_s` 就退出，并把它一起停掉 | 补 `kimi -p` 的用户场景，#7189 | 契约：不留下进程。停掉命令后多出的一次模型请求是现状，剧本允许它有或没有 |
+| `background-command-ends-with-the-run` | 后台命令一直不结束时，等到 `print_wait_ceiling_s` 就退出，并把它一起停掉 | 补 `kimi -p` 的用户场景，#7189 | 契约：不留下进程。停掉命令后会多发一次没人看到的模型请求，是现状，剧本允许它有或没有 |
 | `mcp-server-ends-with-the-run` | 用命令启动的 MCP 服务在 `kimi -p` 里用得上，结束后没有留下它的进程 | 补 `kimi -p` 的用户场景，#7189 | 契约：工具结果交给模型，不留下进程 |
