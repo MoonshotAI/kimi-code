@@ -34,6 +34,7 @@ interface Launch {
   readonly firstByte: number;
   readonly shown: number;
   readonly ready: number;
+  readonly full: number;
   readonly exit: number;
 }
 
@@ -54,6 +55,7 @@ const ABLATIONS: Record<string, Record<string, string>> = {
   'no catalog refresh': { KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START: '0', KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS: '0' },
   'trusted by env': { KIMI_CODE_TRUST_WORKSPACE: '1' },
 };
+const BOX = '\u2502 >';
 const TEST_SWITCHES = { PERF_TEST_SWITCHES: '1' };
 let trustAnswers = 0;
 
@@ -127,15 +129,17 @@ async function launch(command: Command, home: TestHome, set?: Readonly<Record<st
     watchers.add(watcher);
   }), () => screen.getViewport().join('\n'));
   try {
-    const shown = await visible(FAKE_PROVIDER_DEFAULTS.modelName);
+    const loaded = visible(FAKE_PROVIDER_DEFAULTS.modelName);
+    const shown = await visible(BOX);
     const echoed = visible(`> ${PROMPT}`);
     child.write(`\x1b[200~${PROMPT}\x1b[201~`);
     const ready = await echoed;
+    const full = await loaded;
     const leaving = performance.now();
     child.write('\x03');
     child.write('\x1b[200~/exit\x1b[201~\r');
     expect(await within('exit', closed, () => screen.getViewport().join('\n')), screen.getScrollBuffer().join('\n')).toBe(0);
-    return { firstByte: firstByte! - started, shown: shown - started, ready: ready - started, exit: performance.now() - leaving };
+    return { firstByte: firstByte! - started, shown: shown - started, full: full - started, ready: ready - started, exit: performance.now() - leaving };
   } finally {
     if (!exited) child.kill();
   }
@@ -200,7 +204,7 @@ async function sendAtOnce(command: Command, home: TestHome, model: FakeModel, se
   model.script(say('Received.'));
   const app = open(command, home, set);
   try {
-    if (wait) await app.visible(FAKE_PROVIDER_DEFAULTS.modelName);
+    if (wait) await app.visible(BOX);
     app.child.write(`\x1b[200~${PROMPT}\x1b[201~`);
     app.child.write('\r');
     const received = await Promise.race([
@@ -219,7 +223,7 @@ async function typeWhileLoading(command: Command, home: TestHome, set: Readonly<
   const app = open(command, home, set);
   const text = 'abcdefghijklmnopqrstuvwxyz0123456789';
   try {
-    await app.visible(FAKE_PROVIDER_DEFAULTS.modelName);
+    await app.visible(BOX);
     const waits: Promise<number>[] = [];
     for (let index = 0; index < text.length; index += 1) {
       const written = performance.now();
@@ -429,6 +433,7 @@ it('measures the terminal from process start until typed text appears', async ()
       conditions: Object.fromEntries([...samples].map(([name, rows]) => [name, {
         ready: summary(rows.map((row) => row.ready)),
         shown: summary(rows.map((row) => row.shown)),
+        full: summary(rows.map((row) => row.full)),
         firstByte: summary(rows.map((row) => row.firstByte)),
         exit: summary(rows.map((row) => row.exit)),
       }])),

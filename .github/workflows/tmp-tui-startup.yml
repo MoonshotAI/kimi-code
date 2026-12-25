@@ -348,8 +348,8 @@ jobs:
         shell: bash
     env:
       KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
-      BASE: 7cf488f23802533c35db720372d5506cab4ebd07
-      NEW: ${{ contains(github.event.head_commit.message, '[early]') && 'perf/early-input-box' || 'fde78f8778800f8583ae0c1d2403c3aa53967d20' }}
+      BASE: ${{ contains(github.event.head_commit.message, '[early]') && 'origin/claude/project-thread-4t3nth' || '7cf488f23802533c35db720372d5506cab4ebd07' }}
+      NEW: ${{ contains(github.event.head_commit.message, '[early]') && 'origin/perf/early-input-box' || 'fde78f8778800f8583ae0c1d2403c3aa53967d20' }}
     steps:
       - run: git config --global core.longpaths true
       - uses: actions/checkout@v6
@@ -377,7 +377,7 @@ jobs:
             mv apps/kimi-code/dist-native/bin/*/ "$RUNNER_TEMP/$1/native"
             ls -l "$RUNNER_TEMP/$1/native"
           }
-          git fetch origin main claude/project-thread-4t3nth
+          git fetch origin main claude/project-thread-4t3nth:refs/remotes/origin/claude/project-thread-4t3nth perf/early-input-box:refs/remotes/origin/perf/early-input-box
           (build old "$BASE")
           (build new "$NEW")
       - name: Build the npm bundle the floor measurement starts
