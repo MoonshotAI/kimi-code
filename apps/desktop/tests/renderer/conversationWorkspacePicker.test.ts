@@ -146,6 +146,7 @@ describe('new chat environment and branch buttons', () => {
 
     const project = screen.getByRole('button', { name: 'local-app' });
     const environment = screen.getByRole('button', { name: '运行环境: 本地' });
+    expect(environment.textContent?.trim()).toBe('本地');
     expect(follows(project, environment)).toBe(true);
     expect(screen.queryByRole('button', { name: /main/ })).toBeNull();
 
@@ -155,6 +156,8 @@ describe('new chat environment and branch buttons', () => {
 
     const branch = await vi.waitFor(() => screen.getByRole('button', { name: /main/ }));
     const worktree = screen.getByRole('button', { name: '运行环境: 工作树' });
+    expect(worktree.textContent?.trim()).toBe('工作树');
+    expect(branch.textContent?.trim()).toBe('main');
     expect(follows(project, worktree)).toBe(true);
     expect(follows(worktree, branch)).toBe(true);
 

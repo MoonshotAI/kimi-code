@@ -31,13 +31,18 @@ async function press({ screen }: MountedUi, name: string): Promise<void> {
   await settle();
 }
 
+const card = ({ screen }: MountedUi, title: string): HTMLElement => {
+  const found = screen.getByRole('group', { name: title });
+  expect(found.textContent, 'the title is written on the card').toContain(title);
+  return found;
+};
 const composerShown = ({ screen }: MountedUi): boolean => screen.queryByRole('combobox', { name: 'Message input' }) !== null;
 
 describe('desktop ChatDock worktree cards', () => {
   it('replaces the composer with a decision card and maps its buttons to worktree actions', async () => {
     const dock = await openDock('decision', { setup: worktreeSetup({ status: 'failed', failure: { kind: 'fetch_failed' } }) });
 
-    expect(dock.screen.getByRole('group', { name: 'Remote fetch failed' })).toBeTruthy();
+    expect(card(dock, 'Remote fetch failed')).toBeTruthy();
     expect(composerShown(dock)).toBe(false);
 
     await press(dock, 'Retry');
@@ -48,7 +53,7 @@ describe('desktop ChatDock worktree cards', () => {
     await ui.changeSession('decision', {
       worktree: { setup: worktreeSetup({ status: 'failed', failure: { kind: 'conflict', remoteRef: 'origin/main', conflictFiles: ['a.ts'] } }) },
     });
-    expect(dock.screen.getByRole('group', { name: 'Local changes conflict with the remote' })).toBeTruthy();
+    expect(card(dock, 'Local changes conflict with the remote')).toBeTruthy();
     await press(dock, 'Create from Remote');
     expect(ui.sent('sessionWorktreeAction').at(-1)).toEqual(['decision', 'retry', { useRemote: true, includeLocalChanges: false }]);
 
@@ -68,7 +73,7 @@ describe('desktop ChatDock worktree cards', () => {
   it('replaces the composer with the invalid card and recreates inside it', async () => {
     const dock = await openDock('invalid', { path: '/w', branch: 'kimi/1', missing: true, setup: worktreeSetup() });
 
-    expect(dock.screen.getByRole('group', { name: 'Worktree no longer exists' })).toBeTruthy();
+    expect(card(dock, 'Worktree no longer exists')).toBeTruthy();
     expect(composerShown(dock)).toBe(false);
     await press(dock, 'Recreate Worktree');
     expect(ui.sent('sessionWorktreeAction').at(-1)).toEqual(['invalid', 'recreate', undefined]);
@@ -80,7 +85,7 @@ describe('desktop ChatDock worktree cards', () => {
         setup: worktreeSetup({ purpose: 'recreate', status: 'running', steps: [{ kind: 'create', state: 'running', command: 'git worktree add /w kimi/1' }] }),
       },
     });
-    const recreating = dock.screen.getByRole('group', { name: 'Recreating Worktree from kimi/1' });
+    const recreating = card(dock, 'Recreating Worktree from kimi/1');
     expect(recreating.textContent).toContain('git worktree add /w kimi/1');
     expect(composerShown(dock)).toBe(false);
     await press(dock, 'Stop');
@@ -89,7 +94,7 @@ describe('desktop ChatDock worktree cards', () => {
     await ui.changeSession('invalid', {
       worktree: { branch: 'kimi/1', missing: true, setup: worktreeSetup({ purpose: 'recreate', status: 'stopped', stoppedStep: 'create' }) },
     });
-    expect(dock.screen.getByRole('group', { name: 'Worktree recreation stopped' })).toBeTruthy();
+    expect(card(dock, 'Worktree recreation stopped')).toBeTruthy();
     await press(dock, 'Retry');
     expect(ui.sent('sessionWorktreeAction').at(-1)).toEqual(['invalid', 'retry', undefined]);
 

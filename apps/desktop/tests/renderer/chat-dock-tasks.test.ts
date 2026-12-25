@@ -33,7 +33,11 @@ it('keeps the stopped task in the list while the other task and running count st
   expect(pill.textContent).toMatch(/Bash\s*2/);
   pill.click();
   await settle();
-  const row = (name: string) => within(screen.getByRole('button', { name }).parentElement!);
+  const row = (name: string) => {
+    const line = screen.getByRole('button', { name }).parentElement!;
+    expect(line.textContent, 'the task name is written on its row').toContain(name);
+    return within(line);
+  };
   expect(row('Release build').getByRole('img', { name: 'running' })).toBeTruthy();
   expect(row('Watch logs').getByRole('img', { name: 'running' })).toBeTruthy();
   row('Watch logs').getByRole('button', { name: 'stop' }).click();

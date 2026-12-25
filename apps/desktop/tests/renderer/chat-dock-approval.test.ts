@@ -3,6 +3,7 @@ import { h, ref } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 
 import { buildApprovalBlock } from '../../src/renderer/core/client';
+import type { UIQuestion } from '../../src/renderer/core/client/types';
 import ChatDock from '../../src/renderer/components/chat/ChatDock.vue';
 import { within } from './features/helpers/dom';
 import { pressKey, reachableText, settle, typeInto, useLiveUi } from './support/liveUi';
@@ -133,6 +134,38 @@ describe('ChatDock pending approvals', () => {
     expect(decisions[1]).toEqual(['approval-2', { decision: 'approved' }]);
   });
 
+  it('does not approve a command with a number key while a question covers the approval', async () => {
+    const decisions: unknown[][] = [];
+    const answers: unknown[][] = [];
+    const covering = ref<UIQuestion | undefined>(undefined);
+    const { screen } = await ui.mount(() => h(ChatDock, {
+      ...idleDock,
+      pendingApproval: shellApproval('covered-approval'),
+      pendingQuestion: covering.value,
+      onApproval: (...args: unknown[]) => decisions.push(args),
+      onAnswer: (...args: unknown[]) => answers.push(args),
+    }));
+    expect(screen.queryByText('Run command?')).not.toBeNull();
+
+    covering.value = {
+      questionId: 'covering-question',
+      sessionId: 's1',
+      questions: [{
+        id: 'framework',
+        question: 'Which framework?',
+        options: [{ id: 'vue', label: 'Vue' }, { id: 'react', label: 'React' }],
+        multiSelect: false,
+        allowOther: false,
+      }],
+    };
+    await settle();
+    expect(screen.queryByText('Which framework?')).not.toBeNull();
+
+    pressKey('1');
+    await settle();
+    expect(decisions).toEqual([]);
+  });
+
   it('lists the todos of a todo approval as list items whose state is drawn as an icon, not as a text mark', async () => {
     const { screen } = await ui.mount(ChatDock, {
       ...idleDock,
@@ -165,5 +198,6 @@ describe('ChatDock pending approvals', () => {
       return item.querySelector('svg')?.getAttribute('data-icon') ?? 'spinner';
     };
     expect(items.map(drawing)).toEqual(['circle-check-filled', 'spinner', 'circle-empty']);
+    expect(items.map(item => item.querySelector('.todo-done')?.textContent?.trim() ?? null), 'only the finished todo is struck through').toEqual(['Audit existing lists', null, null]);
   });
 });

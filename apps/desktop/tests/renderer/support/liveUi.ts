@@ -93,7 +93,7 @@ export function useLiveUi(options: LiveUiOptions = {}): LiveUi {
     },
   });
 
-  const connection = {
+  const connection: KimiEventConnection = {
     subscribeConversation: () => {},
     unsubscribeConversation: () => {},
     setDebugContext: () => {},
@@ -105,17 +105,17 @@ export function useLiveUi(options: LiveUiOptions = {}): LiveUi {
     reconnect: () => {},
     close: () => {},
     ...options.connection,
-  } as KimiEventConnection;
+  };
 
   beforeAll(async () => {
     vi.stubGlobal('WebSocket', vi.fn());
     setKimiClientDeps({ t: (key, params) => i18n.global.t(key, params ?? {}) });
     initClientApi(recorded(createFakeKimiWebApi({
-      getAuth: async () => ({ modelsReady: true, providersCount: 1, managedProvider: null }) as never,
-      listModels: async () => [MODEL] as never,
+      getAuth: async () => ({ modelsReady: true, providersCount: 1, managedProvider: null }),
+      listModels: async () => [MODEL],
       listProviders: async () => [],
-      getConfig: async () => ({ providers: {}, defaultModel: MODEL.id }) as never,
-      getUserInfo: async () => ({ kind: 'error', message: 'offline' }) as never,
+      getConfig: async () => ({ providers: {}, defaultModel: MODEL.id }),
+      getUserInfo: async () => ({ kind: 'error', message: 'offline' }),
       getUiPreferences: async () => ({ revision: preferences.revision, values: { ...preferences.values } }),
       patchUiPreferences: async (ops) => {
         const changed: Record<string, unknown> = {};
@@ -128,10 +128,10 @@ export function useLiveUi(options: LiveUiOptions = {}): LiveUi {
         preferences.revision += 1;
         return { revision: preferences.revision, changed };
       },
-      listManagedWorkspaces: async () => ({ kind: 'ok', workspaces: [] }) as never,
+      listManagedWorkspaces: async () => ({ kind: 'ok', workspaces: [] }),
       listWorkspaces: async () => workspaces.map(workspace => ({ ...workspace, sessionCount: sessionsOf(workspace.id).length })),
       listSessionGroups: async () => ({
-        groups: workspaces.map(workspace => ({ workspaceId: workspace.id, sessions: sessionsOf(workspace.id), total: sessionsOf(workspace.id).length })) as never,
+        groups: workspaces.map(workspace => ({ workspaceId: workspace.id, sessions: sessionsOf(workspace.id), total: sessionsOf(workspace.id).length })),
         hasMore: false, nextPageToken: null, total: rows.length,
       }),
       getSession: async (id: string) => {
