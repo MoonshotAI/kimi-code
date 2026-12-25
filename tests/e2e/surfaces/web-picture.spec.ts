@@ -134,6 +134,26 @@ function shownWhileChanging(rows: readonly SampledRow[]): readonly PictureEvent[
   return frames;
 }
 
+function flashedThenLeft(): readonly PictureEvent[] {
+  const sent = { sends: 1, working: 'Working…' };
+  return [
+    frame({ rows: asked, working: 'Working…', composer: 'text 3' }),
+    frame({ ...sent, rows: followed, settled: false }),
+    frame({ ...sent, rows: asked }),
+    frame({ path: '/sessions/b', rows: asked, sends: 1 }),
+    frame({ path: '/sessions/b', rows: asked, sends: 1, at: clock + 6000 }),
+  ];
+}
+
+function flashedOnTheFirstPage(): readonly PictureEvent[] {
+  return [
+    frame({ path: '/', composer: 'text 1' }),
+    frame({ path: '/', rows: [asked[0]!], sends: 1, settled: false }),
+    frame({ sends: 1 }),
+    frame({ sends: 1, at: clock + 1100 }),
+  ];
+}
+
 function sentUnderACard(rows: readonly SampledRow[]): readonly PictureEvent[] {
   return [frame({ rows: asked, composer: 'text 3' }), frame({ rows, sends: 1, covered: true, working: 'Working…' })];
 }
@@ -318,6 +338,8 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'a first message that is gone again once the page stops changing': ['message-nowhere', [...shownWhileChanging([]), frame({ sends: 1, at: clock + 2300 })]],
   'a message that is gone once the approval card over it closes': ['message-nowhere', [...sentUnderACard(followed), frame({ rows: asked, sends: 1 })]],
   'another conversation opened when the message just sent was never shown': ['message-nowhere', [...sentUnderACard(asked), frame({ path: '/sessions/b', rows: asked, sends: 1 })]],
+  'a message that flashes and is gone before the user opens another conversation': ['message-nowhere', flashedThenLeft()],
+  'the first message of a new conversation that flashes before the conversation opens without it': ['message-nowhere', flashedOnTheFirstPage()],
   'a message that never reaches the queue of a running turn': ['message-nowhere', [frame({ rows: asked, working: 'Working…', composer: 'next' }), frame({ rows: asked, working: 'Working…', sends: 1 }), frame({ rows: asked, working: 'Working…', sends: 1, at: clock + 5100 })]],
   'an approval card that leaves and comes back unchanged': ['flash', [frame({ areas: [area('dock', written('Run command?', 'rm a'))], at: clock + 5000 }), frame({ areas: [area('dock', [])], at: clock + 5016 }), frame({ areas: [area('dock', written('Run command?', 'rm a'))], at: clock + 5032 })]],
   'a title that changes back to one that only showed while the page was still changing': ['flash', [frame({ areas: [area('sidebar', sessions('New session'))] }), frame({ settled: false, areas: [area('sidebar', sessions('Fix the bug'))] }), frame({ areas: [area('sidebar', sessions('Bug fix'))] }), frame({ areas: [area('sidebar', sessions('Fix the bug'))] })]],

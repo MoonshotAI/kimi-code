@@ -465,7 +465,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       live = undefined;
       late = new Map();
       hiddenBehind = undefined;
-      if (state !== undefined && glimpsed === state.path) {
+      if (state !== undefined && state.path !== '/' && glimpsed === state.path) {
         typed = undefined;
         sent = undefined;
       }
@@ -621,6 +621,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     }
     if (sent !== undefined) {
       const arrived = arrivedIn(sample, sent);
+      if (!arrived) glimpsed = undefined;
       if (!arrived && sample.waiting === '') {
         sent.since ??= sample.at;
         sent.working = sample.working;
