@@ -423,7 +423,7 @@ describe('native span links and group rows on the DOM host', () => {
       [0, rowOf(vt, 'run write command')],
       [WIDTH - 1, bashRow],
     );
-    expect(copied).toBe('run write command\n\nBash npm run build');
+    expect(copied).toBe('run write command\n\nnpm run build');
     screen.stop();
   });
 
@@ -952,7 +952,7 @@ describe('native span links and group rows on the DOM host', () => {
     expect(bashDetailEnd).toBeGreaterThan(bashRow);
     const rowCopied = await drag(vt, [0, rowOf(vt, 'Bash echo row-detail')], [WIDTH - 1, bashDetailEnd]);
     expect(rowCopied).toBe(
-      ['Bash echo row-detail', 'row-out-1', 'row-out-2', 'row-out-3', 'row-out-4'].join('\n'),
+      ['echo row-detail', 'row-out-1', 'row-out-2', 'row-out-3', 'row-out-4'].join('\n'),
     );
     screen.stop();
   });
@@ -1627,7 +1627,7 @@ describe('native span links and group rows on the DOM host', () => {
 
       const failed = `Edit ${deep} · failed`;
       expect(await drag(vt, [0, rowOf(vt, 'edit the files')], [43, rowOf(vt, 'Edit 文档')])).toBe(
-        ['edit the files', `Edit ${deep} · +1 -1`, failed, `Edit ${chinese} · failed`].join('\n\n'),
+        ['edit the files', deep, deep, chinese].join('\n\n'),
       );
 
       const fits = failed.length + 2 + 2 * CHROME_GUTTER;
@@ -1681,9 +1681,9 @@ describe('native span links and group rows on the DOM host', () => {
         ` ● Edit ${normalize('packages/core/src/services/session/transcript/proje')}`,
         '        ction.ts · +2 -1',
       ]);
-      expect(await drag(vt, [0, edit], [59, edit + 1])).toBe(`Edit ${deep} · +2 -1`);
+      expect(await drag(vt, [0, edit], [59, edit + 1])).toBe(deep);
       const bash = rowOf(vt, 'Bash pnpm');
-      expect(await drag(vt, [0, bash], [59, rowOf(vt, '· failed')])).toBe(`Bash ${command} · failed`);
+      expect(await drag(vt, [0, bash], [59, rowOf(vt, '· failed')])).toBe(command);
 
       for (const columns of [100, 72, 60, 44, 36, 24, 17, 16, 15, 14, 12, 44]) {
         vt.resize(columns, 50);

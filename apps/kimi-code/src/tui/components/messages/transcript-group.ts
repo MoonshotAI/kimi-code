@@ -1138,7 +1138,7 @@ export class TranscriptRowComponent extends Box implements DomComponent {
     );
     textBlock.replaceChildren(
       ...(beside ? [] : [verbSpan, ...(subject === undefined ? [] : [' '])]),
-      ...(subject === undefined ? [] : [styledSpan(lineFeeds(subject), { dim: true })]),
+      ...(subject === undefined ? [] : subjectNodes(this.item, subject)),
       ...(open ? statusSuffixNodes(status, now) : []),
     );
     const statusBlock = this.statusBlock!;
@@ -1209,9 +1209,9 @@ export class TranscriptRowComponent extends Box implements DomComponent {
     this.sizes.observe(this);
 
     const rowBox = new Box();
-    rowBox.style.flexDirection = 'row';
+    Object.assign(rowBox.style, { flexDirection: 'row', userSelect: 'none' });
     const markerBlock = nowrapBlock();
-    Object.assign(markerBlock.style, { flexShrink: 0, userSelect: 'none' });
+    markerBlock.style.flexShrink = 0;
     const verbBlock = nowrapBlock();
     verbBlock.style.flexShrink = 0;
     const textBlock = singleLineBlock();

@@ -213,8 +213,35 @@ describe('tool rows and titles on TuiDomScreen', () => {
 
     const row = rowOf(vt, 'Bash npm test');
     expect(screenRows(vt)[row]!.slice(CHROME_GUTTER)).toBe('✗ Bash npm test… · failed');
-    expect(await drag(vt, [0, row], [WIDTH - 1, row])).toBe('Bash npm test\nnpm run lint · failed');
-    expect(highlighted(vt, row)).toBe('Bash npm test · failed');
+    expect(await drag(vt, [0, row], [WIDTH - 1, row])).toBe('npm test\nnpm run lint');
+    expect(highlighted(vt, row)).toBe('npm test');
+  });
+
+  it('copies only the command of a tool row of its own, not its tool name or status, collapsed or open', async () => {
+    const { state, vt, screen } = await mount();
+    state.transcriptContainer.setPresentationOptions({
+      fullscreen: true,
+      toolCallDensity: 'balanced',
+      thinking: 'grouped',
+    });
+    addUser(state, 'u1', 'run the checks');
+    state.transcriptContainer.addChild(bash('row-ls', 'ls -la', 'no such file', true));
+    addUser(state, 'u2', 'after the checks');
+    screen.renderNow();
+    await vt.flush();
+
+    const row = rowOf(vt, 'Bash ls -la');
+    expect(screenRows(vt)[row]!.slice(CHROME_GUTTER)).toBe('✗ Bash ls -la · failed');
+    expect(await drag(vt, [0, row], [WIDTH - 1, row])).toBe('ls -la');
+    expect(highlighted(vt, row)).toBe('ls -la');
+    expect(await drag(vt, [0, rowOf(vt, 'run the checks')], [WIDTH - 1, rowOf(vt, 'after the checks')])).toBe(
+      ['run the checks', 'ls -la', 'after the checks'].join('\n\n'),
+    );
+
+    await click(vt, [CHROME_GUTTER + 4, row]);
+    expect(screenRows(vt).join('\n')).toContain('no such file');
+    const opened = rowOf(vt, 'Bash ls -la');
+    expect(await drag(vt, [0, opened], [WIDTH - 1, opened])).toBe('ls -la');
   });
 
   it('copies the whole multi-line command of a single-command group title, collapsed or open', async () => {
