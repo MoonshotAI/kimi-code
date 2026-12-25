@@ -312,12 +312,18 @@ describe('the context card', () => {
 
   it('takes the place of an open menu and closes on a click elsewhere', async () => {
     await openComposer({ session: { usage }, api: { getSessionContextSummary: async (id) => summary(id, 50_000) } });
+    const closesOnClickElsewhere = async () => {
+      expect(textOf(card())).toContain('25% used');
+      document.body.click();
+      await eventually(() => expect(screen.queryByRole('dialog')).toBeNull());
+    };
+    ring().click();
+    await settle();
+    await closesOnClickElsewhere();
     await openAddMenu();
     ring().click();
     await menuClosed();
-    expect(textOf(card())).toContain('25% used');
-    document.body.click();
-    await eventually(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await closesOnClickElsewhere();
   });
 
   it('says why the context could not be read, and reads it again for the next session', async () => {
