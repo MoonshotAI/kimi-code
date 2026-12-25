@@ -65,7 +65,8 @@ import MediaLightbox from '../chat/MediaLightbox.vue';
 import ComposerMediaRail from './ComposerMediaRail.vue';
 import MentionMenu from './MentionMenu.vue';
 import SlashMenu from './SlashMenu.vue';
-import ComposerAddMenu, { type AddMenuItemId } from './ComposerAddMenu.vue';
+import ComposerAddMenu, { type AddMenuItemId, type ComposerMode } from './ComposerAddMenu.vue';
+import type { PermissionMode } from '../../core/client/types';
 import ComposerToolbar from './ComposerToolbar.vue';
 
 const props = defineProps<{
@@ -81,6 +82,14 @@ const props = defineProps<{
   deferSubmitReset?: boolean;
   draftScopeKey?: string;
   placeholderText?: string;
+  /** Replaces the placeholder of an idle, empty composer outside plan and goal mode. */
+  idlePlaceholder?: string;
+  /** A question waits for this message: send it as the answer, not to the running turn. */
+  answering?: boolean;
+  /** The built-in slash commands to offer; all of them when omitted. Modes whose command is left out are not offered either. */
+  builtinCommands?: readonly SlashCommand[];
+  /** The permission modes the permission menu offers; all of them when omitted. */
+  permissionModes?: readonly PermissionMode[];
   /** Threads of the project that the @ menu offers, in menu order. */
   threadMentions?: readonly ThreadMentionCandidate[];
   extraBuiltinCommands?: readonly SlashCommand[];
@@ -162,8 +171,14 @@ const placeholder = computed(() =>
           ? t('status.goalPlaceholder')
           : planArmed.value || planMode.value
             ? t('status.planPlaceholder')
-            : t(isMobile.value || isSideChat.value ? 'composer.placeholder' : 'composer.placeholderHints')
+            : props.idlePlaceholder ?? t(isMobile.value || isSideChat.value ? 'composer.placeholder' : 'composer.placeholderHints')
 );
+
+const COMPOSER_MODES: readonly ComposerMode[] = ['goal', 'plan', 'swarm', 'tower'];
+const offeredModes = computed<readonly ComposerMode[]>(() => {
+  const commands = props.builtinCommands;
+  return commands === undefined ? COMPOSER_MODES : COMPOSER_MODES.filter((mode) => commands.some((item) => item.name === `/${mode}`));
+});
 
 const emit = defineEmits<ComposerEmits>();
 
@@ -305,6 +320,7 @@ const highlightCommands = computed(() =>
   buildSlashItems([], {
     towerEnabled: towerEnabled.value,
     extraBuiltins: [...(props.extraBuiltinCommands ?? []), ...builtinPluginDevCommands.value],
+    builtins: props.builtinCommands,
   }),
 );
 
@@ -693,6 +709,7 @@ const {
   insertSkillMention: insertMentionEntry,
   replaceText: (value, range) => editor?.replaceTextRange(range, value),
   extraBuiltins: () => mergedExtraBuiltinCommands.value,
+  builtins: () => props.builtinCommands,
   beforeExecute: (cmd) =>
     findPluginSlashCommand(cmd) !== undefined ||
     props.sessionSubmitBlockedReason === undefined ||
@@ -1034,6 +1051,7 @@ const { currentSubmitDecision, isBlockedByProjectTrust, canSend } = useSubmitDec
     goalMode: goalMode.value,
     towerEnabled: towerEnabled.value,
     extraBuiltins: [...(props.extraBuiltinCommands ?? []), ...builtinPluginDevCommands.value],
+    builtins: props.builtinCommands,
   }),
   findPluginSlashCommand,
   pillGate,
@@ -1044,7 +1062,7 @@ const { submitComposer, sendWhileRunning, clearAfterDispatch } = useComposerSubm
   text,
   editor: () => editor,
   isSideChat: () => isSideChat.value,
-  running: () => running.value,
+  running: () => running.value && props.answering !== true,
   sending: () => sending.value,
   runningSendMode: () => runningSendMode.value,
   sessionBlocked: () => props.sessionSubmitBlockedReason !== undefined,
@@ -1320,6 +1338,7 @@ const addMenuProps = computed(() => ({
   shortcutKeys: props.screenshotShortcutKeys,
   shortcutUnavailable: props.screenshotShortcutUnavailable,
   shortcutFailureReason: props.screenshotShortcutFailureReason,
+  modes: offeredModes.value,
 }));
 
 function closeAddMenu(): void {
@@ -1476,7 +1495,11 @@ const goalStatus = computed(() => goal.value?.status ?? activationBadges.value?.
 const goalActive = computed(() => goalStatus.value !== null && goalStatus.value !== 'complete');
 
 const workMode = computed<'plan' | 'goal' | null>(() =>
-  isSideChat.value ? null : goalMode.value ? 'goal' : planArmed.value ? 'plan' : null,
+  isSideChat.value
+    ? null
+    : goalMode.value && offeredModes.value.includes('goal')
+      ? 'goal'
+      : planArmed.value && offeredModes.value.includes('plan') ? 'plan' : null,
 );
 function clearWorkMode(): void {
   if (workMode.value === 'goal') toggleGoalMode();
@@ -1621,6 +1644,8 @@ function openHostSetup(): void {
         ref="toolbar"
         :inert="composerStatusNote !== undefined || undefined"
         :is-side-chat="isSideChat"
+        :modes="offeredModes"
+        :permission-modes="props.permissionModes"
         :has-upload="hasUpload"
         :hide-context="props.hideContext"
         :host-setup-id="hostSetupId"

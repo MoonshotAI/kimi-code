@@ -43,10 +43,15 @@ import ModelSelectMenu from './ModelSelectMenu.vue';
 import ModelSelectSheet from './ModelSelectSheet.vue';
 import { clampModelMenuMaxHeight } from './modelMenuLayout';
 import ComposerContextUsage from './ComposerContextUsage.vue';
+import type { ComposerMode } from './ComposerAddMenu.vue';
 import { clampToolbarPopupToViewport, cssPx } from './toolbarPopup';
 
 const props = defineProps<{
   isSideChat: boolean;
+  /** The modes whose chips may show; all of them when omitted. */
+  modes?: readonly ComposerMode[];
+  /** The permission modes the permission menu offers; all of them when omitted. */
+  permissionModes?: readonly PermissionMode[];
   hasUpload: boolean;
   hideContext?: boolean;
   hostSetupId?: string;
@@ -84,8 +89,9 @@ const { pluginDevMode, togglePluginDevMode } = useUiPlugins();
 
 const towerEnabled = computed(() => experimentalFlags.value['tower'] === true);
 const uiPluginsEnabled = computed(() => experimentalFlags.value['ui_plugins'] === true);
-const swarmOn = computed(() => swarmMode.value === true);
-const towerOn = computed(() => towerMode.value === true);
+const offersMode = (mode: ComposerMode): boolean => props.modes === undefined || props.modes.includes(mode);
+const swarmOn = computed(() => swarmMode.value === true && offersMode('swarm'));
+const towerOn = computed(() => towerMode.value === true && offersMode('tower'));
 const pluginDevOn = computed(() => pluginDevMode.value === true);
 const hasModeChips = computed(
   () =>
@@ -269,6 +275,10 @@ const PERM_MODES: { mode: PermissionMode; icon: IconName; color: string; labelKe
   { mode: 'yolo', icon: 'shield-question', color: 'var(--color-warning)', labelKey: 'status.permissionYolo', descKey: 'status.permissionYoloDesc' },
   { mode: 'auto', icon: 'full-access', color: 'var(--color-danger)', labelKey: 'status.permissionAuto', descKey: 'status.permissionAutoDesc' },
 ];
+const offeredPermModes = computed(() => {
+  const modes = props.permissionModes;
+  return modes === undefined ? PERM_MODES : PERM_MODES.filter((option) => modes.includes(option.mode));
+});
 
 const menuMeasureRef = ref<HTMLElement | null>(null);
 const permissionDescriptionWidth = ref('');
@@ -806,7 +816,7 @@ onUnmounted(() => {
 
 const nativeMenuHost = useComposerNativeMenuHost();
 const nativeMenuId = `composer-${++composerMenuSequence}`;
-const nativePermissionItems = computed<NativeMenuItem[]>(() => PERM_MODES.map(option => ({
+const nativePermissionItems = computed<NativeMenuItem[]>(() => offeredPermModes.value.map(option => ({
   kind: 'item', id: option.mode, label: t(option.labelKey), description: t(option.descKey), icon: option.icon,
   selected: option.mode === status.value?.permission,
   ...(option.mode === 'manual' ? {} : { tone: option.mode === 'auto' ? 'danger' as const : 'warning' as const }),
@@ -814,7 +824,7 @@ const nativePermissionItems = computed<NativeMenuItem[]>(() => PERM_MODES.map(op
 const nativePermissionMenu = nativeMenuHost?.register({
   id: `${nativeMenuId}-permission`, width: 220, autoWidth: true, placement: 'top-start',
   items: () => nativePermissionItems.value,
-  onSelect: id => { if (PERM_MODES.some(option => option.mode === id)) choosePermission(id as PermissionMode); },
+  onSelect: id => { if (offeredPermModes.value.some(option => option.mode === id)) choosePermission(id as PermissionMode); },
 });
 const nativeModelMenu = nativeMenuHost?.register({
   id: `${nativeMenuId}-models`, width: 240, maxHeight: 480, placement: 'top-end',
@@ -908,7 +918,7 @@ defineExpose({
           @click.stop
         >
           <MenuItem
-            v-for="opt in PERM_MODES"
+            v-for="opt in offeredPermModes"
             :key="opt.mode"
             class="pd-row"
             :class="{ 'is-current': opt.mode === status.permission }"

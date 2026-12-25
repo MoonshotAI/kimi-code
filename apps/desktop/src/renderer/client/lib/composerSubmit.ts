@@ -17,6 +17,7 @@ export interface SubmitKindInput {
   goalMode: boolean;
   towerEnabled: boolean;
   extraBuiltins?: readonly SlashCommand[];
+  builtins?: readonly SlashCommand[];
 }
 
 export interface SubmitDecisionInput extends SubmitKindInput {
@@ -78,13 +79,14 @@ export function decideSubmitKind(input: SubmitKindInput): SubmitKind {
   const bareText = removeAttachmentLinks(trimmed);
   const bareModeCommand = bareText.trim();
 
-  const bareMode = modeCommandFor(bareModeCommand);
+  const modeOffered = input.builtins === undefined || input.builtins.some((item) => item.name === bareModeCommand);
+  const bareMode = modeOffered ? modeCommandFor(bareModeCommand) : undefined;
   if (bareMode !== undefined) return { kind: 'mode', mode: bareMode, bareModeCommand };
   if (trimmed) {
     const extraToken = bareModeCommand.match(/^\/\S+/)?.[0];
     const extra = input.extraBuiltins?.find((item) => item.name === extraToken);
     const cmdToken = extra?.name ?? parseSlash(bareText)?.cmd;
-    const matched = extra ?? (cmdToken ? matchSlashItem(buildSlashItems(skills, { towerEnabled: input.towerEnabled }), cmdToken) : undefined);
+    const matched = extra ?? (cmdToken ? matchSlashItem(buildSlashItems(skills, { towerEnabled: input.towerEnabled, builtins: input.builtins }), cmdToken) : undefined);
     const staleSkillPill =
       skillMentions.length === 1 && skillsLoaded && !skills.some((skill) => {
         const mention = skillMentions[0]!;
