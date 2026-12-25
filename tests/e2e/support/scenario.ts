@@ -111,6 +111,7 @@ import {
   type EditorMcpServer,
   type FileChange,
   type GitChanges,
+  type ReleaseChannel,
   type SurfaceLaunch,
   type SurfacesOf,
   type ToolExpectation,
@@ -199,6 +200,7 @@ export interface ScenarioOptions {
   readonly serverToken?: NonNullable<SurfaceLaunch['serverToken']>;
   readonly withoutProject?: true;
   readonly serverFolderTaken?: true;
+  readonly releaseChannel?: ReleaseChannel;
   readonly except?: Readonly<Partial<Record<Surface, string>>>;
   readonly onlyOn?: readonly Surface[];
   readonly reason?: string;
@@ -931,6 +933,7 @@ class ScenarioSession {
   private externalServer: DesktopServer | undefined;
   private withoutProject: true | undefined;
   private serverFolderTaken: true | undefined;
+  private releaseChannel: SurfaceLaunch['releaseChannel'];
   private configuredModel: string | undefined;
   private readonly configEdits = new Set<string>();
   private exceptPlatforms: readonly string[] = [];
@@ -963,6 +966,7 @@ class ScenarioSession {
     this.serverToken = options.serverToken;
     this.withoutProject = options.withoutProject;
     this.serverFolderTaken = options.serverFolderTaken;
+    this.releaseChannel = options.releaseChannel;
     this.exceptPlatforms = Object.keys(options.exceptPlatforms ?? {});
     this.testInfo = testInfo;
     this.workspaceTrust = options.workspaceTrust;
@@ -1512,7 +1516,7 @@ class ScenarioSession {
     return { ...diagnostic, name: `launch-${this.launches}-${diagnostic.name}` };
   }
 
-  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'mcpAuthorization' | 'kimiAccount' | 'terminalLagMs' | 'sessionLoadLagMs' | 'serverMessageGapMs' | 'configuredModel' | 'serverToken' | 'withoutProject' | 'serverFolderTaken'> {
+  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'mcpAuthorization' | 'kimiAccount' | 'terminalLagMs' | 'sessionLoadLagMs' | 'serverMessageGapMs' | 'configuredModel' | 'serverToken' | 'withoutProject' | 'serverFolderTaken' | 'releaseChannel'> {
     const kimi = this.kimi;
     return {
       ...(this.variant === undefined ? {} : { variant: this.variant }),
@@ -1528,6 +1532,7 @@ class ScenarioSession {
       ...(this.serverToken === undefined ? {} : { serverToken: this.serverToken }),
       ...(this.withoutProject === undefined ? {} : { withoutProject: this.withoutProject }),
       ...(this.serverFolderTaken === undefined ? {} : { serverFolderTaken: this.serverFolderTaken }),
+      ...(this.releaseChannel === undefined ? {} : { releaseChannel: this.releaseChannel }),
     };
   }
 
@@ -1921,6 +1926,7 @@ class ScenarioSession {
         args: options.args ?? null,
         kimiCliSession: options.kimiCliSession === undefined ? null : true,
         serverToken: options.serverToken ?? null,
+        releaseChannel: options.releaseChannel ?? null,
         configEdits: [...this.configEdits],
       },
       disk,
@@ -2144,6 +2150,12 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
   }
   if (options.serverFolderTaken !== undefined && (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'desktop')) {
     throw new Error(`Scenario "${title}" keeps the local server from starting, which only Desktop answers with a failure page the user can retry from; the terminal UI and kimi acp start no local server, and kimi web exits. Limit the scenario to Desktop.`);
+  }
+  if (options.releaseChannel !== undefined && (!options.onlyOn?.length || options.onlyOn.some((surface) => surface !== 'web' && surface !== 'desktop'))) {
+    throw new Error(`Scenario "${title}" picks a release channel, which only the Web and Desktop drivers start; limit the scenario to them.`);
+  }
+  if (options.releaseChannel !== undefined && options.serverToken !== undefined) {
+    throw new Error(`Scenario "${title}" picks a release channel and an external server; the driver starts that server without the channel. Leave one of them out.`);
   }
   if (options.kimiCliSession !== undefined && (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'tui')) {
     throw new Error(`Scenario "${title}" migrates kimi-cli data, which only the terminal UI offers to do when it starts; limit the scenario to the TUI.`);

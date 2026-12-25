@@ -15,6 +15,7 @@ import { productEnv } from './environment';
 import type { NoticeWindow } from './notices';
 import { offlineStubs } from './offline';
 import { OFFLINE_NAMES, PageDriver, reasonOf } from './page-driver';
+import { desktopRelease } from './release-build';
 import { approveAuthorizationPage, authorizationPageTitle, browserLogOf, loadSignInPage, openedIn } from './system-browser';
 
 const MAIN_PAGE = 'app://renderer/';
@@ -450,11 +451,12 @@ class DesktopDriver extends PageDriver {
   }
 }
 
-export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, serverFolderTaken, localPages }: SurfaceLaunch, external?: DesktopServer): Promise<SurfaceDriver<'desktop'>> {
+export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, serverFolderTaken, localPages, releaseChannel }: SurfaceLaunch, external?: DesktopServer): Promise<SurfaceDriver<'desktop'>> {
   const desktop = repoPath('apps', 'desktop');
   for (const built of [join(desktop, 'out', 'main.cjs'), join(desktop, 'desktop-dist', 'index.html')]) {
     if (!existsSync(built)) throw new Error(`${built} does not exist; build the Desktop app first with "pnpm --filter kimi-code-app run build".`);
   }
+  const appFolder = releaseChannel === undefined ? desktop : await desktopRelease(home, releaseChannel);
   const launch = reopen?.launch ?? 1;
   await mkdir(join(home.home, 'Downloads'), { recursive: true });
   const networkLog = join(home.root, `desktop-network-${launch}.log`);
@@ -462,7 +464,7 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
   const windowsHome = process.platform === 'win32' ? { HOME: undefined, HOMEDRIVE: '', HOMEPATH: '' } : {};
   const softwareRendering = process.platform === 'linux' && process.env['E2E_DESKTOP_SOFTWARE_RENDERING'] === '1' ? ['--disable-gpu'] : [];
   const app = await _electron.launch({
-    args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), '-r', fileURLToPath(ELECTRON_BROWSER_PRELOAD), '-r', fileURLToPath(STALL_PRELOAD), ...softwareRendering, desktop, `--user-data-dir=${join(home.root, 'user-data')}`, '--lang=en-US', ...workspace, OFFLINE_NAMES],
+    args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), '-r', fileURLToPath(ELECTRON_BROWSER_PRELOAD), '-r', fileURLToPath(STALL_PRELOAD), ...softwareRendering, appFolder, `--user-data-dir=${join(home.root, 'user-data')}`, '--lang=en-US', ...workspace, OFFLINE_NAMES],
     cwd: home.workspace,
     env: {
       ...productEnv(home, kimiAccount, {

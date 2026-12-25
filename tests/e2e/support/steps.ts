@@ -112,6 +112,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   setSwarmMode: (state) => `用户${state === 'on' ? '打开' : '关掉'} Swarm 模式`,
   expectSwarm: (description, members) =>
     `检查 Swarm 卡片${quote(description)}：成员依次${members.map((status) => SWARM_MEMBER_WORDS[status]).join('、')}，完成计数 ${members.filter((status) => status === 'finished').length} / ${members.length}`,
+  expectUiExtensions: (state) => `检查 UI 扩展${state === 'on' ? '开着' : '关着，界面上也没有它的开关'}`,
   expectSubagentConversation: (description, { from, replies }) =>
     `用户从${from === 'dock' ? '后台子 agent 列表' : '对话里的子 agent 卡片'}打开${quote(description)}的对话，检查它的回复依次是${replies.map(quote).join('、')}`,
   expectComposerLayout: () => '检查后台任务条下方的插话提示和输入框的间距',

@@ -36,6 +36,7 @@ import {
   type SubagentExpectation,
   type SwarmMemberStatus,
   type SwarmModeState,
+  type UiExtensionsState,
   type TakeOverAnswer,
   type TaskExpectation,
   type TaskPanelExpectation,
@@ -357,6 +358,12 @@ const SWARM_COUNT = '.sw-count';
 const SWARM_MEMBER_STATE = '.sw-row .sw-state';
 const SWARM_WAITING = 'Waiting for subagents…';
 const SWARM_MEMBER_LABELS: { readonly [S in SwarmMemberStatus]: string } = { running: 'Running', finished: 'Finished' };
+const PLUGIN_DEV_ITEM = /^Plugin Dev\b/;
+const UI_EXTENSIONS = 'UI extensions';
+const LAB_SETTINGS = 'Lab';
+const DESKTOP_PAGE = 'app://';
+const DEBUG_PILL = '.dbg-pill';
+const DEBUG_MENU = '.dbg-menu';
 const GOAL_ITEM = /^Goal\b/;
 const GOAL_PLACEHOLDER = 'What should the agent achieve?';
 const GOAL_START_DIALOG = 'Start goal?';
@@ -4888,6 +4895,40 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await close.waitForElementState('hidden', { timeout: TIMEOUTS.server });
       return undefined;
     });
+  }
+
+  async expectUiExtensions(state: UiExtensionsState): Promise<void> {
+    const verb = 'expectUiExtensions()';
+    const settings = await this.openSettings(verb, LAB_SETTINGS);
+    await this.wait(`the ${LAB_SETTINGS} settings to show their switches`, async () => ((await settings.getByRole('switch').filter({ visible: true }).count()) > 0 ? true : undefined));
+    const offeredInLab = await settings.getByText(UI_EXTENSIONS, { exact: true }).count();
+    await this.closeSettings(verb, settings);
+    if (offeredInLab > 0) throw new Error(`${verb} found ${JSON.stringify(UI_EXTENSIONS)} in the ${LAB_SETTINGS} settings, where no release offers it.\n${await this.describe()}`);
+
+    const area = this.composerArea();
+    const add = area.getByRole('button', { name: ADD_MENU, exact: true });
+    await this.press(verb, ADD_MENU, add);
+    await this.wait(`the ${ADD_MENU} menu to open`, async () => ((await area.getByRole('menuitem', { name: PLAN_ITEM }).isVisible()) ? true : undefined));
+    const offered = await area.getByRole('menuitem', { name: PLUGIN_DEV_ITEM }).isVisible();
+    await this.page.keyboard.press('Escape');
+    await this.wait(`the ${ADD_MENU} menu to close`, async () => ((await area.getByRole('menuitem', { name: PLAN_ITEM }).isVisible()) ? undefined : true));
+    if (offered !== (state === 'on')) {
+      throw new Error(`${verb} expected UI extensions to be ${state}, but the ${ADD_MENU} menu ${offered ? 'offers' : 'does not offer'} Plugin Dev, which comes with them.\n${await this.describe()}`);
+    }
+    if (this.page.url().startsWith(DESKTOP_PAGE)) await this.expectUiExtensionsSwitch(verb, state);
+  }
+
+  private async expectUiExtensionsSwitch(verb: string, state: UiExtensionsState): Promise<void> {
+    const pill = this.page.locator(DEBUG_PILL);
+    const menu = this.page.locator(DEBUG_MENU);
+    await this.press(verb, 'the debug pill', pill);
+    await this.wait('the debug menu to open', async () => ((await menu.getByRole('menuitem').count()) > 0 ? true : undefined));
+    const entry = menu.getByRole('menuitemcheckbox', { name: UI_EXTENSIONS });
+    const shown = (await entry.count()) === 0 ? 'absent' : (await entry.getAttribute('aria-checked', { timeout: TIMEOUTS.wait })) === 'true' ? 'on' : 'off';
+    await this.press(verb, 'the debug pill', pill);
+    await this.wait('the debug menu to close', async () => ((await menu.count()) === 0 ? true : undefined));
+    const wanted = state === 'on' ? 'on' : 'absent';
+    if (shown !== wanted) throw new Error(`${verb} expected the ${JSON.stringify(UI_EXTENSIONS)} switch in the debug menu to be ${wanted}, but it is ${shown}.\n${await this.describe()}`);
   }
 
   private async planShown(): Promise<boolean> {

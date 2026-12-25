@@ -148,6 +148,10 @@ const ONLY_THE_APP_DRAWS_THE_SWARM_CARD = {
   tui: 'The terminal UI shows Swarm members in an animated progress grid rather than as rows with a status.',
   acp: 'An editor sees AgentSwarm as one tool call without a row per member.',
 };
+const UI_EXTENSIONS_LIVE_IN_THE_APP = {
+  tui: 'UI extensions draw pages and panels in the app window; the terminal UI has no place for them.',
+  acp: 'UI extensions draw pages and panels in the app window; an editor over ACP has no place for them.',
+};
 const ONLY_THE_APP_KEEPS_A_TASK_OPEN = {
   tui: "The terminal UI shows a task's output only in its /tasks dialog, which the user closes before going on with the conversation; nothing stays open beside the conversation or comes back after a restart.",
   acp: 'ACP has no request that opens the output of a background task.',
@@ -264,6 +268,7 @@ export const VERBS = {
   expectSubagents: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SUBAGENTS, checksInterface: true },
   setSwarmMode: { on: ['tui', 'desktop', 'web'], absentBecause: { acp: 'ACP has no request that turns Swarm mode on.' }, checksInterface: false },
   expectSwarm: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_DRAWS_THE_SWARM_CARD, checksInterface: true },
+  expectUiExtensions: { on: ['desktop', 'web'], absentBecause: UI_EXTENSIONS_LIVE_IN_THE_APP, checksInterface: true },
   expectSubagentConversation: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SUBAGENTS, checksInterface: true },
   expectComposerLayout: { on: ['desktop', 'web'], absentBecause: ONLY_THE_DOCK_HAS_WORK_PILLS, checksInterface: true },
   expectTurnChanges: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_TURN_CHANGES, checksInterface: true },
@@ -733,6 +738,8 @@ export type WorktreeRecovery = 'retry' | 'local' | { readonly session: string; r
 export type PlanModeState = 'on' | 'off';
 
 export type SwarmModeState = 'on' | 'off';
+export type UiExtensionsState = 'on' | 'off';
+export type ReleaseChannel = 'canary' | 'stable';
 
 export type TakeOverAnswer = { readonly refusedBecause: string } | { readonly stopsTasks: readonly string[] } | { readonly keepsTasks: readonly string[] };
 
@@ -827,6 +834,7 @@ interface VerbSignatures {
   expectSubagents(agents: readonly SubagentExpectation[], control?: Control<readonly SubagentExpectation[]>): Promise<void>;
   setSwarmMode(state: SwarmModeState): Promise<void>;
   expectSwarm(description: string, members: readonly SwarmMemberStatus[]): Promise<void>;
+  expectUiExtensions(state: UiExtensionsState): Promise<void>;
   expectSubagentConversation(description: string, conversation: SubagentConversation, control?: Control<readonly string[]>): Promise<void>;
   expectComposerLayout(): Promise<void>;
   expectTurnChanges(files: TurnChanges, control?: Control<TurnChanges>): Promise<void>;
@@ -1176,6 +1184,7 @@ export interface SurfaceLaunch {
   readonly kimiCliMigration?: 'with-sessions';
   readonly withoutProject?: true;
   readonly serverFolderTaken?: true;
+  readonly releaseChannel?: ReleaseChannel;
   readonly secondTerminal?: true;
   readonly windowsConsole?: true;
   readonly windowsClipboard?: string;
