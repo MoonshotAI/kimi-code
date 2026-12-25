@@ -13,7 +13,7 @@ Object.defineProperties(process.stdout, {
   rows: { value: 40 },
 });
 
-const script = new Script(readFileSync(sourcePath, 'latin1'), {
+const script = new Script(readFileSync(sourcePath, 'utf8'), {
   filename: 'main.cjs',
   importModuleDynamically: constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
 });
