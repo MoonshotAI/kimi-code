@@ -5448,6 +5448,7 @@ export class KimiTUI {
     setLocale(language ?? DEFAULT_LOCALE);
     this.lastActivityMode = undefined;
     this.setAppState({ language });
+    this.sessionEventHandler.refreshMcpServersSummary();
     this.setupAutocomplete();
     this.updateQueueDisplay();
     this.state.ui.invalidate();
