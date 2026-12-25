@@ -115,6 +115,17 @@ describe('keyboard shortcuts', () => {
     expect(view.createSession).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the bottom terminal closed from the shortcut and the menu while panels are unavailable', () => {
+    const { panel, terminal, bridge, press } = mountActions();
+    press('`', 'Backquote');
+    expect(terminal.toggle).toHaveBeenCalledTimes(1);
+
+    panel.panelAllowed.value = false;
+    press('`', 'Backquote');
+    bridge.menu('toggle-terminal');
+    expect(terminal.toggle).toHaveBeenCalledTimes(1);
+  });
+
   it('lets an open dialog block everything but the shortcut that closes it', () => {
     const { state, view, sidebar, bridge, press } = mountActions();
     state.overlay = true;

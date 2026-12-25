@@ -301,6 +301,7 @@ export class AcpServer {
     await this.opening.get(params.sessionId);
     const acpSession = this.sessions.get(params.sessionId);
     this.sessions.delete(params.sessionId);
+    await acpSession?.prepareToEnd();
     try {
       await this.klient.session(params.sessionId).close();
     } finally {
@@ -311,10 +312,14 @@ export class AcpServer {
   async deleteSession(params: DeleteSessionRequest): Promise<DeleteSessionResponse> {
     const acpSession = this.sessions.get(params.sessionId);
     this.sessions.delete(params.sessionId);
+    await acpSession?.prepareToEnd();
     try {
       await this.klient.session(params.sessionId).delete();
     } catch (error) {
-      if (acpSession !== undefined) this.sessions.set(params.sessionId, acpSession);
+      if (acpSession !== undefined) {
+        acpSession.keepOpen();
+        this.sessions.set(params.sessionId, acpSession);
+      }
       if (isSessionNotFound(error)) {
         throw RequestError.invalidParams(
           { sessionId: params.sessionId },

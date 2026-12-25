@@ -1,4 +1,4 @@
-import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type ChangesScope, type ComposerKey, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SessionMode, type SwarmMemberStatus, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
+import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type ChangesScope, type ClickBeforeTyping, type ComposerKey, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SessionMode, type SwarmMemberStatus, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
 
 const LONGEST_QUOTE = 60;
 
@@ -14,6 +14,8 @@ const WAIT_OUTCOME_WORDS: { readonly [O in WaitOutcome]: string } = { finished: 
 const SESSION_BADGE_WORDS: { readonly [B in SessionBadge]: string } = { unread: '标着未读', approval: '标着待审批', question: '标着待回答', none: '没有任何标记' };
 
 const COMPOSER_KEY_WORDS: { readonly [K in ComposerKey]: string } = { left: '左键', right: '右键', up: '上键', down: '下键', backspace: '退格键' };
+
+const BEFORE_TYPING: { readonly [B in ClickBeforeTyping]: string } = { 'click the input': '点一下输入框', 'click the comment': '点一下评论标签', 'click the comment three times': '连点评论标签三次', 'nudge the comment': '按住评论标签时鼠标动了一下' };
 
 const GOAL_ACTION_STEPS: { readonly [A in GoalAction]: string } = { pause: '用户暂停目标', resume: '用户恢复目标', cancel: '用户取消目标并确认' };
 
@@ -127,7 +129,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
     typeof lines === 'string'
       ? `用户在 Changes 视图里给${quote(path)}的${quote(lines)}这一行写评论${quote(text)}，先不发送`
       : `用户在 Changes 视图里按住${quote(path)}的${quote(lines.from)}这一行的评论按钮，拖到${quote(lines.to)}，检查评论框写着行号范围，再写评论${quote(text)}，先不发送`,
-  sendChangesComment: (message) => `用户提交写好的评论，它进入输入框，再输入${quote(message)}一起发送`,
+  sendChangesComment: (message, before) => `用户提交写好的评论，它进入输入框，${before === undefined ? '再' : `${BEFORE_TYPING[before]}，再`}输入${quote(message)}一起发送`,
   compareChangesWith: (ref, answer) =>
     answer === 'found'
       ? `用户在 Changes 视图里把比较基准换成${quote(ref)}，检查菜单关上、基准换成它`
