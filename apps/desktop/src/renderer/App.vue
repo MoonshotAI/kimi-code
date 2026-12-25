@@ -614,10 +614,12 @@ const panel = usePanelTabs({
 
 const { revealApprovalTab } = useBrowserApprovals(panel);
 
+const terminalVisible = computed(() => terminalOpen.value && panel.panelAllowed.value);
+
 useTerminalActivity(terminalStore, {
   intervalMs: isWindowsDesktop ? 10_000 : 1500,
   visibleIds: () => [
-    ...(terminalStore.open.value ? terminalStore.tabs.value.map(tab => tab.id) : []),
+    ...(terminalVisible.value ? terminalStore.tabs.value.map(tab => tab.id) : []),
     ...(panel.panelVisible.value ? panel.panelTabs.value.flatMap(tab => {
       if (tab.type !== 'term') return [];
       const id = (tab.payload as TermTabPayload | undefined)?.ptyId;
@@ -1146,7 +1148,7 @@ const layoutMotion = useLayoutMotion({
   panelExpanded: panel.panelExpanded,
   panelMotion: panel.panelMotion,
   terminalContext: terminalStore.currentKey,
-  terminalOpen,
+  terminalOpen: terminalVisible,
   sidebarElement: () => sidebarRef.value?.$el as Element | undefined,
   panelElement: () => panelTabsRef.value?.rootEl,
   terminalElement: () => terminalPanelEl.value,
@@ -1859,14 +1861,14 @@ function openPr(url: string): void {
       v-show="activePluginPageKey === null"
       ref="terminalPanelEl"
       class="terminal-panel"
-      :class="{ open: terminalOpen, moving: layoutMotion.terminalMoving.value && !terminalDragging }"
+      :class="{ open: terminalVisible, moving: layoutMotion.terminalMoving.value && !terminalDragging }"
       role="region"
       :aria-label="t('terminal.panelAria')"
-      :aria-hidden="!terminalOpen"
-      :inert="!terminalOpen"
+      :aria-hidden="!terminalVisible"
+      :inert="!terminalVisible"
     >
       <TerminalResizeHandle
-        v-if="terminalOpen"
+        v-if="terminalVisible"
         :storage-key="TERMINAL_HEIGHT_KEY"
         :default-height="TERMINAL_DEFAULT_HEIGHT"
         :min="TERMINAL_MIN"
@@ -1884,7 +1886,7 @@ function openPr(url: string): void {
       />
     </section>
 
-    <TerminalDropZone v-if="terminalStore.available && !isMobile" />
+    <TerminalDropZone v-if="terminalStore.available && !isMobile && panel.panelAllowed.value" />
 
     <ModelSwitchConfirmDialog
       v-if="modelSwitchConfirmPending !== null"
