@@ -30,7 +30,7 @@ vi.mock('../../../src/renderer/client/composables/usePromptPipeline', async (imp
   return { ...original, usePromptPipeline: () => ({ ...original.usePromptPipeline(), unqueue }) };
 });
 
-import { ICONS } from '../../../src/renderer/ui/icons/icons';
+import { getIcon, type IconName } from '../../../src/renderer/ui/icons/icons';
 import type { ChatTurn, ToolCall } from '../../../src/renderer/core/client/types';
 import { OpenThreadLinkKey, RevealScrollKey } from '../../../src/renderer/core/contracts';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
@@ -676,7 +676,7 @@ describe('helpers', () => {
     const files = import.meta.glob(['../../../src/renderer/features/projects/Thread*.vue', '../../../src/renderer/features/projects/Project*.vue', '../../../src/renderer/features/projects/thread*.ts', '../../../src/renderer/features/chat/{ActivityLine,PeerIcon,ProjectMessage,QuestionStrip,ThreadQuestion}.vue', '../../../src/renderer/features/chat/tool-calls/ProjectThreadTool.vue'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
     const names = Object.values(files).flatMap((source) => [...source.matchAll(/(?:<Icon [^>]*?(?<![:\w-])name="|\bicon: ')([a-z-]+)["']/g)].map((match) => match[1]!));
     expect(names.length).toBeGreaterThan(20);
-    expect(names.filter((name) => !(name in ICONS))).toEqual([]);
+    expect(names.filter((name) => getIcon(name as IconName) === undefined)).toEqual([]);
   });
 
   it('marks a recommended option on the question card', () => {

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clientPinia, sessionShellStore } from '../../src/renderer/client/stores';
 import { createKimiI18n } from '../../src/renderer/i18n';
 import { IconResolverKey } from '../../src/renderer/ui';
-import { getIcon, ICONS, type IconName } from '../../src/renderer/ui/icons/icons';
+import { getIcon, type IconName } from '../../src/renderer/ui/icons/icons';
 
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
@@ -56,7 +56,7 @@ it('has Tower Projects directly below Extensions; only the open page is marked, 
   expect(extensions.nextElementSibling).toBe(projects);
   expect(projects.textContent?.trim()).toBe('Tower Projects');
   const marked = () => [...host.querySelectorAll('[aria-current="page"]')];
-  const drawing = (name: IconName) => ICONS[name].svg.match(/\bd="([^"]+)"/)![1];
+  const drawing = (name: IconName) => getIcon(name).svg.match(/\bd="([^"]+)"/)![1];
   const drawn = () => projects.querySelector('path')?.getAttribute('d');
   expect(marked()).toEqual([]);
   expect(drawn()).toBe(drawing('tower-project'));
