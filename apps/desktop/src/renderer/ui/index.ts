@@ -34,6 +34,7 @@ export { default as Spinner } from './components/ui/Spinner.vue';
 export { default as StatusDot } from './components/ui/StatusDot.vue';
 export { default as Switch } from './components/ui/Switch.vue';
 export { default as Textarea } from './components/ui/Textarea.vue';
+export { default as PlainTextField } from './components/ui/PlainTextField.vue';
 export { default as Toast } from './components/ui/Toast.vue';
 export * from './components/ui/toastTypes';
 export { useToastTimer, type ToastTimer } from './components/ui/useToastTimer';

@@ -130,7 +130,8 @@ function setRange(index: number, range: { from: string; to: string }): void {
             type="button"
             class="grip"
             :aria-label="`${t('projectDetails.roleModels.move', { name: row.name })}, ${index + 1}`"
-            :title="t('projectDetails.roleModels.dragHint')"
+            :data-hint="t('projectDetails.roleModels.dragHint')"
+            :aria-description="t('projectDetails.roleModels.dragHint')"
             @pointerdown="drag.onPointerDown($event, row.key)"
             @keydown="onGripKeydown($event, index)"
           >
@@ -138,7 +139,7 @@ function setRange(index: number, range: { from: string; to: string }): void {
             <Icon name="grip" size="sm" />
           </button>
           <span class="who">
-            <span class="name" :title="row.name">{{ row.name }}</span>
+            <span class="name" :data-hint="row.name">{{ row.name }}</span>
             <span class="hint">{{ row.provider }}<template v-if="row.provider && row.problem"> · </template><em v-if="row.problem">{{ row.problem }}</em></span>
           </span>
           <ThinkingRange class="range" :entry="row.entry" :model="row.model" :name="row.name" @change="setRange(index, $event)" />

@@ -167,7 +167,7 @@ async function removeFile(fileId: string): Promise<void> {
 
 function onPaste(event: ClipboardEvent): void {
   const target = event.target as HTMLElement | null;
-  if (target?.closest('input, textarea, [contenteditable="true"], [role="dialog"]') || !event.clipboardData) return;
+  if (target?.closest('input, textarea, [contenteditable]:not([contenteditable="false"]), [role="dialog"]') || !event.clipboardData) return;
   event.preventDefault();
   void paste(event.clipboardData);
 }
@@ -438,6 +438,8 @@ watch(
   overflow: hidden auto;
   scrollbar-width: none;
   overscroll-behavior: contain;
+  /* What scrolls into view, the caret included, stops short of the sticky head and foot of a section. */
+  scroll-padding-block: 48px;
 }
 .roles-first { margin-top: 4px; }
 .details-state {

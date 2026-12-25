@@ -380,7 +380,7 @@ defineExpose({ focusComposer });
   <section class="thread-view" :class="{ 'is-expanded': expanded }" data-thread-view :aria-label="thread.title" @keydown="onKeydown">
     <header class="thread-view-head" :class="{ 'project-thread-head': expanded }">
       <template v-if="expanded">
-        <button type="button" class="thread-view-up" :title="t('projects.thread.backToChat')" :aria-label="projectName ? `${t('projects.thread.backToChat')}: ${projectName}` : t('projects.thread.backToChat')" @click="emit('collapse')">
+        <button type="button" class="thread-view-up" :data-hint="t('projects.thread.backToChat')" :aria-label="projectName ? `${t('projects.thread.backToChat')}: ${projectName}` : t('projects.thread.backToChat')" @click="emit('collapse')">
           <Icon name="arrow-left" /><span>{{ projectName }}</span>
         </button>
         <span class="thread-view-rule" />
@@ -392,7 +392,7 @@ defineExpose({ focusComposer });
       </span>
       <ThreadTitle :thread="thread" :threads="threads" :roles="roles" @switch="emit('switch', $event)" @rename="actions.rename(thread.id, $event)" @act="(action, target) => actions.act(action, target)" />
       <span class="thread-view-space" />
-      <span class="thread-view-place" :class="{ 'is-warning': place.tone === 'warning' }" :title="[place.text, place.detail].filter(Boolean).join('\n')">
+      <span class="thread-view-place" :class="{ 'is-warning': place.tone === 'warning' }" :data-hint="[place.text, place.detail].filter(Boolean).join('\n')">
         <Icon :name="place.icon" size="sm" /><span>{{ place.text }}</span>
       </span>
       <slot v-if="expanded" name="header-end" />

@@ -43,7 +43,7 @@ function mark(step: AppTurnProgressItem): Mark {
           <circle v-else cx="7" cy="7" r="6.25" fill="none" stroke="currentColor" stroke-width="1.25" stroke-dasharray="2.2 1.9" />
         </svg>
         <span class="thread-steps-state">{{ t(`projects.steps.state.${mark(step)}`) }}</span>
-        <span class="thread-steps-text" :title="step.content">{{ step.content }}</span>
+        <span class="thread-steps-text" :data-hint="step.content">{{ step.content }}</span>
       </li>
     </ol>
   </section>

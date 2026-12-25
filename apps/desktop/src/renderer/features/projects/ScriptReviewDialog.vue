@@ -117,7 +117,7 @@ onMounted(async () => {
       <p v-else-if="changedWhen" class="ps-para">{{ t('projectWorktrees.review.changedAt', changedWhen) }}</p>
       <div class="diff ps-gap" role="table" :aria-label="t('projectWorktrees.review.changes')">
         <div class="diff-head">
-          <span class="path" :title="shown.path">{{ pathText(shown.path) }}</span>
+          <span class="path" :data-hint="shown.path">{{ pathText(shown.path) }}</span>
           <span><b>−</b> {{ t('projectWorktrees.review.removed', { n: removed }) }}</span>
           <span><b>+</b> {{ t('projectWorktrees.review.added', { n: added }) }}</span>
         </div>

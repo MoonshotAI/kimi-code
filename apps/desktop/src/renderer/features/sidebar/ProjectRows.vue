@@ -256,7 +256,7 @@ defineExpose({ startRename });
             @keydown.esc.stop.prevent="finishRename(false)"
             @blur="finishRename(true)"
           >
-          <span v-else class="project-name" :title="newsText(project) || undefined" @dblclick.stop="startRename(project.id)">{{ project.name }}</span>
+          <span v-else class="project-name" :data-hint="[project.name, newsText(project)].filter(Boolean).join('\n')" @dblclick.stop="startRename(project.id)">{{ project.name }}</span>
           <span v-if="newsText(project)" class="project-news" role="img" :aria-label="newsText(project)">
             <span v-if="project.waiting > 1" class="project-news-count">{{ project.waiting }}</span>
             <span class="project-news-dot"><StatusDot status="unread" /></span>
@@ -324,7 +324,16 @@ defineExpose({ startRename });
 .project-section > :deep(.fold > .fold-inner) { display: flex; flex-direction: column; }
 .project-new,
 .project-sort {
+  color: var(--color-text-quaternary);
+}
+.project-new:hover,
+.project-sort:hover {
   color: var(--color-text-muted);
+}
+.project-new svg,
+.project-sort svg {
+  width: 13px;
+  height: 13px;
 }
 .project-list {
   min-height: 0;
