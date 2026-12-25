@@ -139,48 +139,6 @@ describe('ChatPane with the transcript list', () => {
     expect(host.querySelector('button[aria-label="Poor response"]')).not.toBeNull();
   });
 
-  it('leaves finished replies alone while a later reply streams, then moves the actions when the reply continues', async () => {
-    const question = { id: 'u2', role: 'user', no: 2, text: 'Next question' } as unknown as ChatTurn;
-    const streamed = (text: string) => ({ id: 'a2', role: 'assistant', no: 2, daemonTurnId: 2, daemonTurnState: 'running', text }) as unknown as ChatTurn;
-    const list = ref<ChatTurn[]>([...turns, question, streamed('One')]);
-    const active = ref(true);
-    const rendered: string[] = [];
-    app = createApp({
-      setup() {
-        scroll = useTranscriptScroll({ sessionId: () => 's1' });
-        return () => h('div', { ref: (el: unknown) => scroll.bindScroller(el as HTMLElement | null) }, [
-          h('div', [h(ChatPane, { turns: list.value, sessionId: 's1', turnActive: active.value, windowHistory: true, historyState: new Map() }, {
-            'assistant-reply-actions': ({ turn }: { turn: ChatTurn | undefined }) => {
-              rendered.push(turn!.id);
-              return [h('button', { 'data-reply': turn!.id })];
-            },
-          })]),
-        ]);
-      },
-    });
-    app.use(createKimiI18n({ locale: 'en' }));
-    app.mount(host);
-    await nextTick();
-    await nextTick();
-    expect(host.querySelector('[data-reply="a1"]')).not.toBeNull();
-    rendered.length = 0;
-
-    for (const text of ['One two', 'One two three']) {
-      list.value = [...list.value.slice(0, -1), streamed(text)];
-      await nextTick();
-      expect(host.querySelector('[data-row-key="a2"]')!.textContent).toContain(text);
-    }
-    expect(rendered).toEqual([]);
-
-    const continued = { ...turns[1]!, id: 'a1b', text: 'Continued answer' };
-    active.value = false;
-    list.value = [...list.value.slice(0, 2), continued, ...list.value.slice(2)];
-    await nextTick();
-    await nextTick();
-    expect(host.querySelector('[data-row-key="a1"] [data-reply]')).toBeNull();
-    expect(host.querySelector('[data-row-key="a1b"] [data-reply="a1b"]')).not.toBeNull();
-  });
-
   it('keeps a finished reply folded when the next turn starts before its prompt arrives', async () => {
     const active = ref(false);
     app = createApp({

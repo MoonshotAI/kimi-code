@@ -72,7 +72,7 @@ async function measure(page: Page, devtools: CDPSession, file: string, act: () =
     devtools.on('Tracing.dataCollected', collect);
     await devtools.send('Tracing.start', {
       transferMode: 'ReportEvents',
-      traceConfig: { recordMode: 'recordContinuously', includedCategories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'cc', 'viz', 'gpu', 'toplevel', 'blink.user_timing'], excludedCategories: ['*'] },
+      traceConfig: { recordMode: 'recordContinuously', includedCategories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'cc', 'viz', 'gpu', 'toplevel', 'blink.user_timing', ...(process.env['FEEL_TRACE_MORE'] ?? '').split(',').filter(Boolean)], excludedCategories: ['*'] },
     });
   }
   const before = await usage(devtools);

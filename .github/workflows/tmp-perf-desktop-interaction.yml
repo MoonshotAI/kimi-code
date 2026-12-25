@@ -10,6 +10,7 @@ permissions:
 env:
   REFERENCE: 415a0a45debd2bb057676880c24abb1ec56b5ff4
   PROFILE: ${{ contains(github.event.head_commit.message, '[profile]') }}
+  TRACE: ${{ contains(github.event.head_commit.message, '[trace]') }}
   PAY: ${{ contains(github.event.head_commit.message, '[pay]') }}
   COMPARE: ${{ contains(github.event.head_commit.message, '[compare]') }}
 
@@ -85,7 +86,13 @@ jobs:
               fi
             fi
           else
-            FEEL_LABEL=baseline FEEL_TURNS=2,10,30 FEEL_ROUNDS=6 feel
+            if [[ "$TRACE" == true ]]; then
+              export FEEL_TRACE=1 FEEL_TURNS=10 FEEL_ROUNDS=1
+              PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/invalidation" FEEL_TRACE_MORE=disabled-by-default-devtools.timeline.invalidationTracking feel
+              PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/selectors" FEEL_TRACE_MORE=disabled-by-default-blink.debug feel
+            else
+              FEEL_LABEL=baseline FEEL_TURNS=2,10,30 FEEL_ROUNDS=6 feel
+            fi
           fi
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}

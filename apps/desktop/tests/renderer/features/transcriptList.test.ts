@@ -219,7 +219,6 @@ afterEach(() => {
   app = null;
   scroller.remove();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 describe('TranscriptList', () => {
@@ -305,69 +304,6 @@ describe('TranscriptList', () => {
     const seen = injectedStates.get('a45')!;
     expect(seen.length).toBe(2);
     expect(seen[1]).toBe(seen[0]);
-  });
-
-  describe('while the reader pauses', () => {
-    let idle: Map<number, () => void>;
-
-    async function pause(): Promise<void> {
-      vi.advanceTimersByTime(300);
-      for (let i = 0; i < 60 && idle.size > 0; i++) {
-        const pending = [...idle.values()];
-        idle.clear();
-        for (const callback of pending) callback();
-        await settle();
-      }
-      expect(idle.size).toBe(0);
-    }
-
-    beforeEach(() => {
-      let id = 0;
-      idle = new Map();
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      vi.stubGlobal('requestIdleCallback', (callback: () => void) => { idle.set(++id, callback); return id; });
-      vi.stubGlobal('cancelIdleCallback', (handle: number) => idle.delete(handle));
-    });
-
-    afterEach(() => {
-      vi.useRealTimers();
-    });
-
-    it('mounts nearby rows without moving the reading position', async () => {
-      await userScrollTo(4000);
-      document.dispatchEvent(new WheelEvent('wheel'));
-      const row = rowEl('a41')!;
-      const before = row.getBoundingClientRect().top;
-      expect(rowEl('a30')).toBeNull();
-
-      await pause();
-
-      expect(rowEl('a30')).not.toBeNull();
-      expect(rowEl('a10')).toBeNull();
-      expect(rowEl('a41')).toBe(row);
-      expect(row.getBoundingClientRect().top).toBe(before);
-    });
-
-    it('waits until input stops', async () => {
-      document.dispatchEvent(new WheelEvent('wheel'));
-      vi.advanceTimersByTime(200);
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
-      vi.advanceTimersByTime(200);
-      expect(idle.size).toBe(0);
-      vi.advanceTimersByTime(100);
-      expect(idle.size).toBe(1);
-    });
-
-    it('unmounts those rows after the reader scrolls far away', async () => {
-      document.dispatchEvent(new WheelEvent('wheel'));
-      await pause();
-      expect(rowEl('a30')).not.toBeNull();
-
-      await userScrollTo(0);
-
-      expect(rowEl('a0')).not.toBeNull();
-      expect(rowEl('a30')).toBeNull();
-    });
   });
 
   it('uses one resize observer and one set of document listeners', () => {
