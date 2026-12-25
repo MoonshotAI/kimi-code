@@ -6,6 +6,7 @@ import { inferMimeType, listFolder, resolveInEntry } from './projectFolders';
 import { canonicalPath, isSameOrInsidePath } from './projectPaths';
 import type { IProjectStoreService } from './projectStore';
 import type { ProjectFolderEntry } from './projectTypes';
+import { fileLink } from './threadReport';
 
 /** How many files and folders one thread may have pinned at a time. */
 export const PIN_LIMIT = 5;
@@ -183,8 +184,8 @@ export async function listPins(store: IProjectStoreService, projectId: string): 
   return entries.toSorted((a, b) => b.pinnedAt - a.pinnedAt);
 }
 
-/** For the thread's report to the coordinator; empty when the pins cannot be read. */
-export async function pinnedNamesOf(
+/** For the thread's report to the coordinator: links to the pinned files; empty when the pins cannot be read. */
+export async function pinnedLinksOf(
   store: IProjectStoreService,
   projectId: string | undefined,
   threadId: string,
@@ -193,7 +194,7 @@ export async function pinnedNamesOf(
   try {
     return (await listPins(store, projectId))
       .filter((pin) => pin.threadId === threadId)
-      .map((pin) => (pin.note === undefined ? pin.name : `${pin.name} (${pin.note})`));
+      .map((pin) => `${fileLink(pin.name, pin.path)}${pin.note === undefined ? '' : ` (${pin.note})`}`);
   } catch {
     return [];
   }
@@ -220,7 +221,7 @@ async function refusalOf(
   const [projectRoot, outputs] = await Promise.all([canonicalPath(paths.rootDir), canonicalPath(paths.outputsDir)]);
   const inProjectData = isSameOrInsidePath(real, projectRoot) && !isSameOrInsidePath(real, outputs);
   if (root === undefined || inProjectData || isSameOrInsidePath(real, await canonicalPath(paths.approvalsDir))) {
-    return `${path} is not in the project's folders or outputs/. Only files there can be pinned; settings, roles, memory and scripts cannot.`;
+    return `${path} is not in the project's folders or its outputs folder. Only files there can be pinned; settings, roles, memory and scripts cannot.`;
   }
   const revoked = await Promise.all((meta?.revokedPaths ?? []).map((closed) => canonicalPath(closed)));
   if (revoked.some((closed) => isSameOrInsidePath(real, closed))) return `${path} is in a folder that the user closed to the project.`;

@@ -1,3 +1,5 @@
+import { join } from 'pathe';
+
 import type {
   ProjectMessageReport,
   ProjectThreadRecord,
@@ -5,6 +7,11 @@ import type {
   ThreadTurnEnd,
   TurnProgressItem,
 } from './projectTypes';
+
+/** A Markdown link with the file's full path, which the app opens as it is, whoever reads it. */
+export function fileLink(text: string, path: string): string {
+  return `[${text.replace(/[[\]\\]/g, '\\$&')}](${/[\s()<>]/.test(path) ? `<${path}>` : path})`;
+}
 
 /**
  * First line of the auto-report a thread sends the coordinator when its turn ends.
@@ -53,7 +60,7 @@ export function recapForModel(recap: string): string {
   return [
     `${kept} …`,
     '',
-    `[Cut here: the first ${String(kept.length)} of ${String(recap.length)} characters of the thread's last answer. The user can read all of it in the thread and in this report. For the rest, ask the thread with SendMessage, or ask it to save the result as a file in outputs/ and read that file.]`,
+    `[Cut here: the first ${String(kept.length)} of ${String(recap.length)} characters of the thread's last answer. The user can read all of it in the thread and in this report. For the rest, ask the thread with SendMessage, or ask it to save the result as a file in the outputs folder and read that file.]`,
   ].join('\n');
 }
 
@@ -62,6 +69,7 @@ export function formatThreadTurnReport(
   turn: ThreadTurnEnd,
   recap: string | undefined,
   pinned: readonly string[] = [],
+  mainFolder?: string,
 ): { readonly summary: string; readonly content: string; readonly fullContent?: string } {
   const step =
     turn.stepIndex === undefined || turn.stepCount === undefined
@@ -82,7 +90,8 @@ export function formatThreadTurnReport(
   }
   const changed = thread.mainFolderChanges?.files ?? [];
   if (changed.length > 0) {
-    lines.push('', `It changed files in the main folder, which it should have left alone: ${changed.join(', ')}`);
+    const files = mainFolder === undefined ? changed : changed.map((file) => join(mainFolder, file));
+    lines.push('', `It changed files in the main folder, which it should have left alone: ${files.join(', ')}`);
   }
   if (pinned.length > 0) lines.push('', `Pinned files: ${pinned.join(', ')}`);
   const withRecap = (text: string): string =>

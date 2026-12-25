@@ -42,7 +42,7 @@ export const PIN_FILES_DESCRIPTION = [
   'Pin only what the user would want to open: usually one file, often none.',
   'Do not pin source files you changed along the way, logs, drafts, temporary files, or one file per step.',
   'Many files that belong together: pin their folder. Unpin what a newer file replaces.',
-  'Large or temporary sets of files do not belong in outputs/.',
+  'Large or temporary sets of files do not belong in the outputs folder.',
   `A thread has at most ${PIN_LIMIT} pins; a call that would exceed that pins nothing. No file is changed.`,
 ].join(' ');
 

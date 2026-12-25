@@ -114,7 +114,7 @@ import {
   type MovedThinking,
 } from './sessionThreads';
 import { changesNothing, mayBeChangingFiles, percentFull, shorten, sortByAttention } from './threadOverview';
-import { dropThreadPins, pinnedNamesOf } from './pinnedFiles';
+import { dropThreadPins, pinnedLinksOf } from './pinnedFiles';
 import { formatThreadTurnReport, threadReportOf, turnStepOf } from './threadReport';
 import { offerThreadProjectTools } from './threadProjectTools';
 import {
@@ -2303,11 +2303,11 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private async sendOwedReports(threadId: string): Promise<void> {
     const messaging = this.messagingRef.current;
     for (const owed of this.owedReports.filter((report) => report.threadId === threadId)) {
-      const pinned = await pinnedNamesOf(this.projectStore, this.sessionProject.projectId, threadId);
+      const pinned = await pinnedLinksOf(this.projectStore, this.sessionProject.projectId, threadId);
       const thread = this.threadsById.get(threadId);
       if (thread === undefined || messaging === undefined || this.closing || this.disposed || this.stoppingAll) return;
       const ended = { ...thread, status: owed.status };
-      const { summary, content, fullContent } = formatThreadTurnReport(ended, owed.turn, owed.recap, pinned);
+      const { summary, content, fullContent } = formatThreadTurnReport(ended, owed.turn, owed.recap, pinned, this.project?.workspacePath);
       await messaging
         .sendMessage({
           id: owed.messageId,

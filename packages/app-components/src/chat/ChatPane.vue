@@ -17,7 +17,8 @@ import { CronToolContextKey, cronToolContexts } from './tool-calls/cronToolConte
 import BlockList from './BlockList.vue';
 import TranscriptList from './TranscriptList.vue';
 import { settledSteerTurnIdsFor, syncSettledSteerTurnIds } from './steerContinuationState';
-import { PinScrollKey, RevealScrollKey, TranscriptScrollKey } from '@moonshot-ai/app-core/contracts';
+import { FilePathLabelKey, PinScrollKey, RevealScrollKey, TranscriptScrollKey } from '@moonshot-ai/app-core/contracts';
+import { foldersOfReader, shortFilePath } from '../lib/displayPath';
 import ActivityRun from './ActivityRun.vue';
 import CreateProgressBlock from '../worktree/CreateProgressBlock.vue';
 import TurnFold from './TurnFold.vue';
@@ -1228,6 +1229,10 @@ const projectChat = createProjectChatContext({
 });
 const isProjectChat = computed(() => projectChat.scope.value !== undefined);
 provide(ProjectChatContextKey, projectChat);
+provide(FilePathLabelKey, computed(() => {
+  const folders = foldersOfReader(props.cwd, projectChat.folders.value);
+  return (path: string) => shortFilePath(path, folders);
+}));
 const projectTranscript = useProjectTranscript({
   turns: () => props.turns,
   threadId: () => props.threadId,

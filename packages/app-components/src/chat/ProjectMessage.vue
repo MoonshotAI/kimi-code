@@ -7,6 +7,8 @@ import { Icon } from '@moonshot-ai/app-ui';
 import { mentionIconSvg } from '@moonshot-ai/app-composer/features/mention';
 import PeerIcon from './PeerIcon.vue';
 import { previewText, type ProjectMessageView, type ProjectReportItem } from './projectMessageView';
+import { useProjectChatContext, useWriterFileLinks } from './projectChatContext';
+import { createCwdAssumedResolver } from './turnFilePathIndex';
 
 const props = defineProps<{
   message: ProjectMessageView;
@@ -47,6 +49,12 @@ const peerName = computed(() => {
   }
 });
 const peerId = computed(() => (peer.value.kind === 'coordinator' ? COORDINATOR : peer.value.kind === 'thread' ? peer.value.threadId : undefined));
+const context = useProjectChatContext();
+const bodyLinks = useWriterFileLinks(() => (props.message.direction === 'to' ? context.selfId.value : peerId.value));
+const reportResolvers = computed(() => new Map((props.reports ?? []).map((item) => {
+  const folder = context.folderOf(item.threadId);
+  return [item.id, folder === undefined ? undefined : createCwdAssumedResolver(folder)] as const;
+})));
 const canOpenPeer = computed(() => props.linked !== false && peerId.value !== undefined);
 const isGroup = computed(() => props.reports !== undefined);
 const recipientIds = computed(() => (peer.value.kind === 'threads' && !isGroup.value ? peer.value.threadIds : []));
@@ -164,11 +172,11 @@ function openPeer(): void {
             @click.stop="emit('toggleReport', item.id)"
           ><Icon name="chevron-right" /></button>
         </div>
-        <div v-if="openReportIds?.includes(item.id)" class="pm-sub-body"><Markdown :text="item.body" /></div>
+        <div v-if="openReportIds?.includes(item.id)" class="pm-sub-body"><Markdown :text="item.body" :open-file="reportResolvers.get(item.id) && bodyLinks.panelOpenFile" :resolve-file-path="reportResolvers.get(item.id)" /></div>
       </div>
     </div>
     <template v-else-if="!headOnly">
-      <div ref="bodyRef" class="pm-body" :class="{ 'is-cut': !open }"><Markdown :text="message.body" /></div>
+      <div ref="bodyRef" class="pm-body" :class="{ 'is-cut': !open }"><Markdown :text="message.body" :open-file="bodyLinks.openFile.value" :resolve-file-path="bodyLinks.resolveFilePath.value" /></div>
       <button v-if="isLong || overflows" type="button" class="pm-more" :aria-expanded="open" @click="emit('toggle')">
         {{ t(open ? 'projects.message.showLess' : 'projects.message.showMore') }}
       </button>

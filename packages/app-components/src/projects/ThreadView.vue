@@ -412,7 +412,7 @@ defineExpose({ focusComposer });
       <ThreadNotice v-else-if="setupFailed" :title="t('projects.thread.setupFailed')" :text="t('projects.thread.setupFailedBody')" />
       <ThreadNotice v-if="thread.mainFolderChanges" :title="t('projects.thread.mainFolderChanges')" :text="thread.mainFolderChanges.files.join(', ')" />
       <ProjectQuestionHint v-if="question && !questionShown" :count="Math.max(1, questionsOpen)" @show="questionCard?.reveal()" />
-      <component :is="approvalCard" v-if="approval && approvalCard" :key="approval.id" :block="approval.block" :request-id="approval.id" :busy="approvalBusy" class="dock-approval" @decide="onDecide" />
+      <component :is="approvalCard" v-if="approval && approvalCard" :key="approval.id" :block="approval.block" :request-id="approval.id" :busy="approvalBusy" :cwd="thread.workspace?.path" class="dock-approval" @decide="onDecide" />
       <Composer
         ref="composerRef"
         variant="thread"

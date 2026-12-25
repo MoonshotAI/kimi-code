@@ -74,10 +74,10 @@ describe('createChatFilePathResolver', () => {
     expect(resolve('src/foo.ts')).toEqual({ path: '/Users/me/repo-a/src/foo.ts', assumed: true });
   });
 
-  it('returns null for paths escaping via ..', () => {
+  it('takes .. steps from the cwd and gives the full path', () => {
     const turn = turnFromBlocks(['{"path":"/tmp/b/package.json"}']);
     const resolve = createChatFilePathResolver(turn, '/Users/me/repo-a');
-    expect(resolve('../b/package.json')).toBeNull();
+    expect(resolve('../b/package.json')).toEqual({ path: '/Users/me/b/package.json', assumed: true });
   });
 
   it('collects paths from turn.tools when blocks are absent', () => {
@@ -135,13 +135,13 @@ describe('createChatFilePathResolver', () => {
   it('folds case for a single variant on a Windows cwd', () => {
     const turn = turnFromBlocks(['{"path":"C:\\\\proj\\\\Foo.ts"}']);
     const resolve = createChatFilePathResolver(turn, 'C:\\proj');
-    expect(resolve('foo.ts')).toEqual({ path: 'Foo.ts', assumed: false });
+    expect(resolve('foo.ts')).toEqual({ path: 'C:\\proj\\Foo.ts', assumed: false });
   });
 
   it('keeps case folding on a Windows drive-root cwd', () => {
     const turn = turnFromBlocks(['{"path":"C:\\\\proj\\\\Foo.ts"}']);
     const resolve = createChatFilePathResolver(turn, 'C:\\');
-    expect(resolve('foo.ts')).toEqual({ path: 'proj/Foo.ts', assumed: false });
+    expect(resolve('foo.ts')).toEqual({ path: 'C:\\proj\\Foo.ts', assumed: false });
   });
 
   it('dedupes candidates differing only by case on a Windows cwd', () => {
@@ -152,10 +152,23 @@ describe('createChatFilePathResolver', () => {
     expect(result?.path.replace(/\\/g, '/').toLowerCase()).toBe('c:/proj/foo.ts');
   });
 
-  it('returns a workspace-relative path for hits inside the cwd', () => {
+  it('returns the full path for hits inside the cwd', () => {
     const turn = turnFromBlocks(['{"path":"/repo/src/a.ts"}']);
     const resolve = createChatFilePathResolver(turn, '/repo');
-    expect(resolve('src/a.ts')).toEqual({ path: 'src/a.ts', assumed: false });
+    expect(resolve('src/a.ts')).toEqual({ path: '/repo/src/a.ts', assumed: false });
+  });
+
+  it('opens the same text in the worktree of a thread and in the main folder of the project chat', () => {
+    const inThread = createChatFilePathResolver(turnFromBlocks([]), '/wt/thread-1');
+    const inChat = createChatFilePathResolver(turnFromBlocks([]), '/repo');
+    expect(inThread('src/a.ts')).toEqual({ path: '/wt/thread-1/src/a.ts', assumed: true });
+    expect(inChat('src/a.ts')).toEqual({ path: '/repo/src/a.ts', assumed: true });
+  });
+
+  it('gives the worktree file a thread read, not the copy in the main folder', () => {
+    const turn = turnFromBlocks(['{"path":"/wt/thread-1/src/a.ts"}']);
+    const resolve = createChatFilePathResolver(turn, '/wt/thread-1');
+    expect(resolve('src/a.ts')).toEqual({ path: '/wt/thread-1/src/a.ts', assumed: false });
   });
 
   it('dedupes candidates that name the same file with different separators', () => {
@@ -169,7 +182,7 @@ describe('createChatFilePathResolver', () => {
   it('treats multiple case variants as ambiguous without an exact match', () => {
     const turn = turnFromBlocks(['{"path":"C:\\\\a\\\\Foo.ts"}', '{"path":"C:\\\\b\\\\foo.ts"}']);
     const resolve = createChatFilePathResolver(turn, 'C:\\ws');
-    expect(resolve('FOO.ts')).toEqual({ path: 'C:\\ws/FOO.ts', assumed: true });
+    expect(resolve('FOO.ts')).toEqual({ path: 'C:/ws/FOO.ts', assumed: true });
   });
 
   it('keeps a POSIX root cwd usable', () => {
@@ -194,10 +207,12 @@ describe('createCwdAssumedResolver', () => {
     expect(createCwdAssumedResolver('/')('etc/hosts')).toEqual({ path: '/etc/hosts', assumed: true });
   });
 
-  it('returns null for empty cwd, .. paths, and empty input', () => {
+  it('returns null for empty cwd and empty input', () => {
     expect(createCwdAssumedResolver('')('x.ts')).toBeNull();
-    const resolve = createCwdAssumedResolver('/ws/a');
-    expect(resolve('../x.ts')).toBeNull();
-    expect(resolve('')).toBeNull();
+    expect(createCwdAssumedResolver('/ws/a')('')).toBeNull();
+  });
+
+  it('takes .. steps from the cwd and gives the full path', () => {
+    expect(createCwdAssumedResolver('/ws/a')('../x.ts')).toEqual({ path: '/ws/x.ts', assumed: true });
   });
 });
