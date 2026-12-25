@@ -146,6 +146,7 @@ describe('/api/v1/meta experimental_flags', () => {
     expect(initialIds).toContain('notify_user');
     expect(initialIds).toContain('session_mentions');
     expect(initialIds).toContain('sidebar_multi_tab');
+    expect(initialIds).toContain('session_cron_panel');
     expect(initialIds).toContain('tower');
     expect(initialIds).not.toContain('wait_for');
     expect(initialBody.data.experimental_flags?.['notify_user']).toBe(false);

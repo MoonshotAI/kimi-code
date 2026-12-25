@@ -14,6 +14,8 @@ import type {
   catalogProviderItemSchema,
   configResponseSchema,
   contextEventMessageSchema,
+  cronEventMessageSchema,
+  cronJobSchema,
   createProviderModelSchema,
   createProviderRequestSchema,
   deleteSessionResponseSchema,
@@ -312,6 +314,10 @@ export type WireGoalState = z.infer<typeof goalStateSchema>;
 export type WireGoalFrame = z.infer<typeof goalEventMessageSchema>;
 
 export type WireTodoFrame = z.infer<typeof todoEventMessageSchema>;
+
+export type WireCronJob = z.infer<typeof cronJobSchema>;
+
+export type WireCronFrame = z.infer<typeof cronEventMessageSchema>;
 
 export type WireQueuedInput = Omit<z.infer<typeof queuedInputSchema>, 'content'> & {
   content?: WireMessageContent[];

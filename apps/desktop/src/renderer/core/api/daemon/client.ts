@@ -18,6 +18,7 @@ import type {
   AppCatalogProvider,
   AppConfig,
   AppConfigPatch,
+  AppCronJob,
   AppResourceConfigItem,
   AppUiPreferences,
   EditableTextFile,
@@ -206,6 +207,7 @@ import {
   toAppCapabilityStatus,
   toAppCatalogProvider,
   toAppConfig,
+  toAppCronJob,
   toAppEvent,
   toAppInteractionEvent,
   toAppSessionInteractions,
@@ -274,6 +276,7 @@ import type {
   WireConfig,
   WireCreateProviderModel,
   WireCreateProviderRequest,
+  WireCronJob,
   WireEvent,
   WireHost,
   WireHostDefinition,
@@ -774,6 +777,21 @@ export class DaemonKimiWebApi implements KimiWebApi {
       { turn_number: turnNumber, path, phase },
     );
     return data.content ?? null;
+  }
+
+  async listCronJobs(sessionId: string, options?: ReadRequestOptions): Promise<AppCronJob[]> {
+    const data = await this.http.get<{ jobs?: WireCronJob[] }>(
+      `/sessions/${encodeURIComponent(sessionId)}/cron`,
+      undefined,
+      { ...options, background: options?.background ?? true },
+    );
+    return (data.jobs ?? []).map(toAppCronJob);
+  }
+
+  async deleteCronJob(sessionId: string, jobId: string): Promise<void> {
+    await this.http.delete<null>(
+      `/sessions/${encodeURIComponent(sessionId)}/cron/${encodeURIComponent(jobId)}`,
+    );
   }
 
   async getSessionWarnings(sessionId: string, options?: ReadRequestOptions): Promise<WireSessionWarning[]> {
@@ -3059,6 +3077,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
             return;
           case 'todo':
             handlers.onAgentTodos?.(sessionId, agentId, frame.items);
+            return;
+          case 'cron':
+            handlers.onAgentCron?.(sessionId, agentId, frame.jobs.map(toAppCronJob));
             return;
           case 'queue':
             handlers.onAgentQueue?.(sessionId, agentId, frame.inputs.map(toAppQueuedInput), frame.canceled_prompt_ids);

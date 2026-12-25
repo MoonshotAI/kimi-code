@@ -275,6 +275,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
   private drainDepth = 0;
   private readonly afterRestoreTasks = new Map<string, () => void | Promise<void>>();
   private afterRestoreStarted = false;
+  private readonly restoreWaiters = new Set<() => void>();
 
   constructor(
     @IWireService private readonly wire: IWireService,
@@ -857,6 +858,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
 
   override dispose(): void {
     this.disposed = true;
+    this.settleRestoreWaiters();
     this.space()?._detachHost(this.spaceHost);
     super.dispose();
   }
@@ -884,6 +886,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
       this.resetReplayState(!rerun);
       this.replayRecords();
       this.restorePhase = 'ready';
+      this.settleRestoreWaiters();
       if (!this.afterRestoreStarted) {
         await this.runAfterRestoreBarrier();
       }
@@ -894,6 +897,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
       }
     } catch (error) {
       this.restorePhase = 'failed';
+      this.settleRestoreWaiters();
       if (rerun) {
         for (const entry of this.queue.splice(0)) entry.reject(error);
       }
@@ -909,6 +913,18 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
         this.notifyDidDispatch();
       }
     }
+  }
+
+  whenRestoreSettled(): Promise<void> {
+    if (this.disposed || this.restorePhase !== 'restoring') return Promise.resolve();
+    return new Promise((resolve) => {
+      this.restoreWaiters.add(resolve);
+    });
+  }
+
+  private settleRestoreWaiters(): void {
+    for (const resolve of this.restoreWaiters) resolve();
+    this.restoreWaiters.clear();
   }
 
   private notifyWillReplay(): void {

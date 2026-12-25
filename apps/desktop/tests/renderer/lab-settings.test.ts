@@ -37,7 +37,7 @@ async function flush(): Promise<void> {
 }
 
 describe('SettingsDialog Lab two-tier layout', () => {
-  it('renders Beta (context_inspector, prompt_prediction) and Experimental (notify_user, session_mentions, sidebar_multi_tab, tower, auto_review)', async () => {
+  it('renders Beta (context_inspector, prompt_prediction) and Experimental (notify_user, session_mentions, sidebar_multi_tab, session_cron_panel, tower, auto_review)', async () => {
     vi.stubGlobal('kimiDesktop', undefined);
     const setConfig = vi.fn().mockResolvedValue({ providers: {} });
     const getMeta = vi.fn().mockResolvedValue(null);
@@ -45,7 +45,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     const { IconResolverKey } = await import('../../src/renderer/ui');
     const { KimiI18nKey } = await import('../../src/renderer/i18n');
     const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
-    const { useContextInspector, useSidebarTabs } = await import('../../src/renderer/core/composables');
+    const { useContextInspector, useSessionCronPanel, useSidebarTabs } = await import('../../src/renderer/core/composables');
     const { clientPinia, configStore } = await import('../../src/renderer/client/stores');
     const { default: i18n } = await import('../../src/renderer/locale');
     const { default: SettingsDialog } = await import(
@@ -54,6 +54,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
 
     i18n.global.locale.value = 'zh';
     useSidebarTabs().setSidebarTabs(false);
+    useSessionCronPanel().setSessionCronPanel(false);
     useContextInspector().setContextInspectorEnabled(false);
 
     initClientApi(createFakeKimiWebApi({ setConfig, getMeta } as never));
@@ -127,6 +128,17 @@ describe('SettingsDialog Lab two-tier layout', () => {
         source: 'default',
       },
       {
+        id: 'session_cron_panel',
+        title: 'Session cron panel',
+        description: 'Scheduled tasks panel',
+        env: 'KIMI_CODE_EXPERIMENTAL_SESSION_CRON_PANEL',
+        stage: 'experimental',
+        effectTiming: 'immediate',
+        enabled: false,
+        active: false,
+        source: 'default',
+      },
+      {
         id: 'tower',
         title: 'Tower mode',
         description: 'Multi-agent mode',
@@ -156,6 +168,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
       notify_user: false,
       session_mentions: false,
       sidebar_multi_tab: false,
+      session_cron_panel: false,
       tower: false,
       auto_review: false,
     };
@@ -218,7 +231,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
       labSections[0]!.querySelector('.settings-group button[role="switch"][aria-label="开启全部 Beta 功能"]'),
     ).toBeNull();
     expect(labSections[0]!.querySelectorAll('.settings-group .row')).toHaveLength(2);
-    expect(labSections[1]!.querySelectorAll('.settings-group .row')).toHaveLength(6);
+    expect(labSections[1]!.querySelectorAll('.settings-group .row')).toHaveLength(7);
 
     const betaMasterSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="开启全部 Beta 功能"]',
@@ -238,6 +251,9 @@ describe('SettingsDialog Lab two-tier layout', () => {
     const sidebarTabsSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="多标签页的会话列表"]',
     )!;
+    const cronPanelSwitch = document.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="会话定时任务"]',
+    )!;
     const towerSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="Tower 多 Agent 协作模式"]',
     )!;
@@ -250,6 +266,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(notifySwitch.getAttribute('aria-checked')).toBe('false');
     expect(sessionMentionsSwitch.getAttribute('aria-checked')).toBe('false');
     expect(sidebarTabsSwitch.getAttribute('aria-checked')).toBe('false');
+    expect(cronPanelSwitch.getAttribute('aria-checked')).toBe('false');
     expect(towerSwitch.getAttribute('aria-checked')).toBe('true');
     expect(autoReviewSwitch.getAttribute('aria-checked')).toBe('false');
 
@@ -333,6 +350,15 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(useSidebarTabs().sidebarTabs.value).toBe(true);
     expect(localStorage.getItem(STORAGE_KEYS.sidebarMultiTab)).toBeNull();
 
+    cronPanelSwitch.click();
+    await flush();
+    expect(setConfig).toHaveBeenCalledWith({
+      experimental: { desktop: { session_cron_panel: true } },
+    });
+    expect(cronPanelSwitch.getAttribute('aria-checked')).toBe('true');
+    expect(useSessionCronPanel().sessionCronPanel.value).toBe(true);
+    expect(localStorage.getItem(STORAGE_KEYS.sessionCronPanel)).toBeNull();
+
     autoReviewSwitch.click();
     await flush();
     expect(setConfig).toHaveBeenCalledWith({
@@ -374,6 +400,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(notifySwitch.disabled).toBe(true);
     expect(sessionMentionsSwitch.disabled).toBe(true);
     expect(sidebarTabsSwitch.disabled).toBe(true);
+    expect(cronPanelSwitch.disabled).toBe(true);
     expect(towerSwitch.disabled).toBe(true);
     expect(autoReviewSwitch.disabled).toBe(true);
   }, 60_000);

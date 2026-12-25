@@ -3,6 +3,7 @@ import { useTaskOutputStream } from '../client/useTaskOutputStream';
 import { traceKeyEvent } from '../lib/trace';
 import { agentStatesStore } from '../stores/agentStates';
 import { connectionStore, getEventConn, setEventConn } from '../stores/connection';
+import { cronStore } from '../stores/cron';
 import { goalStore } from '../stores/goal';
 import { promptStore } from '../stores/prompt';
 import { tasksStore } from '../stores/tasks';
@@ -88,6 +89,9 @@ function createKimiConnection() {
         },
         onAgentTodos: (sessionId, agentId, todos) => {
           agentStatesStore().setTodos(sessionId, agentId, todos);
+        },
+        onAgentCron: (sessionId, agentId, jobs) => {
+          if (agentId === MAIN_AGENT_ID) cronStore().applyCronFrame(sessionId, jobs);
         },
         onAgentQueue: (sessionId, agentId, inputs, canceledPromptIds) => {
           if (agentId !== MAIN_AGENT_ID) return;

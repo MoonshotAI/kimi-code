@@ -18,6 +18,7 @@ export * from './rest-auth';
 export * from './rest-capability';
 export * from './rest-config';
 export * from './rest-context';
+export * from './rest-cron';
 export * from './rest-feedback';
 export * from './rest-file';
 export * from './rest-file-history';

@@ -19,6 +19,7 @@ import { interactionEventMessageSchema } from './interaction';
 import {
   agentEventMessageSchema,
   contextEventMessageSchema,
+  cronEventMessageSchema,
   goalEventMessageSchema,
   queueEventMessageSchema,
   todoEventMessageSchema,
@@ -298,6 +299,15 @@ export const todoEventOperation = {
     'Todo list of one subscribed agent, sent when a connection starts receiving that agent and on every change, including undo; it replaces the client list.',
 } as const satisfies WsOperationDefinition;
 
+export const cronEventOperation = {
+  type: 'cron',
+  direction: 'server_to_client',
+  kind: 'event',
+  messageSchema: cronEventMessageSchema,
+  description:
+    'Scheduled cron jobs of the main agent, sent when a connection starts receiving it and on every add, delete, or cursor advance; it replaces the client list.',
+} as const satisfies WsOperationDefinition;
+
 export const queueEventOperation = {
   type: 'queue',
   direction: 'server_to_client',
@@ -419,6 +429,7 @@ export const wsOperations = [
   contextEventOperation,
   goalEventOperation,
   todoEventOperation,
+  cronEventOperation,
   queueEventOperation,
   pluginToolCallEventOperation,
   pluginHookInvokeEventOperation,

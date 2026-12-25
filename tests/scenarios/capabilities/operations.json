@@ -153,6 +153,8 @@
     "GET /api/v1/sessions/{session_id}/context/items": { "kind": "product", "domain": "sessions", "status": "route" },
     "GET /api/v1/sessions/{session_id}/context/items/{item_id}": { "kind": "product", "domain": "sessions", "status": "route" },
     "GET /api/v1/sessions/{session_id}/context/summary": { "kind": "product", "domain": "sessions", "status": "route" },
+    "GET /api/v1/sessions/{session_id}/cron": { "kind": "product", "domain": "sessions", "status": "route" },
+    "DELETE /api/v1/sessions/{session_id}/cron/{job_id}": { "kind": "product", "domain": "sessions", "status": "route" },
     "POST /api/v1/sessions/{session_id}/export": { "kind": "product", "domain": "sessions", "status": "route" },
     "GET /api/v1/sessions/{session_id}/file-history/changes": { "kind": "product", "domain": "sessions", "status": "route" },
     "GET /api/v1/sessions/{session_id}/file-history/content": { "kind": "product", "domain": "sessions", "status": "route" },

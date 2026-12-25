@@ -57,6 +57,7 @@ export * from './useDebugContextOverlay';
 export * from './useGoalActions';
 export * from './useHostTextFiles';
 export * from './useNewSessionEnvironment';
+export * from './useSessionCronActions';
 export * from './useSessionInfo';
 export * from './useSessionMutations';
 export * from './useMainAgentState';

@@ -1,4 +1,5 @@
 import {
+  IAgentCronService,
   IAgentFullCompactionService,
   IAgentGoalService,
   IAgentPermissionModeService,
@@ -18,6 +19,7 @@ import {
   type ServiceIdentifier,
 } from '@moonshot-ai/agent-core-v2';
 
+import type { CronJobState } from '../../../protocol/rest-cron';
 import type {
   AgentState,
   ContextState,
@@ -109,6 +111,26 @@ export function readGoalState(handle: IAgentScopeHandle): GoalState | undefined 
 export function readTodoItems(handle: IAgentScopeHandle): TodoItemState[] {
   const todos = optionalService(handle, IAgentTodoService)?.get() ?? [];
   return todos.map((todo) => ({ title: todo.title, status: todo.status }));
+}
+
+export function readCronJobs(handle: IAgentScopeHandle, now?: number): CronJobState[] {
+  const cron = optionalService(handle, IAgentCronService);
+  if (cron === undefined) return [];
+  const sampledAt = now ?? (typeof cron.now === 'function' ? cron.now() : Date.now());
+  return cron.list().map((task) => {
+    const lastFiredAt = task.lastFiredAt;
+    const nextFireAt = cron.getNextFireForTask(task.id);
+    return {
+      id: task.id,
+      cron: task.cron,
+      prompt: task.prompt,
+      recurring: task.recurring !== false,
+      created_at: new Date(task.createdAt).toISOString(),
+      last_fired_at: lastFiredAt === undefined ? null : new Date(lastFiredAt).toISOString(),
+      next_fire_at: nextFireAt === null ? null : new Date(nextFireAt).toISOString(),
+      stale: cron.isStale(task, sampledAt),
+    };
+  });
 }
 
 export function readQueueItems(handle: IAgentScopeHandle): QueuedInput[] {

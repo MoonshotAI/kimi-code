@@ -32,6 +32,7 @@ import type { PluginMcpDirectCaller } from '../services/plugins/pluginMcpCaller'
 import { registerPromptsRoutes } from './prompts';
 import { registerRemoteControlRoutes, type RemoteControlRouteOptions } from './remoteControl';
 import { registerResourceConfigsRoutes } from './resourceConfigs';
+import { registerSessionCronRoutes } from './sessionCron';
 import { registerSessionMediaRoutes } from './sessionMedia';
 import { registerSessionRatingRoutes } from './sessionRating';
 import { registerSessionExportRoute } from './sessionExport';
@@ -273,6 +274,10 @@ export async function registerApiV1Routes(
       registerMcpEntriesRoutes(apiV1 as unknown as Parameters<typeof registerMcpEntriesRoutes>[0], core);
       registerFileHistoryRoutes(
         apiV1 as unknown as Parameters<typeof registerFileHistoryRoutes>[0],
+        core,
+      );
+      registerSessionCronRoutes(
+        apiV1 as unknown as Parameters<typeof registerSessionCronRoutes>[0],
         core,
       );
       registerConversationRoutes(

@@ -99,6 +99,8 @@ export default {
     promptPredictionHint: 'After a turn completes, predict what you might type next and show it as the composer placeholder. Press Tab or Right Arrow to insert it.',
     tower: 'Tower multi-agent mode',
     towerHint: 'Coordinate multiple agents on a shared objective with /tower. Takes effect after restarting Kimi Code.',
+    sessionCronPanel: 'Session scheduled tasks',
+    sessionCronPanelHint: 'View and delete scheduled tasks for the current session in the session sidebar',
     uiPlugins: 'UI Extensions',
     uiPluginsHint: 'Enable sandboxed UI extensions, sidebar pages, split panels, chat renderers, and dynamic runtime tools.',
     autoReview: 'Tool approval review',
