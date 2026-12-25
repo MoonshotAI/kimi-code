@@ -700,24 +700,7 @@ void loadHosts();
               size="xs"
               @click.stop="copyRow(row.id)"
             >{{ t('settings.hosts.retry') }}</Button>
-            <Switch
-              :model-value="enabled(row)"
-              :label="t('settings.hosts.enabledLabel', { name: hostDisplayName(row) })"
-              :disabled="pendingIds[row.id] === true || busy"
-              @update:model-value="setEnabled(row, $event)"
-            />
             <span class="re-row-actions">
-              <IconButton
-                v-if="createProject"
-                class="re-row-create-project"
-                size="sm"
-                :disabled="connectionState(row) !== 'ready'"
-                :label="t(connectionState(row) === 'ready' ? 'sidebar.newWorkspace' : 'sidebar.newWorkspaceNeedsConnection')"
-                :tooltip="t(connectionState(row) === 'ready' ? 'sidebar.newWorkspace' : 'sidebar.newWorkspaceNeedsConnection')"
-                @click="createProject(row.id)"
-              >
-                <Icon name="folder-plus" />
-              </IconButton>
               <IconButton
                 class="re-row-more"
                 :class="{ open: rowMenuOpen && rowMenuId === row.id }"
@@ -730,7 +713,24 @@ void loadHosts();
               >
                 <Icon name="dots-horizontal" />
               </IconButton>
+              <IconButton
+                v-if="createProject"
+                class="re-row-create-project"
+                size="sm"
+                :disabled="connectionState(row) !== 'ready'"
+                :label="t(connectionState(row) === 'ready' ? 'sidebar.newWorkspace' : 'sidebar.newWorkspaceNeedsConnection')"
+                :tooltip="t(connectionState(row) === 'ready' ? 'sidebar.newWorkspace' : 'sidebar.newWorkspaceNeedsConnection')"
+                @click="createProject(row.id)"
+              >
+                <Icon name="folder-plus" />
+              </IconButton>
             </span>
+            <Switch
+              :model-value="enabled(row)"
+              :label="t('settings.hosts.enabledLabel', { name: hostDisplayName(row) })"
+              :disabled="pendingIds[row.id] === true || busy"
+              @update:model-value="setEnabled(row, $event)"
+            />
           </div>
           <div v-if="failureOpen(row)" class="re-row-failure">
             <HostTestResult
@@ -805,9 +805,19 @@ void loadHosts();
 .re-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: var(--space-8); margin-bottom: var(--space-6); }
 .re-title { flex: 1; }
 .re-subpage { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
-.re-item > .re-row { display: flex; align-items: center; gap: var(--space-3); min-width: 0; min-height: 62px; padding: var(--space-3) 0; transition: background var(--duration-fast) var(--ease-out); }
+.re-item > .re-row { position: relative; display: flex; align-items: center; gap: var(--space-3); min-width: 0; min-height: 62px; padding: var(--space-3) 0; transition: background var(--duration-fast) var(--ease-out); }
+.re-item > .re-row > * { position: relative; }
 .re-item.is-expanded > .re-row { min-height: 58px; }
-.re-item:not(.is-expanded) > .re-row:has(.re-row-lead.expandable):hover { background: var(--color-hover); }
+.re-item:not(.is-expanded) > .re-row:has(.re-row-lead.expandable)::before {
+  content: '';
+  position: absolute;
+  inset: 0 calc(-1 * var(--space-2));
+  border-radius: var(--radius-md);
+  background: transparent;
+  pointer-events: none;
+  transition: background var(--duration-fast) var(--ease-out);
+}
+.re-item:not(.is-expanded) > .re-row:has(.re-row-lead.expandable):hover::before { background: var(--color-hover); }
 .re-row.flash { animation: ui-row-flash var(--duration-flash) var(--ease-out); }
 .re-row-lead { display: flex; flex: 1; align-items: center; gap: var(--space-2); min-width: 0; align-self: stretch; }
 .re-row-lead.expandable { cursor: pointer; }
