@@ -80,7 +80,7 @@ function onEscape(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <DetailsSection ref="root" :title="t('projectDetails.instructions.title')" :folded="folded" @toggle="emit('toggle')">
+  <DetailsSection ref="root" :title="t('projectDetails.instructions.title')" :about="t('projectDetails.about.instructions')" :folded="folded" @toggle="emit('toggle')">
     <template v-if="instructions && !editing" #action>
       <IconButton
         class="dt-icon"
