@@ -2,6 +2,8 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import { parseSync } from 'oxc-parser';
+
 import { run } from './exec.mjs';
 import { nativeIntermediatesDir, nativeJsBundlePath } from './paths.mjs';
 import { SEA_EXEC_ARGV } from './sea-options.mjs';
@@ -9,7 +11,19 @@ import { SEA_EXEC_ARGV } from './sea-options.mjs';
 const MODEL = 'startup-cache-model';
 
 export function wrapStartupSource(bundle) {
-  return `(function (exports, require, module, __filename, __dirname) {${bundle.replace(/^#![^\n]*/, '')}\n})`;
+  const source = bundle.replace(/^#![^\n]*/, '');
+  const { errors, module } = parseSync('main.cjs', source);
+  if (errors.length > 0) throw new Error(`The native bundle does not parse: ${errors[0].message}`);
+  let end = 0;
+  let body = '';
+  for (const { start } of module.dynamicImports.toSorted((a, b) => a.start - b.start)) {
+    if (!source.startsWith('import(', start)) {
+      throw new Error(`Expected a dynamic import at ${start}, found: ${source.slice(start, start + 40)}`);
+    }
+    body += `${source.slice(end, start)}__importModule`;
+    end = start + 'import'.length;
+  }
+  return `(function (exports, require, module, __filename, __dirname, __importModule) {${body}${source.slice(end)}\n})`;
 }
 
 export async function buildStartupAssets() {
