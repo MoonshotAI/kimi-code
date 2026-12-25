@@ -31,14 +31,17 @@ async function interact<T>(page: Page, run: (page: Page) => Promise<T>) {
   return result;
 }
 
+let launches = 0;
+
 async function desktop<T>({ server, home, entry }: Session, run: (page: Page) => Promise<T>) {
   const root = resolve(entry, '../../../desktop');
-  const log = join(home.root, 'desktop-network.log');
-  const desktopHome = join(home.root, 'desktop-home');
+  const launch = launches++;
+  const desktopHome = join(home.root, `desktop-home-${launch}`);
+  const log = join(home.root, `desktop-network-${launch}.log`);
   await mkdir(desktopHome);
   await mkdir(join(home.home, 'Downloads'), { recursive: true });
   const app = await _electron.launch({
-    args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), '--disable-gpu', root, `--user-data-dir=${join(home.root, 'profile')}`,
+    args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), ...(process.platform === 'linux' ? ['--disable-gpu'] : []), root, `--user-data-dir=${join(home.root, `profile-${launch}`)}`,
       '--lang=en-US', `--workspace=${home.workspace}`, offline],
     cwd: home.workspace,
     env: {

@@ -1,0 +1,79 @@
+name: tmp perf desktop interaction
+
+on:
+  push:
+    branches: [tmp/perf-desktop-interaction]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tmp-perf-desktop-interaction
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    name: ${{ matrix.label }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, label: sweep, turns: '2,10,30,80', rounds: '3' }
+          - { os: ubuntu-latest, label: inject, turns: '10', rounds: '3' }
+          - { os: ubuntu-latest, label: cpu, turns: '10,80', rounds: '1' }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the CLI and the Desktop app the way releases are built
+        run: |
+          pnpm --filter @moonshot-ai/kimi-code run build
+          pnpm --filter kimi-code-app run build
+          if [[ "${{ matrix.label }}" == cpu ]]; then
+            pnpm --filter kimi-code-app exec vite build --config vite.renderer.config.ts --sourcemap hidden
+          fi
+      - if: runner.os == 'Linux'
+        run: bash scripts/test-infra/install-desktop-deps.sh
+      - run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+      - name: Measure
+        env:
+          PERF_SURFACE: desktop
+          PERF_SAMPLES_DIR: ${{ runner.temp }}/samples
+          FEEL_TURNS: ${{ matrix.turns }}
+          FEEL_ROUNDS: ${{ matrix.rounds }}
+        run: |
+          prefix=()
+          if [[ "$RUNNER_OS" == Linux ]]; then prefix=(xvfb-run --auto-servernum --server-args="-screen 0 1600x1200x24"); fi
+          feel() { ${prefix[@]+"${prefix[@]}"} pnpm exec vitest run --config apps/desktop/tests/perf/interaction/vitest.config.ts feel; }
+          case "${{ matrix.label }}" in
+            inject)
+              export FEEL_KEY_MS=300
+              FEEL_LABEL=plain feel
+              for ms in 50 200; do
+                FEEL_LABEL=key$ms FEEL_INJECT=key:$ms feel
+                FEEL_LABEL=frame$ms FEEL_INJECT=frame:$ms feel
+              done ;;
+            cpu)
+              FEEL_LABEL=cpu FEEL_CPU=1 feel
+              mkdir -p "$RUNNER_TEMP/samples/maps"
+              cp apps/desktop/desktop-dist/assets/*.map "$RUNNER_TEMP/samples/maps/" ;;
+            *) FEEL_LABEL=${{ matrix.label }} feel ;;
+          esac
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: feel-${{ matrix.label }}-${{ matrix.os }}
+          path: ${{ runner.temp }}/samples
+          if-no-files-found: warn
+          retention-days: 14
