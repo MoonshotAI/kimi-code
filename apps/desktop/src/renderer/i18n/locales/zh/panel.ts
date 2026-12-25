@@ -14,7 +14,7 @@ export default {
     term: '终端',
     browser: '浏览器',
     inspector: '调试面板',
-    projectThreads: '线程',
+    projectThreads: '子会话',
     projectDetails: '详情',
   },
   inspector: {

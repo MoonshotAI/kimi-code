@@ -4,7 +4,7 @@ export default {
   noMatch: 'No matches',
   skills: 'Skills',
   sessions: 'Sessions',
-  threads: 'Threads',
+  threads: 'Sub-sessions',
   threadWorking: 'Working',
   threadWaiting: 'Waiting on you',
   threadIdle: 'Idle',

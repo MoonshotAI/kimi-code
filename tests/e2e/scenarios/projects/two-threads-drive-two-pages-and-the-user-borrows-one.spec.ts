@@ -39,8 +39,8 @@ scenario(
       { title: 'Read the receipt', status: 'working' },
       { title: 'Watch the form', status: 'idle' },
     ]);
-    expect(receipt.requests().length, '页面在用户手里时，线程的下一步一直等着').toBe(waiting);
-    expect(lastBrowserText(form.requests().at(-1)!), '另一个线程照常读到自己的页面').toContain('Save sends the receipt to the server.');
+    expect(receipt.requests().length, '页面在用户手里时，子会话的下一步一直等着').toBe(waiting);
+    expect(lastBrowserText(form.requests().at(-1)!), '另一个子会话照常读到自己的页面').toContain('Save sends the receipt to the server.');
 
     await product.handBackThreadPage('Read the receipt');
     await product.expectProjectLine('The receipt is read.');

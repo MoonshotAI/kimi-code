@@ -22,7 +22,7 @@ selfTest('continueThreads', {
     },
   },
   negative: {
-    'fails when no thread was interrupted': {
+    'fails when no sub-session was interrupted': {
       run: async ({ product, model }) => {
         await product.startProject('Atlas Reader');
         model.script(call('ThreadCreate', { title: 'Check the routes', brief: 'Check every route.' }), say('It is on it.'), say('Noted.'));

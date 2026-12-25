@@ -14,7 +14,7 @@ export default {
     term: 'Terminal',
     browser: 'Browser',
     inspector: 'Inspector',
-    projectThreads: 'Threads',
+    projectThreads: 'Sub-sessions',
     projectDetails: 'Details',
   },
   inspector: {

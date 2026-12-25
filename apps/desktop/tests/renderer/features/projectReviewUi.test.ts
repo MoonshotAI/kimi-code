@@ -215,7 +215,7 @@ describe('review: questions of threads above the chat', () => {
       onAnswer: (id: string) => answers.push(id),
     });
     props['onUpdate:index'] = (next: number) => { props['index'] = next; };
-    button('Next thread that asks', host).click();
+    button('Next sub-session that asks', host).click();
     await settle();
     expect(host.textContent).toContain('Delete the data of b?');
     props['questions'] = [waiting('b'), waiting('c')];

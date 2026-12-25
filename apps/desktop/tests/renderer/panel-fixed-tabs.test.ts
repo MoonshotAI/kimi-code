@@ -24,7 +24,7 @@ let app: App | null = null;
 afterEach(() => { app?.unmount(); app = null; document.body.innerHTML = ''; });
 
 const fixed = [
-  { id: 'project-threads', type: 'project-threads', title: 'Threads' },
+  { id: 'project-threads', type: 'project-threads', title: 'Sub-sessions' },
   { id: 'project-details', type: 'project-details', title: 'Details' },
 ];
 const changes = { id: 'changes', type: 'diff', title: 'Changes' };
@@ -48,7 +48,7 @@ describe('the fixed Threads and Details', () => {
   it('are plain text before the tabs, without a close button, and are not tabs', () => {
     const { host, on } = mount({ tabs: [...fixed, changes], activeTabId: 'project-threads' });
     const buttons = [...host.querySelectorAll<HTMLButtonElement>('.ptb-fixed-tab')];
-    expect(buttons.map((button) => button.textContent?.trim())).toEqual(['Threads', 'Details']);
+    expect(buttons.map((button) => button.textContent?.trim())).toEqual(['Sub-sessions', 'Details']);
     expect(buttons.map((button) => button.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
     expect(host.querySelectorAll('.ptb-tab')).toHaveLength(1);
     expect(host.querySelectorAll('.ptb-x')).toHaveLength(1);

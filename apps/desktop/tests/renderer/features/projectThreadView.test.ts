@@ -133,7 +133,7 @@ describe('thread view', () => {
   it('goes back, expands, and says where the thread works', () => {
     const { host, events } = view(threadOf('tests'));
     expect(words(host.querySelector('.thread-view-place'))).toBe('agent/1224-a7f3');
-    byLabel(host, 'Back to threads').click();
+    byLabel(host, 'Back to sub-sessions').click();
     byLabel(host, 'Move to the left').click();
     expect(events).toEqual([['back'], ['expand']]);
     expect(host.querySelector('[data-thread-view]')).not.toBeNull();
@@ -196,8 +196,8 @@ describe('thread view', () => {
   });
 
   it.each([
-    ['failed', 'This thread couldn’t finish', 'Retry now', 'retryThread', [sessionId, 'tests']],
-    ['interrupted', 'This thread was interrupted', 'Continue', 'continueInterrupted', [sessionId, ['tests']]],
+    ['failed', 'This sub-session couldn’t finish', 'Retry now', 'retryThread', [sessionId, 'tests']],
+    ['interrupted', 'This sub-session was interrupted', 'Continue', 'continueInterrupted', [sessionId, ['tests']]],
   ] as const)('offers the next step when a thread is %s', async (status, title, label, action, args) => {
     const run = vi.spyOn(projectActions(), action).mockResolvedValue(undefined as never);
     const { host } = view(threadOf('tests', { status, lastTurn: { outcome: status, reason: 'No database', at: '2026-12-24T10:00:00.000Z' } }));
@@ -211,7 +211,7 @@ describe('thread view', () => {
     const workspace = { ...threadOf('tests').workspace, link: 'missing' } as AppProjectThread['workspace'];
     expect(words(view(threadOf('tests', { workspace })).host.querySelector('.thread-notice'))).toContain('Commits are safe on agent/1224-a7f3.');
     expect(words(view(threadOf('tests', { status: 'queued', waitReason: { kind: 'disk' } })).host.querySelector('.thread-notice'))).toContain('Needs disk space');
-    expect(words(view(threadOf('tests', { status: 'stopped', browser: undefined, lastTurn: { outcome: 'stopped', by: 'user', at: '' } })).host.querySelector('.thread-view-line'))).toBe('You stopped this thread');
+    expect(words(view(threadOf('tests', { status: 'stopped', browser: undefined, lastTurn: { outcome: 'stopped', by: 'user', at: '' } })).host.querySelector('.thread-view-line'))).toBe('You stopped this sub-session');
   });
 
   it('says in the thread when another model went on, at the turn where it happened', async () => {
@@ -322,7 +322,7 @@ describe('threads pane', () => {
     host.querySelector<HTMLElement>('[data-thread-row="tests"]')!.click();
     await nextTick();
     expect(words(host.querySelector('.thread-title-pick'))).toBe('Fix checkout tests');
-    byLabel(host, 'Back to threads').click();
+    byLabel(host, 'Back to sub-sessions').click();
     await nextTick();
     expect(host.querySelector<HTMLInputElement>('.thread-find input')!.value).toBe('checkout');
   });
@@ -345,21 +345,21 @@ describe('threads pane', () => {
 
   it('starts an empty thread and puts the cursor in its composer', async () => {
     const { host } = mount(ProjectThreadsPane, { sessionId, projectId: fixture.detail.id });
-    byLabel(host, 'New thread').click();
+    byLabel(host, 'New sub-session').click();
     await vi.waitFor(() => expect(host.querySelector('.thread-title-pick')).not.toBeNull());
-    expect(words(host.querySelector('.thread-title-pick'))).toBe('New thread');
+    expect(words(host.querySelector('.thread-title-pick'))).toBe('New sub-session');
     await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('textarea')));
   });
 
   it.each([
-    [{ requested: 'old', used: 'new' }, 'The model old is no longer available. This thread uses new.'],
-    [{ requested: 'old' }, 'The model old is no longer available. Choose another one for this thread.'],
-    [{ requested: 'new', used: 'new', droppedThinking: 'max' }, 'new doesn’t support the effort max, so the thread uses its default.'],
+    [{ requested: 'old', used: 'new' }, 'The model old is no longer available. This sub-session uses new.'],
+    [{ requested: 'old' }, 'The model old is no longer available. Choose another one for this sub-session.'],
+    [{ requested: 'new', used: 'new', droppedThinking: 'max' }, 'new doesn’t support the effort max, so the sub-session uses its default.'],
   ])('says so when a new thread cannot use the chosen model: %j', async (fallback, title) => {
     const warn = vi.spyOn(warningsStore(), 'pushWarning');
     vi.spyOn(projectActions(), 'createThread').mockResolvedValue({ ...threadOf('tests'), modelFallback: { setting: 'default_thread_model', ...fallback } });
     const { host } = mount(ProjectThreadsPane, { sessionId, projectId: fixture.detail.id });
-    byLabel(host, 'New thread').click();
+    byLabel(host, 'New sub-session').click();
     await vi.waitFor(() => expect(warn).toHaveBeenCalledWith({ severity: 'warning', title }));
   });
 
@@ -396,8 +396,8 @@ describe('notices in the project chat', () => {
     const free = vi.fn();
     const { host } = mount(ProjectChatNotices, { sessionId, onFreeUpSpace: free });
     const [interrupted, disk] = host.querySelectorAll<HTMLElement>('.thread-notice');
-    expect(words(interrupted!)).toBe('3 threads were interrupted Their files are as they left them. Continue all'.replace('interrupted Their', 'interruptedTheir').replace('them. Continue', 'them.Continue'));
-    expect(words(disk!)).toContain('1 thread is waiting. It starts by itself when there is room.');
+    expect(words(interrupted!)).toBe('3 sub-sessions were interrupted Their files are as they left them. Continue all'.replace('interrupted Their', 'interruptedTheir').replace('them. Continue', 'them.Continue'));
+    expect(words(disk!)).toContain('1 sub-session is waiting. It starts by itself when there is room.');
     interrupted!.querySelector('button')!.click();
     disk!.querySelector('button')!.click();
     await nextTick();

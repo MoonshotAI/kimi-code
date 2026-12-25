@@ -4,7 +4,7 @@ export default {
   noMatch: '无匹配',
   skills: '技能',
   sessions: '会话',
-  threads: '线程',
+  threads: '子会话',
   threadWorking: '进行中',
   threadWaiting: '等待你处理',
   threadIdle: '空闲',
