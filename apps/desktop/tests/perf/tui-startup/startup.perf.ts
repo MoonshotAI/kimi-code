@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { cpus, loadavg } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -129,6 +131,30 @@ async function firstOutput(command: Command, home: TestHome): Promise<number> {
   return at - started;
 }
 
+async function startService(delayMs: number) {
+  let policyRequests = 0;
+  const server = createServer((request, response) => {
+    let body = '';
+    request.on('data', (chunk: Buffer) => { body += chunk.toString(); });
+    request.on('end', () => {
+      if (body.includes('client_upgrade_policy')) policyRequests += 1;
+      setTimeout(() => {
+        response.writeHead(404, { 'content-type': 'application/json' });
+        response.end('{}');
+      }, delayMs);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    env: { KIMI_CODE_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}` },
+    policyRequests: () => policyRequests,
+    close: () => new Promise<void>((resolve) => {
+      server.closeAllConnections();
+      server.close(() => resolve());
+    }),
+  };
+}
+
 async function newHome(model: FakeModel): Promise<TestHome> {
   const home = await createTestHome('tui-startup');
   await writeKimiConfig(home.dataDir, fakeModelConfig(model));
@@ -169,6 +195,8 @@ it('measures the terminal from process start until typed text appears', async ()
   if (out === undefined) throw new Error('Set PERF_SAMPLES_DIR');
   await mkdir(out, { recursive: true });
   const homes: TestHome[] = [];
+  const quick = await startService(0);
+  const slow = await startService(200);
   const model = createFakeModel({ checkPromptCache: false, checkRequests: false, checkMessages: false, checkCalls: false });
   await model.listen();
   const own = async () => {
@@ -189,12 +217,13 @@ it('measures the terminal from process start until typed text appears', async ()
       { name: 'native-again', command: nativeCommand, home: shared },
       { name: 'native+50', command: nativeCommand, home: shared, env: { PERF_INJECT_MS: '50' } },
       { name: 'native+200', command: nativeCommand, home: shared, env: { PERF_INJECT_MS: '200' } },
+      { name: 'native, service+200', command: nativeCommand, home: shared, env: slow.env },
       { name: 'native-first-launch', command: nativeCommand, home: own },
       { name: 'native-40-sessions', command: nativeCommand, home: async () => agedHome },
       { name: 'npm', command: npmCommand, home: shared },
       ...(base === undefined ? [] : [{ name: 'native-base', command: { file: base, args: [] }, home: shared }]),
     ].filter(({ name }) => !process.env['PERF_CONDITIONS'] || process.env['PERF_CONDITIONS'].split(',').includes(name));
-    for (const { command, home, env } of conditions) for (let i = 0; i < 2; i += 1) await launch(command, await home(), env);
+    for (const { command, home, env } of conditions) for (let i = 0; i < 2; i += 1) await launch(command, await home(), { ...quick.env, ...env });
 
     const requestsBefore = model.requests().length;
     const samples = new Map<string, Launch[]>(conditions.map(({ name }) => [name, []]));
@@ -203,9 +232,10 @@ it('measures the terminal from process start until typed text appears', async ()
     for (let round = 0; round < rounds; round += 1) {
       if (round % 2 === 0) order = shuffled(conditions, random);
       else order.reverse();
-      for (const { name, command, home, env } of order) samples.get(name)!.push(await launch(command, await home(), env));
+      for (const { name, command, home, env } of order) samples.get(name)!.push(await launch(command, await home(), { ...quick.env, ...env }));
     }
     expect(model.requests()).toHaveLength(requestsBefore);
+    const policyRequests = { quick: quick.policyRequests(), slow: slow.policyRequests() };
 
     const floorHome = await own();
     const floors: Record<string, Command> = {
@@ -225,17 +255,17 @@ it('measures the terminal from process start until typed text appears', async ()
     const diagnosticHome = await own();
     const profileDir = join(out, 'cpu');
     await mkdir(profileDir, { recursive: true });
-    await launch(nativeCommand, diagnosticHome);
+    await launch(nativeCommand, diagnosticHome, quick.env);
     for (let index = 0; index < profiles; index += 1) {
       const trace = join(out, `trace-${index}.log`);
-      await launch(nativeCommand, diagnosticHome, { KIMI_STARTUP_TRACE: '1', KIMI_STARTUP_TRACE_LOG: trace });
+      await launch(nativeCommand, diagnosticHome, { ...quick.env, KIMI_STARTUP_TRACE: '1', KIMI_STARTUP_TRACE_LOG: trace });
       expect(await readFile(trace, 'utf8')).toContain('eventLoop:started');
-      await launch(nativeCommand, diagnosticHome, { NODE_OPTIONS: `--cpu-prof --cpu-prof-interval=200 --cpu-prof-dir=${profileDir}` });
+      await launch(nativeCommand, diagnosticHome, { ...quick.env, NODE_OPTIONS: `--cpu-prof --cpu-prof-interval=200 --cpu-prof-dir=${profileDir}` });
     }
 
     const report = {
       platform: process.platform, arch: process.arch, node: process.version, commit: process.env['GITHUB_SHA'], run: process.env['GITHUB_RUN_ID'],
-      cpu: cpus()[0]?.model, cores: cpus().length, load: loadavg(), rounds,
+      cpu: cpus()[0]?.model, cores: cpus().length, load: loadavg(), rounds, policyRequests,
       conditions: Object.fromEntries([...samples].map(([name, rows]) => [name, {
         ready: summary(rows.map((row) => row.ready)),
         shown: summary(rows.map((row) => row.shown)),
@@ -256,7 +286,7 @@ it('measures the terminal from process start until typed text appears', async ()
     process.stdout.write(`${lines}\n`);
     if (process.env['GITHUB_STEP_SUMMARY']) await appendFile(process.env['GITHUB_STEP_SUMMARY'], lines);
   } finally {
-    await model.close();
+    await Promise.all([model.close(), quick.close(), slow.close()]);
     for (const home of homes) await home.remove();
   }
 });
