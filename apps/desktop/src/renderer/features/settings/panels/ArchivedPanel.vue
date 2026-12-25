@@ -251,21 +251,28 @@ function archiveTime(iso: string): string {
   align-items: center;
   gap: var(--space-2);
   margin-bottom: var(--space-2);
-  color: var(--color-text-muted);
+  color: var(--color-text-faint);
   font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-regular);
   line-height: 18px;
 }
 .archive-workspace svg {
-  width: 16px;
-  height: 16px;
-  color: var(--color-text-faint);
+  width: 18px;
+  height: 18px;
+  color: var(--color-text-muted);
   flex: none;
 }
 .archive-workspace .path {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.archive-workspace .path:first-of-type {
+  flex: none;
+  color: var(--color-text);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  line-height: 20px;
 }
 .archive-workspace-path {
   color: var(--color-text-faint);
@@ -274,7 +281,7 @@ function archiveTime(iso: string): string {
 .archive-workspace .count {
   margin-left: auto;
   color: var(--color-text-faint);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-regular);
   flex: none;
 }
 .archive-name {
@@ -290,6 +297,7 @@ function archiveTime(iso: string): string {
   color: var(--color-accent);
 }
 .archive-time {
+  margin-top: 2px;
   font-size: var(--text-xs);
   line-height: 18px;
   color: var(--color-text-faint);
