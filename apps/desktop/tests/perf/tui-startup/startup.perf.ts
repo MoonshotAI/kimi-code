@@ -182,7 +182,7 @@ function open(command: Command, home: TestHome, set?: Readonly<Record<string, st
     check(performance.now());
   }), () => screen.getViewport().join('\n'));
   const kill = async () => {
-    if (!exited) child.kill('SIGKILL');
+    if (!exited) child.kill(process.platform === 'win32' ? undefined : 'SIGKILL');
     await closed;
   };
   return { started, child, visible, kill, view: () => screen.getViewport().join('\n') };

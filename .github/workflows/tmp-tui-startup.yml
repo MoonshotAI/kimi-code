@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: tmp-tui-startup-${{ github.ref }}
+  group: tmp-tui-startup-${{ github.sha }}
 
 jobs:
   plan:
@@ -267,7 +267,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(contains(github.event.head_commit.message, '[macos-only]') && '["macos-15"]' || '["ubuntu-latest","macos-15","windows-latest"]') }}
+        os: ${{ fromJSON(contains(github.event.head_commit.message, '[macos-only]') && '["macos-15"]' || contains(github.event.head_commit.message, '[windows-only]') && '["windows-latest"]' || contains(github.event.head_commit.message, '[linux-only]') && '["ubuntu-latest"]' || '["ubuntu-latest","macos-15","windows-latest"]') }}
     defaults:
       run:
         shell: bash
@@ -342,7 +342,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(contains(github.event.head_commit.message, '[macos-only]') && '["macos-15"]' || '["ubuntu-latest","macos-15","windows-latest"]') }}
+        os: ${{ fromJSON(contains(github.event.head_commit.message, '[macos-only]') && '["macos-15"]' || contains(github.event.head_commit.message, '[windows-only]') && '["windows-latest"]' || contains(github.event.head_commit.message, '[linux-only]') && '["ubuntu-latest"]' || '["ubuntu-latest","macos-15","windows-latest"]') }}
     defaults:
       run:
         shell: bash
