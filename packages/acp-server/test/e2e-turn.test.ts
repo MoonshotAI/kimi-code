@@ -1123,11 +1123,12 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
 
     const step1 = updates.filter((u) => u.toolCallId === '0:call_step1');
     expect(step1[0]).toMatchObject({ sessionUpdate: 'tool_call', status: 'pending', title: 'Bash' });
-    expect(step1.at(-1)).toMatchObject({
+    expect(step1.at(-2)).toMatchObject({
       sessionUpdate: 'tool_call_update',
       status: 'in_progress',
       content: [{ type: 'content', content: { type: 'text', text: '{"command":"echo hi"}' } }],
     });
+    expect(step1.at(-1)).toEqual({ sessionUpdate: 'tool_call_update', toolCallId: '0:call_step1', status: 'failed' });
     expect(updates.filter((u) => u.toolCallId === '0:call_step2')).toHaveLength(1);
   }, 30_000);
 

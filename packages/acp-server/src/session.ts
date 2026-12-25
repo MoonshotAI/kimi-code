@@ -241,6 +241,7 @@ export class AcpSession {
   private readonly streamAttempts = new Map<string, number>();
   private readonly toolCallStreamArgs = new Map<string, { args: string }>();
   private readonly announcedCalls = new Map<string, number>();
+  private readonly droppedCalls = new Set<string>();
   private readonly toolStatuses = new Map<string, string>();
   private readonly toolLocations = new Map<string, ToolCallLocation[]>();
   private readonly toolDiffs = new Map<string, ToolCallContent>();
@@ -378,6 +379,7 @@ export class AcpSession {
       }),
       onCoreLoopEvent(bus, 'llm.retry', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
+          this.dropUnfinishedCalls(event.turnId);
           const key = `${event.turnId}:${event.step}`;
           this.streamAttempts.set(key, (this.streamAttempts.get(key) ?? 0) + 1);
         });
@@ -386,6 +388,7 @@ export class AcpSession {
         const truncated = outcome.type === 'done' && outcome.finish?.finishReason === 'truncated';
         if (truncated) this.truncatedTurnId = turnId;
         else if (this.truncatedTurnId === turnId) this.truncatedTurnId = undefined;
+        this.dispatchTurnEvent(turnId, () => { this.closeDroppedCalls(turnId); });
       }),
       onCoreLoopEvent(bus, 'step.started', () => {
         this.finishedCalls.clear();
@@ -492,6 +495,7 @@ export class AcpSession {
     for (const turnId of previous.agentStartedTurnIds) this.agentStartedTurnIds.add(turnId);
     for (const [key, result] of previous.finishedCalls) this.finishedCalls.set(key, result);
     for (const key of previous.detachedCalls) this.detachedCalls.add(key);
+    for (const key of previous.droppedCalls) this.droppedCalls.add(key);
   }
 
   dispose(): void {
@@ -515,6 +519,7 @@ export class AcpSession {
 
   async replayHistory(cwd?: string): Promise<void> {
     this.detachedCalls.clear();
+    this.droppedCalls.clear();
     let messages: readonly ContextMessage[];
     let history: readonly ContextMessage[];
     try {
@@ -1189,7 +1194,10 @@ export class AcpSession {
   }
 
   private announceCall(turnId: number, toolCallId: string): string {
-    if (!this.toolCallStreamArgs.has(acpToolCallId(turnId, this.cardCallId(turnId, toolCallId)))) {
+    const card = acpToolCallId(turnId, this.cardCallId(turnId, toolCallId));
+    if (this.droppedCalls.delete(card)) {
+      this.toolCallStreamArgs.set(card, { args: '' });
+    } else if (!this.toolCallStreamArgs.has(card)) {
       const key = acpToolCallId(turnId, toolCallId);
       this.announcedCalls.set(key, (this.announcedCalls.get(key) ?? 0) + 1);
     }
@@ -1298,6 +1306,7 @@ export class AcpSession {
     this.toolLocations.delete(key);
     this.toolDiffs.delete(key);
     this.detachedCalls.delete(key);
+    this.droppedCalls.delete(key);
     this.bashCallsAwaitingTerminal.delete(key);
     this.toolCallStreamArgs.delete(key);
   }
@@ -1321,9 +1330,27 @@ export class AcpSession {
     this.subscriptions.push(...following);
   }
 
+  private dropUnfinishedCalls(turnId: number): void {
+    for (const key of this.unfinishedCalls(turnId)) {
+      this.liveArgs.drop(key);
+      this.droppedCalls.add(key);
+    }
+  }
+
+  private closeDroppedCalls(turnId: number): void {
+    this.closeCalls([...this.droppedCalls].filter((key) => key.startsWith(`${turnId}:`)));
+  }
+
   private closeUnfinishedCalls(turnId: number): void {
-    for (const key of this.toolCallStreamArgs.keys()) {
-      if (!key.startsWith(`${turnId}:`) || this.detachedCalls.has(key)) continue;
+    this.closeCalls(this.unfinishedCalls(turnId));
+  }
+
+  private unfinishedCalls(turnId: number): string[] {
+    return [...this.toolCallStreamArgs.keys()].filter((key) => key.startsWith(`${turnId}:`) && !this.detachedCalls.has(key));
+  }
+
+  private closeCalls(keys: readonly string[]): void {
+    for (const key of keys) {
       this.forgetCall(key);
       const terminalId = this.terminalBackedCalls.get(key);
       this.terminalBackedCalls.delete(key);

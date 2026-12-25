@@ -1,10 +1,10 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { SessionNotification } from '@agentclientprotocol/sdk';
 import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { getLiveSessionById, ISessionSkillCatalog } from '@moonshot-ai/agent-core-v2';
-import { bash, batch, disconnect, held, httpError, paced, say, think, todoList } from '@moonshot-ai/testkit/model';
+import { bash, batch, call, disconnect, held, httpError, paced, say, think, todoList } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
   modelFixtures,
@@ -181,6 +181,32 @@ test('answers again in a new message when the connection drops halfway', { timeo
   expect(texts[0]).toBe('First try.');
   expect(texts[1]).toMatch(/^It returns /);
   expect(texts.slice(2)).toEqual(['Second try.', 'It returns a tree.']);
+});
+
+test.for([
+  ['another id', 'call_retried', [['0:call_dropped', 'failed'], ['0:call_retried', 'completed']]],
+  ['the same id', 'call_dropped', [['0:call_dropped', 'completed']]],
+] as const)('leaves no open card for a call that was cut off when the model repeats it with %s', { timeout: 30_000 }, async ([, id, cards], { openEditor, model, testHome }) => {
+  const { openSession } = await openEditor({ config: { defaultPermissionMode: 'yolo' } });
+  const session = await openSession();
+  model.script(
+    disconnect(paced(40, call('Write', { path: 'notes.txt', content: 'This note is cut off before it reaches the editor in full.' }, { id: 'call_dropped' }))),
+    call('Write', { path: 'notes.txt', content: 'written' }, { id }),
+    say('Done.'),
+  );
+
+  expect(await session.prompt('Take a note.')).toEqual({ stopReason: 'end_turn' });
+
+  const statuses = new Map<string, string | undefined>();
+  const written: string[] = [];
+  for (const update of session.updates()) {
+    if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') continue;
+    statuses.set(update.toolCallId, update.status ?? undefined);
+    written.push(JSON.stringify(update.content ?? ''));
+  }
+  expect([...statuses]).toEqual(cards);
+  expect(written.filter((text) => text.split('notes.txt').length > 2)).toEqual([]);
+  expect(await readFile(join(testHome.workspace, 'notes.txt'), 'utf8')).toBe('written');
 });
 
 test('answers a running prompt as cancelled when the editor closes the session', { timeout: 30_000 }, async ({ openEditor, model }) => {

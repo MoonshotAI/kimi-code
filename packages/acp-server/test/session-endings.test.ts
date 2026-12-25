@@ -12,7 +12,7 @@ import {
   ISessionMediaStore,
 } from '@moonshot-ai/agent-core-v2';
 import { nodeShellCommand } from '@moonshot-ai/testkit/fixtures';
-import { agent, askUserQuestion, bash, batch, held, say, thinkSigned } from '@moonshot-ai/testkit/model';
+import { agent, askUserQuestion, bash, batch, disconnect, held, paced, say, thinkSigned } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, useNetworkGuard, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, onTestFinished, test as base, vi } from 'vitest';
 
@@ -260,6 +260,54 @@ test('keeps the cards of finished calls finished when the session is loaded whil
 
   await vi.waitFor(() => { expect([...lastStatuses(session.updates().slice(loaded)).values()]).toEqual(['completed']); }, T);
   await vi.waitFor(() => { expect(model.requests()).toHaveLength(4); }, T);
+});
+
+test.for(['session/resume', 'session/load'])('finishes the cards of calls the model repeated after a dropped connection when the editor sends %s meanwhile', T, async (reopen, { openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor(YOLO);
+  const session = await openSession();
+  const [prepared, release] = [join(testHome.workspace, 'prepared'), join(testHome.workspace, 'release')];
+  const waitFor = (path: string) => `until [ -e '${path}' ]; do sleep 0.05; done`;
+  const step = () => batch(bash('echo quick', { id: 'quick' }), bash(waitFor(release), { id: 'slow' }));
+  model.script(
+    bash({ command: waitFor(prepared), run_in_background: true, description: 'Prepare' }),
+    say('Started.'),
+    disconnect(paced(20, step())),
+    step(),
+    say('All done.'),
+  );
+  await session.prompt('Prepare.');
+  await writeFile(prepared, '');
+  await vi.waitFor(() => { expect([...lastStatuses(session.updates()).values()]).toEqual(['completed', 'completed', 'in_progress']); }, T);
+  const before = reopen === 'session/load' ? session.updates().length : 0;
+  const cards = () => [...lastStatuses(session.updates().slice(before)).values()];
+
+  await client.send(reopen, { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
+  expect(cards()).toEqual(['completed', 'completed', 'in_progress']);
+  await writeFile(release, '');
+
+  await vi.waitFor(() => { expect(model.requests()).toHaveLength(5); }, T);
+  await vi.waitFor(() => { expect(cards()).toEqual(['completed', 'completed', 'completed']); }, T);
+});
+
+test('keeps one card for a call the model is still writing when the editor resumes the session', T, async ({ openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor(YOLO);
+  const session = await openSession();
+  const prepared = join(testHome.workspace, 'prepared');
+  model.script(
+    bash({ command: `until [ -e '${prepared}' ]; do sleep 0.05; done`, run_in_background: true, description: 'Prepare' }),
+    say('Started.'),
+    paced(200, bash('echo this command is long enough to arrive in several pieces', { id: 'written' })),
+    say('All done.'),
+  );
+  await session.prompt('Prepare.');
+  await writeFile(prepared, '');
+  await vi.waitFor(() => { expect(lastStatuses(session.updates()).size).toBe(2); }, T);
+  expect([...lastStatuses(session.updates()).values()]).not.toEqual(['completed', 'completed']);
+
+  await client.send('session/resume', { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
+
+  await vi.waitFor(() => { expect(model.requests()).toHaveLength(4); }, T);
+  await vi.waitFor(() => { expect([...lastStatuses(session.updates()).values()]).toEqual(['completed', 'completed']); }, T);
 });
 
 test.for(['session/resume', 'session/load'])('leaves no card of a background command open when the command ends after %s', T, async (reopen, { openEditor, model, testHome }) => {
