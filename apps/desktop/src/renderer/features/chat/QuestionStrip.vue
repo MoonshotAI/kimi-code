@@ -142,10 +142,10 @@ function onKeydown(event: KeyboardEvent): void {
         <span class="qs-space" />
         <template v-if="count > 1">
           <span class="qs-of" role="status">{{ t('projects.question.ofTotal', { current: at + 1, total: count }) }}</span>
-          <IconButton size="sm" class="qs-previous" :label="t('projects.question.previous')" :disabled="at === 0" @click="show(at - 1)"><Icon name="chevron-right" size="sm" /></IconButton>
-          <IconButton size="sm" :label="t('projects.question.next')" :disabled="at >= count - 1" @click="show(at + 1)"><Icon name="chevron-right" size="sm" /></IconButton>
+          <IconButton size="sm" class="qs-previous" :label="t('projects.question.previous')" :tooltip="t('projects.question.previous')" :disabled="at === 0" @click="show(at - 1)"><Icon name="chevron-right" size="sm" /></IconButton>
+          <IconButton size="sm" :label="t('projects.question.next')" :tooltip="t('projects.question.next')" :disabled="at >= count - 1" @click="show(at + 1)"><Icon name="chevron-right" size="sm" /></IconButton>
         </template>
-        <IconButton size="sm" :label="t('projects.question.collapse')" @click="collapse"><Icon name="chevron-down" size="sm" /></IconButton>
+        <IconButton size="sm" :label="t('projects.question.collapse')" :tooltip="t('projects.question.collapse')" @click="collapse"><Icon name="chevron-down" size="sm" /></IconButton>
       </div>
       <component
         :is="approvalCard"

@@ -166,6 +166,7 @@ onMounted(prepare);
             <IconButton
               size="sm"
               :label="t('projectWorktrees.freeSpace.show')"
+              :tooltip="t('projectWorktrees.freeSpace.show')"
               :aria-expanded="open === group.kind"
               @click="open = open === group.kind ? null : group.kind"
             >

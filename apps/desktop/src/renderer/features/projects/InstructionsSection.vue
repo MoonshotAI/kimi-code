@@ -86,7 +86,7 @@ function onEscape(event: KeyboardEvent): void {
         size="sm"
         data-edit
         :label="t('projectDetails.instructions.edit')"
-        :title="t('projectDetails.instructions.edit')"
+        :tooltip="t('projectDetails.instructions.edit')"
         @click="edit"
       >
         <Icon name="pencil" size="sm" />

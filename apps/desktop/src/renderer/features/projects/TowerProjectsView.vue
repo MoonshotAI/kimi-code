@@ -200,7 +200,7 @@ watch(() => archive.value && archived.value.length === 0 && query.value === '', 
               :aria-label="t('projects.page.search')"
               @keydown.esc="onSearchEscape"
             >
-            <IconButton v-if="query !== ''" size="xs" :label="t('projects.page.clearSearch')" @click="clearSearch">
+            <IconButton v-if="query !== ''" size="xs" :label="t('projects.page.clearSearch')" :tooltip="t('projects.page.clearSearch')" @click="clearSearch">
               <Icon name="close" size="sm" />
             </IconButton>
           </label>

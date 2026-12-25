@@ -80,7 +80,6 @@ describe('native tooltips in project views', () => {
     'features/chat/QuestionStrip.vue', 'features/chat/tool-calls/ProjectThreadTool.vue', 'features/sidebar/ProjectMenu.vue',
     'features/sidebar/ProjectRows.vue', 'features/worktree/GlobalProjectWorktrees.vue', 'features/worktree/ManageProjectWorktreeRow.vue',
   ];
-  const LEFT = ['features/projects/InstructionsSection.vue: <IconButton>', 'features/projects/empty/ProjectEmpty.vue: <IconButton>'];
 
   function takesTitle(file: string, script: string, tag: string): boolean {
     const from = [...script.matchAll(/import\s+(\w+)?[^;]*?from '([^']+)'/g)].find((match) => match[1] === tag)?.[2];
@@ -111,6 +110,6 @@ describe('native tooltips in project views', () => {
       ...FOLDERS.flatMap((folder) => readdirSync(join(RENDERER, folder), { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.vue')).map((name) => join(RENDERER, folder, name))),
       ...FILES.map((name) => join(RENDERER, name)),
     ];
-    expect(files.flatMap(nativeTitles).filter((found) => !LEFT.includes(found))).toEqual([]);
+    expect(files.flatMap(nativeTitles)).toEqual([]);
   });
 });

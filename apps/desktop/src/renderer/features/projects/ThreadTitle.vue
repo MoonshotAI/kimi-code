@@ -114,7 +114,7 @@ function onAct(action: ThreadMenuAction, thread: AppProjectThread): void {
         </Transition>
       </Teleport>
     </template>
-    <IconButton size="sm" :label="t('projects.thread.more')" :class="{ 'is-pressed': menuOpen }" aria-haspopup="menu" @click="menuRef?.show(thread, $event)">
+    <IconButton size="sm" :label="t('projects.thread.more')" :tooltip="t('projects.thread.more')" :class="{ 'is-pressed': menuOpen }" aria-haspopup="menu" @click="menuRef?.show(thread, $event)">
       <Icon name="dots-horizontal" size="sm" />
     </IconButton>
     <ThreadMenu ref="menuRef" @act="onAct" @update:target="menuOpen = $event !== undefined" />

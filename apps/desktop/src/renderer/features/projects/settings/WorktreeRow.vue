@@ -39,6 +39,7 @@ const under = computed(() => {
       v-else
       size="sm"
       :label="t('projectWorktrees.list.more')"
+      :data-hint="t('projectWorktrees.list.more')"
       :pressed="menuOpen ? true : undefined"
       aria-haspopup="menu"
       :aria-expanded="menuOpen === true"

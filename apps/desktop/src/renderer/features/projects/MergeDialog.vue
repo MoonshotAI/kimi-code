@@ -164,6 +164,7 @@ onMounted(async () => {
             <IconButton
               size="sm"
               :label="t('projectWorktrees.merge.showCommits')"
+              :tooltip="t('projectWorktrees.merge.showCommits')"
               :aria-expanded="open === item.threadId"
               @click="open = open === item.threadId ? null : item.threadId"
             >

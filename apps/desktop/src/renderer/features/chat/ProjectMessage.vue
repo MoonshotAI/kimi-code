@@ -200,6 +200,7 @@ function openPeer(): void {
             type="button"
             class="pm-toggle"
             :aria-expanded="openReportIds?.includes(item.id) === true"
+            :data-hint="t(openReportIds?.includes(item.id) ? 'projects.message.close' : 'projects.message.open')"
             :aria-label="`${t(openReportIds?.includes(item.id) ? 'projects.message.close' : 'projects.message.open')}: ${item.title}`"
             @click.stop="emit('toggleReport', item.id)"
           ><Icon name="chevron-right" /></button>
