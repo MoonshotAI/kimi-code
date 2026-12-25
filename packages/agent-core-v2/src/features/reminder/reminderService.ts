@@ -44,10 +44,19 @@ interface StateReminderEntry {
   state: unknown;
 }
 
+type ReminderPlacement = 'prepend' | 'mailbox' | 'stepAppend';
+
+interface ReminderBatchItem {
+  readonly variant: string;
+  readonly placement: ReminderPlacement;
+  readonly message: Message;
+}
+
 const REMINDER_VARIANT_PRIORITY = new Map<string, number>([
   ['date_change', -2],
   ['workdir_moved', -1],
 ]);
+const STEP_EMIT_ORDER = ['mailbox', 'stepAppend'] as const;
 
 interface ReminderActorContext {
   readonly entries: Set<ReminderEntry>;
@@ -87,13 +96,8 @@ function actorContext(runtime: AgentActorContext<null>): ReminderActorContext {
   return runtime.getLogicState<ReminderActorContext>();
 }
 
-interface ReminderCandidate {
-  readonly message: Message;
-  readonly variant: string;
-}
-
-function sortReminders(candidates: readonly ReminderCandidate[]): readonly Message[] {
-  return candidates
+function sortReminders(items: readonly ReminderBatchItem[]): readonly Message[] {
+  return items
     .map(({ variant, message }, seq) => ({ message, seq, priority: REMINDER_VARIANT_PRIORITY.get(variant) ?? 0 }))
     .toSorted((left, right) => left.priority - right.priority || left.seq - right.seq)
     .map(({ message }) => message);
@@ -144,24 +148,19 @@ async function injectEntry(
   return isInjectionResult(content) ? content : { content };
 }
 
-interface ProducedReminder {
-  readonly variant: string;
-  readonly source: 'provider' | 'state';
-  readonly result: ContextInjectionResult;
-}
-
-function toReminderMessage(
+function toBatchMessage(
   result: ContextInjectionResult,
   variant: string,
+  placement: ReminderPlacement,
   fallbackOwnerPromptId?: string,
 ): Message | undefined {
-  const origin = {
-    kind: 'injection' as const,
-    variant,
-    disclosure: result.disclosure,
-    ownerPromptId: result.ownerPromptId ?? fallbackOwnerPromptId,
-  };
   const resolved = result.content;
+  if (placement === 'stepAppend' && typeof resolved !== 'string') return;
+  const injection = { kind: 'injection' as const, variant, disclosure: result.disclosure };
+  const origin = placement === 'stepAppend' ? injection : {
+    ...injection,
+    ownerPromptId: placement === 'prepend' ? result.ownerPromptId ?? fallbackOwnerPromptId : result.ownerPromptId,
+  };
   if (typeof resolved === 'string') {
     if (resolved.trim().length === 0) return;
     return historyEntryFromContext({
@@ -200,30 +199,28 @@ function refoldAllStateEntries(context: ReminderActorContext): void {
   }
 }
 
-function toStateAppendMessage(variant: string, result: ContextInjectionResult): Message | undefined {
-  if (typeof result.content !== 'string' || result.content.trim().length === 0) return undefined;
-  return historyEntryFromContext({
-    role: 'user',
-    content: [{ type: 'text', text: wrapSystemReminder(result.content) }],
-    origin: { kind: 'injection', variant, disclosure: result.disclosure },
-  });
-}
-
 async function collectReminders(
   runtime: AgentActorContext<null>,
   isNewTurn: boolean,
   signal: AbortSignal,
   afterCompaction: boolean,
-): Promise<readonly ProducedReminder[]> {
+  target: 'prepend' | 'step',
+  fallbackOwnerPromptId?: string,
+): Promise<readonly ReminderBatchItem[]> {
   const context = actorContext(runtime);
   const history = afterCompaction ? runtime.get(IAgentLoopService).history() : [];
-  const produced: ProducedReminder[] = [];
+  const items: ReminderBatchItem[] = [];
+  const add = (variant: string, result: ContextInjectionResult, stepPlacement: 'mailbox' | 'stepAppend') => {
+    const placement = target === 'prepend' ? 'prepend' : stepPlacement;
+    const message = toBatchMessage(result, variant, placement, fallbackOwnerPromptId);
+    if (message !== undefined) items.push({ variant, placement, message });
+  };
   const byPriority = (left: { variant: string }, right: { variant: string }): number =>
     (REMINDER_VARIANT_PRIORITY.get(left.variant) ?? 0) - (REMINDER_VARIANT_PRIORITY.get(right.variant) ?? 0);
   for (const entry of [...context.entries].toSorted(byPriority)) {
     const rearm = isNewTurn && !(afterCompaction && survivedLatestCompaction(history, entry.variant));
     const result = await injectEntry(runtime, entry, rearm, signal);
-    if (result !== undefined) produced.push({ variant: entry.variant, source: 'provider', result });
+    if (result !== undefined) add(entry.variant, result, 'mailbox');
   }
   for (const entry of [...context.stateEntries.values()].toSorted(byPriority)) {
     let result: ContextInjectionResult | undefined;
@@ -238,9 +235,9 @@ async function collectReminders(
       continue;
     }
     if (context.stateEntries.get(entry.variant) !== entry || result === undefined) continue;
-    produced.push({ variant: entry.variant, source: 'state', result });
+    add(entry.variant, result, typeof result.content === 'string' ? 'stepAppend' : 'mailbox');
   }
-  return produced;
+  return items;
 }
 
 const reminderEffects = fromCallback(({ input }: { input: { readonly runtime: AgentActorContext<null> } }) => {
@@ -288,13 +285,8 @@ const reminderEffects = fromCallback(({ input }: { input: { readonly runtime: Ag
         return origin?.kind === 'system_trigger' && 'name' in origin && origin.name === 'subagent';
       })?.message;
       if (prompt?.role !== 'user') return;
-      const produced = await collectReminders(input.runtime, true, signal, false);
-      const messages = sortReminders(
-        produced.flatMap(({ variant, result }) => {
-          const message = toReminderMessage(result, variant, prompt.attributes?.promptId);
-          return message === undefined ? [] : [{ variant, message }];
-        }),
-      );
+      const items = await collectReminders(input.runtime, true, signal, false, 'prepend', prompt.attributes?.promptId);
+      const messages = sortReminders(items);
       if (messages.length === 0 || signal.aborted) return;
       for (const message of messages) event.prepend(message);
       earlyInjectedTurnId = event.turnId;
@@ -308,22 +300,20 @@ const reminderEffects = fromCallback(({ input }: { input: { readonly runtime: Ag
     hook: async (event, signal) => {
       const rearmed = takeCompactionRearm();
       if (event.step === 1 && event.turnId === earlyInjectedTurnId && !rearmed) return;
-      const produced = await collectReminders(
+      const items = await collectReminders(
         input.runtime,
         event.step === 1 || rearmed,
         signal,
         rearmed && event.step !== 1,
+        'step',
       );
-      const mailboxMessages = produced.flatMap(({ variant, result, source }) => {
-        if (source === 'state' && typeof result.content === 'string') return [];
-        const message = toReminderMessage(result, variant);
-        return message === undefined ? [] : [message];
-      });
-      if (mailboxMessages.length > 0) loop.remind(...mailboxMessages);
-      for (const item of produced) {
-        if (item.source !== 'state') continue;
-        const message = toStateAppendMessage(item.variant, item.result);
-        if (message !== undefined) event.append(message);
+      for (const placement of STEP_EMIT_ORDER) {
+        const messages = items.filter((item) => item.placement === placement).map((item) => item.message);
+        if (placement === 'mailbox') {
+          if (messages.length > 0) loop.remind(...messages);
+        } else {
+          for (const message of messages) event.append(message);
+        }
       }
     },
   });

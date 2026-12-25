@@ -122,6 +122,40 @@ test('queues one sorted batch after the main agent prompt even with subagent ori
     .toEqual([[ordered[0]!, ordered[2]!]]);
 });
 
+test('queues provider reminders before state append fails when event.append is missing', async ({ agent }) => {
+  interface StepStartingHooksView {
+    readonly hook: {
+      'step.starting'(
+        event: { turnId: number; step: number; messages: readonly Message[]; profile: object },
+        signal: AbortSignal,
+      ): unknown;
+    };
+  }
+
+  const loop = agent.get(IAgentLoopService);
+  await agent.restorePersisted();
+  const reminder = agent.get(IAgentReminderService);
+  reminder.register('test_provider', () => 'test provider');
+  reminder.registerState('test_state', {
+    initial: () => null,
+    reduce: (state) => state,
+  }, () => ({ content: 'test state' }));
+
+  const registry = Reflect.get(loop, 'loopHooks') as StepStartingHooksView;
+  const decision = await registry.hook['step.starting'](
+    { turnId: 20, step: 2, messages: loop.rawHistory(), profile: {} },
+    new AbortController().signal,
+  );
+  loop.flushReminders();
+  expect(decision).toMatchObject({
+    blocked: { by: 'context-injector', reason: 'hook_failed', message: expect.stringContaining('append') },
+  });
+  const providers = loop.history().filter((message) =>
+    message.origin?.kind === 'injection' && message.origin.variant === 'test_provider',
+  );
+  expect(providers.map((message) => extractText(message))).toEqual([wrapSystemReminder('test provider')]);
+});
+
 test('undo removes a user prompt and the injection prepended for that prompt', async ({ agent, model }) => {
   const loop = agent.get(IAgentLoopService);
   await agent.restorePersisted();
