@@ -964,7 +964,7 @@ export class KimiTUI {
         await this.finishStartup(shouldReplayHistory);
         startupTrace('finishStartup:end');
         stopHolding?.();
-        for (const data of early?.held ?? []) (this.state.ui as unknown as { handleInput(data: string): void }).handleInput(data);
+        for (const data of early?.held ?? []) (this.state.ui as unknown as { handleTerminalInput(data: string): void }).handleTerminalInput(data);
       } catch (error) {
         if (!trustPromptStartedLoop) {
           this.disposeTerminalTracking();
