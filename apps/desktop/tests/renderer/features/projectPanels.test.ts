@@ -104,7 +104,7 @@ const titles = (host: HTMLElement): (string | undefined)[] =>
 describe('project details', () => {
   it('shows instructions, files, roles and memory', async () => {
     const { host } = await details();
-    expect(titles(host)).toEqual(['Instructions', 'Associated Files 27', 'Outcome 3', 'Roles 4', 'Memory 3']);
+    expect(titles(host)).toEqual(['Not in main yet 4', 'Instructions', 'Associated Files 27', 'Outcome 3', 'Roles 4', 'Memory 3']);
     expect(host.textContent).toContain('Use strict TypeScript');
     expect(rowOf(host, 'Reviewer').textContent).toContain('kimi-k2.5');
     expect(rowOf(host, 'MEMORY.md')).toBeTruthy();
@@ -121,7 +121,7 @@ describe('project details', () => {
 
   it('is fully translated', async () => {
     const { host } = await details('zh');
-    expect(titles(host)).toEqual(['指令', '关联文件 27', '成果 3', '角色 4', '记忆 3']);
+    expect(titles(host)).toEqual(['还没进入 main 4', '指令', '关联文件 27', '成果 3', '角色 4', '记忆 3']);
     expect(host.innerHTML).not.toContain('projectDetails.');
   });
 

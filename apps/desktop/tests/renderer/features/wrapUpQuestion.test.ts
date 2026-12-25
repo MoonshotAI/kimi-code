@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ToolCall } from '../../../src/renderer/core/client/types';
-import { openWrapUpQuestion, wrapUpQuestion } from '../../../src/renderer/features/chat/projectTools';
+import { canChoose, choiceText, openWrapUpQuestion, wrapUpQuestion } from '../../../src/renderer/features/chat/projectTools';
 import { assistantRenderBlocks } from '../../../src/renderer/features/chatTurnRendering';
 import { assistant, incoming, tool, user } from './fixtures/projectTurns';
 
@@ -42,6 +42,29 @@ describe('which wrap-up shows buttons', () => {
     for (const call of [wrapUp('Merge now?'), wrapUp(undefined, ['A', 'B']), wrapUp('Merge now?', ['A']), wrapUp('Merge now?', ['A', 2]), wrapUp('Merge now?', ['A', 'B'], { status: 'error' }), wrapUp('Merge now?', ['A', 'B'], { status: 'running' })]) {
       expect(wrapUpQuestion(call)).toBeUndefined();
     }
+  });
+});
+
+describe('a question about several things', () => {
+  const call = (items: unknown, echoed: unknown = items) => {
+    const base = { recap: 'All three are ready.', ask: 'Which ones?', options: ['Add to main', 'Leave'] };
+    return wrapUpQuestion(tool('WrapUp', { ...base, items }, { ok: true, ...base, items: echoed }));
+  };
+
+  it('lists them once each, also when only the call has them', () => {
+    expect(call(['Fix login', ' Faster search ', 'Fix login'])?.items).toEqual(['Fix login', 'Faster search']);
+    expect(call(['Fix login'], undefined)?.items).toEqual(['Fix login']);
+    for (const items of [undefined, [], ['Fix login', 2], 'Fix login']) expect(call(items)).not.toHaveProperty('items');
+  });
+
+  it('sends what the button says, for at least one of them', () => {
+    const question = call(['Fix login', 'Faster search'])!;
+    expect(choiceText('Add to main', ['Fix login', 'Faster search'])).toBe('Add to main: Fix login, Faster search');
+    expect(choiceText('Add to main', [])).toBe('Add to main');
+    expect(canChoose(question, 'Add to main', ['Fix login'])).toBe(true);
+    expect(canChoose(question, 'Add to main', [])).toBe(false);
+    expect(canChoose(question, 'Add to main', ['Something else'])).toBe(false);
+    expect(canChoose(wrapUpQuestion(choice())!, 'Wait', [])).toBe(true);
   });
 });
 

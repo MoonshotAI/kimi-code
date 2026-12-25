@@ -16,7 +16,7 @@ import DeleteThreadsDialog from '../../../src/renderer/features/projects/DeleteT
 import DeleteThreadsDialogHost from '../../../src/renderer/features/projects/DeleteThreadsDialogHost.vue';
 import DiskFullCard from '../../../src/renderer/features/projects/DiskFullCard.vue';
 import FreeSpaceDialog from '../../../src/renderer/features/projects/FreeSpaceDialog.vue';
-import MergeCard from '../../../src/renderer/features/projects/MergeCard.vue';
+import NotInMainSection from '../../../src/renderer/features/projects/NotInMainSection.vue';
 import ProjectSettings from '../../../src/renderer/features/projects/ProjectSettings.vue';
 import RemoveWorktreeDialog from '../../../src/renderer/features/projects/RemoveWorktreeDialog.vue';
 import ScriptEditDialog from '../../../src/renderer/features/projects/ScriptEditDialog.vue';
@@ -144,7 +144,7 @@ describe('worktree page', () => {
     expect(all('[data-reuse] button').every((control) => (control as HTMLButtonElement).disabled)).toBe(true);
     expect(one<HTMLButtonElement>('[data-action="space"]').disabled).toBe(true);
     await press('[data-group="attention"] [data-worktree]:nth-child(5) [aria-haspopup="menu"]');
-    expect(one<HTMLButtonElement>('[data-item="merge"]').disabled).toBe(true);
+    expect(one<HTMLButtonElement>('[data-item="ask"]').disabled).toBe(true);
     expect(one<HTMLButtonElement>('[data-mode="never"]').disabled).toBe(false);
   });
 
@@ -409,36 +409,65 @@ describe('free up space', () => {
   });
 });
 
-describe('merging', () => {
-  it('counts the ready threads, merges the chosen ones once, and gives a result for each', async () => {
-    const merge = spy('mergeProjectThreads');
-    await mount(MergeCard);
-    expect(textOf(one('.ready'))).toBe('4 sub-sessions are ready to merge into main');
-    await press('.ready');
-    expect(document.body.textContent).toContain('Allow 60 searches a minute per user');
-    expect(document.body.textContent).toContain('Conflicts in 2 files');
-    expect(textOf(one('[data-thread="d2"]'))).toContain('reader/theme.css and reader/toolbar.tsx also changed in main.');
-    await press('[data-thread="d3"] input');
-    expect(textOf(one('[data-action="merge"]'))).toBe('Merge 3');
-    await press('[data-action="merge"]');
-    expect(merge.mock.calls).toEqual([['atlas', ['d1', 'd2', 'd4']]]);
-    expect(textOf(one('[data-thread="d1"]'))).toContain('Merged');
-    expect(textOf(one('[data-thread="d2"]'))).toContain('The sub-session is solving conflicts in 2 files');
-    expect(textOf(one('[data-thread="d3"]'))).toContain('No conflicts');
+describe('what is not in main yet', () => {
+  const preview = (change: (threadId: string) => object) => {
+    const real = fake.api.getProjectMergePreview!;
+    spy('getProjectMergePreview', async (...args: Parameters<typeof real>) => {
+      const result = await real(...args);
+      return { ...result, items: result.items.map((item) => ({ ...item, ...change(item.threadId) })) };
+    });
+  };
+  const section = (props = {}) => mount(NotInMainSection, { threads: atlas().threads, roles: atlas().detail.roles, ...props });
+  const states = () => all('[data-thread]').map((row) => [row.dataset.thread, textOf(row.querySelector<HTMLElement>('.nim-state')!), row.querySelector('.nim-act')?.textContent?.trim()]);
+
+  it('lists each sub-session with its state and action, finished ones first', async () => {
+    const url = 'https://github.com/atlas/reader/pull/128';
+    const extra: Record<string, object> = {
+      d1: { finished: false, blockedBy: 'working', ready: false },
+      d2: { finished: true, finishing: true },
+      d3: { finished: true, blockedBy: 'pull_request', pullRequest: { number: 128, url, state: 'open' } },
+      d4: { finished: true, blockedBy: 'main_dirty', ready: false },
+    };
+    preview((id) => extra[id] ?? {});
+    const ask = vi.fn();
+    const openPr = vi.fn();
+    await section({ onAsk: ask, onOpenPr: openPr });
+    expect(textOf(one('h3'))).toContain('Not in main yet');
+    expect(states()).toEqual([
+      ['d2', 'Solving a conflict', undefined],
+      ['d3', 'Pull request 128 open', 'Open PR'],
+      ['d4', 'Your changes are in the way', 'Ask me again'],
+      ['d1', 'Still working', 'Ask me again'],
+    ]);
+    await press('[data-thread="d3"] .nim-act');
+    expect(openPr).toHaveBeenCalledWith(url);
+    await press('[data-thread="d4"] .nim-act');
+    expect(ask).toHaveBeenCalledWith(atlas().threads.find((thread) => thread.id === 'd4')!.title);
   });
 
-  it.each([
-    [['pre-merge-commit', 'post-merge'], 'Git hooks are not run for this merge: pre-merge-commit, post-merge.'],
-    [[], undefined],
-    [undefined, undefined],
-  ])('names the Git hooks a merge skips: %o', async (skippedHooks, text) => {
-    const preview = fake.api.getProjectMergePreview!;
-    spy('getProjectMergePreview', async (...args: Parameters<typeof preview>) => ({ ...(await preview(...args)), skippedHooks }));
-    await mount(MergeCard);
-    await press('.ready');
-    expect(document.querySelector('[data-hooks]')?.textContent?.trim()).toBe(text);
+  it('works without the new fields, and leaves out merged pull requests', async () => {
+    preview((id) => (id === 'd1' ? { pullRequest: { number: 7, url: 'https://github.com/a/b/pull/7', state: 'merged' } } : {}));
+    await section({ askBlocked: true });
+    expect(states()).toEqual(['d2', 'd3', 'd4'].map((id) => [id, 'On its own branch', 'Ask me again']));
+    expect(all('.nim-act').every((button) => (button as HTMLButtonElement).disabled)).toBe(true);
   });
 
+  it('is not there when nothing is left', async () => {
+    spy('getProjectMergePreview', async () => ({ targetBranch: 'main', mainFolderDirtyFiles: [], items: [] }));
+    await section();
+    expect(document.querySelector('section')).toBeNull();
+  });
+
+  it('is asked about from the worktree list', async () => {
+    const ask = vi.fn();
+    await mount(ProjectSettings, { tab: 'worktrees', onAsk: ask });
+    await press(`[data-worktree="${worktreeOf('d1').id}"] [aria-haspopup="menu"]`);
+    await press('[data-item="ask"]');
+    expect(ask).toHaveBeenCalledWith(worktreeOf('d1').lastThreadTitle);
+  });
+});
+
+describe('removing', () => {
   it('removes the old entry of a thread that went on in a new worktree', async () => {
     const old = worktreeOf('i13');
     old.loss = { worktreeId: old.id, checked: true, uncommittedFiles: [], unmergedCommits: 0, mergeInProgress: false, submoduleWork: false, inUse: false };
@@ -448,36 +477,6 @@ describe('merging', () => {
     await press('[data-action="remove"]');
     expect(remove.mock.calls[0]![1]).toMatchObject({ worktreeIds: [old.id], allow: 'unmerged' });
     expect(done).toHaveBeenCalledOnce();
-  });
-
-  it('leaves a thread on its branch', async () => {
-    const leave = spy('leaveProjectWorktreesOnBranch');
-    const id = worktreeOf('d1').id;
-    await mount(MergeCard);
-    await press('.ready');
-    screen.getByRole('button', { name: msg('projectWorktrees.merge.leave') }).click();
-    await settle(16);
-    expect(leave).toHaveBeenCalledWith('atlas', [id]);
-    expect(document.querySelector('[data-thread="d1"]')).toBeNull();
-  });
-
-  it('says which of the user’s files are in the way', async () => {
-    const preview = fake.api.getProjectMergePreview!;
-    spy('getProjectMergePreview', async (...args: Parameters<typeof preview>) => {
-      const result = await preview(...args);
-      return { ...result, mainFolderDirtyFiles: ['login.ts'], items: result.items.map((item) => ({ ...item, ready: false, blockedBy: 'main_dirty' })) };
-    });
-    await mount(MergeCard);
-    expect(textOf(screen.getByRole('status'))).toContain('You have uncommitted changes in login.ts');
-    screen.getByRole('button', { name: msg('projectWorktrees.merge.showThreads') }).click();
-    await settle(16);
-    expect(one<HTMLButtonElement>('[data-action="merge"]').disabled).toBe(true);
-  });
-
-  it('shows nothing before the engine can merge', async () => {
-    atlas().worktrees.capabilities = ['scripts'];
-    await mount(MergeCard);
-    expect(document.querySelector('.ready')).toBeNull();
   });
 });
 

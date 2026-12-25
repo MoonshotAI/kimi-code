@@ -5,14 +5,14 @@ export const DETAILS_VIEW_KEY = 'kimi-web.project-details.v1';
 
 export type FilesKind = 'files' | 'made';
 export type FilesView = 'gallery' | 'list';
-export type DetailsSectionName = 'instructions' | FilesKind | 'roles' | 'memory';
+export type DetailsSectionName = 'not-in-main' | 'instructions' | FilesKind | 'roles' | 'memory';
 
 interface ProjectDetailsView {
   folded?: DetailsSectionName[];
   lists?: FilesKind[];
 }
 
-const SECTIONS: readonly DetailsSectionName[] = ['instructions', 'files', 'made', 'roles', 'memory'];
+const SECTIONS: readonly DetailsSectionName[] = ['not-in-main', 'instructions', 'files', 'made', 'roles', 'memory'];
 const KINDS: readonly FilesKind[] = ['files', 'made'];
 
 function known<T extends string>(value: unknown, names: readonly T[]): T[] {

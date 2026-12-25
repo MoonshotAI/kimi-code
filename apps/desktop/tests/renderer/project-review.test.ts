@@ -96,7 +96,7 @@ function shell() {
     activeSession: shallowRef<AppSession | undefined>(undefined),
     panel: { activeTab: ref(null), panelTabs: ref([]), panelVisible: ref(false), panelExpanded: ref(false), openTab: vi.fn(), hidePanel: vi.fn(), showPanel: vi.fn(), openDiffDetail: vi.fn(), toggleExpanded: vi.fn() } as never,
     areaWidth: ref(1200), mobile: ref(false),
-    chat: () => ({ appendToComposer: vi.fn(), revealMessage: vi.fn() }), details: () => null,
+    chat: () => ({ appendToComposer: vi.fn(), revealMessage: vi.fn(), send: vi.fn(), sendBlocked: false, loading: false }), details: () => null,
     selectSession: (id) => selected.push(id), leaveSession: vi.fn(), pickFolder: async () => undefined, notifyError, notifyWarning, modelName: (id) => id.toUpperCase(), locale: ref('en'), t: (key, params) => (params ? `${key} ${JSON.stringify(params)}` : key),
   }))!;
   return { made, selected, notifyError, notifyWarning };

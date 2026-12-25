@@ -22,6 +22,7 @@ const props = withDefaults(
     projectId: string;
     tab?: Tab;
     onPickFolder?: () => Promise<string | undefined>;
+    askBlocked?: boolean;
   }>(),
   { tab: 'general', onPickFolder: undefined },
 );
@@ -31,7 +32,7 @@ const emit = defineEmits<{
   archived: [];
   deleted: [];
   openThread: [threadId: string];
-  viewChanges: [threadId: string];
+  ask: [title: string];
   openAppSettings: [];
   installGit: [];
   'update:tab': [tab: Tab];
@@ -75,7 +76,8 @@ provide(ProjectSettingsKey, {
   patch,
   pickFolder: props.onPickFolder,
   openThread: (threadId) => emit('openThread', threadId),
-  viewChanges: (threadId) => emit('viewChanges', threadId),
+  askBlocked: computed(() => props.askBlocked),
+  ask: (title) => emit('ask', title),
   openAppSettings: () => emit('openAppSettings'),
   installGit: () => emit('installGit'),
 });

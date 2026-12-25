@@ -8,7 +8,6 @@ import { projectWorktreesStore, projectsStore } from '../../client/stores';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import ProjectEmpty from './empty/ProjectEmpty.vue';
 import FreeSpaceDialog from './FreeSpaceDialog.vue';
-import MergeDialog from './MergeDialog.vue';
 import RemoveWorktreeDialog from './RemoveWorktreeDialog.vue';
 import StopTrackingDialog from './StopTrackingDialog.vue';
 import SettingsSection from './settings/SettingsSection.vue';
@@ -25,11 +24,10 @@ interface Entry {
 
 type OpenDialog =
   | { what: 'remove' | 'log' | 'forget'; worktree: AppProjectWorktree }
-  | { what: 'space' }
-  | { what: 'merge'; threadIds: string[] };
+  | { what: 'space' };
 
-const props = defineProps<{ projectId: string }>();
-const emit = defineEmits<{ openThread: [threadId: string]; viewChanges: [threadId: string] }>();
+const props = defineProps<{ projectId: string; askBlocked?: boolean }>();
+const emit = defineEmits<{ openThread: [threadId: string]; ask: [title: string] }>();
 
 const GROUPS: readonly WorktreeGroup[] = ['attention', 'use', 'spare'];
 const FEW = 5;
@@ -136,14 +134,14 @@ function openThreadOf(worktree: AppProjectWorktree): void {
   if (threadId !== undefined) emit('openThread', threadId);
 }
 
-function act(what: 'thread' | 'reveal' | 'merge' | 'remove' | 'forget'): void {
+function act(what: 'thread' | 'reveal' | 'ask' | 'remove' | 'forget'): void {
   const worktree = target.value;
   closeMenu();
   restoreFocus();
   if (worktree === undefined) return;
   if (what === 'thread') openThreadOf(worktree);
   else if (what === 'reveal') void reveal?.(worktree.path);
-  else if (what === 'merge') dialog.value = { what, threadIds: [threadOf(worktree)!] };
+  else if (what === 'ask') emit('ask', worktreeTitle(worktree, t));
   else dialog.value = { what, worktree };
 }
 
@@ -166,12 +164,6 @@ function report(worktrees: readonly AppProjectWorktree[], results: readonly AppP
 function onRemoved(worktree: AppProjectWorktree, result: AppProjectWorktreeRemoval): void {
   dialog.value = null;
   report([worktree], [result]);
-}
-
-function leaveTo(where: 'openThread' | 'viewChanges', threadId: string): void {
-  dialog.value = null;
-  if (where === 'openThread') emit('openThread', threadId);
-  else emit('viewChanges', threadId);
 }
 </script>
 
@@ -249,13 +241,13 @@ function leaveTo(where: 'openThread' | 'viewChanges', threadId: string): void {
         {{ t(revealLabelKey()) }}
       </MenuItem>
       <MenuItem
-        data-item="merge"
-        :disabled="!can('merge') || !canMerge(target)"
+        data-item="ask"
+        :disabled="!can('merge') || !canMerge(target) || askBlocked"
         :title="can('merge') ? (canMerge(target) ? undefined : t('projectWorktrees.list.nothingToMerge')) : t('projectWorktrees.notBuilt')"
-        @click="act('merge')"
+        @click="act('ask')"
       >
-        <template #icon><Icon name="tower-merge" size="md" /></template>
-        {{ t('projectWorktrees.list.merge') }}
+        <template #icon><Icon name="tower-ask-coordinator" size="md" /></template>
+        {{ t('projectWorktrees.list.ask') }}
       </MenuItem>
       <MenuItem separator />
       <MenuItem v-if="canStopTracking(target)" data-item="forget" @click="act('forget')">
@@ -295,14 +287,6 @@ function leaveTo(where: 'openThread' | 'viewChanges', threadId: string): void {
     :project-id="projectId"
     @close="dialog = null"
     @done="report($event.worktrees, $event.results)"
-  />
-  <MergeDialog
-    v-if="dialog?.what === 'merge'"
-    :project-id="projectId"
-    :thread-ids="dialog.threadIds"
-    @close="dialog = null"
-    @open-thread="leaveTo('openThread', $event)"
-    @view-changes="leaveTo('viewChanges', $event)"
   />
 </template>
 

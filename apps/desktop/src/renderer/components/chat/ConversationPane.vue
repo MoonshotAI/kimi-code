@@ -6,7 +6,7 @@ import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, TaskItem, TurnAttachment, UIQuestion } from '../../types';
 import type { QuestionResponse } from '../../api/types';
 import { useSidebarTabs } from '../../core/composables';
-import { BottomSheet, ChatPane, JumpToBottomPill, ModelSwitchLine, openQuestions, openWrapUpQuestion, ProjectQuestionCard, ProjectQuestionHint, questionDraft, replyToQuestion, TurnFailedCard, useCoordinatorSwitches, WrapUpChoicesKey, ErrorBoundary, Composer, WorkspaceTrustDialog, WorkspaceRecentSessions, ConversationToc, type ConversationTocItem, KimiCodeWordmark, KimiMascotPeek, CreateEnvironmentPicker, CreateSourceBranchPicker, turnHasOutput, turnTocTitle } from '../../features';
+import { BottomSheet, canChoose, ChatPane, choiceText, JumpToBottomPill, ModelSwitchLine, openQuestions, openWrapUpQuestion, ProjectQuestionCard, ProjectQuestionHint, questionDraft, replyToQuestion, TurnFailedCard, useCoordinatorSwitches, WrapUpChoicesKey, ErrorBoundary, Composer, WorkspaceTrustDialog, WorkspaceRecentSessions, ConversationToc, type ConversationTocItem, KimiCodeWordmark, KimiMascotPeek, CreateEnvironmentPicker, CreateSourceBranchPicker, turnHasOutput, turnTocTitle } from '../../features';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon, WorkspacePickMenu } from '../../features/support';
 import { hostsStore, configStore, sessionShellStore, promptStore, approvalsStore, sessionRuntimeStore } from '../../client/stores';
 import ChatHeader from './ChatHeader.vue';
@@ -531,16 +531,22 @@ const openChoiceId = computed(() => {
 const choicesDisabled = computed(() =>
   sendingChoice.value || sessionLoading.value || props.working === true || turnActive.value
   || pendingQuestion.value !== undefined || pendingApproval.value !== undefined);
+const sendBlocked = computed(() => choicesDisabled.value || (props.queued?.length ?? 0) > 0);
+
+function sendAsUser(text: string): void {
+  if (sendBlocked.value || trustSubmitBlockedReason.value !== undefined || !gateSubmit()) return;
+  sendingChoice.value = true;
+  void Promise.resolve(composerEvents.submit({ text, attachments: [], preserveDraft: true })).finally(() => {
+    sendingChoice.value = false;
+  });
+}
+
 provide(WrapUpChoicesKey, {
   openId: openChoiceId,
   disabled: choicesDisabled,
-  choose: (question, option) => {
-    if (choicesDisabled.value || question.toolId !== openChoiceId.value || !question.options.includes(option)) return;
-    if (trustSubmitBlockedReason.value !== undefined || !gateSubmit()) return;
-    sendingChoice.value = true;
-    void Promise.resolve(composerEvents.submit({ text: option, attachments: [], preserveDraft: true })).finally(() => {
-      sendingChoice.value = false;
-    });
+  choose: (question, option, items) => {
+    if (question.toolId !== openChoiceId.value || !canChoose(question, option, items)) return;
+    sendAsUser(choiceText(option, items));
   },
 });
 
@@ -928,7 +934,7 @@ function revealMessage(messageId: string): void {
   void nextTick(() => (chatPaneRef.value as { revealMessage?: (id: string) => void } | null)?.revealMessage?.(messageId));
 }
 
-defineExpose({ revealMessage, loadComposerForEdit, fillComposerDraft, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
+defineExpose({ revealMessage, sendAsUser, sendBlocked, sessionLoading, loadComposerForEdit, fillComposerDraft, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
 </script>
 
 <template>

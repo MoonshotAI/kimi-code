@@ -150,14 +150,14 @@ describe('Associated Files in Details', () => {
   it('folds each section by its header and remembers it', async () => {
     let host = await open();
     const fold = (): HTMLButtonElement[] => [...host.querySelectorAll<HTMLButtonElement>('.ds-fold')];
-    expect(fold().map((el) => el.getAttribute('aria-expanded'))).toEqual(['true', 'true', 'true', 'true', 'true']);
-    for (const index of [0, 1, 4]) fold()[index]!.click();
+    expect(fold().map((el) => el.getAttribute('aria-expanded'))).toEqual(['true', 'true', 'true', 'true', 'true', 'true']);
+    for (const index of [1, 2, 5]) fold()[index]!.click();
     await nextTick();
     expect(names(host)).toEqual([]);
     cleanups.pop()!();
     host = await open();
-    expect(fold().map((el) => el.getAttribute('aria-expanded'))).toEqual(['false', 'false', 'true', 'true', 'false']);
-    fold()[1]!.click();
+    expect(fold().map((el) => el.getAttribute('aria-expanded'))).toEqual(['true', 'false', 'false', 'true', 'true', 'false']);
+    fold()[2]!.click();
     await nextTick();
     expect(names(host)).toHaveLength(4);
   });

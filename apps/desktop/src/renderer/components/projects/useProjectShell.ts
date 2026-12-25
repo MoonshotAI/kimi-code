@@ -3,7 +3,7 @@ import type { Translator } from '../../core/contracts';
 import type { AppProjectDetail, AppProjectModelFallback, AppSession } from '../../core/api';
 import { openProjectThread as revealThread, projectActions, useProject, useProjectPane, type usePanelTabs } from '../../client/composables';
 import { phoneStepBack } from '../../client/composables/phoneSteps';
-import { projectsStore, sessionsStore } from '../../client/stores';
+import { projectsStore, projectWorktreesStore, sessionsStore } from '../../client/stores';
 
 export const PROJECT_PANEL_BESIDE_MIN = 800;
 
@@ -16,6 +16,9 @@ export interface ProjectDetailsHandle {
 export interface ProjectChatHandle {
   appendToComposer: (text: string) => void;
   revealMessage: (messageId: string) => void;
+  send: (text: string) => void;
+  sendBlocked: boolean;
+  loading: boolean;
 }
 
 export interface ProjectShellOptions {
@@ -118,7 +121,10 @@ export function useProjectShell(options: ProjectShellOptions) {
 
   function showChanges(threadId: string): void {
     if (threadId !== expandedThreadId.value) pane.openThread(threadId);
-    panel.openDiffDetail(undefined, { agentId: threadId });
+    const workspace = threads.value.find((item) => item.id === threadId)?.workspace;
+    const root = workspace?.kind === 'worktree' && workspace.link !== 'attached' ? workspace.path : undefined;
+    const target = projectWorktreesStore().mergePreviewById[projectId.value ?? '']?.targetBranch;
+    void nextTick(() => panel.openDiffDetail(root, { agentId: threadId, scope: 'branch', baseRef: target || undefined }));
   }
 
   function openThread(threadId: string, messageId?: string, focus?: boolean): void {
@@ -151,8 +157,8 @@ export function useProjectShell(options: ProjectShellOptions) {
     else panel.hidePanel();
   }
 
-  function selectChat(chatId: string, keepPanel: boolean): void {
-    if (mobile.value && options.openOnPhone) void options.openOnPhone(chatId, keepPanel);
+  async function selectChat(chatId: string, keepPanel: boolean): Promise<void> {
+    if (mobile.value && options.openOnPhone) await options.openOnPhone(chatId, keepPanel);
     else options.selectSession(chatId);
   }
 
@@ -214,25 +220,54 @@ export function useProjectShell(options: ProjectShellOptions) {
     const current = (): boolean => turn === opening && sessionId.value === from;
     try {
       const chatId = await loadChat(id);
-      if (current()) selectChat(chatId, keepPanel);
+      if (current()) await selectChat(chatId, keepPanel);
     } catch (error) {
       if (current()) options.notifyError(t('sidebar.projectOpenFailed'), error, () => void openProject(id, keepPanel));
     }
   }
 
-  async function openProjectThread(id: string, threadId: string, view: 'thread' | 'changes' = 'thread'): Promise<void> {
-    const show = (): void => (view === 'changes' ? showChanges(threadId) : openThread(threadId));
+  async function openProjectThread(id: string, threadId: string): Promise<void> {
     if (projectId.value === id && sessionId.value !== undefined) {
-      selectChat(sessionId.value, true);
-      show();
+      void selectChat(sessionId.value, true);
+      openThread(threadId);
       return;
     }
     const chatId = chatIdOf(id);
     if (chatId !== undefined) revealThread(chatId, threadId);
     await openProject(id, true);
-    if (view !== 'changes') return;
+  }
+
+  const askBlocked = computed(() => options.chat().sendBlocked);
+
+  function askAbout(title: string): void {
+    if (askBlocked.value) return;
+    options.chat().send(t('projectWorktrees.notInMain.question', { title }));
+    showChat();
+    if (mobile.value) closePanel();
+  }
+
+  function chatLoaded(): Promise<boolean> {
+    const chatId = sessionId.value;
+    return new Promise((resolve) => {
+      const stop = watch([sessionId, () => options.chat().loading] as const, ([current, loading]) => {
+        if (current === chatId && loading) return;
+        resolve(current === chatId);
+        void nextTick(() => stop());
+      }, { immediate: true });
+    });
+  }
+
+  async function askInProject(id: string, title: string): Promise<void> {
+    if (projectId.value === id && sessionId.value !== undefined) await selectChat(sessionId.value, false);
+    else await openProject(id);
     await nextTick();
-    if (projectId.value === id) show();
+    if (projectId.value !== id || !(await chatLoaded())) return;
+    if (!askBlocked.value) {
+      askAbout(title);
+      return;
+    }
+    showChat();
+    options.chat().appendToComposer(t('projectWorktrees.notInMain.question', { title }));
   }
 
   const newProjectOpen = ref(false);
@@ -334,6 +369,9 @@ export function useProjectShell(options: ProjectShellOptions) {
     closeActiveView,
     openProject,
     openProjectThread,
+    askBlocked,
+    askAbout,
+    askInProject,
     newProjectOpen,
     settings,
     deletingId,

@@ -53,6 +53,10 @@ export interface ProjectPanelContext {
   previewFile: (request: { fileId: string; path?: string }) => void;
   requestRolePrompt: (request: { roleId?: string; mode: 'describe' | 'change' }) => void;
   openSettings: (section?: string) => void;
+  showChanges: (threadId: string) => void;
+  askBlocked: boolean;
+  askAbout: (title: string) => void;
+  openPr: (url: string) => void;
   openBrowserTab: (browserId: string) => void;
   stepBack?: () => void;
   pickFolder?: () => Promise<string | undefined>;
@@ -305,6 +309,10 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         onPreviewFile: project.previewFile,
         onRequestRolePrompt: project.requestRolePrompt,
         onOpenSettings: project.openSettings,
+        askBlocked: project.askBlocked,
+        onAskAbout: project.askAbout,
+        onShowChanges: project.showChanges,
+        onOpenPr: project.openPr,
         pickFolder: project.pickFolder,
       };
     }

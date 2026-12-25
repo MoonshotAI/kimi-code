@@ -334,7 +334,7 @@ onMounted(load);
       </SettingsSection>
     </div>
     <div class="sections" :class="{ 'is-off': listOff }" :inert="listOff || undefined">
-      <ProjectWorktreesSection :project-id="projectId" @open-thread="settings.openThread" @view-changes="settings.viewChanges" />
+      <ProjectWorktreesSection :project-id="projectId" :ask-blocked="settings.askBlocked.value" @open-thread="settings.openThread" @ask="settings.ask" />
     </div>
   </template>
 

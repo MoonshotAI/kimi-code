@@ -6,7 +6,6 @@ import { isProjectChatRequest, projectRequestThread, useApprovalActions } from '
 import { approvalsStore } from '../../client/stores';
 import {
   FreeSpaceDialog,
-  MergeCard,
   ProjectChatNotices,
   QuestionStrip,
   toUiQuestion,
@@ -51,11 +50,6 @@ const busyIds = computed(() => [
 <template>
   <div v-if="shell && shell.projectId.value && shell.sessionId.value" class="project-dock">
     <ProjectChatNotices :session-id="shell.sessionId.value" @free-up-space="freeingSpace = true" />
-    <MergeCard
-      :project-id="shell.projectId.value"
-      @open-thread="shell.openThread($event)"
-      @view-changes="shell.showChanges($event)"
-    />
     <QuestionStrip
       v-if="shown.length > 0"
       :questions="shown"

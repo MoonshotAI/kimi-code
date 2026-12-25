@@ -180,7 +180,7 @@ onMounted(prepare);
                 <code v-for="file in checks[item.id]!.uncommittedFiles" :key="file" class="ps-code">{{ file }}</code>
               </span>
               <span v-if="checks[item.id]!.unmergedCommits > 0" class="commits">
-                <i18n-t keypath="projectWorktrees.merge.onBranch">
+                <i18n-t keypath="projectWorktrees.freeSpace.onBranch">
                   <template #commits>{{ t('projectWorktrees.kept.unmergedN', { n: checks[item.id]!.unmergedCommits }, checks[item.id]!.unmergedCommits) }}</template>
                   <template #branch><code class="ps-code">{{ item.branch }}</code></template>
                 </i18n-t>

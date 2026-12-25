@@ -13,7 +13,8 @@ export interface ProjectSettingsContext {
   patch: (input: UpdateProjectInput) => Promise<boolean>;
   pickFolder?: () => Promise<string | undefined>;
   openThread: (threadId: string) => void;
-  viewChanges: (threadId: string) => void;
+  askBlocked: ComputedRef<boolean>;
+  ask: (title: string) => void;
   openAppSettings: () => void;
   installGit: () => void;
 }

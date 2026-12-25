@@ -3498,7 +3498,10 @@ export interface AppProjectMergePreview {
     commits: number;
     filesChanged: number;
     ready: boolean;
-    blockedBy?: 'working' | 'uncommitted' | 'conflict' | 'main_dirty';
+    finished?: boolean;
+    finishing?: boolean;
+    pullRequest?: { number: number; url: string; state: 'open' | 'merged' | 'closed' };
+    blockedBy?: 'working' | 'uncommitted' | 'conflict' | 'main_dirty' | 'pull_request';
     conflictFiles?: string[];
     log?: { sha: string; subject: string }[];
   }[];

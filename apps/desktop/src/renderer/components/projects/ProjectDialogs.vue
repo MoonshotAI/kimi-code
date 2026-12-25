@@ -16,11 +16,18 @@ function openGitDownload(): void {
   window.open('https://git-scm.com/downloads', '_blank', 'noopener');
 }
 
-async function openThread(threadId: string, view: 'thread' | 'changes' = 'thread'): Promise<void> {
+async function openThread(threadId: string): Promise<void> {
   const id = shell?.settings.value?.projectId;
   if (!shell || id === undefined) return;
   shell.settings.value = null;
-  await shell.openProjectThread(id, threadId, view);
+  await shell.openProjectThread(id, threadId);
+}
+
+async function ask(title: string): Promise<void> {
+  const id = shell?.settings.value?.projectId;
+  if (!shell || id === undefined) return;
+  shell.settings.value = null;
+  await shell.askInProject(id, title);
 }
 </script>
 
@@ -40,11 +47,12 @@ async function openThread(threadId: string, view: 'thread' | 'changes' = 'thread
       :project-id="shell.settings.value.projectId"
       :tab="shell.settings.value.tab"
       :on-pick-folder="pickFolder"
+      :ask-blocked="shell.settings.value.projectId === shell.projectId.value && shell.askBlocked.value"
       @update:tab="(tab: ProjectSettingsTab) => { if (shell?.settings.value) shell.settings.value = { ...shell.settings.value, tab }; }"
       @archived="shell.settings.value && shell.onArchived(shell.settings.value.projectId)"
       @deleted="shell.settings.value && shell.onDeleted(shell.settings.value.projectId)"
       @open-thread="openThread"
-      @view-changes="openThread($event, 'changes')"
+      @ask="ask"
       @open-app-settings="shell.settings.value = null; emit('openAppSettings')"
       @install-git="openGitDownload"
       @close="shell.settings.value = null"

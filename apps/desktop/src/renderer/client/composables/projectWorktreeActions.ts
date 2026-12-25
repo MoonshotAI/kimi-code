@@ -2,11 +2,9 @@ import type {
   AppEvent,
   AppProjectFreeSpacePlan,
   AppProjectMergePreview,
-  AppProjectMergeResult,
   AppProjectRepoInfo,
   AppProjectScriptKind,
   AppProjectScriptState,
-  AppProjectWorktree,
   AppProjectWorktreeForgetResult,
   AppProjectWorktreeInventory,
   AppProjectWorktreeRemoval,
@@ -33,8 +31,6 @@ export function projectWorktreeActions(): ProjectWorktreeActions {
 }
 
 function createProjectWorktreeActions(store: ProjectWorktreesStore) {
-  const previewThreadIds = new Map<string, string[] | undefined>();
-
   const inventoryRefetch = createKeyedRefetch<AppProjectWorktreeInventory>(
     (projectId) => getClientApi().getProjectWorktrees(projectId),
     (projectId, inventory) => store.setInventory(projectId, inventory),
@@ -44,7 +40,7 @@ function createProjectWorktreeActions(store: ProjectWorktreesStore) {
     (projectId, scripts) => store.setScripts(projectId, scripts),
   );
   const previewRefetch = createKeyedRefetch<AppProjectMergePreview>(
-    (projectId) => getClientApi().getProjectMergePreview(projectId, previewThreadIds.get(projectId)),
+    (projectId) => getClientApi().getProjectMergePreview(projectId),
     (projectId, preview) => store.setMergePreview(projectId, preview),
   );
   const freeSpaceRefetch = createKeyedRefetch<AppProjectFreeSpacePlan>(
@@ -60,8 +56,7 @@ function createProjectWorktreeActions(store: ProjectWorktreesStore) {
     return scriptsRefetch.run(projectId);
   }
 
-  function loadMergePreview(projectId: string, threadIds?: string[]): Promise<AppProjectMergePreview> {
-    previewThreadIds.set(projectId, threadIds);
+  function loadMergePreview(projectId: string): Promise<AppProjectMergePreview> {
     return previewRefetch.run(projectId);
   }
 
@@ -118,18 +113,6 @@ function createProjectWorktreeActions(store: ProjectWorktreesStore) {
     );
   }
 
-  function merge(projectId: string, threadIds: string[]): Promise<AppProjectMergeResult[]> {
-    return whileBusy(projectId, 'merging', () =>
-      getClientApi().mergeProjectThreads(projectId, threadIds),
-    );
-  }
-
-  async function leaveOnBranch(projectId: string, worktreeIds: string[]): Promise<AppProjectWorktree[]> {
-    const items = await getClientApi().leaveProjectWorktreesOnBranch(projectId, worktreeIds);
-    refreshWorktrees(projectId);
-    return items;
-  }
-
   async function initRepo(projectId: string): Promise<AppProjectRepoInfo> {
     const repo = await getClientApi().initProjectRepo(projectId);
     refreshWorktrees(projectId);
@@ -173,7 +156,8 @@ function createProjectWorktreeActions(store: ProjectWorktreesStore) {
   }
 
   function refreshLoaded(): void {
-    for (const projectId of Object.keys(store.inventoryById)) refreshWorktrees(projectId);
+    const seen = new Set([...Object.keys(store.inventoryById), ...Object.keys(store.mergePreviewById)]);
+    for (const projectId of seen) refreshWorktrees(projectId);
     for (const projectId of Object.keys(store.scriptsById)) refreshScripts(projectId);
   }
 
@@ -181,7 +165,6 @@ function createProjectWorktreeActions(store: ProjectWorktreesStore) {
     for (const refetch of [inventoryRefetch, scriptsRefetch, previewRefetch, freeSpaceRefetch]) {
       refetch.forget(projectId);
     }
-    previewThreadIds.delete(projectId);
     store.forgetProject(projectId);
   }
 
@@ -189,7 +172,6 @@ function createProjectWorktreeActions(store: ProjectWorktreesStore) {
     for (const refetch of [inventoryRefetch, scriptsRefetch, previewRefetch, freeSpaceRefetch]) {
       refetch.forget();
     }
-    previewThreadIds.clear();
     store.reset();
   }
 
@@ -198,10 +180,8 @@ function createProjectWorktreeActions(store: ProjectWorktreesStore) {
     inspect,
     remove,
     forget,
-    leaveOnBranch,
     initRepo,
     loadMergePreview,
-    merge,
     loadFreeSpace,
     loadScripts,
     saveScript,

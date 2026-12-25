@@ -16,6 +16,7 @@ import InstructionsSection from './InstructionsSection.vue';
 import MemoryEditor from './MemoryEditor.vue';
 import MemorySection from './MemorySection.vue';
 import MoreMenu, { type MoreMenuItem } from './MoreMenu.vue';
+import NotInMainSection from './NotInMainSection.vue';
 import { reportFailure } from './reportFailure';
 import { firstOf, projectModelChoice } from './roleModels';
 import RoleDialog from './RoleDialog.vue';
@@ -26,11 +27,14 @@ import { projectActions } from '../../client/composables/projectActions';
 
 const TALL_PANE = 1000;
 
-const props = defineProps<{ projectId: string; sessionId?: string; pickFolder?: () => Promise<string | undefined> }>();
+const props = defineProps<{ projectId: string; sessionId?: string; pickFolder?: () => Promise<string | undefined>; askBlocked?: boolean }>();
 const emit = defineEmits<{
   previewFile: [target: { fileId: string; path?: string }];
   requestRolePrompt: [request: { roleId?: string; mode: 'describe' | 'change' }];
   openSettings: [section?: string];
+  askAbout: [title: string];
+  showChanges: [threadId: string];
+  openPr: [url: string];
 }>();
 
 const { t } = useI18n();
@@ -299,6 +303,18 @@ watch(
         @drop-items="drop"
       />
       <div v-else ref="scroller" class="details-scroll">
+        <NotInMainSection
+          :project-id="projectId"
+          :threads="projectThreads"
+          :roles="project.roles"
+          :folded="isFolded('not-in-main')"
+          :ask-blocked="askBlocked"
+          @toggle="setFolded('not-in-main', !isFolded('not-in-main'))"
+          @open-thread="openThread"
+          @show-changes="emit('showChanges', $event)"
+          @open-pr="emit('openPr', $event)"
+          @ask="emit('askAbout', $event)"
+        />
         <InstructionsSection
           :project-id="projectId"
           :instructions="project.instructions"

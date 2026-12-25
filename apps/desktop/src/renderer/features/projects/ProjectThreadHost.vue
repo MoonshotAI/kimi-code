@@ -6,6 +6,7 @@ import { sessionObservationOptions, turnFileChangesFetcher } from '../../client/
 import { FetchTurnFileChangesKey } from '../../client/contracts';
 import { panelApiKey } from '../../client/panel';
 import { phoneStepBack, useProjectPane } from '../../client/composables';
+import { projectWorktreeActions } from '../../client/composables/projectWorktreeActions';
 import { projectsStore, projectWorktreesStore } from '../../client/stores';
 import ThreadView from './ThreadView.vue';
 import { useThreadConversation } from './useThreadConversation';
@@ -49,6 +50,12 @@ const worktree = computed(() => {
   if (workspace?.kind !== 'worktree') return undefined;
   return projectWorktreesStore().inventoryById[props.projectId]?.items.find((item) => item.id === workspace.worktreeId);
 });
+// Beside the chat, the list of sub-sessions loads this.
+watch(() => props.expanded && thread.value?.workspace?.kind === 'worktree', (wanted) => {
+  if (wanted && projectWorktreesStore().inventoryById[props.projectId] === undefined) {
+    void projectWorktreeActions().load(props.projectId).catch(() => undefined);
+  }
+}, { immediate: true });
 const request = computed(() => (pane.request.value?.threadId === props.threadId ? pane.request.value : undefined));
 
 watch(request, async (next) => {

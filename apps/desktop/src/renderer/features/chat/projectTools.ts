@@ -74,6 +74,7 @@ export interface WrapUpQuestion {
   toolId: string;
   ask: string;
   options: readonly string[];
+  items?: readonly string[];
 }
 
 export function wrapUpQuestion(tool: ToolCall): WrapUpQuestion | undefined {
@@ -81,7 +82,19 @@ export function wrapUpQuestion(tool: ToolCall): WrapUpQuestion | undefined {
   const { ask, options } = projectToolResult(tool);
   const isText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
   if (!isText(ask) || !Array.isArray(options) || options.length < 2 || !options.every(isText)) return undefined;
-  return { toolId: tool.id, ask, options };
+  const items = projectToolResult(tool).items ?? parseArgRecord(tool.arg)?.items;
+  if (!Array.isArray(items) || items.length === 0 || !items.every(isText)) return { toolId: tool.id, ask, options };
+  return { toolId: tool.id, ask, options, items: [...new Set(items.map((item) => item.trim()))] };
+}
+
+export function choiceText(option: string, items: readonly string[]): string {
+  return items.length === 0 ? option : `${option}: ${items.join(', ')}`;
+}
+
+export function canChoose(question: WrapUpQuestion, option: string, items: readonly string[]): boolean {
+  if (!question.options.includes(option)) return false;
+  if (question.items === undefined) return items.length === 0;
+  return items.length > 0 && items.every((item) => question.items!.includes(item));
 }
 
 export function openWrapUpQuestion(turns: readonly ChatTurn[]): WrapUpQuestion | undefined {
@@ -102,7 +115,7 @@ export function openWrapUpQuestion(turns: readonly ChatTurn[]): WrapUpQuestion |
 export interface WrapUpChoices {
   openId: ComputedRef<string | undefined>;
   disabled: ComputedRef<boolean>;
-  choose: (question: WrapUpQuestion, option: string) => void;
+  choose: (question: WrapUpQuestion, option: string, items: readonly string[]) => void;
 }
 
 export const WrapUpChoicesKey: InjectionKey<WrapUpChoices> = Symbol('wrapUpChoices');

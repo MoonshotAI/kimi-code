@@ -25,21 +25,6 @@ afterEach(() => {
 });
 
 describe('project worktrees store', () => {
-  it('merges what is ready and refreshes the list, the preview and the space plan', async () => {
-    start();
-    await Promise.all([projectWorktreeActions().load(ID), projectWorktreeActions().loadMergePreview(ID), projectWorktreeActions().loadFreeSpace(ID)]);
-    expect(store.inventoryById[ID]?.readyToMerge).toBe(4);
-    const merge = projectWorktreeActions().merge(ID, ['d1', 'd2']);
-    expect(store.busyById[ID]).toBe('merging');
-    expect((await merge).map((result) => result.status)).toEqual(['merged', 'conflict']);
-    expect(store.busyById[ID]).toBeUndefined();
-    await vi.waitFor(() => {
-      expect(store.inventoryById[ID]?.readyToMerge).toBe(3);
-      expect(store.mergePreviewById[ID]?.items).toHaveLength(3);
-      expect(store.freeSpaceById[ID]?.groups[0]?.worktreeIds).toHaveLength(6);
-    });
-  });
-
   it('removes only what the user allowed', async () => {
     start();
     await projectWorktreeActions().load(ID);
@@ -49,10 +34,8 @@ describe('project worktrees store', () => {
     expect(refused).toMatchObject([{ removed: false }]);
     const removed = await projectWorktreeActions().remove(ID, { worktreeIds: ['wt-1223e4d2'], allow: 'files' });
     expect(removed[0]?.savedTo).toContain('1223-e4d2');
-    await projectWorktreeActions().leaveOnBranch(ID, ['wt-12240f3c']);
     await vi.waitFor(() => {
       expect(store.inventoryById[ID]?.items.some((item) => item.id === 'wt-1223e4d2')).toBe(false);
-      expect(store.inventoryById[ID]?.items.find((item) => item.id === 'wt-12240f3c')?.leftOnBranch).toBe(true);
     });
   });
 
@@ -77,8 +60,8 @@ describe('project worktrees store', () => {
   });
 
   it('rejects on failure and is not left busy', async () => {
-    start({ mergeProjectThreads: async () => Promise.reject(new Error('git failed')) });
-    await expect(projectWorktreeActions().merge(ID, ['d1'])).rejects.toThrow('git failed');
+    start({ removeProjectWorktrees: async () => Promise.reject(new Error('git failed')) });
+    await expect(projectWorktreeActions().remove(ID, { worktreeIds: ['wt-1223e4d2'], allow: 'files' })).rejects.toThrow('git failed');
     expect(store.busyById[ID]).toBeUndefined();
     await expect(projectWorktreeActions().load('gone')).rejects.toMatchObject({ code: 40424 });
   });
@@ -109,16 +92,16 @@ describe('project worktrees store', () => {
       },
     });
     const preview = (targetBranch: string) => ({ targetBranch, mainFolderDirtyFiles: [], items: [] });
-    const all = projectWorktreeActions().loadMergePreview(ID);
-    const one = projectWorktreeActions().loadMergePreview(ID, ['d1']);
-    asked[0]?.resolve(preview('all'));
-    await all;
+    const first = projectWorktreeActions().loadMergePreview(ID);
+    const last = projectWorktreeActions().loadMergePreview(ID);
+    asked[0]?.resolve(preview('first'));
+    await first;
     await vi.waitFor(() => {
       expect(asked).toHaveLength(2);
     });
-    asked[1]?.resolve(preview('one'));
-    await one;
-    expect(store.mergePreviewById[ID]?.targetBranch).toBe('one');
+    asked[1]?.resolve(preview('last'));
+    await last;
+    expect(store.mergePreviewById[ID]?.targetBranch).toBe('last');
   });
 
   it('forgets a deleted project, and a late answer does not bring it back', async () => {

@@ -8,7 +8,7 @@ import type {
 } from '../../core/api';
 import { clientPinia } from './pinia';
 
-export type ProjectWorktreesBusy = 'merging' | 'removing';
+export type ProjectWorktreesBusy = 'removing';
 
 export const useProjectWorktreesStore = defineStore('kimi.projectWorktrees', () => {
   const inventoryById = ref<Record<string, AppProjectWorktreeInventory>>({});
