@@ -228,6 +228,7 @@ const ROUTES = {
   grantProjectFileAccess: 'local',
   uploadProjectFile: 'local',
   deleteProjectFile: 'local',
+  unpinProjectFile: 'local',
   downloadProjectFile: 'local',
   createProjectSession: 'local',
   attachProjectSession: 'local',

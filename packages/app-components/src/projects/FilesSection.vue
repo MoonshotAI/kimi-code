@@ -24,6 +24,8 @@ const props = defineProps<{
   view: FilesView;
   folded: boolean;
   tall?: boolean;
+  /** For the section of threads: how many other files and folders outputs/ holds besides the pins. */
+  others?: number;
 }>();
 const emit = defineEmits<{
   toggle: [];
@@ -35,6 +37,7 @@ const emit = defineEmits<{
   locate: [fileId: string];
   remove: [fileId: string];
   keep: [item: FileItem];
+  unpin: [pinId: string];
   add: [kind: AddKind];
   dropItems: [event: DragEvent];
 }>();
@@ -47,6 +50,7 @@ const { addMenu, menuOf, openItem, onItemMenu } = useFileMenus({
   locate: (fileId) => emit('locate', fileId),
   remove: (fileId) => emit('remove', fileId),
   keep: (item) => emit('keep', item),
+  unpin: (pinId) => emit('unpin', pinId),
 });
 const { dropping, dropListeners } = useDropZone((event) => emit('dropItems', event), () => props.kind === 'files');
 
@@ -69,6 +73,8 @@ onBeforeUnmount(() => sizes?.disconnect());
 
 const limit = computed(() => (props.view === 'gallery' ? perRow.value * (props.tall ? 2 : 1) : LIST_ROWS));
 const shown = computed(() => props.items.slice(0, limit.value));
+const others = computed(() => props.others ?? 0);
+const outputsLink = computed(() => (others.value > 0 ? t('projectDetails.files.outputsLink', { count: others.value }) : undefined));
 const title = computed(() => t(`projectDetails.files.${props.kind === 'made' ? 'madeByThreads' : 'title'}`));
 </script>
 
@@ -106,15 +112,16 @@ const title = computed(() => t(`projectDetails.files.${props.kind === 'made' ? '
           @menu="onItemMenu"
         />
         <button
-          v-if="items.length > shown.length"
+          v-if="items.length > shown.length || others > 0"
           type="button"
           class="dt-quiet files-all"
           :class="{ 'is-indented': view === 'list' }"
           @click="emit('showAll')"
         >
-          {{ t('projectDetails.files.showAll', { count: items.length }) }}
+          {{ t('projectDetails.files.showAll', { count: items.length + others }) }}
         </button>
       </template>
+      <ProjectEmpty v-else-if="kind === 'made'" kind="made" :action="outputsLink" @act="emit('showAll')" />
       <ProjectEmpty v-else :kind="kind">
         <template #action="{ label }">
           <MoreMenu class="files-first" :text="label" :label="label" :items="addMenu" @select="emit('add', $event as AddKind)" />

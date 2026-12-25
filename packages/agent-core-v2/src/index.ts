@@ -405,6 +405,8 @@ export * from '#/features/project/tools/forwardMessageTool';
 export * from '#/features/project/tools/sendMessageTool';
 export * from '#/features/project/tools/turnProgressTool';
 export * from '#/features/project/tools/wrapUpTool';
+export * from '#/features/project/tools/pinFilesTool';
+export * from '#/features/project/pinnedFiles';
 export * from '#/features/project/projectFeature';
 export * from '#/features/usage/agent/usage';
 export * from '#/features/usage/agent/cacheProbe';

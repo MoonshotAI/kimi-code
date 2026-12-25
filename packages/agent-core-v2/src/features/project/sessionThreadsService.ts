@@ -114,7 +114,9 @@ import {
   type MovedThinking,
 } from './sessionThreads';
 import { changesNothing, mayBeChangingFiles, percentFull, shorten, sortByAttention } from './threadOverview';
+import { dropThreadPins, pinnedNamesOf } from './pinnedFiles';
 import { formatThreadTurnReport, threadReportOf, turnStepOf } from './threadReport';
+import { offerThreadProjectTools } from './threadProjectTools';
 import {
   readThreadsFile,
   THREADS_FILE_NAME,
@@ -1004,6 +1006,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     await this.forget(threadId);
     this.pump();
     await this.save();
+    await dropThreadPins(this.projectStore, this.sessionProject.projectId, threadId);
   }
 
   async stopAll(): Promise<void> {
@@ -2300,10 +2303,11 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private async sendOwedReports(threadId: string): Promise<void> {
     const messaging = this.messagingRef.current;
     for (const owed of this.owedReports.filter((report) => report.threadId === threadId)) {
+      const pinned = await pinnedNamesOf(this.projectStore, this.sessionProject.projectId, threadId);
       const thread = this.threadsById.get(threadId);
       if (thread === undefined || messaging === undefined || this.closing || this.disposed || this.stoppingAll) return;
       const ended = { ...thread, status: owed.status };
-      const { summary, content, fullContent } = formatThreadTurnReport(ended, owed.turn, owed.recap);
+      const { summary, content, fullContent } = formatThreadTurnReport(ended, owed.turn, owed.recap, pinned);
       await messaging
         .sendMessage({
           id: owed.messageId,
@@ -3003,6 +3007,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     }
     this.hideDisallowedTools(threadId, loop);
     await loop.ready();
+    if (ranBefore) await offerThreadProjectTools(handle).catch(() => undefined);
     if (!this.threadsById.has(threadId)) {
       const agent = this.agentLifecycle.get(threadId);
       if (agent !== undefined) await this.agentLifecycle.remove(agent);

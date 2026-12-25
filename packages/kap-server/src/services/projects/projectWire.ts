@@ -9,6 +9,7 @@ import type {
   ProjectModelFallback as CoreProjectModelFallback,
   ProjectRoleAccess as CoreProjectRoleAccess,
   ProjectOutputEntry,
+  ProjectPinEntry,
   ProjectRoleEntry,
   ProjectSnapshot,
   ProjectThreadCounts as CoreProjectThreadCounts,
@@ -31,6 +32,7 @@ import type {
   ProjectMessageReport,
   ProjectModelFallback,
   ProjectOutput,
+  ProjectPin,
   ProjectRole,
   ProjectRoleAccess,
   ProjectSummary,
@@ -93,6 +95,22 @@ function toWireProjectOutput(output: ProjectOutputEntry): ProjectOutput {
     mime_type: output.mimeType,
     thread_id: output.threadId,
     updated_at: iso(output.updatedAt),
+  };
+}
+
+function toWireProjectPin(pin: ProjectPinEntry): ProjectPin {
+  return {
+    id: pin.id,
+    name: pin.name,
+    path: pin.path,
+    kind: pin.kind,
+    note: pin.note,
+    thread_id: pin.threadId,
+    pinned_at: iso(pin.pinnedAt),
+    size: pin.size,
+    mime_type: pin.mimeType,
+    child_count: pin.childCount,
+    missing: pin.missing === true ? true : undefined,
   };
 }
 
@@ -220,12 +238,14 @@ export function toWireProjectSummary(
 export function toWireProjectDetail(
   snapshot: ProjectSnapshot,
   facts: ProjectSummaryFacts,
+  pins: readonly ProjectPinEntry[] = [],
 ): ProjectDetail {
   return {
     ...toWireProjectSummary(snapshot.meta, facts),
     instructions: snapshot.instructions,
     memory: snapshot.memory.map(toWireProjectMemory),
     outputs: snapshot.outputs.map(toWireProjectOutput),
+    pins: pins.map(toWireProjectPin),
     roles: snapshot.roles.map(toWireProjectRole),
     paths: {
       root_dir: snapshot.paths.rootDir,

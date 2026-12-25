@@ -45,6 +45,7 @@ import { IThreadConfigureTool, ThreadConfigureTool } from './tools/threadConfigu
 import { IThreadCreateTool, ThreadCreateTool } from './tools/threadCreateTool';
 import { IThreadListTool, ThreadListTool } from './tools/threadListTool';
 import { IThreadStopTool, ThreadStopTool } from './tools/threadStopTool';
+import { IPinFilesTool, PinFilesTool } from './tools/pinFilesTool';
 import { ITurnProgressTool, TurnProgressTool } from './tools/turnProgressTool';
 import { IWrapUpTool, WrapUpTool } from './tools/wrapUpTool';
 import { ProjectWorktreeService } from './worktree/projectWorktreeService';
@@ -156,6 +157,7 @@ export class ProjectFeature extends Feature {
     this.registerProjectTool(ISendMessageTool, SendMessageTool, 'SendMessage', isProjectAgent);
     this.registerProjectTool(ITurnProgressTool, TurnProgressTool, 'TurnProgress', isProjectThread);
     this.registerProjectTool(IWrapUpTool, WrapUpTool, 'WrapUp', isProjectAgent);
+    this.registerProjectTool(IPinFilesTool, PinFilesTool, 'PinFiles', isProjectThread);
 
     this.contributeProfiles([PROJECT_THREAD_PROFILE_DEF]);
   }

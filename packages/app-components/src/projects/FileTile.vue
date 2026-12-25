@@ -15,11 +15,11 @@ const meta = computed(() => metaOf(props.item, (key, named, plural) => t(key, na
 const under = computed(() => (props.item.parents?.length ? props.item.parents.join(' / ') : meta.value));
 const maker = computed(() => props.item.maker?.title);
 const label = computed(() =>
-  [props.item.name, under.value, maker.value && t('projectDetails.files.madeBy', { thread: maker.value })].filter(Boolean).join(', '));
+  [props.item.name, props.item.note, under.value, maker.value && t('projectDetails.files.madeBy', { thread: maker.value })].filter(Boolean).join(', '));
 </script>
 
 <template>
-  <div class="file-tile" :class="{ 'is-active': menuOpen }" :title="item.name">
+  <div class="file-tile" :class="{ 'is-active': menuOpen }" :title="item.note ? `${item.name}\n${item.note}` : item.name">
     <FileThumb class="file-tile-thumb" :project-id="projectId" :item="item" />
     <button type="button" class="dt-main" :aria-label="label" @click="emit('open')">
       <MiddleName :name="item.name" />

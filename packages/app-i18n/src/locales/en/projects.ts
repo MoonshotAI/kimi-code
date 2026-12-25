@@ -238,6 +238,8 @@ export default {
     modelSwitchBody: 'The next turn starts with the first model of the list that can be used again.',
     modelRestored: 'Back to {name}',
     made: 'Made {name}',
+    pinned: 'Pinned {name}',
+    unpinned: 'Unpinned {name}',
     changed: 'Changed {name}',
     files: '{n} file | {n} files',
     work: 'Worked in the thread',

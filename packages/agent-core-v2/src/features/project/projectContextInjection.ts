@@ -19,6 +19,7 @@ import { IProjectWorktreeService } from './projectWorktrees';
 import { describeRoleAccess } from './roleFields';
 import { ISessionThreadsService } from './sessionThreads';
 import { threadModelsOf } from './threadModels';
+import { PIN_FILES_INSTRUCTION } from './pinnedFiles';
 import { missingThreadTask } from './threadTask';
 import { sortByAttention } from './threadOverview';
 import {
@@ -291,6 +292,7 @@ function formatFullProjectContext(
       '- Execute your assigned task thoroughly. Write durable deliverables to outputs/ and update memory/ only for durable cross-thread insights.',
       '- Use SendMessage(to="coordinator", ...) to report key results or to ask a question. The Coordinator is the only agent you can write to.',
       '- Use TurnProgress to show the user the steps of a turn: a few short plain phrases, as its description says. Use WrapUp when finishing a turn.',
+      PIN_FILES_INSTRUCTION,
     );
   }
 
