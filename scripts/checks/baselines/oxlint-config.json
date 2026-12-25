@@ -24,7 +24,8 @@
     "*.generated.ts"
   ],
   "jsPlugins": [
-    "./scripts/no-crypto-random-uuid-lint-plugin.mjs"
+    "./scripts/no-crypto-random-uuid-lint-plugin.mjs",
+    "./scripts/no-module-level-t-lint-plugin.mjs"
   ],
   "options": {
     "typeAware": true
@@ -241,6 +242,7 @@
     "import/no-duplicates": "deny",
     "import/no-empty-named-blocks": "deny",
     "import/no-self-import": "deny",
+    "kimi-tui/no-module-level-t": "deny",
     "kimi/no-crypto-random-uuid": "deny",
     "no-array-constructor": "deny",
     "no-async-promise-executor": "deny",
