@@ -216,6 +216,7 @@ export const PluginPermissionsSchema = z
     network: z.array(PluginUiNetworkOriginSchema).optional(),
     sandbox: z.array(PluginSandboxPermissionSchema).optional(),
     scopes: z.array(PluginPermissionScopeSchema).optional(),
+    kap: z.array(PluginPermissionScopeSchema).optional(),
   })
   .superRefine((obj, ctx) => {
     for (const removedKey of REMOVED_LEGACY_PERMISSION_KEYS) {
@@ -228,11 +229,17 @@ export const PluginPermissionsSchema = z
       }
     }
   })
-  .transform(({ network, sandbox, scopes }) => ({
-    ...(network !== undefined ? { network } : {}),
-    ...(sandbox !== undefined ? { sandbox } : {}),
-    ...(scopes !== undefined ? { scopes } : {}),
-  }));
+  .transform(({ network, sandbox, scopes, kap }) => {
+    const mergedScopes =
+      scopes !== undefined || kap !== undefined
+        ? Array.from(new Set([...(scopes ?? []), ...(kap ?? [])]))
+        : undefined;
+    return {
+      ...(network !== undefined ? { network } : {}),
+      ...(sandbox !== undefined ? { sandbox } : {}),
+      ...(mergedScopes !== undefined ? { scopes: mergedScopes } : {}),
+    };
+  });
 
 export interface PluginUiPermissions {
   readonly network?: readonly string[];

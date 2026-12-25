@@ -1438,7 +1438,7 @@ function renderHostToolTitleTemplate(template: string, args: Readonly<Record<str
 
 function buildEnvPayload(instance: PluginSandboxInstance): Record<string, unknown> {
   const { state: shelfState } = usePlugins();
-  return {
+  return unwrapReactiveForClone({
     pluginId: instance.pluginId,
     version: instance.version,
     hostVersion: shelfState.hostVersion ?? '0.0.0',
@@ -1452,7 +1452,7 @@ function buildEnvPayload(instance: PluginSandboxInstance): Record<string, unknow
     ...(instance.interfaceLocales !== undefined
       ? { interfaceLocales: instance.interfaceLocales }
       : {}),
-  };
+  }) as Record<string, unknown>;
 }
 
 function settleActivationWaiters(instance: PluginSandboxInstance, activated: boolean): void {
