@@ -165,10 +165,10 @@ export interface DeleteRouteHost {
 
 function generateDocumentSchema(
   options: DefineRouteOptions<
-    z.ZodTypeAny | undefined,
-    z.ZodTypeAny | undefined,
-    z.ZodTypeAny | undefined,
-    z.ZodTypeAny | undefined
+    z.ZodType | undefined,
+    z.ZodType | undefined,
+    z.ZodType | undefined,
+    z.ZodType | undefined
   >,
   schema: Record<string, unknown>,
 ): Record<string, unknown> {

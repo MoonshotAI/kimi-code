@@ -560,19 +560,18 @@ describe('workspace boot cancellation', () => {
 
   it('asks for the session list alongside the server details on the first load only', async () => {
     const { boot, deps } = setup();
-    for (const requested of [1, 1]) {
-      const models = deferred<void>();
-      deps.modelProvider.loadModels.mockClear();
-      deps.modelProvider.loadModels.mockReturnValueOnce(models.promise);
-      const pending = boot.load();
-      await vi.waitFor(() => expect(deps.modelProvider.loadModels).toHaveBeenCalledOnce());
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(api.listSessionGroups).toHaveBeenCalledTimes(requested);
+    const models = deferred<void>();
+    deps.modelProvider.loadModels.mockReturnValueOnce(models.promise);
+    const pending = boot.load();
+    await vi.waitFor(() => expect(api.listSessionGroups).toHaveBeenCalledOnce());
+    models.resolve();
+    await pending;
 
-      models.resolve();
-      await pending;
-    }
+    await boot.load();
+
     expect(api.listSessionGroups).toHaveBeenCalledTimes(2);
+    const reloadAuthCheck = vi.mocked(authStore().checkAuth).mock.invocationCallOrder.at(-1)!;
+    expect(api.listSessionGroups.mock.invocationCallOrder.at(-1)).toBeGreaterThan(reloadAuthCheck);
   });
 
   it('logs a pending request and its eventual API error details', async () => {
