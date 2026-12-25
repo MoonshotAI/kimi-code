@@ -271,6 +271,15 @@ describe('skillActivationsEditText', () => {
     expect(skillActivationsEditText([{ name: 'deploy' }, { name: 'review' }], '/skill:deploy', { revivePill: true })).toBeNull();
   });
 
+  it('refills a single attached skill when reference notes follow the arguments in the sent text', () => {
+    const pill = '[deploy](kimi-code://skill/deploy)';
+    const args = 'check <browser_ref id="r1">Button: Save</browser_ref>';
+    const notes = '<browser_capture id="c1">\n</browser_capture>';
+    expect(skillActivationsEditText([{ name: 'deploy', args }], `${pill} ${args}\n\n${notes}`, { revivePill: true })).toBe(`${pill} ${args}\n\n${notes}`);
+    expect(skillActivationsEditText([{ name: 'deploy', args }], `/skill:deploy ${args}\n\n${notes}`, { revivePill: false })).not.toBeNull();
+    expect(skillActivationsEditText([{ name: 'deploy', args }], `${pill} ${args} and more`, { revivePill: true })).toBeNull();
+  });
+
   it('stays non-editable when a single attached skill ran with arguments the text does not show', () => {
     const text = '[deploy](kimi-code://skill/deploy) "to staging" now';
     expect(skillActivationsEditText([{ name: 'deploy', args: 'to production' }], text, { revivePill: true })).toBeNull();

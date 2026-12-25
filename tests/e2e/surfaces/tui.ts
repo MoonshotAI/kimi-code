@@ -3483,7 +3483,8 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (evidence) evidence.observed = 'queued';
   }
 
-  async queueSkill(name: string, args?: string): Promise<void> {
+  async queueSkill(name: string, args?: string, _entry?: 'picked' | 'typed', file?: string): Promise<void> {
+    if (file !== undefined) throw new Error(`queueSkill() cannot add ${JSON.stringify(file)} in the terminal UI, which has no Add menu; leave the file out here.`);
     this.assertTurnRunning('queueSkill()', await this.read());
     await this.queue(args === undefined ? `${SKILL_COMMAND}${name}` : `${SKILL_COMMAND}${name} ${args}`);
   }

@@ -451,7 +451,10 @@ describe('decideComposerSubmit — slash commands', () => {
       restoreText: '/skill:deploy now please',
       attachments: [IMG_ATT],
       historyText: '/skill:deploy now please',
+      joinsTurn: true,
     });
+    expect(decideComposerSubmit(input({ text: '/skill:deploy now', rewritten: '/skill:deploy now', skills: [DEPLOY], goalMode: true })))
+      .toMatchObject({ kind: 'skill-command', joinsTurn: false });
   });
 
   it('a hand-typed bare skill name resolves to its prefixed menu entry (TUI parity)', () => {

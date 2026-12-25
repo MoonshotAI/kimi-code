@@ -212,6 +212,10 @@ export function useComposerSubmit({
     const isCompact = decision.kind === 'builtin-command' && (decision.cmd === '/compact' || decision.cmd.startsWith('/compact '));
     const isPluginDevToggle = decision.kind === 'builtin-command' && decision.cmd === '/plugin-dev';
     if (decision.kind === 'noop') return;
+    if (decision.kind === 'skill-command' && !decision.joinsTurn) {
+      submitComposer();
+      return;
+    }
     if (
       !isCompact &&
       !isPluginDevToggle &&
@@ -289,7 +293,7 @@ export function useComposerSubmit({
       case 'skill-activation':
       case 'skill-command':
       case 'unresolved-skill-command': {
-        if (decision.kind === 'skill-command' && !isSideChat() && running()) {
+        if (decision.kind === 'skill-command' && decision.joinsTurn && !isSideChat() && running()) {
           const payload = typedSkillPayload(decision, restoreEntries, snapshot);
           if (!deferReset()) clearAfterDispatch();
           if (runningSendMode() === 'steer') {

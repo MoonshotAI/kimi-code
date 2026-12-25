@@ -105,7 +105,7 @@ export function skillActivationsEditText(
   if (new Set(acts.map(skillIdentity)).size !== acts.length) return null;
   const pillCount = [...skillPillCounts(text).values()].reduce((sum, count) => sum + count, 0);
   const picked = acts.length === 1 && pillCount === 1 ? acts[0] : undefined;
-  if (acts.some((act) => (act.args ?? '') !== '' && (act !== picked || act.args !== skillArgsAfterLeadingPill(text.trim(), act)))) return null;
+  if (acts.some((act) => (act.args ?? '') !== '' && (act !== picked || !opensWith(skillArgsAfterLeadingPill(text.trim(), act) ?? '', act.args ?? '')))) return null;
   if (pillCount < 2 && picked === undefined) return null;
   if (parseSlash(text) !== null) return null;
   const matches = parseMentionLinks(text).filter((match) => match.attrs.kind === 'skill');
@@ -170,11 +170,15 @@ function skillPillCounts(text: string): Map<string, number> {
   return counts;
 }
 
+function opensWith(text: string, args: string): boolean {
+  return text === args || text.startsWith(`${args}\n\n`);
+}
+
 function typedSkillCommand(acts: readonly SkillActivationRef[], text: string): boolean {
   const [act] = acts;
   if (acts.length !== 1 || act === undefined || act.name.includes(' ')) return false;
   const args = act.args ?? '';
-  return [`/skill:${act.name}`, `/${act.name}`].some((head) => text.trim() === (args === '' ? head : `${head} ${args}`));
+  return [`/skill:${act.name}`, `/${act.name}`].some((head) => opensWith(text.trim(), args === '' ? head : `${head} ${args}`));
 }
 
 export function skillActivationsBubbleText(

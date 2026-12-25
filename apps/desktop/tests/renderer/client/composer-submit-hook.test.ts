@@ -17,6 +17,7 @@ function setup(draft: string, skills: { name: string; description: string; path?
     disabled: false,
     deferReset: false,
     allowed: true,
+    goal: false,
   };
   const calls: string[] = [];
   const note = (name: string) => () => { calls.push(name); };
@@ -33,7 +34,7 @@ function setup(draft: string, skills: { name: string; description: string; path?
     isSideChat: () => state.sideChat,
     submitDisabled: () => state.disabled,
     sessionBlocked: () => state.blocked,
-    context: () => ({ skills, skillsLoaded: true, working: state.running, running: state.running, queueLength: 0, goalMode: false, towerEnabled: true }),
+    context: () => ({ skills, skillsLoaded: true, working: state.running, running: state.running, queueLength: 0, goalMode: state.goal, towerEnabled: true }),
     findPluginSlashCommand,
     pillGate: computed(() => gate.value) as never,
     submitAssembly: () => ({ promptAttachments: attachments.value, fileAttIds: [], mediaAttIds: [] }),
@@ -128,6 +129,27 @@ describe('sending from the composer', () => {
     const idle = setup(text, skills);
     idle.submitComposer();
     expect(idle.command).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cmd: text, skillName: 'quote' }));
+  });
+
+  it.each(['enter', 'queue', 'steer'] as const)('runs a typed skill command once, not as a goal, when goal mode is armed during a turn (%s)', (key) => {
+    const text = '/skill:quote "budget $5" USD';
+    const rig = setup(text, [{ name: 'quote', description: 'Quote a price.' }]);
+    rig.state.running = true;
+    rig.state.goal = true;
+    if (key === 'enter') rig.submitComposer();
+    else rig.sendWhileRunning(key);
+    expect(rig.command).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cmd: text, skillName: 'quote' }));
+    expect(rig.submit).not.toHaveBeenCalled();
+    expect(rig.steer).not.toHaveBeenCalled();
+  });
+
+  it('still sends a plain message as the goal when goal mode is armed during a turn', () => {
+    const rig = setup('Ship the release');
+    rig.state.running = true;
+    rig.state.goal = true;
+    rig.submitComposer();
+    expect(rig.steer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: 'Ship the release' }));
+    expect(rig.command).not.toHaveBeenCalled();
   });
 
   it.each([

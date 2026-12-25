@@ -28,7 +28,7 @@ export type SubmitDecision =
   | { kind: 'noop' }
   | { kind: 'mode'; mode: 'plan' | 'goal' | 'swarm' | 'tower'; historyText: string }
   | { kind: 'skill-activation'; cmd: string; skillName: string; skillPath?: string; restoreText: string; attachments: PromptAttachment[]; historyText: string }
-  | { kind: 'skill-command'; cmd: string; skillName: string; skillPath?: string; restoreText: string; attachments: PromptAttachment[]; historyText: string }
+  | { kind: 'skill-command'; cmd: string; skillName: string; skillPath?: string; restoreText: string; attachments: PromptAttachment[]; historyText: string; joinsTurn: boolean }
   | { kind: 'prompt-command'; cmd: string; target: 'main' | 'side'; attachments: PromptAttachment[]; restoreText: string; historyText: string; editText: string }
   | { kind: 'builtin-command'; cmd: string; leave: boolean; historyText: string; restoreText: string;
       editText?: string }
@@ -203,6 +203,7 @@ export function decideComposerSubmit(input: SubmitDecisionInput): SubmitDecision
         restoreText: trimmed,
         attachments: assembly.promptAttachments,
         historyText: historyText(),
+        joinsTurn: !input.goalMode,
       };
     }
     case 'invalid-command':
