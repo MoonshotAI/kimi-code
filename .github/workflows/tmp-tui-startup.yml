@@ -188,6 +188,7 @@ jobs:
         part:
           - { name: types and contracts, run: "pnpm --filter @moonshot-ai/kimi-code --filter @moonshot-ai/kap-server --filter @moonshot-ai/klient --filter @moonshot-ai/kimi-code-account --filter @moonshot-ai/kimi-code-product run typecheck && pnpm --filter @moonshot-ai/kimi-code-product exec vitest run test/client-configs.test.ts test/kimi-services-contract.test.ts && pnpm --filter @moonshot-ai/kap-server exec vitest run test/meta.test.ts" }
           - { name: zod and klient, run: "node scripts/perf-zod-suite.mjs && pnpm --filter @moonshot-ai/klient exec vitest run" }
+          - { name: pi-tui and grep, run: "pnpm --filter @moonshot-ai/pi-tui test && pnpm --filter @moonshot-ai/agent-core-v2 run typecheck && pnpm --filter @moonshot-ai/agent-core-v2 exec vitest run grep" }
           - { name: cli 1, run: "pnpm --filter @moonshot-ai/kimi-code exec vitest run --project cli test/cli test/tui/commands test/native --shard=1/2" }
           - { name: cli 2, run: "pnpm --filter @moonshot-ai/kimi-code exec vitest run --project cli test/cli test/tui/commands test/native --shard=2/2" }
     env:

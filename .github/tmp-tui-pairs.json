@@ -1,4 +1,4 @@
 [
-  { "name": "03-recorded-code-cache", "base": "4e3c6c31ad", "candidate": "e3d82d26a9" },
-  { "name": "04-lazy-schema-methods", "base": "e3d82d26a9", "candidate": "231c703400" }
+  { "name": "05-lazy-module-wrappers", "base": "231c703400", "candidate": "bd758b67f2" },
+  { "name": "06-first-render-tables", "base": "bd758b67f2", "candidate": "f8b8008f2b" }
 ]
