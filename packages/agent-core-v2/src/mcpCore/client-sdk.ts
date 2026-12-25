@@ -1,5 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type { AnySchema, SchemaOutput } from '@modelcontextprotocol/sdk/server/zod-compat.js';
+import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import {
   AnnotationsSchema,
   AudioContentSchema,
@@ -43,6 +45,15 @@ function getToolResultSchema(): typeof CallToolResultSchema {
 }
 
 export class McpSdkClient extends Client {
+  override request<T extends AnySchema>(
+    request: Parameters<Client['request']>[0],
+    resultSchema: T,
+    options?: RequestOptions,
+  ): Promise<SchemaOutput<T>> {
+    const isToolResult = (resultSchema as AnySchema) === CallToolResultSchema;
+    return super.request(request, isToolResult ? (getToolResultSchema() as AnySchema as T) : resultSchema, options);
+  }
+
   override async callTool(
     ...[params, resultSchema, options]: Parameters<Client['callTool']>
   ): ReturnType<Client['callTool']> {
@@ -51,7 +62,7 @@ export class McpSdkClient extends Client {
     const transport = this.transport;
     const sessionId = transport?.sessionId;
     try {
-      return await super.callTool(params, resultSchema ?? getToolResultSchema(), options);
+      return await super.callTool(params, resultSchema, options);
     } catch (error) {
       if (!transport || options?.signal?.aborted || isAbortError(error)) throw error;
       // An HTTP 404 for an established MCP session explicitly rejects that session.
