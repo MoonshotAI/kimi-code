@@ -874,7 +874,6 @@ const codeBlockOptions = {
   disableLineNumbers: true,
   fontFamily: 'var(--markdown-code-font-family)',
   unsafeCSS: CODE_BLOCK_UNSAFE_CSS,
-  tokenizeMaxLength: 0,
   overflow: 'scroll' as const,
 };
 

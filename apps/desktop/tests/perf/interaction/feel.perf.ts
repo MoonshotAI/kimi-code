@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { scheduler } from 'node:timers/promises';
 import { gzipSync } from 'node:zlib';
@@ -191,26 +191,55 @@ async function journey(page: Page, session: Session, id: string, turns: number, 
   }
 }
 
-it('types, scrolls and follows a reply in conversations of several lengths', async () => {
+const testDefaults = { KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: 'false', KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START: '0', KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS: '0' };
+const userDefaults = { KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: undefined, KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START: undefined, KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS: undefined };
+
+async function prepare(session: Session) {
+  await writeFile(join(session.home.workspace, LONG_SESSION_NOTES), longSessionNotes());
+  for (let i = 0; i < 12; i++) await seed(session, `Earlier task ${i + 1}`, 'Done.');
+}
+
+async function visit(session: Session, side: string, entry: string, turns: number, round: number) {
+  const { server, model } = session;
+  const { id } = await server.createSession({ title: `Review round ${round + 1} ${side}` });
+  await runTurns(server, model, { sessionId: id, from: 1, to: turns, turn: pastTurn });
+  await server.restart();
+  const name = `${side}-${turns}-${round}`;
+  const { phases, viewport } = await withRenderer({ ...session, entry }, page => journey(page, session, id, turns, name));
+  if (directory) await writeFile(join(directory, `${name}.json`), JSON.stringify({ label: side, turns, round, injection, viewport, platform: process.platform, phases }));
+  for (const [phase, { raw, ...row }] of Object.entries(phases)) {
+    const shown = Object.fromEntries(Object.entries(row).map(([key, value]) => [key, Math.round(value * 10) / 10]));
+    process.stdout.write(`FEEL ${side} turns=${turns} round=${round} ${phase} ${JSON.stringify(shown)} raw=${raw.gaps.length}\n`);
+  }
+}
+
+async function evidence(root: string) {
+  const files = (await readdir(root, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name));
+  const logs = await Promise.all(files.filter(file => file.endsWith('.log')).map(file => readFile(file, 'utf8')));
+  return { refreshTimers: logs.join('\n').split('provider-model catalog auto-refresh enabled').length - 1, stores: files.filter(file => /minidb|read-?model/i.test(file)).length };
+}
+
+it.skipIf(process.env['FEEL_ENV'] !== 'compare')('feels the same with the test and the user defaults', async () => {
+  if (directory) await mkdir(directory, { recursive: true });
+  const variants = [{ side: 'old', env: testDefaults }, { side: 'new', env: userDefaults }];
+  for (let round = 0; round < rounds; round++) {
+    for (const { side, env } of round % 2 ? variants.toReversed() : variants) {
+      await withSession(current, async session => {
+        await prepare(session);
+        await visit(session, side, current, lengths[0]!, round);
+        process.stdout.write(`ENV ${side} round=${round} ${JSON.stringify(await evidence(session.home.root))}\n`);
+      }, { maxContextSize: 8_000_000 }, env);
+    }
+  }
+}, 40 * 60_000);
+
+it.skipIf(process.env['FEEL_ENV'] === 'compare')('types, scrolls and follows a reply in conversations of several lengths', async () => {
   if (directory) await mkdir(directory, { recursive: true });
   for (const turns of lengths) {
     await withSession(current, async session => {
-      const { home, server, model } = session;
-      await writeFile(join(home.workspace, LONG_SESSION_NOTES), longSessionNotes());
-      for (let i = 0; i < 12; i++) await seed(session, `Earlier task ${i + 1}`, 'Done.');
+      await prepare(session);
       for (let round = 0; round < rounds; round++) {
-        for (const { side, entry } of round % 2 ? sides.toReversed() : sides) {
-          const { id } = await server.createSession({ title: `Review round ${round + 1} ${side}` });
-          await runTurns(server, model, { sessionId: id, from: 1, to: turns, turn: pastTurn });
-          await server.restart();
-          const name = `${side}-${turns}-${round}`;
-          const { phases, viewport } = await withRenderer({ ...session, entry }, page => journey(page, session, id, turns, name));
-          if (directory) await writeFile(join(directory, `${name}.json`), JSON.stringify({ label: side, turns, round, injection, viewport, platform: process.platform, phases }));
-          for (const [phase, { raw, ...row }] of Object.entries(phases)) {
-            const shown = Object.fromEntries(Object.entries(row).map(([key, value]) => [key, Math.round(value * 10) / 10]));
-            process.stdout.write(`FEEL ${side} turns=${turns} round=${round} ${phase} ${JSON.stringify(shown)} raw=${raw.gaps.length}\n`);
-          }
-        }
+        for (const { side, entry } of round % 2 ? sides.toReversed() : sides) await visit(session, side, entry, turns, round);
       }
     }, { maxContextSize: 8_000_000 });
   }

@@ -35,7 +35,7 @@ let launches = 0;
 
 type Run<T> = (page: Page, memoryMb: () => Promise<number>) => Promise<T>;
 
-async function desktop<T>({ server, home, entry }: Session, run: Run<T>) {
+async function desktop<T>({ server, home, entry, env }: Session, run: Run<T>) {
   const root = resolve(entry, '../../../desktop');
   const launch = launches++;
   const desktopHome = join(home.root, `desktop-home-${launch}`);
@@ -49,7 +49,7 @@ async function desktop<T>({ server, home, entry }: Session, run: Run<T>) {
     env: {
       ...kimiCliEnv(home, {
         KIMI_SERVER_URL: server.origin, KIMI_CODE_HOME: desktopHome, KIMI_DESKTOP_E2E: '1', KIMI_DESKTOP_NO_SHELL_ENV: '1',
-        ELECTRON_RUN_AS_NODE: undefined, LANG: 'en_US.UTF-8',
+        ELECTRON_RUN_AS_NODE: undefined, LANG: 'en_US.UTF-8', ...env,
       }),
       ...networkGuardEnv(log, offlineStubs()),
     },
