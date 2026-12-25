@@ -1,13 +1,14 @@
 import { BUSINESS_MEMBERSHIP_REVOKED_MESSAGE } from '@moonshot-ai/kimi-code-account';
 import { isViewportTUI, Text, type Terminal } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '#/constant/app';
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
 import { showMcpServers, showStatusReport, showUsage } from '#/tui/commands/info';
 import { UsagePanelComponent } from '#/tui/components/messages/usage-panel';
 import { AuthFlowController, type AuthFlowHost } from '#/tui/controllers/auth-flow';
+import { setLocale } from '#/tui/i18n';
 import { createTUIState } from '#/tui/kimi-tui';
 import { mountFooter, type TUIState } from '#/tui/tui-state';
 import type { AppState, ManagedWorkspaceSummary } from '#/tui/types';
@@ -15,6 +16,10 @@ import type { AppState, ManagedWorkspaceSummary } from '#/tui/types';
 const WIDTH = 90;
 const HEIGHT = 36;
 const SPINNER = /[⠀-⣿]/;
+
+afterEach(() => {
+  setLocale('en');
+});
 
 interface Deferred<T> {
   readonly promise: Promise<T>;
@@ -301,6 +306,22 @@ describe('/status on the DOM host', () => {
     state.ui.stop();
   });
 
+  it('puts the loading workspace right below the directory in Chinese', async () => {
+    setLocale('zh');
+    const { state, vt } = await start();
+    const profile = calls<unknown>();
+    void showStatusReport(
+      reportHost(state, {
+        harness: {
+          auth: { getManagedUsage: async () => quota(0.1), getAccountProfile: profile.next },
+        },
+      }),
+    );
+    const screen = await settle(vt, shows('正在加载空间…'));
+    expect(rowOf(screen, '正在加载空间…')).toBe(rowOf(screen, '/work/kimi') + 1);
+    state.ui.stop();
+  });
+
   it('shows the session state as it is now on the next open, never the state cached from the last one', async () => {
     const { state, vt } = await start();
     const statuses = calls<unknown>();
@@ -467,6 +488,28 @@ describe('the Status and Usage tabs on the DOM host', () => {
     vt.sendInput('r');
     await settle(vt, shows('Loading plan usage…'));
     expect([profile.pending.length, usage.pending.length]).toEqual([2, 2]);
+    state.ui.stop();
+  });
+
+  it('retries on R only what failed on the tab it shows in Chinese', async () => {
+    setLocale('zh');
+    const { state, vt } = await start();
+    const usage = calls<UsageResult>();
+    const profile = calls<ReturnType<typeof failure>>();
+    void showStatusReport(
+      reportHost(state, {
+        harness: { auth: { getManagedUsage: usage.next, getAccountProfile: profile.next } },
+      }),
+    );
+    await settle(vt, shows('正在加载空间…'));
+    profile.pending[0]!.resolve(failure('Failed to fetch profile: HTTP 503'));
+    usage.pending[0]!.resolve(failure('Failed to fetch usage: HTTP 502'));
+    await settle(vt, shows('加载空间失败'));
+    vt.sendInput('\t');
+    await settle(vt, shows('加载套餐用量失败'));
+    vt.sendInput('r');
+    await settle(vt, shows('正在加载套餐用量…'));
+    expect([profile.pending.length, usage.pending.length]).toEqual([1, 2]);
     state.ui.stop();
   });
 });

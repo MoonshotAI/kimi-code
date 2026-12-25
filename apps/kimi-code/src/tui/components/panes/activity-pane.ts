@@ -15,6 +15,7 @@ import type { MoonLoader } from '#/tui/components/chrome/moon-loader';
 import { blankRow, singleLine } from '#/tui/components/dialogs/dialog-elements';
 import { bindPointerLook, POINTER_BACKGROUNDS } from '#/tui/components/messages/truncated-header-line';
 import { ACTIVITY_DETAIL_INDENT, WIDTH_BEFORE_LAYOUT } from '#/tui/constant/rendering';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { PointerLook } from '#/tui/theme/theme';
 import { workedSummary } from '#/tui/utils/activity-label';
@@ -45,7 +46,9 @@ interface ActivityPaneDom {
 }
 
 export function formatActivitySpinnerTip(tip: string | undefined): string {
-  return tip === undefined || tip.length === 0 ? '' : ` · Tip: ${tip}`;
+  return tip === undefined || tip.length === 0
+    ? ''
+    : t({ en: ` · Tip: ${tip}`, zh: ` · 提示：${tip}` });
 }
 
 function spinnerElement(spinner: MoonLoader): Element {

@@ -3,6 +3,7 @@ import { TuiDomScreen } from '@moonshot-ai/pi-tui';
 
 import type { NotifyEntry } from '#/tui/components/chrome/notify-panel';
 import { MAIN_AGENT_ID } from '#/tui/constant/kimi-tui';
+import { t } from '#/tui/i18n';
 import { editorSlotComponent, type TUIState } from '#/tui/tui-state';
 import { argsRecord } from '#/tui/utils/event-payload';
 import { notifyResultState } from '#/tui/utils/notify-result';
@@ -22,7 +23,10 @@ function delegationText(name: string, args: Record<string, unknown>): string | u
     const description = args['description'];
     if (typeof description !== 'string' || description.trim().length === 0) return undefined;
     const kind = typeof args['subagent_type'] === 'string' ? args['subagent_type'] : 'subagent';
-    return `▸ Delegated to ${kind}: **${description.trim()}**`;
+    return t({
+      en: `▸ Delegated to ${kind}: **${description.trim()}**`,
+      zh: `▸ 已委派给 ${kind}：**${description.trim()}**`,
+    });
   }
   const items = args['items'];
   const newCount = Array.isArray(items) ? items.length : 0;
@@ -33,7 +37,10 @@ function delegationText(name: string, args: Record<string, unknown>): string | u
       : 0;
   const total = newCount + resumedCount;
   if (total === 0) return undefined;
-  return `▸ Delegated to a swarm of ${String(total)} subagents`;
+  return t({
+    en: `▸ Delegated to a swarm of ${String(total)} subagents`,
+    zh: `▸ 已委派给 ${String(total)} 个 subagent 组成的 Swarm`,
+  });
 }
 
 export class NotifyController {

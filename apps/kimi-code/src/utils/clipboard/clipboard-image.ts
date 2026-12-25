@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { t } from '#/tui/i18n';
 import { parseImageMeta } from '#/utils/image/image-mime';
 
 import {
@@ -185,8 +186,12 @@ function readVideoPath(path: string): ClipboardVideo | null {
   }
   if (!stat.isFile()) return null;
   if (stat.size > MAX_VIDEO_BYTES) {
+    const megabytes = (stat.size / 1024 / 1024).toFixed(1);
     throw new ClipboardMediaError(
-      `Video is ${(stat.size / 1024 / 1024).toFixed(1)} MB; maximum supported size is 100 MB.`,
+      t({
+        en: `Video is ${megabytes} MB; maximum supported size is 100 MB.`,
+        zh: `视频大小为 ${megabytes} MB，最大支持 100 MB。`,
+      }),
     );
   }
   return {

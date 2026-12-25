@@ -187,6 +187,7 @@ export interface CronTranscriptData {
 
 export type GoalTranscriptData =
   | { readonly kind: 'created' }
+  | { readonly kind: 'completion' }
   | { readonly kind: 'lifecycle'; readonly change: GoalChange };
 
 export type TranscriptEntryKind =

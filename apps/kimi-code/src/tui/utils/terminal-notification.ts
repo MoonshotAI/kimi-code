@@ -1,6 +1,7 @@
 import type { Terminal } from '@moonshot-ai/pi-tui';
 
 import { BEL, ESC, MAX_TERMINAL_NOTIFICATION_MESSAGE_LENGTH, ST } from '#/tui/constant/terminal';
+import { t } from '#/tui/i18n';
 import type { TUIState } from '#/tui/tui-state';
 
 export interface TerminalNotification {
@@ -52,7 +53,11 @@ export function formatNotification(notification: TerminalNotification): string {
   const title = sanitizeNotificationText(notification.title);
   const body = sanitizeNotificationText(notification.body ?? '');
   const message =
-    title.length > 0 && body.length > 0 ? `${title}: ${body}` : title.length > 0 ? title : body;
+    title.length > 0 && body.length > 0
+      ? t({ en: `${title}: ${body}`, zh: `${title}：${body}` })
+      : title.length > 0
+        ? title
+        : body;
   return message.slice(0, MAX_TERMINAL_NOTIFICATION_MESSAGE_LENGTH);
 }
 

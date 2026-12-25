@@ -1,9 +1,17 @@
 import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, type DomComponent, type Span, themeColor } from '@moonshot-ai/pi-tui/dom';
+import {
+  Box,
+  DOM_ELEMENT,
+  type DomComponent,
+  type Span,
+  type TextBlock,
+  themeColor,
+} from '@moonshot-ai/pi-tui/dom';
 import { formatDuration } from '@moonshot-ai/kimi-code-account';
 import type { SessionUsage, TokenUsage } from '@moonshot-ai/kimi-code-sdk';
 
 import { singleLine, span } from '#/tui/components/dialogs/dialog-elements';
+import { t } from '#/tui/i18n';
 import {
   formatTokenCount,
   ratioSeverity,
@@ -14,6 +22,7 @@ import {
 } from '#/utils/usage/usage-format';
 import { currentTheme } from '#/tui/theme';
 import type { ColorToken } from '#/tui/theme';
+import { padEndToWidth } from '#/tui/utils/text-width';
 
 const LEFT_MARGIN = 2;
 const SIDE_PADDING = 1;
@@ -30,8 +39,8 @@ export function usageRowResetHint(row: QuotaUsageRow): string | undefined {
   const parsed = Date.parse(resetAt);
   if (!Number.isFinite(parsed)) return undefined;
   const diffSec = Math.floor((parsed - Date.now()) / 1000);
-  if (diffSec <= 0) return 'reset';
-  return `resets in ${formatDuration(diffSec)}`;
+  if (diffSec <= 0) return t({ en: 'reset', zh: '已重置' });
+  return t({ en: `resets in ${formatDuration(diffSec)}`, zh: `${formatDuration(diffSec)} 后重置` });
 }
 
 export interface BoosterWalletInfo {
@@ -91,7 +100,7 @@ export function sessionUsageRows(usage: SessionUsage | undefined): SessionUsageR
   }));
   if (rows.length > 1) {
     rows.push({
-      label: 'total',
+      label: t({ en: 'total', zh: '合计' }),
       input: rows.reduce((sum, row) => sum + row.input, 0),
       output: rows.reduce((sum, row) => sum + row.output, 0),
     });
@@ -102,15 +111,17 @@ export function sessionUsageRows(usage: SessionUsage | undefined): SessionUsageR
 function buildSessionUsageSection(usage: SessionUsage | undefined, error: string | undefined): PanelPart[][] {
   if (error !== undefined) return [[muted(`  ${error}`)]];
   const rows = sessionUsageRows(usage);
-  if (rows.length === 0) return [[muted('  No token usage recorded yet.')]];
+  if (rows.length === 0) {
+    return [[muted(t({ en: '  No token usage recorded yet.', zh: '  还没有 tokens 用量记录。' }))]];
+  }
   return rows.map(({ label, input, output }) => [
     '  ',
     muted(label),
-    '  input ',
+    t({ en: '  input ', zh: '  输入 ' }),
     value(formatTokenCount(input)),
-    '  output ',
+    t({ en: '  output ', zh: '  输出 ' }),
     value(formatTokenCount(output)),
-    '  total ',
+    t({ en: '  total ', zh: '  合计 ' }),
     value(formatTokenCount(input + output)),
   ]);
 }
@@ -121,31 +132,34 @@ export function usageBar(ratio: number): PanelSpan {
 
 export function managedUsageReportParts(options: ManagedUsageReportLineOptions): PanelPart[][] {
   const { managedUsage: usage, managedUsageError: error } = options;
-  if (error !== undefined) return [[accent('Plan usage')], [errorStyle(`  ${error}`)]];
+  const title = accent(t({ en: 'Plan usage', zh: '套餐用量' }));
+  if (error !== undefined) return [[title], [errorStyle(`  ${error}`)]];
   if (usage === undefined) return [];
   const { rows } = usage;
   if (rows.length === 0) {
-    return [[accent('Plan usage')], [muted('  No usage data available.')]];
+    return [[title], [muted(t({ en: '  No usage data available.', zh: '  没有用量数据。' }))]];
   }
 
   const labels = rows.map((r) => r.name);
-  const labelWidth = Math.max(10, ...labels.map((l) => l.length));
+  const labelWidth = Math.max(10, ...labels.map((l) => visibleWidth(l)));
   const rowRatio = (r: QuotaUsageRow): number => safeUsageRatio(r.usedRatio);
-  const pctWidth = Math.max(...rows.map((r) => `${Math.round(rowRatio(r) * 100)}% used`.length));
+  const usedText = (r: QuotaUsageRow): string => {
+    const pct = Math.round(rowRatio(r) * 100);
+    return t({ en: `${pct}% used`, zh: `已用 ${pct}%` });
+  };
+  const pctWidth = Math.max(...rows.map((r) => visibleWidth(usedText(r))));
 
-  const out: PanelPart[][] = [[accent('Plan usage')]];
+  const out: PanelPart[][] = [[title]];
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]!;
-    const ratioUsed = rowRatio(row);
-    const pct = `${Math.round(ratioUsed * 100)}% used`;
     const resetHint = usageRowResetHint(row);
     out.push([
       '  ',
-      muted(labels[i]!.padEnd(labelWidth, ' ')),
+      muted(padEndToWidth(labels[i]!, labelWidth)),
       '  ',
-      usageBar(ratioUsed),
+      usageBar(rowRatio(row)),
       '  ',
-      value(pct.padEnd(pctWidth, ' ')),
+      value(padEndToWidth(usedText(row), pctWidth)),
       ...(resetHint !== undefined ? ['  ', muted(resetHint)] : []),
     ]);
     const breakdown = row.breakdown;
@@ -216,13 +230,17 @@ export function extraUsageRows(extraUsage: BoosterWalletInfo): ExtraUsageRows {
       Math.min(extraUsage.monthlyUsedCents / extraUsage.monthlyChargeLimitCents, 1),
     );
     const limit = formatCurrencyParts(extraUsage.monthlyChargeLimitCents, extraUsage.currency);
-    rows.push({ label: 'Used this month', ...used });
-    rows.push({ label: 'Monthly limit', ...limit });
-    rows.push({ label: 'Balance', ...balance });
+    rows.push({ label: t({ en: 'Used this month', zh: '本月已用' }), ...used });
+    rows.push({ label: t({ en: 'Monthly limit', zh: '每月上限' }), ...limit });
+    rows.push({ label: t({ en: 'Balance', zh: '余额' }), ...balance });
   } else {
-    rows.push({ label: 'Used this month', ...used });
-    rows.push({ label: 'Monthly limit', symbol: '', number: 'Unlimited' });
-    rows.push({ label: 'Balance', ...balance });
+    rows.push({ label: t({ en: 'Used this month', zh: '本月已用' }), ...used });
+    rows.push({
+      label: t({ en: 'Monthly limit', zh: '每月上限' }),
+      symbol: '',
+      number: t({ en: 'Unlimited', zh: '不限' }),
+    });
+    rows.push({ label: t({ en: 'Balance', zh: '余额' }), ...balance });
   }
 
   const numberWidth = Math.max(
@@ -241,16 +259,18 @@ export function extraUsageRows(extraUsage: BoosterWalletInfo): ExtraUsageRows {
 export function buildExtraUsageSection(extraUsage: BoosterWalletInfo | undefined | null): PanelPart[][] {
   if (extraUsage === undefined || extraUsage === null) return [];
   const { limitRatio, rows } = extraUsageRows(extraUsage);
-  const labelWidth = Math.max(...rows.map((r) => r.label.length));
-  const lines: PanelPart[][] = [[accent('Extra Usage')]];
+  const labelWidth = Math.max(...rows.map((r) => visibleWidth(r.label)));
+  const lines: PanelPart[][] = [[accent(t({ en: 'Extra Usage', zh: '加油包' }))]];
   if (limitRatio !== undefined) lines.push(['  ', usageBar(limitRatio)]);
-  for (const r of rows) lines.push(['  ', muted(r.label.padEnd(labelWidth, ' ')), '  ', value(r.cell)]);
+  for (const r of rows) {
+    lines.push(['  ', muted(padEndToWidth(r.label, labelWidth)), '  ', value(r.cell)]);
+  }
   return lines;
 }
 
 export function usageReportParts(options: UsageReportOptions): PanelPart[][] {
   const lines: PanelPart[][] = [
-    [accent('Session usage')],
+    [accent(t({ en: 'Session usage', zh: '会话用量' }))],
     ...buildSessionUsageSection(options.sessionUsage, options.sessionUsageError),
   ];
 
@@ -258,7 +278,7 @@ export function usageReportParts(options: UsageReportOptions): PanelPart[][] {
     const ratio = safeUsageRatio(options.contextUsage);
     const pct = `${String(usagePercent(options.contextTokens, options.maxContextTokens))}%`;
     lines.push([]);
-    lines.push([accent('Context window')]);
+    lines.push([accent(t({ en: 'Context window', zh: '上下文窗口' }))]);
     lines.push([
       '  ',
       usageBar(ratio),
@@ -299,15 +319,16 @@ function styledPart(part: PanelPart): string {
 export class UsagePanelComponent extends Box implements DomComponent {
   private lines: readonly string[] = [];
   private readonly rows = new Box();
+  private readonly titleRoom = new Box();
+  private readonly titleLine: TextBlock;
 
   constructor(
     private readonly buildLines: () => readonly PanelLine[],
     private readonly borderToken: ColorToken,
-    private readonly title: string = ' Usage ',
+    private readonly title: string | (() => string) = () => t({ en: ' Usage ', zh: ' 用量 ' }),
   ) {
     super();
-    const titleRoom = new Box();
-    Object.assign(titleRoom.style, { width: visibleWidth(title), height: 0 });
+    this.titleRoom.style.height = 0;
     const frame = new Box();
     Object.assign(frame.style, {
       borderStyle: 'rounded',
@@ -315,27 +336,35 @@ export class UsagePanelComponent extends Box implements DomComponent {
       paddingLeft: SIDE_PADDING,
       paddingRight: SIDE_PADDING,
     });
-    frame.append(titleRoom, this.rows);
+    frame.append(this.titleRoom, this.rows);
     const label = new Box();
     Object.assign(label.style, { position: 'absolute', top: 0, left: 1, right: 1, userSelect: 'none' });
-    label.append(singleLine(title, { color: themeColor(borderToken) }));
+    this.titleLine = singleLine('', { color: themeColor(borderToken) });
+    label.append(this.titleLine);
     const card = new Box();
     card.append(frame, label);
     Object.assign(this.style, { flexDirection: 'row', paddingLeft: LEFT_MARGIN });
     this.append(card);
-    this.showLines();
+    this.invalidate();
   }
 
   invalidate(): void {
+    const title = this.titleText();
+    this.titleRoom.style.width = visibleWidth(title);
+    this.titleLine.textContent = title;
     this.showLines();
   }
 
   render(width: number): string[] {
-    return renderUsagePanel(this.lines, width, this.borderToken, this.title);
+    return renderUsagePanel(this.lines, width, this.borderToken, this.titleText());
   }
 
   [DOM_ELEMENT](): Box {
     return this;
+  }
+
+  private titleText(): string {
+    return typeof this.title === 'string' ? this.title : this.title();
   }
 
   private showLines(): void {
