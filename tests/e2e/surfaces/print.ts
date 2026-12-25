@@ -23,7 +23,6 @@ import { TerminalProcess, type TerminalExit } from './terminal-process';
 const COLUMNS = 120;
 const ROWS = 40;
 const LAST_OUTPUT_MS = 1_000;
-const SHELL_OUTLIVES_CTRL_C = 'trap : INT';
 
 interface Command {
   readonly line: string;
@@ -56,6 +55,10 @@ function bashOf(env: Readonly<Record<string, string>>): string {
   return found;
 }
 
+function exitCodeGitBashShows(code: number | undefined): number | undefined {
+  return process.platform === 'win32' && code !== undefined && code > 0xff && code <= 0xff00 && code % 0x100 === 0 ? 128 + code / 0x100 : code;
+}
+
 class PrintDriver implements SurfaceDriver<'print'> {
   private readonly commands: Command[] = [];
   private readonly home: TestHome;
@@ -74,7 +77,7 @@ class PrintDriver implements SurfaceDriver<'print'> {
     const terminal = await TerminalProcess.startShell({
       label: line,
       shell: this.shell,
-      line: `${SHELL_OUTLIVES_CTRL_C}; ${line}`,
+      line,
       cwd: this.home.workspace,
       env: this.env,
       logDir: this.home.root,
@@ -126,7 +129,8 @@ class PrintDriver implements SurfaceDriver<'print'> {
       throw new ObservedMismatch(`The command did not end.\n${command.terminal.describe()}`, { cause });
     }
     command.checked = true;
-    if (exit?.code !== code) throw new ObservedMismatch(`The command ended with exit code ${exit?.code}, expected ${code}.\n${command.terminal.describe()}`);
+    const shown = exitCodeGitBashShows(exit?.code);
+    if (shown !== code) throw new ObservedMismatch(`The command ended with exit code ${shown}, expected ${code}.\n${command.terminal.describe()}`);
     const left = await stopLeftoverProcesses(command.started);
     if (left !== undefined) throw new ObservedMismatch(`The command ended but left processes it had started still running: ${left}`);
   }
