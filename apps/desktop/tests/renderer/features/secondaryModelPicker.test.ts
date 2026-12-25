@@ -9,6 +9,7 @@ let host: HTMLDivElement;
 let followToggles: number;
 let openChanges: boolean[];
 let modelToggles: string[];
+let providerToggles: string[];
 
 beforeEach(() => {
   host = document.createElement('div');
@@ -16,6 +17,7 @@ beforeEach(() => {
   followToggles = 0;
   openChanges = [];
   modelToggles = [];
+  providerToggles = [];
   Element.prototype.scrollIntoView = vi.fn();
 });
 
@@ -31,6 +33,7 @@ function mount(options?: {
   followMain?: boolean;
   followDisabled?: boolean;
   selected?: string[];
+  allProviders?: string[];
   withEmptyProvider?: boolean;
 }): void {
   app = createApp({
@@ -40,6 +43,7 @@ function mount(options?: {
         followMain: options?.followMain ?? true,
         followDisabled: options?.followDisabled ?? false,
         selected: options?.selected ?? [],
+        allProviders: options?.allProviders ?? [],
         groups: [
           {
             provider: 'acme',
@@ -59,6 +63,7 @@ function mount(options?: {
           followToggles += 1;
         },
         onToggleModel: (alias: string) => modelToggles.push(alias),
+        onToggleProvider: (provider: string) => providerToggles.push(provider),
       }),
   });
   app.use(createKimiI18n({ locale: 'zh' }));
@@ -78,7 +83,11 @@ function rows(): HTMLButtonElement[] {
 }
 
 function option(label: string): HTMLButtonElement {
-  const match = rows().find((element) => element.textContent?.trim() === label);
+  const match = rows().find(
+    (element) =>
+      element.textContent?.trim() === label ||
+      element.querySelector('.mpm-row__label')?.textContent?.trim() === label,
+  );
   if (!match) throw new Error(`Missing option ${label}`);
   return match;
 }
@@ -108,17 +117,19 @@ async function key(key: string): Promise<void> {
 }
 
 describe('ModelPoolMenu', () => {
-  it('lays out every provider flat with model rows only and keeps the menu open while toggling', async () => {
+  it('lays out every provider flat with an all-models row and keeps the menu open while toggling', async () => {
     mount({ followMain: true, selected: ['a'] });
     await openMenu();
 
     expect(option('跟随主模型').getAttribute('aria-selected')).toBe('true');
     expect(option('Alpha Coder').getAttribute('aria-selected')).toBe('true');
     expect(option('Gamma').getAttribute('aria-selected')).toBe('false');
-    expect(rows().map((row) => row.textContent?.trim())).toEqual([
+    expect(rows().map((row) => row.querySelector('.mpm-row__label')?.textContent?.trim())).toEqual([
       '跟随主模型',
+      '全部模型',
       'Alpha Coder',
       'Beta',
+      '全部模型',
       'Gamma',
     ]);
     expect([...document.querySelectorAll('.mpm-group')].map((el) => el.textContent?.trim())).toEqual([
@@ -187,6 +198,7 @@ describe('ModelPoolMenu', () => {
 
     await key('ArrowUp');
     await key('ArrowUp');
+    await key('ArrowUp');
     await key('Enter');
     expect(followToggles).toBe(1);
 
@@ -219,13 +231,32 @@ describe('ModelPoolMenu', () => {
     expect(option('跟随主模型')).toBeDefined();
   });
 
-  it('shows an empty-provider note without any group-level checkbox', async () => {
+  it('shows an empty-provider note without an all-models row for that provider', async () => {
     mount({ followMain: true, selected: [], withEmptyProvider: true });
     await openMenu();
 
     const notes = [...document.querySelectorAll('.mpm-note')].map((el) => el.textContent?.trim());
     expect(notes).toEqual(['暂无可用模型']);
-    expect(rows()).toHaveLength(4);
+    expect(rows()).toHaveLength(6);
+  });
+
+  it('toggles all models of a provider from its all-models row and hides that row while searching', async () => {
+    mount({ followMain: false, selected: [], allProviders: ['beta-corp'] });
+    await openMenu();
+
+    const allRows = rows().filter((row) => row.querySelector('.mpm-row__label--all'));
+    expect(allRows).toHaveLength(2);
+    expect(allRows[0]?.getAttribute('aria-selected')).toBe('false');
+    expect(allRows[1]?.getAttribute('aria-selected')).toBe('true');
+    expect(allRows[0]?.textContent).toContain('随模型列表自动更新');
+
+    allRows[0]?.click();
+    await nextTick();
+    expect(providerToggles).toEqual(['acme']);
+    expect(menu()).not.toBeNull();
+
+    await typeQuery('gamma');
+    expect(rows().map((row) => row.textContent?.trim())).toEqual(['Gamma']);
   });
 
   it('right-aligns a 240px menu under the trigger, flips up when space below is short, and blocks scroll behind it', async () => {

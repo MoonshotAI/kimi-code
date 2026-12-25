@@ -243,6 +243,22 @@ watch([() => props.config, () => props.groups], () => syncFromConfig(props.confi
   deep: true,
 });
 
+function onToggleProvider(provider: string): void {
+  if (allProviders.value.includes(provider)) {
+    const group = props.groups.find((entry) => entry.provider === provider);
+    const groupIds = new Set(group?.options.map((option) => option.id) ?? []);
+    if (editingDescAlias.value !== null && groupIds.has(editingDescAlias.value)) {
+      editingDescAlias.value = null;
+    }
+    allProviders.value = allProviders.value.filter((id) => id !== provider);
+    items.value = items.value.filter((item) => !groupIds.has(item.alias));
+  } else {
+    allProviders.value = [...allProviders.value, provider];
+    items.value = arrangeProviderModels(items.value, props.groups, allProviders.value);
+  }
+  emitSelection();
+}
+
 function onToggleFollow(): void {
   if (followMain.value && items.value.length === 0) return;
   followMain.value = !followMain.value;
@@ -544,9 +560,11 @@ onBeforeUnmount(() => {
               :follow-main="followMain"
               :follow-disabled="followMain && items.length === 0"
               :selected="selectedAliases"
+              :all-providers="allProviders"
               :groups="menuGroups"
               @toggle-follow="onToggleFollow"
               @toggle-model="onToggleModel"
+              @toggle-provider="onToggleProvider"
             />
             <span v-else class="sm-value">{{ summaryText }}</span>
           </template>
@@ -636,23 +654,25 @@ onBeforeUnmount(() => {
                   </span>
                   <span v-else class="sm-meta">{{ t('settings.secondaryModelNoThinking') }}</span>
                 </template>
-                <IconButton
-                  size="sm"
-                  :label="t('settings.secondaryModelEditDescription')"
-                  :tooltip="t('settings.secondaryModelEditDescription')"
-                  @click="startEditDesc(item.alias)"
-                >
-                  <Icon name="pencil" size="sm" />
-                </IconButton>
-                <IconButton
-                  size="sm"
-                  tone="danger"
-                  :label="t('settings.secondaryModelRemove')"
-                  :tooltip="t('settings.secondaryModelRemove')"
-                  @click="removeModel(item.alias, true)"
-                >
-                  <Icon name="close" size="sm" />
-                </IconButton>
+                <div class="sm-actions">
+                  <IconButton
+                    size="sm"
+                    :label="t('settings.secondaryModelEditDescription')"
+                    :tooltip="t('settings.secondaryModelEditDescription')"
+                    @click="startEditDesc(item.alias)"
+                  >
+                    <Icon name="pencil" size="sm" />
+                  </IconButton>
+                  <IconButton
+                    size="sm"
+                    tone="danger"
+                    :label="t('settings.secondaryModelRemove')"
+                    :tooltip="t('settings.secondaryModelRemove')"
+                    @click="removeModel(item.alias, true)"
+                  >
+                    <Icon name="close" size="sm" />
+                  </IconButton>
+                </div>
               </div>
             </div>
             <div v-if="editingDescAlias === item.alias" class="sm-editor sm-desc-editor">
@@ -671,6 +691,7 @@ onBeforeUnmount(() => {
               <div class="sm-editor-actions">
                 <Button
                   variant="secondary"
+                  size="xs"
                   data-sm-skip-blur-save
                   @pointerdown.prevent
                   @mousedown.prevent
@@ -680,6 +701,7 @@ onBeforeUnmount(() => {
                 </Button>
                 <Button
                   variant="primary"
+                  size="xs"
                   @pointerdown.prevent
                   @mousedown.prevent
                   @click="saveDesc(false)"
@@ -792,20 +814,23 @@ onBeforeUnmount(() => {
 .sm-candidates :deep(.settings-row__hint-text) {
   overflow-wrap: anywhere;
 }
+.sm-models {
+  padding-left: var(--space-4);
+}
 .sm-model-row + .sm-model-row {
-  border-top: var(--p-hairline) solid var(--color-line);
+  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
 }
 .sm-model-head {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-3) 0;
+  padding: 10px 0;
 }
 .sm-line1 {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-6);
+  gap: var(--space-3);
 }
 .sm-model-info {
   flex: 1;
@@ -857,10 +882,6 @@ onBeforeUnmount(() => {
   min-width: 0;
   max-width: 45%;
 }
-.sm-provider::before {
-  content: '·';
-  margin-right: var(--space-1-5);
-}
 .sm-provider-badge {
   flex: none;
 }
@@ -868,10 +889,14 @@ onBeforeUnmount(() => {
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-2);
+}
+.sm-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-05);
 }
 .sm-effort {
-  width: 112px;
   flex: none;
 }
 .sm-meta {
@@ -923,8 +948,7 @@ onBeforeUnmount(() => {
 }
 .sm-models-toggle {
   display: flex;
-  padding: var(--space-2) 0 var(--space-3);
-  border-top: var(--p-hairline) solid var(--color-line);
+  padding: 10px 0;
 }
 .sm-rule-block.has-body :deep(.settings-row) {
   padding-bottom: var(--space-2);

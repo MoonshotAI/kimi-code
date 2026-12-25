@@ -14,11 +14,13 @@ const props = withDefaults(
     followMain: boolean;
     followDisabled?: boolean;
     selected: readonly string[];
+    allProviders?: readonly string[];
     groups: ModelPoolGroup[];
     error?: boolean;
   }>(),
   {
     followDisabled: false,
+    allProviders: () => [],
     error: false,
   },
 );
@@ -27,9 +29,11 @@ const emit = defineEmits<{
   openChange: [open: boolean];
   toggleFollow: [];
   toggleModel: [alias: string];
+  toggleProvider: [provider: string];
 }>();
 
 const FOLLOW_ID = '__follow_main__';
+const ALL_PREFIX = '__all__:';
 const MENU_WIDTH = 240;
 const MENU_GAP = 4;
 const VIEWPORT_MARGIN = 8;
@@ -51,6 +55,11 @@ const menuId = `model-pool-${Math.random().toString(36).slice(2, 9)}`;
 let pointerInMenu = false;
 
 const selectedSet = computed(() => new Set(props.selected));
+const allProviderSet = computed(() => new Set(props.allProviders));
+
+function allRowId(provider: string): string {
+  return `${ALL_PREFIX}${provider}`;
+}
 const needle = computed(() => query.value.trim().toLowerCase());
 const searching = computed(() => needle.value.length > 0);
 
@@ -77,7 +86,10 @@ const visibleGroups = computed(() => {
 
 const optionIds = computed(() => [
   ...(searching.value ? [] : [FOLLOW_ID]),
-  ...visibleGroups.value.flatMap((group) => group.options.map((option) => option.id)),
+  ...visibleGroups.value.flatMap((group) => [
+    ...(!searching.value && group.options.length > 0 ? [allRowId(group.provider)] : []),
+    ...group.options.map((option) => option.id),
+  ]),
 ]);
 
 const activeOptionId = computed(() => optionIds.value[activeIndex.value]);
@@ -174,6 +186,10 @@ function activate(id: string): void {
   if (id === FOLLOW_ID) {
     if (props.followDisabled) return;
     emit('toggleFollow');
+    return;
+  }
+  if (id.startsWith(ALL_PREFIX)) {
+    emit('toggleProvider', id.slice(ALL_PREFIX.length));
     return;
   }
   emit('toggleModel', id);
@@ -426,6 +442,25 @@ onUnmounted(() => {
               {{ t('settings.secondaryModelProviderEmpty') }}
             </div>
             <button
+              v-else-if="!searching"
+              :id="optionDomId(allRowId(group.provider))"
+              class="mpm-row"
+              :class="{ 'is-active': activeOptionId === allRowId(group.provider) }"
+              type="button"
+              role="option"
+              :aria-selected="allProviderSet.has(group.provider)"
+              @mousedown.prevent
+              @mouseenter="activeIndex = optionIds.indexOf(allRowId(group.provider))"
+              @focus="activeIndex = optionIds.indexOf(allRowId(group.provider))"
+              @click="activate(allRowId(group.provider))"
+            >
+              <Checkbox :model-value="allProviderSet.has(group.provider)" decorative />
+              <span class="mpm-row__label mpm-row__label--all">
+                {{ t('settings.secondaryModelAllProviderModels') }}
+              </span>
+              <span class="mpm-row__meta">{{ t('settings.secondaryModelAllProviderModelsHint') }}</span>
+            </button>
+            <button
               v-for="option in group.options"
               :id="optionDomId(option.id)"
               :key="option.id"
@@ -522,7 +557,6 @@ onUnmounted(() => {
   align-items: center;
   height: var(--space-8);
   padding: 0 var(--space-1);
-  border-bottom: var(--p-hairline) solid var(--color-line);
 }
 .mpm-search :deep(.ui-menu-search) {
   width: 100%;
@@ -598,6 +632,19 @@ onUnmounted(() => {
 .mpm-row :deep(.ui-check__box) {
   width: var(--p-ic-md);
   height: var(--p-ic-md);
+}
+.mpm-row__label--all {
+  flex: none;
+  font-weight: var(--weight-medium);
+}
+.mpm-row__meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--color-text-faint);
 }
 .mpm-row__label {
   flex: 1;

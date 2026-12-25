@@ -477,6 +477,8 @@ export default {
   followMainModel: '跟随主模型',
   secondaryModelFollowPlus: '跟随主模型 +{n}',
   secondaryModelFollowRowHint: '沿用当前模型与实时思考强度',
+  secondaryModelAllProviderModels: '全部模型',
+  secondaryModelAllProviderModelsHint: '随模型列表自动更新',
   secondaryModelSelectedCount: '已选 {n} 个模型',
   secondaryModelProviderEmpty: '暂无可用模型',
   secondaryModelEmptyProviderSummary: '{provider}（暂无可用模型）',
