@@ -285,7 +285,7 @@ export async function click(element: HTMLElement): Promise<void> {
 
 function usable(element: HTMLElement): boolean {
   return !(
-    (element as HTMLButtonElement).disabled === true ||
+    (element as HTMLButtonElement).disabled ||
     element.getAttribute('aria-disabled') === 'true' ||
     element.getAttribute('aria-busy') === 'true'
   );

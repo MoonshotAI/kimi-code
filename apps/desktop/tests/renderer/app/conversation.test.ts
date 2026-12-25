@@ -97,14 +97,13 @@ const running = useApp({
 });
 
 async function openFromSidebar(title: string): Promise<void> {
-  await press(
-    async () =>
-      await eventually(async () => {
-        const row = sidebar().queryByText(title);
-        if (row !== null) return row;
-        await click(sidebar().getByRole('button', { name: label.showMore }));
-        return sidebar().getByText(title);
-      }),
+  await press(() =>
+    eventually(async () => {
+      const row = sidebar().queryByText(title);
+      if (row !== null) return row;
+      await click(sidebar().getByRole('button', { name: label.showMore }));
+      return sidebar().getByText(title);
+    }),
   );
 }
 
