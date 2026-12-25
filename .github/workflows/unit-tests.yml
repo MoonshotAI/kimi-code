@@ -97,14 +97,28 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: |
-          function State { $s = Get-MpComputerStatus; "PROBE defender realtime=$($s.RealTimeProtectionEnabled) onaccess=$($s.OnAccessProtectionEnabled) mode=$($s.AMRunningMode)" }
+          function State { $s = Get-MpComputerStatus; "PROBE defender realtime=$($s.RealTimeProtectionEnabled) onaccess=$($s.OnAccessProtectionEnabled) behavior=$($s.BehaviorMonitorEnabled) signatures=$($s.AntivirusSignatureVersion) age=$($s.AntivirusSignatureAge)"; $p = Get-MpPreference; "PROBE preference paths=[$($p.ExclusionPath -join ';')] extensions=[$($p.ExclusionExtension -join ';')] processes=[$($p.ExclusionProcess -join ';')] direction=$($p.RealTimeScanDirection) scripts=$($p.DisableScriptScanning)" }
+          function Control($label) {
+            $dir = "$env:LOCALAPPDATA\kimi-control"; New-Item -ItemType Directory -Force $dir | Out-Null
+            $text = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-' + 'ANTIVIRUS-TEST-FILE!$H+H*'
+            $file = "$dir\$label.com"
+            try { [IO.File]::WriteAllText($file, $text); Start-Sleep -Milliseconds 200; $read = [IO.File]::ReadAllText($file); "PROBE control $label readable length=$($read.Length)" } catch { "PROBE control $label blocked: $($_.Exception.InnerException.Message)" }
+            Start-Sleep -Seconds 5
+            "PROBE control $label exists after 5s: $(Test-Path $file) detections=$(@(Get-MpThreatDetection -ErrorAction SilentlyContinue).Count)"
+          }
           State
-          node tests/scenarios/support/unpack-loop.cjs "$env:LOCALAPPDATA\kimi-probe" as-is
-          Get-MpPreference | Select-Object -ExpandProperty ExclusionPath | ForEach-Object { "PROBE exclusion $_" }
-          try { Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop; Get-MpPreference | Select-Object -ExpandProperty ExclusionPath | ForEach-Object { Remove-MpPreference -ExclusionPath $_ } } catch { "PROBE cannot turn on: $_" }
-          Start-Sleep -Seconds 10
+          Control before
+          Set-MpPreference -DisableRealtimeMonitoring $false -DisableIOAVProtection $false -DisableBehaviorMonitoring $false -DisableScriptScanning $false
+          $p = Get-MpPreference
+          foreach ($x in $p.ExclusionPath) { Remove-MpPreference -ExclusionPath $x }
+          foreach ($x in $p.ExclusionExtension) { Remove-MpPreference -ExclusionExtension $x }
+          foreach ($x in $p.ExclusionProcess) { Remove-MpPreference -ExclusionProcess $x }
+          Start-Sleep -Seconds 15
           State
-          node tests/scenarios/support/unpack-loop.cjs "$env:LOCALAPPDATA\kimi-probe2" realtime-requested
+          Control after
+          node tests/scenarios/support/unpack-loop.cjs "$env:LOCALAPPDATA\kimi-probe2" defender-on
+          node tests/scenarios/support/save-loop.cjs "$env:USERPROFILE\.kimi-probe2" defender-on
+          Control end
       - name: Run tests
         shell: pwsh
         env:
