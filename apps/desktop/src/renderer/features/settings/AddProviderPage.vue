@@ -17,7 +17,8 @@ import {
   providerDisplayName,
   type ModelRow,
 } from '../../core/lib';
-import { warningsStore, modelsStore } from '../../client/stores';
+import { showBarToast } from '../../client/client';
+import { modelsStore } from '../../client/stores';
 import { useModelProvider } from '../../client/composables';
 import { splitSearchMatches } from '../../lib/highlightMatch';
 import { Button, Icon, IconButton, Input, isImeKeyEvent, Link, SearchField, Select } from '../../ui';
@@ -48,7 +49,6 @@ const {
 } = useModelProvider();
 const { catalogProviders: presetCatalogItems, catalogState: presetCatalogState } = storeToRefs(modelsStore());
 const { loadCatalogProviders: loadPresetCatalog } = modelsStore();
-const { pushWarning } = warningsStore();
 
 const subpageDepth = inject(SettingsSubpageDepthKey, null);
 const backRef = ref<InstanceType<typeof BackLink>>();
@@ -289,7 +289,7 @@ async function submitImport(): Promise<void> {
         showImportError(message);
         return;
       }
-      pushWarning({ severity: 'success', title: t('providers.added') });
+      showBarToast({ tone: 'success', title: t('providers.added') });
       emit('added', id);
       return;
     }
@@ -321,7 +321,7 @@ async function submitImport(): Promise<void> {
         return;
       }
     }
-    pushWarning({ severity: 'success', title: t('providers.added') });
+    showBarToast({ tone: 'success', title: t('providers.added') });
     emit('added', id);
   } finally {
     importing.value = false;
@@ -361,8 +361,8 @@ async function submitRegistry(): Promise<void> {
       showRegistryError(result);
       return;
     }
-    pushWarning({
-      severity: 'success',
+    showBarToast({
+      tone: 'success',
       title: t('providers.catalog.registryImported', { count: result.providers.length }),
     });
     const first = result.providers[0];

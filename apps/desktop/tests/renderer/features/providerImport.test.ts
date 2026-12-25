@@ -4,6 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppCatalogProvider, AppProvider } from '../../../src/renderer/core/api';
 
 const client = vi.hoisted(() => ({ current: undefined as unknown }));
+vi.mock('../../../src/renderer/client/client/toast', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/renderer/client/client/toast')>()),
+  showBarToast: (options: { tone?: string; title?: string }) => {
+    (client.current as { notify: (notice: { severity: string; title?: string }) => void }).notify({
+      severity: options.tone === 'danger' ? 'error' : (options.tone ?? 'info'),
+      title: options.title,
+    });
+  },
+}));
 vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
   const vue = await import('vue');
   return {

@@ -5,7 +5,8 @@ import { useI18n } from 'vue-i18n';
 import type { AppProvider } from '../../core/api';
 import { MANAGED_KIMI_CODE_PROVIDER_ID } from '../../core/api';
 import { providerModelRows } from '../../core/lib';
-import { configStore, warningsStore, authStore } from '../../client/stores';
+import { showBarToast } from '../../client/client';
+import { configStore, authStore } from '../../client/stores';
 import { useModelProvider } from '../../client/composables';
 import { Badge, Button, Icon, IconButton, Spinner } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
@@ -25,7 +26,6 @@ const { t } = useI18n();
 const { refreshOAuthProviderModels } = useModelProvider();
 const { managedProviderStatus, managedUserInfo } = storeToRefs(authStore());
 const { config } = storeToRefs(configStore());
-const { pushWarning } = warningsStore();
 
 const signedIn = computed(() => managedProviderStatus.value === 'authenticated');
 const accountName = computed(() => {
@@ -46,9 +46,9 @@ async function refreshModels(): Promise<void> {
   try {
     const result = await refreshOAuthProviderModels();
     if (result.ok) {
-      pushWarning({ severity: 'success', title: t('providers.refreshModelsDone') });
+      showBarToast({ tone: 'success', title: t('providers.refreshModelsDone') });
     } else {
-      pushWarning({ severity: 'error', title: t('providers.refreshModelsFailed') });
+      showBarToast({ tone: 'danger', title: t('providers.refreshModelsFailed') });
     }
   } finally {
     refreshing.value = false;

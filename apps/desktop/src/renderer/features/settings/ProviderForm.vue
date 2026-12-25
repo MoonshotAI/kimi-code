@@ -4,6 +4,7 @@ import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { AppCatalogProvider, AppProvider } from '../../core/api';
 import { useConfirmDialog, useProviderRegistryActions, useModelProvider } from '../../client/composables';
+import { showBarToast } from '../../client/client';
 import { configStore, warningsStore, modelsStore } from '../../client/stores';
 import {
   adaptBaseUrlForType,
@@ -352,11 +353,12 @@ async function runFetchModels(): Promise<void> {
         ...(result.detail !== undefined && result.detail !== ''
           ? { message: result.detail }
           : {}),
+        position: 'top-center',
       });
       return;
     }
     if (result.models.length === 0) {
-      pushWarning({ severity: 'info', title: t('providers.fetchModels.empty') });
+      showBarToast({ tone: 'info', title: t('providers.fetchModels.empty') });
       return;
     }
     const existing = new Set(
@@ -364,7 +366,7 @@ async function runFetchModels(): Promise<void> {
     );
     const adding = result.models.filter((m) => !existing.has(m.id));
     if (adding.length === 0) {
-      pushWarning({ severity: 'info', title: t('providers.fetchModels.noNew') });
+      showBarToast({ tone: 'info', title: t('providers.fetchModels.noNew') });
       return;
     }
     const kept = form.models.filter(
@@ -385,8 +387,8 @@ async function runFetchModels(): Promise<void> {
       }),
     ];
     contentTouched.value = true;
-    pushWarning({
-      severity: 'success',
+    showBarToast({
+      tone: 'success',
       title: t('providers.fetchModels.done', { count: adding.length }),
     });
   } finally {
@@ -475,14 +477,14 @@ async function submit(): Promise<void> {
         const message = await addProvider(buildAddProviderInput(form));
         if (message !== null) return showError(message);
       }
-      pushWarning({ severity: 'success', title: t('providers.added') });
+      showBarToast({ tone: 'success', title: t('providers.added') });
       emit('added', id);
       return;
     }
     if (props.mode === 'add') {
       const message = await addProvider(buildAddProviderInput(form));
       if (message !== null) return showError(message);
-      pushWarning({ severity: 'success', title: t('providers.added') });
+      showBarToast({ tone: 'success', title: t('providers.added') });
       emit('added', form.id.trim());
       return;
     }
@@ -498,8 +500,8 @@ async function submit(): Promise<void> {
     );
     if (message !== null) return showError(message);
     const keyChanged = registry.value !== undefined && form.apiKey.trim() !== loadedApiKey.value;
-    pushWarning({
-      severity: 'success',
+    showBarToast({
+      tone: 'success',
       title: keyChanged
         ? t('providers.registry.keySaved', { count: registryProviders.value.length })
         : t('providers.saved'),
@@ -561,7 +563,7 @@ async function confirmRemoveRegistry(): Promise<void> {
   emit('deleting');
   try {
     if (!(await deleteProviderRegistry(r.id))) return;
-    pushWarning({ severity: 'success', title: t('providers.registry.removed', { host: registryHost.value }) });
+    showBarToast({ tone: 'success', title: t('providers.registry.removed', { host: registryHost.value }) });
     emit('deleted', p.id);
   } finally {
     deleting.value = false;
@@ -575,7 +577,7 @@ async function restoreRegistry(): Promise<void> {
   try {
     const result = await importCustomRegistry({ url: r.url });
     if (typeof result === 'string') return showError(result);
-    pushWarning({ severity: 'success', title: t('providers.registry.restored', { count: r.excluded.length }) });
+    showBarToast({ tone: 'success', title: t('providers.registry.restored', { count: r.excluded.length }) });
   } finally {
     restoring.value = false;
   }

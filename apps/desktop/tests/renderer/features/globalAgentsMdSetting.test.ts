@@ -12,7 +12,7 @@ const fakes = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../src/renderer/client/client', () => ({
-  toast: fakes.toast,
+  showBarToast: fakes.toast,
 }));
 
 vi.mock('../../../src/renderer/client/composables', () => ({
@@ -112,7 +112,7 @@ describe('global AGENTS.md setting', () => {
     expect(fakes.writeHostTextFile).toHaveBeenCalledWith('/home/.kimi-code/AGENTS.md', '  Updated instructions\n\n', 'original');
     expect(context.editor()?.value).toBe('  Updated instructions\n\n');
     expect(context.save().disabled).toBe(true);
-    expect(fakes.toast).toHaveBeenCalledWith({ layout: 'bar', mode: 'replace', tone: 'success', title: 'Saved' });
+    expect(fakes.toast).toHaveBeenCalledWith({ tone: 'success', title: 'Saved' });
     expect(context.page()?.textContent).not.toContain('Saved');
   });
 
@@ -165,7 +165,7 @@ describe('global AGENTS.md setting', () => {
     await flush();
 
     expect(fakes.writeHostTextFile).toHaveBeenCalledWith('/home/.kimi-code/AGENTS.md', '# New file\n', null);
-    expect(fakes.toast).toHaveBeenCalledWith({ layout: 'bar', mode: 'replace', tone: 'success', title: 'Saved' });
+    expect(fakes.toast).toHaveBeenCalledWith({ tone: 'success', title: 'Saved' });
     expect(context.page()?.textContent).not.toContain('Saved');
   });
 

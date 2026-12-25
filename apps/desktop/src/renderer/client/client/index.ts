@@ -15,7 +15,7 @@ export * from './useSessionAdmin';
 export * from './turnFileHistory';
 export { sessionObservationOptions } from './observationScope';
 export { reloadSessionAccessForSession, takeOverReadOnlySession } from './sessionOccupancy';
-export { toast, onToast, dismissToastByKey, nextToastKey, createKimiToast, type ToastEvent } from './toast';
+export { toast, showBarToast, onToast, dismissToastByKey, nextToastKey, createKimiToast, type ToastEvent } from './toast';
 export * from './adminBatchToast';
 export { startKimiClient } from './startKimiClient';
 export type { ColorScheme, FontScale } from '../../core/composables';

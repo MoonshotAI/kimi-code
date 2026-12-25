@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { toast } from '../../client/client';
+import { showBarToast } from '../../client/client';
 import { resolveLocalPath } from '../../core/lib';
 import { useConfirmDialog, useHostTextFiles } from '../../client/composables';
 import { Button, Icon, Textarea } from '../../ui';
@@ -120,7 +120,7 @@ async function onSave(): Promise<void> {
     savedContent.value = content;
     revision.value = result.revision;
     if (draft.value === content) {
-      toast({ layout: 'bar', mode: 'replace', tone: 'success', title: t('settings.globalAgentsMdSaved') });
+      showBarToast({ tone: 'success', title: t('settings.globalAgentsMdSaved') });
     }
   } catch (error) {
     if (generation === operationGeneration) saveError.value = errorMessage(error);
