@@ -26,7 +26,7 @@ async function expectCompactionBelowBlockRatio({ kap, model }: Pick<ScenarioFixt
   await writeFile(join(kap.home.workspace, 'c.log'), logLines(10));
   model.lane('compaction').script(say('Summary: all three logs were read.'));
   model.script(
-    read('a.log'),
+    read({ path: 'a.log', max_chars: 100_000 }),
     say('Read the first log.'),
     read('b.log'),
     reply(say('Read the second log.'), read('c.log')),

@@ -8,5 +8,5 @@ When you need several files, prefer to read them in parallel: emit multiple `Rea
 
 - Output is `<line-number>\t<content>` per line. A `<system>` status block may follow; it is not part of the file.
 - Results are bounded by `max_chars`: ${DEFAULT_MAX_CHARS} by default, up to ${MAX_CHARS}.
-- If the status block reports an incomplete range, continue with its `Next Read` arguments exactly. Do not answer from a partial page when the task requires the remaining content.
+- If the status block reports an incomplete range, pass its `Next Read` arguments when you need subsequent pages.
 - After a successful `Edit`/`Write`, do not re-read solely to prove the write landed.

@@ -16,7 +16,14 @@ scenario(
   async ({ product, model, workspace }) => {
     const first = 'The east depot shipped its parcels.';
     const second = 'Both depots completed shipping.';
-    model.script(read('east.log'), say('East checked.'), read('west.log'), say('West checked.'), say('Dispatch complete.'), say('No outstanding parcels.'));
+    model.script(
+      read({ path: 'east.log', max_chars: 100_000 }),
+      say('East checked.'),
+      read({ path: 'west.log', max_chars: 100_000 }),
+      say('West checked.'),
+      say('Dispatch complete.'),
+      say('No outstanding parcels.'),
+    );
     model.lane('compaction').script(say(first), say(second));
 
     await product.send('Check east.log.');

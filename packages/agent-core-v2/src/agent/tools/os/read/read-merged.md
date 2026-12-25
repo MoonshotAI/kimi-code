@@ -10,5 +10,5 @@ When you need several files, prefer to read them in parallel: emit multiple `Rea
 - Large images are downsampled or re-encoded to fit model limits; to inspect fine detail, use Bash or an image-processing tool to crop the region into a separate file and Read it.
 - Text output is `<line-number>\t<content>` per line. A `<system>` status block may follow; it is not part of the file.
 - Text results are bounded by `max_chars`: ${DEFAULT_MAX_CHARS} by default, up to ${MAX_CHARS}. `line_offset`, `column_offset`, `n_lines` and `max_chars` apply only to text files.
-- If the status block reports an incomplete range, continue with its `Next Read` arguments exactly. Do not answer from a partial page when the task requires the remaining content.
+- If the status block reports an incomplete range, pass its `Next Read` arguments when you need subsequent pages.
 - After a successful `Edit`/`Write`, do not re-read solely to prove the write landed.
