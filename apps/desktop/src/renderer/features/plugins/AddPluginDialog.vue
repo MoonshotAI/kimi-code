@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, Input } from '../../ui';
+import { Button, Dialog, Icon, Input } from '../../ui';
 import {
   canPickLocalPluginDirectory,
   CUSTOM_INSTALL_ROW_ID,
@@ -80,6 +80,7 @@ let preExistingIds: ReadonlySet<string> = new Set();
 let lastSourceType: PluginSourceType = 'local_path';
 const canDrop = canDropWorkspaceFolders();
 const busy = computed(() => state.busy[busyKey(CUSTOM_INSTALL_ROW_ID, 'install')] === true);
+const dropOverlayVisible = computed(() => canDrop && !busy.value && dragOver.value);
 const overwriteComparison = computed(() =>
   pendingOverwrite.value === null
     ? undefined
@@ -296,6 +297,7 @@ function onDrop(event: DragEvent): void {
     :open="true"
     :title="t('settings.plugins.customInstall')"
     size="md"
+    panel-class="pp-custom-dialog"
     :panel-style="{ width: 'min(560px, 100%)' }"
     initial-focus="input"
     :close-on-overlay="!busy"
@@ -306,9 +308,8 @@ function onDrop(event: DragEvent): void {
     <form
       id="plugin-custom-install-form"
       class="pp-custom-form"
-      :class="{ 'pp-custom-form--drag': dragOver }"
       @submit.prevent="submit"
-      @dragover.prevent="canDrop && (dragOver = true)"
+      @dragover.prevent="canDrop && !busy && (dragOver = true)"
       @dragleave.prevent="dragOver = false"
       @drop.prevent="onDrop"
     >
@@ -317,6 +318,7 @@ function onDrop(event: DragEvent): void {
         <Input
           id="plugin-custom-source"
           v-model="source"
+          size="sm"
           :disabled="busy"
           :error="failure !== undefined"
           :placeholder="t('settings.plugins.customInstallPlaceholder')"
@@ -326,7 +328,7 @@ function onDrop(event: DragEvent): void {
           v-if="canBrowseFolder"
           type="button"
           variant="secondary"
-          size="sm"
+          size="md"
           class="pp-browse-btn"
           :disabled="busy || previewPending"
           @click="browseLocalFolder"
@@ -337,6 +339,12 @@ function onDrop(event: DragEvent): void {
       <p v-if="failure" class="pp-error" role="alert">{{ failure }}</p>
       <p v-else class="pp-custom-hint">{{ t('settings.plugins.customInstallHint') }}</p>
     </form>
+    <div v-if="canDrop" class="pp-drop-overlay" :class="{ show: dropOverlayVisible }" aria-hidden="true">
+      <div class="drop-card">
+        <Icon name="folder" size="lg" />
+        <span>{{ t('settings.plugins.dropToInstall') }}</span>
+      </div>
+    </div>
     <template #foot>
       <Button variant="secondary" :disabled="busy" @click="emit('close')">
         {{ t('common.cancel') }}
@@ -377,12 +385,6 @@ function onDrop(event: DragEvent): void {
 .pp-custom-form {
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius-md);
-}
-
-.pp-custom-form--drag {
-  outline: 2px dashed var(--color-accent);
-  outline-offset: 6px;
 }
 
 .pp-custom-label {
@@ -404,6 +406,32 @@ function onDrop(event: DragEvent): void {
   min-width: 0;
 }
 
+.pp-input-row :deep(.ui-input) {
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--color-fill-1);
+  box-shadow: none;
+  font-size: var(--text-base);
+}
+
+.pp-input-row :deep(.ui-input:hover:not(:disabled):not(:focus)) {
+  border-color: transparent;
+}
+
+.pp-input-row :deep(.ui-input:focus) {
+  border-color: var(--color-accent);
+  box-shadow: none;
+}
+
+.pp-input-row :deep(.ui-input.has-error) {
+  border-color: var(--color-danger);
+}
+
+.pp-input-row :deep(.ui-input.has-error:focus) {
+  box-shadow: none;
+}
+
 .pp-browse-btn {
   flex: none;
 }
@@ -421,5 +449,41 @@ function onDrop(event: DragEvent): void {
 
 .pp-error {
   color: var(--color-danger);
+}
+
+.pp-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  box-sizing: border-box;
+  border-radius: var(--radius-xl);
+  background: color-mix(in srgb, var(--color-bg) 72%, transparent);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--duration-base) ease,
+    visibility var(--duration-base);
+}
+
+.pp-drop-overlay.show {
+  opacity: 1;
+  visibility: visible;
+}
+
+.pp-drop-overlay .drop-card {
+  padding: var(--space-4) var(--space-6);
+}
+</style>
+
+<style scoped src="../lib/drop-card.css"></style>
+
+<style>
+.ui-dialog.pp-custom-dialog {
+  position: relative;
 }
 </style>

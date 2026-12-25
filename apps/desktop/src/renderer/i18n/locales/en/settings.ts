@@ -167,6 +167,7 @@ export default {
     reinstall: 'Reinstall',
     reinstalling: 'Reinstalling…',
     browseFolder: 'Choose folder…',
+    dropToInstall: 'Drop to install plugin',
     permissionConfirmTitle: 'Grant plugin permissions',
     permissionConfirmMessage: '{name} requests the following permissions:',
     permissionConfirmAction: 'Authorize & install',

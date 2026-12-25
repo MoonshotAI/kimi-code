@@ -167,6 +167,7 @@ export default {
     reinstall: '重新安装',
     reinstalling: '正在重新安装…',
     browseFolder: '选择目录…',
+    dropToInstall: '松开鼠标安装插件',
     permissionConfirmTitle: '授予插件权限',
     permissionConfirmMessage: '{name} 请求以下权限：',
     permissionConfirmAction: '授权并安装',
