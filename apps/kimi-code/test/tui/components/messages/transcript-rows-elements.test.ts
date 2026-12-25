@@ -4,6 +4,7 @@ import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { StepSummaryComponent } from '#/tui/components/messages/step-summary';
 import { ToolCallComponent } from '#/tui/components/messages/tool-call';
 import { UserMessageComponent } from '#/tui/components/messages/user-message';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
@@ -299,5 +300,23 @@ describe('tool rows and titles on TuiDomScreen', () => {
     ] as const) {
       expect(backgroundAt(vt, cell), String(cell)).toBe(hovered);
     }
+  });
+});
+
+describe('the step summary on TuiDomScreen', () => {
+  it('is an element that shows the counts and updates them in place', async () => {
+    const { state, vt, screen } = await mount();
+    addUser(state, 'u1', 'do many steps');
+    const summary = new StepSummaryComponent();
+    summary.addCounts(2, 3);
+    state.transcriptContainer.addChild(summary);
+    screen.renderNow();
+    await vt.flush();
+    expect(descendants(screen.document.root)).toContain(summary);
+    expect(rowOf(vt, '… thinking 2 times, call 3 tools')).toBeGreaterThan(-1);
+    summary.addCounts(0, 1, 2);
+    screen.renderNow();
+    await vt.flush();
+    expect(rowOf(vt, '… thinking 2 times, call 4 tools, 2 messages')).toBeGreaterThan(-1);
   });
 });

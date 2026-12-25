@@ -29,7 +29,6 @@ const ANSI_LEAVES_LEFT_TO_MIGRATE: Readonly<Record<string, readonly string[]>> =
   'tools balanced': ['PlanBoxComponent'],
   'tools detailed': ['PlanBoxComponent'],
   'tools ungrouped': ['PlanBoxComponent'],
-  'step summary': ['StepSummaryComponent'],
   commands: ['Spacer'],
 };
 
