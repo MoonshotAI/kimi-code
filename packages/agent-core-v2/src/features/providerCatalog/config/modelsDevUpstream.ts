@@ -2,7 +2,7 @@ import { CoreErrors } from '#/_base/errors/codes';
 import { BugIndicatingError, Error2 } from '#/_base/errors/errors';
 import type { ModelRecord } from '#/features/providerCatalog/catalog/model/model';
 
-import { BUILT_IN_MODELS_DEV_JSON } from './builtInModelsDev';
+import { builtInModelsDevJson } from './builtInModelsDev';
 import { ModelsDevImportErrors } from './errors';
 import {
   modelsDevProviderModels,
@@ -100,7 +100,7 @@ async function fetchAndCache(userAgent: string): Promise<ModelsDevCatalog> {
 }
 
 function builtInCatalog(): ModelsDevCatalog | undefined {
-  if (builtInMemo === null) builtInMemo = loadBuiltInModelsDevCatalog(BUILT_IN_MODELS_DEV_JSON);
+  if (builtInMemo === null) builtInMemo = loadBuiltInModelsDevCatalog(builtInModelsDevJson());
   return builtInMemo;
 }
 

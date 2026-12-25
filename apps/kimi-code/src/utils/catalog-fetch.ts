@@ -6,7 +6,7 @@ import {
   type FetchCatalogOptions,
 } from '@moonshot-ai/kimi-code-sdk/lite';
 
-import { BUILT_IN_CATALOG_JSON } from '#/built-in-catalog';
+import { builtInCatalogJson } from '#/built-in-catalog';
 
 export interface FetchCatalogOrBuiltInResult {
   readonly catalog: Catalog;
@@ -28,7 +28,7 @@ export async function fetchCatalogOrBuiltIn(
     if (options.signal?.aborted) throw error;
     if (isAbortError(error)) throw error;
     if (url !== DEFAULT_CATALOG_URL) throw error;
-    const builtIn = loadBuiltInCatalog(options.builtInJson ?? BUILT_IN_CATALOG_JSON);
+    const builtIn = loadBuiltInCatalog(options.builtInJson ?? builtInCatalogJson());
     if (builtIn === undefined) throw error;
     return { catalog: builtIn, fromBuiltIn: true };
   }
