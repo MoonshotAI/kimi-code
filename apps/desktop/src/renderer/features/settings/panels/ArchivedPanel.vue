@@ -153,6 +153,8 @@ function archiveTime(iso: string): string {
           :menu-min-width="240"
           menu-align="end"
           size="sm"
+          filterable
+          :filter-placeholder="t('workspace.projectSearchPlaceholder')"
           :aria-label="t('settings.archivedAllWorkspaces')"
           @update:model-value="archiveWsFilter = $event as string"
         />

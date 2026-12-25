@@ -420,17 +420,17 @@ onUnmounted(() => {
         </SettingsRow>
         <SettingsRow variant="two-line" :label="t('browser.settings.searchEngine')" :description="t('browser.settings.searchEngineHint')">
           <template #trail>
-            <span class="bsp-select-control"><Select size="sm" menu-align="end" :model-value="snapshot.preferences.searchEngine" :options="searchOptions" :aria-label="t('browser.settings.searchEngine')" @update:model-value="setSearchEngine" /></span>
+            <span class="bsp-select-control"><Select variant="outlined" size="sm" menu-align="end" :model-value="snapshot.preferences.searchEngine" :options="searchOptions" :aria-label="t('browser.settings.searchEngine')" @update:model-value="setSearchEngine" /></span>
           </template>
         </SettingsRow>
         <SettingsRow variant="two-line" :label="t('browser.settings.autoplay')" :description="t('browser.settings.autoplayHint')">
           <template #trail>
-            <span class="bsp-select-control"><Select size="sm" menu-align="end" :model-value="snapshot.preferences.autoplay" :options="autoplayOptions" :aria-label="t('browser.settings.autoplay')" @update:model-value="setAutoplay" /></span>
+            <span class="bsp-select-control"><Select variant="outlined" size="sm" menu-align="end" :model-value="snapshot.preferences.autoplay" :options="autoplayOptions" :aria-label="t('browser.settings.autoplay')" @update:model-value="setAutoplay" /></span>
           </template>
         </SettingsRow>
         <SettingsRow variant="two-line" :label="t('browser.settings.sound')" :description="t('browser.settings.soundHint')">
           <template #trail>
-            <span class="bsp-select-control"><Select size="sm" menu-align="end" :model-value="snapshot.preferences.sound" :options="soundOptions" :aria-label="t('browser.settings.sound')" @update:model-value="setSound" /></span>
+            <span class="bsp-select-control"><Select variant="outlined" size="sm" menu-align="end" :model-value="snapshot.preferences.sound" :options="soundOptions" :aria-label="t('browser.settings.sound')" @update:model-value="setSound" /></span>
           </template>
         </SettingsRow>
         <SettingsRow
@@ -464,7 +464,7 @@ onUnmounted(() => {
         <SettingsRow variant="two-line" :label="t('browser.settings.agentDownloadLimit')" :description="t('browser.settings.agentDownloadLimitHint')">
           <template #trail>
             <span class="bsp-select-control">
-              <Select size="sm" menu-align="end" :model-value="agentLimitValue" :options="agentLimitOptions" :aria-label="t('browser.settings.agentDownloadLimit')" @update:model-value="setAgentDownloadLimit" />
+              <Select variant="outlined" size="sm" menu-align="end" :model-value="agentLimitValue" :options="agentLimitOptions" :aria-label="t('browser.settings.agentDownloadLimit')" @update:model-value="setAgentDownloadLimit" />
             </span>
           </template>
         </SettingsRow>
@@ -472,6 +472,7 @@ onUnmounted(() => {
           <template #trail>
             <span class="bsp-select-control">
               <Select
+                variant="outlined"
                 size="sm"
                 menu-align="end"
                 :model-value="String(snapshot.preferences.defaultZoomFactor)"

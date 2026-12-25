@@ -6,7 +6,7 @@ import ScrollArea from '../../../src/renderer/ui/components/ui/ScrollArea.vue';
 import Select from '../../../src/renderer/ui/components/ui/Select.vue';
 import Toast from '../../../src/renderer/ui/components/ui/Toast.vue';
 import { useOverlayScrollbar, type UseOverlayScrollbar } from '../../../src/renderer/ui/composables/useOverlayScrollbar';
-import { cleanup, msg, press, render, screen, settle, textOf } from '../features/helpers/dom';
+import { cleanup, msg, press, render, screen, settle, textOf, typeInto } from '../features/helpers/dom';
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -217,6 +217,91 @@ describe('the select control', () => {
     const { trigger, isOpen, key } = mountSelect('inter', { disabled: true });
     trigger.click();
     await key('Enter', 'ArrowDown');
+    expect(isOpen()).toBe(false);
+  });
+
+  it('defaults to a filled medium control and takes the outlined variant and small size', () => {
+    const filled = render(Select, { modelValue: 'inter', options: FONTS });
+    const classes = (host: HTMLElement) => [...host.querySelector('.ui-select')!.classList];
+    expect(classes(filled.host)).toContain('ui-select--filled');
+    expect(classes(filled.host)).toContain('ui-select--md');
+    const outlined = render(Select, { modelValue: 'inter', options: FONTS, variant: 'outlined', size: 'sm' });
+    expect(classes(outlined.host)).toContain('ui-select--outlined');
+    expect(classes(outlined.host)).toContain('ui-select--sm');
+  });
+
+  it('clears a chosen value without opening the list, and offers no clear button when empty or disabled', async () => {
+    const cleared: number[] = [];
+    const value = ref<string>('inter');
+    const { host } = render(Select, () => ({
+      modelValue: value.value,
+      options: FONTS,
+      clearable: true,
+      clearLabel: 'Clear font',
+      'onUpdate:modelValue': (next: string) => { value.value = next; },
+      onClear: () => cleared.push(1),
+    }));
+    const clearButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="Clear font"]');
+    clearButton()!.click();
+    await settle();
+    expect(value.value).toBe('');
+    expect(cleared).toHaveLength(1);
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(clearButton()).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('combobox'));
+
+    const disabled = render(Select, { modelValue: 'inter', options: FONTS, clearable: true, disabled: true, clearLabel: 'Clear font' });
+    expect(disabled.host.querySelector('button[aria-label="Clear font"]')).toBeNull();
+  });
+
+  it('filters choices by label, walks them with the arrows, picks with Enter and forgets the query on close', async () => {
+    const { trigger, changes, isOpen } = mountSelect('inter', { filterable: true, filterPlaceholder: 'Filter fonts' });
+    trigger.click();
+    await settle();
+    const input = screen.getByRole('textbox', { name: 'Filter fonts' }) as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
+
+    typeInto(input, 'N');
+    await settle();
+    expect(screen.getAllByRole('option').map(textOf)).toEqual(['Inter', 'Mono Fixed width']);
+    press(input, 'ArrowDown');
+    await settle();
+    press(input, 'Enter');
+    await settle();
+    expect(changes).toEqual(['mono']);
+    expect(isOpen()).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+
+    trigger.click();
+    await settle();
+    const reopened = screen.getByRole('textbox', { name: 'Filter fonts' }) as HTMLInputElement;
+    expect(reopened.value).toBe('');
+    expect(screen.getAllByRole('option')).toHaveLength(FONTS.length);
+
+    typeInto(reopened, 'zzz');
+    await settle();
+    expect(screen.queryAllByRole('option')).toEqual([]);
+    expect(textOf(screen.getByRole('listbox'))).toBe(msg('mention.noMatch'));
+
+    press(reopened, 'Escape');
+    await settle();
+    expect(isOpen()).toBe(false);
+  });
+
+  it('leaves Enter to the input method while composing', async () => {
+    const { trigger, changes, isOpen } = mountSelect('', { filterable: true, filterPlaceholder: 'Filter fonts' });
+    trigger.click();
+    await settle();
+    const input = screen.getByRole('textbox', { name: 'Filter fonts' });
+    document.dispatchEvent(new Event('compositionstart'));
+    press(input, 'Enter');
+    await settle();
+    expect(changes).toEqual([]);
+    expect(isOpen()).toBe(true);
+    input.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    press(input, 'Enter');
+    await settle();
+    expect(changes).toEqual(['inter']);
     expect(isOpen()).toBe(false);
   });
 });

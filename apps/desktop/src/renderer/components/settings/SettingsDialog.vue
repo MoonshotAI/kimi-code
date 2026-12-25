@@ -557,41 +557,6 @@ defineExpose({ confirmDiscard });
 }
 .panel { display: block; }
 
-.body :deep(.ui-select .ui-select__trigger) {
-  gap: var(--space-1);
-  height: var(--space-8);
-  padding: var(--space-1-5) 10px;
-  border: none;
-  border-radius: var(--radius-md);
-  background: var(--color-hover);
-  font-size: var(--text-base);
-  font-weight: var(--weight-regular);
-  line-height: 20px;
-}
-.body :deep(.ui-select .ui-select__trigger:hover:not(:disabled)),
-.body :deep(.ui-select.is-open .ui-select__trigger) {
-  background: var(--color-selected);
-}
-.body :deep(.ui-select.is-open .ui-select__trigger) {
-  box-shadow: none;
-}
-.body :deep(.ui-select .ui-select__chevron) {
-  width: 16px;
-  height: 16px;
-  color: var(--color-text-faint);
-}
-.body :deep(.ui-textarea) {
-  background: transparent;
-  box-shadow: none;
-}
-.body :deep(.ui-textarea:not(.has-error):not(:focus)),
-.body :deep(.ui-textarea:hover:not(:disabled):not(:focus):not(.has-error)) {
-  border-color: color-mix(in srgb, var(--color-text) 14.4%, transparent);
-}
-.body :deep(.ui-textarea:focus:not(.has-error)) {
-  border-color: var(--color-accent);
-  box-shadow: none;
-}
 .body :deep(.ui-badge--sm) {
   height: 20px;
   padding: 0 var(--space-1);

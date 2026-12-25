@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Checkbox, Icon, isImeKeyEvent, Menu, MenuSearch, shouldBlockBehindScroll } from '../../ui';
+import {
+  Checkbox,
+  handleMenuKeydown,
+  Icon,
+  isImeKeyEvent,
+  Menu,
+  MenuSearch,
+  shouldBlockBehindScroll,
+  useMenuDismiss,
+} from '../../ui';
 import { providerDisplayName } from '../../core/lib';
 import { modelsStore } from '../../client/stores';
 import { splitSearchMatches } from '../../lib/highlightMatch';
@@ -210,35 +219,21 @@ function onKeydown(event: KeyboardEvent): void {
     }
     return;
   }
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    event.stopPropagation();
-    closeMenu({ restoreFocus: true });
-    return;
-  }
-  if (event.key === 'Tab') {
-    closeMenu();
-    return;
-  }
-  if (event.defaultPrevented || isImeKeyEvent(event)) return;
-  if (event.key === 'ArrowDown') {
-    event.preventDefault();
-    moveActive(1);
-  } else if (event.key === 'ArrowUp') {
-    event.preventDefault();
-    moveActive(-1);
-  } else if (event.key === 'Home' || event.key === 'End') {
-    if (event.target instanceof HTMLInputElement) return;
-    event.preventDefault();
-    if (optionIds.value.length > 0) {
-      activeIndex.value = event.key === 'Home' ? 0 : optionIds.value.length - 1;
-      scrollActiveIntoView();
-    }
-  } else if (event.key === 'Enter' || (event.key === ' ' && !(event.target instanceof HTMLInputElement))) {
-    event.preventDefault();
-    const id = activeOptionId.value;
-    if (id !== undefined) activate(id);
-  }
+  handleMenuKeydown(event, {
+    close: closeMenu,
+    moveActive,
+    moveEdge: (edge) => {
+      if (optionIds.value.length > 0) {
+        activeIndex.value = edge === 'Home' ? 0 : optionIds.value.length - 1;
+        scrollActiveIntoView();
+      }
+    },
+    activate: () => {
+      const id = activeOptionId.value;
+      if (id !== undefined) activate(id);
+    },
+    activateOnSpace: true,
+  });
 }
 
 function onMenuPointerDown(): void {
@@ -261,26 +256,14 @@ function onPointerSettled(): void {
   searchRef.value?.focus();
 }
 
-function onFocusOut(event: FocusEvent): void {
-  if (pointerInMenu) return;
-  const to = event.relatedTarget;
-  if (to instanceof Node && (rootRef.value?.contains(to) || menuRef.value?.contains(to))) return;
-  requestAnimationFrame(() => {
-    if (!open.value || pointerInMenu) return;
-    const active = document.activeElement;
-    if (active && (rootRef.value?.contains(active) || menuRef.value?.contains(active))) return;
-    closeMenu();
-  });
-}
-
-function onDocumentScroll(event: Event): void {
-  if (!open.value || menuRef.value?.contains(event.target as Node)) return;
-  positionMenu();
-}
-
-function onWindowResize(): void {
-  if (open.value) positionMenu();
-}
+const { onFocusOut, onDocumentScroll, onWindowResize } = useMenuDismiss({
+  open,
+  rootRef,
+  menuRef,
+  inMenuGesture: () => pointerInMenu,
+  close: () => closeMenu(),
+  reposition: () => positionMenu(),
+});
 
 function onWheelOrTouch(event: Event): void {
   if (!open.value) return;
@@ -628,10 +611,6 @@ onUnmounted(() => {
 }
 .mpm-row :deep(.ui-check) {
   flex: none;
-}
-.mpm-row :deep(.ui-check__box) {
-  width: var(--p-ic-md);
-  height: var(--p-ic-md);
 }
 .mpm-row__label--all {
   flex: none;

@@ -108,14 +108,14 @@ onMounted(() => void refresh());
         <SettingsRow :label="t('browser.sites.autoplay')">
           <template #trail>
             <div class="select-wrap">
-              <Select size="sm" menu-align="end" :disabled="busy" :model-value="selected.autoplay ?? 'default'" :options="autoplayOptions" :aria-label="t('browser.sites.autoplay')" @update:model-value="setAutoplay" />
+              <Select variant="outlined" size="sm" menu-align="end" :disabled="busy" :model-value="selected.autoplay ?? 'default'" :options="autoplayOptions" :aria-label="t('browser.sites.autoplay')" @update:model-value="setAutoplay" />
             </div>
           </template>
         </SettingsRow>
         <SettingsRow :label="t('browser.sites.sound')">
           <template #trail>
             <div class="select-wrap">
-              <Select size="sm" menu-align="end" :disabled="busy" :model-value="selected.sound ?? 'default'" :options="soundOptions" :aria-label="t('browser.sites.sound')" @update:model-value="setSound" />
+              <Select variant="outlined" size="sm" menu-align="end" :disabled="busy" :model-value="selected.sound ?? 'default'" :options="soundOptions" :aria-label="t('browser.sites.sound')" @update:model-value="setSound" />
             </div>
           </template>
         </SettingsRow>
@@ -124,7 +124,7 @@ onMounted(() => void refresh());
         <SettingsRow v-for="permission in BROWSER_SITE_PERMISSIONS" :key="permission" :label="t(`browser.sites.permissions.${permission}`)">
           <template #trail>
             <div class="select-wrap">
-              <Select size="sm" menu-align="end" :disabled="busy" :model-value="selected.permissions[permission] ?? 'ask'" :options="options" :aria-label="t(`browser.sites.permissions.${permission}`)" @update:model-value="(value) => setPermission(permission, value)" />
+              <Select variant="outlined" size="sm" menu-align="end" :disabled="busy" :model-value="selected.permissions[permission] ?? 'ask'" :options="options" :aria-label="t(`browser.sites.permissions.${permission}`)" @update:model-value="(value) => setPermission(permission, value)" />
             </div>
           </template>
         </SettingsRow>

@@ -41,6 +41,8 @@ export { default as Tooltip } from './components/ui/Tooltip.vue';
 export { default as TooltipBubble } from './components/ui/TooltipBubble.vue';
 
 export { openDialogCount, openSheetCount, pushDialog, removeDialog } from './composables/dialogStack';
+export { handleMenuKeydown, type MenuKeydownHandlers } from './composables/menuNavigation';
+export { useMenuDismiss } from './composables/useMenuDismiss';
 export {
   openMenuCount,
   anyMenuOpen,

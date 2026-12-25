@@ -249,8 +249,8 @@ onMounted(() => {
     <div class="insp-filters">
       <div class="insp-row">
         <Select v-model="sourceFilter" size="sm" class="insp-select" :options="sourceOptions" />
-        <Select v-model="sessionFilter" size="sm" class="insp-select" :options="sessionOptions" />
-        <Select v-if="agentIds.length > 0" v-model="agentFilter" size="sm" class="insp-select" :options="agentOptions" />
+        <Select v-model="sessionFilter" size="sm" class="insp-select" :options="sessionOptions" filterable clearable />
+        <Select v-if="agentIds.length > 0" v-model="agentFilter" size="sm" class="insp-select" :options="agentOptions" filterable clearable />
       </div>
       <div class="insp-row">
         <Input v-model="textFilter" size="xs" class="insp-search" :placeholder="t('panel.inspector.search')" />
