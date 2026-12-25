@@ -216,13 +216,16 @@ function watch(watched: Watched, texts: readonly SampledText[], at: number, heig
     seen.dimmed = undefined;
     seen.best = Math.max(seen.best, opacity);
   }
+  const changed = texts.some((item) => {
+    const seen = watched.texts.get(keyOf(item));
+    return item.slot === CHANGES && (seen === undefined || seen.gone !== undefined);
+  });
   for (const [key, element] of now) {
     const seen = watched.texts.get(key);
     if (seen?.gone?.counts === true && (!seen.gone.answered || answer.now || seen.element === element) && seen.gone.keys.every((other) => now.has(other))) back.add(seen.gone);
     watched.texts.set(key, { element, height, gone: undefined });
   }
   const leaving = [...watched.texts].filter(([key, seen]) => seen.gone === undefined && !now.has(key));
-  const changed = texts.some(({ slot }) => slot === CHANGES);
   const keys = leaving.map(([key]) => key).filter((key) => !PASSING.test(textOf(key)) && !(changed && key.startsWith(`${CHANGES}\n`)));
   const loading = leaving.some(([key]) => textOf(key).startsWith('Loading'));
   for (const [, seen] of leaving) seen.gone = { at, counts: keys.length > 0 && !acted && !loading && (finished || height < seen.height - JUMP), answered: answer.before && !answer.now, keys };

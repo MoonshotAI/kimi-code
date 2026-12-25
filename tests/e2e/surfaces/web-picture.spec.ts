@@ -25,6 +25,7 @@ const area = (name: string, texts: readonly SampledText[], acts = 0): SampledAre
 const sessions = (...titles: readonly string[]): readonly SampledText[] => [...written('Kimi Code'), ...titles.map((text, index) => ({ element: 100 + index, slot: `session-${index}`, text, opacity: 1 }))];
 
 const changes = (text: string): readonly SampledText[] => [...written('Session info'), { element: 50, slot: 'changes', text, opacity: 1 }];
+const listsChanges = (...texts: readonly string[]): PageSample => frame({ areas: [area('panel', texts.map((text, index) => ({ element: 60 + index, slot: 'changes', text, opacity: 1 })))] });
 const lower = (rows: readonly SampledRow[], by: number): readonly SampledRow[] => rows.map((item) => ({ ...item, top: item.top + by, bottom: item.bottom + by }));
 const later = (events: readonly PageSample[], frames: number): readonly PageSample[] => events.map((event) => ({ ...event, at: event.at + frames * 16, frames: event.frames + frames }));
 const asked = [row(1, 'user', 0, 80), row(2, 'assistant', 80, 200)];
@@ -134,6 +135,7 @@ function commandDrawnAgain(actedAgo: number): readonly PictureEvent[] {
 
 const steady: Record<string, readonly PictureEvent[]> = {
   'a changed file that is committed': ['No changes', '1 file changed', 'No changes'].map((text) => frame({ areas: [area('info', changes(text))] })),
+  'an open changes list whose file is committed': [listsChanges('0 files', 'Working tree clean'), listsChanges('1 file'), listsChanges('0 files', 'Working tree clean')],
   'a sidebar the user closed and opened': [frame({ areas: page }), frame({ areas: without('sidebar'), acted: 1 }), frame({ areas: page, acted: 2 })],
   'a sidebar that leaves a narrow window': [frame({ areas: page }), frame({ areas: without('sidebar'), window: '375 800' }), frame({ areas: page })],
   'an input that gives way to a question': [frame({ areas: page }), frame({ composer: undefined, areas: [...without('input').slice(0, 2), area('dock', written('Which one?', 'main'))] }), frame({ areas: page })],
@@ -264,6 +266,7 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'an input that pushes the conversation up and lets it back': ['resized', [frame({ rows: asked, areas: page }), frame({ rows: lower(asked, -106), areas: page, height: 694, composerTop: 594 }), frame({ rows: asked, areas: page })]],
   'an input that grows over the conversation and shrinks again': ['resized', [frame({ rows: asked, areas: page }), frame({ rows: lower(asked, -106), areas: page, composerTop: 594 }), frame({ rows: lower(asked, -106), areas: page, composerTop: 594 }), frame({ rows: asked, areas: page })]],
   'a running reply that has grown when it comes back': ['reply-gone', [frame({ rows: half, working: 'Working…' }), frame({ rows: [asked[0]!], working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 260, { texts: written('First half.', 'Second half. And more.') })], working: 'Working…' })]],
+  'a note about a clean working tree that blinks while the file count stays': ['flash', [listsChanges('0 files', 'Working tree clean'), listsChanges('0 files'), listsChanges('0 files', 'Working tree clean')]],
   'session info that blinks beside its messages': ['flash', [frame({ rows: asked, areas: [...page, area('info', written('Tokens'))] }), frame({ rows: asked, areas: page }), frame({ rows: asked, areas: [...page, area('info', written('Tokens'))] })]],
   'session info that blinks before the first message': ['flash', [frame({ rows: [], areas: [...page, area('info', written('Tokens'))] }), frame({ rows: [], areas: page }), frame({ rows: [], areas: [...page, area('info', written('Tokens'))] })]],
   'a goal status that changes and comes back after one typed command': ['flash', [frame({ rows: asked, sends: 1, areas: [area('dock', written('Active'))] }), frame({ rows: asked, sends: 1, areas: [area('dock', written('Paused'))] }), frame({ rows: asked, sends: 1, areas: [area('dock', written('Active'))] })]],
@@ -462,9 +465,18 @@ const SIDEBAR = "document.body.insertAdjacentHTML('afterbegin', '<aside class=\"
 const SHEET = "const sheet = document.createElement('div'); sheet.style.cssText = 'position:fixed;inset:0;background:white';";
 const scroller = "document.querySelector('.chat-scroll')";
 
+const CHANGES_PANEL = `
+  document.body.insertAdjacentHTML('beforeend', '<aside class="global-preview"><span class="chdr-fc">0 files</span><div class="cp-list"></div></aside>');
+  const count = document.querySelector('.chdr-fc');
+  const files = document.querySelector('.cp-list');
+  const clean = '<div class="cp-empty"><div>Working tree clean</div></div>';
+  files.innerHTML = clean;`;
+
 const seen: readonly (readonly [name: string, rule: string, steps: string])[] = [
   ['a sidebar that leaves the page for a moment', '(flash)', `${SIDEBAR} inFrames(...${PAUSE}, () => { sidebar.style.display = 'none'; }, () => {}, () => { sidebar.style.display = ''; });`],
   ['a sidebar that is taken out of the page and put back', '(flash)', `${SIDEBAR} inFrames(...${PAUSE}, () => { sidebar.remove(); }, () => {}, () => { document.body.prepend(sidebar); });`],
+  ['a note about a clean working tree that leaves for a moment', '(flash)', `${CHANGES_PANEL} inFrames(...${PAUSE}, () => { files.innerHTML = ''; }, () => {}, () => { files.innerHTML = clean; });`],
+  ['a changed file that leaves the list for a moment', '(flash)', `${CHANGES_PANEL} const show = (total, list) => { count.textContent = total; files.innerHTML = list; }; show('1 file', '<div>notes.txt</div>'); inFrames(...${PAUSE}, () => { show('0 files', clean); }, () => {}, () => { show('1 file', '<div>notes.txt</div>'); });`],
   ['a sheet that covers the conversation for a moment', '(covered)', `${SHEET} inFrames(...${PAUSE}, () => { document.body.append(sheet); }, () => {}, () => { sheet.remove(); });`],
   ['a conversation that gets narrow for a moment', '(resized)', `inFrames(...${PAUSE}, () => { ${scroller}.style.marginRight = '300px'; }, () => {}, () => { ${scroller}.style.marginRight = ''; });`],
   ['a conversation that gets lower for a moment', '(resized)', `inFrames(...${PAUSE}, () => { ${scroller}.style.height = '300px'; }, () => {}, () => { ${scroller}.style.height = '400px'; });`],
@@ -477,6 +489,10 @@ for (const [name, rule, steps] of seen) {
     expect(problems[0]).toContain(rule);
   });
 }
+
+test('the page observer accepts an open changes list that is clean again after a commit', async ({ page: tab }) => {
+  expect(await watch(tab, `${CHANGES_PANEL} inFrames(...${PAUSE}, () => { count.textContent = '1 file'; files.innerHTML = '<div>notes.txt</div>'; }, () => {}, () => { count.textContent = '0 files'; files.innerHTML = clean; });`)).toEqual([]);
+});
 
 test('the page observer accepts a dialog that covers the conversation for a moment', async ({ page: tab }) => {
   expect(await watch(tab, `${SHEET} sheet.innerHTML = '<div role="dialog" style="height:100%">Update</div>'; inFrames(...${PAUSE}, () => { document.body.append(sheet); }, () => {}, () => { sheet.remove(); });`)).toEqual([]);
