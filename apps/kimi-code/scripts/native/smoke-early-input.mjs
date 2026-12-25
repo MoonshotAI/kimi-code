@@ -124,9 +124,9 @@ export async function runEarlyInputSmoke(executable) {
   const forcing = await startService({ cli_min_version: '9999.0.0' });
   const ready = FAKE_PROVIDER_DEFAULTS.modelName;
   const cases = {
-    async 'typed text reaches the model, in order'(home) {
+    async 'typed text reaches the model, in order'(home, env) {
       model.script(say('first reply'));
-      const app = open(executable, home, { KIMI_CODE_BASE_URL: service.url });
+      const app = open(executable, home, { KIMI_CODE_BASE_URL: service.url, ...env });
       try {
         await app.shows('│ > ');
         app.child.write('你好 ');
@@ -224,6 +224,8 @@ export async function runEarlyInputSmoke(executable) {
       }
     };
   }
+  const typed = 'typed text reaches the model, in order';
+  cases[`${typed}, with the new fullscreen renderer`] = (home) => cases[typed](home, { KIMI_CODE_EXPERIMENTAL_TUI_DOM: '1' });
   const failures = [];
   try {
     for (const [name, run] of Object.entries(cases)) {

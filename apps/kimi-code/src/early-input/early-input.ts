@@ -38,7 +38,7 @@ export interface EarlyInputOptions {
 }
 
 export interface ReplayTarget {
-  handleInput?(data: string): void;
+  typeKey(data: string): void;
   setDisablePasteBurst(disabled: boolean): void;
 }
 
@@ -193,7 +193,7 @@ export class EarlyInput {
   private finishReplay(target: ReplayTarget, disablePasteBurst: boolean): void {
     target.setDisablePasteBurst(true);
     try {
-      for (const key of this.log.take()) target.handleInput?.(key);
+      for (const key of this.log.take()) target.typeKey(key);
     } finally {
       target.setDisablePasteBurst(disablePasteBurst);
     }

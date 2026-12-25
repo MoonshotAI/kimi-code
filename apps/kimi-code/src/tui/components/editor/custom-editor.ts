@@ -453,6 +453,10 @@ export class CustomEditor extends Editor implements CompletionMenuEditor, Prompt
     return trailingSpace.length > 0 ? hint : ` ${hint}`;
   }
 
+  typeKey(data: string): void {
+    this.handleInput(data);
+  }
+
   override handleInput(data: string): void {
     const normalized = normalizeCapsLockedCtrl(data);
     if (isKeyRelease(normalized)) {

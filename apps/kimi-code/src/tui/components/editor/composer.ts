@@ -208,6 +208,11 @@ export class Composer
     this.insert(clean);
   }
 
+  typeKey(data: string): void {
+    if (this.focused && !this.view.root.isConnected) this.host.renderNow();
+    this.host.typeInto(this.textArea, data);
+  }
+
   setInputMode(mode: InputMode): void {
     if (this.inputMode === mode) return;
     this.inputMode = mode;

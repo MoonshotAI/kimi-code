@@ -549,4 +549,16 @@ describe("TuiDomScreen keys while no element has the focus", () => {
 			inputs: ["\x1b[1;6A", "\x1b[1;6A", "\x1b[1;6B"],
 		});
 	});
+
+	it("types into a field that is not on screen, after the listeners of the field", () => {
+		const tui = new TuiDomScreen(new VirtualTerminal(20, 3));
+		const field = new TextArea();
+		field.addEventListener("keydown", (event) => {
+			if (event.sequence === "x") event.preventDefault();
+		});
+		tui.typeInto(field, "axbc");
+		tui.typeInto(field, "\x7f");
+		tui.typeInto(field, "\x1b[200~x\r\ny\x1b[201~");
+		assert.strictEqual(field.value, "abx\ny");
+	});
 });

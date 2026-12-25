@@ -34,7 +34,7 @@ function showEarly(detectTheme = false): EarlyInput {
 
 function recordingTarget(): ReplayTarget & { readonly keys: string[] } {
   const keys: string[] = [];
-  return { keys, handleInput: (data) => keys.push(data), setDisablePasteBurst: () => {} };
+  return { keys, typeKey: (data) => keys.push(data), setDisablePasteBurst: () => {} };
 }
 
 function realEditor(early: EarlyInput) {

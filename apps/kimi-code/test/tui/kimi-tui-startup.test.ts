@@ -4778,6 +4778,21 @@ describe('KimiTUI startup', () => {
       await started;
     });
 
+    it('are sent or typed as pressed when nothing asks a question', async () => {
+      const { stdio, driver } = earlyStartup({});
+      const send = vi.spyOn(driver, 'sendNormalUserInput').mockResolvedValue();
+      stdio.type('first');
+      stdio.type('\r');
+      stdio.type('second');
+      const started = driver.start();
+      stdio.type('!');
+      await started;
+      await vi.waitFor(() => {
+        expect(send.mock.calls.map(([text]) => text)).toEqual(['first']);
+      });
+      expect(driver.state.editor.getText()).toBe('second!');
+    });
+
     it('are typed into the input box, without sending, after the workspace is trusted', async () => {
       const { stdio, driver, mountSpy } = earlyStartup({ getWorkspaceTrustInfo: vi.fn(untrusted) });
       const send = vi.spyOn(driver, 'sendNormalUserInput');
