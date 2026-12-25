@@ -4,7 +4,9 @@ import type {
   PromptOrigin,
   ResumedAgentState,
   ResumedSessionState,
+  SessionAttachmentContent,
 } from "@moonshot-ai/kimi-code-sdk";
+import { parseDaemonFileUrl } from "@moonshot-ai/kimi-code-sdk/lite";
 
 import type {
   ContentPart as LegacyContentPart,
@@ -39,6 +41,60 @@ export function replaySessionToWebviewEvents(
   const main = state.agents["main"];
   if (main === undefined) throw new Error("Session history is unavailable.");
   return replayAgentToWebviewEvents(main, sessionId, buildSubagentReplayIndex(state));
+}
+
+export async function hydrateReplayAttachments(
+  events: readonly UIStreamEvent[],
+  readAttachment: (fileId: string) => Promise<SessionAttachmentContent | undefined>,
+): Promise<UIStreamEvent[]> {
+  const cache = new Map<string, Promise<string | undefined>>();
+  const resolve = (url: string): Promise<string | undefined> => {
+    const ref = parseDaemonFileUrl(url);
+    if (ref === undefined) return Promise.resolve(undefined);
+    let pending = cache.get(ref.fileId);
+    if (pending === undefined) {
+      pending = readAttachment(ref.fileId).then(
+        (content) =>
+          content === undefined
+            ? undefined
+            : `data:${content.mimeType};base64,${Buffer.from(content.data).toString("base64")}`,
+        () => undefined,
+      );
+      cache.set(ref.fileId, pending);
+    }
+    return pending;
+  };
+  const walk = async (value: unknown): Promise<unknown> => {
+    if (Array.isArray(value)) {
+      let changed = false;
+      const next: unknown[] = [];
+      for (const item of value) {
+        const walked = await walk(item);
+        if (walked !== item) changed = true;
+        next.push(walked);
+      }
+      return changed ? next : value;
+    }
+    if (value === null || typeof value !== "object") return value;
+    let changed = false;
+    const entries: [string, unknown][] = [];
+    for (const [key, item] of Object.entries(value)) {
+      let walked = await walk(item);
+      if (
+        (key === "image_url" || key === "video_url") &&
+        walked !== null &&
+        typeof walked === "object" &&
+        typeof (walked as { url?: unknown }).url === "string"
+      ) {
+        const dataUrl = await resolve((walked as { url: string }).url);
+        if (dataUrl !== undefined) walked = { ...walked, url: dataUrl };
+      }
+      if (walked !== item) changed = true;
+      entries.push([key, walked]);
+    }
+    return changed ? Object.fromEntries(entries) : value;
+  };
+  return (await walk(events)) as UIStreamEvent[];
 }
 
 function replayAgentToWebviewEvents(

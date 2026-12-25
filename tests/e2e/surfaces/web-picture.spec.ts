@@ -369,6 +369,38 @@ test('the page observer sees text outside the conversation that leaves and comes
   expect(problems[0]).toContain('Trip plan');
 });
 
+const changesPanel = (steps: string): string => `
+  document.body.insertAdjacentHTML('beforeend', '<aside class="global-preview" role="complementary" aria-label="Detail panel" style="position:fixed;left:800px;top:40px;width:360px;height:480px;background:white"><div class="cp"><div class="chdr"><button class="chdr-scope" type="button"><b>Uncommitted</b><span class="chdr-fc">0 files</span></button></div><div class="cp-body" data-panel-content><p>Working tree clean</p><p>There is nothing to commit.</p></div></div></aside>');
+  const fileCount = document.querySelector('.chdr-fc');
+  const panelBody = document.querySelector('.cp-body');
+  const clean = () => { fileCount.textContent = '0 files'; panelBody.innerHTML = '<p>Working tree clean</p><p>There is nothing to commit.</p>'; };
+  const frames = async (total) => { for (let shown = 0; shown < total; shown += 1) await new Promise((done) => requestAnimationFrame(done)); };
+  document.querySelector('button').onclick = async () => {
+    await frames(20);
+    ${steps}
+    document.querySelector('output').textContent = 'done';
+  };`;
+
+test('the page observer accepts a Changes panel that updates for external edits and a commit', async ({ page }) => {
+  expect(await watch(page, changesPanel(`
+    fileCount.textContent = '2 files';
+    panelBody.innerHTML = '<div class="cfc">draft.md</div><div class="cfc">notes.md</div>';
+    await frames(20);
+    clean();
+    await frames(20);
+  `))).toEqual([]);
+});
+
+test('the page observer still flags a Changes panel that disappears and comes back without user action', async ({ page }) => {
+  const problems = await watch(page, changesPanel(`
+    document.querySelector('.cp').style.display = 'none';
+    await frames(20);
+    document.querySelector('.cp').style.display = '';
+    await frames(20);
+  `));
+  expect(problems.join('\n')).toContain('(flash)');
+});
+
 const cardThatFadesIn = (steps: string): string => `
   const card = document.createElement('p');
   card.textContent = 'Ran 1 command';

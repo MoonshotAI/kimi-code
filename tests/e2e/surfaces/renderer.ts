@@ -7,6 +7,7 @@ import { Notices, type NoticeWindows } from './notices';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
 
+import { mostlyColored } from '../support/pasted-image';
 import type { DriverEvidence } from '../support/record-data';
 import {
   APPROVAL_PENDING,
@@ -55,6 +56,7 @@ import {
   type GoalControl,
   type GoalState,
   type InstallPluginOptions,
+  type PictureColor,
   type PlanModeState,
   type WorktreeRecovery,
   type ToolExpectation,
@@ -67,6 +69,7 @@ import {
   type ChangesBaseAnswer,
   type ChangesCommentLines,
   type ChangesCommentPlace,
+  type ClickBeforeTyping,
   type ChangesFreshness,
   type ChangesScope,
   type ChangesWidth,
@@ -239,6 +242,8 @@ const COMMENT_ON_LINE = /^Comment on (?:deleted )?line \d+$/;
 const COMMENT_BOX = '.ccb';
 const COMMENT_RANGE = /(?:Lines|Old lines) \S+/;
 const ADD_COMMENT = /^Comment/;
+const COMMENT_PILL = '[data-quote-comment]';
+const NUDGE_PX = 6;
 const CHANGES_BASE_BUTTON = '.chdr-base';
 const CHANGES_BASE_SEARCH = 'Search branches or type a ref';
 const OPEN_FILE_IN_TAB = 'Open in a tab';
@@ -1361,7 +1366,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait('the comment box to name a range of lines', async () => ((await this.page.locator(COMMENT_BOX).getByText(COMMENT_RANGE).count()) > 0 ? true : undefined));
   }
 
-  async sendChangesComment(message: string): Promise<void> {
+  async sendChangesComment(message: string, before?: ClickBeforeTyping): Promise<void> {
     const verb = 'sendChangesComment()';
     const panel = await this.openChanges(verb);
     const box = panel.locator(COMMENT_BOX);
@@ -1369,13 +1374,26 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.assertEmptyInput(verb);
     await this.press(verb, 'the button that attaches the comment', box.getByRole('button', { name: ADD_COMMENT }));
     await this.wait('the message input to hold the comment', async () => ((await this.composerText()) !== '' && (await box.count()) === 0 ? true : undefined));
-    const before = await this.conversationSize();
+    const messages = await this.conversationSize();
     const held = await this.composerText();
     await this.wait('the cursor to follow the comment into the message input', async () => ((await this.composer().and(this.page.locator(':focus')).count()) > 0 ? true : undefined));
+    const pill = this.composer().locator(COMMENT_PILL);
+    const [input, label] = [await this.composer().boundingBox(), await pill.boundingBox()];
+    if (input === null || label === null) throw new Error(`${verb} found no comment in the message input.\n${await this.describe()}`);
+    if (label.x < input.x - 0.5 || label.x + label.width > input.x + input.width + 0.5) throw new Error(`${verb} found the comment ${label.width} px wide in a message input of ${input.width} px, so part of it is cut off.\n${await this.describe()}`);
+    if (before === 'click the input') await this.composer().click({ timeout: TIMEOUTS.wait });
+    else if (before === 'nudge the comment') {
+      const [x, y] = [label.x + label.width / 2, label.y + label.height / 2];
+      await this.page.mouse.move(x, y);
+      await this.page.mouse.down();
+      await this.page.mouse.move(x + NUDGE_PX, y, { steps: NUDGE_PX });
+      await this.page.mouse.up();
+    } else if (before !== undefined) await pill.click({ clickCount: before === 'click the comment' ? 1 : 3, timeout: TIMEOUTS.wait });
     await this.page.keyboard.type(message);
     if (!(await this.composerText()).includes(held)) throw new Error(`${verb} typed the message, and the comment left the message input.\n${await this.describe()}`);
+    if (!(await this.composerText()).endsWith(message)) throw new Error(`${verb} typed ${JSON.stringify(message)}, but it is not at the end of the message input.\n${await this.describe()}`);
     await this.pressSend();
-    await this.wait('the comment and its message to appear in the conversation', async () => ((await this.conversationSize()) > before ? true : undefined));
+    await this.wait('the comment and its message to appear in the conversation', async () => ((await this.conversationSize()) > messages ? true : undefined));
     this.steered = [];
   }
 
@@ -2629,6 +2647,19 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (evidence && times > 0) evidence.observed = times > 1 ? 'reply-repeated' : 'reply-found';
     if (times > 1) {
       throw new Error(`expectReply() found ${JSON.stringify(text)} ${times} times in the replies of this turn; it must appear exactly once.\n${await this.describe()}`);
+    }
+  }
+
+  async expectReplyPicture(alt: string, color: PictureColor): Promise<void> {
+    const label = `the picture ${JSON.stringify(alt)} to be shown in the reply in the color ${color.join(', ')}`;
+    const picture = this.replies().getByRole('img', { name: alt, exact: true }).filter({ visible: true });
+    const shown = async (): Promise<boolean> =>
+      (await picture.count()) === 1 && mostlyColored(await picture.screenshot({ timeout: TIMEOUTS.wait }), color);
+    if ((await this.settleConversation(label, shown)) === 'found') return;
+    try {
+      await until(label, shown, { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
   }
 

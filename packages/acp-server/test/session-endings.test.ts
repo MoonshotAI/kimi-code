@@ -1,5 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { crc32, deflateSync } from 'node:zlib';
 
 import type { LoadSessionResponse, SessionNotification } from '@agentclientprotocol/sdk';
 import { agent, askUserQuestion, bash, say, thinkSigned } from '@moonshot-ai/testkit/model';
@@ -44,6 +45,41 @@ test('ends the running card and takes the open question back when the editor clo
   expect(await prompt).toEqual({ stopReason: 'cancelled' });
   expect([...lastStatuses(session.updates()).values()]).toEqual(['failed']);
   await vi.waitFor(() => { expect(client.received.map((message) => message.method)).toContain('$/cancel_request'); });
+});
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const body = Buffer.concat([Buffer.from(type), data]);
+  const size = Buffer.alloc(4);
+  size.writeUInt32BE(data.length);
+  const checksum = Buffer.alloc(4);
+  checksum.writeUInt32BE(crc32(body));
+  return Buffer.concat([size, body, checksum]);
+}
+
+function largePng(side: number): string {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(side, 0);
+  header.writeUInt32BE(side, 4);
+  header.set([8, 2], 8);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', header),
+    pngChunk('IDAT', deflateSync(Buffer.alloc(side * (side * 3 + 1), 7))),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]).toString('base64');
+}
+
+test.for(['session/close', 'session/delete'])('cancels a message whose image is still being prepared on %s', T, async (method, { openEditor, model }) => {
+  const { client, openSession } = await openEditor();
+  const { id: sessionId } = await openSession();
+  const image = { type: 'image', data: largePng(1200), mimeType: 'image/png' };
+
+  const prompt = client.send('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'Look.' }, image] });
+  await client.send('session/list', {});
+  await client.send(method, { sessionId });
+
+  expect(await prompt).toEqual({ stopReason: 'cancelled' });
+  expect(model.requests('main')).toEqual([]);
 });
 
 test.for(['session/load', 'session/resume'])('closes a session whose %s is still running', T, async (method, { openEditor, model, testHome }) => {
