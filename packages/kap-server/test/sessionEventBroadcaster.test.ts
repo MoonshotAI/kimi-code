@@ -1192,6 +1192,59 @@ describe('SessionEventBroadcaster', () => {
       }
     });
 
+    it('delivers the events of a project chat and its folder, which are stored as hidden', async () => {
+      const chat = new FakeLifecycle('s-chat');
+      chat.meta = {
+        workspaceId: 'wd_aaa_000000000000',
+        cwd: '/repo/a',
+        fields: {
+          id: 's-chat',
+          createdAt: 1,
+          updatedAt: 2,
+          archived: false,
+          clientKind: 'desktop',
+          visibility: ['acp'],
+          kimiProjectId: 'atlas-00000000',
+        },
+      };
+      sessions.set('s-chat', chat);
+      const desktopBc = new SessionEventBroadcaster({
+        core: makeCore(sessions, eventBus, {}, managerEvents, 'desktop'),
+        conversations: conversationService(conversations),
+      });
+      const globalView = collectingTarget();
+      desktopBc.addGlobalTarget(globalView.target);
+      try {
+        eventBus.emit({
+          type: 'session.meta.updated',
+          payload: { agentId: 'main', sessionId: 's-chat', patch: { title: 'renamed' } },
+        });
+        eventBus.emit({
+          type: 'event.workspace.updated',
+          payload: {
+            workspace: {
+              id: 'wd_aaa_000000000000',
+              root: '/repo/a',
+              name: 'a',
+              kind: 'implicit' as const,
+              additionalDirs: [],
+              createdAt: 1,
+              lastOpenedAt: 1,
+              clientKind: 'desktop' as const,
+              visibility: ['acp'] as const,
+            },
+          },
+        });
+        await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(2));
+        expect(globalView.envelopes).toMatchObject([
+          { type: 'session', session: { project_id: 'atlas-00000000', visibility: ['desktop', 'cli'] } },
+          { type: 'workspace', workspace: { visibility: ['desktop', 'cli'] } },
+        ]);
+      } finally {
+        await desktopBc.close();
+      }
+    });
+
     it('delivers the deletion of a visible subscribed session to every global target', async () => {
       const visible = new FakeLifecycle('s-visible');
       visible.visibility = ['desktop', 'cli'];

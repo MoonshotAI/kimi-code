@@ -58,6 +58,54 @@ export function visibilityClientKind(
   }
 }
 
+/**
+ * The stored visibility of a Tower Project chat, and of a folder that only holds such chats. Releases without
+ * Tower Projects list by visibility and would show these as ordinary sessions. The mark must be a kind they
+ * know: they drop unknown kinds and read an empty list as "visible to all".
+ */
+export const PROJECT_CHAT_VISIBILITY: readonly VisibilityClientKind[] = ['acp'];
+
+/** Where this version lists project chats, whatever is stored. */
+export const PROJECT_CHAT_CLIENTS: readonly VisibilityClientKind[] = ['desktop', 'cli'];
+
+export interface VisibilityFields {
+  readonly clientKind?: ClientKind;
+  readonly visibility?: readonly VisibilityClientKind[];
+  readonly kimiProjectId?: string;
+}
+
+/** Whether the project chat mark is stored. Nothing else hides what another client than ACP has created. */
+export function hasProjectChatMark(fields: VisibilityFields): boolean {
+  return (
+    fields.clientKind !== 'acp' &&
+    visibilityMask(fields.visibility) === visibilityMask(PROJECT_CHAT_VISIBILITY)
+  );
+}
+
+/** Older releases drop the project id from the index rows they write, so the mark counts too. */
+export function isProjectChat(fields: VisibilityFields): boolean {
+  return fields.kimiProjectId !== undefined || hasProjectChatMark(fields);
+}
+
+/** Whether a project chat has lost its project id that way: the session file still has it. */
+export function lostProjectId(fields: VisibilityFields): boolean {
+  return fields.kimiProjectId === undefined && hasProjectChatMark(fields);
+}
+
+/** The visibility to filter by and to show: every reader in this version uses it instead of the stored one. */
+export function listedVisibility(fields: VisibilityFields): readonly VisibilityClientKind[] | undefined {
+  return isProjectChat(fields) ? PROJECT_CHAT_CLIENTS : fields.visibility;
+}
+
+/** The visibility to store with `next`, which replaces `previous`. */
+export function storedVisibility(
+  next: VisibilityFields,
+  previous?: VisibilityFields,
+): readonly VisibilityClientKind[] | undefined {
+  if (next.kimiProjectId !== undefined) return PROJECT_CHAT_VISIBILITY;
+  return previous?.kimiProjectId === undefined ? next.visibility : initialVisibility(next.clientKind);
+}
+
 export function isVisibleToClient(
   visibility: readonly VisibilityClientKind[] | undefined,
   clientKind: VisibilityClientKind | undefined,

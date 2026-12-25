@@ -18,6 +18,7 @@ import {
   IProjectService,
   IAgentLifecycleService,
   IAgentEnvironmentBindingService,
+  IProjectChatMarksService,
   IProjectLimitResumeService,
   ISessionContext,
   MAIN_AGENT_ID,
@@ -756,6 +757,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       'provider-model catalog auto-refresh failed to start',
     );
   });
+  core.accessor.get(IProjectChatMarksService).start();
   void core.accessor.get(IProjectLimitResumeService).start().catch((error: unknown) => {
     logger.warn(
       { err: error instanceof Error ? error.message : String(error) },

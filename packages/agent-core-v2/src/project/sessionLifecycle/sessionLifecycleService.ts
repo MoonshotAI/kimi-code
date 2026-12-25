@@ -28,7 +28,7 @@ import { IProjectPermissionRulesService } from '#/agent/permissionRules/projectP
 import { IAgentTaskService } from '#/features/task/agent/task';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
-import { initialVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
+import { initialVisibility, storedVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 import { IConfigService } from '#/app/config/config';
 import type { IEnvironmentService } from '#/app/environment/environment';
 import { IEventService } from '#/app/event/event';
@@ -285,9 +285,12 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       .catch(() => undefined);
     const handle = await this.materializeSession({ ...effective, sessionId }, environment, workdir);
     const clientKind = opts.clientKind ?? this.bootstrap.clientKind;
-    const visibility = initialVisibility(clientKind);
+    const visibility = storedVisibility({
+      visibility: initialVisibility(clientKind),
+      kimiProjectId: opts.kimiProjectId,
+    });
     try {
-      await this.addProjectVisibleClient(clientKind);
+      await this.addProjectVisibleClient(clientKind, opts.kimiProjectId !== undefined);
       if (environment !== undefined) {
         await handle.accessor.get(ISessionMetadata).update(
           environment.environmentId === LOCAL_ENVIRONMENT_ID
@@ -1035,7 +1038,9 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     }
   }
 
-  private async addProjectVisibleClient(clientKind: ClientKind | undefined): Promise<void> {
+  private async addProjectVisibleClient(clientKind: ClientKind | undefined, projectChat: boolean): Promise<void> {
+    // A project chat leaves the folder as it is, except one of an ACP client, where nobody would see the chat.
+    if (projectChat && (await this.projects.get(this.workspaceId))?.clientKind !== 'acp') return;
     await this.projects.addVisibleClients(this.workspaceId, initialVisibility(clientKind));
   }
 
@@ -1522,7 +1527,10 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       }
       const hostCwd = sourceHandle?.accessor.get(ISessionContext).cwd ?? sourceMeta?.cwd ?? this.projectContext.cwd;
       const clientKind = opts.clientKind ?? this.bootstrap.clientKind;
-      const visibility = initialVisibility(clientKind);
+      const visibility = storedVisibility({
+        visibility: initialVisibility(clientKind),
+        kimiProjectId: sourceMeta?.kimiProjectId,
+      });
       const meta: SessionMeta = {
         id: targetId,
         version: SESSION_META_VERSION,
@@ -1550,7 +1558,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         'state.json',
         encodeSessionMeta(meta),
       );
-      await this.addProjectVisibleClient(clientKind);
+      await this.addProjectVisibleClient(clientKind, meta.kimiProjectId !== undefined);
       this.indexMirror.record(
         buildSessionSummary({
           id: targetId,
