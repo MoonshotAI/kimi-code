@@ -346,7 +346,7 @@ it('measures the terminal from process start until typed text appears', async ()
         for (const [name, file] of round % 2 === 0 ? files : files.toReversed()) {
           sent.get(name)!.push(await sendAtOnce({ file, args: [] }, usageHome, model, quick.env, true));
           blind.get(name)!.push(await sendAtOnce({ file, args: [] }, usageHome, model, quick.env, false));
-          echoes.get(name)!.push(await typeWhileLoading({ file, args: [] }, usageHome, quick.env));
+          echoes.get(name)!.push(await typeWhileLoading({ file, args: [] }, usageHome, { ...quick.env, PERF_SLICES: join(out, `slices-${name}.jsonl`) }));
         }
       }
       for (const [name] of files) typing[name] = { sent: sent.get(name)!, blind: blind.get(name)!, echoes: echoes.get(name)! };

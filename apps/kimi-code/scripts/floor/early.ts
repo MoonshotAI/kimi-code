@@ -39,6 +39,14 @@ ui.setFocus(prompt);
 ui.start();
 
 (globalThis as { __kimiEarly?: unknown }).__kimiEarly = {
+  drawn: new Promise<void>((resolve) => {
+    const render = prompt.render.bind(prompt);
+    prompt.render = (width) => {
+      setImmediate(resolve);
+      prompt.render = render;
+      return render(width);
+    };
+  }),
   release: () => {
     const rows = 1 + editor.render(terminal.columns - 2).length;
     ui.stop();

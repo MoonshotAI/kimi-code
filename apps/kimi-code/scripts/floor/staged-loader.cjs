@@ -12,7 +12,7 @@ function load(name) {
 
 if (process.argv.length === 2 && process.stdin.isTTY && process.stdout.isTTY) {
   load('startup/early')(exports, require, module, __filename, __dirname, importModule);
-  setTimeout(() => load('startup/main')(exports, require, module, __filename, __dirname, importModule), 1);
+  globalThis.__kimiEarly.drawn.then(() => load('startup/main')(exports, require, module, __filename, __dirname, importModule));
 } else {
   load('startup/main')(exports, require, module, __filename, __dirname, importModule);
 }
