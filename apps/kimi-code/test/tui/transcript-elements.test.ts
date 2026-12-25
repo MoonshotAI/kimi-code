@@ -21,6 +21,7 @@ import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel';
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
 import { ThinkingComponent } from '#/tui/components/messages/thinking';
 import { ToolCallComponent } from '#/tui/components/messages/tool-call';
@@ -28,7 +29,7 @@ import { UserMessageComponent } from '#/tui/components/messages/user-message';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { createTUIState } from '#/tui/kimi-tui';
 import { currentTheme } from '#/tui/theme';
-import { mountFooter } from '#/tui/tui-state';
+import { mountFooter, setEditorSlot } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
 import { beginScreenTakeover, endScreenTakeover } from '#/tui/utils/screen-takeover';
 import { markTranscriptComponent } from '#/tui/utils/transcript-component-metadata';
@@ -1238,6 +1239,47 @@ describe('pointer events in the transcript on the DOM host', () => {
       looks.push(backgroundAt(vt, lit));
     }
     expect(looks).toEqual([hovered, idle, hovered, idle]);
+    screen.stop();
+  });
+
+  it('shows the footer unlit after an approval took the dock while the pointer was on it', async () => {
+    currentTheme.setTerminalBackground('#1E1E1E');
+    const { state, vt, screen } = await mountGroup();
+    const hovered = await lightUp(vt);
+    const pathRow = rowOf(vt, '/tmp/kimi-test');
+    const path: Cell = [screenRows(vt)[pathRow]!.indexOf('/tmp/kimi-test') + 2, pathRow];
+    const litCells = (): number =>
+      Array.from({ length: WIDTH }, (_, x) => backgroundAt(vt, [x, pathRow])).filter((look) => look === hovered).length;
+    await pointer(vt, 35, 'M', path);
+    const litBefore = litCells();
+
+    const pending = {
+      data: {
+        id: 'call-1',
+        tool_call_id: 'call-1',
+        tool_name: 'Bash',
+        action: 'run',
+        description: '',
+        display: [],
+        choices: [{ label: 'Approve once', response: 'approved' as const }],
+      },
+    };
+    const panel = new ApprovalPanelComponent(pending, () => {}, undefined, undefined, { layout: { maxBodyRows: 6 } });
+    state.livePane.pendingApproval = pending;
+    setEditorSlot(state, panel);
+    state.ui.setFocus(panel);
+    state.ui.requestRender();
+    await vt.waitForRender();
+    expect(rowOf(vt, '/tmp/kimi-test')).toBe(-1);
+    await pointer(vt, 35, 'M', [0, 0]);
+
+    state.livePane.pendingApproval = null;
+    setEditorSlot(state, state.editor);
+    state.ui.setFocus(state.editor);
+    state.ui.requestRender();
+    await vt.waitForRender();
+    expect(rowOf(vt, '/tmp/kimi-test')).toBe(pathRow);
+    expect([litBefore > 0, litCells()]).toEqual([true, 0]);
     screen.stop();
   });
 

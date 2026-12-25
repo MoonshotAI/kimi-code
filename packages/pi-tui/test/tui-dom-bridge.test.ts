@@ -6,10 +6,12 @@ import { ScrollView } from "../src/components/scroll-view.ts";
 import { Text } from "../src/components/text.ts";
 import type { StackEntry, StackEntryOptions } from "../src/components/stack.ts";
 import { VStack } from "../src/components/v-stack.ts";
+import { DOM_ELEMENT } from "../src/dom/ansi-component-element.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { TuiDocument } from "../src/dom/document.ts";
-import { CellCanvas, type PaintContext } from "../src/dom/element.ts";
+import { CellCanvas, Box as ElementBox, type PaintContext } from "../src/dom/element.ts";
 import { LegacyComponentBridge } from "../src/dom/legacy-bridge.ts";
+import { TextBlock } from "../src/dom/text.ts";
 import {
 	type LayoutBox,
 	type LayoutFrame,
@@ -780,6 +782,38 @@ describe("TuiDomScreen component bridge", () => {
 		tui.host.setLayoutRoot(old);
 		assert.deepStrictEqual(await tui.draw(), ["old", "", ""]);
 		assert.deepStrictEqual(tui.document.root.children, [element]);
+		tui.stop();
+	});
+
+	it("keeps the element of a stack entry in the document, hidden, while its visible predicate leaves it out", async () => {
+		let shown = true;
+		const item = new ElementBox();
+		item.append(new TextBlock("item"));
+		const hovers: string[] = [];
+		item.addEventListener("pointerenter", () => hovers.push("enter"));
+		item.addEventListener("pointerleave", () => hovers.push("leave"));
+		const tui = new TestTui(10, 3);
+		await tui.start();
+		tui.host.setLayoutRoot(
+			new VStack([
+				{
+					component: { [DOM_ELEMENT]: () => item, render: () => ["item"], invalidate: () => {} },
+					basis: 1,
+					visible: () => shown,
+				},
+				{ component: new Text("below", 0, 0), basis: 1 },
+			]),
+		);
+		assert.deepStrictEqual(await tui.draw(), ["item", "below", ""]);
+		tui.terminal.sendInput("\x1b[<35;1;1M");
+		await tui.draw();
+		shown = false;
+		assert.deepStrictEqual(await tui.draw(), ["below", "", ""]);
+		assert.ok(item.isConnected);
+		tui.terminal.sendInput("\x1b[<35;1;3M");
+		shown = true;
+		assert.deepStrictEqual(await tui.draw(), ["item", "below", ""]);
+		assert.deepStrictEqual(hovers, ["enter", "leave"]);
 		tui.stop();
 	});
 

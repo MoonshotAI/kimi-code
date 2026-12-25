@@ -1,7 +1,7 @@
 import type { Box as LegacyBox } from "../components/box.ts";
 import type { HStack } from "../components/h-stack.ts";
 import type { ScrollView as LegacyScrollView } from "../components/scroll-view.ts";
-import { allocateStackSizes, type StackSizing, visibleStackEntries } from "../components/stack.ts";
+import { allocateStackSizes, type StackSizing } from "../components/stack.ts";
 import type { VStack } from "../components/v-stack.ts";
 import {
 	imageLinesOf,
@@ -143,10 +143,11 @@ class LegacyBoxElement extends Box {
 		this.kind = kind;
 	}
 
+	/** Hides the elements the bridge made in a box sized to no rows. A stack is never sized: its entries say what shows. */
 	private collapseChildren(rect: Rect): void {
+		if (!this.sized) return;
 		const { style, children } = this[layoutSymbol];
-		const inner = rect.height - (style.paddingTop ?? 0) - (style.paddingBottom ?? 0);
-		const collapsed = this.sized && inner <= 0;
+		const collapsed = rect.height - (style.paddingTop ?? 0) - (style.paddingBottom ?? 0) <= 0;
 		for (const child of children) {
 			if (ownedByBridge(child)) child[layoutSymbol].hidden = collapsed;
 		}
@@ -202,8 +203,20 @@ export function scrollViewComponentOf(element: Element): LegacyScrollView | unde
 	return element instanceof LegacyScrollElement ? element.state : undefined;
 }
 
-function measureModeOf({ children }: BridgeNode, placement: Placement): MeasureMode {
-	return children.some(showsElementTree) ? "children" : placement.measureMode;
+function measureModeOf(shown: readonly BridgeNode[], placement: Placement): MeasureMode {
+	return shown.some(showsElementTree) ? "children" : placement.measureMode;
+}
+
+/**
+ * Hides the element of a stack entry that its visible predicate leaves out, as display: none does in a browser, so the
+ * element stays in the document with its state and gets its pointerleave. The predicate owns the hidden flag, also on
+ * the element of a DomComponent.
+ */
+function showEntry(element: Element, shown: boolean): void {
+	const node = element[layoutSymbol];
+	if (node.hidden !== shown) return;
+	node.hidden = !shown;
+	if (!ownedByBridge(element)) invalidateLayout(element);
 }
 
 /** Whether an element tree shows in the node: the node mounts one, or it is a container measured by its children. */
@@ -677,7 +690,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 				}),
 			);
 		}
-		element.measureMode = measureModeOf(node, placement);
+		element.measureMode = measureModeOf(node.children, placement);
 	}
 
 	private projectStack(node: BridgeNode, legacy: StackLayoutNode, placement: Placement): void {
@@ -693,17 +706,20 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		element.sized = false;
 		element.clipAtRect = placement.insideScroll;
 		node.paintFrame = undefined;
-		for (const entry of visibleStackEntries(legacy.entries, this.context.viewport)) {
-			node.children.push(
-				this.project(entry.component, {
-					definite: true,
-					insideScroll: placement.insideScroll,
-					measureMode: "stack",
-					sizing: entry,
-				}),
-			);
+		const shown: BridgeNode[] = [];
+		for (const entry of legacy.entries) {
+			const child = this.project(entry.component, {
+				definite: true,
+				insideScroll: placement.insideScroll,
+				measureMode: "stack",
+				sizing: entry,
+			});
+			node.children.push(child);
+			const visible = entry.visible?.(this.context.viewport) ?? true;
+			if (entry.visible) showEntry(child.element, visible);
+			if (visible) shown.push(child);
 		}
-		element.measureMode = measureModeOf(node, placement);
+		element.measureMode = measureModeOf(shown, placement);
 	}
 
 	private projectScroll(node: BridgeNode, legacy: ScrollLayoutNode, placement: Placement): void {
@@ -717,7 +733,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 				sizing: AUTO,
 			}),
 		);
-		element.measureMode = measureModeOf(node, placement);
+		element.measureMode = measureModeOf(node.children, placement);
 	}
 
 	private nodeFor(
