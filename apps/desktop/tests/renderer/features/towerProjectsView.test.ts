@@ -7,6 +7,7 @@ import { clientPinia, projectsStore, sidebarOrderStore } from '../../../src/rend
 import { createFakeKimiWebApi, projectDetailFixture, projectSummaryOf } from '../../../src/renderer/client/testing';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import TowerProjectsView from '../src/projects/TowerProjectsView.vue';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 const cleanups: Array<() => void> = [];
 const MINUTE = 60_000;
@@ -37,7 +38,7 @@ beforeEach(() => {
 afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()!();
   document.body.replaceChildren();
-  projectsStore().resetProjects();
+  projectActions().resetProjects();
   localStorage.clear();
   vi.unstubAllGlobals();
 });
@@ -232,7 +233,7 @@ it('explains a Tower Project when there is none, in both languages, and offers t
 });
 
 it('loads the projects itself when nothing has yet, and can try again', async () => {
-  projectsStore().resetProjects();
+  projectActions().resetProjects();
   const listProjects = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue([project('p', 'P')]);
   initClientApi(createFakeKimiWebApi({ listProjects }));
   cleanups.push(() => resetClientApi());

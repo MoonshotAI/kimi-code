@@ -15,6 +15,7 @@ import type { KimiWebApi } from '../../../src/renderer/core/api';
 import NewProjectDialog from '../src/projects/NewProjectDialog.vue';
 import ProjectDetailsPane from '../src/projects/ProjectDetailsPane.vue';
 import { clearProjectDrafts } from '../src/projects/settings/drafts';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 const cleanups: Array<() => void> = [];
 
@@ -57,7 +58,7 @@ beforeEach(() => {
 afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()!();
   clearProjectDrafts(PROJECT_FIXTURE_ID);
-  projectsStore().resetProjects();
+  projectActions().resetProjects();
   resetClientApi();
   resetProjectPanes();
   vi.restoreAllMocks();
@@ -359,7 +360,7 @@ describe('new project', () => {
   });
 
   it('sends the language, so the first roles are written in it', async () => {
-    const create = vi.spyOn(projectsStore(), 'createProject').mockResolvedValue(atlasProjectFixture().detail);
+    const create = vi.spyOn(projectActions(), 'createProject').mockResolvedValue(atlasProjectFixture().detail);
     mount(NewProjectDialog, { open: true, defaultFolder: '/home/user/a' }, 'zh');
     await nextTick();
     type(dialog()!.querySelector<HTMLInputElement>('.np-name')!, '阅读');
@@ -369,7 +370,7 @@ describe('new project', () => {
   });
 
   it('stays open with the reason when creating fails', async () => {
-    vi.spyOn(projectsStore(), 'createProject').mockRejectedValue(new Error('The folder does not exist'));
+    vi.spyOn(projectActions(), 'createProject').mockRejectedValue(new Error('The folder does not exist'));
     mount(NewProjectDialog, { open: true, defaultFolder: '/home/user/a' });
     await nextTick();
     type(dialog()!.querySelector<HTMLInputElement>('.np-name')!, 'A');

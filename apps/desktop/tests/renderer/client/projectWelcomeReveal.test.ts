@@ -8,10 +8,10 @@ import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { setConversationHooks, useConversations } from '../src/composables/useConversations';
 import { useMainTranscript } from '../src/composables/useMainTranscript';
 import { armProjectWelcomeReveal, resetProjectWelcomeReveals } from '../src/composables/useProjectWelcomeReveal';
-import { projectsStore } from '../src/stores/projects';
 import { promptStore } from '../src/stores/prompt';
 import { sessionsStore } from '../src/stores/sessions';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 const AT = '2026-01-01T00:00:00.000Z';
 const SID = 'sess_welcome';
@@ -184,10 +184,10 @@ describe('project welcome reveal', () => {
     let locale = 'zh';
     setKimiClientDeps({ t: (key) => key, locale: () => locale });
 
-    await projectsStore().createProjectSession('proj_1', { setAsPrimary: true });
+    await projectActions().createProjectSession('proj_1', { setAsPrimary: true });
     locale = 'en';
-    await projectsStore().createProjectSession('proj_1');
-    await projectsStore().createProjectSession('proj_1', { locale: 'zh-TW' });
+    await projectActions().createProjectSession('proj_1');
+    await projectActions().createProjectSession('proj_1', { locale: 'zh-TW' });
 
     expect(calls.map((input) => input?.locale)).toEqual(['zh', 'en', 'zh-TW']);
     expect(calls[0]?.setAsPrimary).toBe(true);

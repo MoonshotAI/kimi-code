@@ -7,6 +7,7 @@ import { buildDiffLines, splitLines } from '../../core/client';
 import type { DiffViewLine } from '../../core/client/types';
 import { projectWorktreesStore } from '../../client/stores';
 import { dateText, dayText, pathText, timeText } from './settings/format';
+import { projectWorktreeActions } from '../../client/composables/projectWorktreeActions';
 
 const props = defineProps<{ projectId: string; kind: AppProjectScriptKind }>();
 const emit = defineEmits<{ close: []; done: [] }>();
@@ -50,7 +51,7 @@ function showLatest(): void {
 }
 
 async function shownIsLatest(): Promise<boolean> {
-  await store.loadScripts(props.projectId);
+  await projectWorktreeActions().loadScripts(props.projectId);
   if (latest.value?.sha256 === shown.value?.sha256) return true;
   showLatest();
   newer.value = true;
@@ -75,16 +76,16 @@ async function run(what: 'use' | 'keep', work: (state: AppProjectScriptState) =>
 }
 
 function use(): Promise<void> {
-  return run('use', (state) => store.approveScript(props.projectId, props.kind, state.sha256!));
+  return run('use', (state) => projectWorktreeActions().approveScript(props.projectId, props.kind, state.sha256!));
 }
 
 function keep(): Promise<void> {
-  return run('keep', (state) => store.saveScript(props.projectId, props.kind, state.approvedContent!));
+  return run('keep', (state) => projectWorktreeActions().saveScript(props.projectId, props.kind, state.approvedContent!));
 }
 
 onMounted(async () => {
   try {
-    await store.loadScripts(props.projectId);
+    await projectWorktreeActions().loadScripts(props.projectId);
   } catch (error) {
     problem.value = t('projectWorktrees.review.failed', { detail: detailOf(error) });
   } finally {

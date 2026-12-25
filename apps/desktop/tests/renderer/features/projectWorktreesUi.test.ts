@@ -4,7 +4,7 @@ import type { AppProjectWorktree, AppWorktree, KimiWebApi } from '../../../src/r
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
 import { RevealInFolderKey } from '../../../src/renderer/client/contracts';
 import { handleProjectPushEvent } from '../../../src/renderer/client/composables';
-import { projectWorktreesStore, projectsStore, worktreesStore } from '../../../src/renderer/client/stores';
+import { worktreesStore } from '../../../src/renderer/client/stores';
 import {
   appWorktree,
   createFakeKimiWebApi,
@@ -25,6 +25,8 @@ import { requestThreadDeletion, threadDeletionRequest } from '../src/projects/th
 import { worktreeStatus } from '../src/projects/settings/worktreeView';
 import WorktreesPanel from '../src/settings/WorktreesPanel.vue';
 import { cleanup, msg, render, screen, settle, textOf } from './helpers/dom';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
+import { projectWorktreeActions } from '../../../src/renderer/client/composables/projectWorktreeActions';
 
 vi.mock('../../../src/renderer/markdown', () => ({ Markdown: { template: '<div />' } }));
 
@@ -76,8 +78,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   resetClientApi();
-  projectsStore().resetProjects();
-  projectWorktreesStore().reset();
+  projectActions().resetProjects();
+  projectWorktreeActions().reset();
   worktreesStore().reset();
 });
 
@@ -509,7 +511,7 @@ describe('scripts', () => {
     await mount(ScriptReviewDialog, { kind: 'setup' });
     setup().content = 'echo later';
     setup().sha256 = 'later';
-    await projectWorktreesStore().loadScripts('atlas');
+    await projectWorktreeActions().loadScripts('atlas');
     await settle(8);
     expect(document.body.textContent).toContain('npx playwright install chromium');
     expect(document.body.textContent).not.toContain('echo later');
@@ -528,7 +530,7 @@ describe('scripts', () => {
     const save = spy('putProjectScript');
     const approve = spy('approveProjectScript');
     initClientApi(createFakeKimiWebApi({}, { projects: fake }));
-    await projectWorktreesStore().loadScripts('atlas');
+    await projectWorktreeActions().loadScripts('atlas');
     await mount(ScriptEditDialog, { kind: 'setup' });
     const text = one<HTMLTextAreaElement>('textarea');
     text.value = 'npm ci';
@@ -567,8 +569,8 @@ describe('deleting threads', () => {
   it('is what a delete request opens, and answers only after the user decided', async () => {
     const remove = spy('deleteSessionThread');
     await mount(DeleteThreadsDialogHost);
-    await projectsStore().loadProjects();
-    await projectsStore().loadSessionThreads(atlas().sessionId);
+    await projectActions().loadProjects();
+    await projectActions().loadSessionThreads(atlas().sessionId);
     const first = requestThreadDeletion(atlas().sessionId, ['d5']);
     await settle(16);
     expect(document.body.textContent).toContain('Delete “Import references from BibTeX”?');

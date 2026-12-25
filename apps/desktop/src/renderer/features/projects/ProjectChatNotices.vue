@@ -6,6 +6,7 @@ import ThreadNotice from './ThreadNotice.vue';
 import { retryableWait } from './threadPresentation';
 import { useCoordinatedProject } from './useSessionProject';
 import { useThreadActions } from './useThreadActions';
+import { projectActions } from '../../client/composables/projectActions';
 
 const props = defineProps<{ sessionId: string }>();
 const emit = defineEmits<{ freeUpSpace: [] }>();
@@ -24,7 +25,7 @@ async function retryCoordinator(): Promise<void> {
   const id = project.value?.id;
   if (id === undefined) return;
   retrying.value = true;
-  await actions.run('retryCoordinator', () => projectsStore().retryCoordinator(id));
+  await actions.run('retryCoordinator', () => projectActions().retryCoordinator(id));
   retrying.value = false;
 }
 

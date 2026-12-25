@@ -9,6 +9,7 @@ vi.mock('../../src/renderer/client/composables', async () => {
   const vue = await import('vue');
   return {
     useProjectPane: () => fakes.pane,
+    projectActions: () => fakes.store,
     openProjectThread: fakes.revealThread,
     useProject: (session: { value?: { id: string; projectId?: string } }) => ({
       projectId: vue.computed(() => session.value?.projectId),

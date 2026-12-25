@@ -1,12 +1,11 @@
 import type { AppProjectThread } from '../../core/api';
 import { useWarningActions } from '../../client/composables';
-import { projectsStore } from '../../client/stores';
 import { requestThreadDeletion } from './threadDeletion';
 import type { ThreadMenuAction } from './ThreadMenu.vue';
+import { projectActions } from '../../client/composables/projectActions';
 
 export function useThreadActions(sessionId: () => string) {
   const { pushOperationFailure } = useWarningActions();
-  const store = projectsStore();
 
   async function run(operation: string, work: () => Promise<unknown>): Promise<boolean> {
     try {
@@ -18,12 +17,12 @@ export function useThreadActions(sessionId: () => string) {
     }
   }
 
-  const stop = (threadId: string) => run('stopThread', () => store.stopThread(sessionId(), threadId));
-  const retry = (threadId: string) => run('retryThread', () => store.retryThread(sessionId(), threadId));
-  const continueAll = (threadIds?: string[]) => run('continueThreads', () => store.continueInterrupted(sessionId(), threadIds));
+  const stop = (threadId: string) => run('stopThread', () => projectActions().stopThread(sessionId(), threadId));
+  const retry = (threadId: string) => run('retryThread', () => projectActions().retryThread(sessionId(), threadId));
+  const continueAll = (threadIds?: string[]) => run('continueThreads', () => projectActions().continueInterrupted(sessionId(), threadIds));
   const setDone = (threadId: string, done: boolean) =>
-    run('updateThread', () => store.updateThread(sessionId(), threadId, { status: done ? 'done' : 'idle' }));
-  const rename = (threadId: string, title: string) => run('updateThread', () => store.updateThread(sessionId(), threadId, { title }));
+    run('updateThread', () => projectActions().updateThread(sessionId(), threadId, { status: done ? 'done' : 'idle' }));
+  const rename = (threadId: string, title: string) => run('updateThread', () => projectActions().updateThread(sessionId(), threadId, { title }));
 
   async function remove(thread: AppProjectThread): Promise<boolean> {
     let deleted = false;

@@ -9,6 +9,7 @@ import { sizeText } from '../projects/settings/format';
 import { useLossChecks } from '../projects/settings/useLossChecks';
 import { worktreeStatus, type WorktreeStatus } from '../projects/settings/worktreeView';
 import ManageProjectWorktreeRow from './ManageProjectWorktreeRow.vue';
+import { projectWorktreeActions } from '../../client/composables/projectWorktreeActions';
 
 const FEW = 3;
 const DEFAULT_SPARE_DAYS = 7;
@@ -46,7 +47,7 @@ const rows = computed(() =>
 const uncounted = computed(() =>
   rows.value.flatMap(({ record }) => (record?.state === 'kept' && record.loss === undefined ? [record] : [])));
 
-onMounted(() => void store.load(props.projectId).catch(() => {}));
+onMounted(() => void projectWorktreeActions().load(props.projectId).catch(() => {}));
 watch(() => uncounted.value.map((item) => `${item.id} ${item.updatedAt}`).join('\n'), (key) => {
   if (key !== '') void losses.load(uncounted.value.map((item) => item.id));
 }, { immediate: true });

@@ -5,6 +5,7 @@ import { Button } from '../../ui';
 import { projectWorktreesStore } from '../../client/stores';
 import FreeSpaceDialog from './FreeSpaceDialog.vue';
 import NoticeCard from './settings/NoticeCard.vue';
+import { projectWorktreeActions } from '../../client/composables/projectWorktreeActions';
 
 const props = defineProps<{ projectId: string }>();
 const emit = defineEmits<{ done: [] }>();
@@ -15,7 +16,7 @@ const open = ref(false);
 const inventory = computed(() => store.inventoryById[props.projectId]);
 const waiting = computed(() => inventory.value?.waitingThreads ?? 0);
 
-onMounted(() => void store.load(props.projectId).catch(() => undefined));
+onMounted(() => void projectWorktreeActions().load(props.projectId).catch(() => undefined));
 
 function close(): void {
   open.value = false;

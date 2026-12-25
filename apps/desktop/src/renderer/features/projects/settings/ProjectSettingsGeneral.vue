@@ -15,6 +15,7 @@ import SettingsSection from './SettingsSection.vue';
 import { useProjectSettings } from './context';
 import { useDraftText } from './drafts';
 import { useAutosave } from './useAutosave';
+import { projectActions } from '../../../client/composables/projectActions';
 
 const emit = defineEmits<{ archived: []; delete: [] }>();
 
@@ -39,11 +40,11 @@ const busy = ref<'folder' | 'add' | 'archive' | null>(null);
 const name = useAutosave({
   source: () => settings.project.value?.name,
   accept: (text) => text.trim() !== '',
-  save: (text) => store.updateProject(projectId, { name: text.trim() }),
+  save: (text) => projectActions().updateProject(projectId, { name: text.trim() }),
 });
 const goal = useAutosave({
   source: () => settings.project.value?.description,
-  save: (text) => store.updateProject(projectId, { description: text }),
+  save: (text) => projectActions().updateProject(projectId, { description: text }),
   delay: GOAL_DELAY_MS,
 });
 const instructions = useDraftText({
@@ -51,11 +52,11 @@ const instructions = useDraftText({
   key: (id) => `${id}:instructions`,
   current: () => settings.project.value?.instructions ?? '',
   refresh: async (id) => {
-    const latest = await store.loadProject(id, { background: true });
+    const latest = await projectActions().loadProject(id, { background: true });
     if (latest === null) throw new Error(store.loadErrorById[id] ?? '');
     return latest.instructions;
   },
-  save: (id, text) => store.updateInstructions(id, text),
+  save: (id, text) => projectActions().updateInstructions(id, text),
 });
 
 const limitOptions = computed(() => [
@@ -97,17 +98,17 @@ function changeFolder(): Promise<void> {
 function addFolder(): Promise<void> {
   return run('add', async () => {
     const path = await pickFolder?.();
-    if (path && !others.value.includes(path)) await store.grantFileAccess(projectId, path);
+    if (path && !others.value.includes(path)) await projectActions().grantFileAccess(projectId, path);
   });
 }
 
 function removeFolder(path: string): Promise<void> {
-  return run('add', () => store.revokeFileAccess(projectId, path));
+  return run('add', () => projectActions().revokeFileAccess(projectId, path));
 }
 
 function setArchived(archived: boolean): Promise<void> {
   return run('archive', async () => {
-    await store.archiveProject(projectId, archived);
+    await projectActions().archiveProject(projectId, archived);
     if (archived) emit('archived');
   });
 }

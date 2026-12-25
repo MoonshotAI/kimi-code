@@ -7,8 +7,8 @@ const OPEN = '\uE000';
 const CLOSE = '\uE001';
 
 export function gapBetween(left: string, gap: string, right: string): string {
-  const last = [...left.slice(-2)].at(-1);
-  const first = [...right.slice(0, 2)][0];
+  const last = /[\s\S]$/u.exec(left.slice(-2))?.[0];
+  const first = /^[\s\S]/u.exec(right.slice(0, 2))?.[0];
   if (last === undefined || first === undefined) return gap;
   if (WIDE.test(last) && WIDE.test(first)) return '';
   if ((HAN.test(last) && NARROW.test(first)) || (NARROW.test(last) && HAN.test(first))) return gap === '' ? ' ' : gap;

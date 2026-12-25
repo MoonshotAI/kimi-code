@@ -7,6 +7,7 @@ import { RevealInFolderKey } from '../../client/contracts';
 import { projectWorktreesStore } from '../../client/stores';
 import { pathText, revealLabelKey } from './settings/format';
 import { worktreeTitle } from './settings/worktreeView';
+import { projectWorktreeActions } from '../../client/composables/projectWorktreeActions';
 
 const props = defineProps<{ projectId: string; worktree: AppProjectWorktree }>();
 const emit = defineEmits<{ close: [] }>();
@@ -26,7 +27,7 @@ async function forget(): Promise<void> {
   problem.value = '';
   let detail = '';
   try {
-    const [result] = await store.forget(props.projectId, [props.worktree.id]);
+    const [result] = await projectWorktreeActions().forget(props.projectId, [props.worktree.id]);
     if (result?.forgotten === true) {
       forgotten.value = result.path === undefined ? {} : { path: result.path };
       return;
@@ -38,7 +39,7 @@ async function forget(): Promise<void> {
     working.value = false;
   }
   problem.value = t('projectWorktrees.forget.failed', { detail });
-  await store.load(props.projectId).catch(() => undefined);
+  await projectWorktreeActions().load(props.projectId).catch(() => undefined);
 }
 </script>
 

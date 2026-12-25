@@ -2,6 +2,7 @@ import { computed, watch, type Ref } from 'vue';
 import type { AppMainFolderUser, AppProjectDetail, AppProjectThread, AppSession } from '../../core/api';
 import { projectThreadCountsOf } from '../lib/projectThreads';
 import { projectsStore } from '../stores/projects';
+import { projectActions } from './projectActions';
 
 export function useProject(activeSession: Ref<AppSession | undefined>) {
   const store = projectsStore();
@@ -44,7 +45,7 @@ export function useProject(activeSession: Ref<AppSession | undefined>) {
   watch(
     projectId,
     (id) => {
-      if (id) void store.loadProject(id);
+      if (id) void projectActions().loadProject(id);
     },
     { immediate: true },
   );
@@ -52,7 +53,7 @@ export function useProject(activeSession: Ref<AppSession | undefined>) {
   watch(
     [sessionId, isProjectSession],
     ([sid, isProject]) => {
-      if (sid && isProject) void store.loadSessionThreads(sid);
+      if (sid && isProject) void projectActions().loadSessionThreads(sid);
     },
     { immediate: true },
   );

@@ -6,6 +6,8 @@ import type { AppProjectWorktree } from '../../core/api';
 import { projectWorktreesStore, projectsStore } from '../../client/stores';
 import { lossBlock, lossKind, threadOf, type LossBlock } from './settings/worktreeView';
 import { useLossChecks } from './settings/useLossChecks';
+import { projectActions } from '../../client/composables/projectActions';
+import { projectWorktreeActions } from '../../client/composables/projectWorktreeActions';
 
 const props = defineProps<{ projectId: string; sessionId: string; threadIds: string[] }>();
 const emit = defineEmits<{ close: []; done: [deletedIds: string[]] }>();
@@ -59,7 +61,7 @@ async function prepare(): Promise<void> {
   preparing.value = true;
   prepareFailure.value = null;
   try {
-    await Promise.all([worktrees.load(props.projectId), store.loadSessionThreads(props.sessionId, { background: true })]);
+    await Promise.all([projectWorktreeActions().load(props.projectId), projectActions().loadSessionThreads(props.sessionId, { background: true })]);
     if (owned.value.length > 0) await load(owned.value.map((item) => item.id));
   } catch (error) {
     prepareFailure.value = error;
@@ -82,7 +84,7 @@ async function remove(): Promise<void> {
     if (plan.length > 0 && !(await stillTrue(plan.map((item) => item.id)))) return;
     for (const id of ids.value) {
       try {
-        await store.deleteThread(props.sessionId, id);
+        await projectActions().deleteThread(props.sessionId, id);
         deletedIds.value = new Set([...deletedIds.value, id]);
       } catch (error) {
         errors.push(detailOf(error));
@@ -91,7 +93,7 @@ async function remove(): Promise<void> {
     for (const kind of ['files', 'unmerged'] as const) {
       const worktreeIds = plan.filter((item) => item.kind === kind && deletedIds.value.has(item.threadId)).map((item) => item.id);
       if (worktreeIds.length === 0) continue;
-      await worktrees
+      await projectWorktreeActions()
         .remove(props.projectId, { worktreeIds, allow: kind, ...(kind === 'files' ? { saveCopies: true } : {}) })
         .catch(() => undefined);
     }

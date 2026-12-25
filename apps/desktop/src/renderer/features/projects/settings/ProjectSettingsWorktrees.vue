@@ -18,6 +18,8 @@ import InlinePick from './InlinePick.vue';
 import SettingsSection from './SettingsSection.vue';
 import { useProjectSettings } from './context';
 import { pathText, revealLabelKey } from './format';
+import { projectActions } from '../../../client/composables/projectActions';
+import { projectWorktreeActions } from '../../../client/composables/projectWorktreeActions';
 
 type ScriptRow = Pick<AppProjectScriptState, 'kind' | 'status' | 'path' | 'changedBy'>;
 
@@ -85,11 +87,11 @@ async function load(): Promise<void> {
   loading.value = true;
   failed.value = false;
   try {
-    await store.load(projectId);
+    await projectWorktreeActions().load(projectId);
     const session = project.value?.coordinatorSessionId;
     await Promise.all([
-      built('scripts') ? store.loadScripts(projectId) : undefined,
-      session === undefined ? undefined : projects.loadSessionThreads(session, { background: true }),
+      built('scripts') ? projectWorktreeActions().loadScripts(projectId) : undefined,
+      session === undefined ? undefined : projectActions().loadSessionThreads(session, { background: true }),
     ]);
   } catch (failure) {
     if (inventory.value === undefined) failed.value = true;
@@ -100,7 +102,7 @@ async function load(): Promise<void> {
 }
 
 async function save(change: Partial<AppProjectWorktreeSettings>): Promise<void> {
-  if (await patch({ worktree: change })) await store.load(projectId).catch(() => undefined);
+  if (await patch({ worktree: change })) await projectWorktreeActions().load(projectId).catch(() => undefined);
 }
 
 async function run(work: () => Promise<unknown>): Promise<void> {
@@ -129,12 +131,12 @@ function fix(): Promise<void> {
       settings.installGit();
       return;
     }
-    if (off.value === 'not_a_repo') await store.initRepo(projectId);
+    if (off.value === 'not_a_repo') await projectWorktreeActions().initRepo(projectId);
     else {
       const path = await pickFolder?.();
       if (!path || !(await patch({ workspacePath: path }))) return;
     }
-    await store.load(projectId);
+    await projectWorktreeActions().load(projectId);
   });
 }
 

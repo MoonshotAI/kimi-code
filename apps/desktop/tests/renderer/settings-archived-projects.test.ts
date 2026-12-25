@@ -6,26 +6,27 @@ import { clientPinia, projectsStore } from '../../src/renderer/client/stores';
 import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
 import { createKimiI18n } from '../../src/renderer/i18n';
 import ArchivedProjects from '../../src/renderer/components/settings/ArchivedProjects.vue';
+import { projectActions } from '../../src/renderer/client/composables/projectActions';
 
 let app: App | undefined;
 
 beforeEach(async () => {
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
   initClientApi(createFakeKimiWebApi({}, { projects: true }));
-  await projectsStore().loadProjects();
+  await projectActions().loadProjects();
 });
 
 afterEach(() => {
   app?.unmount();
   document.body.replaceChildren();
-  projectsStore().resetProjects();
+  projectActions().resetProjects();
   resetClientApi();
   vi.unstubAllGlobals();
 });
 
 it('restores an archived project to the sidebar, and asks before it deletes one', async () => {
   const project = projectsStore().projects[0]!;
-  await projectsStore().archiveProject(project.id, true);
+  await projectActions().archiveProject(project.id, true);
   const inSidebar = () => projectsStore().sidebarProjects.some((item) => item.id === project.id && !item.archived);
   expect(inSidebar()).toBe(false);
 

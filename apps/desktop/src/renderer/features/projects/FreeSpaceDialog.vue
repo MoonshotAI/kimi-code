@@ -7,6 +7,7 @@ import { projectWorktreesStore } from '../../client/stores';
 import { sizeText } from './settings/format';
 import { lossBlock, lossKind, worktreeTitle, type LossKind } from './settings/worktreeView';
 import { useLossChecks } from './settings/useLossChecks';
+import { projectWorktreeActions } from '../../client/composables/projectWorktreeActions';
 
 const props = defineProps<{ projectId: string }>();
 const emit = defineEmits<{ close: []; done: [removed: { worktrees: AppProjectWorktree[]; results: AppProjectWorktreeRemoval[] }] }>();
@@ -78,7 +79,7 @@ async function prepare(): Promise<void> {
   planning.value = true;
   planFailure.value = null;
   try {
-    const [plan] = await Promise.all([store.loadFreeSpace(props.projectId), store.load(props.projectId)]);
+    const [plan] = await Promise.all([projectWorktreeActions().loadFreeSpace(props.projectId), projectWorktreeActions().load(props.projectId)]);
     planned.value = plan.groups.flatMap((group) => group.worktreeIds);
     if (planned.value.length > 0) await load(planned.value);
   } catch (error) {
@@ -99,7 +100,7 @@ async function remove(): Promise<void> {
     if (!(await stillTrue(worktrees.map((item) => item.id)))) return;
     for (const { kind, items } of batches) {
       results.push(
-        ...(await store.remove(props.projectId, {
+        ...(await projectWorktreeActions().remove(props.projectId, {
           worktreeIds: items.map((item) => item.id),
           allow: kind,
           ...(kind === 'files' ? { saveCopies: true } : {}),

@@ -4,7 +4,7 @@ import { createI18n } from 'vue-i18n';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { destroyPanelSessionSnapshot, setConversationHooks, useConversations, useMainConversation, usePanelTabs } from '../../src/renderer/client/composables';
 import type { BrowserTabPayload } from '../../src/renderer/client/panel';
-import { agentStatesStore, connectionStore, projectsStore } from '../../src/renderer/client/stores';
+import { agentStatesStore, connectionStore } from '../../src/renderer/client/stores';
 import type { ConversationTurn } from '../../src/renderer/core/conversation';
 import browserEn from '../../src/renderer/i18n/locales/en/browser';
 import BrowserThreadBar from '../../src/renderer/components/browser/BrowserThreadBar.vue';
@@ -14,6 +14,7 @@ import { createThreadBrowserReporter, reportedPageUrl } from '../../src/renderer
 import { BrowserControlOwnershipState } from '../../src/main/browser/browser-control-ownership';
 import { isBrowserControlConfig, isBrowserControlOwnership, type BrowserAgentActivity, type BrowserControlConfig, type BrowserControlOwnership } from '../../src/shared/browser-control';
 import { isBrowserUiRequest, isBrowserUiResponse, type BrowserUiCommand, type BrowserUiRequest, type BrowserUiResponse } from '../../src/shared/browser-automation-ui';
+import { projectActions } from '../../src/renderer/client/composables/projectActions';
 
 const sessionId = 'project-session';
 const agents = ['main', 't1', 't2'];
@@ -31,7 +32,7 @@ function pool(agentId: string) {
 }
 
 function setThreads(ids: string[]): void {
-  projectsStore().setSessionThreads(sessionId, ids.map(id => ({
+  projectActions().setSessionThreads(sessionId, ids.map(id => ({
     id, title: `Thread ${id}`, brief: '', status: 'working', createdAt: '', updatedAt: '',
   })) as never);
 }
@@ -269,7 +270,7 @@ describe('several agents of one project use the browser', () => {
   });
 
   it('tells the thread list who controls the page, and clears it when the tab closes', async () => {
-    const report = vi.spyOn(projectsStore(), 'setThreadBrowser').mockResolvedValue({} as never);
+    const report = vi.spyOn(projectActions(), 'setThreadBrowser').mockResolvedValue({} as never);
     const settle = async () => { await vi.advanceTimersByTimeAsync(500); await flush(); };
     const first = await ui.create('t1');
     const page = { browserId: ui.browserId(first), url: 'http://localhost:3000/checkout' };
