@@ -10,6 +10,7 @@ import {
 	mixTableGeneration,
 	refersToMix,
 	SPACE,
+	TRANSPARENT,
 } from "./cell-buffer.ts";
 import {
 	type BoxStyle,
@@ -481,7 +482,7 @@ class RowCells implements ParsedLine {
 	set(x: number, char: string, fg: number, bg: number, attrs: number, link: string, href: string): void {
 		this.chars[x] = char;
 		this.fg[x] = fg;
-		this.bg[x] = bg;
+		this.bg[x] = bg === 0 ? TRANSPARENT : bg;
 		this.attrs[x] = attrs;
 		this.links[x] = link;
 		this.hrefs[x] = href;

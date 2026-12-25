@@ -298,6 +298,7 @@ export function insetsOf(style: BoxStyle): Insets {
 /** How text looks. A span takes what its TextBlock and outer spans set, and overrides what it sets itself. */
 export interface CharStyle extends TextAttributes {
 	color?: StyleColor;
+	/** The background of the cells the text takes. Unset, they keep the one painted under them, as CSS's transparent. */
 	backgroundColor?: StyleColor;
 }
 

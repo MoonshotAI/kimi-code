@@ -262,7 +262,7 @@ class ControlRowCells implements ParsedLine {
 	set(x: number, char: string, fg: number, bg: number, attrs: number): void {
 		this.chars[x] = char;
 		this.fg[x] = fg;
-		this.bg[x] = bg;
+		this.bg[x] = bg === 0 ? TRANSPARENT : bg;
 		this.attrs[x] = attrs;
 		this.links[x] = "";
 		this.hrefs[x] = "";

@@ -9,7 +9,7 @@ import {
 } from "../terminal-image.ts";
 import { visibleWidth } from "../utils.ts";
 import { type ParsedLine, parseAnsiLine } from "./ansi-line.ts";
-import { cellColor } from "./cell-buffer.ts";
+import { cellColor, TRANSPARENT } from "./cell-buffer.ts";
 import {
 	type BoxStyle,
 	type CanvasHooks,
@@ -169,7 +169,7 @@ export class Image extends Element {
 			if (style[key]) attrs |= attr;
 		}
 		line.fg.fill(cellColor(style.color));
-		line.bg.fill(cellColor(style.backgroundColor));
+		line.bg.fill(style.backgroundColor === undefined ? TRANSPARENT : cellColor(style.backgroundColor));
 		line.attrs.fill(attrs);
 		return line;
 	}

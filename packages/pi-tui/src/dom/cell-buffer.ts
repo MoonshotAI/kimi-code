@@ -394,7 +394,8 @@ export class CellBuffer {
 			this.links[cell] = line.links[source]!;
 			this.hrefs[cell] = line.hrefs[source]!;
 			let bg = line.bg[source]!;
-			if (bg >= THEME_REFERENCE) bg = colors.background(bg, this.bg[cell]!);
+			if (bg === TRANSPARENT) bg = this.bg[cell]!;
+			else if (bg >= THEME_REFERENCE) bg = colors.background(bg, this.bg[cell]!);
 			const fg = line.fg[source]!;
 			this.fg[cell] = fg >= THEME_REFERENCE ? colors.foreground(fg, bg) : fg;
 			this.bg[cell] = bg;

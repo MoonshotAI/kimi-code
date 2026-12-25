@@ -14,6 +14,7 @@ import {
 	PLAIN_CELL_COLORS,
 	paintBackdrop,
 	resetFullMixTable,
+	TRANSPARENT,
 } from "./cell-buffer.ts";
 import type { Theme } from "./color.ts";
 import {
@@ -361,16 +362,20 @@ function paintBorder(style: BoxStyle, rect: Rect, clip: Rect, buffer: CellBuffer
 		"─".repeat(Math.max(0, rect.width - 2)) +
 		(borders.right && rect.width > 1 ? right : "─");
 	if (borders.top) {
-		const line = cellLine(edge(corners.topLeft, corners.topRight), cellColor(style.borderTopColor ?? color));
+		const line = cellLine(edge(corners.topLeft, corners.topRight), cellColor(style.borderTopColor ?? color), TRANSPARENT);
 		paintEdge(buffer, line, rect.x, rect.y, clip);
 	}
 	// On a box too short for both, the top side shows.
 	if (borders.bottom && bottom >= rect.y + borders.top) {
-		const line = cellLine(edge(corners.bottomLeft, corners.bottomRight), cellColor(style.borderBottomColor ?? color));
+		const line = cellLine(
+			edge(corners.bottomLeft, corners.bottomRight),
+			cellColor(style.borderBottomColor ?? color),
+			TRANSPARENT,
+		);
 		paintEdge(buffer, line, rect.x, bottom, clip);
 	}
-	const left = cellLine("│", cellColor(style.borderLeftColor ?? color));
-	const right = cellLine("│", cellColor(style.borderRightColor ?? color));
+	const left = cellLine("│", cellColor(style.borderLeftColor ?? color), TRANSPARENT);
+	const right = cellLine("│", cellColor(style.borderRightColor ?? color), TRANSPARENT);
 	for (let y = Math.max(sideTop, clip.y); y < Math.min(sideEnd, clip.y + clip.height); y++) {
 		if (borders.left) buffer.writeLine(left, rect.x, y, clip.x, clipEnd);
 		if (borders.right) buffer.writeLine(right, rect.x + rect.width - 1, y, clip.x, clipEnd);
