@@ -754,6 +754,92 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
     await closedDone.promise;
   });
 
+  it('round-trips disclosure over plugin.tool.register, defaults to deferred, and rejects invalid values', async () => {
+    await setUiPluginsFlag(true);
+    const pluginDir = await writePluginFixture(fixturesDir, 'ws-inline-disclosure-plugin', {
+      name: 'ws-inline-plugin',
+      version: '0.1.0',
+      main: './dist/index.js',
+      permissions: { scopes: ['tools:register'] },
+    });
+    await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ source: pluginDir, grant_permissions: true }),
+    });
+
+    const wsUrl = `ws://${server.host}:${server.port}/api/v1/ws`;
+    const ws = new WebSocket(wsUrl, {
+      headers: { Authorization: `Bearer ${bearerToken(server)}` },
+    });
+    const responseWaiters = new Map<string, (res: { code: number; msg?: string }) => void>();
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', reject);
+    });
+    ws.on('message', (raw) => {
+      const text = Buffer.isBuffer(raw)
+        ? raw.toString('utf8')
+        : typeof raw === 'string'
+          ? raw
+          : Buffer.from(raw as ArrayBuffer).toString('utf8');
+      const frame = JSON.parse(text) as Record<string, unknown>;
+      if (frame['type'] === 'response' && typeof frame['request_id'] === 'string') {
+        const resolveWaiter = responseWaiters.get(frame['request_id']);
+        responseWaiters.delete(frame['request_id']);
+        resolveWaiter?.({ code: Number(frame['code']), msg: typeof frame['msg'] === 'string' ? frame['msg'] : undefined });
+      }
+    });
+    const sendCommand = (payload: Record<string, unknown>) =>
+      new Promise<{ code: number; msg?: string }>((resolve) => {
+        responseWaiters.set(String(payload['request_id']), resolve);
+        ws.send(JSON.stringify(payload));
+      });
+
+    try {
+      const inlineRes = await sendCommand({
+        type: 'plugin.tool.register',
+        request_id: 'req_inline_disclosure',
+        plugin_id: 'ws-inline-plugin',
+        name: 'inline_ws_tool',
+        description: 'Inline WS tool',
+        parameters: { type: 'object', properties: {} },
+        disclosure: 'inline',
+      });
+      expect(inlineRes.code).toBe(0);
+
+      const defaultRes = await sendCommand({
+        type: 'plugin.tool.register',
+        request_id: 'req_default_disclosure',
+        plugin_id: 'ws-inline-plugin',
+        name: 'default_ws_tool',
+        description: 'Default WS tool',
+        parameters: { type: 'object', properties: {} },
+      });
+      expect(defaultRes.code).toBe(0);
+
+      const bogusRes = await sendCommand({
+        type: 'plugin.tool.register',
+        request_id: 'req_bogus_disclosure',
+        plugin_id: 'ws-inline-plugin',
+        name: 'bogus_ws_tool',
+        description: 'Bogus disclosure WS tool',
+        parameters: { type: 'object', properties: {} },
+        disclosure: 'sometimes',
+      });
+      expect(bogusRes.code).toBe(40001);
+
+      const runtimeTools = server.core.accessor.get(IPluginRuntimeToolService);
+      expect(runtimeTools.listAll().find((entry) => entry.name === 'inline_ws_tool')?.disclosure).toBe('inline');
+      expect(runtimeTools.listAll().find((entry) => entry.name === 'default_ws_tool')?.disclosure).toBe('deferred');
+      expect(runtimeTools.listAll().some((entry) => entry.name === 'bogus_ws_tool')).toBe(false);
+    } finally {
+      const closed = new Promise<void>((resolve) => ws.once('close', () => resolve()));
+      ws.close();
+      await closed;
+    }
+  });
+
   it('supports hidden tool-free sessions via POST /sessions (hidden: true, tools: none), removes llm:complete-fast, and logs net:fetch origin blocks to diagnostics.log', async () => {
     await setUiPluginsFlag(true);
 

@@ -5169,6 +5169,7 @@ ws client message plugin_hook_unregister.request_id: string minLength=1
 ws client message plugin_hook_unregister.type: const "plugin.hook.unregister"
 ws client message plugin_hook_unregister: object
 ws client message plugin_tool_register.description: string
+ws client message plugin_tool_register.disclosure: enum "deferred"|"inline" optional
 ws client message plugin_tool_register.has_present: boolean optional
 ws client message plugin_tool_register.has_title: boolean optional
 ws client message plugin_tool_register.name: string minLength=1

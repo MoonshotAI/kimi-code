@@ -32,6 +32,7 @@ export const pluginToolRegisterMessageSchema = z.object({
   session_id: z.string().min(1).optional(),
   name: z.string().min(1),
   overwrite: z.boolean().optional(),
+  disclosure: z.enum(['inline', 'deferred']).optional(),
   description: z.string(),
   parameters: z.record(z.string(), z.unknown()),
   has_present: z.boolean().optional(),

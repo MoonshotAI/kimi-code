@@ -1153,6 +1153,7 @@ export interface PluginWsToolRegisterInput {
   sessionId?: string;
   name: string;
   overwrite?: boolean;
+  disclosure?: 'inline' | 'deferred';
   description: string;
   parameters: Record<string, unknown>;
   hasPresent?: boolean;

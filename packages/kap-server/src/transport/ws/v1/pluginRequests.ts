@@ -87,6 +87,7 @@ export class PluginWsBridge {
             sessionId: parsed.data.session_id,
             name: parsed.data.name,
             overwrite: parsed.data.overwrite,
+            disclosure: parsed.data.disclosure,
             description: parsed.data.description,
             parameters: parsed.data.parameters,
             hasPresent: parsed.data.has_present,
