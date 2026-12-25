@@ -166,7 +166,7 @@ export default {
     catalogUnavailable: '插件市场目录暂不可用，已安装的插件仍可在「我的插件」中管理',
     reinstall: '重新安装',
     reinstalling: '正在重新安装…',
-    browseFolder: '选择目录…',
+    browseFolder: '选择目录',
     dropToInstall: '松开鼠标安装插件',
     permissionConfirmTitle: '授予插件权限',
     permissionConfirmMessage: '{name} 请求以下权限：',

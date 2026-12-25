@@ -324,6 +324,7 @@ describe('choosing the plugin to add', () => {
     await settle();
     expect(source().classList.contains('ui-input--sm')).toBe(true);
     const browse = screen.getByRole('button', { name: msg('settings.plugins.browseFolder') });
+    expect(browse.textContent?.trim()).toBe('Choose folder');
     expect(browse.classList.contains('ui-button--md')).toBe(true);
     expect(browse.parentElement).toBe(source().parentElement);
   });
