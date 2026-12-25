@@ -456,8 +456,17 @@ describe('ExtensionsView MCP tab', () => {
       .click();
     await settle();
     expect(apiMock.beginMcpAuth).toHaveBeenCalledWith({ source: 'plugin', pluginId: 'acme', serverName: 'tools' });
-    expect(rowByTitle('tools').querySelector('.ext-status-badge--muted')?.textContent).toContain('等待授权');
-    expect(actionButtons('tools')).toEqual(['打开授权链接']);
+    const waitingRow = rowByTitle('tools');
+    expect(waitingRow.querySelector('.ext-item__title .ext-status-badge--muted')?.textContent).toContain('等待授权');
+    expect(waitingRow.querySelector('.ext-item__desc')?.textContent).toContain('Acme 内部工具服务');
+    const openLink = waitingRow.querySelector<HTMLButtonElement>('.ext-item__title-action button[aria-label="打开授权链接"]')!;
+    expect(openLink).not.toBeNull();
+    const externalLinkPath = /d="([^"]+)"/.exec(getIcon('external-link')?.svg ?? '')?.[1];
+    expect(externalLinkPath).toBeTruthy();
+    expect(openLink.innerHTML).toContain(externalLinkPath!);
+    expect(actionButtons('tools')).toEqual(['取消授权']);
+    openLink.click();
+    expect(window.open).toHaveBeenCalledWith('https://auth.example.com/authorize', '_blank', 'noopener,noreferrer');
 
     authByName = { linear: 'oauth-authorized', 'plugin-acme:tools': 'oauth-required' };
     apiMock.getMcpAuthStatuses.mockImplementation(async () =>
@@ -1051,7 +1060,7 @@ describe('ExtensionsView MCP tab', () => {
     });
   });
 
-  it('returns to pending authorization when cancelling from the row menu even if completion rejects first', async () => {
+  it('returns to pending authorization when cancelling a waiting row even if completion rejects first', async () => {
     authByName = { linear: 'oauth-required' };
     let rejectComplete!: (error: unknown) => void;
     let resolveCancel!: (value: null) => void;
@@ -1080,9 +1089,19 @@ describe('ExtensionsView MCP tab', () => {
       .click();
     await settle();
 
-    rowByTitle('linear').querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
+    const waitingRow = rowByTitle('linear');
+    expect(waitingRow.querySelector('.ext-item__title .ext-status-badge--muted')?.textContent).toContain('等待授权');
+    expect(waitingRow.querySelector('.ext-item__title-action button[aria-label="打开授权链接"]')).not.toBeNull();
+    waitingRow.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
     await settle();
-    [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
+    expect(
+      [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
+        .map((item) => item.textContent?.trim()),
+    ).toEqual(['编辑', '删除']);
+    document.body.click();
+    await settle();
+
+    [...rowByTitle('linear').querySelectorAll<HTMLButtonElement>('.ext-item__actions button')]
       .find((item) => item.textContent?.trim() === '取消授权')!
       .click();
     await settle();

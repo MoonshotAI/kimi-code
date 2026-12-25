@@ -148,8 +148,6 @@ export function useMcpPanel(options: {
     }
     if (canResetAuth(entry)) {
       items.push({ key: 'reset-auth', label: t('plugins.cancelAuthorization'), icon: 'log-out', danger: true });
-    } else if (isMcpAuthCancellable(authState(entry))) {
-      items.push({ key: 'cancel-auth', label: t('plugins.cancelAuthorization'), icon: 'log-out', danger: true });
     }
     if (custom) {
       items.push({ key: 'delete', label: t('plugins.delete'), icon: 'trash', danger: true });
@@ -205,6 +203,20 @@ export function useMcpPanel(options: {
     close: closeDelete,
   } = useDeleteConfirm<AppMcpEntry>((entry) => options.busy()?.[mcpEntryKey(entry)] === true);
 
+  function canCancelAuth(entry: AppMcpEntry): boolean {
+    return isMcpAuthCancellable(authState(entry));
+  }
+
+  function waitingAuthorizationUrl(entry: AppMcpEntry): string | undefined {
+    const state = authState(entry);
+    return state?.phase === 'waiting' ? state.authorizationUrl : undefined;
+  }
+
+  function openAuthorizationLink(entry: AppMcpEntry): void {
+    const url = waitingAuthorizationUrl(entry);
+    if (url !== undefined) window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
   function cancelAuth(entry: AppMcpEntry): void {
     void authFlow.cancel(authStateKeyOf(entry));
   }
@@ -213,7 +225,6 @@ export function useMcpPanel(options: {
     if (key === 'edit') options.onEdit(entry);
     if (key === 'delete') openDelete(entry);
     if (key === 'reset-auth') resetTarget.value = entry;
-    if (key === 'cancel-auth') cancelAuth(entry);
     if (key === 'manage-plugin' && entry.plugin !== undefined) options.onManagePlugin(entry.plugin.id);
   }
 
@@ -228,6 +239,10 @@ export function useMcpPanel(options: {
     authState,
     authVisible,
     isMcpAuthAuthorized,
+    canCancelAuth,
+    waitingAuthorizationUrl,
+    openAuthorizationLink,
+    cancelAuth,
     menuItems,
     hasActions,
     onRowSelect,

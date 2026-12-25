@@ -51,29 +51,34 @@ const titleParts = computed(() => splitHighlightParts(props.title, props.highlig
     ]"
   >
     <div class="ext-item__summary" :class="{ 'ext-row-hover': hoverable }">
-      <component
-        :is="clickable ? 'button' : 'div'"
-        :type="clickable ? 'button' : undefined"
-        class="ext-item__main"
-        :data-plugin-row="rowId"
-        @click="clickable && emit('select')"
-      >
-        <ItemIcon :src="iconUrl" :icon="icon" :size="iconSize" />
-        <span class="ext-item__text">
-          <span class="ext-item__title">
-            <span class="ext-item__name" :class="{ 'ext-item__name--wrap': wrapTitle }">
-              <template v-for="(part, index) in titleParts" :key="index">
-                <span v-if="part.match" class="ext-item__match">{{ part.text }}</span>
-                <template v-else>{{ part.text }}</template>
-              </template>
+      <div class="ext-item__body" :class="{ 'ext-item__body--with-action': $slots['title-action'] }">
+        <component
+          :is="clickable ? 'button' : 'div'"
+          :type="clickable ? 'button' : undefined"
+          class="ext-item__main"
+          :data-plugin-row="rowId"
+          @click="clickable && emit('select')"
+        >
+          <ItemIcon :src="iconUrl" :icon="icon" :size="iconSize" />
+          <span class="ext-item__text">
+            <span class="ext-item__title">
+              <span class="ext-item__name" :class="{ 'ext-item__name--wrap': wrapTitle }">
+                <template v-for="(part, index) in titleParts" :key="index">
+                  <span v-if="part.match" class="ext-item__match">{{ part.text }}</span>
+                  <template v-else>{{ part.text }}</template>
+                </template>
+              </span>
+              <slot name="badge" />
             </span>
-            <slot name="badge" />
+            <slot name="detail">
+              <span v-if="description" class="ext-item__desc">{{ description }}</span>
+            </slot>
           </span>
-          <slot name="detail">
-            <span v-if="description" class="ext-item__desc">{{ description }}</span>
-          </slot>
-        </span>
-      </component>
+        </component>
+        <div v-if="$slots['title-action']" class="ext-item__title-action" @click.stop>
+          <slot name="title-action" />
+        </div>
+      </div>
       <div v-if="$slots.actions" class="ext-item__actions" @click.stop>
         <slot name="actions" />
       </div>
@@ -93,6 +98,27 @@ const titleParts = computed(() => splitHighlightParts(props.title, props.highlig
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.ext-item__body {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+}
+
+.ext-item__body--with-action .ext-item__main {
+  flex: 0 1 auto;
+}
+
+.ext-item__title-action {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 20px;
+  margin-top: 12px;
 }
 
 .ext-item__main {
