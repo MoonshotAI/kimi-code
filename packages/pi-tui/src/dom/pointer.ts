@@ -377,18 +377,19 @@ export class DocumentPointer {
 		if (hit.layer instanceof Dialog && onBackdrop(hit.layer, { x, y })) {
 			return nonAutoCursor(inheritedCursor(hit.layer)) ?? "default";
 		}
-		if (hit.element instanceof TextBlock) {
-			const rect = hit.element.getBoundingClientRect();
-			const textHit = textCursorAt(hit.element, x - rect.x, y - rect.y);
+		const block = hit.element instanceof Span ? blockAround(hit.element) : hit.element;
+		if (block instanceof TextBlock) {
+			const rect = block.getBoundingClientRect();
+			const textHit = textCursorAt(block, x - rect.x, y - rect.y);
 			if (textHit.onText) {
-				const effective = textHit.cursor ?? inheritedCursor(hit.element.parent);
+				const effective = textHit.cursor ?? inheritedCursor(block.parent);
 				const own = nonAutoCursor(effective);
 				if (own !== undefined) return own;
 				if (textHit.hasLink) return "pointer";
 				if (textHit.selectable) return "text";
 				return "default";
 			}
-			return nonAutoCursor(inheritedCursor(hit.element)) ?? "default";
+			return nonAutoCursor(inheritedCursor(block)) ?? "default";
 		}
 		if (hit.element instanceof TextControl) return nonAutoCursor(hit.element[layoutSymbol].style.cursor) ?? "text";
 		if (hit.element instanceof AnsiComponentElement) {
