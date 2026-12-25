@@ -13,6 +13,7 @@ import {
   requestMarketplaceFocus,
   requestPluginDetailsFocus,
   requestPluginsInstalledListFocus,
+  useExtensionsNavigation,
   usePlugins,
   useSkills,
   useMcpAuthorization,
@@ -3668,6 +3669,25 @@ describe('ExtensionsView', () => {
     await settle();
     expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
     expect(fakes.track).toHaveBeenCalledWith('extension_manage_tab_switched', { level: 'primary', target_tab: 'market' });
+  });
+
+  it('lands on the installed tab when opened with a requested tab and keeps the current tab otherwise', async () => {
+    await mountPanel('zh');
+    const selectedTab = () => host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim();
+    expect(selectedTab()).toBe('市场');
+
+    const { openExtensions } = useExtensionsNavigation();
+    openExtensions({ tab: 'installed' });
+    await settle();
+    expect(selectedTab()).toBe('已安装');
+
+    host.querySelector<HTMLButtonElement>('.ext-page-tab')!.click();
+    await settle();
+    expect(selectedTab()).toBe('市场');
+
+    openExtensions();
+    await settle();
+    expect(selectedTab()).toBe('市场');
   });
 
   it('shows needs-auth before needs-config on installed rows and starts OAuth from the row action', async () => {

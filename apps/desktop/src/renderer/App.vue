@@ -1937,7 +1937,7 @@ function openPr(url: string): void {
       @update-config="handleUpdateConfig($event)"
       @open-browser-url="openBrowserUrlFromSettings"
       @create-project="showSettings = false; settingsInitialTab = undefined; requestWorkspaceDialog($event)"
-      @open-extensions="closeSettings(); openExtensions()"
+      @open-extensions="closeSettings(); openExtensions({ tab: 'installed' })"
       @login="() => { showSettings = false; openLogin(); }"
       @logout="confirmLogout"
       @close="closeSettings"

@@ -4,6 +4,7 @@ import type { usePlugins } from './usePlugins';
 import type { useSkills } from '../skills/useSkills';
 import type { useMcpEntries } from '../mcp/useMcpEntries';
 import { isCustomMarketplaceTab, type PluginSourceView } from './usePluginDetails';
+import { useExtensionsNavigation } from './useExtensionsNavigation';
 import { trackExtensionManageScopeFiltered, trackExtensionManageTabSwitched } from './pluginsTelemetry';
 import { showRetryToast, showSuccessToast } from './retryToast';
 
@@ -169,6 +170,17 @@ export function useExtensionsPageData(options: {
     if (installedTab.value === 'mcp') ensureMcpLoaded();
     if (installedTab.value === 'plugins') void refreshAuthorizations();
   });
+
+  const { requestedTab, consumeRequestedTab } = useExtensionsNavigation();
+  watch(
+    requestedTab,
+    (tab) => {
+      if (tab === null) return;
+      consumeRequestedTab();
+      selectTopTab(tab);
+    },
+    { immediate: true },
+  );
 
   watch(skillsProjectId, (projectId, previous) => {
     if (previous === undefined) return;
