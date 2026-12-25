@@ -1163,7 +1163,6 @@ watch([() => numberedDiffs.size, segments], async () => {
   padding: 0;
   border: 0;
 }
-.md.md-sections > :deep(.markdown-renderer) { content-visibility: visible; }
 .md :deep(h1) { font-size: var(--markdown-h1-font-size); line-height: var(--markdown-h1-line-height); }
 .md :deep(h2) { font-size: var(--markdown-h2-font-size); line-height: var(--markdown-h2-line-height); }
 .md :deep(:is(h3, h4, h5, h6)) { font-size: var(--markdown-h3-font-size); line-height: var(--markdown-h3-line-height); }
