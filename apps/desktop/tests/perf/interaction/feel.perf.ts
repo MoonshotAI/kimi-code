@@ -71,6 +71,10 @@ interface Scene {
 
 const sources = (turn: number, word: string) => Array.from({ length: 40 }, (_, i) => `export const setting${turn}_${i} = resolve('${word}', { retries: ${i}, timeout: ${i * 100} });`).join('\n');
 
+function longCode(turn: number) {
+  return `${section(turn)}\n\n${section(turn + 1).replace(code(turn + 1, 8 + ((turn + 1) % 8)), code(turn + 1, 120))}`;
+}
+
 function workingTurn(turn: number) {
   const path = `module-${turn}.ts`;
   return {
@@ -80,7 +84,7 @@ function workingTurn(turn: number) {
       read(path),
       edit({ path, old_string: sources(turn, 'before'), new_string: sources(turn, 'after') }, { text: 'Updating the settings.' }),
       bash({ command: `for i in {1..300}; do echo "check ${turn} case $i passed in 12 ms"; done`, description: 'Run the checks' }, { text: 'Running the checks.' }),
-      say(`${section(turn)}\n\n${section(turn + 1).replace(code(turn + 1, 8 + ((turn + 1) % 8)), code(turn + 1, 120))}`),
+      say(longCode(turn)),
     ],
   };
 }
@@ -95,6 +99,8 @@ const backgroundPrompts = ['Audit the storage layer', 'Audit the network layer',
 const scenes: Record<string, Scene> = {
   base: {},
   tools: { turn: workingTurn },
+  code: { turn: turn => { const past = pastTurn(turn); return { ...past, steps: [...past.steps.slice(0, -1), say(longCode(turn))] }; } },
+  calls: { turn: turn => { const work = workingTurn(turn); return { ...work, steps: [...work.steps.slice(0, -1), say(`${section(turn)}\n\n${section(turn + 1)}`)] }; } },
   images: {
     turn: picturedTurn,
     prepare: async ({ home }) => {

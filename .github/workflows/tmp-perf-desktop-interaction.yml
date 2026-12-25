@@ -76,8 +76,8 @@ jobs:
           cp apps/desktop/desktop-dist/assets/*.map "$PERF_SAMPLES_DIR/maps/"
           if [[ "$COMPARE" == true ]]; then cp -n reference/apps/desktop/desktop-dist/assets/*.map "$PERF_SAMPLES_DIR/maps/" || true; fi
           if [[ "$SCENES" == true ]]; then
-            FEEL_SCENES=base,tools,images,sidebar,parallel,terminal,long FEEL_TURNS=10 FEEL_ROUNDS=3 feel
-            FEEL_LABEL=gesture FEEL_GESTURE=one FEEL_TRACE=1 FEEL_TURNS=10 FEEL_ROUNDS=2 PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/gesture" feel
+            FEEL_SCENES=base,code,calls FEEL_GESTURE=one FEEL_TURNS=10 FEEL_ROUNDS=3 feel
+            FEEL_SCENES=code,calls,long FEEL_GESTURE=one FEEL_CPU=1 FEEL_TRACE=1 FEEL_TURNS=10 FEEL_ROUNDS=1 PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/profile" feel
           elif [[ "$ENVS" == true ]]; then
             FEEL_ENV=compare FEEL_TURNS=10 FEEL_ROUNDS=1 FEEL_CPU=1 FEEL_TRACE=1 feel
           elif [[ "$COMPARE" == true ]]; then
