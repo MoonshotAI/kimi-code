@@ -1712,6 +1712,26 @@ describe('AgentLifecycleService', () => {
     );
   });
 
+  it('getOrRestoreAgent marks the scope it creates as restored for access', async () => {
+    stubPersistedAgents({ 'agent-5': { type: 'sub', parentAgentId: 'main' } });
+    const svc = ix.get(IAgentLifecycleService);
+    const created: Array<{ agentId: string; restoredForAccess: boolean | undefined }> = [];
+    disposables.add(
+      svc.onDidCreateScope(({ context, restoredForAccess }) => {
+        created.push({ agentId: context.agentId, restoredForAccess });
+      }),
+    );
+
+    await svc.create({ agentId: 'main' });
+    await getOrRestoreAgent(sessionHandle(), 'agent-5');
+    await getOrRestoreAgent(sessionHandle(), 'agent-5');
+
+    expect(created).toEqual([
+      { agentId: 'main', restoredForAccess: false },
+      { agentId: 'agent-5', restoredForAccess: true },
+    ]);
+  });
+
   it('getOrRestoreAgent returns one handle when rebuild calls start concurrently', async () => {
     const agents: Record<string, AgentMeta> = {
       'agent-4': { type: 'sub', parentAgentId: 'main', forkedFrom: 'main' },

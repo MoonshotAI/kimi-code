@@ -77,7 +77,7 @@ import { IBlobStore } from '#/persistence/interface/blobStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { IProjectInstanceManager } from '#/project/projectInstance/projectInstanceManager';
 import { IProjectTrust } from '#/project/projectTrust/projectTrust';
-import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { IAgentLifecycleService, type AgentScopeCreatedEvent } from '#/session/agentLifecycle/agentLifecycle';
 import { AgentLifecycleService } from '#/session/agentLifecycle/agentLifecycleService';
 import { createAgentAwaitingClose } from '#/session/agentLifecycle/createAwaitingClose';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
@@ -706,6 +706,33 @@ describe('SessionSubagentScopeCacheService', () => {
     expect(svc.handleOf('agent-1')).toBeDefined();
   });
 
+  it('evicts a scope restored for access like a finished one once the cache overflows', async () => {
+    cacheService('1');
+    const svc = ix.get(IAgentLifecycleService);
+    await svc.create({ agentId: 'main' });
+    await svc.create({ agentId: 'agent-1' });
+    await svc.create({ agentId: 'agent-2' });
+    completed('agent-1');
+    completed('agent-2');
+    await vi.waitFor(() => {
+      expect(svc.handleOf('agent-1')).toBeUndefined();
+    });
+
+    const signal = new AbortController().signal;
+    await createAgentAwaitingClose(svc, { agentId: 'agent-1', restoredForAccess: true }, signal);
+    await vi.waitFor(() => {
+      expect(svc.handleOf('agent-2')).toBeUndefined();
+    });
+    expect(svc.handleOf('agent-1')).toBeDefined();
+
+    await createAgentAwaitingClose(svc, { agentId: 'agent-2', restoredForAccess: true }, signal);
+    await vi.waitFor(() => {
+      expect(svc.handleOf('agent-1')).toBeUndefined();
+    });
+    expect(svc.handleOf('agent-2')).toBeDefined();
+    expect(svc.handleOf('main')).toBeDefined();
+  });
+
   it('rebuild waits out an in-flight eviction remove and recreates the scope', async () => {
     vi.stubEnv(SUBAGENT_SCOPE_EVICT_TIMEOUT_ENV, '50');
     cacheService('1');
@@ -847,6 +874,8 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
   let closingAgents: Set<string>;
   let willClose: Emitter<AgentContext>;
   let didClose: Emitter<AgentContext>;
+  let didCreateScope: Emitter<AgentScopeCreatedEvent>;
+  let residents: AgentContext[];
   let removeAgent: Mock<(context: AgentContext) => Promise<void>>;
   let bus: EventBusService;
   let logs: ReturnType<typeof recordingLog>;
@@ -859,6 +888,8 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
     closingAgents = new Set();
     willClose = disposables.add(new Emitter<AgentContext>());
     didClose = disposables.add(new Emitter<AgentContext>());
+    didCreateScope = disposables.add(new Emitter<AgentScopeCreatedEvent>());
+    residents = [];
     bus = disposables.add(new EventBusService());
     logs = recordingLog();
     removeAgent = vi.fn(async (context: AgentContext) => {
@@ -871,7 +902,7 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
     ix.stub(IAgentLifecycleService, {
       _serviceBrand: undefined,
       onDidCreate: Event.None,
-      onDidCreateScope: Event.None,
+      onDidCreateScope: didCreateScope.event,
       onWillClose: willClose.event,
       onDidClose: didClose.event,
       create: vi.fn(),
@@ -880,7 +911,7 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
         handles.has(agentId) && !closingAgents.has(agentId) ? stubAgentContext(agentId) : undefined,
       handleOf: (agentId: string) =>
         closingAgents.has(agentId) ? undefined : handles.get(agentId),
-      list: () => [],
+      list: () => residents,
       remove: removeAgent,
       adopt: () => stubAgentContext('unused'),
     } as unknown as IAgentLifecycleService);
@@ -890,8 +921,34 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     disposables.dispose();
   });
+
+  function restoreForAccess(agentId: string): void {
+    const handle = idleHandle(agentId);
+    handles.set(agentId, handle);
+    didCreateScope.fire({ context: stubAgentContext(agentId), handle, restoredForAccess: true });
+  }
+
+  function createForRun(agentId: string): void {
+    const handle = idleHandle(agentId);
+    handles.set(agentId, handle);
+    didCreateScope.fire({ context: stubAgentContext(agentId), handle, restoredForAccess: false });
+  }
+
+  function logged(level: RecordedLogEntry['level'], text: string): RecordedLogEntry[] {
+    return logs.entries.filter((entry) => entry.level === level && entry.message.includes(text));
+  }
+
+  const runningSnapshot: LoopSnapshot = {
+    state: 'running',
+    activeTurnId: 1,
+    queue: [],
+    notificationCount: 0,
+    paused: false,
+    hasPendingRequests: true,
+  };
 
   function startCache(env: Record<string, string> = {}): void {
     for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
@@ -1197,5 +1254,178 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
     expect(removeAgent.mock.calls[1]![0]).toMatchObject({ agentId: 'agent-1' });
     expect(flush).toHaveBeenCalledTimes(2);
     expect(handles.has('agent-3')).toBe(true);
+  });
+
+  it('evicts scopes restored for access in the order they were restored', async () => {
+    startCache();
+
+    restoreForAccess('agent-1');
+    restoreForAccess('agent-2');
+    await vi.waitFor(() => {
+      expect(removeAgent).toHaveBeenCalledOnce();
+    });
+    expect(removeAgent.mock.calls[0]![0]).toMatchObject({ agentId: 'agent-1' });
+
+    restoreForAccess('agent-3');
+    await vi.waitFor(() => {
+      expect(removeAgent).toHaveBeenCalledTimes(2);
+    });
+    expect(removeAgent.mock.calls[1]![0]).toMatchObject({ agentId: 'agent-2' });
+    expect(handles.has('agent-3')).toBe(true);
+  });
+
+  it('leaves scopes created for a run and the restored main agent out of the eviction queue', async () => {
+    startCache();
+
+    createForRun('agent-1');
+    createForRun('agent-2');
+    restoreForAccess('main');
+    restoreForAccess('agent-3');
+    restoreForAccess('agent-4');
+    await vi.waitFor(() => {
+      expect(removeAgent).toHaveBeenCalledOnce();
+    });
+
+    expect(removeAgent.mock.calls[0]![0]).toMatchObject({ agentId: 'agent-3' });
+    expect(handles.has('agent-1')).toBe(true);
+    expect(handles.has('agent-2')).toBe(true);
+    expect(handles.has('main')).toBe(true);
+  });
+
+  it('keeps a scope restored for access once a run starts on it', async () => {
+    startCache();
+
+    restoreForAccess('agent-1');
+    bus.publish(new SubagentStarted({ subagentId: 'agent-1' }));
+    restoreForAccess('agent-2');
+    restoreForAccess('agent-3');
+    await vi.waitFor(() => {
+      expect(removeAgent).toHaveBeenCalledOnce();
+    });
+
+    expect(removeAgent.mock.calls[0]![0]).toMatchObject({ agentId: 'agent-2' });
+    expect(handles.has('agent-1')).toBe(true);
+  });
+
+  it('reports every eviction at info level with how many scopes remain', async () => {
+    startCache();
+    residents = [stubAgentContext('main'), stubAgentContext('agent-2')];
+    handles.set('agent-1', idleHandle('agent-1'));
+    handles.set('agent-2', idleHandle('agent-2'));
+
+    bus.publish(new SubagentCompleted({ subagentId: 'agent-1', resultSummary: 'done' }));
+    bus.publish(new SubagentCompleted({ subagentId: 'agent-2', resultSummary: 'done' }));
+    await vi.waitFor(() => {
+      expect(logged('info', 'subagent scope evicted')).toHaveLength(1);
+    });
+
+    expect(logged('info', 'subagent scope evicted')[0]!.payload).toMatchObject({
+      agentId: 'agent-1',
+      finished: 1,
+      resident: 2,
+    });
+    expect(logged('info', 'over capacity')).toHaveLength(0);
+  });
+
+  it('reports a cache left over capacity at info level, at most once every ten minutes', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    startCache();
+    const busyAgents = ['agent-1', 'agent-2', 'agent-3', 'agent-4'];
+    residents = busyAgents.map((agentId) => stubAgentContext(agentId));
+    for (const agentId of busyAgents) {
+      handles.set(agentId, loopHandle(agentId, () => runningSnapshot));
+    }
+    const overCapacity = (): RecordedLogEntry[] => logged('info', 'over capacity');
+    const finish = (agentId: string): void => {
+      bus.publish(new SubagentCompleted({ subagentId: agentId, resultSummary: 'done' }));
+    };
+
+    finish('agent-1');
+    finish('agent-2');
+    await vi.waitFor(() => {
+      expect(overCapacity()).toHaveLength(1);
+    });
+
+    vi.setSystemTime(Date.now() + 9 * 60_000);
+    finish('agent-3');
+    await vi.waitFor(() => {
+      expect(logged('debug', 'deferred')).toHaveLength(7);
+    });
+
+    vi.setSystemTime(Date.now() + 60_000);
+    finish('agent-4');
+    await vi.waitFor(() => {
+      expect(overCapacity()).toHaveLength(2);
+    });
+
+    expect(overCapacity().map((entry) => entry.payload)).toEqual([
+      { capacity: 1, finished: 2, deferred: 2, abandoned: 0, resident: 4 },
+      { capacity: 1, finished: 4, deferred: 4, abandoned: 0, resident: 4 },
+    ]);
+    expect(removeAgent).not.toHaveBeenCalled();
+  });
+
+  it('warns once when a finished subagent has stayed busy for thirty minutes', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    startCache();
+    handles.set('agent-1', loopHandle('agent-1', () => ({ ...runningSnapshot, state: 'idle' })));
+    handles.set('agent-2', loopHandle('agent-2', () => runningSnapshot));
+    const stillInMemory = (): RecordedLogEntry[] => logged('warn', 'still in memory');
+    const finish = async (agentId: string, deferrals: number): Promise<void> => {
+      bus.publish(new SubagentCompleted({ subagentId: agentId, resultSummary: 'done' }));
+      await vi.waitFor(() => {
+        expect(logged('debug', 'deferred')).toHaveLength(deferrals);
+      });
+    };
+
+    bus.publish(new SubagentCompleted({ subagentId: 'agent-1', resultSummary: 'done' }));
+    await finish('agent-2', 4);
+    vi.setSystemTime(Date.now() + 29 * 60_000);
+    await finish('agent-2', 6);
+    expect(stillInMemory()).toHaveLength(0);
+
+    vi.setSystemTime(Date.now() + 60_000);
+    await finish('agent-2', 8);
+    expect(stillInMemory().map((entry) => entry.payload)).toMatchObject([
+      { agentId: 'agent-1', reason: 'requests-pending' },
+      { agentId: 'agent-2', reason: 'turn-running' },
+    ]);
+    for (const entry of stillInMemory()) {
+      expect((entry.payload as { deferredMs: number }).deferredMs).toBeGreaterThanOrEqual(30 * 60_000);
+    }
+
+    vi.setSystemTime(Date.now() + 60 * 60_000);
+    await finish('agent-2', 10);
+    expect(stillInMemory()).toHaveLength(2);
+  });
+
+  it('gives up on a scope whose wire flush never finishes and keeps evicting the others', async () => {
+    startCache({ [SUBAGENT_SCOPE_EVICT_TIMEOUT_ENV]: '25' });
+    const idle: LoopSnapshot = { ...runningSnapshot, state: 'idle', hasPendingRequests: false };
+    handles.set('agent-1', loopHandle('agent-1', () => idle, () => new Promise<void>(() => {})));
+    const skippedFlush = (): RecordedLogEntry[] =>
+      logged('warn', 'wire flush did not finish in time');
+    const finish = async (agentId: string, removals: number): Promise<void> => {
+      handles.set(agentId, idleHandle(agentId));
+      bus.publish(new SubagentCompleted({ subagentId: agentId, resultSummary: 'done' }));
+      await vi.waitFor(() => {
+        expect(removeAgent).toHaveBeenCalledTimes(removals);
+      });
+      expect(removeAgent.mock.calls[removals - 1]![0]).toMatchObject({ agentId });
+    };
+
+    bus.publish(new SubagentCompleted({ subagentId: 'agent-1', resultSummary: 'done' }));
+    await finish('agent-2', 1);
+    expect(skippedFlush()).toHaveLength(1);
+    expect(skippedFlush()[0]!.payload).toEqual({ agentId: 'agent-1', waitedMs: 25 });
+
+    await finish('agent-3', 2);
+    await finish('agent-4', 3);
+    expect(skippedFlush()).toHaveLength(3);
+    expect(logged('warn', 'abandoned')).toHaveLength(1);
+
+    await finish('agent-5', 4);
+    expect(skippedFlush()).toHaveLength(3);
+    expect(handles.has('agent-1')).toBe(true);
   });
 });

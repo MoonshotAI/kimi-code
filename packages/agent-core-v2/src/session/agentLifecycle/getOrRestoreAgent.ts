@@ -16,6 +16,7 @@ export async function getOrRestoreAgent(
     agentId,
     forkedFrom: meta.forkedFrom,
     labels: meta.labels,
+    restoredForAccess: true,
   });
   return lifecycle.handleOf(agentId);
 }
