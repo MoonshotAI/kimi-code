@@ -133,6 +133,7 @@ jobs:
             cd "$RUNNER_TEMP/src-$1"
             pnpm install --frozen-lockfile --prefer-offline
             node scripts/perf-inject-startup-delay.mjs
+            pnpm --filter @moonshot-ai/kimi-code run build
             pnpm --filter @moonshot-ai/kimi-code run build:native:sea
             mkdir -p "$RUNNER_TEMP/$1"
             cp -R apps/kimi-code/dist-native/bin/linux-x64/. "$RUNNER_TEMP/$1/"
