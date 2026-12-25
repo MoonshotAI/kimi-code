@@ -165,6 +165,7 @@ export { default as PluginDeepLinkInstallDialog } from './plugins/PluginDeepLink
 export { default as PluginPermissionDialog } from './plugins/PluginPermissionDialog.vue';
 export { default as PluginQuickActionsMenu } from './plugins/PluginQuickActionsMenu.vue';
 export { default as PluginRuntimePermissionHost } from './plugins/PluginRuntimePermissionHost.vue';
+export { default as PluginSandboxStatusGate } from './plugins/PluginSandboxStatusGate.vue';
 export { default as PluginUiGovernanceSection } from './plugins/PluginUiGovernanceSection.vue';
 export { default as SessionInfoPluginCards } from './plugins/SessionInfoPluginCards.vue';
 export {

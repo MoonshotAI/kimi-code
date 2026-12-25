@@ -106,6 +106,7 @@ export const pluginContributedMarketplaceWireSchema = z.object({
   id: z.string(),
   title: z.string(),
   url: z.string(),
+  page: z.string().optional(),
 });
 
 export const pluginUiManifestWireSchema = z.object({
@@ -593,3 +594,12 @@ export const pluginNetFetchResponseSchema = z.object({
   body_text: z.string(),
 });
 export type PluginNetFetchResponse = z.infer<typeof pluginNetFetchResponseSchema>;
+
+export const pluginPackageExportResponseSchema = z.object({
+  plugin_id: z.string(),
+  version: z.string(),
+  file_name: z.string(),
+  zip_base64: z.string(),
+  size_bytes: z.number().int().nonnegative(),
+});
+export type PluginPackageExportResponseWire = z.infer<typeof pluginPackageExportResponseSchema>;

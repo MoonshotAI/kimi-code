@@ -12,6 +12,7 @@ vi.mock('./lib/markdownWorkers', () => ({ ensureMarkdownWorkers() {} }));
 let app: App;
 let host: HTMLElement;
 beforeEach(() => {
+  CSSStyleSheet.prototype.replaceSync = vi.fn();
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   host = document.createElement('div');
@@ -149,4 +150,60 @@ it.each(['~/shot.png', '~\\shot.png'])('does not offer %s, which is in the home 
   host.querySelector('img')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
   expect(open.mock.calls.map(([payload]) => payload.path)).toEqual([undefined]);
+});
+
+it.each([
+  { place: 'a code block', text: '```html\n<img src="logo.png">\n```', code: '<img src="logo.png">' },
+  { place: 'a diff', text: '```diff\n+![Logo](logo.png)\n```', code: '![Logo](logo.png)' },
+  { place: 'inline code', text: 'Add `<img src="logo.png">` to the page.', code: 'Add <img src="logo.png"> to the page.' },
+])('shows the image address in $place as written', async ({ text, code }) => {
+  const url = 'data:image/png;base64,Zm9v';
+  const resolveImage = vi.fn(async () => url);
+  app = createApp({ render: () => h(Markdown, { text: `${text}\n\n![Shot](shot.png)`, resolveImage }) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.mount(host);
+  await vi.waitFor(() => expect(host.querySelector('img[alt="Shot"]')?.getAttribute('src')).toBe(url));
+
+  expect(host.textContent).toContain(code);
+  expect(resolveImage.mock.calls).toEqual([['shot.png']]);
+});
+
+it('shows local images in the preview of a Markdown code block and keeps its code as written', async () => {
+  const url = 'data:image/png;base64,Zm9v';
+  app = createApp({ render: () => h(Markdown, { text: '```md\n![Demo](demo.png)\n```', resolveImage: async () => url }) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.mount(host);
+  const toggle = await vi.waitFor(() => {
+    const button = [...host.querySelectorAll<HTMLElement>('.markdown-preview-toggle button')].find((item) => item.textContent?.trim() === 'Preview');
+    expect(button).toBeDefined();
+    return button!;
+  });
+  expect(host.textContent).toContain('![Demo](demo.png)');
+
+  toggle.click();
+
+  await vi.waitFor(() => expect(host.querySelector('.markdown-code-preview img')?.getAttribute('src')).toBe(url));
+});
+
+it.each([
+  { result: 'the image', url: 'data:image/png;base64,Zm9v' },
+  { result: 'the original address of a missing file', url: 'demo.png' },
+])('shows $result in a Markdown preview opened before the image was read', async ({ url }) => {
+  const pending = deferred<string>();
+  app = createApp({ render: () => h(Markdown, { text: '```md\n<img src="demo.png" alt="Demo">\n```', resolveImage: () => pending.promise }) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.mount(host);
+  const toggle = await vi.waitFor(() => {
+    const button = [...host.querySelectorAll<HTMLElement>('.markdown-preview-toggle button')].find((item) => item.textContent?.trim() === 'Preview');
+    expect(button).toBeDefined();
+    return button!;
+  });
+  toggle.click();
+  const image = () => host.querySelector('.markdown-code-preview img');
+  await vi.waitFor(() => expect(image()).not.toBeNull());
+  expect(image()?.getAttribute('src')).not.toBe(url);
+
+  pending.resolve(url);
+
+  await vi.waitFor(() => expect(image()?.getAttribute('src')).toBe(url));
 });

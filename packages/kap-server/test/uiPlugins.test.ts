@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import {
+  extractZip,
   IAgentLoopService,
   IExternalHooksRunnerService,
   IPluginRuntimeToolService,
@@ -1156,6 +1157,101 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
     } finally {
       await upstreamFixture.close();
     }
+  });
+
+  it('exports an installed plugin archive via GET /api/v1/plugins/{id}/package while filtering secrets, out-of-root symlinks, and plugin-data', async () => {
+    await setUiPluginsFlag(true);
+    const srcDir = await writePluginFixture(
+      fixturesDir,
+      'exportable-plugin',
+      {
+        id: 'exportable-plugin',
+        name: 'Exportable Plugin',
+        version: '2.1.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        settings: [{ key: 'apiToken', title: 'API Token', type: 'secret' }],
+      },
+      'export async function activate(ctx) { return ctx.pluginId; }\n',
+      {
+        '.env.example': 'PUBLIC_HINT=https://catalog.example.com\n',
+      },
+    );
+
+    const installRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ source: srcDir, overwrite: true, grant_permissions: true }),
+    });
+    expect(installRes.status).toBe(200);
+
+    const infoRes = await fetch(`${baseUrl}/api/v1/plugins/exportable-plugin`, {
+      headers: authHeaders(server),
+    });
+    const infoBody = (await infoRes.json()) as Envelope<{ root: string }>;
+    const installedRoot = infoBody.data.root;
+
+    await mkdir(path.join(installedRoot, '.git'), { recursive: true });
+    await writeFile(path.join(installedRoot, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8');
+    await mkdir(path.join(installedRoot, 'node_modules', 'dep'), { recursive: true });
+    await writeFile(path.join(installedRoot, 'node_modules', 'dep', 'index.js'), '1;\n', 'utf8');
+    await writeFile(path.join(installedRoot, '.env'), 'SECRET_KEY=should-not-export\n', 'utf8');
+    await writeFile(path.join(installedRoot, '.DS_Store'), 'ds', 'utf8');
+
+    const outsideSecret = path.join(fixturesDir, 'outside-private.txt');
+    await writeFile(outsideSecret, 'OUTSIDE_PRIVATE_CONTENT', 'utf8');
+    await symlink(outsideSecret, path.join(installedRoot, 'outside-link.txt'));
+
+    await fetch(`${baseUrl}/api/v1/plugins/exportable-plugin/settings`, {
+      method: 'PUT',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ values: { apiToken: 'super-secret-value' } }),
+    });
+    await fetch(`${baseUrl}/api/v1/plugins/exportable-plugin/fs:write`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ path: 'private-notes.txt', content: 'USER_PLUGIN_DATA_PRIVATE' }),
+    });
+
+    const exportRes = await fetch(`${baseUrl}/api/v1/plugins/exportable-plugin/package`, {
+      headers: authHeaders(server),
+    });
+    expect(exportRes.status).toBe(200);
+    const exportBody = (await exportRes.json()) as Envelope<{
+      plugin_id: string;
+      version: string;
+      file_name: string;
+      zip_base64: string;
+      size_bytes: number;
+    }>;
+    expect(exportBody.code).toBe(0);
+    expect(exportBody.data.plugin_id).toBe('exportable-plugin');
+    expect(exportBody.data.version).toBe('2.1.0');
+    expect(exportBody.data.file_name).toBe('exportable-plugin-2.1.0.zip');
+
+    const unpackDir = path.join(fixturesDir, 'unpacked-export');
+    const zipBytes = Buffer.from(exportBody.data.zip_base64, 'base64');
+    expect(zipBytes.byteLength).toBe(exportBody.data.size_bytes);
+    await extractZip(zipBytes, unpackDir);
+
+    await expect(stat(path.join(unpackDir, 'kimi.plugin.json'))).resolves.toBeDefined();
+    await expect(stat(path.join(unpackDir, 'dist', 'index.js'))).resolves.toBeDefined();
+    await expect(stat(path.join(unpackDir, '.env.example'))).resolves.toBeDefined();
+    await expect(stat(path.join(unpackDir, '.git'))).rejects.toThrow();
+    await expect(stat(path.join(unpackDir, 'node_modules'))).rejects.toThrow();
+    await expect(stat(path.join(unpackDir, '.env'))).rejects.toThrow();
+    await expect(stat(path.join(unpackDir, '.DS_Store'))).rejects.toThrow();
+    await expect(stat(path.join(unpackDir, 'outside-link.txt'))).rejects.toThrow();
+    await expect(stat(path.join(unpackDir, 'private-notes.txt'))).rejects.toThrow();
+    expect(zipBytes.toString('utf8')).not.toContain('super-secret-value');
+    expect(zipBytes.toString('utf8')).not.toContain('USER_PLUGIN_DATA_PRIVATE');
+    expect(zipBytes.toString('utf8')).not.toContain('OUTSIDE_PRIVATE_CONTENT');
+
+    const missingRes = await fetch(`${baseUrl}/api/v1/plugins/non-existent-plugin/package`, {
+      headers: authHeaders(server),
+    });
+    const missingBody = (await missingRes.json()) as Envelope<null>;
+    expect(missingBody.code).not.toBe(0);
   });
 
   it('bootstraps self-contained host.html with inline .kc-* CSS, per-response CSP nonce, and zero subresource requests when Origin: null subrequests return 401', async () => {

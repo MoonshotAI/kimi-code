@@ -107,14 +107,13 @@ export function registerEntryDiffReminder(options: {
     entryDiffFold(options.variant),
     async (state, { signal }) => {
       if (!dirty && state.fullHash !== undefined) return undefined;
+      dirty = false;
       try {
-        const result = await options.compute(state, signal);
-        dirty = false;
-        return result;
+        return await options.compute(state, signal);
       } catch (error) {
+        if (signal?.aborted) dirty = true;
         signal?.throwIfAborted();
         options.log.warn(`${options.label} reminder compute failed`, { error });
-        dirty = false;
         return undefined;
       }
     },

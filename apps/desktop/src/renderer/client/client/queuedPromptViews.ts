@@ -60,7 +60,7 @@ export function queuedPromptViews(
 ): QueuedPromptView[] {
   return [
     ...prompts.held.map((prompt) => heldPromptView(api, prompt)),
-    ...prompts.confirmed.map((input) => inputView(api, sid, input)),
+    ...prompts.confirmed.flatMap((input) => (input.steer === 'checking' ? [] : [inputView(api, sid, input)])),
     ...prompts.sending.map((message) => sendingMessageView(api, sid, message)),
   ];
 }

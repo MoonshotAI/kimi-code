@@ -1065,7 +1065,8 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
       });
       if (login === null) throw new Error(`signIn() ran ${TERMINAL_SIGN_IN}, but it exited before it showed a verification code.\n${terminal.describe()}`);
       if (browser !== undefined) {
-        await this.wait(`${TERMINAL_SIGN_IN} to open ${login.verificationUrl} in the browser`, () => (browser.opened().includes(login.verificationUrl) ? true : undefined));
+        const { problem } = await this.wait(`${TERMINAL_SIGN_IN} to open ${login.verificationUrl} in the browser`, () => browser.outcomeOf(login.verificationUrl));
+        if (problem !== undefined) throw new Error(`signIn() ran ${TERMINAL_SIGN_IN}, but the stand-in browser did not open ${login.verificationUrl}. ${problem}`);
       }
       await loadSignInPage(login.verificationUrl);
       const exit = await this.wait(`${TERMINAL_SIGN_IN} to finish`, () => terminal.exit());

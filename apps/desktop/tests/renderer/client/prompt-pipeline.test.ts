@@ -14,6 +14,8 @@ import { setProductTracker } from '../../../src/renderer/client/contracts';
 import { modelsStore } from '../../../src/renderer/client/stores/models';
 import { modeStore } from '../../../src/renderer/client/stores/mode';
 import { permissionsStore } from '../../../src/renderer/client/stores/permissions';
+import { queuedPromptViews } from '../../../src/renderer/client/client/queuedPromptViews';
+import { useOptimisticPrompts } from '../../../src/renderer/client/composables/useOptimisticPrompts';
 import { promptStore } from '../../../src/renderer/client/stores/prompt';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { warningsStore } from '../../../src/renderer/client/stores/warnings';
@@ -707,6 +709,91 @@ describe('messages kept in this window', () => {
     expect(linedTexts()).toEqual(['c', 'a', 'b']);
     await pipeline.reorderQueue(c!, undefined);
     expect(linedTexts()).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('a message that a prompt script checks before it is steered', () => {
+  const list = (steer?: 'checking' | 'refused', promptId = 'q1') => promptStore().setQueue(SID, [queued(promptId, steer === undefined ? {} : { steer })]);
+  const places = () => {
+    const { pendingTranscriptOptimisticMessages, pendingQueueOptimisticMessages } = useOptimisticPrompts();
+    return {
+      transcript: pendingTranscriptOptimisticMessages(SID).map(({ metadata }) => [metadata?.['kimiWeb.promptId'], metadata?.['kimiWeb.steerPhase']]),
+      queue: queuedPromptViews(createFakeKimiWebApi({}), SID, {
+        held: [],
+        confirmed: promptStore().queueBySession[SID] ?? [],
+        sending: pendingQueueOptimisticMessages(SID),
+      }).map(({ id }) => id),
+    };
+  };
+  const steer = async () => {
+    const answer = Promise.withResolvers<{ promptId: string; userMessageId: string; acceptedAs: 'queue' }>();
+    const { api, pipeline, prompt } = rig({ api: { submitPrompt: vi.fn(() => answer.promise) } });
+    const sending = pipeline.steerPrompt(prompt('hello'));
+    await settle();
+    const id = sent(api)[0]!.promptId!;
+    return { id, accept: async () => { answer.resolve({ promptId: id, userMessageId: id, acceptedAs: 'queue' }); expect(await sending).toBe('queued'); } };
+  };
+  const talk = (id: string) => ({ transcript: [[id, 'accepted']], queue: [] });
+  const wait = (id: string) => ({ transcript: [], queue: [id] });
+
+  it.each(['before', 'after'])('stays in the conversation while the script runs and once it is let in, when the list comes %s the answer', async (order) => {
+    const { id, accept } = await steer();
+    if (order === 'after') await accept();
+    expect(places()).toMatchObject({ transcript: [[id, order === 'after' ? undefined : 'sending']], queue: [] });
+    list('checking', id);
+    expect(places()).toEqual(talk(id));
+    if (order === 'before') await accept();
+    expect(places()).toEqual(talk(id));
+
+    promptStore().setQueue(SID, []);
+    expect(places()).toEqual(talk(id));
+  });
+
+  it('stays in the conversation when the script is done before the answer comes', async () => {
+    const { id, accept } = await steer();
+    list('checking', id);
+    promptStore().setQueue(SID, []);
+    await accept();
+
+    expect(places()).toEqual(talk(id));
+  });
+
+  it.each(['before', 'after'])('moves to the queue when the script refuses it %s the answer', async (order) => {
+    const { id, accept } = await steer();
+    list('checking', id);
+    if (order === 'after') await accept();
+    list('refused', id);
+    if (order === 'before') await accept();
+
+    expect(places()).toEqual(wait(id));
+  });
+
+  it('waits in the queue, as before, when the server does not say that a script runs', async () => {
+    const { id, accept } = await steer();
+    await accept();
+    list(undefined, id);
+
+    expect(places()).toEqual(wait(id));
+  });
+
+  it('is shown in the conversation of a page that did not send it, for as long as the script runs', () => {
+    list('checking');
+    expect(places()).toEqual(talk('q1'));
+    list('refused');
+    expect(places()).toEqual(wait('q1'));
+  });
+
+  it('goes back to the queue when a message steered from there is refused, also for the second time', async () => {
+    const { pipeline } = rig();
+    list();
+    expect(await pipeline.steerQueued('q1')).toBe('ok');
+    list('checking');
+    expect(places()).toEqual(talk('q1'));
+    list('refused');
+    expect(places()).toEqual(wait('q1'));
+
+    expect(await pipeline.steerQueued('q1')).toBe('ok');
+    expect(places()).toEqual(wait('q1'));
   });
 });
 
