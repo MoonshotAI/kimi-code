@@ -81,7 +81,12 @@ import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import { agentStatesStore } from '../stores/agentStates';
 import { approvalsStore } from '../stores/approvals';
 import { configStore } from '../stores/config';
-import { connectionStore, getEventConn } from '../stores/connection';
+import {
+  connectionStore,
+  getEventConn,
+  subscribeConversationShared,
+  unsubscribeConversationShared,
+} from '../stores/connection';
 import { filesStore } from '../stores/files';
 import { goalStore } from '../stores/goal';
 import { modeStore } from '../stores/mode';
@@ -1319,7 +1324,7 @@ function retainWatchedSession(instance: PluginSandboxInstance, sessionId: string
   globalWatchedSessionRefs.set(sessionId, prev + 1);
   globalWatchedSessionVersion.value += 1;
   if (prev === 0) {
-    getEventConn()?.subscribeConversation(sessionId, 'main');
+    subscribeConversationShared(getEventConn(), sessionId, 'main');
   }
 }
 
@@ -1330,10 +1335,7 @@ function releaseWatchedSession(instance: PluginSandboxInstance, sessionId: strin
     globalWatchedSessionRefs.delete(sessionId);
     globalWatchedSessionVersion.value += 1;
     forgetPluginStreamSession(sessionId);
-    const isActiveInApp = sessionsStore().activeSessionId === sessionId;
-    if (!isActiveInApp) {
-      getEventConn()?.unsubscribeConversation(sessionId, ['main']);
-    }
+    unsubscribeConversationShared(getEventConn(), sessionId, 'main');
   } else {
     globalWatchedSessionRefs.set(sessionId, next);
   }

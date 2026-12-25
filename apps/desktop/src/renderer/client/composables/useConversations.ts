@@ -15,6 +15,7 @@ import {
 } from '../../core/conversation';
 import { getClientApi } from '../client/api';
 import { agentStatesStore } from '../stores/agentStates';
+import { subscribeConversationShared, unsubscribeConversationShared } from '../stores/connection';
 import { promptStore } from '../stores/prompt';
 import { sessionListStore } from '../stores/sessionList';
 import { useDebugContextOverlay } from './useDebugContextOverlay';
@@ -131,7 +132,7 @@ export function createConversationPool(deps: {
         lastTouched: 0,
       };
       entries.set(key, entry);
-      deps.connection()?.subscribeConversation(sessionId, agentId);
+      subscribeConversationShared(deps.connection(), sessionId, agentId);
     }
     touchSeq += 1;
     entry.lastTouched = touchSeq;
@@ -143,7 +144,7 @@ export function createConversationPool(deps: {
     dirty.delete(entry);
     for (const resolve of loadWaiters.get(entry) ?? []) resolve();
     loadWaiters.delete(entry);
-    deps.connection()?.unsubscribeConversation(entry.sessionId, [entry.agentId]);
+    unsubscribeConversationShared(deps.connection(), entry.sessionId, entry.agentId);
   }
 
   function trim(): void {

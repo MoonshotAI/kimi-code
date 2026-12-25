@@ -708,6 +708,69 @@ it('shows a compacting session as busy in both sidebar layouts until compaction 
   expect(flatRow()).toMatchObject({ busy: false });
 });
 
+it('clears the sidebar loading of a background session when compaction ends after a plugin stops watching it', async () => {
+  const h = await setup();
+  const { attachUiPluginPort, teardownUiPlugin } = await import('../../../src/renderer/client/plugins/uiPluginHost');
+  const { getEventConn } = await import('../../../src/renderer/client/stores/connection');
+
+  await h.hooks.useSessionSelection().selectSession('a');
+  await vi.waitFor(() => expect(h.stores.sessionShellStore().sessionLoading).toBe(false));
+
+  const conn = getEventConn()!;
+  const subscribed = new Set<string>(['a\0main']);
+  const rawSubscribe = conn.subscribeConversation.bind(conn);
+  const rawUnsubscribe = conn.unsubscribeConversation.bind(conn);
+  conn.subscribeConversation = (sid, aid) => {
+    subscribed.add(`${sid}\0${aid}`);
+    rawSubscribe(sid, aid);
+  };
+  conn.unsubscribeConversation = (sid, agentIds) => {
+    for (const aid of agentIds ?? ['main']) subscribed.delete(`${sid}\0${aid}`);
+    rawUnsubscribe(sid, agentIds);
+  };
+  const pushAgentState = (sid: string, state: AppAgentState) => {
+    if (subscribed.has(`${sid}\0main`)) h.agent(sid, state);
+  };
+
+  const channel = new MessageChannel();
+  cleanups.push(() => {
+    teardownUiPlugin('watcher-ext');
+    channel.port1.close();
+    channel.port2.close();
+  });
+  attachUiPluginPort(
+    {
+      pluginId: 'watcher-ext',
+      declaredPermissions: { scopes: ['session:read'] },
+      effectivePermissions: { scopes: ['session:read'] },
+    },
+    channel.port1 as never,
+  );
+  const rpc = (id: string, method: string, params: Record<string, unknown>) => {
+    channel.port2.postMessage({ type: 'rpc.request', id, method, params });
+  };
+
+  rpc('1', 'session.subscribeEvents', { sessionId: 'a' });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const groupedRow = () => h.workspaceGroups.value[0]?.sessions.find((s) => s.id === 'a');
+  const flatRow = () => h.hooks.useSidebarSessionLists().sidebarFlatSessions.value.find((s) => s.id === 'a');
+
+  pushAgentState('a', agentState('idle', { compacting: true, compactingStartedAt: Date.now() }));
+  expect(groupedRow()).toMatchObject({ busy: true });
+  expect(flatRow()).toMatchObject({ busy: true });
+
+  await h.hooks.useSessionSelection().selectSession('b');
+  rpc('2', 'session.unsubscribeEvents', { sessionId: 'a' });
+  await vi.waitFor(() => expect(h.stores.sessionsStore().activeSessionId).toBe('b'));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(groupedRow()).toMatchObject({ busy: true });
+
+  pushAgentState('a', agentState('idle'));
+  expect(groupedRow()).toMatchObject({ busy: false });
+  expect(flatRow()).toMatchObject({ busy: false });
+});
+
 it('reports compaction as running immediately while compactSession is in flight, then clears and reports a failure', async () => {
   const h = await setup();
   let rejectCompact!: (error: Error) => void;
