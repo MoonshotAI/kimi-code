@@ -325,7 +325,8 @@ async function startAgentTurn({ openEditor, model, testHome }: HomeFixtures & Mo
   await writeFile(prepared, '');
   const reopen = (method: 'session/resume' | 'session/load') => client.send(method, { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
   const finished = () => vi.waitFor(() => { expect(session.shownTexts().at(-1)).toBe('All done.'); }, T);
-  return { session, reopen, finished };
+  const cancel = () => client.notify('session/cancel', { sessionId: session.id });
+  return { session, reopen, finished, cancel };
 }
 
 test('ends the card of a dropped call the model does not repeat after the editor resumed the session', T, async ({ openEditor, model, testHome }) => {
@@ -342,18 +343,64 @@ test('ends the card of a dropped call the model does not repeat after the editor
   expect([...lastStatuses(session.updates())]).toEqual([['0:prepare', 'completed'], ['1:dropped', 'failed'], ['1:retried', 'completed']]);
 });
 
-test('ends the card of a call that is cut off after the editor resumed the session', T, async ({ openEditor, model, testHome }) => {
+test.for([['once', 1], ['twice', 2]] as const)('ends the card of a call that is cut off after the editor resumed the session %s', T, async ([, times], { openEditor, model, testHome }) => {
   const { session, reopen, finished } = await startAgentTurn({ openEditor, model, testHome }, YOLO,
     held('writing', disconnect(paced(5, bash('echo first attempt', { id: 'dropped' }))), 2),
     bash('echo second attempt', { id: 'retried' }),
     say('All done.'));
   await vi.waitFor(() => { expect(lastStatuses(session.updates()).has('1:dropped')).toBe(true); }, T);
 
-  await reopen('session/resume');
+  for (let time = 0; time < times; time += 1) await reopen('session/resume');
   model.hold('writing').release();
   await finished();
 
   expect([...lastStatuses(session.updates())]).toEqual([['0:prepare', 'completed'], ['1:dropped', 'failed'], ['1:retried', 'completed']]);
+});
+
+test.for([
+  ['is still being written', (step: ReplyStep) => [held('open', paced(5, step), 2)]],
+  ['is written again after a dropped connection', (step: ReplyStep) => [disconnect(paced(5, step)), held('open', step)]],
+] as const)('creates the card again when the editor resumes the session while the call %s', T, async ([, steps], { openEditor, model, testHome }) => {
+  const { session, reopen, finished } = await startAgentTurn({ openEditor, model, testHome }, YOLO,
+    ...steps(bash('echo a command that arrives in several pieces', { id: 'written' })),
+    say('All done.'));
+  await model.hold('open').reached();
+  await vi.waitFor(() => { expect(lastStatuses(session.updates()).has('1:written')).toBe(true); }, T);
+
+  await reopen('session/resume');
+  const before = session.updates().length;
+  model.hold('open').release();
+  await finished();
+
+  const cards = session.updates().slice(before).filter((update) => 'toolCallId' in update && update.toolCallId === '1:written');
+  expect(cards[0]).toMatchObject({ sessionUpdate: 'tool_call' });
+  expect([...lastStatuses(session.updates())]).toEqual([['0:prepare', 'completed'], ['1:written', 'completed']]);
+});
+
+test('leaves the card of a finished command alone when a later request is cut off after the editor resumed the session', T, async ({ openEditor, model, testHome }) => {
+  const release = join(testHome.workspace, 'release');
+  const { session, reopen, finished } = await startAgentTurn({ openEditor, model, testHome }, YOLO,
+    bash(`until [ -e '${release}' ]; do sleep 0.05; done`, { id: 'running' }),
+    disconnect(paced(5, bash('echo first attempt', { id: 'dropped' }))),
+    say('All done.'));
+  await vi.waitFor(() => { expect(session.updates()).toContainEqual(expect.objectContaining({ toolCallId: '1:running', title: expect.stringContaining('Running') as string })); }, T);
+
+  await reopen('session/resume');
+  await writeFile(release, '');
+  await finished();
+
+  expect([...lastStatuses(session.updates())]).toEqual([['0:prepare', 'completed'], ['1:running', 'completed'], ['1:dropped', 'failed']]);
+});
+
+test('ends the card of a running command when the user stops it after the editor resumed the session', T, async ({ openEditor, model, testHome }) => {
+  const { session, reopen, cancel } = await startAgentTurn({ openEditor, model, testHome }, YOLO,
+    bash('until false; do sleep 0.05; done', { id: 'endless' }));
+  await vi.waitFor(() => { expect(session.updates()).toContainEqual(expect.objectContaining({ toolCallId: '1:endless', title: expect.stringContaining('Running') as string })); }, T);
+
+  await reopen('session/resume');
+  cancel();
+
+  await vi.waitFor(() => { expect(lastStatuses(session.updates()).get('1:endless')).toBe('failed'); }, T);
 });
 
 test('gives a later call its own card when it reuses the id of a repeated call', T, async ({ openEditor, model, testHome }) => {

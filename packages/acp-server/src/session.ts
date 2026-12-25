@@ -242,6 +242,7 @@ export class AcpSession {
   private readonly toolCallStreamArgs = new Map<string, { args: string }>();
   private readonly announcedCalls = new Map<string, number>();
   private readonly droppedCalls = new Set<string>();
+  private readonly inheritedCalls = new Set<string>();
   private readonly toolStatuses = new Map<string, string>();
   private readonly toolLocations = new Map<string, ToolCallLocation[]>();
   private readonly toolDiffs = new Map<string, ToolCallContent>();
@@ -501,10 +502,9 @@ export class AcpSession {
   }
 
   adoptCards(previous: AcpSession): void {
-    for (const [key, args] of previous.toolCallStreamArgs) this.toolCallStreamArgs.set(key, args);
+    for (const key of [...previous.toolCallStreamArgs.keys(), ...previous.inheritedCalls]) this.inheritedCalls.add(key);
     for (const [key, count] of previous.announcedCalls) this.announcedCalls.set(key, count);
     for (const key of previous.droppedCalls) this.droppedCalls.add(key);
-    for (const [key, terminalId] of previous.terminalBackedCalls) this.terminalBackedCalls.set(key, terminalId);
   }
 
   dispose(): void {
@@ -1203,7 +1203,9 @@ export class AcpSession {
 
   private announceCall(turnId: number, toolCallId: string): string {
     const card = acpToolCallId(turnId, this.cardCallId(turnId, toolCallId));
-    if (this.droppedCalls.delete(card)) {
+    const dropped = this.droppedCalls.delete(card);
+    if (this.inheritedCalls.delete(card)) return this.cardCallId(turnId, toolCallId);
+    if (dropped) {
       this.toolCallStreamArgs.set(card, { args: '' });
     } else if (!this.toolCallStreamArgs.has(card)) {
       const key = acpToolCallId(turnId, toolCallId);
@@ -1262,7 +1264,7 @@ export class AcpSession {
   private onToolUpdated(event: AgentEventPayloads['tool.updated']): void {
     const toolCallId = this.cardCallId(event.turnId, event.toolCallId);
     const key = acpToolCallId(event.turnId, toolCallId);
-    if (event.detached && this.toolCallStreamArgs.has(key)) this.detachedCalls.add(key);
+    if (event.detached && (this.toolCallStreamArgs.has(key) || this.inheritedCalls.has(key))) this.detachedCalls.add(key);
     if (event.output !== undefined && this.toolCallStreamArgs.has(key) && !this.terminalBackedCalls.has(key)) {
       this.liveOutput.append(key, event.output.offset, event.output.text);
     }
@@ -1315,6 +1317,7 @@ export class AcpSession {
     this.toolDiffs.delete(key);
     this.detachedCalls.delete(key);
     this.droppedCalls.delete(key);
+    this.inheritedCalls.delete(key);
     this.bashCallsAwaitingTerminal.delete(key);
     this.toolCallStreamArgs.delete(key);
   }
@@ -1354,7 +1357,7 @@ export class AcpSession {
   }
 
   private unfinishedCalls(turnId: number): string[] {
-    return [...this.toolCallStreamArgs.keys()].filter((key) => key.startsWith(`${turnId}:`) && !this.detachedCalls.has(key));
+    return [...this.toolCallStreamArgs.keys(), ...this.inheritedCalls].filter((key) => key.startsWith(`${turnId}:`) && !this.detachedCalls.has(key));
   }
 
   private closeCalls(keys: readonly string[]): void {

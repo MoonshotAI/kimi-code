@@ -367,7 +367,7 @@ test('releases the terminal of a command the user cancels', { timeout: 30_000 },
   await vi.waitFor(() => { expect(terminalMessages(editor).at(-1)).toBe('release terminal-1'); });
 });
 
-test('keeps the terminal in the card of a running command when the editor resumes the session', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
+test('keeps the terminal in the card of a running command until it ends when the editor resumes the session', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
   const editor = await openEditor(TERMINALS);
   const exits = new Map<string, () => void>();
   const exited = new Map(['terminal-1', 'terminal-2'].map((id) => [id, new Promise<void>((resolve) => { exits.set(id, resolve); })]));
@@ -396,12 +396,13 @@ test('keeps the terminal in the card of a running command when the editor resume
   const polls = polled();
   printed = 'running\n';
   await vi.waitFor(() => { expect(polled()).toBeGreaterThan(polls + 1); });
+  const shown = () => session.updates().slice(before).flatMap((update) => update.sessionUpdate === 'tool_call_update' ? [[update.status, update.content?.map((part) => part.type)]] : []);
+  expect(shown()).toEqual([]);
   exits.get('terminal-2')?.();
   await vi.waitFor(() => { expect(session.shownTexts().at(-1)).toBe('All done.'); });
 
-  const shown = session.updates().slice(before).flatMap((update) => update.sessionUpdate === 'tool_call_update' ? (update.content ?? []).map((part) => part.type) : []);
-  expect(shown).toEqual(['terminal']);
-  await vi.waitFor(() => { expect(terminalMessages(editor).slice(-2)).toEqual(['show terminal-2 completed', 'release terminal-2']); });
+  expect(shown()).toEqual([['completed', ['content']]]);
+  await vi.waitFor(() => { expect(terminalMessages(editor)).toContain('release terminal-2'); });
 });
 
 function terminalMessages(editor: Editor): string[] {
