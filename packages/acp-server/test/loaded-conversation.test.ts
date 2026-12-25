@@ -2,9 +2,10 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { SessionNotification } from '@agentclientprotocol/sdk';
+import { getLiveSessionById, IAgentLifecycleService, IAgentLoopService } from '@moonshot-ai/agent-core-v2';
 import { bash, httpError, read, say } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, useNetworkGuard, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
-import { expect, onTestFinished, test as base } from 'vitest';
+import { expect, onTestFinished, test as base, vi } from 'vitest';
 
 import { createTestClient } from './_helpers/acpClient';
 import { editorFixtures, type EditorFixtures, type SessionUpdate } from './_helpers/editor';
@@ -22,8 +23,11 @@ async function shownAfterReopening(homeDir: string, workspace: string, sessionId
   onTestFinished(() => client.close());
   await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
   await client.send('session/load', { sessionId, cwd: workspace, mcpServers: [] });
-  return client.sessionUpdates().flatMap((message) => {
-    const { update } = message.params as SessionNotification;
+  return shown(client.sessionUpdates().map((message) => (message.params as SessionNotification).update));
+}
+
+function shown(updates: readonly SessionUpdate[]): string[] {
+  return updates.flatMap((update) => {
     if (update.sessionUpdate === 'tool_call_update') return [`tool: ${update.status}`];
     if (update.sessionUpdate !== 'user_message_chunk' && update.sessionUpdate !== 'agent_message_chunk') return [];
     return update.content.type === 'text' ? [`${update.sessionUpdate === 'user_message_chunk' ? 'user' : 'agent'}: ${update.content.text}`] : [];
@@ -89,6 +93,36 @@ test('replays the conversation once after a compaction that failed', { timeout: 
   await client.close();
 
   expect(await shownAfterReopening(testHome.dataDir, testHome.workspace, session.id)).toEqual(['user: What does it do?', 'agent: It parses.']);
+});
+
+test('says that the earlier messages cannot be shown when they cannot be read, and lets the conversation go on', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor();
+  const session = await openSession();
+  model.script(say('Blue it is.'));
+  await session.prompt('My colour is blue.');
+  const loop = getLiveSessionById(client.server.core.accessor, session.id)!.accessor
+    .get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
+  const load = async (): Promise<string[]> => {
+    const seen = session.updates().length;
+    await client.send('session/load', { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
+    return shown(session.updates().slice(seen));
+  };
+  const broken = vi.spyOn(loop, 'history').mockImplementation(() => { throw new RangeError('Invalid string length'); });
+
+  const notice = await load();
+  broken.mockRestore();
+
+  expect(notice).toEqual([expect.stringMatching(/^agent: .*earlier messages.*could not be shown.*continue/)]);
+  model.script(say('Still blue.'));
+  await session.prompt('Which colour?');
+  const sent = JSON.stringify(model.requests('main').at(-1)!.body);
+  expect(sent).toContain('My colour is blue.');
+  expect(sent).toContain('Blue it is.');
+  expect(sent).not.toContain('could not be shown');
+  const conversation = ['user: My colour is blue.', 'agent: Blue it is.', 'user: Which colour?', 'agent: Still blue.'];
+  expect(await load()).toEqual(conversation);
+  await client.close();
+  expect(await shownAfterReopening(testHome.dataDir, testHome.workspace, session.id)).toEqual(conversation);
 });
 
 test('lists the sessions of a folder under each path that leads to it', { timeout: 30_000 }, async ({ openEditor, testHome }) => {

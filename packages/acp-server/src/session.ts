@@ -92,6 +92,8 @@ function isBlankText(block: ContentBlock): boolean {
   return block.type === 'text' && block.text.trim().length === 0;
 }
 
+const HISTORY_UNAVAILABLE = 'The earlier messages of this session could not be shown here. You can still continue the session.';
+
 const MISSING_MODEL_FAILURE = /Model (not set|".*" is not configured)/;
 const TURN_AGENT_BUSY_CODE = 'turn.agent_busy';
 const SESSION_OCCUPIED_CODE = 'session.occupied';
@@ -521,6 +523,7 @@ export class AcpSession {
         sessionId: this.sessionId,
         error: error instanceof Error ? error.message : String(error),
       });
+      await this.showHistoryUnavailable();
       return;
     }
     const updates = projectHistoryToSessionUpdates(this.sessionId, messages, {
@@ -540,6 +543,15 @@ export class AcpSession {
         });
       }
     }
+  }
+
+  private async showHistoryUnavailable(): Promise<void> {
+    await this.conn.sessionUpdate(this.localMessage(HISTORY_UNAVAILABLE)).catch((error: unknown) => {
+      log.warn('acp: failed to say that the history could not be shown', {
+        sessionId: this.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
   }
 
   private async withCompactedMessages(history: readonly ContextMessage[]): Promise<readonly ContextMessage[]> {
