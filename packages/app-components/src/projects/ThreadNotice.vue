@@ -1,19 +1,20 @@
 <script setup lang="ts">
-import { Button } from '@moonshot-ai/app-ui';
+import { Button, Icon } from '@moonshot-ai/app-ui';
 import ThreadMark from './ThreadMark.vue';
 
-defineProps<{ title: string; text?: string; action?: string; busy?: boolean; quiet?: boolean }>();
+defineProps<{ title: string; text?: string; action?: string; busy?: boolean; quiet?: boolean; icon?: string; actionIcon?: string }>();
 const emit = defineEmits<{ act: [] }>();
 </script>
 
 <template>
   <div class="thread-notice" role="status">
     <ThreadMark v-if="!quiet" status="waiting_on_you" class="thread-notice-mark" />
+    <Icon v-else-if="icon" :name="icon" size="md" class="thread-notice-icon" />
     <div class="thread-notice-text">
       <b>{{ title }}</b>
       <p v-if="text || $slots.default"><slot>{{ text }}</slot></p>
     </div>
-    <Button v-if="action" class="thread-notice-action" size="xs" variant="primary" :loading="busy" @click="emit('act')">{{ action }}</Button>
+    <Button v-if="action" class="thread-notice-action" size="xs" variant="primary" :icon="actionIcon" :loading="busy" @click="emit('act')">{{ action }}</Button>
   </div>
 </template>
 
@@ -33,6 +34,7 @@ const emit = defineEmits<{ act: [] }>();
   line-height: 21px;
 }
 .thread-notice-mark { margin-top: 3.5px; }
+.thread-notice-icon { flex: none; margin-top: 2.5px; color: var(--color-text-muted); }
 .thread-notice-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .thread-notice b { font-weight: var(--weight-medium); }
 .thread-notice p { margin: 0; color: var(--color-text-muted); font-size: var(--text-sm); line-height: 20px; }

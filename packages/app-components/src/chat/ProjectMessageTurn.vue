@@ -117,6 +117,7 @@ function openPeer(threadId: string, id?: string): void {
     <ActivityLine
       v-if="isActivity && !isGroup"
       :kind="stopped ? 'stopped' : outcome?.outcome === 'failed' ? 'failed' : 'interrupted'"
+      :icon="stopped ? 'tower-stop-thread' : outcome?.outcome === 'failed' ? undefined : 'tower-interrupted'"
       :title="activityTitle"
       :name="titleFrom(turn)"
       :target="context.linked.value ? fromAgentId : undefined"

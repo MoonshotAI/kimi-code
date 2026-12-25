@@ -1,6 +1,6 @@
 export default {
   loadFailed: 'Couldn’t load this project.',
-  retry: 'Try again',
+  retry: 'Retry now',
   actionFailed: 'That didn’t work. {reason}',
   more: 'More',
   instructions: {

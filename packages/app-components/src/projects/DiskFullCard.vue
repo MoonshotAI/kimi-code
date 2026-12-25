@@ -27,7 +27,7 @@ function close(): void {
   <NoticeCard v-if="waiting > 0" :title="t('projectWorktrees.diskFull.title')">
     {{ t('projectWorktrees.diskFull.text', { n: waiting }, waiting) }}
     <template #action>
-      <Button class="ps-small-button" :disabled="!inventory?.capabilities.includes('space')" @click="open = true">
+      <Button class="ps-small-button" icon="tower-free-up-space" :disabled="!inventory?.capabilities.includes('space')" @click="open = true">
         {{ t('projectWorktrees.freeSpace.title') }}
       </Button>
     </template>

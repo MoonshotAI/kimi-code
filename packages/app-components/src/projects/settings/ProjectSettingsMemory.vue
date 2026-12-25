@@ -363,7 +363,7 @@ defineExpose({
           :disabled="ask.trim() === '' || asking || coordinator === undefined"
           @click="send"
         >
-          <Icon name="send" size="lg" />
+          <Icon name="tower-ask-coordinator" size="lg" />
         </button>
       </div>
     </div>

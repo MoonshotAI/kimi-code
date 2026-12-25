@@ -1,7 +1,7 @@
 export default {
   loading: 'Looking at the worktrees',
   loadFailed: 'The worktrees couldn’t be loaded.',
-  retry: 'Try again',
+  retry: 'Retry now',
   close: 'Close',
   cancel: 'Cancel',
   save: 'Save',
