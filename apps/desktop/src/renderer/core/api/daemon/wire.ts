@@ -519,6 +519,12 @@ export interface WireMcpParseResult {
   }[];
 }
 
+export interface WireMcpTestResult {
+  status: 'connected' | 'needs-auth' | 'failed';
+  message: string;
+  tool_count?: number;
+}
+
 export type WireSessionCancelResult = z.infer<typeof sessionCancelResponseSchema>;
 
 export type WireArchiveResult = z.infer<typeof archiveSessionResponseSchema>;

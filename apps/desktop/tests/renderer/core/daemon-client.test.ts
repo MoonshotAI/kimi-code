@@ -968,6 +968,7 @@ describe('DaemonKimiWebApi MCP entries', () => {
     const request = vi.fn()
       .mockResolvedValueOnce(envelope({ name: 'pg', scope: 'project', config_path: '/repo/.mcp.json', entry: config }))
       .mockResolvedValueOnce(envelope({ servers: [{ name: 'pg', transport: 'stdio', entry: config }], errors: [{ server: 'pg', code: 'unsupported-type', field: 'type', message: 'no sse' }] }))
+      .mockResolvedValueOnce(envelope({ status: 'connected', message: 'Connected to MCP server "pg" with 3 tools', tool_count: 3 }))
       .mockResolvedValueOnce(envelope({ servers: [wireEntry] }))
       .mockResolvedValueOnce(envelope({ ...wireEntry, enabled: false }))
       .mockResolvedValueOnce(envelope({ servers: [wireEntry] }));
@@ -978,6 +979,7 @@ describe('DaemonKimiWebApi MCP entries', () => {
 
     const content = await api.readMcpEntry(target, 'pg');
     const parsed = await api.parseMcpEntries('{"mcpServers":{}}');
+    const tested = await api.testMcpEntry('pg', config, target);
     const saved = await api.saveMcpEntries(target, 'update', [{ name: 'pg', entry: config }]);
     const toggled = await api.setMcpEntryEnabled(target, 'pg', false);
     await api.saveMcpEntries({ scope: 'global' }, 'create', [{ name: 'pg', entry: config }], { overwrite: true });
@@ -986,15 +988,17 @@ describe('DaemonKimiWebApi MCP entries', () => {
     expect(calls).toEqual([
       { url: 'http://daemon.test/api/v1/mcp/entries:read', body: { target: { scope: 'project', project_id: 'p-1' }, name: 'pg' } },
       { url: 'http://daemon.test/api/v1/mcp/entries:parse', body: { text: '{"mcpServers":{}}' } },
+      { url: 'http://daemon.test/api/v1/mcp/entries:test', body: { name: 'pg', entry: config, project_id: 'p-1' } },
       { url: 'http://daemon.test/api/v1/mcp/entries:save', body: { target: { scope: 'project', project_id: 'p-1' }, mode: 'update', servers: [{ name: 'pg', entry: config }] } },
       { url: 'http://daemon.test/api/v1/mcp/entries:set-enabled', body: { target: { scope: 'project', project_id: 'p-1' }, name: 'pg', enabled: false } },
       { url: 'http://daemon.test/api/v1/mcp/entries:save', body: { target: { scope: 'global' }, mode: 'create', servers: [{ name: 'pg', entry: config }], overwrite: true } },
     ]);
     expect(content).toEqual({ name: 'pg', scope: 'project', configPath: '/repo/.mcp.json', entry: config });
     expect(parsed.errors[0]?.code).toBe('unsupported-type');
+    expect(tested).toEqual({ status: 'connected', message: 'Connected to MCP server "pg" with 3 tools', toolCount: 3 });
     expect(saved[0]?.configPath).toBe('/repo/.mcp.json');
     expect(toggled.enabled).toBe(false);
-    expect(tracedRequests.slice(firstTrace, firstTrace + 3).map((item) => item.body)).toEqual([undefined, undefined, undefined]);
+    expect(tracedRequests.slice(firstTrace, firstTrace + 4).map((item) => item.body)).toEqual([undefined, undefined, undefined, undefined]);
   });
 });
 

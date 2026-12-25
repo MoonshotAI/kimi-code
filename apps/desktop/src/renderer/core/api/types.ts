@@ -1971,6 +1971,12 @@ export interface AppMcpParseResult {
   errors: AppMcpParseError[];
 }
 
+export interface AppMcpTestResult {
+  status: 'connected' | 'needs-auth' | 'failed';
+  message: string;
+  toolCount?: number;
+}
+
 export interface AppMcpServerConflict {
   name: string;
   source: AppMcpEntrySource;
@@ -2298,6 +2304,12 @@ export interface KimiWebApi {
   listMcpEntries(query?: AppMcpEntriesQuery, options?: ReadRequestOptions): Promise<AppMcpEntry[]>;
   readMcpEntry(target: AppMcpEditTarget, name: string): Promise<AppMcpEntryContent>;
   parseMcpEntries(text: string, options?: ReadRequestOptions): Promise<AppMcpParseResult>;
+  testMcpEntry(
+    name: string,
+    entry: AppMcpEntryConfig,
+    target?: AppMcpEditTarget,
+    options?: ReadRequestOptions,
+  ): Promise<AppMcpTestResult>;
   saveMcpEntries(
     target: AppMcpEditTarget,
     mode: 'create' | 'update',
