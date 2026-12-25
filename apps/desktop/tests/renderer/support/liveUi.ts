@@ -37,6 +37,7 @@ export interface LiveUi {
   addProject(workspace: AppWorkspace): Promise<void>;
   removeProject(workspaceId: string): Promise<void>;
   changeSession(sessionId: string, change: Partial<AppSession>): Promise<void>;
+  useLocale(locale: 'en' | 'zh'): void;
   mount(root: Component | (() => unknown), props?: Record<string, unknown>): Promise<MountedUi>;
 }
 
@@ -167,6 +168,7 @@ export function useLiveUi(options: LiveUiOptions = {}): LiveUi {
   afterEach(() => {
     for (const app of mounted.splice(0)) app.unmount();
     document.body.replaceChildren();
+    i18n.global.locale.value = options.locale ?? 'en';
   });
 
   afterAll(() => {
@@ -214,6 +216,9 @@ export function useLiveUi(options: LiveUiOptions = {}): LiveUi {
       rows[index] = { ...rows[index]!, ...change };
       live().onEvent({ type: 'sessionWorkChanged', sessionId, busy: false, session: rows[index] }, { sessionId });
       await settle();
+    },
+    useLocale: (locale) => {
+      i18n.global.locale.value = locale;
     },
     mount: async (root, props = {}) => {
       const host = document.createElement('div');

@@ -1,93 +1,20 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { computed, createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
-import { createKimiI18n } from '../../src/renderer/i18n';
-import { IconResolverKey } from '../../src/renderer/ui';
-import type { SwitchManagedWorkspaceOutcome } from '../../src/renderer/client/stores';
+
+import { onToast } from '../../src/renderer/client/client';
+import { authStore } from '../../src/renderer/client/stores';
 import { BUSINESS_WORKSPACE_DISABLED_ERROR_CODE } from '../../src/renderer/core/api';
-import type { ManagedUserInfo, ManagedWorkspace, ManagedWorkspaceTarget } from '../../src/renderer/api/types';
-
-const mockManagedProviderStatus = ref<string | null>('authenticated');
-const mockManagedUserInfo = ref<ManagedUserInfo | null>(null);
-const mockManagedMembership = ref<'free' | 'member' | null>('member');
-const mockManagedWorkspaces = ref<readonly ManagedWorkspace[]>([]);
-const mockManagedWorkspacesLoading = ref(false);
-const mockManagedWorkspacesError = ref<string | null>(null);
-const mockRecentWorkspaceKeys = ref<readonly string[]>([]);
-const mockSwitchingWorkspaceKey = ref<string | null>(null);
-const mockBusinessMembershipRevokedOpen = ref(false);
-const mockColorScheme = ref<'light' | 'dark' | 'system'>('system');
-const mockHasBusinessWorkspace = computed(
-  () =>
-    mockManagedWorkspaces.value.some((entry) => entry.kind === 'business') ||
-    Boolean(mockManagedUserInfo.value?.workspaceName),
-);
-
-const mockToast = vi.fn();
-const mockProbeManagedMembership = vi.fn().mockResolvedValue(undefined);
-const mockReloadManagedWorkspaces = vi.fn().mockResolvedValue(undefined);
-const mockSwitchManagedWorkspace = vi.fn<
-  (target: ManagedWorkspaceTarget, displayName?: string) => Promise<SwitchManagedWorkspaceOutcome>
->();
-const mockGetUsage = vi.fn().mockResolvedValue({ kind: 'ok', quota: [] });
-const mockSetColorScheme = vi.fn();
-const mockNotify = vi.fn();
-const mockLogout = vi.fn().mockResolvedValue(undefined);
-
-vi.mock('../../src/renderer/core/composables', async (importOriginal) => {
-  return {
-    ...(await importOriginal<typeof import('../../src/renderer/core/composables')>()),
-    useAppearance: () => ({
-      get colorScheme() {
-        return mockColorScheme;
-      },
-      setColorScheme: (scheme: string) => mockSetColorScheme(scheme),
-    }),
-  };
-});
-vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
-  const vue = await import('vue');
-  return {
-    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
-    warningsStore: () => vue.reactive({ pushWarning: mockNotify }),
-    authStore: () => vue.reactive({
-      managedProviderStatus: mockManagedProviderStatus,
-      managedUserInfo: mockManagedUserInfo,
-      managedMembership: mockManagedMembership,
-      managedWorkspaces: mockManagedWorkspaces,
-      managedWorkspacesLoading: mockManagedWorkspacesLoading,
-      managedWorkspacesError: mockManagedWorkspacesError,
-      hasBusinessWorkspace: mockHasBusinessWorkspace,
-      recentWorkspaceKeys: mockRecentWorkspaceKeys,
-      switchingWorkspaceKey: mockSwitchingWorkspaceKey,
-      businessMembershipRevokedOpen: mockBusinessMembershipRevokedOpen,
-      probeMembership: mockProbeManagedMembership,
-      reloadManagedWorkspaces: mockReloadManagedWorkspaces,
-      logout: mockLogout,
-    }),
-  };
-});
-vi.mock('../../src/renderer/client/client', () => ({
-  toast: (...args: unknown[]) => mockToast(...args),
-}));
-
-vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
-  return {
-    ...actual,
-    useConfirmDialog: () => ({ confirm: vi.fn() }),
-    useManagedAccount: () => ({ switchManagedWorkspace: mockSwitchManagedWorkspace, getUsage: mockGetUsage }),
-  };
-});
-
-vi.mock('../../src/renderer/client/contracts', () => ({
-  track: vi.fn(),
-}));
-
+import type {
+  ManagedUserInfo,
+  ManagedUserInfoResult,
+  ManagedWorkspace,
+  ManagedWorkspaceSwitchResult,
+  ManagedWorkspaceTarget,
+  ManagedWorkspacesResult,
+} from '../../src/renderer/api/types';
 import UserMenu from '../../src/renderer/components/UserMenu.vue';
-
-let app: App | undefined;
-let host: HTMLDivElement | undefined;
+import { within } from './features/helpers/dom';
+import { settle, typeInto, useLiveUi } from './support/liveUi';
 
 const baseUserInfo: ManagedUserInfo = {
   userId: 'u_alice',
@@ -111,191 +38,294 @@ const personalWorkspace: ManagedWorkspace = {
   roles: ['ROLE_OWNER'],
 };
 
-const businessWorkspace: ManagedWorkspace = {
-  kind: 'business',
-  key: 'business:biz_acme_991',
-  businessId: 'biz_acme_991',
-  name: 'Acme Studio',
-  status: 'STATUS_ACTIVE',
-  current: false,
-  disabled: false,
-  switchable: true,
-  roles: ['ROLE_MEMBER'],
-};
-
-function mountUserMenu(locale: 'zh' | 'en' = 'zh', props: Record<string, unknown> = {}): { el: HTMLDivElement } {
-  host = document.createElement('div');
-  document.body.append(host);
-  app = createApp({
-    render: () => h(UserMenu, props),
-  });
-  app.use(createKimiI18n({ locale }));
-  app.provide(IconResolverKey, (name: string) =>
-    defineComponent({
-      setup: () => () => h('svg', { 'data-icon': name }),
-    }),
-  );
-  app.mount(host);
-  return { el: host };
+function business(businessId: string, name: string, extra: Partial<ManagedWorkspace> = {}): ManagedWorkspace {
+  return {
+    kind: 'business',
+    key: `business:${businessId}`,
+    businessId,
+    name,
+    status: 'STATUS_ACTIVE',
+    current: false,
+    disabled: false,
+    switchable: true,
+    roles: ['ROLE_MEMBER'],
+    ...extra,
+  } as ManagedWorkspace;
 }
 
-async function openMenu(el: HTMLElement): Promise<HTMLElement> {
-  const trigger = el.querySelector<HTMLButtonElement>('.user-menu-trigger');
+const businessWorkspace = business('biz_acme_991', 'Acme Studio');
+const betaWorkspace = business('biz_beta_992', 'Beta Labs');
+const cobaltWorkspace = business('biz_cobalt_993', 'Cobalt Works');
+
+interface Account {
+  signedIn: boolean;
+  user: () => ManagedUserInfoResult | Promise<ManagedUserInfoResult>;
+  workspaces: () => ManagedWorkspacesResult | Promise<ManagedWorkspacesResult>;
+  switchTo: (target: ManagedWorkspaceTarget) => ManagedWorkspaceSwitchResult | Promise<ManagedWorkspaceSwitchResult>;
+}
+
+const account: Account = {
+  signedIn: false,
+  user: () => ({ kind: 'error', message: 'signed out' }),
+  workspaces: () => ({ kind: 'ok', workspaces: [] }),
+  switchTo: (target) => ({ kind: 'ok', provider: 'managed:kimi-code', target }),
+};
+
+const ui = useLiveUi({
+  locale: 'zh',
+  server: {
+    getAuth: async () => ({ modelsReady: true, providersCount: 1, managedProvider: account.signedIn ? { status: 'authenticated' } : null }),
+    getUserInfo: async () => account.user(),
+    listManagedWorkspaces: async () => account.workspaces(),
+    switchManagedWorkspace: async (target) => account.switchTo(target),
+    getUsage: async () => ({ kind: 'ok', quota: { usages: {}, extraUsage: null } }),
+    logout: async () => {
+      account.signedIn = false;
+      return { loggedOut: true };
+    },
+  },
+});
+
+interface ShownToast {
+  variant?: string;
+  position?: string;
+  title?: string;
+  message?: string;
+}
+
+let toasts: ShownToast[] = [];
+let stopToasts: () => void = () => {};
+
+function serveUser(user: ManagedUserInfo): void {
+  account.user = () => ({ kind: 'ok', userInfo: user });
+}
+
+function serveWorkspaces(workspaces: readonly ManagedWorkspace[]): void {
+  account.workspaces = () => ({ kind: 'ok', workspaces });
+}
+
+function failWorkspaces(message: string): void {
+  account.workspaces = () => ({ kind: 'error', message });
+}
+
+function held<T>(): { promise: Promise<T>; release: (value: T) => void } {
+  let release!: (value: T) => void;
+  const promise = new Promise<T>((resolve) => { release = resolve; });
+  return { promise, release };
+}
+
+async function accountChanged(): Promise<void> {
+  ui.server.onEvent({ type: 'modelCatalogChanged', changed: [], unchanged: [], failed: [] }, { sessionId: '' });
+  await settle();
+  await settle();
+}
+
+async function signIn(): Promise<void> {
+  account.signedIn = true;
+  await accountChanged();
+}
+
+async function showMenu(locale: 'zh' | 'en' = 'zh', props: Record<string, unknown> = {}): Promise<HTMLButtonElement> {
+  ui.useLocale(locale);
+  const shown = await ui.mount(UserMenu, props);
+  const trigger = shown.host.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
   if (!trigger) throw new Error('Missing user menu trigger');
+  return trigger;
+}
+
+async function openMenu(trigger: HTMLButtonElement): Promise<HTMLElement> {
   trigger.click();
-  await nextTick();
-  await nextTick();
-  const menu = document.body.querySelector<HTMLElement>('.user-menu');
+  await settle();
+  await settle();
+  const menu = document.body.querySelector<HTMLElement>('[role="menu"]');
   if (!menu) throw new Error('Expected user menu to open');
   return menu;
 }
 
-beforeEach(() => {
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    },
-  );
-  mockManagedProviderStatus.value = 'authenticated';
-  mockManagedUserInfo.value = baseUserInfo;
-  mockManagedMembership.value = 'member';
-  mockManagedWorkspaces.value = [];
-  mockManagedWorkspacesLoading.value = false;
-  mockManagedWorkspacesError.value = null;
-  mockRecentWorkspaceKeys.value = [];
-  mockSwitchingWorkspaceKey.value = null;
-  mockBusinessMembershipRevokedOpen.value = false;
-  mockColorScheme.value = 'system';
-  mockToast.mockReset();
-  mockProbeManagedMembership.mockClear();
-  mockReloadManagedWorkspaces.mockClear();
-  mockSwitchManagedWorkspace.mockReset();
-  mockGetUsage.mockClear();
+function workspaceRows(scope: HTMLElement, role: 'menuitem' | 'button' = 'menuitem'): HTMLElement[] {
+  return [...scope.querySelectorAll<HTMLElement>(`[role="${role}"][title]`)];
+}
+
+function workspaceRow(scope: HTMLElement, name: string, role: 'menuitem' | 'button' = 'menuitem'): HTMLElement {
+  const row = workspaceRows(scope, role).find((item) => item.textContent?.includes(name));
+  if (!row) throw new Error(`Expected a workspace row for ${name}`);
+  return row;
+}
+
+function rowWithText(scope: HTMLElement, text: string): HTMLElement {
+  const row = [...scope.querySelectorAll<HTMLElement>('[role="menuitem"], button')].find((item) => item.textContent?.includes(text));
+  if (!row) throw new Error(`Expected a row containing ${text}`);
+  return row;
+}
+
+function buttonNamed(scope: HTMLElement, text: string): HTMLButtonElement | undefined {
+  return [...scope.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === text);
+}
+
+function busy(row: HTMLElement): boolean {
+  return row.querySelector('.ui-spinner') !== null;
+}
+
+function workspacesSubmenu(): HTMLElement | null {
+  return document.body.querySelector<HTMLElement>('[role="dialog"]');
+}
+
+async function openMoreWorkspaces(menu: HTMLElement, label: string): Promise<{ moreRow: HTMLElement; submenu: HTMLElement }> {
+  const moreRow = rowWithText(menu, label);
+  moreRow.click();
+  await settle();
+  const submenu = workspacesSubmenu();
+  if (!submenu) throw new Error('Expected overflow workspaces submenu to open');
+  return { moreRow, submenu };
+}
+
+beforeEach(async () => {
+  toasts = [];
+  stopToasts = onToast((event) => {
+    if (event.type === 'show' && event.options !== undefined) {
+      const { variant, position, title, message } = event.options;
+      toasts.push({ variant, position, title, ...(message === undefined ? {} : { message }) } as ShownToast);
+    }
+  });
+  serveUser(baseUserInfo);
+  serveWorkspaces([]);
+  account.switchTo = (target) => ({ kind: 'ok', provider: 'managed:kimi-code', target });
+  await signIn();
 });
 
-afterEach(() => {
-  app?.unmount();
-  host?.remove();
-  app = undefined;
-  host = undefined;
-  document.body.innerHTML = '';
+afterEach(async () => {
+  stopToasts();
+  account.signedIn = false;
+  account.switchTo = (target) => ({ kind: 'ok', provider: 'managed:kimi-code', target });
+  await accountChanged();
 });
 
 describe('UserMenu feedback entry', () => {
   it.each([
-    ['signed in', 'authenticated'],
-    ['signed out', null],
-  ])('lists Feedback after Settings, Appearance and Language when %s and asks the app to open feedback when chosen', async (_state, providerStatus) => {
-    mockManagedProviderStatus.value = providerStatus;
+    ['signed in', true],
+    ['signed out', false],
+  ])('lists Feedback after Settings, Appearance and Language when %s and asks the app to open feedback when chosen', async (_state, signedIn) => {
+    if (!signedIn) {
+      account.signedIn = false;
+      await accountChanged();
+    }
     const onOpenFeedback = vi.fn();
-    const { el } = mountUserMenu('en', { onOpenFeedback });
-    await nextTick();
+    const trigger = await showMenu('en', { onOpenFeedback });
 
-    const menu = await openMenu(el);
-    const labels = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"] .user-menu-item-label')].map((label) => label.textContent?.trim());
-    expect(labels.filter((label) => label === 'Settings' || label === 'Appearance' || label === 'Language' || label === 'Feedback')).toEqual(['Settings', 'Appearance', 'Language', 'Feedback']);
-    const feedback = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.querySelector('.user-menu-item-label')?.textContent?.trim() === 'Feedback');
-    if (!feedback) throw new Error('Expected a Feedback menu item');
+    const menu = await openMenu(trigger);
+    const labels = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((item) => item.textContent?.trim() ?? '');
+    const order = ['Settings', 'Appearance', 'Language', 'Feedback'].map((name) => labels.findIndex((label) => label.startsWith(name)));
+    expect(order.every((index) => index >= 0), labels.join(' | ')).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
 
-    feedback.click();
-    await nextTick();
+    within(menu).getByRole('menuitem', { name: 'Feedback' }).click();
+    await settle();
 
     expect(onOpenFeedback).toHaveBeenCalledTimes(1);
-    expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('false');
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
   });
 });
 
 describe('UserMenu sign-in state', () => {
-  it('stays open and offers sign in when the session expires while the menu is open', async () => {
-    const onLogin = vi.fn();
-    const { el } = mountUserMenu('en', { onLogin });
-    await openMenu(el);
+  it('shows who is signed in on the trigger and offers sign in once the account is gone', async () => {
+    const trigger = await showMenu('en');
+    expect(trigger.textContent).toContain('Alice');
+    expect(trigger.textContent).toContain('Pro');
 
-    mockManagedProviderStatus.value = null;
-    await nextTick();
-    await nextTick();
+    account.signedIn = false;
+    await accountChanged();
 
-    expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('true');
-    const login = document.body.querySelector<HTMLElement>('.user-menu .user-menu-login');
-    if (!login) throw new Error('Expected a sign in menu item');
-
-    login.click();
-    await nextTick();
-
-    expect(onLogin).toHaveBeenCalledTimes(1);
-    expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('false');
+    expect(trigger.textContent).not.toContain('Alice');
+    expect(trigger.textContent).toContain('Not signed in');
   });
 
-  it('closes the menu when the membership revoked dialog opens', async () => {
-    const { el } = mountUserMenu('en');
-    await openMenu(el);
+  it('stays open and offers sign in when the session expires while the menu is open', async () => {
+    const onLogin = vi.fn();
+    const trigger = await showMenu('en', { onLogin });
+    const menu = await openMenu(trigger);
+    expect(menu.textContent).toContain('Sign out');
 
-    mockBusinessMembershipRevokedOpen.value = true;
-    await nextTick();
+    account.signedIn = false;
+    await accountChanged();
 
-    expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('false');
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(menu.textContent).not.toContain('Sign out');
+    const login = within(menu).getByRole('menuitem', { name: 'Sign in' });
+    expect(login.textContent).toContain('Sign in');
+
+    login.click();
+    await settle();
+
+    expect(onLogin).toHaveBeenCalledTimes(1);
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('closes the menu when the account was removed from its enterprise workspace', async () => {
+    const trigger = await showMenu('en');
+    await openMenu(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+
+    account.user = () => ({ kind: 'error', message: 'removed', errorCode: 'REASON_BUSINESS_MEMBER_REMOVED' });
+    await accountChanged();
+
+    try {
+      expect(trigger.getAttribute('aria-expanded')).toBe('false');
+      expect(ui.sent('logout')).toEqual([[{ reason: 'revoked' }]]);
+    } finally {
+      await authStore().acknowledgeBusinessMembershipRevoked();
+    }
   });
 });
 
 describe('UserMenu enterprise workspace behavior', () => {
   it('hides the workspace section and retry button for pure personal users while loading, on error, and when loaded', async () => {
-    mockManagedWorkspacesLoading.value = true;
-    const { el } = mountUserMenu('zh');
-    const menu = await openMenu(el);
+    const loading = held<ManagedWorkspacesResult>();
+    account.workspaces = () => loading.promise;
+    await accountChanged();
+    const trigger = await showMenu('zh');
+    const menu = await openMenu(trigger);
 
-    expect(menu.querySelector('.user-menu-section-title')).toBeNull();
     expect(menu.textContent).not.toContain('工作空间');
     expect(menu.textContent).not.toContain('正在加载工作空间');
     expect(menu.textContent).not.toContain('重试');
 
-    mockManagedWorkspacesLoading.value = false;
-    mockManagedWorkspacesError.value = 'Network unavailable';
-    await nextTick();
+    loading.release({ kind: 'error', message: 'Network unavailable' });
+    failWorkspaces('Network unavailable');
+    await accountChanged();
 
-    expect(menu.querySelector('.user-menu-section-title')).toBeNull();
+    expect(menu.textContent).not.toContain('工作空间');
     expect(menu.textContent).not.toContain('暂时无法加载工作空间');
     expect(menu.textContent).not.toContain('重试');
 
-    mockManagedWorkspacesError.value = null;
-    mockManagedWorkspaces.value = [personalWorkspace];
-    await nextTick();
+    serveWorkspaces([personalWorkspace]);
+    await accountChanged();
 
-    expect(menu.querySelector('.user-menu-section-title')).toBeNull();
-    expect(menu.querySelectorAll('.user-menu-ws-item')).toHaveLength(0);
+    expect(menu.textContent).not.toContain('工作空间');
+    expect(workspaceRows(menu)).toHaveLength(0);
     expect(menu.textContent).not.toContain('重试');
+    expect(menu.textContent).toContain('设置');
   });
 
   it('renders localized workspace heading, single-row trigger without workspace subtitle, and hides businessId', async () => {
-    mockManagedUserInfo.value = {
-      ...baseUserInfo,
-      userLevelName: 'Team',
-      workspaceName: 'Acme Studio',
-    };
-    mockManagedWorkspaces.value = [
-      { ...personalWorkspace, current: false },
-      { ...businessWorkspace, current: true },
-    ];
+    serveUser({ ...baseUserInfo, userLevelName: 'Team', workspaceName: 'Acme Studio' });
+    serveWorkspaces([{ ...personalWorkspace, current: false }, { ...businessWorkspace, current: true }]);
+    await accountChanged();
 
-    const { el } = mountUserMenu('zh');
-    await nextTick();
-
-    const trigger = el.querySelector<HTMLButtonElement>('.user-menu-trigger')!;
-    expect(trigger.classList.contains('user-menu-trigger--stacked')).toBe(false);
-    expect(trigger.querySelector('.user-menu-workspace-sub')).toBeNull();
+    const trigger = await showMenu('zh');
     expect(trigger.textContent).toContain('Alice');
     expect(trigger.textContent).toContain('Team');
     expect(trigger.textContent).not.toContain('Acme Studio');
     expect(trigger.textContent).not.toContain('个人空间');
 
-    const menu = await openMenu(el);
-    expect(menu.querySelector('.user-menu-section-title')?.textContent?.trim()).toBe('工作空间');
+    const menu = await openMenu(trigger);
+    expect(menu.textContent).toContain('工作空间');
 
-    const items = [...menu.querySelectorAll<HTMLElement>('.user-menu-ws-item')];
+    const items = workspaceRows(menu);
     expect(items).toHaveLength(2);
-    expect(menu.textContent).toContain('Acme Studio');
+    expect(items.map((item) => item.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+      expect.stringContaining('Alice'),
+      expect.stringContaining('Acme Studio'),
+    ]);
     expect(menu.textContent).not.toContain('biz_acme_991');
     for (const item of items) {
       expect(item.getAttribute('title') ?? '').not.toContain('biz_acme_991');
@@ -303,53 +333,35 @@ describe('UserMenu enterprise workspace behavior', () => {
   });
 
   it('shows inline spinner only on the switching target without progress banner and emits a success toast on completion', async () => {
-    mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace];
+    serveWorkspaces([personalWorkspace, businessWorkspace]);
+    await accountChanged();
+    const switching = held<ManagedWorkspaceSwitchResult>();
+    account.switchTo = () => switching.promise;
 
-    let resolveSwitch!: (outcome: SwitchManagedWorkspaceOutcome) => void;
-    mockSwitchManagedWorkspace.mockImplementation(
-      (target) =>
-        new Promise<SwitchManagedWorkspaceOutcome>((resolve) => {
-          mockSwitchingWorkspaceKey.value =
-            target.kind === 'personal' ? 'personal' : `business:${target.businessId}`;
-          resolveSwitch = (outcome) => {
-            mockSwitchingWorkspaceKey.value = null;
-            resolve(outcome);
-          };
-        }),
-    );
-
-    const { el } = mountUserMenu('zh');
-    const menu = await openMenu(el);
-
-    const items = [...menu.querySelectorAll<HTMLButtonElement>('.user-menu-ws-item')];
-    const personalItem = items.find((item) => item.textContent?.includes('Alice'));
-    const businessItem = items.find((item) => item.textContent?.includes('Acme Studio'));
-    if (!personalItem || !businessItem) throw new Error('Expected both workspace items');
+    const trigger = await showMenu('zh');
+    const menu = await openMenu(trigger);
+    const personalItem = workspaceRow(menu, 'Alice');
+    const businessItem = workspaceRow(menu, 'Acme Studio');
 
     businessItem.click();
-    await nextTick();
+    await settle();
 
-    expect(mockSwitchManagedWorkspace).toHaveBeenCalledExactlyOnceWith(
-      { kind: 'business', businessId: 'biz_acme_991' },
-      'Acme Studio',
-    );
-    expect(businessItem.querySelector('.ui-spinner')).not.toBeNull();
-    expect(personalItem.querySelector('.ui-spinner')).toBeNull();
-    expect(menu.querySelector('.user-menu-ws-progress')).toBeNull();
+    expect(ui.sent('switchManagedWorkspace')).toEqual([[{ kind: 'business', businessId: 'biz_acme_991' }]]);
+    expect(busy(businessItem)).toBe(true);
+    expect(busy(personalItem)).toBe(false);
     expect(menu.textContent).not.toContain('正在切换到');
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
 
-    expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('true');
+    serveWorkspaces([{ ...personalWorkspace, current: false }, { ...businessWorkspace, current: true }]);
+    switching.release({ kind: 'ok', provider: 'managed:kimi-code', target: { kind: 'business', businessId: 'biz_acme_991' } });
+    await vi.waitFor(() => { expect(toasts).toHaveLength(1); });
 
-    resolveSwitch({ ok: true });
-    await Promise.resolve();
-    await nextTick();
-
-    expect(mockToast).toHaveBeenCalledExactlyOnceWith({
+    expect(toasts).toEqual([{
       variant: 'success',
       position: 'bottom-right',
       title: '当前身份已切换为「Acme Studio」，后续用量计入对应空间',
-    });
-    expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('false');
+    }]);
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
   });
 
   it.each([
@@ -368,277 +380,176 @@ describe('UserMenu enterprise workspace behavior', () => {
   ])(
     'renders $fallback for unnamed business workspaces in $locale and matches the fallback in search',
     async ({ locale, fallback, moreLabel, toastTitle }) => {
-      const unnamed: ManagedWorkspace = {
-        kind: 'business',
-        key: 'business:biz_unnamed',
-        businessId: 'biz_unnamed',
-        name: '',
-        status: 'STATUS_ACTIVE',
-        current: false,
-        disabled: false,
-        switchable: true,
-        roles: ['ROLE_OWNER'],
-      };
-      const blankNamed: ManagedWorkspace = {
-        ...unnamed,
-        key: 'business:biz_blank',
-        businessId: 'biz_blank',
-        name: '   ',
-      };
-      mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace, unnamed, blankNamed];
-      mockSwitchManagedWorkspace.mockResolvedValue({ ok: true });
+      const unnamed = business('biz_unnamed', '', { roles: ['ROLE_OWNER'] });
+      const blankNamed = business('biz_blank', '   ', { roles: ['ROLE_OWNER'] });
+      serveWorkspaces([personalWorkspace, businessWorkspace, unnamed, blankNamed]);
+      await accountChanged();
 
-      const { el } = mountUserMenu(locale);
-      const menu = await openMenu(el);
+      const trigger = await showMenu(locale);
+      const menu = await openMenu(trigger);
 
-      const inlineItems = [...menu.querySelectorAll<HTMLElement>('.user-menu-ws-item')];
+      const inlineItems = workspaceRows(menu);
       expect(inlineItems).toHaveLength(3);
-      expect(inlineItems[1]?.querySelector('.user-menu-ws-name')?.textContent).toBe('Acme Studio');
-      expect(inlineItems[2]?.querySelector('.user-menu-ws-name')?.textContent).toBe(fallback);
+      expect(inlineItems[1]?.textContent).toContain('Acme Studio');
+      expect(inlineItems[2]?.textContent).toContain(fallback);
       expect(inlineItems[2]?.getAttribute('title')).toContain(`${fallback} · `);
 
-      const moreRow = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"], button')].find(
-        (row) => row.textContent?.includes(moreLabel),
-      );
-      if (!moreRow) throw new Error('Expected overflow workspaces trigger row');
-      moreRow.click();
-      await nextTick();
-      await nextTick();
-
-      const submenu = document.body.querySelector<HTMLElement>('.user-submenu--workspaces');
-      const searchInput = submenu?.querySelector<HTMLInputElement>('input');
+      const { submenu } = await openMoreWorkspaces(menu, moreLabel);
+      const searchInput = submenu.querySelector<HTMLInputElement>('input');
       if (!searchInput) throw new Error('Expected workspace search input');
-      searchInput.value = fallback;
-      searchInput.dispatchEvent(new Event('input'));
-      await nextTick();
+      typeInto(searchInput, fallback);
+      await settle();
 
-      const matches = [...submenu!.querySelectorAll<HTMLButtonElement>('.user-menu-ws-item')];
+      const matches = workspaceRows(submenu, 'button');
       expect(matches).toHaveLength(1);
-      expect(matches[0]?.querySelector('.user-menu-ws-name')?.textContent).toBe(fallback);
+      expect(matches[0]?.textContent).toContain(fallback);
 
       matches[0]!.click();
-      await Promise.resolve();
-      await nextTick();
+      await vi.waitFor(() => { expect(toasts).toHaveLength(1); });
 
-      expect(mockSwitchManagedWorkspace).toHaveBeenCalledExactlyOnceWith(
-        { kind: 'business', businessId: 'biz_blank' },
-        '   ',
-      );
-      expect(mockToast).toHaveBeenCalledExactlyOnceWith({
-        variant: 'success',
-        position: 'bottom-right',
-        title: toastTitle,
-      });
+      expect(ui.sent('switchManagedWorkspace')).toEqual([[{ kind: 'business', businessId: 'biz_blank' }]]);
+      expect(toasts).toEqual([{ variant: 'success', position: 'bottom-right', title: toastTitle }]);
     },
   );
 
   it('keeps showing the error notice and retry button when an enterprise workspace user fails to load workspaces', async () => {
-    mockManagedUserInfo.value = {
-      ...baseUserInfo,
-      workspaceName: 'Acme Studio',
-    };
-    mockManagedWorkspaces.value = [];
-    mockManagedWorkspacesLoading.value = false;
-    mockManagedWorkspacesError.value = 'Workspace service unavailable';
+    serveUser({ ...baseUserInfo, workspaceName: 'Acme Studio' });
+    failWorkspaces('Workspace service unavailable');
+    await accountChanged();
 
-    const { el } = mountUserMenu('zh');
-    const menu = await openMenu(el);
+    const trigger = await showMenu('zh');
+    const menu = await openMenu(trigger);
 
-    expect(menu.querySelector('.user-menu-section-title')?.textContent?.trim()).toBe('工作空间');
+    expect(menu.textContent).toContain('工作空间');
     expect(menu.textContent).toContain('暂时无法加载工作空间');
-
-    const retryButton = [...menu.querySelectorAll<HTMLButtonElement>('button')].find(
-      (btn) => btn.textContent?.trim() === '重试',
-    );
+    const retryButton = buttonNamed(menu, '重试');
     expect(retryButton).toBeDefined();
 
+    serveWorkspaces([{ ...personalWorkspace, current: false }, { ...businessWorkspace, current: true }]);
     retryButton!.click();
-    expect(mockReloadManagedWorkspaces).toHaveBeenCalledTimes(1);
+    await settle();
+
+    expect(menu.textContent).not.toContain('暂时无法加载工作空间');
+    expect(workspaceRows(menu).map((item) => item.textContent)).toEqual([
+      expect.stringContaining('Alice'),
+      expect.stringContaining('Acme Studio'),
+    ]);
   });
 
   it('keeps the overflow workspace submenu open on mouseleave while switching and shows a spinner on the parent row after Escape', async () => {
-    const secondBusinessWorkspace: ManagedWorkspace = {
-      kind: 'business',
-      key: 'business:biz_beta_992',
-      businessId: 'biz_beta_992',
-      name: 'Beta Labs',
-      status: 'STATUS_ACTIVE',
-      current: false,
-      disabled: false,
-      switchable: true,
-      roles: ['ROLE_MEMBER'],
-    };
-    const overflowBusinessWorkspace: ManagedWorkspace = {
-      kind: 'business',
-      key: 'business:biz_cobalt_993',
-      businessId: 'biz_cobalt_993',
-      name: 'Cobalt Works',
-      status: 'STATUS_ACTIVE',
-      current: false,
-      disabled: false,
-      switchable: true,
-      roles: ['ROLE_MEMBER'],
-    };
-    mockManagedWorkspaces.value = [
-      personalWorkspace,
-      businessWorkspace,
-      secondBusinessWorkspace,
-      overflowBusinessWorkspace,
-    ];
+    serveWorkspaces([personalWorkspace, businessWorkspace, betaWorkspace, cobaltWorkspace]);
+    await accountChanged();
+    const switching = held<ManagedWorkspaceSwitchResult>();
+    account.switchTo = () => switching.promise;
 
-    let resolveSwitch!: (outcome: SwitchManagedWorkspaceOutcome) => void;
-    mockSwitchManagedWorkspace.mockImplementation(
-      (target) =>
-        new Promise<SwitchManagedWorkspaceOutcome>((resolve) => {
-          mockSwitchingWorkspaceKey.value =
-            target.kind === 'personal' ? 'personal' : `business:${target.businessId}`;
-          resolveSwitch = (outcome) => {
-            mockSwitchingWorkspaceKey.value = null;
-            resolve(outcome);
-          };
-        }),
-    );
-
+    const trigger = await showMenu('zh');
+    const menu = await openMenu(trigger);
     vi.useFakeTimers();
     try {
-      const { el } = mountUserMenu('zh');
-      const menu = await openMenu(el);
-
-      const moreRow = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"], button')].find((row) =>
-        row.textContent?.includes('更多工作空间'),
-      );
-      if (!moreRow) throw new Error('Expected overflow workspaces trigger row');
-
-      moreRow.click();
-      await nextTick();
-      await nextTick();
-
-      const submenu = document.body.querySelector<HTMLElement>('.user-submenu--workspaces');
-      if (!submenu) throw new Error('Expected overflow workspaces submenu to open');
-
-      const overflowItem = [...submenu.querySelectorAll<HTMLButtonElement>('.user-menu-ws-item')].find((item) =>
-        item.textContent?.includes('Cobalt Works'),
-      );
-      if (!overflowItem) throw new Error('Expected fourth workspace inside overflow submenu');
+      const { moreRow, submenu } = await openMoreWorkspaces(menu, '更多工作空间');
+      const overflowItem = workspaceRow(submenu, 'Cobalt Works', 'button');
 
       overflowItem.click();
-      await nextTick();
+      await settle();
 
-      expect(mockSwitchManagedWorkspace).toHaveBeenCalledExactlyOnceWith(
-        { kind: 'business', businessId: 'biz_cobalt_993' },
-        'Cobalt Works',
-      );
-      expect(overflowItem.querySelector('.ui-spinner')).not.toBeNull();
+      expect(ui.sent('switchManagedWorkspace')).toEqual([[{ kind: 'business', businessId: 'biz_cobalt_993' }]]);
+      expect(busy(overflowItem)).toBe(true);
 
       submenu.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
       vi.advanceTimersByTime(300);
-      await nextTick();
+      await settle();
       vi.advanceTimersByTime(50);
-      await nextTick();
+      await settle();
 
-      const openSubmenuAfterLeave = document.body.querySelector<HTMLElement>('.user-submenu--workspaces');
+      const openSubmenuAfterLeave = workspacesSubmenu();
       expect(openSubmenuAfterLeave).not.toBeNull();
       expect(moreRow.getAttribute('aria-expanded')).toBe('true');
-      const overflowItemAfterLeave = [
-        ...openSubmenuAfterLeave!.querySelectorAll<HTMLButtonElement>('.user-menu-ws-item'),
-      ].find((item) => item.textContent?.includes('Cobalt Works'));
-      expect(overflowItemAfterLeave?.querySelector('.ui-spinner')).not.toBeNull();
+      expect(busy(workspaceRow(openSubmenuAfterLeave!, 'Cobalt Works', 'button'))).toBe(true);
 
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      await nextTick();
+      await settle();
       vi.advanceTimersByTime(50);
-      await nextTick();
+      await settle();
 
       expect(moreRow.getAttribute('aria-expanded')).toBe('false');
-      expect(document.body.querySelector('.user-submenu--workspaces')).toBeNull();
-      expect(document.body.querySelector('.user-menu')).not.toBeNull();
-      expect(moreRow.querySelector('.ui-spinner')).not.toBeNull();
-
-      resolveSwitch({ ok: true });
-      await Promise.resolve();
-      await nextTick();
-
-      expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('false');
+      expect(workspacesSubmenu()).toBeNull();
+      expect(document.body.contains(menu)).toBe(true);
+      expect(busy(moreRow)).toBe(true);
     } finally {
       vi.useRealTimers();
     }
+
+    switching.release({ kind: 'ok', provider: 'managed:kimi-code', target: { kind: 'business', businessId: 'biz_cobalt_993' } });
+    await vi.waitFor(() => { expect(trigger.getAttribute('aria-expanded')).toBe('false'); });
   });
 
   it('renders workspace switching and hides sign out in Remote Control (?rc=1) mode', async () => {
     const previousUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace];
-    mockSwitchManagedWorkspace.mockResolvedValueOnce({ ok: true });
+    serveWorkspaces([personalWorkspace, businessWorkspace]);
+    await accountChanged();
 
     window.history.replaceState({}, '', '/devices/dev-1/?rc=1');
     try {
-      const { el } = mountUserMenu('zh');
-      const menu = await openMenu(el);
+      const trigger = await showMenu('zh');
+      const menu = await openMenu(trigger);
 
-      expect(menu.querySelector('.user-menu-section-title')?.textContent?.trim()).toBe('工作空间');
+      expect(menu.textContent).toContain('工作空间');
       expect(menu.textContent).not.toContain('退出登录');
-      expect(menu.querySelector('[data-icon="log-out"]')).toBeNull();
 
-      const items = [...menu.querySelectorAll<HTMLButtonElement>('.user-menu-ws-item')];
-      const businessItem = items.find((item) => item.textContent?.includes('Acme Studio'));
-      if (!businessItem) throw new Error('Expected business workspace item in RC mode');
+      workspaceRow(menu, 'Acme Studio').click();
+      await vi.waitFor(() => { expect(toasts).toHaveLength(1); });
 
-      businessItem.click();
-      await Promise.resolve();
-      await nextTick();
-
-      expect(mockSwitchManagedWorkspace).toHaveBeenCalledExactlyOnceWith(
-        { kind: 'business', businessId: 'biz_acme_991' },
-        'Acme Studio',
-      );
-      expect(mockToast).toHaveBeenCalledExactlyOnceWith({
+      expect(ui.sent('switchManagedWorkspace')).toEqual([[{ kind: 'business', businessId: 'biz_acme_991' }]]);
+      expect(toasts).toEqual([{
         variant: 'success',
         position: 'bottom-right',
         title: '当前身份已切换为「Acme Studio」，后续用量计入对应空间',
-      });
-      expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('false');
+      }]);
+      expect(trigger.getAttribute('aria-expanded')).toBe('false');
     } finally {
       window.history.replaceState({}, '', previousUrl);
     }
   });
 
-  it('shows the localized disabled-workspace toast when switchManagedWorkspace fails with business_workspace_disabled', async () => {
-    mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace];
-    mockSwitchManagedWorkspace
-      .mockResolvedValueOnce({
-        ok: false,
+  it('offers sign out outside Remote Control mode', async () => {
+    const trigger = await showMenu('zh');
+    const menu = await openMenu(trigger);
+
+    expect(within(menu).getByRole('menuitem', { name: '退出登录' }).textContent).toContain('退出登录');
+  });
+
+  it('shows the localized disabled-workspace toast when switching fails because the enterprise workspace is disabled', async () => {
+    serveWorkspaces([personalWorkspace, businessWorkspace]);
+    await accountChanged();
+    const answers: ManagedWorkspaceSwitchResult[] = [
+      {
+        kind: 'error',
         errorCode: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
         message: 'This business workspace is disabled. Contact your workspace administrator.',
-      })
-      .mockResolvedValueOnce({
-        ok: false,
-        message: 'Workspace service temporarily unavailable',
-      });
+      },
+      { kind: 'error', message: 'Workspace service temporarily unavailable' },
+    ];
+    account.switchTo = () => answers.shift()!;
 
-    const { el } = mountUserMenu('zh');
-    const menu = await openMenu(el);
+    const trigger = await showMenu('zh');
+    const menu = await openMenu(trigger);
 
-    const businessItem = [...menu.querySelectorAll<HTMLButtonElement>('.user-menu-ws-item')].find((item) =>
-      item.textContent?.includes('Acme Studio'),
-    );
-    if (!businessItem) throw new Error('Expected business workspace item');
+    workspaceRow(menu, 'Acme Studio').click();
+    await vi.waitFor(() => { expect(toasts).toHaveLength(1); });
 
-    businessItem.click();
-    await Promise.resolve();
-    await nextTick();
-
-    expect(mockToast).toHaveBeenNthCalledWith(1, {
+    expect(toasts[0]).toEqual({
       variant: 'danger',
       position: 'bottom-right',
       title: '企业空间已停用',
       message: '请联系企业管理员恢复使用',
     });
-    expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('true');
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
 
-    businessItem.click();
-    await Promise.resolve();
-    await nextTick();
+    await settle();
+    workspaceRow(menu, 'Acme Studio').click();
+    await vi.waitFor(() => { expect(toasts).toHaveLength(2); });
 
-    expect(mockToast).toHaveBeenNthCalledWith(2, {
+    expect(toasts[1]).toEqual({
       variant: 'danger',
       position: 'bottom-right',
       title: '切换工作空间失败',
@@ -646,84 +557,42 @@ describe('UserMenu enterprise workspace behavior', () => {
     });
   });
 
-  it('probes managed membership on open and disables workspace retry buttons while a switch is in flight', async () => {
-    const betaWorkspace: ManagedWorkspace = {
-      kind: 'business',
-      key: 'business:biz_beta_992',
-      businessId: 'biz_beta_992',
-      name: 'Beta Labs',
-      status: 'STATUS_ACTIVE',
-      current: false,
-      disabled: false,
-      switchable: true,
-      roles: ['ROLE_MEMBER'],
-    };
-    const cobaltWorkspace: ManagedWorkspace = {
-      kind: 'business',
-      key: 'business:biz_cobalt_993',
-      businessId: 'biz_cobalt_993',
-      name: 'Cobalt Works',
-      status: 'STATUS_ACTIVE',
-      current: false,
-      disabled: false,
-      switchable: true,
-      roles: ['ROLE_MEMBER'],
-    };
-    mockManagedWorkspaces.value = [
-      personalWorkspace,
-      businessWorkspace,
-      betaWorkspace,
-      cobaltWorkspace,
-    ];
-    mockManagedWorkspacesError.value = 'Workspace service unavailable';
+  it('asks the server for the account again on open and disables workspace retry while a switch is in flight', async () => {
+    serveWorkspaces([personalWorkspace, businessWorkspace, betaWorkspace, cobaltWorkspace]);
+    await accountChanged();
+    failWorkspaces('Workspace service unavailable');
+    await accountChanged();
 
-    const { el } = mountUserMenu('zh');
-    await nextTick();
-    expect(mockProbeManagedMembership).not.toHaveBeenCalled();
+    const trigger = await showMenu('zh');
+    const askedBeforeOpen = ui.sent('getUserInfo').length;
 
-    const menu = await openMenu(el);
-    expect(mockProbeManagedMembership).toHaveBeenCalledTimes(1);
+    const menu = await openMenu(trigger);
+    expect(ui.sent('getUserInfo').length).toBe(askedBeforeOpen + 1);
 
-    const moreRow = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"], button')].find((row) =>
-      row.textContent?.includes('更多工作空间'),
-    );
-    if (!moreRow) throw new Error('Expected overflow workspaces trigger row');
-    moreRow.click();
-    await nextTick();
-    await nextTick();
+    const retry = buttonNamed(menu, '重试');
+    if (!retry) throw new Error('Expected a retry button in the menu');
+    expect(retry.disabled).toBe(false);
 
-    mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace];
-    await nextTick();
+    const switching = held<ManagedWorkspaceSwitchResult>();
+    account.switchTo = () => switching.promise;
+    workspaceRow(menu, 'Acme Studio').click();
+    await settle();
 
-    const submenu = document.body.querySelector<HTMLElement>('.user-submenu--workspaces');
-    if (!submenu) throw new Error('Expected overflow submenu to remain open while workspacesError is set');
+    const listedWhileSwitching = ui.sent('listManagedWorkspaces').length;
+    expect(retry.disabled).toBe(true);
+    retry.click();
+    await settle();
+    expect(ui.sent('listManagedWorkspaces').length).toBe(listedWhileSwitching);
 
-    const inlineRetry = [...menu.querySelectorAll<HTMLButtonElement>('button')].find(
-      (btn) => btn.textContent?.trim() === '重试',
-    );
-    const submenuRetry = [...submenu.querySelectorAll<HTMLButtonElement>('button')].find(
-      (btn) => btn.textContent?.trim() === '重试',
-    );
-    if (!inlineRetry || !submenuRetry) throw new Error('Expected retry buttons in menu and submenu');
+    switching.release({ kind: 'error', message: 'Workspace service temporarily unavailable' });
+    await vi.waitFor(() => { expect(toasts).toHaveLength(1); });
+    await settle();
 
-    expect(inlineRetry.disabled).toBe(false);
-    expect(submenuRetry.disabled).toBe(false);
-
-    mockSwitchingWorkspaceKey.value = 'business:biz_acme_991';
-    await nextTick();
-
-    expect(inlineRetry.disabled).toBe(true);
-    expect(submenuRetry.disabled).toBe(true);
-    inlineRetry.click();
-    submenuRetry.click();
-    expect(mockReloadManagedWorkspaces).not.toHaveBeenCalled();
-
-    mockSwitchingWorkspaceKey.value = null;
-    await nextTick();
-
-    expect(inlineRetry.disabled).toBe(false);
-    expect(submenuRetry.disabled).toBe(false);
-    inlineRetry.click();
-    expect(mockReloadManagedWorkspaces).toHaveBeenCalledTimes(1);
+    expect(retry.disabled).toBe(false);
+    serveWorkspaces([personalWorkspace, businessWorkspace]);
+    retry.click();
+    await settle();
+    expect(menu.textContent).not.toContain('暂时无法加载工作空间');
+    expect(workspaceRows(menu)).toHaveLength(2);
   });
 });
