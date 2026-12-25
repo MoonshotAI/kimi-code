@@ -45,9 +45,7 @@ import {
   requestPluginDetailsFocus,
   useKimiConnection,
 } from '../../client/composables';
-import { workspacesStore } from '../../client/stores';
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
-import { shortenHomePath } from '../worktree/sessionDirectoryDisplay';
 import AddMenu from './AddMenu.vue';
 import ListState from './ListState.vue';
 import SearchField from './SearchField.vue';
@@ -393,7 +391,6 @@ const {
   skills,
   selectedSkillKey,
   projectNameById,
-  formatPath: (path) => shortenHomePath(path, workspacesStore().fsHome),
 });
 
 const {

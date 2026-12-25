@@ -11,9 +11,8 @@ export function useSkillActions(options: {
   skills: ReturnType<typeof useSkills>;
   selectedSkillKey: Ref<string | null>;
   projectNameById: ComputedRef<ReadonlyMap<string, string>>;
-  formatPath: (path: string) => string;
 }) {
-  const { skills, selectedSkillKey, projectNameById, formatPath } = options;
+  const { skills, selectedSkillKey, projectNameById } = options;
   const { t } = useKimiI18n();
 
   const {
@@ -31,18 +30,13 @@ export function useSkillActions(options: {
   const deleteMessage = computed(() => {
     const entry = deleteTarget.value;
     if (entry === undefined) return '';
-    const projectName = entry.scope === 'project' ? projectNameById.value.get(entry.projectId ?? '') : undefined;
-    const scope = entry.scope === 'project'
-      ? projectName !== undefined
-        ? t('plugins.skills.deleteScopeProject', { name: projectName })
-        : t('plugins.skills.deleteScopeProjectUnknown')
-      : t('plugins.skills.deleteScopeGlobal');
-    const dir = entry.path?.replace(/[\\/]?SKILL\.md$/i, '') ?? '';
-    return t('plugins.skills.deleteConfirmMessage', {
-      scope,
-      name: entry.name,
-      dir: formatPath(dir),
-    });
+    if (entry.scope === 'project') {
+      const project = projectNameById.value.get(entry.projectId ?? '')
+        ?? entry.projectDir
+        ?? t('plugins.skills.deleteScopeProjectUnknown');
+      return t('plugins.skills.deleteConfirmMessageProject', { project, name: entry.name });
+    }
+    return t('plugins.skills.deleteConfirmMessageGlobal', { name: entry.name });
   });
 
   async function onToggle(entry: AppSkillEntry, enabled: boolean): Promise<void> {

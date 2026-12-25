@@ -624,7 +624,8 @@ describe('ExtensionsView skills tab', () => {
       .find((item) => item.textContent?.trim() === '删除技能')!
       .click();
     await settle();
-    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('global-notes');
+    expect(document.body.querySelector('[role="dialog"] .confirm-dialog__message')?.textContent)
+      .toBe('确定删除「global-notes」？将一并删除其本地文件，无法恢复');
     [...document.body.querySelectorAll<HTMLElement>('[role="dialog"] button')]
       .find((item) => item.textContent?.trim() === '删除')!
       .click();
@@ -690,7 +691,8 @@ describe('ExtensionsView skills tab', () => {
 
     const confirm = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(confirm.textContent).toContain('删除技能');
-    expect(confirm.textContent).toContain('global-notes');
+    expect(confirm.querySelector('.confirm-dialog__message')?.textContent)
+      .toBe('确定删除「global-notes」？将一并删除其本地文件，无法恢复');
 
     [...confirm.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '取消')!.click();
     await settle();
@@ -718,6 +720,34 @@ describe('ExtensionsView skills tab', () => {
       action: 'remove',
       outcome: 'ok',
     });
+  });
+
+  it('names the project in the delete confirmation for a project skill', async () => {
+    await mountView();
+    await openSkillsTab();
+
+    host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')][1]!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][0]!.click();
+    await settle();
+
+    rowByTitle('project-notes').querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
+      .find((item) => item.textContent?.trim() === '删除技能')!
+      .click();
+    await settle();
+
+    const confirm = document.body.querySelector<HTMLElement>('.confirm-dialog__message')!.closest<HTMLElement>('[role="dialog"]')!;
+    expect(confirm.textContent).toContain('删除技能');
+    expect(confirm.querySelector('.confirm-dialog__message')?.textContent)
+      .toBe('确定从项目「KC 项目 1」中删除「project-notes」？将一并删除其本地文件，无法恢复');
+
+    [...confirm.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '取消')!.click();
+    await settle();
+    expect(apiMock.deleteSkillEntry).not.toHaveBeenCalled();
   });
 
   it('keeps the skill and shows an error toast when deletion fails', async () => {
