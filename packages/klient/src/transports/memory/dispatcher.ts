@@ -85,8 +85,39 @@ export interface ScopeLike {
 }
 
 export function wireClone<T>(value: T): T {
-  if (value === undefined) return value;
-  return JSON.parse(JSON.stringify(value)) as T;
+  return cloneAsJson(value, '') as T;
+}
+
+function cloneAsJson(input: unknown, key: string): unknown {
+  const value = hasToJson(input) ? input.toJSON(key) : input;
+  switch (typeof value) {
+    case 'string':
+    case 'boolean':
+      return value;
+    case 'number':
+      if (!Number.isFinite(value)) return null;
+      return value === 0 ? 0 : value;
+    case 'object':
+      break;
+    case 'bigint':
+      throw new TypeError('A BigInt cannot be sent to a client');
+    default:
+      return undefined;
+  }
+  if (value === null) return null;
+  if (Array.isArray(value)) {
+    return Array.from(value, (item, index) => cloneAsJson(item, String(index)) ?? null);
+  }
+  const entries: [string, unknown][] = [];
+  for (const [name, member] of Object.entries(value)) {
+    const cloned = cloneAsJson(member, name);
+    if (cloned !== undefined) entries.push([name, cloned]);
+  }
+  return Object.fromEntries(entries);
+}
+
+function hasToJson(value: unknown): value is { toJSON(key: string): unknown } {
+  return typeof value === 'object' && value !== null && 'toJSON' in value && typeof value.toJSON === 'function';
 }
 
 function projectAgentEvent(event: unknown): unknown {
