@@ -616,6 +616,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expandUnchangedLines(path, lines);
   }
 
+  expectUnchangedLines(path: string, lines: readonly string[]): Promise<void> {
+    return this.window().expectUnchangedLines(path, lines);
+  }
+
   startChangesComment(path: string, lines: ChangesCommentLines, text: string): Promise<void> {
     return this.window().startChangesComment(path, lines, text);
   }

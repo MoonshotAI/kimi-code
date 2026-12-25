@@ -79,6 +79,7 @@
     {"file": "changes/changes-comment-stays-when-the-mouse-slips.spec.ts", "features": ["86", "K117"]},
     {"file": "changes/changes-comment-survives-live-edits.spec.ts", "features": ["86", "K117"]},
     {"file": "changes/changes-view-checks-the-base-first.spec.ts", "features": ["86", "K117"]},
+    {"file": "changes/changes-view-keeps-opened-lines-per-base.spec.ts", "features": ["86", "K117"]},
     {"file": "changes/changes-view-warns-while-git-is-broken.spec.ts", "features": ["86", "K117"]},
     {"file": "changes/changes-view-compares-the-whole-branch.spec.ts", "features": ["86", "K117"]},
     {"file": "changes/changes-view-fits-narrow-and-wide-panels.spec.ts", "features": ["86"]},

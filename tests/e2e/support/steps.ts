@@ -125,6 +125,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
       : `用户看 Changes 视图（没开着就按 Ctrl+Shift+G 打开），检查列出${Object.entries(files).map(([path, change]) => `${GIT_STATUS_WORDS[change.status]}${fileChangeWords(path, change)}`).join('、')}，逐个点开核对改动的行`,
   selectChangesScope: (scope) => `用户在 Changes 视图的范围菜单里选${CHANGES_SCOPE_WORDS[scope]}`,
   expandUnchangedLines: (path, lines) => `用户在 Changes 视图里点开${quote(path)}收起的 ${lines.length} 行未改动内容，检查这些行一次全部出现，其他收起的部分不动`,
+  expectUnchangedLines: (path, lines) => `检查 Changes 视图里${quote(path)}展开的未改动内容正好是这 ${lines.length} 行，不多也不少`,
   startChangesComment: (path, lines, text) =>
     typeof lines === 'string'
       ? `用户在 Changes 视图里给${quote(path)}的${quote(lines)}这一行写评论${quote(text)}，先不发送`

@@ -18,6 +18,7 @@ const props = withDefaults(
     file: ChangeFileSummary;
     expanded: boolean;
     diff?: ChangesFileDiffState;
+    showsPreviousBase?: boolean;
     layout: DiffLayout;
     wrap: boolean;
     wordHighlight: boolean;
@@ -31,7 +32,7 @@ const props = withDefaults(
     commentPick?: CommentPick | null;
     commentDraft?: string;
   }>(),
-  { diff: undefined, stagingScope: null, fixedContext: false, current: false, revealed: () => [], commentTarget: null, commentPick: null, commentDraft: '' },
+  { diff: undefined, showsPreviousBase: false, stagingScope: null, fixedContext: false, current: false, revealed: () => [], commentTarget: null, commentPick: null, commentDraft: '' },
 );
 
 const emit = defineEmits<{
@@ -195,10 +196,14 @@ function gapLabel(count: number): string {
       </span>
     </div>
 
+    <div v-if="expanded && showsPreviousBase" class="cfc-pending" role="status"><span><Spinner size="sm" />{{ t('diff.loading') }}</span></div>
+
     <Transition v-bind="bodySlide">
       <div
         v-if="expanded"
         class="cfc-body"
+        :inert="showsPreviousBase || undefined"
+        :aria-busy="showsPreviousBase || undefined"
         @pointerdown="onPointerdown"
         @mousedown="onMousedown"
         @click.capture="onClickCapture"
@@ -433,6 +438,28 @@ function gapLabel(count: number): string {
 }
 .cfc-body {
   min-width: 0;
+}
+.cfc-pending {
+  position: sticky;
+  top: 46px;
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  height: 0;
+  animation: cfc-refresh-in 0s 600ms backwards;
+}
+.cfc-pending > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: max-content;
+  margin-top: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
 }
 .cfc-placeholder {
   display: flex;
