@@ -496,6 +496,7 @@ function removeUndoContextComponents(
       isUndoContextComponent(child)
     ) {
       host.state.transcriptContainer.removeChild(child);
+      if (child instanceof AgentSwarmProgressComponent) child.dispose();
     }
   }
 }

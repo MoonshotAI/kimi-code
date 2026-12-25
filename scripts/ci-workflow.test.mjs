@@ -223,7 +223,7 @@ const DAYTIME_GATE = { run: 'true', self_tests: 'false', macos: 'false', nightly
 await test('nightly schedule runs the whole suite and nightly Feishu scorecard, unchanged by daytime schedules', () => {
   const plan = simulateE2E({ eventName: 'schedule', schedule: '7 20 * * *', gateOutputs: NIGHTLY_GATE });
   const expected = [
-    'acp', 'artifacts', 'build', 'code-coverage', 'code-coverage-report', 'desktop', 'engine-random', 'gate', 'interaction', 'macos', 'macos-artifacts', 'macos-unit', 'node-unit', 'notify', 'perf', 'repeat', 'tui', 'unit-coverage', 'web', 'windows-nightly', 'windows-unit',
+    'acp', 'artifacts', 'build', 'code-coverage', 'code-coverage-report', 'desktop', 'engine-random', 'gate', 'interaction', 'macos', 'macos-artifacts', 'macos-unit', 'node-unit', 'notify', 'perf', 'repeat', 'tui', 'unit-coverage', 'web', 'windows-desktop-bash', 'windows-nightly', 'windows-unit',
   ].toSorted();
   assert.deepEqual(plan.ran, expected);
   assert.equal(plan.limitOf('acp'), 75);

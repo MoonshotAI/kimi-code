@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -12,7 +12,12 @@ import {
   resolveKimiCodeOAuthRef,
 } from '@moonshot-ai/kimi-code-account';
 import { KIMI_REGION_PROFILES } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
-import { removeDirectory, startHttpFixture, zipArchive } from '@moonshot-ai/testkit/fixtures';
+import {
+  removeDirectory,
+  startFakeMcpHttpServer,
+  startHttpFixture,
+  zipArchive,
+} from '@moonshot-ai/testkit/fixtures';
 import { say, startFakeModel } from '@moonshot-ai/testkit/model';
 import {
   createGitHubSource,
@@ -2230,6 +2235,178 @@ describe('server-v2 /api/v1 plugins', () => {
       await call('POST', '/api/v1/config', { experimental: { cli: { ui_plugins: false } } });
       await teamCatalog.close();
       await downCatalog.close();
+    }
+  });
+
+  it('supports private top-level backend via POST /plugins/:id/backend:call without exposing Agent tools', async () => {
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-kap-plugin-backend-ws-'));
+    const pluginSource = await mkdtemp(join(tmpdir(), 'kimi-kap-plugin-backend-src-'));
+    createdDirs.push(workDir, pluginSource);
+    const realWorkDir = await realpath(workDir);
+    const httpMcp = await startFakeMcpHttpServer({
+      name: 'shared-http',
+      tools: [{ name: 'shared_info', reply: 'ok' }],
+    });
+
+    await mkdir(join(pluginSource, 'dist'), { recursive: true });
+    await mkdir(join(pluginSource, 'backend'), { recursive: true });
+    await writeFile(join(pluginSource, 'dist', 'index.js'), 'export async function activate() {}\n', 'utf8');
+    await writeFile(
+      join(pluginSource, 'backend', 'index.mjs'),
+      [
+        'export default {',
+        '  async compilePdf(args, ctx) {',
+        '    return { pid: process.pid, texFile: args.texFile, note: args.note, ctx };',
+        '  },',
+        '  async throwReadable() {',
+        '    throw new Error("LaTeX fatal error on page 2");',
+        '  }',
+        '};',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    await writeFile(
+      join(pluginSource, 'kimi.plugin.json'),
+      JSON.stringify({
+        id: 'latex-preview',
+        name: 'LaTeX Preview',
+        version: '1.0.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        pages: [{ id: 'preview', title: 'Preview' }],
+        backend: './backend/index.mjs',
+        mcpServers: {
+          sharedStore: {
+            transport: 'http',
+            url: httpMcp.url,
+          },
+        },
+      }),
+      'utf8',
+    );
+
+    try {
+      expect(
+        (await call('POST', '/api/v1/config', { experimental: { cli: { ui_plugins: true } } })).body.code,
+      ).toBe(0);
+      expect(
+        (
+          await call('POST', '/api/v1/plugins', {
+            source: pluginSource,
+            grant_permissions: true,
+            trust_local_process: true,
+          })
+        ).body.code,
+      ).toBe(0);
+
+      const detail = await call<{
+        root: string;
+        has_backend?: boolean;
+        backend?: { entry: string; enabled: boolean };
+        mcp_servers: Array<{
+          name: string;
+          transport: string;
+        }>;
+      }>('GET', '/api/v1/plugins/latex-preview');
+      expect(detail.body.code).toBe(0);
+      expect(detail.body.data.has_backend).toBe(true);
+      expect(detail.body.data.backend).toEqual({
+        entry: './backend/index.mjs',
+        enabled: true,
+      });
+      expect(detail.body.data.mcp_servers).toEqual([
+        expect.objectContaining({
+          name: 'sharedStore',
+          transport: 'http',
+        }),
+      ]);
+
+      const createdWorkspace = await call<{ id: string }>('POST', '/api/v1/workspaces', {
+        root: realWorkDir,
+      });
+      expect(createdWorkspace.body.code).toBe(0);
+
+      const createdSession = await call<{ id: string }>('POST', '/api/v1/sessions', {
+        workspace_id: createdWorkspace.body.data.id,
+      });
+      expect(createdSession.body.code).toBe(0);
+      const sessionId = createdSession.body.data.id;
+
+      const sessionTools = await call<{ tools: Array<{ name: string }> }>(
+        'GET',
+        `/api/v1/tools?session_id=${encodeURIComponent(sessionId)}`,
+      );
+      expect(sessionTools.body.code).toBe(0);
+      const toolNames = sessionTools.body.data.tools.map((t) => t.name);
+      expect(toolNames.some((n) => n.includes('compilePdf'))).toBe(false);
+      expect(toolNames).toContain('mcp__plugin-latex-preview_sharedStore__shared_info');
+
+      const tricky = `hello\u2028world\u2029latex`;
+      const backendCall1 = await call<{
+        result: {
+          pid: number;
+          texFile: string;
+          note: string;
+          ctx: Record<string, unknown>;
+        };
+      }>('POST', '/api/v1/plugins/latex-preview/backend:call', {
+        method: 'compilePdf',
+        args: { texFile: 'main.tex', note: tricky },
+        session_id: sessionId,
+      });
+      expect(backendCall1.body.code).toBe(0);
+      expect(backendCall1.body.data.result.texFile).toBe('main.tex');
+      expect(backendCall1.body.data.result.note).toBe(tricky);
+      expect(backendCall1.body.data.result.ctx).toEqual({
+        caller: 'ui',
+        pluginId: 'latex-preview',
+        pluginRoot: detail.body.data.root,
+        sessionId,
+        cwd: realWorkDir,
+        workspaceRoot: realWorkDir,
+      });
+
+      const backendCall2 = await call<{
+        result: {
+          pid: number;
+          ctx: Record<string, unknown>;
+        };
+      }>('POST', '/api/v1/plugins/latex-preview/backend:call', {
+        method: 'compilePdf',
+        args: { texFile: 'appendix.tex', note: 'second' },
+      });
+      expect(backendCall2.body.code).toBe(0);
+      expect(backendCall2.body.data.result.pid).toBe(backendCall1.body.data.result.pid);
+      expect(backendCall2.body.data.result.ctx).toEqual({
+        caller: 'ui',
+        pluginId: 'latex-preview',
+        pluginRoot: detail.body.data.root,
+      });
+
+      const missingMethodCall = await call('POST', '/api/v1/plugins/latex-preview/backend:call', {
+        method: 'unknownMethod',
+      });
+      expect(missingMethodCall.body.code).toBe(40001);
+      expect(missingMethodCall.body.msg).toContain('Backend method "unknownMethod" was not found');
+
+      const thrownErrorCall = await call('POST', '/api/v1/plugins/latex-preview/backend:call', {
+        method: 'throwReadable',
+      });
+      expect(thrownErrorCall.body.code).toBe(40001);
+      expect(thrownErrorCall.body.msg).toContain('LaTeX fatal error on page 2');
+
+      const sharedNoSession = await call<{
+        content: Array<{ type: string; text: string }>;
+        is_error: boolean;
+      }>('POST', '/api/v1/plugins/latex-preview/mcp/sharedStore/tools/shared_info:call', {
+        arguments: {},
+      });
+      expect(sharedNoSession.body.code).toBe(0);
+    } finally {
+      await call('POST', '/api/v1/plugins/latex-preview:remove');
+      await call('POST', '/api/v1/config', { experimental: { cli: { ui_plugins: false } } });
+      await httpMcp.close();
     }
   });
 });

@@ -1015,6 +1015,14 @@ export class AuthSummaryService implements IAuthSummaryService {
       const providers = this.providerService.listProviderConfigs();
       const models = this.providerService.listModelRecords();
       const modelId = modelOverride ?? this.providerService.getDefaultModelId();
+      if (
+        modelId !== undefined &&
+        modelId !== '' &&
+        typeof this.providerService.isRuntimeModel === 'function' &&
+        this.providerService.isRuntimeModel(modelId)
+      ) {
+        return;
+      }
       const configured = modelId === undefined || modelId === '' ? undefined : models[modelId];
       if (Object.keys(providers).length === 0 && !isProviderlessModel(configured)) {
         throw new AuthProvisioningRequiredError();

@@ -151,6 +151,11 @@ name: E2E
 # VSIX and the newest Desktop canary. They run on Linux, on Linux with the
 # latest LTS Node, on Windows and, after the macOS E2E jobs, on macOS, every
 # night and on manual runs with the notify or artifacts input.
+# The Desktop E2E jobs on Windows always run the Bash that Desktop bundles.
+# desktop-windows-bash.yml builds Desktop on one more Windows machine every
+# night and runs the scenarios about commands with Git Bash, then one scenario
+# with Git hidden. It hands in no results file: when it fails, the notify job
+# names the job and the step that failed.
 # Each unit shard and each release artifact job writes its failed cases where
 # the notify job reads them, and the summary lists the unit tests and the release
 # artifacts in parts of their own, after the E2E and repeat parts.
@@ -1525,6 +1530,12 @@ jobs:
       vscode: ${{ matrix.vscode }}
       desktop: ${{ matrix.desktop }}
 
+  windows-desktop-bash:
+    name: Windows Desktop with Git Bash and without Git
+    needs: gate
+    if: ${{ needs.gate.outputs.nightly == 'true' }}
+    uses: ./.github/workflows/desktop-windows-bash.yml
+
   macos-artifacts:
     name: Release artifacts (macOS)
     needs: [gate, build, macos]
@@ -1538,7 +1549,7 @@ jobs:
 
   notify:
     name: Notify Feishu about nightly failures
-    needs: [gate, build, tui, acp, desktop, web, windows, windows-nightly, macos, engine-random, perf, interaction, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, macos-artifacts]
+    needs: [gate, build, tui, acp, desktop, web, windows, windows-nightly, macos, engine-random, perf, interaction, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, windows-desktop-bash, macos-artifacts]
     if: ${{ always() && (needs.gate.outputs.nightly == 'true' || (needs.gate.outputs.daytime == 'true' && needs.gate.outputs.run == 'true') || inputs.notify_run_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
