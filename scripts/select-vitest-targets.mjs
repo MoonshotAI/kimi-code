@@ -48,6 +48,7 @@ export const UNDECLARED_READS = [
   { from: /^packages\/kap-server\/src\/services\/plugins\/pluginBridgeRuntime\.ts$/, tests: 'apps/desktop/tests/renderer/client/uiPluginLifecycle.test.ts' },
   { from: /^packages\/kap-server\/src\/services\/plugins\/pluginBridgeRuntime\.ts$/, tests: 'apps/desktop/tests/renderer/client/uiPluginRequests.test.ts' },
   { from: /^packages\/kap-server\/src\/services\/plugins\/pluginBridgeRuntime\.ts$/, tests: 'apps/desktop/tests/renderer/client/uiPluginSessions.test.ts' },
+  { from: /^packages\/kap-server\/src\/services\/plugins\/pluginBridgeRuntime\.ts$/, tests: 'apps/desktop/tests/renderer/features/pluginDynamicProviderSelector.test.ts' },
   { from: /^packages\/kap-server\/schema\/asyncapi\.json$/, tests: 'apps/desktop/tests/renderer/core/api.test.ts' },
 ];
 

@@ -37,6 +37,7 @@ export interface LiveUi {
   addProject(workspace: AppWorkspace): Promise<void>;
   removeProject(workspaceId: string): Promise<void>;
   changeSession(sessionId: string, change: Partial<AppSession>): Promise<void>;
+  useLocale(locale: 'en' | 'zh'): void;
   mount(root: Component | (() => unknown), props?: Record<string, unknown>): Promise<MountedUi>;
 }
 
@@ -58,6 +59,11 @@ export function installBrowserGaps(): void {
     matches: false, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
   }));
   if (typeof document.elementFromPoint !== 'function') document.elementFromPoint = () => null;
+  const caret = (): DOMRect => new DOMRect(0, 0, 10, 20);
+  Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, writable: true, value: () => [caret()] });
+  Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, writable: true, value: caret });
+  window.scrollBy = () => {};
+  HTMLElement.prototype.scrollIntoView = () => {};
   const measure = { font: '', measureText: (text: string) => ({ width: text.length * 8 }) };
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => measure as never);
 }
@@ -162,6 +168,7 @@ export function useLiveUi(options: LiveUiOptions = {}): LiveUi {
   afterEach(() => {
     for (const app of mounted.splice(0)) app.unmount();
     document.body.replaceChildren();
+    i18n.global.locale.value = options.locale ?? 'en';
   });
 
   afterAll(() => {
@@ -209,6 +216,9 @@ export function useLiveUi(options: LiveUiOptions = {}): LiveUi {
       rows[index] = { ...rows[index]!, ...change };
       live().onEvent({ type: 'sessionWorkChanged', sessionId, busy: false, session: rows[index] }, { sessionId });
       await settle();
+    },
+    useLocale: (locale) => {
+      i18n.global.locale.value = locale;
     },
     mount: async (root, props = {}) => {
       const host = document.createElement('div');

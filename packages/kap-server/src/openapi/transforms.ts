@@ -76,9 +76,9 @@ const fileUploadMultipartSchema = {
   required: ['file'],
 } as const;
 
-const errorEnvelopeSchema = openApiDocumentEnvelopeJsonSchema(z.null());
+const errorEnvelopeSchema = () => openApiDocumentEnvelopeJsonSchema(z.null());
 
-const fsActionRequestSchema = {
+const fsActionRequestSchema = () => ({
   oneOf: [
     openApiDocumentJsonSchema(fsListRequestSchema),
     openApiDocumentJsonSchema(fsReadRequestSchema),
@@ -94,9 +94,9 @@ const fsActionRequestSchema = {
     openApiDocumentJsonSchema(fsOpenInRequestSchema),
     openApiDocumentJsonSchema(fsRevealRequestSchema),
   ],
-} as const;
+}) as const;
 
-const fsActionResponseSchema = {
+const fsActionResponseSchema = () => ({
   oneOf: [
     openApiDocumentEnvelopeJsonSchema(fsListResponseSchema),
     openApiDocumentEnvelopeJsonSchema(fsReadResponseSchema),
@@ -112,7 +112,7 @@ const fsActionResponseSchema = {
     openApiDocumentEnvelopeJsonSchema(fsOpenInResponseSchema),
     openApiDocumentEnvelopeJsonSchema(fsRevealResponseSchema),
   ],
-} as const;
+}) as const;
 
 interface SessionActionDoc {
   readonly response: z.ZodType;
@@ -363,7 +363,7 @@ function patchFileDownload(paths: Record<string, unknown>): void {
   });
   setResponse(operation, '404', {
     description: 'File not found',
-    content: jsonContent(errorEnvelopeSchema),
+    content: jsonContent(errorEnvelopeSchema()),
   });
 }
 
@@ -480,11 +480,11 @@ function patchFsAction(paths: Record<string, unknown>): void {
   );
   operation['requestBody'] = {
     required: true,
-    content: jsonContent(fsActionRequestSchema),
+    content: jsonContent(fsActionRequestSchema()),
   };
   setResponse(operation, '200', {
     description: 'Filesystem action response',
-    content: jsonContent(fsActionResponseSchema),
+    content: jsonContent(fsActionResponseSchema()),
   });
 }
 
@@ -540,7 +540,7 @@ function setRawDownloadErrorResponses(operation: Record<string, unknown>): void 
   for (const status of ['400', '403', '404', '409', '413', '500']) {
     setResponse(operation, status, {
       description: 'File download failed',
-      content: jsonContent(errorEnvelopeSchema),
+      content: jsonContent(errorEnvelopeSchema()),
     });
   }
 }

@@ -10,6 +10,7 @@ import {
 	mixTableGeneration,
 	refersToMix,
 	SPACE,
+	TRANSPARENT,
 } from "./cell-buffer.ts";
 import {
 	type BoxStyle,
@@ -32,7 +33,7 @@ import {
 	styleChangedSymbol,
 	type TextBlockStyle,
 } from "./element.ts";
-import { TextLayout, type VisualLine } from "./text-layout.ts";
+import { TextLayout } from "./text-layout.ts";
 
 type InlineNode = Span | string;
 
@@ -96,12 +97,15 @@ class BlockContent implements CanvasHooks {
 
 	measureWidth(width: number): number {
 		// The widest logical line is the same at every width, so the text is not wrapped again at this one.
-		return layOut(this, this.layout?.width ?? width).maxHardLineWidth;
+		const layout = layOut(this, this.layout?.width ?? width);
+		const clamp = lineClampOf(this.block);
+		if (clamp === undefined) return layout.maxHardLineWidth;
+		const { widest, last, more } = layout.firstHardLines(clamp);
+		return more ? Math.max(widest, last + 1) : widest;
 	}
 
 	measureHeight(width: number): number {
-		const layout = layOut(this, width);
-		return layout.text === "" ? 0 : layout.lines.length;
+		return shownRows(this.block, layOut(this, width));
 	}
 
 	paint(context: PaintContext): void {
@@ -481,7 +485,7 @@ class RowCells implements ParsedLine {
 	set(x: number, char: string, fg: number, bg: number, attrs: number, link: string, href: string): void {
 		this.chars[x] = char;
 		this.fg[x] = fg;
-		this.bg[x] = bg;
+		this.bg[x] = bg === 0 ? TRANSPARENT : bg;
 		this.attrs[x] = attrs;
 		this.links[x] = link;
 		this.hrefs[x] = href;
@@ -497,37 +501,87 @@ class RowCells implements ParsedLine {
 const row = new RowCells();
 const unitStrings: string[] = [];
 
-function ellipsisColumn(content: BlockContent, line: VisualLine, width: number): number {
-	const ellipsis = content.block[layoutSymbol].style.textOverflow === "ellipsis";
-	return ellipsis && line.width > width ? width - 1 : Number.POSITIVE_INFINITY;
+function lineClampOf(block: TextBlock): number | undefined {
+	const clamp = block[layoutSymbol].style.lineClamp;
+	return clamp === undefined || clamp < 1 ? undefined : Math.floor(clamp);
+}
+
+function shownRows(block: TextBlock, layout: TextLayout): number {
+	const rows = layout.text === "" ? 0 : layout.lines.length;
+	const clamp = lineClampOf(block);
+	return clamp === undefined ? rows : Math.min(rows, clamp);
+}
+
+/** The ellipsis that ends a row where the row cuts its text. */
+export interface RowEllipsis {
+	/** The column it takes, right after the graphemes the row still shows. */
+	readonly column: number;
+	/** The offset of the first grapheme it hides, or the end of its row where it only hides the rows after it. */
+	readonly cut: number;
+	/** The end of the text it stands for: the end of its row, or of the whole text where it ends a lineClamp. */
+	readonly end: number;
+	/**
+	 * The offset of the text it belongs to, which gives it its style and the pointer events over it. As in Chrome, that
+	 * is the last thing its row shows: the line break that ends the row where the row keeps all its text, otherwise the
+	 * last grapheme the row shows, or the first one it hides where it shows none.
+	 */
+	readonly owner: number;
+}
+
+/**
+ * The ellipsis of a row: a row cut at the right edge with textOverflow "ellipsis" has one, and so does the last row a
+ * lineClamp shows when more text follows. It takes the column after the graphemes that fit in front of it, and the
+ * rest of the row does not show.
+ */
+export function rowEllipsis(
+	block: TextBlock,
+	layout: TextLayout,
+	line: number,
+	width: number,
+): RowEllipsis | undefined {
+	const row = layout.lines[line]!;
+	const shown = shownRows(block, layout);
+	const endsClamp = line === shown - 1 && shown < layout.lines.length;
+	if (!endsClamp && !(block[layoutSymbol].style.textOverflow === "ellipsis" && row.width > width)) return undefined;
+	const room = Math.min(row.width, width - 1);
+	let column = 0;
+	let last: number | undefined;
+	let index = layout.graphemeIndexAt(row.start);
+	for (; layout.graphemeStart(index) < row.end; index++) {
+		const cells = layout.graphemeWidth(index);
+		if (cells === 0) continue;
+		if (column + cells > room) break;
+		last = layout.graphemeStart(index);
+		column += cells;
+	}
+	const cut = Math.min(layout.graphemeStart(index), row.end);
+	const owner = cut === row.end && row.hardBreak ? row.end : (last ?? cut);
+	return { column, cut, end: endsClamp ? layout.text.length : row.end, owner };
 }
 
 function paintText(content: BlockContent, layout: TextLayout, context: PaintContext): void {
-	const { renderedText: text, runs, fill } = content;
+	const { renderedText: text, runs, fill, block } = content;
 	const lines = text === "" ? [] : layout.lines;
+	const shown = shownRows(block, layout);
 	const { visible } = context;
 	const end = visible.y + visible.height;
-	for (let y = visible.y; y < (fill === 0 ? Math.min(end, lines.length) : end); y++) {
-		const line = lines[y];
+	for (let y = visible.y; y < (fill === 0 ? Math.min(end, shown) : end); y++) {
+		const line = y < shown ? lines[y] : undefined;
 		row.reserve(Math.max(line?.width ?? 0, context.width));
 		let x = 0;
 		if (line) {
-			const cut = ellipsisColumn(content, line, context.width);
+			const ellipsis = rowEllipsis(block, layout, y, context.width);
+			const shownEnd = ellipsis?.cut ?? line.end;
 			let runIndex = runIndexAt(runs, line.start);
 			let style = runs[runIndex]!.style;
 			let nextRun = runs[runIndex + 1]?.start ?? text.length;
-			for (let index = layout.graphemeIndexAt(line.start); layout.graphemeStart(index) < line.end; index++) {
+			for (let index = layout.graphemeIndexAt(line.start); layout.graphemeStart(index) < shownEnd; index++) {
 				const width = layout.graphemeWidth(index);
 				if (width === 0) continue;
 				const start = layout.graphemeStart(index);
 				while (start >= nextRun) {
 					style = runs[++runIndex]!.style;
 					nextRun = runs[runIndex + 1]?.start ?? text.length;
-				}
-				if (x + (text.charCodeAt(start) === TAB ? TAB_WIDTH : width) > cut) {
-					if (cut >= 0) row.setGrapheme(x, "…", 1, style);
-					x += 1;
-					break;
 				}
 				const length = layout.graphemeEnd(index) - start;
 				const code = text.charCodeAt(start);
@@ -539,6 +593,12 @@ function paintText(content: BlockContent, layout: TextLayout, context: PaintCont
 					else row.setGrapheme(x, grapheme, width, style);
 				}
 				x += width;
+			}
+			if (ellipsis) {
+				if (ellipsis.column < context.width) {
+					row.setGrapheme(x, "…", 1, runs[runIndexAt(runs, ellipsis.owner)]!.style);
+				}
+				x += 1;
 			}
 		}
 		row.width = fill === 0 ? x : Math.max(x, context.width);
@@ -556,11 +616,14 @@ function paintDecomposed(grapheme: string, x: number, style: RunStyle): void {
 	}
 }
 
-/** One rect for each row the text between two rendered offsets takes, from the text's top left corner. */
-function textRects(layout: TextLayout, start: number, end: number): Rect[] {
+/**
+ * One rect for each of the first `rows` rows the text between two rendered offsets takes, from the text's top left
+ * corner.
+ */
+function textRects(layout: TextLayout, start: number, end: number, rows: number): Rect[] {
 	const { lines } = layout;
 	const rects: Rect[] = [];
-	for (let line = layout.lineIndexAt(start); line < lines.length && lines[line]!.start < end; line++) {
+	for (let line = layout.lineIndexAt(start); line < rows && lines[line]!.start < end; line++) {
 		const { start: lineStart, end: lineEnd } = lines[line]!;
 		let left = -1;
 		let right = 0;
@@ -579,21 +642,27 @@ function textRects(layout: TextLayout, start: number, end: number): Rect[] {
 	return rects;
 }
 
+/**
+ * The offset of the text a block shows at a cell: the grapheme painted there, or the text the ellipsis there belongs
+ * to. Undefined for a cell that shows no text: past its row, in a row a lineClamp hides, or under a grapheme the right
+ * edge cuts.
+ */
 function offsetPaintedAt(
-	content: BlockContent,
+	block: TextBlock,
 	layout: TextLayout,
 	width: number,
 	column: number,
-	lineIndex: number,
+	line: number,
 ): number | undefined {
-	const line = layout.lines[lineIndex];
-	if (!line) return undefined;
-	const cut = ellipsisColumn(content, line, width);
+	if (line < 0 || line >= shownRows(block, layout) || column < 0 || column >= width) return undefined;
+	const ellipsis = rowEllipsis(block, layout, line, width);
+	if (ellipsis && column >= ellipsis.column) return column === ellipsis.column ? ellipsis.owner : undefined;
+	const row = layout.lines[line]!;
 	let x = 0;
-	for (let index = layout.graphemeIndexAt(line.start); layout.graphemeStart(index) < line.end; index++) {
+	for (let index = layout.graphemeIndexAt(row.start); layout.graphemeStart(index) < row.end; index++) {
 		const cells = layout.graphemeWidth(index);
 		if (cells === 0) continue;
-		if (x + cells > cut) return column === x ? layout.graphemeStart(index) : undefined;
+		if (x + cells > width) return undefined;
 		if (column < x + cells) return layout.graphemeStart(index);
 		x += cells;
 	}
@@ -612,17 +681,22 @@ export function spanAt(block: TextBlock, column: number, lineIndex: number): Spa
 	if (childrenOf(block).length === 0) return undefined;
 	const content = block[contentSymbol];
 	const width = Math.max(1, block[layoutSymbol].rect.width);
-	const offset = withTemporaryText(() => offsetPaintedAt(content, layOut(content, width), width, column, lineIndex));
+	const offset = withTemporaryText(() => offsetPaintedAt(block, layOut(content, width), width, column, lineIndex));
 	return offset === undefined ? undefined : spanContaining(block, offset);
 }
 
 export interface SelectableText {
+	readonly block: TextBlock;
 	readonly layout: TextLayout;
+	readonly width: number;
 	readonly ranges: readonly number[];
+	/** The rows the block shows: those of its layout, or as many as its lineClamp. */
+	readonly rows: number;
 }
 
 export function selectableText(block: TextBlock, selectable: boolean): SelectableText {
-	const layout = layOut(block[contentSymbol], Math.max(1, block[layoutSymbol].rect.width));
+	const width = Math.max(1, block[layoutSymbol].rect.width);
+	const layout = layOut(block[contentSymbol], width);
 	const { runs, renderedText } = block[contentSymbol];
 	const ranges: number[] = [];
 	for (let index = 0; index < runs.length; index++) {
@@ -632,7 +706,7 @@ export function selectableText(block: TextBlock, selectable: boolean): Selectabl
 		if (ranges.at(-1) === start) ranges[ranges.length - 1] = end;
 		else ranges.push(start, end);
 	}
-	return { layout, ranges };
+	return { block, layout, width, ranges, rows: shownRows(block, layout) };
 }
 
 export function isTextSelectable(block: TextBlock, renderedOffset: number): boolean {
@@ -653,26 +727,11 @@ const OFF_TEXT: TextHit = { onText: false, cursor: undefined, hasLink: false, se
 
 export function textCursorAt(block: TextBlock, localX: number, localY: number): TextHit {
 	const { width } = block.getBoundingClientRect();
-	if (width <= 0 || localX < 0 || localX >= width || localY < 0) return OFF_TEXT;
+	if (width <= 0) return OFF_TEXT;
 	return withTemporaryText(() => {
 		const content = block[contentSymbol];
-		const layout = layOut(content, width);
-		const row = layout.lines[localY];
-		if (localY < 0 || localY >= layout.lines.length || !row) return OFF_TEXT;
-		const ellipsis = block[layoutSymbol].style.textOverflow === "ellipsis" && row.width > width;
-		const cut = ellipsis ? width - 1 : width;
-		let x = 0;
-		for (let index = layout.graphemeIndexAt(row.start); layout.graphemeStart(index) < row.end; index++) {
-			const gWidth = layout.graphemeWidth(index);
-			if (ellipsis && x + gWidth > cut) {
-				if (localX !== x || cut < 0) return OFF_TEXT;
-				return hitAt(content, layout.graphemeStart(index), block);
-			}
-			if (!ellipsis && x + gWidth > width) return OFF_TEXT;
-			if (localX < x + gWidth) return hitAt(content, layout.graphemeStart(index), block);
-			x += gWidth;
-		}
-		return OFF_TEXT;
+		const offset = offsetPaintedAt(block, layOut(content, width), width, localX, localY);
+		return offset === undefined ? OFF_TEXT : hitAt(content, offset, block);
 	});
 }
 
@@ -809,7 +868,7 @@ export class Span extends Element {
 		const rects = withTemporaryText(() => {
 			const layout = layOut(content, width);
 			const { renderedStart, renderedEnd } = this[contentSymbol];
-			return textRects(layout, renderedStart, renderedEnd);
+			return textRects(layout, renderedStart, renderedEnd, shownRows(block, layout));
 		});
 		return rects.map((rect) => ({ ...rect, x: x + rect.x, y: y + rect.y }));
 	}

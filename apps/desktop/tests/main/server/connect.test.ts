@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   isPackaged: vi.fn(() => true),
   desktopServerSecret: vi.fn(() => 'launch-secret'),
   setEmbeddedServerOrigin: vi.fn(),
+  setEmbeddedServerStarting: vi.fn(),
   setServerRegionSource: vi.fn(),
   restoreRemoteControlOnStartup: vi.fn((): Promise<void> => Promise.resolve()),
   continueSessionsAfterRestart: vi.fn((): Promise<void> => Promise.resolve()),
@@ -68,6 +69,7 @@ vi.mock('../../../src/main/server/loopback-port', () => ({
 vi.mock('../../../src/main/server/server-auth', () => ({
   desktopServerSecret: mocks.desktopServerSecret,
   setEmbeddedServerOrigin: mocks.setEmbeddedServerOrigin,
+  setEmbeddedServerStarting: mocks.setEmbeddedServerStarting,
 }));
 vi.mock('../../../src/main/server/region', () => ({
   setServerRegionSource: mocks.setServerRegionSource,

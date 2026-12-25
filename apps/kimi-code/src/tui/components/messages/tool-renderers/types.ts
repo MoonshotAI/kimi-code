@@ -228,26 +228,6 @@ export function createToolCardFrame(...headerChildren: Element[]): ToolCardFrame
   return { root, headerRow, bodyBox };
 }
 
-export function buildTreeBranchRow(
-  branchPrefix: string,
-  branchWidth: number,
-  nodes: readonly (Span | string)[],
-): Box {
-  const row = new Box();
-  Object.assign(row.style, { paddingLeft: 2, flexDirection: 'row' });
-  const branchBlock = new TextBlock(branchPrefix);
-  Object.assign(branchBlock.style, {
-    width: branchWidth,
-    flexShrink: 0,
-    userSelect: 'none',
-  });
-  const contentBlock = new TextBlock();
-  Object.assign(contentBlock.style, { flexGrow: 1, flexBasis: 0 });
-  contentBlock.append(...nodes);
-  row.append(branchBlock, contentBlock);
-  return row;
-}
-
 export class ToolTextComponent extends CloneableDomBox {
   private readonly text: Text;
 

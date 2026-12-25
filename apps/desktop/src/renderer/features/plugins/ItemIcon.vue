@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { isSafePluginImageUrl } from '../../core/lib';
 import { Icon } from '../../ui';
-import { ICONS, type IconName } from '../../ui/icons/icons';
+import { resolveBuiltinIconName, type IconName } from '../../ui/icons/icons';
 
 const props = withDefaults(defineProps<{
   src?: string;
@@ -21,13 +21,7 @@ watch(() => props.src, () => {
 
 const trimmedSrc = computed(() => (typeof props.src === 'string' ? props.src.trim() : ''));
 
-const builtinIconName = computed<IconName | null>(() => {
-  const candidate = trimmedSrc.value;
-  if (candidate && Object.hasOwn(ICONS, candidate)) {
-    return candidate as IconName;
-  }
-  return null;
-});
+const builtinIconName = computed<IconName | null>(() => resolveBuiltinIconName(trimmedSrc.value));
 
 const validImageSrc = computed<string | null>(() => {
   if (builtinIconName.value !== null) return null;
