@@ -55,24 +55,24 @@
 - hint 紧贴标题（中间无空行）；hint 与正文之间有 1 空行。
 - 每行最终经 `truncateToWidth(line, width)`，CJK / 窄终端不超宽。
 
-## 4. hint 行与文案词汇（英文 UI）
+## 4. hint 行与文案词汇
 
 每段 hint 形如「**键位 + 描述**」，段间用 ` · `（单空格中点）分隔。
 
-| 动作 | 键位 token | 描述词 | 完整片段 |
-|---|---|---|---|
-| 移动 | `↑↓` | navigate | `↑↓ navigate` |
-| 翻页 | `←→` 或 `PgUp/PgDn` | page | `←→ page` |
-| 确认 / 选中 | `Enter` | select | `Enter select` |
-| 取消 / 关闭 | `Esc` | cancel | `Esc cancel` |
-| 删除 | `D` | delete | `D delete` |
-| 清空搜索 | `Backspace` | clear | `Backspace clear` |
-| 切 provider | `Tab` | toggle provider | `Tab toggle provider` |
-| 搜索（标题后缀） | 打字 | — | `(type to search)` |
+| 动作 | 键位 token | 描述词 | 英文片段 | 中文片段 |
+|---|---|---|---|---|
+| 移动 | `↑↓` | navigate | `↑↓ navigate` | `↑↓ 移动` |
+| 翻页 | `←→` 或 `PgUp/PgDn` | page | `←→ page` | `←→ 翻页` |
+| 确认 / 选中 | `Enter` | select | `Enter select` | `Enter 确认` |
+| 取消 / 关闭 | `Esc` | cancel | `Esc cancel` | `Esc 取消` |
+| 删除 | `D` | delete | `D delete` | `D 删除` |
+| 清空搜索 | `Backspace` | clear | `Backspace clear` | `Backspace 清空` |
+| 切 provider | `Tab` | toggle provider | `Tab toggle provider` | `Tab 切换供应商` |
+| 搜索（标题后缀） | 打字 | — | `(type to search)` | `（输入即可搜索）` |
 
-- **键位 token 首字母大写**（`Enter` / `Esc` / `Tab` / `Backspace` / `D`），**描述词全小写**（navigate / select / cancel / page / delete / clear）；方向符 `↑↓` / `←→` 原样。
+- **键位 token 首字母大写**（`Enter` / `Esc` / `Tab` / `Backspace` / `D`），**英文描述词全小写**（navigate / select / cancel / page / delete / clear）；方向符 `↑↓` / `←→` 原样。
 - 方向符统一 `↑↓`（不用 `▲/▼`）。
-- 「离开对话框」统一只说 `cancel`（不混用 close / back / exit / dismiss）。业务语义（如审批的 reject）例外。
+- 「离开对话框」统一只说 `cancel`，中文说「取消」（不混用 close / back / exit / dismiss）。业务语义（如审批的 reject）例外。
 - hint 随状态精简：可搜索列表无 query 时，「type to search」在标题后缀已出现，hint 不重复；有 query 时 hint 追加 `Backspace clear`。
 
 ## 5. Tab 条（`/model` 的 provider 切换）
