@@ -3,9 +3,11 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path';
 
 import { KIMI_BUILD_INFO } from '#/cli/build-info';
+import { holdCacheLease, markCacheUsed } from './cache-prune';
 import {
   getNativeCacheBase,
   getSeaAssetSource,
+  sanitizeSegment,
   type NativeAssetSource,
 } from './native-assets';
 import {
@@ -60,11 +62,6 @@ function toBuffer(value: ArrayBuffer | ArrayBufferView | Buffer | string): Buffe
 
 function sha256(bytes: Buffer | Uint8Array | string): string {
   return createHash('sha256').update(bytes).digest('hex');
-}
-
-function sanitizeSegment(value: string): string {
-  const sanitized = value.replaceAll(/[^a-zA-Z0-9._-]/g, '_');
-  return sanitized.length > 0 ? sanitized : 'unknown';
 }
 
 function readFileSha256(path: string): string | null {
@@ -177,7 +174,9 @@ export function getNativeWebAssetsDir(options: WebAssetOptions = {}): string | n
         `Web asset checksum mismatch for ${file.assetKey}: ${actualSha256} !== ${file.sha256}`,
       );
     }
+    holdCacheLease(dirname(cacheRoot));
     ensureFile(join(cacheRoot, file.relativePath), bytes, file.sha256);
   }
+  markCacheUsed(dirname(dirname(dirname(cacheRoot))));
   return cacheRoot;
 }
