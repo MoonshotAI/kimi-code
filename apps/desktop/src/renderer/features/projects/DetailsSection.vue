@@ -2,8 +2,15 @@
 import { ref, useId, watch } from 'vue';
 import { Icon } from '../../ui';
 import FoldBody from './FoldBody.vue';
+import SectionInfo from './SectionInfo.vue';
 
-const props = defineProps<{ title: string; count?: number; folded?: boolean }>();
+const props = defineProps<{
+  title: string;
+  /** What the section shows and what that does, behind the icon after the caption. */
+  about?: string;
+  count?: number;
+  folded?: boolean;
+}>();
 const emit = defineEmits<{ toggle: [] }>();
 defineSlots<{ default?: () => unknown; tools?: () => unknown; action?: () => unknown; after?: () => unknown }>();
 
@@ -22,13 +29,16 @@ function toggle(): void {
 <template>
   <section class="ds" :class="{ 'is-folded': folded, 'is-shut': shut }" :aria-label="title" data-figure-area>
     <div class="ds-head">
-      <h3 class="ds-title">
-        <button type="button" class="ds-fold" :aria-expanded="!folded" :aria-controls="bodyId" @click="toggle">
-          <span>{{ `${title} ` }}</span>
-          <span v-if="count" class="ds-count">{{ count }}</span>
-          <Icon class="ds-chevron" name="chevron-right" size="sm" />
-        </button>
-      </h3>
+      <div class="ds-caption">
+        <h3 class="ds-title">
+          <button type="button" class="ds-fold" :aria-expanded="!folded" :aria-controls="bodyId" :data-hint="title" @click="toggle">
+            <span class="ds-name">{{ `${title} ` }}</span>
+            <span v-if="count" class="ds-count">{{ count }}</span>
+          </button>
+        </h3>
+        <SectionInfo v-if="about" class="ds-info" :title="title" :text="about" />
+        <Icon class="ds-chevron" name="chevron-right" size="sm" />
+      </div>
       <span v-if="$slots.tools" class="ds-tools" :inert="folded || undefined"><slot name="tools" /></span>
       <slot name="action" />
     </div>
@@ -74,16 +84,15 @@ function toggle(): void {
 }
 .is-shut > .ds-head,
 .is-shut > .ds-head::before { border-radius: var(--radius-lg); }
-.ds-title { flex: 1; min-width: 0; align-self: stretch; margin: 0; font-size: var(--text-base); font-weight: var(--weight-medium); line-height: 20px; }
+.ds-caption { position: relative; flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; align-self: stretch; }
+.ds-title { min-width: 0; margin: 0; font-size: var(--text-base); font-weight: var(--weight-medium); line-height: 20px; }
 .ds-fold {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 100%;
-  height: 100%;
+  max-width: 100%;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-sm);
   background: none;
   color: inherit;
   font: inherit;
@@ -91,7 +100,12 @@ function toggle(): void {
   white-space: nowrap;
   cursor: pointer;
 }
-.ds-fold:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -4px; }
+/* The whole caption folds the section; the icon of the explanation lies above it. */
+.ds-fold::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius-sm); }
+.ds-fold:focus-visible { outline: none; }
+.ds-fold:focus-visible::after { outline: 2px solid var(--color-accent); outline-offset: -4px; }
+.ds-name { overflow: hidden; text-overflow: ellipsis; }
+.ds-info { z-index: var(--z-raised); }
 .ds-count { color: var(--color-text-muted); font-size: var(--text-sm); font-weight: var(--weight-regular); font-variant-numeric: tabular-nums; }
 .ds-chevron {
   width: 12px;

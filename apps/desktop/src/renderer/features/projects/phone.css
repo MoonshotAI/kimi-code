@@ -35,6 +35,7 @@
 .global-preview.mobile .thread-view-head .thread-view-place { margin: 0 var(--space-2) 0 var(--space-1); }
 
 .global-preview.mobile .details .ds-head { height: 44px; }
+.global-preview.mobile .details .ds-info::before { inset: -14px -10px; }
 .global-preview.mobile .details .ds-head .dt-icon { width: 40px; height: 36px; }
 .global-preview.mobile .details .dt-icon > .more-menu-trigger { width: 100%; height: 100%; }
 .global-preview.mobile .details .ds-head .dt-icon svg { width: 16px; height: 16px; }

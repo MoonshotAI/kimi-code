@@ -358,6 +358,7 @@ watch(
         />
         <DetailsSection
           :title="t('projectDetails.roles.title')"
+          :about="t('projectDetails.about.roles')"
           :count="project.roles.length"
           :folded="isFolded('roles')"
           @toggle="setFolded('roles', !isFolded('roles'))"

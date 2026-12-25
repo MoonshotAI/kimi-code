@@ -3,6 +3,21 @@ export default {
   retry: 'Retry now',
   actionFailed: 'That didn’t work. {reason}',
   more: 'More',
+  aboutSection: 'About {title}',
+  about: {
+    notInMain:
+      'Work of sub-sessions that hasn’t reached {branch} on this computer, including work still in progress. “Ask me again” brings the question about it back in the chat, where you decide what happens.',
+    instructions:
+      'Your instructions for the coordinator and all sub-sessions. They get them at the start, and changes at their next turn. What you clearly allow here also counts when Tool approval review checks an action.',
+    files:
+      'Files, folders, links and texts for the work on this project. The coordinator and every sub-session get this list and can read the files. Changes to the list reach them at their next turn.',
+    outcome:
+      'Finished results that sub-sessions put here for you to open. They are copies kept outside the repository, so a later change to the original doesn’t show up here.',
+    roles:
+      'Job descriptions for sub-sessions: what to do, with which models and tools. The coordinator can pick one when it starts a sub-session. Changed instructions only apply to sub-sessions started later.',
+    memory:
+      'Notes that the coordinator and sub-sessions write without asking you. Every sub-session starts with the overview and can open the other notes. You can edit them too, but you don’t have to.',
+  },
   instructions: {
     title: 'Instructions',
     edit: 'Edit instructions',

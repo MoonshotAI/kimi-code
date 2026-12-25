@@ -28,7 +28,7 @@ const rows = computed(() =>
 </script>
 
 <template>
-  <DetailsSection :title="t('projectDetails.memory.title')" :count="rows.length" :folded="folded" @toggle="emit('toggle')">
+  <DetailsSection :title="t('projectDetails.memory.title')" :about="t('projectDetails.about.memory')" :count="rows.length" :folded="folded" @toggle="emit('toggle')">
     <template #action>
       <IconButton
         class="dt-icon"
