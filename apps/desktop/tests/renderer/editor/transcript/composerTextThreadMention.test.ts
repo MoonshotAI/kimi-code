@@ -2,8 +2,8 @@
 import { createApp, h, type App } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { OpenThreadLinkKey } from '../../../../src/renderer/core/contracts';
-import ComposerText from '../../src/transcript/ComposerText.vue';
-import { truncateMentionName } from '../../src/features/mention/pill';
+import ComposerText from '../../../../src/renderer/editor/transcript/ComposerText.vue';
+import { truncateMentionName } from '../../../../src/renderer/editor/features/mention/pill';
 
 const TITLE = 'Decide how long deleted libraries stay in the trash';
 let app: App | null = null;

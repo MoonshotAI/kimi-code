@@ -121,7 +121,7 @@ export interface MentionMenuDeps {
   attachments?: () => AttachmentMentionCandidate[];
   browsers?: () => BrowserMentionCandidate[];
   sessions?: () => SessionMentionCandidate[];
-  threads?: () => ThreadMentionCandidate[];
+  threads?: () => readonly ThreadMentionCandidate[];
   searchSessions?: SessionSearch;
   pluginSources?: () => MentionPluginSource[];
   searchPluginSource?: (sourceKey: string, query: string) => Promise<MentionPluginCandidate[]>;

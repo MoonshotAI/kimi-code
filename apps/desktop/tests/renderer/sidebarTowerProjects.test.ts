@@ -19,19 +19,13 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
       pendingBySession: computed(() => ({})), workspaceGroups: computed(() => []),
     }),
     useWorkspaceViews: () => ({ activeWorkspaceId: ref('ws-1') }),
+    useSidebarSessionLists: () => ({ flatSessions: computed(() => []), doneSessions: computed(() => []) }),
   };
 });
-vi.mock('../../src/renderer/client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
-  const { sessionShellStore: shell } = await import('../../src/renderer/client/stores');
-  return {
-    ...actual,
-    useKimiWebClient: () => ({
-      flatSessions: computed(() => []), doneSessions: computed(() => []), backend: ref('default'),
-      mainView: computed(() => shell().mainView), loadAllSessions: vi.fn(), ensureDoneSessions: vi.fn(), notify: vi.fn(),
-    }),
-  };
-});
+vi.mock('../../src/renderer/client/stores', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
+  sessionListStore: () => ({ loadAllSessions: vi.fn(), ensureDoneSessions: vi.fn() }),
+}));
 vi.mock('../../src/renderer/components/UserMenu.vue', () => ({ default: defineComponent({ render: () => h('div') }) }));
 vi.mock('../../src/renderer/components/UpdateIndicator.vue', () => ({ default: defineComponent({ render: () => h('div') }) }));
 vi.mock('../../src/renderer/components/DebugMenu.vue', () => ({ default: defineComponent({ render: () => h('div') }) }));

@@ -22,12 +22,11 @@ import {
   type DropPosition,
   type PinnedInsertTarget,
   type SidebarViewMode,
-  type WorkspaceSortMode,
 } from '../../core/lib';
 import { useSidebarTabs, useAppearance } from '../../core/composables';
 import { SESSIONS_EXPAND_BATCH } from '../../client/client';
 import { usePinnedOrdering, useSessionViews, useWorkspaceNavigation, useWorkspaceViews, useSidebarSessionLists, useFlatSessions, useSessionActions, useSessionToasts, useSessionAdmin, useWorkspaceBoot } from '../../client/composables';
-import { cliSessionImportStore, hostsStore, sessionViewsStore, sessionsStore, workspacesStore, sessionListStore } from '../../client/stores';
+import { cliSessionImportStore, hostsStore, projectNewsStore, projectsStore, sessionViewsStore, sessionsStore, sidebarOrderStore, sortProjects, workspacesStore, sessionListStore, type ProjectOrder } from '../../client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { track } from '../../client/contracts';
 import { Icon, IconButton, Menu, MenuItem, Tooltip, useOverlayScrollbar } from '../../ui';
@@ -87,7 +86,7 @@ const {
   doneSessionsLoadingMore: doneLoadingMore,
 } = storeToRefs(sessionListStore());
 const {
-  sidebarFlatSessions: flatSessions,
+  sidebarFlatSessions: flatSessionRows,
   sidebarFlatSessionsHasMore: flatHasMore,
   doneSessions,
   doneSessionsHasMore: doneHasMore,
@@ -177,6 +176,8 @@ const { activeWorkspaceId } = useWorkspaceViews();
 const { sortSessions, sortGroups, groupOrder } = useSessionSorting(pendingBySession);
 const allGroups = computed(() => sortGroups(workspaceGroups.value));
 const groups = computed(() => sortGroups(unpinnedWorkspaceGroups.value));
+const flatSessions = computed(() => sortSessions(flatSessionRows.value));
+const doneRegularSessions = computed(() => doneSessions.value.filter((s) => !s.projectId));
 const activeId = computed(() => sessionStore.activeSessionId ?? '');
 
 const {
@@ -354,7 +355,10 @@ const {
 
 const { onDragOver: onGroupDragOver, onDrop: onGroupDrop } = useWorkspaceReorder({
   getOrder: () => allGroups.value.map((g) => g.workspace.id),
-  onReorder: (next) => void workspaces.reorderWorkspaces(next),
+  onReorder: (next) => {
+    void workspaces.reorderWorkspaces(next);
+    setGroupOrder('manual');
+  },
   enabled: () =>
     !pinnedWorkspaceIdsSet.value.has(workspaceDragId.value ?? ''),
 });
@@ -528,6 +532,7 @@ watch(
       void ensureFlatSessions();
     }
     void ensureDoneSessions();
+    void projects.loadProjects({ background: true }).catch(() => undefined);
   },
   { immediate: true },
 );
@@ -561,8 +566,16 @@ function chooseListMode(mode: SidebarViewMode): void {
   closeViewMenu();
 }
 
-function chooseSortMode(mode: WorkspaceSortMode): void {
-  workspaces.setWorkspaceSortMode(mode);
+function setGroupOrder(order: ProjectOrder): void {
+  const plain = order === 'manual' || order === 'recent';
+  sidebarOrder.setWorkspaceOrder(plain ? undefined : order);
+  if (plain) workspaces.setWorkspaceSortMode(order);
+}
+
+const sortable = computed(() => listMode.value === 'grouped' || props.statusTab === 'open');
+const listOrder = computed(() => (listMode.value === 'grouped' ? groupOrder.value : sidebarOrder.sessionOrder));
+
+function chooseOrder(order: ProjectOrder): void {
   closeViewMenu();
   if (listMode.value === 'grouped') setGroupOrder(order);
   else sidebarOrder.setOrder('sessions', order, flatSessions.value.map((session) => session.id));
@@ -825,6 +838,17 @@ const openGroupListeners = {
   onConfirmRename: confirmRenameWorkspace,
   onCancelRename: cancelRenameWorkspace,
   onUpdateRenameValue: updateRenameValue,
+};
+
+const projectChatListeners = {
+  onSelect: onSelectSession,
+  onRename: (id: string, title: string) => void renameSession(id, title),
+  onGenerateTitle: (id: string, done: (title: string | null) => void) => emit('generateTitle', id, done),
+  onArchive: (id: string) => void archiveSessionWithToast(id),
+  onDelete: (id: string) => void deleteSessionWithToast(id),
+  onReload: onReloadSession,
+  onExport: (id: string) => void exportSessionWithToast(id),
+  onPin: onPinSession,
 };
 
 const doneSessionListeners = {

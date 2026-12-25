@@ -20,8 +20,10 @@ import BottomSheet from '../dialogs/BottomSheet.vue';
 import { resolveContextUsageParts } from './ContextComposition.vue';
 import ContextSummaryBody, { resolveCompactPhase } from './ContextSummaryBody.vue';
 import { clampToolbarPopupToViewport } from './toolbarPopup';
+import type { ComposerThreadState } from './composerThread';
 
 const props = defineProps<{
+  thread?: ComposerThreadState;
   toolbar: HTMLElement | null;
   hidden?: boolean;
   otherMenuOpen: boolean;
@@ -40,8 +42,14 @@ const { cancelScheduledCompaction } = usePromptPipeline();
 const { contextInspectorEnabled } = useContextInspector();
 
 const running = computed(() => activity.value !== 'idle');
-const compacting = computed(() => compaction.value?.status === 'running');
-const compactPhase = computed(() => resolveCompactPhase(compaction.value, pendingCompaction.value));
+const compacting = computed(() =>
+  props.thread !== undefined ? props.thread.compacting === true : compaction.value?.status === 'running',
+);
+const compactPhase = computed(() => {
+  const thread = props.thread;
+  if (thread === undefined) return resolveCompactPhase(compaction.value, pendingCompaction.value);
+  return thread.compacting === true ? 'compacting' : thread.compactQueued === true ? 'queued' : 'idle';
+});
 
 const ctxCardOpen = ref(false);
 const ctxCardPinned = ref(false);
@@ -71,13 +79,22 @@ const {
 } = useContextUsage({
   open: ctxCardOpen,
   sessionId,
-  used: () => status.value?.ctxUsed,
+  agentId: () => props.thread?.agentId,
+  used: () => (props.thread !== undefined ? props.thread.ctxUsed : status.value?.ctxUsed),
   running,
   compacting,
   turns,
   onSessionChange: closeCtxCard,
   onRefreshed: () => void nextTick(clampCtxCardToViewport),
 });
+
+const ctxUsed = computed(() =>
+  props.thread !== undefined ? (props.thread.ctxUsed ?? ctxSnapshot.value?.tokens.used) : status.value?.ctxUsed,
+);
+const ctxMax = computed(() =>
+  props.thread !== undefined ? (props.thread.ctxMax ?? ctxSnapshot.value?.tokens.max) : status.value?.ctxMax,
+);
+const showsBreakdown = computed(() => props.thread !== undefined || contextInspectorEnabled.value);
 
 function clearCtxHoverCloseTimer(): void {
   if (ctxHoverCloseTimer !== null) {
@@ -106,14 +123,15 @@ function toggleCtxCard(): void {
 function ContextSummaryContent() {
   return h(ContextSummaryBody, {
     snapshot: ctxSnapshot.value,
-    ctxUsed: status.value?.ctxUsed,
-    ctxMax: status.value?.ctxMax,
+    ctxUsed: ctxUsed.value,
+    ctxMax: ctxMax.value,
     loopControl: config.value?.loopControl,
     loading: ctxLoading.value,
     error: ctxError.value,
     canCompact: canCompactContext.value,
     compactPhase: compactPhase.value,
     showDivider: true,
+    showActions: props.thread === undefined,
     onCompact: handleCompactFromCard,
     onCancelCompact: handleCancelScheduledCompact,
   });
@@ -165,16 +183,16 @@ function onCtxCardKeydown(event: KeyboardEvent): void {
 }
 
 const pct = computed(() => {
-  const max = status.value?.ctxMax ?? 0;
+  const max = ctxMax.value ?? 0;
   if (max <= 0) return 0;
-  return Math.min(100, Math.max(0, Math.ceil(((status.value?.ctxUsed ?? 0) / max) * 100)));
+  return Math.min(100, Math.max(0, Math.ceil(((ctxUsed.value ?? 0) / max) * 100)));
 });
 
 const ctxCardUsage = computed(() =>
   resolveContextUsageParts(
     ctxSnapshot.value,
-    status.value?.ctxUsed,
-    status.value?.ctxMax,
+    ctxUsed.value,
+    ctxMax.value,
     config.value?.loopControl,
     {
       used: (n) => t('inspector.usedAmount', { n }),
@@ -185,11 +203,11 @@ const ctxCardUsage = computed(() =>
 );
 
 const ctxTooltip = computed(() => {
-  const usedRaw = status.value?.ctxUsed ?? 0;
-  const maxRaw = status.value?.ctxMax ?? 0;
+  const usedRaw = ctxUsed.value ?? 0;
+  const maxRaw = ctxMax.value ?? 0;
   const used = formatTokens(usedRaw);
   const max = formatTokens(maxRaw);
-  const base = contextInspectorEnabled.value && maxRaw > 0
+  const base = showsBreakdown.value && maxRaw > 0
     ? t('inspector.ringTooltipWithMax', { used, remaining: formatTokens(Math.max(0, maxRaw - usedRaw)), max, pct: pct.value })
     : t('status.ctxTooltip', { used, max, pct: pct.value });
   if (compactPhase.value === 'queued') return `${t('inspector.compactQueued')} · ${base}`;
@@ -229,7 +247,7 @@ defineExpose({ open: ctxCardOpen, close: closeCtxCard });
 <template>
   <template v-if="!hidden">
     <button
-      v-if="contextInspectorEnabled"
+      v-if="showsBreakdown"
       ref="ctxBtnRef"
       type="button"
       class="ctx-group ctx-trigger"
