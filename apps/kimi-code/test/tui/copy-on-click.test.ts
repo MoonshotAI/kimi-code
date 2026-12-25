@@ -10,10 +10,12 @@ import {
   Box,
   DOM_ELEMENT,
   renderElementToAnsiLines,
+  Span,
   TextBlock,
   themeColor,
   withAlpha,
   type DomComponent,
+  type Element,
 } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
@@ -43,6 +45,10 @@ const ERROR_MESSAGE = [
   'Rate limit reached for requests per minute on this organization.',
   `Request id: req_${'7'.repeat(24)}; retry after the window resets, or lower the request rate to stay inside the plan limits.`,
 ].join('\n');
+const NEXT_ERROR_MESSAGE = [
+  'Rate limit reached again for requests per minute on this organization.',
+  `Request id: req_${'8'.repeat(24)}; wait for the window to reset, or lower the request rate to stay inside the plan limits.`,
+].join('\n');
 const STYLED_ERROR_MESSAGE =
   '\u001B[1mRate limit reached\u001B[22m for requests per minute on this organization; \u001B[33mretry after the window resets\u001B[39m, or lower the request rate.';
 const UNLIT = '0:-1';
@@ -53,6 +59,7 @@ interface Driver {
     handleEvent(event: Record<string, unknown>, sendQueued: () => void): void;
     clearStepRetryAttemptTimer(): void;
   };
+  session: { cancel(): Promise<void> } | undefined;
   beginSessionRequest(): void;
 }
 
@@ -279,24 +286,55 @@ async function show(
   return { driver, vt, git };
 }
 
-async function retry({ driver, vt }: Screen, errorMessage = ERROR_MESSAGE): Promise<void> {
-  const emit = (event: Record<string, unknown>): void => {
+function emitTurnEvents({ driver }: Screen, ...events: Record<string, unknown>[]): void {
+  for (const event of events) {
     driver.sessionEventHandler.handleEvent({ agentId: 'main', sessionId: 'ses-1', turnId: 1, ...event }, () => {});
-  };
-  driver.beginSessionRequest();
-  emit({
+  }
+  driver.state.ui.requestRender();
+}
+
+function emitRetry(screen: Screen, nextAttempt: number, errorMessage: string): void {
+  emitTurnEvents(screen, {
     type: 'turn.step.retrying',
     step: 1,
-    failedAttempt: 1,
-    nextAttempt: 2,
+    failedAttempt: nextAttempt - 1,
+    nextAttempt,
     maxAttempts: 6,
     delayMs: 30_000,
     errorName: 'RateLimitError',
     errorMessage,
     statusCode: 429,
   });
-  driver.state.ui.requestRender();
-  await until(vt, (rows) => rows.some((row) => row.includes('429 · Rate limit reached')));
+}
+
+async function retry(screen: Screen, errorMessage = ERROR_MESSAGE): Promise<void> {
+  screen.driver.beginSessionRequest();
+  emitRetry(screen, 2, errorMessage);
+  await until(screen.vt, (rows) => rows.some((row) => row.includes('429 · Rate limit reached')));
+}
+
+async function retryAgain(screen: Screen, errorMessage: string): Promise<void> {
+  emitRetry(screen, 3, errorMessage);
+  await until(screen.vt, (rows) => rows.some((row) => row.includes('Retrying (3/6)')));
+}
+
+function targetsOf({ state }: Driver, type: 'pointermove' | 'pointerdown' | 'click'): Element[] {
+  const targets: Element[] = [];
+  (state.ui as TuiDomScreen).document.root.addEventListener(type, (event) => targets.push(event.target), {
+    capture: true,
+  });
+  return targets;
+}
+
+function ancestry(element: Element): Element[] {
+  const chain: Element[] = [];
+  for (let at: Element | null = element; at !== null; at = at.parent) chain.push(at);
+  return chain;
+}
+
+function sameAs(element: Element | undefined, before: Element | undefined): string {
+  if (element === before) return 'the same';
+  return element === undefined ? 'nothing' : `another ${element.constructor.name}`;
 }
 
 function stop({ driver }: Screen): void {
@@ -467,6 +505,94 @@ describe('click to copy on the DOM host', () => {
   });
 });
 
+describe('footer and activity pane elements across updates on the DOM host', () => {
+  it('keeps the Spans under the footer path and branch while a refresh adds a part before them and changes the badge', async () => {
+    const screen = await show(true);
+    try {
+      const { driver, vt, git } = screen;
+      const moves = targetsOf(driver, 'pointermove');
+      const under = async (cell: Cell): Promise<Element | undefined> => {
+        await pointAt(vt, cell);
+        return moves.at(-1);
+      };
+      const path = await under(cellOf(vt, SHOWN_DIR, 2));
+      const branch = await under(cellOf(vt, BRANCH, 2));
+      expect([path, branch].map((target) => target instanceof Span && target.textContent)).toEqual([SHOWN_DIR, BADGE]);
+      git.additions = 6;
+      driver.state.footer.setBackgroundCounts({ bashTasks: 1, agentTasks: 0 });
+      driver.state.footer.refreshGitStatus();
+      await until(vt, (rows) => rows.some((row) => row.includes(`[1 task running]  ${SHOWN_DIR}  ${BRANCH} [+6 -1 ↑2]`)));
+      const after = [await under(cellOf(vt, SHOWN_DIR, 2)), await under(cellOf(vt, BRANCH, 2))];
+      expect([sameAs(after[0], path), sameAs(after[1], branch)]).toEqual(['the same', 'the same']);
+      expect(branch instanceof Span && branch.textContent).toBe(`${BRANCH} [+6 -1 ↑2]`);
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it.each([
+    ['path', SHOWN_DIR, WORK_DIR],
+    ['branch', BRANCH, BRANCH],
+  ])('clicks the Span pressed on the %s when the footer refreshes before the release', async (_name, shown, text) => {
+    const screen = await show(true);
+    try {
+      const { driver, vt, git } = screen;
+      const presses = targetsOf(driver, 'pointerdown');
+      const clicks = targetsOf(driver, 'click');
+      const cell = cellOf(vt, shown, 2);
+      await press(vt, cell);
+      git.additions = 6;
+      driver.state.footer.refreshGitStatus();
+      await until(vt, (rows) => rows.some((row) => row.includes(`${SHOWN_DIR}  ${BRANCH} [+6 -1 ↑2]`)));
+      await press(vt, cell, 'm');
+      await expectCopiedWithNotice(vt, text);
+      expect(presses.map((target) => target instanceof Span)).toEqual([true]);
+      expect(clicks.map((target) => sameAs(target, presses[0]))).toEqual(['the same']);
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it('copies the new error from a click on the retry error during which the next retry starts', async () => {
+    const screen = await show(true);
+    try {
+      const { vt } = screen;
+      await retry(screen);
+      const cell = cellOf(vt, '429 · Rate limit reached', 8);
+      await press(vt, cell);
+      await retryAgain(screen, NEXT_ERROR_MESSAGE);
+      expect(screenRows(vt)[cell[1]]!.slice(cell[0] - 8)).toMatch(/^429 · Rate limit reached again/);
+      await press(vt, cell, 'm');
+      await expectCopiedWithNotice(vt, `429 · RateLimitError · ${NEXT_ERROR_MESSAGE}`);
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it('keeps the activity pane, its retry label and its retry error the same elements across retry attempts', async () => {
+    const screen = await show(true);
+    try {
+      const { driver, vt } = screen;
+      const moves = targetsOf(driver, 'pointermove');
+      const under = async (cell: Cell): Promise<Element[]> => {
+        await pointAt(vt, cell);
+        return ancestry(moves.at(-1)!);
+      };
+      await retry(screen);
+      const label = await under(cellOf(vt, 'Retrying (2/6)', 2));
+      const error = await under(cellOf(vt, '429 · Rate limit reached', 8));
+      expect(error[0] instanceof Span).toBe(true);
+      await retryAgain(screen, NEXT_ERROR_MESSAGE);
+      const nextLabel = await under(cellOf(vt, 'Retrying (3/6)', 2));
+      const nextError = await under(cellOf(vt, '429 · Rate limit reached again', 8));
+      expect(nextLabel.map((element, index) => sameAs(element, label[index]))).toEqual(label.map(() => 'the same'));
+      expect(nextError.map((element, index) => sameAs(element, error[index]))).toEqual(error.map(() => 'the same'));
+    } finally {
+      stop(screen);
+    }
+  });
+});
+
 describe('pointer looks of what a click copies on the DOM host', () => {
   let chalkLevel = chalk.level;
 
@@ -611,6 +737,52 @@ describe('pointer looks of what a click copies on the DOM host', () => {
         await click(vt, [start - 1, y]);
       }
       expect(copied()).toEqual([copiedText]);
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it.each([
+    ['hovered', 'the retry succeeded and the turn ended'],
+    ['pressed', 'Esc cancelled the turn'],
+  ] as const)('shows the next retry error unlit while the pointer is elsewhere, after the last one was %s when %s, and lights it once the pointer is on it', async (look, _how) => {
+    const screen = await show(true);
+    try {
+      const looks = await reportDarkBackground(screen);
+      const { driver, vt } = screen;
+      await retry(screen);
+      const cell = cellOf(vt, '429 · Rate limit reached', 8);
+      await pointAt(vt, cell);
+      if (look === 'pressed') await press(vt, cell);
+      expect(backgroundAt(vt, cell)).toBe(looks[look]);
+      const cancel = vi.fn(async () => {});
+      if (look === 'hovered') {
+        emitTurnEvents(
+          screen,
+          { type: 'assistant.delta', delta: 'Fine.' },
+          { type: 'turn.step.completed', step: 1, finishReason: 'stop' },
+          { type: 'turn.ended', reason: 'completed', continuation: 'none' },
+        );
+      } else {
+        driver.session = { cancel };
+        vt.sendInput('\u001B');
+        await vt.waitForRender();
+        driver.session = undefined;
+        emitTurnEvents(screen, { type: 'turn.ended', reason: 'cancelled', continuation: 'none' });
+      }
+      expect(cancel).toHaveBeenCalledTimes(look === 'pressed' ? 1 : 0);
+      await until(vt, (rows) => !rows.some((row) => row.includes('429 · ')));
+      if (look === 'pressed') await press(vt, cell, 'm');
+      await pointAt(vt, cellOf(vt, 'transcript line one', 4, 'top'));
+
+      await retry(screen, NEXT_ERROR_MESSAGE);
+      const rows = errorRows(vt);
+      const shown = (): string[][] => rows.map(({ y }) => backgroundsOf(vt, [0, y], WIDTH));
+      const lit = (shade: string): string[][] => rows.map(({ start, end }) => rowLitBetween(WIDTH, start, end, shade));
+      expect(shown()).toEqual(lit(UNLIT));
+      await pointAt(vt, cellOf(vt, '429 · Rate limit reached again', 8));
+      expect(shown()).toEqual(lit(looks.hovered));
+      expect(copied()).toEqual([]);
     } finally {
       stop(screen);
     }
