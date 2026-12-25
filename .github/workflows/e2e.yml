@@ -60,6 +60,11 @@ name: E2E
 # one to three times as long as a Linux one for the same cases, on a different
 # shard every night. The terminal suite took 61 minutes in one shard, a Desktop
 # shard 58 in four and a Web shard 61 in five, so they run in two, five and six.
+# The last sixth of the Web cases is mostly checks of the picture rules that
+# take no time, so with equal counts it took four minutes and the others up to
+# 65. PWTEST_SHARD_WEIGHTS sets how many cases each Web shard takes instead,
+# from the minutes the cases took over several runs. Playwright does not
+# document it. Without it, the shards go back to equal counts.
 # Windows also runs the scenarios, not the self-tests, of the new terminal
 # renderer, on one more machine.
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
@@ -965,6 +970,7 @@ jobs:
           TESTKIT_CLI_BUILD: dist
           E2E_SCENARIOS_ONLY: ${{ (needs.gate.outputs.self_tests == 'false' || matrix.scenariosOnly) && '1' || '' }}
           E2E_SUITE_MINUTES: '65'
+          PWTEST_SHARD_WEIGHTS: ${{ matrix.surface == 'web' && matrix.shards == 6 && '19:17:20:18:25:41' || '' }}
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_PROGRESS_SOURCE: e2e-results-windows-${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
