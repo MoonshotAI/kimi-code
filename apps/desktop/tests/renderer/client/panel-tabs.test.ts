@@ -2,7 +2,13 @@ import { notifySessionDestroyed, notifyWorkspaceDestroyed } from '../../../src/r
 import { effectScope, nextTick, ref } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { destroyPanelBtwTab } from '../../../src/renderer/client/panel/panelPersistence';
+import {
+  destroyPanelBtwTab,
+  parseCrashRecoveryQuery,
+  readPanelSnapshot,
+  stripCrashRecoveryQuery,
+  writePanelSnapshot,
+} from '../../../src/renderer/client/panel/panelPersistence';
 import { destroyPanelSessionSnapshot, panelDraftContextKey, forkPanelBrowserTabs, usePanelTabs } from '../../../src/renderer/client/composables';
 import { sideChatDrafts } from '../../../src/renderer/client/client/sideChatDrafts';
 import { initClientApi } from '../../../src/renderer/client/client/api';
@@ -2217,6 +2223,66 @@ describe('usePanelTabs main view gating', () => {
     await nextTick();
     panel.showPanel();
     expect(panel.panelVisible.value).toBe(true);
+    scope.stop();
+  });
+
+  it('keeps stored tabs collapsed without subscribing the subagent on a crash-recovery launch until the user opens the panel or switches sessions', async () => {
+    expect(parseCrashRecoveryQuery('?kimi_crash_recovery=1')).toBe(true);
+    expect(parseCrashRecoveryQuery('?kimi_desktop=1')).toBe(false);
+    expect(stripCrashRecoveryQuery('app://renderer/sessions/session-1?kimi_desktop=1&kimi_crash_recovery=1')).toBe(
+      'app://renderer/sessions/session-1?kimi_desktop=1',
+    );
+    expect(stripCrashRecoveryQuery('app://renderer/sessions/session-1?kimi_desktop=1')).toBeNull();
+
+    const values = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, value); },
+      removeItem: (key: string) => { values.delete(key); },
+      key: (index: number) => [...values.keys()][index] ?? null,
+      get length() { return values.size; },
+    };
+    writePanelSnapshot(storage, 'session-1', {
+      tabs: [{ type: 'agent', payload: { sessionId: 'session-1', subagentId: 'sub-1' } }],
+      activeIndex: 0,
+      visible: true,
+      expanded: true,
+    });
+    writePanelSnapshot(storage, 'session-2', {
+      tabs: [{ type: 'diff', payload: {} }],
+      activeIndex: 0,
+      visible: true,
+      expanded: false,
+    });
+
+    const scope = effectScope();
+    const client = createClient({ activeSessionId: ref<string | null>(null) });
+    const panel = scope.run(() =>
+      usePanelTabs({ client: client as never, sideWidth: ref(280), t, storage, suppressInitialOpen: true }),
+    )!;
+
+    client.activeSessionId.value = 'session-1';
+    await nextTick();
+    await nextTick();
+
+    expect(panel.panelTabs.value.map((tab) => tab.type)).toEqual(['agent']);
+    expect(panel.panelVisible.value).toBe(false);
+    expect(panel.panelExpanded.value).toBe(false);
+    expect(client.auxiliaryConversations.activate).not.toHaveBeenCalled();
+    expect(readPanelSnapshot(storage, 'session-1')?.visible).toBe(false);
+
+    client.activeSessionId.value = 'session-2';
+    await nextTick();
+    await nextTick();
+    expect(panel.panelTabs.value.map((tab) => tab.type)).toEqual(['diff']);
+    expect(panel.panelVisible.value).toBe(true);
+
+    client.activeSessionId.value = 'session-1';
+    await nextTick();
+    await nextTick();
+    panel.showPanel();
+    expect(panel.panelVisible.value).toBe(true);
+    expect(client.auxiliaryConversations.activate).toHaveBeenCalledWith('session-1', 'sub-1');
     scope.stop();
   });
 });

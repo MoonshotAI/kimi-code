@@ -81,7 +81,7 @@ import { usePageTitle } from './client/composables';
 import { useSidebarLayout } from './client/composables';
 import { useFilePreview } from './client/composables';
 import { usePanelTabs } from './client/composables';
-import { panelApiKey, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type PluginTabPayload, type TermTabPayload, type TurnDiffTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from './client/panel';
+import { panelApiKey, parseCrashRecoveryQuery, stripCrashRecoveryQuery, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type PluginTabPayload, type TermTabPayload, type TurnDiffTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from './client/panel';
 import { isRightPanelAction, panelLauncherItems } from './lib/panelLauncher';
 import { useIsMobile } from './client/composables';
 import { createAppViewportVarsWriter, openFileAttachment } from './client/lib';
@@ -151,6 +151,13 @@ const startupPluginInstallSource = isPluginDebugMode ? null : parsePluginInstall
   const urlWithoutPluginInstall = stripPluginInstallQuery(window.location.href);
   if (urlWithoutPluginInstall !== null) {
     window.history.replaceState(window.history.state, '', urlWithoutPluginInstall);
+  }
+}
+const startupCrashRecovered = parseCrashRecoveryQuery(window.location.search);
+{
+  const urlWithoutCrashRecovery = stripCrashRecoveryQuery(window.location.href);
+  if (urlWithoutCrashRecovery !== null) {
+    window.history.replaceState(window.history.state, '', urlWithoutCrashRecovery);
   }
 }
 clearEmbeddedServerCredential(window.location.search);
@@ -978,6 +985,7 @@ const panel = usePanelTabs({
     getDraftPromotion,
   },
   sideWidth: sidebarOccupiedWidth,
+  suppressInitialOpen: startupCrashRecovered,
   browserPersistence: browserPersistenceBridge === null ? undefined : {
     load: () => browserPersistenceBridge.browserGetSessions(),
     save: (sessions) => browserPersistenceBridge.browserSaveSessions(sessions),

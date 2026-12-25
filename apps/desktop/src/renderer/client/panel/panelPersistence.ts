@@ -15,6 +15,26 @@ export interface StoredPanelSnapshot {
 
 export type PanelStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
 const PREFIX = 'kimi-web.panel-tabs.v1:';
+export const CRASH_RECOVERY_QUERY_PARAM = 'kimi_crash_recovery';
+
+export function parseCrashRecoveryQuery(search: string): boolean {
+  try {
+    return new URLSearchParams(search).get(CRASH_RECOVERY_QUERY_PARAM) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function stripCrashRecoveryQuery(href: string): string | null {
+  try {
+    const url = new URL(href);
+    if (!url.searchParams.has(CRASH_RECOVERY_QUERY_PARAM)) return null;
+    url.searchParams.delete(CRASH_RECOVERY_QUERY_PARAM);
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
 const GLOBAL_STORAGE_LIMIT = 1024 * 1024;
 const SNAPSHOT_COUNT_LIMIT = 100;
 const destroyedListeners = new Set<(key: string) => void>();

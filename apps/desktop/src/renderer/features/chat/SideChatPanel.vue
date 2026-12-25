@@ -4,6 +4,7 @@ import type { ScrollSnapshot } from '../../core/lib';
 
 const sideChatInflight = reactive(new Set<string>());
 const sideChatScrollSnapshots = new Map<string, ScrollSnapshot>();
+const sideChatHistoryState = new Map<string, unknown>();
 </script>
 
 <script setup lang="ts">
@@ -49,6 +50,7 @@ const composerRef = ref<InstanceType<typeof Composer> | null>(null);
 const composerH = ref(0);
 const panelScroll = usePanelScroll({ identity: () => props.agentId, snapshots: sideChatScrollSnapshots, applyLayout: applyDockLayout });
 const bodyRef = panelScroll.scroller;
+const following = panelScroll.following;
 const showJump = panelScroll.showJump;
 const onBodyScroll = panelScroll.onScroll;
 
@@ -184,7 +186,11 @@ defineExpose({ focusInput });
       </EmptyState>
       <ChatPane
         v-else
+        :session-id="agentId"
         :turns="turns"
+        :window-history="true"
+        :history-state="sideChatHistoryState"
+        :is-following="following"
         :approvals="[]"
         :turn-active="running"
         :working="sending || running"

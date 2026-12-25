@@ -140,6 +140,32 @@ describe('looking into a sub agent', () => {
     expect(layout.messageInView()).toContain('Done');
   });
 
+  it('mounts only the steps around the view in a long run, and brings earlier ones in as the user scrolls up', async () => {
+    const resize = watchSizes();
+    const turns = Array.from({ length: 30 }, (_, index) => answered(`a${index + 1}`, `Step ${index + 1} output`));
+    await show({ turns });
+    const layout = stackMessages(document.body, { scroller: '[data-panel-content]', rows: '[data-row-key]' });
+    resize(layout.pane);
+    await frames();
+
+    const mountedRows = () => [...document.querySelectorAll<HTMLElement>('[role="listitem"][data-row-key]')];
+    const leadSpacerHeight = () =>
+      Number.parseFloat(document.querySelector<HTMLElement>('.transcript-space')?.style.height ?? '0');
+
+    expect(layout.messageInView()).toContain('Step 30 output');
+    expect(mountedRows().length).toBeGreaterThan(0);
+    expect(mountedRows().length).toBeLessThan(10);
+    expect(document.querySelectorAll('.chat-row').length).toBeLessThan(10);
+    expect(leadSpacerHeight()).toBeGreaterThan(0);
+
+    layout.pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -5000, bubbles: true }));
+    layout.scrollTo(1);
+    await frames();
+
+    expect(layout.messageInView()).toContain('Step 1 output');
+    expect(mountedRows().map((row) => row.getAttribute('data-row-key'))).toContain('a1');
+  });
+
   it('asks for earlier steps when told to', async () => {
     const onLoadOlderMessages = vi.fn();
     await show({ turns: [answered('a1', 'Done')], hasMore: true, onLoadOlderMessages });

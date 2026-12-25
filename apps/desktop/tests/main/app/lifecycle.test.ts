@@ -892,15 +892,19 @@ describe('app startup telemetry', () => {
     expect(mocks.powerMonitor.off).toHaveBeenCalledWith('unlock-screen', mocks.recoverServerHosts);
   });
 
-  it('wires the buttons on the startup and failure screens to their actions', () => {
+  it('wires the buttons on the startup and failure screens to their actions', async () => {
     main();
     expect(mocks.setScreenActionHandler).toHaveBeenCalledWith(runScreenAction);
     const win = {} as never;
+    const { reloadMainWindow } = await import('../../../src/main/window/main-window');
+    vi.mocked(reloadMainWindow).mockClear();
 
     runScreenAction('retry-connection', win);
     expect(mocks.showStartupScreen).toHaveBeenCalledWith(win);
     expect(mocks.connect).toHaveBeenCalledWith(win);
     expect(mocks.showStartupScreen.mock.invocationCallOrder[0]).toBeLessThan(mocks.connect.mock.invocationCallOrder[0]!);
+    runScreenAction('reload-renderer', win);
+    expect(reloadMainWindow).toHaveBeenCalledOnce();
     runScreenAction('export-diagnostics', win);
     expect(mocks.exportDiagnostics).toHaveBeenCalledWith('en');
     runScreenAction('open-logs-folder', win);

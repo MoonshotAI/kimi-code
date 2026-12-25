@@ -131,6 +131,9 @@ export function runScreenAction(action: ScreenAction, win: MainWindow): void {
         retryingConnection = false;
       });
       return;
+    case 'reload-renderer':
+      reloadMainWindow();
+      return;
     case 'export-diagnostics':
       void exportDiagnostics(screenLocale());
       return;

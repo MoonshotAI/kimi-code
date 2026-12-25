@@ -308,7 +308,6 @@ html[data-color-scheme="dark"] {
   --color-chat-scrollbar: color-mix(in srgb, var(--color-text) 12%, transparent);
   --color-chat-scrollbar-hover: color-mix(in srgb, var(--color-text) 25%, transparent);
   --chat-scroll-edge-size: 13px;
-  --chat-block-placeholder-h: 120px;
   --color-chat-scroll-edge-strong: color-mix(in srgb, var(--color-text) 1.5%, transparent);
   --color-chat-scroll-edge-medium: color-mix(in srgb, var(--color-text) 1%, transparent);
   --color-chat-scroll-edge-soft: color-mix(in srgb, var(--color-text) 0.75%, transparent);

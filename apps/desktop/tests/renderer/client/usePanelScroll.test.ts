@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { createApp, defineComponent, h, KeepAlive, nextTick, reactive, type App } from 'vue';
+import { createI18n } from 'vue-i18n';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ScrollSnapshot } from '../../../src/renderer/core/lib';
 import { usePanelScroll, type PanelScroll } from '../../../src/renderer/client/composables';
+import TranscriptList from '../../../src/renderer/features/chat/TranscriptList.vue';
 
 const VIEWPORT = 200;
 const WIDTH = 400;
@@ -20,7 +22,7 @@ class FakeResizeObserver {
   disconnect(): void { this.observed.clear(); }
 }
 
-const state = reactive({ rows: [] as { key: string; height: number }[], identity: 'a', shown: true, mounted: true });
+const state = reactive({ rows: [] as { key: string; height: number }[], identity: 'a', shown: true, mounted: true, windowed: false });
 let rawTop = 0;
 let app: App | null = null;
 let scroll: PanelScroll;
@@ -32,6 +34,18 @@ function scroller(): HTMLElement {
 }
 
 function contentHeight(): number {
+  const list = document.querySelector<HTMLElement>('.transcript-list');
+  if (list?.isConnected) {
+    let total = 0;
+    for (const child of list.children) {
+      if (!(child instanceof HTMLElement)) continue;
+      if (child.classList.contains('transcript-space')) total += Number.parseFloat(child.style.height) || 0;
+      else if (child.hasAttribute('data-row-key')) {
+        total += state.rows.find(item => item.key === child.dataset.rowKey)?.height ?? 0;
+      }
+    }
+    return total;
+  }
   return state.rows.reduce((sum, row) => sum + row.height, 0);
 }
 
@@ -44,6 +58,19 @@ function rect(top: number, height: number): DOMRect {
 }
 
 function rowTop(key: string): number {
+  const list = document.querySelector<HTMLElement>('.transcript-list');
+  if (list?.isConnected) {
+    let top = 0;
+    for (const child of list.children) {
+      if (!(child instanceof HTMLElement)) continue;
+      if (child.classList.contains('transcript-space')) top += Number.parseFloat(child.style.height) || 0;
+      else if (child.hasAttribute('data-row-key')) {
+        if (child.dataset.rowKey === key) return top;
+        top += state.rows.find(item => item.key === child.dataset.rowKey)?.height ?? 0;
+      }
+    }
+    return top;
+  }
   let top = 0;
   for (const row of state.rows) {
     if (row.key === key) return top;
@@ -56,7 +83,8 @@ function rectOf(el: Element): DOMRect {
   if (!el.isConnected) return rect(0, 0);
   const html = el as HTMLElement;
   if (html.classList.contains('scroller')) return rect(0, VIEWPORT);
-  if (html.classList.contains('content')) return rect(-rawTop, contentHeight());
+  if (html.classList.contains('content') || html.classList.contains('transcript-list')) return rect(-rawTop, contentHeight());
+  if (html.classList.contains('transcript-measure')) return rect(-rawTop, 0);
   const row = html.closest<HTMLElement>('[data-row-key]');
   if (!row) return rect(0, 0);
   const key = row.dataset.rowKey!;
@@ -126,13 +154,24 @@ const Panel = defineComponent({
       controller: { reducedMotion: () => true, supportsScrollEnd: false, fontScale: () => 'medium' },
     });
     return () => h('div', { ref: scroll.scroller, class: 'scroller', onScroll: scroll.onScroll }, [
-      h('div', { class: 'content' }, state.rows.map(row => h('div', { key: row.key, 'data-row-key': row.key }, [h('button', { class: 'toggle' })]))),
+      state.windowed
+        ? h(TranscriptList as never, {
+            key: state.identity,
+            scope: state.identity,
+            items: state.rows,
+            itemKey: (row: { key: string }) => row.key,
+            estimate: (row: { height: number }) => row.height,
+          }, {
+            default: ({ item }: { item: { key: string } }) => h('div', { class: 'row-body' }, item.key),
+          })
+        : h('div', { class: 'content' }, state.rows.map(row => h('div', { key: row.key, 'data-row-key': row.key }, [h('button', { class: 'toggle' })]))),
     ]);
   },
 });
 
 function mount(): void {
   app = createApp(defineComponent(() => () => state.mounted ? h(KeepAlive, null, [state.shown ? h(Panel) : h('div', { class: 'other' })]) : null));
+  app.use(createI18n({ legacy: false, locale: 'en', messages: { en: { conversation: { historyPrevious: 'Prev', historyNext: 'Next' } } } }));
   const host = document.createElement('div');
   document.body.append(host);
   app.mount(host);
@@ -147,6 +186,7 @@ beforeEach(() => {
   state.identity = 'a';
   state.shown = true;
   state.mounted = true;
+  state.windowed = false;
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
   vi.stubGlobal('cancelAnimationFrame', () => {});
@@ -260,5 +300,32 @@ describe('usePanelScroll', () => {
     });
     await grow('r1', 50);
     expect(writes).toHaveLength(1);
+  });
+
+  it('keeps the reading row in place across keep-alive and identity switches when hosting a windowed TranscriptList', async () => {
+    state.rows = Array.from({ length: 30 }, (_, i) => ({ key: `r${i}`, height: 100 }));
+    state.windowed = true;
+    mount();
+    await settle();
+    expect(rawTop).toBe(maxTop());
+    expect(scroller().querySelectorAll('[data-row-key]').length).toBeLessThan(15);
+
+    await userScrollTo(1000);
+    const before = offsetOf('r10');
+    expect(scroll.following.value).toBe(false);
+
+    state.shown = false;
+    await settle();
+    state.rows.push({ key: 'r30', height: 100 });
+    state.shown = true;
+    await settle();
+    expect(offsetOf('r10')).toBe(before);
+
+    state.identity = 'b';
+    await settle();
+    expect(rawTop).toBe(maxTop());
+    state.identity = 'a';
+    await settle();
+    expect(offsetOf('r10')).toBe(before);
   });
 });

@@ -1524,7 +1524,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 </script>
 
 <template>
-  <div class="chat" :class="{ 'chat-unwindowed': !windowHistory }" :data-first-kind="turns[0]?.role" ref="chatRootRef" tabindex="-1" @mouseup="onChatMouseup" @keyup="onChatKeyup" @pointerdown="onChatPointerdown" @contextmenu="onChatContextMenu">
+  <div class="chat" :data-first-kind="turns[0]?.role" ref="chatRootRef" tabindex="-1" @mouseup="onChatMouseup" @keyup="onChatKeyup" @pointerdown="onChatPointerdown" @contextmenu="onChatContextMenu">
     <BrowserReferenceDetails :state="browserDetails.state.value" @resolve="browserDetails.finish" />
     <div v-if="sessionLoadingVisible" :ref="transcriptAux('loading')" class="chat-loading">
       <Spinner size="sm" />
@@ -2162,14 +2162,6 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .chat > .sending-placeholder:first-child,
 .chat > :deep(.activity-notice:first-child) {
   margin-top: 0;
-}
-
-.chat-unwindowed .u-turn,
-.chat-unwindowed .a-msg > :is(.think, .activity-run),
-.chat-unwindowed :deep(.ar-body-inner > *) {
-  content-visibility: auto;
-  contain-intrinsic-block-size: auto var(--chat-block-placeholder-h);
-  overflow-clip-margin: var(--space-2);
 }
 
 .u-turn {

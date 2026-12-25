@@ -1,3 +1,7 @@
+<script lang="ts">
+const agentHistoryState = new Map<string, unknown>();
+</script>
+
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -136,36 +140,7 @@ function onTranscriptScroll(): void {
   panelScroll.onScroll();
 }
 
-const contentReady = ref(false);
-let readyFrame: number | null = null;
-let readyTimer: ReturnType<typeof setTimeout> | null = null;
-
-function cancelReadySchedule(): void {
-  if (readyFrame !== null && typeof cancelAnimationFrame === 'function') {
-    cancelAnimationFrame(readyFrame);
-  }
-  if (readyTimer !== null) clearTimeout(readyTimer);
-  readyFrame = null;
-  readyTimer = null;
-}
-
-watch(identity, () => {
-  contentReady.value = false;
-  cancelReadySchedule();
-  const done = (): void => {
-    cancelReadySchedule();
-    contentReady.value = true;
-  };
-  if (typeof requestAnimationFrame === 'function') {
-    readyFrame = requestAnimationFrame(() => {
-      readyFrame = requestAnimationFrame(done);
-    });
-  } else {
-    readyTimer = setTimeout(done, 32);
-  }
-}, { immediate: true });
 onBeforeUnmount(() => {
-  cancelReadySchedule();
   promptObserver?.disconnect();
 });
 const fallbackOutput = computed(() => {
@@ -253,40 +228,41 @@ const metaLabel = computed(() => {
             </div>
           </div>
         </section>
-        <template v-if="contentReady">
-          <div
-            v-if="transcriptTurns.length === 0 && !loading && (loadError || fallbackOutput.length > 0 || showOutputState)"
-            class="agent-fallback"
-            data-row-key="fallback"
-            :class="{ prose: fallbackProse }"
-          >
-            <div v-if="loadError" class="agent-error">{{ t('tasks.transcriptLoadError') }}</div>
-            <OutputPanel v-if="fallbackOutput.length > 0" :lines="fallbackOutput" />
-            <div v-else-if="showEmptyOutput" class="agent-output-state">{{ t('tools.output.empty') }}</div>
-            <div v-if="outputLoading" class="agent-output-state">
-              <Spinner size="sm" />
-              <span>{{ t('tools.output.waiting') }}</span>
-            </div>
-            <WorkingIndicator v-if="working" :label="fallbackWorkingLabel" />
+        <div
+          v-if="transcriptTurns.length === 0 && !loading && (loadError || fallbackOutput.length > 0 || showOutputState)"
+          class="agent-fallback"
+          data-row-key="fallback"
+          :class="{ prose: fallbackProse }"
+        >
+          <div v-if="loadError" class="agent-error">{{ t('tasks.transcriptLoadError') }}</div>
+          <OutputPanel v-if="fallbackOutput.length > 0" :lines="fallbackOutput" />
+          <div v-else-if="showEmptyOutput" class="agent-output-state">{{ t('tools.output.empty') }}</div>
+          <div v-if="outputLoading" class="agent-output-state">
+            <Spinner size="sm" />
+            <span>{{ t('tools.output.waiting') }}</span>
           </div>
-          <ChatPane
-            v-else
-            :turns="transcriptTurns"
-            :turn-active="running"
-            :session-loading="loading && transcriptTurns.length === 0"
-            :has-more-messages="hasMore"
-            :loading-more="loadingMore"
-            :loading-more-error="loadMoreError"
-            :is-following="following"
-            :working="working"
-            :cwd="props.cwd"
-            read-only
-            inspector
-            :selection-actions="false"
-            @load-older-messages="emit('loadOlderMessages')"
-            @open-media="emit('openMedia', $event)"
-          />
-        </template>
+          <WorkingIndicator v-if="working" :label="fallbackWorkingLabel" />
+        </div>
+        <ChatPane
+          v-else
+          :session-id="member.id"
+          :turns="transcriptTurns"
+          :window-history="true"
+          :history-state="agentHistoryState"
+          :turn-active="running"
+          :session-loading="loading && transcriptTurns.length === 0"
+          :has-more-messages="hasMore"
+          :loading-more="loadingMore"
+          :loading-more-error="loadMoreError"
+          :is-following="following"
+          :working="working"
+          :cwd="props.cwd"
+          read-only
+          inspector
+          :selection-actions="false"
+          @load-older-messages="emit('loadOlderMessages')"
+          @open-media="emit('openMedia', $event)"
+        />
       </div>
     </div>
     <JumpToBottomPill :show="showJump" @click="jumpToBottom()" />
