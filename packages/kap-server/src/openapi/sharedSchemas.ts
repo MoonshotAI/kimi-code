@@ -25,7 +25,7 @@ interface Occurrence {
   readonly weight: number;
 }
 
-const namedSchemas: ReadonlyArray<readonly [string, z.ZodType]> = [
+const namedSchemas = (): ReadonlyArray<readonly [string, z.ZodType]> => [
   ['Session', sessionSchema],
   ['SessionWorktree', sessionWorktreeSchema],
   ['WorktreeSetup', worktreeSetupSchema],
@@ -64,7 +64,7 @@ export function shareMessageSchemas(document: JsonObject): void {
 function namedComponents(): NamedComponents {
   const nameByKey = new Map<string, string>();
   const bodies = new Map<string, JsonObject>();
-  for (const [name, schema] of namedSchemas) {
+  for (const [name, schema] of namedSchemas()) {
     for (const [suffix, io] of [['', 'output'], ['Input', 'input']] as const) {
       const body = openApiDocumentJsonSchema(schema, io);
       const key = shapeOf(body, new Map()).key;

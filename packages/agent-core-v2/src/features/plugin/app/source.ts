@@ -1,5 +1,7 @@
+import { homedir } from 'node:os';
 import path from 'node:path';
 
+import { homeRelativePath, isWindowsAbsolutePath } from '#/_base/utils/paths';
 import { Error2, ErrorCodes } from '#/errors';
 
 import { normalizePluginSubpath } from './subpath';
@@ -102,14 +104,22 @@ export function resolveInstallSource(source: string): ResolvedSource {
     return parseHttpPluginSource(trimmed);
   }
 
-  if (!path.isAbsolute(trimmed)) {
+  const homeDir = homedir();
+  const inHome = homeRelativePath(trimmed, homeDir);
+  const localPath =
+    inHome !== undefined
+      ? isWindowsAbsolutePath(homeDir)
+        ? path.win32.join(homeDir, inHome)
+        : path.join(homeDir, inHome)
+      : trimmed;
+  if (!path.isAbsolute(localPath) && !isWindowsAbsolutePath(localPath)) {
     throw new Error2(
       ErrorCodes.VALIDATION_FAILED,
       `Plugin root must be an absolute path (got "${source}")`,
       { details: { source } },
     );
   }
-  return { kind: 'local-path', path: trimmed };
+  return { kind: 'local-path', path: localPath };
 }
 
 function splitFirstHash(raw: string): { base: string; hash?: string } {

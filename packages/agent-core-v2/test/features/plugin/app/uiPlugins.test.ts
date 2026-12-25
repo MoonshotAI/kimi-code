@@ -101,12 +101,15 @@ describe('extension v1 minimalist flat manifest contract, CSP hardening, fail-cl
       'session:write',
       'session:interactions',
       'workspace:read',
+      'workspace:files',
+      'workspace:git',
       'workspace:sessions',
       'workspace:all',
       'tools:register',
       'hooks:register',
       'commands:register',
       'mentions:register',
+      'providers:register',
       'plugins:manage',
     ]);
     for (const removed of [

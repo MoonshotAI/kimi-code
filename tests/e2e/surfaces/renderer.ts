@@ -1151,6 +1151,91 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (evidence) evidence.observed = 'queued';
   }
 
+  async queueSkill(name: string, args?: string, entry: 'picked' | 'typed' = 'picked', file?: string): Promise<void> {
+    await this.assertTurnRunning('queueSkill()');
+    await this.assertEmptyInput('queueSkill()');
+    const picked = args === undefined ? name : `${name} ${args}`;
+    const typed = entry === 'typed' ? `${SKILL_COMMAND}${picked}` : picked;
+    if ((await this.queuedMessage(typed).count()) > 0) {
+      throw new Error(`queueSkill() found ${JSON.stringify(typed)} already in the queue; queue each skill use once.\n${await this.describe()}`);
+    }
+    if (entry === 'typed') {
+      await this.press('queueSkill()', 'the message input', this.composer());
+      await this.page.keyboard.type(typed);
+    } else {
+      await this.pickCommand('queueSkill()', `${SKILL_COMMAND}${name}`, name);
+      await this.wait(`the message input to hold the skill ${JSON.stringify(name)}`, async () => ((await this.composerText()) === name ? true : undefined));
+      if (args !== undefined) await this.page.keyboard.type(args);
+    }
+    await this.wait(`the message input to hold ${JSON.stringify(typed)}`, async () => ((await this.composerText()) === typed ? true : undefined));
+    if (file !== undefined) await this.page.keyboard.type(' ');
+    const shown = file === undefined ? typed : await this.attachInline('queueSkill()', file, typed);
+    if (file === undefined) {
+      await this.page.keyboard.press('ControlOrMeta+Enter');
+    } else {
+      await this.focusComposer('queueSkill()');
+      await this.wait(`the queue key to take ${JSON.stringify(shown)} once ${JSON.stringify(file)} has uploaded`, async () => {
+        if ((await this.composerText()) !== shown) return true;
+        await this.page.keyboard.press('ControlOrMeta+Enter');
+        return undefined;
+      });
+    }
+    if ((await this.settle(`the skill ${JSON.stringify(shown)} to wait in the queue`, async () => (await this.queuedMessage(shown).and(this.page.locator(':not([aria-busy="true"] *)')).count()) > 0)) === 'over') {
+      throw new Error(`queueSkill() did not see ${JSON.stringify(shown)} in the queue before the turn ended.\n${await this.describe()}`);
+    }
+  }
+
+  private async attachInline(verb: string, path: string, before: string): Promise<string> {
+    const file = join(this.workspace, path);
+    if (!existsSync(file)) throw new Error(`${verb} found no file ${JSON.stringify(path)} in the workspace to pick.\n${await this.describe()}`);
+    const name = basename(path);
+    const composerArea = this.composerArea();
+    await this.press(verb, ADD_MENU, composerArea.getByRole('button', { name: ADD_MENU, exact: true }));
+    const chooser = this.page.waitForEvent('filechooser', { timeout: TIMEOUTS.wait });
+    await this.press(verb, 'Files in the Add menu', composerArea.getByRole('menuitem', { name: ADD_FILES }));
+    await (await chooser).setFiles(file);
+    const inline = this.composer().locator(`[data-attachment-name=${quoted(name)}]`);
+    return this.wait(`the message input to show ${JSON.stringify(name)} after ${JSON.stringify(before)}`, async () => {
+      const held = await this.composerText();
+      return (await inline.count()) > 0 && held.startsWith(before) && held.endsWith(name) ? held : undefined;
+    });
+  }
+
+  async sendSkillWithGoalArmed(name: string, args?: string): Promise<void> {
+    await this.assertTurnRunning('sendSkillWithGoalArmed()');
+    await this.assertEmptyInput('sendSkillWithGoalArmed()');
+    const current = await this.goalPillName();
+    if (current !== undefined) throw new Error(`sendSkillWithGoalArmed() needs a session without a goal, but it shows ${JSON.stringify(current)}.\n${await this.describe()}`);
+    await this.chooseGoalMode('sendSkillWithGoalArmed()');
+    await this.focusComposer('sendSkillWithGoalArmed()');
+    const typed = args === undefined ? `${SKILL_COMMAND}${name}` : `${SKILL_COMMAND}${name} ${args}`;
+    await this.page.keyboard.type(typed);
+    await this.wait(`the message input to hold ${JSON.stringify(typed)}`, async () => ((await this.composerText()) === typed ? true : undefined));
+    await this.page.keyboard.press('Enter');
+    await this.wait(`the product to take ${JSON.stringify(typed)} out of the message input`, async () => ((await this.composerText()) === '' ? true : undefined));
+  }
+
+  async queueRefused(command: string, notice: string): Promise<void> {
+    await this.assertTurnRunning('queueRefused()');
+    await this.assertEmptyInput('queueRefused()');
+    if (await this.queueShown()) throw new Error(`queueRefused() needs an empty queue to tell that nothing joined it.\n${await this.describe()}`);
+    await this.press('queueRefused()', 'the message input', this.composer());
+    await this.page.keyboard.type(command);
+    await this.wait(`the message input to hold ${JSON.stringify(command)}`, async () => ((await this.composerText()) === command ? true : undefined));
+    await this.page.keyboard.press('ControlOrMeta+Enter');
+    const shown = this.notices(notice);
+    const outcome = await this.settle(
+      `the product to answer the queue key on ${JSON.stringify(command)}`,
+      async () => (await shown.count()) > 0 || (await this.queueShown()) || (await this.composerText()) !== command,
+    );
+    if (await this.queueShown()) throw new Error(`queueRefused() expected ${JSON.stringify(command)} to stay out of the queue, but the product queued it.\n${await this.describe()}`);
+    const held = await this.composerText();
+    if (held !== command) throw new Error(`queueRefused() expected ${JSON.stringify(command)} to stay in the message input, but it holds ${JSON.stringify(held)}.\n${await this.describe()}`);
+    if (outcome === 'over' || (await shown.count()) !== 1) {
+      throw new Error(`queueRefused() expected one notice showing ${JSON.stringify(notice)}; the notices on screen are ${JSON.stringify(await this.notices().allTextContents())}.\n${await this.describe()}`);
+    }
+  }
+
   async steer(text: string): Promise<void> {
     await this.assertTurnRunning('steer()');
     await this.assertEmptyInput('steer()');
@@ -3013,7 +3098,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const current = await this.goalPillName();
     if (current !== undefined) throw new Error(`startGoal() needs a session without a goal, but it shows ${JSON.stringify(current)}.\n${await this.describe()}`);
     const before = await this.conversationSize();
-    if (by === 'button') await this.chooseGoalMode();
+    if (by === 'button') await this.chooseGoalMode('startGoal()');
     await this.focusComposer('startGoal()');
     await this.page.keyboard.type(by === 'command' ? `/goal ${objective}` : objective);
     const send = this.page.getByRole('button', { name: SEND, exact: true, disabled: false });
@@ -3032,11 +3117,17 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
-  private async chooseGoalMode(): Promise<void> {
+  private async chooseGoalMode(verb: string): Promise<void> {
     const add = this.page.getByRole('button', { name: ADD_MENU, exact: true });
     const composerArea = this.composer().locator('xpath=ancestor::*').filter({ has: add }).last();
-    await this.press('startGoal()', ADD_MENU, composerArea.getByRole('button', { name: ADD_MENU, exact: true }));
-    await this.press('startGoal()', 'Goal in the Add menu', composerArea.getByRole('menuitem', { name: GOAL_ITEM }));
+    await this.press(verb, ADD_MENU, composerArea.getByRole('button', { name: ADD_MENU, exact: true }));
+    await this.press(verb, 'Goal in the Add menu', composerArea.getByRole('menuitem', { name: GOAL_ITEM }));
+    if (verb !== 'startGoal()') {
+      await this.wait('the message input to show goal mode with a way out of it', async () =>
+        (await composerArea.getByRole('button', { name: 'Exit mode', exact: true }).isVisible()) ? true : undefined,
+      );
+      return;
+    }
     await this.wait('the message input to ask for the goal objective', async () =>
       (await this.composer().getAttribute('aria-placeholder', { timeout: TIMEOUTS.wait })) === GOAL_PLACEHOLDER ? true : undefined,
     );

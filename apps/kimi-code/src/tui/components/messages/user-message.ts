@@ -51,6 +51,7 @@ interface MessageTree {
 interface MessageElements {
   readonly markerBlock: TextBlock;
   readonly body: TextBlock;
+  readonly lines: readonly Span[];
 }
 
 interface TextSegment {
@@ -126,10 +127,23 @@ export class UserMessageComponent extends Box implements DomComponent {
     if (this.lineTree !== undefined) this.styleText(this.lineTree);
   }
 
-  private bodyNodes(): (Span | string)[] {
-    if (this.text.length === 0) return [];
-    if (this.color !== undefined) return [stripVTControlCharacters(this.text)];
-    return this.segments(this.text).map(({ text, skill }) => (skill ? skillSpan(text) : text));
+  summaryNodes(summary: string): (Span | string)[] {
+    return this.segments(summary).map(({ text, skill }) => (skill ? skillSpan(text) : text));
+  }
+
+  lineRowEnds(): number[] | undefined {
+    const dom = this.dom;
+    if (dom === undefined || !this.isConnected) return undefined;
+    const first = firstContentLineIndex(this.text.split(/\r?\n/));
+    const origin = dom.lines[first]?.getClientRects()[0]?.y ?? dom.body.getBoundingClientRect().y + first;
+    const ends: number[] = [];
+    let end = 0;
+    for (const line of dom.lines.slice(first)) {
+      const last = line.getClientRects().at(-1);
+      end = last === undefined ? end + 1 : Math.max(end + 1, last.y + 1 - origin);
+      ends.push(end);
+    }
+    return ends;
   }
 
   isSteerPending(): boolean {
@@ -183,7 +197,12 @@ export class UserMessageComponent extends Box implements DomComponent {
   }
 
   private buildElement(): MessageElements {
-    const dom = { markerBlock: new TextBlock(), body: new TextBlock() };
+    const segments =
+      this.color !== undefined
+        ? [{ text: stripVTControlCharacters(this.text), skill: false }]
+        : this.segments(this.text);
+    const { lines, nodes } = splitLines(this.text.length === 0 ? [] : segments);
+    const dom = { markerBlock: new TextBlock(), body: new TextBlock(), lines };
     const role = { bold: true, color: themeColor('roleUser'), dim: this.steerPending } as const;
     Object.assign(dom.markerBlock.style, {
       ...role,
@@ -193,7 +212,7 @@ export class UserMessageComponent extends Box implements DomComponent {
     });
     Object.assign(dom.body.style, { ...role, color: themeColor(this.color ?? 'roleUser') });
     if (this.text.length > 0) dom.markerBlock.textContent = this.marker;
-    dom.body.append(...this.bodyNodes());
+    dom.body.append(...nodes);
     const content = new Box();
     Object.assign(content.style, { flexGrow: 1, flexBasis: 0 });
     content.append(dom.body, ...this.attachments.map(thumbnailImage));
@@ -235,6 +254,28 @@ function thumbnailImage(attachment: ImageAttachment): Image {
     color: themeColor('accent'),
   });
   return image;
+}
+
+function splitLines(segments: readonly TextSegment[]): { lines: Span[]; nodes: (Span | string)[] } {
+  const lines: Span[] = [];
+  const nodes: (Span | string)[] = [];
+  if (segments.length === 0) return { lines, nodes };
+  let line = new Span();
+  lines.push(line);
+  nodes.push(line);
+  for (const { text, skill } of segments) {
+    const parts = text.split(/(\r?\n)/);
+    for (const [index, part] of parts.entries()) {
+      if (index % 2 === 1) {
+        line = new Span();
+        lines.push(line);
+        nodes.push(part, line);
+      } else if (part.length > 0) {
+        line.append(skill ? skillSpan(part) : part);
+      }
+    }
+  }
+  return { lines, nodes };
 }
 
 function skillSpan(text: string): Span {

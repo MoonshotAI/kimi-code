@@ -72,7 +72,6 @@ export interface Hit {
 export interface PointerCursorContext {
 	readonly draggingSelection?: boolean;
 	readonly draggingScrollbar?: boolean;
-	readonly onLegacyIndicator?: (x: number, y: number) => boolean;
 	readonly onLegacyScrollbar?: (x: number, y: number) => boolean;
 	readonly legacyLinkAt?: (element: Element, x: number, y: number) => boolean;
 	readonly legacyTextAt?: (element: Element, x: number, y: number) => boolean;
@@ -367,10 +366,7 @@ export class DocumentPointer {
 		const { x, y } = this.position;
 		const hit = this.hitAt(x, y);
 		if (!hit || !hit.element.isConnected) return "default";
-		if (!hit.layer) {
-			if (context?.onLegacyIndicator?.(x, y)) return "pointer";
-			if (context?.onLegacyScrollbar?.(x, y)) return "default";
-		}
+		if (!hit.layer && context?.onLegacyScrollbar?.(x, y)) return "default";
 		for (let at: Element | null = hit.element; at; at = at === hit.layer ? null : at.parent) {
 			if (scrollbarHitAt(at, x, y) !== undefined) return "default";
 		}

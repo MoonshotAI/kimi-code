@@ -1,9 +1,9 @@
-import { createReadStream } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
-import { protocol } from 'electron';
+import { protocol, session } from 'electron';
 
-import { log } from '../diagnostics/log';
+import { log, type onStartupStep } from '../diagnostics/log';
 
 export const RENDERER_SCHEME = 'app';
 export const RENDERER_HOST = 'renderer';
@@ -55,6 +55,8 @@ async function isRegularFile(filePath: string): Promise<boolean> {
     return false;
   }
 }
+
+const HTML_HEADERS = { 'document-policy': 'include-js-call-stacks-in-crash-reports' };
 
 const DEFAULT_RENDERER_BASE = `${RENDERER_SCHEME}://${RENDERER_HOST}/index.html`;
 
@@ -129,7 +131,7 @@ export async function handleRendererRequest(
   const stream = createReadStream(target);
   const headers: Record<string, string> = { 'content-type': mimeFor(target) };
   if (extname(target).toLowerCase() === '.html') {
-    headers['document-policy'] = 'include-js-call-stacks-in-crash-reports';
+    Object.assign(headers, HTML_HEADERS);
   }
   return new Response(stream as unknown as ResponseBody, { headers });
 }
@@ -160,5 +162,31 @@ export function registerRendererProtocol(getRendererDistRoot: () => string): voi
     const response = await handleRendererRequest(request, getRendererDistRoot);
     if (response.status >= 400) reportFailure(response.status, request.url);
     return response;
+  });
+}
+
+const FIRST_PAGE_LOADED = new Set(['ui-mounted', 'load-url-done', 'connect-failed']);
+
+export function serveFirstPageFromDisk(getRendererDistRoot: () => string, onStep: typeof onStartupStep): void {
+  const root = getRendererDistRoot();
+  if (!existsSync(join(root, 'index.html'))) {
+    registerRendererProtocol(getRendererDistRoot);
+    return;
+  }
+  protocol.registerSource(RENDERER_SCHEME, {
+    routes: [{ match: { host: RENDERER_HOST }, source: { type: 'directory', root, headers: HTML_HEADERS } }],
+  });
+  const reportFailure = createAssetFailureReporter();
+  session.defaultSession.webRequest.onErrorOccurred(
+    { urls: [`${RENDERER_SCHEME}://${RENDERER_HOST}/*`], types: ['script', 'stylesheet', 'image', 'font'] },
+    (details) => {
+      if (details.error === 'net::ERR_FILE_NOT_FOUND') reportFailure(404, details.url);
+    },
+  );
+  const stop = onStep((entry) => {
+    if (!FIRST_PAGE_LOADED.has(entry.step)) return;
+    stop();
+    protocol.unhandle(RENDERER_SCHEME);
+    registerRendererProtocol(getRendererDistRoot);
   });
 }

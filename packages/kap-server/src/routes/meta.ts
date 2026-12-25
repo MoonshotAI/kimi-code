@@ -8,6 +8,7 @@ import type {
   MetaFeature,
   MetaResponse,
 } from '../protocol/rest-meta';
+import { KIMI_AGENT_PROTOCOL_VERSION } from '../protocolVersion';
 
 interface RouteHost {
   get(
@@ -35,8 +36,6 @@ export interface MetaRouteOptions {
     | Promise<MetaExperimentalFeature[]>;
   readonly getFeatures: () => MetaFeature[] | Promise<MetaFeature[]>;
 }
-
-export const KIMI_AGENT_PROTOCOL_VERSION = '1.0.0';
 
 export function registerMetaRoute(app: RouteHost, opts: MetaRouteOptions): void {
   const product = opts.product !== undefined && opts.product.length > 0 ? opts.product : undefined;

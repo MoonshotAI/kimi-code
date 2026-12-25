@@ -1,10 +1,8 @@
 import { ref } from 'vue';
-import { ICONS, type IconName } from '../ui/icons/icons';
+import { resolveBuiltinIconName, type IconName } from '../ui/icons/icons';
 
 export function resolvePluginIcon(raw: string | undefined, iconName?: IconName): IconName {
-  if (iconName && iconName in ICONS && Object.hasOwn(ICONS, iconName)) return iconName;
-  if (raw && raw in ICONS && Object.hasOwn(ICONS, raw)) return raw as IconName;
-  return 'plugin';
+  return resolveBuiltinIconName(iconName) ?? resolveBuiltinIconName(raw) ?? 'plugin';
 }
 
 export function useFailedIconUrls(): {
