@@ -28,6 +28,7 @@ import { killAllTerminals, waitForTerminalExits } from '../terminal/manager';
 import { scheduleBrowserReceiptPruning } from '../browser/browser-receipts';
 import { initScreenshot, shutdownScreenshot } from '../screenshot/controller';
 import { initAutoUpdater } from '../release/updater';
+import { stopExtraPrPreviewProcesses } from '../release/pr-preview-extra-window';
 import { isCanaryVersion, isPreviewVersion, windowsAppId } from '../release/release-channel';
 import { parseLaunchArgs } from '../shell/jump-list';
 import { handleDeepLink, extractDeepLink, registerDeepLinkScheme } from './deep-link';
@@ -231,6 +232,7 @@ export function main(): void {
       shutdownScreenshot,
       stopShellEnvProbe,
       killAllTerminals,
+      stopExtraPrPreviewProcesses,
       destroyTray,
       unregisterGlobalShortcuts,
       restorePreventSleepBeforeQuit,

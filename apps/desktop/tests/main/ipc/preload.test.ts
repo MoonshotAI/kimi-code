@@ -35,6 +35,7 @@ const WHITELIST = [
   'getPrPreviewState',
   'onPrPreviewProgress',
   'onPrPreviewState',
+  'openPrPreviewWindow',
   'startPrPreview',
   'browserAutomationUiRespond',
   'browserBack',

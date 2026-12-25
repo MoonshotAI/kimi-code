@@ -11,6 +11,7 @@ export interface PrPreviewRuntimeContext {
   bundleDir: string;
   nativeDir: string | null;
   active: PrPreviewActiveInfo;
+  extraWindow?: boolean;
   requestExit?: () => Promise<unknown>;
 }
 
