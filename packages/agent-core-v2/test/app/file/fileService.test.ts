@@ -53,6 +53,24 @@ describe('FileServiceImpl', () => {
     return ix.get(IFileService);
   }
 
+  function newStore(): IFileService {
+    const scope = createServices(disposables, {
+      additionalServices: (reg) => {
+        reg.defineInstance(IFileSystemStorageService, backend);
+        reg.define(IBlobStore, BlobStoreService);
+        reg.define(IFileService, FileServiceImpl);
+      },
+    });
+    return scope.get(IFileService);
+  }
+
+  async function backdateExpiry(fileId: string): Promise<void> {
+    const raw = await backend.read('file', `${fileId}.json`);
+    const meta = JSON.parse(new TextDecoder().decode(raw)) as { expires_at?: string };
+    meta.expires_at = new Date(0).toISOString();
+    await backend.write('file', `${fileId}.json`, textEncoder.encode(JSON.stringify(meta)));
+  }
+
   it('saves a file and reads its bytes back', async () => {
     const meta = await store().save(readable('hello world'), 'hello.txt', {
       mimeType: 'text/plain',
@@ -91,30 +109,61 @@ describe('FileServiceImpl', () => {
     expect(await backend.list('files')).not.toContain(meta.id);
   });
 
-  it('prunes expired uploads while loading a persisted index', async () => {
+  it('removes an expired upload persisted by an earlier instance', async () => {
     const expired = await store().save(readable('old'), 'old.bin', { expiresInSec: 60 });
     const fresh = await store().save(readable('new'), 'new.bin');
-    const rawIndex = await backend.read('file', 'index.json');
-    const index = JSON.parse(new TextDecoder().decode(rawIndex)) as {
-      files: Array<{ id: string; expires_at?: string }>;
-    };
-    index.files.find((file) => file.id === expired.id)!.expires_at = new Date(0).toISOString();
-    await backend.write('file', 'index.json', textEncoder.encode(JSON.stringify(index)));
+    await backdateExpiry(expired.id);
 
-    const ix2 = createServices(disposables, {
-      additionalServices: (reg) => {
-        reg.defineInstance(IFileSystemStorageService, backend);
-        reg.define(IBlobStore, BlobStoreService);
-        reg.define(IFileService, FileServiceImpl);
-      },
-    });
-    const reloaded = ix2.get(IFileService);
+    const reloaded = newStore();
 
     await expect(reloaded.get(expired.id)).rejects.toMatchObject({
       code: FileErrors.codes.FILE_NOT_FOUND,
     });
     await expect(reloaded.get(fresh.id)).resolves.toMatchObject({ meta: { id: fresh.id } });
     expect(await backend.list('files')).not.toContain(expired.id);
+    expect(await backend.list('file')).not.toContain(`${expired.id}.json`);
+  });
+
+  it('sweeps expired sidecars when saving a new upload', async () => {
+    const expired = await store().save(readable('old'), 'old.bin', { expiresInSec: 60 });
+    await backdateExpiry(expired.id);
+
+    await newStore().save(readable('fresh'), 'fresh.txt');
+
+    expect(await backend.list('files')).not.toContain(expired.id);
+    expect(await backend.list('file')).not.toContain(`${expired.id}.json`);
+  });
+
+  it('sees uploads saved by another instance without restarting', async () => {
+    const reader = newStore();
+    await expect(reader.get('f_missing')).rejects.toMatchObject({
+      code: FileErrors.codes.FILE_NOT_FOUND,
+    });
+
+    const meta = await store().save(readable('shared'), 'shared.txt');
+
+    const { meta: got, stream } = await reader.get(meta.id);
+    expect(got).toEqual(meta);
+    expect((await readAll(stream())).toString()).toBe('shared');
+  });
+
+  it('keeps uploads from concurrent instances instead of overwriting a shared index', async () => {
+    const writerA = newStore();
+    const writerB = newStore();
+    await expect(writerA.get('f_missing')).rejects.toMatchObject({
+      code: FileErrors.codes.FILE_NOT_FOUND,
+    });
+    await expect(writerB.get('f_missing')).rejects.toMatchObject({
+      code: FileErrors.codes.FILE_NOT_FOUND,
+    });
+
+    const a = await writerA.save(readable('from-a'), 'a.txt');
+    const b = await writerB.save(readable('from-b'), 'b.txt');
+
+    const reader = newStore();
+    await expect(reader.get(a.id)).resolves.toMatchObject({ meta: { id: a.id } });
+    await expect(reader.get(b.id)).resolves.toMatchObject({ meta: { id: b.id } });
+    expect(await backend.read('file', 'index.json')).toBeUndefined();
   });
 
   it('throws file.not_found for an unknown id on get', async () => {
@@ -156,20 +205,13 @@ describe('FileServiceImpl', () => {
     expect((await readAll(stream())).toString()).toBe('aaabbbbcc');
   });
 
-  it('keeps concurrent uploads visible in the persisted index', async () => {
+  it('keeps concurrent uploads visible to a later instance', async () => {
     const metas = await Promise.all([
       store().save(readable('first'), 'first.txt'),
       store().save(readable('second'), 'second.txt'),
     ]);
 
-    const ix2 = createServices(disposables, {
-      additionalServices: (reg) => {
-        reg.defineInstance(IFileSystemStorageService, backend);
-        reg.define(IBlobStore, BlobStoreService);
-        reg.define(IFileService, FileServiceImpl);
-      },
-    });
-    const reloaded = ix2.get(IFileService);
+    const reloaded = newStore();
     for (const meta of metas) {
       await expect(reloaded.get(meta.id)).resolves.toMatchObject({ meta: { id: meta.id } });
     }
@@ -185,29 +227,23 @@ describe('FileServiceImpl', () => {
     expect(await backend.list('files')).toHaveLength(0);
   });
 
-  it('prunes the index when the backing blob is missing', async () => {
+  it('drops the sidecar when the backing blob is missing', async () => {
     const meta = await store().save(readable('payload'), 'p.txt');
-    await (backend as IFileSystemStorageService).delete('files', meta.id);
+    await backend.delete('files', meta.id);
 
     await expect(store().get(meta.id)).rejects.toMatchObject({
       code: FileErrors.codes.FILE_NOT_FOUND,
     });
+    expect(await backend.list('file')).not.toContain(`${meta.id}.json`);
     await expect(store().get(meta.id)).rejects.toMatchObject({
       code: FileErrors.codes.FILE_NOT_FOUND,
     });
   });
 
-  it('persists the index across instances sharing the backend', async () => {
+  it('persists uploads across instances sharing the backend', async () => {
     const meta = await store().save(readable('durable'), 'durable.txt');
 
-    const ix2 = createServices(disposables, {
-      additionalServices: (reg) => {
-        reg.defineInstance(IFileSystemStorageService, backend);
-        reg.define(IBlobStore, BlobStoreService);
-        reg.define(IFileService, FileServiceImpl);
-      },
-    });
-    const reloaded = ix2.get(IFileService);
+    const reloaded = newStore();
     const { meta: got, stream } = await reloaded.get(meta.id);
     expect(got.id).toBe(meta.id);
     expect((await readAll(stream())).toString()).toBe('durable');
@@ -235,7 +271,7 @@ describe('FileServiceImpl', () => {
     }
   });
 
-  it('skips invalid persisted index entries when loading the index', async () => {
+  it('reads uploads from a legacy shared index and skips invalid entries', async () => {
     await backend.write('files', 'f_valid', Buffer.from('ok'));
     await backend.write('files', 'f_invalid', Buffer.from('bad'));
     await backend.write(

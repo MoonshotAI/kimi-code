@@ -12,13 +12,15 @@ import {
 } from './fileService';
 
 const BLOB_SCOPE = 'files';
-const INDEX_SCOPE = 'file';
-const INDEX_KEY = 'index.json';
+const META_SCOPE = 'file';
+const LEGACY_INDEX_KEY = 'index.json';
+const META_SUFFIX = '.json';
+const PRUNE_INTERVAL_MS = 60_000;
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
-interface IndexFile {
+interface LegacyIndexFile {
   readonly version: 1;
   readonly files: FileMeta[];
 }
@@ -39,17 +41,31 @@ function isFileMeta(value: unknown): value is FileMeta {
   );
 }
 
+function metaKey(fileId: string): string {
+  return `${fileId}${META_SUFFIX}`;
+}
+
+function parseMeta(raw: Uint8Array, fileId: string): FileMeta | undefined {
+  try {
+    const parsed: unknown = JSON.parse(textDecoder.decode(raw));
+    return isFileMeta(parsed) && parsed.id === fileId ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function isExpired(meta: FileMeta, now: number): boolean {
+  return meta.expires_at !== undefined && Date.parse(meta.expires_at) <= now;
+}
+
 export class FileServiceImpl implements IFileService {
   declare readonly _serviceBrand: undefined;
 
-  private indexCache: Map<string, FileMeta> | undefined;
-  private indexLoadPromise: Promise<void> | undefined;
-  private indexWritePromise: Promise<void> = Promise.resolve();
+  private lastPruneAt = 0;
 
   constructor(@IBlobStore private readonly blobs: IBlobStore) {}
 
   async save(source: Readable, filename: string, options: SaveOptions = {}): Promise<FileMeta> {
-    await this.ensureIndex();
     await this.pruneExpired();
 
     const id = `f_${randomUUID()}`;
@@ -80,9 +96,7 @@ export class FileServiceImpl implements IFileService {
           ? undefined
           : new Date(now + options.expiresInSec * 1000).toISOString(),
     };
-
-    this.indexCache!.set(id, meta);
-    await this.writeIndex();
+    await this.blobs.put(META_SCOPE, metaKey(id), textEncoder.encode(JSON.stringify(meta)));
     return meta;
   }
 
@@ -90,17 +104,16 @@ export class FileServiceImpl implements IFileService {
     if (!isFileId(fileId)) {
       throw fileNotFoundError(fileId);
     }
-    await this.ensureIndex();
-    await this.pruneExpired();
-    const meta = this.indexCache!.get(fileId);
+    const meta = await this.readMeta(fileId);
     if (meta === undefined) {
       throw fileNotFoundError(fileId);
     }
-
-    const present = await this.blobs.has(BLOB_SCOPE, fileId);
-    if (!present) {
-      this.indexCache!.delete(fileId);
-      await this.writeIndex();
+    if (isExpired(meta, Date.now())) {
+      await this.removeEntry(fileId).catch(() => undefined);
+      throw fileNotFoundError(fileId);
+    }
+    if (!(await this.blobs.has(BLOB_SCOPE, fileId))) {
+      await this.blobs.delete(META_SCOPE, metaKey(fileId)).catch(() => undefined);
       throw fileNotFoundError(fileId);
     }
 
@@ -115,70 +128,49 @@ export class FileServiceImpl implements IFileService {
     if (!isFileId(fileId)) {
       throw fileNotFoundError(fileId);
     }
-    await this.ensureIndex();
-    if (!this.indexCache!.has(fileId)) {
+    if ((await this.readMeta(fileId)) === undefined) {
       throw fileNotFoundError(fileId);
     }
-    this.indexCache!.delete(fileId);
-    await this.blobs.delete(BLOB_SCOPE, fileId);
-    await this.writeIndex();
+    await this.removeEntry(fileId);
   }
 
-  private ensureIndex(): Promise<void> {
-    if (this.indexCache !== undefined) return Promise.resolve();
-    if (this.indexLoadPromise !== undefined) return this.indexLoadPromise;
-    this.indexLoadPromise = this.loadIndex().finally(() => {
-      this.indexLoadPromise = undefined;
-    });
-    return this.indexLoadPromise;
-  }
-
-  private async loadIndex(): Promise<void> {
-    const raw = await this.blobs.get(INDEX_SCOPE, INDEX_KEY);
-    if (raw === undefined) {
-      this.indexCache = new Map();
-      return;
-    }
+  private async readMeta(fileId: string): Promise<FileMeta | undefined> {
+    const raw = await this.blobs.get(META_SCOPE, metaKey(fileId));
+    if (raw !== undefined) return parseMeta(raw, fileId);
+    const legacy = await this.blobs.get(META_SCOPE, LEGACY_INDEX_KEY);
+    if (legacy === undefined) return undefined;
     try {
-      const parsed = JSON.parse(textDecoder.decode(raw)) as IndexFile;
-      const map = new Map<string, FileMeta>();
-      if (parsed && Array.isArray(parsed.files)) {
-        for (const f of parsed.files) {
-          if (isFileMeta(f)) {
-            map.set(f.id, f);
-          }
-        }
-      }
-      this.indexCache = map;
-      await this.pruneExpired();
+      const parsed = JSON.parse(textDecoder.decode(legacy)) as Partial<LegacyIndexFile> | null;
+      if (!Array.isArray(parsed?.files)) return undefined;
+      return parsed.files.find((entry) => isFileMeta(entry) && entry.id === fileId);
     } catch {
-      this.indexCache = new Map();
+      return undefined;
     }
+  }
+
+  private async removeEntry(fileId: string): Promise<void> {
+    await Promise.all([
+      this.blobs.delete(BLOB_SCOPE, fileId),
+      this.blobs.delete(META_SCOPE, metaKey(fileId)),
+    ]);
   }
 
   private async pruneExpired(): Promise<void> {
-    const cache = this.indexCache;
-    if (cache === undefined) return;
     const now = Date.now();
-    const expired = [...cache.values()].filter(
-      (meta) => meta.expires_at !== undefined && Date.parse(meta.expires_at) <= now,
+    if (now - this.lastPruneAt < PRUNE_INTERVAL_MS) return;
+    this.lastPruneAt = now;
+    const keys = await this.blobs.list(META_SCOPE, 'f_').catch(() => []);
+    await Promise.all(
+      keys
+        .filter((key) => key.endsWith(META_SUFFIX))
+        .map(async (key) => {
+          const fileId = key.slice(0, -META_SUFFIX.length);
+          if (!isFileId(fileId)) return;
+          const meta = await this.readMeta(fileId).catch(() => undefined);
+          if (meta !== undefined && isExpired(meta, now)) {
+            await this.removeEntry(fileId).catch(() => undefined);
+          }
+        }),
     );
-    if (expired.length === 0) return;
-    for (const meta of expired) {
-      cache.delete(meta.id);
-      await this.blobs.delete(BLOB_SCOPE, meta.id).catch(() => undefined);
-    }
-    await this.writeIndex().catch(() => undefined);
-  }
-
-  private async writeIndex(): Promise<void> {
-    const write = this.indexWritePromise.catch(() => undefined).then(async () => {
-      const cache = this.indexCache;
-      if (cache === undefined) return;
-      const payload: IndexFile = { version: 1, files: Array.from(cache.values()) };
-      await this.blobs.put(INDEX_SCOPE, INDEX_KEY, textEncoder.encode(JSON.stringify(payload)));
-    });
-    this.indexWritePromise = write;
-    await write;
   }
 }
