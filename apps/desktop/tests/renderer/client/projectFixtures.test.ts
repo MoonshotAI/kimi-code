@@ -28,7 +28,7 @@ describe('project fixtures', () => {
       new Set(['working', 'waiting_on_you', 'idle', 'done', 'failed', 'stopped', 'interrupted', 'queued']),
     );
     expect(threads.every((thread) => Number.isFinite(Date.parse(thread.updatedAt)))).toBe(true);
-    expect(detail.files.length + detail.outputs.length).toBe(42);
+    expect(detail.files.length + detail.outcome!.length + detail.outputs.length).toBe(42);
     expect(detail.files.filter((file) => file.missing).map((file) => file.name)).toEqual(['old-exports']);
     expect(detail.roles).toHaveLength(4);
     expect(worktrees.items).toHaveLength(33);

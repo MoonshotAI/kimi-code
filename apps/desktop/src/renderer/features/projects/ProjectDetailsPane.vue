@@ -10,7 +10,7 @@ import AssociatedFiles, { type FolderPlace } from './AssociatedFiles.vue';
 import DetailsSection from './DetailsSection.vue';
 import { useDetailsView, type FilesKind } from './detailsView';
 import ProjectEmpty from './empty/ProjectEmpty.vue';
-import { filesAdded, filesPinned, otherOutputs, PIN_FILE_ID_PREFIX, type FileItem } from './fileItems';
+import { filesAdded, filesInOutcome, otherOutputs, OUTCOME_FILE_ID_PREFIX, type FileItem } from './fileItems';
 import FilesSection from './FilesSection.vue';
 import InstructionsSection from './InstructionsSection.vue';
 import MemoryEditor from './MemoryEditor.vue';
@@ -47,11 +47,11 @@ const loading = computed(() => store.detailLoadingById[props.projectId] === true
 const { isFolded, setFolded, viewOf, setView } = useDetailsView(() => props.projectId);
 const added = computed(() => filesAdded(project.value?.files ?? []));
 const projectThreads = computed(() => store.threadsFor(project.value?.coordinatorSessionId));
-const made = computed(() => filesPinned(project.value?.pins ?? [], project.value?.files ?? [], projectThreads.value));
+const made = computed(() => filesInOutcome(project.value?.outcome ?? [], projectThreads.value));
 const others = computed(() => {
   const detail = project.value;
   if (detail === undefined) return [];
-  const listed = otherOutputs(detail.outputs, detail.pins, detail.files, projectThreads.value, detail.paths.outputsDir);
+  const listed = otherOutputs(detail.outputs, detail.files, projectThreads.value, detail.paths.outputsDir);
   return listed.map((item) => (outputCounts.value[item.key] === undefined ? item : { ...item, count: outputCounts.value[item.key] }));
 });
 /** outputs/ lists files only, so a subfolder's count comes from what it lists when opened, empty folders included. */
@@ -59,7 +59,7 @@ const outputCounts = ref<Record<string, number>>({});
 const outputFolders = computed(() => {
   const detail = project.value;
   if (detail === undefined) return [];
-  return otherOutputs(detail.outputs, detail.pins, detail.files, [], detail.paths.outputsDir)
+  return otherOutputs(detail.outputs, detail.files, [], detail.paths.outputsDir)
     .filter((item) => item.outputsFolder === true)
     .map((item) => ({ key: item.key, fileId: item.fileId, at: item.at }));
 });
@@ -79,7 +79,7 @@ watch(
   },
   { immediate: true },
 );
-/** Pinned folders and subfolders of outputs/ open like folders of the project. */
+/** Folders in Outcome and subfolders of outputs/ open like folders of the project. */
 const browsable = computed<AppProjectFile[]>(() => [
   ...(project.value?.files ?? []),
   ...[...made.value, ...others.value]
@@ -102,7 +102,7 @@ let summaryScroll = 0;
 const pageKind = computed<FilesKind>(() => {
   if (place.value.mode === 'all') return place.value.kind;
   const fileId = place.value.mode === 'folder' ? place.value.folder.fileId : '';
-  return fileId.startsWith(PIN_FILE_ID_PREFIX) || fileId.startsWith('output:') ? 'made' : 'files';
+  return fileId.startsWith(OUTCOME_FILE_ID_PREFIX) || fileId.startsWith('output:') ? 'made' : 'files';
 });
 
 const tall = ref(false);
@@ -142,20 +142,13 @@ async function keepFile(item: FileItem): Promise<void> {
   if (item.target !== undefined && (await keep(item.target))) setFolded('files', false);
 }
 
-async function unpin(pinId: string): Promise<void> {
-  try {
-    await projectActions().unpinFile(props.projectId, pinId);
-  } catch (error) {
-    reportFailure(t, error);
-  }
-}
-
 async function removeFile(fileId: string): Promise<void> {
-  const output = project.value?.outputs.find((o) => o.id === fileId);
-  if (output) {
+  const result = project.value?.outcome?.find((entry) => entry.id === fileId);
+  const made = result ?? project.value?.outputs.find((output) => output.id === fileId);
+  if (made) {
     const ok = await confirm({
-      title: t('projectDetails.files.deleteTitle', { name: output.name }),
-      message: t('projectDetails.files.deleteBody'),
+      title: t('projectDetails.files.deleteTitle', { name: made.name }),
+      message: t(`projectDetails.files.${result ? 'deleteResultBody' : 'deleteBody'}`),
       confirmLabel: t('projectDetails.files.delete'),
       cancelLabel: t('projectDetails.files.add.cancel'),
       variant: 'danger',
@@ -298,7 +291,6 @@ watch(
         @locate="locateById"
         @remove="removeFile"
         @keep="keepFile"
-        @unpin="unpin"
         @add="add"
         @drop-items="drop"
       />
@@ -342,6 +334,7 @@ watch(
           kind="made"
           :project-id="projectId"
           :items="made"
+          :outcome-dir="project.paths.outcomeDir"
           :others="others.length"
           :view="viewOf('made')"
           :folded="isFolded('made')"
@@ -354,7 +347,6 @@ watch(
           @open-folder="goTo({ section: 'files', ...$event })"
           @remove="removeFile"
           @keep="keepFile"
-          @unpin="unpin"
         />
         <DetailsSection
           :title="t('projectDetails.roles.title')"

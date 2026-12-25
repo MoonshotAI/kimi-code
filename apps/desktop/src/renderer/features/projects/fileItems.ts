@@ -3,9 +3,10 @@ import type {
   AppProjectFileKind,
   AppProjectFileSearchHit,
   AppProjectFolderEntry,
+  AppProjectOutcomeEntry,
   AppProjectOutput,
-  AppProjectPin,
 } from '../../core/api';
+import { formatMessageTime } from '../../core/lib';
 
 export interface FileMaker {
   readonly threadId: string;
@@ -30,11 +31,11 @@ export interface FileItem {
   readonly made?: boolean;
   readonly maker?: FileMaker;
   readonly note?: string;
-  readonly pinId?: string;
   readonly outputsFolder?: boolean;
+  readonly result?: AppProjectOutcomeEntry;
 }
 
-export const PIN_FILE_ID_PREFIX = 'pin:';
+export const OUTCOME_FILE_ID_PREFIX = 'outcome:';
 
 const COUNT_CAP = 10000;
 const IMAGE_EXTENSIONS = /^(?:png|jpe?g|gif|webp|svg|avif|bmp|ico)$/;
@@ -181,44 +182,40 @@ function makerOf(threadId: string | undefined, titles: ReadonlyMap<string, strin
   return title === undefined ? undefined : { threadId: threadId!, title };
 }
 
-export function itemOfPin(pin: AppProjectPin, maker?: FileMaker): FileItem {
+function itemOfOutcome(entry: AppProjectOutcomeEntry, maker?: FileMaker): FileItem {
   return {
-    key: `${PIN_FILE_ID_PREFIX}${pin.id}`,
-    fileId: `${PIN_FILE_ID_PREFIX}${pin.id}`,
-    kind: pin.kind,
-    name: pin.name,
-    at: pin.pinnedAt,
-    size: pin.size,
-    count: pin.childCount,
-    missing: pin.missing,
-    mimeType: pin.mimeType,
-    target: pin.path,
+    key: entry.id,
+    fileId: entry.id,
+    kind: entry.kind,
+    name: entry.name,
+    at: entry.replacedAt ?? entry.addedAt,
+    size: entry.size,
+    count: entry.childCount,
+    mimeType: entry.mimeType,
+    target: entry.path,
     top: true,
     made: true,
-    pinId: pin.id,
-    ...(pin.note === undefined ? {} : { note: pin.note }),
+    result: entry,
+    ...(entry.note === undefined ? {} : { note: entry.note }),
     ...(maker === undefined ? {} : { maker }),
   };
 }
 
-export function filesPinned(
-  pins: readonly AppProjectPin[],
-  files: readonly AppProjectFile[],
+export function filesInOutcome(
+  entries: readonly AppProjectOutcomeEntry[],
   threads: readonly { readonly id: string; readonly title: string }[],
 ): FileItem[] {
-  const kept = new Set(files.map((file) => file.path));
   const titles = new Map(threads.map((thread) => [thread.id, thread.title]));
-  return newestFirst(pins.filter((pin) => !kept.has(pin.path)).map((pin) => itemOfPin(pin, makerOf(pin.threadId, titles))));
+  return newestFirst(entries.map((entry) => itemOfOutcome(entry, makerOf(entry.threadId, titles))));
 }
 
 export function otherOutputs(
   outputs: readonly AppProjectOutput[],
-  pins: readonly AppProjectPin[],
   files: readonly AppProjectFile[],
   threads: readonly { readonly id: string; readonly title: string }[],
   outputsDir?: string,
 ): FileItem[] {
-  const pinned = new Set([...pins.map((pin) => pin.path), ...files.map((file) => file.path)]);
+  const kept = new Set(files.map((file) => file.path));
   const titles = new Map(threads.map((thread) => [thread.id, thread.title]));
   const folders = new Map<string, { children: Set<string>; size: number; at: string; threads: Set<string | undefined> }>();
   const loose: FileItem[] = [];
@@ -252,7 +249,7 @@ export function otherOutputs(
       ...(maker === undefined ? {} : { maker }),
     };
   });
-  return newestFirst([...subfolders, ...loose].filter((item) => item.target === undefined || !pinned.has(item.target)));
+  return newestFirst([...subfolders, ...loose].filter((item) => item.target === undefined || !kept.has(item.target)));
 }
 
 export function nameMatches(name: string, query: string): boolean {
@@ -277,6 +274,43 @@ export function metaOf(item: FileItem, t: Translate): string {
   }
   if (item.size !== undefined) return formatSize(item.size);
   return item.kind === 'text' ? t('projectDetails.files.text', {}, 1) : '';
+}
+
+function typeOf(item: FileItem, t: Translate): string {
+  if (item.kind === 'folder') return t('projectDetails.files.folder', {}, 1);
+  const extension = extensionOf(item.name);
+  if (extension === '') return t('projectDetails.files.file', {}, 1);
+  if (/^(?:md|mdx|markdown)$/.test(extension)) return 'Markdown';
+  if (extension === 'txt') return t('projectDetails.files.text', {}, 1);
+  return isImage(item) ? t('projectDetails.files.imageType', { type: extension.toUpperCase() }, 1) : extension.toUpperCase();
+}
+
+function timeOf(iso: string, t: Translate): string {
+  const time = formatMessageTime(iso, t('conversation.yesterday', {}, 1));
+  return /^\d\d:\d\d$/.test(time) ? `${t('projectDetails.files.today', {}, 1)} ${time}` : time;
+}
+
+export function aboutResult(item: FileItem, t: Translate): string | undefined {
+  const { result } = item;
+  if (result === undefined) return undefined;
+  const text = (key: string, named: Record<string, unknown> = {}, plural = 1): string => t(`projectDetails.files.${key}`, named, plural);
+  const facts = [
+    typeOf(item, t),
+    result.fileCount === undefined ? undefined : text('fileCount', { count: result.fileCount }, result.fileCount),
+    result.size === undefined ? undefined : formatSize(result.size),
+  ];
+  const added = timeOf(result.addedAt, t);
+  const replaced = result.replacedAt === undefined ? added : timeOf(result.replacedAt, t);
+  return [
+    item.name,
+    item.note,
+    facts.filter((fact) => fact !== undefined).join(text('comma')),
+    item.maker && text('madeBy', { thread: item.maker.title }),
+    text('addedAt', { time: added }),
+    replaced !== added && text('replacedAt', { time: replaced }),
+    result.copiedFrom && text('copiedFrom', { path: result.copiedFrom }),
+    result.writtenAsText && text(result.threadId === undefined ? 'writtenByCoordinator' : 'writtenBySession'),
+  ].filter(Boolean).join('\n');
 }
 
 export function formatDay(iso: string, locale: string, today: string, now = new Date()): string {

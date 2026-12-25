@@ -130,7 +130,7 @@ export function formatThreadState(
   }
   lines.push(
     thread !== undefined && changesNothing(thread)
-      ? 'Your role may not change files there: write notes to the memory folder and deliverables to the outputs folder.'
+      ? 'Your role may not change files there: write notes to the memory folder, and put a finished result into Outcome with AddToOutcome, as a file name and its text.'
       : 'You may change files there.',
     ...describeRoleLimits(thread?.roleLimits?.access),
     '</project_state>',

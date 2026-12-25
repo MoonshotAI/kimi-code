@@ -157,6 +157,7 @@ export default {
     instructions: 'Instructions',
     memory: 'Memory, {n} note | Memory, {n} notes',
     roles: '{n} role | {n} roles',
+    outcome: 'Outcome, {n} item | Outcome, {n} items',
     outputs: '{n} file the sub-sessions made | {n} files the sub-sessions made',
     uploads: '{n} file or note you added here | {n} files and notes you added here',
     onlySettings: 'The project’s name and settings',

@@ -114,7 +114,7 @@ import {
   type MovedThinking,
 } from './sessionThreads';
 import { changesNothing, mayBeChangingFiles, percentFull, shorten, sortByAttention } from './threadOverview';
-import { dropThreadPins, pinsMadeSince } from './pinnedFiles';
+import { addedToOutcomeSince } from './outcomeFiles';
 import { fileLink, formatThreadTurnReport, threadReportOf, turnStepOf } from './threadReport';
 import { MERGE_NEWS } from './worktree/mergeTexts';
 import { offerThreadProjectTools } from './threadProjectTools';
@@ -234,7 +234,7 @@ interface ThreadRuntime {
   carried?: CarriedTurn;
   /** The thread wrote to the coordinator in an earlier part of this turn. */
   reportedBefore?: boolean;
-  /** When the present turn began, kept while it goes on after a failed model: its report names only the pins made since. */
+  /** When the present turn began, kept while it goes on after a failed model: its report names only the results added since. */
   turnStartedAt?: number;
   /** Models that failed since a turn last came to an end. */
   readonly triedModels: Set<string>;
@@ -1010,7 +1010,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     await this.forget(threadId);
     this.pump();
     await this.save();
-    await dropThreadPins(this.projectStore, this.sessionProject.projectId, threadId);
   }
 
   async stopAll(): Promise<void> {
@@ -2349,12 +2348,12 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     for (const owed of this.owedReports.filter((report) => report.threadId === threadId)) {
       const pins = owed.pinsSince === undefined
         ? []
-        : await pinsMadeSince(this.projectStore, this.sessionProject.projectId, threadId, owed.pinsSince);
-      const pinned = pins.map((pin) => `${fileLink(pin.name, pin.path)}${pin.note === undefined ? '' : ` (${pin.note})`}`);
+        : await addedToOutcomeSince(this.projectStore, this.sessionProject.projectId, threadId, owed.pinsSince);
+      const results = pins.map((pin) => `${fileLink(pin.name, pin.path)}${pin.note === undefined ? '' : ` (${pin.note})`}`);
       const thread = this.threadsById.get(threadId);
       if (thread === undefined || messaging === undefined || this.closing || this.disposed || this.stoppingAll) return;
       const ended = { ...thread, status: owed.status };
-      const { summary, content, fullContent } = formatThreadTurnReport(ended, owed.turn, owed.recap, pinned, this.project?.workspacePath, owed.news);
+      const { summary, content, fullContent } = formatThreadTurnReport(ended, owed.turn, owed.recap, results, this.project?.workspacePath, owed.news);
       await messaging
         .sendMessage({
           id: owed.messageId,

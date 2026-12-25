@@ -14,7 +14,7 @@ describe('project hints', () => {
     vi.useFakeTimers();
     host = document.createElement('div');
     document.body.append(host);
-    app = createApp({ render: () => [h(ProjectHints), h('button', { 'data-hint': 'More', 'aria-label': 'More' }), h('button', { 'data-hint': 'Atlas\nTwo sub-sessions wait' }, 'Atlas'), h('b', { 'data-hint': 'Plain' }, 'Plain')] });
+    app = createApp({ render: () => [h(ProjectHints), h('button', { 'data-hint': 'More', 'aria-label': 'More' }), h('button', { 'data-hint': 'Atlas\nTwo sub-sessions wait' }, 'Atlas'), h('b', { 'data-hint': 'Plain' }, 'Plain'), h('i', { 'data-hint': 'plan.md\nMarkdown', 'data-hint-whole': '' }, 'plan.md')] });
     app.mount(host);
   });
 
@@ -46,6 +46,8 @@ describe('project hints', () => {
     expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(1);
     await hover(host.querySelector('b')!);
     expect(bubble()).toBeUndefined();
+    await hover(host.querySelector('i')!);
+    expect(bubble()).toBe('plan.md\nMarkdown');
   });
 
   it('closes on a click, on Escape and with its element, and stays closed for touch', async () => {

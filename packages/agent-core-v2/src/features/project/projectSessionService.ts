@@ -251,12 +251,11 @@ export class SessionProjectService extends Disposable implements ISessionProject
   ): void {
     this.workspaceCtx.setExtraDirs?.(
       PROJECT_WORKSPACE_EXTRA_DIRS_SOURCE,
-      [paths.filesDir, paths.memoryDir, paths.outputsDir, paths.rolesDir, ...authorizedPaths],
+      [paths.filesDir, paths.memoryDir, paths.outcomeDir, paths.rolesDir, ...authorizedPaths],
       {
         KIMI_PROJECT_ID: projectId,
         KIMI_PROJECT_FILES: paths.filesDir,
         KIMI_PROJECT_MEMORY: paths.memoryDir,
-        KIMI_PROJECT_OUTPUTS: paths.outputsDir,
         KIMI_PROJECT_ROLES: paths.rolesDir,
       },
     );

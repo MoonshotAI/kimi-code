@@ -4,7 +4,7 @@ import type { ToolCall } from '../../../core/client/types';
 import { normalizeToolName } from '../../../core/lib';
 import ForwardMessageTool from './ForwardMessageTool.vue';
 import MergeThreadsTool from './MergeThreadsTool.vue';
-import PinFilesTool from './PinFilesTool.vue';
+import OutcomeTool from './OutcomeTool.vue';
 import ProjectFileTool from './ProjectFileTool.vue';
 import ProjectThreadTool from './ProjectThreadTool.vue';
 import RoleWriteTool from './RoleWriteTool.vue';
@@ -25,7 +25,8 @@ const renderer = computed(() => {
     case 'sendmessage': return SendMessageTool;
     case 'turnprogress': return TurnProgressTool;
     case 'wrapup': return WrapUpTool;
-    case 'pinfiles': return PinFilesTool;
+    case 'addtooutcome':
+    case 'pinfiles': return OutcomeTool;
     case 'mergethreads': return MergeThreadsTool;
     case 'write': return ProjectFileTool;
     case 'rolewrite':

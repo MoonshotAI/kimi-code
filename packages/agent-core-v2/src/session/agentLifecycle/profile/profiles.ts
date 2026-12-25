@@ -53,6 +53,7 @@ const AGENT_TOOLS = [
   'SendMessage',
   'TurnProgress',
   'WrapUp',
+  'AddToOutcome',
   'mcp__*',
 ] as const;
 

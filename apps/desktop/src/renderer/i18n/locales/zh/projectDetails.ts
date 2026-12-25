@@ -11,7 +11,8 @@ export default {
       '你给协调者和所有子会话的长期要求。它们一开始就会收到，之后的修改从下一轮起生效。你在这里明确允许的事，在工具审批复核时也算你已同意。',
     files:
       '这个项目要用到的文件、文件夹、链接和文本。协调者和每个子会话都会收到这份清单，并且可以读取其中的文件。清单有变化时，它们从下一轮起就会知道。',
-    outcome: '子会话完成后放在这里、供你打开查看的成果。它们是保存在仓库之外的副本，原文件之后再改，这里不会跟着变。',
+    outcome:
+      '子会话或协调者放在这里、供你打开查看的报告、方案等文件。它们都是副本：原文件之后再改，要重新添加这里才会更新；删除副本也不会影响原文件。',
     roles:
       '子会话的分工说明：做什么、用哪些模型和工具。协调者启动子会话时可以从中选一个。改了角色的指令，只对之后启动的子会话生效。',
     memory:
@@ -72,6 +73,9 @@ export default {
     delete: '删除',
     deleteTitle: '删除“{name}”？',
     deleteBody: '这个文件由子会话生成。它会从你的磁盘上删除，此操作无法撤销。',
+    deleteResultBody: '这会删除项目成果文件夹中的副本，复制来源的文件会保留。此操作无法撤销。',
+    outcomeAbout: '子会话完成的成果，保存在你的仓库之外。',
+    openFolder: '打开文件夹',
     back: '返回详情',
     moreFolders: '更多文件夹',
     search: '搜索 {count} 项',
@@ -79,10 +83,17 @@ export default {
     searchMadeLabel: '搜索成果',
     openThread: '打开子会话',
     keep: '添加到关联文件',
-    unpin: '取消固定',
     otherOutputs: 'outputs/ 中的其他文件',
     outputsLink: 'outputs/ 中的文件（{count}）',
     madeBy: '由“{thread}”生成',
+    addedAt: '添加时间：{time}',
+    replacedAt: '替换时间：{time}',
+    copiedFrom: '复制自 {path}',
+    writtenBySession: '由子会话直接写成',
+    writtenByCoordinator: '由协调者直接写成',
+    imageType: '{type} 图片',
+    fileCount: '{count} 个文件',
+    comma: '，',
     results: '{count} 个结果',
     loadFailed: '无法读取这个文件夹。',
     searchFailed: '搜索没有成功。',

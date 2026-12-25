@@ -459,15 +459,10 @@ export function createFakeProjects(
     deleteProjectFile: async (projectId, fileId) => {
       const { detail } = find(projectId);
       detail.files = detail.files.filter((file) => file.id !== fileId);
+      detail.outcome = detail.outcome?.filter((entry) => entry.id !== fileId);
       detail.outputs = detail.outputs.filter((output) => output.id !== fileId);
       changed(projectId, 'files');
       return { deleted: true, fileId };
-    },
-    unpinProjectFile: async (projectId, pinId) => {
-      const { detail } = find(projectId);
-      detail.pins = detail.pins.filter((pin) => pin.id !== pinId);
-      changed(projectId, 'outputs');
-      return { unpinned: true, pinId };
     },
     listProjectFileEntries: async (projectId, fileId, path) => {
       const prefix = path === undefined || path === '' ? '' : `${path}/`;

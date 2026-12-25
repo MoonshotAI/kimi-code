@@ -34,6 +34,7 @@ function canBeRead(el: HTMLElement, line: string): boolean {
 }
 
 export function hintText(el: HTMLElement): string {
+  if (el.dataset.hintWhole !== undefined) return el.dataset.hint ?? '';
   return (el.dataset.hint ?? '')
     .split('\n')
     .filter((line) => line.trim() !== '' && !canBeRead(el, line))

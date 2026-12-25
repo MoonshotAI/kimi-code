@@ -41,7 +41,7 @@ export const DEFAULT_APPROVE_TOOLS: ReadonlySet<string> = new Set([
   'SendMessage',
   'TurnProgress',
   'WrapUp',
-  'PinFiles',
+  'AddToOutcome',
   'select_tools',
 ]);
 

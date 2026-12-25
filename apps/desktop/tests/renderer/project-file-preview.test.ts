@@ -14,6 +14,7 @@ function setup() {
   const project = {
     files: [{ id: 'docs', kind: 'folder', path: '/repo/docs', name: 'docs' }, { id: 'note', kind: 'text', name: 'Note', content: 'hi' }],
     outputs: [output('output:reports/q4.pdf', 'application/pdf'), output('output:plan.md', 'text/markdown'), output('output:shot.png', 'image/png')],
+    outcome: [{ id: 'outcome:site', name: 'site', kind: 'folder', path: '/home/projects/p1/outcome/site', addedAt: '' }],
     paths: { outputsDir: '/home/projects/p1/outputs' },
   };
   const scope = effectScope();
@@ -28,9 +29,11 @@ it('opens what a thread made from its file on disk, so a PDF is shown as a PDF',
   const { preview, openFile } = setup();
   preview({ fileId: 'output:reports/q4.pdf' });
   preview({ fileId: 'output:plan.md' });
+  preview({ fileId: 'outcome:site', path: 'index.html' });
   expect(openFile.mock.calls).toEqual([
     [{ path: '/home/projects/p1/outputs/reports/q4.pdf' }],
     [{ path: '/home/projects/p1/outputs/plan.md' }],
+    [{ path: '/home/projects/p1/outcome/site/index.html' }],
   ]);
   expect(download).not.toHaveBeenCalled();
 });

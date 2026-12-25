@@ -28,6 +28,10 @@ interface ProjectDetailDto {
     readonly name: string;
     readonly path: string;
   }>;
+  readonly outcome?: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+  }>;
   readonly roles: ReadonlyArray<{
     readonly name: string;
     readonly description: string;
@@ -155,16 +159,15 @@ describe('Projects Beta runtime E2E', () => {
     await kap.rest.post(`/api/v1/projects/${created.id}/files`, upload);
 
     const guardedFilePath = `${created.paths.files_dir}/spec.md`;
-    const outputFilePath = `${created.paths.outputs_dir}/brief.md`;
     const memoryTopicPath = `${created.paths.memory_dir}/learned.md`;
 
     model.script(
       call('Write', { path: guardedFilePath, content: 'overwrite attempt' }),
-      call('Write', { path: outputFilePath, content: '# Final Brief\nLatency verified.\n' }),
+      call('AddToOutcome', { add: [{ name: 'brief.md', content: '# Final Brief\nLatency verified.\n' }] }),
       call('Write', { path: memoryTopicPath, content: 'Remembered latency target.\n' }),
-      say('Updated output and memory while respecting read-only files.'),
+      say('Updated Outcome and memory while respecting read-only files.'),
     );
-    await kap.prompt(sessionId, 'Try updating project files and writing deliverables.');
+    await kap.prompt(sessionId, 'Try updating project files and adding a result.');
     await kap.waitIdle(sessionId);
 
     const secondReq = model.requests('main')[1];
@@ -174,16 +177,15 @@ describe('Projects Beta runtime E2E', () => {
 
     const blockedResult = model.requests('main')[2]?.texts('tool').join('\n') ?? '';
     expect(blockedResult).toContain('reference files cannot be edited directly');
-    expect(blockedResult).toContain('Write shared notes to memory/ or deliverables to outputs/ instead');
+    expect(blockedResult).toContain('Write shared notes to the memory folder instead');
 
     const detail = await kap.rest.get<ProjectDetailDto>(`/api/v1/projects/${created.id}`);
-    expect(detail.outputs.some((output) => output.name === 'brief.md')).toBe(true);
     expect(detail.memory.some((entry) => entry.file === 'learned.md')).toBe(true);
 
-    const briefOutput = detail.outputs.find((output) => output.name === 'brief.md');
-    expect(briefOutput).toBeDefined();
+    const brief = detail.outcome?.find((entry) => entry.name === 'brief.md');
+    expect(brief).toBeDefined();
     const download = await kap.rest.raw(
-      `/api/v1/projects/${created.id}/files/${encodeURIComponent(briefOutput!.id)}/content`,
+      `/api/v1/projects/${created.id}/files/${encodeURIComponent(brief!.id)}/content`,
     );
     expect(download.ok).toBe(true);
     expect(await download.text()).toContain('Latency verified.');

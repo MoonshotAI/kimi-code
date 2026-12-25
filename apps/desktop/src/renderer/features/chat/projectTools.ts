@@ -14,6 +14,7 @@ const LINE_TOOLS = new Set([
   'rolewrite',
   'roledelete',
   'wrapup',
+  'addtooutcome',
   'pinfiles',
 ]);
 

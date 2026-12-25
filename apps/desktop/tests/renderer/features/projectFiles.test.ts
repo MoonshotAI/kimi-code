@@ -11,9 +11,9 @@ import {
   PROJECT_FIXTURE_ID,
   projectFileFixture,
 } from '../../../src/renderer/client/testing';
-import { createKimiWebApi, DaemonApiError, type AppProjectFile, type KimiWebApi } from '../../../src/renderer/core/api';
+import { createKimiWebApi, DaemonApiError, type AppProjectFile, type AppProjectOutcomeEntry, type KimiWebApi } from '../../../src/renderer/core/api';
 import { reloadDetailsViews, useDetailsView } from '../../../src/renderer/features/projects/detailsView';
-import { formatDay, formatSize, itemOfEntry, itemOfFile, metaOf, previewKind, type FileItem } from '../../../src/renderer/features/projects/fileItems';
+import { aboutResult, filesInOutcome, formatDay, formatSize, itemOfEntry, itemOfFile, metaOf, previewKind, type FileItem } from '../../../src/renderer/features/projects/fileItems';
 import { previewLines } from '../../../src/renderer/features/projects/filePreviews';
 import { shortenMiddle } from '../../../src/renderer/features/projects/middleName';
 import FileThumb from '../../../src/renderer/features/projects/FileThumb.vue';
@@ -112,18 +112,18 @@ describe('Associated Files in Details', () => {
     const detail = atlasProjectFixture().detail;
     expect([...host.querySelectorAll('.ds.files .ds-fold')].map((el) => el.textContent?.replaceAll(/\s+/g, ' ').trim())).toEqual([
       `Associated Files ${detail.files.length}`,
-      `Outcome ${detail.pins.length}`,
+      `Outcome ${detail.outcome!.length}`,
     ]);
     expect(names(host)).toHaveLength(4);
     expect(names(host).slice(0, 3)).toEqual(['research', 'screens', 'old-exports']);
     button(host, `Show all ${detail.files.length}`).click();
     await nextTick();
     expect(names(host)).toHaveLength(detail.files.length);
-    button(host, `Outcome${detail.outputs.length}`).click();
+    button(host, `Outcome${detail.outcome!.length + detail.outputs.length}`).click();
     await nextTick();
     const shown = names(host).map((title) => title.split('\n')[0]);
-    expect(shown.slice(0, detail.pins.length)).toEqual(detail.pins.map((pin) => pin.name));
-    expect(shown.toSorted()).toEqual(detail.outputs.map((output) => output.name).toSorted());
+    expect(shown.slice(0, detail.outcome!.length)).toEqual(detail.outcome!.map((entry) => entry.name));
+    expect(shown.toSorted()).toEqual([...detail.outcome!, ...detail.outputs].map((entry) => entry.name).toSorted());
     expect(host.textContent).toContain('Other files in outputs/');
     expect(host.querySelector('[aria-label="Add to Associated Files"]')).toBeNull();
     button(host, 'Back to Details').click();
@@ -163,13 +163,13 @@ describe('Associated Files in Details', () => {
     expect(names(host)).toHaveLength(4);
   });
 
-  it('names the thread that pinned a file, opens it, and keeps the file with the ones you added', async () => {
+  it('names the thread that added a result, opens it, and adds the file to Associated Files too', async () => {
     const detail = await api.getProject(PROJECT_FIXTURE_ID);
-    const output = detail.pins[0]!;
+    const output = detail.outcome![0]!;
     const thread = atlasProjectFixture().threads[0]!;
     scripted.getProject = async () => ({
       ...detail,
-      pins: detail.pins.map((entry) => (entry.id === output.id ? { ...entry, threadId: thread.id } : entry)),
+      outcome: detail.outcome!.map((entry) => (entry.id === output.id ? { ...entry, threadId: thread.id } : entry)),
     });
     projectActions().setSessionThreads(SESSION, [thread]);
     const add = vi.spyOn(projectActions(), 'addFile').mockResolvedValue(projectFileFixture());
@@ -186,7 +186,24 @@ describe('Associated Files in Details', () => {
     scripted.getProject = async () => ({ ...detail, files: [...detail.files, projectFileFixture({ id: 'kept', name: output.name, path })] });
     await projectActions().loadProject(PROJECT_FIXTURE_ID, { background: true });
     await nextTick();
-    expect([...made(host).querySelectorAll('.file-tile')].map(nameOf)).not.toContain(output.name);
+    expect([...made(host).querySelectorAll('.file-tile')].map(nameOf)).toContain(output.name);
+  });
+
+  it('says about a result what is known: its type and size, who added it, when, and where it comes from', () => {
+    const { t } = createKimiI18n({ locale: 'en' }).global;
+    const at = '2024-03-05T10:20:00';
+    const lines = (entry: Partial<AppProjectOutcomeEntry>) =>
+      aboutResult(
+        filesInOutcome([{ id: 'outcome:x', name: 'report.md', path: '/o/report.md', kind: 'file', addedAt: at, ...entry }], [{ id: 't1', title: 'Review' }])[0]!,
+        (key, named, plural) => t(key, named, plural),
+      )!.split('\n');
+    expect(lines({ size: 12_288, note: 'The answer', threadId: 't1', copiedFrom: 'docs/report.md', replacedAt: '2024-03-06T08:00:00' })).toEqual([
+      'report.md', 'The answer', 'Markdown, 12 KB', 'Made by Review', 'Added: 2024-03-05 10:20', 'Replaced: 2024-03-06 08:00', 'Copied from docs/report.md',
+    ]);
+    expect(lines({ name: 'site', kind: 'folder', fileCount: 12, size: 3 * 1024 ** 2, threadId: 't1', writtenAsText: true })).toEqual([
+      'site', 'Folder, 12 files, 3.0 MB', 'Made by Review', 'Added: 2024-03-05 10:20', 'Written by the sub-session',
+    ]);
+    expect(lines({ name: 'mine.png' })).toEqual(['mine.png', 'PNG image', 'Added: 2024-03-05 10:20']);
   });
 
   it('opens a file, and a file inside a folder by its path', async () => {
@@ -293,24 +310,25 @@ describe('Associated Files in Details', () => {
     await vi.waitFor(() => expect(host.textContent).not.toContain('Not found'));
   });
 
-  it('removes a reference and a pin at once, but asks before it deletes what a thread made', async () => {
+  it('removes a reference at once, but asks before it deletes what a thread made', async () => {
     const remove = vi.spyOn(projectActions(), 'deleteFile');
-    const unpin = vi.spyOn(projectActions(), 'unpinFile');
     const host = await open();
     const { current, settle } = useConfirmDialog();
     await choose(item(host, 'architecture.md'), 'More', 'Remove');
     await vi.waitFor(() => expect(names(host)).not.toContain('architecture.md'));
     expect(current.value).toBeNull();
-    const pin = atlasProjectFixture().detail.pins[0]!;
-    await choose(made(host).querySelector<HTMLElement>(`[data-hint^="${pin.name}"]`)!, 'More', 'Unpin');
-    await vi.waitFor(() => expect(unpin).toHaveBeenLastCalledWith(PROJECT_FIXTURE_ID, pin.id));
-    expect(current.value).toBeNull();
-    const output = atlasProjectFixture().detail.outputs.find((o) => !atlasProjectFixture().detail.pins.some((p) => p.name === o.name))!;
-    button(host, `Show all ${atlasProjectFixture().detail.outputs.length}`).click();
+    const { outcome, outputs } = atlasProjectFixture().detail;
+    const [result, output] = [outcome![0]!, outputs[0]!];
+    await choose(made(host).querySelector<HTMLElement>(`[data-hint^="${result.name}"]`)!, 'More', 'Delete');
+    await vi.waitFor(() => expect(current.value?.message).toContain('A file it was copied from stays'));
+    settle(true);
+    await vi.waitFor(() => expect(remove).toHaveBeenLastCalledWith(PROJECT_FIXTURE_ID, result.id));
+    await vi.waitFor(() => expect(names(host)).not.toContain(result.name));
+    button(host, `Show all ${outcome!.length - 1 + outputs.length}`).click();
     await nextTick();
     await choose(item(host, output.name), 'More', 'Delete');
     await vi.waitFor(() => expect(current.value?.title).toBe(`Delete “${output.name}”?`));
-    expect(remove).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledTimes(2);
     settle(true);
     await vi.waitFor(() => expect(remove).toHaveBeenLastCalledWith(PROJECT_FIXTURE_ID, output.id));
   });

@@ -200,7 +200,10 @@ describe('ProjectStoreService', () => {
     await writeFile(join(paths.outputsDir, 'report.md'), '# Report', 'utf8');
     await writeFile(join(paths.outputsDir, 'charts', 'plot.png'), Buffer.from([1, 2, 3]));
 
+    await mkdir(paths.approvalsDir, { recursive: true });
+    await writeFile(join(paths.approvalsDir, 'output-authors.json'), JSON.stringify({ 'report.md': { threadId: 't1', at: 1 } }), 'utf8');
     const outputs = await store.listOutputs(project.id);
+    expect(outputs.map(({ path, threadId }) => [path, threadId]).toSorted()).toEqual([['charts/plot.png', undefined], ['report.md', 't1']]);
     expect(outputs.map((o) => o.path).toSorted()).toEqual(['charts/plot.png', 'report.md']);
 
     const resolved = await store.resolveFileContent(project.id, 'output:charts/plot.png');
@@ -403,7 +406,7 @@ describe('AgentProjectContextInjectionService', () => {
       };
       const workspaceCtx = {
         workDir: workspaceDir,
-        additionalDirs: [extraDir, paths.filesDir, paths.memoryDir, paths.outputsDir],
+        additionalDirs: [extraDir, paths.filesDir, paths.memoryDir, paths.outcomeDir],
       } as unknown as ISessionWorkspaceContext;
       const svc = new AgentProjectContextInjectionService(
         { _serviceBrand: undefined, agentId: MAIN_AGENT_ID } as never,
@@ -514,7 +517,7 @@ describe('SessionProjectService & AskUserQuestion recommended option', () => {
     expect(extraDirsCalls.at(-1)?.dirs).toEqual([
       store.pathsOf(project.id).filesDir,
       store.pathsOf(project.id).memoryDir,
-      store.pathsOf(project.id).outputsDir,
+      store.pathsOf(project.id).outcomeDir,
       store.pathsOf(project.id).rolesDir,
     ]);
     expect(extraDirsCalls.at(-1)?.env?.['KIMI_PROJECT_ID']).toBe(project.id);

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { metaOf, type FileItem } from './fileItems';
+import { aboutResult, metaOf, type FileItem } from './fileItems';
 import FileThumb from './FileThumb.vue';
 import MiddleName from './MiddleName.vue';
 import MoreMenu, { type MoreMenuItem } from './MoreMenu.vue';
@@ -14,12 +14,13 @@ const menuOpen = ref(false);
 const meta = computed(() => metaOf(props.item, (key, named, plural) => t(key, named, plural)));
 const under = computed(() => (props.item.parents?.length ? props.item.parents.join(' / ') : meta.value));
 const maker = computed(() => props.item.maker?.title);
+const about = computed(() => aboutResult(props.item, (key, named, plural) => t(key, named, plural)));
 const label = computed(() =>
   [props.item.name, props.item.note, under.value, maker.value && t('projectDetails.files.madeBy', { thread: maker.value })].filter(Boolean).join(', '));
 </script>
 
 <template>
-  <div class="file-tile" :class="{ 'is-active': menuOpen }" :data-hint="[item.name, item.note, maker].filter(Boolean).join('\n')">
+  <div class="file-tile" :class="{ 'is-active': menuOpen }" :data-hint="about ?? [item.name, item.note, maker].filter(Boolean).join('\n')" :data-hint-whole="about && ''">
     <FileThumb class="file-tile-thumb" :project-id="projectId" :item="item" />
     <button type="button" class="dt-main" :aria-label="label" @click="emit('open')">
       <MiddleName :name="item.name" />
@@ -36,6 +37,7 @@ const label = computed(() =>
       <MoreMenu
         class="dt-icon"
         :items="menu"
+        :about="about"
         :label="t('projectDetails.more')"
         @select="emit('menu', $event)"
         @toggle="menuOpen = $event"

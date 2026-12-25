@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '../../ui';
-import { fileIconName, formatDay, metaOf, type FileItem } from './fileItems';
+import { aboutResult, fileIconName, formatDay, metaOf, type FileItem } from './fileItems';
 import MiddleName from './MiddleName.vue';
 import MoreMenu, { type MoreMenuItem } from './MoreMenu.vue';
 
@@ -16,6 +16,7 @@ const meta = computed(() => metaOf(props.item, (key, named, plural) => t(key, na
 const day = computed(() => formatDay(props.item.at, locale.value, t('projectDetails.files.today')));
 const where = computed(() => props.item.parents?.join(' / ') ?? '');
 const maker = computed(() => props.item.maker?.title ?? '');
+const about = computed(() => aboutResult(props.item, (key, named, plural) => t(key, named, plural)));
 const label = computed(() =>
   [props.item.name, props.item.note ?? '', where.value, meta.value, maker.value && t('projectDetails.files.madeBy', { thread: maker.value })]
     .filter((part) => part !== '')
@@ -30,7 +31,7 @@ const pieces = computed(() => {
 </script>
 
 <template>
-  <div class="dt-row file-row" :class="{ 'is-full': full, 'is-active': menuOpen, 'has-note': item.note }" :data-hint="[item.name, item.note, maker].filter(Boolean).join('\n')">
+  <div class="dt-row file-row" :class="{ 'is-full': full, 'is-active': menuOpen, 'has-note': item.note }" :data-hint="about ?? [item.name, item.note, maker].filter(Boolean).join('\n')" :data-hint-whole="about && ''">
     <Icon :name="fileIconName(item)" size="sm" />
     <button type="button" class="dt-main" :aria-label="label" @click="emit('open')">
       <span v-if="pieces" class="dt-name">{{ pieces[0] }}<mark>{{ pieces[1] }}</mark>{{ pieces[2] }}<small v-if="where">{{ where }}</small></span>
@@ -47,6 +48,7 @@ const pieces = computed(() => {
       <MoreMenu
         class="dt-icon"
         :items="menu"
+        :about="about"
         :label="t('projectDetails.more')"
         @select="emit('menu', $event)"
         @toggle="menuOpen = $event"

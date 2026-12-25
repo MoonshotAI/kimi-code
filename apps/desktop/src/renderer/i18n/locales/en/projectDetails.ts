@@ -12,7 +12,7 @@ export default {
     files:
       'Files, folders, links and texts for the work on this project. The coordinator and every sub-session get this list and can read the files. Changes to the list reach them at their next turn.',
     outcome:
-      'Finished results that sub-sessions put here for you to open. They are copies kept outside the repository, so a later change to the original doesn’t show up here.',
+      'Reports, plans and other files that sub-sessions or the coordinator add for you to open. Each is a copy: a later change to the original only shows up here once it is added again, and deleting the copy leaves the original alone.',
     roles:
       'Job descriptions for sub-sessions: what to do, with which models and tools. The coordinator can pick one when it starts a sub-session. Changed instructions only apply to sub-sessions started later.',
     memory:
@@ -73,6 +73,9 @@ export default {
     delete: 'Delete',
     deleteTitle: 'Delete “{name}”?',
     deleteBody: 'A sub-session made this file. It will be deleted from your disk. You can’t undo this.',
+    deleteResultBody: 'This deletes the copy in the project’s outcome folder. A file it was copied from stays. You can’t undo this.',
+    outcomeAbout: 'Finished results from sub-sessions, kept outside your repo.',
+    openFolder: 'Open folder',
     back: 'Back to Details',
     moreFolders: 'More folders',
     search: 'Search {count} item | Search {count} items',
@@ -80,10 +83,17 @@ export default {
     searchMadeLabel: 'Search the outcome',
     openThread: 'Open sub-session',
     keep: 'Add to Associated Files',
-    unpin: 'Unpin',
     otherOutputs: 'Other files in outputs/',
     outputsLink: 'Files in outputs/ ({count})',
     madeBy: 'Made by {thread}',
+    addedAt: 'Added: {time}',
+    replacedAt: 'Replaced: {time}',
+    copiedFrom: 'Copied from {path}',
+    writtenBySession: 'Written by the sub-session',
+    writtenByCoordinator: 'Written by the coordinator',
+    imageType: '{type} image',
+    fileCount: '{count} file | {count} files',
+    comma: ', ',
     results: '{count} result | {count} results',
     loadFailed: 'Couldn’t read this folder.',
     searchFailed: 'Search didn’t work.',

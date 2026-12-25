@@ -60,7 +60,7 @@ export function recapForModel(recap: string): string {
   return [
     `${kept} …`,
     '',
-    `[Cut here: the first ${String(kept.length)} of ${String(recap.length)} characters of the thread's last answer. The user can read all of it in the thread and in this report. For the rest, ask the thread with SendMessage, or ask it to save the result as a file in the outputs folder and read that file.]`,
+    `[Cut here: the first ${String(kept.length)} of ${String(recap.length)} characters of the thread's last answer. The user can read all of it in the thread and in this report. For the rest, ask the thread with SendMessage, or ask it to put the whole result into Outcome and read it there.]`,
   ].join('\n');
 }
 
@@ -68,8 +68,8 @@ export function formatThreadTurnReport(
   thread: ProjectThreadRecord,
   turn: ThreadTurnEnd,
   recap: string | undefined,
-  /** Names of what this turn pinned, with their notes. */
-  pinned: readonly string[] = [],
+  /** Links to what this turn added to Outcome, with their notes. */
+  results: readonly string[] = [],
   mainFolder?: string,
   /** What the app did with the work after the turn; only the model reads it here. */
   news?: string,
@@ -96,10 +96,10 @@ export function formatThreadTurnReport(
     const files = mainFolder === undefined ? changed : changed.map((file) => join(mainFolder, file));
     lines.push('', `It changed files in the main folder, which it should have left alone: ${files.join(', ')}`);
   }
-  // The model reads the pins as text; the UI shows them as files below the report instead.
+  // The model reads the results as text; the UI shows them as files below the report instead.
   const forModel = [
     ...lines,
-    ...(pinned.length === 0 ? [] : ['', `Pinned files: ${pinned.join(', ')}`]),
+    ...(results.length === 0 ? [] : ['', `Added to Outcome: ${results.join(', ')}`]),
     ...(news === undefined ? [] : ['', news]),
   ];
   const withRecap = (head: readonly string[], text: string): string =>
