@@ -17,6 +17,7 @@ export default {
   viewFlat: '平铺',
   viewGrouped: '按文件夹',
   tabSessions: '对话',
+  tabTower: 'Tower',
   tabProjects: '文件夹',
   tabDevices: '设备',
   searchSessions: '搜索会话',

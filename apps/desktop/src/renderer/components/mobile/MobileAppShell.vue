@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ConversationStatus, PermissionMode, PinnedEntry, Session, WorkspaceGroup } from '../../types';
 import type { FsBrowseResult } from '../../core/api';
@@ -12,11 +12,15 @@ import {
 } from '../../core/lib';
 import { toast } from '../../client/client';
 import { useIsWideMobile } from '../../client/composables';
+import { projectsStore } from '../../client/stores';
 import { AddWorkspaceDialog, BottomSheet } from '../../features';
 import { Avatar, Button, Icon, Input, isImeKeyEvent } from '../../ui';
 import { useRemoteControl } from '../../composables/useRemoteControl';
+import { ProjectShellKey } from '../projects/useProjectShell';
+import { projectMenuKind } from '../../features/projects/useTowerProjectList';
 import MobileTabBar, { type MobileTabKey } from './MobileTabBar.vue';
 import MobileSessionListView from './MobileSessionListView.vue';
+import MobileTowerView from './MobileTowerView.vue';
 import MobileProjectsView from './MobileProjectsView.vue';
 import MobileDevicesView from './MobileDevicesView.vue';
 import MobileDeviceDetail from './MobileDeviceDetail.vue';
@@ -98,6 +102,8 @@ const wideProjectFilterId = ref<string | null>(null);
 const wideOverlay = ref<WideOverlay | null>(null);
 
 const rc = useRemoteControl();
+const projectShell = inject(ProjectShellKey, null);
+const activeProjectId = computed(() => projectShell?.projectId.value);
 
 let savedViewportContent: string | null | undefined;
 
@@ -164,7 +170,7 @@ watch(
     if (isWideMobile.value || narrowDetail.value !== null || mainView !== 'chat') return;
     const prevActiveId = prev[1];
     if (activeId && activeId !== prevActiveId) {
-      activeTab.value = 'sessions';
+      activeTab.value = activeProjectId.value !== undefined ? 'tower' : 'sessions';
       narrowDetail.value = { kind: 'chat', sessionId: activeId };
     } else if (!activeId && prevActiveId && !restoringHistory) {
       activeTab.value = 'sessions';
@@ -262,6 +268,7 @@ const currentDeviceLabel = computed(() => {
 });
 
 const rootTitle = computed(() => {
+  if (activeTab.value === 'tower') return t('mobile.tabTower');
   if (activeTab.value === 'projects') return t('mobile.tabProjects');
   if (activeTab.value === 'devices') return t('mobile.tabDevices');
   return t('mobile.tabSessions');
@@ -355,6 +362,52 @@ function closeOverlay(): void {
   } else {
     backToList();
   }
+}
+
+const towerViewRef = ref<InstanceType<typeof MobileTowerView> | null>(null);
+const towerMenuId = ref<string | null>(null);
+const towerMenuTarget = computed(() =>
+  towerMenuId.value === null ? undefined : projectsStore().projects.find((p) => p.id === towerMenuId.value),
+);
+const towerMenuKind = computed(() =>
+  towerMenuId.value === null ? 'project' : projectMenuKind(projectsStore().projects, towerMenuId.value),
+);
+
+function onOpenTowerProject(projectId: string): void {
+  void projectShell?.openProject(projectId);
+  if (isWideMobile.value) {
+    wideOverlay.value = null;
+    return;
+  }
+  const chatId = projectsStore().projects.find((p) => p.id === projectId)?.coordinatorSessionId;
+  if (chatId !== undefined) {
+    narrowDetail.value = { kind: 'chat', sessionId: chatId };
+    writeMobileUrl('push');
+  }
+}
+
+function openNewTowerProject(): void {
+  if (projectShell) projectShell.newProjectOpen.value = true;
+}
+
+function openTowerMenu(projectId: string): void {
+  towerMenuId.value = projectId;
+}
+
+function closeTowerMenu(): void {
+  towerMenuId.value = null;
+}
+
+function onTowerMenuAct(action: 'settings' | 'rename' | 'archive' | 'restore' | 'locate' | 'delete'): void {
+  const id = towerMenuId.value;
+  closeTowerMenu();
+  if (!id || !projectShell) return;
+  if (action === 'settings') projectShell.openSettings(id);
+  else if (action === 'rename') towerViewRef.value?.startRename(id);
+  else if (action === 'archive') void projectShell.archiveProject(id);
+  else if (action === 'restore') void projectShell.restoreProject(id);
+  else if (action === 'locate') void projectShell.locateProject(id);
+  else projectShell.deletingId.value = id;
 }
 
 const wsMenuId = ref<string | null>(null);
@@ -542,6 +595,16 @@ defineExpose({ openAddProject });
               <Icon name="chat-new" size="lg" />
             </button>
             <button
+              v-else-if="activeTab === 'tower'"
+              type="button"
+              class="ms-head-circle"
+              :aria-label="t('projects.sidebar.new')"
+              data-testid="mobile-new-tower-project"
+              @click="openNewTowerProject"
+            >
+              <Icon name="plus" size="md" />
+            </button>
+            <button
               v-else-if="activeTab === 'projects'"
               type="button"
               class="ms-head-circle"
@@ -573,6 +636,20 @@ defineExpose({ openAddProject });
             <MobileSessionListView
               v-bind="listSharedProps"
               :compact="isWideMobile"
+            />
+          </div>
+          <div v-show="activeTab === 'tower'" class="ms-tab-pane">
+            <MobileTowerView
+              ref="towerViewRef"
+              :active="activeTab === 'tower'"
+              :active-project-id="activeProjectId"
+              :menu-project-id="towerMenuId"
+              :compact="isWideMobile"
+              @open="onOpenTowerProject"
+              @new="openNewTowerProject"
+              @menu="openTowerMenu"
+              @rename="(id, name) => void projectShell?.renameProject(id, name)"
+              @restore="(id) => void projectShell?.restoreProject(id)"
             />
           </div>
           <div v-show="activeTab === 'projects'" class="ms-tab-pane">
@@ -667,6 +744,56 @@ defineExpose({ openAddProject });
         />
       </div>
     </section>
+
+    <Teleport to="body">
+      <BottomSheet
+        class="ms-ws-sheet"
+        :model-value="towerMenuId !== null"
+        :title="towerMenuTarget?.name ?? ''"
+        @update:model-value="(open) => { if (!open) closeTowerMenu(); }"
+      >
+        <div class="ms-ws-menu" data-testid="mobile-tower-menu">
+          <button
+            v-if="towerMenuKind === 'folder-missing'"
+            type="button"
+            class="m-sheet-row"
+            data-project-action="locate"
+            @click="onTowerMenuAct('locate')"
+          >
+            <Icon name="tower-locate-folder" size="md" />
+            <span>{{ t('projects.page.locateFolder') }}</span>
+          </button>
+          <button
+            v-if="towerMenuKind === 'archived'"
+            type="button"
+            class="m-sheet-row"
+            data-project-action="restore"
+            @click="onTowerMenuAct('restore')"
+          >
+            <Icon name="undo" size="md" />
+            <span>{{ t('projects.page.restore') }}</span>
+          </button>
+          <template v-else>
+            <button type="button" class="m-sheet-row" data-project-action="settings" @click="onTowerMenuAct('settings')">
+              <Icon name="settings" size="md" />
+              <span>{{ t('projects.sidebar.settings') }}</span>
+            </button>
+            <button type="button" class="m-sheet-row" data-project-action="rename" @click="onTowerMenuAct('rename')">
+              <Icon name="pencil" size="md" />
+              <span>{{ t('projects.sidebar.rename') }}</span>
+            </button>
+            <button type="button" class="m-sheet-row" data-project-action="archive" @click="onTowerMenuAct('archive')">
+              <Icon name="archive" size="md" />
+              <span>{{ t('projects.sidebar.archive') }}</span>
+            </button>
+          </template>
+          <button type="button" class="m-sheet-row is-danger" data-project-action="delete" @click="onTowerMenuAct('delete')">
+            <Icon name="trash" size="md" />
+            <span>{{ t('projects.sidebar.delete') }}</span>
+          </button>
+        </div>
+      </BottomSheet>
+    </Teleport>
 
     <Teleport to="body">
       <BottomSheet

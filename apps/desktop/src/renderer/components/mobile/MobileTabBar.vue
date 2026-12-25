@@ -2,8 +2,9 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '../../ui';
+import type { MobileTabKey } from './mobileRoute';
 
-export type MobileTabKey = 'sessions' | 'projects' | 'devices';
+export type { MobileTabKey };
 
 const props = withDefaults(
   defineProps<{
@@ -21,6 +22,7 @@ const { t } = useI18n();
 
 const items = computed<{ key: MobileTabKey; icon: string; label: string }[]>(() => [
   { key: 'sessions', icon: 'message', label: t('mobile.tabSessions') },
+  { key: 'tower', icon: 'tower-project', label: t('mobile.tabTower') },
   { key: 'projects', icon: 'folder-closed', label: t('mobile.tabProjects') },
   { key: 'devices', icon: 'device-desktop', label: t('mobile.tabDevices') },
 ]);
@@ -34,6 +36,7 @@ const items = computed<{ key: MobileTabKey; icon: string; label: string }[]>(() 
       type="button"
       class="mtb-btn"
       :class="{ on: modelValue === item.key }"
+      :data-tab="item.key"
       :aria-current="modelValue === item.key ? 'page' : undefined"
       @click="emit('update:modelValue', item.key)"
     >

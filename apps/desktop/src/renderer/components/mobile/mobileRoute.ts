@@ -1,6 +1,6 @@
 import { isRcLocation, readSessionIdFromLocation, stripRcDevicePrefix } from '../../core/lib';
 
-export type MobileTabKey = 'sessions' | 'projects' | 'devices';
+export type MobileTabKey = 'sessions' | 'tower' | 'projects' | 'devices';
 
 export type OverlayPage =
   | { kind: 'projectSessions'; workspaceId: string }
@@ -21,7 +21,7 @@ export interface MobileRouteState {
 }
 
 function isMobileTab(value: string | null): value is MobileTabKey {
-  return value === 'sessions' || value === 'projects' || value === 'devices';
+  return value === 'sessions' || value === 'tower' || value === 'projects' || value === 'devices';
 }
 
 function rootPathname(loc: MobileRouteLocation): string {

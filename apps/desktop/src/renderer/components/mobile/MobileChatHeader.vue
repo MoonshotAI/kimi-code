@@ -163,6 +163,16 @@ function onRenameEnter(event: KeyboardEvent): void {
         @update:model-value="menuOpen = $event"
       >
         <div class="mch-menu-list">
+          <button
+            v-if="inProject"
+            type="button"
+            class="m-sheet-row"
+            data-testid="mobile-project-details"
+            @click="menuOpen = false; projectShell?.showDetails()"
+          >
+            <Icon name="folder-tree" size="sm" />
+            <span>{{ t('panel.tabs.projectDetails') }}</span>
+          </button>
           <button type="button" class="m-sheet-row" @click="menuOpen = false; emit('togglePin')">
             <Icon name="pin" size="sm" />
             <span>{{ pinned ? t('sidebar.unpin') : t('sidebar.pin') }}</span>
