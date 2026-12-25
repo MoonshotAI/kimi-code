@@ -345,7 +345,11 @@ export class CellBuffer {
 	readonly links: string[];
 	/** The URL each cell links to, which a click opens also where `links` writes no OSC 8 for it. */
 	readonly hrefs: string[];
-	readonly painters: (Element | undefined)[];
+	/** The element that last painted each cell, recorded while `recordsPainters` is on. */
+	private readonly painters: (Element | undefined)[];
+	/** Whether writes record their painter, which only `paintedOver` reads. */
+	recordsPainters = true;
+	private paintersRecorded = false;
 	/** Resolves the theme colors and the colors with an opacity that lines written into the buffer paint. */
 	colors = PLAIN_CELL_COLORS;
 
@@ -389,6 +393,7 @@ export class CellBuffer {
 		if (y < 0 || y >= this.height || start >= end) return;
 		const row = y * this.width;
 		this.blankPartlyOverwrittenGraphemes(row, start, end);
+		this.recordPainter(painter, row + start, row + end);
 
 		const { colors } = this;
 		for (let column = start; column < end; column++) {
@@ -397,7 +402,6 @@ export class CellBuffer {
 			this.chars[cell] = line.chars[source]!;
 			this.links[cell] = line.links[source]!;
 			this.hrefs[cell] = line.hrefs[source]!;
-			this.painters[cell] = painter;
 			let bg = line.bg[source]!;
 			if (bg === TRANSPARENT) bg = this.bg[cell]!;
 			else if (bg >= THEME_REFERENCE) bg = colors.background(bg, this.bg[cell]!);
@@ -424,7 +428,10 @@ export class CellBuffer {
 		const { colors } = this;
 		for (let y = Math.max(0, area.y); y < Math.min(this.height, area.y + area.height); y++) {
 			const row = y * this.width;
-			if (opaque && start < end) this.blankPartlyOverwrittenGraphemes(row, start, end);
+			if (opaque && start < end) {
+				this.blankPartlyOverwrittenGraphemes(row, start, end);
+				this.recordPainter(painter, row + start, row + end);
+			}
 			for (let cell = row + start; cell < row + end; cell++) {
 				this.bg[cell] = colors.background(color, this.bg[cell]!);
 				if (!opaque) continue;
@@ -433,7 +440,6 @@ export class CellBuffer {
 				this.attrs[cell] = 0;
 				this.links[cell] = "";
 				this.hrefs[cell] = "";
-				this.painters[cell] = painter;
 			}
 		}
 	}
@@ -444,7 +450,29 @@ export class CellBuffer {
 	}
 
 	forgetPainters(): void {
+		if (!this.paintersRecorded) return;
 		this.painters.fill(undefined);
+		this.paintersRecorded = false;
+	}
+
+	/** Moves every cell up by `rows` rows, and blanks the rows it leaves at the bottom. */
+	moveRowsUp(rows: number): void {
+		if (rows <= 0) return;
+		const offset = Math.min(rows, this.height) * this.width;
+		const fillFrom = this.chars.length - offset;
+		this.chars.copyWithin(0, offset).fill(SPACE, fillFrom);
+		this.links.copyWithin(0, offset).fill("", fillFrom);
+		this.hrefs.copyWithin(0, offset).fill("", fillFrom);
+		if (this.paintersRecorded) this.painters.copyWithin(0, offset).fill(undefined, fillFrom);
+		this.fg.copyWithin(0, offset).fill(0, fillFrom);
+		this.bg.copyWithin(0, offset).fill(0, fillFrom);
+		this.attrs.copyWithin(0, offset).fill(0, fillFrom);
+	}
+
+	private recordPainter(painter: Element | undefined, start: number, end: number): void {
+		if (!this.recordsPainters) return;
+		this.painters.fill(painter, start, end);
+		this.paintersRecorded = true;
 	}
 
 	rowText(y: number): string {

@@ -465,6 +465,29 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("leaves the covered text unhighlighted by a selection that starts after frames without one, wherever the cover moved", async () => {
+		const screen = new Screen(20, 3);
+		try {
+			const label = block("[x]");
+			Object.assign(label.style, { position: "absolute", top: 0, left: 6, userSelect: "none" });
+			const frame = box({}, block("first line"), block("second line"), label);
+			await screen.show(frame);
+			assert.deepStrictEqual(await screen.tui.draw(), ["first [x]e", "second line", ""]);
+			assert.strictEqual(await screen.select([0, 0], [19, 1]), "first line\nsecond line");
+			assert.deepStrictEqual(screen.highlighted(), ["first e", "second line", ""]);
+
+			await screen.click([0, 2]);
+			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
+			label.style.left = 2;
+			assert.deepStrictEqual(await screen.tui.draw(), ["fi[x] line", "second line", ""]);
+			assert.deepStrictEqual(screen.highlighted(), ["", "", ""]);
+			assert.strictEqual(await screen.select([0, 0], [19, 1]), "first line\nsecond line");
+			assert.deepStrictEqual(screen.highlighted(), ["fi line", "second line", ""]);
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("copies the rows a lineClamp hides with the rest of a selection across its block", async () => {
 		const screen = new Screen(20, 3);
 		try {

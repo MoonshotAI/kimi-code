@@ -687,6 +687,23 @@ describe("TuiDomScreen search", () => {
 		tui.stop();
 	});
 
+	it("leaves a match unmarked where an element painted later covers it, when the search opens after frames without one", async () => {
+		const mounted = new Mounted();
+		const cover = new TextBlock("[x]");
+		Object.assign(cover.style, { position: "absolute", top: 0, left: 8 });
+		mounted.box.append(new TextBlock("alpha needle beta"), cover);
+		const tui = new TestTui(40, 8);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		assert.strictEqual((await tui.draw())[0], "alpha ne[x]e beta");
+		tui.host.openSearch("needle");
+		await tui.flush();
+
+		assert.deepStrictEqual(searchMarks(tui, 0), { current: [6, 7, 11], other: [] });
+		tui.stop();
+	});
+
 	it("leaves a zero-width character of a TextBlock out of the text it searches, as the screen shows none", async () => {
 		const mounted = new Mounted();
 		mounted.box.append(new TextBlock("a\u200Bb c"), new TextBlock("x\uFEFFy"));

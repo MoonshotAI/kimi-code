@@ -799,6 +799,12 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		if (fullRedraw) this.fullRedrawCount += 1;
 		if (width !== this.presentedWidth) this.contentRows = new FrameCache((line) => parseAnsiLine(line, width));
 		const buffer = this.nextBuffer(width, height);
+		const search = this[openedSearchSymbol]();
+		const index = search?.index;
+		const highlights =
+			search && index instanceof ElementSearchIndex ? index.highlights(search.matches, search.current) : undefined;
+		const selected = this.textSelection.range();
+		buffer.recordsPainters = selected !== undefined || (highlights?.size ?? 0) > 0;
 		const scrollbars = collectScrollbars(frame.layout.root, height, []);
 		const contentImages: ImagePlacement[] = [];
 
@@ -824,17 +830,11 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			const row = image.row - contentOffset;
 			contentImages.push({ ...image, row, covers: { ...covers, y: covers.y - contentOffset } });
 		}
-		const search = this[openedSearchSymbol]();
-		const index = search?.index;
-		setHighlights(
-			this.document,
-			search && index instanceof ElementSearchIndex ? index.highlights(search.matches, search.current) : undefined,
-		);
+		setHighlights(this.document, highlights);
 		paintHighlights(this.document, buffer);
 		for (const paint of scrollbars) this.paintScrollbar(buffer, paint, frame.content);
 
-		moveRowsUp(buffer, contentOffset);
-		const selected = this.textSelection.range();
+		buffer.moveRowsUp(contentOffset);
 		const selectedLayer = selected && this.selectionModel.layerOf(selected);
 		if (selected && !selectedLayer) this.selectionModel.highlight(selected, buffer, contentOffset);
 		const layers: FrameLayer[] = [{ images: contentImages, boxes: [] }];
@@ -1034,19 +1034,6 @@ function graphemeCells(buffer: CellBuffer, row: number, column: number): { start
 	let end = start + 1;
 	while (end < buffer.width && buffer.chars[base + end] === CONTINUATION) end++;
 	return { start, end };
-}
-
-function moveRowsUp(buffer: CellBuffer, rows: number): void {
-	if (rows <= 0) return;
-	const offset = Math.min(rows, buffer.height) * buffer.width;
-	const fillFrom = buffer.chars.length - offset;
-	buffer.chars.copyWithin(0, offset).fill(SPACE, fillFrom);
-	buffer.links.copyWithin(0, offset).fill("", fillFrom);
-	buffer.hrefs.copyWithin(0, offset).fill("", fillFrom);
-	buffer.painters.copyWithin(0, offset).fill(undefined, fillFrom);
-	buffer.fg.copyWithin(0, offset).fill(0, fillFrom);
-	buffer.bg.copyWithin(0, offset).fill(0, fillFrom);
-	buffer.attrs.copyWithin(0, offset).fill(0, fillFrom);
 }
 
 function rowsEqual(a: CellBuffer, b: CellBuffer, row: number): boolean {
