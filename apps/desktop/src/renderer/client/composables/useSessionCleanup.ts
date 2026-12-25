@@ -3,6 +3,7 @@ import { composerAttachmentStore } from '../lib/composerAttachmentStore';
 import { agentStatesStore } from '../stores/agentStates';
 import { approvalsStore } from '../stores/approvals';
 import { connectionStore } from '../stores/connection';
+import { cronStore } from '../stores/cron';
 import { filesStore } from '../stores/files';
 import { goalStore } from '../stores/goal';
 import { modeStore } from '../stores/mode';
@@ -40,6 +41,7 @@ function forgetSession(sessionId: string): void {
   tasksStore().$resetSession(sessionId);
   agentStatesStore().$resetSession(sessionId);
   goalStore().$resetSession(sessionId);
+  cronStore().$resetSession(sessionId);
   filesStore().clearSessionGitStatus(sessionId);
   filesStore().clearSessionFileTree(sessionId);
   sessionInfoStore().$resetSession(sessionId);

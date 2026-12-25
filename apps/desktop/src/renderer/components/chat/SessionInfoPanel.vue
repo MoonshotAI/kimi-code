@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useContextInspector } from '../../core/composables';
+import { useContextInspector, useSessionCronPanel } from '../../core/composables';
 import { setSessionInfoPanelOpen } from '../../client/plugins';
 import { sessionsStore, workspacesStore } from '../../client/stores';
-import { SessionInfoPluginCards } from '../../features';
+import { SessionCronSection, SessionInfoPluginCards } from '../../features';
 import { sessionWorktreeDisplay, type CompactPhase } from '../../features/support';
 import { useSessionInfo, useWorkspaceViews, type PanelTab } from '../../client/composables';
 import type { PanelLauncherType } from '../../client/panel';
@@ -46,6 +46,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const { contextInspectorEnabled } = useContextInspector();
+const { sessionCronPanel } = useSessionCronPanel();
 const {
   rows: sessionInfoRows,
   contextState: sessionInfoContextState,
@@ -181,6 +182,7 @@ watch(
         @open="(type) => emit('open', type)"
         @show-tabs="emit('showTabs')"
       />
+      <SessionCronSection v-if="sessionCronPanel" :session-id="sessionId" />
     </div>
   </aside>
 </template>

@@ -83,6 +83,10 @@ export class AgentConversationUndoService
     return run;
   }
 
+  whenUndoSettled(): Promise<void> {
+    return this.undoQueue;
+  }
+
   private async undoNow(turns: number): Promise<number> {
     let quiescence: IDisposable | undefined;
     try {

@@ -84,6 +84,7 @@ export const STORAGE_KEYS = {
   worktreeDiskRemindedLevel: 'kimi-web.worktree-disk-reminded-level',
   sessionMentions: 'kimi-web.session-mentions',
   sidebarMultiTab: 'kimi-web.sidebar-multi-tab',
+  sessionCronPanel: 'kimi-web.session-cron-panel',
   feedbackContactByAccount: 'kimi-web.feedback-contact-by-account',
 } as const;
 

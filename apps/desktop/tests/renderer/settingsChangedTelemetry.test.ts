@@ -29,6 +29,7 @@ const ACCEPTED: Record<string, readonly string[]> = {
   'prompt-prediction': ['on', 'off'],
   tower: ['on', 'off'],
   'auto-review': ['on', 'off'],
+  'session-cron-panel': ['on', 'off'],
   'browser-tab-title': [
     'workspace-session',
     'session-workspace',
@@ -55,6 +56,7 @@ const REJECTED: Record<string, readonly unknown[]> = {
   'prompt-prediction': ['true', 0],
   tower: ['yes', 1],
   'auto-review': ['yes', true],
+  'session-cron-panel': ['true', 1],
   'browser-tab-title': ['custom', ''],
 };
 

@@ -99,6 +99,8 @@ export default {
     promptPredictionHint: '回合完成后预测你接下来可能输入的内容，显示在输入框占位提示中，按 Tab 或右方向键填入',
     tower: 'Tower 多 Agent 协作模式',
     towerHint: '通过 /tower 协调多个 agent 共同推进同一目标，重启 Kimi Code 后生效',
+    sessionCronPanel: '会话定时任务',
+    sessionCronPanelHint: '在会话侧边栏查看和删除当前会话的定时任务',
     uiPlugins: '界面扩展（UI Extensions）',
     uiPluginsHint: '启用沙盒化界面扩展、侧边栏页面、分栏面板、聊天渲染定制与动态运行时工具',
     autoReview: '工具审批复核',

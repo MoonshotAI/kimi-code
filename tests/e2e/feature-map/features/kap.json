@@ -185,6 +185,8 @@
     {"id": "K185", "feature": "按已启用插件授权的网络域名白名单代发 HTTP/HTTPS 请求，消除沙盒空源跨域失败", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/plugins/{plugin_id}/net:fetch"], "tests": ["packages/kap-server/test/uiPlugins.test.ts"], "flag": "ui_plugins"},
     {"id": "K186", "feature": "校验指定工作树是否已合入主分支，支持安全清理已合并工作树", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/plugins/{plugin_id}/worktrees:check-merged"], "tests": ["packages/kap-server/test/uiPlugins.test.ts"], "flag": "ui_plugins"},
     {"id": "K187", "feature": "独立列出已启用且已授权 UI 插件贡献的自定义插件市场源", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/plugins/custom-marketplaces"], "tests": ["packages/kap-server/test/plugins.test.ts"], "flag": "ui_plugins"},
-    {"id": "K188", "feature": "将已安装插件代码目录打包导出为过滤敏感文件与外部符号链接的脱敏 .zip 归档", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/plugins/{plugin_id}/package"], "tests": ["packages/kap-server/test/uiPlugins.test.ts"], "flag": "ui_plugins"}
+    {"id": "K188", "feature": "将已安装插件代码目录打包导出为过滤敏感文件与外部符号链接的脱敏 .zip 归档", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/plugins/{plugin_id}/package"], "tests": ["packages/kap-server/test/uiPlugins.test.ts"], "flag": "ui_plugins"},
+    {"id": "K189", "feature": "在不恢复休眠会话的情况下列出主 agent 定时任务", "surfaces": ["kap"], "risk": "P2", "sources": ["kap:GET /api/v1/sessions/{session_id}/cron"], "tests": ["packages/kap-server/test/sessionCron.test.ts"], "note": "接口本身可用；窗口中的侧边栏定时任务区块受 session_cron_panel 控制。"},
+    {"id": "K190", "feature": "在不恢复休眠会话的情况下删除主 agent 指定定时任务", "surfaces": ["kap"], "risk": "P2", "sources": ["kap:DELETE /api/v1/sessions/{session_id}/cron/{job_id}"], "tests": ["packages/kap-server/test/sessionCron.test.ts"], "note": "接口本身可用；窗口中的侧边栏定时任务区块受 session_cron_panel 控制。"}
   ]
 }

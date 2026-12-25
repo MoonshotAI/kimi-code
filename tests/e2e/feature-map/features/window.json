@@ -131,6 +131,7 @@
     {"id": "129", "feature": "按配置等待 MCP 启动，使首条消息即可使用已就绪工具", "surfaces": ["desktop", "web"], "risk": "P1", "sources": ["setup:mcp"], "tests": ["packages/agent-core-v2/test/features/mcp/session/sessionMcpService.test.ts"]},
     {"id": "130", "feature": "按配置关闭子 agent 超时后等待它正常完成", "surfaces": ["desktop", "web"], "risk": "P1", "sources": ["lane:subagent"], "tests": ["packages/agent-core-v2/test/features/subagent/session/runAgentTurn.test.ts"]},
     {"id": "131", "feature": "从侧栏选择并导入 CLI 会话，在 Desktop 打开原对话", "surfaces": ["desktop"], "risk": "P1", "sources": ["verb:importCliSession"], "tests": ["apps/desktop/tests/renderer/features/cliSessionImportDialog.test.ts"]},
-    {"id": "132", "feature": "从侧栏进入插件页，切换市场／已安装页签并在列表行处理待授权和待配置", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["apps/desktop/tests/renderer/features/pluginsPage.test.ts", "apps/desktop/tests/renderer/workspaceStateMainView.test.ts", "apps/desktop/tests/renderer/features/pluginsScopeMenu.test.ts"]}
+    {"id": "132", "feature": "从侧栏进入插件页，切换市场／已安装页签并在列表行处理待授权和待配置", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["apps/desktop/tests/renderer/features/pluginsPage.test.ts", "apps/desktop/tests/renderer/workspaceStateMainView.test.ts", "apps/desktop/tests/renderer/features/pluginsScopeMenu.test.ts"]},
+    {"id": "133", "feature": "在会话侧边栏查看主 agent 定时任务并内联确认删除", "surfaces": ["desktop", "web"], "risk": "P2", "tests": ["apps/desktop/tests/renderer/features/sessionCronSection.test.ts", "apps/desktop/tests/renderer/client/cronStore.test.ts"], "flag": "session_cron_panel"}
   ]
 }

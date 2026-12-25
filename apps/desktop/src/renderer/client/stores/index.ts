@@ -30,6 +30,7 @@ export {
   type TurnDiffUnavailable,
 } from './changes';
 export { useConfigStore, configStore, setConfigHooks, type ConfigHooks } from './config';
+export { useCronStore, cronStore } from './cron';
 export { useHostsStore, hostsStore, setHostsHooks, hostDefinition, type HostAccount, type HostDisplayState, type HostProviderCopy, type HostSnapshotDiff, type HostsHooks } from './hosts';
 export { usePermissionsStore, permissionsStore } from './permissions';
 export { useWorkspacesStore, workspacesStore, type WorkspaceLifecycleEvent, type WorkspaceTrustError, type WorkspaceTrustResult } from './workspaces';

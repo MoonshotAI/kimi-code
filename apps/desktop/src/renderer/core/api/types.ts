@@ -990,6 +990,17 @@ export interface TurnFileHistoryContent {
   binary?: boolean;
 }
 
+export interface AppCronJob {
+  id: string;
+  cron: string;
+  prompt: string;
+  recurring: boolean;
+  createdAt: string;
+  lastFiredAt: string | null;
+  nextFireAt: string | null;
+  stale: boolean;
+}
+
 export type FsKind = 'file' | 'directory' | 'symlink';
 
 export interface SuggestFilesResult {
@@ -1084,6 +1095,7 @@ export interface KimiEventHandlers {
   onAgentUsage?(sessionId: string, agentId: string, usage: AppAgentUsage): void;
   onAgentGoal?(sessionId: string, agentId: string, goal: AppGoal | null): void;
   onAgentTodos?(sessionId: string, agentId: string, todos: readonly AppTodoItem[]): void;
+  onAgentCron?(sessionId: string, agentId: string, jobs: readonly AppCronJob[]): void;
   onAgentQueue?(
     sessionId: string,
     agentId: string,
@@ -2175,6 +2187,8 @@ export interface KimiWebApi {
     path: string,
     phase?: 'start' | 'end',
   ): Promise<TurnFileHistoryContent | null>;
+  listCronJobs(sessionId: string, options?: ReadRequestOptions): Promise<AppCronJob[]>;
+  deleteCronJob(sessionId: string, jobId: string): Promise<void>;
   getSessionWarnings(sessionId: string, options?: ReadRequestOptions): Promise<AppSessionWarning[]>;
   archiveSession(sessionId: string): Promise<{ archived: true }>;
   restoreSession(sessionId: string): Promise<AppSession>;

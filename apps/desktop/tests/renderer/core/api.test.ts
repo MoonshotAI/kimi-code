@@ -273,6 +273,7 @@ describe('DaemonEventSocket injection', () => {
       { type: 'context', ...base, context_tokens: 10, max_context_tokens: 100 },
       { type: 'goal', ...base },
       { type: 'todo', ...base, items: [{ title: 'ship', status: 'pending' }] },
+      { type: 'cron', ...base, jobs: [] },
     ];
     for (const frame of frames) ws.onmessage?.({ data: JSON.stringify(frame) });
 
