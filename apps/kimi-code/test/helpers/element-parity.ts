@@ -24,6 +24,7 @@ export interface ParityOptions {
   readonly width?: number;
   readonly height?: number;
   readonly mount?: (state: TUIState, shown: Shown) => void;
+  readonly settle?: (screen: Screen) => Promise<void>;
 }
 
 export function parityAppState(): AppState {
@@ -143,10 +144,11 @@ export async function expectSameBothWays<TPicked>(
   const before = await showOnDomHost(make((value) => picked.before.push(value), true), options);
   const after = await showOnDomHost(make((value) => picked.after.push(value), false), options);
   try {
+    const flush = options.settle ?? settle;
     for (const [index, step] of [() => {}, ...steps].entries()) {
       step(before);
       step(after);
-      await Promise.all([settle(before), settle(after)]);
+      await Promise.all([flush(before), flush(after)]);
       expect(screenCells(after.vt), `after step ${String(index)}`).toEqual(screenCells(before.vt));
     }
     expect(picked.after).toEqual(picked.before);

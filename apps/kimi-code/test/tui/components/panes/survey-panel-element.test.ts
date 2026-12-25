@@ -57,6 +57,12 @@ const CHANGES: readonly Partial<SurveyPanelView>[] = [
   { phase: 'open', response: undefined, hoverIndex: 2 },
 ];
 
+async function renderSettled(screen: Screen): Promise<void> {
+  await new Promise<void>((resolve) => process.nextTick(resolve));
+  screen.state.ui.renderNow();
+  await screen.vt.flush();
+}
+
 function expectSurveySameAsLines(width: number, changes: readonly Partial<SurveyPanelView>[]): Promise<unknown> {
   const views: SurveyPanelView[] = [];
   let panel: SurveyPanelComponent | undefined;
@@ -82,7 +88,7 @@ function expectSurveySameAsLines(width: number, changes: readonly Partial<Survey
           },
       ),
     ],
-    { width, height: 30, mount },
+    { width, height: 30, mount, settle: renderSettled },
   );
 }
 
