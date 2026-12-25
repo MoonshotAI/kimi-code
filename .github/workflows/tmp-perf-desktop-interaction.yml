@@ -9,6 +9,7 @@ permissions:
 
 env:
   REFERENCE: 415a0a45debd2bb057676880c24abb1ec56b5ff4
+  PROFILE: ${{ contains(github.event.head_commit.message, '[profile]') }}
   COMPARE: ${{ contains(github.event.head_commit.message, '[compare]') }}
 
 jobs:
@@ -68,9 +69,14 @@ jobs:
           feel() { ${prefix[@]+"${prefix[@]}"} pnpm exec vitest run --config apps/desktop/tests/perf/interaction/vitest.config.ts feel; }
           mkdir -p "$PERF_SAMPLES_DIR/maps"
           cp apps/desktop/desktop-dist/assets/*.map "$PERF_SAMPLES_DIR/maps/"
+          if [[ "$COMPARE" == true ]]; then cp -n reference/apps/desktop/desktop-dist/assets/*.map "$PERF_SAMPLES_DIR/maps/" || true; fi
           if [[ "$COMPARE" == true ]]; then
             export PERF_REFERENCE_ENTRY="$PWD/reference/apps/kimi-code/dist/main.mjs"
-            FEEL_TURNS=10 FEEL_ROUNDS=6 feel
+            if [[ "$PROFILE" == true ]]; then
+              FEEL_CPU=1 FEEL_TURNS=10 FEEL_ROUNDS=2 feel
+            else
+              FEEL_TURNS=10 FEEL_ROUNDS=6 feel
+            fi
           else
             FEEL_LABEL=baseline FEEL_TURNS=2,10,30 FEEL_ROUNDS=6 feel
           fi
