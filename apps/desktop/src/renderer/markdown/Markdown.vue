@@ -1276,7 +1276,6 @@ watch([() => numberedDiffs.size, segments], async () => {
   font-weight: var(--markdown-font-weight-regular);
 }
 .md :deep(.code-block-header .code-action-btn) {
-  --md-code-action-color: var(--markdown-secondary-icon-color);
   color: var(--markdown-secondary-icon-color);
   background: transparent;
   border: none;
@@ -1286,8 +1285,10 @@ watch([() => numberedDiffs.size, segments], async () => {
     color var(--duration-base) var(--ease-out);
 }
 .md :deep(.code-block-header .code-action-btn:hover) {
-  --md-code-action-color: var(--markdown-text-color);
   background: var(--markdown-code-action-hover-background);
+  color: var(--markdown-text-color);
+}
+.md :deep(.code-block-header .code-action-btn:hover *) {
   color: var(--markdown-text-color);
 }
 .md :deep(.code-block-header .code-action-btn:focus-visible) {
@@ -1295,7 +1296,6 @@ watch([() => numberedDiffs.size, segments], async () => {
   box-shadow: var(--p-focus-ring);
 }
 .md :deep(.code-block-header .code-action-btn *) {
-  color: var(--md-code-action-color);
   pointer-events: none;
 }
 .md :deep(.code-block-header .md-code-wrap-toggle[aria-pressed='true']),
@@ -1340,15 +1340,6 @@ watch([() => numberedDiffs.size, segments], async () => {
 }
 .md :deep(.code-editor-container diffs-container) {
   --diffs-line-height: var(--markdown-code-line-height);
-}
-.md :deep(.code-block-container:not(.is-diff) .code-editor-container diffs-container) {
-  --diffs-tab-size: 4;
-  --diffs-scrollbar-gutter-override: 0px;
-  --markstream-diff-metadata-bg: initial;
-  --markstream-diff-metadata-fg: initial;
-  --vscode-editor-foreground: initial;
-  --vscode-editor-background: initial;
-  --vscode-editor-selectionBackground: initial;
 }
 .md :deep(.code-pre-fallback > .markstream-pre__line-numbers) {
   display: none;
