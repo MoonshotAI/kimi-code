@@ -77,6 +77,7 @@ import type {
   AppProjectScriptKind,
   AppProjectScriptState,
   AppProjectUsage,
+  AppProjectDailyUsage,
   AppProjectWorktree,
   AppProjectWorktreeForgetResult,
   AppProjectWorktreeInventory,
@@ -392,6 +393,7 @@ import type {
   WireProjectRepoInfo,
   WireProjectScriptState,
   WireProjectUsage,
+  WireProjectDailyUsage,
   WireProjectWorktreesResponse,
   WireRemoveProjectWorktreesResponse,
   WireSearchProjectFilesResponse,
@@ -3413,6 +3415,19 @@ export class DaemonKimiWebApi implements KimiWebApi {
     const data = await this.http.get<WireProjectUsage>(
       `/projects/${encodeURIComponent(projectId)}/usage`,
       undefined,
+      options,
+    );
+    return camelKeys(data);
+  }
+
+  async getProjectDailyUsage(
+    projectId: string,
+    timeZone: string | undefined,
+    options?: ReadRequestOptions,
+  ): Promise<AppProjectDailyUsage> {
+    const data = await this.http.get<WireProjectDailyUsage>(
+      `/projects/${encodeURIComponent(projectId)}/usage/daily`,
+      { time_zone: timeZone },
       options,
     );
     return camelKeys(data);

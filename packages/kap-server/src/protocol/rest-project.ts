@@ -647,6 +647,25 @@ export const projectUsageSchema = z.object({
 });
 export type ProjectUsage = z.infer<typeof projectUsageSchema>;
 
+export const projectDailyUsageQuerySchema = z.object({
+  time_zone: z.string().min(1).max(100).optional(),
+});
+export type ProjectDailyUsageQuery = z.infer<typeof projectDailyUsageQuerySchema>;
+
+export const projectDailyUsageSchema = z.object({
+  time_zone: z.string(),
+  days: z.array(
+    z.object({
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      input: z.number().nonnegative(),
+      output: z.number().nonnegative(),
+      cache_read: z.number().nonnegative(),
+      cache_creation: z.number().nonnegative(),
+    }),
+  ),
+});
+export type ProjectDailyUsage = z.infer<typeof projectDailyUsageSchema>;
+
 export const threadCompactionSchema = z.object({
   id: z.string().min(1),
   state: z.enum(['running', 'done', 'failed']),

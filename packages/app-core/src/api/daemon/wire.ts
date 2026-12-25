@@ -100,6 +100,7 @@ import type {
   listProjectToolsResponseSchema,
   searchProjectFilesResponseSchema,
   projectUsageSchema,
+  projectDailyUsageSchema,
   continueSessionThreadsResponseSchema,
   deleteSessionThreadResponseSchema,
   sendNowResponseSchema,
@@ -584,6 +585,7 @@ export type WireListProjectToolsResponse = z.infer<typeof listProjectToolsRespon
 export type WireListProjectFileEntriesResponse = z.infer<typeof listProjectFileEntriesResponseSchema>;
 export type WireSearchProjectFilesResponse = z.infer<typeof searchProjectFilesResponseSchema>;
 export type WireProjectUsage = z.infer<typeof projectUsageSchema>;
+export type WireProjectDailyUsage = z.infer<typeof projectDailyUsageSchema>;
 export type WireContinueSessionThreadsResponse = z.infer<typeof continueSessionThreadsResponseSchema>;
 export type WireDeleteSessionThreadResponse = z.infer<typeof deleteSessionThreadResponseSchema>;
 export type WireSendNowResponse = z.infer<typeof sendNowResponseSchema>;

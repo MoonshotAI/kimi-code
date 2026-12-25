@@ -7,6 +7,7 @@ import { highlightHtml } from '@moonshot-ai/app-core/lib';
 import { projectsStore } from '@moonshot-ai/app-client/stores';
 import ProjectEmpty from '../empty/ProjectEmpty.vue';
 import RoleIcon from '../RoleIcon.vue';
+import ProjectUsageDaily from './ProjectUsageDaily.vue';
 import SettingsSection from './SettingsSection.vue';
 import { useProjectSettings } from './context';
 import { countText } from './format';
@@ -193,6 +194,8 @@ onMounted(load);
       </template>
     </div>
   </SettingsSection>
+
+  <ProjectUsageDaily v-if="total > 0" :project-id="projectId" />
 
   <SettingsSection v-if="total > 0" :title="t('projectSettings.usage.shareOfTokens')">
     <template #side>

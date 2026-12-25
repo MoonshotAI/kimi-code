@@ -5,6 +5,7 @@ import { kebab } from './projectRoles';
 import {
   type CoordinatorRecord,
   type ProjectActivity,
+  type ProjectDailyUsageReport,
   type ProjectThreadCounts,
   type ProjectThreadRecord,
   type ProjectThreadStatus,
@@ -14,6 +15,16 @@ import {
   type ThreadUsage,
 } from './projectTypes';
 import { usageLimitResetOf } from './threadUsageLimit';
+import {
+  addDays,
+  type DayTokens,
+  dayNamer,
+  emptyTokens,
+  fitToTotal,
+  sumByDay,
+  toDailyUsage,
+  WireUsageCache,
+} from './projectDailyUsage';
 import { threadAfterQuit } from './threadRest';
 import { parseResting, THREADS_FILE_NAME as THREADS_FILE, type StoredThreadsFile } from './threadsFile';
 
@@ -35,6 +46,7 @@ const EMPTY_USAGE: ThreadUsage = {
 
 interface SessionThreads {
   readonly sessionId: string;
+  readonly dir: string;
   readonly threads: readonly ProjectThreadRecord[];
   readonly coordinatorUsage?: ThreadUsage;
   readonly coordinator?: CoordinatorRecord;
@@ -49,6 +61,7 @@ interface SessionThreads {
 
 export class ProjectThreadsReader {
   private readonly sessionDirs = new Map<string, string>();
+  private readonly wireUsage = new WireUsageCache();
 
   constructor(
     private readonly sessionsDir: string,
@@ -151,6 +164,44 @@ export class ProjectThreadsReader {
     };
   }
 
+  /**
+   * Usage by local day, worked out from the usage records in the logs of each session and made to add up to what
+   * `usage` counts for the session.
+   */
+  async dailyUsage(
+    projectId: string,
+    coordinatorSessionId: string | undefined,
+    projectCreatedAt: number,
+    timeZone: string | undefined,
+  ): Promise<ProjectDailyUsageReport> {
+    const namer = dayNamer(timeZone);
+    const total = new Map<string, DayTokens>();
+    for (const session of await this.sessionsOf(projectId, coordinatorSessionId)) {
+      const counted = [
+        usageOf(session.coordinatorUsage),
+        ...session.threads.filter((thread) => !isUntouchedCopy(session, thread)).map((thread) => usageOf(thread.usage)),
+        ...Object.values(session.deletedUsage).map(usageOf),
+      ];
+      const sum = counted.reduce<DayTokens>(
+        (tokens, usage) => ({
+          input: tokens.input + usage.input,
+          output: tokens.output + usage.output,
+          cacheCreation: tokens.cacheCreation + usage.cacheCreation,
+          cacheRead: tokens.cacheRead + usage.cacheRead,
+        }),
+        emptyTokens(),
+      );
+      if (sum.input + sum.output + sum.cacheCreation + sum.cacheRead === 0) continue;
+      const meta = await readJson(join(session.dir, SESSION_META_FILE));
+      // A fork has the logs of the session it came from; what is in them was counted there.
+      const forkedAt = meta?.['forkedFrom'] !== undefined && typeof meta['createdAt'] === 'number' ? meta['createdAt'] : 0;
+      const quarters = await this.wireUsage.sessionQuarters(session.dir, Math.max(projectCreatedAt, forkedAt));
+      const lastAt = Math.max(0, ...counted.map((usage) => usage.updatedAt));
+      addDays(total, fitToTotal(sumByDay(quarters, namer.dayOf), sum, namer.dayOf(lastAt > 0 ? lastAt : Date.now())));
+    }
+    return { timeZone: namer.timeZone, days: toDailyUsage(total) };
+  }
+
   private async sessionsOf(
     projectId: string,
     coordinatorSessionId: string | undefined,
@@ -213,6 +264,7 @@ export class ProjectThreadsReader {
     if (copied) {
       return {
         sessionId,
+        dir: dirname(file),
         threads: threads.map((thread) => ({ ...thread, usage: undefined })),
         running: new Set(),
         inherited: new Set(threads.map((thread) => thread.id)),
@@ -221,6 +273,7 @@ export class ProjectThreadsReader {
     }
     return {
       sessionId,
+      dir: dirname(file),
       threads,
       ...(parsed.coordinatorUsage === undefined ? {} : { coordinatorUsage: parsed.coordinatorUsage }),
       ...(typeof parsed.coordinator === 'object' && parsed.coordinator !== null ? { coordinator: parsed.coordinator } : {}),

@@ -25,6 +25,7 @@ import type {
   ProjectSnapshot,
   ProjectThreadCounts,
   ProjectUsage,
+  ProjectDailyUsageReport,
   ProjectWorktreeSettings,
   WriteProjectRoleResult,
 } from './projectTypes';
@@ -223,6 +224,8 @@ export interface IProjectStoreService {
   /** When the first thread of the project's chat that waits for a usage limit may go on. */
   usageLimitResetsAt(projectId: string): Promise<number | undefined>;
   usage(projectId: string): Promise<ProjectUsage>;
+  /** Usage by day in a time zone (IANA name; the engine's own when absent or unknown). */
+  dailyUsage(projectId: string, timeZone?: string): Promise<ProjectDailyUsageReport>;
 
   listOutputs(projectId: string): Promise<readonly ProjectOutputEntry[]>;
   /** For new files, given by their path in outputs/. Without a thread the coordinator made them. */

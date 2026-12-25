@@ -67,6 +67,7 @@ import {
   type ProjectSnapshot,
   type ProjectThreadCounts,
   type ProjectUsage,
+  type ProjectDailyUsageReport,
   type WriteProjectRoleResult,
 } from './projectTypes';
 import { ProjectThreadsReader } from './projectThreadsReader';
@@ -900,6 +901,11 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     const meta = await this.requireMeta(projectId);
     const outputs = await this.listOutputsUnchecked(this.pathsOf(projectId));
     return this.threadsReader.usage(projectId, meta.coordinatorSessionId, outputs.length);
+  }
+
+  async dailyUsage(projectId: string, timeZone?: string): Promise<ProjectDailyUsageReport> {
+    const meta = await this.requireMeta(projectId);
+    return this.threadsReader.dailyUsage(projectId, meta.coordinatorSessionId, meta.createdAt, timeZone);
   }
 
   async listOutputs(projectId: string): Promise<readonly ProjectOutputEntry[]> {
