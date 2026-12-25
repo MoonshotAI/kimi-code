@@ -166,7 +166,7 @@ export function useProjectTranscript(options: {
     }
     if (turn.role !== 'assistant') return { top: 'none', bottom: 'none', any: false, only: false };
     const blocks = options.visibleBlocks(turn);
-    const edge = (block: AssistantRenderBlock | undefined): Edge => (block?.kind !== 'project' ? 'text' : block.tools[0] !== undefined && isCard(block.tools[0]) ? 'box' : 'line');
+    const edge = (block: AssistantRenderBlock | undefined): Edge => (block?.kind !== 'project' || block.question !== undefined ? 'text' : block.tools[0] !== undefined && isCard(block.tools[0]) ? 'box' : 'line');
     const any = blocks.some((block) => block.kind === 'project');
     return { top: edge(blocks[0]), bottom: edge(blocks.at(-1)), any, only: any && blocks.every((block) => block.kind === 'project') };
   }

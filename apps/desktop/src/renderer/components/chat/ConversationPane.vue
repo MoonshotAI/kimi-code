@@ -6,7 +6,7 @@ import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, TaskItem, TurnAttachment, UIQuestion } from '../../types';
 import type { QuestionResponse } from '../../api/types';
 import { useSidebarTabs } from '../../core/composables';
-import { BottomSheet, ChatPane, JumpToBottomPill, ModelSwitchLine, openQuestions, ProjectQuestionCard, ProjectQuestionHint, questionDraft, replyToQuestion, TurnFailedCard, useCoordinatorSwitches, ErrorBoundary, Composer, WorkspaceTrustDialog, WorkspaceRecentSessions, ConversationToc, type ConversationTocItem, KimiCodeWordmark, KimiMascotPeek, CreateEnvironmentPicker, CreateSourceBranchPicker, turnHasOutput, turnTocTitle } from '../../features';
+import { BottomSheet, ChatPane, JumpToBottomPill, ModelSwitchLine, openQuestions, openWrapUpQuestion, ProjectQuestionCard, ProjectQuestionHint, questionDraft, replyToQuestion, TurnFailedCard, useCoordinatorSwitches, WrapUpChoicesKey, ErrorBoundary, Composer, WorkspaceTrustDialog, WorkspaceRecentSessions, ConversationToc, type ConversationTocItem, KimiCodeWordmark, KimiMascotPeek, CreateEnvironmentPicker, CreateSourceBranchPicker, turnHasOutput, turnTocTitle } from '../../features';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon, WorkspacePickMenu } from '../../features/support';
 import { hostsStore, configStore, sessionShellStore, promptStore, approvalsStore, sessionRuntimeStore } from '../../client/stores';
 import ChatHeader from './ChatHeader.vue';
@@ -521,6 +521,25 @@ const approvalBusy = computed<boolean>(() => {
   const a = pendingApproval.value;
   if (!a) return false;
   return !!props.pendingApprovalActions?.[a.approvalId];
+});
+
+const sendingChoice = ref(false);
+const openChoiceId = computed(() => {
+  if (!isProjectSession.value || sessionLoading.value || props.working || turnActive.value) return undefined;
+  if (pendingQuestion.value !== undefined || pendingApproval.value !== undefined || (props.queued?.length ?? 0) > 0) return undefined;
+  return openWrapUpQuestion(turns.value)?.toolId;
+});
+provide(WrapUpChoicesKey, {
+  openId: openChoiceId,
+  sending: computed(() => sendingChoice.value),
+  choose: (question, option) => {
+    if (sendingChoice.value || question.toolId !== openChoiceId.value || !question.options.includes(option)) return;
+    if (trustSubmitBlockedReason.value !== undefined || !gateSubmit()) return;
+    sendingChoice.value = true;
+    void Promise.resolve(composerEvents.submit({ text: option, attachments: [], preserveDraft: true })).finally(() => {
+      sendingChoice.value = false;
+    });
+  },
 });
 
 const transcriptSearchOpen = ref(false);

@@ -12,6 +12,10 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { ToolSelectToolsChanged, toolSelectKey, type ToolSelectTool } from '#/features/toolSelect/toolSelectOps';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
+import { PROJECT_COORDINATOR_TOOL_NAMES, PROJECT_SHARED_TOOL_NAMES } from './coordinatorTools';
+
+const PROJECT_TOOLS: ReadonlySet<string> = new Set([...PROJECT_COORDINATOR_TOOL_NAMES, ...PROJECT_SHARED_TOOL_NAMES]);
+
 export async function makeOrdinaryAgent(agent: IAgentScopeHandle, mode: PermissionMode): Promise<void> {
   const { accessor } = agent;
   const service = accessor.get(IAgentLoopService);
@@ -32,15 +36,19 @@ export async function narrowCoordinatorTools(agent: IAgentScopeHandle, isCoordin
   await service.ready();
   await service.loop.waitForIdle();
   if (!isCoordinator()) return;
-  const wanted = new Set(activeTools(agent).map((tool) => tool.name));
-  const settled = new Set((service.loop.state.profile.tools ?? []).map((tool) => tool.name));
+  const active = activeTools(agent);
+  const wanted = new Set(active.map((tool) => tool.name));
+  const settledTools = service.loop.state.profile.tools ?? [];
+  const settled = new Set(settledTools.map((tool) => tool.name));
   const selected = accessor.get(IAgentStateService).get(toolSelectKey);
   const offered = (name: string): boolean => {
     if (selected.initial === undefined) return true;
     const tool = selected.current.find((entry) => entry.name === name);
     return tool !== undefined && !isToLoadFirst(tool, selected.initial);
   };
-  const settles = settled.size !== wanted.size || [...wanted].some((name) => !settled.has(name));
+  const settles = settled.size !== wanted.size
+    || [...wanted].some((name) => !settled.has(name))
+    || active.some((tool) => lacksInputOf(settledTools.find((entry) => entry.name === tool.name), tool));
   if (settles || [...wanted].some((name) => !offered(name))) await offerActiveTools(agent, false);
 }
 
@@ -76,11 +84,19 @@ async function offerActiveTools(agent: IAgentScopeHandle, removeOthers = true): 
     );
     return;
   }
-  const removed = selected.current.filter((tool) => wanted.has(tool.name) && isToLoadFirst(tool, initial));
+  const removed = selected.current.filter((tool) => wanted.has(tool.name)
+    && (isToLoadFirst(tool, initial) || lacksInputOf(tool, tools.find((entry) => entry.name === tool.name))));
   const present = new Set(selected.current.filter((tool) => !removed.includes(tool)).map((tool) => tool.name));
   const added = toAdd(present);
   if (added.length === 0 && removed.length === 0) return;
   await dispatcher.dispatch(new ToolSelectToolsChanged({ agentId: agent.id, added, removed }));
+}
+
+/** Of the project's own tools: the chat knows the tool from an earlier version, without an input that it has now. */
+function lacksInputOf(known: Pick<ToolDescription, 'name' | 'parameters'> | undefined, tool: ToolDescription | undefined): boolean {
+  if (known === undefined || tool === undefined || !PROJECT_TOOLS.has(tool.name)) return false;
+  const inputs = Object.keys(known.parameters?.['properties'] ?? {});
+  return Object.keys(tool.parameters?.['properties'] ?? {}).some((input) => !inputs.includes(input));
 }
 
 /** A tool that came at run time is one to load with select_tools, which the coordinator lacks; it gets such a tool in full instead. */
