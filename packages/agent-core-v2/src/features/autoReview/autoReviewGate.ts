@@ -11,6 +11,7 @@ import type {
   PermissionPolicyResult,
 } from '#/agent/permissionPolicy/types';
 import type { IFlagService } from '#/app/flag/flag';
+import type { ReviewedMerge } from '#/features/project/tools/mergeThreadsTool';
 import { isMcpToolName } from '#/tool/toolContract';
 
 import { AUTO_REVIEW_FLAG_ID } from './flag';
@@ -36,6 +37,7 @@ export function createAutoReviewReviewer(
   policies: IAgentPermissionPolicyService,
   reviewService: Pick<IAutoReviewService, 'review'>,
   inProjectThread = false,
+  userWroteInTurn: (context: PermissionPolicyContext) => boolean = () => true,
 ): PermissionGateReviewer {
   return async (context, evaluation) => {
     const mode = modes.mode;
@@ -62,7 +64,30 @@ export function createAutoReviewReviewer(
     if (review.decision === 'failed' && review.kind === 'unavailable') {
       return undefined;
     }
-    return resolveAutoReview(context, evaluation, askEval.result, review, mode, inProjectThread);
+    if (!isProjectMerge(context)) {
+      return resolveAutoReview(context, evaluation, askEval.result, review, mode, inProjectThread);
+    }
+    if (review.decision === 'allow') return allowedMerge(review.risk);
+    // After a report nobody waits for a permission prompt: the coordinator asks at the end of its turn instead.
+    return !userWroteInTurn(context) || review.decision === 'deny' || mode === 'auto'
+      ? { policyName: AUTO_REVIEW_ORIGIN, result: refusedMerge(review) }
+      : resolveAutoReview(context, evaluation, askEval.result, review, mode);
+  };
+}
+
+/** Told to the tool, because a call that was never reviewed is approved too. */
+function allowedMerge(risk: string): PermissionPolicyEvaluation {
+  const executionMetadata: ReviewedMerge = { mergeAllowedByReview: true };
+  return { policyName: AUTO_REVIEW_ORIGIN, result: { kind: 'approve', reason: { review_risk: risk }, executionMetadata } };
+}
+
+function refusedMerge(
+  review: Exclude<AutoReviewOutcome, { readonly decision: 'allow' }>,
+): Extract<PermissionPolicyResult, { kind: 'deny' }> {
+  return {
+    kind: 'deny',
+    message: `Auto Review did not allow it, so nothing was merged.${review.reason ? ` ${review.reason}` : ''} Do not try again in this turn. Ask the user with WrapUp, \`ask\` and \`options\`, unless they were asked about this work already.`,
+    reason: review.decision === 'failed' ? { review_error: true } : { review_risk: review.risk },
   };
 }
 

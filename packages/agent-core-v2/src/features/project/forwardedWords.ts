@@ -3,6 +3,7 @@ import { codePointBoundaryStart } from '@moonshot-ai/core/utils/code-points';
 
 import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { ContextMessage } from '#/agent/contextMemory/types';
+import { contextFromHistoryEntry } from '#/agent/loop/history';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import { IMAGE_COMPRESSION_CAPTION_OPENING } from '#/agent/media/image-compress';
 import { ATTACHED_FILE_NOTICE, matchSingleMediaPathTag } from '#/agent/media/mediaRef';
@@ -66,6 +67,12 @@ export function userWroteInTurn(loop: LoopView, turnId: number, toolCallId: stri
     const { text, attachments } = userWordsOf(before[index]!, index);
     return text !== '' || attachments.length > 0;
   });
+}
+
+/** Whether a message of the user has come in that no step has read yet. */
+export function userMessageWaits(loop: Pick<IAgentLoopService, 'snapshot' | 'loop'>): boolean {
+  const waiting = [...loop.loop.state.inbox.notify, ...loop.loop.state.inbox.normal, ...loop.snapshot().queue];
+  return waiting.some((entry) => isFromUser(contextFromHistoryEntry(entry)));
 }
 
 /** Only what the user wrote or started; a message without an origin is of unknown source and does not count. */

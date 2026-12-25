@@ -152,17 +152,41 @@ export function projectThreadHistory(
   return merge(own, chatItems.map((item) => (forwarded.has(item) ? { ...item, entry: { ...item.entry, forwardedHere: true } } : item)));
 }
 
-/** The coordinator's own conversation: with each message of the user, the question it answers. */
+export interface SubSessionWords {
+  readonly title: string;
+  /** Undefined when it cannot be read. */
+  readonly conversation: Conversation | undefined;
+  readonly briefIds: ReadonlySet<string>;
+}
+
+/**
+ * The coordinator's own conversation, with the question that each message of the user answers and with what waits to be
+ * read, and what the user wrote in the sub-sessions at the place in time where it was written.
+ */
 export function coordinatorHistory(
-  messages: readonly ContextMessage[],
+  { messages, waiting, times }: Conversation,
+  subSessions: readonly SubSessionWords[],
   bashParser: IBashParserService,
   callDecisions?: ReviewCallDecisions,
 ): unknown[] {
-  return historyEntries(messages, bashParser, callDecisions).flatMap((entries, index) => {
-    const message = messages[index]!;
-    const replyTo = isFromUser(message) ? replyTarget(messages, index, userWordsOf(message).text) : undefined;
-    return replyTo === undefined ? entries : entries.map((entry) => ({ ...(entry as object), replyTo }));
+  const all = [...messages, ...waiting];
+  const spans = spansOf(all, times);
+  const own = historyEntries(all, bashParser, callDecisions).flatMap((entries, index): Placed[] => {
+    const message = all[index]!;
+    const span = spans[index]!;
+    if (isOmissionNote(message)) return [{ ...span, entry: { ...omission('Compaction left out user messages here.'), source: 'conversation' } }];
+    const replyTo = isFromUser(message) && index < messages.length ? replyTarget(messages, index, userWordsOf(message).text) : undefined;
+    return entries.map((entry) => ({ ...span, entry: { ...(entry as Placed['entry']), ...(replyTo === undefined ? {} : { replyTo }) } }));
   });
+  const elsewhere = subSessions.flatMap(({ title, conversation, briefIds }) => {
+    const unread = { ...unreadableChat(), entry: omission('What the user wrote in this sub-session could not be read.') };
+    const items =
+      conversation === undefined
+        ? [unread]
+        : capped(chatItemsOf({ ...conversation, messages: conversation.messages.filter(({ id }) => id === undefined || !briefIds.has(id)) }));
+    return items.map((item) => ({ ...item, entry: { ...item.entry, source: 'sub-session', subSession: title } }));
+  });
+  return merge(own, elsewhere.toSorted((a, b) => (a.at === b.at ? 0 : a.at - b.at)));
 }
 
 /**

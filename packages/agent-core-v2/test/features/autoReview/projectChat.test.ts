@@ -328,7 +328,7 @@ describe('a review in a running project', () => {
     expect(await answer('Yes')).toContain('"result":"merged"');
     const [first] = model.requests('review');
     expect(first!.rawBody).toContain('## Adding work of sub-sessions');
-    expect(first!.rawBody).toContain('titles');
+    expect(first!.rawBody).toContain('thread-api');
     expect(historyOf(first!.rawBody).at(-1)).toMatchObject({ role: 'human-instruction', replyTo: 'Api is ready.\n\nAdd Api to main?' });
   });
 
