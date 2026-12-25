@@ -6,6 +6,9 @@ import { IconResolverKey } from '../../src/renderer/ui';
 import type { ConversationStatus, PinnedEntry, Session, WorkspaceGroup } from '../../src/renderer/types';
 import type { MainView, RcDevice } from '../../src/renderer/core/lib';
 import { parseMobileLocation } from '../../src/renderer/components/mobile/mobileRoute';
+import { ProjectShellKey, type ProjectShell } from '../../src/renderer/components/projects/useProjectShell';
+import { projectsStore } from '../../src/renderer/client/stores';
+import type { AppProjectSummary } from '../../src/renderer/core/api';
 
 vi.mock('../../src/renderer/features', () => ({
   BottomSheet: defineComponent({
@@ -383,14 +386,13 @@ describe('Mobile session navigation and fixed project pagination', () => {
     mountShell(ref(''), [group]);
     await nextTick();
 
-    const railBtns = host.querySelectorAll<HTMLButtonElement>('.ms-rail .mtb-btn');
-    railBtns[1]!.click();
+    host.querySelector<HTMLButtonElement>('.ms-rail .mtb-btn[data-tab="projects"]')!.click();
     await nextTick();
     host.querySelector<HTMLButtonElement>('.ms-sidebar .mpv-open')!.click();
     await nextTick();
     expect(host.querySelector('.ms-filter-head')).not.toBeNull();
 
-    host.querySelectorAll<HTMLButtonElement>('.ms-rail .mtb-btn')[0]!.click();
+    host.querySelector<HTMLButtonElement>('.ms-rail .mtb-btn[data-tab="sessions"]')!.click();
     await nextTick();
 
     expect(host.querySelector('.ms-filter-head')).toBeNull();
@@ -980,5 +982,174 @@ describe('Mobile shell external draft creation from an open chat', () => {
 
     expect(window.location.pathname).toBe('/');
     expect(parseMobileLocation({ pathname: window.location.pathname, search: window.location.search }).narrow).toEqual({ kind: 'chat' });
+  });
+});
+
+
+describe('Mobile Tower tab', () => {
+  function makeProject(overrides: Partial<AppProjectSummary> = {}): AppProjectSummary {
+    return {
+      id: 'proj-1',
+      name: '移动端 Tower 改版',
+      description: '给 Tower 项目做移动端适配',
+      workspacePath: '/work/demo-app',
+      coordinatorSessionId: 'sess-tower-1',
+      coordinatorModels: [],
+      defaultThreadModels: [],
+      threadCounts: { waitingOnYou: 1, working: 2, queued: 0, idle: 0, done: 0, failed: 0, stopped: 0, interrupted: 0 },
+      lastActivityAt: '2026-12-16T10:00:00.000Z',
+      recentFinishes: [],
+      createdAt: '2026-12-15T10:00:00.000Z',
+      updatedAt: '2026-12-16T10:00:00.000Z',
+      ...overrides,
+    } as AppProjectSummary;
+  }
+
+  function makeShell(projectId: { value: string | undefined }) {
+    return {
+      projectId,
+      newProjectOpen: ref(false),
+      deletingId: ref<string | null>(null),
+      settings: ref(null),
+      openProject: vi.fn(async (_id: string) => {}),
+      openSettings: vi.fn(),
+      renameProject: vi.fn(async () => {}),
+      archiveProject: vi.fn(async () => {}),
+      restoreProject: vi.fn(async () => {}),
+      locateProject: vi.fn(async () => {}),
+      showThreads: vi.fn(),
+      showDetails: vi.fn(),
+    };
+  }
+
+  function mountTowerShell(activeIdRef: { value: string }, shell: ReturnType<typeof makeShell>): void {
+    app = createApp({
+      render: () =>
+        h(MobileAppShell, {
+          groups: [],
+          flatSessions: [],
+          pinnedSessions: [],
+          activeWorkspaceId: null,
+          activeId: activeIdRef.value,
+          mainView: 'chat' as MainView,
+          status: baseStatus,
+          sessionTitle: '移动端 Tower 改版',
+          addWorkspaces: async () => true,
+          browseFs: async () => ({ path: '/work', parent: '/', entries: [] }),
+          searchFs: async () => [],
+          getFsHome: async () => ({ home: '/work', recentRoots: [] }),
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, () => defineComponent({ setup: () => () => h('svg') }));
+    app.provide(ProjectShellKey, shell as unknown as ProjectShell);
+    app.mount(host);
+  }
+
+  beforeEach(() => {
+    const store = projectsStore();
+    store.projects = [
+      makeProject(),
+      makeProject({ id: 'proj-2', name: '设计令牌整理', coordinatorSessionId: 'sess-tower-2' }),
+    ];
+    store.listLoaded = true;
+  });
+
+  afterEach(() => {
+    const store = projectsStore();
+    store.projects = [];
+    store.listLoaded = false;
+  });
+
+  it('shows the Tower tab, switches to the project list and syncs the URL', async () => {
+    setupViewportForShell(false);
+    const shell = makeShell(ref<string | undefined>(undefined));
+    mountTowerShell(ref(''), shell);
+    await nextTick();
+
+    const towerTab = host.querySelector<HTMLButtonElement>('.ms-bottom-tabs .mtb-btn[data-tab="tower"]')!;
+    expect(towerTab.textContent).toContain('Tower');
+
+    towerTab.click();
+    await nextTick();
+    await nextTick();
+
+    expect(towerTab.getAttribute('aria-current')).toBe('page');
+    expect(host.querySelector('.ms-big-title')?.textContent).toBe('Tower');
+    const cards = [...host.querySelectorAll<HTMLElement>('.ms-sidebar [data-project-card]')];
+    expect(cards.map((card) => card.dataset.projectCard)).toEqual(['proj-1', 'proj-2']);
+    expect(host.querySelector('.ms-sidebar')?.textContent).toContain('移动端 Tower 改版');
+    expect(window.location.search).toContain('mTab=tower');
+  });
+
+  it('opens a project chat from its card and returns to the Tower tab on back', async () => {
+    setupViewportForShell(false);
+    const projectId = ref<string | undefined>(undefined);
+    const activeId = ref('');
+    const shell = makeShell(projectId);
+    shell.openProject.mockImplementation(async (id: string) => {
+      projectId.value = id;
+      activeId.value = 'sess-tower-1';
+    });
+    mountTowerShell(activeId, shell);
+    await nextTick();
+
+    host.querySelector<HTMLButtonElement>('.ms-bottom-tabs .mtb-btn[data-tab="tower"]')!.click();
+    await nextTick();
+    host.querySelector<HTMLElement>('.ms-sidebar [data-project-card="proj-1"]')!.click();
+    await nextTick();
+    await nextTick();
+
+    expect(shell.openProject).toHaveBeenCalledExactlyOnceWith('proj-1');
+    expect(visible(host.querySelector('.ms-chat-head'))).toBe(true);
+    expect(window.location.pathname).toBe('/sessions/sess-tower-1');
+
+    host.querySelector<HTMLButtonElement>('.ms-chat-head .mch-back')!.click();
+    await nextTick();
+    await nextTick();
+
+    expect(visible(host.querySelector('.ms-bottom-tabs'))).toBe(true);
+    expect(host.querySelector('.ms-bottom-tabs .mtb-btn[data-tab="tower"]')?.getAttribute('aria-current')).toBe('page');
+  });
+
+  it('keeps the Tower tab selected when a project session becomes active externally', async () => {
+    setupViewportForShell(false);
+    window.history.replaceState(null, '', '/?mTab=tower');
+    const projectId = ref<string | undefined>(undefined);
+    const activeId = ref('');
+    mountTowerShell(activeId, makeShell(projectId));
+    await nextTick();
+
+    projectId.value = 'proj-2';
+    activeId.value = 'sess-tower-2';
+    await nextTick();
+    await nextTick();
+
+    expect(visible(host.querySelector('.ms-chat-head'))).toBe(true);
+    host.querySelector<HTMLButtonElement>('.ms-chat-head .mch-back')!.click();
+    await nextTick();
+    await nextTick();
+
+    expect(host.querySelector('.ms-bottom-tabs .mtb-btn[data-tab="tower"]')?.getAttribute('aria-current')).toBe('page');
+  });
+
+  it('routes the card action sheet and header new button to the project shell', async () => {
+    setupViewportForShell(false);
+    const shell = makeShell(ref<string | undefined>(undefined));
+    mountTowerShell(ref(''), shell);
+    await nextTick();
+
+    host.querySelector<HTMLButtonElement>('.ms-bottom-tabs .mtb-btn[data-tab="tower"]')!.click();
+    await nextTick();
+
+    host.querySelector<HTMLButtonElement>('[data-project-card="proj-1"] .acts button')!.click();
+    await nextTick();
+    const sheet = document.querySelector<HTMLElement>('[data-testid="mobile-tower-menu"]')!;
+    expect(sheet).not.toBeNull();
+    sheet.querySelector<HTMLButtonElement>('[data-project-action="settings"]')!.click();
+    expect(shell.openSettings).toHaveBeenCalledExactlyOnceWith('proj-1');
+
+    host.querySelector<HTMLButtonElement>('[data-testid="mobile-new-tower-project"]')!.click();
+    expect(shell.newProjectOpen.value).toBe(true);
   });
 });
