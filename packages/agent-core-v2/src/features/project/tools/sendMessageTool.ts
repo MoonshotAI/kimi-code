@@ -7,7 +7,7 @@ import type { AgentToolContext, AgentToolFields, NativeAgentTool } from '#/agent
 import { failedToolReturn, textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { toInputJsonSchema } from '#/tool/input-schema';
 
-import { ISessionMessagingService } from '../sessionMessaging';
+import { ISessionMessagingService, type SendProjectMessageResult } from '../sessionMessaging';
 
 export const SendMessageInputSchema = z.object({
   to: z
@@ -34,7 +34,7 @@ export interface ISendMessageTool extends NativeAgentTool<SendMessageInput> {
 export const ISendMessageTool = createDecorator<ISendMessageTool>('projectSendMessageTool');
 
 const DESCRIPTION =
-  'Send a synthesized Markdown message between the Project Coordinator and a Project Thread. For Coordinator: if you want to pass the user message as-is to an existing Thread and finish your turn immediately, prefer ForwardMessage instead. After messaging a Thread, do NOT poll ThreadList—the Thread runs asynchronously and will message you back when done.';
+  'Send a synthesized Markdown message between the Project Coordinator and a Project Thread. For Coordinator: this is for your own words. What the user said about the work of an existing Thread goes there with ForwardMessage; never write here that the user approved something. After messaging a Thread, do NOT poll ThreadList—the Thread runs asynchronously and will message you back when done.';
 
 export class SendMessageTool implements ISendMessageTool {
   declare readonly _serviceBrand: undefined;
@@ -51,7 +51,7 @@ export class SendMessageTool implements ISendMessageTool {
     return {
       type: 'execute',
       prepared: {
-        description: `Sending message to ${typeof args.to === 'string' ? args.to : `${String(args.to.length)} threads`}: ${args.summary}`,
+        description: `Sending message to ${receiversText(args.to)}: ${args.summary}`,
         concurrencySafe: false,
         approvalRule: this.name,
       },
@@ -73,21 +73,7 @@ export class SendMessageTool implements ISendMessageTool {
       });
       return textToolReturn(
         JSON.stringify({
-          ok: true,
-          message_id: sent.message.id,
-          to: sent.message.recipients ?? sent.targetAgentId,
-          target_label: sent.deliveries.map((item) => item.targetLabel).join(', '),
-          summary: sent.message.summary,
-          delivery: sent.message.delivery,
-          accepted_as: sent.acceptedAs,
-          ...(sent.deliveries.length > 1
-            ? {
-                deliveries: sent.deliveries.map((item) => ({
-                  thread_id: item.targetAgentId,
-                  accepted_as: item.acceptedAs,
-                })),
-              }
-            : {}),
+          ...deliveryReceipt(sent),
           note:
             sent.targetAgentId !== 'main'
               ? 'Thread will process this asynchronously and report back automatically. Do not poll ThreadList.'
@@ -98,4 +84,29 @@ export class SendMessageTool implements ISendMessageTool {
       return failedToolReturn(error instanceof Error ? error.message : String(error));
     }
   }
+}
+
+export function receiversText(to: string | readonly string[]): string {
+  return typeof to === 'string' ? to : `${String(to.length)} threads`;
+}
+
+/** What SendMessage and ForwardMessage tell the agent about a message that was sent. */
+export function deliveryReceipt(sent: SendProjectMessageResult) {
+  return {
+    ok: true,
+    message_id: sent.message.id,
+    to: sent.message.recipients ?? sent.targetAgentId,
+    target_label: sent.deliveries.map((item) => item.targetLabel).join(', '),
+    summary: sent.message.summary,
+    delivery: sent.message.delivery,
+    accepted_as: sent.acceptedAs,
+    ...(sent.deliveries.length > 1
+      ? {
+          deliveries: sent.deliveries.map((item) => ({
+            thread_id: item.targetAgentId,
+            accepted_as: item.acceptedAs,
+          })),
+        }
+      : {}),
+  };
 }

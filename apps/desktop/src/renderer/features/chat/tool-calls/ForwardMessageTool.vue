@@ -12,12 +12,15 @@ const props = defineProps<{ tool: ToolCall }>();
 const context = useProjectChatContext();
 const sent = computed(() => sentMessage(props.tool));
 const view = computed<ProjectMessageView | undefined>(() => {
-  const [threadId] = sent.value.to;
+  const { to } = sent.value;
+  const [threadId] = to;
   if (threadId === undefined || sent.value.note === undefined) return undefined;
   return {
     id: `${sent.value.id}:note`,
     direction: 'to',
-    peer: { kind: 'thread', threadId, title: context.titleOf(threadId) },
+    peer: to.length > 1
+      ? { kind: 'threads', count: to.length, threadIds: to }
+      : { kind: 'thread', threadId, title: context.titleOf(threadId) },
     body: sent.value.note,
     withYourMessage: true,
     createdAt: props.tool.startedAt,
@@ -32,6 +35,7 @@ const open = useHistoryState(`tool:${props.tool.id}:open`, false);
     :message="view"
     :open="open"
     :side="context.side.value"
+    :thread-titles="context.titles.value"
     :linked="context.linked.value"
     @toggle="open = !open"
     @open-peer="(threadId) => context.openPeer(threadId, sent.id)"
