@@ -327,7 +327,7 @@ function truncateSegments(segments: readonly FooterSegment[], maxWidth: number):
     }
     break;
   }
-  out.push({ kind: 'plain', text: '…' });
+  out.push({ kind: 'plain', text: '…', copy: copyOf(out.at(-1)) });
   return out;
 }
 
@@ -387,8 +387,8 @@ function segmentsKey(segments: readonly FooterSegment[]): string {
   return segments.map(segmentKey).join('\u0001');
 }
 
-function copyOf(segment: FooterSegment): string | undefined {
-  return segment.kind === 'plain' || segment.kind === 'styled' ? segment.copy : undefined;
+function copyOf(segment: FooterSegment | undefined): string | undefined {
+  return segment?.kind === 'plain' || segment?.kind === 'styled' ? segment.copy : undefined;
 }
 
 function partsOf(segments: readonly FooterSegment[]): FooterSegment[][] {
@@ -426,7 +426,7 @@ class FooterPart extends TextBlock {
 
   show(segments: readonly FooterSegment[], color?: ThemeColor): void {
     const [first] = segments;
-    this.copyText = first === undefined ? undefined : copyOf(first);
+    this.copyText = copyOf(first);
     this.link = first?.kind === 'pr-link';
     this.style.color = color;
     setInlineSegments(this, segments);

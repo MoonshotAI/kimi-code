@@ -525,6 +525,53 @@ describe('pointer looks of what a click copies on the DOM host', () => {
   });
 
   it.each([
+    ['inside the branch', 40, 'feat/copy-on-cl…', BRANCH],
+    ['inside the path', 16, '…/kimi-code/a…', WORK_DIR],
+  ])('lights the … of a footer cut %s with the rest of that part, and copies the whole of it from a click on the …', async (_name, width, part, text) => {
+    const screen = await show(true);
+    try {
+      const looks = await reportDarkBackground(screen);
+      const { vt } = screen;
+      vt.resize(width, HEIGHT);
+      await until(vt, (rows) => rows.at(-2)!.endsWith(` ${part}`));
+      const [x, y] = cellOf(vt, part);
+      const ellipsis: Cell = [x + part.length - 1, y];
+      await pointAt(vt, ellipsis);
+      expect(backgroundsOf(vt, [0, y], width)).toEqual(rowLitBetween(width, x, x + part.length, looks.hovered));
+      await press(vt, ellipsis);
+      expect(backgroundsOf(vt, [0, y], width)).toEqual(rowLitBetween(width, x, x + part.length, looks.pressed));
+      await press(vt, ellipsis, 'm');
+      await expectCopiedWithNotice(vt, text);
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it('gives the … of a footer cut between two parts to the part before it: the path right after the path, nothing right after the gap', async () => {
+    const screen = await show(true);
+    try {
+      const looks = await reportDarkBackground(screen);
+      const { vt } = screen;
+      vt.resize(23, HEIGHT);
+      await until(vt, (rows) => rows.at(-2) === ` ${SHOWN_DIR}…`);
+      const [, y] = cellOf(vt, SHOWN_DIR);
+      await pointAt(vt, [SHOWN_DIR.length + 1, y]);
+      expect(backgroundsOf(vt, [0, y], 23)).toEqual(rowLitBetween(23, 1, SHOWN_DIR.length + 2, looks.hovered));
+      await click(vt, [SHOWN_DIR.length + 1, y]);
+      await expectCopiedWithNotice(vt, WORK_DIR);
+
+      vt.resize(25, HEIGHT);
+      await until(vt, (rows) => rows.at(-2) === ` ${SHOWN_DIR}  …`);
+      await pointAt(vt, [SHOWN_DIR.length + 3, y]);
+      expect(backgroundsOf(vt, [0, y], 25)).toEqual(Array(25).fill(UNLIT));
+      await click(vt, [SHOWN_DIR.length + 3, y]);
+      expect(copied()).toEqual([WORK_DIR]);
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it.each([
     ['plain', ERROR_MESSAGE],
     ['styled', STYLED_ERROR_MESSAGE],
   ])('lights every cell of a %s retry error on each row it wraps to and no blank cell beside it, and copies it from its text only', async (_name, message) => {
