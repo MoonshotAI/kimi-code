@@ -10,7 +10,8 @@ function clips(style: CSSStyleDeclaration): boolean {
 }
 
 function isCut(part: HTMLElement): boolean {
-  if (part.checkVisibility?.() === false) return true;
+  const isShown = part.checkVisibility?.() ?? true;
+  if (!isShown) return true;
   const style = getComputedStyle(part);
   if (clips(style) && part.scrollWidth > part.clientWidth + 1) return true;
   const clamp = style.webkitLineClamp;

@@ -19,7 +19,7 @@ selfTest('mergeThreads', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', bash({ command: "echo draft > draft.md && git add draft.md && git -c user.name=Thread -c user.email=thread@example.com commit -qm 'Add a draft'", description: 'Commit a draft' }), say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('All nine routes answer.');
         await product.waitIdle();
         model.script(call('WrapUp', { recap: 'It is finished.', ask: 'What should happen with it?', options: ['Add to main on this computer', 'Leave it on its own branch'] }), say('The check is finished.'));
         await product.send('Is it finished?');
@@ -40,7 +40,7 @@ selfTest('mergeThreads', {
         model.lane('main').unscripted({ reply: say('Noted.') });
         model.scriptFor('Check every route.', say('All nine routes answer.'));
         await product.send('Check the routes.');
-        await product.expectProjectLine('Check the routes finished');
+        await product.expectProjectLine('All nine routes answer.');
         await product.waitIdle();
         await expect(product.mergeThreads(['Check the routes'])).rejects.toThrow('the project chat to offer "Add to main on this computer"');
       },

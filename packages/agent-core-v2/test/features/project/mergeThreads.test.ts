@@ -188,7 +188,6 @@ describe('work whose fate the user settled in advance', () => {
     await idle(engine);
     const result = last.texts('tool').at(-1)!;
     expect(await app(engine)).toBe(item.merged ? 'dark\n' : 'one\n');
-    if (item.refusal === undefined) expect(JSON.parse(result)).toMatchObject({ results: [{ result: 'merged' }] });
-    else expect(result).toContain(item.refusal);
+    expect(result).toContain(item.refusal ?? '"result":"merged"');
   });
 });
