@@ -93,8 +93,8 @@ function edit(): void {
 </script>
 
 <template>
-  <ActivityLine v-if="!expandable" kind="role" :title="title" :name="name" />
-  <ActivityLine v-else kind="role" :title="title" :name="name" :open="open" @toggle="open = !open">
+  <ActivityLine v-if="!expandable" kind="role" :title="title" :name="name" :icon="deleted ? 'trash' : undefined" :status="tool.status === 'running' ? 'running' : undefined" />
+  <ActivityLine v-else kind="role" :title="title" :name="name" :status="tool.status === 'running' ? 'running' : undefined" :open="open" @toggle="open = !open">
     <p v-if="created && purpose">{{ purpose }}</p>
     <template v-else>
       <section v-for="change in changes" :key="change.field" class="role-change">

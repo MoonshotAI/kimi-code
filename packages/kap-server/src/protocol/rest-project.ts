@@ -78,6 +78,21 @@ export const projectOutputSchema = z.object({
 });
 export type ProjectOutput = z.infer<typeof projectOutputSchema>;
 
+export const projectPinSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  path: z.string().min(1).describe('Where the file is now: in the worktree of the thread, or after its merge in the main folder.'),
+  kind: z.enum(['file', 'folder']),
+  note: z.string().optional(),
+  thread_id: z.string().min(1).describe('The thread that pinned it.'),
+  pinned_at: isoDateTimeSchema,
+  size: z.number().int().nonnegative().optional(),
+  mime_type: z.string().optional(),
+  child_count: z.number().int().nonnegative().optional(),
+  missing: z.boolean().optional(),
+});
+export type ProjectPin = z.infer<typeof projectPinSchema>;
+
 export const projectMemoryEntrySchema = z.object({
   file: z.string().min(1),
   is_index: z.boolean(),
@@ -229,6 +244,9 @@ export const projectDetailSchema = projectSummarySchema.extend({
   instructions: z.string(),
   memory: z.array(projectMemoryEntrySchema),
   outputs: z.array(projectOutputSchema),
+  pins: z
+    .array(projectPinSchema)
+    .describe('The files and folders that threads pinned as their results, newest first. Their content goes through the file routes with the file id "pin:" and the pin id.'),
   roles: z.array(projectRoleSchema),
   paths: projectPathsSchema,
 });
@@ -501,6 +519,17 @@ export const revokeProjectPathAccessRequestSchema = z.object({
 });
 export type RevokeProjectPathAccessRequest = z.infer<typeof revokeProjectPathAccessRequestSchema>;
 
+export const projectPinParamSchema = z.object({
+  project_id: z.string().min(1),
+  pin_id: z.string().min(1),
+});
+
+export const deleteProjectPinResponseSchema = z.object({
+  unpinned: z.literal(true),
+  pin_id: z.string().min(1),
+});
+export type DeleteProjectPinResponse = z.infer<typeof deleteProjectPinResponseSchema>;
+
 export const deleteProjectFileResponseSchema = z.object({
   deleted: z.literal(true),
   file_id: z.string().min(1),
@@ -670,6 +699,7 @@ export const projectThreadSchema = z.object({
   last_summary: z.string().optional(),
   wait_reason: threadWaitReasonSchema.optional(),
   last_turn: threadTurnEndSchema.optional(),
+  turn_intro: z.string().optional(),
   turn_progress: z.array(turnProgressItemSchema).optional(),
   wrap_up: threadWrapUpSchema.optional(),
   model: z.string().optional(),
@@ -722,6 +752,7 @@ export const projectMessageReportSchema = z.object({
   step_count: z.number().int().nonnegative().optional(),
   turn_number: z.number().int().nonnegative().optional(),
   branch: z.string().optional(),
+  full_content: z.string().optional(),
 });
 export type ProjectMessageReport = z.infer<typeof projectMessageReportSchema>;
 

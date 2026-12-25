@@ -12,6 +12,7 @@ const LINE_TOOLS = new Set([
   'rolewrite',
   'roledelete',
   'wrapup',
+  'pinfiles',
 ]);
 
 const hidesFailure = (tool: ToolCall): boolean => tool.status === 'error' && projectToolKind(tool) !== 'threadcompact';

@@ -105,7 +105,8 @@ export interface ISessionThreadsService {
   stopAll(): Promise<void>;
 
   ensureLiveAgent(threadId: string): Promise<IAgentScopeHandle>;
-  updateTurnProgress(threadId: string, items: readonly TurnProgressItem[]): Promise<void>;
+  /** `intro` replaces the stored one when given and is kept when left out. */
+  updateTurnProgress(threadId: string, items: readonly TurnProgressItem[], intro?: string): Promise<void>;
   recordWrapUp(
     threadId: string,
     wrapUp: ThreadWrapUp,

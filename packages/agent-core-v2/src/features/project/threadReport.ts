@@ -41,11 +41,28 @@ export function threadReportOf(thread: ProjectThreadRecord, turn: ThreadTurnEnd)
   };
 }
 
+/** The most of a thread's last answer that goes to the coordinator's model as is. */
+export const REPORT_RECAP_LIMIT = 4000;
+
+/** Cuts a long answer at a word and tells the model that it is cut and where the rest is. */
+export function recapForModel(recap: string): string {
+  if (recap.length <= REPORT_RECAP_LIMIT) return recap;
+  const head = recap.slice(0, REPORT_RECAP_LIMIT);
+  const space = head.search(/\s\S*$/);
+  const kept = (space > REPORT_RECAP_LIMIT - 200 ? head.slice(0, space) : head).trimEnd();
+  return [
+    `${kept} …`,
+    '',
+    `[Cut here: the first ${String(kept.length)} of ${String(recap.length)} characters of the thread's last answer. The user can read all of it in the thread and in this report. For the rest, ask the thread with SendMessage, or ask it to save the result as a file in outputs/ and read that file.]`,
+  ].join('\n');
+}
+
 export function formatThreadTurnReport(
   thread: ProjectThreadRecord,
   turn: ThreadTurnEnd,
   recap: string | undefined,
-): { readonly summary: string; readonly content: string } {
+  pinned: readonly string[] = [],
+): { readonly summary: string; readonly content: string; readonly fullContent?: string } {
   const step =
     turn.stepIndex === undefined || turn.stepCount === undefined
       ? ''
@@ -67,11 +84,16 @@ export function formatThreadTurnReport(
   if (changed.length > 0) {
     lines.push('', `It changed files in the main folder, which it should have left alone: ${changed.join(', ')}`);
   }
-  if (recap !== undefined && recap.length > 0) {
-    lines.push('', turn.outcome === 'completed' ? recap : `Before that: ${recap}`);
-  }
+  if (pinned.length > 0) lines.push('', `Pinned files: ${pinned.join(', ')}`);
+  const withRecap = (text: string): string =>
+    recap === undefined || recap.length === 0
+      ? lines.join('\n')
+      : [...lines, '', turn.outcome === 'completed' ? text : `Before that: ${text}`].join('\n');
+  const content = withRecap(recap === undefined ? '' : recapForModel(recap));
+  const fullContent = withRecap(recap ?? '');
   return {
     summary: result.length > 80 ? `${result.slice(0, 77)}...` : result,
-    content: lines.join('\n'),
+    content,
+    ...(fullContent === content ? {} : { fullContent }),
   };
 }

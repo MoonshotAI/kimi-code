@@ -25,6 +25,7 @@ const SAMPLE_DETAIL: AppProjectDetail = {
   instructions: 'Follow rules',
   memory: [],
   outputs: [],
+  pins: [],
   roles: [],
   paths: {
     rootDir: '/tmp/projects/proj_1',

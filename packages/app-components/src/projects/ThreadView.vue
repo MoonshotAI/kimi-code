@@ -26,10 +26,10 @@ import ProjectQuestionCard from './ProjectQuestionCard.vue';
 import ProjectQuestionHint from './ProjectQuestionHint.vue';
 import { openQuestions, questionDraft, replyToQuestion } from './projectQuestion';
 import { ThreadApprovalCardKey, toUiQuestion, type ThreadApprovalResponse } from '../chat/threadInteraction';
+import { ThreadStepsKey, provideThreadSteps } from './threadSteps';
 import Composer from '../composer/Composer.vue';
 import ModelSwitchLine from './ModelSwitchLine.vue';
 import ThreadNotice from './ThreadNotice.vue';
-import ThreadSteps from './ThreadSteps.vue';
 import ThreadTitle from './ThreadTitle.vue';
 import { provideLimitContinues } from './limitContinues';
 import { switchesByTurn } from './modelSwitches';
@@ -92,7 +92,7 @@ const busy = computed(() => working.value || compaction.value !== null);
 const turns = computed(() => store.mergedThreadTurns(props.sessionId, threadId.value, props.turns));
 const switches = computed(() => switchesByTurn(turns.value, props.thread.modelSwitches ?? [], props.hasMore === true));
 const queued = computed(() => store.queuedThreadPromptsFor(props.sessionId, threadId.value));
-const steps = computed(() => (working.value ? props.thread.turnProgress ?? [] : []));
+provide(ThreadStepsKey, provideThreadSteps(turns, working));
 const modelId = computed(() => props.thread.model ?? agentState.value?.model);
 const thinking = computed(() => (props.thread.thinking ?? agentState.value?.thinking) as ThinkingLevel | undefined);
 const place = computed(() =>
@@ -176,7 +176,10 @@ provide(RevealScrollKey, panelScroll);
 async function reveal(messageId: string | undefined): Promise<boolean> {
   if (messageId === undefined) return true;
   await nextTick();
-  return (await chatRef.value?.revealMessage(messageId)) === true;
+  const found = (await chatRef.value?.revealMessage(messageId)) === true;
+  const el = scrollRef.value;
+  if (found && el !== null && el.scrollHeight - el.clientHeight - el.scrollTop <= 2) panelScroll.follow();
+  return found;
 }
 
 let request: { messageId: string; scrolls: number; busy: boolean } | undefined;
@@ -410,7 +413,6 @@ defineExpose({ focusComposer });
       <ThreadNotice v-if="thread.mainFolderChanges" :title="t('projects.thread.mainFolderChanges')" :text="thread.mainFolderChanges.files.join(', ')" />
       <ProjectQuestionHint v-if="question && !questionShown" :count="Math.max(1, questionsOpen)" @show="questionCard?.reveal()" />
       <component :is="approvalCard" v-if="approval && approvalCard" :key="approval.id" :block="approval.block" :request-id="approval.id" :busy="approvalBusy" class="dock-approval" @decide="onDecide" />
-      <ThreadSteps v-if="steps.length > 0" :steps="steps" />
       <Composer
         ref="composerRef"
         variant="thread"
@@ -483,10 +485,16 @@ defineExpose({ focusComposer });
 .thread-view-scroll { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: none; overscroll-behavior: contain; mask-image: linear-gradient(#000 calc(100% - 20px), transparent); }
 .thread-view-log { max-width: 776px; margin: 0 auto; padding: 8px 10px 24px; }
 .thread-view-line { margin-top: 14px; }
+/* Below a message card the gap is 12px, as everywhere around cards. */
+.thread-view-log :deep(:is(
+  .chat-row:has(> .project-message-turn:last-child > .pm:last-child),
+  .chat-row:has(> .a-msg:last-child > :is(.a-sent, .project-line:has(> .pm)):last-child),
+  .chat-row:has(> .a-msg:last-child > .block-list:last-child > .history-row:last-child > .project-line > .pm)
+) + .thread-view-line) { margin-top: 12px; }
 .thread-view-empty { margin: 16px 14px; color: var(--color-text-muted); }
 .thread-view-jump { position: relative; display: flex; justify-content: center; height: 0; }
 .thread-view-dock { flex: none; width: 100%; max-width: 792px; margin: 0 auto; padding: 0 2px 2px; }
-.thread-view-dock > :deep(:is(.thread-notice, .thread-steps, .pq-hint, .dock-approval)) { margin-inline: 14px; }
+.thread-view-dock > :deep(:is(.thread-notice, .pq-hint, .dock-approval)) { margin-inline: 14px; }
 .thread-view-dock > .pq-hint { margin-bottom: var(--space-1); }
 @container (max-width: 420px) { .thread-view-place > span { display: none; } }
 </style>

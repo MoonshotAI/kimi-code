@@ -15,6 +15,7 @@ import { blockedErrorMessage, IManagedPolicyService } from '#/app/managedPolicy/
 import { ISessionProjectService } from '#/features/project/projectSession';
 import { COORDINATOR_TOOLS, coordinatorToolRefusal } from '#/features/project/coordinatorTools';
 import { PROJECT_EXCLUDED_TOOLS } from '#/features/project/projectTypes';
+import { withThreadProjectTools } from '#/features/project/threadToolNames';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
@@ -124,8 +125,10 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
 
   isToolActive(name: string, source: ToolSource = 'builtin'): boolean {
     if (this.isProjectExcluded(name, source)) return false;
-    // A chat stores the tools of its profile when it is created; the coordinator gets those of the running version.
-    const allowed = this.projectAgent() === 'coordinator' ? COORDINATOR_TOOL_NAMES : undefined;
+    // A chat stores the tools of its profile when it is created; the coordinator gets those of the running version,
+    // and a thread the project's own tools of the running version.
+    const agent = this.projectAgent();
+    const allowed = agent === 'coordinator' ? COORDINATOR_TOOL_NAMES : agent === 'other' ? withThreadProjectTools(this.profile.data().activeToolNames) : undefined;
     return this.isActiveApartFromProject(name, source, allowed);
   }
 

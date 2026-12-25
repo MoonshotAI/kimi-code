@@ -17,7 +17,7 @@ const day = computed(() => formatDay(props.item.at, locale.value, t('projectDeta
 const where = computed(() => props.item.parents?.join(' / ') ?? '');
 const maker = computed(() => props.item.maker?.title ?? '');
 const label = computed(() =>
-  [props.item.name, where.value, meta.value, maker.value && t('projectDetails.files.madeBy', { thread: maker.value })]
+  [props.item.name, props.item.note ?? '', where.value, meta.value, maker.value && t('projectDetails.files.madeBy', { thread: maker.value })]
     .filter((part) => part !== '')
     .join(', '));
 
@@ -30,11 +30,12 @@ const pieces = computed(() => {
 </script>
 
 <template>
-  <div class="dt-row file-row" :class="{ 'is-full': full, 'is-active': menuOpen }" :title="item.name">
+  <div class="dt-row file-row" :class="{ 'is-full': full, 'is-active': menuOpen, 'has-note': item.note }" :title="item.name">
     <Icon :name="fileIconName(item)" size="sm" />
     <button type="button" class="dt-main" :aria-label="label" @click="emit('open')">
       <span v-if="pieces" class="dt-name">{{ pieces[0] }}<mark>{{ pieces[1] }}</mark>{{ pieces[2] }}<small v-if="where">{{ where }}</small></span>
       <MiddleName v-else :name="item.name" />
+      <span v-if="item.note" class="file-note" :title="item.note">{{ item.note }}</span>
     </button>
     <span v-if="maker" class="dt-meta file-maker is-kept" :title="maker">{{ maker }}</span>
     <button v-if="item.missing && item.top && !item.made" type="button" class="dt-more" @click="emit('locate')">
@@ -58,6 +59,8 @@ const pieces = computed(() => {
 <style scoped>
 .file-row small { margin-left: 8px; font-size: var(--text-xs); color: var(--color-text-muted); }
 .file-row mark { background: none; color: inherit; font-weight: var(--weight-section-label); }
+.file-row.has-note { height: auto; min-height: 28px; padding-top: 4px; padding-bottom: 4px; }
+.file-note { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); line-height: 16px; color: var(--color-text-muted); }
 .file-maker { flex: 0 0 32%; overflow: hidden; text-overflow: ellipsis; }
 .file-size { min-width: 56px; text-align: right; }
 .is-full:is(:hover, :focus-within, .is-active) .dt-acts { position: relative; right: auto; }

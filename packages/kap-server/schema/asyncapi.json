@@ -4093,6 +4093,9 @@
                           "branch": {
                             "type": "string"
                           },
+                          "full_content": {
+                            "type": "string"
+                          },
                           "outcome": {
                             "enum": [
                               "completed",

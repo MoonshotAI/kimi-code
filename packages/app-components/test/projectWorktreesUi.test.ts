@@ -131,7 +131,7 @@ describe('worktree page', () => {
 
   it('names the threads that share the main folder', async () => {
     await page();
-    expect(textOf(one('[data-shared]'))).toContain('3 threads share the main folder now');
+    expect(textOf(one('[data-shared]'))).toContain('Working in the main folder now:');
     expect(textOf(one('[data-shared]'))).toContain('Write the import API docs');
   });
 

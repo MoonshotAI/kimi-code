@@ -105,6 +105,7 @@ export type ConversationOrigin =
         readonly step_count?: number;
         readonly turn_number?: number;
         readonly branch?: string;
+        readonly full_content?: string;
       };
       readonly recipients?: readonly string[];
     }

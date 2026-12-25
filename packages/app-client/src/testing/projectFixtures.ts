@@ -4,6 +4,7 @@ import type {
   AppProjectFile,
   AppProjectFileKind,
   AppProjectOutput,
+  AppProjectPin,
   AppProjectRole,
   AppProjectRoleModel,
   AppProjectScriptState,
@@ -181,6 +182,7 @@ export function projectDetailFixture(overrides: Partial<AppProjectDetail> = {}):
     instructions: '',
     memory: [],
     outputs: [],
+    pins: [],
     roles: [],
     paths: {
       rootDir,
@@ -194,7 +196,7 @@ export function projectDetailFixture(overrides: Partial<AppProjectDetail> = {}):
 }
 
 export function projectSummaryOf(detail: AppProjectDetail): AppProjectSummary {
-  const { instructions: _i, memory: _m, outputs: _o, roles: _r, paths: _p, ...summary } = detail;
+  const { instructions: _i, memory: _m, outputs: _o, pins: _pins, roles: _r, paths: _p, ...summary } = detail;
   return summary;
 }
 
@@ -615,6 +617,26 @@ function atlasOutputs(): AppProjectOutput[] {
   }));
 }
 
+const PIN_NOTES = ['The plan to move PDF import to a queue', 'Checkout before and after the redesign', 'What changes with Node 24'];
+
+function atlasPins(
+  outputs: readonly AppProjectOutput[],
+  outputsDir: string,
+  threads: readonly { readonly id: string }[],
+): AppProjectPin[] {
+  return outputs.slice(0, PIN_NOTES.length).map((output, index) => ({
+    id: `p${index + 1}`,
+    name: output.name,
+    path: `${outputsDir}/${output.path}`,
+    kind: 'file',
+    note: PIN_NOTES[index],
+    threadId: threads[index]?.id ?? 'main',
+    pinnedAt: output.updatedAt,
+    size: output.size,
+    mimeType: output.mimeType,
+  }));
+}
+
 const MEMORY_CONTENT: Record<string, string> = {
   'MEMORY.md': `Atlas Reader is a web app for reading and sharing papers.
 
@@ -1031,6 +1053,7 @@ export function atlasProjectFixture(): ProjectFixture {
   const files = atlasFiles(folders);
   const outputs = atlasOutputs();
   const listed = atlasThreads();
+  const pins = atlasPins(outputs, base.paths.outputsDir, listed);
   const items = atlasWorktrees(listed);
   const threads = withWorkspaces(listed, items, workspacePath).map((thread, index): AppProjectThread => {
     const millions = TOP_USAGE[thread.id] ?? 0.21 + ((index * 7919 + 131) % 173) / 100;
@@ -1065,6 +1088,7 @@ export function atlasProjectFixture(): ProjectFixture {
     recentFinishes: recentFinishesOf(threads),
     files,
     outputs,
+    pins,
     roles: defaultProjectRolesFixture(),
     instructions:
       'Use strict TypeScript, and add a test with every change.\nKeep pull requests under 400 lines. Never edit a migration that has shipped.',
@@ -1102,7 +1126,7 @@ export function atlasProjectFixture(): ProjectFixture {
     memoryContent,
     folders,
     fileContent: Object.fromEntries(
-      [...files, ...outputs].map((file) => [file.id, textOf(file.name)]),
+      [...files, ...outputs, ...pins.map((pin) => ({ id: `pin:${pin.id}`, name: pin.name }))].map((file) => [file.id, textOf(file.name)]),
     ),
     usage: projectUsageOf(
       PROJECT_FIXTURE_SESSION_ID,

@@ -19,6 +19,7 @@ import { IProjectWorktreeService } from './projectWorktrees';
 import { describeRoleAccess } from './roleFields';
 import { ISessionThreadsService } from './sessionThreads';
 import { threadModelsOf } from './threadModels';
+import { PIN_FILES_INSTRUCTION } from './pinnedFiles';
 import { missingThreadTask } from './threadTask';
 import { sortByAttention } from './threadOverview';
 import {
@@ -35,7 +36,7 @@ export const KIMI_PROJECT_CONTEXT_REMINDER_VARIANT = 'kimi_project_context';
 export const PROJECT_THREAD_TASK_REMINDER_VARIANT = 'project_thread_task';
 
 /** Raised with each change of `COORDINATOR_ROLE`, so that chats that were told an earlier one hear of it. */
-const COORDINATOR_ROLE_VERSION = 3;
+const COORDINATOR_ROLE_VERSION = 4;
 
 const COORDINATOR_ROLE = [
   'Role: Project Coordinator of a Tower Project. The user may also just say "project".',
@@ -48,7 +49,7 @@ const COORDINATOR_ROLE = [
   '- Forwarding vs Sending: Use ForwardMessage when the user message (including @thread messages, detailed logs, specs, or direct follow-ups) should be delivered verbatim to an existing Thread—ForwardMessage forwards the user text as-is and immediately ends your turn without wasting time paraphrasing. Use SendMessage when you need to synthesize your own instructions, coordinate across multiple threads, or continue speaking to the user in the same turn.',
   '- Roles: When the user asks for a new role or a change to one, work out the instructions, when to use it and, if it matters, the models and what the role may use (call ListModels) with the user, then call RoleWrite. Pass only what changes; `instructions` always replaces the whole text. RoleDelete removes a role. Files in roles/ cannot be edited directly.',
   '- You cannot edit workspace files, but you can read files and write shared notes to memory/ or deliverables to outputs/.',
-  '- Use TurnProgress for multi-step Coordinator turns and WrapUp only at the end of substantive turns.',
+  '- Use WrapUp only at the end of substantive turns.',
   '- Asking the user (AskUserQuestion): say why in your message before it. Each question is one short question in plain words, about 15 words at most. Option labels have 5 words at most, each with one plain sentence as description. No commit ids, branch names or paths unless the user used them.',
 ] as const;
 
@@ -291,7 +292,8 @@ function formatFullProjectContext(
       'Role: Project Thread Worker in a Tower Project.',
       '- Execute your assigned task thoroughly. Write durable deliverables to outputs/ and update memory/ only for durable cross-thread insights.',
       '- Use SendMessage(to="coordinator", ...) to report key results or to ask a question. The Coordinator is the only agent you can write to.',
-      '- Use TurnProgress to report progress within the current turn and WrapUp when finishing a turn.',
+      '- Use TurnProgress to show the user the steps of a turn: a few short plain phrases, as its description says. Use WrapUp when finishing a turn.',
+      PIN_FILES_INSTRUCTION,
     );
   }
 

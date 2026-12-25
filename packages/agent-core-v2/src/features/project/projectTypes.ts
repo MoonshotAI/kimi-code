@@ -493,6 +493,8 @@ export interface ProjectThreadRecord extends ModelUse {
   readonly waitReason?: ThreadWaitReason;
   readonly lastTurn?: ThreadTurnEnd;
   readonly turnProgress?: readonly TurnProgressItem[];
+  /** The sentence above the steps of the current turn: what the thread is doing. */
+  readonly turnIntro?: string;
   readonly wrapUp?: ThreadWrapUp;
   /** The user's own choice; absent while the thread follows the project chat. */
   readonly permissionMode?: ThreadPermissionMode;
@@ -522,6 +524,8 @@ export interface ProjectMessageReport {
   readonly stepCount?: number;
   readonly turnNumber?: number;
   readonly branch?: string;
+  /** The whole report when the model got its long answer cut (see `recapForModel`); the UI shows this. */
+  readonly fullContent?: string;
 }
 
 export interface ProjectMessageRecord {

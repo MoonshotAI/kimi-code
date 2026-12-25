@@ -266,7 +266,7 @@ describe('telling messages from steps at a glance', () => {
     expect([...sent.querySelector('.pm-head')!.children].map((item) => item.className)).toEqual(['peer-icon is-tile', 'pm-dir', 'pm-name', 'pm-end']);
     expect(icon(sent).getAttribute('aria-label')).toBe(roleOf('tests').name);
     expect(words(sent.querySelector('.pm-dir'))).toBe('To');
-    expect(host.querySelector('.act .peer-icon')).toBeNull();
+    expect(host.querySelector('.act-line .peer-icon')).toBeNull();
   });
 
   it('shows the coordinator with its own icon on the side of the thread, in both directions', () => {
@@ -351,7 +351,7 @@ describe('the same messages in the thread', () => {
   it('says which answer went to the coordinator, except when the thread wrote itself', () => {
     const { host } = thread();
     const sent = [...host.querySelectorAll('.a-sent')];
-    expect(sent.map(words)).toEqual(['Sent to Coordinator']);
+    expect(sent.map(words)).toEqual([expect.stringMatching(/^To Coordinator/)]);
     expect(words(sent[0]!.closest('.a-msg'))).toContain('Gift cards now end at midnight');
     sent[0]!.querySelector('button')!.click();
     expect(links).toEqual([['main', 'report:tests:0']]);

@@ -4,6 +4,7 @@ import type {
   AppProjectFileSearchHit,
   AppProjectFolderEntry,
   AppProjectOutput,
+  AppProjectPin,
 } from '@moonshot-ai/app-core/api';
 
 export interface FileMaker {
@@ -28,7 +29,12 @@ export interface FileItem {
   readonly top?: boolean;
   readonly made?: boolean;
   readonly maker?: FileMaker;
+  readonly note?: string;
+  readonly pinId?: string;
+  readonly outputsFolder?: boolean;
 }
+
+export const PIN_FILE_ID_PREFIX = 'pin:';
 
 const COUNT_CAP = 10000;
 const IMAGE_EXTENSIONS = /^(?:png|jpe?g|gif|webp|svg|avif|bmp|ico)$/;
@@ -168,6 +174,85 @@ export function filesMade(
     return itemOfOutput(output, outputsDir, title === undefined ? undefined : { threadId: output.threadId!, title });
   });
   return newestFirst(items.filter((item) => item.target === undefined || !kept.has(item.target)));
+}
+
+function makerOf(threadId: string | undefined, titles: ReadonlyMap<string, string>): FileMaker | undefined {
+  const title = threadId === undefined ? undefined : titles.get(threadId);
+  return title === undefined ? undefined : { threadId: threadId!, title };
+}
+
+export function itemOfPin(pin: AppProjectPin, maker?: FileMaker): FileItem {
+  return {
+    key: `${PIN_FILE_ID_PREFIX}${pin.id}`,
+    fileId: `${PIN_FILE_ID_PREFIX}${pin.id}`,
+    kind: pin.kind,
+    name: pin.name,
+    at: pin.pinnedAt,
+    size: pin.size,
+    count: pin.childCount,
+    missing: pin.missing,
+    mimeType: pin.mimeType,
+    target: pin.path,
+    top: true,
+    made: true,
+    pinId: pin.id,
+    ...(pin.note === undefined ? {} : { note: pin.note }),
+    ...(maker === undefined ? {} : { maker }),
+  };
+}
+
+export function filesPinned(
+  pins: readonly AppProjectPin[],
+  files: readonly AppProjectFile[],
+  threads: readonly { readonly id: string; readonly title: string }[],
+): FileItem[] {
+  const kept = new Set(files.map((file) => file.path));
+  const titles = new Map(threads.map((thread) => [thread.id, thread.title]));
+  return newestFirst(pins.filter((pin) => !kept.has(pin.path)).map((pin) => itemOfPin(pin, makerOf(pin.threadId, titles))));
+}
+
+export function otherOutputs(
+  outputs: readonly AppProjectOutput[],
+  pins: readonly AppProjectPin[],
+  files: readonly AppProjectFile[],
+  threads: readonly { readonly id: string; readonly title: string }[],
+  outputsDir?: string,
+): FileItem[] {
+  const pinned = new Set([...pins.map((pin) => pin.path), ...files.map((file) => file.path)]);
+  const titles = new Map(threads.map((thread) => [thread.id, thread.title]));
+  const folders = new Map<string, { count: number; size: number; at: string; threads: Set<string | undefined> }>();
+  const loose: FileItem[] = [];
+  for (const output of outputs) {
+    const parts = pathParts(output.path.replace(/^outputs[\\/]/, ''));
+    if (parts.length <= 1) {
+      loose.push(itemOfOutput(output, outputsDir, makerOf(output.threadId, titles)));
+      continue;
+    }
+    const folder = folders.get(parts[0]!) ?? { count: 0, size: 0, at: output.updatedAt, threads: new Set() };
+    folder.count += 1;
+    folder.size += output.size;
+    if (Date.parse(output.updatedAt) > Date.parse(folder.at)) folder.at = output.updatedAt;
+    folder.threads.add(output.threadId);
+    folders.set(parts[0]!, folder);
+  }
+  const subfolders = [...folders].map(([name, folder]): FileItem => {
+    const [threadId] = folder.threads;
+    const maker = folder.threads.size === 1 ? makerOf(threadId, titles) : undefined;
+    return {
+      key: `output:${name}`,
+      fileId: `output:${name}`,
+      kind: 'folder',
+      name,
+      at: folder.at,
+      count: folder.count,
+      target: outputsDir === undefined ? undefined : joinPath(outputsDir, name),
+      top: true,
+      made: true,
+      outputsFolder: true,
+      ...(maker === undefined ? {} : { maker }),
+    };
+  });
+  return newestFirst([...subfolders, ...loose].filter((item) => item.target === undefined || !pinned.has(item.target)));
 }
 
 export function nameMatches(name: string, query: string): boolean {

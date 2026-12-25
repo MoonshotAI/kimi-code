@@ -4,6 +4,7 @@ import { isModelSupportedImageMime } from '../lib/mediaMime';
 import { normalizeToolName } from '../lib/normalizeToolName';
 import { isNotifyUserTool } from '../lib/notifyUser';
 import { isSwarmRejection } from '../lib/parseSwarmResult';
+import { withoutThreadReferenceBlock } from '../lib/threadReferenceBlock';
 import type {
   CompactionItem,
   ConversationAttachment,
@@ -166,7 +167,7 @@ export function pendingPromptTurn(message: AppMessage, no: number, options: Conv
       clientMetadata: snapshot === undefined ? undefined : [{ kimi_code_composer: snapshot }],
       role: 'user',
       no,
-      text: skill === undefined ? message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n') : skill.args ?? '',
+      text: skill === undefined ? withoutThreadReferenceBlock(message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')) : skill.args ?? '',
       steered: steered || undefined,
       steerPhase: steered ? (metadata['kimiWeb.steerPhase'] as 'sending' | 'accepted' | undefined) ?? 'sending' : undefined,
       promptIds: typeof promptId === 'string' ? [promptId] : undefined,
@@ -585,7 +586,7 @@ function userTurn(
       clientMetadata: item.metadata === undefined ? undefined : [item.metadata],
       role: 'user',
       no,
-      text: origin.kind === 'skill' || origin.kind === 'plugin_command' ? origin.args ?? '' : item.text,
+      text: origin.kind === 'skill' || origin.kind === 'plugin_command' ? origin.args ?? '' : withoutThreadReferenceBlock(item.text),
       undoTurnId,
       steered: steered || undefined,
       steerPhase: steered ? (item.prompt_ids.length > 0 ? 'injected' : 'sending') : undefined,
@@ -699,6 +700,11 @@ function hidesRejectedSwarmCall(item: ToolCallItem, options: ConversationProject
   return item.outcome === 'failed' && isSwarmRejection(item.error ?? item.output);
 }
 
+function isProjectMessageTool(name: string): boolean {
+  const kind = normalizeToolName(name);
+  return kind === 'sendmessage' || kind === 'forwardmessage';
+}
+
 function toolCallOf(item: ToolCallItem, options: ConversationProjectionOptions): ToolCall {
   const cached = toolCalls.get(item);
   if (cached?.sessionId === options.sessionId) return cached.tool;
@@ -718,7 +724,7 @@ function toolCallOf(item: ToolCallItem, options: ConversationProjectionOptions):
     agentId:
       (normalizeToolName(item.name) === 'task' ? (refs?.find((ref) => ref.role !== 'member') ?? refs?.[0])?.agent_id : undefined) ??
       agentIdFromOutput(item.name, output),
-    startedAt: isNotifyUserTool(item.name) ? item.started_at : undefined,
+    startedAt: isNotifyUserTool(item.name) || isProjectMessageTool(item.name) ? item.started_at : undefined,
     output,
     resultText: ended ? toolResultText(result) : undefined,
     note: item.note,

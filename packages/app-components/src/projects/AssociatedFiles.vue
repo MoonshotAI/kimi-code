@@ -29,11 +29,13 @@ const props = withDefaults(
     files: AppProjectFile[];
     added: readonly FileItem[];
     made: readonly FileItem[];
+    /** The rest of outputs/ after the pins of the threads. */
+    others?: readonly FileItem[];
     kind: FilesKind;
     view: FilesView;
     folder?: FolderPlace;
   }>(),
-  { folder: undefined },
+  { folder: undefined, others: () => [] },
 );
 
 const emit = defineEmits<{
@@ -46,6 +48,7 @@ const emit = defineEmits<{
   locate: [fileId: string];
   remove: [fileId: string];
   keep: [item: FileItem];
+  unpin: [pinId: string];
   add: [kind: AddKind];
   dropItems: [event: DragEvent];
 }>();
@@ -58,6 +61,7 @@ const { addMenu, menuOf, openItem, onItemMenu } = useFileMenus({
   locate: (fileId) => emit('locate', fileId),
   remove: (fileId) => emit('remove', fileId),
   keep: (item) => emit('keep', item),
+  unpin: (pinId) => emit('unpin', pinId),
 });
 const { dropping, dropListeners } = useDropZone((event) => emit('dropItems', event), () => props.kind === 'files');
 
@@ -70,6 +74,8 @@ const tabs = computed(() => [
   { id: 'made' as const, label: t('projectDetails.files.madeByThreads'), count: props.made.length },
 ]);
 
+const inMade = computed(() => /^(?:pin|output):/.test(props.folder?.fileId ?? ''));
+const others = computed(() => (props.kind === 'made' && props.folder === undefined ? props.others : []));
 const rootFile = computed(() => props.files.find((file) => file.id === props.folder?.fileId));
 
 const entries = ref<FileItem[]>([]);
@@ -143,6 +149,7 @@ watch(
 
 const results = computed(() => [
   ...top.value.filter((item) => nameMatches(item.name, query.value)),
+  ...others.value.filter((item) => nameMatches(item.name, query.value)),
   ...inside.value,
 ]);
 
@@ -163,7 +170,7 @@ const failure = computed(() => {
 const empty = computed(() => {
   if (failure.value !== '' || items.value.length > 0) return undefined;
   if (searching.value) return searchState.value === 'ready' ? 'files-search' : undefined;
-  if (props.folder === undefined) return props.kind;
+  if (props.folder === undefined) return others.value.length > 0 ? undefined : props.kind;
   return folderState.value === 'ready' ? 'folder' : undefined;
 });
 const emptyAction = computed(() => {
@@ -226,7 +233,9 @@ function onSearchEscape(event: KeyboardEvent): void {
         </button>
       </div>
       <nav v-else class="files-crumbs" :aria-label="t('projectDetails.files.title')">
-        <button type="button" class="is-fixed" @click="emit('showAll', 'files')">{{ t('projectDetails.files.title') }}</button>
+        <button type="button" class="is-fixed" @click="emit('showAll', inMade ? 'made' : 'files')">
+          {{ t(`projectDetails.files.${inMade ? 'madeByThreads' : 'title'}`) }}
+        </button>
         <template v-if="hiddenCrumbs.length > 0">
           <i>/</i>
           <MoreMenu class="files-hidden" :items="crumbMenu" :label="t('projectDetails.files.moreFolders')" @select="goTo">…</MoreMenu>
@@ -279,6 +288,19 @@ function onSearchEscape(event: KeyboardEvent): void {
         @locate="emit('locate', $event)"
         @menu="onItemMenu"
       />
+      <template v-if="!searching && others.length > 0">
+        <h3 class="files-others">{{ t('projectDetails.files.otherOutputs') }}</h3>
+        <FileCollection
+          full
+          :project-id="projectId"
+          :items="others"
+          :view="view"
+          :menu-of="menuOf"
+          @open="openItem"
+          @locate="emit('locate', $event)"
+          @menu="onItemMenu"
+        />
+      </template>
       <ProjectEmpty
         v-if="empty"
         :key="empty"
@@ -388,4 +410,5 @@ function onSearchEscape(event: KeyboardEvent): void {
 .files-first { margin-top: 14px; }
 .files-first :deep(.more-menu-text) { height: 28px; padding: 0 12px; border-radius: var(--radius-md); background: var(--color-fill-1); }
 .files-first :deep(.more-menu-text:hover) { background: var(--color-fill-2); text-decoration: none; }
+.files-others { margin: 16px 0 6px; font-size: var(--text-xs); font-weight: var(--weight-section-label); color: var(--color-text-muted); }
 </style>
