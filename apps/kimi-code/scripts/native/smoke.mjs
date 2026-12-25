@@ -3,6 +3,9 @@ import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 
+import { writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { fakeModelConfig, say, startFakeModel } from '@moonshot-ai/testkit/model';
+
 import { appRoot, nativeBinPath, nativeSmokeHome, targetTriple } from './paths.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -114,43 +117,15 @@ async function runExecServerSmoke() {
 }
 
 async function runPromptSmoke() {
-  const { createServer } = await import('node:http');
-  const server = createServer((request, response) => {
-    request.resume();
-    const chunk = (delta, finishReason) =>
-      `data: ${JSON.stringify({
-        id: 'native-smoke',
-        object: 'chat.completion.chunk',
-        created: 0,
-        model: 'native-smoke',
-        choices: [{ index: 0, delta, finish_reason: finishReason }],
-      })}\n\n`;
-    response.writeHead(200, { 'content-type': 'text/event-stream' });
-    response.end(`${chunk({ role: 'assistant', content: 'native smoke reply' }, null)}${chunk({}, 'stop')}data: [DONE]\n\n`);
-  });
-  await new Promise((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
-  const service = `http://127.0.0.1:${server.address().port}`;
+  const model = await startFakeModel();
+  model.script(say('native smoke reply'));
   await rm(smokeHome, { recursive: true, force: true });
   await mkdir(smokeHome, { recursive: true });
   try {
-    await writeFile(
-      resolve(smokeHome, 'config.toml'),
-      [
-        'default_model = "native-smoke"',
-        '[providers.native-smoke]',
-        'type = "openai"',
-        `base_url = "${service}/v1"`,
-        'api_key = "unused"',
-        '[models.native-smoke]',
-        'provider = "native-smoke"',
-        'model = "native-smoke"',
-        'max_context_size = 200000',
-        '',
-      ].join('\n'),
-    );
+    await writeKimiConfig(smokeHome, fakeModelConfig(model));
     const output = await runKimiWithEnv(['-p', 'Say hello.'], {
       KIMI_CODE_HOME: smokeHome,
-      KIMI_CODE_BASE_URL: service,
+      KIMI_CODE_BASE_URL: model.origin,
       KIMI_CODE_NO_AUTO_UPDATE: '1',
       KIMI_CODE_TRUST_WORKSPACE: '1',
       KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START: '0',
@@ -160,8 +135,7 @@ async function runPromptSmoke() {
     if (output.includes('ExperimentalWarning')) fail(`-p printed a Node warning:\n${output}`);
     console.log('prompt smoke passed');
   } finally {
-    server.closeAllConnections();
-    server.close();
+    await model.close();
     await rm(smokeHome, { recursive: true, force: true });
   }
 }
