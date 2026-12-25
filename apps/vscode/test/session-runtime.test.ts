@@ -36,6 +36,8 @@ interface FakeSessionBoundary {
   readonly session: Session;
   readonly promptInputs: Array<string | PromptInput>;
   readonly steerInputs: Array<string | PromptInput>;
+  readonly attachments: Array<{ readonly data: Uint8Array; readonly name: string; readonly mimeType?: string }>;
+  attachFileHandler: (data: Uint8Array, options: { name: string; mimeType?: string }) => Promise<string>;
   readonly handlerInstallations: { approval: number; question: number };
   readonly metadataUpdates: JsonObject[];
   readonly setPermissions: PermissionMode[];
@@ -56,6 +58,12 @@ function createFakeSession(): FakeSessionBoundary {
   const listeners = new Set<(event: Event) => void>();
   const promptInputs: Array<string | PromptInput> = [];
   const steerInputs: Array<string | PromptInput> = [];
+  const attachments: Array<{ readonly data: Uint8Array; readonly name: string; readonly mimeType?: string }> = [];
+  const boundary: { attachFileHandler: FakeSessionBoundary["attachFileHandler"] } = {
+    attachFileHandler: async () => {
+      throw new Error("Session attachments are unavailable on this engine.");
+    },
+  };
   const handlerInstallations = { approval: 0, question: 0 };
   const metadataUpdates: JsonObject[] = [];
   const setPermissions: PermissionMode[] = [];
@@ -106,6 +114,10 @@ function createFakeSession(): FakeSessionBoundary {
     async steer(input: string | PromptInput) {
       steerInputs.push(input);
     },
+    async attachFile(data: Uint8Array, options: { name: string; mimeType?: string }) {
+      attachments.push({ data, name: options.name, mimeType: options.mimeType });
+      return boundary.attachFileHandler(data, options);
+    },
     async cancel() {
       cancellations += 1;
     },
@@ -143,6 +155,13 @@ function createFakeSession(): FakeSessionBoundary {
     session,
     promptInputs,
     steerInputs,
+    attachments,
+    get attachFileHandler() {
+      return boundary.attachFileHandler;
+    },
+    set attachFileHandler(handler) {
+      boundary.attachFileHandler = handler;
+    },
     handlerInstallations,
     metadataUpdates,
     setPermissions,
@@ -353,6 +372,49 @@ describe("session runtime (adapts one SDK session for subscribed Webviews)", () 
         { type: "video_url", videoUrl: { url: "file:///workspace/demo.mp4", id: "video-1" } },
       ],
     ]);
+  });
+
+  it("stores inline data-url media as session attachments before prompting and steering", async () => {
+    const { runtime, sdk, broadcasts } = createRuntime();
+    let counter = 0;
+    sdk.attachFileHandler = async () => `kimi-file://f_attachment_${++counter}`;
+    const input = [
+      { type: "text" as const, text: "Look" },
+      { type: "image_url" as const, image_url: { url: "data:image/jpg;base64,AQID" } },
+      { type: "video_url" as const, video_url: { url: "data:video/mp4;base64,BAUG" } },
+    ];
+
+    const completion = runtime.prompt(input);
+    sdk.emit(turnStarted());
+    sdk.emit(turnEnded("completed"));
+    await completion;
+    await runtime.steer(input);
+
+    expect(sdk.attachments).toEqual([
+      { data: Buffer.from([1, 2, 3]), name: "attachment.jpg", mimeType: "image/jpeg" },
+      { data: Buffer.from([4, 5, 6]), name: "attachment.mp4", mimeType: "video/mp4" },
+      { data: Buffer.from([1, 2, 3]), name: "attachment.jpg", mimeType: "image/jpeg" },
+      { data: Buffer.from([4, 5, 6]), name: "attachment.mp4", mimeType: "video/mp4" },
+    ]);
+    expect(sdk.promptInputs).toEqual([
+      [
+        { type: "text", text: "Look" },
+        { type: "image_url", imageUrl: { url: "kimi-file://f_attachment_1" } },
+        { type: "video_url", videoUrl: { url: "kimi-file://f_attachment_2" } },
+      ],
+    ]);
+    expect(sdk.steerInputs).toEqual([
+      [
+        { type: "text", text: "Look" },
+        { type: "image_url", imageUrl: { url: "kimi-file://f_attachment_3" } },
+        { type: "video_url", videoUrl: { url: "kimi-file://f_attachment_4" } },
+      ],
+    ]);
+    expect(streamData(broadcasts)).toContainEqual({
+      type: "TurnBegin",
+      payload: { user_input: input, turnIndex: 7 },
+      _sessionId: "session-1",
+    });
   });
 
   it("broadcasts assistant text when the SDK streams a text delta", () => {

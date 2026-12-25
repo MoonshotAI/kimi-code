@@ -306,6 +306,13 @@ export interface UploadFileOptions {
   readonly expiresInSec?: number;
 }
 
+/** Bytes and metadata of one attachment stored in a session's media store. */
+export interface SessionAttachmentContent {
+  readonly data: Uint8Array;
+  readonly mimeType: string;
+  readonly name: string;
+}
+
 export interface EditGoalObjectiveInput {
   readonly objective: string;
 }

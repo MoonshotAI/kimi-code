@@ -379,6 +379,7 @@ import type {
   SuggestFilesStreamInput,
   TelemetryClient,
   Unsubscribe,
+  SessionAttachmentContent,
   UploadFileOptions,
   WorkspaceTrustInfo,
   WorkspaceTrustInfoOptions,
@@ -756,6 +757,15 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       stream: () => Readable.from([input.data]),
     });
     return buildDaemonFileUrl(fileId);
+  }
+
+  override async readAttachment(input: { sessionId: string; fileId: string }): Promise<SessionAttachmentContent | undefined> {
+    const store = this.requireLiveSession(input.sessionId).accessor.get(ISessionMediaStore);
+    const file = await store.open(input.fileId);
+    if (file === undefined) return undefined;
+    const chunks: Buffer[] = [];
+    for await (const chunk of file.stream()) chunks.push(Buffer.from(chunk));
+    return { data: Buffer.concat(chunks), mimeType: file.mediaType, name: file.name };
   }
 
   override async deleteFile(fileId: string): Promise<void> {

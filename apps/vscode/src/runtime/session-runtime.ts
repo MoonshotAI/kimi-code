@@ -6,6 +6,11 @@ import {
   type Session,
   type SessionSummary,
 } from "@moonshot-ai/kimi-code-sdk";
+import {
+  mediaExtensionForMime,
+  normalizeImageMime,
+  parseImageDataUrl,
+} from "@moonshot-ai/kimi-code-sdk/lite";
 
 import type { ContentPart as LegacyContentPart, ApprovalResponse } from "../../shared/legacy-sdk";
 import { Events } from "../../shared/bridge";
@@ -178,7 +183,12 @@ export class SessionRuntime {
   }
 
   async prompt(input: string | LegacyContentPart[]): Promise<PromptResult> {
-    return this.runTurnAction(input, () => this.session.prompt(toSdkPromptInput(input)));
+    return this.runTurnAction(input, () => {
+      const sdkInput = this.toSessionPromptInput(input);
+      return sdkInput instanceof Promise
+        ? sdkInput.then((resolved) => this.session.prompt(resolved))
+        : this.session.prompt(sdkInput);
+    });
   }
 
   async runTurnAction(
@@ -361,12 +371,46 @@ export class SessionRuntime {
 
   async steer(input: string | LegacyContentPart[]): Promise<void> {
     this.ensureOpen();
-    await this.session.steer(toSdkPromptInput(input));
+    await this.session.steer(await this.toSessionPromptInput(input));
     this.emitStreamEvent({
       type: "SteerInput",
       payload: { user_input: input },
       _sessionId: this.id,
     });
+  }
+
+  private toSessionPromptInput(
+    input: string | LegacyContentPart[],
+  ): string | PromptInput | Promise<string | PromptInput> {
+    const sdkInput = toSdkPromptInput(input);
+    if (typeof sdkInput === "string" || !sdkInput.some(hasInlineDataMedia)) return sdkInput;
+    return this.materializeInlineMedia(sdkInput);
+  }
+
+  private async materializeInlineMedia(sdkInput: PromptInput): Promise<PromptInput> {
+    const parts: SdkContentPart[] = [];
+    for (const part of sdkInput) {
+      parts.push(await this.materializeInlinePart(part));
+    }
+    return parts as PromptInput;
+  }
+
+  private async materializeInlinePart(part: SdkContentPart): Promise<SdkContentPart> {
+    const key = inlineMediaKey(part);
+    if (key === undefined) return part;
+    const media = (part as unknown as Record<string, { url: string }>)[key]!;
+    const parsed = parseImageDataUrl(media.url);
+    if (parsed === null) return part;
+    const mimeType = normalizeImageMime(parsed.mimeType);
+    try {
+      const url = await this.session.attachFile(Buffer.from(parsed.base64, "base64"), {
+        name: `attachment${mediaExtensionForMime(mimeType) ?? ""}`,
+        mimeType,
+      });
+      return { ...part, [key]: { ...media, url } } as SdkContentPart;
+    } catch {
+      return part;
+    }
   }
 
   respondApproval(id: string, response: ApprovalResponse): boolean {
@@ -644,4 +688,16 @@ export function toSdkPromptInput(input: string | LegacyContentPart[]): string | 
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function inlineMediaKey(part: SdkContentPart): "imageUrl" | "videoUrl" | undefined {
+  if (part.type === "image_url") return "imageUrl";
+  if (part.type === "video_url") return "videoUrl";
+  return undefined;
+}
+
+function hasInlineDataMedia(part: SdkContentPart): boolean {
+  const key = inlineMediaKey(part);
+  if (key === undefined) return false;
+  return (part as unknown as Record<string, { url: string }>)[key]!.url.startsWith("data:");
 }
