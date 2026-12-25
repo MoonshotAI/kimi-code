@@ -19,7 +19,7 @@
 | `backgrounded-command-reports-back-when-it-finishes` | 用户把运行中的命令转到后台，回合照常结束；命令跑完时产品自动开一个回合告诉模型；重启后不重复通知 | #5623，迁自旧 Desktop journey | 契约：`detached_by_user: true` 和完成通知是发给模型的文字。ACP 排除是协议如此 |
 | `stopping-one-background-command-keeps-the-other-failure-separate` | 同时启动两个后台命令，先停止一个再让另一个失败。界面分别保留两个结局，模型各收到一次通知，只有后者写入文件 | 延伸 #5623 的单任务停止与后台完成场景 | 用工作区文件控制失败时机。TUI 的任务列表会随结束时间重排，依照当前选中项查找。ACP 无法单独停止一个后台命令 |
 | `stopping-the-turn-leaves-background-commands-running` | 停止回合时后台命令继续跑；用户单独停掉这个命令时，模型收到 `task.killed` 通知 | #5623 | 契约：停止回合不杀后台命令。ACP 排除是协议如此：编辑器只能取消整个回合 |
-| `quitting-ends-the-script-a-background-command-started` | 后台命令启动的脚本还在跑时用户关掉产品，脚本随之结束；重开后会话还在，接着提问，模型照常回答 | 守 #5834（退出 Desktop 后后台命令还留着）、#6808 | 契约：退出产品时，后台命令和它启动的进程一起结束。造景：同 `turn/stopping-a-command-ends-the-script-it-started`，脚本把进程号写进工作区，场景等这个进程退出。ACP 排除：后台命令在编辑器里一直是运行中的工具调用，驱动不在这种状态下关掉 `kimi acp` |
+| `quitting-ends-the-script-a-background-command-started` | 后台命令启动的脚本还在跑时用户关掉产品，脚本随之结束；重开后会话还在，接着提问，模型照常回答 | 守 #6808。守不住 #5834（退出 Desktop 后后台命令还留着）：在 Windows 桌面端撤掉它的修复，这条仍通过 | 契约：退出产品时，后台命令和它启动的进程一起结束。造景：同 `turn/stopping-a-command-ends-the-script-it-started`，脚本把进程号写进工作区，场景等这个进程退出。ACP 排除：后台命令在编辑器里一直是运行中的工具调用，驱动不在这种状态下关掉 `kimi acp` |
 | `an-open-task-keeps-showing-its-whole-output-and-comes-back-after-restart` | 用户把运行中的命令转到后台后从任务列表点开它，详情面板先显示交接前的输出，命令跑完时不用重新打开就补全后面的输出；重启后这个标签恢复、选中，输出完整，任务列表里它是 `Done`；会话照常继续 | #5079，迁自旧 Desktop 用例 `bash-background`、`agents-tasks-todos` | 契约：打开着的面板跟得上输出，交接前后的输出都在；重启后标签和完整输出还在。现状：重启后任务列表里有这条任务，是因为它的标签开着；没开标签的已结束任务重启后不在列表里。只在 Desktop、Web |
 
 ## 不在这里
