@@ -52,6 +52,7 @@ export interface HostBrowserRunRequest {
 export interface HostBrowserRunResult {
   readonly content: MCPContentBlock[];
   readonly isError: boolean;
+  readonly takenOver?: boolean;
 }
 
 export interface IHostBrowser {

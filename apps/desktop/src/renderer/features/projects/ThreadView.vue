@@ -36,6 +36,7 @@ import ModelSwitchLine from './ModelSwitchLine.vue';
 import ThreadNotice from './ThreadNotice.vue';
 import ThreadTitle from './ThreadTitle.vue';
 import { provideLimitContinues } from './limitContinues';
+import { hasThreadQuotes, takeThreadQuotes } from './threadQuotes';
 import { switchesByTurn } from './modelSwitches';
 import { retryableWait, threadPlace, waitReasonIcon, waitReasonText } from './threadPresentation';
 import { useThreadActions } from './useThreadActions';
@@ -169,6 +170,15 @@ const composerRef = ref<InstanceType<typeof Composer>>();
 function quote(payload: SelectionActionPayload): void {
   composerRef.value?.insertQuote(payload.quote, payload.action === 'comment' ? payload.comment : undefined);
 }
+
+watch(
+  () => composerRef.value !== undefined && hasThreadQuotes(props.sessionId, threadId.value),
+  (ready) => {
+    if (!ready) return;
+    for (const item of takeThreadQuotes(props.sessionId, threadId.value)) composerRef.value?.insertQuote(item.quote, item.comment, item.source);
+  },
+  { immediate: true, flush: 'post' },
+);
 
 const chatRef = ref<InstanceType<typeof ChatPane>>();
 const panelScroll = usePanelScroll({

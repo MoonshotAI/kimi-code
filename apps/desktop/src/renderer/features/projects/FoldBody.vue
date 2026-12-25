@@ -66,6 +66,7 @@ onBeforeUnmount(() => clearTimeout(fallback));
 .fold {
   --fold-duration: var(--duration-base);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   transition: grid-template-rows var(--fold-duration) var(--ease-out);
 }

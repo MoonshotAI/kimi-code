@@ -83,6 +83,7 @@ import ProjectDialogs from './components/projects/ProjectDialogs.vue';
 import ProjectExpandedThread from './components/projects/ProjectExpandedThread.vue';
 import { ProjectShellKey, useProjectShell, type ProjectSettingsTab } from './components/projects/useProjectShell';
 import { useProjectFilePreview } from './components/projects/useProjectFilePreview';
+import { queueThreadQuote } from './features/projects/threadQuotes';
 import { panelApiKey, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type PluginTabPayload, type TermTabPayload, type TurnDiffTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from './client/panel';
 import { isRightPanelAction, panelLauncherItems } from './lib/panelLauncher';
 import { useIsMobile } from './client/composables';
@@ -1204,7 +1205,7 @@ const previewProjectFile = useProjectFilePreview({
   openFile: (request) => panel.openFilePreview(request),
   openMedia: onOpenMedia,
   notifyError: (error) => pushWarning({ severity: 'warning', title: t('filePreview.openFailed'), message: error instanceof Error ? error.message : undefined }),
-  notifyMissing: () => pushWarning({ severity: 'warning', title: t('filePreview.openFailed'), message: t('filePreview.notFound') }),
+  notifyMissing: () => pushWarning({ severity: 'warning', title: t('filePreview.openFailed'), message: t('filePreview.errors.notFound') }),
 });
 const projectPanel = computed(() => activeProjectId.value === undefined ? undefined : {
   projectId: activeProjectId.value,
@@ -1213,6 +1214,10 @@ const projectPanel = computed(() => activeProjectId.value === undefined ? undefi
   openBrowserTab: openBrowserPage,
   requestRolePrompt: projectShell.requestRolePrompt,
   openSettings: (section?: string) => projectShell.openSettings(activeProjectId.value!, section as ProjectSettingsTab | undefined),
+  quoteToThread: (threadId: string, payload: SelectionActionPayload, source: string) => {
+    if (activeSessionId.value) queueThreadQuote(activeSessionId.value, threadId, { quote: payload.quote, ...(payload.action === 'comment' ? { comment: payload.comment } : {}), source });
+    projectShell.openThread(threadId, undefined, true);
+  },
 });
 
 function openBrowserPage(browserId: string): void {
@@ -1368,7 +1373,7 @@ provide(panelApiKey, {
   isCompactionOpen: (turnId) => panel.isCompactionPanelOpen(turnId),
   openDiff: (options) => {
     closeDockWorkPanel();
-    panel.openDiffDetail(useWorkspaceViews().activePanelRoots.value.root, options);
+    panel.openDiffDetail(options?.agentId === undefined ? useWorkspaceViews().activePanelRoots.value.root : options.root, options);
   },
   openBtw: () => {
     closeDockWorkPanel();

@@ -1,14 +1,18 @@
 import type { IDisposable } from '@moonshot-ai/agent-core-v2';
-import type { IHostBrowser } from '../../engine/browser/browser-host-contract';
+import type { HostBrowserRunResult, IHostBrowser } from '../../engine/browser/browser-host-contract';
 import { DESKTOP_BROWSER_MESSAGES, DESKTOP_BROWSER_TOOL } from '../../engine/browser/browser-tool-definition';
 import { Emitter } from '@moonshot-ai/agent-core-v2/_base/event';
 import type { BrowserSubagentRun } from '../../shared/browser-run';
 import {
+  holdAfterBrowserTool,
+  holdBeforeBrowserTool,
   refuseDesktopBrowserToolAfterTakeover,
   runDesktopBrowserTool,
   runHeldBrowserTool,
   type DesktopBrowserAccess,
   type DesktopBrowserAgentControl,
+  type DesktopBrowserToolResult,
+  type HeldBrowserToolRequest,
 } from './browser-tool';
 import { BrowserSubagentRunRegistry, type DesktopBrowserSubagentRun } from './browser-subagent-control';
 import { finishBrowserAgentTurn, observeBrowserMainTurn, restoreBrowserSubagentRuns, revokeBrowserSubagentRun } from './browser-control';
@@ -28,6 +32,8 @@ export interface DesktopBrowserHost extends IHostBrowser, DesktopBrowserAccess, 
   readonly kept: Set<string>;
   readonly runs: BrowserSubagentRunRegistry;
   resolveRun(sessionId: string, run: BrowserSubagentRun): DesktopBrowserSubagentRun | null;
+  holdBeforeRun(request: HeldBrowserToolRequest): Promise<DesktopBrowserToolResult | undefined>;
+  holdAfterRun(request: HeldBrowserToolRequest, result: HostBrowserRunResult): Promise<HostBrowserRunResult>;
 }
 
 export function createDesktopBrowserHost(
@@ -74,6 +80,8 @@ export function createDesktopBrowserHost(
     observeMainTurn: observeBrowserMainTurn,
     finishAgentTurn: finishBrowserAgentTurn,
     runHeld: runHeldBrowserTool,
+    holdBeforeRun: holdBeforeBrowserTool,
+    holdAfterRun: holdAfterBrowserTool,
     resolveRun: (sessionId, run) => runs.resolve(sessionId, run),
     run: (request) => runDesktopBrowserTool(host, request),
     refuseBeforeApproval: (request) => refuseDesktopBrowserToolAfterTakeover(host, request),
