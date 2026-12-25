@@ -412,6 +412,22 @@ export interface ProjectUsage {
   }[];
 }
 
+/** Tokens used on one local day. */
+export interface ProjectDailyUsage {
+  /** YYYY-MM-DD in `timeZone` of the report. */
+  readonly date: string;
+  readonly input: number;
+  readonly output: number;
+  readonly cacheCreation: number;
+  readonly cacheRead: number;
+}
+
+export interface ProjectDailyUsageReport {
+  readonly timeZone: string;
+  /** Days with use, oldest first; together they make the total of `ProjectUsage`. */
+  readonly days: readonly ProjectDailyUsage[];
+}
+
 export type TurnProgressStatus = 'pending' | 'in_progress' | 'completed';
 
 export interface TurnProgressItem {

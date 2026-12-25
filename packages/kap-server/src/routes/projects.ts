@@ -94,6 +94,8 @@ import {
   projectSummarySchema,
   projectThreadSchema,
   projectUsageSchema,
+  projectDailyUsageQuerySchema,
+  projectDailyUsageSchema,
   putProjectMemoryRequestSchema,
   putProjectRoleRequestSchema,
   putProjectRoleResponseSchema,
@@ -138,6 +140,7 @@ import {
   toWireProjectSummary,
   toWireProjectThread,
   toWireProjectUsage,
+  toWireProjectDailyUsage,
   toWireRoleFieldChange,
   type ProjectSummaryFacts,
 } from '../services/projects/projectWire';
@@ -432,6 +435,26 @@ function registerProjectRoutes(app: ProjectsRouteHost, core: Scope): void {
       }),
   );
   app.get(usageRoute.path, usageRoute.options, usageRoute.handler as Parameters<GetRouteHost['get']>[2]);
+
+  const dailyUsageRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/projects/{project_id}/usage/daily',
+      params: projectIdParamSchema,
+      querystring: projectDailyUsageQuerySchema,
+      success: { data: projectDailyUsageSchema },
+      errors: projectErrors,
+      description:
+        'Token usage of a Project by local day, worked out from the logs of its sessions; the days add up to the total of the usage',
+      tags: ['projects'],
+    },
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
+        return toWireProjectDailyUsage(await store().dailyUsage(project.id, req.query.time_zone));
+      }),
+  );
+  app.get(dailyUsageRoute.path, dailyUsageRoute.options, dailyUsageRoute.handler as Parameters<GetRouteHost['get']>[2]);
 
   const retryRoute = defineRoute(
     {

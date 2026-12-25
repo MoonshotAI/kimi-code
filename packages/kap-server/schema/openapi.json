@@ -22685,6 +22685,131 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/usage/daily": {
+      "get": {
+        "description": "Token usage of a Project by local day, worked out from the logs of its sessions; the days add up to the total of the usage",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "time_zone",
+            "required": false,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "days": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "cache_creation": {
+                                    "minimum": 0,
+                                    "type": "number"
+                                  },
+                                  "cache_read": {
+                                    "minimum": 0,
+                                    "type": "number"
+                                  },
+                                  "date": {
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                                    "type": "string"
+                                  },
+                                  "input": {
+                                    "minimum": 0,
+                                    "type": "number"
+                                  },
+                                  "output": {
+                                    "minimum": 0,
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "date",
+                                  "input",
+                                  "output",
+                                  "cache_read",
+                                  "cache_creation"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "time_zone": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "time_zone",
+                            "days"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/worktrees": {
       "get": {
         "description": "List the worktrees of a Project's threads with the state of its repository, its worktree settings and free disk space. capabilities names the optional parts this server supports",

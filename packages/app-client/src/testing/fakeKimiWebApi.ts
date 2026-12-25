@@ -288,6 +288,7 @@ function emptyDaemon(): KimiWebApi {
       threads: [],
       roles: [],
     }),
+    getProjectDailyUsage: async () => ({ timeZone: 'UTC', days: [] }),
     continueSessionThreads: async () => [],
     sendQueuedPromptNow: async () => {},
     sendPendingProjectMessageNow: async () => {},

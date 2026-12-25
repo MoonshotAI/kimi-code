@@ -2351,6 +2351,7 @@ export interface KimiWebApi {
   searchProjectFiles(projectId: string, q: string, options?: ReadRequestOptions & { limit?: number }): Promise<AppProjectFileSearchHit[]>;
   revokeProjectFileAccess(projectId: string, path: string): Promise<AppProjectSummary>;
   getProjectUsage(projectId: string, options?: ReadRequestOptions): Promise<AppProjectUsage>;
+  getProjectDailyUsage(projectId: string, timeZone: string | undefined, options?: ReadRequestOptions): Promise<AppProjectDailyUsage>;
   retryCoordinator(projectId: string): Promise<void>;
   continueSessionThreads(sessionId: string, threadIds?: string[]): Promise<AppProjectThread[]>;
   sendQueuedPromptNow(sessionId: string, agentId: string, promptId: string): Promise<void>;
@@ -3080,6 +3081,11 @@ export interface AppProjectUsage {
     usage: AppThreadUsage;
   }[];
   roles: { role: string | null; roleName?: string; threads: number; usage: AppThreadUsage }[];
+}
+
+export interface AppProjectDailyUsage {
+  timeZone: string;
+  days: { date: string; input: number; output: number; cacheRead: number; cacheCreation: number }[];
 }
 
 export interface AppTurnProgressItem {

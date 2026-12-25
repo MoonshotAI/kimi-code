@@ -22,6 +22,7 @@ import {
   type AppProjectSummary,
   type AppProjectThread,
   type AppProjectUsage,
+  type AppProjectDailyUsage,
   type AppQueuedInput,
   type AppSession,
   type AppThreadBrowserState,
@@ -102,6 +103,7 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
   const optimisticThreadPromptsByKey = ref<Record<string, AppMessage[]>>({});
 
   const usageById = ref<Record<string, AppProjectUsage>>({});
+  const dailyUsageById = ref<Record<string, AppProjectDailyUsage>>({});
   const mainFolderUsersBySession = ref<Record<string, AppMainFolderUser[]>>({});
   const loadErrorById = ref<Record<string, string>>({});
 
@@ -137,6 +139,15 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
       getClientApi().getProjectUsage(projectId, { background: options?.background }),
     (projectId, usage) => {
       usageById.value = { ...usageById.value, [projectId]: usage };
+    },
+  );
+  const dailyUsageRefetch = createKeyedRefetch<AppProjectDailyUsage, LoadOptions>(
+    (projectId, options) =>
+      getClientApi().getProjectDailyUsage(projectId, Intl.DateTimeFormat().resolvedOptions().timeZone, {
+        background: options?.background,
+      }),
+    (projectId, daily) => {
+      dailyUsageById.value = { ...dailyUsageById.value, [projectId]: daily };
     },
   );
 
@@ -255,9 +266,11 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     listRefetch.outdate(LIST);
     detailRefetch.forget(projectId);
     usageRefetch.forget(projectId);
+    dailyUsageRefetch.forget(projectId);
     projects.value = projects.value.filter((item) => item.id !== projectId);
     detailById.value = without(detailById.value, projectId);
     usageById.value = without(usageById.value, projectId);
+    dailyUsageById.value = without(dailyUsageById.value, projectId);
     loadErrorById.value = without(loadErrorById.value, projectId);
   }
 
@@ -373,6 +386,10 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
 
   function loadUsage(projectId: string, options?: LoadOptions): Promise<AppProjectUsage> {
     return usageRefetch.run(projectId, options);
+  }
+
+  function loadDailyUsage(projectId: string, options?: LoadOptions): Promise<AppProjectDailyUsage> {
+    return dailyUsageRefetch.run(projectId, options);
   }
 
   async function uploadFile(
@@ -921,6 +938,9 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     if (usageById.value[projectId] !== undefined && areas.includes('usage')) {
       void loadUsage(projectId, { background: true }).catch(() => {});
     }
+    if (dailyUsageById.value[projectId] !== undefined && areas.includes('usage')) {
+      void loadDailyUsage(projectId, { background: true }).catch(() => {});
+    }
   }
 
   function refreshLoaded(): void {
@@ -933,6 +953,9 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     }
     for (const projectId of Object.keys(usageById.value)) {
       void loadUsage(projectId, { background: true }).catch(() => {});
+    }
+    for (const projectId of Object.keys(dailyUsageById.value)) {
+      void loadDailyUsage(projectId, { background: true }).catch(() => {});
     }
   }
 
@@ -969,12 +992,14 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     threadQueueByKey.value = {};
     optimisticThreadPromptsByKey.value = {};
     usageById.value = {};
+    dailyUsageById.value = {};
     mainFolderUsersBySession.value = {};
     loadErrorById.value = {};
     listRefetch.forget();
     detailRefetch.forget();
     threadsRefetch.forget();
     usageRefetch.forget();
+    dailyUsageRefetch.forget();
   }
 
   return {
@@ -989,6 +1014,7 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     threadQueueByKey,
     optimisticThreadPromptsByKey,
     usageById,
+    dailyUsageById,
     mainFolderUsersBySession,
     loadErrorById,
     sidebarProjects,
@@ -1015,6 +1041,7 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     loadFolder,
     searchFiles,
     loadUsage,
+    loadDailyUsage,
     uploadFile,
     deleteFile,
     unpinFile,

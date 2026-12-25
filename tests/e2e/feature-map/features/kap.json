@@ -203,6 +203,7 @@
     {"id": "K203", "feature": "读写 Project 的准备和清理脚本，用户批准后才执行新版本", "surfaces": ["kap"], "risk": "P0", "sources": ["kap:GET /api/v1/projects/{project_id}/scripts", "kap:PUT /api/v1/projects/{project_id}/scripts/{kind}", "kap:POST /api/v1/projects/{project_id}/scripts/setup:approve", "kap:POST /api/v1/projects/{project_id}/scripts/cleanup:approve"], "tests": ["packages/kap-server/test/projectWorktrees.test.ts", "tests/scenarios/projects-worktrees.test.ts"]},
     {"id": "K204", "feature": "列出 Project 角色可以选择的 MCP 服务器和工具", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/projects/{project_id}/tools"], "tests": ["packages/kap-server/test/projectRoutes.test.ts"]},
     {"id": "K205", "feature": "网络恢复后立即让等待中的 Project 协调者重试", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/projects/{project_id}/retry"], "tests": ["packages/kap-server/test/projectRoutes.test.ts"]},
-    {"id": "K206", "feature": "取消线程固定为成果的 Project 文件，文件保留且线程不再自行固定", "surfaces": ["kap"], "risk": "P2", "sources": ["kap:DELETE /api/v1/projects/{project_id}/pins/{pin_id}"], "tests": []}
+    {"id": "K206", "feature": "取消线程固定为成果的 Project 文件，文件保留且线程不再自行固定", "surfaces": ["kap"], "risk": "P2", "sources": ["kap:DELETE /api/v1/projects/{project_id}/pins/{pin_id}"], "tests": []},
+    {"id": "K207", "feature": "按本地日期查看 Project 每天的用量", "surfaces": ["kap"], "risk": "P2", "sources": ["kap:GET /api/v1/projects/{project_id}/usage/daily"], "tests": []}
   ]
 }

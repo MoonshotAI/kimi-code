@@ -1271,6 +1271,27 @@ GET /api/v1/projects/{project_id}/usage response 200<code=0>: object closed
 GET /api/v1/projects/{project_id}/usage response 200<code=40001>: shape a642160a
 GET /api/v1/projects/{project_id}/usage response 200<code=40424>: shape e27efb54
 GET /api/v1/projects/{project_id}/usage response 200<code=40948>: shape 58732f86
+GET /api/v1/projects/{project_id}/usage/daily param path:project_id: string minLength=1
+GET /api/v1/projects/{project_id}/usage/daily param query:time_zone: string minLength=1 maxLength=100 optional
+GET /api/v1/projects/{project_id}/usage/daily response 200: oneOf
+GET /api/v1/projects/{project_id}/usage/daily response 200<code=0>.code: enum 0
+GET /api/v1/projects/{project_id}/usage/daily response 200<code=0>.data.days: array
+GET /api/v1/projects/{project_id}/usage/daily response 200<code=0>.data.days[].cache_creation: number minimum=0
+GET /api/v1/projects/{project_id}/usage/daily response 200<code=0>.data.days[].cache_read: number minimum=0
+GET /api/v1/projects/{project_id}/usage/daily response 200<code=0>.data.days[].date: string pattern="^\\d{4}-\\d{2}-\\d{2}$"
+GET /api/v1/projects/{project_id}/usage/daily response 200<code=0>.data.days[].input: number minimum=0
+GET /api/v1/projects/{project_id}/usage/daily response 200<code=0>.data.days[].output: number minimum=0
+GET /api/v1/projects/{project_id}/usage/daily response 200<code=0>.data.days[]: object closed
+GET /api/v1/projects/{project_id}/usage/daily response 200<code=0>.data.time_zone: string
+GET /api/v1/projects/{project_id}/usage/daily response 200<code=0>.data: object closed
+GET /api/v1/projects/{project_id}/usage/daily response 200<code=0>.details: any optional
+GET /api/v1/projects/{project_id}/usage/daily response 200<code=0>.msg: string
+GET /api/v1/projects/{project_id}/usage/daily response 200<code=0>.request_id: string
+GET /api/v1/projects/{project_id}/usage/daily response 200<code=0>: object closed
+GET /api/v1/projects/{project_id}/usage/daily response 200<code=40001>: shape a642160a
+GET /api/v1/projects/{project_id}/usage/daily response 200<code=40424>: shape e27efb54
+GET /api/v1/projects/{project_id}/usage/daily response 200<code=40948>: shape 58732f86
+GET /api/v1/projects/{project_id}/usage/daily: operation
 GET /api/v1/projects/{project_id}/usage: operation
 GET /api/v1/projects/{project_id}/worktrees param path:project_id: string minLength=1
 GET /api/v1/projects/{project_id}/worktrees response 200: oneOf

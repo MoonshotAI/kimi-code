@@ -15,6 +15,7 @@ import type {
   ProjectThreadCounts as CoreProjectThreadCounts,
   ProjectThreadRecord,
   ProjectUsage as CoreProjectUsage,
+  ProjectDailyUsageReport as CoreProjectDailyUsageReport,
   RoleFieldChange as CoreRoleFieldChange,
   ThreadModelSwitch as CoreThreadModelSwitch,
   ThreadTurnEnd as CoreThreadTurnEnd,
@@ -39,6 +40,7 @@ import type {
   ProjectThread,
   ProjectThreadCounts,
   ProjectUsage,
+  ProjectDailyUsage,
   RoleFieldChange,
   ThreadBrowserState,
   ThreadModelSwitch,
@@ -288,6 +290,19 @@ export function toWireProjectUsage(usage: CoreProjectUsage): ProjectUsage {
       role_name: role.roleName,
       threads: role.threads,
       usage: toWireThreadUsage(role.usage),
+    })),
+  };
+}
+
+export function toWireProjectDailyUsage(report: CoreProjectDailyUsageReport): ProjectDailyUsage {
+  return {
+    time_zone: report.timeZone,
+    days: report.days.map((day) => ({
+      date: day.date,
+      input: day.input,
+      output: day.output,
+      cache_read: day.cacheRead,
+      cache_creation: day.cacheCreation,
     })),
   };
 }

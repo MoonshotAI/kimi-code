@@ -658,6 +658,16 @@ export function createFakeProjects(
         ),
       );
     },
+    getProjectDailyUsage: async (projectId, timeZone) => {
+      const fixture = find(projectId);
+      const { total } = projectUsageOf(fixture.sessionId, fixture.threads, fixture.usage.coordinator, 0);
+      const { input, output, cacheRead, cacheCreation } = total;
+      const date = new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date());
+      return {
+        timeZone: timeZone ?? 'UTC',
+        days: input + output + cacheRead + cacheCreation === 0 ? [] : [{ date, input, output, cacheRead, cacheCreation }],
+      };
+    },
     getProjectWorktrees: async (projectId) => clone(find(projectId).worktrees),
     inspectProjectWorktrees: async (projectId, worktreeIds) =>
       clone(
