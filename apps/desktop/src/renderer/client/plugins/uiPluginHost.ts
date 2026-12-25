@@ -51,6 +51,7 @@ import {
   normalizePluginOriginPattern,
   parsePluginDeepLink,
   parseWebPluginCallbackLocation,
+  resolveWebPluginCallbackReplaceUrl,
   safeGetString,
   safeSetJson,
   STORAGE_KEYS,
@@ -5642,8 +5643,9 @@ export function consumeWebPluginCallbackLocation(): ParsedPluginDeepLink | null 
   if (typeof window === 'undefined') return null;
   const parsed = parseWebPluginCallbackLocation(window.location);
   if (!parsed) return null;
+  const replaceUrl = resolveWebPluginCallbackReplaceUrl(window.location);
   try {
-    window.history.replaceState(window.history.state, '', '/');
+    window.history.replaceState(window.history.state, '', replaceUrl);
   } catch {}
   dispatchPluginDeepLink(parsed);
   return parsed;

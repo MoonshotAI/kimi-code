@@ -5,6 +5,7 @@ import type { AppPluginUiPermissions, KimiWebApi } from '../../../src/renderer/c
 import { usePlugins } from '../../../src/renderer/client/composables/plugins/usePlugins';
 import {
   configureUiPluginHostDelegates,
+  consumeWebPluginCallbackLocation,
   dispatchPluginDeepLink,
   ensurePluginSandboxBooted,
   ensurePluginSessionCardFrame,
@@ -692,6 +693,29 @@ describe('a plugin that is still starting', () => {
     ctx.onDeepLink((link: { path: string }) => links.push(link.path));
     post({ type: 'kimi.plugin.activated', pluginId: 'board' });
     await eventually(() => expect(links).toEqual(['/oauth']));
+  });
+
+  it('consumes RC /devices/<deviceId>/plugin-callback/<pluginId> URLs and preserves the RC prefix on replaceState', async () => {
+    const { ctx } = await connectPlugin({ id: 'team.sample' });
+    const links: unknown[] = [];
+    ctx.onDeepLink((link: unknown) => links.push(link));
+    await ctx.permissions.contains({});
+    window.history.replaceState(null, '', '/devices/dev_abc/plugin-callback/team.sample/oauth?rc=1&code=1&state=s');
+    try {
+      expect(consumeWebPluginCallbackLocation()?.pluginId).toBe('team.sample');
+      expect(`${window.location.pathname}${window.location.search}`).toBe('/devices/dev_abc/?rc=1');
+      await eventually(() =>
+        expect(links).toEqual([
+          {
+            path: '/oauth',
+            query: { rc: '1', code: '1', state: 's' },
+            rawUrl: 'kimi-code://plugins/team.sample/oauth?rc=1&code=1&state=s',
+          },
+        ]),
+      );
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
   });
 
   it('shows why it failed to start, and the notice goes away when it recovers', async () => {
