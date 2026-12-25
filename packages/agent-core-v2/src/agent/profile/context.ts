@@ -69,8 +69,9 @@ export async function loadAgentsMdDetailed(
   deps: ProfileContextDeps,
   workDir: string,
   brandHome?: string,
+  personalFs?: IHostFileSystem,
 ): Promise<LoadedAgentsMd> {
-  return loadAgentsMdForRoots(deps, brandHome, [workDir]);
+  return loadAgentsMdForRoots(deps, brandHome, [workDir], personalFs);
 }
 
 export interface LoadedAgentsMd {
@@ -259,7 +260,7 @@ export async function agentsMdWatchRoots(
   return plan;
 }
 
-async function loadAdditionalDirsInfo(
+export async function loadAdditionalDirsInfo(
   deps: ProfileContextDeps,
   additionalDirs: readonly string[],
 ): Promise<string> {
@@ -412,7 +413,7 @@ function shouldCollapseDirectory(entry: Entry, options: ListDirectoryOptions): b
   return options.collapseHiddenDirs === true && entry.name.startsWith('.');
 }
 
-async function listDirectory(
+export async function listDirectory(
   deps: ProfileContextDeps,
   workDir: string,
   options: ListDirectoryOptions = {},

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ComposerDocumentSnapshot } from '../../editor/model';
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ApprovalBlock, TaskItem, TodoView, TurnAttachment, UIQuestion } from '../../types';
@@ -24,6 +24,7 @@ import { Icon, IconButton, isImeKeyEvent, StatusDot } from '../../ui';
 import { useApprovalActions, useConfirmDialog, useTaskActions, useGoalActions, useConversationViews, useActiveSession, useMainComposerEvents, useSessionModes } from '../../client/composables';
 import { sessionAccessStore, tasksStore, warningsStore } from '../../client/stores';
 import { panelApiKey } from '../../client/panel';
+import { MobilePredictionHostKey } from '../../client/contracts';
 import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '../../client/lib';
 import type { DockPillKey } from '../../client/lib';
 import type { SlashCommand } from '../../core/lib';
@@ -87,6 +88,8 @@ watch(() => props.dockPanel, (panel) => {
 });
 
 const panelApi = inject(panelApiKey, undefined);
+const mobilePredictionHost = ref<HTMLElement | null>(null);
+provide(MobilePredictionHostKey, mobilePredictionHost);
 const focusComposer = computed(
   () =>
     !props.mobile &&
@@ -643,6 +646,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
       </div>
     </Transition>
 
+    <div ref="mobilePredictionHost" class="dock-pred-host"></div>
     <div v-if="hasDockWork || planMode || latestPlan" ref="workbarRef" class="dock-workbar">
       <WorkPill
         v-if="goal"
@@ -927,6 +931,14 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
   padding: 0;
 }
 .dock-work-body :deep(.taskspane .tp-head) {
+  display: none;
+}
+
+.dock-pred-host {
+  flex: none;
+  padding: 0 var(--dock-inline-right);
+}
+.dock-pred-host:empty {
   display: none;
 }
 

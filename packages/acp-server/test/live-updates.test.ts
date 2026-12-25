@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { getLiveSessionById, ISessionSkillCatalog } from '@moonshot-ai/agent-core-v2';
 import { bash, batch, disconnect, held, httpError, paced, say, think, todoList } from '@moonshot-ai/testkit/model';
 import {
@@ -13,6 +14,8 @@ import {
 import { expect, test as base, vi } from 'vitest';
 
 import { editorFixtures, type Editor, type EditorFixtures, type EditorSession } from './_helpers/editor';
+
+useFileWatching();
 
 useNetworkGuard();
 

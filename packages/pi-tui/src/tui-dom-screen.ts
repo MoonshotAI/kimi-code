@@ -1,7 +1,7 @@
 import type { AltScreenSearchComponent } from "./alt-screen-search.ts";
 import type { TerminalColorMode } from "./colors.ts";
 import type { ScrollView } from "./components/scroll-view.ts";
-import { isDomComponent } from "./dom/ansi-component-element.ts";
+import { type AnsiComponentElement, isDomComponent, renderedSymbol } from "./dom/ansi-component-element.ts";
 import { applyEscapeCodes, type ParsedLine, type Pen, parseAnsiLine } from "./dom/ansi-line.ts";
 import { CellBuffer, CONTINUATION, SPACE } from "./dom/cell-buffer.ts";
 import { Dialog } from "./dom/dialog.ts";
@@ -17,12 +17,14 @@ import {
 	canFocusElement,
 	clearActiveElement,
 	collapseSelectionSymbol,
+	type ConcreteCursor,
 	dispatchEvent,
 	type Element,
 	findInitialFocus,
 	layoutSymbol,
 	nearestTopLayerOf,
 	type Rect,
+	selectableWithin,
 	topLayerHooksOf,
 	topLayerOf,
 	topModalOf,
@@ -74,7 +76,7 @@ import {
 	type TuiAltScreenOptions,
 } from "./tui-alt-screen.ts";
 import { ElementSearchIndex, SearchBoxElement, type SearchBoxPart } from "./tui-dom-search.ts";
-import { ansiCodeLength } from "./utils.ts";
+import { ansiCodeLength, getOsc8LinkAtColumn, stripTerminalSequences, visibleWidth } from "./utils.ts";
 
 export interface TuiDomScreenOptions
 	extends Pick<
@@ -100,6 +102,8 @@ export interface TuiDomScreenOptions
 const TERMINAL_COLORS_TIMEOUT_MS = 1000;
 const BRACKETED_PASTE_START = "\x1b[200~";
 const BRACKETED_PASTE_END = "\x1b[201~";
+const RESET_POINTER_CURSOR = "\x1b]22;\x1b\\";
+const EXIT_RESET_POINTER_CURSOR = "\x1b]22;text\x1b\\\x1b]22;\x1b\\";
 const TMUX_PASTED_NEWLINE_RE = /\x1b\[(?:13(?:;1)?(?::1)?u|27;1;13~)/g;
 
 class StyleCodes {
@@ -223,6 +227,8 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	private domPasteBuffer = "";
 	private readonly selectionModel: ElementSelectionModel;
 	private readonly pointer: DocumentPointer;
+	private emittedCursor: ConcreteCursor | undefined = undefined;
+	private cursorTouched = false;
 	protected override readonly textSelection: PageSelection;
 
 	constructor(terminal: Terminal, options: TuiDomScreenOptions = {}) {
@@ -580,8 +586,16 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		return this.pointer.handle({ type: "wheel", x, y, button, shift, alt, ctrl, wheelDeltaX: deltaX }, hostBusy);
 	}
 
+	protected override afterPointerEvent(): void {
+		this.syncPointerCursor();
+	}
+
 	protected override pointerLeftTerminal(): void {
 		this.pointer.leave();
+		if (this.emittedCursor !== undefined) {
+			this.terminal.write(RESET_POINTER_CURSOR);
+			this.emittedCursor = undefined;
+		}
 	}
 
 	/** @internal Whether a listener cancelled the click the document sent for the release being handled. */
@@ -596,6 +610,45 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		if (this.hasOverlay()) return undefined;
 		const bar = scrollbarAt(scrollbars, y, x);
 		return bar && (this.bridge.elementOf(bar.view) ?? root);
+	}
+
+	private syncPointerCursor(): void {
+		if (this.stopped || this.insideMultiplexer) return;
+		const next = this.pointer.cursor({
+			draggingSelection: this.textSelection.dragging,
+			draggingScrollbar: this.draggingScrollbar,
+			onLegacyIndicator: (x, y) =>
+				this.covers.indicator !== undefined && patchCovers(this.covers.indicator, x, y),
+			onLegacyScrollbar: (x, y) => scrollbarAt(this.covers.scrollbars, y, x) !== undefined,
+			legacyLinkAt: (element, x, y) => {
+				const buffer = this.buffer;
+				const screenY = y - this.contentOffset;
+				if (buffer && screenY >= 0 && screenY < buffer.height && x >= 0 && x < buffer.width) {
+					if ((buffer.hrefs[screenY * buffer.width + x] ?? "") !== "") return true;
+				}
+				const { lines, lineOffset } = (element as AnsiComponentElement)[renderedSymbol];
+				const rect = element.getBoundingClientRect();
+				const line = lines[lineOffset + (y - rect.y)];
+				return line !== undefined && x >= rect.x && x < rect.x + rect.width && getOsc8LinkAtColumn(line, x - rect.x) !== undefined;
+			},
+			legacyTextAt: (element, x, y) => {
+				if (!selectableWithin(element)) return false;
+				const { lines, lineOffset } = (element as AnsiComponentElement)[renderedSymbol];
+				const rect = element.getBoundingClientRect();
+				const line = lines[lineOffset + (y - rect.y)];
+				if (!line) return false;
+				const lineWidth = visibleWidth(stripTerminalSequences(line).trimEnd());
+				return x >= rect.x && x < rect.x + Math.min(rect.width, lineWidth);
+			},
+		});
+		if (next === this.emittedCursor) return;
+		if (next === undefined) {
+			if (this.emittedCursor !== undefined) this.terminal.write(RESET_POINTER_CURSOR);
+		} else {
+			this.terminal.write(`\x1b]22;${next}\x1b\\`);
+			this.cursorTouched = true;
+		}
+		this.emittedCursor = next;
 	}
 
 	protected override afterTerminalStart(): void {
@@ -619,8 +672,22 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.focusedBox = undefined;
 		this.inDomPaste = false;
 		this.domPasteBuffer = "";
+		if (this.cursorTouched) {
+			this.terminal.write(EXIT_RESET_POINTER_CURSOR);
+			this.emittedCursor = undefined;
+			this.cursorTouched = false;
+		}
 		super.beforeTerminalStop(options);
+		this.pointer.leave();
 		this.bridge.detach(this.document);
+	}
+
+	protected override getExitRestorePrefix(): string {
+		const base = super.getExitRestorePrefix();
+		if (!this.cursorTouched) return base;
+		this.emittedCursor = undefined;
+		this.cursorTouched = false;
+		return `${EXIT_RESET_POINTER_CURSOR}${base}`;
 	}
 
 	protected override resetRenderState(): void {
@@ -821,6 +888,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.scrollbarGlyphs.endFrame();
 		endDocumentFrame(this.document);
 		this.pointer.afterFrame();
+		this.syncPointerCursor();
 	}
 
 	private imagesNeedRedraw(images: readonly ImagePlacement[], buffer: CellBuffer): boolean {
