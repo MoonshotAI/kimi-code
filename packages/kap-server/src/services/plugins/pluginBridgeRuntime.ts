@@ -1848,6 +1848,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         void rpc('tools.register', {
           name: def.name,
           overwrite: def.overwrite === true,
+          ...(def.disclosure !== undefined ? { disclosure: def.disclosure } : {}),
           description: def.description,
           parameters: def.parameters ?? { type: 'object', properties: {} },
           hasPresent: typeof def.present === 'function',

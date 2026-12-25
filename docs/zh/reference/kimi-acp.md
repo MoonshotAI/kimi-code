@@ -67,10 +67,10 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | 方法 | 状态 | 说明 |
 | --- | --- | --- |
 | `session/new` | 是 | 接受 `cwd` / `mcpServers` / `additionalDirectories`，返回 `sessionId` + `configOptions[]` + `modes`。`cwd` 不是绝对路径或目录不存在时，返回 `invalidParams (-32602)` |
-| `session/load` | 是 | 恢复磁盘会话，使用请求中的 `additionalDirectories`，在响应返回前把整段对话以 `session/update` 同步回放，包括压缩之前的消息、用户消息里的图片、编辑的 diff，以及以 `plan` 发送的当前待办清单。`cwd` 必须是该会话的目录，与 `session/list` 返回的一致；传入其他目录会返回 `invalidParams (-32602)` |
+| `session/load` | 是 | 恢复磁盘会话，使用请求中的 `additionalDirectories`，在响应返回前把整段对话以 `session/update` 同步回放，包括压缩之前的消息、用户消息里的图片、编辑的 diff，以及以 `plan` 发送的当前待办清单。`cwd` 必须是该会话的目录，与 `session/list` 返回的一致；传入其他目录会返回 `invalidParams (-32602)`。会话正在回答时，先停止该回合再打开 |
 | `session/resume` | 是 | `session/load` 的轻量兄弟方法，以同样方式使用 `additionalDirectories`，跳过历史回放。`cwd` 的检查方式相同 |
 | `session/list` | 是 | 枚举磁盘会话，可按 `cwd` 过滤，路径和指向它的符号链接视为同一个目录；保存过额外目录的会话会在 `additionalDirectories` 中返回这些目录 |
-| `session/fork` | 是 | 从源会话分叉；打开请求中的 `additionalDirectories`，不继承源会话的额外目录。请求上的 `cwd` / `mcpServers` 会被忽略 |
+| `session/fork` | 是 | 从源会话分叉；打开请求中的 `additionalDirectories`，不继承源会话的额外目录。请求上的 `cwd` / `mcpServers` 会被忽略。会话正在压缩时不能分叉，返回 `-32600`，错误信息写明原因 |
 | `session/close` | 是 | 尽力拆除：中断进行中的 turn（未完成的工具卡片以 `failed` 收尾，打开的提问被撤回）、释放会话级资源并关闭存活会话；会话仍在加载时，等加载结束再关闭；未知 id 不算错误 |
 | `session/delete` | 是 | 永久删除会话及其持久化数据。后续的 `session/list` 调用会从列表中排除该会话。未知 ID 返回 `invalidParams (-32602)`。 |
 | `session/prompt` | 是 | 接受 `text` / `image` / `resource` / `resource_link` 内容块，流式输出 `agent_message_chunk`。回合开始之后失败时返回 JSON-RPC 错误：认证失败返回 `authRequired (-32000)`，其他失败返回 `-32603`，`message` 是错误信息，错误码放在 `data.code`。回复被供应商的内容过滤拦下时，以停止原因 `refusal` 结束；回复因模型的输出上限被截断时，以 `max_tokens` 结束；发出 `session/cancel` 之后失败的回合，仍以 `cancelled` 结束。`/compact` 在压缩完成、失败或被取消后才返回；压缩期间发送 `session/cancel` 会停止压缩 |

@@ -22,14 +22,10 @@
     "apps/desktop/src/renderer/client/stores/worktrees.ts": 3
   },
   "view-direct-api": {
-    "apps/desktop/src/renderer/App.vue": 3,
-    "apps/desktop/src/renderer/components/ForcedUpgradeDialog.vue": 1,
-    "apps/desktop/src/renderer/features/chat/AuthMedia.vue": 2,
-    "apps/desktop/src/renderer/features/chat/MediaLightbox.vue": 4,
     "apps/desktop/src/renderer/screenshot/ScreenshotOverlay.vue": 1
   },
   "view-direct-ipc": {
-    "apps/desktop/src/renderer/App.vue": 23,
+    "apps/desktop/src/renderer/App.vue": 5,
     "apps/desktop/src/renderer/components/DesktopAppToasts.vue": 1,
     "apps/desktop/src/renderer/components/ServerAuthDialog.vue": 1,
     "apps/desktop/src/renderer/components/chat/ConversationPane.vue": 1,

@@ -3,6 +3,8 @@ import { Readable, Writable } from 'node:stream';
 import { ndJsonStream, type AgentConnection, type Stream } from '@agentclientprotocol/sdk';
 import {
   bootstrap,
+  closeSessionById,
+  ErrorCodes,
   foldWireRecords,
   fromPersistentWireRecord,
   getLiveSessionById,
@@ -14,6 +16,8 @@ import {
   IAgentTodoService,
   IHostFileSystem,
   ISessionManager,
+  ISessionRunGate,
+  isError2,
   IAppendLogStore,
   IConfigService,
   IEventBus,
@@ -48,7 +52,7 @@ import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
 const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
 
-export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolvePolicyWarnings' | 'resolveTodos' | 'resolveMainAgentBus' | 'resolveMediaStore' | 'resolveTranscript'> {
+export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolvePolicyWarnings' | 'resolveTodos' | 'resolveMainAgentBus' | 'resolveMediaStore' | 'resolveTranscript' | 'closeOutdatedSession'> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
@@ -154,6 +158,14 @@ export async function runAcpServerWithStream(
       for await (const record of wire.readJournal()) records.push(record);
       const { replay } = foldWireRecords(records, fromPersistentWireRecord);
       return replay.flatMap((record) => (record.type === 'message' ? [record.message] : []));
+    },
+    closeOutdatedSession: async (sessionId) => {
+      try {
+        getLiveSessionById(core.accessor, sessionId)?.accessor.get(ISessionRunGate).begin();
+      } catch (error) {
+        if (!isError2(error) || error.code !== ErrorCodes.SESSION_STALE) throw error;
+        await closeSessionById(core.accessor, sessionId);
+      }
     },
     resolveMediaStore: (sessionId) =>
       getLiveSessionById(core.accessor, sessionId)?.accessor.get(ISessionMediaStore),

@@ -1,3 +1,6 @@
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
 import type { LoadSessionResponse, SessionNotification } from '@agentclientprotocol/sdk';
 import { agent, askUserQuestion, bash, say, thinkSigned } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, useNetworkGuard, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
@@ -15,6 +18,8 @@ const test = base.extend<HomeFixtures & ModelFixtures & EditorFixtures>({
 });
 
 const T = { timeout: 30_000 };
+
+const YOLO = { config: { defaultPermissionMode: 'yolo' } } as const;
 
 function lastStatuses(updates: readonly SessionUpdate[]): Map<string, string | null | undefined> {
   const statuses = new Map<string, string | null | undefined>();
@@ -93,6 +98,56 @@ test('finishes the card of a sub agent call when the turn is cancelled while it 
   expect(await session.prompt('Delegate.')).toEqual({ stopReason: 'cancelled' });
 
   await vi.waitFor(() => { expect(lastStatuses(session.updates()).get(cards[0]!)).toBe('failed'); });
+});
+
+test.for(['session/load', 'session/resume'])('stops the running prompt before %s opens the session again', T, async (method, { openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor(YOLO);
+  const session = await openSession();
+  model.script(bash('sleep 20'));
+  const prompt = session.prompt('Wait.');
+  await vi.waitFor(() => { expect([...lastStatuses(session.updates()).values()]).toEqual(['in_progress']); });
+
+  await client.send(method, { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
+
+  expect(new Set(lastStatuses(session.updates()).values())).toEqual(new Set(['failed']));
+  expect(await prompt).toEqual({ stopReason: 'cancelled' });
+});
+
+test('finishes the card of a call that a turn of the agent still runs when the session is loaded again', T, async ({ openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor(YOLO);
+  const session = await openSession();
+  const [prepared, release] = [join(testHome.workspace, 'prepared'), join(testHome.workspace, 'release')];
+  const waitFor = (path: string) => `until [ -e '${path}' ]; do sleep 0.05; done`;
+  model.script(
+    bash({ command: waitFor(prepared), run_in_background: true, description: 'Prepare' }),
+    say('Started.'),
+    bash(waitFor(release)),
+    say('All done.'),
+  );
+  await session.prompt('Prepare.');
+  await writeFile(prepared, '');
+  await vi.waitFor(() => { expect([...lastStatuses(session.updates()).values()]).toEqual(['completed', 'in_progress']); }, T);
+  const before = session.updates().length;
+
+  await client.send('session/load', { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
+  const reloaded = () => [...lastStatuses(session.updates().slice(before)).values()];
+  expect(reloaded()).toEqual(['completed', 'in_progress']);
+  await writeFile(release, '');
+
+  await vi.waitFor(() => { expect(reloaded()).toEqual(['completed', 'completed']); }, T);
+});
+
+test('does not find a session that is being deleted', T, async ({ openEditor, model }) => {
+  const { client, openSession } = await openEditor();
+  const session = await openSession();
+  model.script(say('Hi.'));
+  await session.prompt('Hello.');
+
+  const deleted = client.send('session/delete', { sessionId: session.id });
+
+  await expect(session.prompt('Again.')).rejects.toThrow('Unknown sessionId');
+  await expect(client.send('session/set_mode', { sessionId: session.id, modeId: 'plan' })).rejects.toThrow('Unknown sessionId');
+  await deleted;
 });
 
 test('reports the context usage of a forked session', T, async ({ openEditor, model, testHome }) => {

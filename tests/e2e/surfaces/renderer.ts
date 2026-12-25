@@ -1371,10 +1371,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait('the message input to hold the comment', async () => ((await this.composerText()) !== '' && (await box.count()) === 0 ? true : undefined));
     const before = await this.conversationSize();
     const held = await this.composerText();
-    const input = await this.composer().boundingBox();
-    if (input === null) throw new Error(`${verb} found no message input on the screen.\n${await this.describe()}`);
-    await this.composer().click({ position: { x: input.width - 4, y: input.height - 4 }, timeout: TIMEOUTS.wait });
-    await this.page.keyboard.press('End');
+    await this.wait('the cursor to follow the comment into the message input', async () => ((await this.composer().and(this.page.locator(':focus')).count()) > 0 ? true : undefined));
     await this.page.keyboard.type(message);
     if (!(await this.composerText()).includes(held)) throw new Error(`${verb} typed the message, and the comment left the message input.\n${await this.describe()}`);
     await this.pressSend();
