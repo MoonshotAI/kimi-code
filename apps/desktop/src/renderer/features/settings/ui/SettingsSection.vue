@@ -39,13 +39,13 @@ defineProps<{
 }
 .settings-section__title {
   margin: 0;
-  font-size: var(--text-base);
+  font-size: var(--text-lg);
   font-weight: var(--weight-medium);
-  line-height: 20px;
+  line-height: var(--space-6);
   color: var(--color-text);
 }
 .settings-section__description {
-  margin: 0;
+  margin: 2px 0 0;
   font-size: var(--text-xs);
   line-height: 18px;
   color: var(--color-text-faint);
@@ -57,6 +57,6 @@ defineProps<{
   flex: none;
 }
 .settings-section__list > :deep(* + *) {
-  border-top: var(--p-hairline) solid var(--color-line);
+  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
 }
 </style>

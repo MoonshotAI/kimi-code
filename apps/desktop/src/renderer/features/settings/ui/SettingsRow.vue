@@ -86,7 +86,7 @@ function onKeydown(event: KeyboardEvent): void {
 .settings-row__main {
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: 10px;
   flex: 1;
   min-width: 0;
 }
