@@ -283,5 +283,7 @@ export default {
     skip: 'Skip',
     continue: 'Continue',
     answered: 'Answered',
+    previousThread: 'Previous thread that asks',
+    nextThread: 'Next thread that asks',
   },
 } as const;

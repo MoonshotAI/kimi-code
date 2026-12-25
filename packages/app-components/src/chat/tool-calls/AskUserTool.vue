@@ -16,10 +16,13 @@ import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import OutputPanel from './OutputPanel.vue';
 import AskAnswerReceipt from '../AskAnswerReceipt.vue';
+import ProjectAnswerRecord from '../../projects/ProjectAnswerRecord.vue';
+import { useProjectChatContext } from '../projectChatContext';
 
 const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
 
 const { t, locale } = useI18n();
+const projectScope = useProjectChatContext().scope;
 
 const SUMMARY_MAX = 80;
 
@@ -29,6 +32,7 @@ function clip(s: string, max = SUMMARY_MAX): string {
 }
 
 const questions = computed(() => parseAskInput(props.tool.arg));
+const inProject = computed(() => projectScope.value !== undefined);
 const output = computed(() => parseAskOutput(props.tool.output));
 const recognized = computed(() => output.value.recognized);
 const isDismissed = computed(
@@ -79,6 +83,13 @@ function answerText(qi: number): string {
   return isIndeterminate(qi) ? t('tools.ask.answered') : t('tools.ask.unanswered');
 }
 
+const projectRows = computed(() =>
+  questions.value.map((q, i) => {
+    const raw = answerFor(output.value.answers, q.question, i);
+    return { question: q.question, answer: typeof raw === 'string' ? raw : answerText(i) };
+  }),
+);
+
 const answerRows = computed(() =>
   receiptRows.value.map((row, qi) => ({
     question: row.q.question,
@@ -126,6 +137,8 @@ watch(canExpand, (now, before) => {
 
 <template>
   <span v-if="recognized && status === 'ok' && (isDismissed || answeredCount === 0)" class="ask-receipt rc-flat">{{ flatText }}</span>
+
+  <ProjectAnswerRecord v-else-if="recognized && status === 'ok' && inProject" :rows="projectRows" />
 
   <AskAnswerReceipt
     v-else-if="recognized && status === 'ok'"

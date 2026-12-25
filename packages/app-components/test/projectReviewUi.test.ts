@@ -216,12 +216,12 @@ describe('review: questions of threads above the chat', () => {
     props['onUpdate:index'] = (next: number) => { props['index'] = next; };
     host.querySelector<HTMLElement>('.qs-closed')!.click();
     await settle();
-    button('Next question', host).click();
+    button('Next thread that asks', host).click();
     await settle();
     expect(host.textContent).toContain('Delete the data of b?');
     props['questions'] = [waiting('b'), waiting('c')];
     await settle();
-    host.querySelector<HTMLElement>('.tq-option')!.click();
+    host.querySelector<HTMLElement>('.pq-option')!.click();
     expect(answers).toEqual(['question-b']);
   });
 });

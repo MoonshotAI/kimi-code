@@ -283,5 +283,7 @@ export default {
     skip: '跳过',
     continue: '继续',
     answered: '已回答',
+    previousThread: '上一个提问的线程',
+    nextThread: '下一个提问的线程',
   },
 } as const;
