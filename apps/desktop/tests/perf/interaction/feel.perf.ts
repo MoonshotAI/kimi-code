@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, readlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { scheduler } from 'node:timers/promises';
 import { gzipSync } from 'node:zlib';
@@ -219,10 +219,13 @@ async function visit(session: Session, side: string, entry: string, turns: numbe
   }
 }
 
-async function evidence(root: string) {
-  const files = (await readdir(root, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name));
-  const logs = await Promise.all(files.filter(file => file.endsWith('.log')).map(file => readFile(file, 'utf8')));
-  return { refreshTimers: logs.join('\n').split('provider-model catalog auto-refresh enabled').length - 1, stores: files.filter(file => /minidb|read-?model/i.test(file)).length };
+async function evidence({ home, server }: Session) {
+  const proc = `/proc/${server.pid}`;
+  const set = (await readFile(`${proc}/environ`, 'utf8')).split('\0').filter(row => /MINIDB_READMODEL|MODEL_CATALOG_REFRESH/.test(row));
+  const links = await Promise.all((await readdir(`${proc}/fd`)).map(fd => readlink(`${proc}/fd/${fd}`).catch(() => '')));
+  const open = links.filter(path => path.startsWith(home.dataDir)).map(path => path.slice(home.dataDir.length));
+  const files = (await readdir(home.dataDir, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name).slice(home.dataDir.length)).filter(path => !path.startsWith('/sessions'));
+  return { set, open, files: files.slice(0, 60) };
 }
 
 it.skipIf(process.env['FEEL_ENV'] !== 'compare')('feels the same with the test and the user defaults', async () => {
@@ -233,7 +236,7 @@ it.skipIf(process.env['FEEL_ENV'] !== 'compare')('feels the same with the test a
       await withSession(current, async session => {
         await prepare(session);
         await visit(session, side, current, lengths[0]!, round);
-        process.stdout.write(`ENV ${side} round=${round} ${JSON.stringify(await evidence(session.home.root))}\n`);
+        process.stdout.write(`ENV ${side} round=${round} ${JSON.stringify(await evidence(session))}\n`);
       }, { maxContextSize: 8_000_000 }, env);
     }
   }
