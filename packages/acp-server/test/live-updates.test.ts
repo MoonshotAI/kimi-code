@@ -396,12 +396,12 @@ test('keeps the terminal in the card of a running command until it ends when the
   const polls = polled();
   printed = 'running\n';
   await vi.waitFor(() => { expect(polled()).toBeGreaterThan(polls + 1); });
-  const shown = () => session.updates().slice(before).flatMap((update) => update.sessionUpdate === 'tool_call_update' ? [[update.status, update.content?.map((part) => part.type)]] : []);
+  const shown = () => session.updates().slice(before).flatMap((update) => update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update' ? [[update.sessionUpdate, update.status, update.content?.map((part) => part.type)]] : []);
   expect(shown()).toEqual([]);
   exits.get('terminal-2')?.();
   await vi.waitFor(() => { expect(session.shownTexts().at(-1)).toBe('All done.'); });
 
-  expect(shown()).toEqual([['completed', ['content']]]);
+  expect(shown()).toEqual([['tool_call', 'completed', ['content']]]);
   await vi.waitFor(() => { expect(terminalMessages(editor)).toContain('release terminal-2'); });
 });
 

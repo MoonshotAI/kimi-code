@@ -7,6 +7,7 @@ import type {
   SessionConfigOption,
   SessionModeState,
   SessionNotification,
+  ToolCall,
   ToolCallContent,
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
@@ -243,6 +244,7 @@ export class AcpSession {
   private readonly announcedCalls = new Map<string, number>();
   private readonly droppedCalls = new Set<string>();
   private readonly inheritedCalls = new Set<string>();
+  private readonly openCards = new Map<string, { card: ToolCall; shown: boolean }>();
   private readonly toolStatuses = new Map<string, string>();
   private readonly toolLocations = new Map<string, ToolCallLocation[]>();
   private readonly toolDiffs = new Map<string, ToolCallContent>();
@@ -499,6 +501,7 @@ export class AcpSession {
     for (const turnId of previous.agentStartedTurnIds) this.agentStartedTurnIds.add(turnId);
     for (const [key, result] of previous.finishedCalls) this.finishedCalls.set(key, result);
     for (const key of previous.detachedCalls) this.detachedCalls.add(key);
+    for (const [key, { card }] of previous.openCards) this.openCards.set(key, { card: withoutTerminals(card), shown: false });
   }
 
   adoptCards(previous: AcpSession): void {
@@ -563,7 +566,7 @@ export class AcpSession {
     });
     for (const update of updates) {
       try {
-        await this.conn.sessionUpdate(update);
+        await this.conn.sessionUpdate(this.withWholeCard(update));
       } catch (error) {
         log.warn('acp: replayHistory failed to push a session/update; continuing', {
           sessionId: this.sessionId,
@@ -1253,8 +1256,10 @@ export class AcpSession {
     const key = acpToolCallId(mapped.turnId, mapped.toolCallId);
     const acc = this.toolCallStreamArgs.get(key);
     if (acc === undefined) {
-      this.toolCallStreamArgs.set(key, { args: event.argumentsPart ?? '' });
-      this.emit(toolCallLazyCreateToSessionUpdate(this.sessionId, mapped));
+      const started = { args: '' };
+      this.toolCallStreamArgs.set(key, started);
+      const update = toolCallDeltaToSessionUpdate(this.sessionId, mapped, started);
+      this.emit(this.openCards.has(key) ? update : toolCallLazyCreateToSessionUpdate(this.sessionId, mapped));
       return;
     }
     const update = toolCallDeltaToSessionUpdate(this.sessionId, mapped, acc);
@@ -1568,9 +1573,22 @@ export class AcpSession {
     }
   }
 
+  private withWholeCard(notification: SessionNotification): SessionNotification {
+    const { update } = notification;
+    if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return notification;
+    const open = this.openCards.get(update.toolCallId);
+    if (open === undefined && update.sessionUpdate === 'tool_call_update') return notification;
+    const { sessionUpdate, ...changes } = update;
+    const card = { ...open?.card, ...withoutEmptyFields(changes) } as ToolCall;
+    if (card.status === 'completed' || card.status === 'failed') this.openCards.delete(card.toolCallId);
+    else this.openCards.set(card.toolCallId, { card, shown: true });
+    if (sessionUpdate === 'tool_call' || open?.shown === true) return notification;
+    return { ...notification, update: { ...card, sessionUpdate: 'tool_call' } };
+  }
+
   private emit(notification: SessionNotification | null): void {
     if (notification === null) return;
-    void this.conn.sessionUpdate(notification).catch((error) => {
+    void this.conn.sessionUpdate(this.withWholeCard(notification)).catch((error) => {
       log.warn('acp: failed to push session/update', {
         sessionId: this.sessionId,
         error: error instanceof Error ? error.message : String(error),
@@ -1810,4 +1828,14 @@ function formatCompactionCompleted(result: {
     `- Tokens before: ${result.tokensBefore.toLocaleString('en-US')}`,
     `- Tokens after: ${result.tokensAfter.toLocaleString('en-US')}`,
   ].join('\n');
+}
+
+function withoutTerminals(card: ToolCall): ToolCall {
+  const { content, ...rest } = card;
+  const kept = content?.filter((part) => part.type !== 'terminal') ?? [];
+  return kept.length === 0 ? rest : { ...rest, content: kept };
+}
+
+function withoutEmptyFields<T extends object>(fields: T): Partial<T> {
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined && value !== null)) as Partial<T>;
 }
