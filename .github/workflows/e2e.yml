@@ -376,7 +376,7 @@ jobs:
             [
               { "surface": "tui", "shard": 1, "shards": 2 },
               { "surface": "tui", "shard": 2, "shards": 2 },
-              { "surface": "acp", "shard": 1, "shards": 1, "extraProjects": "--project=acp-bare" },
+              { "surface": "acp", "shard": 1, "shards": 1, "extraProjects": "--project=acp-bare --project=print" },
               { "surface": "desktop", "shard": 1, "shards": 5 },
               { "surface": "desktop", "shard": 2, "shards": 5 },
               { "surface": "desktop", "shard": 3, "shards": 5 },
@@ -399,7 +399,7 @@ jobs:
               { "surface": "web", "shard": 3, "shards": 4, "extraProjects": "--project=web-insecure" },
               { "surface": "web", "shard": 4, "shards": 4, "extraProjects": "--project=web-insecure" },
               { "surface": "tui", "shard": 1, "shards": 1 },
-              { "surface": "acp", "shard": 1, "shards": 1 }
+              { "surface": "acp", "shard": 1, "shards": 1, "extraProjects": "--project=print" }
             ]
         run: |
           set -euo pipefail
@@ -640,7 +640,7 @@ jobs:
           path: apps/kimi-code
       - name: Run the scenarios and driver self-tests over ACP
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=acp --project=acp-bare
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=acp --project=acp-bare --project=print
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_SCENARIOS_ONLY: ${{ needs.gate.outputs.self_tests == 'false' && '1' || '' }}
@@ -1411,7 +1411,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: tui and acp, artifact: repeat-tui-acp, projects: '--project=tui --project=acp', build: e2e-cli, into: apps/kimi-code }
+          - { name: tui and acp, artifact: repeat-tui-acp, projects: '--project=tui --project=acp --project=print', build: e2e-cli, into: apps/kimi-code }
           - { name: desktop, artifact: repeat-desktop, projects: '--project=desktop', build: e2e-desktop, into: apps/desktop }
           - { name: desktop inline engine, artifact: repeat-desktop-inline-engine, projects: '--project=desktop', build: e2e-desktop, into: apps/desktop, engine: inline }
           - { name: web, artifact: repeat-web, projects: '--project=web', build: e2e-cli, into: apps/kimi-code }

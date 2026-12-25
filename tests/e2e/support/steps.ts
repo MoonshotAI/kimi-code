@@ -70,6 +70,12 @@ function toolCheck(expectation: ToolExpectation): string {
 }
 
 export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Actions[Name]>) => string } = {
+  typeCommand: (line) => `用户在命令行敲${quote(line)}`,
+  pressCtrlC: () => '用户在命令行按 Ctrl+C',
+  expectOnTerminal: (text) => `检查终端上有${quote(text)}`,
+  expectNotOnTerminal: (text) => `检查终端上没有${quote(text)}`,
+  expectStartedProcess: (text) => `检查命令启动的进程里有${quote(text)}`,
+  expectExitCode: (code) => `等命令结束，检查退出码是 ${code}，它启动的进程没有留下`,
   commentOnReply: (word, comment) => `用户在回答里选中${quote(word)}，写下评论${quote(comment)}并发送`,
   quoteReply: (word, text) => `用户在回答里选中${quote(word)}，引用并追问${quote(text)}`,
   cancelBusySend: () => `用户取消发送，检查被占用会话的输入框恢复原草稿`,

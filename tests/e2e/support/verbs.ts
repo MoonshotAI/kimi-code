@@ -9,7 +9,11 @@ import type { ShutdownResult } from './desktop-shutdown';
 
 export const SURFACES = ['tui', 'acp', 'desktop', 'web'] as const;
 
-export type Surface = (typeof SURFACES)[number];
+export type InteractiveSurface = (typeof SURFACES)[number];
+
+export const ALL_SURFACES = [...SURFACES, 'print'] as const;
+
+export type Surface = (typeof ALL_SURFACES)[number];
 
 export type Platform = 'darwin' | 'linux' | 'win32';
 
@@ -25,6 +29,8 @@ interface VerbSpec {
   readonly bySession?: true;
 }
 
+const ONLY_FOR_COMMANDS = 'Only kimi -p is a command that the user types, pipes and scripts in a shell; every other surface is an interface that stays open.';
+const NO_INTERFACE_IN_PRINT = 'kimi -p shows no interface: it prints one answer and ends, so the user has only the command line, its output and its exit code.';
 const ONLY_IN_A_SHELL = "Only the terminal UI runs inside the user's own shell, so only there does leaving the product hand a terminal back to the user.";
 const NO_REASON_OVER_ACP = 'ACP permission options carry only an option id, so an editor cannot send a reason with a rejection.';
 const NO_QUEUE_OVER_ACP =
@@ -472,6 +478,12 @@ export const VERBS = {
   logOutOfProvider: { on: ['tui'], absentBecause: { desktop: 'Desktop deletes a provider in Settings, with deleteProvider().', web: 'Web deletes a provider in Settings, with deleteProvider().', acp: PROVIDERS_IN_SETTINGS.acp }, checksInterface: false },
   sendFeedback: { on: ['desktop', 'web'], absentBecause: FEEDBACK_IN_A_DIALOG, checksInterface: true },
   rateReply: { on: ['desktop', 'web'], absentBecause: RATINGS_UNDER_REPLIES, checksInterface: true },
+  typeCommand: { on: ['print'], absentBecause: ONLY_FOR_COMMANDS, checksInterface: false },
+  pressCtrlC: { on: ['print'], absentBecause: ONLY_FOR_COMMANDS, checksInterface: false },
+  expectOnTerminal: { on: ['print'], absentBecause: ONLY_FOR_COMMANDS, checksInterface: true },
+  expectNotOnTerminal: { on: ['print'], absentBecause: ONLY_FOR_COMMANDS, checksInterface: false },
+  expectStartedProcess: { on: ['print'], absentBecause: ONLY_FOR_COMMANDS, checksInterface: false },
+  expectExitCode: { on: ['print'], absentBecause: ONLY_FOR_COMMANDS, checksInterface: true },
 } as const satisfies Readonly<Record<string, VerbSpec>>;
 
 export type Verb = keyof typeof VERBS;
@@ -494,6 +506,7 @@ export function unavailableReason(verb: Verb, platform: string): string | undefi
 }
 
 export function absenceReason(verb: Verb, surface: Surface): string {
+  if (surface === 'print') return NO_INTERFACE_IN_PRINT;
   const reason = verbSpec(verb).absentBecause;
   return (typeof reason === 'string' ? reason : reason?.[surface]) ?? '';
 }
@@ -788,6 +801,11 @@ export interface CaretExpectation {
   readonly outOfView?: string;
 }
 
+export interface CommandEffects {
+  readonly newSessions?: number;
+  readonly continues?: true;
+}
+
 interface VerbSignatures {
   commentOnReply(word: string, comment: string): Promise<void>;
   quoteReply(word: string, text: string): Promise<void>;
@@ -1015,13 +1033,19 @@ interface VerbSignatures {
   logOutOfProvider(name: string): Promise<void>;
   sendFeedback(text: string, options?: FeedbackOptions): Promise<void>;
   rateReply(reply: string, rating: ReplyRating, feedback?: ReplyFeedback): Promise<void>;
+  typeCommand(line: string, effects?: CommandEffects): Promise<void>;
+  pressCtrlC(): Promise<void>;
+  expectOnTerminal(text: string): Promise<void>;
+  expectNotOnTerminal(text: string): Promise<void>;
+  expectStartedProcess(text: string): Promise<void>;
+  expectExitCode(code: number): Promise<void>;
 }
 
 export type Actions = { readonly [Name in Verb]: VerbSignatures[Name] };
 
 export type ProductOn<S extends Surface> = { readonly [Name in Verb as [S] extends [SurfacesOf<Name>] ? Name : never]: VerbSignatures[Name] };
 
-export type Product = ProductOn<Surface>;
+export type Product = ProductOn<InteractiveSurface>;
 
 export const SECOND_CLIENT_VERBS = ['send', 'queue', 'expectApproval', 'approve', 'reject', 'stop', 'expectStopped', 'waitIdle', 'expectTool', 'expectReply', 'expectTranscript'] as const satisfies readonly Verb[];
 

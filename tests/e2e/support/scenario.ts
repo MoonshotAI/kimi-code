@@ -62,6 +62,7 @@ import { startAcp } from '../surfaces/acp';
 import { startDesktop } from '../surfaces/desktop';
 import { clockFileOf, cronClockFileOf, userBinOf } from '../surfaces/environment';
 import { hostedClipboard } from '../surfaces/clipboard';
+import { startPrint } from '../surfaces/print';
 import { startTui } from '../surfaces/tui';
 import { startWeb, type DesktopServer } from '../surfaces/web';
 import { checkBrowserToolResults } from './browser';
@@ -78,6 +79,7 @@ import { CLOCK_TITLE, CONFIG_TITLE, DISK_TITLES, FREE_SERVER_FOLDER_TITLE, GIT_T
 import {
   type FeedbackOptions,
   absenceReason,
+  ALL_SURFACES,
   changedLinesOf,
   LONGEST_SUBAGENT_NAME,
   SECOND_CLIENT_VERBS,
@@ -92,11 +94,13 @@ import {
   wantedChanges,
   wantedOutput,
   type Actions,
+  type CommandEffects,
   type Platform,
   type Variant,
   type ApprovalExpectation,
   type Diagnostic,
   type Frame,
+  type InteractiveSurface,
   type ProductOn,
   type Relaunch,
   type Reopen,
@@ -285,8 +289,8 @@ type RunningBody = (context: RunningContext) => Promise<void>;
 export type RunsOn<O extends ScenarioOptions> = O extends { readonly onlyOn: readonly (infer S)[] }
   ? Extract<S, Surface>
   : O extends { readonly except: infer E }
-    ? Exclude<Surface, keyof E>
-    : Surface;
+    ? Exclude<InteractiveSurface, keyof E>
+    : InteractiveSurface;
 
 export interface SelfTestCase<S extends Surface> extends ScenarioOptions {
   readonly run: ScenarioBody<S>;
@@ -355,6 +359,8 @@ function startSurface(surface: Surface, launch: SurfaceLaunch, diagnostics: Diag
       return startDesktop(launch);
     case 'web':
       return startWeb(launch, diagnostics);
+    case 'print':
+      return startPrint(launch);
   }
 }
 
@@ -487,6 +493,7 @@ function recoveredSession(verb: Verb, args: readonly unknown[]): string | undefi
 }
 
 function rebuildsHistory(verb: Verb, args: readonly unknown[]): boolean {
+  if (verb === 'typeCommand') return (args[1] as CommandEffects | undefined)?.continues === true;
   return REBUILDS.has(verb) || recoveredSession(verb, args) !== undefined;
 }
 
@@ -648,7 +655,26 @@ function assertWorkspaceDirectory(path: string): void {
   }
 }
 
+function assertCommand(line: string, effects: CommandEffects = {}): void {
+  if (!/^[^\p{Cc}]+$/u.test(line) || line !== line.trim()) throw new Error(`typeCommand() takes one line as the user types it, got ${JSON.stringify(line)}`);
+  const { newSessions, continues } = effects;
+  if (newSessions !== undefined && (!Number.isInteger(newSessions) || newSessions < 0)) throw new Error(`typeCommand() takes the number of sessions the command starts, got ${newSessions}`);
+  if (continues === undefined && /(?:^|\s)(?:-c|--continue|-S|--session|-r|--resume)(?:\s|=|$)/.test(line)) {
+    throw new Error(`typeCommand() needs { continues: true } for a command that goes on with a session, so the prompt cache checks compare it with the history sent before. Got ${JSON.stringify(line)}`);
+  }
+}
+
+function printed(verb: 'expectOnTerminal' | 'expectNotOnTerminal' | 'expectStartedProcess'): (text: string) => void {
+  return (text) => {
+    if (!/^[^\p{Cc}]+$/u.test(text) || text !== text.trim()) throw new Error(`${verb}() takes printable text from one line, without surrounding spaces, got ${JSON.stringify(text)}`);
+  };
+}
+
 const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => void } = {
+  typeCommand: assertCommand,
+  expectOnTerminal: printed('expectOnTerminal'),
+  expectNotOnTerminal: printed('expectNotOnTerminal'),
+  expectStartedProcess: printed('expectStartedProcess'),
   rateReply: (reply, rating, feedback) => {
     promptCheck('rateReply')(reply);
     if (feedback === undefined) return;
@@ -943,6 +969,7 @@ class ScenarioSession {
   constructor(surface: Surface, variant: Variant | undefined) {
     this.surface = surface;
     this.variant = variant;
+    if (surface === 'print') this.conversations.pop();
   }
 
   async runBrowser(context: RunningContext, body: RunningBody, timeout: number): Promise<void> {
@@ -1011,7 +1038,9 @@ class ScenarioSession {
       await writeFile(folder, '');
     }
     const startupStep =
-      options.kimiCliSession !== undefined
+      this.surface === 'print'
+        ? '打开终端，把 kimi 放到 PATH 上'
+        : options.kimiCliSession !== undefined
         ? '启动产品，选择把 kimi-cli 的配置和会话都迁移过来'
         : options.serverFolderTaken !== undefined
           ? '启动产品，数据目录里本地服务登记用的 server/instances 文件夹被一个同名文件占着'
@@ -1033,7 +1062,7 @@ class ScenarioSession {
           ...(options.kimiCliSession === undefined ? {} : { kimiCliMigration: 'with-sessions' }),
           ...this.launchOptions(),
         });
-        this.startupMs = performance.now() - launched;
+        if (this.surface !== 'print') this.startupMs = performance.now() - launched;
         this.baseline = await this.workTreeSnapshot(home.workspace);
         if (frames === 'every-step') await this.show('00 启动完成');
       },
@@ -1437,6 +1466,10 @@ class ScenarioSession {
       const prompt = String(args[0]);
       conversation.title ??= prompt;
       conversation.lastPrompt = prompt;
+    }
+    if (verb === 'typeCommand') {
+      const { newSessions, continues } = (args[1] as CommandEffects | undefined) ?? {};
+      for (let index = 0; index < (newSessions ?? (continues ? 0 : 1)); index += 1) this.conversations.push({});
     }
     if (client?.kind === 'terminal') {
       if (verb === 'newSession') {
@@ -2099,7 +2132,7 @@ const test = base.extend<SurfaceOptions & { session: ScenarioSession }>({
   surface: [undefined, { option: true }],
   variant: [undefined, { option: true }],
   session: async ({ surface, variant }, use, testInfo) => {
-    if (surface === undefined) throw new Error(`The Playwright project must set use.surface to one of: ${SURFACES.join(', ')}`);
+    if (surface === undefined) throw new Error(`The Playwright project must set use.surface to one of: ${ALL_SURFACES.join(', ')}`);
     if (variant !== undefined && VARIANTS[variant] !== surface) throw new Error(`The Playwright project runs ${surface}, but the variant ${variant} belongs to ${VARIANTS[variant]}.`);
     const session = new ScenarioSession(surface, variant);
     await use(session);
@@ -2179,6 +2212,9 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
       throw new Error(`Scenario "${title}" sets workspaceTrust: '${options.workspaceTrust}' but runs on ${outside.join(', ')}: ${elsewhere} Leave them out with except or onlyOn.`);
     }
   }
+  if (options.onlyOn?.includes('print') && options.onlyOn.length > 1) {
+    throw new Error(`Scenario "${title}" runs on print and ${options.onlyOn.filter((surface) => surface !== 'print').join(', ')}, which have no action in common; use secondTerminal() to go on in the terminal UI.`);
+  }
   for (const [surface, reason] of Object.entries(options.except ?? {})) {
     if (reason.trim() === '') throw new Error(`Scenario "${title}" excludes ${surface} without a reason.`);
   }
@@ -2208,6 +2244,7 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
 function notApplicableReason(options: ScenarioOptions, surface: Surface): string | undefined {
   const excluded = options.except?.[surface];
   if (excluded !== undefined) return excluded;
+  if (surface === 'print' && options.onlyOn?.includes(surface) !== true) return absenceReason('send', surface);
   return options.onlyOn === undefined || options.onlyOn.includes(surface) ? undefined : options.reason;
 }
 
@@ -2218,7 +2255,7 @@ function platformExclusion(options: ScenarioOptions): string | undefined {
 }
 
 function exclusions(options: ScenarioOptions): { type: string; description: string }[] {
-  const surfaces = SURFACES.flatMap((surface) => {
+  const surfaces = ALL_SURFACES.flatMap((surface) => {
     const reason = notApplicableReason(options, surface);
     return reason === undefined ? [] : [{ type: EXCLUSIONS.surface, description: `${surface}: ${reason}` }];
   });
@@ -2267,6 +2304,7 @@ function selfTestFile(verb: Verb): string {
 function withinVerb(verb: Verb, title: string, given: ScenarioOptions): ScenarioOptions {
   const spec = verbSpec(verb);
   const options = spec.unavailableOn === undefined ? given : { ...given, exceptPlatforms: { ...spec.unavailableOn, ...given.exceptPlatforms } };
+  if (spec.on.includes('print')) return { ...options, onlyOn: spec.on, reason: `${verb}() exists only here: ${absenceReason(verb, 'tui')}` };
   const absent = SURFACES.filter((surface) => !spec.on.includes(surface));
   if (absent.length === 0) return options;
   if (options.onlyOn !== undefined) {
@@ -2278,12 +2316,12 @@ function withinVerb(verb: Verb, title: string, given: ScenarioOptions): Scenario
   return { ...options, except: { ...Object.fromEntries(reasons), ...options.except } };
 }
 
-export function selfTestCase<const O extends ScenarioOptions, S extends Surface = Surface>(options: O, run: ScenarioBody<RunsOn<O>>): SelfTestCase<S> {
+export function selfTestCase<const O extends ScenarioOptions, S extends Surface = InteractiveSurface>(options: O, run: ScenarioBody<RunsOn<O>>): SelfTestCase<S> {
   return { ...options, run: run as unknown as ScenarioBody<S> };
 }
 
 export function selfTest<V extends Verb>(verb: V, suite: SelfTestSuite<SurfacesOf<V>>): void {
-  const surfaces = SURFACES.filter((surface) => verbOn(verb, surface));
+  const surfaces = ALL_SURFACES.filter((surface) => verbOn(verb, surface));
   for (const kind of SELF_TEST_KINDS) {
     const cases = Object.entries(suite[kind]).map(([title, { run, ...options }]) => {
       const name = `${verb} ${kind}: ${title}`;
