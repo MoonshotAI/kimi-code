@@ -91,6 +91,16 @@ describe('projectHistoryToSessionUpdates', () => {
     });
   });
 
+  it('ends a call that was cut off before it had a result', () => {
+    const messages: ContextMessage[] = [
+      { role: 'assistant', content: [], toolCalls: [{ type: 'function', id: 'c1', name: 'Read', arguments: '{"path":"a.ts"}' }] },
+    ];
+
+    const updates = projectHistoryToSessionUpdates(SESSION_ID, messages);
+
+    expect(updates.at(-1)?.update).toMatchObject({ sessionUpdate: 'tool_call_update', toolCallId: '1:c1', status: 'failed' });
+  });
+
   it('marks an errored tool result as failed', () => {
     const messages: ContextMessage[] = [
       {
