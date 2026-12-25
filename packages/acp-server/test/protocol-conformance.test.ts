@@ -274,6 +274,27 @@ test('says that another client holds the session instead of an internal error', 
   }
 });
 
+test.for(['session/load', 'session/resume'])('opens the current state with %s after another client used the session', T, async (method, { openEditor, model, testHome }) => {
+  const editor = await openEditor();
+  const session = await editor.openSession();
+  const second = await createTestClient({ homeDir: testHome.dataDir });
+  onTestFinished(() => second.close());
+  await second.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+  const open = { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] };
+  model.script(say('One.'), say('Two.'), say('Three.'));
+  await session.prompt('First.');
+  await expect(second.send(method, open)).rejects.toThrow('session.occupied');
+  await vi.waitFor(() => second.send(method, open), { timeout: 10_000, interval: 200 });
+  await second.send('session/prompt', { sessionId: session.id, prompt: [{ type: 'text', text: 'Second.' }] });
+  await second.send('session/close', { sessionId: session.id });
+
+  await expect(editor.client.send('session/set_mode', { sessionId: session.id, modeId: 'plan' })).rejects.toThrow(/"code":-32600.*session\.stale/);
+  await editor.client.send(method, open);
+
+  expect(await session.prompt('Third.')).toEqual({ stopReason: 'end_turn' });
+  expect(model.requests('main').at(-1)?.texts('user').join('\n')).toContain('Second.');
+});
+
 test('accepts the plan mode it is already in', T, async ({ openEditor }) => {
   const editor = await openEditor();
   const session = await editor.openSession();
