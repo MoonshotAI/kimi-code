@@ -371,8 +371,8 @@ const groups = computed(() => [
   cursor: not-allowed;
 }
 .lab-beta-toggle-label {
-  font-size: var(--text-xs);
-  line-height: 18px;
+  font-size: var(--text-base);
+  line-height: 20px;
   color: var(--color-text-muted);
   white-space: nowrap;
 }
