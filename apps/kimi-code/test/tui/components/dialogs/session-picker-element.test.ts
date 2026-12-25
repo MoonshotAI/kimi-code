@@ -1,3 +1,4 @@
+import { visibleWidth } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,6 +9,7 @@ import {
   type SessionsScope,
 } from '#/tui/components/dialogs/session-picker';
 import { BRAILLE_SPINNER_INTERVAL_MS } from '#/tui/constant/rendering';
+import { setLocale } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { darkColors, lightColors } from '#/tui/theme/colors';
 import { invalidateThemedContent } from '#/tui/tui-state';
@@ -109,7 +111,7 @@ function find(screen: Screen, text: string): { x: number; y: number } {
   const rows = screen.vt.getViewport();
   const y = rows.findIndex((row) => row.includes(text));
   if (y < 0) throw new Error(`no "${text}" on the screen:\n${rows.join('\n')}`);
-  return { x: rows[y]!.indexOf(text), y };
+  return { x: visibleWidth(rows[y]!.slice(0, rows[y]!.indexOf(text))), y };
 }
 
 function send(screen: Screen, code: number, final: 'M' | 'm', { x, y }: { x: number; y: number }): void {
@@ -145,6 +147,7 @@ afterEach(() => {
   vi.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
+  setLocale('en');
 });
 
 describe('SessionPickerComponent head and foot on the new host', () => {
@@ -260,6 +263,22 @@ describe('SessionPickerComponent head and foot on the new host', () => {
     } finally {
       screen.state.ui.stop();
     }
+  });
+
+  it('draws the Chinese tabs whole, as the lines did, and switches to the one that is clicked', async () => {
+    setLocale('zh');
+    const picked = await expectPickerSameAsLines({}, [
+      (screen) => {
+        expect(screen.vt.getViewport().join('\n')).toContain(' 当前目录   当前项目   全部 ');
+      },
+      pastClickGuard,
+      (screen) => {
+        const { x, y } = find(screen, ' 全部 ');
+        send(screen, 0, 'M', { x: x + 1, y });
+        send(screen, 0, 'm', { x: x + 1, y });
+      },
+    ]);
+    expect(picked).toEqual(['all ses_0']);
   });
 
   it('switches to the next tab from the > marker of a narrow strip', async () => {

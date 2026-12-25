@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { QuestionDialogComponent } from '#/tui/components/dialogs/question-dialog';
 import { DOCK_QUESTION_ROWS } from '#/tui/constant/rendering';
+import { setLocale } from '#/tui/i18n';
 import type { PendingQuestion, QuestionPanelResponse } from '#/tui/reverse-rpc/types';
 import { currentTheme } from '#/tui/theme';
 import { darkColors } from '#/tui/theme/colors';
@@ -66,6 +67,7 @@ afterEach(() => {
   vi.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
+  setLocale('en');
 });
 
 async function openTwoQuestions() {
@@ -270,6 +272,17 @@ describe('QuestionDialogComponent on TuiDomScreen', () => {
     await settle(screen);
     expect(document.activeElement).toBe(input);
     expect(input.value).toBe('deno 你好');
+  });
+
+  it('keeps the answer beside its Chinese label when it leaves the field', async () => {
+    setLocale('zh');
+    const { screen } = await openTwoQuestions();
+    for (const data of ['3', 'deno']) screen.vt.sendInput(data);
+    await settle(screen);
+    expect(screen.vt.getViewport().join('\n')).toContain('→ [3] Custom runtime：deno');
+    screen.vt.sendInput(UP);
+    await settle(screen);
+    expect(screen.vt.getViewport().join('\n')).toContain('  [3] Custom runtime：deno');
   });
 
   it('shows the typed answer in the review, fades it without the focus, and submits it', async () => {

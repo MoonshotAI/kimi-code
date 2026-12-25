@@ -1,12 +1,16 @@
 import { stripVTControlCharacters } from 'node:util';
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   WorktreeProgressComponent,
   type WorktreeProgress,
 } from '#/tui/components/messages/worktree-progress';
 import { BRAILLE_SPINNER_FRAMES } from '#/tui/constant/rendering';
+import { setLocale } from '#/tui/i18n';
+
+import { settle } from '../../../helpers/element-parity';
+import { textRows, withMessages } from '../../../helpers/message-parity';
 
 const PATH = '/home/me/.kimi-code/worktrees/wd_repo/fix-login';
 const HEAD = 'abcdef1234567890';
@@ -26,6 +30,10 @@ describe('WorktreeProgressComponent', () => {
   beforeEach(() => {
     vi.stubEnv('HOME', '/home/me');
     vi.stubEnv('USERPROFILE', '/home/me');
+  });
+
+  afterEach(() => {
+    setLocale('en');
   });
 
   it('titles itself before and after the name is known', () => {
@@ -173,6 +181,24 @@ describe('WorktreeProgressComponent', () => {
         '  Session stays in ~/code/repo. Run /worktree to open fix-login.',
       ].join('\n'),
     );
+  });
+
+  it('turns Chinese on the screen after the language is switched', async () => {
+    const component = new WorktreeProgressComponent(() => {});
+    component.update({
+      phase: 'entered',
+      name: 'fix-login',
+      sourceDir: '/home/me/code/repo',
+      sourceDirty: false,
+    });
+    await withMessages([component], async (screen) => {
+      setLocale('zh');
+      screen.state.transcriptContainer.invalidate();
+      screen.state.ui.requestRender();
+      await settle(screen);
+      expect(textRows(screen).join('\n')).toContain('✓ 已进入 worktree fix-login');
+    });
+    component.dispose();
   });
 
   it('keeps every line within a narrow width', () => {

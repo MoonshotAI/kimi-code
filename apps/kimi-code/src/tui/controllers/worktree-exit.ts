@@ -13,6 +13,7 @@ import {
   type WorktreeExitActiveWork,
   type WorktreeRemoval,
 } from '#/tui/components/dialogs/worktree-choices';
+import { t } from '#/tui/i18n';
 import type { TUIState } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
 import { sessionWorktree } from '#/tui/utils/session-work-dir';
@@ -269,34 +270,66 @@ export function formatWorktreeExit(outcome: WorktreeExitOutcome): string[] {
   switch (outcome.kind) {
     case 'kept': {
       const displayPath = abbreviateHome(outcome.path);
-      const checkout = outcome.branch === undefined ? 'detached HEAD' : `branch ${outcome.branch}`;
-      const lines = [`Kept worktree ${outcome.name} at ${displayPath} (${checkout}).`];
+      const checkout =
+        outcome.branch === undefined
+          ? t({ en: 'detached HEAD', zh: '分离头指针' })
+          : t({ en: `branch ${outcome.branch}`, zh: `分支 ${outcome.branch}` });
+      const lines = [
+        t({
+          en: `Kept worktree ${outcome.name} at ${displayPath} (${checkout}).`,
+          zh: `已保留 worktree ${outcome.name}，位于 ${displayPath}（${checkout}）。`,
+        }),
+      ];
       if (outcome.branch === undefined && outcome.uniqueCommits > 0) {
         const one = outcome.uniqueCommits === 1;
         lines.push(
-          `${outcome.uniqueCommits} ${one ? 'commit exists' : 'commits exist'} only in this worktree. To keep ${one ? 'it' : 'them'} on a branch:`,
+          t({
+            en: `${outcome.uniqueCommits} ${one ? 'commit exists' : 'commits exist'} only in this worktree. To keep ${one ? 'it' : 'them'} on a branch:`,
+            zh: `${outcome.uniqueCommits} 个提交只存在于这个 worktree 中。要保留到分支上，运行：`,
+          }),
           `  git -C ${quoteShellArg(outcome.path)} switch -c <branch-name>`,
         );
       }
       return lines;
     }
     case 'in-use':
-      return [`Kept worktree ${outcome.name}: it is open in another Kimi Code window.`];
+      return [
+        t({
+          en: `Kept worktree ${outcome.name}: it is open in another Kimi Code window.`,
+          zh: `已保留 worktree ${outcome.name}，另一个 Kimi Code 窗口正在使用它。`,
+        }),
+      ];
     case 'deleted':
       return [
         outcome.branch === undefined
-          ? `Deleted worktree ${outcome.name}.`
-          : `Deleted worktree ${outcome.name} and branch ${outcome.branch}.`,
+          ? t({ en: `Deleted worktree ${outcome.name}.`, zh: `已删除 worktree ${outcome.name}。` })
+          : t({
+              en: `Deleted worktree ${outcome.name} and branch ${outcome.branch}.`,
+              zh: `已删除 worktree ${outcome.name} 和分支 ${outcome.branch}。`,
+            }),
       ];
     case 'delete-failed': {
       const displayPath = abbreviateHome(outcome.path);
       const target =
         outcome.branch === undefined
           ? `worktree ${outcome.name}`
-          : `worktree ${outcome.name} and branch ${outcome.branch}`;
-      return [`Couldn't delete ${target} (${displayPath}): ${outcome.reason}`];
+          : t({
+              en: `worktree ${outcome.name} and branch ${outcome.branch}`,
+              zh: `worktree ${outcome.name} 和分支 ${outcome.branch}`,
+            });
+      return [
+        t({
+          en: `Couldn't delete ${target} (${displayPath}): ${outcome.reason}`,
+          zh: `无法删除 ${target}（${displayPath}）：${outcome.reason}`,
+        }),
+      ];
     }
     case 'unchecked':
-      return [`Couldn't check worktree ${outcome.name}, so it was left as it is: ${outcome.reason}`];
+      return [
+        t({
+          en: `Couldn't check worktree ${outcome.name}, so it was left as it is: ${outcome.reason}`,
+          zh: `无法检查 worktree ${outcome.name}，已原样保留：${outcome.reason}`,
+        }),
+      ];
   }
 }
