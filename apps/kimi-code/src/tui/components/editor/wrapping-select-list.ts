@@ -10,6 +10,8 @@ import {
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
 
+import { t } from '#/tui/i18n';
+
 const DEFAULT_PRIMARY_COLUMN_WIDTH = 32;
 const PRIMARY_COLUMN_GAP = 2;
 const MIN_DESCRIPTION_WIDTH = 10;
@@ -36,7 +38,7 @@ export class WrappingSelectList extends SelectList {
   override render(width: number): string[] {
     const { filteredItems, selectedIndex, maxVisible, theme } = this.internals();
     if (filteredItems.length === 0) {
-      return [theme.noMatch('  No matching commands')];
+      return [theme.noMatch(t({ en: '  No matching commands', zh: '  没有匹配的命令' }))];
     }
 
     const primaryColumnWidth = this.primaryColumnWidth();

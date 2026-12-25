@@ -22,13 +22,22 @@ import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AgentGroupComponent } from '#/tui/components/messages/agent-group';
+import { AgentSwarmProgressComponent } from '#/tui/components/messages/agent-swarm-progress';
+import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
+import { CronMessageComponent } from '#/tui/components/messages/cron-message';
 import { ReadGroupComponent } from '#/tui/components/messages/read-group';
 import { ShellRunComponent } from '#/tui/components/messages/shell-run';
+import { StepSummaryComponent } from '#/tui/components/messages/step-summary';
+import { ThinkingComponent } from '#/tui/components/messages/thinking';
 import { ToolCallComponent } from '#/tui/components/messages/tool-call';
+import { setLocale } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { documentTheme } from '#/tui/theme/dom-color';
 import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
+import { invalidateThemedContent } from '#/tui/tui-state';
 
+import { settle, type Screen } from '../../../helpers/element-parity';
+import { asLines, textRows, withMessages } from '../../../helpers/message-parity';
 import { openMessage } from './message-surfaces';
 
 type Cell = readonly [x: number, y: number];
@@ -153,6 +162,7 @@ afterEach(() => {
   vi.useRealTimers();
   resetCapabilitiesCache();
   currentTheme.setTerminalBackground(undefined);
+  setLocale('en');
 });
 
 describe('a group of file reads on the fullscreen renderer', () => {
@@ -365,5 +375,74 @@ describe('a command the user runs with ! on the fullscreen renderer', () => {
     await wideScreen.draw();
     expect(wideScreen.rows().join('\n')).toContain('word59');
     expect(wide.hasHiddenContent()).toBe(false);
+  });
+});
+
+describe('cards on screen while the language changes', () => {
+  function cards(): Component[] {
+    const run = new ShellRunComponent(() => {});
+    run.appendOutput('built a.js');
+    const summary = new StepSummaryComponent();
+    summary.addCounts(2, 3);
+    const chart = new AssistantMessageComponent();
+    chart.updateContent('```mermaid\ngantt\n  title Plan\n```');
+    const reads = new ReadGroupComponent(undefined);
+    for (const id of ['read-a', 'read-b']) reads.attach(id, readCall(id, `${id}.ts`));
+    const agents = new AgentGroupComponent(stubTui());
+    for (const id of ['agent-a', 'agent-b'])
+      agents.attach(id, agentCall(id, 'Review', 'explore', stubTui()));
+    const swarm = new AgentSwarmProgressComponent({ description: 'Review' });
+    swarm.updateArgs({ description: 'Review', items: ['a.ts', 'b.ts'] });
+    swarm.registerSubagent({ agentId: 'swarm-a', swarmIndex: 1 });
+    swarm.markCancelled('swarm-a');
+    return [
+      new CronMessageComponent('Check CI', { jobId: 'job-1', recurring: false }),
+      run,
+      summary,
+      chart,
+      reads,
+      agents,
+      swarm,
+      new ToolCallComponent(
+        { id: 'grep', name: 'Grep', args: { pattern: 'needle' } },
+        { tool_call_id: 'grep', output: 'a.ts\nb.ts', is_error: false },
+      ),
+      new ThinkingComponent('First idea', true, 'live'),
+    ];
+  }
+
+  it.each([
+    { drawnAs: 'elements', wrap: (card: Component): Component => card },
+    { drawnAs: 'lines', wrap: asLines },
+  ])('read as if they were created in the new language, drawn as $drawnAs', async ({ wrap }) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    const group = async (screen: Screen): Promise<void> => {
+      screen.state.transcriptContainer.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'compact',
+        thinking: 'ungrouped',
+      });
+      screen.state.ui.requestRender();
+      await settle(screen);
+    };
+    await withMessages(
+      cards().map(wrap),
+      async (screen) => {
+        await group(screen);
+        setLocale('zh');
+        invalidateThemedContent(screen.state);
+        screen.state.ui.requestRender();
+        await settle(screen);
+        await withMessages(
+          cards().map(wrap),
+          async (fresh) => {
+            await group(fresh);
+            expect(textRows(screen)).toEqual(textRows(fresh));
+          },
+          { height: 60 },
+        );
+      },
+      { height: 60 },
+    );
   });
 });

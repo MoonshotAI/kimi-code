@@ -1,5 +1,6 @@
 import type { Component } from '@moonshot-ai/pi-tui';
 
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
 
@@ -9,6 +10,14 @@ import { dimPaddedText, indentedDimText, type ResultRenderer } from './types';
 
 const DESCRIPTION_MAX = 72;
 const RUNNING_SAMPLES = 3;
+
+const FINISHED_STATUS: Readonly<Record<string, LocalizedText>> = {
+  completed: { en: 'completed', zh: '已完成' },
+  failed: { en: 'failed', zh: '失败' },
+  timed_out: { en: 'timed_out', zh: '超时' },
+  killed: { en: 'killed', zh: '已停止' },
+  lost: { en: 'lost', zh: '已丢失' },
+};
 
 type WaitForStatus = 'completed' | 'timed_out' | 'interrupted' | 'no_tasks';
 
@@ -53,24 +62,29 @@ export function buildWaitForHeader(options: {
 
   if (result === undefined) {
     const label =
-      taskId === undefined ? 'Waiting for any background task' : 'Waiting for background task';
+      taskId === undefined
+        ? t({ en: 'Waiting for any background task', zh: '正在等待任一后台任务' })
+        : t({ en: 'Waiting for background task', zh: '正在等待后台任务' });
     return `${bullet}${currentTheme.boldFg('primary', label)}${argText}`;
   }
   if (result.is_error === true) {
-    return `${bullet}${currentTheme.boldFg('error', 'Could not wait for background task')}${argText}`;
+    return `${bullet}${currentTheme.boldFg('error', t({ en: 'Could not wait for background task', zh: '无法等待后台任务' }))}${argText}`;
   }
 
   const status = parseWaitForOutput(result.output)?.status;
   if (status === 'timed_out') {
-    return `${bullet}${currentTheme.boldFg('warning', 'Wait timed out')}${argText}${chip}`;
+    return `${bullet}${currentTheme.boldFg('warning', t({ en: 'Wait timed out', zh: '等待超时' }))}${argText}${chip}`;
   }
   if (status === 'no_tasks') {
-    return `${bullet}${currentTheme.boldFg('primary', 'No background tasks running')}${chip}`;
+    return `${bullet}${currentTheme.boldFg('primary', t({ en: 'No background tasks running', zh: '没有运行中的后台任务' }))}${chip}`;
   }
   if (status === 'interrupted') {
-    return `${bullet}${currentTheme.boldFg('primary', 'Wait interrupted by new input')}${argText}${chip}`;
+    return `${bullet}${currentTheme.boldFg('primary', t({ en: 'Wait interrupted by new input', zh: '有新输入，等待已中断' }))}${argText}${chip}`;
   }
-  const label = taskId === undefined ? 'Waited for a background task' : 'Waited for background task';
+  const label =
+    taskId === undefined
+      ? t({ en: 'Waited for a background task', zh: '已等到一个后台任务结束' })
+      : t({ en: 'Waited for background task', zh: '已等到后台任务结束' });
   return `${bullet}${currentTheme.boldFg('primary', label)}${argText}${chip}`;
 }
 
@@ -88,32 +102,49 @@ function glanceLines(view: WaitForResultView): string[] {
     case 'timed_out':
     case 'interrupted': {
       if (view.runningCount === 0) return [];
-      const summary = `${pluralizeTasks(view.runningCount)} still running`;
+      const summary = stillRunning(view.runningCount);
       if (view.runningSamples.length === 0) return [summary];
       const remaining = view.runningCount - view.runningSamples.length;
-      const tail = remaining > 0 ? `, +${String(remaining)} more` : '';
-      return [`${summary}: ${view.runningSamples.join(', ')}${tail}`];
+      return [
+        t({
+          en: `${summary}: ${view.runningSamples.join(', ')}${remaining > 0 ? `, +${String(remaining)} more` : ''}`,
+          zh: `${summary}：${view.runningSamples.join('、')}${remaining > 0 ? `，还有 ${String(remaining)} 个` : ''}`,
+        }),
+      ];
     }
     case 'completed': {
-      const taskId = view.finishedTaskId ?? 'task';
+      const taskId = view.finishedTaskId ?? t({ en: 'task', zh: '任务' });
       const status = view.finishedStatus ?? 'completed';
       const marker = status === 'completed' ? '✓' : '✗';
       const description =
         view.finishedDescription === undefined
           ? ''
           : ` · ${truncateOneLine(view.finishedDescription, DESCRIPTION_MAX)}`;
-      const lines = [`${marker} ${taskId} ${status}${description}`];
+      const statusText = FINISHED_STATUS[status];
+      const lines = [
+        `${marker} ${taskId} ${statusText === undefined ? status : t(statusText)}${description}`,
+      ];
       const parts: string[] = [];
-      if (view.extraCount > 0) parts.push(`+${String(view.extraCount)} more finished during wait`);
-      if (view.runningCount > 0) parts.push(`${pluralizeTasks(view.runningCount)} still running`);
+      if (view.extraCount > 0) {
+        parts.push(
+          t({
+            en: `+${String(view.extraCount)} more finished during wait`,
+            zh: `等待期间另有 ${String(view.extraCount)} 个结束`,
+          }),
+        );
+      }
+      if (view.runningCount > 0) parts.push(stillRunning(view.runningCount));
       if (parts.length > 0) lines.push(parts.join(' · '));
       return lines;
     }
   }
 }
 
-function pluralizeTasks(count: number): string {
-  return `${String(count)} background task${count === 1 ? '' : 's'}`;
+function stillRunning(count: number): string {
+  return t({
+    en: `${String(count)} background task${count === 1 ? '' : 's'} still running`,
+    zh: `${String(count)} 个后台任务仍在运行`,
+  });
 }
 
 export function parseWaitForOutput(output: string): WaitForResultView | undefined {

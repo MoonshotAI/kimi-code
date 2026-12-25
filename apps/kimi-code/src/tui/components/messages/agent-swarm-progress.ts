@@ -32,6 +32,7 @@ import {
   WIDTH_BEFORE_LAYOUT,
 } from '#/tui/constant/rendering';
 import { FAILURE_MARK, SUCCESS_MARK } from '#/tui/constant/symbols';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import { gradientText } from '#/tui/theme/gradient-text';
@@ -60,16 +61,16 @@ const AGENT_SWARM_LEFT_INDENT = ' ';
 const AGENT_SWARM_RIGHT_GAP = 1;
 const AGENT_SWARM_NON_GRID_LINES = 6;
 const COMPACT_TERMINAL_MARK_WIDTH = 1;
-const ORCHESTRATING_LABEL = 'Orchestrating…';
-const PROMPTING_LABEL = 'Prompting…';
-const WORKING_LABEL = 'Working…';
-const COMPLETED_LABEL = 'Completed.';
-const FAILED_LABEL = 'Failed.';
-const ABORTED_LABEL = 'Aborted.';
-const CANCELLED_LABEL = 'Cancelled.';
-const QUEUED_LABEL = 'Queued…';
-const SUSPENDED_LABEL = 'Rate limited…';
-const RESUMED_ITEM_LABEL = '(resumed)';
+const ORCHESTRATING_LABEL: LocalizedText = { en: 'Orchestrating…', zh: '正在编排…' };
+const PROMPTING_LABEL: LocalizedText = { en: 'Prompting…', zh: '正在编写提示词…' };
+const WORKING_LABEL: LocalizedText = { en: 'Working…', zh: '工作中…' };
+const COMPLETED_LABEL: LocalizedText = { en: 'Completed.', zh: '已完成。' };
+const FAILED_LABEL: LocalizedText = { en: 'Failed.', zh: '失败。' };
+const ABORTED_LABEL: LocalizedText = { en: 'Aborted.', zh: '已中止。' };
+const CANCELLED_LABEL: LocalizedText = { en: 'Cancelled.', zh: '已取消。' };
+const QUEUED_LABEL: LocalizedText = { en: 'Queued…', zh: '排队中…' };
+const SUSPENDED_LABEL: LocalizedText = { en: 'Rate limited…', zh: '限流中…' };
+const RESUMED_ITEM_LABEL: LocalizedText = { en: '(resumed)', zh: '（已恢复）' };
 const CANCELLED_LABEL_DARKEN_FACTOR = 0.72;
 const AGENT_SWARM_TITLE = 'Agent Swarm';
 const AGENT_SWARM_TITLE_ACCENT_BIAS = 1.3;
@@ -146,7 +147,7 @@ interface AgentSwarmMember {
   latestModelText: string;
   completedText?: string;
   failureText?: string;
-  cancelledLabelText?: string;
+  cancelledLabelText?: CellText;
   cancelledLabelColor?: string;
   cancelledMarkColor?: string;
   cancelledBarColor?: string;
@@ -156,7 +157,7 @@ interface AgentSwarmMember {
   cellCache?: AgentSwarmCellCache;
 }
 
-type AgentSwarmCellCacheKey = readonly (string | number | boolean | ColorPalette | undefined)[];
+type AgentSwarmCellCacheKey = readonly (CellText | number | boolean | ColorPalette | undefined)[];
 
 interface AgentSwarmCellCache {
   readonly key: AgentSwarmCellCacheKey;
@@ -231,10 +232,12 @@ interface Glyph {
   readonly paint: Paint;
 }
 
+type CellText = string | LocalizedText;
+
 interface CellLabel {
   readonly mark: string;
   readonly markPaint?: Paint;
-  readonly text: string;
+  readonly text: CellText;
   readonly paint: Paint;
 }
 
@@ -277,16 +280,15 @@ interface AgentSwarmElements {
   readonly prompt: Span;
 }
 
-const PHASE_LABELS: Record<AgentSwarmPhase, string> = {
+const PHASE_LABELS: Record<AgentSwarmPhase, LocalizedText> = {
   pending: QUEUED_LABEL,
   queued: QUEUED_LABEL,
   suspended: SUSPENDED_LABEL,
-  running: 'Running',
-  completed: 'Completed',
-  failed: 'Failed',
+  running: { en: 'Running', zh: '运行中' },
+  completed: { en: 'Completed', zh: '已完成' },
+  failed: { en: 'Failed', zh: '失败' },
   cancelled: ABORTED_LABEL,
 };
-const STATUS_TEXTS: ReadonlySet<string> = new Set([...Object.values(PHASE_LABELS), CANCELLED_LABEL]);
 const TOTAL_STATUS_MARKS: Record<TotalStatus, string> = {
   completed: SUCCESS_MARK.trimEnd(),
   failed: FAILURE_MARK.trimEnd(),
@@ -748,14 +750,14 @@ export class AgentSwarmProgressComponent extends Box implements DomComponent {
   private renderOrchestratingStatusLine(width: number): string {
     if (this.itemsStarted) {
       return truncateToWidth(
-        renderStatusLabel(ORCHESTRATING_LABEL, this.colors.primary),
+        renderStatusLabel(t(ORCHESTRATING_LABEL), this.colors.primary),
         width,
       );
     }
 
     const promptTemplate = collapseWhitespace(this.promptTemplateText);
     const label = renderStatusLabel(
-      promptTemplate.length > 0 ? PROMPTING_LABEL : ORCHESTRATING_LABEL,
+      t(promptTemplate.length > 0 ? PROMPTING_LABEL : ORCHESTRATING_LABEL),
       this.colors.primary,
     );
     if (promptTemplate.length === 0) return truncateToWidth(label, width);
@@ -1188,7 +1190,7 @@ export class AgentSwarmProgressComponent extends Box implements DomComponent {
     const template = this.itemsStarted
       ? ''
       : collapseWhitespace(stripTerminalSequences(this.promptTemplateText));
-    const label = template.length > 0 ? PROMPTING_LABEL : ORCHESTRATING_LABEL;
+    const label = t(template.length > 0 ? PROMPTING_LABEL : ORCHESTRATING_LABEL);
     const available = Math.max(0, width - 1 - visibleWidth(label) - PROMPTING_TEXT_TRAILING_GAP);
     const promptGap = visibleWidth(template) <= available - 1 ? 1 : 2;
     const promptWidth = Math.max(0, available - promptGap);
@@ -1279,9 +1281,8 @@ export class AgentSwarmProgressComponent extends Box implements DomComponent {
       member.cancelledMarkColor = this.colors.warning;
       member.cancelledBarColor = this.colors.warning;
     } else if (previousPhase === 'running') {
-      member.cancelledLabelText = capFinalOutputLabel(
-        runningCellLabelText(member, latestNonEmptyLine(member.latestModelText)),
-      );
+      const text = runningCellLabelText(member, latestNonEmptyLine(member.latestModelText));
+      member.cancelledLabelText = typeof text === 'string' ? capFinalOutputLabel(text) : text;
       member.cancelledLabelColor = cancelledLabelColor(this.colors);
       member.cancelledMarkColor = this.colors.warning;
       member.cancelledBarColor = this.colors.warning;
@@ -1433,7 +1434,7 @@ function agentSwarmResumeItemsFromArgs(args: Record<string, unknown>): string[] 
   ) {
     return [];
   }
-  return Object.keys(resumeAgentIds).map(() => RESUMED_ITEM_LABEL);
+  return Object.keys(resumeAgentIds).map(() => t(RESUMED_ITEM_LABEL));
 }
 
 function agentSwarmWorkItemsStartedFromArguments(argumentsText: string): boolean {
@@ -1465,7 +1466,7 @@ function agentSwarmPartialResumeItemsFromArguments(argumentsText: string): strin
   if (match === null) return [];
   return Array.from(
     { length: countPartialJsonObjectEntries(argumentsText, match.index + match[0].length) },
-    () => RESUMED_ITEM_LABEL,
+    () => t(RESUMED_ITEM_LABEL),
   );
 }
 
@@ -1911,14 +1912,14 @@ function totalStatus(
 }
 
 function totalStatusLabel(status: TotalStatus): string {
-  const map: Record<TotalStatus, string> = {
+  const map: Record<TotalStatus, LocalizedText> = {
     working: WORKING_LABEL,
     completed: COMPLETED_LABEL,
     suspended: SUSPENDED_LABEL,
     failed: FAILED_LABEL,
     aborted: ABORTED_LABEL,
   };
-  return map[status];
+  return t(map[status]);
 }
 
 function totalStatusColor(status: TotalStatus): ColorToken {
@@ -2010,7 +2011,7 @@ function cellLabel(member: AgentSwarmMember, snapshot: AgentSwarmSnapshot): Cell
   return { mark: '', text: PHASE_LABELS[snapshot.phase], paint: phaseColor(snapshot.phase) };
 }
 
-function runningCellLabelText(member: AgentSwarmMember, latestLine: string): string {
+function runningCellLabelText(member: AgentSwarmMember, latestLine: string): CellText {
   const itemText = collapseWhitespace(member.itemText);
   const text = latestLine.length > 0 ? latestLine : itemText;
   return text.length > 0 ? text : PHASE_LABELS.running;
@@ -2034,11 +2035,16 @@ function compactTerminalMark(member: AgentSwarmMember, phase: AgentSwarmPhase): 
   return undefined;
 }
 
+function shownText(text: CellText): string {
+  return typeof text === 'string' ? text : t(text);
+}
+
 function renderCellLabel(label: CellLabel, width: number, colors: ColorPalette): string {
   const style = chalk.hex(hexOf(label.paint, colors));
+  const labelText = shownText(label.text);
   const text = label.markPaint === undefined
-    ? style(label.mark + label.text)
-    : chalk.hex(hexOf(label.markPaint, colors))(label.mark) + style(label.text);
+    ? style(label.mark + labelText)
+    : chalk.hex(hexOf(label.markPaint, colors))(label.mark) + style(labelText);
   return truncateToWidth(text, width, style('…'));
 }
 
@@ -2358,11 +2364,12 @@ class AgentSwarmCell extends Box {
   }
 
   private showLabel(label: CellLabel): void {
-    const text = stripTerminalSequences(label.text);
+    const text = stripTerminalSequences(shownText(label.text));
     this.labelMark.textContent = label.mark;
     this.labelMark.style.color = styleColorOf(label.markPaint ?? label.paint);
     this.labelText.textContent = text;
     this.labelText.style.color = styleColorOf(label.paint);
-    this.labelText.style.userSelect = text.length > 0 && !STATUS_TEXTS.has(text) ? 'text' : undefined;
+    this.labelText.style.userSelect =
+      typeof label.text === 'string' && text.length > 0 ? 'text' : undefined;
   }
 }

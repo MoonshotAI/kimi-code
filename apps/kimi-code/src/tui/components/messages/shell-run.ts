@@ -10,6 +10,7 @@ import {
 
 import { HintRow } from '#/tui/components/dialogs/key-hints';
 import { SHELL_OUTPUT_PREVIEW_LINES } from '#/tui/constant/rendering';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { PointerLook } from '#/tui/theme/theme';
 import { formatBashOutputForDisplay, sanitizeShellOutput } from '#/tui/utils/shell-output';
@@ -22,8 +23,14 @@ const TIMER_INTERVAL_MS = 1000;
 const MAX_COMBINED_CHARS = 256 * 1024;
 const KEEP_COMBINED_CHARS = 64 * 1024;
 
-const TRUNCATED_RUNNING_NOTICE = '… (output truncated)';
-const BACKGROUND_HINT = '(ctrl+b to run in background)';
+const TRUNCATED_RUNNING_NOTICE: LocalizedText = {
+  en: '… (output truncated)',
+  zh: '…（输出已截断）',
+};
+const BACKGROUND_HINT: LocalizedText = {
+  en: '(ctrl+b to run in background)',
+  zh: '（ctrl+b 转到后台运行）',
+};
 
 interface RunningShape {
   readonly output: string | undefined;
@@ -34,12 +41,12 @@ interface RunningShape {
 interface ShellRunElements {
   readonly statusRow: Box;
   readonly status: TextBlock;
-  readonly notice: Box;
+  readonly notice: HintRow;
   readonly outputRow: Box;
   output: TextBlock;
   readonly timingRow: Box;
   readonly timing: TextBlock;
-  readonly hint: Box;
+  readonly hint: HintRow;
   finished: Box | undefined;
 }
 
@@ -119,6 +126,7 @@ export class ShellRunComponent extends Box implements DomComponent {
   }
 
   invalidate(): void {
+    this.showText();
     this.lines.invalidate();
     this.showElement();
   }
@@ -162,12 +170,16 @@ export class ShellRunComponent extends Box implements DomComponent {
     this.flush();
   }
 
+  private showText(): void {
+    if (this.running || this.backgrounded) {
+      this.textComponent.setText(this.renderText());
+    }
+  }
+
   private flush(): void {
     if (this.disposed) return;
     try {
-      if (this.running || this.backgrounded) {
-        this.textComponent.setText(this.renderText());
-      }
+      this.showText();
       this.showElement();
       this.requestRender();
     } catch {}
@@ -180,15 +192,15 @@ export class ShellRunComponent extends Box implements DomComponent {
     const dom: ShellRunElements = {
       statusRow: indentedRow(false, status),
       status,
-      notice: dimHint(TRUNCATED_RUNNING_NOTICE),
+      notice: dimHint(),
       outputRow: indentedRow(true, output),
       output,
       timingRow: indentedRow(false, timing),
       timing,
-      hint: dimHint(BACKGROUND_HINT),
+      hint: dimHint(),
       finished: undefined,
     };
-    this.append(dom.statusRow, dom.notice, dom.outputRow, dom.timingRow, dom.hint);
+    this.append(dom.statusRow, dom.notice.element, dom.outputRow, dom.timingRow, dom.hint.element);
     bindPointerLook(dom.timingRow, (look) => {
       this.timingLook = look;
       this.showTimingLook();
@@ -207,13 +219,17 @@ export class ShellRunComponent extends Box implements DomComponent {
     if (dom === undefined) return;
     const shape = this.running ? this.runningShape() : undefined;
     dom.statusRow.hidden = !this.backgrounded && (shape === undefined || shape.output !== undefined);
-    dom.status.textContent = this.backgrounded ? 'Moved to background.' : 'Running…';
-    dom.notice.hidden = shape?.dropped !== true;
+    dom.status.textContent = this.backgrounded
+      ? t({ en: 'Moved to background.', zh: '已转到后台。' })
+      : t({ en: 'Running…', zh: '正在运行…' });
+    dom.notice.text = t(TRUNCATED_RUNNING_NOTICE);
+    dom.notice.element.hidden = shape?.dropped !== true;
     dom.outputRow.hidden = shape?.output === undefined;
     this.showOutput(dom, shape?.output ?? '');
     dom.timingRow.hidden = shape === undefined;
     dom.timing.textContent = shape?.timing ?? '';
-    dom.hint.hidden = shape === undefined;
+    dom.hint.text = t(BACKGROUND_HINT);
+    dom.hint.element.hidden = shape === undefined;
     this.showFinished(this.running || this.backgrounded ? undefined : this.finishedOutput?.[DOM_ELEMENT]());
     this.showTimingLook();
   }
@@ -253,34 +269,41 @@ export class ShellRunComponent extends Box implements DomComponent {
     const trimmed = sanitizeShellOutput(this.combined).trimEnd();
     const lineCount = trimmed.length === 0 ? 0 : trimmed.split('\n').length;
     this.runningHidesRows = this.combinedTruncated || lineCount > RUNNING_TAIL_LINES;
-    if (trimmed.length === 0) return { output: undefined, dropped: false, timing: `(${String(elapsed)}s)` };
+    const elapsedText = t({ en: `(${String(elapsed)}s)`, zh: `已运行 ${String(elapsed)}s` });
+    if (trimmed.length === 0) return { output: undefined, dropped: false, timing: elapsedText };
     if (this.expanded) {
-      return { output: trimmed, dropped: this.combinedTruncated, timing: `(${String(elapsed)}s)` };
+      return { output: trimmed, dropped: this.combinedTruncated, timing: elapsedText };
     }
     const lines = trimmed.split('\n');
     const extra = Math.max(0, lines.length - RUNNING_TAIL_LINES);
     return {
       output: lines.slice(-RUNNING_TAIL_LINES).join('\n'),
       dropped: false,
-      timing: `${extra > 0 ? `+${String(extra)} lines ` : ''}(${String(elapsed)}s)`,
+      timing:
+        extra > 0
+          ? t({
+              en: `+${String(extra)} lines ${elapsedText}`,
+              zh: `还有 ${String(extra)} 行 · ${elapsedText}`,
+            })
+          : elapsedText,
     };
   }
 
   private renderText(): string {
     try {
       if (this.backgrounded) {
-        return `  ${currentTheme.fg('textDim', 'Moved to background.')}`;
+        return `  ${currentTheme.fg('textDim', t({ en: 'Moved to background.', zh: '已转到后台。' }))}`;
       }
       const dim = (s: string): string => currentTheme.fg('textDim', s);
       const { output, dropped, timing } = this.runningShape();
-      const notice = dropped ? `  ${dim(TRUNCATED_RUNNING_NOTICE)}\n` : '';
+      const notice = dropped ? `  ${dim(t(TRUNCATED_RUNNING_NOTICE))}\n` : '';
       const body =
         output === undefined
-          ? `  ${dim('Running…')}`
+          ? `  ${dim(t({ en: 'Running…', zh: '正在运行…' }))}`
           : notice + output.split('\n').map((line) => `  ${dim(line)}`).join('\n');
-      return `${body}\n  ${dim(timing)}\n  ${dim(BACKGROUND_HINT)}`;
+      return `${body}\n  ${dim(timing)}\n  ${dim(t(BACKGROUND_HINT))}`;
     } catch {
-      return '  (output unavailable)';
+      return t({ en: '  (output unavailable)', zh: '  （无法显示输出）' });
     }
   }
 }
@@ -299,6 +322,6 @@ function indentedRow(selectable: boolean, block: TextBlock): Box {
   return row;
 }
 
-function dimHint(text: string): Box {
-  return new HintRow({ color: themeColor('textDim') }, { paddingLeft: 2 }, text).element;
+function dimHint(): HintRow {
+  return new HintRow({ color: themeColor('textDim') }, { paddingLeft: 2 });
 }

@@ -15,18 +15,16 @@ import {
 import { renderHeaderContent } from '#/tui/components/messages/truncated-header-line';
 import { MESSAGE_INDENT, THINKING_PREVIEW_LINES } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { Elapsed } from '#/tui/types';
 import { isWhitespaceCode, renderMessageLines, setBoxChildren } from '#/tui/utils/message-lines';
 import { isRenderCacheEnabled, WidthRenderCache } from '#/tui/utils/render-cache';
 import { elapsedLabel, elapsedSuffix, shownSeconds, TitleSweep } from './running-title';
 
-const LIVE_LABEL = 'Thinking';
+const LIVE_LABEL: LocalizedText = { en: 'Thinking', zh: '正在思考' };
 const FINALIZED_FOLD_HINT_ROWS = 1;
-const LIVE_TITLE_GLYPHS = Array.from(
-  new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(STATUS_BULLET + LIVE_LABEL),
-  ({ segment }) => segment,
-);
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 export type ThinkingRenderMode = 'live' | 'finalized';
 
@@ -36,7 +34,7 @@ export type FinishedThinkingForm =
 
 interface ThinkingElements {
   readonly liveTitle: TextBlock;
-  readonly titleGlyphs: readonly Span[];
+  titleGlyphs: readonly Span[];
   readonly elapsed: Span;
   readonly openedHeader: Box;
   readonly openedTitle: TextBlock;
@@ -149,7 +147,10 @@ export class ThinkingComponent extends Box implements DomComponent {
     this.liveTailCache = undefined;
     this.bodyRestyle = true;
     this.fullBoxDirty = true;
-    if (this.dom !== undefined && this.mode === 'live') this.paintTitle(this.dom);
+    if (this.dom === undefined) return;
+    this.syncTitle(this.dom);
+    if (this.mode === 'live') this.paintTitle(this.dom);
+    this.syncFold(this.dom);
   }
 
   setText(text: string): void {
@@ -268,7 +269,7 @@ export class ThinkingComponent extends Box implements DomComponent {
   private buildElement(): ThinkingElements {
     const dom: ThinkingElements = {
       liveTitle: new TextBlock(),
-      titleGlyphs: LIVE_TITLE_GLYPHS.map((glyph) => new Span(glyph)),
+      titleGlyphs: [],
       elapsed: new Span(),
       openedHeader: new Box(),
       openedTitle: new TextBlock(),
@@ -284,7 +285,7 @@ export class ThinkingComponent extends Box implements DomComponent {
     const line = { textWrap: 'nowrap', textOverflow: 'ellipsis', userSelect: 'none' } as const;
     Object.assign(dom.liveTitle.style, line);
     dom.elapsed.style.dim = true;
-    dom.liveTitle.append(...dom.titleGlyphs, dom.elapsed);
+    this.syncTitle(dom);
     Object.assign(dom.openedTitle.style, { ...line, color: themeColor('textDim') });
     dom.openedHeader.style.paddingLeft = MESSAGE_INDENT.length;
     dom.openedHeader.append(dom.openedTitle);
@@ -348,9 +349,16 @@ export class ThinkingComponent extends Box implements DomComponent {
     if (folded && !live) dom.foldHint.textContent = foldHint(this.bodyRows - THINKING_PREVIEW_LINES);
   }
 
+  private syncTitle(dom: ThinkingElements): void {
+    const title = STATUS_BULLET + t(LIVE_LABEL);
+    if (title === dom.titleGlyphs.map((glyph) => glyph.textContent).join('')) return;
+    dom.titleGlyphs = Array.from(GRAPHEMES.segment(title), ({ segment }) => new Span(segment));
+    dom.liveTitle.replaceChildren(...dom.titleGlyphs, dom.elapsed);
+  }
+
   private paintTitle(dom: ThinkingElements): void {
     this.titleBackground = currentTheme.terminalBackground();
-    const colors = this.sweep.glyphColors(LIVE_TITLE_GLYPHS);
+    const colors = this.sweep.glyphColors(dom.titleGlyphs.map((glyph) => glyph.textContent));
     for (const [index, glyph] of dom.titleGlyphs.entries()) glyph.style.color = colors[index];
     dom.elapsed.textContent = elapsedLabel(this.startedAtMs, Date.now());
   }
@@ -472,7 +480,7 @@ export class ThinkingComponent extends Box implements DomComponent {
       const paint = this.sweep.painter();
       const title =
         paint(STATUS_BULLET, 0) +
-        paint(LIVE_LABEL, visibleWidth(STATUS_BULLET)) +
+        paint(t(LIVE_LABEL), visibleWidth(STATUS_BULLET)) +
         elapsedSuffix(this.startedAtMs, Date.now());
       return truncateToWidth(title, width, '…');
     }
@@ -522,7 +530,7 @@ export class ThinkingComponent extends Box implements DomComponent {
     this.frameRequest = undefined;
     if (this.disposed || this.mode !== 'live') return;
     if (!this.isConnected && !this.standaloneRendered) return;
-    this.sweep.advance(time, visibleWidth(STATUS_BULLET + LIVE_LABEL), true);
+    this.sweep.advance(time, visibleWidth(STATUS_BULLET + t(LIVE_LABEL)), true);
     const shown = `${this.sweep.frameKey}|${String(shownSeconds(this.startedAtMs, Date.now()))}`;
     if (shown !== this.shownAnimation) {
       this.shownAnimation = shown;
@@ -543,7 +551,10 @@ export class ThinkingComponent extends Box implements DomComponent {
 }
 
 function foldHint(remaining: number): string {
-  return `… (${String(remaining)} more lines, ctrl+o to expand)`;
+  return t({
+    en: `… (${String(remaining)} more lines, ctrl+o to expand)`,
+    zh: `… 还有 ${String(remaining)} 行（ctrl+o 展开）`,
+  });
 }
 
 function renderWrappedLines(contentWidth: number, text: string, styled: boolean): string[] {

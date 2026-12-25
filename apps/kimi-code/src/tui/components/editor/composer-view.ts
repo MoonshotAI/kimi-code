@@ -1,3 +1,4 @@
+import { visibleWidth } from '@moonshot-ai/pi-tui';
 import {
   Box,
   Span,
@@ -8,13 +9,14 @@ import {
   type ThemeColor,
 } from '@moonshot-ai/pi-tui/dom';
 
+import { t, type LocalizedText } from '#/tui/i18n';
 import type { ColorToken } from '#/tui/theme';
 
 import { showText, UNFOCUSED_OPACITY } from '../dialogs/dialog-elements';
 import type { InputMode } from './prompt-input';
 import type { TextRange } from './prompt-text';
 
-const SHELL_LABEL = ' ! shell mode ';
+const SHELL_LABEL: LocalizedText = { en: ' ! shell mode ', zh: ' ! Shell 模式 ' };
 const MIN_VISIBLE_LINES = 5;
 const SCREEN_SHARE = 0.3;
 
@@ -49,6 +51,7 @@ export class ComposerView {
   private readonly frame = new Box();
   private readonly symbol = overlay({ left: 0, width: 3 });
   private readonly shellLabel = overlay({ left: 1 });
+  private readonly shellLabelText = new Span();
   private readonly connectors = [overlay({ left: 0 }, '├'), overlay({ right: 0 }, '┤')] as const;
 
   constructor() {
@@ -56,9 +59,8 @@ export class ComposerView {
     this.frame.style.borderStyle = 'rounded';
     Object.assign(this.textArea.style, { paddingLeft: 3, paddingRight: 1 });
     this.textArea.autoFocus = true;
-    const label = new Span(SHELL_LABEL);
-    Object.assign(label.style, { color: COMPOSER_COLORS.shellMode, bold: true });
-    this.shellLabel.append(label);
+    Object.assign(this.shellLabelText.style, { color: COMPOSER_COLORS.shellMode, bold: true });
+    this.shellLabel.append(this.shellLabelText);
     this.frame.append(this.symbol, this.textArea);
     this.root.append(this.frame, this.shellLabel, ...this.connectors);
   }
@@ -74,7 +76,8 @@ export class ComposerView {
     showText(this.symbol, shell ? ' ! ' : ' > ');
     this.symbol.style.color = shell ? border : undefined;
     const { width } = this.root.getBoundingClientRect();
-    this.shellLabel.hidden = !shell || width < SHELL_LABEL.length + 2;
+    showText(this.shellLabelText, t(SHELL_LABEL));
+    this.shellLabel.hidden = !shell || width < visibleWidth(t(SHELL_LABEL)) + 2;
     for (const connector of this.connectors) {
       connector.hidden = !connectedAbove || highlighted;
       connector.style.color = border;

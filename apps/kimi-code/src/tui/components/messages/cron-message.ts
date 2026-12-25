@@ -1,9 +1,16 @@
 import { Spacer, Text, visibleWidth } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, type DomComponent, themeColor } from '@moonshot-ai/pi-tui/dom';
+import {
+  Box,
+  DOM_ELEMENT,
+  type DomComponent,
+  type TextBlock,
+  themeColor,
+} from '@moonshot-ai/pi-tui/dom';
 
-import { multiLine } from '#/tui/components/dialogs/dialog-elements';
+import { multiLine, showText } from '#/tui/components/dialogs/dialog-elements';
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import type { CronTranscriptData } from '#/tui/types';
@@ -11,20 +18,18 @@ import type { CronTranscriptData } from '#/tui/types';
 export class CronMessageComponent extends Box implements DomComponent {
   private readonly spacer = new Spacer(1);
   private readonly tone: keyof ColorPalette;
-  private readonly title: string;
-  private readonly detail: string | undefined;
+  private readonly titleLine: TextBlock;
+  private readonly detailLine: TextBlock;
   private readonly promptText: Text;
   private readonly prompt: string;
 
   constructor(
     prompt: string,
-    data: CronTranscriptData,
+    private readonly data: CronTranscriptData,
   ) {
     super();
     const missed = data.missedCount !== undefined;
     this.tone = data.stale === true || missed ? 'warning' : 'accent';
-    this.title = missed ? 'Missed scheduled reminders' : 'Scheduled reminder fired';
-    this.detail = cronDetail(data);
     this.prompt = prompt;
     this.promptText = new Text(currentTheme.fg('text', prompt), 0, 0);
     const marker = multiLine(STATUS_BULLET, {
@@ -36,14 +41,19 @@ export class CronMessageComponent extends Box implements DomComponent {
     });
     const body = new Box();
     Object.assign(body.style, { flexGrow: 1, flexBasis: 0 });
-    body.append(multiLine(this.title, { bold: true, color: themeColor(this.tone) }));
-    if (this.detail !== undefined) body.append(multiLine(this.detail, { color: themeColor('textDim') }));
+    const detail = cronDetail(data);
+    this.titleLine = multiLine(cronTitle(data), { bold: true, color: themeColor(this.tone) });
+    this.detailLine = multiLine(detail ?? '', { color: themeColor('textDim') });
+    body.append(this.titleLine);
+    if (detail !== undefined) body.append(this.detailLine);
     body.append(multiLine(prompt, { color: themeColor('text') }));
     Object.assign(this.style, { flexDirection: 'row', paddingTop: 1 });
     this.append(marker, body);
   }
 
   invalidate(): void {
+    showText(this.titleLine, cronTitle(this.data));
+    showText(this.detailLine, cronDetail(this.data) ?? '');
     this.promptText.setText(currentTheme.fg('text', this.prompt));
     this.promptText.invalidate();
   }
@@ -62,13 +72,15 @@ export class CronMessageComponent extends Box implements DomComponent {
       lines.push(line);
     }
 
-    const titleLines = new Text(currentTheme.boldFg(this.tone, this.title), 0, 0).render(contentWidth);
+    const title = currentTheme.boldFg(this.tone, cronTitle(this.data));
+    const titleLines = new Text(title, 0, 0).render(contentWidth);
     for (let i = 0; i < titleLines.length; i += 1) {
       lines.push(`${i === 0 ? bullet : continuationIndent}${titleLines[i]}`);
     }
 
-    if (this.detail !== undefined) {
-      const detailLines = new Text(currentTheme.fg('textDim', this.detail), 0, 0).render(contentWidth);
+    const detail = cronDetail(this.data);
+    if (detail !== undefined) {
+      const detailLines = new Text(currentTheme.fg('textDim', detail), 0, 0).render(contentWidth);
       for (const line of detailLines) {
         lines.push(`${continuationIndent}${line}`);
       }
@@ -87,17 +99,32 @@ export class CronMessageComponent extends Box implements DomComponent {
   }
 }
 
+function cronTitle(data: CronTranscriptData): string {
+  return data.missedCount !== undefined
+    ? t({ en: 'Missed scheduled reminders', zh: '错过的定时提醒' })
+    : t({ en: 'Scheduled reminder fired', zh: '定时提醒已触发' });
+}
+
 function cronDetail(data: CronTranscriptData): string | undefined {
   const parts: string[] = [];
   if (data.cron !== undefined && data.cron.length > 0) parts.push(data.cron);
-  if (data.jobId !== undefined && data.jobId.length > 0) parts.push(`job ${data.jobId}`);
-  if (data.recurring === false) parts.push('one-shot');
+  if (data.jobId !== undefined && data.jobId.length > 0) {
+    parts.push(t({ en: `job ${data.jobId}`, zh: `任务 ${data.jobId}` }));
+  }
+  if (data.recurring === false) parts.push(t({ en: 'one-shot', zh: '单次' }));
   if (data.coalescedCount !== undefined && data.coalescedCount > 1) {
-    parts.push(`${String(data.coalescedCount)} fires coalesced`);
+    parts.push(
+      t({
+        en: `${String(data.coalescedCount)} fires coalesced`,
+        zh: `已合并 ${String(data.coalescedCount)} 次触发`,
+      }),
+    );
   }
   if (data.missedCount !== undefined) {
-    parts.push(`${String(data.missedCount)} missed`);
+    parts.push(
+      t({ en: `${String(data.missedCount)} missed`, zh: `错过 ${String(data.missedCount)} 次` }),
+    );
   }
-  if (data.stale === true) parts.push('final delivery');
+  if (data.stale === true) parts.push(t({ en: 'final delivery', zh: '最后一次提醒' }));
   return parts.length > 0 ? parts.join(' | ') : undefined;
 }

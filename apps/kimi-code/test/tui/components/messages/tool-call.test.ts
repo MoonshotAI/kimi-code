@@ -6,6 +6,7 @@ import { setExperimentalFeatures } from '#/tui/commands/experimental-flags';
 import { ToolCallComponent } from '#/tui/components/messages/tool-call';
 import { TruncatedHeaderLine } from '#/tui/components/messages/truncated-header-line';
 import { NOTIFY_USER_MARK, STATUS_BULLET } from '#/tui/constant/symbols';
+import { setLocale } from '#/tui/i18n';
 import { darkColors } from '#/tui/theme/colors';
 import { setRenderCacheEnabled } from '#/tui/utils/render-cache';
 
@@ -32,6 +33,7 @@ describe('ToolCallComponent', () => {
   afterEach(() => {
     vi.useRealTimers();
     setExperimentalFeatures([]);
+    setLocale('en');
   });
 
   it('uses the shared non-emoji tool status bullet', () => {
@@ -2498,6 +2500,13 @@ describe('ToolCallComponent', () => {
         errorText: 'subagent exceeded max_steps',
       });
       expect(component.getSubagentSnapshot().errorText).toBe('subagent exceeded max_steps');
+    });
+
+    it('gives the friendly generic of a background failure in the language in use', () => {
+      const component = makeBackgroundAgentComponent();
+      component.setBackgroundTaskTerminalStatus('failed');
+      setLocale('zh');
+      expect(component.getSubagentSnapshot().errorText).toBe('后台 Agent 失败');
     });
 
     it('setBackgroundTaskTerminalStatus errorText is written even on first call', () => {

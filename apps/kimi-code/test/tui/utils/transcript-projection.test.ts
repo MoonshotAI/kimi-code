@@ -1,5 +1,5 @@
 import { sliceByColumn, visibleWidth, type Component } from '@moonshot-ai/pi-tui';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { AgentGroupComponent } from '#/tui/components/messages/agent-group';
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
@@ -12,6 +12,7 @@ import {
   computeWriteStats,
 } from '#/tui/components/messages/tool-renderers/chip';
 import type { TranscriptPresentationOptions } from '#/tui/config';
+import { setLocale } from '#/tui/i18n';
 import type { ToolResultBlockData } from '#/tui/types';
 import {
   deriveGroupView,
@@ -116,6 +117,10 @@ function summary(components: readonly Component[], presentation = options()) {
   if (title.kind === 'item') return { fragments: [titleText(title)], added: 0, removed: 0, failed: 0, interrupted: 0 };
   return { ...title, fragments: title.text.split(', ') };
 }
+
+afterEach(() => {
+  setLocale('en');
+});
 
 describe('transcript projection', () => {
   it('returns the original source list when every grouping option is off or not fullscreen', () => {
@@ -1108,6 +1113,22 @@ describe('group view', () => {
       .toBe('Running 1 command, calling github 1 time');
   });
 
+  it('marks what is done and what is running once each in a Chinese title', () => {
+    setLocale('zh');
+    const running = tool('Bash', { command: 'make' }, null);
+    const { timeline, at } = scriptedTimeline();
+    at(0).turnStarted();
+    at(0).callStarted(idOf(running), 'Bash');
+    const title = (components: readonly Component[]): string =>
+      titleText(groupView(onlyGroup(components, compact), timeline, 300).title);
+
+    const done = [thought(3000), tool('Read', { path: '/work/a.ts' }), tool('Grep')];
+    expect(title(done)).toBe('已思考 3s，读取 1 个文件，搜索 1 次');
+    expect(title([...done, running])).toBe(
+      '已思考 3s，读取 1 个文件，搜索 1 次，正在运行 1 条命令',
+    );
+  });
+
   it('streams the latest paragraph of a live thought into the tail without a timer', () => {
     const { timeline, at } = scriptedTimeline();
     const group = onlyGroup([new ThinkingComponent('reasoning', true, 'live')], compact);
@@ -1126,6 +1147,17 @@ describe('group view', () => {
     at(0).turnStarted();
     at(100).thinkingDelta('\n\n');
     expect(groupView(group, timeline, 200, true).tail).toEqual({ kind: 'blank' });
+  });
+
+  it('draws a blank tail instead of repeating a Chinese title', () => {
+    setLocale('zh');
+    const { timeline, at } = scriptedTimeline();
+    const group = onlyGroup([new ThinkingComponent('reasoning', true, 'live')], compact);
+    at(0).turnStarted();
+    at(100).thinkingDelta('\n\n');
+    const view = groupView(group, timeline, 200, true);
+    expect(titleText(view.title)).toBe('正在思考');
+    expect(view.tail).toEqual({ kind: 'blank' });
   });
 
   it('prepares an unnamed pending call as a tool call, then by the name the card shows', () => {

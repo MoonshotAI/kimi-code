@@ -1,5 +1,6 @@
 import chalk from 'chalk';
 
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 
 export type DiffLineKind = 'context' | 'add' | 'delete';
@@ -165,12 +166,27 @@ function formatDiffRow(line: DiffLine, s: DiffStyles): string {
   return gutter + '  ' + line.code;
 }
 
+export interface ClusteredDiff {
+  readonly lines: string[];
+  readonly hiddenHint: string | undefined;
+}
+
 export function renderDiffLinesClustered(
   oldText: string,
   newText: string,
   path: string,
   opts: ClusteredDiffOptions = {},
 ): string[] {
+  const { lines, hiddenHint } = renderClusteredDiff(oldText, newText, path, opts);
+  return hiddenHint === undefined ? lines : [...lines, hiddenHint];
+}
+
+export function renderClusteredDiff(
+  oldText: string,
+  newText: string,
+  path: string,
+  opts: ClusteredDiffOptions = {},
+): ClusteredDiff {
   const s = makeDiffStyles();
   const contextLines = opts.contextLines ?? 3;
   const maxLines = opts.maxLines;
@@ -193,7 +209,7 @@ export function renderDiffLinesClustered(
   header += path;
   output.push(header);
 
-  if (clusters.length === 0) return output;
+  if (clusters.length === 0) return { lines: output, hiddenHint: undefined };
 
   const cap = maxLines !== undefined && maxLines >= 0 ? maxLines : Number.POSITIVE_INFINITY;
   let body = 0;
@@ -213,7 +229,14 @@ export function renderDiffLinesClustered(
           truncated = true;
           break;
         }
-        output.push(s.meta(`     … ${String(gap)} unchanged line${gap > 1 ? 's' : ''} …`));
+        output.push(
+          s.meta(
+            t({
+              en: `     … ${String(gap)} unchanged line${gap > 1 ? 's' : ''} …`,
+              zh: `     … ${String(gap)} 行未改动 …`,
+            }),
+          ),
+        );
         body++;
       }
     }
@@ -230,17 +253,16 @@ export function renderDiffLinesClustered(
     }
   }
 
-  if (truncated) {
-    const hidden = changedCount - shownChanges;
-    if (hidden > 0) {
-      const hint = opts.expandKeyHint ?? 'ctrl+o';
-      output.push(
-        s.meta(
-          `     … ${String(hidden)} more change${hidden > 1 ? 's' : ''} hidden (${hint} to expand)`,
-        ),
-      );
-    }
-  }
-
-  return output;
+  const hidden = truncated ? changedCount - shownChanges : 0;
+  if (hidden <= 0) return { lines: output, hiddenHint: undefined };
+  const hint = opts.expandKeyHint ?? 'ctrl+o';
+  return {
+    lines: output,
+    hiddenHint: s.meta(
+      t({
+        en: `     … ${String(hidden)} more change${hidden > 1 ? 's' : ''} hidden (${hint} to expand)`,
+        zh: `     … 还有 ${String(hidden)} 行改动（${hint} 展开）`,
+      }),
+    ),
+  };
 }

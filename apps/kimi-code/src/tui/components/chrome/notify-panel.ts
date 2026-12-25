@@ -16,6 +16,7 @@ import { Markdown } from '#/tui/components/markdown/markdown';
 
 import { MAIN_AGENT_ID } from '#/tui/constant/kimi-tui';
 import { UPDATES_PROMPT_FOLD_SCREEN_ROWS } from '#/tui/constant/rendering';
+import { t } from '#/tui/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import { createMarkdownOptions } from '#/tui/utils/markdown-options';
@@ -569,16 +570,27 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
       if (!this.hasFocus && !this.keptOpen) return [];
       return [
         { text: ' ', color: ruleColor },
-        { text: this.hasFocus ? text : 'close', color: 'textDim', action: { kind: 'close' } },
+        {
+          text: this.hasFocus ? text : t({ en: 'close', zh: '关闭' }),
+          color: 'textDim',
+          action: { kind: 'close' },
+        },
         { text: ' ─', color: ruleColor },
       ];
     };
     const focusedHints: string[] = [];
-    if (this.channels.length > 1) focusedHints.push('←→ agent');
-    if (this.bodyOverflows(width)) focusedHints.push('↑↓ scroll');
-    if (ch.entries.length > 1) focusedHints.push('shift+←→ update');
-    const hint = this.hasFocus ? focusedHints.join(' · ') : 'ctrl+n to browse';
-    const escape = this.ended || this.promptNeedsRows() ? 'esc close' : 'esc back';
+    if (this.channels.length > 1) focusedHints.push(t({ en: '←→ agent', zh: '←→ 切换 Agent' }));
+    if (this.bodyOverflows(width)) focusedHints.push(t({ en: '↑↓ scroll', zh: '↑↓ 滚动' }));
+    if (ch.entries.length > 1) {
+      focusedHints.push(t({ en: 'shift+←→ update', zh: 'shift+←→ 切换进展' }));
+    }
+    const hint = this.hasFocus
+      ? focusedHints.join(' · ')
+      : t({ en: 'ctrl+n to browse', zh: 'ctrl+n 浏览' });
+    const escape =
+      this.ended || this.promptNeedsRows()
+        ? t({ en: 'esc close', zh: 'esc 关闭' })
+        : t({ en: 'esc back', zh: 'esc 返回' });
     const candidates: [HeadSegment[], HeadSegment[]][] = [
       [label(this.tabSegments(true), hint), leave(escape)],
       [label(this.tabSegments(true), ''), leave(escape)],
@@ -594,8 +606,15 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
   private stubSegments(width: number): HeadSegment[] {
     const marker: HeadSegment = { text: ' ▸ ', color: 'primary', action: EXPAND };
     const total = this.channels.reduce((sum, ch) => sum + ch.entries.length, 0);
-    const count = `${String(total)} ${total === 1 ? 'update' : 'updates'}`;
-    const tail: HeadSegment = { text: ' · ctrl+n to expand', color: 'textDim', action: EXPAND };
+    const count = t({
+      en: `${String(total)} ${total === 1 ? 'update' : 'updates'}`,
+      zh: `${String(total)} 条进展`,
+    });
+    const tail: HeadSegment = {
+      text: t({ en: ' · ctrl+n to expand', zh: ' · ctrl+n 展开' }),
+      color: 'textDim',
+      action: EXPAND,
+    };
     const head: HeadSegment[] = [
       marker,
       ...this.tabSegments(),
@@ -610,7 +629,14 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
       }
     }
     if (segmentsWidth(head) + segmentsWidth([tail]) <= width) return [...head, tail];
-    return [marker, { text: `${count} · ctrl+n to expand`, color: 'textDim', action: EXPAND }];
+    return [
+      marker,
+      {
+        text: t({ en: `${count} · ctrl+n to expand`, zh: `${count} · ctrl+n 展开` }),
+        color: 'textDim',
+        action: EXPAND,
+      },
+    ];
   }
 
   private tabSegments(
