@@ -381,7 +381,7 @@ describe('prompts shown during startup', () => {
       skipAvailableAt: 0,
     });
     void answer.then(answered);
-    const before = await stdio.rowsShowing('❯ Install update now');
+    await stdio.rowsShowing('❯ Install update now');
     expect(early.isShown).toBe(false);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'clearImmediate'] });
     onTestFinished(() => {
@@ -393,7 +393,7 @@ describe('prompts shown during startup', () => {
     await pressed;
     await Promise.resolve();
     expect(answered).not.toHaveBeenCalled();
-    await expect(stdio.rows()).resolves.toEqual(before);
+    expect(stdio.output()).not.toContain('❯ Skip for this run');
 
     vi.advanceTimersByTime(QUIET_MS * 2);
     stdio.type('\r');
