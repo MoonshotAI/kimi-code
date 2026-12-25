@@ -182,7 +182,7 @@ describe('HostsPanel', () => {
   it('tests a new host before saving it and connects right after without copying providers', async () => {
     const { test, save, connect, copyProviders } = mountPanel();
     await flush();
-    expect(host.querySelector('.block-state--empty')).not.toBeNull();
+    expect(host.querySelector('.re-empty')).not.toBeNull();
     expect(host.querySelector('.re-hosts')).toBeNull();
     addButton().click();
     await nextTick();
@@ -249,10 +249,10 @@ describe('HostsPanel', () => {
     });
     await flush();
 
+    host.querySelector<HTMLButtonElement>('.re-row .re-row-reconnect')!.click();
+    await vi.waitFor(() => expect(connect).toHaveBeenCalledExactlyOnceWith('devbox'));
     await expandFailure();
     expect(host.querySelector('.re-row-failure .etr-hint')).not.toBeNull();
-    host.querySelector<HTMLButtonElement>('.re-row-failure .re-row-reconnect')!.click();
-    await vi.waitFor(() => expect(connect).toHaveBeenCalledExactlyOnceWith('devbox'));
     host.querySelector<HTMLButtonElement>('.re-row-failure .re-row-edit')!.click();
     await nextTick();
     expect(host.querySelector('.settings-subpage-title')?.textContent).toContain('devbox');
@@ -376,9 +376,7 @@ describe('HostsPanel status', () => {
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     expect(host.querySelector('.re-row-status--disabled')).toBeNull();
 
-    expect(host.querySelector('.re-row-action')).toBeNull();
-    await expandFailure();
-    host.querySelector<HTMLButtonElement>('.re-row-failure .re-row-action')!.click();
+    host.querySelector<HTMLButtonElement>('.re-row .re-row-action')!.click();
     await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(2));
     expect(save).toHaveBeenCalledOnce();
   });
@@ -620,7 +618,7 @@ describe('HostsPanel SSH config hosts', () => {
     mountPanel({ loadSshHosts: async () => hosts });
     await flush();
 
-    expect(host.querySelector('.block-state--empty')).not.toBeNull();
+    expect(host.querySelector('.re-empty')).not.toBeNull();
     expect(host.querySelector('.re-hosts')).toBeNull();
     addButton().click();
     await nextTick();

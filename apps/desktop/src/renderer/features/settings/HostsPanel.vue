@@ -12,7 +12,7 @@ import { useHostFailureText } from '../composables/useHostFailureText';
 import HostTestResult from './HostTestResult.vue';
 import SettingsPageAction, { SettingsPageActionsKey } from './SettingsPageAction.vue';
 import SettingsSubpage from './SettingsSubpage.vue';
-import { BlockState, ExpandToggle, InlineNotice, SettingsRow, SettingsSection, StatusLabel, type StatusLabelType } from './ui';
+import { InlineNotice, SettingsRow, SettingsSection, StatusLabel, type StatusLabelType } from './ui';
 
 const props = defineProps<{
   openSshConfig?: (path: string) => void;
@@ -590,7 +590,15 @@ void loadHosts();
             </Field>
 
             <div class="re-advanced">
-              <ExpandToggle class="re-advanced-toggle" :expanded="advancedOpen" :label="t('settings.hosts.advanced')" @update:expanded="advancedOpen = $event" />
+              <button
+                type="button"
+                class="re-advanced-toggle"
+                :aria-expanded="advancedOpen"
+                @click="advancedOpen = !advancedOpen"
+              >
+                <span>{{ t('settings.hosts.advanced') }}</span>
+                <Icon name="chevron-down" size="sm" :class="{ 'is-collapsed': !advancedOpen }" />
+              </button>
               <div v-if="advancedOpen" class="re-advanced-body">
                 <Field :label="t('settings.hosts.binLabel')" :hint="t('settings.hosts.binHint')">
                   <Input v-model="remoteBin" size="sm" placeholder="~/.kimi-code/bin/kimi" :disabled="busy || testing" autocomplete="off" autocapitalize="off" spellcheck="false" @update:model-value="clearResult" />
@@ -701,6 +709,14 @@ void loadHosts();
               @click.stop="copyRow(row.id)"
             >{{ t('settings.hosts.retry') }}</Button>
             <span class="re-row-actions">
+              <Button
+                v-if="showsFailure(row)"
+                class="re-row-action re-row-reconnect"
+                variant="secondary"
+                size="xs"
+                :loading="retrying(row)"
+                @click.stop="reconnect(row.id)"
+              >{{ t('settings.hosts.reconnect') }}</Button>
               <IconButton
                 class="re-row-more"
                 :class="{ open: rowMenuOpen && rowMenuId === row.id }"
@@ -741,7 +757,6 @@ void loadHosts();
               :detail="row.connectError ?? ''"
             />
             <div class="re-row-failure-actions">
-              <Button class="re-row-action re-row-reconnect" variant="secondary" size="xs" :loading="retrying(row)" @click="reconnect(row.id)">{{ t('settings.hosts.reconnect') }}</Button>
               <Button class="re-row-edit" variant="secondary" size="xs" @click="startEdit(row)">{{ t('settings.hosts.edit') }}</Button>
             </div>
           </div>
@@ -755,7 +770,10 @@ void loadHosts();
           </div>
         </div>
       </SettingsSection>
-      <BlockState v-else state="empty" :title="t('settings.hosts.emptyTitle')" :hint="t('settings.hosts.emptyHint')" />
+      <div v-else class="re-empty">
+        <p class="re-empty__title">{{ t('settings.hosts.emptyTitle') }}</p>
+        <p class="re-empty__hint">{{ t('settings.hosts.emptyHint') }}</p>
+      </div>
 
       <InlineNotice v-if="error" class="re-notice" tone="error" role="alert" divided>{{ error }}</InlineNotice>
       <InlineNotice v-if="loadFailed" class="re-notice re-load-failed" tone="warning" divided>
@@ -826,31 +844,90 @@ void loadHosts();
 .re-row-error, .re-row-notice { color: var(--color-text-muted); }
 .re-row-copy-retry { flex: none; }
 .re-row-actions { display: flex; flex: none; align-items: center; gap: var(--space-1); }
+.re-row-actions :deep(.kw-icon) { width: 18px; height: 18px; }
 .re-row-create-project, .re-row-more { flex: none; color: var(--color-text-faint); }
+.re-row-more { opacity: 0; pointer-events: none; transition: opacity var(--duration-fast) var(--ease-out); }
+.re-row:hover .re-row-more,
+.re-row:focus-within .re-row-more,
+.re-row-more.open { opacity: 1; pointer-events: auto; }
 .re-row-more.open { background: var(--color-hover); color: var(--color-text); }
-.re-row-failure { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); padding: 0 0 var(--space-3); }
+.re-row-failure,
+.re-row-setup {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 var(--space-3);
+  padding: var(--space-3);
+  border: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  border-radius: var(--radius-md);
+}
 .re-row-failure > :first-child { align-self: stretch; min-width: 0; }
 .re-row-failure-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.re-row-setup { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); padding: 0 0 var(--space-3); font-family: var(--font-ui); }
+.re-row-setup { font-family: var(--font-ui); }
 .re-row-setup-text { margin: 0; color: var(--color-text-muted); font-size: var(--text-xs); line-height: 18px; }
 .re-row-setup-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .re-notice { min-height: 42px; padding: var(--space-2) 0; }
 .re-form { display: flex; flex-direction: column; gap: var(--space-4); }
 .re-form :deep(.ui-field) { gap: var(--space-1); }
+.re-form :deep(.ui-input:not(.has-error)) {
+  border-color: transparent;
+  background: var(--color-hover);
+}
+.re-form :deep(.ui-input:not(.has-error):focus) {
+  border-color: var(--color-accent);
+  box-shadow: none;
+}
+.re-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-10) var(--space-4);
+  text-align: center;
+  font-family: var(--font-ui);
+}
+.re-empty__title { margin: 0; font-size: var(--text-base); line-height: 20px; color: var(--color-text-muted); }
+.re-empty__hint { margin: 0; font-size: var(--text-xs); line-height: 18px; color: var(--color-text-faint); }
 .re-input-row { display: flex; align-items: center; gap: var(--space-2); }
 .re-input-row > :first-child { flex: 1; min-width: 0; }
 .re-browse { flex: none; }
 .re-hosts { display: flex; flex-direction: column; gap: var(--space-2); }
 .re-hosts-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 28px; }
-.re-hosts-actions { display: flex; align-items: center; gap: var(--space-1); flex: none; }
+.re-hosts-actions { display: flex; align-items: center; gap: var(--space-2); flex: none; }
+.re-hosts-actions :deep(.kw-icon) { width: 18px; height: 18px; }
 p.re-hosts-note { margin: 0; padding: var(--space-2) 0; color: var(--color-text-faint); font-family: var(--font-ui); font-size: var(--text-xs); line-height: 18px; }
 .re-page-hint { margin: 0; color: var(--color-text-faint); font-family: var(--font-ui); font-size: var(--text-xs); line-height: 18px; }
 .re-host-copy { display: flex; align-items: baseline; gap: var(--space-3); min-width: 0; }
 .re-host-target { overflow: hidden; min-width: 0; color: var(--color-text-faint); font-size: var(--text-xs); line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
 .re-host-add { flex: none; }
-.re-advanced { display: flex; flex-direction: column; gap: var(--space-3); }
-.re-advanced-toggle { align-self: flex-start; }
-.re-advanced-body { display: flex; flex-direction: column; gap: var(--space-4); padding-left: var(--space-4); border-left: var(--p-hairline) solid var(--color-line); }
+.re-advanced { display: flex; flex-direction: column; gap: var(--space-2); }
+.re-advanced-toggle {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-1);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  line-height: 20px;
+  cursor: pointer;
+}
+.re-advanced-toggle:hover { color: var(--color-text); }
+.re-advanced-toggle:focus-visible { outline: none; border-radius: var(--radius-xs); box-shadow: var(--p-focus-ring); }
+.re-advanced-toggle .is-collapsed { transform: rotate(-90deg); }
+.re-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-3);
+  border: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  border-radius: var(--radius-md);
+}
 .re-foot {
   position: sticky;
   bottom: 0;
@@ -860,11 +937,10 @@ p.re-hosts-note { margin: 0; padding: var(--space-2) 0; color: var(--color-text-
   gap: var(--space-3);
   padding-top: var(--space-4);
   padding-bottom: var(--space-2);
-  border-top: var(--p-hairline) solid var(--color-line);
+  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
   background: var(--color-bg);
   box-shadow: 0 var(--space-5) 0 var(--color-bg);
 }
-.re-foot--result { border-top: none; }
 .re-foot-actions { display: flex; align-items: center; gap: var(--space-2); }
 .re-spacer { flex: 1; }
 </style>

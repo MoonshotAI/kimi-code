@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppHostConnectFailure } from '../../core/api';
 import { copyTextToClipboard } from '../../core/lib';
-import { Icon, Link, Spinner, Tooltip } from '../../ui';
+import { Icon, IconButton, Link, Spinner, Tooltip } from '../../ui';
 import { InlineNotice } from './ui';
 
 const UPDATE_COMMAND = 'kimi upgrade';
@@ -84,9 +84,15 @@ onUnmounted(() => {
       </p>
       <div v-if="detail" class="etr-detail-block">
         <pre class="etr-detail">{{ detail }}</pre>
-        <Link variant="muted" class="etr-action etr-copy" @click="copyDetail">
-          <Icon :name="copied ? 'check' : 'copy'" size="sm" />{{ t('common.copy') }}
-        </Link>
+        <IconButton
+          size="sm"
+          class="etr-copy"
+          :label="t('common.copy')"
+          :tooltip="t('common.copy')"
+          @click="copyDetail"
+        >
+          <Icon :name="copied ? 'check' : 'copy'" size="md" />
+        </IconButton>
       </div>
     </div>
   </div>
@@ -105,7 +111,9 @@ onUnmounted(() => {
 .etr-action:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
 .etr-command { display: inline; vertical-align: baseline; white-space: nowrap; }
 .etr-hint + .etr-command { margin-inline-start: var(--space-1-5); }
-.etr-detail-block { display: flex; box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; max-height: 120px; align-items: flex-start; gap: var(--space-3); padding: var(--space-2) var(--space-3); overflow: auto; overscroll-behavior: contain; border-radius: var(--radius-md); background: var(--color-well); color: var(--color-text-muted); }
+.etr-detail-block { position: relative; display: flex; box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; max-height: 120px; align-items: flex-start; padding: var(--space-2) 34px var(--space-2) var(--space-3); overflow: auto; overscroll-behavior: contain; border: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent); border-radius: var(--radius-md); color: var(--color-text-muted); }
 .etr-detail { flex: 1 1 0; width: 0; min-width: 0; margin: 0; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-.etr-copy { flex: none; }
+.etr-copy { position: absolute; top: var(--space-1); right: var(--space-1); color: var(--color-text-muted); opacity: 0; transition: opacity var(--duration-fast) var(--ease-out); }
+.etr-detail-block:hover .etr-copy,
+.etr-detail-block:focus-within .etr-copy { opacity: 1; }
 </style>
