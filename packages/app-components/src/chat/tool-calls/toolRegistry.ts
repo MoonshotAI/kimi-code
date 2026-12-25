@@ -29,7 +29,7 @@ import { isProjectLineCall } from '../projectTools';
 type ToolRenderer = Component;
 
 const PROJECT_QUERY_TOOLS: ReadonlySet<string> = new Set(['threadconfigure', 'threadlist', 'listmodels']);
-const PROJECT_ONLY_TOOLS: ReadonlySet<string> = new Set(['threadcreate', 'threadstop', 'resolvethreadinteraction', 'rolewrite', 'roledelete']);
+const PROJECT_ONLY_TOOLS: ReadonlySet<string> = new Set(['threadcreate', 'threadstop', 'resolvethreadinteraction', 'rolewrite', 'roledelete', 'pinfiles']);
 
 function isProjectTool(name: string, tool: ToolCall): boolean {
   if (name === 'turnprogress') return true;

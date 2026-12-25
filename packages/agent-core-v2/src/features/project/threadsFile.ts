@@ -37,6 +37,8 @@ export interface OwedReport {
   readonly turn: ThreadTurnEnd;
   readonly status: ProjectThreadStatus;
   readonly recap?: string;
+  /** When the reported turn began; the report names the pins made since. Missing in files of earlier versions. */
+  readonly pinsSince?: number;
 }
 
 /** `threads.json` as written; the fields added here are private to the thread service. */

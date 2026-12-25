@@ -6,7 +6,6 @@ import { inferMimeType, listFolder, resolveInEntry } from './projectFolders';
 import { canonicalPath, isSameOrInsidePath } from './projectPaths';
 import type { IProjectStoreService } from './projectStore';
 import type { ProjectFolderEntry } from './projectTypes';
-import { fileLink } from './threadReport';
 
 /** How many files and folders one thread may have pinned at a time. */
 export const PIN_LIMIT = 5;
@@ -184,17 +183,18 @@ export async function listPins(store: IProjectStoreService, projectId: string): 
   return entries.toSorted((a, b) => b.pinnedAt - a.pinnedAt);
 }
 
-/** For the thread's report to the coordinator: links to the pinned files; empty when the pins cannot be read. */
-export async function pinnedLinksOf(
+/** The pins a thread made since `since`, its turn's start: a report names only what that turn pinned. */
+export async function pinsMadeSince(
   store: IProjectStoreService,
   projectId: string | undefined,
   threadId: string,
-): Promise<readonly string[]> {
+  since: number,
+): Promise<readonly ProjectPinEntry[]> {
   if (projectId === undefined) return [];
   try {
     return (await listPins(store, projectId))
-      .filter((pin) => pin.threadId === threadId)
-      .map((pin) => `${fileLink(pin.name, pin.path)}${pin.note === undefined ? '' : ` (${pin.note})`}`);
+      .filter((pin) => pin.threadId === threadId && pin.pinnedAt >= since)
+      .toReversed();
   } catch {
     return [];
   }

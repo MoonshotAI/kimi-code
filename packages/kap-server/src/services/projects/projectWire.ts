@@ -432,6 +432,7 @@ export function toWireMessageReport(
     turn_number: report.turnNumber,
     branch: report.branch,
     ...(report.fullContent === undefined ? {} : { full_content: report.fullContent }),
+    ...(report.pins === undefined ? {} : { pins: report.pins.map(({ name, path, kind }) => ({ name, path, kind })) }),
   };
 }
 

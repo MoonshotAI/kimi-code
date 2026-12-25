@@ -16,6 +16,7 @@ import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import OutputPanel from './OutputPanel.vue';
 import AskAnswerReceipt from '../AskAnswerReceipt.vue';
+import ActivityLine from '../ActivityLine.vue';
 import ProjectAnswerRecord from '../../projects/ProjectAnswerRecord.vue';
 import { useProjectChatContext } from '../projectChatContext';
 
@@ -136,7 +137,13 @@ watch(canExpand, (now, before) => {
 </script>
 
 <template>
-  <span v-if="recognized && status === 'ok' && (isDismissed || answeredCount === 0)" class="ask-receipt rc-flat">{{ flatText }}</span>
+  <ActivityLine
+    v-if="recognized && status === 'ok' && (isDismissed || answeredCount === 0) && inProject"
+    kind="answered"
+    :title="questions[0] ? 'projects.activity.unanswered' : 'projects.activity.unansweredOne'"
+    :name="questions[0]?.question"
+  />
+  <span v-else-if="recognized && status === 'ok' && (isDismissed || answeredCount === 0)" class="ask-receipt rc-flat">{{ flatText }}</span>
 
   <ProjectAnswerRecord v-else-if="recognized && status === 'ok' && inProject" :rows="projectRows" />
 

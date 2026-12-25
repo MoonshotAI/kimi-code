@@ -780,6 +780,9 @@ export const projectMessageReportSchema = z.object({
   turn_number: z.number().int().nonnegative().optional(),
   branch: z.string().optional(),
   full_content: z.string().optional(),
+  pins: z
+    .array(z.object({ name: z.string(), path: z.string(), kind: z.enum(['file', 'folder']) }))
+    .optional(),
 });
 export type ProjectMessageReport = z.infer<typeof projectMessageReportSchema>;
 

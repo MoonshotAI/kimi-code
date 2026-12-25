@@ -1352,6 +1352,15 @@ onUnmounted(() => {
 });
 defineExpose({ copyConversation, copyFinalSummary, revealTurn, revealMessage });
 
+/**
+ * The reply's work goes on in the next turn, so its row waits for the end of the chain.
+ * A message from a thread between the two (a project chat) starts a reply of its own:
+ * two reports that arrive together each get an answer with its own row.
+ */
+function runGoesOn(index: number): boolean {
+  return props.turns[index]?.daemonTurnContinuation === 'turn' && props.turns[index + 1]?.role !== 'project_message';
+}
+
 function isAssistantRunEnd(index: number): boolean {
   const turn = props.turns[index];
   if (!turn || turn.role !== 'assistant') return false;
@@ -1920,7 +1929,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           <template v-if="debugModeEnabled && (blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool')"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>
         </template></BlockList>
         <BrowserSources
-          v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && turn.daemonTurnContinuation !== 'turn'"
+          v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && !runGoesOn(ti)"
           :turns="stableAssistantRun(ti)"
         />
         <!-- Per-turn file-change summary — suppressed in inspector mode: the
@@ -1948,7 +1957,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           :highlight="highlightMessageId === projectTranscript.sentRef(turn)"
           @open-peer="projectChat.openPeer"
         />
-        <div v-if="!inspector && !projectTranscript.onlyLines(turn) && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && turn.daemonTurnContinuation !== 'turn' && (props.turns[ti + 1]?.steered !== true || forkEntryAvailable(turn)) && (assistantRunHasOutput(ti) || forkEntryAvailable(turn)) && (assistantRunFinalText(ti).trim().length > 0 || turnTimeLabel(turn) || forkEntryAvailable(turn))" class="a-msg-ft" data-block-key="footer">
+        <div v-if="!inspector && !projectTranscript.onlyLines(turn) && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && !runGoesOn(ti) && (props.turns[ti + 1]?.steered !== true || forkEntryAvailable(turn)) && (assistantRunHasOutput(ti) || forkEntryAvailable(turn)) && (assistantRunFinalText(ti).trim().length > 0 || turnTimeLabel(turn) || forkEntryAvailable(turn))" class="a-msg-ft" data-block-key="footer">
           <div class="a-msg-meta">
             <Tooltip :text="t('filePreview.copy')">
             <button
@@ -3224,16 +3233,16 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .a-msg > :deep(.project-line:where(:has(.act.is-open)) + :is(.tool-line, .think, .activity-run)),
 .a-msg > :deep(.block-list > .history-row:where(:has(> .project-line .act.is-open, > .tool-line.open)) + .history-row > .project-line),
 .a-msg > :deep(.block-list > .history-row:where(:has(> .project-line .act.is-open)) + .history-row > :is(.tool-line, .think, .activity-run)) { margin-top: var(--chat-group-gap); }
-/* A sent message card inside a reply keeps 12px to whatever sits around it. */
-.a-msg :deep(.project-line:has(> .pm)),
-.a-msg :deep(.project-line:has(> .pm) + *),
-.a-msg > :deep(.block-list > .history-row:has(> .project-line > .pm) > .project-line),
-.a-msg > :deep(.block-list > .history-row:has(> .project-line > .pm) + .history-row > *) { margin-top: 12px; }
-.a-msg > :deep(.project-line:first-child:has(> .pm)),
-.a-msg > :deep(.block-list > .history-row:first-child:has(> .project-line > .pm) > .project-line) { margin-top: 0; }
+/* A message card or the steps card inside a reply keeps 12px to whatever sits around it. */
+.a-msg :deep(.project-line:has(> :is(.pm, .thread-steps))),
+.a-msg :deep(.project-line:has(> :is(.pm, .thread-steps)) + *),
+.a-msg > :deep(.block-list > .history-row:has(> .project-line > :is(.pm, .thread-steps)) > .project-line),
+.a-msg > :deep(.block-list > .history-row:has(> .project-line > :is(.pm, .thread-steps)) + .history-row > *) { margin-top: 12px; }
+.a-msg > :deep(.project-line:first-child:has(> :is(.pm, .thread-steps))),
+.a-msg > :deep(.block-list > .history-row:first-child:has(> .project-line > :is(.pm, .thread-steps)) > .project-line) { margin-top: 0; }
 /* Text after a card: the 12px above stand for the paragraph's own space. */
-.a-msg :deep(.project-line:has(> .pm) + .msg .markdown-renderer > .node-slot:first-child),
-.a-msg > :deep(.block-list > .history-row:has(> .project-line > .pm) + .history-row > .msg .markdown-renderer > .node-slot:first-child),
+.a-msg :deep(.project-line:has(> :is(.pm, .thread-steps)) + .msg .markdown-renderer > .node-slot:first-child),
+.a-msg > :deep(.block-list > .history-row:has(> .project-line > :is(.pm, .thread-steps)) + .history-row > .msg .markdown-renderer > .node-slot:first-child),
 .chat-row--after-card > .a-msg:first-child > .msg:first-child :deep(.markdown-renderer > .node-slot:first-child),
 .chat-row--after-card > .a-msg:first-child > :deep(.block-list:first-child > .history-row:first-child > .msg .markdown-renderer > .node-slot:first-child) { padding-top: 0; }
 .chat--project .a-msg { position: relative; }

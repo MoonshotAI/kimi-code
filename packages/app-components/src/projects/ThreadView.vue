@@ -400,7 +400,7 @@ defineExpose({ focusComposer });
       </div>
     </div>
 
-    <div class="thread-view-jump"><JumpToBottomPill :show="showJump" @click="panelScroll.follow()" /></div>
+    <div class="thread-view-jump"><JumpToBottomPill :show="showJump" :label="t('conversation.newMessages')" @click="panelScroll.follow()" /></div>
 
     <div ref="dockRef" class="thread-view-dock">
       <ThreadNotice v-if="folderDeleted" :title="t('projects.thread.folderDeleted')" :action="working || thread.status === 'queued' ? undefined : t('projects.thread.continueInNewWorktree')" action-icon="tower-continue-in-worktree" :busy="reopening" @act="continueInNewWorktree">

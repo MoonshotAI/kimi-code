@@ -75,6 +75,7 @@ const reports = computed(() => (isGroup.value
       threadId: turn.projectMessage?.fromAgentId ?? '',
       title: titleFrom(turn),
       body: projectMessageReportOf(turn)?.body ?? turn.text,
+      pins: projectMessageReportOf(turn)?.report.pins,
     }))
   : undefined));
 

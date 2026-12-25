@@ -5,6 +5,8 @@ import { formatMessageTime } from '@moonshot-ai/app-core/lib';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { Icon } from '@moonshot-ai/app-ui';
 import { mentionIconSvg } from '@moonshot-ai/app-composer/features/mention';
+import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import type { AppProjectReportPin } from '@moonshot-ai/app-core/api';
 import PeerIcon from './PeerIcon.vue';
 import { previewText, type ProjectMessageView, type ProjectReportItem } from './projectMessageView';
 import { useProjectChatContext, useWriterFileLinks } from './projectChatContext';
@@ -33,6 +35,15 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const panelApi = inject(panelApiKey, undefined);
+
+/** Files open from the line of pins below a report; folders only show their name. */
+function opensPin(pin: AppProjectReportPin): boolean {
+  return pin.kind === 'file' && panelApi?.openFile !== undefined;
+}
+function openPin(pin: AppProjectReportPin): void {
+  if (opensPin(pin)) panelApi?.openFile?.({ path: pin.path });
+}
 
 const COORDINATOR = 'main';
 const SHOWN_LINES = 3;
@@ -176,7 +187,13 @@ function openPeer(): void {
             @click.stop="emit('toggleReport', item.id)"
           ><Icon name="chevron-right" /></button>
         </div>
-        <div v-if="openReportIds?.includes(item.id)" class="pm-sub-body"><Markdown :text="item.body" :open-file="reportResolvers.get(item.id) && bodyLinks.panelOpenFile" :resolve-file-path="reportResolvers.get(item.id)" :resolve-image="reportImages.get(item.id)" /></div>
+        <div v-if="openReportIds?.includes(item.id)" class="pm-sub-body">
+          <Markdown :text="item.body" :open-file="reportResolvers.get(item.id) && bodyLinks.panelOpenFile" :resolve-file-path="reportResolvers.get(item.id)" :resolve-image="reportImages.get(item.id)" />
+          <div v-if="item.pins?.length" class="pm-pins" role="group" :aria-label="t('projects.message.pinnedFiles')">
+            <Icon class="pm-pins-icon" name="tower-pin-file" size="sm" />
+            <template v-for="pin in item.pins" :key="pin.path"><button v-if="opensPin(pin)" type="button" class="pm-pin" :title="pin.path" @click="openPin(pin)">{{ pin.name }}</button><span v-else class="pm-pin" :title="pin.path">{{ pin.name }}</span></template>
+          </div>
+        </div>
       </div>
     </div>
     <template v-else-if="!headOnly">
@@ -184,6 +201,10 @@ function openPeer(): void {
       <button v-if="isLong || overflows" type="button" class="pm-more" :aria-expanded="open" @click="emit('toggle')">
         {{ t(open ? 'projects.message.showLess' : 'projects.message.showMore') }}
       </button>
+      <div v-if="message.report?.pins?.length" class="pm-pins" role="group" :aria-label="t('projects.message.pinnedFiles')">
+        <Icon class="pm-pins-icon" name="tower-pin-file" size="sm" />
+        <template v-for="pin in message.report?.pins" :key="pin.path"><button v-if="opensPin(pin)" type="button" class="pm-pin" :title="pin.path" @click="openPin(pin)">{{ pin.name }}</button><span v-else class="pm-pin" :title="pin.path">{{ pin.name }}</span></template>
+      </div>
     </template>
   </div>
 </template>
@@ -238,6 +259,11 @@ button.pm-name:hover, .pm-label:not(:disabled):hover { text-decoration: underlin
 .pm-toggle :deep(svg) { width: 12px; height: 12px; }
 .pm-sub.is-open .pm-toggle { transform: rotate(90deg); }
 .pm-sub-body { padding: 2px 0 6px 28px; overflow-wrap: anywhere; }
+/* What the turn pinned: one quiet line of file names below the report. */
+.pm-pins { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; margin-top: 6px; color: var(--color-text-muted); font-size: var(--text-sm); line-height: 20px; }
+.pm-pins-icon { flex: none; margin-right: -6px; color: var(--color-text-faint); }
+.pm .pm-pin { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.pm-pin:hover { color: var(--color-text); text-decoration: underline; text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) {
   .pm, .pm-sub, .pm-bubble { transition: none; }
 }

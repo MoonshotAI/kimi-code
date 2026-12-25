@@ -548,8 +548,16 @@ export interface ProjectMessageReport {
   readonly stepCount?: number;
   readonly turnNumber?: number;
   readonly branch?: string;
-  /** The whole report when the model got its long answer cut (see `recapForModel`); the UI shows this. */
+  /** The report as the UI shows it, when it differs from what the model got: the whole answer, without the pins. */
   readonly fullContent?: string;
+  /** What the thread pinned in this turn; the UI shows them as files to open below the report. */
+  readonly pins?: readonly ProjectReportPin[];
+}
+
+export interface ProjectReportPin {
+  readonly name: string;
+  readonly path: string;
+  readonly kind: 'file' | 'folder';
 }
 
 export interface ProjectMessageRecord {
