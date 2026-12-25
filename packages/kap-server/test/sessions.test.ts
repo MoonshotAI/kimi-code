@@ -6320,8 +6320,8 @@ remoteMachineTest('gives a session on a remote machine the global AGENTS.md of t
 
 remoteMachineTest('tells a reloaded session on a remote machine what the changed global AGENTS.md says, and only then', { timeout: 60_000 }, async ({ kap, model }) => {
   const sessionId = await openRemoteSession(kap);
-  const globalFile = join(kap.home.dataDir, 'AGENTS.md');
-  const projectFile = join(kap.home.workspace, 'AGENTS.md');
+  const globalFile = join(kap.home.dataDir, 'AGENTS.md').replaceAll('\\', '/');
+  const projectFile = join(kap.home.workspace, 'AGENTS.md').replaceAll('\\', '/');
   const send = async (prompt: string): Promise<readonly string[]> => {
     model.script(say('done'));
     await kap.prompt(sessionId, prompt);
@@ -6338,7 +6338,7 @@ remoteMachineTest('tells a reloaded session on a remote machine what the changed
 
   await writeFile(globalFile, 'New global rules.\n');
   const afterGlobal = await newsAfterReload('global file changed');
-  expect(afterGlobal).toContain('New global rules.');
+  expect(afterGlobal).toContain(`<!-- From: ${globalFile} -->\nNew global rules.`);
   expect(afterGlobal).not.toContain(`- ${globalFile}`);
 
   await writeFile(projectFile, 'New project rules.\n');
