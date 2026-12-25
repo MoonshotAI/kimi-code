@@ -23,6 +23,7 @@ const npmEntry = repoPath('apps', 'kimi-code', 'dist', 'main.mjs');
 const rounds = Number(process.env['PERF_ROUNDS'] ?? 10);
 const profiles = Number(process.env['PERF_PROFILES'] ?? 3);
 const out = process.env['PERF_SAMPLES_DIR'];
+const extra = JSON.parse(process.env['PERF_EXTRA'] ?? '{}') as Record<string, string>;
 
 interface Command {
   readonly file: string;
@@ -227,6 +228,7 @@ it('measures the terminal from process start until typed text appears', async ()
         { name: 'native-base, service+200', command: { file: base, args: [] }, home: shared, env: slow.env },
       ]),
       ...(baseNpm === undefined ? [] : [{ name: 'npm-base', command: { file: process.execPath, args: [baseNpm] }, home: shared }]),
+      ...Object.entries(extra).map(([name, file]) => ({ name, command: { file, args: [] }, home: shared })),
     ].filter(({ name }) => !process.env['PERF_CONDITIONS'] || process.env['PERF_CONDITIONS'].split(';').includes(name));
     for (const { command, home, env } of conditions) for (let i = 0; i < 2; i += 1) await launch(command, await home(), { ...quick.env, ...env });
 
@@ -257,7 +259,20 @@ it('measures the terminal from process start until typed text appears', async ()
       }
     }
 
+    for (const [name, file] of Object.entries(JSON.parse(process.env['PERF_PRINTERS'] ?? '{}') as Record<string, string>)) {
+      const values: number[] = [];
+      for (let round = 0; round <= rounds; round += 1) {
+        const value = await firstOutput({ file, args: [] }, floorHome);
+        if (round > 0) values.push(value);
+      }
+      floorSamples.set(name, values);
+    }
     const diagnosticHome = await own();
+    const phases = process.env['PERF_PHASES_NATIVE'];
+    for (let index = 0; phases !== undefined && index <= rounds; index += 1) {
+      const row = await launch({ file: phases, args: [] }, await shared(), { ...quick.env, PERF_PHASES: join(out, 'phases.jsonl') });
+      await appendFile(join(out, 'phases-outside.jsonl'), `${JSON.stringify(row)}\n`);
+    }
     const profileDir = join(out, 'cpu');
     await mkdir(profileDir, { recursive: true });
     await launch(nativeCommand, diagnosticHome, quick.env);

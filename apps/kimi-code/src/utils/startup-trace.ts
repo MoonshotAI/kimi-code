@@ -7,6 +7,7 @@ const t0 = performance.now();
 let prepared = false;
 
 export function startupTrace(label: string): void {
+  (globalThis as { __floorMark?: (label: string) => void }).__floorMark?.(label);
   if (!enabled) return;
   if (!prepared) {
     prepared = true;

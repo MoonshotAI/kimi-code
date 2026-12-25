@@ -447,3 +447,48 @@ jobs:
           for i in 1 2 3 4 5 6 7 8; do (while true; do :; done) & done
           echo "RESULT busy"; run
           kill $(jobs -p) || true
+
+  floor:
+    needs: plan
+    if: contains(github.event.head_commit.message, '[floor]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          node apps/kimi-code/scripts/update-catalog.mjs --out "$RUNNER_TEMP/catalog.json"
+          echo "KIMI_CODE_BUILT_IN_CATALOG_FILE=$RUNNER_TEMP/catalog.json" >> "$GITHUB_ENV"
+      - run: pnpm --filter @moonshot-ai/kimi-code run build
+      - run: pnpm --filter @moonshot-ai/kimi-code run build:native:sea
+      - run: node apps/kimi-code/scripts/floor/build.mjs
+      - name: Keep background requests on this machine
+        run: for host in code.kimi.com code.kimi.ai code-rc.kimi.com code-rc.kimi.ai cdn.kimi.com api.kimi.com api.kimi.ai www.kimi.com www.kimi.ai telemetry-logs.kimi.com telemetry-logs.kimi.ai models.dev; do echo "127.0.0.1 $host"; done | sudo tee -a /etc/hosts > /dev/null
+      - name: Measure
+        env:
+          PERF_SAMPLES_DIR: ${{ runner.temp }}/tui-startup
+          PERF_ROUNDS: '20'
+          PERF_CONDITIONS: 'native;native-again;bare;input'
+        run: |
+          floor="$PWD/apps/kimi-code/dist-floor"
+          export PERF_EXTRA="{\"bare\":\"$floor/bare/kimi\",\"input\":\"$floor/input/kimi\"}"
+          export PERF_PRINTERS="{\"hello\":\"$floor/hello/kimi\",\"hello-all-assets\":\"$floor/hello-all-assets/kimi\"}"
+          export PERF_PHASES_NATIVE="$floor/phases/kimi"
+          pnpm exec vitest run --config apps/desktop/tests/perf/tui-startup/vitest.config.ts
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: floor
+          path: |
+            ${{ runner.temp }}/tui-startup
+            apps/kimi-code/dist-floor/*/main.cjs
+          retention-days: 30
