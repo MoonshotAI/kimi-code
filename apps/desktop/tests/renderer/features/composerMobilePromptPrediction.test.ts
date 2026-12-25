@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { h, provide, ref } from 'vue';
 
-import { MobilePredictionHostKey } from '../../../src/renderer/client/contracts';
+import { MobilePredictionHostKey, noopProductTracker, setProductTracker } from '../../../src/renderer/client/contracts';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import type { ConversationTurn } from '../../../src/renderer/core/conversation';
 import Composer from '../../../src/renderer/features/composer/Composer.vue';
@@ -148,9 +148,16 @@ describe('mobile prompt prediction', () => {
     await showComposer({ mobile: true });
     await finishTurn(0, '跑一下测试');
 
+    const tracked: Array<[string, Record<string, unknown> | undefined]> = [];
+    setProductTracker({ track: (event, payload) => { tracked.push([event, payload]); } });
+
     chip()!.click();
     await settle();
+    setProductTracker(noopProductTracker);
 
+    expect(tracked.filter(([event]) => event === 'prediction_accepted')).toEqual([
+      ['prediction_accepted', expect.objectContaining({ key: 'tab', prediction_chars: 5 })],
+    ]);
     expect(editorDom().textContent).toBe('跑一下测试');
     expect(chip()).toBeNull();
     expect(submits).toEqual([]);

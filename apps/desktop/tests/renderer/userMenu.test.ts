@@ -158,6 +158,10 @@ function rowWithText(scope: HTMLElement, text: string): HTMLElement {
   return row;
 }
 
+function shows(scope: HTMLElement, text: string): boolean {
+  return [...scope.querySelectorAll<HTMLElement>('*')].some((el) => el.children.length === 0 && el.textContent?.trim() === text);
+}
+
 function buttonNamed(scope: HTMLElement, text: string): HTMLButtonElement | undefined {
   return [...scope.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === text);
 }
@@ -216,7 +220,7 @@ describe('UserMenu feedback entry', () => {
     const labels = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((item) => item.textContent?.trim() ?? '');
     const order = ['Settings', 'Appearance', 'Language', 'Feedback'].map((name) => labels.findIndex((label) => label.startsWith(name)));
     expect(order.every((index) => index >= 0), labels.join(' | ')).toBe(true);
-    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(order.toSorted((a, b) => a - b)).toEqual(order);
 
     within(menu).getByRole('menuitem', { name: 'Feedback' }).click();
     await settle();
@@ -285,7 +289,7 @@ describe('UserMenu enterprise workspace behavior', () => {
     const trigger = await showMenu('zh');
     const menu = await openMenu(trigger);
 
-    expect(menu.textContent).not.toContain('工作空间');
+    expect(shows(menu, '工作空间')).toBe(false);
     expect(menu.textContent).not.toContain('正在加载工作空间');
     expect(menu.textContent).not.toContain('重试');
 
@@ -293,14 +297,14 @@ describe('UserMenu enterprise workspace behavior', () => {
     failWorkspaces('Network unavailable');
     await accountChanged();
 
-    expect(menu.textContent).not.toContain('工作空间');
+    expect(shows(menu, '工作空间')).toBe(false);
     expect(menu.textContent).not.toContain('暂时无法加载工作空间');
     expect(menu.textContent).not.toContain('重试');
 
     serveWorkspaces([personalWorkspace]);
     await accountChanged();
 
-    expect(menu.textContent).not.toContain('工作空间');
+    expect(shows(menu, '工作空间')).toBe(false);
     expect(workspaceRows(menu)).toHaveLength(0);
     expect(menu.textContent).not.toContain('重试');
     expect(menu.textContent).toContain('设置');
@@ -318,7 +322,7 @@ describe('UserMenu enterprise workspace behavior', () => {
     expect(trigger.textContent).not.toContain('个人空间');
 
     const menu = await openMenu(trigger);
-    expect(menu.textContent).toContain('工作空间');
+    expect(shows(menu, '工作空间'), 'the workspace heading').toBe(true);
 
     const items = workspaceRows(menu);
     expect(items).toHaveLength(2);
@@ -412,6 +416,26 @@ describe('UserMenu enterprise workspace behavior', () => {
     },
   );
 
+  it('keeps the workspace section for the team workspace just switched to while the account is still being read again', async () => {
+    serveWorkspaces([{ ...personalWorkspace, current: true }, { ...businessWorkspace, current: false }]);
+    await accountChanged();
+    const trigger = await showMenu('zh');
+    const menu = await openMenu(trigger);
+
+    const readingAccount = held<ManagedUserInfoResult>();
+    account.user = () => readingAccount.promise;
+    serveWorkspaces([]);
+    workspaceRow(menu, 'Acme Studio').click();
+    await settle();
+
+    expect(ui.sent('switchManagedWorkspace')).toEqual([[{ kind: 'business', businessId: 'biz_acme_991' }]]);
+    expect(toasts).toEqual([]);
+    expect(shows(menu, '工作空间'), 'the workspace heading while the account is read again').toBe(true);
+
+    readingAccount.release({ kind: 'ok', userInfo: { ...baseUserInfo, workspaceName: 'Acme Studio' } });
+    await vi.waitFor(() => { expect(toasts).toHaveLength(1); });
+  });
+
   it('keeps showing the error notice and retry button when an enterprise workspace user fails to load workspaces', async () => {
     serveUser({ ...baseUserInfo, workspaceName: 'Acme Studio' });
     failWorkspaces('Workspace service unavailable');
@@ -420,14 +444,17 @@ describe('UserMenu enterprise workspace behavior', () => {
     const trigger = await showMenu('zh');
     const menu = await openMenu(trigger);
 
-    expect(menu.textContent).toContain('工作空间');
+    expect(shows(menu, '工作空间'), 'the workspace heading').toBe(true);
     expect(menu.textContent).toContain('暂时无法加载工作空间');
     const retryButton = buttonNamed(menu, '重试');
     expect(retryButton).toBeDefined();
 
     serveWorkspaces([{ ...personalWorkspace, current: false }, { ...businessWorkspace, current: true }]);
+    const listedBeforeRetry = ui.sent('listManagedWorkspaces').length;
     retryButton!.click();
     await settle();
+
+    expect(ui.sent('listManagedWorkspaces').length - listedBeforeRetry, 'one click on retry asks the server once').toBe(1);
 
     expect(menu.textContent).not.toContain('暂时无法加载工作空间');
     expect(workspaceRows(menu).map((item) => item.textContent)).toEqual([
@@ -493,7 +520,7 @@ describe('UserMenu enterprise workspace behavior', () => {
       const trigger = await showMenu('zh');
       const menu = await openMenu(trigger);
 
-      expect(menu.textContent).toContain('工作空间');
+      expect(shows(menu, '工作空间'), 'the workspace heading').toBe(true);
       expect(menu.textContent).not.toContain('退出登录');
 
       workspaceRow(menu, 'Acme Studio').click();
