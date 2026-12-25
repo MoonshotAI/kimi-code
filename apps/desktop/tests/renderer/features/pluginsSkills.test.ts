@@ -111,7 +111,7 @@ async function settle(): Promise<void> {
 }
 
 async function openSkillsTab(): Promise<void> {
-  const tabs = [...host.querySelectorAll<HTMLButtonElement>('.ui-page-tabs__tab')];
+  const tabs = [...host.querySelectorAll<HTMLButtonElement>('.ext-page-tab')];
   tabs.find((tab) => tab.textContent?.trim() === '已安装')!.click();
   await settle();
   const kindTabs = [...host.querySelectorAll<HTMLButtonElement>('.ext-kind-tab')];
@@ -286,10 +286,10 @@ describe('ExtensionsView skills tab', () => {
 
     const titles = (key: string) =>
       [...(group(key)?.querySelectorAll('.ext-item__name') ?? [])].map((el) => el.textContent?.trim());
-    const toggle = () => group('plugin')!.querySelector<HTMLButtonElement>('.ui-show-more-row');
+    const toggle = () => group('plugin')!.querySelector<HTMLButtonElement>('.ext-toggle-row');
 
     expect(titles('custom')).toHaveLength(5);
-    expect(group('custom')!.querySelector('.ui-show-more-row')).toBeNull();
+    expect(group('custom')!.querySelector('.ext-toggle-row')).toBeNull();
     expect(titles('plugin')).toEqual(['plugin-skill-1', 'plugin-skill-2', 'plugin-skill-3', 'plugin-skill-4', 'plugin-skill-5']);
     expect(toggle()?.textContent?.trim()).toBe('展开更多（3）');
 
@@ -419,7 +419,7 @@ describe('ExtensionsView skills tab', () => {
     await settle();
 
     expect(host.querySelector('.ext-item__name')).toBeNull();
-    expect(host.querySelector('.ext-load-error__raw .ui-log-block__content')?.textContent).toContain('Invalid frontmatter in /work/kimi-code/.kimi-code/skills/notes/SKILL.md');
+    expect(host.querySelector('.ext-load-error__raw-text')?.textContent).toContain('Invalid frontmatter in /work/kimi-code/.kimi-code/skills/notes/SKILL.md');
 
     apiMock.listSkillEntries.mockImplementation(defaultList);
     [...host.querySelectorAll<HTMLButtonElement>('.ext-load-error button')]

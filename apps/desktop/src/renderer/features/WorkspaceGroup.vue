@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { WorkspaceGroup, WorkspaceView } from '../core/client/types';
 import SessionRow from './SessionRow.vue';
 import { useSessionDrag, usePinnedReturnTarget } from './composables/useSessionDrag';
-import { Icon, IconButton, isImeKeyEvent, ShowMoreRow, Tooltip } from '../ui';
+import { Icon, IconButton, isImeKeyEvent, Tooltip } from '../ui';
 import { hostsStore } from '../client/stores';
 import { nativePath } from '../core/lib';
 import WorkspaceIcon from './WorkspaceIcon.vue';
@@ -249,14 +249,28 @@ function onHeaderDragStart(event: DragEvent): void {
         @export="emit('exportSession', $event)"
         @pin="emit('pinSession', $event)"
       />
-      <ShowMoreRow
-        v-if="canExpand || canCollapse"
-        class="show-more-row"
-        :expanded="!canExpand"
-        :divided="false"
-        :loading="group.loadingMore"
-        @toggle="canExpand ? emit('expand', group.workspace.id) : emit('collapse', group.workspace.id)"
-      />
+      <div v-if="canExpand || canCollapse" class="show-more-row">
+        <button
+          v-if="canExpand"
+          class="show-more"
+          :disabled="group.loadingMore"
+          @click.stop="emit('expand', group.workspace.id)"
+        >
+          <Icon name="chevron-down" size="sm" />
+          <span class="show-more-label">{{
+            group.loadingMore ? t('sidebar.loadingMore') : t('sidebar.showMore')
+          }}</span>
+        </button>
+        <span v-if="canExpand && canCollapse" class="show-more-sep" aria-hidden="true">·</span>
+        <button
+          v-if="canCollapse"
+          class="show-more"
+          @click.stop="emit('collapse', group.workspace.id)"
+        >
+          <Icon name="chevron-up" size="sm" />
+          <span class="show-more-label">{{ t('sidebar.showLess') }}</span>
+        </button>
+      </div>
       <div v-if="group.sessions.length === 0" class="group-empty">{{
         group.pinnedCount > 0
           ? t('sidebar.allPinned', { count: group.pinnedCount })
@@ -377,6 +391,50 @@ function onHeaderDragStart(event: DragEvent): void {
   color: var(--color-text-faint);
   font-family: var(--font-ui);
   user-select: none;
+}
+.show-more-row {
+  display: flex;
+  align-items: center;
+  padding-left: calc(var(--sb-gutter) + var(--sb-gap));
+}
+.show-more {
+  display: flex;
+  align-items: center;
+  gap: var(--sb-gap);
+  margin: 0;
+  padding: 8px calc(var(--sb-pad-x) - var(--sb-inset));
+  min-width: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: var(--leading-tight);
+  text-align: left;
+  cursor: pointer;
+}
+.show-more:hover { background: var(--sb-hover, var(--color-hover)); }
+.show-more:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
+.show-more-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.show-more-sep {
+  margin: 0 var(--space-1);
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  user-select: none;
+}
+.show-more-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .gh-rename {

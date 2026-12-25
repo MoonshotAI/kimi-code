@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { ShowMoreRow } from '../../ui';
 import { computed } from 'vue';
 import type {
   PluginViewModel,
@@ -9,6 +8,7 @@ import type {
 } from '../../client/composables';
 import GroupHeader from './GroupHeader.vue';
 import PluginRow from './PluginRow.vue';
+import SectionToggleRow from './SectionToggleRow.vue';
 
 export interface PluginListSection {
   key: string;
@@ -103,11 +103,10 @@ function onRowAction(attention?: PluginRowAttention): void {
         @action="onRowAction(attentionFor?.(row))"
         @cancel-action="attentionFor?.(row)?.cancel?.()"
       />
-      <ShowMoreRow
+      <SectionToggleRow
         v-if="view.collapsible"
-        class="pp-show-more"
         :expanded="view.expanded"
-        :count="view.hiddenCount"
+        :hidden-count="view.hiddenCount"
         @toggle="expansion?.toggle(section.key)"
       />
     </div>
@@ -150,7 +149,7 @@ function onRowAction(attention?: PluginRowAttention): void {
   column-gap: 32px;
 }
 
-.pp-plain-list > * + *:not(.pp-show-more) {
+.pp-plain-list > * + * {
   border-top: var(--p-hairline) solid var(--color-line);
 }
 

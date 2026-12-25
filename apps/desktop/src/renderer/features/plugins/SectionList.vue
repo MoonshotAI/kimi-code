@@ -1,10 +1,10 @@
 <script setup lang="ts" generic="T">
-import { ShowMoreRow } from '../../ui';
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { SectionExpansion, SectionExpansionView } from '../../client/composables';
 import GroupHeader from './GroupHeader.vue';
 import SearchEmpty from './SearchEmpty.vue';
+import SectionToggleRow from './SectionToggleRow.vue';
 import './pluginsRow.css';
 
 export interface Section<T> {
@@ -70,11 +70,10 @@ const hasVisibleRows = computed(() => visibleSections.value.some(({ section }) =
         <template v-for="row in view.rows" :key="rowKey(row)">
           <slot name="row" :row="row" />
         </template>
-        <ShowMoreRow
+        <SectionToggleRow
           v-if="view.collapsible"
-          class="ext-show-more"
           :expanded="view.expanded"
-          :count="view.hiddenCount"
+          :hidden-count="view.hiddenCount"
           @toggle="expansion?.toggle(section.key)"
         />
       </div>
@@ -109,7 +108,7 @@ const hasVisibleRows = computed(() => visibleSections.value.some(({ section }) =
   grid-template-columns: minmax(0, 1fr);
 }
 
-.ext-list > * + *:not(.ext-show-more) {
+.ext-list > * + * {
   border-top: var(--p-hairline) solid var(--color-line);
 }
 </style>

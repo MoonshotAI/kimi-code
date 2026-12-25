@@ -144,7 +144,7 @@ async function mountView(): Promise<void> {
 }
 
 async function openMcpTab(): Promise<void> {
-  [...host.querySelectorAll<HTMLButtonElement>('.ui-page-tabs__tab')]
+  [...host.querySelectorAll<HTMLButtonElement>('.ext-page-tab')]
     .find((tab) => tab.textContent?.trim() === '已安装')!
     .click();
   await settle();
@@ -344,7 +344,7 @@ describe('ExtensionsView MCP tab', () => {
     await openMcpTab();
 
     const names = () => [...group('custom')!.querySelectorAll('.ext-item__name')].map((el) => el.textContent?.trim());
-    const toggle = () => group('custom')!.querySelector<HTMLButtonElement>('.ui-show-more-row');
+    const toggle = () => group('custom')!.querySelector<HTMLButtonElement>('.ext-toggle-row');
 
     expect(names()).toEqual(['srv-1', 'srv-2', 'srv-3', 'srv-4', 'srv-5']);
     expect(toggle()?.textContent?.trim()).toBe('展开更多（2）');
@@ -504,8 +504,8 @@ describe('ExtensionsView MCP tab', () => {
       actions: [expect.objectContaining({ label: '重试' })],
     }));
     expect(fakes.toast.mock.calls[0]![0]).not.toHaveProperty('message');
-    expect(host.querySelector('.ext-load-error__raw .ui-log-block__content')?.textContent).toContain('Invalid JSON in /work/broken/.mcp.json');
-    expect(host.querySelector('.ext-load-error__raw .ui-log-block__copy')).not.toBeNull();
+    expect(host.querySelector('.ext-load-error__raw-text')?.textContent).toContain('Invalid JSON in /work/broken/.mcp.json');
+    expect(host.querySelector('.ext-load-error__copy')).not.toBeNull();
   });
 
   it('shows scope-specific empty states for global and project custom servers', async () => {
@@ -542,7 +542,7 @@ describe('ExtensionsView MCP tab', () => {
       .click();
     await settle();
 
-    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
   });
 
   it('opens the MCP tab after installing a marketplace plugin that provides MCP servers', async () => {
@@ -581,7 +581,7 @@ describe('ExtensionsView MCP tab', () => {
       .click();
     await settle();
 
-    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent?.trim()).toBe('已安装');
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('已安装');
     expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('MCP');
     expect(group('plugin')?.textContent).toContain('supabase');
   });
@@ -877,7 +877,7 @@ describe('ExtensionsView MCP tab', () => {
 
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ title: '刷新失败' }));
     expect(host.querySelector('.ext-item__name')).toBeNull();
-    expect(host.querySelector('.ext-load-error__raw .ui-log-block__content')?.textContent).toContain('Invalid JSON in /work/kimi-code/.mcp.json');
+    expect(host.querySelector('.ext-load-error__raw-text')?.textContent).toContain('Invalid JSON in /work/kimi-code/.mcp.json');
   });
 
   it('keeps OAuth state and flows separate for same-named servers in global and project scopes', async () => {
