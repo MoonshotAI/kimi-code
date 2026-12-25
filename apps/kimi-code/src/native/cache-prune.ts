@@ -1,5 +1,5 @@
-import { mkdirSync, readFileSync, readdirSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { lstat, readFile, readdir, rename, rm, rmdir } from 'node:fs/promises';
+import { type Dirent, mkdirSync, readFileSync, readdirSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { lstat, readFile, readdir, rename, rm, rmdir, unlink, utimes, writeFile } from 'node:fs/promises';
 import { hostname as osHostname } from 'node:os';
 import { join } from 'node:path';
 
@@ -10,9 +10,11 @@ export const RECENT_USE_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const REMOVING_PREFIX = '.removing-';
 const LEASE_DIR = '.in-use';
+const UNUSED_SINCE_FILE = '.unused-since';
+const IGNORED_FILES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
 const HASH_DIR_PATTERN = /^[a-f0-9]{64}$/;
 
-export type PruneSkipReason = 'previous' | 'recent' | 'in-use' | 'unexpected-content' | 'busy';
+export type PruneSkipReason = 'previous' | 'recent' | 'first-seen' | 'in-use' | 'unexpected-content' | 'busy';
 
 export interface PruneOptions {
   readonly cacheBase: string;
@@ -39,9 +41,18 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
+function isIgnorable(entry: Dirent): boolean {
+  return entry.isFile() && IGNORED_FILES.has(entry.name);
+}
+
 async function looksLikeCacheUnit(unit: string): Promise<boolean> {
   const entries = await readdir(unit, { withFileTypes: true });
-  return entries.every((entry) => entry.isDirectory() && HASH_DIR_PATTERN.test(entry.name));
+  return entries.every(
+    (entry) =>
+      (entry.isDirectory() && HASH_DIR_PATTERN.test(entry.name)) ||
+      isIgnorable(entry) ||
+      (entry.isFile() && entry.name === UNUSED_SINCE_FILE),
+  );
 }
 
 async function hasLiveLease(
@@ -49,8 +60,9 @@ async function hasLiveLease(
   hostname: string,
   alive: (pid: number) => boolean,
 ): Promise<boolean> {
-  for (const hash of await readdir(unit)) {
-    const leaseDir = join(unit, hash, LEASE_DIR);
+  for (const hash of await readdir(unit, { withFileTypes: true })) {
+    if (!hash.isDirectory()) continue;
+    const leaseDir = join(unit, hash.name, LEASE_DIR);
     let leases: string[];
     try {
       leases = await readdir(leaseDir);
@@ -74,6 +86,29 @@ async function hasLiveLease(
   return false;
 }
 
+async function unusedSince(unit: string, unitTimes: { atime: Date; mtime: Date }, now: number): Promise<number> {
+  const stamp = join(unit, UNUSED_SINCE_FILE);
+  try {
+    return (await lstat(stamp)).mtimeMs;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  await writeFile(stamp, '');
+  await utimes(stamp, new Date(now), new Date(now));
+  await utimes(unit, unitTimes.atime, unitTimes.mtime);
+  return now;
+}
+
+async function removeVersionDirIfEmpty(versionDir: string, olderThan?: number): Promise<void> {
+  try {
+    if (olderThan !== undefined && (await lstat(versionDir)).mtimeMs >= olderThan) return;
+    const entries = await readdir(versionDir, { withFileTypes: true });
+    if (!entries.every(isIgnorable)) return;
+    for (const entry of entries) await unlink(join(versionDir, entry.name));
+    await rmdir(versionDir);
+  } catch {}
+}
+
 async function pruneKind(kind: CacheKind, options: PruneOptions, result: PruneResult): Promise<void> {
   const { cacheBase, version, target } = options;
   const now = options.now ?? Date.now();
@@ -89,12 +124,13 @@ async function pruneKind(kind: CacheKind, options: PruneOptions, result: PruneRe
     return;
   }
 
-  const units: Array<{ versionDir: string; name: string; path: string; mtimeMs: number }> = [];
+  const units: Array<{ versionDir: string; name: string; path: string; atime: Date; mtime: Date }> = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const path = join(kindDir, entry.name);
     if (entry.name.startsWith(REMOVING_PREFIX)) {
       try {
+        if (await hasLiveLease(path, hostname, alive)) continue;
         await rm(path, { recursive: true, force: true });
         result.removed.push(path);
       } catch (error) {
@@ -111,25 +147,33 @@ async function pruneKind(kind: CacheKind, options: PruneOptions, result: PruneRe
         result.kept.push({ path: unit, reason: 'unexpected-content' });
         continue;
       }
-      units.push({ versionDir: path, name: entry.name, path: unit, mtimeMs: st.mtimeMs });
+      units.push({ versionDir: path, name: entry.name, path: unit, atime: st.atime, mtime: st.mtime });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') result.errors.push({ path: unit, error });
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        await removeVersionDirIfEmpty(path, now - graceMs);
+      } else {
+        result.errors.push({ path: unit, error });
+      }
     }
   }
 
-  units.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  units.sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
   for (const [index, unit] of units.entries()) {
     if (index === 0) {
       result.kept.push({ path: unit.path, reason: 'previous' });
       continue;
     }
-    if (now - unit.mtimeMs < graceMs) {
+    if (now - unit.mtime.getTime() < graceMs) {
       result.kept.push({ path: unit.path, reason: 'recent' });
       continue;
     }
     try {
       if (await hasLiveLease(unit.path, hostname, alive)) {
         result.kept.push({ path: unit.path, reason: 'in-use' });
+        continue;
+      }
+      if (now - (await unusedSince(unit.path, unit, now)) < graceMs) {
+        result.kept.push({ path: unit.path, reason: 'first-seen' });
         continue;
       }
     } catch (error) {
@@ -147,14 +191,17 @@ async function pruneKind(kind: CacheKind, options: PruneOptions, result: PruneRe
       continue;
     }
     try {
+      if (await hasLiveLease(trash, hostname, alive)) {
+        await rename(trash, unit.path);
+        result.kept.push({ path: unit.path, reason: 'in-use' });
+        continue;
+      }
       await rm(trash, { recursive: true, force: true });
       result.removed.push(unit.path);
     } catch (error) {
       result.errors.push({ path: trash, error });
     }
-    try {
-      await rmdir(unit.versionDir);
-    } catch {}
+    await removeVersionDirIfEmpty(unit.versionDir);
   }
 }
 

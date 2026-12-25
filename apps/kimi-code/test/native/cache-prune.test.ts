@@ -7,6 +7,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -124,11 +125,25 @@ describe('cache of other CLI versions', () => {
     await pruneOtherVersionCachesForCurrent({ source, manifest, cacheBase: root, version });
   }
 
-  function makeUnit(kind: 'native' | 'web', version: string, daysAgo: number, target = TARGET): string {
+  function seenUnused(path: string, daysAgo: number): void {
+    const dirTimes = statSync(path);
+    const stamp = join(path, '.unused-since');
+    writeFileSync(stamp, '');
+    lastUsed(stamp, daysAgo);
+    utimesSync(path, dirTimes.atime, dirTimes.mtime);
+  }
+
+  function makeUnit(
+    kind: 'native' | 'web',
+    version: string,
+    daysAgo: number,
+    { target = TARGET, seenDaysAgo = 8 as number | null } = {},
+  ): string {
     const path = unit(kind, version, target);
     mkdirSync(join(path, HASH_A, 'payload'), { recursive: true });
     writeFileSync(join(path, HASH_A, 'payload', 'file.bin'), version);
     lastUsed(path, daysAgo);
+    if (seenDaysAgo !== null) seenUnused(path, seenDaysAgo);
     return path;
   }
 
@@ -136,7 +151,7 @@ describe('cache of other CLI versions', () => {
     return pruneOtherVersionCaches({ cacheBase: root, version, target: TARGET, ...overrides });
   }
 
-  it('removes what earlier versions unpacked once the CLI has been upgraded past them', async () => {
+  it('removes what earlier versions unpacked a week after the CLI was upgraded past them', async () => {
     const versions = ['2.8.0', '2.9.0', '2.10.0', '2.11.0'];
     for (const [index, version] of versions.entries()) {
       exited(runVersion(version));
@@ -145,6 +160,14 @@ describe('cache of other CLI versions', () => {
     }
     runVersion('2.12.0');
 
+    await startVersion('2.12.0');
+    expect(readdirSync(join(root, 'native')).toSorted()).toEqual([...versions, '2.12.0'].toSorted());
+    expect(readdirSync(join(root, 'web')).toSorted()).toEqual([...versions, '2.12.0'].toSorted());
+
+    for (const version of versions.slice(0, -1)) {
+      seenUnused(unit('native', version), 8);
+      seenUnused(unit('web', version), 8);
+    }
     await startVersion('2.12.0');
 
     expect(readdirSync(join(root, 'native')).toSorted()).toEqual(['2.11.0', '2.12.0']);
@@ -190,6 +213,7 @@ describe('cache of other CLI versions', () => {
     expect(readFileSync(join(served!, 'index.html'), 'utf-8')).toBe('<html>1.0.0</html>');
     expect(result.kept).toContainEqual({ path: unit('web', '1.0.0'), reason: 'in-use' });
 
+    seenUnused(unit('web', '1.0.0'), 8);
     await prune('2.0.0', { isProcessAlive: () => false });
     expect(existsSync(unit('web', '1.0.0'))).toBe(false);
   });
@@ -232,7 +256,7 @@ describe('cache of other CLI versions', () => {
 
   it('removes only the folders of its own platform', async () => {
     const mine = makeUnit('native', '1.0.0', 60);
-    const theirs = makeUnit('native', '1.0.0', 60, 'other-target');
+    const theirs = makeUnit('native', '1.0.0', 60, { target: 'other-target' });
     makeUnit('native', '1.1.0', 1);
 
     await prune('2.0.0');
@@ -247,6 +271,7 @@ describe('cache of other CLI versions', () => {
       mkdirSync(join(outside, TARGET, HASH_A), { recursive: true });
       writeFileSync(join(outside, TARGET, HASH_A, 'keep.txt'), 'keep');
       lastUsed(join(outside, TARGET), 60);
+      seenUnused(join(outside, TARGET), 8);
       mkdirSync(join(root, 'native'), { recursive: true });
       symlinkSync(outside, join(root, 'native', '1.0.0'), 'junction');
       makeUnit('native', '1.1.0', 1);
@@ -287,10 +312,91 @@ describe('cache of other CLI versions', () => {
     expect(existsSync(leftover)).toBe(false);
   });
 
+  it('waits seven days from the first time it sees an unused version before removing it', async () => {
+    const old = makeUnit('web', '1.0.0', 30, { seenDaysAgo: null });
+    const previous = makeUnit('web', '1.1.0', 20, { seenDaysAgo: null });
+
+    const first = await prune('2.0.0');
+
+    expect(readFileSync(join(old, HASH_A, 'payload', 'file.bin'), 'utf-8')).toBe('1.0.0');
+    expect(first.removed).toEqual([]);
+    expect(first.kept).toEqual([
+      { path: previous, reason: 'previous' },
+      { path: old, reason: 'first-seen' },
+    ]);
+
+    const sixDaysLater = await prune('2.0.0', { now: Date.now() + 6 * DAY_MS });
+    expect(sixDaysLater.kept).toEqual(first.kept);
+
+    const eightDaysLater = await prune('2.0.0', { now: Date.now() + 8 * DAY_MS });
+    expect(eightDaysLater.removed).toEqual([old]);
+    expect(existsSync(previous)).toBe(true);
+  });
+
+  it('keeps the web UI of a version released before leases existed when its server has just started', async () => {
+    const served = runVersion('1.0.0');
+    exited(served);
+    lastUsed(unit('web', '1.0.0'), 30);
+    makeUnit('web', '1.5.0', 1);
+
+    await prune('2.0.0');
+
+    expect(readFileSync(join(served!, 'index.html'), 'utf-8')).toBe('<html>1.0.0</html>');
+  });
+
+  it('puts a version back when a process takes it into use while it is being moved aside', async () => {
+    const taken = makeUnit('web', '1.0.0', 60);
+    makeUnit('web', '1.1.0', 1);
+    mkdirSync(join(taken, HASH_A, '.in-use'));
+    writeFileSync(join(taken, HASH_A, '.in-use', '4242'), `${hostname()}\n`);
+    let checks = 0;
+
+    const result = await prune('2.0.0', { isProcessAlive: () => (checks += 1) > 1 });
+
+    expect(readFileSync(join(taken, HASH_A, 'payload', 'file.bin'), 'utf-8')).toBe('1.0.0');
+    expect(result.kept).toContainEqual({ path: taken, reason: 'in-use' });
+    expect(readdirSync(join(root, 'web')).toSorted()).toEqual(['1.0.0', '1.1.0']);
+  });
+
+  it('leaves a half-removed folder alone while a process still holds it', async () => {
+    const leftover = join(root, 'web', '.removing-1.0.0-test-target-123-456');
+    mkdirSync(join(leftover, HASH_B, '.in-use'), { recursive: true });
+    writeFileSync(join(leftover, HASH_B, '.in-use', String(process.pid)), `${hostname()}\n`);
+
+    await prune('2.0.0');
+
+    expect(existsSync(leftover)).toBe(true);
+  });
+
+  it('treats the files a file manager drops into folders as not being there', async () => {
+    const old = makeUnit('native', '1.0.0', 60);
+    writeFileSync(join(old, '.DS_Store'), '');
+    writeFileSync(join(dirname(old), '.DS_Store'), '');
+    lastUsed(old, 60);
+    makeUnit('native', '1.1.0', 1);
+
+    await prune('2.0.0');
+
+    expect(readdirSync(join(root, 'native'))).toEqual(['1.1.0']);
+  });
+
+  it('clears away version folders that were left empty, but not ones that are new', async () => {
+    const abandoned = join(root, 'native', '1.0.0');
+    const fresh = join(root, 'native', '1.1.0');
+    mkdirSync(abandoned, { recursive: true });
+    mkdirSync(fresh);
+    lastUsed(abandoned, 30);
+
+    await prune('2.0.0');
+
+    expect(readdirSync(join(root, 'native'))).toEqual(['1.1.0']);
+  });
+
   it('lets a still running older version unpack its files again', async () => {
     runVersion('1.0.0', { web: false });
     lastUsed(unit('native', '1.0.0'), 60);
     makeUnit('native', '1.1.0', 1);
+    seenUnused(unit('native', '1.0.0'), 8);
     await prune('2.0.0');
     expect(existsSync(unit('native', '1.0.0'))).toBe(false);
 
