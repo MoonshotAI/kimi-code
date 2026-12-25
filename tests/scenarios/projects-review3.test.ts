@@ -129,13 +129,14 @@ describe('Projects, third review', () => {
     });
   });
 
-  test('a read-only thread does not write through a skill', async ({ kap, model }) => {
+  test('a thread whose role may neither edit nor run commands does not write through a skill', async ({ kap, model }) => {
     await addSkill(kap.home as TestHome, 'stamp', 'Write stamp.txt.');
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     const file = join(kap.home.workspace, 'stamp.txt');
     const lane = model.scriptFor('Collect the letters.', say('Ready.'), call('Write', { path: file, content: 'x' }), call('Bash', { command: `echo x > ${file}` }), say('Could not.'));
-    const thread = await scenario.createThread({ title: 'Post', brief: 'Collect the letters.', read_only: true });
+    const role = await scenario.addRoleThatChangesNothing('Looker');
+    const thread = await scenario.createThread({ title: 'Post', brief: 'Collect the letters.', role });
     await scenario.waitForThreads({ Post: 'idle' });
     await kap.rest.post(`${scenario.sessionPath}/skills/stamp:activate`, { agent_id: thread.id, prompt_id: 'stamp-1' });
     await until('the tools answered', () => lane.requests().length === 4);

@@ -20,7 +20,7 @@ interface ThreadDto {
   readonly status: string;
 }
 
-test('a read-only thread cannot change the project folder in any way, and the coordinator changes roles only with its tool', async ({
+test('a thread whose role may neither edit nor run commands cannot change the project folder in any way, and the coordinator changes roles only with its tool', async ({
   kap,
   model,
 }) => {
@@ -59,12 +59,16 @@ test('a read-only thread cannot change the project folder in any way, and the co
     say('Review finished.'),
   );
   model.script(say('Noted.'));
+  const { role } = await kap.rest.put<{ readonly role: { readonly id: string } }>(`/api/v1/projects/${project.id}/roles/new`, {
+    name: 'Looker',
+    access: { off: ['edit', 'commands'], servers: {}, new_servers: true },
+  });
   const thread = await kap.rest.post<ThreadDto>(`/api/v1/sessions/${session.id}/threads`, {
     title: 'Reviewer',
     brief: 'Read app.txt and report.',
-    read_only: true,
+    role: role.id,
   });
-  await until('the read-only thread finishes', async () => {
+  await until('the thread finishes', async () => {
     const { threads } = await kap.rest.get<{ readonly threads: readonly ThreadDto[] }>(
       `/api/v1/sessions/${session.id}/threads`,
     );
@@ -73,8 +77,8 @@ test('a read-only thread cannot change the project folder in any way, and the co
   await kap.waitIdle(session.id);
 
   const answers = model.requests('subagent').at(-1)!.texts('tool');
-  expect(answers[0]).toContain('original');
-  for (const answer of answers.slice(1, 4)) expect(answer).toContain('This thread is read-only.');
+  expect(answers[0]).toContain('run commands');
+  for (const answer of answers.slice(1, 4)) expect(answer).toContain('The role "Looker" can\'t edit files or run commands.');
   expect(await readdir(folder)).toEqual(before);
   expect(await readFile(join(folder, 'app.txt'), 'utf8')).toBe('original');
   expect(await readFile(report, 'utf8')).toBe('All good.');

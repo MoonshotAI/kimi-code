@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { until } from '@moonshot-ai/testkit/fixtures';
-import { bash, call, held, read, say, write } from '@moonshot-ai/testkit/model';
+import { bash, call, read, say, write } from '@moonshot-ai/testkit/model';
 import { describe, expect, onTestFinished, test as base } from 'vitest';
 
 import { startProject, type FileDto, type ProjectDto, type RoleDto } from './support/projects';
@@ -68,35 +68,33 @@ describe('Project roles and files', () => {
     await expect(kap.rest.get(`${scenario.projectPath}/roles/tester`)).rejects.toMatchObject({ code: 40427 });
   });
 
-  test('S-15 a read-only thread and its helper change no file until it is allowed to write', async ({ kap, model }) => {
+  test('S-15 a thread whose role may neither edit nor run commands, and its helper, change no file but write deliverables', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     const { workspace } = kap.home;
     await writeFile(join(workspace, 'visible.txt'), 'here');
+    const report = join(scenario.project.paths.outputs_dir, 'report.md');
     model.lane('main').unscripted({ reply: say('Noted.') });
     const helper = model.scriptFor('Try to write as a helper.', write({ path: join(workspace, 'helper.txt'), content: 'x' }), say('The helper could not write.'));
     const lane = model.scriptFor(
       'Look, do not touch.',
       write({ path: join(workspace, 'tool.txt'), content: 'x' }),
       bash('echo x > shell.txt'),
-      bash('ls'),
+      call('Read', { path: join(workspace, 'visible.txt') }),
       call('Agent', { description: 'Try to write', prompt: 'Try to write as a helper.', subagent_type: 'coder' }),
-      held('allowed', write({ path: join(workspace, 'allowed.txt'), content: 'finally' })),
-      say('Wrote one file.'),
+      write({ path: report, content: 'Looked.' }),
+      say('Wrote the report.'),
     );
-    const thread = await scenario.createThread({ title: 'Auditor', brief: 'Look, do not touch.', read_only: true });
-    await model.hold('allowed').reached();
-    const results = lane.requests().map((request) => request.texts('tool').at(-1) ?? '');
-    expect(results[1]).toMatch(/read-only/i);
-    expect(results[2]).toMatch(/read-only/i);
-    expect(results[3]).toContain('visible.txt');
-    expect(helper.requests()[1]?.texts('tool').join('\n')).toMatch(/read-only/i);
-    for (const name of ['tool.txt', 'shell.txt', 'helper.txt']) expect(existsSync(join(workspace, name)), name).toBe(false);
-
-    expect((await scenario.patchThread(thread.id, { read_only: false })).read_only).toBe(false);
-    model.hold('allowed').release();
+    const role = await scenario.addRoleThatChangesNothing('Auditor');
+    await scenario.createThread({ title: 'Auditor', brief: 'Look, do not touch.', role });
     await scenario.waitForThreads({ Auditor: 'idle' });
     await kap.waitIdle(scenario.sessionId);
-    expect(await readFile(join(workspace, 'allowed.txt'), 'utf8')).toBe('finally');
+    const results = lane.requests().map((request) => request.texts('tool').at(-1) ?? '');
+    expect(results[1]).toContain('The role "Auditor" can\'t edit files or run commands.');
+    expect(results[2]).toContain('The role "Auditor" can\'t edit files or run commands.');
+    expect(results[3]).toContain('here');
+    expect(helper.requests()[1]?.texts('tool').join('\n')).toContain("can't edit files or run commands");
+    for (const name of ['tool.txt', 'shell.txt', 'helper.txt']) expect(existsSync(join(workspace, name)), name).toBe(false);
+    expect(await readFile(report, 'utf8')).toBe('Looked.');
   });
 
   test('S-16 a folder is listed where it is, found again after it moved, and never left', async ({ kap }) => {

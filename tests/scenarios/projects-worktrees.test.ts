@@ -40,7 +40,6 @@ interface SetupOptions {
 
 interface ThreadOptions {
   readonly worktree?: boolean;
-  readonly read_only?: boolean;
   readonly include_uncommitted?: boolean;
 }
 
@@ -310,7 +309,6 @@ describe('Project worktrees', () => {
   });
 
   test.for([
-    ['always', { read_only: true }],
     ['never', { worktree: true }],
     ['coordinator', {}],
   ] as const)('W-03 mode %s with %o works in the main folder', async ([mode, options], { kap, model }) => {
