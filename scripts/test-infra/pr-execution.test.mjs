@@ -202,7 +202,7 @@ function scope(t, event, options = {}) {
 }
 
 const ALL_SURFACES = 'tui acp desktop web';
-const ALL_WINDOWS = ['tui 1/1', 'acp 1/1', ...Object.entries({ desktop: 4, web: 5 }).flatMap(([surface, shards]) => Array.from({ length: shards }, (_, index) => `${surface} ${index + 1}/${shards}`))];
+const ALL_WINDOWS = Object.entries({ tui: 2, acp: 1, desktop: 5, web: 5 }).flatMap(([surface, shards]) => Array.from({ length: shards }, (_, index) => `${surface} ${index + 1}/${shards}`));
 
 await test('a manual run takes the user scenarios on Linux unless its inputs ask for more or for less', t => {
   const file = 'scenarios/turn/stop-running-command.spec.ts';
@@ -210,7 +210,7 @@ await test('a manual run takes the user scenarios on Linux unless its inputs ask
     'no inputs': [{}, { linux: ALL_SURFACES, windows: [], self_tests: 'false', extras: 'false', filter: '' }],
     'one surface': [{ surface: 'web' }, { linux: 'web', windows: [], self_tests: 'false', extras: 'false' }],
     'Windows only': [{ system: 'windows' }, { linux: '', windows: ALL_WINDOWS, self_tests: 'false' }],
-    'one surface on both': [{ surface: 'tui', system: 'both' }, { linux: 'tui', windows: ['tui 1/1'] }],
+    'one surface on both': [{ surface: 'tui', system: 'both' }, { linux: 'tui', windows: ['tui 1/2', 'tui 2/2'] }],
     everything: [{ system: 'both', full: true }, { linux: ALL_SURFACES, windows: ALL_WINDOWS, self_tests: 'true', extras: 'true' }],
     'one surface with its self-tests': [{ surface: 'acp', full: true }, { linux: 'acp', self_tests: 'true', extras: 'false' }],
     'chosen cases': [{ cases: ` ${file}  self-test/send.spec.ts:12 `, system: 'both' }, {

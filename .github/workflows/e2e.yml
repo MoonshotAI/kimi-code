@@ -30,7 +30,7 @@ name: E2E
 # nightly history. main-status.yml watches CI on main pushes only.
 # The Windows jobs run on those pull requests, on manual runs that ask for them
 # and every night, not on main schedules, so a scheduled run does not take
-# another eleven runners. They start only after every Linux job has ended, and
+# another thirteen runners. They start only after every Linux job has ended, and
 # not at all
 # when one of those failed: the Linux failure has to be fixed first, and the
 # fix needs a new Windows run anyway. Rerunning the failed jobs starts them once
@@ -54,8 +54,11 @@ name: E2E
 # The macOS Desktop suite took more than an hour in two shards, so it runs in
 # three. In two shards the Web suite ran into its 105-minute limit on a slow
 # machine, and its first shard is the heaviest, so it runs in four.
-# On Windows the Web suite runs in five. Shards hold equal numbers of cases,
-# not equal minutes, and in four the second one took 62 of its 65 minutes.
+# A Windows machine takes one to three times as long as a Linux one for the
+# same cases, and which shard gets a slow machine changes every night. So the
+# Windows shards leave room below their 65 minutes: the terminal suite took 61
+# in one, a Desktop shard 58 in four and a Web shard 62 in four, and they now
+# run in two, five and five.
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
 # minutes past the hour keep it off the top of the hour, when GitHub delays
 # and sometimes drops scheduled runs. If any job does not pass, the notify
@@ -369,12 +372,14 @@ jobs:
           FULL: ${{ inputs.full }}
           WINDOWS_JOBS: |
             [
-              { "surface": "tui", "shard": 1, "shards": 1 },
+              { "surface": "tui", "shard": 1, "shards": 2 },
+              { "surface": "tui", "shard": 2, "shards": 2 },
               { "surface": "acp", "shard": 1, "shards": 1, "extraProjects": "--project=acp-bare" },
-              { "surface": "desktop", "shard": 1, "shards": 4 },
-              { "surface": "desktop", "shard": 2, "shards": 4 },
-              { "surface": "desktop", "shard": 3, "shards": 4 },
-              { "surface": "desktop", "shard": 4, "shards": 4 },
+              { "surface": "desktop", "shard": 1, "shards": 5 },
+              { "surface": "desktop", "shard": 2, "shards": 5 },
+              { "surface": "desktop", "shard": 3, "shards": 5 },
+              { "surface": "desktop", "shard": 4, "shards": 5 },
+              { "surface": "desktop", "shard": 5, "shards": 5 },
               { "surface": "web", "shard": 1, "shards": 5, "extraProjects": "--project=web-insecure" },
               { "surface": "web", "shard": 2, "shards": 5, "extraProjects": "--project=web-insecure" },
               { "surface": "web", "shard": 3, "shards": 5, "extraProjects": "--project=web-insecure" },
