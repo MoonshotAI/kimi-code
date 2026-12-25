@@ -2018,6 +2018,11 @@ function openHostSetup(): void {
   text-indent: 0;
 }
 
+.ph :deep(.quote-pill) {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
 .ph :deep(img.ProseMirror-separator) {
   display: inline !important;
   border: none !important;
