@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import type { SessionNotification } from '@agentclientprotocol/sdk';
 import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { getLiveSessionById, ISessionSkillCatalog } from '@moonshot-ai/agent-core-v2';
 import { bash, batch, disconnect, held, httpError, paced, say, think, todoList } from '@moonshot-ai/testkit/model';
@@ -292,3 +293,54 @@ test('offers a skill that was added while the session is open', { timeout: 30_00
 
   await vi.waitFor(() => { expect(commands()).toContain('skill:release-notes'); });
 });
+
+test('releases a terminal only after the last update that shows it', { timeout: 30_000 }, async ({ openEditor, model }) => {
+  const editor = await openEditor(TERMINALS);
+  let created = 0;
+  serveTerminals(editor, async () => `terminal-${String(++created)}`, (terminalId) => (terminalId === 'terminal-2' ? 3 : 0));
+  const session = await editor.openSession();
+  model.script(bash('make'), bash('make test'), say('One target fails.'));
+
+  await session.prompt('Build it.');
+
+  await vi.waitFor(() => {
+    expect(terminalMessages(editor)).toEqual([
+      'show terminal-1', 'show terminal-1 completed', 'release terminal-1',
+      'show terminal-2', 'show terminal-2 failed', 'release terminal-2',
+    ]);
+  });
+});
+
+test('releases the terminal of a command the user cancels', { timeout: 30_000 }, async ({ openEditor, model }) => {
+  const editor = await openEditor(TERMINALS);
+  serveTerminals(editor, async () => 'terminal-1');
+  const killed = signal();
+  editor.client.onRequest('terminal/wait_for_exit', async () => {
+    await killed.done;
+    return { exitCode: null, signal: 'SIGTERM' };
+  });
+  editor.client.onRequest('terminal/kill', () => {
+    killed.fire();
+    return {};
+  });
+  const session = await editor.openSession();
+  model.script(bash('make watch'));
+
+  const answer = session.prompt('Watch it.');
+  await vi.waitFor(() => { expect(cards(session)).toMatchObject([{ terminals: ['terminal-1'] }]); });
+  session.cancel();
+
+  expect(await answer).toMatchObject({ stopReason: 'cancelled' });
+  await vi.waitFor(() => { expect(terminalMessages(editor).at(-1)).toBe('release terminal-1'); });
+});
+
+function terminalMessages(editor: Editor): string[] {
+  return editor.client.received.flatMap((message) => {
+    if (message.method === 'terminal/release') return [`release ${(message.params as { terminalId: string }).terminalId}`];
+    if (message.method !== 'session/update') return [];
+    const { update } = message.params as SessionNotification;
+    if (update.sessionUpdate !== 'tool_call_update') return [];
+    return (update.content ?? []).flatMap((part) =>
+      part.type === 'terminal' ? [`show ${part.terminalId}${update.status === undefined || update.status === null ? '' : ` ${update.status}`}`] : []);
+  });
+}
