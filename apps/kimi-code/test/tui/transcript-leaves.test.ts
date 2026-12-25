@@ -38,7 +38,7 @@ const ANSI_LEAVES_LEFT_TO_MIGRATE: Readonly<Record<string, readonly string[]>> =
   'step summary': ['StepSummaryComponent', 'StickyUserMessageComponent'],
   notices: ['StickyUserMessageComponent'],
   activity: ['StickyUserMessageComponent'],
-  swarm: ['AgentSwarmProgressComponent', 'StickyUserMessageComponent'],
+  swarm: ['StickyUserMessageComponent'],
   goal: ['StickyUserMessageComponent'],
   commands: ['Spacer', 'StickyUserMessageComponent'],
   'shell command': ['StickyUserMessageComponent'],
