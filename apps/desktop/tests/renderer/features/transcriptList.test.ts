@@ -219,6 +219,7 @@ afterEach(() => {
   app = null;
   scroller.remove();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('TranscriptList', () => {
@@ -330,7 +331,6 @@ describe('TranscriptList', () => {
 
     afterEach(() => {
       vi.useRealTimers();
-      vi.unstubAllGlobals();
     });
 
     it('mounts nearby rows without moving the reading position', async () => {

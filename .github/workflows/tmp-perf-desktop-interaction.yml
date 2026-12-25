@@ -15,6 +15,7 @@ env:
 jobs:
   measure:
     name: Baseline (${{ matrix.os }})
+    if: ${{ !contains(github.event.head_commit.message, '[checks]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     strategy:
@@ -130,4 +131,24 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: bash scripts/test-infra/install-desktop-deps.sh
       - run: pnpm --filter kimi-code-app exec node -e "require('electron')"
-      - run: xvfb-run --auto-servernum --server-args="-screen 0 1600x1200x24" pnpm run qa:history-perf
+      - name: Let the Electron sandbox start
+        run: |
+          helper="$(dirname "$(pnpm --filter kimi-code-app exec node -p "require('electron')")")/chrome-sandbox"
+          sudo chown root:root "$helper"
+          sudo chmod 4755 "$helper"
+      - run: xvfb-run --auto-servernum --server-args="-screen 0 1600x1200x24" pnpm run qa:history-perf "$RUNNER_TEMP/history"
+      - if: ${{ !cancelled() }}
+        name: The same budget on the old source
+        run: |
+          git fetch --depth 1 origin "$REFERENCE"
+          git checkout FETCH_HEAD -- apps/desktop/src/renderer/features/chat/ChatPane.vue apps/desktop/src/renderer/features/chat/TranscriptList.vue
+          xvfb-run --auto-servernum --server-args="-screen 0 1600x1200x24" pnpm run qa:history-perf "$RUNNER_TEMP/history-old"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: history-budget
+          path: |
+            ${{ runner.temp }}/history/**/*.json
+            ${{ runner.temp }}/history-old/**/*.json
+          if-no-files-found: warn
+          retention-days: 14
