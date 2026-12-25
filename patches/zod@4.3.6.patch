@@ -1,0 +1,794 @@
+diff --git a/v4/classic/schemas.cjs b/v4/classic/schemas.cjs
+index e9282990f52a91e84cd80f850134ab583d915899..231ee982d5f4b8067702ab9fdb363a1b49a8579f 100644
+--- a/v4/classic/schemas.cjs
++++ b/v4/classic/schemas.cjs
+@@ -126,20 +126,39 @@ const to_json_schema_js_1 = require("../core/to-json-schema.cjs");
+ const checks = __importStar(require("./checks.cjs"));
+ const iso = __importStar(require("./iso.cjs"));
+ const parse = __importStar(require("./parse.cjs"));
+-exports.ZodType = core.$constructor("ZodType", (inst, def) => {
+-    core.$ZodType.init(inst, def);
+-    Object.assign(inst["~standard"], {
+-        jsonSchema: {
+-            input: (0, to_json_schema_js_1.createStandardJSONSchemaMethod)(inst, "input"),
+-            output: (0, to_json_schema_js_1.createStandardJSONSchemaMethod)(inst, "output"),
+-        },
+-    });
+-    inst.toJSONSchema = (0, to_json_schema_js_1.createToJSONSchemaMethod)(inst, {});
+-    inst.def = def;
+-    inst.type = def.type;
+-    Object.defineProperty(inst, "_def", { value: def });
+-    // base methods
+-    inst.check = (...checks) => {
++const lazyMethodPrototypes = /*@__PURE__*/ new WeakMap();
++function installLazyMethods(inst, methods) {
++    const proto = Object.getPrototypeOf(inst);
++    let installed = lazyMethodPrototypes.get(proto);
++    if (installed?.has(methods))
++        return;
++    if (!installed) {
++        installed = new Set();
++        lazyMethodPrototypes.set(proto, installed);
++    }
++    installed.add(methods);
++    for (const name of Object.keys(methods)) {
++        const create = methods[name];
++        const define = (target, value) => Object.defineProperty(target, name, { value, configurable: true, enumerable: true, writable: true });
++        Object.defineProperty(proto, name, {
++            configurable: true,
++            get() {
++                if (!this._zod)
++                    return undefined;
++                const method = create(this, this._zod.def);
++                if (Object.isExtensible(this))
++                    define(this, method);
++                return method;
++            },
++            set(value) {
++                define(this, value);
++            },
++        });
++    }
++}
++const zodTypeMethods = {
++    toJSONSchema: (inst, def) => (0, to_json_schema_js_1.createToJSONSchemaMethod)(inst, {}),
++    check: (inst, def) => (...checks) => {
+         return inst.clone(index_js_1.util.mergeDefs(def, {
+             checks: [
+                 ...(def.checks ?? []),
+@@ -148,75 +167,99 @@ exports.ZodType = core.$constructor("ZodType", (inst, def) => {
+         }), {
+             parent: true,
+         });
+-    };
+-    inst.with = inst.check;
+-    inst.clone = (def, params) => core.clone(inst, def, params);
+-    inst.brand = () => inst;
+-    inst.register = ((reg, meta) => {
++    },
++    with: (inst, def) => inst.check,
++    clone: (inst, def) => (def, params) => core.clone(inst, def, params),
++    brand: (inst, def) => () => inst,
++    register: (inst, def) => ((reg, meta) => {
+         reg.add(inst, meta);
+         return inst;
+-    });
+-    // parsing
+-    inst.parse = (data, params) => parse.parse(inst, data, params, { callee: inst.parse });
+-    inst.safeParse = (data, params) => parse.safeParse(inst, data, params);
+-    inst.parseAsync = async (data, params) => parse.parseAsync(inst, data, params, { callee: inst.parseAsync });
+-    inst.safeParseAsync = async (data, params) => parse.safeParseAsync(inst, data, params);
+-    inst.spa = inst.safeParseAsync;
+-    // encoding/decoding
+-    inst.encode = (data, params) => parse.encode(inst, data, params);
+-    inst.decode = (data, params) => parse.decode(inst, data, params);
+-    inst.encodeAsync = async (data, params) => parse.encodeAsync(inst, data, params);
+-    inst.decodeAsync = async (data, params) => parse.decodeAsync(inst, data, params);
+-    inst.safeEncode = (data, params) => parse.safeEncode(inst, data, params);
+-    inst.safeDecode = (data, params) => parse.safeDecode(inst, data, params);
+-    inst.safeEncodeAsync = async (data, params) => parse.safeEncodeAsync(inst, data, params);
+-    inst.safeDecodeAsync = async (data, params) => parse.safeDecodeAsync(inst, data, params);
+-    // refinements
+-    inst.refine = (check, params) => inst.check(refine(check, params));
+-    inst.superRefine = (refinement) => inst.check(superRefine(refinement));
+-    inst.overwrite = (fn) => inst.check(checks.overwrite(fn));
+-    // wrappers
+-    inst.optional = () => optional(inst);
+-    inst.exactOptional = () => exactOptional(inst);
+-    inst.nullable = () => nullable(inst);
+-    inst.nullish = () => optional(nullable(inst));
+-    inst.nonoptional = (params) => nonoptional(inst, params);
+-    inst.array = () => array(inst);
+-    inst.or = (arg) => union([inst, arg]);
+-    inst.and = (arg) => intersection(inst, arg);
+-    inst.transform = (tx) => pipe(inst, transform(tx));
+-    inst.default = (def) => _default(inst, def);
+-    inst.prefault = (def) => prefault(inst, def);
+-    // inst.coalesce = (def, params) => coalesce(inst, def, params);
+-    inst.catch = (params) => _catch(inst, params);
+-    inst.pipe = (target) => pipe(inst, target);
+-    inst.readonly = () => readonly(inst);
+-    // meta
+-    inst.describe = (description) => {
++    }),
++    parse: (inst, def) => (data, params) => parse.parse(inst, data, params, { callee: inst.parse }),
++    safeParse: (inst, def) => (data, params) => parse.safeParse(inst, data, params),
++    parseAsync: (inst, def) => async (data, params) => parse.parseAsync(inst, data, params, { callee: inst.parseAsync }),
++    safeParseAsync: (inst, def) => async (data, params) => parse.safeParseAsync(inst, data, params),
++    spa: (inst, def) => inst.safeParseAsync,
++    encode: (inst, def) => (data, params) => parse.encode(inst, data, params),
++    decode: (inst, def) => (data, params) => parse.decode(inst, data, params),
++    encodeAsync: (inst, def) => async (data, params) => parse.encodeAsync(inst, data, params),
++    decodeAsync: (inst, def) => async (data, params) => parse.decodeAsync(inst, data, params),
++    safeEncode: (inst, def) => (data, params) => parse.safeEncode(inst, data, params),
++    safeDecode: (inst, def) => (data, params) => parse.safeDecode(inst, data, params),
++    safeEncodeAsync: (inst, def) => async (data, params) => parse.safeEncodeAsync(inst, data, params),
++    safeDecodeAsync: (inst, def) => async (data, params) => parse.safeDecodeAsync(inst, data, params),
++    refine: (inst, def) => (check, params) => inst.check(refine(check, params)),
++    superRefine: (inst, def) => (refinement) => inst.check(superRefine(refinement)),
++    overwrite: (inst, def) => (fn) => inst.check(checks.overwrite(fn)),
++    optional: (inst, def) => () => optional(inst),
++    exactOptional: (inst, def) => () => exactOptional(inst),
++    nullable: (inst, def) => () => nullable(inst),
++    nullish: (inst, def) => () => optional(nullable(inst)),
++    nonoptional: (inst, def) => (params) => nonoptional(inst, params),
++    array: (inst, def) => () => array(inst),
++    or: (inst, def) => (arg) => union([inst, arg]),
++    and: (inst, def) => (arg) => intersection(inst, arg),
++    transform: (inst, def) => (tx) => pipe(inst, transform(tx)),
++    default: (inst, def) => (def) => _default(inst, def),
++    prefault: (inst, def) => (def) => prefault(inst, def),
++    catch: (inst, def) => (params) => _catch(inst, params),
++    pipe: (inst, def) => (target) => pipe(inst, target),
++    readonly: (inst, def) => () => readonly(inst),
++    describe: (inst, def) => (description) => {
+         const cl = inst.clone();
+         core.globalRegistry.add(cl, { description });
+         return cl;
+-    };
+-    Object.defineProperty(inst, "description", {
+-        get() {
+-            return core.globalRegistry.get(inst)?.description;
+-        },
+-        configurable: true,
+-    });
+-    inst.meta = (...args) => {
++    },
++    meta: (inst, def) => (...args) => {
+         if (args.length === 0) {
+             return core.globalRegistry.get(inst);
+         }
+         const cl = inst.clone();
+         core.globalRegistry.add(cl, args[0]);
+         return cl;
+-    };
+-    // helpers
+-    inst.isOptional = () => inst.safeParse(undefined).success;
+-    inst.isNullable = () => inst.safeParse(null).success;
+-    inst.apply = (fn) => fn(inst);
++    },
++    isOptional: (inst, def) => () => inst.safeParse(undefined).success,
++    isNullable: (inst, def) => () => inst.safeParse(null).success,
++    apply: (inst, def) => (fn) => fn(inst),
++};
++exports.ZodType = core.$constructor("ZodType", (inst, def) => {
++    core.$ZodType.init(inst, def);
++    const standard = Object.getOwnPropertyDescriptor(inst, "~standard").get;
++    index_js_1.util.defineLazy(inst, "~standard", () => Object.assign(standard(), {
++        jsonSchema: {
++            input: (0, to_json_schema_js_1.createStandardJSONSchemaMethod)(inst, "input"),
++            output: (0, to_json_schema_js_1.createStandardJSONSchemaMethod)(inst, "output"),
++        },
++    }));
++    installLazyMethods(inst, zodTypeMethods);
++    inst.def = def;
++    inst.type = def.type;
++    Object.defineProperty(inst, "_def", { value: def });
++    Object.defineProperty(inst, "description", {
++        get() {
++            return core.globalRegistry.get(inst)?.description;
++        },
++        configurable: true,
++    });
+     return inst;
+ });
++const zodStringBaseMethods = {
++    regex: (inst, def) => (...args) => inst.check(checks.regex(...args)),
++    includes: (inst, def) => (...args) => inst.check(checks.includes(...args)),
++    startsWith: (inst, def) => (...args) => inst.check(checks.startsWith(...args)),
++    endsWith: (inst, def) => (...args) => inst.check(checks.endsWith(...args)),
++    min: (inst, def) => (...args) => inst.check(checks.minLength(...args)),
++    max: (inst, def) => (...args) => inst.check(checks.maxLength(...args)),
++    length: (inst, def) => (...args) => inst.check(checks.length(...args)),
++    nonempty: (inst, def) => (...args) => inst.check(checks.minLength(1, ...args)),
++    lowercase: (inst, def) => (params) => inst.check(checks.lowercase(params)),
++    uppercase: (inst, def) => (params) => inst.check(checks.uppercase(params)),
++    trim: (inst, def) => () => inst.check(checks.trim()),
++    normalize: (inst, def) => (...args) => inst.check(checks.normalize(...args)),
++    toLowerCase: (inst, def) => () => inst.check(checks.toLowerCase()),
++    toUpperCase: (inst, def) => () => inst.check(checks.toUpperCase()),
++    slugify: (inst, def) => () => inst.check(checks.slugify()),
++};
+ /** @internal */
+ exports._ZodString = core.$constructor("_ZodString", (inst, def) => {
+     core.$ZodString.init(inst, def);
+@@ -226,55 +269,40 @@ exports._ZodString = core.$constructor("_ZodString", (inst, def) => {
+     inst.format = bag.format ?? null;
+     inst.minLength = bag.minimum ?? null;
+     inst.maxLength = bag.maximum ?? null;
+-    // validations
+-    inst.regex = (...args) => inst.check(checks.regex(...args));
+-    inst.includes = (...args) => inst.check(checks.includes(...args));
+-    inst.startsWith = (...args) => inst.check(checks.startsWith(...args));
+-    inst.endsWith = (...args) => inst.check(checks.endsWith(...args));
+-    inst.min = (...args) => inst.check(checks.minLength(...args));
+-    inst.max = (...args) => inst.check(checks.maxLength(...args));
+-    inst.length = (...args) => inst.check(checks.length(...args));
+-    inst.nonempty = (...args) => inst.check(checks.minLength(1, ...args));
+-    inst.lowercase = (params) => inst.check(checks.lowercase(params));
+-    inst.uppercase = (params) => inst.check(checks.uppercase(params));
+-    // transforms
+-    inst.trim = () => inst.check(checks.trim());
+-    inst.normalize = (...args) => inst.check(checks.normalize(...args));
+-    inst.toLowerCase = () => inst.check(checks.toLowerCase());
+-    inst.toUpperCase = () => inst.check(checks.toUpperCase());
+-    inst.slugify = () => inst.check(checks.slugify());
+-});
++    installLazyMethods(inst, zodStringBaseMethods);
++});
++const zodStringMethods = {
++    email: (inst, def) => (params) => inst.check(core._email(exports.ZodEmail, params)),
++    url: (inst, def) => (params) => inst.check(core._url(exports.ZodURL, params)),
++    jwt: (inst, def) => (params) => inst.check(core._jwt(exports.ZodJWT, params)),
++    emoji: (inst, def) => (params) => inst.check(core._emoji(exports.ZodEmoji, params)),
++    uuid: (inst, def) => (params) => inst.check(core._uuid(exports.ZodUUID, params)),
++    uuidv4: (inst, def) => (params) => inst.check(core._uuidv4(exports.ZodUUID, params)),
++    uuidv6: (inst, def) => (params) => inst.check(core._uuidv6(exports.ZodUUID, params)),
++    uuidv7: (inst, def) => (params) => inst.check(core._uuidv7(exports.ZodUUID, params)),
++    nanoid: (inst, def) => (params) => inst.check(core._nanoid(exports.ZodNanoID, params)),
++    guid: (inst, def) => (params) => inst.check(core._guid(exports.ZodGUID, params)),
++    cuid: (inst, def) => (params) => inst.check(core._cuid(exports.ZodCUID, params)),
++    cuid2: (inst, def) => (params) => inst.check(core._cuid2(exports.ZodCUID2, params)),
++    ulid: (inst, def) => (params) => inst.check(core._ulid(exports.ZodULID, params)),
++    base64: (inst, def) => (params) => inst.check(core._base64(exports.ZodBase64, params)),
++    base64url: (inst, def) => (params) => inst.check(core._base64url(exports.ZodBase64URL, params)),
++    xid: (inst, def) => (params) => inst.check(core._xid(exports.ZodXID, params)),
++    ksuid: (inst, def) => (params) => inst.check(core._ksuid(exports.ZodKSUID, params)),
++    ipv4: (inst, def) => (params) => inst.check(core._ipv4(exports.ZodIPv4, params)),
++    ipv6: (inst, def) => (params) => inst.check(core._ipv6(exports.ZodIPv6, params)),
++    cidrv4: (inst, def) => (params) => inst.check(core._cidrv4(exports.ZodCIDRv4, params)),
++    cidrv6: (inst, def) => (params) => inst.check(core._cidrv6(exports.ZodCIDRv6, params)),
++    e164: (inst, def) => (params) => inst.check(core._e164(exports.ZodE164, params)),
++    datetime: (inst, def) => (params) => inst.check(iso.datetime(params)),
++    date: (inst, def) => (params) => inst.check(iso.date(params)),
++    time: (inst, def) => (params) => inst.check(iso.time(params)),
++    duration: (inst, def) => (params) => inst.check(iso.duration(params)),
++};
+ exports.ZodString = core.$constructor("ZodString", (inst, def) => {
+     core.$ZodString.init(inst, def);
+     exports._ZodString.init(inst, def);
+-    inst.email = (params) => inst.check(core._email(exports.ZodEmail, params));
+-    inst.url = (params) => inst.check(core._url(exports.ZodURL, params));
+-    inst.jwt = (params) => inst.check(core._jwt(exports.ZodJWT, params));
+-    inst.emoji = (params) => inst.check(core._emoji(exports.ZodEmoji, params));
+-    inst.guid = (params) => inst.check(core._guid(exports.ZodGUID, params));
+-    inst.uuid = (params) => inst.check(core._uuid(exports.ZodUUID, params));
+-    inst.uuidv4 = (params) => inst.check(core._uuidv4(exports.ZodUUID, params));
+-    inst.uuidv6 = (params) => inst.check(core._uuidv6(exports.ZodUUID, params));
+-    inst.uuidv7 = (params) => inst.check(core._uuidv7(exports.ZodUUID, params));
+-    inst.nanoid = (params) => inst.check(core._nanoid(exports.ZodNanoID, params));
+-    inst.guid = (params) => inst.check(core._guid(exports.ZodGUID, params));
+-    inst.cuid = (params) => inst.check(core._cuid(exports.ZodCUID, params));
+-    inst.cuid2 = (params) => inst.check(core._cuid2(exports.ZodCUID2, params));
+-    inst.ulid = (params) => inst.check(core._ulid(exports.ZodULID, params));
+-    inst.base64 = (params) => inst.check(core._base64(exports.ZodBase64, params));
+-    inst.base64url = (params) => inst.check(core._base64url(exports.ZodBase64URL, params));
+-    inst.xid = (params) => inst.check(core._xid(exports.ZodXID, params));
+-    inst.ksuid = (params) => inst.check(core._ksuid(exports.ZodKSUID, params));
+-    inst.ipv4 = (params) => inst.check(core._ipv4(exports.ZodIPv4, params));
+-    inst.ipv6 = (params) => inst.check(core._ipv6(exports.ZodIPv6, params));
+-    inst.cidrv4 = (params) => inst.check(core._cidrv4(exports.ZodCIDRv4, params));
+-    inst.cidrv6 = (params) => inst.check(core._cidrv6(exports.ZodCIDRv6, params));
+-    inst.e164 = (params) => inst.check(core._e164(exports.ZodE164, params));
+-    // iso
+-    inst.datetime = (params) => inst.check(iso.datetime(params));
+-    inst.date = (params) => inst.check(iso.date(params));
+-    inst.time = (params) => inst.check(iso.time(params));
+-    inst.duration = (params) => inst.check(iso.duration(params));
++    installLazyMethods(inst, zodStringMethods);
+ });
+ function string(params) {
+     return core._string(exports.ZodString, params);
+@@ -481,26 +509,29 @@ function hash(alg, params) {
+         throw new Error(`Unrecognized hash format: ${format}`);
+     return core._stringFormat(exports.ZodCustomStringFormat, format, regex, params);
+ }
++const zodNumberMethods = {
++    gt: (inst, def) => (value, params) => inst.check(checks.gt(value, params)),
++    gte: (inst, def) => (value, params) => inst.check(checks.gte(value, params)),
++    min: (inst, def) => (value, params) => inst.check(checks.gte(value, params)),
++    lt: (inst, def) => (value, params) => inst.check(checks.lt(value, params)),
++    lte: (inst, def) => (value, params) => inst.check(checks.lte(value, params)),
++    max: (inst, def) => (value, params) => inst.check(checks.lte(value, params)),
++    int: (inst, def) => (params) => inst.check(int(params)),
++    safe: (inst, def) => (params) => inst.check(int(params)),
++    positive: (inst, def) => (params) => inst.check(checks.gt(0, params)),
++    nonnegative: (inst, def) => (params) => inst.check(checks.gte(0, params)),
++    negative: (inst, def) => (params) => inst.check(checks.lt(0, params)),
++    nonpositive: (inst, def) => (params) => inst.check(checks.lte(0, params)),
++    multipleOf: (inst, def) => (value, params) => inst.check(checks.multipleOf(value, params)),
++    step: (inst, def) => (value, params) => inst.check(checks.multipleOf(value, params)),
++    finite: (inst, def) => () => inst,
++};
+ exports.ZodNumber = core.$constructor("ZodNumber", (inst, def) => {
+     core.$ZodNumber.init(inst, def);
+     exports.ZodType.init(inst, def);
+     inst._zod.processJSONSchema = (ctx, json, params) => processors.numberProcessor(inst, ctx, json, params);
+-    inst.gt = (value, params) => inst.check(checks.gt(value, params));
+-    inst.gte = (value, params) => inst.check(checks.gte(value, params));
+-    inst.min = (value, params) => inst.check(checks.gte(value, params));
+-    inst.lt = (value, params) => inst.check(checks.lt(value, params));
+-    inst.lte = (value, params) => inst.check(checks.lte(value, params));
+-    inst.max = (value, params) => inst.check(checks.lte(value, params));
+-    inst.int = (params) => inst.check(int(params));
+-    inst.safe = (params) => inst.check(int(params));
+-    inst.positive = (params) => inst.check(checks.gt(0, params));
+-    inst.nonnegative = (params) => inst.check(checks.gte(0, params));
+-    inst.negative = (params) => inst.check(checks.lt(0, params));
+-    inst.nonpositive = (params) => inst.check(checks.lte(0, params));
+-    inst.multipleOf = (value, params) => inst.check(checks.multipleOf(value, params));
+-    inst.step = (value, params) => inst.check(checks.multipleOf(value, params));
++    installLazyMethods(inst, zodNumberMethods);
+     // inst.finite = (params) => inst.check(core.finite(params));
+-    inst.finite = () => inst;
+     const bag = inst._zod.bag;
+     inst.minValue =
+         Math.max(bag.minimum ?? Number.NEGATIVE_INFINITY, bag.exclusiveMinimum ?? Number.NEGATIVE_INFINITY) ?? null;
+@@ -665,6 +696,25 @@ function keyof(schema) {
+     const shape = schema._zod.def.shape;
+     return _enum(Object.keys(shape));
+ }
++const zodObjectMethods = {
++    keyof: (inst, def) => () => _enum(Object.keys(inst._zod.def.shape)),
++    catchall: (inst, def) => (catchall) => inst.clone({ ...inst._zod.def, catchall: catchall }),
++    passthrough: (inst, def) => () => inst.clone({ ...inst._zod.def, catchall: unknown() }),
++    loose: (inst, def) => () => inst.clone({ ...inst._zod.def, catchall: unknown() }),
++    strict: (inst, def) => () => inst.clone({ ...inst._zod.def, catchall: never() }),
++    strip: (inst, def) => () => inst.clone({ ...inst._zod.def, catchall: undefined }),
++    extend: (inst, def) => (incoming) => {
++        return index_js_1.util.extend(inst, incoming);
++    },
++    safeExtend: (inst, def) => (incoming) => {
++        return index_js_1.util.safeExtend(inst, incoming);
++    },
++    merge: (inst, def) => (other) => index_js_1.util.merge(inst, other),
++    pick: (inst, def) => (mask) => index_js_1.util.pick(inst, mask),
++    omit: (inst, def) => (mask) => index_js_1.util.omit(inst, mask),
++    partial: (inst, def) => (...args) => index_js_1.util.partial(exports.ZodOptional, inst, args[0]),
++    required: (inst, def) => (...args) => index_js_1.util.required(exports.ZodNonOptional, inst, args[0]),
++};
+ exports.ZodObject = core.$constructor("ZodObject", (inst, def) => {
+     core.$ZodObjectJIT.init(inst, def);
+     exports.ZodType.init(inst, def);
+@@ -672,23 +722,7 @@ exports.ZodObject = core.$constructor("ZodObject", (inst, def) => {
+     index_js_1.util.defineLazy(inst, "shape", () => {
+         return def.shape;
+     });
+-    inst.keyof = () => _enum(Object.keys(inst._zod.def.shape));
+-    inst.catchall = (catchall) => inst.clone({ ...inst._zod.def, catchall: catchall });
+-    inst.passthrough = () => inst.clone({ ...inst._zod.def, catchall: unknown() });
+-    inst.loose = () => inst.clone({ ...inst._zod.def, catchall: unknown() });
+-    inst.strict = () => inst.clone({ ...inst._zod.def, catchall: never() });
+-    inst.strip = () => inst.clone({ ...inst._zod.def, catchall: undefined });
+-    inst.extend = (incoming) => {
+-        return index_js_1.util.extend(inst, incoming);
+-    };
+-    inst.safeExtend = (incoming) => {
+-        return index_js_1.util.safeExtend(inst, incoming);
+-    };
+-    inst.merge = (other) => index_js_1.util.merge(inst, other);
+-    inst.pick = (mask) => index_js_1.util.pick(inst, mask);
+-    inst.omit = (mask) => index_js_1.util.omit(inst, mask);
+-    inst.partial = (...args) => index_js_1.util.partial(exports.ZodOptional, inst, args[0]);
+-    inst.required = (...args) => index_js_1.util.required(exports.ZodNonOptional, inst, args[0]);
++    installLazyMethods(inst, zodObjectMethods);
+ });
+ function object(shape, params) {
+     const def = {
+diff --git a/v4/classic/schemas.js b/v4/classic/schemas.js
+index a95b9589fbefaa579a8f58e32f435f64a0ef2c1c..48244604b68f569c421044ee4e17e8844ebd3596 100644
+--- a/v4/classic/schemas.js
++++ b/v4/classic/schemas.js
+@@ -5,20 +5,39 @@ import { createStandardJSONSchemaMethod, createToJSONSchemaMethod } from "../cor
+ import * as checks from "./checks.js";
+ import * as iso from "./iso.js";
+ import * as parse from "./parse.js";
+-export const ZodType = /*@__PURE__*/ core.$constructor("ZodType", (inst, def) => {
+-    core.$ZodType.init(inst, def);
+-    Object.assign(inst["~standard"], {
+-        jsonSchema: {
+-            input: createStandardJSONSchemaMethod(inst, "input"),
+-            output: createStandardJSONSchemaMethod(inst, "output"),
+-        },
+-    });
+-    inst.toJSONSchema = createToJSONSchemaMethod(inst, {});
+-    inst.def = def;
+-    inst.type = def.type;
+-    Object.defineProperty(inst, "_def", { value: def });
+-    // base methods
+-    inst.check = (...checks) => {
++const lazyMethodPrototypes = /*@__PURE__*/ new WeakMap();
++function installLazyMethods(inst, methods) {
++    const proto = Object.getPrototypeOf(inst);
++    let installed = lazyMethodPrototypes.get(proto);
++    if (installed?.has(methods))
++        return;
++    if (!installed) {
++        installed = new Set();
++        lazyMethodPrototypes.set(proto, installed);
++    }
++    installed.add(methods);
++    for (const name of Object.keys(methods)) {
++        const create = methods[name];
++        const define = (target, value) => Object.defineProperty(target, name, { value, configurable: true, enumerable: true, writable: true });
++        Object.defineProperty(proto, name, {
++            configurable: true,
++            get() {
++                if (!this._zod)
++                    return undefined;
++                const method = create(this, this._zod.def);
++                if (Object.isExtensible(this))
++                    define(this, method);
++                return method;
++            },
++            set(value) {
++                define(this, value);
++            },
++        });
++    }
++}
++const zodTypeMethods = {
++    toJSONSchema: (inst, def) => createToJSONSchemaMethod(inst, {}),
++    check: (inst, def) => (...checks) => {
+         return inst.clone(util.mergeDefs(def, {
+             checks: [
+                 ...(def.checks ?? []),
+@@ -27,75 +46,99 @@ export const ZodType = /*@__PURE__*/ core.$constructor("ZodType", (inst, def) =>
+         }), {
+             parent: true,
+         });
+-    };
+-    inst.with = inst.check;
+-    inst.clone = (def, params) => core.clone(inst, def, params);
+-    inst.brand = () => inst;
+-    inst.register = ((reg, meta) => {
++    },
++    with: (inst, def) => inst.check,
++    clone: (inst, def) => (def, params) => core.clone(inst, def, params),
++    brand: (inst, def) => () => inst,
++    register: (inst, def) => ((reg, meta) => {
+         reg.add(inst, meta);
+         return inst;
+-    });
+-    // parsing
+-    inst.parse = (data, params) => parse.parse(inst, data, params, { callee: inst.parse });
+-    inst.safeParse = (data, params) => parse.safeParse(inst, data, params);
+-    inst.parseAsync = async (data, params) => parse.parseAsync(inst, data, params, { callee: inst.parseAsync });
+-    inst.safeParseAsync = async (data, params) => parse.safeParseAsync(inst, data, params);
+-    inst.spa = inst.safeParseAsync;
+-    // encoding/decoding
+-    inst.encode = (data, params) => parse.encode(inst, data, params);
+-    inst.decode = (data, params) => parse.decode(inst, data, params);
+-    inst.encodeAsync = async (data, params) => parse.encodeAsync(inst, data, params);
+-    inst.decodeAsync = async (data, params) => parse.decodeAsync(inst, data, params);
+-    inst.safeEncode = (data, params) => parse.safeEncode(inst, data, params);
+-    inst.safeDecode = (data, params) => parse.safeDecode(inst, data, params);
+-    inst.safeEncodeAsync = async (data, params) => parse.safeEncodeAsync(inst, data, params);
+-    inst.safeDecodeAsync = async (data, params) => parse.safeDecodeAsync(inst, data, params);
+-    // refinements
+-    inst.refine = (check, params) => inst.check(refine(check, params));
+-    inst.superRefine = (refinement) => inst.check(superRefine(refinement));
+-    inst.overwrite = (fn) => inst.check(checks.overwrite(fn));
+-    // wrappers
+-    inst.optional = () => optional(inst);
+-    inst.exactOptional = () => exactOptional(inst);
+-    inst.nullable = () => nullable(inst);
+-    inst.nullish = () => optional(nullable(inst));
+-    inst.nonoptional = (params) => nonoptional(inst, params);
+-    inst.array = () => array(inst);
+-    inst.or = (arg) => union([inst, arg]);
+-    inst.and = (arg) => intersection(inst, arg);
+-    inst.transform = (tx) => pipe(inst, transform(tx));
+-    inst.default = (def) => _default(inst, def);
+-    inst.prefault = (def) => prefault(inst, def);
+-    // inst.coalesce = (def, params) => coalesce(inst, def, params);
+-    inst.catch = (params) => _catch(inst, params);
+-    inst.pipe = (target) => pipe(inst, target);
+-    inst.readonly = () => readonly(inst);
+-    // meta
+-    inst.describe = (description) => {
++    }),
++    parse: (inst, def) => (data, params) => parse.parse(inst, data, params, { callee: inst.parse }),
++    safeParse: (inst, def) => (data, params) => parse.safeParse(inst, data, params),
++    parseAsync: (inst, def) => async (data, params) => parse.parseAsync(inst, data, params, { callee: inst.parseAsync }),
++    safeParseAsync: (inst, def) => async (data, params) => parse.safeParseAsync(inst, data, params),
++    spa: (inst, def) => inst.safeParseAsync,
++    encode: (inst, def) => (data, params) => parse.encode(inst, data, params),
++    decode: (inst, def) => (data, params) => parse.decode(inst, data, params),
++    encodeAsync: (inst, def) => async (data, params) => parse.encodeAsync(inst, data, params),
++    decodeAsync: (inst, def) => async (data, params) => parse.decodeAsync(inst, data, params),
++    safeEncode: (inst, def) => (data, params) => parse.safeEncode(inst, data, params),
++    safeDecode: (inst, def) => (data, params) => parse.safeDecode(inst, data, params),
++    safeEncodeAsync: (inst, def) => async (data, params) => parse.safeEncodeAsync(inst, data, params),
++    safeDecodeAsync: (inst, def) => async (data, params) => parse.safeDecodeAsync(inst, data, params),
++    refine: (inst, def) => (check, params) => inst.check(refine(check, params)),
++    superRefine: (inst, def) => (refinement) => inst.check(superRefine(refinement)),
++    overwrite: (inst, def) => (fn) => inst.check(checks.overwrite(fn)),
++    optional: (inst, def) => () => optional(inst),
++    exactOptional: (inst, def) => () => exactOptional(inst),
++    nullable: (inst, def) => () => nullable(inst),
++    nullish: (inst, def) => () => optional(nullable(inst)),
++    nonoptional: (inst, def) => (params) => nonoptional(inst, params),
++    array: (inst, def) => () => array(inst),
++    or: (inst, def) => (arg) => union([inst, arg]),
++    and: (inst, def) => (arg) => intersection(inst, arg),
++    transform: (inst, def) => (tx) => pipe(inst, transform(tx)),
++    default: (inst, def) => (def) => _default(inst, def),
++    prefault: (inst, def) => (def) => prefault(inst, def),
++    catch: (inst, def) => (params) => _catch(inst, params),
++    pipe: (inst, def) => (target) => pipe(inst, target),
++    readonly: (inst, def) => () => readonly(inst),
++    describe: (inst, def) => (description) => {
+         const cl = inst.clone();
+         core.globalRegistry.add(cl, { description });
+         return cl;
+-    };
+-    Object.defineProperty(inst, "description", {
+-        get() {
+-            return core.globalRegistry.get(inst)?.description;
+-        },
+-        configurable: true,
+-    });
+-    inst.meta = (...args) => {
++    },
++    meta: (inst, def) => (...args) => {
+         if (args.length === 0) {
+             return core.globalRegistry.get(inst);
+         }
+         const cl = inst.clone();
+         core.globalRegistry.add(cl, args[0]);
+         return cl;
+-    };
+-    // helpers
+-    inst.isOptional = () => inst.safeParse(undefined).success;
+-    inst.isNullable = () => inst.safeParse(null).success;
+-    inst.apply = (fn) => fn(inst);
++    },
++    isOptional: (inst, def) => () => inst.safeParse(undefined).success,
++    isNullable: (inst, def) => () => inst.safeParse(null).success,
++    apply: (inst, def) => (fn) => fn(inst),
++};
++export const ZodType = /*@__PURE__*/ core.$constructor("ZodType", (inst, def) => {
++    core.$ZodType.init(inst, def);
++    const standard = Object.getOwnPropertyDescriptor(inst, "~standard").get;
++    util.defineLazy(inst, "~standard", () => Object.assign(standard(), {
++        jsonSchema: {
++            input: createStandardJSONSchemaMethod(inst, "input"),
++            output: createStandardJSONSchemaMethod(inst, "output"),
++        },
++    }));
++    installLazyMethods(inst, zodTypeMethods);
++    inst.def = def;
++    inst.type = def.type;
++    Object.defineProperty(inst, "_def", { value: def });
++    Object.defineProperty(inst, "description", {
++        get() {
++            return core.globalRegistry.get(inst)?.description;
++        },
++        configurable: true,
++    });
+     return inst;
+ });
++const zodStringBaseMethods = {
++    regex: (inst, def) => (...args) => inst.check(checks.regex(...args)),
++    includes: (inst, def) => (...args) => inst.check(checks.includes(...args)),
++    startsWith: (inst, def) => (...args) => inst.check(checks.startsWith(...args)),
++    endsWith: (inst, def) => (...args) => inst.check(checks.endsWith(...args)),
++    min: (inst, def) => (...args) => inst.check(checks.minLength(...args)),
++    max: (inst, def) => (...args) => inst.check(checks.maxLength(...args)),
++    length: (inst, def) => (...args) => inst.check(checks.length(...args)),
++    nonempty: (inst, def) => (...args) => inst.check(checks.minLength(1, ...args)),
++    lowercase: (inst, def) => (params) => inst.check(checks.lowercase(params)),
++    uppercase: (inst, def) => (params) => inst.check(checks.uppercase(params)),
++    trim: (inst, def) => () => inst.check(checks.trim()),
++    normalize: (inst, def) => (...args) => inst.check(checks.normalize(...args)),
++    toLowerCase: (inst, def) => () => inst.check(checks.toLowerCase()),
++    toUpperCase: (inst, def) => () => inst.check(checks.toUpperCase()),
++    slugify: (inst, def) => () => inst.check(checks.slugify()),
++};
+ /** @internal */
+ export const _ZodString = /*@__PURE__*/ core.$constructor("_ZodString", (inst, def) => {
+     core.$ZodString.init(inst, def);
+@@ -105,55 +148,40 @@ export const _ZodString = /*@__PURE__*/ core.$constructor("_ZodString", (inst, d
+     inst.format = bag.format ?? null;
+     inst.minLength = bag.minimum ?? null;
+     inst.maxLength = bag.maximum ?? null;
+-    // validations
+-    inst.regex = (...args) => inst.check(checks.regex(...args));
+-    inst.includes = (...args) => inst.check(checks.includes(...args));
+-    inst.startsWith = (...args) => inst.check(checks.startsWith(...args));
+-    inst.endsWith = (...args) => inst.check(checks.endsWith(...args));
+-    inst.min = (...args) => inst.check(checks.minLength(...args));
+-    inst.max = (...args) => inst.check(checks.maxLength(...args));
+-    inst.length = (...args) => inst.check(checks.length(...args));
+-    inst.nonempty = (...args) => inst.check(checks.minLength(1, ...args));
+-    inst.lowercase = (params) => inst.check(checks.lowercase(params));
+-    inst.uppercase = (params) => inst.check(checks.uppercase(params));
+-    // transforms
+-    inst.trim = () => inst.check(checks.trim());
+-    inst.normalize = (...args) => inst.check(checks.normalize(...args));
+-    inst.toLowerCase = () => inst.check(checks.toLowerCase());
+-    inst.toUpperCase = () => inst.check(checks.toUpperCase());
+-    inst.slugify = () => inst.check(checks.slugify());
+-});
++    installLazyMethods(inst, zodStringBaseMethods);
++});
++const zodStringMethods = {
++    email: (inst, def) => (params) => inst.check(core._email(ZodEmail, params)),
++    url: (inst, def) => (params) => inst.check(core._url(ZodURL, params)),
++    jwt: (inst, def) => (params) => inst.check(core._jwt(ZodJWT, params)),
++    emoji: (inst, def) => (params) => inst.check(core._emoji(ZodEmoji, params)),
++    uuid: (inst, def) => (params) => inst.check(core._uuid(ZodUUID, params)),
++    uuidv4: (inst, def) => (params) => inst.check(core._uuidv4(ZodUUID, params)),
++    uuidv6: (inst, def) => (params) => inst.check(core._uuidv6(ZodUUID, params)),
++    uuidv7: (inst, def) => (params) => inst.check(core._uuidv7(ZodUUID, params)),
++    nanoid: (inst, def) => (params) => inst.check(core._nanoid(ZodNanoID, params)),
++    guid: (inst, def) => (params) => inst.check(core._guid(ZodGUID, params)),
++    cuid: (inst, def) => (params) => inst.check(core._cuid(ZodCUID, params)),
++    cuid2: (inst, def) => (params) => inst.check(core._cuid2(ZodCUID2, params)),
++    ulid: (inst, def) => (params) => inst.check(core._ulid(ZodULID, params)),
++    base64: (inst, def) => (params) => inst.check(core._base64(ZodBase64, params)),
++    base64url: (inst, def) => (params) => inst.check(core._base64url(ZodBase64URL, params)),
++    xid: (inst, def) => (params) => inst.check(core._xid(ZodXID, params)),
++    ksuid: (inst, def) => (params) => inst.check(core._ksuid(ZodKSUID, params)),
++    ipv4: (inst, def) => (params) => inst.check(core._ipv4(ZodIPv4, params)),
++    ipv6: (inst, def) => (params) => inst.check(core._ipv6(ZodIPv6, params)),
++    cidrv4: (inst, def) => (params) => inst.check(core._cidrv4(ZodCIDRv4, params)),
++    cidrv6: (inst, def) => (params) => inst.check(core._cidrv6(ZodCIDRv6, params)),
++    e164: (inst, def) => (params) => inst.check(core._e164(ZodE164, params)),
++    datetime: (inst, def) => (params) => inst.check(iso.datetime(params)),
++    date: (inst, def) => (params) => inst.check(iso.date(params)),
++    time: (inst, def) => (params) => inst.check(iso.time(params)),
++    duration: (inst, def) => (params) => inst.check(iso.duration(params)),
++};
+ export const ZodString = /*@__PURE__*/ core.$constructor("ZodString", (inst, def) => {
+     core.$ZodString.init(inst, def);
+     _ZodString.init(inst, def);
+-    inst.email = (params) => inst.check(core._email(ZodEmail, params));
+-    inst.url = (params) => inst.check(core._url(ZodURL, params));
+-    inst.jwt = (params) => inst.check(core._jwt(ZodJWT, params));
+-    inst.emoji = (params) => inst.check(core._emoji(ZodEmoji, params));
+-    inst.guid = (params) => inst.check(core._guid(ZodGUID, params));
+-    inst.uuid = (params) => inst.check(core._uuid(ZodUUID, params));
+-    inst.uuidv4 = (params) => inst.check(core._uuidv4(ZodUUID, params));
+-    inst.uuidv6 = (params) => inst.check(core._uuidv6(ZodUUID, params));
+-    inst.uuidv7 = (params) => inst.check(core._uuidv7(ZodUUID, params));
+-    inst.nanoid = (params) => inst.check(core._nanoid(ZodNanoID, params));
+-    inst.guid = (params) => inst.check(core._guid(ZodGUID, params));
+-    inst.cuid = (params) => inst.check(core._cuid(ZodCUID, params));
+-    inst.cuid2 = (params) => inst.check(core._cuid2(ZodCUID2, params));
+-    inst.ulid = (params) => inst.check(core._ulid(ZodULID, params));
+-    inst.base64 = (params) => inst.check(core._base64(ZodBase64, params));
+-    inst.base64url = (params) => inst.check(core._base64url(ZodBase64URL, params));
+-    inst.xid = (params) => inst.check(core._xid(ZodXID, params));
+-    inst.ksuid = (params) => inst.check(core._ksuid(ZodKSUID, params));
+-    inst.ipv4 = (params) => inst.check(core._ipv4(ZodIPv4, params));
+-    inst.ipv6 = (params) => inst.check(core._ipv6(ZodIPv6, params));
+-    inst.cidrv4 = (params) => inst.check(core._cidrv4(ZodCIDRv4, params));
+-    inst.cidrv6 = (params) => inst.check(core._cidrv6(ZodCIDRv6, params));
+-    inst.e164 = (params) => inst.check(core._e164(ZodE164, params));
+-    // iso
+-    inst.datetime = (params) => inst.check(iso.datetime(params));
+-    inst.date = (params) => inst.check(iso.date(params));
+-    inst.time = (params) => inst.check(iso.time(params));
+-    inst.duration = (params) => inst.check(iso.duration(params));
++    installLazyMethods(inst, zodStringMethods);
+ });
+ export function string(params) {
+     return core._string(ZodString, params);
+@@ -360,26 +388,29 @@ export function hash(alg, params) {
+         throw new Error(`Unrecognized hash format: ${format}`);
+     return core._stringFormat(ZodCustomStringFormat, format, regex, params);
+ }
++const zodNumberMethods = {
++    gt: (inst, def) => (value, params) => inst.check(checks.gt(value, params)),
++    gte: (inst, def) => (value, params) => inst.check(checks.gte(value, params)),
++    min: (inst, def) => (value, params) => inst.check(checks.gte(value, params)),
++    lt: (inst, def) => (value, params) => inst.check(checks.lt(value, params)),
++    lte: (inst, def) => (value, params) => inst.check(checks.lte(value, params)),
++    max: (inst, def) => (value, params) => inst.check(checks.lte(value, params)),
++    int: (inst, def) => (params) => inst.check(int(params)),
++    safe: (inst, def) => (params) => inst.check(int(params)),
++    positive: (inst, def) => (params) => inst.check(checks.gt(0, params)),
++    nonnegative: (inst, def) => (params) => inst.check(checks.gte(0, params)),
++    negative: (inst, def) => (params) => inst.check(checks.lt(0, params)),
++    nonpositive: (inst, def) => (params) => inst.check(checks.lte(0, params)),
++    multipleOf: (inst, def) => (value, params) => inst.check(checks.multipleOf(value, params)),
++    step: (inst, def) => (value, params) => inst.check(checks.multipleOf(value, params)),
++    finite: (inst, def) => () => inst,
++};
+ export const ZodNumber = /*@__PURE__*/ core.$constructor("ZodNumber", (inst, def) => {
+     core.$ZodNumber.init(inst, def);
+     ZodType.init(inst, def);
+     inst._zod.processJSONSchema = (ctx, json, params) => processors.numberProcessor(inst, ctx, json, params);
+-    inst.gt = (value, params) => inst.check(checks.gt(value, params));
+-    inst.gte = (value, params) => inst.check(checks.gte(value, params));
+-    inst.min = (value, params) => inst.check(checks.gte(value, params));
+-    inst.lt = (value, params) => inst.check(checks.lt(value, params));
+-    inst.lte = (value, params) => inst.check(checks.lte(value, params));
+-    inst.max = (value, params) => inst.check(checks.lte(value, params));
+-    inst.int = (params) => inst.check(int(params));
+-    inst.safe = (params) => inst.check(int(params));
+-    inst.positive = (params) => inst.check(checks.gt(0, params));
+-    inst.nonnegative = (params) => inst.check(checks.gte(0, params));
+-    inst.negative = (params) => inst.check(checks.lt(0, params));
+-    inst.nonpositive = (params) => inst.check(checks.lte(0, params));
+-    inst.multipleOf = (value, params) => inst.check(checks.multipleOf(value, params));
+-    inst.step = (value, params) => inst.check(checks.multipleOf(value, params));
++    installLazyMethods(inst, zodNumberMethods);
+     // inst.finite = (params) => inst.check(core.finite(params));
+-    inst.finite = () => inst;
+     const bag = inst._zod.bag;
+     inst.minValue =
+         Math.max(bag.minimum ?? Number.NEGATIVE_INFINITY, bag.exclusiveMinimum ?? Number.NEGATIVE_INFINITY) ?? null;
+@@ -547,6 +578,25 @@ export function keyof(schema) {
+     const shape = schema._zod.def.shape;
+     return _enum(Object.keys(shape));
+ }
++const zodObjectMethods = {
++    keyof: (inst, def) => () => _enum(Object.keys(inst._zod.def.shape)),
++    catchall: (inst, def) => (catchall) => inst.clone({ ...inst._zod.def, catchall: catchall }),
++    passthrough: (inst, def) => () => inst.clone({ ...inst._zod.def, catchall: unknown() }),
++    loose: (inst, def) => () => inst.clone({ ...inst._zod.def, catchall: unknown() }),
++    strict: (inst, def) => () => inst.clone({ ...inst._zod.def, catchall: never() }),
++    strip: (inst, def) => () => inst.clone({ ...inst._zod.def, catchall: undefined }),
++    extend: (inst, def) => (incoming) => {
++        return util.extend(inst, incoming);
++    },
++    safeExtend: (inst, def) => (incoming) => {
++        return util.safeExtend(inst, incoming);
++    },
++    merge: (inst, def) => (other) => util.merge(inst, other),
++    pick: (inst, def) => (mask) => util.pick(inst, mask),
++    omit: (inst, def) => (mask) => util.omit(inst, mask),
++    partial: (inst, def) => (...args) => util.partial(ZodOptional, inst, args[0]),
++    required: (inst, def) => (...args) => util.required(ZodNonOptional, inst, args[0]),
++};
+ export const ZodObject = /*@__PURE__*/ core.$constructor("ZodObject", (inst, def) => {
+     core.$ZodObjectJIT.init(inst, def);
+     ZodType.init(inst, def);
+@@ -554,23 +604,7 @@ export const ZodObject = /*@__PURE__*/ core.$constructor("ZodObject", (inst, def
+     util.defineLazy(inst, "shape", () => {
+         return def.shape;
+     });
+-    inst.keyof = () => _enum(Object.keys(inst._zod.def.shape));
+-    inst.catchall = (catchall) => inst.clone({ ...inst._zod.def, catchall: catchall });
+-    inst.passthrough = () => inst.clone({ ...inst._zod.def, catchall: unknown() });
+-    inst.loose = () => inst.clone({ ...inst._zod.def, catchall: unknown() });
+-    inst.strict = () => inst.clone({ ...inst._zod.def, catchall: never() });
+-    inst.strip = () => inst.clone({ ...inst._zod.def, catchall: undefined });
+-    inst.extend = (incoming) => {
+-        return util.extend(inst, incoming);
+-    };
+-    inst.safeExtend = (incoming) => {
+-        return util.safeExtend(inst, incoming);
+-    };
+-    inst.merge = (other) => util.merge(inst, other);
+-    inst.pick = (mask) => util.pick(inst, mask);
+-    inst.omit = (mask) => util.omit(inst, mask);
+-    inst.partial = (...args) => util.partial(ZodOptional, inst, args[0]);
+-    inst.required = (...args) => util.required(ZodNonOptional, inst, args[0]);
++    installLazyMethods(inst, zodObjectMethods);
+ });
+ export function object(shape, params) {
+     const def = {
