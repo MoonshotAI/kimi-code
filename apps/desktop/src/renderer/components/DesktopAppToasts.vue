@@ -49,12 +49,17 @@ const partitionedGroups = computed(() =>
   }),
 );
 
+function toBrowserToastItem({ key, options }: AppToastGroupItem) {
+  const { tone, ...rest } = options;
+  return normalizeBrowserToastItem(key, { ...rest, ...(tone === undefined ? {} : { variant: tone }) });
+}
+
 const nativeGroups = computed<BrowserToastGroup[]>(() =>
   partitionedGroups.value
     .filter((group) => group.nativeItems.length > 0)
     .map((group) => ({
       position: group.position,
-      items: group.nativeItems.map((item) => normalizeBrowserToastItem(item.key, item.options)),
+      items: group.nativeItems.map(toBrowserToastItem),
     })),
 );
 
