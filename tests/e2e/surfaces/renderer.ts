@@ -88,6 +88,9 @@ import {
   type ReplyFeedback,
   type ReplyFeedbackReason,
   type ReplyRating,
+  type ScheduledTaskDetail,
+  type ScheduledTaskRow,
+  type ScheduledTasksState,
   type TurnChanges,
 } from '../support/verbs';
 import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
@@ -6496,6 +6499,198 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     } catch (cause) {
       throw new Error(`expectPinnedOrder() wanted the Pinned section to list ${JSON.stringify(titles)}, but it lists ${JSON.stringify(shown)}.\n${await this.describe()}`, { cause });
     }
+  }
+
+  private cronSection(): Locator {
+    return this.page.getByRole('complementary', { name: 'Session info', exact: true }).locator('[data-test="session-cron-section"]');
+  }
+
+  private async readScheduledTasks(): Promise<ScheduledTasksState | undefined> {
+    const section = this.cronSection();
+    if (!(await section.isVisible())) return undefined;
+    const heading = section.locator('.sic-heading');
+    const expandedAttr = await heading.getAttribute('aria-expanded');
+    if (expandedAttr !== 'true' && expandedAttr !== 'false') return undefined;
+    const countText = ((await heading.locator('.sic-usage').textContent()) ?? '').trim();
+    if (countText === '' || !/^\d+$/.test(countText)) return undefined;
+    const count = Number(countText);
+    if (expandedAttr === 'false') {
+      if ((await section.locator('.sicron-row, .sicron-empty').count()) > 0) return undefined;
+      return { folded: true, count };
+    }
+    const empty = section.locator('.sicron-empty');
+    if ((await empty.count()) > 0) {
+      const text = ((await empty.textContent()) ?? '').trim();
+      if (text === 'Loading…') return undefined;
+      if (text !== 'Create a scheduled task via chat') return undefined;
+      return { folded: false, count, rows: [] };
+    }
+    const rowLocators = section.locator('.sicron-row');
+    const rowCount = await rowLocators.count();
+    if (rowCount === 0) return undefined;
+    const rows: ScheduledTaskRow[] = [];
+    for (let index = 0; index < rowCount; index += 1) {
+      const row = rowLocators.nth(index);
+      const summary = ((await row.locator('.sicron-prompt').textContent()) ?? '').trim();
+      const schedule = ((await row.locator('.sicron-schedule').textContent()) ?? '').trim();
+      const metaLocator = row.locator('.sicron-meta');
+      const meta = (await metaLocator.count()) > 0 ? ((await metaLocator.textContent()) ?? '').trim() : undefined;
+      rows.push({ summary, schedule, ...(meta ? { meta } : {}) });
+    }
+    return { folded: false, count, rows };
+  }
+
+  private sameScheduledTasks(actual: ScheduledTasksState, expected: ScheduledTasksState): boolean {
+    if (actual.folded !== expected.folded || actual.count !== expected.count) return false;
+    if (actual.folded || expected.folded) return true;
+    return (
+      actual.rows.length === expected.rows.length &&
+      actual.rows.every(
+        (row, index) =>
+          row.summary === expected.rows[index]?.summary &&
+          row.schedule === expected.rows[index]?.schedule &&
+          (row.meta ?? undefined) === (expected.rows[index]?.meta ?? undefined),
+      )
+    );
+  }
+
+  async expectScheduledTasks(expected: ScheduledTasksState, control?: Control<ScheduledTasksState>): Promise<void> {
+    const verb = 'expectScheduledTasks()';
+    const section = this.cronSection();
+    if ((await this.settle('the Scheduled tasks section in the Session info sidebar', () => section.isVisible())) === 'over' && !(await section.isVisible())) {
+      throw new Error(`${verb} found no Scheduled tasks section in the Session info sidebar.\n${await this.describe()}`);
+    }
+    await observe(`Scheduled tasks in Session info to match ${JSON.stringify(expected)}`, {
+      read: () => this.readScheduledTasks(),
+      matches: (shown) => this.sameScheduledTasks(shown, expected),
+      alternative: control && ((shown) => this.sameScheduledTasks(shown, control.against)),
+      difference: async (shown) => `${verb} wanted ${JSON.stringify(expected)}, but Session info shows ${JSON.stringify(shown)}.\n${await this.describe()}`,
+    });
+  }
+
+  async setScheduledTasksFolded(folded: boolean): Promise<void> {
+    const verb = `setScheduledTasksFolded(${folded})`;
+    const section = this.cronSection();
+    if ((await this.settle('the Scheduled tasks section in the Session info sidebar', async () => (await this.readScheduledTasks()) !== undefined)) === 'over' && (await this.readScheduledTasks()) === undefined) {
+      throw new Error(`${verb} found no ready Scheduled tasks section in the Session info sidebar.\n${await this.describe()}`);
+    }
+    const current = await this.readScheduledTasks();
+    if (current?.folded === folded) {
+      throw new Error(`${verb} expected Scheduled tasks to be ${folded ? 'open' : 'folded'}, but it is already ${folded ? 'folded' : 'open'}.\n${await this.describe()}`);
+    }
+    const heading = section.locator('.sic-heading');
+    await this.press(verb, 'Scheduled tasks', heading);
+    await this.wait(`Scheduled tasks to become ${folded ? 'folded' : 'open'}`, async () => {
+      const next = await this.readScheduledTasks();
+      return next !== undefined && next.folded === folded ? true : undefined;
+    });
+  }
+
+  private async scheduledTaskRow(verb: string, summary: string): Promise<Locator> {
+    const section = this.cronSection();
+    if ((await this.settle('the Scheduled tasks section in the Session info sidebar', async () => (await this.readScheduledTasks()) !== undefined)) === 'over' && (await this.readScheduledTasks()) === undefined) {
+      throw new Error(`${verb} found no ready Scheduled tasks section in the Session info sidebar.\n${await this.describe()}`);
+    }
+    const state = await this.readScheduledTasks();
+    if (state === undefined || state.folded) {
+      throw new Error(`${verb} needs Scheduled tasks open, but it is folded.\n${await this.describe()}`);
+    }
+    const matches = state.rows.filter((row) => row.summary === summary);
+    if (matches.length !== 1) {
+      throw new Error(
+        `${verb} expected one scheduled task ${JSON.stringify(summary)}, but the open section lists ${JSON.stringify(state.rows.map((row) => row.summary))}.\n${await this.describe()}`,
+      );
+    }
+    return section.locator('.sicron-row').filter({ has: this.page.locator('.sicron-prompt').getByText(summary, { exact: true }) }).first();
+  }
+
+  async inspectScheduledTask(summary: string, expected: ScheduledTaskDetail, control?: Control<ScheduledTaskDetail>): Promise<void> {
+    const verb = `inspectScheduledTask(${JSON.stringify(summary)})`;
+    const row = await this.scheduledTaskRow(verb, summary);
+    await this.press(verb, summary, row.locator('[data-test="cron-open-detail"]'));
+    const dialog = this.page.getByRole('dialog', { name: 'Scheduled task details', exact: true });
+    await dialog.waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    const sameDetail = (actual: ScheduledTaskDetail, target: ScheduledTaskDetail): boolean =>
+      (actual.schedule ?? undefined) === (target.schedule ?? undefined) &&
+      actual.cron === target.cron &&
+      actual.repeats === target.repeats &&
+      actual.prompt === target.prompt;
+    try {
+      await observe(`the detail dialog of ${JSON.stringify(summary)} to match ${JSON.stringify(expected)}`, {
+        read: async (): Promise<ScheduledTaskDetail | undefined> => {
+          if (!(await dialog.isVisible())) return undefined;
+          const terms = (await dialog.locator('.sicron-detail__fields dt').allInnerTexts()).map((text) => text.trim());
+          const values = (await dialog.locator('.sicron-detail__fields dd').allInnerTexts()).map((text) => text.replace(/\s+/g, ' ').trim());
+          if (terms.length === 0 || terms.length !== values.length) return undefined;
+          const fields = new Map(terms.map((key, index) => [key, values[index]!]));
+          const cron = fields.get('Cron expression');
+          const repeats = fields.get('Repeats');
+          if (cron === undefined || repeats === undefined) return undefined;
+          const schedule = fields.get('Schedule');
+          const prompt = await dialog.getByRole('textbox', { name: 'Prompt', exact: true }).inputValue();
+          return { ...(schedule === undefined ? {} : { schedule }), cron, repeats, prompt };
+        },
+        matches: (shown) => sameDetail(shown, expected),
+        alternative: control && ((shown) => sameDetail(shown, control.against)),
+        difference: async (shown) => `${verb} wanted ${JSON.stringify(expected)}, but the detail dialog shows ${JSON.stringify(shown)}.\n${await this.describe()}`,
+      });
+    } finally {
+      if (await dialog.isVisible()) {
+        await this.press(verb, 'Close scheduled task details', dialog.locator('[data-test="cron-detail-close"]'));
+        await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+      }
+    }
+  }
+
+  async deleteScheduledTask(summary: string, choice: 'confirm' | 'cancel', via: 'row' | 'dialog' = 'row'): Promise<void> {
+    const verb = `deleteScheduledTask(${JSON.stringify(summary)}, ${JSON.stringify(choice)}, ${JSON.stringify(via)})`;
+    const row = await this.scheduledTaskRow(verb, summary);
+    const beforeState = await this.readScheduledTasks();
+    const beforeCount = beforeState !== undefined && !beforeState.folded ? beforeState.rows.length : 0;
+    const detailDialog = this.page.getByRole('dialog', { name: 'Scheduled task details', exact: true });
+    if (via === 'dialog') {
+      await this.press(verb, summary, row.locator('[data-test="cron-open-detail"]'));
+      await detailDialog.waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+      await this.press(verb, 'Delete in scheduled task details', detailDialog.getByRole('button', { name: 'Delete', exact: true }));
+    } else {
+      await (await reach(row)).hover({ timeout: TIMEOUTS.wait });
+      await this.press(verb, `Delete ${JSON.stringify(summary)}`, row.getByRole('button', { name: 'Delete', exact: true }));
+    }
+    const confirmDialog = this.page.getByRole('dialog', { name: 'Delete scheduled task', exact: true });
+    await confirmDialog.waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    const expectedName = summary.length > 40 ? `${summary.slice(0, 40)}…` : summary;
+    const message = ((await confirmDialog.locator('.confirm-dialog__message').textContent()) ?? '').trim();
+    if (!message.includes(`Delete "${expectedName}"?`)) {
+      throw new Error(`${verb} expected the confirmation dialog to name ${JSON.stringify(expectedName)}, saw ${JSON.stringify(message)}.\n${await this.describe()}`);
+    }
+    if (choice === 'cancel') {
+      await this.press(verb, 'Cancel delete scheduled task', confirmDialog.getByRole('button', { name: 'Cancel', exact: true }));
+      await confirmDialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+      if (via === 'dialog') {
+        if (!(await detailDialog.isVisible())) {
+          throw new Error(`${verb} expected the detail dialog to stay open after cancelling deletion.\n${await this.describe()}`);
+        }
+        await this.press(verb, 'Close scheduled task details', detailDialog.locator('[data-test="cron-detail-close"]'));
+        await detailDialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+      }
+      await this.wait(`${JSON.stringify(summary)} to remain in Scheduled tasks`, async () => {
+        const after = await this.readScheduledTasks();
+        return after !== undefined && !after.folded && after.rows.length === beforeCount && after.rows.some((item) => item.summary === summary)
+          ? true
+          : undefined;
+      });
+      return;
+    }
+    await this.press(verb, 'Confirm delete scheduled task', confirmDialog.getByRole('button', { name: 'Delete', exact: true }));
+    await confirmDialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+    if (via === 'dialog') {
+      await detailDialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+    }
+    await this.wait(`${JSON.stringify(summary)} to leave Scheduled tasks`, async () => {
+      const after = await this.readScheduledTasks();
+      if (after === undefined || after.folded) return undefined;
+      return after.rows.length === beforeCount - 1 && !after.rows.some((item) => item.summary === summary) ? true : undefined;
+    });
   }
 
   private detailPanel(): Locator {

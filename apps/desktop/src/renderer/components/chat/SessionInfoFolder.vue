@@ -242,7 +242,7 @@ function openPr(url: string): void {
   </section>
 </template>
 
-<style scoped src="./session-info-heading.css"></style>
+<style scoped src="../../features/lib/session-info-heading.css"></style>
 <style scoped>
 .sif { padding: 0 var(--space-4); }
 .sif + .sif { margin-top: var(--space-3); }

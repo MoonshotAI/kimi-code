@@ -7,7 +7,7 @@ import type { BrowserContext, Page } from '@playwright/test';
 import type { FirstSendObserver } from '../support/first-send';
 import type { DriverEvidence } from '../support/record-data';
 import type { ShownTurn } from '../support/shown-turns';
-import type { ApprovalExpectation, ApproveOptions, ChangesBaseAnswer, ChangesCommentLines, ChangesCommentPlace, ChangesFreshness, ChangesScope, ChangesWidth, ClickBeforeTyping, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalControl, GoalState, InstallPluginOptions, KimiAccount, PermissionMode, PictureColor, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, RetryingOptions, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, SwitchOptions, TakeOverAnswer, TaskExpectation, TaskPanelExpectation, ThinkingTime, TodoItem, ToolExpectation, TurnChanges, UiExtensionsState, WorktreeRecovery } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, ChangesBaseAnswer, ChangesCommentLines, ChangesCommentPlace, ChangesFreshness, ChangesScope, ChangesWidth, ClickBeforeTyping, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalControl, GoalState, InstallPluginOptions, KimiAccount, PermissionMode, PictureColor, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, RetryingOptions, ScheduledTaskDetail, ScheduledTasksState, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, SwitchOptions, TakeOverAnswer, TaskExpectation, TaskPanelExpectation, ThinkingTime, TodoItem, ToolExpectation, TurnChanges, UiExtensionsState, WorktreeRecovery } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
 import type { NoticeWindow } from './notices';
 import type { PageObserver } from './page-observer';
@@ -528,6 +528,22 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   expectPinnedOrder(titles: readonly string[]): Promise<void> {
     return this.window().expectPinnedOrder(titles);
+  }
+
+  expectScheduledTasks(expected: ScheduledTasksState, control?: Control<ScheduledTasksState>): Promise<void> {
+    return this.window().expectScheduledTasks(expected, control);
+  }
+
+  setScheduledTasksFolded(folded: boolean): Promise<void> {
+    return this.window().setScheduledTasksFolded(folded);
+  }
+
+  inspectScheduledTask(summary: string, expected: ScheduledTaskDetail, control?: Control<ScheduledTaskDetail>): Promise<void> {
+    return this.window().inspectScheduledTask(summary, expected, control);
+  }
+
+  deleteScheduledTask(summary: string, choice: 'confirm' | 'cancel', via?: 'row' | 'dialog'): Promise<void> {
+    return this.window().deleteScheduledTask(summary, choice, via);
   }
 
   switchPanelTab(title: string, line: string): Promise<void> {

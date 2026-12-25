@@ -2,6 +2,7 @@ import { ulid } from 'ulid';
 import { assign, fromCallback, sendTo, setup, type Snapshot } from 'xstate';
 
 import { createDecorator, IInstantiationService } from '#/_base/di/instantiation';
+import { Event } from '#/_base/event';
 import { IntervalTimer } from '#/_base/utils/timer';
 import type { CronJobOrigin, CronMissedOrigin, ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -36,7 +37,7 @@ registerEvent2Class(CronDelete);
 registerEvent2Class(CronCursor);
 registerEvent2Class(Forked);
 
-const STALE_THRESHOLD_MS = 7 * 24 * 60 * 60 * 1000;
+export const CRON_STALE_THRESHOLD_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_POLL_INTERVAL_MS = 1_000;
 const MAX_COALESCE_ITERATIONS = 10_000;
 const CRON_ID_REGEX: RegExp = /^(?:[0-9a-f]{8}|[0-9A-HJKMNP-TV-Z]{26})$/i;
@@ -108,15 +109,19 @@ function debugLog(runtime: AgentActorContext<CronModelState>, message: string): 
   if (cronConfigOf(runtime).debug) process.stderr.write(`[cron/session] ${message}\n`);
 }
 
+export function isCronTaskStale(task: CronTask, now: number, noStale = false): boolean {
+  if (noStale) return false;
+  if (task.recurring === false) return false;
+  const age = now - task.createdAt;
+  return Number.isFinite(age) && age >= CRON_STALE_THRESHOLD_MS;
+}
+
 function isStaleAt(
   runtime: AgentActorContext<CronModelState>,
   task: CronTask,
   now: number,
 ): boolean {
-  if (cronConfigOf(runtime).noStale) return false;
-  if (task.recurring === false) return false;
-  const age = now - task.createdAt;
-  return Number.isFinite(age) && age >= STALE_THRESHOLD_MS;
+  return isCronTaskStale(task, now, cronConfigOf(runtime).noStale);
 }
 
 function computeJitteredNext(
@@ -415,13 +420,14 @@ const cronActorLogic = setup({
 
 export interface IAgentCronService {
   readonly _serviceBrand: undefined;
+  readonly onDidChange: Event<void>;
   now(): number;
   isDisabled(): boolean;
   addTask(init: CronTaskInit): CronTask;
   removeTasks(ids: readonly string[]): readonly string[];
   getTask(id: string): CronTask | undefined;
   list(): readonly CronTask[];
-  isStale(task: CronTask): boolean;
+  isStale(task: CronTask, now?: number): boolean;
   getNextFireTime(): number | null;
   getNextFireForTask(taskId: string): number | null;
   computeDisplayNextFire(
@@ -442,6 +448,7 @@ export const IAgentCronService = createDecorator<IAgentCronService>('agentCronSe
 
 export class AgentCronService extends AgentActorService<CronModelState> implements IAgentCronService {
   declare readonly _serviceBrand: undefined;
+  readonly onDidChange: IAgentCronService['onDidChange'];
 
   private readonly actor: AgentActorContext<CronModelState>;
 
@@ -486,6 +493,7 @@ export class AgentCronService extends AgentActorService<CronModelState> implemen
         commit: (actor, model) => { actor.send({ type: 'cron.commit', model }); },
       },
     });
+    this.onDidChange = Event.map(this.actor.onDidChange, () => undefined);
   }
 
   now(): number {
@@ -526,8 +534,8 @@ export class AgentCronService extends AgentActorService<CronModelState> implemen
     return [...this.actor.getState().tasks.values()];
   }
 
-  isStale(task: CronTask): boolean {
-    return isStaleAt(this.actor, task, this.now());
+  isStale(task: CronTask, now = this.now()): boolean {
+    return isStaleAt(this.actor, task, now);
   }
 
   getNextFireTime(): number | null {

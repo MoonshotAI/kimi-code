@@ -3,7 +3,7 @@ import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { setSessionInfoPanelOpen } from '../../client/plugins';
 import { sessionsStore, workspacesStore } from '../../client/stores';
-import { SessionInfoPluginCards } from '../../features';
+import { SessionCronSection, SessionInfoPluginCards } from '../../features';
 import { sessionWorktreeDisplay, type CompactPhase } from '../../features/support';
 import { useSessionInfo, useWorkspaceViews, type PanelTab } from '../../client/composables';
 import type { PanelLauncherType } from '../../client/panel';
@@ -169,6 +169,7 @@ watch(
         @compact="emit('compact')"
         @cancel-compact="emit('cancelCompact')"
       />
+      <SessionCronSection :session-id="sessionId" />
       <SessionInfoPluginCards />
       <SessionInfoTabs
         :tabs="tabs"
@@ -208,8 +209,8 @@ watch(
 }
 .si-folders { position: relative; min-height: 0; padding: var(--space-3) 0 var(--space-4); }
   .si-folders::after,
-  .session-info :deep(.si-context:has(+ .sit .sit-section))::after,
-  .session-info :deep(.si-context:has(+ .sipc))::after,
+  .session-info :deep(.si-context:has(+ .sicron, + .sit .sit-section, + .sipc))::after,
+  .session-info :deep(.sicron:has(+ .sit .sit-section, + .sipc))::after,
   .session-info :deep(.sipc:has(+ .sit .sit-section) > .sipc-section:last-child)::after {
     content: "";
     position: absolute;

@@ -4,6 +4,7 @@ import type {
   AppCapabilityStatus,
   AppCatalogProvider,
   AppConfig,
+  AppCronJob,
   AppEvent,
   AppSessionInteractions,
   AppHost,
@@ -75,6 +76,7 @@ import type {
   WireCapabilityStatus,
   WireCatalogProvider,
   WireAgentState,
+  WireCronJob,
   WireMcpAuthBeginResult,
   WireMcpAuthStatus,
   WireMcpEditTarget,
@@ -716,6 +718,19 @@ export function toWireQuestionResponse(input: QuestionResponse): WireQuestionRes
     answers: wireAnswers,
     method: input.method,
     note: input.note,
+  };
+}
+
+export function toAppCronJob(wire: WireCronJob): AppCronJob {
+  return {
+    id: wire.id,
+    cron: wire.cron,
+    prompt: wire.prompt,
+    recurring: wire.recurring,
+    createdAt: wire.created_at,
+    lastFiredAt: wire.last_fired_at,
+    nextFireAt: wire.next_fire_at,
+    stale: wire.stale,
   };
 }
 

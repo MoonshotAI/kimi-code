@@ -43,7 +43,7 @@ const usageParts = computed(() =>
 </script>
 
 <template>
-  <section class="si-context" :class="{ 'is-collapsed': !expanded }">
+  <section class="si-context si-section" :class="{ 'is-collapsed': !expanded }">
     <button class="sic-heading si-heading" type="button" :aria-expanded="expanded" @click="expanded = !expanded">
       <span class="sic-title">{{ t('inspector.title') }}</span>
       <span v-if="usageParts" class="sic-usage">
@@ -69,46 +69,4 @@ const usageParts = computed(() =>
   </section>
 </template>
 
-<style scoped src="./session-info-heading.css"></style>
-<style scoped>
-.si-context {
-  position: relative;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4) var(--space-4);
-}
-.si-context.is-collapsed {
-  padding-bottom: var(--space-3);
-}
-.sic-heading {
-  width: 100%;
-  border-radius: var(--radius-xs);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-}
-.sic-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sic-usage {
-  flex: none;
-  color: var(--color-text-muted);
-  font-weight: var(--weight-regular);
-  font-variant-numeric: proportional-nums;
-  white-space: nowrap;
-}
-.sic-chevron {
-  flex: none;
-  color: var(--color-text-faint);
-  transition: transform var(--duration-fast) var(--ease-out);
-}
-.sic-chevron.collapsed {
-  transform: rotate(-90deg);
-}
-</style>
+<style scoped src="../../features/lib/session-info-heading.css"></style>

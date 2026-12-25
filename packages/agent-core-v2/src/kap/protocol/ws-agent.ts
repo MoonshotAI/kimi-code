@@ -1,8 +1,8 @@
 import { z } from 'zod';
 
-import { isoDateTimeSchema } from './primitives';
-
 import { messageContentSchema } from './message';
+import { isoDateTimeSchema } from './primitives';
+import { cronJobSchema } from './rest-cron';
 import { promptSkillActivationSchema } from './rest-prompt';
 
 const agentFrameFields = {
@@ -82,6 +82,13 @@ export const todoEventMessageSchema = z.object({
 });
 export type TodoEventMessage = z.infer<typeof todoEventMessageSchema>;
 
+export const cronEventMessageSchema = z.object({
+  type: z.literal('cron'),
+  ...agentFrameFields,
+  jobs: z.array(cronJobSchema),
+});
+export type CronEventMessage = z.infer<typeof cronEventMessageSchema>;
+
 export const queuedInputSchema = z.object({
   prompt_id: z.string().min(1),
   user_message_id: z.string().min(1).optional(),
@@ -106,4 +113,5 @@ export type AgentFeedMessage =
   | ContextEventMessage
   | GoalEventMessage
   | TodoEventMessage
+  | CronEventMessage
   | QueueEventMessage;

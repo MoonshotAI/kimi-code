@@ -34,7 +34,7 @@ import turnFoldSource from '../../src/renderer/features/chat/TurnFold.vue?raw';
 import pullRequestStateSource from '../../src/renderer/features/worktree/SessionPullRequestState.vue?raw';
 
 const sessionInfoHeadingSource = readFileSync(
-  resolve(__dirname, '../../src/renderer/components/chat/session-info-heading.css'),
+  resolve(__dirname, '../../src/renderer/features/lib/session-info-heading.css'),
   'utf8',
 );
 const markdownWideTableStyle = readFileSync(
@@ -551,7 +551,7 @@ describe('SessionInfoPanel', () => {
     });
     await nextTick();
 
-    expect(el.querySelector('.si-folders + .si-context + .sit')).not.toBeNull();
+    expect(el.querySelector('.si-folders + .si-context + .sicron + .sit')).not.toBeNull();
     el.querySelector<HTMLButtonElement>('.sit-opened')!.click();
     el.querySelector<HTMLButtonElement>('.sit-available')!.click();
     el.querySelector<HTMLButtonElement>('.sit-more')!.click();
@@ -919,7 +919,7 @@ describe('SessionInfoPanel', () => {
     });
     await nextTick();
 
-    expect(el.querySelector('.si-folders + .si-context + .sit')).not.toBeNull();
+    expect(el.querySelector('.si-folders + .si-context + .sicron + .sit')).not.toBeNull();
     expect(store.observeContext).toHaveBeenCalledWith('s1');
   });
 
