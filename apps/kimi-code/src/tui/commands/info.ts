@@ -29,7 +29,7 @@ import {
 import type { AppState, ManagedWorkspaceSummary } from '../types';
 import { isExperimentalFlagEnabled } from './experimental-flags';
 import { LiveReport, type Resource } from './live-report';
-import { t } from '#/tui/i18n';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { quotaUsageRows } from '#/utils/usage/usage-format';
 import {
   isBusinessMembershipRevokedResult,
@@ -101,7 +101,10 @@ export async function handleFeedbackCommand(host: SlashCommandHost): Promise<voi
     host.state.appState.environment.environmentId !== 'local';
   if (remoteSession) {
     host.showStatus(
-      'Codebase attachment is not supported for remote sessions — the scanner only reads the local filesystem.',
+      t({
+        en: 'Codebase attachment is not supported for remote sessions — the scanner only reads the local filesystem.',
+        zh: '远程会话无法附带项目代码，因为只能扫描本地文件。',
+      }),
     );
   }
   const level = await promptFeedbackAttachment(host, remoteSession, availability.session);
@@ -198,7 +201,11 @@ export async function showUsage(host: SlashCommandHost): Promise<void> {
     managedUsage: managedUsage?.usage,
     managedUsageError: managedUsage?.error,
   };
-  appendReportCard(host, ' Usage ', () => usageReportParts(reportArgs));
+  appendReportCard(
+    host,
+    () => t({ en: ' Usage ', zh: ' 用量 ' }),
+    () => usageReportParts(reportArgs),
+  );
 }
 
 export async function showStatusReport(host: SlashCommandHost): Promise<void> {
@@ -228,7 +235,11 @@ export async function showStatusReport(host: SlashCommandHost): Promise<void> {
       : undefined,
     managedWorkspaceError: managedWorkspace?.error,
   };
-  appendReportCard(host, ' Status ', () => statusReportParts(reportArgs));
+  appendReportCard(
+    host,
+    () => t({ en: ' Status ', zh: ' 状态 ' }),
+    () => statusReportParts(reportArgs),
+  );
 }
 
 export async function showMcpServers(host: SlashCommandHost): Promise<void> {
@@ -248,7 +259,12 @@ export async function showMcpServers(host: SlashCommandHost): Promise<void> {
       );
     }
   } catch (error) {
-    host.showError(`Failed to load MCP servers: ${formatErrorMessage(error)}`);
+    host.showError(
+      t({
+        en: `Failed to load MCP servers: ${formatErrorMessage(error)}`,
+        zh: `加载 MCP server 失败：${formatErrorMessage(error)}`,
+      }),
+    );
     return;
   }
 
@@ -256,7 +272,11 @@ export async function showMcpServers(host: SlashCommandHost): Promise<void> {
   appendReportCard(host, title, () => mcpStatusReportParts({ servers }));
 }
 
-function appendReportCard(host: SlashCommandHost, title: string, lines: () => readonly PanelLine[]): void {
+function appendReportCard(
+  host: SlashCommandHost,
+  title: string | (() => string),
+  lines: () => readonly PanelLine[],
+): void {
   host.state.transcriptContainer.addChild(new UsagePanelComponent(lines, 'primary', title));
   host.state.ui.requestRender();
 }
@@ -286,6 +306,11 @@ const STATUS_TABS = ['Status', 'Usage'] as const;
 
 type StatusTab = (typeof STATUS_TABS)[number];
 
+const STATUS_TAB_LABELS: Readonly<Record<StatusTab, LocalizedText>> = {
+  Status: { en: 'Status', zh: '状态' },
+  Usage: { en: 'Usage', zh: '用量' },
+};
+
 interface StatusDialogView {
   readonly status: StatusReportView;
   readonly usage: UsageReportView;
@@ -299,7 +324,8 @@ interface McpReportView {
 const lastProbes = new WeakMap<SlashCommandHost['harness'], Map<string, readonly McpServerRow[]>>();
 
 function openStatusDialog(host: SlashCommandHost, ui: TuiDomScreen, tab: StatusTab): void {
-  const dialog = new ReportDialog(ui, host.state, STATUS_TABS, STATUS_TABS.indexOf(tab));
+  const labels = STATUS_TABS.map((name) => t(STATUS_TAB_LABELS[name]));
+  const dialog = new ReportDialog(ui, host.state, labels, STATUS_TABS.indexOf(tab));
   const report = new LiveReport(dialog);
   const { session } = host;
   const managed = managedProviderKey(host) !== undefined;
@@ -387,7 +413,7 @@ function mcpAction(
   const failed = failedServers(servers.value ?? []);
   if (session !== undefined && failed.length > 0) {
     return {
-      label: 'retry failed',
+      label: t({ en: 'retry failed', zh: '重试失败项' }),
       run: () => {
         reconnect(session, servers, failed);
       },
@@ -395,7 +421,7 @@ function mcpAction(
   }
   if (servers.busy || (servers.current.state !== 'failed' && failed.length === 0)) return undefined;
   return {
-    label: 'retry',
+    label: t({ en: 'retry', zh: '重试' }),
     run: () => {
       servers.reload();
     },
@@ -562,7 +588,15 @@ async function loadManagedUsageReport(host: SlashCommandHost): Promise<ManagedUs
   );
   if (res === undefined) return undefined;
   if (res.kind === 'error') return { error: res.error };
-  return { usage: { rows: quotaUsageRows(res.value.quota), extraUsage: res.value.quota.extraUsage } };
+  const { quota } = res.value;
+  return {
+    usage: {
+      get rows() {
+        return quotaUsageRows(quota);
+      },
+      extraUsage: quota.extraUsage,
+    },
+  };
 }
 
 async function loadManagedWorkspaceReport(

@@ -289,7 +289,12 @@ export class EditorKeyboardController {
 
     editor.onShiftTab = () => {
       if (host.worktreeCreation?.busy === true) {
-        host.showStatus?.('Wait for the worktree to finish setting up.');
+        host.showStatus?.(
+          t({
+            en: 'Wait for the worktree to finish setting up.',
+            zh: 'worktree 还在创建，稍后再试。',
+          }),
+        );
         return;
       }
       const togglePlan = (): void => {
@@ -343,7 +348,12 @@ export class EditorKeyboardController {
         try {
           extraction = extractMediaAttachments(text, this.imageStore);
         } catch (error) {
-          host.showError(`Failed to prepare media attachment: ${formatErrorMessage(error)}`);
+          host.showError(
+            t({
+              en: `Failed to prepare media attachment: ${formatErrorMessage(error)}`,
+              zh: `处理媒体附件失败：${formatErrorMessage(error)}`,
+            }),
+          );
           return;
         }
         if (!host.validateMediaCapabilities(extraction)) {
@@ -527,7 +537,9 @@ export class EditorKeyboardController {
     if (session === undefined) return;
     void session.cancelCompaction().catch((error: unknown) => {
       const message = formatErrorMessage(error);
-      this.host.showError(`Failed to cancel compaction: ${message}`);
+      this.host.showError(
+        t({ en: `Failed to cancel compaction: ${message}`, zh: `取消压缩失败：${message}` }),
+      );
     });
   }
 
@@ -551,7 +563,12 @@ export class EditorKeyboardController {
       this.host.track('shortcut_paste', { kind: 'video' });
       attachment.pending = this.finishClipboardVideoPaste(attachment, media).catch(
         (error: unknown) => {
-          this.host.showError(`Failed to process pasted video: ${formatErrorMessage(error)}`);
+          this.host.showError(
+            t({
+              en: `Failed to process pasted video: ${formatErrorMessage(error)}`,
+              zh: `处理粘贴的视频失败：${formatErrorMessage(error)}`,
+            }),
+          );
         },
       );
       return true;
@@ -577,7 +594,12 @@ export class EditorKeyboardController {
       meta.width,
       meta.height,
     ).catch((error: unknown) => {
-      this.host.showError(`Failed to process pasted image: ${formatErrorMessage(error)}`);
+      this.host.showError(
+        t({
+          en: `Failed to process pasted image: ${formatErrorMessage(error)}`,
+          zh: `处理粘贴的图片失败：${formatErrorMessage(error)}`,
+        }),
+      );
     });
     return true;
   }
@@ -664,7 +686,12 @@ export class EditorKeyboardController {
     if (state.externalEditorRunning) return;
     const cmd = resolveEditorCommand(state.appState.editorCommand);
     if (cmd === undefined) {
-      this.host.showError('No editor configured. Set $VISUAL / $EDITOR, or run /editor <command>.');
+      this.host.showError(
+        t({
+          en: 'No editor configured. Set $VISUAL / $EDITOR, or run /editor <command>.',
+          zh: '还没有配置编辑器。设置 $VISUAL / $EDITOR，或运行 /editor <命令>。',
+        }),
+      );
       return;
     }
     this.host.setExternalEditorRunning(true);
@@ -680,7 +707,9 @@ export class EditorKeyboardController {
       }
     } catch (error) {
       const msg = formatErrorMessage(error);
-      this.host.showError(`External editor failed: ${msg}`);
+      this.host.showError(
+        t({ en: `External editor failed: ${msg}`, zh: `外部编辑器出错：${msg}` }),
+      );
     } finally {
       if (typeof process.stdin.pause === 'function') {
         process.stdin.pause();

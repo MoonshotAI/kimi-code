@@ -18,7 +18,7 @@ import {
   surveyOptionsWidth,
 } from '../../constant/survey';
 
-import { t } from '../../i18n';
+import { t, type LocalizedText } from '../../i18n';
 import { currentTheme } from '../../theme';
 import { singleLine, span } from '../dialogs/dialog-elements';
 import { ElementButtons } from '../dialogs/element-button';
@@ -52,13 +52,13 @@ const DOT = '●';
 const DOT_PREFIX_WIDTH = 2;
 const OPTION_INDENT = '  ';
 
-const RESPONSE_LABELS: Record<RatingResponse, string> = {
-  bad: 'Bad',
-  fine: 'Fine',
-  good: 'Good',
+const RESPONSE_LABELS: Readonly<Record<RatingResponse, LocalizedText>> = {
+  bad: { en: 'Bad', zh: '差' },
+  fine: { en: 'Fine', zh: '一般' },
+  good: { en: 'Good', zh: '好' },
 };
-const THANKS = 'Thanks for your feedback!';
-const UNDO = '[escape: undo]';
+const THANKS: LocalizedText = { en: 'Thanks for your feedback!', zh: '感谢你的反馈！' };
+const UNDO: LocalizedText = { en: '[escape: undo]', zh: '[Esc 撤销]' };
 const OPTION_COLOR = themeColor('text');
 const HOVERED_OPTION_COLOR = themeColor('textStrong');
 const HOVERED_OPTION_BACKGROUND = themeColor('border');
@@ -122,7 +122,7 @@ export class SurveyPanelComponent implements Component, DomComponent {
     const statusText = dot();
     const statusLabel = span('', {});
     statusText.append(statusLabel);
-    const undo = singleLine(UNDO, { color: PENDING_COLOR });
+    const undo = singleLine('', { color: PENDING_COLOR });
     this.buttons.set('undo', undo, () => this.actions?.undo());
     const status = new Box();
     status.style.flexDirection = 'row';
@@ -168,12 +168,15 @@ export class SurveyPanelComponent implements Component, DomComponent {
       });
     }
     const pending = phase === 'pending';
-    const response = this.view.response === undefined ? '' : RESPONSE_LABELS[this.view.response];
-    const label = pending ? `Feedback: ${response} · ` : THANKS;
+    const response = this.view.response === undefined ? '' : t(RESPONSE_LABELS[this.view.response]);
+    const label = pending
+      ? t({ en: `Feedback: ${response} · `, zh: `反馈：${response} · ` })
+      : t(THANKS);
     elements.statusLabel.textContent = label;
     elements.statusLabel.style.color = pending ? PENDING_COLOR : THANKS_COLOR;
     const undoCut = pending && width === DOT_PREFIX_WIDTH + visibleWidth(label);
     elements.statusText.style.maxWidth = width <= 0 ? undefined : undoCut ? width - 1 : width;
+    elements.undo.textContent = t(UNDO);
     elements.undo.hidden = !pending;
     const undo = this.buttons.get('undo');
     if (undo !== undefined) undo.disabled = !pending;
@@ -186,11 +189,17 @@ export class SurveyPanelComponent implements Component, DomComponent {
         return this.renderOpen(width);
       case 'pending': {
         const label =
-          this.view.response === undefined ? '' : RESPONSE_LABELS[this.view.response];
-        return this.renderStatusLine(width, currentTheme.fg('textDim', `Feedback: ${label} · [escape: undo]`));
+          this.view.response === undefined ? '' : t(RESPONSE_LABELS[this.view.response]);
+        return this.renderStatusLine(
+          width,
+          currentTheme.fg(
+            'textDim',
+            t({ en: `Feedback: ${label} · [escape: undo]`, zh: `反馈：${label} · [Esc 撤销]` }),
+          ),
+        );
       }
       case 'thanks':
-        return this.renderStatusLine(width, currentTheme.fg('success', THANKS));
+        return this.renderStatusLine(width, currentTheme.fg('success', t(THANKS)));
     }
   }
 

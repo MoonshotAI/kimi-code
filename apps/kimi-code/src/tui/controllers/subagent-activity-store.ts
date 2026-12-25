@@ -6,6 +6,7 @@ import {
   SUBAGENT_STEP_TEXT_TAIL_CHARS,
   SUBAGENT_TOOL_OUTPUT_MAX_CHARS,
 } from '#/tui/constant/rendering';
+import { t } from '#/tui/i18n';
 import type { ToolResultBlockData } from '../types';
 import {
   argsRecord,
@@ -212,7 +213,11 @@ export class SubagentActivityStore {
         if (record === undefined || call === undefined) return;
         let output = serializeToolResultOutput(event.output);
         if (output.length > SUBAGENT_TOOL_OUTPUT_MAX_CHARS) {
-          output = `${output.slice(0, SUBAGENT_TOOL_OUTPUT_MAX_CHARS)}\n… [output truncated to ${String(SUBAGENT_TOOL_OUTPUT_MAX_CHARS)} chars]`;
+          const note = t({
+            en: `… [output truncated to ${String(SUBAGENT_TOOL_OUTPUT_MAX_CHARS)} chars]`,
+            zh: `… [输出已截断，只保留前 ${String(SUBAGENT_TOOL_OUTPUT_MAX_CHARS)} 个字符]`,
+          });
+          output = `${output.slice(0, SUBAGENT_TOOL_OUTPUT_MAX_CHARS)}\n${note}`;
         }
         call.result = {
           tool_call_id: call.id,
@@ -230,7 +235,10 @@ export class SubagentActivityStore {
       case 'turn.step.retrying': {
         const record = this.recordFor(event.agentId);
         const step = this.currentStep(record);
-        step.retrying = `retrying · attempt ${String(event.nextAttempt)}/${String(event.maxAttempts)} (${event.errorName})`;
+        step.retrying = t({
+          en: `retrying · attempt ${String(event.nextAttempt)}/${String(event.maxAttempts)} (${event.errorName})`,
+          zh: `正在重试 · 第 ${String(event.nextAttempt)}/${String(event.maxAttempts)} 次（${event.errorName}）`,
+        });
         this.bump(record);
         return;
       }
