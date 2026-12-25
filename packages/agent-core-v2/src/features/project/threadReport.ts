@@ -71,6 +71,8 @@ export function formatThreadTurnReport(
   /** Names of what this turn pinned, with their notes. */
   pinned: readonly string[] = [],
   mainFolder?: string,
+  /** What the app did with the work after the turn; only the model reads it here. */
+  news?: string,
 ): { readonly summary: string; readonly content: string; readonly fullContent?: string } {
   const step =
     turn.stepIndex === undefined || turn.stepCount === undefined
@@ -95,7 +97,11 @@ export function formatThreadTurnReport(
     lines.push('', `It changed files in the main folder, which it should have left alone: ${files.join(', ')}`);
   }
   // The model reads the pins as text; the UI shows them as files below the report instead.
-  const forModel = pinned.length === 0 ? lines : [...lines, '', `Pinned files: ${pinned.join(', ')}`];
+  const forModel = [
+    ...lines,
+    ...(pinned.length === 0 ? [] : ['', `Pinned files: ${pinned.join(', ')}`]),
+    ...(news === undefined ? [] : ['', news]),
+  ];
   const withRecap = (head: readonly string[], text: string): string =>
     recap === undefined || recap.length === 0
       ? head.join('\n')

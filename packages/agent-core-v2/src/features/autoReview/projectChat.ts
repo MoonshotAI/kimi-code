@@ -148,6 +148,19 @@ export function projectThreadHistory(
   return merge(own, chatItems.map((item) => (forwarded.has(item) ? { ...item, entry: { ...item.entry, forwardedHere: true } } : item)));
 }
 
+/** The coordinator's own conversation: with each message of the user, the question it answers. */
+export function coordinatorHistory(
+  messages: readonly ContextMessage[],
+  bashParser: IBashParserService,
+  callDecisions?: ReviewCallDecisions,
+): unknown[] {
+  return historyEntries(messages, bashParser, callDecisions).flatMap((entries, index) => {
+    const message = messages[index]!;
+    const replyTo = isFromUser(message) ? replyTarget(messages, index, userWordsOf(message).text) : undefined;
+    return replyTo === undefined ? entries : entries.map((entry) => ({ ...(entry as object), replyTo }));
+  });
+}
+
 function spansOf(messages: readonly ContextMessage[], times: Conversation['times']): PlacedSpan[] {
   let latest = Number.NEGATIVE_INFINITY;
   return messages.map((message) => {

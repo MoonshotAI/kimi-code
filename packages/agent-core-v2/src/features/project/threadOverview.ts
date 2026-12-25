@@ -46,3 +46,14 @@ export function percentFull(context: ThreadContext | undefined): number | undefi
 export function shorten(text: string, maxChars: number): string {
   return text.length > maxChars ? `${text.slice(0, maxChars - 1).trimEnd()}…` : text;
 }
+
+/** Done, or at rest after a completed turn that it closed with a recap and without a question. */
+export function workIsFinished(thread: ProjectThreadRecord): boolean {
+  if (thread.status === 'done') return true;
+  return (
+    thread.status === 'idle' &&
+    thread.lastTurn?.outcome === 'completed' &&
+    thread.wrapUp !== undefined &&
+    thread.wrapUp.ask === undefined
+  );
+}

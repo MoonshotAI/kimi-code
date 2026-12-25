@@ -57,6 +57,17 @@ export function wordsToForward(
   };
 }
 
+/** Whether the running turn had a message of the user before this tool call; a report of a thread is none. */
+export function userWroteInTurn(loop: LoopView, turnId: number, toolCallId: string): boolean {
+  const history = loop.history();
+  const call = history.findLastIndex((message) => message.role === 'assistant' && message.toolCalls.some(({ id }) => id === toolCallId));
+  const before = call < 0 ? history : history.slice(0, call);
+  return userMessagesOfTurn(loop, before, turnId).some((index) => {
+    const { text, attachments } = userWordsOf(before[index]!, index);
+    return text !== '' || attachments.length > 0;
+  });
+}
+
 /** Only what the user wrote or started; a message without an origin is of unknown source and does not count. */
 export function isFromUser(message: ContextMessage): boolean {
   if (message.role !== 'user') return false;
@@ -131,10 +142,10 @@ export function replyTarget(history: readonly ContextMessage[], index: number, a
     const text = endOf(lastProse(messages), REPLY_TO_MAX_CHARS - (ask?.length ?? 0));
     return ask === undefined || text?.includes(ask) === true ? text : [text, ask].filter(Boolean).join('\n\n');
   }
-  const { ask, options } = question;
+  const { ask } = question;
   const room = REPLY_TO_MAX_CHARS - ask.length;
   const next = messages.findIndex((message, at) => at > question.index && cameIn(message));
-  const since = next < 0 || options.includes(answer) ? undefined : lastProse(messages.slice(next));
+  const since = next < 0 || isClick(answer, question) ? undefined : lastProse(messages.slice(next));
   if (since !== undefined) return `${ask}\n\n${endOf(since, room)!}`;
   const turn = messages.slice(0, next < 0 ? undefined : next);
   const text = endOf(lastProse(turn.slice(turn.findLastIndex(cameIn) + 1)), room);
@@ -145,6 +156,14 @@ interface StandingQuestion {
   readonly index: number;
   readonly ask: string;
   readonly options: readonly string[];
+  readonly items: readonly string[];
+}
+
+/** A click sends the option, or with ticked items `<option>: <item>, <item>` in the order of the list. */
+function isClick(answer: string, { options, items }: StandingQuestion): boolean {
+  const listed = (rest: string, from: readonly string[]): boolean =>
+    from.some((item, index) => rest === item || (rest.startsWith(`${item}, `) && listed(rest.slice(item.length + 2), from.slice(index + 1))));
+  return options.some((option) => answer === option || (answer.startsWith(`${option}: `) && listed(answer.slice(option.length + 2), items)));
 }
 
 /** The question without options that the last turn closed with; the user reads it under the recap. */
@@ -172,19 +191,24 @@ function standingQuestion(messages: readonly ContextMessage[]): StandingQuestion
     if (cameIn(message)) leftOut = false;
     if (leftOut || message.role !== 'tool' || message.toolCallId === undefined || !calls.has(message.toolCallId)) continue;
     const wrapUp = acceptedWrapUp(message);
-    if (wrapUp?.ask !== undefined && wrapUp.options !== undefined) return { index, ask: wrapUp.ask, options: wrapUp.options };
+    if (wrapUp?.ask !== undefined && wrapUp.options !== undefined) {
+      return { index, ask: wrapUp.ask, options: wrapUp.options, items: wrapUp.items ?? [] };
+    }
     leftOut = wrapUp !== undefined;
   }
   return undefined;
 }
 
-function acceptedWrapUp(message: ContextMessage): { readonly ask?: string; readonly options?: readonly string[] } | undefined {
+interface AcceptedWrapUp {
+  readonly ok?: boolean;
+  readonly ask?: string;
+  readonly options?: readonly string[];
+  readonly items?: readonly string[];
+}
+
+function acceptedWrapUp(message: ContextMessage): AcceptedWrapUp | undefined {
   try {
-    const result = JSON.parse(message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')) as {
-      readonly ok?: boolean;
-      readonly ask?: string;
-      readonly options?: readonly string[];
-    } | null;
+    const result = JSON.parse(message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')) as AcceptedWrapUp | null;
     return result?.ok === true ? result : undefined;
   } catch {
     return undefined;

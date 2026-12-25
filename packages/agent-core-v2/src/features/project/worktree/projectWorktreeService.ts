@@ -14,6 +14,7 @@ import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { ISessionPresence } from '#/app/sessionPresence/sessionPresence';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { Error2, ErrorCodes } from '#/errors';
+import { IGitService } from '#/app/git/git';
 import { IWorktreeService } from '#/features/worktree/app/worktree';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -24,8 +25,10 @@ import type {
   AcquireWorktreeInput,
   AcquireWorktreeOptions,
   AcquireWorktreeResult,
+  ApprovedMergeTurn,
   IProjectWorktreeService,
   MainFolderUse,
+  MergeOptions,
   ProjectFreeSpacePlan,
   ProjectMergePreview,
   ProjectMergeResult,
@@ -41,11 +44,14 @@ import type {
 } from '../projectWorktrees';
 import { ISessionMessagingService, type SendProjectMessageInput } from '../sessionMessaging';
 import { ISessionThreadsService } from '../sessionThreads';
-import { changesNothing, mayBeChangingFiles } from '../threadOverview';
+import { changesNothing, mayBeChangingFiles, workIsFinished } from '../threadOverview';
+import { approvalOf, changeApproval, goOnWithApprovedMerge } from './approvedMerge';
 import { checkLoss, glanceAtFolder, toWorktreeLossCheck, type LossReport } from './lossCheck';
+import { MERGE_NEWS } from './mergeTexts';
 import { ProjectWorktreeOwners } from './ownership';
 import { ProjectGit } from './projectGit';
 import { PROJECT_SCRIPT_KINDS, ProjectScripts } from './projectScripts';
+import { BranchPullRequests } from './pullRequests';
 import { readRepoInfo } from './repoInfo';
 import { forgetWorktree } from './worktreeForget';
 import {
@@ -99,6 +105,8 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
   private readonly startedAt = Date.now();
   private readonly shutdown = new AbortController();
   private readonly merging = new Set<string>();
+  private readonly mergeQueues = new Map<string, Promise<unknown>>();
+  private readonly pullRequests: BranchPullRequests;
   private readonly upkeep = new Set<Promise<void>>();
   private readonly acquiring = new Map<string, Promise<AcquireWorktreeResult>>();
 
@@ -109,12 +117,16 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @ISessionPresence private readonly presence: ISessionPresence,
     @ILogService private readonly log: ILogService,
+    @IGitService gitStatus: IGitService,
     @ref(ISessionManager) private readonly sessions: LiveRef<ISessionManager>,
   ) {
     super();
     this.git = new ProjectGit(environments);
     this.records = new WorktreeRecords(join(normalize(bootstrap.homeDir), PROJECTS_DIR), (projectId) => {
       this.announce(projectId, 'worktrees');
+    });
+    this.pullRequests = new BranchPullRequests(gitStatus, this.git, (projectId) => {
+      if (!this.isClosing()) this.announce(projectId, 'worktrees');
     });
     this.scriptFiles = new ProjectScripts(environments, normalize(bootstrap.homeDir), () => this.now());
   }
@@ -473,7 +485,7 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
         const claimed = await claimRecord(this, projectId, id, operation, () => ({}));
         const { registration, commits } = await this.report(claimed);
         const leftCommits = [registration?.head, commits.branchTip].filter((commit) => commit !== undefined);
-        const left = await updateClaimed(this, projectId, claimed, { leftOnBranch: true, leftCommits });
+        const left = await updateClaimed(this, projectId, claimed, { leftOnBranch: true, leftCommits, approvedMerge: undefined });
         const settled =
           left.state === 'in_use' ? { operation: undefined } : await settle(this, left, await this.report(left));
         await updateClaimed(this, projectId, claimed, settled);
@@ -484,13 +496,17 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
     this.keepUp(() => trimSpares(this, projectId));
   }
 
-  async mergePreview(projectId: string, threadIds?: readonly string[]): Promise<ProjectMergePreview> {
+  async mergePreview(
+    projectId: string,
+    threadIds?: readonly string[],
+    opts: { readonly waitForPullRequests?: boolean } = {},
+  ): Promise<ProjectMergePreview> {
     const candidates = await this.mergeCandidates(projectId, threadIds);
     const info = await this.repoInfo(projectId);
     if (candidates.size === 0 || info.unavailableReason !== undefined) {
       return { targetBranch: info.headBranch ?? '', mainFolderDirtyFiles: [], items: [] };
     }
-    const context = await this.mergeContext(projectId);
+    const context = await this.mergeContext(projectId, opts.waitForPullRequests === true);
     return previewMerge(this, context, [...candidates.values()], (record) => {
       if (record.keptReason !== 'unmerged') return;
       this.keepUp(async () => {
@@ -500,26 +516,90 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
     });
   }
 
-  async merge(projectId: string, threadIds: readonly string[]): Promise<readonly ProjectMergeResult[]> {
+  async merge(
+    projectId: string,
+    threadIds: readonly string[],
+    opts: MergeOptions = {},
+  ): Promise<readonly ProjectMergeResult[]> {
     if (this.merging.has(projectId)) {
       throw new Error2(ErrorCodes.PROJECT_MERGE_BLOCKED, 'Another merge of this project is still running.');
     }
     this.merging.add(projectId);
     try {
-      const candidates = await this.mergeCandidates(projectId, threadIds);
-      const results = new Map<string, ProjectMergeResult>();
-      for (const candidate of candidates.values()) {
-        const { result, message } = await mergeCandidate(this, await this.mergeContext(projectId), candidate);
-        results.set(candidate.threadId, message === undefined ? result : await this.askToResolve(projectId, result, message));
-      }
-      this.keepUp(() => trimSpares(this, projectId));
-      return threadIds.map(
-        (threadId) =>
-          results.get(threadId) ?? { threadId, status: 'failed', error: 'This thread has no worktree to merge.' },
-      );
+      return await this.oneMergeAtATime(projectId, () => this.mergeAll(projectId, threadIds, opts));
     } finally {
       this.merging.delete(projectId);
     }
+  }
+
+  private async mergeAll(
+    projectId: string,
+    threadIds: readonly string[],
+    opts: MergeOptions,
+  ): Promise<readonly ProjectMergeResult[]> {
+    const candidates = await this.mergeCandidates(projectId, threadIds);
+    const results = new Map<string, ProjectMergeResult>();
+    for (const candidate of candidates.values()) {
+      const { threadId } = candidate;
+      const context = await this.mergeContext(projectId, true);
+      const approval = approvalOf(candidate.record);
+      if (approval !== undefined && context.isWorking(threadId)) {
+        results.set(threadId, { threadId, status: 'conflict', conflictFiles: approval.conflictFiles });
+        continue;
+      }
+      const { result, message } = await mergeCandidate(this, context, candidate, opts);
+      results.set(threadId, message === undefined ? result : await this.askToResolve(projectId, result, message));
+    }
+    this.keepUp(() => trimSpares(this, projectId));
+    return threadIds.map(
+      (threadId) =>
+        results.get(threadId) ?? { threadId, status: 'failed', error: 'This thread has no worktree to merge.' },
+    );
+  }
+
+  private oneMergeAtATime<T>(projectId: string, work: () => Promise<T>): Promise<T> {
+    const next = (this.mergeQueues.get(projectId) ?? Promise.resolve()).then(work, work);
+    const settled = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.mergeQueues.set(projectId, settled);
+    void settled.then(() => {
+      if (this.mergeQueues.get(projectId) === settled) this.mergeQueues.delete(projectId);
+    });
+    return next;
+  }
+
+  async finishApprovedMerge(projectId: string, turn: ApprovedMergeTurn): Promise<string | undefined> {
+    const { threadId } = turn;
+    const approved = async (): Promise<boolean> =>
+      (await this.records.read(projectId)).some((record) => approvalOf(record)?.threadId === threadId);
+    if (!(await approved())) return undefined;
+    return this.oneMergeAtATime(projectId, async () => {
+      const candidate = (await this.mergeCandidates(projectId, [threadId])).get(threadId);
+      if (candidate === undefined || approvalOf(candidate.record) === undefined) return undefined;
+      const context = await this.mergeContext(projectId, true);
+      const { news, message } = await goOnWithApprovedMerge(this, context, candidate, turn);
+      this.keepUp(() => trimSpares(this, projectId));
+      if (message === undefined) return news;
+      const { error } = await this.askToResolve(projectId, { threadId, status: 'conflict' }, message);
+      return error === undefined ? undefined : MERGE_NEWS.gaveUp(candidate.record.targetBranch);
+    });
+  }
+
+  /** Waits for a running merge, which would write its own approval afterwards. */
+  cancelMerge(projectId: string, threadIds: readonly string[]): Promise<readonly string[]> {
+    return this.oneMergeAtATime(projectId, () => this.dropApprovals(projectId, threadIds));
+  }
+
+  private async dropApprovals(projectId: string, threadIds: readonly string[]): Promise<readonly string[]> {
+    const cancelled: string[] = [];
+    for (const record of await this.records.read(projectId)) {
+      const { approvedMerge } = record;
+      if (approvedMerge === undefined || !threadIds.includes(approvedMerge.threadId)) continue;
+      if (await changeApproval(this, projectId, record.id, approvedMerge, undefined)) cancelled.push(approvedMerge.threadId);
+    }
+    return cancelled;
   }
 
   private async askToResolve(
@@ -539,12 +619,13 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
       return result;
     } catch (error) {
       this.warn(`could not ask thread ${result.threadId} to resolve the conflict`, error);
+      await this.dropApprovals(projectId, [result.threadId]);
       const reason = error instanceof Error ? error.message : String(error);
       return { ...result, error: `The thread could not be asked to resolve the conflict: ${reason}` };
     }
   }
 
-  private async mergeContext(projectId: string): Promise<MergeContext> {
+  private async mergeContext(projectId: string, waitForPullRequests: boolean): Promise<MergeContext> {
     const meta = await this.requireProject(projectId);
     const mainPath = this.mainFolder(meta);
     const info = await readRepoInfo(this.git, this.worktrees, mainPath);
@@ -565,6 +646,7 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
         const loop = agents.handleOf(threadId)?.accessor.get(IAgentLoopService);
         return loop?.snapshot().activeTurnId !== undefined;
       },
+      pullRequestOf: (record, report) => this.pullRequests.of(record, report, waitForPullRequests),
     };
   }
 
@@ -583,12 +665,21 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
     for (const record of await this.records.read(projectId)) {
       const threadId = threadOf(record);
       if (threadId === undefined || record.state === 'attention') continue;
-      if (threadIds === undefined ? record.state !== 'kept' : !threadIds.includes(threadId)) continue;
+      const thread = known.get(threadId);
+      const finished = thread === undefined ? undefined : workIsFinished(thread);
+      const waits = record.state === 'kept' || approvalOf(record) !== undefined || (record.state === 'in_use' && finished === true);
+      if (threadIds === undefined ? !waits : !threadIds.includes(threadId)) continue;
       if (record.sessionId !== undefined && record.sessionId !== meta.coordinatorSessionId) continue;
-      candidates.push({ threadId, title: known.get(threadId)?.title ?? record.lastThreadTitle ?? threadId, record });
+      candidates.push({
+        threadId,
+        title: thread?.title ?? record.lastThreadTitle ?? threadId,
+        record,
+        ...(finished === undefined ? {} : { finished }),
+      });
     }
     const age = ({ threadId, record }: MergeCandidate): number => known.get(threadId)?.createdAt ?? record.createdAt;
-    const sorted = candidates.toSorted((a, b) => age(a) - age(b));
+    const approved = ({ record }: MergeCandidate): number => Number(approvalOf(record) !== undefined);
+    const sorted = candidates.toSorted((a, b) => age(a) - age(b) || approved(a) - approved(b));
     return new Map(sorted.map((candidate) => [candidate.threadId, candidate]));
   }
 

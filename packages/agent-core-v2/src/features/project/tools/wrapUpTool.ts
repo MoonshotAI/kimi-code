@@ -39,6 +39,14 @@ export const CoordinatorWrapUpInputSchema = WrapUpInputSchema.extend({
     .describe(
       'Optional, only with `ask`: 2 to 4 answers to it, which the user sees as buttons. A click sends exactly this text as the user\'s own message, so write each as one short plain line of about 60 characters at most, in the user\'s language, that says what will be done. For an approval, name the exact action and its target.',
     ),
+  items: z
+    .array(z.string().min(1).max(80))
+    .min(2)
+    .max(10)
+    .optional()
+    .describe(
+      'Optional, only with `ask` and `options`: 2 to 10 things that the answer is about, such as the names of finished sub-sessions. The user ticks the ones they mean, and a click sends "<option>: <item>, <item>".',
+    ),
 });
 
 export type WrapUpInput = z.infer<typeof CoordinatorWrapUpInputSchema>;
@@ -54,7 +62,7 @@ const DESCRIPTION =
 
 const COORDINATOR_DESCRIPTION = [
   'Conclude a substantive turn with a concise 2–3 sentence recap and, if something is the user\'s to decide, one short question in `ask`.',
-  'Write your answer first, or together with this call. With `options`, the question and a button for each option appear under your answer, and this call ends the turn: make it once the results of your other calls are in, and add no closing line.',
+  'Write your answer first, or together with this call. With `options`, the question and a button for each option appear under your answer, and this call ends the turn: make it once the results of your other calls are in, and add no closing line. With `items` too, the user ticks what the answer is about.',
   'Nothing waits for it: the user can click an option, write something else or ignore it. The buttons stay when reports of threads come in, until the user writes or you put a newer question with options, so do not put the same question again.',
 ].join(' ');
 
@@ -62,19 +70,31 @@ const COORDINATOR_DESCRIPTION = [
 const UNSEEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
 const NEEDED = /\u200C|\u200D|\uFE0E|\uFE0F/gu;
 
-/** What is wrong with the options, or the options as they are shown and sent. */
-function checkedOptions(options: readonly string[], ask: string | undefined): string | readonly string[] {
-  if (ask === undefined || ask.length === 0) return 'Give `ask` together with `options`: the one question that they answer.';
-  const texts = options.map((option) => option.trim().replace(/\s+/g, ' '));
-  if (texts.some((text) => text.length === 0)) return 'An option is empty. Each option is the text of a button.';
-  if (new Set(texts).size !== texts.length) return 'Two options are the same. Each option must say something different.';
+/** What is wrong with the options or items, or the texts as they are shown and sent. */
+function checkedTexts(given: readonly string[], kind: 'option' | 'item'): string | readonly string[] {
+  const texts = given.map((text) => text.trim().replace(/\s+/g, ' '));
+  const shown = kind === 'option' ? 'A button' : 'The list';
+  if (texts.some((text) => text.length === 0)) {
+    return kind === 'option' ? 'An option is empty. Each option is the text of a button.' : 'An item is empty. Each item is one line of the list.';
+  }
+  if (new Set(texts).size !== texts.length) return `Two ${kind}s are the same. Each ${kind} must say something different.`;
   if (texts.some((text) => UNSEEN.test(text.replace(NEEDED, '')))) {
-    return 'An option has characters that the user cannot see. A button shows exactly what it sends: use plain visible text.';
+    return `An ${kind} has characters that the user cannot see. ${shown} shows exactly what it sends: use plain visible text.`;
   }
   if (texts.some((text) => text.includes(']('))) {
-    return 'An option has a link. A button shows exactly what it sends: use plain text without links.';
+    return `An ${kind} has a link. ${shown} shows exactly what it sends: use plain text without links.`;
   }
   return texts;
+}
+
+function checkedOptions(options: readonly string[], ask: string | undefined): string | readonly string[] {
+  if (ask === undefined || ask.length === 0) return 'Give `ask` together with `options`: the one question that they answer.';
+  return checkedTexts(options, 'option');
+}
+
+function checkedItems(items: readonly string[], options: readonly string[] | undefined): string | readonly string[] {
+  if (options === undefined) return 'Give `ask` and `options` together with `items`: the list says what the answer is about.';
+  return checkedTexts(items, 'item');
 }
 
 export class WrapUpTool implements IWrapUpTool {
@@ -113,6 +133,8 @@ export class WrapUpTool implements IWrapUpTool {
     const status = this.scopeContext.agentId !== MAIN_AGENT_ID ? args.status : undefined;
     const options = args.options === undefined ? undefined : checkedOptions(args.options, ask);
     if (typeof options === 'string') return failedToolReturn(options);
+    const items = args.items === undefined ? undefined : checkedItems(args.items, options);
+    if (typeof items === 'string') return failedToolReturn(items);
 
     if (this.scopeContext.agentId !== MAIN_AGENT_ID) {
       await this.threads.recordWrapUp(
@@ -134,6 +156,7 @@ export class WrapUpTool implements IWrapUpTool {
         recap,
         ...(ask !== undefined && ask.length > 0 ? { ask } : {}),
         ...(options === undefined ? {} : { options }),
+        ...(items === undefined ? {} : { items }),
         ...(status === undefined ? {} : { status }),
         ...(options === undefined || endsTurn ? {} : { next: 'Write your answer to the user now. The question appears under it.' }),
       }),

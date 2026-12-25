@@ -29,6 +29,13 @@ export interface FsPullRequestLookupStatus {
   pull_request_error?: string;
 }
 
+export interface PullRequestLookupOptions {
+  /** The branch as it is called on GitHub; the one that is checked out when absent. */
+  readonly branch?: string;
+  /** An answer older than this is asked for again. */
+  readonly maxAgeMs?: number;
+}
+
 export interface FsPullRequestLookup {
   readonly pullRequest: FsPullRequest | null;
   readonly status: FsPullRequestStatus;
@@ -223,7 +230,7 @@ export interface IGitService {
   status(cwd: string, options?: GitStatusOptions): Promise<FsGitStatusResponse>;
   currentBranch(cwd: string): Promise<string | null>;
   pullRequest(cwd: string): Promise<FsPullRequest | null>;
-  pullRequestLookup(cwd: string): Promise<FsPullRequestLookup>;
+  pullRequestLookup(cwd: string, options?: PullRequestLookupOptions): Promise<FsPullRequestLookup>;
   diff(cwd: string, relPath: string, absPath: string): Promise<FsDiffResponse>;
   revisionChanges?(cwd: string, req: GitRevisionChangesOptions): Promise<FsGitRevisionResponse>;
   scopedDiff?(cwd: string, options: GitScopedDiffOptions): Promise<FsDiffResponse>;

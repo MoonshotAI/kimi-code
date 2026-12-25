@@ -37,7 +37,7 @@ import {
   autoReviewCallDecisionsKey,
   type AutoReviewAncestry,
 } from './autoReviewEvents';
-import { createAutoReviewReviewer } from './autoReviewGate';
+import { createAutoReviewReviewer, isProjectMerge } from './autoReviewGate';
 import { AUTO_REVIEW_FLAG_ID } from './flag';
 import {
   buildReviewMessages,
@@ -47,7 +47,13 @@ import {
   type ReviewGitStatus,
   type ReviewText,
 } from './context';
-import { briefMessageIds, conversationOf, projectThreadHistory, type Conversation } from './projectChat';
+import {
+  briefMessageIds,
+  conversationOf,
+  coordinatorHistory,
+  projectThreadHistory,
+  type Conversation,
+} from './projectChat';
 import {
   IAutoReviewService,
   ISessionAutoReviewService,
@@ -165,6 +171,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
         signal: context.signal,
         messages,
         ...(isProjectThreadAgent(this.scopeContext.meta) ? { projectChat: true as const } : {}),
+        ...(isProjectMerge(context) ? { projectMerge: true as const } : {}),
       });
       context.signal.throwIfAborted();
     } catch (error) {
@@ -258,6 +265,18 @@ export class AutoReviewService extends Service implements IAutoReviewService {
         projectInstructions.agentsMdPaths,
         cwd,
         context,
+        gitStatus,
+      );
+    }
+    if (isProjectMerge(context)) {
+      const ids = (context.args as { readonly thread_ids?: readonly string[] }).thread_ids ?? [];
+      const titles = ids.map((id) => this.threads?.current?.getSync(id)?.title ?? id);
+      return renderReviewRequest(
+        coordinatorHistory(history, this.bashParser, this.callDecisions()),
+        projectInstructions.agentsMd,
+        projectInstructions.agentsMdPaths,
+        cwd,
+        { ...context, args: { ...(context.args as object), titles } },
         gitStatus,
       );
     }

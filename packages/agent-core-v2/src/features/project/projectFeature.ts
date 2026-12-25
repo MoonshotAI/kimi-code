@@ -46,6 +46,7 @@ import { IThreadConfigureTool, ThreadConfigureTool } from './tools/threadConfigu
 import { IThreadCreateTool, ThreadCreateTool } from './tools/threadCreateTool';
 import { IThreadListTool, ThreadListTool } from './tools/threadListTool';
 import { IThreadStopTool, ThreadStopTool } from './tools/threadStopTool';
+import { IMergeThreadsTool, MergeThreadsTool } from './tools/mergeThreadsTool';
 import { IPinFilesTool, PinFilesTool } from './tools/pinFilesTool';
 import { ITurnProgressTool, TurnProgressTool } from './tools/turnProgressTool';
 import { IWrapUpTool, WrapUpTool } from './tools/wrapUpTool';
@@ -154,6 +155,7 @@ export class ProjectFeature extends Feature {
       'ForwardMessage',
       isProjectCoordinator,
     );
+    this.registerProjectTool(IMergeThreadsTool, MergeThreadsTool, 'MergeThreads', isProjectCoordinator);
 
     this.registerProjectTool(IRoleWriteTool, RoleWriteTool, 'RoleWrite', isProjectCoordinator);
     this.registerProjectTool(IRoleDeleteTool, RoleDeleteTool, 'RoleDelete', isProjectCoordinator);

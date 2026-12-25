@@ -7,6 +7,7 @@ export const PROJECT_COORDINATOR_TOOL_NAMES = [
   'ThreadCompact',
   'ResolveThreadInteraction',
   'ForwardMessage',
+  'MergeThreads',
   'RoleWrite',
   'RoleDelete',
 ] as const;

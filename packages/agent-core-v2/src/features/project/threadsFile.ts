@@ -39,6 +39,8 @@ export interface OwedReport {
   readonly recap?: string;
   /** When the reported turn began; the report names the pins made since. Missing in files of earlier versions. */
   readonly pinsSince?: number;
+  /** What the app did with the finished work, for the coordinator's model. */
+  readonly news?: string;
 }
 
 /** `threads.json` as written; the fields added here are private to the thread service. */

@@ -219,6 +219,9 @@ describe('the words to forward', () => {
     const reported = [...asked, report, said('Docs are done.')];
     expect(replyTo(reported, 'Merge PR 12 into main')).toBe('Ready.\n\nMerge?');
     expect(replyTo(reported, 'yes')).toBe('Merge?\n\nDocs are done.');
+    const list = [said('Ready.'), ...wrapUp('l', { ok: true, recap: 'Ready.', ask: 'Which?', options: ['Add', 'Wait'], items: ['Fix, login', 'Search', 'Mail'] }), report, said('Docs are done.')];
+    expect(replyTo(list, 'Add: Fix, login, Mail')).toBe('Ready.\n\nWhich?');
+    expect(replyTo(list, 'Add: Mail, Docs')).toBe('Which?\n\nDocs are done.');
     expect(replyTo([...asked, ...wrapUp('w', { ok: true, recap: 'Ready.' })], 'yes')).toBe('Ready.');
     expect(replyTo([...asked, wrote('u0', 'Wait'), said('All right.')], 'yes')).toBe('All right.');
   });

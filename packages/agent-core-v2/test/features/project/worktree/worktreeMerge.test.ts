@@ -1,7 +1,7 @@
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ProjectThreadRecord } from '#/features/project/projectTypes';
 
@@ -74,10 +74,10 @@ describe('merging the work of threads', () => {
       { id: 'first', title: 'First', createdAt: 1 },
       { id: 'second', title: 'Second', createdAt: 2 },
     ] as ProjectThreadRecord[];
-    expect(await h.service.merge(PROJECT_ID, ['second', 'first'])).toEqual([
-      { threadId: 'second', status: 'merged', branchDeleted: true },
-      { threadId: 'first', status: 'merged', branchDeleted: true },
-    ]);
+    const before = head();
+    const [mergedSecond, mergedFirst] = await h.service.merge(PROJECT_ID, ['second', 'first']);
+    expect(mergedFirst).toEqual({ threadId: 'first', status: 'merged', branchDeleted: true, targetBranch: 'main', targetBefore: before });
+    expect(mergedSecond).toMatchObject({ threadId: 'second', status: 'merged', targetBefore: git(h.repo, 'rev-parse', 'HEAD^1') });
     expect(readFileSync(join(h.repo, 'a.txt'), 'utf8')).toBe('a\n');
     expect(readFileSync(join(h.repo, 'b.txt'), 'utf8')).toBe('b\n');
     expect(git(h.repo, 'log', '--format=%s').split('\n')[0]).toContain('Merge');
@@ -148,6 +148,154 @@ describe('merging the work of threads', () => {
     await h.finish('t1');
     expect(await h.service.merge(PROJECT_ID, ['t1'])).toMatchObject([{ status: 'merged', branchDeleted: true }]);
     expect(readFileSync(join(h.repo, 'app.txt'), 'utf8')).toBe('both\n');
+  });
+
+  describe('after a conflict', () => {
+    const rest = (asks = false) => h.service.finishApprovedMerge(PROJECT_ID, { threadId: 't1', asks });
+
+    /** The user approved the work of t1, and both it and main changed app.txt. */
+    async function conflicting() {
+      const workspace = await work('t1', 'app.txt', 'thread\n', false);
+      commit(h.repo, 'app.txt', 'owner\n');
+      expect(await h.service.merge(PROJECT_ID, ['t1'])).toMatchObject([{ status: 'conflict', conflictFiles: ['app.txt'] }]);
+      return workspace;
+    }
+
+    it('the approval stands: solved work is merged once by itself, also after a restart', async () => {
+      const { path } = await conflicting();
+      const before = head();
+      h.workingThreads.add('t1');
+      expect(await h.service.merge(PROJECT_ID, ['t1'])).toEqual([{ threadId: 't1', status: 'conflict', conflictFiles: ['app.txt'] }]);
+      expect(await rest()).toBeUndefined();
+      expect((await h.service.mergePreview(PROJECT_ID)).items).toMatchObject([{ threadId: 't1', ready: false, finishing: true }]);
+      expect(h.sent).toHaveLength(1);
+
+      h.restart();
+      commit(path, 'app.txt', 'both\n', 'resolve');
+      h.workingThreads.clear();
+      expect(head()).toBe(before);
+      expect(await rest()).toMatch(/added this work to main on this computer.*not pushed.*app\.txt/s);
+      expect(readFileSync(join(h.repo, 'app.txt'), 'utf8')).toBe('both\n');
+      expect(git(h.repo, 'status', '--porcelain')).toBe('');
+      const after = head();
+      expect(await rest()).toBeUndefined();
+      expect(head()).toBe(after);
+      expect(h.sent).toHaveLength(1);
+      expect((await h.service.mergePreview(PROJECT_ID)).items).toEqual([]);
+    });
+
+    it('other work besides the solution is not merged, in the merge commit or after it', async () => {
+      const { path } = await conflicting();
+      const before = head();
+      write(path, 'extra.txt', 'x\n');
+      commit(path, 'app.txt', 'both\n', 'resolve');
+      expect(await rest()).toMatch(/NOT added to main.*extra\.txt.*ask the user again/s);
+      expect(head()).toBe(before);
+      expect(h.storedRecords()[0]).not.toHaveProperty('approvedMerge');
+
+      git(path, 'reset', '-q', '--hard', 'HEAD^1');
+      expect(await h.service.merge(PROJECT_ID, ['t1'])).toMatchObject([{ status: 'conflict' }]);
+      commit(path, 'app.txt', 'both\n', 'resolve');
+      commit(path, 'more.txt', 'm\n', 'more');
+      expect(await rest()).toContain('did other work after the user approved');
+      expect(head()).toBe(before);
+      expect(await h.service.merge(PROJECT_ID, ['t1'])).toMatchObject([{ status: 'merged' }]);
+    });
+
+    it('asks a thread that did not solve it once more, and then the approval ends', async () => {
+      const { path } = await conflicting();
+      const before = head();
+      expect(await rest(true)).toBeUndefined();
+      expect(h.sent).toHaveLength(1);
+      git(path, 'merge', '--abort');
+      expect(await rest()).toBeUndefined();
+      expect(h.sent).toHaveLength(2);
+      expect(await rest()).toMatch(/NOT added to main: the thread was asked twice/);
+      expect(h.sent).toHaveLength(2);
+      commit(path, 'app.txt', 'both\n', 'resolve');
+      expect(await rest()).toBeUndefined();
+      expect(head()).toBe(before);
+    });
+
+    it('ends when the user takes it back, and waits for the user when their files are in the way', async () => {
+      const { path } = await conflicting();
+      expect(await h.service.cancelMerge(PROJECT_ID, ['t1', 't2'])).toEqual(['t1']);
+      commit(path, 'app.txt', 'both\n', 'resolve');
+      const before = head();
+      expect(await rest()).toBeUndefined();
+      expect(head()).toBe(before);
+
+      commit(h.repo, 'app.txt', 'owner again\n');
+      expect(await h.service.merge(PROJECT_ID, ['t1'])).toMatchObject([{ status: 'conflict' }]);
+      commit(path, 'app.txt', 'all\n', 'resolve again');
+      write(h.repo, 'app.txt', 'mine\n');
+      expect(await rest()).toMatch(/NOT added to main: The user has uncommitted changes of their own in the same files: app\.txt/);
+      expect(readFileSync(join(h.repo, 'app.txt'), 'utf8')).toBe('mine\n');
+      expect(h.storedRecords()[0]).not.toHaveProperty('approvedMerge');
+    });
+  });
+
+  it("commits the user's own files in the way first when asked, and only those", async () => {
+    const { path } = await h.worktree('t1');
+    commit(path, 'app.txt', 'thread\n');
+    commit(path, 'new.txt', 'new\n');
+    write(h.repo, 'app.txt', 'thread\n');
+    write(h.repo, 'new.txt', 'new\n');
+    write(h.repo, 'other.txt', 'mine\n');
+    const before = head();
+    expect(await h.service.merge(PROJECT_ID, ['t1'])).toMatchObject([
+      { status: 'blocked', blockedBy: 'main_dirty', dirtyFiles: ['app.txt', 'new.txt'] },
+    ]);
+    const hook = join(h.repo, '.git/hooks/pre-commit');
+    write(h.repo, '.git/hooks/pre-commit', '#!/bin/sh\necho not today >&2\nexit 1\n');
+    chmodSync(hook, 0o755);
+    const refused = await h.service.merge(PROJECT_ID, ['t1'], { commitUserFiles: 'My margins' });
+    expect(refused).toMatchObject([{ status: 'blocked', error: expect.stringContaining('not today') }]);
+    expect(head()).toBe(before);
+    expect(git(h.repo, 'status', '--porcelain').split('\n').map((line) => line.trim())).toEqual(['M app.txt', '?? new.txt', '?? other.txt']);
+    rmSync(hook);
+    expect(await h.service.merge(PROJECT_ID, ['t1'], { commitUserFiles: 'My margins' })).toMatchObject([
+      { status: 'merged', committedFiles: ['app.txt', 'new.txt'] },
+    ]);
+    expect(git(h.repo, 'log', '--format=%s')).toContain('My margins');
+    expect(git(h.repo, 'status', '--porcelain')).toBe('?? other.txt');
+  });
+
+  it('tells finished work from commits of an idle thread, and names what is not committed', async () => {
+    await work('t1', 'a.txt', 'a\n', false);
+    await work('t2', 'b.txt', 'b\n', false);
+    const { path } = await h.worktree('t3');
+    write(path, 'c.txt', 'c\n');
+    const thread = (id: string, patch: Partial<ProjectThreadRecord>) =>
+      ({ id, title: id, status: 'idle', createdAt: 1, lastTurn: { outcome: 'completed', at: 1 }, ...patch }) as ProjectThreadRecord;
+    const wrapUp = { recap: 'Fixed.', updatedAt: 1 };
+    h.threads = [thread('t1', { wrapUp }), thread('t2', { wrapUp: { ...wrapUp, ask: 'Which color?' } }), thread('t3', { wrapUp })];
+    expect((await h.service.mergePreview(PROJECT_ID)).items).toMatchObject([
+      { threadId: 't1', finished: true, ready: true, filesChanged: 1 },
+      { threadId: 't3', finished: true, ready: false, blockedBy: 'uncommitted', filesChanged: 1, commits: 0 },
+    ]);
+  });
+
+  it('knows the pull request of a pushed branch without waiting for it, and keeps that work out of a local merge', async () => {
+    const { branch } = await work('t1', 'a.txt', 'a\n', false);
+    h.pullRequest = { number: 128, url: 'https://github.com/a/b/pull/128', state: 'draft' };
+    const item = async (waitForPullRequests = false) =>
+      (await h.service.mergePreview(PROJECT_ID, ['t1'], { waitForPullRequests })).items[0]!;
+    expect(await item(true)).toMatchObject({ ready: true });
+    expect(h.pullRequestLookups).toBe(0);
+    git(h.repo, 'update-ref', `refs/remotes/origin/${branch!}`, branch!);
+    expect(await item()).not.toHaveProperty('pullRequest');
+    await vi.waitFor(() => expect(h.announced.at(-1)).toBe('worktrees'));
+    const pullRequest = { number: 128, url: 'https://github.com/a/b/pull/128', state: 'open' };
+    expect(await item()).toMatchObject({ ready: false, blockedBy: 'pull_request', pullRequest });
+    const before = head();
+    expect(await h.service.merge(PROJECT_ID, ['t1'])).toMatchObject([{ status: 'blocked', blockedBy: 'pull_request', pullRequest }]);
+    expect(head()).toBe(before);
+
+    h.pullRequest = undefined;
+    h.restart();
+    expect(await item(true)).toMatchObject({ ready: true });
+    expect(await h.service.merge(PROJECT_ID, ['t1'])).toMatchObject([{ status: 'merged' }]);
   });
 
   it("moves nothing while the owner's changes or another branch are in the way", async () => {

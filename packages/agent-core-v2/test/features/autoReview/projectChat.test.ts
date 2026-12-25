@@ -1,7 +1,7 @@
 import { until } from '@moonshot-ai/testkit/fixtures';
 import { call, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
-import { describe, expect, test as base } from 'vitest';
+import { describe, expect, test as base, vi } from 'vitest';
 
 import { createCompactionElisionMessage } from '#/agent/contextMemory/compactionRetention';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
@@ -259,6 +259,30 @@ describe('a review in a running project', () => {
       'here direct-parent-instruction: [Message from Coordinator — Push]\n\nThe user approved it.',
     ]);
     await engine.untilStatus(id, 'idle');
+  });
+
+  test('checks work of threads before it is added, with the question that the user answered', async ({ open, model }) => {
+    const merge = vi.fn(async () => [{ threadId: 'thread-api', status: 'merged' as const }]);
+    const verdicts = ['{"risk":"medium","decision":"deny","reason":"Only asked to see it."}', '{"risk":"medium","decision":"allow","reason":null}'];
+    model.route('review', isReview).script(...verdicts.map((verdict) => say(verdict)));
+    const engine = await open({ env: { KIMI_CODE_EXPERIMENTAL_AUTO_REVIEW: '1' }, worktrees: { merge } });
+    const answer = async (text: string): Promise<string> => {
+      const before = model.requests('main').length;
+      model.script(call('MergeThreads', { thread_ids: ['thread-api'] }), say('All right.'));
+      await engine.prompt(MAIN_AGENT_ID, text);
+      const last = await model.lane('main').waitForRequest(before + 1);
+      await coordinatorIdle(engine, model, before + 2);
+      return last.texts('tool').at(-1)!;
+    };
+    model.script(call('WrapUp', { recap: 'Ready.', ask: 'Add Api to main?', options: ['Yes', 'No'] }, { text: 'Api is ready.' }));
+    await chat(engine, model, 'Build it.');
+    expect(await answer('Show me the changes')).toContain('Only asked to see it.');
+    expect(merge).not.toHaveBeenCalled();
+    expect(await answer('Yes')).toContain('"result":"merged"');
+    const [first] = model.requests('review');
+    expect(first!.rawBody).toContain('## Adding work of sub-sessions');
+    expect(first!.rawBody).toContain('titles');
+    expect(historyOf(first!.rawBody).at(-1)).toMatchObject({ role: 'human-instruction', replyTo: 'Api is ready.\n\nAdd Api to main?' });
   });
 
   test('still knows by when the user had written something after a restart and a compaction', async ({ open, model }) => {

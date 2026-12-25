@@ -451,6 +451,18 @@ describe('GitService', () => {
       expect(info.lookup).toMatchObject({ status: 'found', pullRequest: { number: 7 } });
     }, 15000);
 
+    it('asks for the pull request of a named branch, and again when the answer is too old', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'hello\n');
+      commitAll('init');
+      git(repo, 'checkout', '-q', '--detach');
+      installGh('{"number":7,"url":"https://github.com/acme/repo/pull/7","state":"OPEN","isDraft":false}');
+      const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+      await expect(service.pullRequestLookup(repo, { branch: 'fix/login' })).resolves.toMatchObject({ pullRequest: { number: 7 } });
+      await service.pullRequestLookup(repo, { branch: 'fix/login' });
+      await service.pullRequestLookup(repo, { branch: 'fix/login', maxAgeMs: 0 });
+      expect(commandLines(spawn.mock.calls)).toEqual(Array.from({ length: 2 }, () => 'gh pr view fix/login --json number,url,state,isDraft'));
+    }, 15000);
+
     it('re-reads the pull request after a branch switch and skips gh on a detached HEAD', async () => {
       writeFileSync(join(repo, 'a.txt'), 'hello\n');
       commitAll('init');

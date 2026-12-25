@@ -268,8 +268,16 @@ describe('server-v2 project worktrees', () => {
         skippedHooks: ['pre-merge-commit'],
         items: [
           { ...item, threadId: 'thread-1', log: [{ sha: 'abc1234', subject: 'Fix login' }] },
-          { ...item, threadId: 'thread-2' },
-          { ...item, threadId: 'thread-3', ready: false, blockedBy: 'conflict', conflictFiles: ['a.txt'] },
+          {
+            ...item,
+            threadId: 'thread-2',
+            ready: false,
+            blockedBy: 'pull_request',
+            finished: true,
+            pullRequest: { number: 128, url: 'https://github.com/a/b/pull/128', state: 'open' },
+            targetBranch: 'main',
+          },
+          { ...item, threadId: 'thread-3', ready: false, blockedBy: 'conflict', conflictFiles: ['a.txt'], finishing: true },
         ],
       };
       fake.mergeResults = [
@@ -279,6 +287,12 @@ describe('server-v2 project worktrees', () => {
 
       const all = await get<{ items: unknown[] }>(`/projects/${id}/worktrees:merge_preview`);
       expect(all.data.items).toHaveLength(3);
+      expect(all.data.items[1]).toMatchObject({
+        blocked_by: 'pull_request',
+        finished: true,
+        pull_request: { number: 128, url: 'https://github.com/a/b/pull/128', state: 'open' },
+      });
+      expect(all.data.items[1]).not.toHaveProperty('target_branch');
       const some = await get(`/projects/${id}/worktrees:merge_preview?thread_ids=thread-1,%20thread-3`);
       expect(some.data).toMatchObject({
         target_branch: 'main',
@@ -293,7 +307,7 @@ describe('server-v2 project worktrees', () => {
             ready: true,
             log: [{ sha: 'abc1234', subject: 'Fix login' }],
           },
-          { thread_id: 'thread-3', ready: false, blocked_by: 'conflict', conflict_files: ['a.txt'] },
+          { thread_id: 'thread-3', ready: false, blocked_by: 'conflict', conflict_files: ['a.txt'], finishing: true },
         ],
       });
       const merged = await post(`/projects/${id}/worktrees:merge`, { thread_ids: ['thread-1', 'thread-2'] });

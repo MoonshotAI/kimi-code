@@ -5,6 +5,7 @@ import {
   type FsGitStatusResponse,
   type FsPullRequest,
   type FsPullRequestLookup,
+  type PullRequestLookupOptions,
   type GitCommitSummary,
   type GitFileChange,
   type GitLineStats,
@@ -352,10 +353,11 @@ export class GitService implements IGitService {
     return (await this.pullRequestLookup(cwd)).pullRequest;
   }
 
-  async pullRequestLookup(cwd: string): Promise<FsPullRequestLookup> {
+  async pullRequestLookup(cwd: string, options: PullRequestLookupOptions = {}): Promise<FsPullRequestLookup> {
+    if (options.branch !== undefined) return this.readPullRequest(cwd, options.branch, { ...options, named: true });
     const branch = await this.currentBranch(cwd);
     if (branch === null) throw this.gitUnavailable(cwd, 'not a git work tree');
-    return this.readPullRequest(cwd, branch);
+    return this.readPullRequest(cwd, branch, options);
   }
 
   async diff(cwd: string, relPath: string, absPath: string): Promise<FsDiffResponse> {
@@ -787,17 +789,22 @@ export class GitService implements IGitService {
     return (await findGitWorkTree(this.fs, cwd))?.root === normalize(cwd);
   }
 
-  private async readPullRequest(cwd: string, branch: string): Promise<FsPullRequestLookup> {
+  private async readPullRequest(
+    cwd: string,
+    branch: string,
+    { named = false, maxAgeMs = PULL_REQUEST_TTL_MS }: { readonly named?: boolean; readonly maxAgeMs?: number } = {},
+  ): Promise<FsPullRequestLookup> {
     if (branch === '') return { pullRequest: null, status: 'none' };
-    const cached = this.pullRequestCache.get(cwd);
+    const cacheKey = named ? `${cwd}\0${branch}` : cwd;
+    const cached = this.pullRequestCache.get(cacheKey);
     const now = Date.now();
-    if (cached !== undefined && cached.branch === branch && now - cached.fetchedAt < PULL_REQUEST_TTL_MS) {
+    if (cached !== undefined && cached.branch === branch && now - cached.fetchedAt < maxAgeMs) {
       return cached.value;
     }
 
     const res = await this.runCommand(
       'gh',
-      ['pr', 'view', '--json', 'number,url,state,isDraft'],
+      ['pr', 'view', ...(named ? [branch] : []), '--json', 'number,url,state,isDraft'],
       cwd,
       {
         env: { GH_NO_UPDATE_NOTIFIER: '1', GH_PROMPT_DISABLED: '1' },
@@ -806,7 +813,7 @@ export class GitService implements IGitService {
       },
     );
     const value = classifyPullRequestLookup(res);
-    this.pullRequestCache.set(cwd, { branch, value, fetchedAt: now });
+    this.pullRequestCache.set(cacheKey, { branch, value, fetchedAt: now });
     return value;
   }
 

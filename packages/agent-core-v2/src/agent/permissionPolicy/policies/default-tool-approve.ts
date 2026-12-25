@@ -37,6 +37,7 @@ export const DEFAULT_APPROVE_TOOLS: ReadonlySet<string> = new Set([
   'RoleDelete',
   'ResolveThreadInteraction',
   'ForwardMessage',
+  'MergeThreads',
   'SendMessage',
   'TurnProgress',
   'WrapUp',

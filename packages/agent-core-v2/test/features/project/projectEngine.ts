@@ -176,7 +176,7 @@ export class ProjectEngine {
 
   private boot(): void {
     const { worktrees } = this.options;
-    const fake = { onDidChange: () => ({ dispose() {} }), recover: async () => {}, list: async () => [], release: async () => undefined, ...worktrees };
+    const fake = { onDidChange: () => ({ dispose() {} }), recover: async () => {}, list: async () => [], release: async () => undefined, cancelMerge: async () => [], finishApprovedMerge: async () => undefined, ...worktrees };
     const homeDir = this.home.dataDir;
     const env = testEnv({ set: { HOME: this.home.home, ...this.options.env } });
     this.app = bootstrap({ homeDir, env, clientIdentity: stubClientIdentity }, [

@@ -204,10 +204,10 @@ test('F: what the coordinator is told each turn does not grow with 1,000 threads
     id: `thread-task-${String(i)}`, title: `Task ${String(i)}`, brief: 'b', status: 'stopped' as const,
     lastTurn: { outcome: 'stopped' as const, by: 'user' as const, at: 1 }, createdAt: i, updatedAt: i,
   }));
-  const text = formatCoordinatorState({ mode: 'coordinator', canUseWorktrees: true, threads, readyToMerge: [] });
+  const text = formatCoordinatorState({ mode: 'coordinator', canUseWorktrees: true, threads });
   expect(text.length).toBeLessThan(4_000);
   const oneOldThreadLess = formatCoordinatorState({
-    mode: 'coordinator', canUseWorktrees: true, threads: threads.slice(1), readyToMerge: [],
+    mode: 'coordinator', canUseWorktrees: true, threads: threads.slice(1),
   });
   expect(oneOldThreadLess).toBe(text);
 });
