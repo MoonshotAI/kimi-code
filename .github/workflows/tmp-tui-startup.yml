@@ -213,8 +213,8 @@ jobs:
     timeout-minutes: 30
     env:
       KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
-      OUT: ${{ runner.temp }}/diag
     steps:
+      - run: echo "OUT=$RUNNER_TEMP/diag" >> "$GITHUB_ENV"
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
