@@ -71,6 +71,17 @@ Desktop 连接独立服务和导入 CLI 会话都需要 CLI 构建产物。令�
 - **看不到的情况。** 颜色的变化、图片、正在输出的步骤自己收起、面板盖住对话时的闪动、对话区只有一部分被盖住、新会话第一条消息出现之前的等待。Desktop 还没有接入。
 - **红了先看帧记录。** 先当产品问题查。不要给单个场景加豁免。规则真的看错了，改 `surfaces/page-rules.ts`，并在 `surfaces/web-picture.spec.ts` 补一个正例。
 
+## 在 WebKit 上跑 Web 场景
+
+`web-webkit` 项目用 WebKit（和 Safari 同一个内核）跑 12 条 Web 场景，清单是 `playwright.config.ts` 里的 `WEBKIT_SMOKE`。挑的是两种内核容易不一样的操作：中文输入、粘贴、选中文字、拖拽、附件、排版、停止和重启。只在夜跑、完整的手动运行、或手动勾选 `webkit` 时跑，PR 不跑。
+
+本地先装一次浏览器：`pnpm --filter @moonshot-ai/e2e exec playwright install webkit`，再跑 `playwright test --project=web-webkit`。设 `E2E_WEBKIT_ALL=1` 可以跑全部 Web 场景。
+
+两类场景不要加进清单：
+
+- 把文件拖进输入框的场景：驱动用的是 Chromium 专有的调试接口。
+- 先拖动一个标签、再按住按钮拖动的场景：WebKit 在一次拖拽之后，下一次按下不发 `pointerdown`。空白页也一样，不是产品的问题。
+
 ## 三类断言：什么时候能改
 
 每个目录的 README 在「改动须知」一列里，把不显而易见的断言归到这三类：
