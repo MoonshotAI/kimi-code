@@ -30,8 +30,8 @@ function openFile(): void {
 </script>
 
 <template>
-  <ActivityLine v-if="summary" kind="file" title="projects.activity.made" :name="name" :target="panelApi ? name : undefined" :open="open" @toggle="open = !open" @open="openFile">
+  <ActivityLine v-if="summary" kind="file" title="projects.activity.made" :name="name" :target="panelApi ? name : undefined" :status="tool.status === 'running' ? 'running' : undefined" :open="open" @toggle="open = !open" @open="openFile">
     {{ summary }}
   </ActivityLine>
-  <ActivityLine v-else kind="file" title="projects.activity.made" :name="name" :target="panelApi ? name : undefined" @open="openFile" />
+  <ActivityLine v-else kind="file" title="projects.activity.made" :name="name" :target="panelApi ? name : undefined" :status="tool.status === 'running' ? 'running' : undefined" @open="openFile" />
 </template>
