@@ -342,6 +342,7 @@ describe('runShell', () => {
       uiMode: 'shell',
       model: 'k2',
       sessionId: undefined,
+      resendSavedEventsAfter: expect.any(Promise),
       region: 'mainland-cn',
       regionSource: 'env',
       resolveRegion: expect.any(Function),
@@ -1261,6 +1262,48 @@ describe('runShell', () => {
     });
     expect(mocks.shutdownTelemetry).toHaveBeenCalledOnce();
     expect(mocks.harnessClose).toHaveBeenCalledOnce();
+  });
+
+  it.each(['succeeds', 'fails'])('resends saved telemetry only after startup %s', async (outcome) => {
+    mocks.loadTuiConfig.mockResolvedValue({
+      theme: 'dark',
+      editorCommand: null,
+      notifications: { enabled: true, condition: 'unfocused' },
+    });
+    const start = Promise.withResolvers<void>();
+    mocks.tuiStart.mockReturnValue(start.promise);
+    const running = runShell(
+      {
+        session: undefined,
+        continue: false,
+        yolo: false,
+        auto: false,
+        plan: false,
+        model: undefined,
+        outputFormat: undefined,
+        prompt: undefined,
+        skillsDirs: [],
+        agent: undefined,
+        agentFiles: [],
+        environment: undefined,
+      },
+      '1.2.3-test',
+    );
+    const finished = Promise.allSettled([running]);
+    await vi.waitFor(() => {
+      expect(mocks.tuiStart).toHaveBeenCalled();
+    });
+    const { resendSavedEventsAfter } = mocks.initializeTelemetry.mock.calls[0]![0] as {
+      resendSavedEventsAfter: Promise<void>;
+    };
+    const waiting = Symbol('waiting');
+    expect(await Promise.race([resendSavedEventsAfter, Promise.resolve(waiting)])).toBe(waiting);
+
+    if (outcome === 'succeeds') start.resolve();
+    else start.reject(new Error('boom'));
+
+    await expect(resendSavedEventsAfter).resolves.toBeUndefined();
+    await finished;
   });
 
   it('tracks exit and prints resume instructions from the TUI exit handler', async () => {
