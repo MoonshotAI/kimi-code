@@ -321,8 +321,12 @@ export class SessionEventHandler {
       this.renderedMcpServerStatusKeys.set(server.name, mcpServerStatusKey(server));
       hidden.push(server);
     }
-    const summary = formatMcpStartupStatusSummary(servers);
-    host.setAppState({ mcpServersSummary: summary || null });
+    this.refreshMcpServersSummary();
+  }
+
+  refreshMcpServersSummary(): void {
+    const summary = formatMcpStartupStatusSummary([...this.mcpServers.values()]);
+    this.host.setAppState({ mcpServersSummary: summary || null });
   }
 
   handleEvent(event: Event, sendQueued: (item: QueuedMessage) => void): void {
@@ -1207,8 +1211,7 @@ export class SessionEventHandler {
     if (this.renderedMcpServerStatusKeys.get(server.name) === key) return;
     this.renderedMcpServerStatusKeys.set(server.name, key);
     this.mcpServers.set(server.name, server);
-    const summary = formatMcpStartupStatusSummary([...this.mcpServers.values()]);
-    this.host.setAppState({ mcpServersSummary: summary || null });
+    this.refreshMcpServersSummary();
 
     switch (server.status) {
       case 'connected': {

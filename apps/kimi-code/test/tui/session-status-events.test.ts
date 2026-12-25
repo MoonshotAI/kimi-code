@@ -86,6 +86,16 @@ describe('MCP server status', () => {
     expect(live.screen()).toBe(before);
   });
 
+  it('translates the summary when the language changes', async () => {
+    const live = await startLiveTui();
+    report(live, 'docs', 'connected', { toolCount: 1 });
+    report(live, 'search', 'failed', { error: 'refused' });
+
+    live.tui.applyLanguage('zh');
+
+    expect(live.state.appState.mcpServersSummary).toBe('失败 1 个，已连接 1 个');
+  });
+
   it('says so when the servers cannot be listed', async () => {
     const live = await startLiveTui({
       listMcpServers: async () => { throw new Error('service unavailable'); },
