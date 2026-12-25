@@ -85,8 +85,8 @@ watch(open, (isOpen) => emit('toggle', isOpen));
 .more-menu-text { padding: 0; border: 0; background: none; color: var(--color-text); font: inherit; font-weight: var(--weight-medium); cursor: pointer; }
 .more-menu-text:hover { text-decoration: underline; text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
 .more-menu-text:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 2px; }
-.more-menu { width: 180px; }
-.more-menu.is-wide { width: 210px; }
+.more-menu { width: max-content; min-width: 180px; max-width: min(320px, calc(100vw - 16px)); }
+.more-menu.is-wide { min-width: 210px; }
 .more-menu.is-in-dialog { z-index: var(--z-modal-dropdown); }
 .more-menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

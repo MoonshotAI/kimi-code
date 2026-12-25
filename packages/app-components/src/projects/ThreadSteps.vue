@@ -1,48 +1,93 @@
 <script setup lang="ts">
-import { computed, ref, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppTurnProgressItem } from '@moonshot-ai/app-core/api';
-import { Icon } from '@moonshot-ai/app-ui';
-import ThreadMark from './ThreadMark.vue';
 
-const props = defineProps<{ steps: readonly AppTurnProgressItem[] }>();
+const props = withDefaults(
+  defineProps<{ steps: readonly AppTurnProgressItem[]; intro?: string; live?: boolean }>(),
+  { intro: undefined, live: false },
+);
 
 const { t } = useI18n();
-const open = ref(false);
-const listId = useId();
-const at = computed(() => {
-  const now = props.steps.findIndex((step) => step.status === 'in_progress');
-  if (now >= 0) return now;
-  const next = props.steps.findIndex((step) => step.status === 'pending');
-  return next >= 0 ? next : props.steps.length - 1;
-});
+
+type Mark = 'done' | 'now' | 'todo';
+
+function mark(step: AppTurnProgressItem): Mark {
+  if (step.status === 'completed') return 'done';
+  return step.status === 'in_progress' && props.live ? 'now' : 'todo';
+}
 </script>
 
 <template>
-  <div v-if="steps.length > 0" class="thread-steps" :class="{ 'is-open': open }">
-    <ol v-if="open" :id="listId">
-      <li v-for="(step, index) in steps" :key="index" :class="{ 'is-now': step.status === 'in_progress' }" :title="step.content">
-        <ThreadMark :status="step.status === 'completed' ? 'done' : step.status === 'in_progress' ? 'working' : 'idle'" />
-        <span>{{ step.content }}</span>
+  <section class="thread-steps" :aria-label="t('projects.steps.label')">
+    <p v-if="intro" class="thread-steps-intro">{{ intro }}</p>
+    <ol>
+      <li
+        v-for="(step, index) in steps"
+        :key="index"
+        :class="[`is-${mark(step)}`, { 'is-open': step.status === 'in_progress' }]"
+        :aria-current="mark(step) === 'now' ? 'step' : undefined"
+      >
+        <svg class="thread-steps-mark" viewBox="0 0 14 14" aria-hidden="true">
+          <template v-if="mark(step) === 'done'">
+            <circle cx="7" cy="7" r="6.25" fill="none" stroke="currentColor" stroke-width="1.25" />
+            <path d="M4.4 7.2 6.2 9 9.6 5.3" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" />
+          </template>
+          <template v-else-if="mark(step) === 'now'">
+            <circle cx="7" cy="7" r="6.25" fill="none" stroke="currentColor" stroke-width="1.25" />
+            <g class="thread-steps-dots" fill="currentColor">
+              <circle cx="4.4" cy="7" r=".95" />
+              <circle cx="7" cy="7" r=".95" />
+              <circle cx="9.6" cy="7" r=".95" />
+            </g>
+          </template>
+          <circle v-else cx="7" cy="7" r="6.25" fill="none" stroke="currentColor" stroke-width="1.25" stroke-dasharray="2.2 1.9" />
+        </svg>
+        <span class="thread-steps-state">{{ t(`projects.steps.state.${mark(step)}`) }}</span>
+        <span class="thread-steps-text" :title="step.content">{{ step.content }}</span>
       </li>
     </ol>
-    <button type="button" :aria-expanded="open" :aria-controls="open ? listId : undefined" @click="open = !open">
-      <ThreadMark v-if="!open" status="working" />
-      <span class="thread-steps-text">{{ t('projects.thread.stepOf', { current: at + 1, total: steps.length }) }}<template v-if="!open"> · {{ steps[at]?.content }}</template></span>
-      <Icon class="thread-steps-chevron" name="chevron-right" />
-    </button>
-  </div>
+  </section>
 </template>
 
 <style scoped>
-.thread-steps { padding: 0 16px 8px; color: var(--color-text-muted); font-size: var(--text-sm); }
-.thread-steps ol { max-height: 40vh; margin: 0 0 8px; padding: 0; overflow: auto; list-style: none; }
-.thread-steps li { display: flex; align-items: center; gap: var(--space-2); height: 26px; }
-.thread-steps li.is-now { color: var(--color-text); }
-.thread-steps li > span, .thread-steps-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.thread-steps button { display: inline-flex; align-items: center; gap: var(--space-2); max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; line-height: 20px; cursor: pointer; }
-.thread-steps button:hover { color: var(--color-text); }
-.thread-steps button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: var(--radius-xs); }
-.thread-steps-chevron { flex: none; width: 12px; height: 12px; margin-left: -4px; color: var(--color-text-faint); transform: rotate(-90deg); }
-.is-open .thread-steps-chevron { transform: rotate(90deg); }
+.thread-steps {
+  padding: 12px;
+  border: max(var(--p-hairline), 1px) solid var(--color-line-strong);
+  border-radius: var(--radius-lg);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  line-height: 20px;
+}
+.thread-steps-intro {
+  display: -webkit-box;
+  margin: 0 0 14px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.thread-steps ol { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.thread-steps li { display: flex; align-items: flex-start; gap: 9px; color: var(--color-text-muted); }
+.thread-steps li:is(.is-now, .is-open) { color: var(--color-text); }
+.thread-steps-mark { flex: none; width: 14px; height: 14px; margin-top: 3px; }
+.thread-steps li.is-todo:not(.is-open) .thread-steps-mark { color: var(--color-text-faint); }
+.thread-steps-text {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.thread-steps-state {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.thread-steps-dots { animation: thread-steps-pulse 1.6s ease-in-out infinite; }
+@keyframes thread-steps-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .thread-steps-dots { animation: none; } }
 </style>

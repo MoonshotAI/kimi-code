@@ -216,8 +216,13 @@ const label = computed(() => extensionOf(props.item.name).toUpperCase() || t('pr
 
 .is-mini .thumb-pdf > span { padding: 4px 3px; border-radius: 0; box-shadow: none; }
 .is-mini .thumb-pdf b { display: none; }
-.thumb-mini-text { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 0 6px; background: white; }
-.thumb-mini-text i { height: 2px; background: color-mix(in srgb, black 16%, white); }
-.thumb-mini-text i:first-child { width: 45%; background: color-mix(in srgb, black 45%, white); }
+.thumb-mini-text { --mini-paper: white; --mini-ink: black; position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 0 6px; background: var(--mini-paper); }
+.thumb-mini-text i { height: 2px; background: color-mix(in srgb, var(--mini-ink) 16%, var(--mini-paper)); }
+.thumb-mini-text i:first-child { width: 45%; background: color-mix(in srgb, var(--mini-ink) 45%, var(--mini-paper)); }
+/* Text and code sheets take the dark surface like the text previews; pictures and PDFs keep their own paper. */
+:root[data-color-scheme="dark"] .thumb-mini-text { --mini-paper: var(--color-bg); --mini-ink: white; }
+@media (prefers-color-scheme: dark) {
+  :root[data-color-scheme="system"] .thumb-mini-text { --mini-paper: var(--color-bg); --mini-ink: white; }
+}
 .thumb-mini-text i:last-child { width: 80%; }
 </style>

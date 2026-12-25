@@ -3098,6 +3098,7 @@ export interface AppProjectThread {
   lastSummary?: string;
   waitReason?: AppThreadWaitReason;
   lastTurn?: AppThreadTurnEnd;
+  turnIntro?: string;
   turnProgress?: AppTurnProgressItem[];
   wrapUp?: AppThreadWrapUp;
   model?: string;
@@ -3126,6 +3127,7 @@ export interface AppProjectMessageReport {
   stepCount?: number;
   turnNumber?: number;
   branch?: string;
+  fullContent?: string;
 }
 
 export interface AppMainFolderUser {

@@ -35,6 +35,7 @@ export * from './modelSwitchConfirm';
 export * from './nativeWorkspaceDrop';
 export * from './normalizeToolName';
 export * from './notifyUser';
+export * from './threadReferenceBlock';
 export * from './oauthLoginCards';
 export * from './openGroups';
 export * from './parseCronToolResult';

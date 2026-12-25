@@ -138,7 +138,7 @@ function setArchived(archived: boolean): Promise<void> {
           />
         </span>
       </SettingsRow>
-      <SettingsRow :label="t('projectSettings.general.goal')" :hint="t('projectSettings.general.goalHint')" top>
+      <SettingsRow :label="t('projectSettings.general.description')" :hint="t('projectSettings.general.descriptionHint')" top>
         <Textarea
           class="goal"
           size="sm"
@@ -147,8 +147,8 @@ function setArchived(archived: boolean): Promise<void> {
           :resize="false"
           :model-value="goal.text.value"
           :error="goal.failed.value"
-          :aria-label="t('projectSettings.general.goal')"
-          :placeholder="t('projectSettings.general.goalPlaceholder')"
+          :aria-label="t('projectSettings.general.description')"
+          :placeholder="t('projectSettings.general.descriptionPlaceholder')"
           @update:model-value="goal.input"
           @focus="goal.focus"
           @blur="goal.blur"

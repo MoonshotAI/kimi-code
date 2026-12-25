@@ -44,6 +44,12 @@ export class OfflineWaits {
     return true;
   }
 
+  /** A sign that the connection is back: the next agent tries now instead of at its time, if none tries already. */
+  retrySoon(): void {
+    if (this.waiting.size === 0 || this.trying.size > 0 || this.timerIs !== 'retry') return;
+    this.schedule(true);
+  }
+
   /** The agent waits or tries no more. */
   leave(agentId: string): void {
     this.waiting.delete(agentId);

@@ -20,10 +20,9 @@ export default {
     alwaysHint: '每个会修改文件的线程都有自己的工作树。角色不能修改文件、也不能运行命令的线程不需要。',
   },
   shared: {
-    none: '现在没有线程在主文件夹中修改文件',
-    title: '现在有 {n} 个线程在主文件夹中工作',
-    one: '{names}。',
-    many: '它们同时工作，能看到彼此的改动：{names}。',
+    now: '现在在主文件夹中工作：',
+    separator: '、',
+    more: ' 等另外 {n} 个',
   },
   off: {
     no_commits: '第一次提交后才能使用工作树',
