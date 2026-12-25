@@ -14,6 +14,7 @@ import { dirname, isAbsolute, join, relative, resolve, win32 as pathWin32 } from
 import { join as joinPosix } from 'pathe';
 
 import { KIMI_BUILD_INFO } from '#/cli/build-info';
+import { markCacheUsed, pruneOtherVersionCaches, type PruneResult } from './cache-prune';
 import {
   NATIVE_ASSET_MANIFEST_VERSION as MANIFEST_VERSION,
   buildManifestKey,
@@ -466,4 +467,19 @@ export function cleanupStaleNativeCacheForCurrent(
     target: manifest.target,
     currentRoot,
   });
+}
+
+export async function pruneOtherVersionCachesForCurrent(
+  options: NativeAssetOptions = {},
+): Promise<PruneResult | null> {
+  const source = options.source ?? getSeaAssetSource();
+  if (source === null) return null;
+  const manifest = options.manifest ?? getEmbeddedNativeAssetManifest(source, currentTarget());
+  if (manifest === null) return null;
+
+  const cacheBase = getNativeCacheBase(options);
+  const version = sanitizeSegment(options.version ?? KIMI_BUILD_INFO.version ?? 'dev');
+  const target = sanitizeSegment(manifest.target);
+  markCacheUsed(join(cacheBase, 'native', version, target));
+  return pruneOtherVersionCaches({ cacheBase, version, target });
 }
