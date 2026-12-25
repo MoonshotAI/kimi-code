@@ -344,6 +344,7 @@ export const DISK_TITLES = {
   write: (path: string, content: string): string => `用户在磁盘上把${quote(path)}写成${quote(content.replaceAll('\n', String.raw`\n`))}`,
   file: (path: string, content: string): string => `检查磁盘：${quote(path)}的内容是${quote(content.replaceAll('\n', String.raw`\n`))}`,
   missing: (path: string): string => `检查磁盘：${quote(path)}不存在`,
+  exited: (path: string): string => `检查进程：命令记在${quote(path)}里的进程已经退出`,
 };
 
 export const CLOCK_TITLE = (time: string): string => `本机的时间变成${quote(time)}`;
