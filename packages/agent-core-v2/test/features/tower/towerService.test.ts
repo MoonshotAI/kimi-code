@@ -3697,7 +3697,7 @@ describe('AgentTowerService', () => {
         const requests = fakeModel.requests('main');
         expect(requests).toHaveLength(4);
         expect(requests[2]!.view.messages.map((message) => message.text).join('\n')).toContain('survey-summary ready');
-        expect(await store.hasIncomingUnread()).toBe(false);
+        expect(await store.incomingUnreadIds()).toHaveLength(0);
       });
     });
 
@@ -3736,7 +3736,7 @@ describe('AgentTowerService', () => {
         const requests = fakeModel.requests('main');
         expect(requests).toHaveLength(4);
         expect(requests[2]!.view.messages.map((message) => message.text).join('\n')).toContain('build complete');
-        expect(await store.hasIncomingUnread()).toBe(false);
+        expect(await store.incomingUnreadIds()).toHaveLength(0);
       });
     });
 
@@ -3823,7 +3823,7 @@ describe('AgentTowerService', () => {
         const unreadWakes = drainWakeMessages();
         expect(unreadWakes).toHaveLength(1);
         expect(wakeText(unreadWakes[0]!)).toContain('tower.inbox.list()');
-        expect(await store.hasIncomingUnread()).toBe(true);
+        expect((await store.incomingUnreadIds()).length > 0).toBe(true);
 
         await internals.reconcileTick();
         await Promise.resolve();
