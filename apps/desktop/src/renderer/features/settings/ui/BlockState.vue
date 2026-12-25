@@ -1,12 +1,12 @@
 <script lang="ts">
-export type BlockStateKind = 'loading' | 'error' | 'empty';
+export type BlockStateStatus = 'loading' | 'error' | 'empty';
 </script>
 
 <script setup lang="ts">
 import { Button, Icon, Spinner } from '../../../ui';
 
 defineProps<{
-  state: BlockStateKind;
+  status: BlockStateStatus;
   title?: string;
   hint?: string;
   retryLabel?: string;
@@ -17,16 +17,16 @@ const emit = defineEmits<{ retry: [] }>();
 </script>
 
 <template>
-  <div class="block-state" :class="[`block-state--${state}`, { 'block-state--inline': inline }]">
-    <Spinner v-if="state === 'loading'" class="block-state__spinner" size="lg" />
+  <div class="block-state" :class="[`block-state--${status}`, { 'block-state--inline': inline }]">
+    <Spinner v-if="status === 'loading'" size="lg" />
     <template v-else>
-      <span v-if="state === 'error'" class="block-state__icon" aria-hidden="true">
+      <span v-if="status === 'error'" class="block-state__icon" aria-hidden="true">
         <Icon name="alert-triangle" size="lg" />
       </span>
       <span v-else-if="$slots.icon" class="block-state__icon" aria-hidden="true"><slot name="icon" /></span>
       <div v-if="title" class="block-state__title">{{ title }}</div>
       <div v-if="hint" class="block-state__hint">{{ hint }}</div>
-      <div v-if="state === 'error' && ($slots.action || retryLabel)" class="block-state__action">
+      <div v-if="status === 'error' && ($slots.action || retryLabel)" class="block-state__action">
         <slot name="action">
           <Button variant="secondary" size="xs" @click="emit('retry')">{{ retryLabel }}</Button>
         </slot>
@@ -47,10 +47,6 @@ const emit = defineEmits<{ retry: [] }>();
   padding: var(--space-6) var(--space-4);
   text-align: center;
   font-family: var(--font-ui);
-}
-.block-state__spinner {
-  width: 24px;
-  height: 24px;
 }
 .block-state__icon {
   display: inline-flex;

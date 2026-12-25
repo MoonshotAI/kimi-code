@@ -136,8 +136,8 @@ describe('feedback account ownership', () => {
     expect(api.uploadFeedbackAttachment).toHaveBeenCalledOnce();
     expect(api.uploadFeedbackSession).not.toHaveBeenCalled();
     expect(shown().map(event => event.options)).toMatchObject([
-      { variant: 'success', title: 'Feedback submitted · ID 1', copyLink: { label: 'Copy ID', copiedLabel: 'Copied', url: '1' } },
-      { variant: 'danger', title: 'Couldn’t submit conversation history', actions: [{ label: 'Retry submission' }] },
+      { tone: 'success', title: 'Feedback submitted · ID 1', copyLink: { label: 'Copy ID', copiedLabel: 'Copied', url: '1' } },
+      { tone: 'danger', title: 'Couldn’t submit conversation history', actions: [{ label: 'Retry submission' }] },
     ]);
     expect(track).toHaveBeenCalledWith('feedback_attachment_upload', expect.objectContaining({
       emitter: 'client', attachment_kind: 'session', stage: 'authorize', outcome: 'skipped',
@@ -167,7 +167,7 @@ describe('feedback account ownership', () => {
     await vi.waitFor(() => expect(shown()).toHaveLength(2));
     expect(api.uploadFeedbackSession).not.toHaveBeenCalled();
     expect(shown()[1]?.options).toMatchObject({
-      variant: 'danger', title: 'Couldn’t submit example.png and conversation history', actions: [{ label: 'Retry submission' }],
+      tone: 'danger', title: 'Couldn’t submit example.png and conversation history', actions: [{ label: 'Retry submission' }],
     });
     api.getUserInfo.mockResolvedValue({ kind: 'ok', userInfo: { userId: 'user' } });
     void shown()[1]?.options?.actions?.[0]?.onClick({ dismiss: vi.fn() });
@@ -218,7 +218,7 @@ describe('feedback account ownership', () => {
     await shown()[1]?.options?.actions?.[0]?.onClick({ dismiss: vi.fn() });
     expect(shown()[3]?.options?.title).toBe('Couldn’t submit second.png');
     await shown()[3]?.options?.actions?.[0]?.onClick({ dismiss: vi.fn() });
-    expect(shown()[5]?.options).toMatchObject({ variant: 'success', title: 'Submitted second.png' });
+    expect(shown()[5]?.options).toMatchObject({ tone: 'success', title: 'Submitted second.png' });
     expect(api.uploadFeedbackAttachment).toHaveBeenCalledTimes(5);
     expect(api.uploadFeedbackAttachment).toHaveBeenLastCalledWith(1, { kind: 'media', file: second, fileName: second.name }, expect.any(AbortSignal));
     expect(api.createFeedback).toHaveBeenCalledOnce();
@@ -265,7 +265,7 @@ describe('feedback account ownership', () => {
       finishRetry({ upload_id: 12 });
       await pending;
       expect(events).toContainEqual({ type: 'dismiss', key: progress?.key });
-      expect(shown()[3]?.options).toMatchObject({ variant: 'success', title: 'Submitted diagnostic logs' });
+      expect(shown()[3]?.options).toMatchObject({ tone: 'success', title: 'Submitted diagnostic logs' });
       expect(api.createFeedback).toHaveBeenCalledExactlyOnceWith({
         kind: 'global', source: 'user_menu', category: 'bug', content: 'Issue with an attachment',
         client: 'web', upload_session: false, upload_logs: true,

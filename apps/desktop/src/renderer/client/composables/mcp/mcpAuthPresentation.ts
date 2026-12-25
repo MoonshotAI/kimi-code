@@ -32,7 +32,7 @@ export function showMcpAuthFailedToast(t: Translate, detail?: string): void {
   toast({
     layout: 'bar',
     mode: 'replace',
-    variant: 'danger',
+    tone: 'danger',
     title: t('plugins.authFailedCheckAuth'),
     ...(copyDetail === undefined
       ? {}
@@ -54,7 +54,7 @@ export function showMcpAuthFailedToast(t: Translate, detail?: string): void {
 export function showMcpResetFailedToast(t: Translate, detail?: string): void {
   toast({
     mode: 'replace',
-    variant: 'danger',
+    tone: 'danger',
     title: t('plugins.resetAuthFailed'),
     message: detail,
     duration: 5_000,

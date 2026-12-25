@@ -120,7 +120,7 @@ async function onSave(): Promise<void> {
     savedContent.value = content;
     revision.value = result.revision;
     if (draft.value === content) {
-      toast({ layout: 'bar', mode: 'replace', variant: 'success', title: t('settings.globalAgentsMdSaved') });
+      toast({ layout: 'bar', mode: 'replace', tone: 'success', title: t('settings.globalAgentsMdSaved') });
     }
   } catch (error) {
     if (generation === operationGeneration) saveError.value = errorMessage(error);
@@ -141,7 +141,7 @@ defineExpose({ confirmDiscard, reset });
 <template>
   <SettingsSection v-if="!open" :title="t('settings.customInstructionsSection')">
     <SettingsRow
-      variant="two-line"
+      lines="two"
       interactive
       :label="t('settings.globalAgentsMdTitle')"
       :description="t('settings.globalAgentsMdHint')"
@@ -162,11 +162,11 @@ defineExpose({ confirmDiscard, reset });
     @back="onBack"
   >
     <div v-if="loading" role="status" :aria-label="t('settings.globalAgentsMdLoading')">
-      <BlockState state="loading" />
+      <BlockState status="loading" />
     </div>
     <div v-else-if="loadError" role="alert">
       <BlockState
-        state="error"
+        status="error"
         :title="t('settings.globalAgentsMdLoadFailed')"
         :hint="loadError"
         :retry-label="t('settings.globalAgentsMdRetry')"
@@ -187,7 +187,7 @@ defineExpose({ confirmDiscard, reset });
       />
       <div class="global-agents-md-footer">
         <div class="global-agents-md-footer-status">
-          <InlineNotice v-if="saveError" tone="error" role="alert" data-tone="error">
+          <InlineNotice v-if="saveError" tone="danger" role="alert" data-tone="danger">
             {{ t('settings.globalAgentsMdSaveFailed') }}
             <span class="global-agents-md-error-detail">{{ saveError }}</span>
           </InlineNotice>

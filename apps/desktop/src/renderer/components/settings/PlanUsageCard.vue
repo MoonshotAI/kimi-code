@@ -123,23 +123,23 @@ defineExpose({
   <PlanUpgradeCard v-if="isFreeAccountError" />
   <template v-else>
     <SettingsSection :title="t('settings.planUsage.title')">
-      <BlockState v-if="loading" state="loading" />
+      <BlockState v-if="loading" status="loading" />
 
       <BlockState
         v-else-if="quota === null"
-        state="error"
+        status="error"
         :title="errorMessage"
         :retry-label="t('settings.planUsage.retry')"
         @retry="load"
       />
 
-      <BlockState v-else-if="!hasUsageRows" state="empty" :title="t('settings.planUsage.empty')" />
+      <BlockState v-else-if="!hasUsageRows" status="empty" :title="t('settings.planUsage.empty')" />
 
       <template v-else>
         <SettingsRow
           v-for="row in usageRows"
           :key="row.key"
-          :variant="resetHint(row.entry.resetAt) ? 'two-line' : 'one-line'"
+          :lines="resetHint(row.entry.resetAt) ? 'two' : 'one'"
           :label="formatQuotaLabel(row.key, t)"
           :description="resetHint(row.entry.resetAt)"
         >

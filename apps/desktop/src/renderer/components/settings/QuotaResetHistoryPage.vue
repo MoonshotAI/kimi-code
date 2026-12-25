@@ -59,11 +59,11 @@ function statusLabel(card: QuotaResetCard): string {
     "
     @back="emit('back')"
   >
-    <BlockState v-if="controller.loading.value" state="loading" />
+    <BlockState v-if="controller.loading.value" status="loading" />
 
     <BlockState
       v-else-if="controller.loadError.value !== null"
-      state="error"
+      status="error"
       :title="controller.loadError.value"
       :retry-label="t('settings.quotaReset.retry')"
       @retry="void controller.reload()"
@@ -71,7 +71,7 @@ function statusLabel(card: QuotaResetCard): string {
 
     <BlockState
       v-else-if="controller.historyCards.value.length === 0"
-      state="empty"
+      status="empty"
       inline
       :title="t('settings.quotaReset.emptyHistory')"
     />
@@ -81,12 +81,12 @@ function statusLabel(card: QuotaResetCard): string {
         <SettingsRow
           v-for="card in controller.historyCards.value"
           :key="card.id"
-          :variant="historyHint(card) ? 'two-line' : 'one-line'"
+          :lines="historyHint(card) ? 'two' : 'one'"
           :label="rowTitle(card)"
           :description="historyHint(card)"
         >
           <template #trail>
-            <StatusLabel type="muted" :label="statusLabel(card)" />
+            <StatusLabel status="muted" :label="statusLabel(card)" />
           </template>
         </SettingsRow>
       </SettingsSection>

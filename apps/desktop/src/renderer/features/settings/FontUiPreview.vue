@@ -142,7 +142,7 @@ onBeforeUnmount(() => observer?.disconnect());
             <span class="fup-account">
               <Avatar size="sm" shape="circle" />
               <span class="fup-account-name">Neil</span>
-              <Badge variant="neutral" size="sm">Allegretto</Badge>
+              <Badge size="sm">Allegretto</Badge>
             </span>
             <IconButton size="sm"><Icon name="settings" /></IconButton>
           </div>

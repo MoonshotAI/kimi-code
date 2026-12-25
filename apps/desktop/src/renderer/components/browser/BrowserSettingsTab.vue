@@ -374,7 +374,7 @@ onUnmounted(() => {
       <SettingsSection v-if="snapshot">
         <SettingsRow
           as="label"
-          variant="two-line"
+          lines="two"
           :label="t('browser.settings.agentControl')"
           :description="t('browser.settings.agentControlHint')"
         >
@@ -388,7 +388,7 @@ onUnmounted(() => {
         </SettingsRow>
         <SettingsRow
           as="label"
-          variant="two-line"
+          lines="two"
           :disabled="!snapshot.preferences.agentControl"
           :label="t('browser.settings.subagentControl')"
           :description="t('browser.settings.subagentControlHint')"
@@ -404,7 +404,7 @@ onUnmounted(() => {
         </SettingsRow>
         <SettingsRow
           as="label"
-          variant="two-line"
+          lines="two"
           :disabled="!snapshot.preferences.agentControl"
           :label="t('browser.settings.agentLocalFiles')"
           :description="t('browser.settings.agentLocalFilesHint')"
@@ -418,24 +418,24 @@ onUnmounted(() => {
             />
           </template>
         </SettingsRow>
-        <SettingsRow variant="two-line" :label="t('browser.settings.searchEngine')" :description="t('browser.settings.searchEngineHint')">
+        <SettingsRow lines="two" :label="t('browser.settings.searchEngine')" :description="t('browser.settings.searchEngineHint')">
           <template #trail>
             <span class="bsp-select-control"><Select variant="outlined" size="sm" menu-align="end" :model-value="snapshot.preferences.searchEngine" :options="searchOptions" :aria-label="t('browser.settings.searchEngine')" @update:model-value="setSearchEngine" /></span>
           </template>
         </SettingsRow>
-        <SettingsRow variant="two-line" :label="t('browser.settings.autoplay')" :description="t('browser.settings.autoplayHint')">
+        <SettingsRow lines="two" :label="t('browser.settings.autoplay')" :description="t('browser.settings.autoplayHint')">
           <template #trail>
             <span class="bsp-select-control"><Select variant="outlined" size="sm" menu-align="end" :model-value="snapshot.preferences.autoplay" :options="autoplayOptions" :aria-label="t('browser.settings.autoplay')" @update:model-value="setAutoplay" /></span>
           </template>
         </SettingsRow>
-        <SettingsRow variant="two-line" :label="t('browser.settings.sound')" :description="t('browser.settings.soundHint')">
+        <SettingsRow lines="two" :label="t('browser.settings.sound')" :description="t('browser.settings.soundHint')">
           <template #trail>
             <span class="bsp-select-control"><Select variant="outlined" size="sm" menu-align="end" :model-value="snapshot.preferences.sound" :options="soundOptions" :aria-label="t('browser.settings.sound')" @update:model-value="setSound" /></span>
           </template>
         </SettingsRow>
         <SettingsRow
           as="label"
-          variant="two-line"
+          lines="two"
           :label="t('browser.settings.downloadsPrompt')"
           :description="t('browser.settings.downloadsPromptHint')"
         >
@@ -447,7 +447,7 @@ onUnmounted(() => {
             />
           </template>
         </SettingsRow>
-        <SettingsRow v-if="agentDownloads" variant="two-line" class="bsp-agent-downloads">
+        <SettingsRow v-if="agentDownloads" lines="two" class="bsp-agent-downloads">
           <div class="bsp-row-title">{{ t('browser.settings.agentDownloadLocation') }}</div>
           <div class="bsp-row-hint">{{ t('browser.settings.agentDownloadLocationHint') }}</div>
           <div class="bsp-agent-path">{{ agentDownloads.path }}</div>
@@ -458,17 +458,17 @@ onUnmounted(() => {
               {{ agentDownloads.fallback ? t('browser.settings.agentDownloadAccessRetry') : t('browser.settings.agentDownloadAccess') }}
             </Button>
             <Button variant="secondary" @click="chooseAgentDownloadDirectory">{{ t('browser.settings.agentDownloadChoose') }}</Button>
-            <Button v-if="agentDownloads.custom" variant="outline" @click="resetAgentDownloadDirectory">{{ t('browser.settings.agentDownloadReset') }}</Button>
+            <Button v-if="agentDownloads.custom" variant="outlined" @click="resetAgentDownloadDirectory">{{ t('browser.settings.agentDownloadReset') }}</Button>
           </template>
         </SettingsRow>
-        <SettingsRow variant="two-line" :label="t('browser.settings.agentDownloadLimit')" :description="t('browser.settings.agentDownloadLimitHint')">
+        <SettingsRow lines="two" :label="t('browser.settings.agentDownloadLimit')" :description="t('browser.settings.agentDownloadLimitHint')">
           <template #trail>
             <span class="bsp-select-control">
               <Select variant="outlined" size="sm" menu-align="end" :model-value="agentLimitValue" :options="agentLimitOptions" :aria-label="t('browser.settings.agentDownloadLimit')" @update:model-value="setAgentDownloadLimit" />
             </span>
           </template>
         </SettingsRow>
-        <SettingsRow variant="two-line" :label="t('browser.settings.defaultZoom')" :description="t('browser.settings.defaultZoomHint')">
+        <SettingsRow lines="two" :label="t('browser.settings.defaultZoom')" :description="t('browser.settings.defaultZoomHint')">
           <template #trail>
             <span class="bsp-select-control">
               <Select
@@ -491,14 +491,14 @@ onUnmounted(() => {
       <template v-if="snapshot">
         <BlockState
           v-if="downloadGroups.length === 0"
-          state="empty"
+          status="empty"
           :title="t(downloads.length === 0 ? 'browser.downloads.empty' : 'browser.records.noResults')"
         />
         <template v-else>
           <div v-for="group in downloadGroups" :key="group.date" class="bsp-download-group bsp-date-section">
             <div class="bsp-date-title">{{ formatGroupDate(group.date) }}</div>
             <SettingsSection>
-            <SettingsRow v-for="entry in group.entries" :key="entry.id" variant="two-line" class="bsp-item bsp-download-item">
+            <SettingsRow v-for="entry in group.entries" :key="entry.id" lines="two" class="bsp-item bsp-download-item">
               <template #lead>
                 <Icon name="download" />
               </template>
@@ -608,7 +608,7 @@ onUnmounted(() => {
       <template v-if="snapshot">
         <BlockState
           v-if="historyGroups.length === 0"
-          state="empty"
+          status="empty"
           :title="t(snapshot.history.length === 0 ? 'browser.history.empty' : 'browser.records.noResults')"
         />
         <template v-else>
@@ -618,7 +618,7 @@ onUnmounted(() => {
             <SettingsRow
               v-for="entry in group.entries"
               :key="entry.id"
-              variant="two-line"
+              lines="two"
               interactive
               class="bsp-item bsp-history-item"
               @click="emit('openUrl', entry.url)"

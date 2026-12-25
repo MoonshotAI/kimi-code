@@ -305,7 +305,7 @@ function onNameKeydown(e: KeyboardEvent): void {
               :text="t('workspace.dialog.importProjectConfigTooltip')"
             >
               <Button
-                variant="outline"
+                variant="outlined"
                 size="xs"
                 :disabled="busy || picking || importing || selectedHostBlocked"
                 :loading="importing"
@@ -316,7 +316,7 @@ function onNameKeydown(e: KeyboardEvent): void {
             </Tooltip>
             <Button
               class="we-add-directory"
-              variant="outline"
+              variant="outlined"
               size="xs"
               :disabled="busy || picking || importing || selectedHostBlocked"
               :loading="picking"
@@ -366,7 +366,7 @@ function onNameKeydown(e: KeyboardEvent): void {
                 </div>
               </Tooltip>
             </div>
-            <Badge v-if="i === 0" class="we-dir-badge" size="sm" variant="outline">
+            <Badge v-if="i === 0" class="we-dir-badge" size="sm" variant="outlined">
               {{ t('workspace.dialog.primaryBadge') }}
             </Badge>
             <span v-else-if="primaryImmutable" aria-hidden="true" />
@@ -395,7 +395,7 @@ function onNameKeydown(e: KeyboardEvent): void {
           </div>
         </div>
 
-        <Banner v-if="pickFailed" class="we-pick-error" variant="danger" role="alert">{{ t('workspace.dialog.pickFailed') }}</Banner>
+        <Banner v-if="pickFailed" class="we-pick-error" tone="danger" role="alert">{{ t('workspace.dialog.pickFailed') }}</Banner>
         <div v-if="importHint === 'empty'" class="we-import-hint">
           {{ t('workspace.dialog.importProjectConfigEmpty') }}
         </div>

@@ -138,8 +138,8 @@ function onManagedRow(): void {
             </template>
             <span class="pp-name">
               <span class="pp-id">{{ t('providers.kimiSubscription') }}</span>
-              <Badge variant="neutral" size="sm">{{ t('providers.managedBuiltin') }}</Badge>
-              <Badge v-if="signedIn" variant="neutral" size="sm">{{ t('providers.managedBadge') }}</Badge>
+              <Badge size="sm">{{ t('providers.managedBuiltin') }}</Badge>
+              <Badge v-if="signedIn" size="sm">{{ t('providers.managedBadge') }}</Badge>
             </span>
             <template #trail>
               <template v-if="signedIn">
@@ -171,11 +171,11 @@ function onManagedRow(): void {
             </template>
             <span class="pp-name">
               <span class="pp-id">{{ providerDisplayName(p.id, t, [p]) }}</span>
-              <Badge variant="neutral" size="sm">{{ p.type }}</Badge>
-              <Badge v-if="p.registry !== undefined" variant="neutral" size="sm">
+              <Badge size="sm">{{ p.type }}</Badge>
+              <Badge v-if="p.registry !== undefined" size="sm">
                 {{ t('providers.registry.badge', { host: providerRegistryHost(p.registry.url) }) }}
               </Badge>
-              <StatusLabel v-if="!p.hasApiKey" type="pending" :label="t('providers.pendingConfig')" />
+              <StatusLabel v-if="!p.hasApiKey" status="pending" :label="t('providers.pendingConfig')" />
             </span>
             <template #trail>
               <span v-if="p.hasApiKey" class="pp-count">

@@ -217,15 +217,15 @@ onBeforeUnmount(() => {
 
     <BlockState
       v-if="!store.loaded && store.loadError !== null"
-      state="error"
+      status="error"
       :title="t('worktreeManage.loadFailed')"
       :retry-label="t('worktreeManage.retryLoad')"
       @retry="store.load()"
     />
     <div v-else-if="!store.loaded" role="status" :aria-label="t('worktreeManage.loading')">
-      <BlockState state="loading" />
+      <BlockState status="loading" />
     </div>
-    <BlockState v-else-if="groups.length === 0" state="empty" :title="t('worktreeManage.empty')" />
+    <BlockState v-else-if="groups.length === 0" status="empty" :title="t('worktreeManage.empty')" />
 
     <template v-else>
       <SettingsSection v-for="group in groups" :key="group.key" class="wtp-group">

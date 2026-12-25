@@ -107,7 +107,7 @@ function toggleTool(name: string): void {
         <Icon name="sliders" size="sm" />
       </template>
       <span class="tl-name">{{ t('inspector.debug.systemPrompt') }}</span>
-      <Badge size="sm" variant="neutral">{{ sectionsLabel }}</Badge>
+      <Badge size="sm">{{ sectionsLabel }}</Badge>
       <span v-if="systemPreview" class="tl-dim">{{ systemPreview }}</span>
       <template #trailing>
         <span class="tl-chip">{{ systemSize }}</span>
@@ -138,7 +138,7 @@ function toggleTool(name: string): void {
         <Icon name="tool" size="sm" />
       </template>
       <span class="tl-name">{{ t('inspector.debug.toolDefinitions') }}</span>
-      <Badge size="sm" variant="neutral">{{ tools.length }}</Badge>
+      <Badge size="sm">{{ tools.length }}</Badge>
       <span class="tl-dim">{{ toolsPreview }}</span>
       <template #trailing>
         <span class="tl-chip">{{ toolsSize }}</span>

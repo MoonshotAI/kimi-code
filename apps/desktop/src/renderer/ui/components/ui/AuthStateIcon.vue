@@ -1,13 +1,13 @@
 <script setup lang="ts">
-defineProps<{ kind: 'success' | 'expired' | 'error' }>();
+defineProps<{ status: 'success' | 'expired' | 'error' }>();
 </script>
 
 <template>
-  <svg v-if="kind === 'success'" width="36" height="36" viewBox="0 0 36 36" fill="none" stroke="var(--color-success)" stroke-width="2" aria-hidden="true">
+  <svg v-if="status === 'success'" width="36" height="36" viewBox="0 0 36 36" fill="none" stroke="var(--color-success)" stroke-width="2" aria-hidden="true">
     <circle cx="18" cy="18" r="15" />
     <polyline points="10,18 15,24 26,12" />
   </svg>
-  <svg v-else-if="kind === 'expired'" width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="var(--color-danger)" stroke-width="1.5" aria-hidden="true">
+  <svg v-else-if="status === 'expired'" width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="var(--color-danger)" stroke-width="1.5" aria-hidden="true">
     <circle cx="14" cy="14" r="12" />
     <line x1="14" y1="8" x2="14" y2="15" />
     <circle cx="14" cy="19" r="1.2" fill="var(--color-danger)" />

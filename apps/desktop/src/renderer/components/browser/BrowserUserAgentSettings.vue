@@ -299,7 +299,7 @@ onBeforeUnmount(() => closePresetMenu());
 <template>
   <SettingsSection class="bua-group" :title="t('browser.settings.userAgent')">
     <SettingsRow
-      variant="two-line"
+      lines="two"
       :label="t('browser.settings.userAgent')"
       :description="t('browser.settings.userAgentHint')"
     >
@@ -336,8 +336,8 @@ onBeforeUnmount(() => closePresetMenu());
             :aria-label="t('browser.settings.userAgentCustomValue')"
           />
           <p v-if="!valid" class="bua-error" role="alert">{{ errorText }}</p>
-          <InlineNotice v-else-if="failed" tone="error" class="bua-error" role="alert">{{ t('browser.settings.userAgentSaveFailed') }}</InlineNotice>
-          <InlineNotice v-if="presetDeleteFailed" tone="error" class="bua-error" role="alert">{{ t('browser.settings.userAgentPresetDeleteFailed') }}</InlineNotice>
+          <InlineNotice v-else-if="failed" tone="danger" class="bua-error" role="alert">{{ t('browser.settings.userAgentSaveFailed') }}</InlineNotice>
+          <InlineNotice v-if="presetDeleteFailed" tone="danger" class="bua-error" role="alert">{{ t('browser.settings.userAgentPresetDeleteFailed') }}</InlineNotice>
         </div>
         <div class="bua-actions">
           <span class="bua-preset-actions">

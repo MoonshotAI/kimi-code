@@ -104,10 +104,10 @@ const stagingBadge = computed(() => {
     const tooltip = props.stagingScope === 'staged'
       ? t('diff.partlyStagedInStaged')
       : props.stagingScope === 'unstaged' ? t('diff.partlyStagedInUnstaged') : undefined;
-    return { variant: 'warning' as const, label: t('diff.partlyStaged'), tooltip };
+    return { tone: 'warning' as const, label: t('diff.partlyStaged'), tooltip };
   }
   if (props.file.stagedState === 'all' && props.stagingScope === 'uncommitted') {
-    return { variant: 'success' as const, label: t('diff.staged'), tooltip: undefined };
+    return { tone: 'success' as const, label: t('diff.staged'), tooltip: undefined };
   }
   return null;
 });
@@ -181,9 +181,9 @@ function gapLabel(count: number): string {
       </span>
       <span v-else-if="expanded && diff?.loading" class="cfc-wait">{{ t('diff.counting') }}</span>
       <Tooltip v-if="stagingBadge" :text="stagingBadge.tooltip">
-        <Badge size="sm" :variant="stagingBadge.variant" class="cfc-pill cfc-staging">{{ stagingBadge.label }}</Badge>
+        <Badge size="sm" :tone="stagingBadge.tone" class="cfc-pill cfc-staging">{{ stagingBadge.label }}</Badge>
       </Tooltip>
-      <Badge v-if="file.generated && !file.binary" size="sm" variant="neutral" class="cfc-pill">{{ t('diff.generated') }}</Badge>
+      <Badge v-if="file.generated && !file.binary" size="sm" class="cfc-pill">{{ t('diff.generated') }}</Badge>
       <span class="cfc-actions">
         <Spinner v-if="diff?.refreshing" size="sm" class="cfc-refresh-spinner" />
         <IconButton size="sm" :label="t('diff.openInTab')" :tooltip="t('diff.openInTab')" @click.stop="emit('openTab')">

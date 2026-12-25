@@ -130,11 +130,11 @@ function deviceMeta(device: RcDevice): string {
       </IconButton>
     </template>
 
-    <BlockState v-if="devices === null && loading" state="loading" />
+    <BlockState v-if="devices === null && loading" status="loading" />
 
     <BlockState
       v-else-if="devices === null && error"
-      state="error"
+      status="error"
       :title="t('remoteControl.devicesLoadFailed')"
       :hint="error"
       :retry-label="t('remoteControl.retry')"
@@ -143,7 +143,7 @@ function deviceMeta(device: RcDevice): string {
 
     <BlockState
       v-else-if="devices !== null && devices.length === 0"
-      state="empty"
+      status="empty"
       :title="t('remoteControl.emptyDevicesTitle')"
       :hint="t('remoteControl.emptyDevicesHint')"
     >
@@ -153,7 +153,7 @@ function deviceMeta(device: RcDevice): string {
     </BlockState>
 
     <template v-else-if="devices !== null">
-      <InlineNotice v-if="error" tone="error">
+      <InlineNotice v-if="error" tone="danger">
         {{ t('remoteControl.devicesLoadFailed') }}
         <template #action>
           <Link variant="muted" @click="onRefresh">{{ t('remoteControl.retry') }}</Link>
@@ -164,7 +164,7 @@ function deviceMeta(device: RcDevice): string {
         :key="device.device_id"
         class="rc-device"
         :class="{ 'rc-device--offline': device.status !== 'online' }"
-        variant="two-line"
+        lines="two"
       >
         <template #lead>
           <span class="rc-device__icon">
@@ -215,12 +215,12 @@ function deviceMeta(device: RcDevice): string {
         <template v-else>
           <div class="rc-device__name-line">
             <span class="rc-device__name" :title="device.alias">{{ device.alias }}</span>
-            <Badge v-if="device.device_id === currentDeviceId" variant="neutral" size="sm">
+            <Badge v-if="device.device_id === currentDeviceId" size="sm">
               {{ t('remoteControl.currentDevice') }}
             </Badge>
             <StatusLabel
               class="rc-device__status"
-              :type="device.status === 'online' ? 'success' : 'muted'"
+              :status="device.status === 'online' ? 'success' : 'muted'"
               :label="device.status === 'online' ? t('remoteControl.online') : t('remoteControl.offline')"
             />
           </div>
@@ -239,7 +239,7 @@ function deviceMeta(device: RcDevice): string {
           </IconButton>
         </template>
       </SettingsRow>
-      <InlineNotice v-if="renameFailed" tone="error" class="rc-devices__notice">
+      <InlineNotice v-if="renameFailed" tone="danger" class="rc-devices__notice">
         {{ t('remoteControl.renameFailed') }}
       </InlineNotice>
     </template>

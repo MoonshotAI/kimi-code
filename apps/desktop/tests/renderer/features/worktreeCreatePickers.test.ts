@@ -731,7 +731,7 @@ describe('CreateSourceBranchPicker', () => {
 
     const sheet = screen.getByRole('dialog', { name: msg('worktreeCreate.branch.label') });
     const remote = within(sheet).getByRole('switch', { name: msg('worktreeCreate.branch.useRemote') });
-    expect(remote.classList.contains('ui-switch--lg')).toBe(true);
+    expect(remote.classList.contains('ui-switch--md')).toBe(true);
     remote.click();
     await settle();
 

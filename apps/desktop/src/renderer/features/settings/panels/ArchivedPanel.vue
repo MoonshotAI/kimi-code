@@ -176,7 +176,7 @@ function archiveTime(iso: string): string {
             <span class="count">{{ t('settings.archivedSessionsCount', { count: g.items.length }) }}</span>
           </div>
           <SettingsSection>
-            <SettingsRow v-for="s in g.items" :key="s.id" variant="two-line" class="archive-row">
+            <SettingsRow v-for="s in g.items" :key="s.id" lines="two" class="archive-row">
               <div class="archive-name">
                 <template v-for="(segment, index) in splitSearchMatches(s.title, archiveQuery)" :key="index">
                   <mark v-if="segment.match" class="archive-match">{{ segment.text }}</mark>

@@ -157,7 +157,7 @@ async function onSelectWorkspace(ws: ManagedWorkspace): Promise<void> {
     usageResult.value = null;
     closeMenu();
     toast({
-      variant: 'success',
+      tone: 'success',
       position: 'bottom-right',
       title: t('account.switchSuccessToast', { name: managedWorkspaceDisplayName(ws, t) }),
     });
@@ -520,7 +520,7 @@ async function onLogout(): Promise<void> {
     <template v-if="signedIn">
       <Avatar :src="userInfo?.avatar" size="sm" shape="circle" aria-hidden="true" />
       <span class="user-menu-name">{{ nickname }}</span>
-      <Badge v-if="accountLevel" variant="neutral" size="sm">{{ accountLevel }}</Badge>
+      <Badge v-if="accountLevel" size="sm">{{ accountLevel }}</Badge>
     </template>
     <template v-else>
       <Icon name="user" />

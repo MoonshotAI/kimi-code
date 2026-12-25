@@ -95,7 +95,7 @@ describe('choosing a new shortcut', () => {
     await hit(keys);
     expect(textOf(rowOf(action))).toContain(message);
     const notice = getByRole(rowOf(action), 'status');
-    expect(notice.getAttribute('data-tone')).toBe('error');
+    expect(notice.getAttribute('data-tone')).toBe('danger');
     expect(notice.querySelector('svg')?.getAttribute('data-icon')).toBe('exclamation');
     expect(textOf(rowOf(action))).toContain(msg('shortcuts.recording'));
     expect(keysOf(action)).toBe('');
@@ -186,7 +186,7 @@ describe('removing and restoring shortcuts', () => {
     await act('searchSessions', 'shortcuts.reset');
     const taken = msg('shortcuts.conflict', { action: title('toggleSidebar') });
     expect(textOf(rowOf('searchSessions'))).toContain(taken);
-    expect(getByRole(rowOf('searchSessions'), 'status').getAttribute('data-tone')).toBe('error');
+    expect(getByRole(rowOf('searchSessions'), 'status').getAttribute('data-tone')).toBe('danger');
     expect(keysOf('searchSessions')).toBe('Shift Command Y');
 
     await act('toggleSidebar', 'shortcuts.reset');

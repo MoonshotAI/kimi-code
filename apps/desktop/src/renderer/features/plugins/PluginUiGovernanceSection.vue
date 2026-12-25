@@ -386,7 +386,7 @@ function onClearDiagnostics(): void {
               <Badge
                 v-if="setting.type === 'secret'"
                 size="sm"
-                :variant="secretSetKeys.has(setting.key) ? 'success' : 'neutral'"
+                :tone="secretSetKeys.has(setting.key) ? 'success' : 'neutral'"
               >
                 {{
                   secretSetKeys.has(setting.key)
@@ -523,7 +523,7 @@ function onClearDiagnostics(): void {
             <div class="pugs-row-head">
               <span class="pugs-row-title">{{ item.label }}</span>
               <code class="pugs-code">{{ item.code }}</code>
-              <Badge v-if="!item.granted" size="sm" variant="warning">
+              <Badge v-if="!item.granted" size="sm" tone="warning">
                 {{ t('settings.plugins.pendingPermissionsBadge') }}
               </Badge>
             </div>
@@ -559,7 +559,7 @@ function onClearDiagnostics(): void {
             <div class="pugs-row-head">
               <Badge
                 size="sm"
-                :variant="diag.kind === 'runtime-error' || diag.kind === 'callback-error' ? 'danger' : 'warning'"
+                :tone="diag.kind === 'runtime-error' || diag.kind === 'callback-error' ? 'danger' : 'warning'"
               >
                 {{ diag.kind }}
               </Badge>

@@ -451,10 +451,10 @@ async function submitRegistry(): Promise<void> {
       />
 
       <div v-show="source === 'catalog'" class="ap-catalog">
-        <BlockState v-if="catalogState === 'loading'" state="loading" />
+        <BlockState v-if="catalogState === 'loading'" status="loading" />
         <BlockState
           v-else-if="catalogState === 'error'"
-          state="error"
+          status="error"
           :title="t('providers.catalog.loadError')"
           :retry-label="t('providers.catalog.retry')"
           @retry="loadCatalog"

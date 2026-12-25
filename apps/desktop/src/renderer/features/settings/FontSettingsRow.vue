@@ -82,7 +82,7 @@ function onOpen(event: MouseEvent): void {
 
 <template>
   <SettingsRow
-    variant="two-line"
+    lines="two"
     interactive
     :label="t(FONT_TITLE_KEYS[target])"
     :description="t(FONT_HINT_KEYS[target])"

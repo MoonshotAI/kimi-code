@@ -24,7 +24,7 @@ const props = withDefaults(defineProps<{
   min: Number.NEGATIVE_INFINITY,
   max: Number.POSITIVE_INFINITY,
   step: 1,
-  size: 'sm',
+  size: 'md',
 });
 
 const emit = defineEmits<{

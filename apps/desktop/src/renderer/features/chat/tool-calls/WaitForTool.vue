@@ -29,7 +29,7 @@ const finishedStatusLabel = computed(() => {
   return key ? t(key) : s;
 });
 
-const statusBadgeVariant = computed<'success' | 'danger' | 'warning' | 'neutral'>(() => {
+const statusBadgeTone = computed<'success' | 'danger' | 'warning' | 'neutral'>(() => {
   switch (result.value?.finishedStatus) {
     case 'completed':
       return 'success';
@@ -126,8 +126,8 @@ const { open } = useToolCardExpansion(props, canExpand);
     <span v-if="headline" class="tl-dim">{{ headline }}</span>
     <span v-if="chip" class="tl-faint">{{ chip }}</span>
     <template #trailing>
-      <Badge v-if="result?.status === 'timed_out'" variant="warning" size="sm">{{ t('tools.waitfor.timedOut') }}</Badge>
-      <Badge v-else-if="result?.status === 'completed' && finishedStatusLabel" :variant="statusBadgeVariant" size="sm">{{ finishedStatusLabel }}</Badge>
+      <Badge v-if="result?.status === 'timed_out'" tone="warning" size="sm">{{ t('tools.waitfor.timedOut') }}</Badge>
+      <Badge v-else-if="result?.status === 'completed' && finishedStatusLabel" :tone="statusBadgeTone" size="sm">{{ finishedStatusLabel }}</Badge>
     </template>
     <template #body>
       <ToolPanel scroll>

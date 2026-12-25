@@ -10,7 +10,7 @@ const { t } = useI18n();
 <template>
   <SettingsSection :title="t('settings.planUsage.title')">
     <SettingsRow
-      variant="two-line"
+      lines="two"
       :label="t('settings.planUsage.freeTitle')"
       :description="t('settings.planUsage.freeHint')"
     >

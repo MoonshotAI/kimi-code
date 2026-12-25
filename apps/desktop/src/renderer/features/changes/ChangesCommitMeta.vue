@@ -70,7 +70,7 @@ function openCommit(): void {
         <Icon name="chevron-right" size="sm" />
       </button>
       <span :id="subjectId" class="ccm-subj cp-text" :data-tip="commit.subject" data-tip-when="cut">{{ commit.subject }}</span>
-      <Badge v-if="commit.local" size="sm" variant="info">{{ t('diff.notPushed') }}</Badge>
+      <Badge v-if="commit.local" size="sm" tone="info">{{ t('diff.notPushed') }}</Badge>
     </div>
     <Transition v-bind="bodySlide">
       <div v-if="expanded && body" class="ccm-body cp-text">{{ body }}</div>

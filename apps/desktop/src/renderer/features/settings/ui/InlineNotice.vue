@@ -1,5 +1,5 @@
 <script lang="ts">
-export type InlineNoticeTone = 'warning' | 'error';
+export type InlineNoticeTone = 'warning' | 'danger';
 </script>
 
 <script setup lang="ts">
@@ -17,7 +17,7 @@ const props = withDefaults(
   },
 );
 
-const icon = computed(() => (props.tone === 'error' ? 'exclamation' : 'alert-triangle'));
+const icon = computed(() => (props.tone === 'danger' ? 'exclamation' : 'alert-triangle'));
 </script>
 
 <template>
@@ -47,7 +47,7 @@ const icon = computed(() => (props.tone === 'error' ? 'exclamation' : 'alert-tri
   line-height: 18px;
 }
 .inline-notice--warning { color: var(--color-warning); }
-.inline-notice--error { color: var(--color-danger); }
+.inline-notice--danger { color: var(--color-danger); }
 .inline-notice.has-action {
   min-height: 42px;
   padding: var(--space-2) 0;

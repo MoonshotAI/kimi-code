@@ -87,7 +87,7 @@ export function useSkillDetails(options: {
       ok = false;
     }
     if (!ok) {
-      toast({ layout: 'bar', mode: 'replace', variant: 'danger', title: t('mediaPreview.revealFailed'), duration: 3_000 });
+      toast({ layout: 'bar', mode: 'replace', tone: 'danger', title: t('mediaPreview.revealFailed'), duration: 3_000 });
     }
   }
 
@@ -263,7 +263,7 @@ export function useSkillDetails(options: {
     if (current === null || current.isBinary) return;
     const ok = await copyTextToClipboard(current.content);
     if (ok) {
-      toast({ layout: 'bar', mode: 'replace', variant: 'success', title: t('plugins.copied'), duration: 2_000 });
+      toast({ layout: 'bar', mode: 'replace', tone: 'success', title: t('plugins.copied'), duration: 2_000 });
     }
   }
 

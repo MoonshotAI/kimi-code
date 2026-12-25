@@ -172,7 +172,7 @@ async function copyConfig(): Promise<void> {
   if (text.value === '') return;
   const ok = await copyTextToClipboard(text.value);
   if (ok) {
-    toast({ layout: 'bar', mode: 'replace', variant: 'success', title: t('plugins.copied'), duration: 2_000 });
+    toast({ layout: 'bar', mode: 'replace', tone: 'success', title: t('plugins.copied'), duration: 2_000 });
   }
 }
 

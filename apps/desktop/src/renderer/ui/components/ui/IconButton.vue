@@ -4,7 +4,7 @@ import TooltipBubble from './TooltipBubble.vue';
 
 withDefaults(defineProps<{
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'inline';
-  tone?: 'default' | 'danger';
+  tone?: 'neutral' | 'danger';
   disabled?: boolean;
   pressed?: boolean;
   label?: string;
@@ -14,7 +14,7 @@ withDefaults(defineProps<{
   type?: 'button' | 'submit' | 'reset';
 }>(), {
   size: 'md',
-  tone: 'default',
+  tone: 'neutral',
   type: 'button',
   pressed: undefined,
   keys: () => [],

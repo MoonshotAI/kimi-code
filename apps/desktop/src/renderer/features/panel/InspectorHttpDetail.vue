@@ -34,7 +34,7 @@ const statusLabel = computed(() => {
   return statusText ? `${status} ${statusText}` : String(status);
 });
 
-const statusVariant = computed(() => {
+const statusTone = computed(() => {
   const { status, failure } = props.exchange;
   if (pending.value || props.exchange.cancelled) return 'neutral';
   if (failure !== undefined || status === undefined || status >= 500) return 'danger';
@@ -111,8 +111,8 @@ const phases = computed(() => {
 <template>
   <div class="http">
     <div class="http-summary">
-      <Badge :variant="statusVariant" size="sm" dot>{{ statusLabel }}</Badge>
-      <Badge v-if="codeFailed" variant="danger" size="sm">
+      <Badge :tone="statusTone" size="sm" dot>{{ statusLabel }}</Badge>
+      <Badge v-if="codeFailed" tone="danger" size="sm">
         {{ t('panel.inspector.http.codeBadge', { code: exchange.code }) }}
       </Badge>
       <span class="http-duration">{{ durationLabel }}</span>
@@ -194,7 +194,7 @@ const phases = computed(() => {
             <dt>{{ t('panel.inspector.http.method') }}</dt>
             <dd>{{ exchange.method }}</dd>
             <dt>{{ t('panel.inspector.http.status') }}</dt>
-            <dd :class="{ danger: statusVariant === 'danger' }">{{ statusLabel }}</dd>
+            <dd :class="{ danger: statusTone === 'danger' }">{{ statusLabel }}</dd>
             <template v-if="exchange.code !== undefined">
               <dt>{{ t('panel.inspector.http.code') }}</dt>
               <dd :class="{ danger: codeFailed }">{{ exchange.msg ? `${exchange.code} ${exchange.msg}` : exchange.code }}</dd>

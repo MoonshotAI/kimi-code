@@ -890,7 +890,7 @@ useComposerAutoFocus({
 });
 
 function notifyUndone(): void {
-  toast({ layout: 'bar', mode: 'replace', variant: 'success', title: t('conversation.undone'), duration: 3000 });
+  toast({ layout: 'bar', mode: 'replace', tone: 'success', title: t('conversation.undone'), duration: 3000 });
 }
 
 const showEmptyToggles = computed(

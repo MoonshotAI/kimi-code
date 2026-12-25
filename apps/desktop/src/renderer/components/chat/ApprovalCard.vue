@@ -375,7 +375,7 @@ onUpdated(updateScrollSeams);
     <div class="ah" :class="{ clickable: minimized }" @click="expandFromBar">
       <span class="adot" aria-hidden="true" />
       <span class="akind">{{ title() }}</span>
-      <Badge v-if="agentName && !minimized" variant="neutral" size="sm">{{ t('approval.subagentBadge', { name: agentName }) }}</Badge>
+      <Badge v-if="agentName && !minimized" size="sm">{{ t('approval.subagentBadge', { name: agentName }) }}</Badge>
       <Transition name="apeek">
         <span v-if="minimized && peek" class="apeek">{{ peek }}</span>
       </Transition>

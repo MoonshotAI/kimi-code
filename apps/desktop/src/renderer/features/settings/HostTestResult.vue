@@ -61,7 +61,7 @@ onUnmounted(() => {
       <span v-if="endpoint" class="etr-endpoint" :title="endpoint">{{ endpoint }}</span>
     </div>
     <div v-else class="etr-failure" role="alert">
-      <InlineNotice v-if="reason" tone="error" class="etr-reason">{{ reason }}</InlineNotice>
+      <InlineNotice v-if="reason" tone="danger" class="etr-reason">{{ reason }}</InlineNotice>
       <p v-if="hint || command" class="etr-solution">
         <span v-if="hint" class="etr-hint">{{ hint }}</span><Tooltip v-if="command" :text="command"><Link
           variant="muted"

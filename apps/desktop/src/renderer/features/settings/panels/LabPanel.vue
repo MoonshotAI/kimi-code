@@ -326,7 +326,7 @@ const groups = computed(() => [
         v-for="row in group.rows"
         :key="row.id"
         as="label"
-        variant="two-line"
+        lines="two"
       >
         <div class="lab-row-title">{{ row.label }}</div>
         <div class="lab-row-hint">{{ row.hint }}</div>

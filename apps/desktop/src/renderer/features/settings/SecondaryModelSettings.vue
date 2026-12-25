@@ -550,7 +550,8 @@ onBeforeUnmount(() => {
     >
       <div class="sm-candidates" :role="hasInvalidEmptyPool ? 'alert' : undefined">
         <SettingsRow
-          :variant="hasInvalidEmptyPool ? 'two-line-error' : 'two-line'"
+          lines="two"
+          :tone="hasInvalidEmptyPool ? 'danger' : 'neutral'"
           :label="t('settings.secondaryModelCandidates')"
           :description="candidatesHint"
         >
@@ -611,7 +612,7 @@ onBeforeUnmount(() => {
                 <div class="sm-title">
                   <span class="sm-name">{{ optionLabel(item.alias) }}</span>
                   <span v-if="optionProvider(item.alias)" class="sm-provider">{{ optionProvider(item.alias) }}</span>
-                  <Badge v-if="!isKnownModel(item.alias)" class="sm-provider-badge" variant="warning" size="sm">
+                  <Badge v-if="!isKnownModel(item.alias)" class="sm-provider-badge" tone="warning" size="sm">
                     {{ t('settings.secondaryModelUnavailable') }}
                   </Badge>
                 </div>
@@ -727,7 +728,7 @@ onBeforeUnmount(() => {
 
       <div class="sm-rule-block" :class="{ 'has-body': ruleEditing || Boolean(rule) }">
         <SettingsRow
-          variant="two-line"
+          lines="two"
           :label="t('settings.secondaryModelRuleLabel')"
           :description="t('settings.secondaryModelRuleHint')"
         >

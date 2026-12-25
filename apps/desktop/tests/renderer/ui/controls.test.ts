@@ -404,7 +404,7 @@ describe('a notice', () => {
 
   it('waits while the pointer is on it or its details are open, then leaves', async () => {
     vi.useFakeTimers();
-    const { closed, toast, button } = mountToast({ title: 'Could not read the settings', variant: 'warning', duration: 1000, details });
+    const { closed, toast, button } = mountToast({ title: 'Could not read the settings', tone: 'warning', duration: 1000, details });
     toast.dispatchEvent(new Event('pointerenter'));
     vi.advanceTimersByTime(5000);
     button(msg('warnings.showDetails')).click();

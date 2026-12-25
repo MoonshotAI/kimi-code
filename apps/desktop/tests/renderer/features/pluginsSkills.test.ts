@@ -111,7 +111,7 @@ async function settle(): Promise<void> {
 }
 
 async function openSkillsTab(): Promise<void> {
-  const tabs = [...host.querySelectorAll<HTMLButtonElement>('.ext-page-tab')];
+  const tabs = [...host.querySelectorAll<HTMLButtonElement>('.ui-page-tabs__tab')];
   tabs.find((tab) => tab.textContent?.trim() === '已安装')!.click();
   await settle();
   const kindTabs = [...host.querySelectorAll<HTMLButtonElement>('.ext-kind-tab')];
@@ -419,7 +419,7 @@ describe('ExtensionsView skills tab', () => {
     await settle();
 
     expect(host.querySelector('.ext-item__name')).toBeNull();
-    expect(host.querySelector('.ext-load-error__raw-text')?.textContent).toContain('Invalid frontmatter in /work/kimi-code/.kimi-code/skills/notes/SKILL.md');
+    expect(host.querySelector('.ext-load-error__raw .ui-log-block__content')?.textContent).toContain('Invalid frontmatter in /work/kimi-code/.kimi-code/skills/notes/SKILL.md');
 
     apiMock.listSkillEntries.mockImplementation(defaultList);
     [...host.querySelectorAll<HTMLButtonElement>('.ext-load-error button')]
@@ -482,7 +482,7 @@ describe('ExtensionsView skills tab', () => {
     await settle();
 
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({
-      variant: 'danger',
+      tone: 'danger',
       title: '停用失败，请稍后重试',
       actions: [expect.objectContaining({ label: '重试' })],
     }));
@@ -738,7 +738,7 @@ describe('ExtensionsView skills tab', () => {
 
     expect(group('custom')?.textContent).toContain('global-notes');
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({
-      variant: 'danger',
+      tone: 'danger',
       title: '删除失败，文件可能被占用，请关闭后重试',
       actions: [expect.objectContaining({ label: '重试' })],
     }));
@@ -981,7 +981,7 @@ describe('ExtensionsView skills tab', () => {
     reveal.mockResolvedValueOnce(false);
     details.querySelector<HTMLButtonElement>('.skill-files__bar-actions [aria-label="在文件夹中显示"]')!.click();
     await settle();
-    expect(fakes.toast).toHaveBeenLastCalledWith(expect.objectContaining({ variant: 'danger', title: '无法打开所在文件夹' }));
+    expect(fakes.toast).toHaveBeenLastCalledWith(expect.objectContaining({ tone: 'danger', title: '无法打开所在文件夹' }));
   });
 });
 

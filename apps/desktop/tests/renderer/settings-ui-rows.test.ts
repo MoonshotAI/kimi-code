@@ -39,7 +39,7 @@ describe('SettingsRow', () => {
     const root = mount(() =>
       h(
         SettingsRow,
-        { variant: 'two-line', label: 'Debug mode', description: 'Record REST requests' },
+        { lines: 'two', label: 'Debug mode', description: 'Record REST requests' },
         {
           lead: () => h('span', { 'data-lead': '' }, 'L'),
           trail: () => h('button', { type: 'button' }, 'Toggle'),
@@ -53,20 +53,11 @@ describe('SettingsRow', () => {
     expect(root.querySelector('button')?.textContent).toBe('Toggle');
   });
 
-  it('shows only the description with a warning icon in the notice variant', () => {
-    const root = mount(() =>
-      h(SettingsRow, { variant: 'notice', label: 'Hidden title', description: 'Power setting changed' }),
-    );
-
-    expect(root.textContent).toBe('Power setting changed');
-    expect(root.querySelector('svg')?.getAttribute('data-icon')).toBe('alert-triangle');
-  });
-
   it.each([
-    ['two-line-warning', 'alert-triangle'],
-    ['two-line-error', 'exclamation'],
-  ] as const)('keeps the label and picks the %s icon', (variant, icon) => {
-    const root = mount(() => h(SettingsRow, { variant, label: 'Screenshot', description: 'Unavailable' }));
+    ['warning', 'alert-triangle'],
+    ['danger', 'exclamation'],
+  ] as const)('keeps the label and picks the %s tone icon', (tone, icon) => {
+    const root = mount(() => h(SettingsRow, { lines: 'two', tone, label: 'Screenshot', description: 'Unavailable' }));
 
     expect(root.textContent).toContain('Screenshot');
     expect(root.textContent).toContain('Unavailable');
@@ -116,7 +107,7 @@ describe('SettingsSection', () => {
 describe('InlineNotice', () => {
   it.each([
     ['warning', 'alert-triangle'],
-    ['error', 'exclamation'],
+    ['danger', 'exclamation'],
   ] as const)('renders the %s tone as a status message with its icon', (tone, icon) => {
     const root = mount(() => h(InlineNotice, { tone }, () => 'Connection status unavailable'));
 
@@ -130,7 +121,7 @@ describe('InlineNotice', () => {
     const root = mount(() =>
       h(
         InlineNotice,
-        { tone: 'error', divided: true },
+        { tone: 'danger', divided: true },
         {
           default: () => 'Failed to load remote control status',
           action: () => h('button', { type: 'button', onClick: onRetry }, 'Retry'),
@@ -237,7 +228,7 @@ describe('SettingsRow as label', () => {
     const root = mount(() =>
       h(
         SettingsRow,
-        { as: 'label', variant: 'two-line', label: 'Notifications', description: 'Send a system notification' },
+        { as: 'label', lines: 'two', label: 'Notifications', description: 'Send a system notification' },
         {
           trail: () =>
             h('button', { type: 'button', role: 'switch', 'aria-checked': 'false', onClick: onToggle }),

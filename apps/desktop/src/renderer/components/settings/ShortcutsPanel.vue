@@ -29,7 +29,7 @@ import {
   setGlobalShortcutRecording,
   useShortcutOverrides,
 } from '../../composables/useShortcuts';
-import { InlineNotice, SettingsRow, SettingsSection, type SettingsRowVariant } from '../../features/settings/ui';
+import { InlineNotice, SettingsRow, SettingsSection, type SettingsRowTone } from '../../features/settings/ui';
 import { splitSearchMatches, type HighlightMatchSegment } from '../../lib/highlightMatch';
 import { track } from '../../lib/track';
 import { isDebugModeEnabled } from '../../client/lib/trace';
@@ -130,26 +130,26 @@ function osGlobalFailureMessage(id: string): string {
 }
 
 interface RowNotice {
-  tone: 'warning' | 'error';
+  tone: 'warning' | 'danger';
   message: string;
 }
 
 function rowNotice(id: ShortcutActionId): RowNotice | null {
-  if (rowError.value?.id === id) return { tone: 'error', message: rowError.value.message };
+  if (rowError.value?.id === id) return { tone: 'danger', message: rowError.value.message };
   if (recordingId.value === id && recordError.value !== null) {
-    return { tone: 'error', message: recordError.value };
+    return { tone: 'danger', message: recordError.value };
   }
   const reason = osGlobalFailures[id];
   if (reason === undefined) return null;
   return {
-    tone: reason === 'channel-disabled' ? 'warning' : 'error',
+    tone: reason === 'channel-disabled' ? 'warning' : 'danger',
     message: osGlobalFailureMessage(id),
   };
 }
 
 interface ShortcutRowModel {
   action: ShortcutAction;
-  variant: SettingsRowVariant;
+  tone: SettingsRowTone;
   notice: RowNotice | null;
   keys: string[];
   customized: boolean;
@@ -162,11 +162,10 @@ interface ShortcutRowModel {
 const rows = computed<ShortcutRowModel[]>(() =>
   filteredActions.value.map((action) => {
     const notice = rowNotice(action.id);
-    const variant: SettingsRowVariant =
-      notice === null ? 'two-line' : notice.tone === 'warning' ? 'two-line-warning' : 'two-line-error';
+    const tone: SettingsRowTone = notice?.tone ?? 'neutral';
     return {
       action,
-      variant,
+      tone,
       notice,
       keys: bindingKeys(action.id),
       customized: isShortcutCustomized(action.id),
@@ -322,7 +321,8 @@ onUnmounted(() => {
         v-for="row in rows"
         :key="row.action.id"
         class="sc-row"
-        :variant="row.variant"
+        lines="two"
+        :tone="row.tone"
       >
         <div class="sc-row__title">
           <template v-for="(segment, index) in row.titleSegments" :key="index">

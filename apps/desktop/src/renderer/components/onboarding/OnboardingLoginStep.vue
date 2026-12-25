@@ -5,6 +5,7 @@ import { copyTextToClipboard, hasDesktopBridge, resolveOAuthLoginCards } from '.
 import type { OAuthRegionSupport } from '../../core/lib';
 import {
   useIsMobile,
+  useOAuthFailureState,
   useOAuthLoginFlow,
   type OAuthLoginFlowCallbacks,
   type OAuthRegion,
@@ -44,6 +45,8 @@ const { step, pollError, flow, secondsLeft, autoOpenBlocked, errorMessage, start
   autoOpen: desktopLoginBridge ? createDesktopOAuthAutoOpen(withDesktopLoginSource) : createWebOAuthAutoOpen(),
   authWake: desktopLoginBridge ? createDesktopAuthWake() : createWebAuthWake(),
 });
+
+const failureState = useOAuthFailureState(step, pollError, errorMessage);
 
 const copied = ref(false);
 
@@ -171,47 +174,17 @@ function formatSeconds(s: number): string {
 
     <!-- Success -->
     <div v-else-if="step === 'success'" class="ls-center">
-      <AuthStateIcon kind="success" />
+      <AuthStateIcon status="success" />
       <span class="ls-center-text ls-success-text">{{ t('login.success') }}</span>
       <span class="ls-center-hint">{{ t('login.successHint') }}</span>
     </div>
 
-    <!-- Denied (the user cancelled on the authorization page) -->
-    <template v-else-if="step === 'denied'">
+    <!-- Denied / Expired / Error -->
+    <template v-else-if="step === 'denied' || step === 'expired' || step === 'error'">
       <div class="ls-center">
-        <AuthStateIcon kind="expired" />
-        <span class="ls-center-text ls-err-text">{{ t('login.deniedTitle') }}</span>
-        <span class="ls-center-hint">{{ t('login.expiredHint') }}</span>
-      </div>
-      <div class="ls-actions">
-        <Button variant="secondary" @click="backToChoice">{{ t('onboarding.back') }}</Button>
-        <Button variant="primary" @click="startFlow()">{{ t('login.retry') }}</Button>
-      </div>
-    </template>
-
-    <!-- Expired / Cancelled -->
-    <template v-else-if="step === 'expired'">
-      <div class="ls-center">
-        <AuthStateIcon kind="expired" />
-        <span class="ls-center-text ls-err-text">{{ t('login.expiredTitle') }}</span>
-        <span class="ls-center-hint">{{ t('login.expiredHint') }}</span>
-      </div>
-      <div class="ls-actions">
-        <Button variant="secondary" @click="backToChoice">{{ t('onboarding.back') }}</Button>
-        <Button variant="primary" @click="startFlow()">{{ t('login.retry') }}</Button>
-      </div>
-    </template>
-
-    <!-- Error (endpoint missing, network failure, or repeated poll failures) -->
-    <template v-else-if="step === 'error'">
-      <div class="ls-center">
-        <AuthStateIcon kind="error" />
-        <span class="ls-center-text ls-warn-text">
-          {{ pollError ? t('login.pollErrorTitle') : t('login.failedTitle') }}
-        </span>
-        <span class="ls-center-hint">
-          {{ pollError ? t('login.pollErrorHint') : (errorMessage ?? t('login.errorHint')) }}
-        </span>
+        <AuthStateIcon :status="failureState.status" />
+        <span class="ls-center-text" :class="`ls-${failureState.toneClass}-text`">{{ failureState.title }}</span>
+        <span class="ls-center-hint">{{ failureState.hint }}</span>
       </div>
       <div class="ls-actions">
         <Button variant="secondary" @click="backToChoice">{{ t('onboarding.back') }}</Button>

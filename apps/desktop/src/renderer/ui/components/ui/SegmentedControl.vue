@@ -47,8 +47,8 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
   box-sizing: border-box;
   gap: 2px;
   padding: 2px;
-  background: var(--color-surface-sunken);
-  border: var(--p-hairline) solid var(--color-line);
+  background: var(--color-selected);
+  border: none;
   border-radius: var(--radius-md);
 }
 .ui-seg__item {
@@ -63,9 +63,9 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--color-text);
   font-family: var(--font-ui);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-regular);
   cursor: pointer;
   line-height: 1;
   white-space: nowrap;
@@ -82,27 +82,19 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 }
 .ui-seg__icon { flex: none; }
 .ui-seg--md .ui-seg__item { padding: 5px var(--space-3); font-size: var(--text-sm); }
-.ui-seg--sm {
-  background: var(--color-selected);
-  border: none;
-}
 .ui-seg--sm .ui-seg__item {
   height: 24px;
   padding: 3px 10px;
-  color: var(--color-text);
   font-size: var(--text-sm);
-  font-weight: var(--weight-regular);
   line-height: 18px;
 }
-.ui-seg--sm .ui-seg__item.is-on { box-shadow: none; }
 .ui-seg--xs .ui-seg__item { height: 20px; padding: 0 var(--space-2); font-size: var(--text-xs); }
-.ui-seg__item:hover:not(.is-on):not(:disabled) { color: var(--color-text); }
 .ui-seg--disabled { opacity: 0.5; }
 .ui-seg__item:disabled { cursor: not-allowed; }
 .ui-seg__item.is-on {
   color: var(--color-text);
   background: var(--color-surface-raised);
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
 }
 .ui-seg__item:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
 </style>

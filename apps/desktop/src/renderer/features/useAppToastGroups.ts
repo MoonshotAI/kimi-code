@@ -4,7 +4,7 @@ import type { AppNotice } from '../core/api';
 import { dismissToastByKey, onToast, type ToastEvent } from '../client/client';
 import { warningsStore, warningKey } from '../client/stores';
 import { dockHeightPx } from '../client/lib';
-import type { ToastOptions, ToastPosition, ToastVariant } from '../ui';
+import type { ToastOptions, ToastPosition, ToastTone } from '../ui';
 
 export function toastTransitionName(position: ToastPosition): string {
   if (position === 'bottom-right') return 'app-toast-right';
@@ -41,7 +41,7 @@ export const APP_TOAST_POSITIONS: readonly ToastPosition[] = [
   'bottom-right',
 ];
 
-function noticeVariant(warning: AppNotice): ToastVariant {
+function noticeTone(warning: AppNotice): ToastTone {
   if (warning.severity === 'error') return 'danger';
   if (warning.severity === 'success') return 'success';
   if (warning.severity === 'info') return 'info';
@@ -122,7 +122,7 @@ export function useAppToastGroups(): {
 
   function noticeOptions(warning: AppNotice): ToastOptions {
     return {
-      variant: noticeVariant(warning),
+      tone: noticeTone(warning),
       title: warning.title,
       message: warning.message ?? '',
       details: warning.details,

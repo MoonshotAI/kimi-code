@@ -78,7 +78,7 @@ onBeforeUnmount(() => {
         {{ t('remoteControl.openLink') }}
       </Button>
     </div>
-    <InlineNotice v-if="copyFailed" tone="error" class="rc-share__error">
+    <InlineNotice v-if="copyFailed" tone="danger" class="rc-share__error">
       {{ t('remoteControl.copyFailed') }}
     </InlineNotice>
   </div>

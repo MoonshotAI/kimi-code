@@ -58,7 +58,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .ui-spinner { display: inline-flex; flex: none; color: var(--color-accent); }
-.ui-spinner--xs { width: var(--p-ic-md); height: var(--p-ic-md); }
+.ui-spinner--xs { width: 14px; height: 14px; }
 .ui-spinner--xs .ui-spinner__track,
 .ui-spinner--xs .ui-spinner__arc {
   r: 10.875px;
@@ -68,9 +68,9 @@ onBeforeUnmount(() => {
   stroke-dasharray: 67.7 67.7;
   stroke-dashoffset: 45.9;
 }
-.ui-spinner--sm { width: 14px; height: 14px; }
+.ui-spinner--sm { width: 16px; height: 16px; }
 .ui-spinner--md { width: 18px; height: 18px; }
-.ui-spinner--lg { width: 28px; height: 28px; }
+.ui-spinner--lg { width: 24px; height: 24px; }
 
 .ui-spinner > .ui-spinner__svg { display: block; width: 100%; height: 100%; }
 .ui-spinner__track { fill: none; stroke: var(--color-line); stroke-width: 2.2; }

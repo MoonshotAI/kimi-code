@@ -70,17 +70,17 @@ describe('Link', () => {
 });
 
 describe('Button', () => {
-  it('exposes outline variant and danger modifier', async () => {
+  it('exposes outlined variant and danger modifier', async () => {
     const el = mount({
       setup: () => () => [
-        h(Button, { variant: 'outline' }, () => '获取模型列表'),
+        h(Button, { variant: 'outlined' }, () => '获取模型列表'),
         h(Button, { variant: 'primary', danger: true }, () => '永久删除'),
         h(Button, { variant: 'secondary', danger: true }, () => '删除供应商'),
       ],
     });
     await nextTick();
-    const [outline, primaryDanger, secondaryDanger] = [...el.querySelectorAll('button.ui-button')];
-    expect(outline?.classList.contains('ui-button--outline')).toBe(true);
+    const [outlined, primaryDanger, secondaryDanger] = [...el.querySelectorAll('button.ui-button')];
+    expect(outlined?.classList.contains('ui-button--outlined')).toBe(true);
     expect(primaryDanger?.classList.contains('ui-button--primary')).toBe(true);
     expect(primaryDanger?.classList.contains('ui-button--danger')).toBe(true);
     expect(secondaryDanger?.classList.contains('ui-button--secondary')).toBe(true);

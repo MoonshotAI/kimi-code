@@ -1,5 +1,6 @@
 <script lang="ts">
-export type SettingsRowVariant = 'one-line' | 'two-line' | 'notice' | 'two-line-warning' | 'two-line-error';
+export type SettingsRowLines = 'one' | 'two';
+export type SettingsRowTone = 'neutral' | 'warning' | 'danger';
 </script>
 
 <script setup lang="ts">
@@ -8,7 +9,8 @@ import { Icon } from '../../../ui';
 
 const props = withDefaults(
   defineProps<{
-    variant?: SettingsRowVariant;
+    lines?: SettingsRowLines;
+    tone?: SettingsRowTone;
     label?: string;
     description?: string;
     interactive?: boolean;
@@ -16,7 +18,8 @@ const props = withDefaults(
     as?: 'div' | 'label';
   }>(),
   {
-    variant: 'one-line',
+    lines: 'one',
+    tone: 'neutral',
     interactive: false,
     disabled: false,
     as: 'div',
@@ -24,8 +27,8 @@ const props = withDefaults(
 );
 
 const hintIcon = computed(() => {
-  if (props.variant === 'two-line-error') return 'exclamation';
-  if (props.variant === 'two-line-warning' || props.variant === 'notice') return 'alert-triangle';
+  if (props.tone === 'danger') return 'exclamation';
+  if (props.tone === 'warning') return 'alert-triangle';
   return null;
 });
 const clickable = computed(() => props.interactive && !props.disabled);
@@ -42,7 +45,7 @@ function onKeydown(event: KeyboardEvent): void {
   <component
     :is="as"
     class="settings-row"
-    :class="[`settings-row--${variant}`, { 'is-interactive': interactive, 'settings-row-hover': interactive, 'is-disabled': disabled }]"
+    :class="[`settings-row--${lines === 'two' ? 'two-line' : 'one-line'}`, `settings-row--${tone}`, { 'is-interactive': interactive, 'settings-row-hover': interactive, 'is-disabled': disabled }]"
     :role="clickable ? 'button' : undefined"
     :tabindex="clickable ? 0 : undefined"
     :aria-disabled="interactive && disabled ? true : undefined"
@@ -52,7 +55,7 @@ function onKeydown(event: KeyboardEvent): void {
       <span v-if="$slots.lead" class="settings-row__lead"><slot name="lead" /></span>
       <div class="settings-row__label">
         <slot>
-          <div v-if="variant !== 'notice' && label" class="settings-row__title">{{ label }}</div>
+          <div v-if="label" class="settings-row__title">{{ label }}</div>
           <div v-if="description" class="settings-row__hint">
             <span v-if="hintIcon" class="settings-row__hint-icon" aria-hidden="true">
               <Icon :name="hintIcon" size="md" />
@@ -76,10 +79,7 @@ function onKeydown(event: KeyboardEvent): void {
   font-family: var(--font-ui);
 }
 .settings-row--one-line { min-height: 42px; padding: 11px 0; }
-.settings-row--notice { min-height: 42px; padding: var(--space-3) 0; }
-.settings-row--two-line,
-.settings-row--two-line-warning,
-.settings-row--two-line-error { min-height: 62px; padding: var(--space-3) 0; }
+.settings-row--two-line { min-height: 62px; padding: var(--space-3) 0; }
 
 .settings-row.is-interactive { cursor: pointer; }
 .settings-row.is-disabled { cursor: default; }
@@ -125,9 +125,8 @@ function onKeydown(event: KeyboardEvent): void {
   flex: 1;
   min-width: 0;
 }
-.settings-row--notice .settings-row__hint,
-.settings-row--two-line-warning .settings-row__hint { color: var(--color-warning); }
-.settings-row--two-line-error .settings-row__hint { color: var(--color-danger); }
+.settings-row--warning .settings-row__hint { color: var(--color-warning); }
+.settings-row--danger .settings-row__hint { color: var(--color-danger); }
 
 .settings-row.is-disabled .settings-row__title,
 .settings-row.is-disabled .settings-row__hint { color: var(--color-text-quaternary); }

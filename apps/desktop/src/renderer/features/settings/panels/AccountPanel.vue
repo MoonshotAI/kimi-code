@@ -81,7 +81,7 @@ const quotaResetCards = useQuotaResetCards({
     />
     <div v-show="!historyOpen">
       <SettingsSection>
-        <SettingsRow class="account-row" variant="two-line">
+        <SettingsRow class="account-row" lines="two">
           <template #lead>
             <Avatar
               v-if="accountAvatar"
@@ -97,7 +97,7 @@ const quotaResetCards = useQuotaResetCards({
           </template>
           <span class="account-name-row">
             <span class="account-name">{{ accountName }}</span>
-            <Badge v-if="accountLevel" class="account-level" variant="neutral" size="sm">{{ accountLevel }}</Badge>
+            <Badge v-if="accountLevel" class="account-level" size="sm">{{ accountLevel }}</Badge>
           </span>
           <span class="account-sub">{{ accountSubtitle }}</span>
           <template #trail>

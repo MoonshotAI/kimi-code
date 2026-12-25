@@ -189,7 +189,7 @@ async function requestConfirm(device: RcDevice): Promise<void> {
     <SettingsSection>
       <SettingsRow
         as="label"
-        variant="two-line"
+        lines="two"
         :label="enabled ? t('remoteControl.statusOn') : t('remoteControl.title')"
         :description="t('remoteControl.enableHint')"
       >
@@ -211,7 +211,7 @@ async function requestConfirm(device: RcDevice): Promise<void> {
       </div>
       <SettingsRow
         as="label"
-        variant="two-line"
+        lines="two"
         :label="t('remoteControl.restoreState')"
         :description="t('remoteControl.restoreStateHint')"
       >
@@ -224,13 +224,13 @@ async function requestConfirm(device: RcDevice): Promise<void> {
           />
         </template>
       </SettingsRow>
-      <InlineNotice v-if="restoreStateError" tone="error" class="rcp-notice">
+      <InlineNotice v-if="restoreStateError" tone="danger" class="rcp-notice">
         {{ restoreStateError }}
       </InlineNotice>
-      <InlineNotice v-if="toggleError" tone="error" class="rcp-notice">
+      <InlineNotice v-if="toggleError" tone="danger" class="rcp-notice">
         {{ toggleError }}
       </InlineNotice>
-      <InlineNotice v-if="initialError || refreshError" tone="error" divided>
+      <InlineNotice v-if="initialError || refreshError" tone="danger" divided>
         {{ t('remoteControl.statusLoadFailed') }}：{{ statusError }}
         <template #action>
           <Button variant="secondary" size="xs" @click="void controller.loadStatus()">
@@ -251,7 +251,7 @@ async function requestConfirm(device: RcDevice): Promise<void> {
         :rename="controller.renameDevice"
         @confirm="requestConfirm"
       />
-      <InlineNotice v-if="deactivateError" tone="error" divided class="rcp-notice">
+      <InlineNotice v-if="deactivateError" tone="danger" divided class="rcp-notice">
         {{ deactivateError }}
       </InlineNotice>
     </section>
@@ -270,7 +270,7 @@ async function requestConfirm(device: RcDevice): Promise<void> {
       </p>
       <p class="rcp-conflict__hint">{{ t('remoteControl.conflictHint') }}</p>
       <RemoteControlShare :url="dialogHolder.url" source="conflict_dialog" />
-      <InlineNotice v-if="takeoverError" tone="error" class="rcp-conflict__error">
+      <InlineNotice v-if="takeoverError" tone="danger" class="rcp-conflict__error">
         {{ takeoverError }}
       </InlineNotice>
     </div>

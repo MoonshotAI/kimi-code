@@ -17,7 +17,7 @@ const entries = computed(() => frontmatterMetadata(props.source));
         <dd>
           <div v-if="entry.tags" class="metadata-tags">
             <span v-for="(tag, index) in entry.tags" :key="index" class="metadata-tag">
-              <Badge variant="soft" size="lg">{{ tag }}</Badge>
+              <Badge size="lg">{{ tag }}</Badge>
             </span>
           </div>
           <span v-else class="metadata-value">{{ entry.value }}</span>
@@ -61,6 +61,11 @@ const entries = computed(() => frontmatterMetadata(props.source));
 .metadata-tag {
   max-width: 100%;
   overflow-x: auto;
+}
+.metadata-tag .ui-badge {
+  background: var(--color-selected);
+  color: var(--color-text);
+  border-color: transparent;
 }
 .metadata-source {
   margin: 0;

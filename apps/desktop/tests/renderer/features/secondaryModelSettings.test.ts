@@ -842,7 +842,7 @@ describe('SecondaryModelSettings', () => {
 
     expect(trigger().textContent?.trim()).toBe('acme（暂无可用模型）');
     expect(host.querySelector('.mpm')?.classList.contains('has-error')).toBe(true);
-    expect(host.querySelector('.sm-candidates .settings-row--two-line-error')).not.toBeNull();
+    expect(host.querySelector('.sm-candidates .settings-row--two-line.settings-row--danger')).not.toBeNull();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('请添加模型，或勾选「跟随主模型」');
 
     await openDropdown();

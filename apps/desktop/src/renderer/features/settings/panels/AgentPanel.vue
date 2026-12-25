@@ -145,7 +145,7 @@ defineExpose({ confirmDiscard, reset, scrollToRunningSendMode });
           :data-setting-highlighted="highlightedSetting === 'running-send-mode' ? 'true' : undefined"
         >
           <SettingsRow
-            variant="two-line"
+            lines="two"
             :label="t('settings.runningSendMode')"
             :description="t('settings.runningSendModeHint')"
           >
@@ -162,7 +162,7 @@ defineExpose({ confirmDiscard, reset, scrollToRunningSendMode });
         </div>
         <SettingsRow
           as="label"
-          variant="two-line"
+          lines="two"
           :label="t('settings.pasteImageAutoMention')"
           :description="t('settings.pasteImageAutoMentionHint')"
         >
@@ -176,7 +176,7 @@ defineExpose({ confirmDiscard, reset, scrollToRunningSendMode });
         </SettingsRow>
         <SettingsRow
           as="label"
-          variant="two-line"
+          lines="two"
           :label="t('settings.inlineSlashTrigger')"
           :description="t('settings.inlineSlashTriggerHint')"
         >
@@ -193,7 +193,7 @@ defineExpose({ confirmDiscard, reset, scrollToRunningSendMode });
       <SettingsSection :title="t('settings.messageFolding')">
         <SettingsRow
           as="label"
-          variant="two-line"
+          lines="two"
           :label="t('settings.turnFolding')"
           :description="t('settings.turnFoldingHint')"
         >
@@ -207,7 +207,7 @@ defineExpose({ confirmDiscard, reset, scrollToRunningSendMode });
         </SettingsRow>
         <SettingsRow
           as="label"
-          variant="two-line"
+          lines="two"
           :label="t('settings.activityRunFolding')"
           :description="t('settings.activityRunFoldingHint')"
         >
@@ -224,7 +224,7 @@ defineExpose({ confirmDiscard, reset, scrollToRunningSendMode });
       <SettingsSection :title="t('settings.sessionTitleSection')">
         <SettingsRow
           as="label"
-          variant="two-line"
+          lines="two"
           :label="t('settings.autoSessionTitle')"
           :description="t('settings.autoSessionTitleHint')"
         >

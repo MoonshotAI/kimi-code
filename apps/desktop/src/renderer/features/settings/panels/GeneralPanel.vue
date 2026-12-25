@@ -20,7 +20,7 @@ import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '../../lib/openI
 import BrowserTabTitleSetting from '../BrowserTabTitleSetting.vue';
 import FontSettingsPage from '../FontSettingsPage.vue';
 import FontSettingsRow from '../FontSettingsRow.vue';
-import { InlineNotice, SettingsRow, SettingsSection, type SettingsRowVariant } from '../ui';
+import { InlineNotice, SettingsRow, SettingsSection, type SettingsRowTone } from '../ui';
 
 const props = defineProps<{
   colorScheme: ColorScheme;
@@ -87,10 +87,10 @@ const preventLidSleepFailed = ref(false);
 const lidSettingsVisible = computed(() => preventSleepState.system !== 'allow-sleep');
 const lidSleepFailed = computed(() => preventLidSleepFailed.value || lidSleepStopped.value);
 
-const lidRowVariant = computed<SettingsRowVariant>(() => {
-  if (!preventSleepState.lidSupported || preventSleepState.lidNeedsRepair) return 'two-line-warning';
-  if (lidSleepFailed.value) return 'two-line-error';
-  return 'two-line';
+const lidRowTone = computed<SettingsRowTone>(() => {
+  if (!preventSleepState.lidSupported || preventSleepState.lidNeedsRepair) return 'warning';
+  if (lidSleepFailed.value) return 'danger';
+  return 'neutral';
 });
 
 const lidDisabledReason = computed(() =>
@@ -198,7 +198,7 @@ function setSessionRatingPrompts(enabled: boolean): void {
     <div v-show="!fontPageTarget">
       <SettingsSection :title="t('settings.appearance')">
         <SettingsRow
-          variant="two-line"
+          lines="two"
           :label="t('theme.colorSchemeLabel')"
           :description="t('settings.colorSchemeHint')"
         >
@@ -216,7 +216,7 @@ function setSessionRatingPrompts(enabled: boolean): void {
           </template>
         </SettingsRow>
         <SettingsRow
-          variant="two-line"
+          lines="two"
           :label="t('sidebar.language')"
           :description="t('settings.languageHint')"
         >
@@ -230,7 +230,7 @@ function setSessionRatingPrompts(enabled: boolean): void {
         <SettingsRow
           v-if="isMacosDesktop"
           as="label"
-          variant="two-line"
+          lines="two"
           :label="t('settings.vibrancy')"
           :description="t('settings.vibrancyHint')"
         >
@@ -245,7 +245,7 @@ function setSessionRatingPrompts(enabled: boolean): void {
         <SettingsRow
           v-if="isLinuxDesktop"
           as="label"
-          variant="two-line"
+          lines="two"
           :label="t('settings.nativeTitleBar')"
           :description="t('settings.nativeTitleBarHint')"
         >
@@ -259,7 +259,7 @@ function setSessionRatingPrompts(enabled: boolean): void {
         </SettingsRow>
         <SettingsRow
           v-if="showDockIconRow"
-          variant="two-line"
+          lines="two"
           :label="t('settings.appIcon')"
           :description="t('settings.appIconHint')"
         >
@@ -271,7 +271,7 @@ function setSessionRatingPrompts(enabled: boolean): void {
 
       <SettingsSection :title="t('settings.fonts')">
         <SettingsRow
-          variant="two-line"
+          lines="two"
           :label="t('settings.uiFontSize')"
           :description="t('settings.uiFontSizeHint')"
         >
@@ -297,9 +297,9 @@ function setSessionRatingPrompts(enabled: boolean): void {
       </SettingsSection>
 
       <SettingsSection v-if="desktopBridge" :title="t('settings.sleep')">
-        <SettingsRow :variant="preventSystemSleepFailed ? 'two-line-error' : 'two-line'">
+        <SettingsRow lines="two" :tone="preventSystemSleepFailed ? 'danger' : 'neutral'">
           <div class="general-row-title">{{ t('settings.preventSystemSleep') }}</div>
-          <InlineNotice v-if="preventSystemSleepFailed" tone="error" role="alert">
+          <InlineNotice v-if="preventSystemSleepFailed" tone="danger" role="alert">
             {{ t('settings.preventSystemSleepFailed') }}
           </InlineNotice>
           <div v-else class="general-row-hint">{{ t('settings.preventSystemSleepDesc') }}</div>
@@ -325,7 +325,8 @@ function setSessionRatingPrompts(enabled: boolean): void {
         <SettingsRow
           v-if="lidSettingsVisible"
           :as="preventSleepState.lidNeedsRepair ? 'div' : 'label'"
-          :variant="lidRowVariant"
+          lines="two"
+          :tone="lidRowTone"
         >
           <div class="general-row-title">{{ t('settings.preventLidSleep') }}</div>
           <InlineNotice v-if="!preventSleepState.lidSupported" tone="warning">
@@ -333,11 +334,11 @@ function setSessionRatingPrompts(enabled: boolean): void {
           </InlineNotice>
           <template v-else-if="preventSleepState.lidNeedsRepair">
             <InlineNotice tone="warning">{{ t('settings.preventLidSleepNeedsRepair') }}</InlineNotice>
-            <InlineNotice v-if="preventLidSleepFailed" tone="error" role="alert">
+            <InlineNotice v-if="preventLidSleepFailed" tone="danger" role="alert">
               {{ t('settings.preventLidSleepFailed') }}
             </InlineNotice>
           </template>
-          <InlineNotice v-else-if="lidSleepFailed" tone="error" role="alert">
+          <InlineNotice v-else-if="lidSleepFailed" tone="danger" role="alert">
             {{ t('settings.preventLidSleepFailed') }}
           </InlineNotice>
           <div v-else class="general-row-hint">{{ t('settings.preventLidSleepDesc') }}</div>
@@ -364,7 +365,7 @@ function setSessionRatingPrompts(enabled: boolean): void {
       </SettingsSection>
 
       <SettingsSection class="general-notifications" :title="t('settings.notifications')">
-        <SettingsRow as="label" :variant="notifyDenied ? 'two-line-warning' : 'two-line'">
+        <SettingsRow as="label" lines="two" :tone="notifyDenied ? 'warning' : 'neutral'">
           <div class="general-row-title">{{ t('settings.notifyEnabled') }}</div>
           <InlineNotice v-if="notifyDenied" tone="warning">{{ t('settings.notifyDenied') }}</InlineNotice>
           <div v-else class="general-row-hint">{{ t('settings.notifyEnabledHint') }}</div>
@@ -381,7 +382,7 @@ function setSessionRatingPrompts(enabled: boolean): void {
         </SettingsRow>
         <SettingsRow
           as="label"
-          variant="two-line"
+          lines="two"
           :label="t('settings.notifySound')"
           :description="t('settings.notifySoundHint')"
         >
@@ -397,7 +398,7 @@ function setSessionRatingPrompts(enabled: boolean): void {
 
       <SettingsSection v-if="openInAppOptions" :title="t('settings.openWith')">
         <SettingsRow
-          variant="two-line"
+          lines="two"
           :label="t('settings.defaultOpenInApp')"
           :description="t('settings.defaultOpenInAppHint')"
         >
@@ -421,7 +422,7 @@ function setSessionRatingPrompts(enabled: boolean): void {
       <SettingsSection v-if="config" :title="t('settings.privacy')">
         <SettingsRow
           as="label"
-          variant="two-line"
+          lines="two"
           :label="t('settings.telemetry')"
           :description="t('settings.telemetryHint')"
         >
@@ -437,7 +438,7 @@ function setSessionRatingPrompts(enabled: boolean): void {
         <SettingsRow
           v-if="desktopBridge"
           as="label"
-          variant="two-line"
+          lines="two"
           :label="t('settings.sessionRatingPrompts')"
           :description="t('settings.sessionRatingPromptsHint')"
         >

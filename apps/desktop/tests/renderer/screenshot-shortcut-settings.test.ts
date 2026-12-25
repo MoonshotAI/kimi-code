@@ -96,13 +96,13 @@ describe('screenshot shortcut settings entry', () => {
     osGlobalFailures.captureScreenshot = 'conflicted';
     await nextTick();
     expect(host.querySelector('.sc-row')?.textContent).toContain(shortcuts.globalTaken);
-    expect(notice()?.getAttribute('data-tone')).toBe('error');
+    expect(notice()?.getAttribute('data-tone')).toBe('danger');
     expect(noticeIcon()).toBe('exclamation');
 
     osGlobalFailures.captureScreenshot = 'invalid';
     await nextTick();
     expect(host.querySelector('.sc-row')?.textContent).toContain(shortcuts.invalid);
-    expect(notice()?.getAttribute('data-tone')).toBe('error');
+    expect(notice()?.getAttribute('data-tone')).toBe('danger');
     expect(noticeIcon()).toBe('exclamation');
 
     osGlobalFailures.captureScreenshot = 'channel-disabled';

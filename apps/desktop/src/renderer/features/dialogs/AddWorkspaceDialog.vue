@@ -533,7 +533,7 @@ const frameAttrs = computed<Record<string, unknown>>(() => {
         <Button
           v-if="!embedded && mkdirFs"
           class="new-folder-trigger"
-          variant="outline"
+          variant="outlined"
           size="xs"
           :aria-expanded="createOpen"
           :disabled="loading || !currentPath || creatingFolder"
@@ -547,7 +547,7 @@ const frameAttrs = computed<Record<string, unknown>>(() => {
       <div v-if="embedded && mkdirFs" class="path-tools">
         <Button
           class="new-folder-trigger"
-          variant="outline"
+          variant="outlined"
           size="md"
           :aria-expanded="createOpen"
           :disabled="loading || !currentPath || creatingFolder"
@@ -601,7 +601,7 @@ const frameAttrs = computed<Record<string, unknown>>(() => {
             <Spinner size="sm" />{{ isRemote ? t('workspace.remoteBrowsing', { device: hostName }) : t('workspace.browsing') }}
           </div>
           <template v-else>
-            <Banner v-if="searchFailed" class="search-error" variant="danger" role="alert">
+            <Banner v-if="searchFailed" class="search-error" tone="danger" role="alert">
               <span class="banner-row">
                 <span>{{ t('workspace.searchFailed') }}</span>
                 <Button variant="secondary" size="xs" @click="runSearch(pathTrimmed)">{{ t('fileTree.retry') }}</Button>
@@ -644,7 +644,7 @@ const frameAttrs = computed<Record<string, unknown>>(() => {
         </div>
       </template>
 
-      <Banner v-if="browseFailed" class="browse-error" variant="danger" role="alert">
+      <Banner v-if="browseFailed" class="browse-error" tone="danger" role="alert">
         <span class="banner-row">
           <span class="browse-error-copy">
             <span>{{ isRemote ? t('workspace.remoteBrowseFailed') : t('workspace.addFailed') }}</span>
@@ -654,7 +654,7 @@ const frameAttrs = computed<Record<string, unknown>>(() => {
         </span>
       </Banner>
 
-      <Banner v-if="error" class="add-error" variant="danger" role="alert">{{ error }}</Banner>
+      <Banner v-if="error" class="add-error" tone="danger" role="alert">{{ error }}</Banner>
 
       <div class="actions">
         <Button v-if="!embedded" variant="secondary" :disabled="creatingFolder" @click="emit('close')">{{ t('workspace.cancel') }}</Button>

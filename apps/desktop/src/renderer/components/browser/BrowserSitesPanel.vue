@@ -128,7 +128,7 @@ onMounted(() => void refresh());
             </div>
           </template>
         </SettingsRow>
-        <InlineNotice v-if="error" tone="error" class="browser-sites-notice">{{ error }}</InlineNotice>
+        <InlineNotice v-if="error" tone="danger" class="browser-sites-notice">{{ error }}</InlineNotice>
       </SettingsSection>
       <SettingsSection class="browser-sites-data">
         <SettingsRow :label="t('browser.sites.cookies', { count: selected.cookieCount })">
@@ -143,13 +143,13 @@ onMounted(() => void refresh());
         <slot name="nav" />
         <SearchField v-model="query" :aria-label="t('browser.sites.search')" :placeholder="t('browser.sites.search')" />
       </div>
-      <InlineNotice v-if="error" tone="error" class="browser-sites-list-notice">{{ error }}</InlineNotice>
-      <BlockState v-if="!busy && visibleSites.length === 0" state="empty" :title="t('browser.sites.empty')" />
+      <InlineNotice v-if="error" tone="danger" class="browser-sites-list-notice">{{ error }}</InlineNotice>
+      <BlockState v-if="!busy && visibleSites.length === 0" status="empty" :title="t('browser.sites.empty')" />
       <SettingsSection v-else-if="visibleSites.length > 0">
         <SettingsRow
           v-for="site in visibleSites"
           :key="site.origin"
-          variant="two-line"
+          lines="two"
           interactive
           :disabled="busy"
           :data-settings-subpage-origin="site.origin"

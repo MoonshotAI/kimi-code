@@ -12,7 +12,7 @@ import { useHostFailureText } from '../composables/useHostFailureText';
 import HostTestResult from './HostTestResult.vue';
 import SettingsPageAction, { SettingsPageActionsKey } from './SettingsPageAction.vue';
 import SettingsSubpage from './SettingsSubpage.vue';
-import { InlineNotice, SettingsRow, SettingsSection, StatusLabel, type StatusLabelType } from './ui';
+import { InlineNotice, SettingsRow, SettingsSection, StatusLabel, type StatusLabelStatus } from './ui';
 
 const props = defineProps<{
   openSshConfig?: (path: string) => void;
@@ -107,7 +107,7 @@ function statusLabel(row: AppHost): string {
   return t(`workspace.hostState.${retrying(row) ? 'retrying' : connectionState(row)}`);
 }
 
-function statusType(row: AppHost): StatusLabelType {
+function rowStatus(row: AppHost): StatusLabelStatus {
   if (rowNotice(row) === 'copyFailed') return 'error';
   const state = connectionState(row);
   if (state === 'ready') return 'success';
@@ -617,7 +617,7 @@ void loadHosts();
               :hint="testFailure?.hint"
               :detail="testFailure?.detail"
             />
-            <InlineNotice v-if="error" tone="error" role="alert">{{ error }}</InlineNotice>
+            <InlineNotice v-if="error" tone="danger" role="alert">{{ error }}</InlineNotice>
             <div class="re-foot-actions">
               <Button v-if="pageMode === 'edit' && original" variant="secondary" danger :disabled="busy || testing" @click="remove(original)">{{ t('settings.hosts.delete') }}</Button>
               <span class="re-spacer" />
@@ -629,7 +629,7 @@ void loadHosts();
         </template>
 
         <section v-else-if="showHostPicker" class="re-hosts" :aria-label="t('settings.hosts.sshHostsTitle')">
-          <InlineNotice v-if="sshHostsFailed" tone="error" role="alert" class="re-hosts-note">{{ t('settings.hosts.sshHostsFailed') }}</InlineNotice>
+          <InlineNotice v-if="sshHostsFailed" tone="danger" role="alert" class="re-hosts-note">{{ t('settings.hosts.sshHostsFailed') }}</InlineNotice>
           <SettingsSection v-else-if="detectedHosts.length > 0" class="re-hosts-list" role="list">
             <SettingsRow v-for="entry in detectedHosts" :key="entry.alias" class="re-host" role="listitem">
               <span class="re-host-copy">
@@ -644,7 +644,7 @@ void loadHosts();
           <p v-else-if="sshHosts && !sshHosts.exists" class="re-hosts-note">{{ t('settings.hosts.sshHostsMissing') }}</p>
           <p v-else-if="sshHosts && sshHosts.hosts.length === 0" class="re-hosts-note">{{ t('settings.hosts.sshHostsEmpty') }}</p>
           <p v-else-if="sshHosts" class="re-hosts-note">{{ t('settings.hosts.sshHostsAllAdded') }}</p>
-          <InlineNotice v-if="error" tone="error" role="alert">{{ error }}</InlineNotice>
+          <InlineNotice v-if="error" tone="danger" role="alert">{{ error }}</InlineNotice>
         </section>
       </div>
     </SettingsSubpage>
@@ -672,7 +672,7 @@ void loadHosts();
               <span class="re-row-copy">
                 <span class="re-row-title">
                   <span class="re-row-name">{{ hostDisplayName(row) }}</span>
-                  <StatusLabel class="re-row-status" :class="`re-row-status--${statusKey(row)}`" :type="statusType(row)" :label="statusLabel(row)" />
+                  <StatusLabel class="re-row-status" :class="`re-row-status--${statusKey(row)}`" :status="rowStatus(row)" :label="statusLabel(row)" />
                 </span>
                 <span class="re-row-sub">
                   <Tooltip v-if="showsFailure(row)" :text="row.connectError">
@@ -761,7 +761,7 @@ void loadHosts();
             </div>
           </div>
           <div v-if="noticeOpen(row)" class="re-row-setup">
-            <InlineNotice v-if="copyFeedback(row)?.status === 'failed'" tone="error">{{ setupText(row) }}</InlineNotice>
+            <InlineNotice v-if="copyFeedback(row)?.status === 'failed'" tone="danger">{{ setupText(row) }}</InlineNotice>
             <p v-else class="re-row-setup-text">{{ setupText(row) }}</p>
             <div class="re-row-setup-actions">
               <Button class="re-row-sign-in" variant="secondary" size="xs" @click="store.openLogin(row.id)">{{ t('workspace.hostNotice.signIn') }}</Button>
@@ -775,7 +775,7 @@ void loadHosts();
         <p class="re-empty__hint">{{ t('settings.hosts.emptyHint') }}</p>
       </div>
 
-      <InlineNotice v-if="error" class="re-notice" tone="error" role="alert" divided>{{ error }}</InlineNotice>
+      <InlineNotice v-if="error" class="re-notice" tone="danger" role="alert" divided>{{ error }}</InlineNotice>
       <InlineNotice v-if="loadFailed" class="re-notice re-load-failed" tone="warning" divided>
         {{ t('settings.hosts.statusFailed') }}
         <template #action>

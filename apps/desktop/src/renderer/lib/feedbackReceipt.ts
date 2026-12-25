@@ -34,7 +34,7 @@ function showFeedbackToast(options: ToastOptions, signal: AbortSignal): () => bo
 }
 
 export function showFeedbackError(message: string, signal: AbortSignal): void {
-  showFeedbackToast({ variant: 'danger', title: t(message) }, signal);
+  showFeedbackToast({ tone: 'danger', title: t(message) }, signal);
 }
 
 function attachmentNames(items: readonly FeedbackAttachment[]): string {
@@ -56,7 +56,7 @@ export function showFeedbackReceipt(
   },
 ): void {
   showFeedbackToast({
-    variant: 'success',
+    tone: 'success',
     title: t('feedback.submittedId', { id: feedbackId }),
     copyLink: { url: String(feedbackId), label: t('feedback.copyId'), copiedLabel: t('warnings.copied') },
   }, signal);
@@ -142,7 +142,7 @@ export function showFeedbackReceipt(
 
   function showFailedAttachments(files: readonly FeedbackAttachment[]): void {
     const dismissFailure = showFeedbackToast({
-      variant: 'danger',
+      tone: 'danger',
       title: t('feedback.uploadFailed', { names: attachmentNames(files) }),
       actions: [{ label: t('feedback.retryUpload'), onClick: retry }],
     }, signal);
@@ -155,7 +155,7 @@ export function showFeedbackReceipt(
       const failed = await upload(files, 'retry');
       if (!dismissProgress()) return;
       if (failed.length > 0) showFailedAttachments(failed);
-      else showFeedbackToast({ variant: 'success', title: t('feedback.uploadComplete', { names: attachmentNames(files) }) }, signal);
+      else showFeedbackToast({ tone: 'success', title: t('feedback.uploadComplete', { names: attachmentNames(files) }) }, signal);
     }
   }
 

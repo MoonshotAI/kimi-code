@@ -26,7 +26,7 @@ function notifyCopied(): void {
   toast({
     layout: 'bar',
     mode: 'replace',
-    variant: 'success',
+    tone: 'success',
     title: t('plugins.copiedError'),
     duration: 3_000,
   });

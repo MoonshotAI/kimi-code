@@ -101,7 +101,7 @@ const checkResultText = computed(() => {
   <section class="panel">
     <SettingsSection :title="t('settings.versionAndUpdates')">
       <SettingsRow
-        variant="two-line"
+        lines="two"
         :label="t('settings.appVersion')"
         :description="t('settings.appVersionHint')"
       >
@@ -111,7 +111,7 @@ const checkResultText = computed(() => {
       </SettingsRow>
       <SettingsRow
         v-if="!desktopBridge"
-        variant="two-line"
+        lines="two"
         :label="t('settings.serverVersion')"
         :description="t('settings.serverVersionHint')"
       >
@@ -131,7 +131,7 @@ const checkResultText = computed(() => {
       </SettingsRow>
       <SettingsRow
         v-if="!desktopBridge"
-        variant="two-line"
+        lines="two"
         :label="t('settings.serverAddress')"
         :description="t('settings.serverAddressHint')"
       >
@@ -150,7 +150,8 @@ const checkResultText = computed(() => {
       </SettingsRow>
       <SettingsRow
         v-if="updateTracker.canCheck"
-        :variant="checkResult?.outcome === 'error' ? 'two-line-error' : 'two-line'"
+        lines="two"
+        :tone="checkResult?.outcome === 'error' ? 'danger' : 'neutral'"
         :label="t('settings.checkUpdate')"
         :description="checkResultText || t('settings.checkUpdateHint')"
       >
@@ -163,7 +164,7 @@ const checkResultText = computed(() => {
       <SettingsRow
         v-if="updateTracker.canToggleAutoDownload"
         as="label"
-        variant="two-line"
+        lines="two"
         :label="t('settings.autoDownloadUpdate')"
         :description="t('settings.autoDownloadUpdateHint')"
       >
@@ -178,7 +179,7 @@ const checkResultText = computed(() => {
     </SettingsSection>
 
     <SettingsSection :title="t('settings.diagnostics')">
-      <SettingsRow as="label" variant="two-line">
+      <SettingsRow as="label" lines="two">
         <div class="about-row-title">{{ t('settings.debugMode') }}</div>
         <div class="about-row-hint">{{ t('settings.debugModeHint') }}</div>
         <div v-if="debugModeLockSource() === 'KIMI_CODE_DEBUG'" class="about-row-hint">
@@ -199,7 +200,7 @@ const checkResultText = computed(() => {
       <SettingsRow
         v-if="isDebugModeEnabled()"
         as="label"
-        variant="two-line"
+        lines="two"
         class="debug-context-row"
         :label="t('settings.debugContext')"
         :description="t('settings.debugContextHint')"
@@ -213,7 +214,7 @@ const checkResultText = computed(() => {
         </template>
       </SettingsRow>
       <SettingsRow
-        variant="two-line"
+        lines="two"
         :label="t('settings.exportLog')"
         :description="t('settings.exportLogHint')"
       >
@@ -226,7 +227,7 @@ const checkResultText = computed(() => {
     <SettingsSection v-if="desktopBridge" :title="t('settings.accessibility')">
       <SettingsRow
         as="label"
-        variant="two-line"
+        lines="two"
         :label="t('settings.terminalScreenReader')"
         :description="t('settings.terminalScreenReaderHint')"
       >

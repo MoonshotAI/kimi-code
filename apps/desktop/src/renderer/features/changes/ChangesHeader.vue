@@ -168,7 +168,7 @@ const prStateLabel = computed(() => {
         <span class="chdr-branch">
           <Icon name="git-merge" size="sm" />
           <span class="chdr-bn chdr-sha">{{ gitStatus.head }}</span>
-          <Badge size="sm" variant="neutral">{{ t('diff.detached') }}</Badge>
+          <Badge size="sm">{{ t('diff.detached') }}</Badge>
         </span>
       </Tooltip>
       <Tooltip v-else :text="branchTip">
@@ -177,7 +177,7 @@ const prStateLabel = computed(() => {
           <span class="chdr-bn">{{ gitStatus.branch }}</span>
           <span v-if="gitStatus.ahead > 0" class="chdr-ahead"><Icon name="arrow-up" size="sm" />{{ gitStatus.ahead }}</span>
           <span v-if="gitStatus.behind > 0" class="chdr-behind"><Icon name="arrow-down" size="sm" />{{ gitStatus.behind }}</span>
-          <Badge v-if="!gitStatus.upstream" size="sm" variant="neutral">{{ t('diff.localOnly') }}</Badge>
+          <Badge v-if="!gitStatus.upstream" size="sm">{{ t('diff.localOnly') }}</Badge>
           <Icon v-else-if="gitStatus.ahead === 0 && gitStatus.behind === 0" class="chdr-ok" name="check" size="sm" />
         </span>
       </Tooltip>

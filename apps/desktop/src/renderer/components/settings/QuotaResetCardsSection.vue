@@ -101,11 +101,11 @@ function onNoQuotaOpenChange(open: boolean): void {
       </Link>
     </template>
 
-    <BlockState v-if="controller.loading.value" state="loading" />
+    <BlockState v-if="controller.loading.value" status="loading" />
 
     <BlockState
       v-else-if="controller.loadError.value !== null"
-      state="error"
+      status="error"
       :title="controller.loadError.value"
       :retry-label="t('settings.quotaReset.retry')"
       @retry="void controller.reload()"
@@ -113,7 +113,7 @@ function onNoQuotaOpenChange(open: boolean): void {
 
     <BlockState
       v-else-if="controller.availableCards.value.length === 0"
-      state="empty"
+      status="empty"
       inline
       :title="t('settings.quotaReset.emptyAvailable')"
     />
@@ -122,7 +122,7 @@ function onNoQuotaOpenChange(open: boolean): void {
       <SettingsRow
         v-for="card in controller.availableCards.value"
         :key="card.id"
-        :variant="expireHint(card) ? 'two-line' : 'one-line'"
+        :lines="expireHint(card) ? 'two' : 'one'"
         :label="rowTitle(card)"
         :description="expireHint(card)"
       >

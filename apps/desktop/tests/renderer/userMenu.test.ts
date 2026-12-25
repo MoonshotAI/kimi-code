@@ -345,7 +345,7 @@ describe('UserMenu enterprise workspace behavior', () => {
     await nextTick();
 
     expect(mockToast).toHaveBeenCalledExactlyOnceWith({
-      variant: 'success',
+      tone: 'success',
       position: 'bottom-right',
       title: '当前身份已切换为「Acme Studio」，后续用量计入对应空间',
     });
@@ -425,7 +425,7 @@ describe('UserMenu enterprise workspace behavior', () => {
         '   ',
       );
       expect(mockToast).toHaveBeenCalledExactlyOnceWith({
-        variant: 'success',
+        tone: 'success',
         position: 'bottom-right',
         title: toastTitle,
       });
@@ -591,7 +591,7 @@ describe('UserMenu enterprise workspace behavior', () => {
         'Acme Studio',
       );
       expect(mockToast).toHaveBeenCalledExactlyOnceWith({
-        variant: 'success',
+        tone: 'success',
         position: 'bottom-right',
         title: '当前身份已切换为「Acme Studio」，后续用量计入对应空间',
       });
@@ -627,7 +627,7 @@ describe('UserMenu enterprise workspace behavior', () => {
     await nextTick();
 
     expect(mockToast).toHaveBeenNthCalledWith(1, {
-      variant: 'danger',
+      tone: 'danger',
       position: 'bottom-right',
       title: '企业空间已停用',
       message: '请联系企业管理员恢复使用',
@@ -639,7 +639,7 @@ describe('UserMenu enterprise workspace behavior', () => {
     await nextTick();
 
     expect(mockToast).toHaveBeenNthCalledWith(2, {
-      variant: 'danger',
+      tone: 'danger',
       position: 'bottom-right',
       title: '切换工作空间失败',
       message: 'Workspace service temporarily unavailable',

@@ -164,7 +164,7 @@ export function usePluginCapabilityGuides(
       stopCuPermissionWatch();
       toast({
         mode: 'replace',
-        variant: 'danger',
+        tone: 'danger',
         title: t('settings.plugins.cuPermissionRequestFailedTitle'),
         message: t('settings.plugins.cuPermissionRequestFailedMessage'),
         duration: 5_000,

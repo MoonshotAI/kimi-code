@@ -11,7 +11,7 @@ import type { ToastOptions } from './toastTypes';
 
 const props = withDefaults(defineProps<ToastOptions>(), {
   layout: 'card',
-  variant: 'info',
+  tone: 'info',
   title: '',
 });
 
@@ -24,7 +24,7 @@ const copied = ref(false);
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 
 const timer = useToastTimer({
-  duration: () => props.duration ?? (props.layout === 'bar' ? 8000 : props.variant === 'danger' ? 12000 : 6000),
+  duration: () => props.duration ?? (props.layout === 'bar' ? 8000 : props.tone === 'danger' ? 12000 : 6000),
   onExpire: () => emit('close'),
 });
 
@@ -83,19 +83,19 @@ onUnmounted(() => {
   <div
     v-if="layout === 'bar'"
     class="ui-toast-bar"
-    :class="`ui-toast--${variant}`"
+    :class="`ui-toast--${tone}`"
     role="status"
     @pointerenter="timer.pause"
     @pointerleave="resume"
   >
     <span
-      v-if="variant === 'success' || variant === 'danger' || variant === 'warning' || running"
+      v-if="tone === 'success' || tone === 'danger' || tone === 'warning' || running"
       class="ui-toast__icon"
       aria-hidden="true"
     >
       <Spinner v-if="running" size="sm" />
-      <Icon v-else-if="variant === 'danger'" name="close" />
-      <Icon v-else-if="variant === 'warning'" name="alert-triangle" />
+      <Icon v-else-if="tone === 'danger'" name="close" />
+      <Icon v-else-if="tone === 'warning'" name="alert-triangle" />
       <Icon v-else name="check" />
     </span>
     <span class="ui-toast-bar__body">
@@ -122,16 +122,16 @@ onUnmounted(() => {
   <div
     v-else
     class="ui-toast"
-    :class="`ui-toast--${variant}`"
+    :class="`ui-toast--${tone}`"
     role="status"
     @pointerenter="timer.pause"
     @pointerleave="resume"
   >
     <span class="ui-toast__icon" aria-hidden="true">
       <slot name="icon">
-        <Icon v-if="variant === 'success'" name="check" />
-        <Icon v-else-if="variant === 'danger'" name="close" />
-        <Icon v-else-if="variant === 'warning'" name="alert-triangle" />
+        <Icon v-if="tone === 'success'" name="check" />
+        <Icon v-else-if="tone === 'danger'" name="close" />
+        <Icon v-else-if="tone === 'warning'" name="alert-triangle" />
         <Icon v-else name="info" />
       </slot>
     </span>

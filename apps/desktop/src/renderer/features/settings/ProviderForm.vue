@@ -606,21 +606,21 @@ const editTitle = computed(() =>
       <ProviderBrandIcon :id="props.provider.id" :base-url="props.provider.baseUrl" size="sm" />
     </template>
     <template v-if="props.mode === 'edit' && props.provider !== undefined" #title-trail>
-      <Badge variant="neutral" size="sm">{{ props.provider.type }}</Badge>
-      <Badge v-if="registry !== undefined" variant="neutral" size="sm">
+      <Badge size="sm">{{ props.provider.type }}</Badge>
+      <Badge v-if="registry !== undefined" size="sm">
         {{ t('providers.registry.badge', { host: registryHost }) }}
       </Badge>
     </template>
 
     <div class="pf provider-form">
       <div v-if="error" ref="errorBox" class="provider-form__banner">
-        <Banner variant="danger">
+        <Banner tone="danger">
           <template #icon><Icon name="exclamation" size="md" /></template>
           {{ error }}
         </Banner>
       </div>
 
-      <Banner v-if="registry !== undefined" class="provider-form__banner" variant="info">
+      <Banner v-if="registry !== undefined" class="provider-form__banner" tone="info">
         <span class="pf-registry-banner">
           <span>{{ t('providers.registry.managedBy', { host: registryHost }) }}</span>
           <template v-if="registry.excluded.length > 0">
@@ -738,11 +738,11 @@ const editTitle = computed(() =>
         </div>
         <BlockState
           v-if="props.mode === 'preset' && catalogState === 'loading'"
-          state="loading"
+          status="loading"
         />
         <BlockState
           v-else-if="props.mode === 'preset' && catalogState === 'error'"
-          state="error"
+          status="error"
           :title="t('providers.catalog.loadError')"
           :retry-label="t('providers.catalog.retry')"
           @retry="loadCatalog"

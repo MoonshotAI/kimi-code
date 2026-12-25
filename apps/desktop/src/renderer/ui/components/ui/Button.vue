@@ -14,7 +14,7 @@ type ButtonProps = {
   keys?: readonly string[];
 } & (
   | { variant?: 'primary' | 'secondary'; danger?: boolean }
-  | { variant: 'outline'; danger?: false }
+  | { variant: 'outlined'; danger?: false }
 );
 
 const props = withDefaults(defineProps<ButtonProps>(), {
@@ -173,16 +173,16 @@ const capParts = computed<CapPart[]>(() =>
   color: var(--color-text-quaternary);
 }
 
-.ui-button--outline {
+.ui-button--outlined {
   background-color: transparent;
   color: var(--color-text);
   border-color: var(--color-line);
 }
-.ui-button--outline:not(:disabled):hover,
-.ui-button--outline:not(:disabled):active {
+.ui-button--outlined:not(:disabled):hover,
+.ui-button--outlined:not(:disabled):active {
   background-color: var(--color-fill-1);
 }
-.ui-button--outline:disabled {
+.ui-button--outlined:disabled {
   background-color: transparent;
   color: var(--color-text-quaternary);
   border-color: var(--color-line);

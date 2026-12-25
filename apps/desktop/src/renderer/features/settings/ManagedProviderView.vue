@@ -75,8 +75,8 @@ function formatContext(size: string): string {
       <ProviderBrandIcon :id="props.provider?.id ?? MANAGED_KIMI_CODE_PROVIDER_ID" size="sm" />
     </template>
     <template #title-trail>
-      <Badge variant="neutral" size="sm">{{ t('providers.managedBuiltin') }}</Badge>
-      <Badge v-if="signedIn" variant="neutral" size="sm">{{ t('providers.managedBadge') }}</Badge>
+      <Badge size="sm">{{ t('providers.managedBuiltin') }}</Badge>
+      <Badge v-if="signedIn" size="sm">{{ t('providers.managedBadge') }}</Badge>
     </template>
 
     <SettingsSection v-if="signedIn">
@@ -115,7 +115,7 @@ function formatContext(size: string): string {
 
     <SettingsSection v-else>
       <SettingsRow
-        variant="two-line"
+        lines="two"
         :label="t('providers.managedLoginTitle')"
         :description="t('providers.managedLoginHint')"
       >

@@ -66,7 +66,7 @@ function onSelect(): void {
           <span class="manage-row__name" :class="{ 'is-directory': row.titleIsDirectory }">{{ row.title }}</span>
           <StatusLabel
             v-if="row.label"
-            type="muted"
+            status="muted"
             :label="t(row.label === 'deleted' ? 'worktreeManage.labelDeleted' : 'worktreeManage.labelArchived')"
           />
         </div>

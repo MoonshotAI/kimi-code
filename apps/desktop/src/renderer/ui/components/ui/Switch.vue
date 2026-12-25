@@ -4,7 +4,7 @@ withDefaults(
     modelValue: boolean;
     disabled?: boolean;
     label?: string;
-    size?: 'sm' | 'lg';
+    size?: 'sm' | 'md';
     decorative?: boolean;
   }>(),
   { size: 'sm' },
@@ -53,7 +53,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>();
   background: var(--color-fill-3);
   transition: background var(--duration-slow) var(--ease-in-out);
 }
-.ui-switch--lg {
+.ui-switch--md {
   --ui-switch-thumb: 20px;
   --ui-switch-hover-thumb: 16px;
   width: 44px;
