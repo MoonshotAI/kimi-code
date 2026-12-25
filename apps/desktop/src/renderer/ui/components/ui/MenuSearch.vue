@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import Icon from './Icon.vue';
+import SearchClearButton from './SearchClearButton.vue';
 import { isImeKeyEvent } from '../../composables/imeComposition';
 
 defineProps<{
@@ -25,6 +26,11 @@ function focus(): void {
 }
 
 defineExpose({ focus });
+
+function clear(): void {
+  emit('update:modelValue', '');
+  input.value?.focus();
+}
 
 function onKeydown(event: KeyboardEvent): void {
   if (isImeKeyEvent(event)) return;
@@ -54,6 +60,7 @@ function onKeydown(event: KeyboardEvent): void {
       @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
       @keydown="onKeydown"
     />
+    <SearchClearButton v-if="modelValue.length > 0" size="xs" tabindex="-1" @click="clear" />
   </div>
 </template>
 

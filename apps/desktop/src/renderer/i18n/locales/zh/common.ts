@@ -2,6 +2,7 @@ export default {
   confirm: '确认',
   cancel: '取消',
   close: '关闭',
+  clearSearch: '清空搜索',
   dismiss: '关闭',
   loading: '加载中',
   copy: '复制',

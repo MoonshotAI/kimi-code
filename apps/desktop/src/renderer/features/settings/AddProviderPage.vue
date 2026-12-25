@@ -20,7 +20,7 @@ import {
 import { warningsStore, modelsStore } from '../../client/stores';
 import { useModelProvider } from '../../client/composables';
 import { splitSearchMatches } from '../../lib/highlightMatch';
-import { Button, Icon, IconButton, Input, isImeKeyEvent, Link, Select } from '../../ui';
+import { Button, Icon, IconButton, Input, isImeKeyEvent, Link, SearchField, Select } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import ProviderForm from './ProviderForm.vue';
 import ProviderIdField from './ProviderIdField.vue';
@@ -463,18 +463,11 @@ async function submitRegistry(): Promise<void> {
           @retry="loadCatalog"
         />
         <template v-else>
-          <label class="settings-search-field">
-            <Icon name="search" size="md" />
-            <input
-              v-model="search"
-              class="settings-search-input"
-              type="search"
-              :aria-label="t('providers.catalog.searchPlaceholder')"
-              :placeholder="t('providers.catalog.searchPlaceholder')"
-              autocomplete="off"
-              spellcheck="false"
-            />
-          </label>
+          <SearchField
+            v-model="search"
+            :aria-label="t('providers.catalog.searchPlaceholder')"
+            :placeholder="t('providers.catalog.searchPlaceholder')"
+          />
           <div v-if="filtered.length === 0" class="ap-empty">
             <Icon name="search" size="lg" class="ap-empty-icon" />
             <div class="ap-empty-title">{{ t('providers.catalog.empty') }}</div>
@@ -654,8 +647,6 @@ async function submitRegistry(): Promise<void> {
 
 <style scoped src="./provider-form.css"></style>
 
-<style scoped src="./search-field.css"></style>
-
 <style scoped>
 .ap-page {
   display: flex;
@@ -700,7 +691,7 @@ async function submitRegistry(): Promise<void> {
 }
 
 .ap-catalog { display: flex; flex-direction: column; gap: var(--space-3); }
-.ap-catalog > .settings-search-field { flex: none; }
+.ap-catalog > .ui-search-field { flex: none; }
 .ap-empty {
   display: flex;
   flex-direction: column;

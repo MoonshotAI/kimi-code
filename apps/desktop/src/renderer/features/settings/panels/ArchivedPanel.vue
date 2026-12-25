@@ -6,7 +6,7 @@ import { useSessionToasts, useWorkspaceViews } from '../../../client/composables
 import { hostsStore, sessionListStore, workspacesStore } from '../../../client/stores';
 import { logWarn, nativePath, workspaceRootKey } from '../../../core/lib';
 import { splitSearchMatches } from '../../../lib/highlightMatch';
-import { Button, Icon, SegmentedControl, Select, Spinner } from '../../../ui';
+import { Button, Icon, SearchField, SegmentedControl, Select, Spinner } from '../../../ui';
 import SettingsPageAction, { SettingsPageActionsKey } from '../SettingsPageAction.vue';
 import { SettingsRow, SettingsSection } from '../ui';
 
@@ -129,16 +129,12 @@ function archiveTime(iso: string): string {
     <p v-else class="panel-desc panel-desc--standalone">{{ t('settings.archivedDesc') }}</p>
 
     <div class="archive-toolbar">
-      <label class="settings-search-field">
-        <Icon name="search" size="md" />
-        <input
-          v-model="archiveQuery"
-          class="settings-search-input archive-search"
-          type="search"
-          :aria-label="t('settings.archivedSearch')"
-          :placeholder="t('settings.archivedSearch')"
-        />
-      </label>
+      <SearchField
+        v-model="archiveQuery"
+        class="archive-search"
+        :aria-label="t('settings.archivedSearch')"
+        :placeholder="t('settings.archivedSearch')"
+      />
       <SegmentedControl
         size="sm"
         class="archive-sort"
@@ -205,7 +201,6 @@ function archiveTime(iso: string): string {
   </section>
 </template>
 
-<style scoped src="../search-field.css"></style>
 <style scoped>
 .panel-desc {
   margin: 0;
@@ -320,6 +315,6 @@ function archiveTime(iso: string): string {
 }
 @media (max-width: 640px) {
   .archive-toolbar { flex-direction: column; align-items: stretch; }
-  .settings-search-field { min-width: 0; }
+  .archive-search { min-width: 0; }
 }
 </style>

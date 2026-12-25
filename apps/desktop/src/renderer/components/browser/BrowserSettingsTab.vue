@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { copyTextToClipboard } from '../../core/lib';
-import { Button, Favicon, Icon, IconButton, ProgressBar, SegmentedControl, Select, Switch } from '../../ui';
+import { Button, Favicon, Icon, IconButton, ProgressBar, SearchField, SegmentedControl, Select, Switch } from '../../ui';
 import { BROWSER_AGENT_DOWNLOAD_LIMITS, BROWSER_AGENT_DOWNLOAD_LIMIT_DEFAULT } from '../../../shared/browser-data';
 import { formatDownloadBytes as formatBytes } from '../../../shared/browser-download-status';
 import type {
@@ -330,26 +330,18 @@ onUnmounted(() => {
         :aria-label="t('browser.settings.sectionAria')"
         @update:model-value="setSection"
       />
-      <label v-if="activeSection === 'downloads'" class="settings-search-field">
-        <Icon name="search" size="md" />
-        <input
-          v-model="downloadQuery"
-          class="settings-search-input bsp-search"
-          type="search"
-          :aria-label="t('browser.records.searchDownloads')"
-          :placeholder="t('browser.records.searchDownloads')"
-        />
-      </label>
-      <label v-else-if="activeSection === 'history'" class="settings-search-field">
-        <Icon name="search" size="md" />
-        <input
-          v-model="historyQuery"
-          class="settings-search-input bsp-search"
-          type="search"
-          :aria-label="t('browser.records.searchHistory')"
-          :placeholder="t('browser.records.searchHistory')"
-        />
-      </label>
+      <SearchField
+        v-if="activeSection === 'downloads'"
+        v-model="downloadQuery"
+        :aria-label="t('browser.records.searchDownloads')"
+        :placeholder="t('browser.records.searchDownloads')"
+      />
+      <SearchField
+        v-else-if="activeSection === 'history'"
+        v-model="historyQuery"
+        :aria-label="t('browser.records.searchHistory')"
+        :placeholder="t('browser.records.searchHistory')"
+      />
       <IconButton
         v-if="activeSection === 'downloads' || activeSection === 'history'"
         size="sm"
@@ -645,7 +637,6 @@ onUnmounted(() => {
   </div>
 </template>
 
-<style scoped src="../../features/settings/search-field.css"></style>
 <style scoped>
 .browser-settings-panel {
   display: block;

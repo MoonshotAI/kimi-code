@@ -25,6 +25,7 @@ export { default as PanelHeader } from './components/ui/PanelHeader.vue';
 export { default as Pill } from './components/ui/Pill.vue';
 export { default as RadioCardGroup } from './components/ui/RadioCardGroup.vue';
 export { default as ScrollArea } from './components/ui/ScrollArea.vue';
+export { default as SearchField } from './components/ui/SearchField.vue';
 export { default as SegmentedControl } from './components/ui/SegmentedControl.vue';
 export { default as Select, SelectCheckPlacementKey } from './components/ui/Select.vue';
 export { default as Skeleton } from './components/ui/Skeleton.vue';

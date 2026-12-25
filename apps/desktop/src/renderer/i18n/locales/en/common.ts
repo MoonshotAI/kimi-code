@@ -2,6 +2,7 @@ export default {
   confirm: 'Confirm',
   cancel: 'Cancel',
   close: 'Close',
+  clearSearch: 'Clear search',
   dismiss: 'Dismiss',
   loading: 'Loading',
   copy: 'Copy',

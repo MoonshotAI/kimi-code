@@ -183,7 +183,7 @@ describe('archived sessions in settings', () => {
   });
 
   it('highlights the matched part of an archived title while searching', async () => {
-    const input = document.querySelector<HTMLInputElement>('.archive-search')!;
+    const input = document.querySelector<HTMLInputElement>('.archive-search input')!;
     input.value = 'login';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await flush();
