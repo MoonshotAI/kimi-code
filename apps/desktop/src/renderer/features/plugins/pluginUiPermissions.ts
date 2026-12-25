@@ -48,6 +48,8 @@ const SCOPE_PERMISSION_I18N_KEY: Record<AppPluginPermissionScope, string> = {
   'session:write': 'settings.plugins.permScopeSessionWrite',
   'session:interactions': 'settings.plugins.permScopeSessionInteractions',
   'workspace:read': 'settings.plugins.permScopeWorkspaceRead',
+  'workspace:files': 'settings.plugins.permScopeWorkspaceFiles',
+  'workspace:git': 'settings.plugins.permScopeWorkspaceGit',
   'workspace:sessions': 'settings.plugins.permScopeWorkspaceSessions',
   'workspace:all': 'settings.plugins.permScopeWorkspaceAll',
   'tools:register': 'settings.plugins.permScopeToolsRegister',
@@ -62,6 +64,8 @@ const SCOPE_PERMISSION_ICON: Record<AppPluginPermissionScope, IconName> = {
   'session:write': 'message',
   'session:interactions': 'shield-question',
   'workspace:read': 'folder',
+  'workspace:files': 'file-text',
+  'workspace:git': 'git-fork',
   'workspace:sessions': 'folder',
   'workspace:all': 'folder',
   'tools:register': 'terminal',
@@ -79,6 +83,7 @@ export function resolvePluginSummaryItemIcon(key: string): IconName {
   if (key.startsWith('network:')) return 'globe';
   if (key.startsWith('skill:')) return 'skill';
   if (key.startsWith('mcp:')) return 'mcp';
+  if (key.startsWith('backend:')) return 'terminal';
   if (key.startsWith('hooks:')) return 'sparkles';
   if (key.startsWith('sandbox:')) {
     const sb = key.slice('sandbox:'.length) as AppPluginSandboxPermission;

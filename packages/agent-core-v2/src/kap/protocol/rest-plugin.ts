@@ -13,6 +13,8 @@ const PLUGIN_PERMISSION_SCOPES_WIRE = [
   'session:write',
   'session:interactions',
   'workspace:read',
+  'workspace:files',
+  'workspace:git',
   'workspace:sessions',
   'workspace:all',
   'tools:register',
@@ -115,6 +117,7 @@ export const pluginUiManifestWireSchema = z.object({
   entry_path: z.string().optional(),
   display_name: z.string().optional(),
   icon: z.string().optional(),
+  activation_events: z.array(z.string()).optional(),
   pages: z.array(pluginContributedPageWireSchema).optional(),
   panels: z.array(pluginContributedPanelWireSchema).optional(),
   session_cards: z.array(pluginContributedSessionCardWireSchema).optional(),
@@ -158,6 +161,7 @@ export const pluginSummarySchema = z.object({
   enabled_mcp_server_count: z.number(),
   hook_count: z.number(),
   command_count: z.number(),
+  has_backend: z.boolean().optional(),
   has_errors: z.boolean(),
   diagnostics: z.array(
     z.object({ severity: z.enum(['error', 'warn', 'info']), message: z.string() }),
@@ -180,17 +184,18 @@ export const pluginSummarySchema = z.object({
   asset_token: z.string().optional(),
   ui: pluginUiManifestWireSchema.optional(),
   ui_governance: pluginUiGovernanceWireSchema.optional(),
+  interface_locales: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
 });
 export type PluginSummaryWire = z.infer<typeof pluginSummarySchema>;
 
 export const pluginMcpServerInfoSchema = z.object({
   name: z.string(),
+  transport: z.enum(['stdio', 'http', 'sse']),
   display_name: z.string().optional(),
   description: z.string().optional(),
   icon_url: z.string().optional(),
   runtime_name: z.string(),
   enabled: z.boolean(),
-  transport: z.enum(['stdio', 'http', 'sse']),
   command: z.string().optional(),
   args: z.array(z.string()).optional(),
   cwd: z.string().optional(),
@@ -199,6 +204,13 @@ export const pluginMcpServerInfoSchema = z.object({
   header_keys: z.array(z.string()).optional(),
 });
 export type PluginMcpServerInfoWire = z.infer<typeof pluginMcpServerInfoSchema>;
+
+export const pluginBackendInfoSchema = z.object({
+  entry: z.string(),
+  enabled: z.boolean(),
+  env_keys: z.array(z.string()).optional(),
+});
+export type PluginBackendInfoWire = z.infer<typeof pluginBackendInfoSchema>;
 
 export const pluginSkillInfoSchema = z.object({
   name: z.string(),
@@ -214,6 +226,7 @@ export const pluginPreviewTargetWireSchema = z.object({
   description: z.string().optional(),
   icon: z.string().optional(),
   hook_count: z.number(),
+  has_backend: z.boolean().optional(),
 });
 export type PluginPreviewTargetWire = z.infer<typeof pluginPreviewTargetWireSchema>;
 
@@ -221,6 +234,7 @@ export const pluginCapabilitiesSchema = z.object({
   target: pluginPreviewTargetWireSchema.optional(),
   skills: z.array(pluginSkillInfoSchema),
   mcp_servers: z.array(pluginMcpServerInfoSchema),
+  backend: pluginBackendInfoSchema.optional(),
   static_agents: z.array(pluginStaticAgentInfoSchema).optional(),
   trust_level: pluginTrustLevelWireSchema.optional(),
   ui: pluginUiManifestWireSchema.optional(),
@@ -234,6 +248,7 @@ export const pluginInfoSchema = pluginSummarySchema.extend({
   manifest_path: z.string().optional(),
   skills: z.array(pluginSkillInfoSchema),
   mcp_servers: z.array(pluginMcpServerInfoSchema),
+  backend: pluginBackendInfoSchema.optional(),
   shadowed_manifest_path: z.string().optional(),
   diagnostics: z.array(
     z.object({ severity: z.enum(['error', 'warn', 'info']), message: z.string() }),
@@ -575,12 +590,28 @@ export const pluginMcpToolCallResponseSchema = z.object({
   structured_content: z.unknown().optional(),
 });
 
+export const pluginBackendCallRequestSchema = z
+  .object({
+    method: z.string().trim().min(1),
+    args: z.unknown().optional(),
+    session_id: z.string().min(1).optional(),
+    timeout_ms: z.number().int().min(1).max(600_000).optional(),
+  })
+  .strict();
+export type PluginBackendCallRequest = z.infer<typeof pluginBackendCallRequestSchema>;
+
+export const pluginBackendCallResponseSchema = z.object({
+  result: z.unknown(),
+});
+export type PluginBackendCallResponse = z.infer<typeof pluginBackendCallResponseSchema>;
+
 export const pluginNetFetchRequestSchema = z
   .object({
     url: z.string().min(1),
     method: z.string().min(1).optional(),
     headers: z.record(z.string(), z.string()).optional(),
     body: z.string().optional(),
+    body_base64: z.string().optional(),
     timeout_ms: z.number().int().min(1).max(120_000).optional(),
     redirect: z.enum(['follow', 'manual', 'error']).optional(),
   })
@@ -592,6 +623,8 @@ export const pluginNetFetchResponseSchema = z.object({
   status_text: z.string(),
   headers: z.record(z.string(), z.string()),
   body_text: z.string(),
+  body_base64: z.string().optional(),
+  redirected: z.boolean().optional(),
 });
 export type PluginNetFetchResponse = z.infer<typeof pluginNetFetchResponseSchema>;
 
@@ -603,3 +636,82 @@ export const pluginPackageExportResponseSchema = z.object({
   size_bytes: z.number().int().nonnegative(),
 });
 export type PluginPackageExportResponseWire = z.infer<typeof pluginPackageExportResponseSchema>;
+
+export const pluginWorkspaceGitStatusRequestSchema = z
+  .object({
+    workspace_id: z.string().min(1).optional(),
+    session_id: z.string().min(1).optional(),
+    cwd: z.string().min(1).optional(),
+  })
+  .strict();
+export type PluginWorkspaceGitStatusRequestWire = z.infer<
+  typeof pluginWorkspaceGitStatusRequestSchema
+>;
+
+export const pluginWorkspaceGitEntryWireSchema = z.object({
+  path: z.string(),
+  status: z.string(),
+  staged: z.boolean(),
+  index_status: z.string().optional(),
+  worktree_status: z.string().optional(),
+  renamed_from: z.string().optional(),
+});
+export type PluginWorkspaceGitEntryWire = z.infer<typeof pluginWorkspaceGitEntryWireSchema>;
+
+export const pluginWorkspaceGitStatusResponseSchema = z.object({
+  cwd: z.string(),
+  branch: z.string(),
+  head_sha: z.string().nullable(),
+  ahead: z.number().int().nonnegative(),
+  behind: z.number().int().nonnegative(),
+  detached: z.boolean(),
+  clean: z.boolean(),
+  upstream: z.string().optional(),
+  entries: z.array(pluginWorkspaceGitEntryWireSchema),
+});
+export type PluginWorkspaceGitStatusResponseWire = z.infer<
+  typeof pluginWorkspaceGitStatusResponseSchema
+>;
+
+export const pluginWorkspaceListFilesRequestSchema = z
+  .object({
+    workspace_id: z.string().min(1).optional(),
+    session_id: z.string().min(1).optional(),
+    sub_path: z.string().optional(),
+    glob: z.string().min(1).optional(),
+    max_entries: z.number().int().min(1).max(10_000).optional(),
+    include_hidden: z.boolean().optional(),
+  })
+  .strict();
+export type PluginWorkspaceListFilesRequestWire = z.infer<
+  typeof pluginWorkspaceListFilesRequestSchema
+>;
+
+export const pluginWorkspaceListFilesResponseSchema = z.object({
+  files: z.array(z.string()),
+  truncated: z.boolean(),
+});
+export type PluginWorkspaceListFilesResponseWire = z.infer<
+  typeof pluginWorkspaceListFilesResponseSchema
+>;
+
+export const pluginWorkspaceReadTextRequestSchema = z
+  .object({
+    workspace_id: z.string().min(1).optional(),
+    session_id: z.string().min(1).optional(),
+    path: z.string().min(1),
+    max_bytes: z.number().int().min(1).max(1_048_576).optional(),
+  })
+  .strict();
+export type PluginWorkspaceReadTextRequestWire = z.infer<
+  typeof pluginWorkspaceReadTextRequestSchema
+>;
+
+export const pluginWorkspaceReadTextResponseSchema = z.object({
+  path: z.string(),
+  content: z.string(),
+  size_bytes: z.number().int().nonnegative(),
+});
+export type PluginWorkspaceReadTextResponseWire = z.infer<
+  typeof pluginWorkspaceReadTextResponseSchema
+>;

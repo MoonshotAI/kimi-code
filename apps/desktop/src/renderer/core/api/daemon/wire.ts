@@ -70,6 +70,8 @@ import type {
   oauthWorkspaceSwitchResponseSchema,
   pingMessageSchema,
   listPluginsResponseSchema,
+  pluginBackendCallResponseSchema,
+  pluginBackendInfoSchema,
   pluginCapabilitiesSchema,
   pluginDiagnosticReportResponseSchema,
   pluginFsListResponseSchema,
@@ -93,6 +95,9 @@ import type {
   pluginUiManifestWireSchema,
   pluginUiPermissionsWireSchema,
   pluginUiSettingWireSchema,
+  pluginWorkspaceGitStatusResponseSchema,
+  pluginWorkspaceListFilesResponseSchema,
+  pluginWorkspaceReadTextResponseSchema,
   pluginWorktreeCheckMergedResponseSchema,
   resolvedPluginSettingsResponseSchema,
   promptSkillActivationSchema,
@@ -431,6 +436,8 @@ export type WirePluginStaticAgentInfo = z.infer<typeof pluginStaticAgentInfoSche
 
 export type WirePluginMcpServerInfo = z.infer<typeof pluginMcpServerInfoSchema>;
 
+export type WirePluginBackendInfo = z.infer<typeof pluginBackendInfoSchema>;
+
 export type WirePluginCapabilities = z.infer<typeof pluginCapabilitiesSchema>;
 
 export type WirePluginMarketplaceEntry = z.infer<typeof pluginMarketplaceEntrySchema>;
@@ -465,9 +472,17 @@ export type WirePluginFsListResponse = z.infer<typeof pluginFsListResponseSchema
 
 export type WirePluginWorktreeCheckMergedResponse = z.infer<typeof pluginWorktreeCheckMergedResponseSchema>;
 
+export type WirePluginWorkspaceGitStatusResponse = z.infer<typeof pluginWorkspaceGitStatusResponseSchema>;
+
+export type WirePluginWorkspaceListFilesResponse = z.infer<typeof pluginWorkspaceListFilesResponseSchema>;
+
+export type WirePluginWorkspaceReadTextResponse = z.infer<typeof pluginWorkspaceReadTextResponseSchema>;
+
 export type WirePluginDiagnosticReportResponse = z.infer<typeof pluginDiagnosticReportResponseSchema>;
 
 export type WirePluginMcpToolCallResponse = z.infer<typeof pluginMcpToolCallResponseSchema>;
+
+export type WirePluginBackendCallResponse = z.infer<typeof pluginBackendCallResponseSchema>;
 
 export type WirePluginNetFetchResponse = z.infer<typeof pluginNetFetchResponseSchema>;
 

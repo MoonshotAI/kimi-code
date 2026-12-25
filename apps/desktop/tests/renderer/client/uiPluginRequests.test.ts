@@ -1,9 +1,21 @@
 // @vitest-environment jsdom
 import { File } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { configureUiPluginHostDelegates, useUiPlugins } from '../../../src/renderer/client/plugins';
+import {
+  configureUiPluginHostDelegates,
+  openPluginPage,
+  useUiPlugins,
+} from '../../../src/renderer/client/plugins';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
-import { eventually, closePluginBench, connectPlugin, diagnosticsOf, resetPluginBench, type PluginContext } from './uiPluginBench';
+import {
+  closePluginBench,
+  connectPlugin,
+  diagnosticsOf,
+  eventually,
+  loadPluginBridge,
+  resetPluginBench,
+  type PluginContext,
+} from './uiPluginBench';
 
 beforeEach(() => {
   resetPluginBench();
@@ -196,4 +208,298 @@ it('rejects a request the host does not know and records it for the author', asy
   ]);
   expect(useUiPlugins().pluginCrashErrors['board']).toBeUndefined();
   expect(sessionsStore().activeSessionId).toBe('here');
+});
+
+describe('sandbox fetch and ctx.net.fetch binary, abort, redirect, and single-dispatch guarantees', () => {
+  it('propagates AbortSignal cancellation across MessagePort without DataCloneError and aborts the host request', async () => {
+    let hostFetchSignal: AbortSignal | undefined;
+    let notifyHostStarted!: () => void;
+    const hostStarted = new Promise<void>((resolve) => {
+      notifyHostStarted = resolve;
+    });
+    const pluginNetFetch = vi.fn(
+      (_pluginId: string, input: { signal?: AbortSignal }) =>
+        new Promise<never>((_resolve, reject) => {
+          hostFetchSignal = input.signal;
+          notifyHostStarted();
+          input.signal?.addEventListener(
+            'abort',
+            () => {
+              reject(new DOMException('The operation was aborted.', 'AbortError'));
+            },
+            { once: true },
+          );
+        }),
+    );
+    resetPluginBench({ pluginNetFetch });
+
+    const { ctx } = await connectPlugin({
+      id: 'sample-plugin',
+      permissions: { network: ['https://api.example.com'] },
+    });
+
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(
+      ctx.net.fetch('https://api.example.com/pre-aborted', { signal: preAborted.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(pluginNetFetch).not.toHaveBeenCalled();
+
+    const liveController = new AbortController();
+    const pendingFetch = ctx.net.fetch('https://api.example.com/stream', {
+      method: 'POST',
+      body: 'payload',
+      signal: liveController.signal,
+    });
+    await hostStarted;
+    expect(hostFetchSignal?.aborted).toBe(false);
+
+    liveController.abort();
+    await expect(pendingFetch).rejects.toMatchObject({ name: 'AbortError' });
+    await eventually(() => expect(hostFetchSignal?.aborted).toBe(true));
+    expect(diagnosticsOf('sample-plugin')).toEqual([]);
+  });
+
+  it('dispatches external http(s) POST requests directly through ctx.net.fetch once without calling origFetch first', async () => {
+    const pluginNetFetch = vi.fn(async (_pluginId: string, input: { url: string; method?: string; body?: string }) => ({
+      status: 201,
+      statusText: 'Created',
+      headers: { 'content-type': 'application/json' },
+      bodyText: JSON.stringify({ ok: true, method: input.method, body: input.body }),
+      bodyBase64: Buffer.from(JSON.stringify({ ok: true, method: input.method, body: input.body }), 'utf8').toString('base64'),
+    }));
+    resetPluginBench({ pluginNetFetch });
+
+    const { ctx } = await connectPlugin({
+      id: 'sample-plugin',
+      permissions: { network: ['https://api.example.com'] },
+    });
+    const { createPluginFetch } = await loadPluginBridge();
+    const origFetch = vi.fn(async () => new Response('inline-data', { status: 200 }));
+    const sandboxFetch = createPluginFetch(ctx, origFetch);
+
+    const res = await sandboxFetch('https://api.example.com/items', {
+      method: 'POST',
+      body: 'x',
+    });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ ok: true, method: 'POST', body: 'x' });
+    expect(origFetch).not.toHaveBeenCalled();
+    expect(pluginNetFetch).toHaveBeenCalledTimes(1);
+
+    const dataRes = await sandboxFetch('data:text/plain;base64,aGk=');
+    expect(await dataRes.text()).toBe('inline-data');
+    expect(origFetch).toHaveBeenCalledTimes(1);
+    expect(pluginNetFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves non-UTF-8 binary bytes byte-for-byte and returns 302 with location on redirect: manual', async () => {
+    const binarySignature = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe, 0x00, 0x80, 0xc3, 0x28, 0xfe,
+    ]);
+    let capturedRequestBase64: string | undefined;
+    const pluginNetFetch = vi.fn(
+      async (
+        _pluginId: string,
+        input: { url: string; bodyBase64?: string; redirect?: string },
+      ) => {
+        if (input.url.endsWith('/redirect-step')) {
+          return {
+            status: 302,
+            statusText: 'Found',
+            headers: { location: 'https://sso.example.org/authorize?step=1' },
+            bodyText: '',
+            bodyBase64: '',
+            redirected: false,
+          };
+        }
+        capturedRequestBase64 = input.bodyBase64;
+        return {
+          status: 200,
+          statusText: 'OK',
+          headers: { 'content-type': 'image/png' },
+          bodyText: Buffer.from(binarySignature).toString('utf8'),
+          bodyBase64: Buffer.from(binarySignature).toString('base64'),
+          redirected: false,
+        };
+      },
+    );
+    resetPluginBench({ pluginNetFetch });
+
+    const { ctx } = await connectPlugin({
+      id: 'sample-plugin',
+      permissions: { network: ['https://api.example.com'] },
+    });
+
+    const binaryRes = await ctx.net.fetch('https://api.example.com/binary.png', {
+      method: 'POST',
+      body: binarySignature,
+    });
+    expect(Buffer.from(capturedRequestBase64 ?? '', 'base64').equals(Buffer.from(binarySignature))).toBe(true);
+    const receivedBytes = new Uint8Array(await binaryRes.arrayBuffer());
+    expect(Buffer.from(receivedBytes).equals(Buffer.from(binarySignature))).toBe(true);
+
+    const redirectRes = await ctx.net.fetch('https://api.example.com/redirect-step', {
+      redirect: 'manual',
+    });
+    expect(redirectRes.status).toBe(302);
+    expect(redirectRes.redirected).toBe(false);
+    expect(redirectRes.headers.get('location')).toBe('https://sso.example.org/authorize?step=1');
+  });
+});
+
+describe('symmetric ctx.ui.saveFile, exportPackage({ save: true }), and composer binary image attachments', () => {
+  it('returns { saved: true } on user confirmation and { saved: false } on cancellation across desktop and web pickers', async () => {
+    const zipBytes = new Uint8Array([0x50, 0x4b, 0x05, 0x06, 0x00, 0x00]);
+    resetPluginBench({
+      exportPluginPackage: vi.fn(async (pluginId: string) => ({
+        pluginId,
+        version: '1.0.0',
+        fileName: `${pluginId}-1.0.0.zip`,
+        zipBase64: Buffer.from(zipBytes).toString('base64'),
+        sizeBytes: zipBytes.byteLength,
+      })),
+    });
+
+    const { ctx } = await connectPlugin({
+      id: 'sample-plugin',
+      permissions: { scopes: ['plugins:manage'] },
+    });
+
+    const rawBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00]);
+    const desktopSave = vi
+      .fn()
+      .mockResolvedValueOnce({ saved: true, fileName: 'renamed-chart.png' })
+      .mockResolvedValueOnce({ saved: false });
+    vi.stubGlobal('kimiDesktop', { saveFile: desktopSave });
+
+    await expect(
+      ctx.ui.saveFile({ fileName: '../chart.png', data: rawBytes, mimeType: 'image/png' }),
+    ).resolves.toEqual({ saved: true, fileName: 'renamed-chart.png' });
+    expect(desktopSave).toHaveBeenCalledWith({
+      defaultName: 'chart.png',
+      bytes: expect.any(Uint8Array),
+      mimeType: 'image/png',
+    });
+    expect(
+      Buffer.from(desktopSave.mock.calls[0]![0].bytes).equals(Buffer.from(rawBytes)),
+    ).toBe(true);
+
+    await expect(
+      ctx.ui.saveFile({ fileName: 'chart.png', data: rawBytes, mimeType: 'image/png' }),
+    ).resolves.toEqual({ saved: false });
+
+    vi.stubGlobal('kimiDesktop', undefined);
+    const writtenChunks: Uint8Array[] = [];
+    const showSaveFilePicker = vi
+      .fn()
+      .mockResolvedValueOnce({
+        name: 'saved-notes.md',
+        createWritable: async () => ({
+          write: async (chunk: Uint8Array) => {
+            writtenChunks.push(chunk);
+          },
+          close: async () => {},
+        }),
+      })
+      .mockRejectedValueOnce(new DOMException('The user aborted a request.', 'AbortError'))
+      .mockResolvedValueOnce({
+        name: 'sample-plugin-1.0.0.zip',
+        createWritable: async () => ({
+          write: async (chunk: Uint8Array) => {
+            writtenChunks.push(chunk);
+          },
+          close: async () => {},
+        }),
+      })
+      .mockRejectedValueOnce(new DOMException('The user aborted a request.', 'AbortError'));
+    Object.defineProperty(window, 'showSaveFilePicker', {
+      configurable: true,
+      writable: true,
+      value: showSaveFilePicker,
+    });
+
+    try {
+      await expect(
+        ctx.ui.saveFile({ fileName: 'notes.md', data: 'hello world', mimeType: 'text/markdown' }),
+      ).resolves.toEqual({ saved: true, fileName: 'saved-notes.md' });
+      expect(new TextDecoder().decode(writtenChunks[0])).toBe('hello world');
+
+      await expect(
+        ctx.ui.saveFile({ fileName: 'notes.md', data: 'hello world' }),
+      ).resolves.toEqual({ saved: false });
+
+      const exportedSaved = await ctx.plugins.exportPackage('sample-plugin', { save: true });
+      expect(exportedSaved).toMatchObject({
+        pluginId: 'sample-plugin',
+        fileName: 'sample-plugin-1.0.0.zip',
+        saved: true,
+      });
+
+      const exportedCancelled = await ctx.plugins.exportPackage('sample-plugin', { save: true });
+      expect(exportedCancelled).toMatchObject({
+        pluginId: 'sample-plugin',
+        fileName: 'sample-plugin-1.0.0.zip',
+        saved: false,
+      });
+    } finally {
+      Reflect.deleteProperty(window, 'showSaveFilePicker');
+    }
+
+    await connectPlugin({
+      id: 'foreground-other',
+      manifest: { pages: [{ id: 'main', title: 'Main' }] },
+    });
+    openPluginPage('foreground-other:main');
+    await expect(
+      ctx.ui.saveFile({ fileName: 'blocked.txt', data: 'silent background popup' }),
+    ).rejects.toThrow('ctx.ui.saveFile requires the plugin view to be active');
+  });
+
+  it('delivers binary image attachments from ctx.composer.insertReference to the composer attachment hook', async () => {
+    const receivedCalls: Array<{ files: globalThis.File[]; sessionId?: string }> = [];
+    configureUiPluginHostDelegates({
+      addComposerAttachments: async (payload) => {
+        receivedCalls.push(payload);
+      },
+    });
+
+    const { ctx } = await connectPlugin({
+      id: 'sample-canvas',
+      permissions: { scopes: ['session:write'] },
+    });
+
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x00]);
+    const webpBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x57, 0x45, 0x42, 0x50]);
+    const dataUrl = `data:image/png;base64,${Buffer.from(pngBytes).toString('base64')}`;
+
+    await ctx.composer.insertReference({
+      label: 'Canvas Snapshot',
+      content: 'Inspect the layout alignment',
+      attachments: [
+        { name: 'frame.png', mimeType: 'image/png', data: pngBytes },
+        { name: 'thumb.webp', mimeType: 'image/webp', data: new Blob([webpBytes], { type: 'image/webp' }) },
+      ],
+    });
+
+    expect(receivedCalls).toHaveLength(1);
+    expect(receivedCalls[0]?.sessionId).toBe('here');
+    expect(receivedCalls[0]?.files.map((f) => [f.name, f.type, f.size])).toEqual([
+      ['frame.png', 'image/png', pngBytes.byteLength],
+      ['thumb.webp', 'image/webp', webpBytes.byteLength],
+    ]);
+    expect(
+      Buffer.from(await receivedCalls[0]!.files[0]!.arrayBuffer()).equals(Buffer.from(pngBytes)),
+    ).toBe(true);
+    expect(
+      Buffer.from(await receivedCalls[0]!.files[1]!.arrayBuffer()).equals(Buffer.from(webpBytes)),
+    ).toBe(true);
+
+    await ctx.composer.insertReference({ image: dataUrl });
+    expect(receivedCalls).toHaveLength(2);
+    expect(receivedCalls[1]?.files[0]?.type).toBe('image/png');
+    expect(
+      Buffer.from(await receivedCalls[1]!.files[0]!.arrayBuffer()).equals(Buffer.from(pngBytes)),
+    ).toBe(true);
+  });
 });

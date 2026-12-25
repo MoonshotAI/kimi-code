@@ -11,7 +11,7 @@ import {
 } from 'vue';
 import { serializeMention, serializeQuote } from '../../editor/model';
 import { liveComposerEditorFor } from '../../editor/runtime';
-import { ICONS, type IconName } from '../../ui/icons/icons';
+import { resolveBuiltinIconName, type IconName } from '../../ui/icons/icons';
 import type {
   AppApprovalRequest,
   AppPluginCapabilities,
@@ -37,6 +37,8 @@ import type {
 import type {
   ConversationFrame,
   ConversationItem,
+  ConversationTurn,
+  ConversationTurnHeader,
 } from '../../core/conversation';
 import {
   composerSessionScope,
@@ -77,6 +79,7 @@ import {
   onPluginsShelfMutated,
   usePlugins,
 } from '../composables/plugins/usePlugins';
+import { useMainConversation } from '../composables/useMainConversation';
 import { useSessionModes } from '../composables/useSessionModes';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import { agentStatesStore } from '../stores/agentStates';
@@ -87,6 +90,8 @@ import { filesStore } from '../stores/files';
 import { goalStore } from '../stores/goal';
 import { modeStore } from '../stores/mode';
 import { modelsStore } from '../stores/models';
+import { permissionsStore } from '../stores/permissions';
+import { promptStore } from '../stores/prompt';
 import { sessionInfoStore } from '../stores/sessionInfo';
 import { sessionShellStore } from '../stores/sessionShell';
 import { sessionsStore } from '../stores/sessions';
@@ -97,12 +102,14 @@ import {
   registerPluginMentionContextResolver,
 } from './pluginReferences';
 
-export const PLUGIN_HOOK_INVOKE_TIMEOUT_MS = 3000;
+export const PLUGIN_HOOK_INVOKE_TIMEOUT_MS = 4000;
 export const MAX_KEEP_ALIVE_PLUGIN_PANELS = 3;
 export const MAX_PLUGIN_DIAGNOSTICS = 10;
 export const SESSION_CARD_MAX_HEIGHT = 260;
 const PLUGIN_PICK_FILE_MAX_BYTES = 20 * 1024 * 1024;
 const PLUGIN_PICK_FILE_TEXT_MAX_BYTES = 2 * 1024 * 1024;
+const PLUGIN_SAVE_FILE_MAX_BYTES = 25 * 1024 * 1024;
+const PLUGIN_COMPOSER_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 
 export const RESERVED_BUILTIN_SLASH_COMMANDS: ReadonlySet<string> = new Set([
   'agents',
@@ -180,6 +187,9 @@ export interface PluginSessionCardData {
 
 export type UiPluginHostViewKind = 'page' | 'panel' | 'marketplacePage';
 
+export type PluginLocalizedTitleMap = Readonly<Record<string, string>>;
+export type PluginTitleSpec = string | PluginLocalizedTitleMap;
+
 export interface UiPluginPageEntry {
   key: string;
   pluginId: string;
@@ -199,6 +209,8 @@ export interface UiPluginPageEntry {
   usesHostFrame: boolean;
   needsPermissionApproval: boolean;
   bootNonce: number;
+  frameSrc?: string;
+  frameBootKey?: string;
 }
 
 export interface UiPluginMarketplacePageEntry {
@@ -304,6 +316,11 @@ export interface UiPluginPickedFilePayload {
   bytesBase64: string;
 }
 
+export interface UiPluginSavedFilePayload {
+  saved: boolean;
+  fileName?: string;
+}
+
 export interface UiPluginDiagnosticEntry {
   id: string;
   timestamp: string;
@@ -366,6 +383,10 @@ interface PluginInstallConfirmationTarget {
 
 export interface UiPluginHostDelegates {
   fillDraft?: (input: { text: string; mode: 'replace' | 'append' }) => void | Promise<void>;
+  addComposerAttachments?: (input: {
+    files: File[];
+    sessionId?: string;
+  }) => boolean | void | Promise<boolean | void>;
   sendPrompt?: (input: { text: string; sessionId?: string }) => Promise<{ status: string }>;
   steerPrompt?: (input: { text: string; sessionId?: string }) => Promise<void>;
   selectSession?: (sessionId: string) => Promise<void>;
@@ -374,6 +395,11 @@ export interface UiPluginHostDelegates {
   openPluginDetails?: (pluginId: string) => void | Promise<void>;
   openExternal?: (url: string) => Promise<void>;
   pickFile?: (input: { accept?: string }) => Promise<UiPluginPickedFilePayload | null>;
+  saveFile?: (input: {
+    fileName: string;
+    bytes: Uint8Array;
+    mimeType: string;
+  }) => Promise<UiPluginSavedFilePayload>;
   confirmPluginInstall?: (
     input: PluginInstallConfirmationTarget & { requesterPluginId: string; requesterDisplayName: string },
   ) => Promise<{ approved: boolean; trustLocalProcess?: boolean }>;
@@ -388,6 +414,8 @@ interface RegisteredToolInternal {
   parameters: Record<string, unknown>;
   hasPresent: boolean;
   hasTitle: boolean;
+  staticTitle?: string;
+  titleTemplate?: string;
   port: PluginMessagePortLike;
 }
 
@@ -430,6 +458,8 @@ interface SessionCardFrameState {
   portBinding: PortBinding | null;
 }
 
+interface PageFrameState { pageId: string; bootNonce: number; bootKey: string; handshakeNonce: string; handshakeConsumed: boolean; src: string; iframeWindow: Window | null; portBinding: PortBinding | null }
+
 interface ActivationWaiter {
   resolve: (activated: boolean) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -451,6 +481,7 @@ interface PluginSandboxInstance {
   booted: boolean;
   directPortAttached: boolean;
   manifest: AppPluginUiManifest;
+  interfaceLocales?: Record<string, Record<string, unknown>>;
   declaredPermissions: AppPluginUiPermissions;
   effectivePermissions: AppPluginUiPermissions;
   needsPermissionApproval: boolean;
@@ -466,14 +497,23 @@ interface PluginSandboxInstance {
   mountedViewKey: string | null;
   mountedCallbackTargetId: string | null;
   mountingViewKey: string | null;
+  mountingToken: number;
+  keptAlivePanelIds: Set<string>;
+  abortedKeepAliveMounts: Set<string>;
+  pendingPanelParams: Map<string, { params: unknown }>;
   sessionSubscribed: boolean;
   watchedSessionIds: Set<string>;
   pluginsSubscribed: boolean;
   pages: Map<string, UiPluginPageEntry>;
+  pageFrames: Map<string, PageFrameState>;
+  pageTitleSpecs: Map<string, PluginTitleSpec | undefined>;
   marketplacePages: Map<string, UiPluginMarketplacePageEntry>;
+  marketplaceTitleSpecs: Map<string, PluginTitleSpec | undefined>;
   panels: Map<string, UiPluginPanelEntry>;
+  panelTitleSpecs: Map<string, PluginTitleSpec | undefined>;
   sessionCards: Map<string, UiPluginSessionCardEntry>;
   sessionCardFrames: Map<string, SessionCardFrameState>;
+  sessionCardTitleSpecs: Map<string, PluginTitleSpec | undefined>;
   tools: Map<string, RegisteredToolInternal>;
   hooks: Map<string, RegisteredHookInternal>;
   commands: Map<string, RegisteredCommandInternal>;
@@ -532,6 +572,64 @@ function uint8ToBase64(bytes: Uint8Array): string {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
   }
   return typeof btoa === 'function' ? btoa(binary) : Buffer.from(bytes).toString('base64');
+}
+
+function base64ToUint8(b64: string): Uint8Array {
+  const clean = b64.replace(/\s+/g, '');
+  if (!clean) return new Uint8Array(0);
+  if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+    const buf = Buffer.from(clean, 'base64'), out = new Uint8Array(buf.byteLength);
+    out.set(buf);
+    return out;
+  }
+  const binary = atob(clean), out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+const isAbortLikeError = (e: unknown): boolean => (e instanceof Error || (typeof DOMException !== 'undefined' && e instanceof DOMException)) && e.name === 'AbortError';
+const createHostAbortError = (): Error => typeof DOMException === 'function' ? new DOMException('The operation was aborted.', 'AbortError') : Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' });
+const sanitizeSaveFileName = (rawName: string): string => {
+  const cleaned = (rawName.trim().replaceAll('\\', '/').split('/').pop() ?? '').replace(/[\u0000-\u001f\u007f<>:"|?*]/g, '').trim();
+  if (!cleaned || cleaned === '.' || cleaned === '..') throw new Error('ui.saveFile requires a valid fileName');
+  return cleaned;
+};
+const SAFE_COMPOSER_IMAGE_MIME_RE = /^image\/(?:png|jpeg|jpg|webp|gif|avif|bmp|svg\+xml)$/i;
+const COMPOSER_DATA_URL_RE = /^data:([^;,]+)?(?:;charset=[^;,]+)?;base64,([\s\S]*)$/i;
+const IMAGE_MIME_EXT: Readonly<Record<string, string>> = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif', 'image/bmp': 'bmp', 'image/svg+xml': 'svg' };
+
+function parsePluginComposerImageFiles(pluginId: string, params: Record<string, unknown>): File[] {
+  const rawList: unknown[] = [...(params['image'] !== undefined && params['image'] !== null ? [params['image']] : []), ...(Array.isArray(params['attachments']) ? (params['attachments'] as readonly unknown[]) : [])];
+  const files: File[] = [];
+  let totalBytes = 0;
+  for (let idx = 0; idx < rawList.length; idx += 1) {
+    const rawItem = rawList[idx];
+    if (!rawItem || typeof rawItem !== 'object') throw new Error('Invalid composer image attachment');
+    const obj = rawItem as Record<string, unknown>;
+    const rawMime = typeof obj['mimeType'] === 'string' && obj['mimeType'].trim() ? obj['mimeType'] : typeof obj['type'] === 'string' && obj['type'].trim() ? obj['type'] : '';
+    let mimeType = (rawMime.trim() || 'image/png').toLowerCase(), bytes: Uint8Array;
+    if (typeof obj['dataBase64'] === 'string') bytes = base64ToUint8(obj['dataBase64']);
+    else if (typeof obj['data'] === 'string') {
+      const m = COMPOSER_DATA_URL_RE.exec(obj['data'].trim());
+      if (m && !rawMime && m[1]?.trim()) mimeType = m[1].trim().toLowerCase();
+      bytes = base64ToUint8(m ? (m[2] ?? '') : obj['data'].trim());
+    } else if (obj['data'] instanceof Uint8Array || obj['data'] instanceof ArrayBuffer) bytes = new Uint8Array(obj['data']);
+    else throw new Error('Invalid composer image attachment payload');
+    if (mimeType === 'image/jpg') mimeType = 'image/jpeg';
+    if (!SAFE_COMPOSER_IMAGE_MIME_RE.test(mimeType)) throw new Error(`Unsupported composer image mimeType "${mimeType}"`);
+    if (bytes.byteLength <= 0) throw new Error('Composer image attachment cannot be empty');
+    totalBytes += bytes.byteLength;
+    if (bytes.byteLength > PLUGIN_COMPOSER_IMAGE_MAX_BYTES || totalBytes > PLUGIN_COMPOSER_IMAGE_MAX_BYTES) {
+      throw new Error(bytes.byteLength > PLUGIN_COMPOSER_IMAGE_MAX_BYTES ? 'Composer image attachment exceeds 10 MB limit' : 'Composer image attachments exceed 10 MB total limit');
+    }
+    const ext = IMAGE_MIME_EXT[mimeType] ?? 'png', safeBase = sanitizeSaveFileName(typeof obj['name'] === 'string' && obj['name'].trim() ? obj['name'] : `${pluginId}-image-${idx + 1}.${ext}`);
+    const exactBuffer = new ArrayBuffer(bytes.byteLength);
+    new Uint8Array(exactBuffer).set(bytes);
+    const file = new File([exactBuffer], safeBase.includes('.') ? safeBase : `${safeBase}.${ext}`, { type: mimeType });
+    if (typeof file.arrayBuffer !== 'function') Object.defineProperty(file, 'arrayBuffer', { configurable: true, value: async () => exactBuffer.slice(0) });
+    files.push(file);
+  }
+  return files;
 }
 
 function normalizeAcceptOption(rawAccept: unknown): string | undefined {
@@ -652,6 +750,10 @@ const mentionItemSourceByKey = new Map<string, string>();
 const installedFingerprints = new Map<string, string>();
 const seenPendingApprovalFingerprints = new Map<string, string>();
 const inFlightAutoApprovalIds = new Set<string>();
+const inFlightNetFetches = new Map<string, AbortController>();
+const inFlightBackendCalls = new Map<string, AbortController>();
+const inFlightSaveFilePlugins = new Set<string>();
+const activeSlashCommandPlugins = new Set<string>();
 const globalWatchedSessionRefs = new Map<string, number>();
 const globalWatchedSessionVersion = ref(0);
 
@@ -666,6 +768,63 @@ let stopShelfListeners: Array<() => void> = [];
 
 function bumpRegistry(): void {
   registryVersion.value += 1;
+}
+
+async function openExternalHttpUrl(url: string): Promise<void> {
+  if (delegates.openExternal) return delegates.openExternal(url);
+  if (typeof window === 'undefined') return;
+  const desktop = (window as { kimiDesktop?: { openExternal?: (t: string) => Promise<void> } }).kimiDesktop;
+  if (typeof desktop?.openExternal === 'function') await desktop.openExternal(url);
+  else window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+async function performPluginSaveFile(instance: PluginSandboxInstance, binding: PortBinding, input: { fileName: string; bytes: Uint8Array; mimeType: string; params: Record<string, unknown> }): Promise<UiPluginSavedFilePayload> {
+  if (inFlightSaveFilePlugins.has(instance.pluginId)) throw new Error('A file save dialog is already open for this plugin');
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') throw new Error('ctx.ui.saveFile cannot open while the application window is hidden');
+  const activeView = activePluginPageKey.value?.startsWith(`${instance.pluginId}:`) === true || activeHostTarget.value?.pluginId === instance.pluginId || instance.auxiliaryPorts.has(binding) || activeSlashCommandPlugins.has(instance.pluginId);
+  if (activePluginPageKey.value !== null && !activeView) throw new Error('ctx.ui.saveFile requires the plugin view to be active');
+  if (input.params['userActivated'] === false && !activeView && instance.mountedViewKey === null && !(sessionInfoPanelOpen.value && instance.sessionCards.size > 0)) {
+    throw new Error('ctx.ui.saveFile requires user interaction or an active plugin view');
+  }
+  if (input.bytes.byteLength > PLUGIN_SAVE_FILE_MAX_BYTES) throw new Error(`File exceeds ${Math.round(PLUGIN_SAVE_FILE_MAX_BYTES / (1024 * 1024))} MB limit`);
+  const safeFileName = sanitizeSaveFileName(input.fileName);
+  inFlightSaveFilePlugins.add(instance.pluginId);
+  try {
+    if (delegates.saveFile) {
+      const r = await delegates.saveFile({ fileName: safeFileName, bytes: input.bytes, mimeType: input.mimeType });
+      return r.saved ? { saved: true, fileName: r.fileName || safeFileName } : { saved: false };
+    }
+    if (typeof window !== 'undefined') {
+      const desktop = (window as { kimiDesktop?: { saveFile?: (req: { defaultName: string; bytes: Uint8Array; mimeType?: string }) => Promise<{ saved: boolean; fileName?: string }> } }).kimiDesktop;
+      if (typeof desktop?.saveFile === 'function') {
+        const r = await desktop.saveFile({ defaultName: safeFileName, bytes: input.bytes, mimeType: input.mimeType });
+        return r.saved ? { saved: true, fileName: r.fileName || safeFileName } : { saved: false };
+      }
+      const maybePicker = (window as unknown as { showSaveFilePicker?: (opts?: Record<string, unknown>) => Promise<{ name?: string; createWritable: () => Promise<{ write: (d: Uint8Array) => Promise<void>; close: () => Promise<void> }> }> }).showSaveFilePicker;
+      if (typeof maybePicker === 'function') {
+        try {
+          const handle = await maybePicker({ suggestedName: safeFileName }), writable = await handle.createWritable();
+          await writable.write(new Uint8Array(input.bytes));
+          await writable.close();
+          return { saved: true, fileName: typeof handle.name === 'string' && handle.name ? handle.name : safeFileName };
+        } catch (err) {
+          if (isAbortLikeError(err)) return { saved: false };
+          if ((err instanceof Error ? err.name : '') !== 'SecurityError' && (err instanceof Error ? err.name : '') !== 'NotAllowedError') throw err;
+        }
+      }
+    }
+    if (typeof document !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      const exactBuffer = new ArrayBuffer(input.bytes.byteLength);
+      new Uint8Array(exactBuffer).set(input.bytes);
+      const blobUrl = URL.createObjectURL(new Blob([exactBuffer], { type: input.mimeType || 'application/octet-stream' }));
+      const anchor = Object.assign(document.createElement('a'), { href: blobUrl, download: safeFileName, rel: 'noopener' });
+      anchor.style.display = 'none';
+      document.body.append(anchor);
+      try { anchor.click(); } finally { anchor.remove(); setTimeout(() => URL.revokeObjectURL(blobUrl), 1000); }
+      return { saved: true, fileName: safeFileName };
+    }
+    return { saved: false };
+  } finally { inFlightSaveFilePlugins.delete(instance.pluginId); }
 }
 
 function toDiagnosticLogKind(
@@ -987,10 +1146,11 @@ export function resolvePluginContributionIcon(input: {
   if (!candidate) {
     return { icon: undefined, iconName: 'plugin' };
   }
-  if (candidate in ICONS && Object.hasOwn(ICONS, candidate)) {
+  const resolvedBuiltin = resolveBuiltinIconName(candidate);
+  if (resolvedBuiltin !== null) {
     return {
       icon: candidate,
-      iconName: candidate as IconName,
+      iconName: resolvedBuiltin,
     };
   }
   if (candidate.startsWith('data:')) {
@@ -1108,15 +1268,44 @@ function hasEagerMarketplaceContribution(
   );
 }
 
+const hasDeclaredActivationEvent = (manifest: AppPluginUiManifest, pred: (ev: string) => boolean): boolean =>
+  Boolean(manifest.main && Array.isArray(manifest.activationEvents) && manifest.activationEvents.some((r) => typeof r === 'string' && pred(r.trim())));
+
+export function matchesToolCallActivationEvent(event: string, toolName?: string): boolean {
+  if (event === 'onToolCall' || event === 'onToolCall:*') return true;
+  if (!event.startsWith('onToolCall:')) return false;
+  const target = event.slice('onToolCall:'.length).trim();
+  return Boolean(target && typeof toolName === 'string' && toolName.trim() === target);
+}
+
+function hasPendingMatchingToolApproval(manifest: AppPluginUiManifest): boolean {
+  if (!hasDeclaredActivationEvent(manifest, (ev) => ev === 'onToolCall' || ev.startsWith('onToolCall:'))) return false;
+  for (const list of Object.values(approvalsStore().approvalsBySession)) {
+    for (const a of list ?? []) if (hasDeclaredActivationEvent(manifest, (ev) => matchesToolCallActivationEvent(ev, a.toolName))) return true;
+  }
+  return false;
+}
+
 function shouldEagerBootInstance(instance: PluginSandboxInstance): boolean {
   return (
     hasEagerBackgroundScopes(instance.effectivePermissions) ||
-    hasEagerMarketplaceContribution(
-      instance.manifest,
-      instance.effectivePermissions,
-      instance.disabledCapabilities,
-    )
+    hasEagerMarketplaceContribution(instance.manifest, instance.effectivePermissions, instance.disabledCapabilities) ||
+    hasDeclaredActivationEvent(instance.manifest, (ev) => ev === 'onStartup') ||
+    (Boolean(sessionsStore().activeSessionId) && hasDeclaredActivationEvent(instance.manifest, (ev) => ev === 'onSessionOpen')) ||
+    hasPendingMatchingToolApproval(instance.manifest)
   );
+}
+
+function activatePluginsForSessionOpen(): void {
+  for (const inst of Object.values(instances)) {
+    if (inst && !inst.needsPermissionApproval && !inst.booted && hasDeclaredActivationEvent(inst.manifest, (ev) => ev === 'onSessionOpen')) void ensurePluginSandboxBooted(inst.pluginId);
+  }
+}
+
+export function activatePluginsForToolCall(toolName?: string): void {
+  for (const inst of Object.values(instances)) {
+    if (inst && !inst.needsPermissionApproval && !inst.booted && hasDeclaredActivationEvent(inst.manifest, (ev) => matchesToolCallActivationEvent(ev, toolName))) void ensurePluginSandboxBooted(inst.pluginId);
+  }
 }
 
 function fingerprintFor(summary: AppPluginSummary): string {
@@ -1143,6 +1332,7 @@ function fingerprintFor(summary: AppPluginSummary): string {
     eff.network ?? [],
     eff.sandbox ?? [],
     eff.scopes ?? [],
+    ui?.activationEvents ?? [],
     (ui?.pages ?? []).map((p) => [p.id, p.icon ?? '', p.url ?? '']),
     (ui?.panels ?? []).map((p) => [
       p.id,
@@ -1190,6 +1380,59 @@ function detectDefaultHostEnvironment(): {
   };
 }
 
+const normLocale = (s: string): string => s.trim().replaceAll('_', '-').toLowerCase();
+function parsePluginTitleSpec(raw: unknown): PluginTitleSpec | undefined {
+  if (typeof raw === 'string') return raw.trim() ? raw : undefined;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (typeof v === 'string' && v.trim()) out[k] = v;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+function rankByLocale<T>(items: ReadonlyArray<readonly [string, T]>, locale: string): T[] {
+  const norm = normLocale(locale), prefix = norm.split('-')[0] ?? '', out: T[] = [], seen = new Set<T>();
+  const push = (v: T | undefined) => { if (v !== undefined && !seen.has(v)) { seen.add(v); out.push(v); } };
+  for (const [k, v] of items) if (k === norm) push(v);
+  if (prefix) { for (const [k, v] of items) if (k === prefix) push(v); for (const [, v] of items.filter(([k]) => k.split('-')[0] === prefix).toSorted(([a], [b]) => a.localeCompare(b))) push(v); }
+  return out;
+}
+function extractTitleOverride(section: unknown, id: string): string | undefined {
+  if (!section || typeof section !== 'object' || Array.isArray(section) || !Object.hasOwn(section, id)) return undefined;
+  const val = (section as Record<string, unknown>)[id];
+  if (typeof val === 'string' && val.trim()) return val.trim();
+  const nested = val && typeof val === 'object' && !Array.isArray(val) ? (val as Record<string, unknown>)['title'] : undefined;
+  return typeof nested === 'string' && nested.trim() ? nested.trim() : undefined;
+}
+function resolveEffectiveContributionTitle(instance: PluginSandboxInstance, kind: 'pages' | 'panels' | 'sessionCards' | 'marketplaces', id: string, titleSpec: PluginTitleSpec | undefined, fallback?: string): string {
+  if (typeof titleSpec === 'string') return titleSpec;
+  if (titleSpec !== undefined) {
+    const entries = Object.entries(titleSpec).map(([k, v]) => [normLocale(k), v] as const);
+    const mapped = rankByLocale(entries, currentLocale.value)[0] ?? entries.find(([k]) => k === 'en' || k === 'en-us')?.[1] ?? entries.find(([k]) => k.split('-')[0] === 'en')?.[1] ?? entries[0]?.[1];
+    if (mapped !== undefined) return mapped;
+  }
+  if (instance.interfaceLocales) {
+    const entries = Object.entries(instance.interfaceLocales).filter(([, d]) => typeof d === 'object' && d !== null && !Array.isArray(d)).map(([k, d]) => [normLocale(k), d] as const);
+    for (const dict of rankByLocale(entries, currentLocale.value)) {
+      const uiObj = dict['ui'], hit = extractTitleOverride(dict[kind], id) ?? (uiObj && typeof uiObj === 'object' && !Array.isArray(uiObj) ? extractTitleOverride((uiObj as Record<string, unknown>)[kind], id) : undefined);
+      if (hit !== undefined) return hit;
+    }
+  }
+  const matched = (instance.manifest[kind] as ReadonlyArray<{ id: string; title: string }> | undefined)?.find((it) => it.id === id);
+  return matched && matched.title.trim() ? matched.title : (fallback ?? id);
+}
+const UNSAFE_TOOL_TEMPLATE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+function renderHostToolTitleTemplate(template: string, args: Readonly<Record<string, unknown>>): string {
+  return template.replace(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g, (_m, rawPath: string) => {
+    if (UNSAFE_TOOL_TEMPLATE_KEYS.has(rawPath)) return '';
+    let val: unknown = Object.hasOwn(args, rawPath) ? args[rawPath] : args;
+    if (!Object.hasOwn(args, rawPath)) for (const part of rawPath.split('.')) {
+      if (!part || UNSAFE_TOOL_TEMPLATE_KEYS.has(part) || typeof val !== 'object' || val === null || Array.isArray(val) || !Object.hasOwn(val, part)) { val = undefined; break; }
+      val = (val as Record<string, unknown>)[part];
+    }
+    if (val === undefined || val === null) return '';
+    return (typeof val === 'string' ? val : typeof val === 'number' || typeof val === 'boolean' ? String(val) : (JSON.stringify(val) ?? '')).replace(/[\u0000-\u001F\u007F]+/g, ' ').trim();
+  }).replace(/\s+/g, ' ').trim();
+}
+
 function buildEnvPayload(instance: PluginSandboxInstance): Record<string, unknown> {
   const { state: shelfState } = usePlugins();
   return {
@@ -1203,6 +1446,9 @@ function buildEnvPayload(instance: PluginSandboxInstance): Record<string, unknow
     uriScheme: currentUriScheme.value,
     effectiveScopes: [...(instance.effectivePermissions.scopes ?? [])],
     declaredMarketplaceIds: (instance.manifest.marketplaces ?? []).map((m) => m.id),
+    ...(instance.interfaceLocales !== undefined
+      ? { interfaceLocales: instance.interfaceLocales }
+      : {}),
   };
 }
 
@@ -1260,12 +1506,15 @@ function unwrapReactiveForClone(value: unknown): unknown {
   return out;
 }
 
+let pluginEventFrameSeq = 0;
+
 function sendEventToInstance(
   instance: PluginSandboxInstance,
   channel: string,
   payload: unknown,
 ): void {
-  const frame = { type: 'event', channel, payload: unwrapReactiveForClone(payload) };
+  const eventId = `pev_${++pluginEventFrameSeq}`;
+  const frame = { type: 'event', channel, eventId, payload: unwrapReactiveForClone(payload) };
   instance.primaryPort?.port.postMessage(frame);
   for (const aux of instance.auxiliaryPorts) {
     aux.port.postMessage(frame);
@@ -1468,6 +1717,17 @@ interface PluginStreamState {
 }
 
 const pluginStreamStates = new Map<string, PluginStreamState>();
+let seenConversationFrames = new WeakMap<object, Set<string>>();
+const pluginLiveTurnsBySession = new Map<string, ConversationTurn>();
+const pluginActiveTurnMetaBySession = new Map<
+  string,
+  { turnId: string; userText?: string; promptId?: string; startedAt: string }
+>();
+const lastSubmittedPromptBySession = new Map<
+  string,
+  { text: string; promptId?: string; submittedAt: number }
+>();
+let provisionalPluginTurnSeq = 0;
 
 function pluginStreamKey(sessionId: string, agentId: string): string {
   return `${sessionId}\0${agentId}`;
@@ -1478,6 +1738,58 @@ function forgetPluginStreamSession(sessionId: string): void {
   for (const key of Array.from(pluginStreamStates.keys())) {
     if (key.startsWith(prefix)) pluginStreamStates.delete(key);
   }
+}
+
+const cloneLiveTurn = (t: ConversationTurnHeader & { readonly items?: readonly ConversationItem[] }): ConversationTurn => ({ ...t, steps: [...t.steps], items: t.items !== undefined ? t.items.map((it) => ({ ...it })) : [] });
+function trackPluginLiveConversationTurn(sessionId: string, agentId: string, frame: ConversationFrame): void {
+  if (agentId !== 'main') return;
+  if (frame.type === 'turns') {
+    const last = frame.turns[frame.turns.length - 1];
+    if (last?.status === 'running') pluginLiveTurnsBySession.set(sessionId, cloneLiveTurn(last)); else pluginLiveTurnsBySession.delete(sessionId);
+  } else if (frame.type === 'turn.started') {
+    pluginLiveTurnsBySession.set(sessionId, cloneLiveTurn(frame.turn));
+    const m = pluginActiveTurnMetaBySession.get(sessionId);
+    if (m?.turnId.startsWith('turn_pending_')) pluginActiveTurnMetaBySession.set(sessionId, { ...m, turnId: frame.turn.turn_id });
+  } else if (frame.type === 'turn.ended') pluginLiveTurnsBySession.delete(sessionId);
+  else if (frame.type === 'item.started' || frame.type === 'item.ended') {
+    const live = pluginLiveTurnsBySession.get(sessionId);
+    if (!live || live.turn_id !== frame.turn_id) return;
+    const next = [...live.items], idx = next.findIndex((it) => it.item_id === frame.item.item_id);
+    if (idx >= 0) next[idx] = { ...frame.item }; else next.push({ ...frame.item });
+    pluginLiveTurnsBySession.set(sessionId, { ...live, items: next });
+  } else if (frame.type === 'item.delta' && frame.field === 'text' && frame.delta) {
+    const live = pluginLiveTurnsBySession.get(sessionId), idx = live?.turn_id === frame.turn_id ? live.items.findIndex((it) => it.item_id === frame.item_id) : -1;
+    const target = idx >= 0 ? live?.items[idx] : undefined;
+    if (live && target && (target.type === 'assistant_message' || target.type === 'reasoning')) {
+      const next = [...live.items];
+      next[idx] = { ...target, text: `${target.text ?? ''}${frame.delta}` };
+      pluginLiveTurnsBySession.set(sessionId, { ...live, items: next });
+    }
+  }
+}
+function resolveTurnStartPayload(sessionId: string): { turnId: string; userText?: string } {
+  const liveTurn = pluginLiveTurnsBySession.get(sessionId) ?? useMainConversation().mainTurnsOf(sessionId).findLast((t) => t.status === 'running');
+  let turnUserText: string | undefined, turnPromptId: string | undefined, optText: string | undefined, optPromptId: string | undefined;
+  for (const item of liveTurn?.items ?? []) if (item.type === 'user_message') {
+    if (typeof item.text === 'string' && item.text.trim()) turnUserText = item.text;
+    if (Array.isArray(item.prompt_ids) && typeof item.prompt_ids[0] === 'string') turnPromptId = item.prompt_ids[0];
+    if (turnUserText !== undefined) break;
+  }
+  const optList = promptStore().optimisticMessagesBySession[sessionId] ?? [];
+  for (let i = optList.length - 1; i >= 0; i -= 1) {
+    const msg = optList[i];
+    if (!msg) continue;
+    const parts = (msg.content ?? []).filter((p): p is { type: 'text'; text: string } => Boolean(p && p.type === 'text' && typeof p.text === 'string' && p.text.trim())).map((p) => p.text);
+    const pid = typeof msg.metadata?.['kimiWeb.promptId'] === 'string' ? (msg.metadata['kimiWeb.promptId'] as string) : undefined;
+    if (parts.length > 0 || pid !== undefined) { optText = parts.length > 0 ? parts.join('\n') : undefined; optPromptId = pid; break; }
+  }
+  const submitted = lastSubmittedPromptBySession.get(sessionId);
+  lastSubmittedPromptBySession.delete(sessionId);
+  const rowPrompt = sessionsStore().sessions.find((s) => s.id === sessionId)?.lastPrompt;
+  const userText = turnUserText ?? optText ?? submitted?.text ?? (typeof rowPrompt === 'string' && rowPrompt.trim() ? rowPrompt : undefined);
+  const promptId = turnPromptId ?? optPromptId ?? submitted?.promptId, turnId = liveTurn?.turn_id ?? `turn_pending_${++provisionalPluginTurnSeq}`;
+  pluginActiveTurnMetaBySession.set(sessionId, { turnId, ...(userText !== undefined ? { userText } : {}), ...(promptId !== undefined ? { promptId } : {}), startedAt: liveTurn?.started_at || new Date().toISOString() });
+  return { turnId, ...(userText !== undefined ? { userText } : {}) };
 }
 
 function hasPluginSessionListener(sessionId: string): boolean {
@@ -1595,7 +1907,9 @@ function applyPluginStreamItem(
   if (item.type !== 'assistant_message' && item.type !== 'reasoning') return;
   const text = item.text ?? '';
   if (phase === 'seed') {
-    entry.text = text;
+    if (text.length > entry.text.length) {
+      entry.text = text;
+    }
     return;
   }
   if (text.length > entry.text.length && text.startsWith(entry.text)) {
@@ -1612,6 +1926,17 @@ export function handlePluginConversationFrame(
   agentId: string,
   frame: ConversationFrame,
 ): void {
+  if (typeof frame === 'object' && frame !== null) {
+    const streamId = pluginStreamKey(sessionId, agentId), seen = seenConversationFrames.get(frame);
+    if (seen?.has(streamId)) return;
+    if (seen) seen.add(streamId); else seenConversationFrames.set(frame, new Set([streamId]));
+  }
+  if ((frame.type === 'item.started' || frame.type === 'item.ended') && frame.item.type === 'tool_call') activatePluginsForToolCall(frame.item.name);
+  else if (frame.type === 'turns') {
+    const last = frame.turns[frame.turns.length - 1];
+    if (last?.status === 'running') for (const it of last.items) if (it.type === 'tool_call') activatePluginsForToolCall(it.name);
+  }
+  trackPluginLiveConversationTurn(sessionId, agentId, frame);
   if (!hasPluginSessionListener(sessionId)) {
     forgetPluginStreamSession(sessionId);
     return;
@@ -1623,7 +1948,11 @@ export function handlePluginConversationFrame(
         pluginStreamStates.delete(pluginStreamKey(sessionId, agentId));
         return;
       }
-      const state = resetPluginStreamState(sessionId, agentId, last.turn_id);
+      const existing = pluginStreamStates.get(pluginStreamKey(sessionId, agentId));
+      const state =
+        existing && existing.turnId === last.turn_id
+          ? existing
+          : resetPluginStreamState(sessionId, agentId, last.turn_id);
       for (const item of last.items) {
         applyPluginStreamItem(sessionId, agentId, state, item, 'seed');
       }
@@ -1674,67 +2003,84 @@ export function handlePluginConversationFrame(
   }
 }
 
-function buildSessionInfo(sessionId: string): Record<string, unknown> | null {
-  const session = sessionsStore().sessions.find((s) => s.id === sessionId);
-  if (!session) return null;
-  const agentState = agentStatesStore().stateOf(session.id, 'main');
-  const agentUsage = agentStatesStore().usageOf(session.id, 'main');
-  const modelId = agentState?.model || session.model || '';
-  const catalogModel = modelsStore().models.find((m) => m.id === modelId);
-  const goal = goalStore().goalBySession[session.id] ?? null;
-  const activity = session.mainTurnActive
-    ? 'turn'
-    : session.busy
-      ? 'background'
-      : 'idle';
+function buildSessionModes(sessionId: string) {
+  const agentState = agentStatesStore().stateOf(sessionId, 'main'), modes = modeStore();
   return {
-    id: session.id,
-    title: session.title,
-    workspaceId: session.workspaceId ?? '',
-    cwd: session.cwd,
-    activity,
-    pendingInteraction: session.pendingInteraction ?? 'none',
-    model: {
-      id: modelId,
-      displayName: catalogModel?.displayName ?? modelId,
-      maxContextSize: catalogModel?.maxContextSize ?? session.usage?.contextLimit ?? 0,
-      capabilities: catalogModel?.capabilities ?? [],
-    },
-    goal,
-    tokens: {
-      used: agentUsage?.contextTokens ?? session.usage?.contextTokens ?? 0,
-      max:
-        agentUsage?.contextLimit ??
-        catalogModel?.maxContextSize ??
-        session.usage?.contextLimit ??
-        0,
-    },
+    planMode: modes.planModeBySession[sessionId] ?? modes.planArmedBySession[sessionId] ?? agentState?.planMode ?? false,
+    permissionMode: permissionsStore().forSession(sessionId) ?? agentState?.permissionMode ?? permissionsStore().resolvedDefault ?? 'manual',
+    thinking: (modes.thinkingBySession[sessionId] ?? agentState?.thinking ?? 'off') as string | boolean,
+    swarmMode: modes.swarmModeBySession[sessionId] ?? agentState?.swarmMode ?? false,
+    towerMode: modes.towerModeBySession[sessionId] ?? agentState?.towerMode ?? false,
   };
 }
 
-function resolveRequestedPluginWorkspace(
-  instance: PluginSandboxInstance,
-  params: Record<string, unknown>,
-  method: string,
-): {
-  requestedWsId: string | undefined;
-  ws: ReturnType<typeof useWorkspaceViews>['mergedWorkspaces']['value'][number] | undefined;
-} {
-  const { activeWorkspaceId, mergedWorkspaces } = useWorkspaceViews();
-  const currentWsId =
-    activeWorkspaceId.value ??
-    workspacesStore().storedActiveWorkspaceId ??
-    undefined;
-  const rawWsId = params['workspaceId'];
-  const requestedWsId =
-    typeof rawWsId === 'string' && rawWsId.length > 0 ? rawWsId : currentWsId;
-  if (requestedWsId !== undefined && requestedWsId !== currentWsId) {
-    assertScopePermission(instance, 'workspace:all', method);
+function buildSessionWorktree(s: { id: string; cwd: string; workspaceId?: string; worktree?: { path?: string; branch?: string } }) {
+  const { mergedWorkspaces } = useWorkspaceViews();
+  const workspaceRoot = (s.workspaceId ? (mergedWorkspaces.value.find((w) => w.id === s.workspaceId) ?? workspacesStore().workspaces.find((w) => w.id === s.workspaceId)) : undefined)?.root;
+  const trimSlash = (d: string) => d.replace(/[\\/]+$/, '');
+  if (s.worktree?.path) {
+    const wtCwd = s.worktree.path || s.cwd, branch = s.worktree.branch || filesStore().gitStatusForRoot(s.id, wtCwd)?.branch || undefined;
+    return { cwd: wtCwd, ...(workspaceRoot !== undefined ? { workspaceRoot } : {}), isWorktree: true, ...(branch ? { branch } : {}) };
   }
-  return {
-    requestedWsId,
-    ws: mergedWorkspaces.value.find((w) => w.id === requestedWsId),
-  };
+  if (workspaceRoot !== undefined && s.cwd && trimSlash(s.cwd) !== trimSlash(workspaceRoot)) {
+    const branch = filesStore().gitStatusForRoot(s.id, s.cwd)?.branch || undefined;
+    return { cwd: s.cwd, workspaceRoot, isWorktree: false, ...(branch ? { branch } : {}) };
+  }
+  return null;
+}
+const buildSessionTodos = (sessionId: string) => agentStatesStore().todosOf(sessionId, 'main').map((it) => ({ title: it.title, status: it.status }));
+function buildSessionPendingInteractions(sessionId: string, source?: AppSessionInteractions) {
+  const approvals = source?.approvals ?? approvalsStore().approvalsBySession[sessionId] ?? [], questions = source?.questions ?? approvalsStore().questionsBySession[sessionId] ?? [];
+  const out: Array<{ interactionId: string; agentId: string; kind: string; toolName?: string; title?: string; createdAt?: number }> = [];
+  for (const a of approvals) {
+    if (approvalsStore().isApprovalAnswered(sessionId, a.approvalId)) continue;
+    const ts = (a as { createdAt?: unknown }).createdAt;
+    out.push({ interactionId: a.approvalId, agentId: a.agentId ?? 'main', kind: 'approval', ...(a.toolName ? { toolName: a.toolName } : {}), ...(a.action ? { title: a.action } : {}), ...(typeof ts === 'number' && Number.isFinite(ts) ? { createdAt: ts } : {}) });
+  }
+  for (const q of questions) {
+    const first = q.questions[0], title = first?.header?.trim() || first?.question?.trim() || undefined, ts = (q as { createdAt?: unknown }).createdAt;
+    out.push({ interactionId: q.questionId, agentId: q.agentId ?? 'main', kind: 'question', toolName: 'AskUserQuestion', ...(title ? { title } : {}), ...(typeof ts === 'number' && Number.isFinite(ts) ? { createdAt: ts } : {}) });
+  }
+  return out;
+}
+function formatPluginSessionRecord(
+  s: { id: string; title: string; workspaceId?: string; cwd: string; mainTurnActive?: boolean; busy: boolean; pendingInteraction?: string; worktree?: { path?: string; branch?: string } },
+  model: { id: string; displayName: string; maxContextSize: number; capabilities: readonly string[] },
+  tokens: { used: number; max: number },
+  pendingInteractions: ReturnType<typeof buildSessionPendingInteractions>,
+): Record<string, unknown> {
+  const fk = pendingInteractions[0]?.kind, pendingInteraction = s.pendingInteraction && s.pendingInteraction !== 'none' ? s.pendingInteraction : fk === 'approval' || fk === 'question' ? fk : 'none';
+  return { id: s.id, title: s.title, workspaceId: s.workspaceId ?? '', cwd: s.cwd, activity: s.mainTurnActive ? 'turn' : s.busy ? 'background' : 'idle', pendingInteraction, pendingInteractions, modes: buildSessionModes(s.id), worktree: buildSessionWorktree(s), todos: buildSessionTodos(s.id), model, goal: goalStore().goalBySession[s.id] ?? null, tokens };
+}
+function buildSessionInfo(sessionId: string): Record<string, unknown> | null {
+  const session = sessionsStore().sessions.find((s) => s.id === sessionId);
+  if (!session) return null;
+  const agentState = agentStatesStore().stateOf(session.id, 'main'), agentUsage = agentStatesStore().usageOf(session.id, 'main');
+  const modelId = agentState?.model || session.model || '', catalogModel = modelsStore().models.find((m) => m.id === modelId);
+  return formatPluginSessionRecord(session, { id: modelId, displayName: catalogModel?.displayName ?? modelId, maxContextSize: catalogModel?.maxContextSize ?? session.usage?.contextLimit ?? 0, capabilities: catalogModel?.capabilities ?? [] }, { used: agentUsage?.contextTokens ?? session.usage?.contextTokens ?? 0, max: agentUsage?.contextLimit ?? catalogModel?.maxContextSize ?? session.usage?.contextLimit ?? 0 }, buildSessionPendingInteractions(session.id));
+}
+function resolveRequestedPluginWorkspace(instance: PluginSandboxInstance, params: Record<string, unknown>, method: string) {
+  const { activeWorkspaceId, mergedWorkspaces } = useWorkspaceViews();
+  const currentWsId = activeWorkspaceId.value ?? workspacesStore().storedActiveWorkspaceId ?? undefined;
+  const rawWsId = params['workspaceId'], requestedWsId = typeof rawWsId === 'string' && rawWsId ? rawWsId : currentWsId;
+  if (requestedWsId !== undefined && requestedWsId !== currentWsId) assertScopePermission(instance, 'workspace:all', method);
+  return { requestedWsId, ws: mergedWorkspaces.value.find((w) => w.id === requestedWsId) };
+}
+function resolveCurrentPluginWorkspaceAndSession(): { workspaceId?: string; sessionId?: string } {
+  const { activeWorkspaceId, visibleWorkspace } = useWorkspaceViews();
+  const workspaceId = visibleWorkspace.value?.id ?? activeWorkspaceId.value ?? workspacesStore().storedActiveWorkspaceId ?? undefined, sessionId = sessionsStore().activeSessionId || undefined;
+  return { ...(workspaceId ? { workspaceId } : {}), ...(sessionId ? { sessionId } : {}) };
+}
+const isDisallowedRelativeWorkspaceInput = (rawPath: string, allowDot: boolean): boolean =>
+  rawPath.includes('\0') || rawPath.startsWith('/') || rawPath.startsWith('\\') || /^[A-Za-z]:/.test(rawPath) || (!allowDot && rawPath === '.') || rawPath.split(/[/\\]+/).some((seg) => seg === '..' || ['.git', '.hg', '.svn', '.ssh', '.gnupg'].includes(seg.toLowerCase()));
+function normalizePluginWorkspaceRpcError(instance: PluginSandboxInstance, method: string, error: unknown): Error {
+  const rawCode = (error as { code?: unknown })?.code, rawStatus = (error as { status?: unknown })?.status, msg = error instanceof Error ? error.message : String(error);
+  if (rawCode === 'PERMISSION_DENIED' || rawCode === 40301 || rawCode === 40305 || rawCode === 41304 || rawStatus === 403) {
+    recordPluginDiagnostic(instance.pluginId, 'permission-denied', msg, method);
+    return Object.assign(new Error(msg), { code: 'PERMISSION_DENIED' });
+  }
+  if (rawCode === 'FILE_TOO_LARGE' || rawCode === 41302 || rawStatus === 413) return Object.assign(new Error(msg), { code: 'FILE_TOO_LARGE' });
+  return error instanceof Error ? error : new Error(msg);
 }
 
 function resolveCurrentWorkspaceIdOrThrow(): string {
@@ -2090,6 +2436,17 @@ function buildPreviewExtraSummaryItems(
       });
     }
   }
+  const hasAddedBackend =
+    (preview.backend !== undefined || preview.target?.hasBackend === true) &&
+    (existing === undefined || existing.hasBackend !== true);
+  if (hasAddedBackend) {
+    items.push({
+      key: 'backend:manifest',
+      label: 'Local Node.js Backend',
+      icon: 'terminal',
+      code: preview.backend?.entry ?? 'backend',
+    });
+  }
   const incomingHooks = preview.target?.hookCount ?? 0;
   const hasAddedHooks =
     existing === undefined ? incomingHooks > 0 : incomingHooks > existing.hookCount;
@@ -2306,8 +2663,12 @@ function makePageEntry(
     url?: string;
     html?: string;
     hasMount: boolean;
+    prev?: UiPluginPageEntry;
   },
 ): UiPluginPageEntry {
+  const prev = input.prev;
+  const frameCfg = buildViewFrameConfig(instance, input.url);
+  const preserveAuxFrame = prev !== undefined && prev.url === input.url;
   const resolvedIcon = resolvePluginContributionIcon({
     pluginId: instance.pluginId,
     rawIcon: input.icon,
@@ -2328,7 +2689,13 @@ function makePageEntry(
     url: input.url,
     html: input.html,
     hasMount: input.hasMount,
-    ...buildViewFrameConfig(instance, input.url),
+    ...frameCfg,
+    ...(preserveAuxFrame && !frameCfg.needsPermissionApproval && prev.frameSrc !== undefined
+      ? { frameSrc: frameCfg.resolvedUrl ?? prev.frameSrc }
+      : {}),
+    ...(preserveAuxFrame && !frameCfg.needsPermissionApproval && prev.frameBootKey !== undefined
+      ? { frameBootKey: prev.frameBootKey }
+      : {}),
   };
 }
 
@@ -2435,11 +2802,12 @@ function seedStaticContributions(instance: PluginSandboxInstance): void {
   if (!instance.disabledCapabilities.has('pages')) {
     for (const page of manifest.pages ?? []) {
       try {
+        instance.pageTitleSpecs.set(page.id, undefined);
         instance.pages.set(
           page.id,
           makePageEntry(instance, {
             id: page.id,
-            title: page.title,
+            title: resolveEffectiveContributionTitle(instance, 'pages', page.id, undefined, page.title),
             icon: page.icon,
             url: page.url,
             hasMount: page.url === undefined,
@@ -2459,11 +2827,12 @@ function seedStaticContributions(instance: PluginSandboxInstance): void {
   if (!instance.disabledCapabilities.has('panels')) {
     for (const panel of manifest.panels ?? []) {
       try {
+        instance.panelTitleSpecs.set(panel.id, undefined);
         instance.panels.set(
           panel.id,
           makePanelEntry(instance, {
             id: panel.id,
-            title: panel.title,
+            title: resolveEffectiveContributionTitle(instance, 'panels', panel.id, undefined, panel.title),
             icon: panel.icon,
             expandable: panel.expandable,
             keepAlive: panel.keepAlive,
@@ -2485,11 +2854,12 @@ function seedStaticContributions(instance: PluginSandboxInstance): void {
   if (!instance.disabledCapabilities.has('sessionCards')) {
     for (const card of manifest.sessionCards ?? []) {
       try {
+        instance.sessionCardTitleSpecs.set(card.id, undefined);
         instance.sessionCards.set(
           card.id,
           makeSessionCardEntry(instance, {
             id: card.id,
-            title: card.title,
+            title: resolveEffectiveContributionTitle(instance, 'sessionCards', card.id, undefined, card.title),
             order: card.order,
             collapsed: card.collapsed,
             url: card.url,
@@ -2669,102 +3039,120 @@ export function ensurePluginSessionCardFrame(cardKey: string): string | undefine
   return frame.src;
 }
 
-export function teardownPluginSessionCardFrame(cardKey: string): void {
-  const resolved = resolveSessionCardContext(cardKey);
-  if (!resolved) return;
-  const { pluginId, cardId, instance, card } = resolved;
-  const frame = instance.sessionCardFrames.get(cardId);
+function teardownAuxiliaryViewFrame<TFrame extends { portBinding: PortBinding | null; iframeWindow: Window | null }>(
+  instance: PluginSandboxInstance,
+  frameMap: Map<string, TFrame>,
+  viewId: string,
+  entry: { resolvedUrl?: string; frameSrc?: string; frameBootKey?: string } | undefined,
+): void {
+  const frame = frameMap.get(viewId);
   let mutated = false;
   if (frame) {
-    instance.sessionCardFrames.delete(cardId);
+    frameMap.delete(viewId);
     if (frame.portBinding) {
-      try {
-        frame.portBinding.port.postMessage({
-          type: 'callback.invoke',
-          id: nextCallbackId(),
-          kind: 'sandbox.dispose',
-          targetId: pluginId,
-        });
-      } catch {}
+      try { frame.portBinding.port.postMessage({ type: 'callback.invoke', id: nextCallbackId(), kind: 'sandbox.dispose', targetId: instance.pluginId }); } catch {}
       instance.auxiliaryPorts.delete(frame.portBinding);
       closePortBinding(frame.portBinding);
     }
     frame.iframeWindow = null;
     mutated = true;
   }
-  if (card && card.resolvedUrl === undefined && card.frameSrc !== undefined) {
-    card.frameSrc = undefined;
-    card.frameBootKey = undefined;
+  if (entry && entry.resolvedUrl === undefined && entry.frameSrc !== undefined) {
+    entry.frameSrc = undefined;
+    entry.frameBootKey = undefined;
     mutated = true;
   }
-  if (mutated) {
+  if (mutated) bumpRegistry();
+}
+
+export function teardownPluginSessionCardFrame(cardKey: string): void {
+  const r = resolveSessionCardContext(cardKey);
+  if (r) teardownAuxiliaryViewFrame(r.instance, r.instance.sessionCardFrames, r.cardId, r.card);
+}
+
+export function registerSessionCardIframeWindow(cardKey: string, win: Window | null): void {
+  const r = resolveSessionCardContext(cardKey);
+  if (!r || (r.card?.resolvedUrl !== undefined && r.card.isLocalAsset === false)) return;
+  const frame = r.instance.sessionCardFrames.get(r.cardId);
+  if (frame) frame.iframeWindow = win;
+}
+
+function resolvePageContext(pageKey: string) {
+  const sep = pageKey.indexOf(':');
+  if (sep <= 0) return null;
+  const pluginId = pageKey.slice(0, sep), pageId = pageKey.slice(sep + 1), instance = instances[pluginId];
+  return instance ? { pluginId, pageId, instance, page: instance.pages.get(pageId) } : null;
+}
+
+export function ensurePluginPageFrame(pageKey: string): string | undefined {
+  const r = resolvePageContext(pageKey);
+  if (!r || r.instance.needsPermissionApproval || r.instance.disabledCapabilities.has('pages') || !r.page) return undefined;
+  const { pluginId, pageId, instance, page } = r;
+  if (page.resolvedUrl !== undefined) {
+    if (page.frameSrc !== page.resolvedUrl) { page.frameSrc = page.resolvedUrl; bumpRegistry(); }
+    return page.resolvedUrl;
+  }
+  if (!instance.assetToken) return undefined;
+  void ensurePluginSandboxBooted(pluginId);
+  let frame = instance.pageFrames.get(pageId);
+  if (!frame) {
+    const bootNonce = ++bootCounter, handshakeNonce = generateHandshakeNonce();
+    const src = getClientApi().getPluginAssetUrl(instance.assetToken, `_runtime/host.html?pluginId=${encodeURIComponent(pluginId)}&mode=page&pageId=${encodeURIComponent(pageId)}&nonce=${encodeURIComponent(handshakeNonce)}&theme=${currentTheme.value}&v=${bootNonce}`);
+    frame = { pageId, bootNonce, bootKey: `page:${pageKey}:${bootNonce}`, handshakeNonce, handshakeConsumed: false, src, iframeWindow: null, portBinding: null };
+    instance.pageFrames.set(pageId, frame);
+    page.frameSrc = frame.src;
+    page.frameBootKey = frame.bootKey;
     bumpRegistry();
   }
+  return frame.src;
 }
 
-export function registerSessionCardIframeWindow(
-  cardKey: string,
-  win: Window | null,
-): void {
-  const resolved = resolveSessionCardContext(cardKey);
-  if (!resolved) return;
-  const { cardId, instance, card } = resolved;
-  if (card?.resolvedUrl !== undefined && card.isLocalAsset === false) {
-    return;
-  }
-  const frame = instance.sessionCardFrames.get(cardId);
-  if (frame) {
-    frame.iframeWindow = win;
-  }
-}
-
-export function setSessionInfoPanelOpen(open: boolean): void {
-  sessionInfoPanelOpen.value = open;
-  if (open) {
-    bootPluginsWithSessionCardsIfVisible();
-  }
-}
+export const teardownPluginPageFrame = (pageKey: string): void => { const r = resolvePageContext(pageKey); if (r) teardownAuxiliaryViewFrame(r.instance, r.instance.pageFrames, r.pageId, r.page); };
+export const registerPageIframeWindow = (pageKey: string, win: Window | null): void => {
+  const r = resolvePageContext(pageKey);
+  if (!r || (r.page?.resolvedUrl !== undefined && !r.page.isLocalAsset)) return;
+  const frame = r.instance.pageFrames.get(r.pageId);
+  if (frame) frame.iframeWindow = win;
+};
+export const setSessionInfoPanelOpen = (open: boolean): void => { sessionInfoPanelOpen.value = open; if (open) bootPluginsWithSessionCardsIfVisible(); };
 
 export function activateSessionHookAndToolPlugins(): void {
-  for (const instance of Object.values(instances)) {
-    if (!instance || instance.needsPermissionApproval) continue;
-    if (shouldEagerBootInstance(instance)) {
-      void ensurePluginSandboxBooted(instance.pluginId);
-    }
+  for (const inst of Object.values(instances)) {
+    if (inst && !inst.needsPermissionApproval && shouldEagerBootInstance(inst)) void ensurePluginSandboxBooted(inst.pluginId);
   }
+}
+
+function unmountKeptAlivePanelKey(panelKey: string): void {
+  const sep = panelKey.indexOf(':');
+  if (sep <= 0) return;
+  const instance = instances[panelKey.slice(0, sep)], panelId = panelKey.slice(sep + 1);
+  if (!instance) return;
+  const viewKey = `panel:${panelId}`;
+  const wasKeptAlive = instance.keptAlivePanelIds.delete(panelId), wasActiveMounted = instance.mountedViewKey === viewKey;
+  if (instance.mountingViewKey === viewKey) { instance.mountingViewKey = null; instance.abortedKeepAliveMounts.add(panelId); }
+  if (wasActiveMounted) { instance.mountedViewKey = null; instance.mountedCallbackTargetId = null; }
+  instance.pendingPanelParams.delete(panelId);
+  if ((wasKeptAlive || wasActiveMounted) && instance.primaryPort) void invokePortCallback(instance.primaryPort, 'ui.unmount', panelId, { viewKind: 'panel' }).catch(() => {});
 }
 
 export function touchKeepAlivePluginPanel(panelKey: string, isActive: boolean): string | null {
   const sep = panelKey.indexOf(':');
   if (sep <= 0) return null;
-  const pluginId = panelKey.slice(0, sep);
-  const panelId = panelKey.slice(sep + 1);
-  const panel = instances[pluginId]?.panels.get(panelId);
-  if (!panel || !panel.keepAlive) {
-    keepAliveHiddenPanelsLru.value = keepAliveHiddenPanelsLru.value.filter((k) => k !== panelKey);
-    return null;
-  }
+  const panel = instances[panelKey.slice(0, sep)]?.panels.get(panelKey.slice(sep + 1));
   const without = keepAliveHiddenPanelsLru.value.filter((k) => k !== panelKey);
-  if (isActive) {
-    keepAliveHiddenPanelsLru.value = without;
-    return null;
-  }
+  if (!panel?.keepAlive || isActive) { keepAliveHiddenPanelsLru.value = without; return null; }
   without.push(panelKey);
   let evicted: string | null = null;
-  while (without.length > MAX_KEEP_ALIVE_PLUGIN_PANELS) {
-    evicted = without.shift() ?? null;
-  }
+  while (without.length > MAX_KEEP_ALIVE_PLUGIN_PANELS) { evicted = without.shift() ?? null; if (evicted !== null) unmountKeptAlivePanelKey(evicted); }
   keepAliveHiddenPanelsLru.value = without;
   return evicted;
 }
 
-export function removeKeepAlivePluginPanel(panelKey: string): void {
+export const removeKeepAlivePluginPanel = (panelKey: string): void => {
   keepAliveHiddenPanelsLru.value = keepAliveHiddenPanelsLru.value.filter((k) => k !== panelKey);
-}
-
-export function isPluginPanelKeptAlive(panelKey: string): boolean {
-  return keepAliveHiddenPanelsLru.value.includes(panelKey);
-}
+  unmountKeptAlivePanelKey(panelKey);
+};
+export const isPluginPanelKeptAlive = (panelKey: string): boolean => keepAliveHiddenPanelsLru.value.includes(panelKey);
 
 async function handleRpcRequest(
   instance: PluginSandboxInstance,
@@ -2790,25 +3178,43 @@ async function handleRpcRequest(
     }
     case 'storage.set': {
       const key = typeof params['key'] === 'string' ? params['key'] : '';
-      const workspaceId =
-        params['scope'] === 'workspace' ? resolveCurrentWorkspaceIdOrThrow() : undefined;
+      const scope: 'global' | 'workspace' = params['scope'] === 'workspace' ? 'workspace' : 'global';
+      const workspaceId = scope === 'workspace' ? resolveCurrentWorkspaceIdOrThrow() : undefined;
       await api.setPluginKvValue(
         pluginId,
         key,
         params['value'],
         workspaceId !== undefined ? { workspaceId } : undefined,
       );
+      sendEventToInstance(instance, 'storage.changed', {
+        scope,
+        key,
+        value: params['value'],
+      });
       return null;
     }
     case 'storage.delete': {
       const key = typeof params['key'] === 'string' ? params['key'] : '';
-      const workspaceId =
-        params['scope'] === 'workspace' ? resolveCurrentWorkspaceIdOrThrow() : undefined;
+      const scope: 'global' | 'workspace' = params['scope'] === 'workspace' ? 'workspace' : 'global';
+      const workspaceId = scope === 'workspace' ? resolveCurrentWorkspaceIdOrThrow() : undefined;
       await api.deletePluginKvValue(
         pluginId,
         key,
         workspaceId !== undefined ? { workspaceId } : undefined,
       );
+      sendEventToInstance(instance, 'storage.changed', {
+        scope,
+        key,
+      });
+      return null;
+    }
+    case 'storage.clear': {
+      const scope: 'global' | 'workspace' = params['scope'] === 'workspace' ? 'workspace' : 'global';
+      const workspaceId = scope === 'workspace' ? resolveCurrentWorkspaceIdOrThrow() : undefined;
+      const opts = workspaceId !== undefined ? { workspaceId } : undefined;
+      const listed = await api.listPluginKvKeys(pluginId, opts);
+      await Promise.all(listed.keys.map((key) => api.deletePluginKvValue(pluginId, key, opts)));
+      sendEventToInstance(instance, 'storage.changed', { scope });
       return null;
     }
     case 'storage.listKeys': {
@@ -2950,18 +3356,7 @@ async function handleRpcRequest(
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
         throw new Error('openExternal only permits http(s) URLs');
       }
-      if (delegates.openExternal) {
-        await delegates.openExternal(url);
-      } else if (typeof window !== 'undefined') {
-        const desktop = (
-          window as { kimiDesktop?: { openExternal?: (target: string) => Promise<void> } }
-        ).kimiDesktop;
-        if (typeof desktop?.openExternal === 'function') {
-          await desktop.openExternal(url);
-        } else {
-          window.open(url, '_blank', 'noopener,noreferrer');
-        }
-      }
+      await openExternalHttpUrl(url);
       return null;
     }
     case 'runtime.reload': {
@@ -2981,6 +3376,26 @@ async function handleRpcRequest(
           ? (params['args'] as Record<string, unknown>)
           : {};
       return api.callPluginMcpTool(pluginId, serverName, toolName, args);
+    }
+    case 'backend.call': {
+      const backendMethod = typeof params['method'] === 'string' ? params['method'].trim() : '';
+      if (!backendMethod) throw new Error('backend.call requires a non-empty method');
+      if (typeof api.callPluginBackend !== 'function') throw new Error('Plugin backend runtime is unavailable on this host');
+      const hasArgs = params['hasArgs'] === true || (Object.hasOwn(params, 'args') && params['args'] !== undefined);
+      const timeoutMs = typeof params['timeoutMs'] === 'number' && Number.isFinite(params['timeoutMs']) && params['timeoutMs'] > 0 ? Math.floor(params['timeoutMs']) : 120_000;
+      const activeSessionId = sessionsStore().activeSessionId?.trim() || undefined;
+      const callKey = typeof params['callRequestId'] === 'string' && params['callRequestId'] ? `${pluginId}\0${params['callRequestId']}` : undefined;
+      const controller = new AbortController();
+      if (callKey !== undefined) inFlightBackendCalls.set(callKey, controller);
+      try {
+        return await api.callPluginBackend(pluginId, backendMethod, hasArgs ? params['args'] : undefined, { ...(hasArgs ? { hasArgs: true } : {}), ...(activeSessionId !== undefined ? { sessionId: activeSessionId } : {}), timeoutMs, signal: controller.signal });
+      } finally { if (callKey !== undefined) inFlightBackendCalls.delete(callKey); }
+    }
+    case 'backend.callAbort': {
+      const callKey = `${pluginId}\0${typeof params['callRequestId'] === 'string' ? params['callRequestId'] : ''}`;
+      const ctrl = inFlightBackendCalls.get(callKey);
+      if (ctrl) { inFlightBackendCalls.delete(callKey); ctrl.abort(createHostAbortError()); return { aborted: true }; }
+      return { aborted: false };
     }
     case 'net.fetch': {
       const url = typeof params['url'] === 'string' ? params['url'].trim() : '';
@@ -3012,6 +3427,7 @@ async function handleRpcRequest(
         }
       }
       const body = typeof params['body'] === 'string' ? params['body'] : undefined;
+      const bodyBase64 = typeof params['bodyBase64'] === 'string' ? params['bodyBase64'] : typeof params['body_base64'] === 'string' ? params['body_base64'] : undefined;
       const timeoutMs =
         typeof params['timeoutMs'] === 'number' && Number.isFinite(params['timeoutMs'])
           ? params['timeoutMs']
@@ -3023,20 +3439,35 @@ async function handleRpcRequest(
         rawRedirect === 'follow' || rawRedirect === 'manual' || rawRedirect === 'error'
           ? rawRedirect
           : undefined;
-      const result = await api.pluginNetFetch(pluginId, {
-        url,
-        ...(reqMethod !== undefined ? { method: reqMethod } : {}),
-        ...(Object.keys(headers).length > 0 ? { headers } : {}),
-        ...(body !== undefined ? { body } : {}),
-        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-        ...(redirect !== undefined ? { redirect } : {}),
-      });
-      return {
-        status: result.status,
-        status_text: result.statusText,
-        headers: result.headers,
-        body_text: result.bodyText,
-      };
+      const fetchKey = typeof params['fetchRequestId'] === 'string' && params['fetchRequestId'] ? `${pluginId}\0${params['fetchRequestId']}` : undefined;
+      const controller = new AbortController();
+      if (fetchKey !== undefined) inFlightNetFetches.set(fetchKey, controller);
+      try {
+        const result = await api.pluginNetFetch(pluginId, {
+          url,
+          ...(reqMethod !== undefined ? { method: reqMethod } : {}),
+          ...(Object.keys(headers).length > 0 ? { headers } : {}),
+          ...(body !== undefined ? { body } : {}),
+          ...(bodyBase64 !== undefined ? { bodyBase64 } : {}),
+          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+          ...(redirect !== undefined ? { redirect } : {}),
+          signal: controller.signal,
+        });
+        return {
+          status: result.status,
+          status_text: result.statusText,
+          headers: result.headers,
+          body_text: result.bodyText,
+          ...(result.bodyBase64 !== undefined ? { body_base64: result.bodyBase64 } : {}),
+          ...(result.redirected !== undefined ? { redirected: result.redirected } : {}),
+        };
+      } finally { if (fetchKey !== undefined) inFlightNetFetches.delete(fetchKey); }
+    }
+    case 'net.fetchAbort': {
+      const fetchKey = `${pluginId}\0${typeof params['fetchRequestId'] === 'string' ? params['fetchRequestId'] : ''}`;
+      const ctrl = inFlightNetFetches.get(fetchKey);
+      if (ctrl) { inFlightNetFetches.delete(fetchKey); ctrl.abort(createHostAbortError()); return { aborted: true }; }
+      return { aborted: false };
     }
     case 'ui.pickFile': {
       const accept = normalizeAcceptOption(params['accept']);
@@ -3045,15 +3476,25 @@ async function handleRpcRequest(
       }
       return pickSingleBrowserFile(accept);
     }
+    case 'ui.saveFile': {
+      const fileName = typeof params['fileName'] === 'string' ? params['fileName'].trim() : '';
+      if (!fileName) throw new Error('ui.saveFile requires a non-empty fileName');
+      if (typeof params['bytesBase64'] !== 'string') throw new Error('ui.saveFile requires bytesBase64');
+      const mimeType = typeof params['mimeType'] === 'string' && params['mimeType'].trim() ? params['mimeType'].trim() : 'application/octet-stream';
+      return performPluginSaveFile(instance, binding, { fileName, bytes: base64ToUint8(params['bytesBase64']), mimeType, params });
+    }
     case 'ui.registerPage': {
       if (instance.disabledCapabilities.has('pages')) return null;
       const id = typeof params['id'] === 'string' ? params['id'].trim() : '';
-      const title = typeof params['title'] === 'string' ? params['title'] : id;
       if (!id) throw new Error('ui.registerPage requires id');
       const rawUrl = typeof params['url'] === 'string' ? params['url'] : undefined;
       const hasMount = params['hasMount'] === true;
       const html = typeof params['html'] === 'string' ? params['html'] : undefined;
-      const prev = instance.pages.get(id);
+      const prev = instance.pages.get(id), preserveMount = params['preserveMount'] === true;
+      const titleSpec = params['title'] !== undefined ? parsePluginTitleSpec(params['title']) : instance.pageTitleSpecs.get(id);
+      instance.pageTitleSpecs.set(id, titleSpec);
+      const title = resolveEffectiveContributionTitle(instance, 'pages', id, titleSpec);
+      if (prev && prev.url !== rawUrl) teardownPluginPageFrame(prev.key);
       const paramIcon =
         typeof params['icon'] === 'string' && params['icon'].trim().length > 0
           ? params['icon']
@@ -3065,6 +3506,7 @@ async function handleRpcRequest(
         url: rawUrl,
         html,
         hasMount,
+        prev,
       });
       instance.pages.set(id, entry);
       if (
@@ -3086,35 +3528,38 @@ async function handleRpcRequest(
                   hasMount,
                 }),
               );
-              if (instance.mountedViewKey === `marketplacePage:${marketplace.id}`) {
+              if (!preserveMount && instance.mountedViewKey === `marketplacePage:${marketplace.id}`) {
                 instance.mountedViewKey = null;
                 instance.mountedCallbackTargetId = null;
               }
-              if (instance.mountingViewKey === `marketplacePage:${marketplace.id}`) {
+              if (!preserveMount && instance.mountingViewKey === `marketplacePage:${marketplace.id}`) {
                 instance.mountingViewKey = null;
               }
             }
           }
         }
       }
-      if (instance.mountedViewKey === `page:${id}`) {
+      if (!preserveMount && instance.mountedViewKey === `page:${id}`) {
         instance.mountedViewKey = null;
         instance.mountedCallbackTargetId = null;
       }
-      if (instance.mountingViewKey === `page:${id}`) {
+      if (!preserveMount && instance.mountingViewKey === `page:${id}`) {
         instance.mountingViewKey = null;
       }
       bumpRegistry();
-      syncActiveHostFrameMount(instance);
+      if (!preserveMount || instance.mountedViewKey === null) syncActiveHostFrameMount(instance);
       return null;
     }
     case 'ui.unregisterPage': {
       const id = typeof params['id'] === 'string' ? params['id'] : '';
       const key = `${pluginId}:${id}`;
+      instance.pageTitleSpecs.delete(id);
+      teardownPluginPageFrame(key);
       instance.pages.delete(id);
       for (const [mpId, mpEntry] of Array.from(instance.marketplacePages.entries())) {
         if (mpEntry.targetViewId === id && mpId !== id) {
           instance.marketplacePages.delete(mpId);
+          instance.marketplaceTitleSpecs.delete(mpId);
           if (instance.mountedViewKey === `marketplacePage:${mpId}`) {
             instance.mountedViewKey = null;
             instance.mountedCallbackTargetId = null;
@@ -3153,10 +3598,9 @@ async function handleRpcRequest(
         recordPluginDiagnostic(pluginId, 'permission-denied', msg, method);
         throw new Error(msg);
       }
-      const title =
-        typeof params['title'] === 'string' && params['title'].trim().length > 0
-          ? params['title'].trim()
-          : declaredMarketplace.title;
+      const titleSpec = parsePluginTitleSpec(params['title']);
+      instance.marketplaceTitleSpecs.set(marketplaceId, titleSpec);
+      const title = resolveEffectiveContributionTitle(instance, 'marketplaces', marketplaceId, titleSpec, declaredMarketplace.title);
       const rawUrl = typeof params['url'] === 'string' ? params['url'] : undefined;
       const html = typeof params['html'] === 'string' ? params['html'] : undefined;
       const hasMount = params['hasMount'] === true;
@@ -3185,6 +3629,7 @@ async function handleRpcRequest(
         typeof params['marketplaceId'] === 'string' ? params['marketplaceId'].trim() : '';
       if (marketplaceId) {
         instance.marketplacePages.delete(marketplaceId);
+        instance.marketplaceTitleSpecs.delete(marketplaceId);
         if (instance.mountedViewKey === `marketplacePage:${marketplaceId}`) {
           instance.mountedViewKey = null;
           instance.mountedCallbackTargetId = null;
@@ -3217,12 +3662,14 @@ async function handleRpcRequest(
     case 'ui.registerPanel': {
       if (instance.disabledCapabilities.has('panels')) return null;
       const id = typeof params['id'] === 'string' ? params['id'].trim() : '';
-      const title = typeof params['title'] === 'string' ? params['title'] : id;
       if (!id) throw new Error('ui.registerPanel requires id');
       const rawUrl = typeof params['url'] === 'string' ? params['url'] : undefined;
       const hasMount = params['hasMount'] === true;
       const html = typeof params['html'] === 'string' ? params['html'] : undefined;
-      const prev = instance.panels.get(id);
+      const prev = instance.panels.get(id), preserveMount = params['preserveMount'] === true;
+      const titleSpec = params['title'] !== undefined ? parsePluginTitleSpec(params['title']) : instance.panelTitleSpecs.get(id);
+      instance.panelTitleSpecs.set(id, titleSpec);
+      const title = resolveEffectiveContributionTitle(instance, 'panels', id, titleSpec);
       const paramIcon =
         typeof params['icon'] === 'string' && params['icon'].trim().length > 0
           ? params['icon']
@@ -3238,27 +3685,21 @@ async function handleRpcRequest(
         hasMount,
       });
       instance.panels.set(id, entry);
-      if (instance.mountedViewKey === `panel:${id}`) {
-        instance.mountedViewKey = null;
-      }
-      if (instance.mountingViewKey === `panel:${id}`) {
-        instance.mountingViewKey = null;
+      if (!preserveMount) {
+        if (instance.keptAlivePanelIds.delete(id) && instance.primaryPort) void invokePortCallback(instance.primaryPort, 'ui.unmount', id, { viewKind: 'panel' }).catch(() => {});
+        if (instance.mountedViewKey === `panel:${id}`) { instance.mountedViewKey = null; instance.mountedCallbackTargetId = null; }
+        if (instance.mountingViewKey === `panel:${id}`) instance.mountingViewKey = null;
       }
       bumpRegistry();
-      syncActiveHostFrameMount(instance);
+      if (!preserveMount || instance.mountedViewKey === null) syncActiveHostFrameMount(instance);
       return null;
     }
     case 'ui.unregisterPanel': {
       const id = typeof params['id'] === 'string' ? params['id'] : '';
+      instance.panelTitleSpecs.delete(id);
       instance.panels.delete(id);
       removeKeepAlivePluginPanel(`${pluginId}:${id}`);
       delegates.closePluginPanels?.(pluginId, id);
-      if (instance.mountedViewKey === `panel:${id}`) {
-        instance.mountedViewKey = null;
-      }
-      if (instance.mountingViewKey === `panel:${id}`) {
-        instance.mountingViewKey = null;
-      }
       bumpRegistry();
       return null;
     }
@@ -3266,9 +3707,42 @@ async function handleRpcRequest(
       const id = typeof params['id'] === 'string' ? params['id'] : '';
       const panel = instance.panels.get(id);
       if (!panel) throw new Error(`Plugin panel "${id}" is not registered`);
-      activePluginPageKey.value = null;
-      sessionShellStore().mainView = 'chat';
+      if (params['hasParams'] === true || params['params'] !== undefined) {
+        if (instance.mountedViewKey === `panel:${id}` || instance.mountingViewKey === `panel:${id}` || instance.keptAlivePanelIds.has(id)) {
+          if (instance.primaryPort) void invokePortCallback(instance.primaryPort, 'ui.panelParams', id, { params: params['params'] }).catch(() => {});
+        } else instance.pendingPanelParams.set(id, { params: params['params'] });
+      }
+      if (sessionShellStore().mainView !== 'chat') sessionShellStore().mainView = 'chat';
       delegates.openPluginPanel?.(panel);
+      return null;
+    }
+    case 'ui.closePanel': {
+      const id = typeof params['id'] === 'string' && params['id'].trim() ? params['id'].trim() : undefined;
+      if (id !== undefined) { removeKeepAlivePluginPanel(`${pluginId}:${id}`); delegates.closePluginPanels?.(pluginId, id); }
+      else { for (const pid of instance.panels.keys()) removeKeepAlivePluginPanel(`${pluginId}:${pid}`); delegates.closePluginPanels?.(pluginId); }
+      return null;
+    }
+    case 'ui.setViewTitle': {
+      const id = typeof params['id'] === 'string' ? params['id'].trim() : '', viewKind = params['viewKind'], titleSpec = parsePluginTitleSpec(params['title']);
+      if (!id) return null;
+      const updateMap = <T extends { title: string }>(map: Map<string, T>, specs: Map<string, PluginTitleSpec | undefined>, kind: 'pages' | 'panels' | 'sessionCards' | 'marketplaces') => {
+        const cur = map.get(id);
+        if (!cur) return false;
+        specs.set(id, titleSpec);
+        const title = resolveEffectiveContributionTitle(instance, kind, id, titleSpec);
+        if (cur.title === title) return false;
+        map.set(id, { ...cur, title });
+        return true;
+      };
+      if (viewKind === 'panel') { if (updateMap(instance.panels, instance.panelTitleSpecs, 'panels')) bumpRegistry(); return null; }
+      if (viewKind === 'sessionCard') { if (updateMap(instance.sessionCards, instance.sessionCardTitleSpecs, 'sessionCards')) bumpRegistry(); return null; }
+      if (viewKind === 'marketplacePage') { if (updateMap(instance.marketplacePages, instance.marketplaceTitleSpecs, 'marketplaces')) bumpRegistry(); return null; }
+      let mutated = updateMap(instance.pages, instance.pageTitleSpecs, 'pages');
+      const pageTitle = instance.pages.get(id)?.title;
+      if (pageTitle !== undefined) {
+        for (const [mpId, mp] of instance.marketplacePages) if (mp.targetViewId === id && mp.title !== pageTitle) { instance.marketplacePages.set(mpId, { ...mp, title: pageTitle }); mutated = true; }
+      }
+      if (mutated) bumpRegistry();
       return null;
     }
     case 'ui.registerSessionCard': {
@@ -3276,11 +3750,18 @@ async function handleRpcRequest(
       const id = typeof params['id'] === 'string' ? params['id'].trim() : '';
       if (!id) throw new Error('ui.registerSessionCard requires id');
       const existing = instance.sessionCards.get(id);
-      const rawTitle =
-        typeof params['title'] === 'string' && params['title'].trim().length > 0
-          ? params['title'].trim()
-          : undefined;
-      const title = rawTitle ?? existing?.title ?? id;
+      const titleSpec =
+        params['title'] !== undefined
+          ? parsePluginTitleSpec(params['title'])
+          : instance.sessionCardTitleSpecs.get(id);
+      instance.sessionCardTitleSpecs.set(id, titleSpec);
+      const title = resolveEffectiveContributionTitle(
+        instance,
+        'sessionCards',
+        id,
+        titleSpec,
+        existing?.title ?? id,
+      );
       const order =
         typeof params['order'] === 'number' && Number.isFinite(params['order'])
           ? params['order']
@@ -3382,6 +3863,7 @@ async function handleRpcRequest(
     case 'ui.unregisterSessionCard': {
       const id = typeof params['id'] === 'string' ? params['id'] : '';
       teardownPluginSessionCardFrame(`${pluginId}:${id}`);
+      instance.sessionCardTitleSpecs.delete(id);
       instance.sessionCards.delete(id);
       bumpRegistry();
       return null;
@@ -3400,25 +3882,14 @@ async function handleRpcRequest(
       if (local !== null) return local;
       try {
         const fetched = await api.getSession(sessionId, { background: true });
-        return {
-          id: fetched.id,
-          title: fetched.title,
-          workspaceId: fetched.workspaceId ?? '',
-          cwd: fetched.cwd,
-          activity: fetched.mainTurnActive ? 'turn' : fetched.busy ? 'background' : 'idle',
-          pendingInteraction: fetched.pendingInteraction ?? 'none',
-          model: {
-            id: fetched.model,
-            displayName: fetched.model,
-            maxContextSize: fetched.usage.contextLimit,
-            capabilities: [],
-          },
-          goal: null,
-          tokens: {
-            used: fetched.usage.contextTokens,
-            max: fetched.usage.contextLimit,
-          },
-        };
+        const hasLocal = (approvalsStore().approvalsBySession[sessionId]?.length ?? 0) > 0 || (approvalsStore().questionsBySession[sessionId]?.length ?? 0) > 0;
+        const remote = !hasLocal && fetched.pendingInteraction && fetched.pendingInteraction !== 'none' ? await api.listInteractions(sessionId).catch(() => undefined) : undefined;
+        return formatPluginSessionRecord(
+          fetched,
+          { id: fetched.model, displayName: fetched.model, maxContextSize: fetched.usage.contextLimit, capabilities: [] },
+          { used: fetched.usage.contextTokens, max: fetched.usage.contextLimit },
+          buildSessionPendingInteractions(sessionId, remote),
+        );
       } catch {
         return null;
       }
@@ -3426,17 +3897,27 @@ async function handleRpcRequest(
     case 'session.getMessages':
     case 'session.listTurns': {
       assertScopePermission(instance, 'session:read', method);
-      const targetId =
-        (typeof params['sessionId'] === 'string' && params['sessionId'].length > 0
-          ? params['sessionId']
-          : sessionsStore().activeSessionId) ?? '';
+      const targetId = (typeof params['sessionId'] === 'string' && params['sessionId'] ? params['sessionId'] : sessionsStore().activeSessionId) ?? '';
       if (!targetId) return [];
-      const limit =
-        typeof params['limit'] === 'number' && Number.isFinite(params['limit'])
-          ? params['limit']
-          : undefined;
-      const res = await api.getAgentTurns(targetId, 'main', { pageSize: limit });
-      return res.turns;
+      const limit = typeof params['limit'] === 'number' && Number.isFinite(params['limit']) ? params['limit'] : undefined;
+      const serverTurns = [...(await api.getAgentTurns(targetId, 'main', { pageSize: limit })).turns];
+      const liveTurn = pluginLiveTurnsBySession.get(targetId) ?? useMainConversation().mainTurnsOf(targetId).findLast((t) => t.status === 'running');
+      const activeMeta = pluginActiveTurnMetaBySession.get(targetId);
+      const alreadyHasRunning = serverTurns.some((t) =>
+        t.status === 'running' || (liveTurn !== undefined && t.turn_id === liveTurn.turn_id) || (activeMeta?.turnId !== undefined && t.turn_id === activeMeta.turnId) ||
+        (activeMeta?.promptId !== undefined && t.items.some((it) => it.type === 'user_message' && Array.isArray(it.prompt_ids) && it.prompt_ids.includes(activeMeta.promptId!))),
+      );
+      if (!alreadyHasRunning && (liveTurn !== undefined || activeMeta !== undefined)) {
+        const mkUser = (m: NonNullable<typeof activeMeta>): ConversationItem[] => m.userText !== undefined
+          ? [{ type: 'user_message', item_id: `user_${m.turnId}`, prompt_ids: m.promptId ? [m.promptId] : [], placement: 'opener', origin: { kind: 'user' }, text: m.userText, attachments: [], skills: [], status: 'ended', created_at: m.startedAt }]
+          : [];
+        const maxOrd = serverTurns.reduce((acc, t) => Math.max(acc, typeof t.ordinal === 'number' ? t.ordinal : 0), 0);
+        serverTurns.push(liveTurn !== undefined
+          ? { ...liveTurn, items: liveTurn.items.length > 0 || !activeMeta ? [...liveTurn.items] : mkUser(activeMeta) }
+          : { turn_id: activeMeta!.turnId, ordinal: maxOrd + 1, kind: 'agent', status: 'running', started_at: activeMeta!.startedAt, steps: [], items: mkUser(activeMeta!) });
+        if (limit !== undefined && limit > 0 && serverTurns.length > limit) return serverTurns.slice(-limit);
+      }
+      return serverTurns;
     }
     case 'session.subscribeEvents': {
       assertScopePermission(instance, 'session:read', method);
@@ -3509,10 +3990,12 @@ async function handleRpcRequest(
         targetSid !== undefined &&
         targetSid === sessionsStore().activeSessionId
       ) {
+        lastSubmittedPromptBySession.set(targetSid, { text, submittedAt: Date.now() });
         return delegates.sendPrompt({ text, sessionId: targetSid });
       }
       if (!targetSid) throw new Error('No active session');
       const promptId = newPromptId();
+      lastSubmittedPromptBySession.set(targetSid, { text, promptId, submittedAt: Date.now() });
       const res = await api.submitPrompt(targetSid, {
         promptId,
         delivery: 'queue',
@@ -3736,6 +4219,45 @@ async function handleRpcRequest(
         ...(git !== undefined ? { git } : {}),
       };
     }
+    case 'workspace.getGitStatus': {
+      assertScopePermission(instance, 'workspace:git', method);
+      const cwd = typeof params['cwd'] === 'string' && params['cwd'].trim() ? params['cwd'].trim() : undefined;
+      try { return await api.pluginWorkspaceGitStatus(pluginId, { ...resolveCurrentPluginWorkspaceAndSession(), ...(cwd !== undefined ? { cwd } : {}) }); }
+      catch (e) { throw normalizePluginWorkspaceRpcError(instance, method, e); }
+    }
+    case 'workspace.listFiles': {
+      assertScopePermission(instance, 'workspace:files', method);
+      const subPath = typeof params['subPath'] === 'string' && params['subPath'].trim() ? params['subPath'].trim() : undefined;
+      if (subPath !== undefined && isDisallowedRelativeWorkspaceInput(subPath, true)) {
+        const msg = `Subpath "${subPath}" escapes the workspace boundary`;
+        recordPluginDiagnostic(pluginId, 'permission-denied', msg, method);
+        throw Object.assign(new Error(msg), { code: 'PERMISSION_DENIED' });
+      }
+      const glob = typeof params['glob'] === 'string' && params['glob'].trim() ? params['glob'].trim() : undefined;
+      const maxEntries = typeof params['maxEntries'] === 'number' && Number.isFinite(params['maxEntries']) ? Math.max(1, Math.min(10_000, Math.trunc(params['maxEntries']))) : undefined;
+      try {
+        return (await api.pluginWorkspaceListFiles(pluginId, {
+          ...resolveCurrentPluginWorkspaceAndSession(),
+          ...(subPath !== undefined ? { subPath } : {}),
+          ...(glob !== undefined ? { glob } : {}),
+          ...(maxEntries !== undefined ? { maxEntries } : {}),
+          ...(params['includeHidden'] === true ? { includeHidden: true } : {}),
+        })).files;
+      } catch (e) { throw normalizePluginWorkspaceRpcError(instance, method, e); }
+    }
+    case 'workspace.readText': {
+      assertScopePermission(instance, 'workspace:files', method);
+      const relPath = typeof params['path'] === 'string' ? params['path'].trim() : '';
+      if (!relPath) throw new Error('workspace.readText requires a non-empty relative file path');
+      if (isDisallowedRelativeWorkspaceInput(relPath, false)) {
+        const msg = `Path "${relPath}" is blocked by workspace security rules`;
+        recordPluginDiagnostic(pluginId, 'permission-denied', msg, method);
+        throw Object.assign(new Error(msg), { code: 'PERMISSION_DENIED' });
+      }
+      const maxBytes = typeof params['maxBytes'] === 'number' && Number.isFinite(params['maxBytes']) ? Math.max(1, Math.min(1_048_576, Math.trunc(params['maxBytes']))) : undefined;
+      try { return (await api.pluginWorkspaceReadText(pluginId, { ...resolveCurrentPluginWorkspaceAndSession(), path: relPath, ...(maxBytes !== undefined ? { maxBytes } : {}) })).content; }
+      catch (e) { throw normalizePluginWorkspaceRpcError(instance, method, e); }
+    }
     case 'workspace.listWorkspaces': {
       assertScopePermission(instance, 'workspace:all', method);
       const { mergedWorkspaces } = useWorkspaceViews();
@@ -3905,6 +4427,14 @@ async function handleRpcRequest(
       if (rawDisclosure !== undefined && rawDisclosure !== 'inline' && rawDisclosure !== 'deferred') {
         throw new Error('tools.register disclosure must be "inline" or "deferred"');
       }
+      const staticTitle =
+        typeof params['title'] === 'string' && params['title'].trim().length > 0
+          ? params['title'].trim()
+          : undefined;
+      const titleTemplate =
+        typeof params['titleTemplate'] === 'string' && params['titleTemplate'].trim().length > 0
+          ? params['titleTemplate'].trim()
+          : undefined;
       const entry: RegisteredToolInternal = {
         pluginId,
         name,
@@ -3917,6 +4447,8 @@ async function handleRpcRequest(
             : { type: 'object', properties: {} },
         hasPresent: params['hasPresent'] === true,
         hasTitle: params['hasTitle'] === true,
+        ...(staticTitle !== undefined ? { staticTitle } : {}),
+        ...(titleTemplate !== undefined ? { titleTemplate } : {}),
         port: binding.port,
       };
       const conn = getEventConn();
@@ -3930,6 +4462,8 @@ async function handleRpcRequest(
           parameters: entry.parameters,
           hasPresent: entry.hasPresent,
           hasTitle: entry.hasTitle,
+          ...(entry.staticTitle !== undefined ? { title: entry.staticTitle } : {}),
+          ...(entry.titleTemplate !== undefined ? { titleTemplate: entry.titleTemplate } : {}),
         });
         if (res.code !== 0) {
           throw new Error(res.msg ?? `Tool registration rejected (${res.code})`);
@@ -4243,7 +4777,12 @@ async function handleRpcRequest(
       if (typeof api.exportPluginPackage !== 'function') {
         throw new Error('Plugin package export is not supported by this host');
       }
-      return api.exportPluginPackage(targetId);
+      const pkg = await api.exportPluginPackage(targetId);
+      if (params['save'] === true) {
+        const res = await performPluginSaveFile(instance, binding, { fileName: pkg.fileName, bytes: base64ToUint8(pkg.zipBase64), mimeType: 'application/zip', params });
+        return { ...pkg, saved: res.saved };
+      }
+      return pkg;
     }
     case 'composer.insertReference': {
       assertScopePermission(instance, 'session:write', method);
@@ -4256,6 +4795,7 @@ async function handleRpcRequest(
         typeof params['mentionId'] === 'string' && params['mentionId'].trim().length > 0
           ? params['mentionId'].trim()
           : undefined;
+      const imageFiles = parsePluginComposerImageFiles(pluginId, params);
 
       let mentionReference:
         | { readonly name: string; readonly path: string; readonly wire: string }
@@ -4305,31 +4845,33 @@ async function handleRpcRequest(
       } else {
         const content =
           typeof params['content'] === 'string' ? params['content'] : '';
-        if (content.trim().length === 0) {
+        if (content.trim().length === 0 && imageFiles.length === 0) {
           throw new Error(
             'composer.insertReference quote mode requires non-empty content',
           );
         }
-        const rawSource =
-          typeof params['source'] === 'string' && params['source'].trim().length > 0
-            ? params['source'].trim()
-            : typeof params['label'] === 'string' && params['label'].trim().length > 0
-              ? params['label'].trim()
+        if (content.trim().length > 0) {
+          const rawSource =
+            typeof params['source'] === 'string' && params['source'].trim().length > 0
+              ? params['source'].trim()
+              : typeof params['label'] === 'string' && params['label'].trim().length > 0
+                ? params['label'].trim()
+                : undefined;
+          const comment =
+            typeof params['comment'] === 'string' && params['comment'].length > 0
+              ? params['comment']
               : undefined;
-        const comment =
-          typeof params['comment'] === 'string' && params['comment'].length > 0
-            ? params['comment']
-            : undefined;
-        quoteReference = {
-          text: content,
-          ...(rawSource !== undefined ? { source: rawSource } : {}),
-          ...(comment !== undefined ? { comment } : {}),
-          wire: serializeQuote({
+          quoteReference = {
             text: content,
             ...(rawSource !== undefined ? { source: rawSource } : {}),
             ...(comment !== undefined ? { comment } : {}),
-          }),
-        };
+            wire: serializeQuote({
+              text: content,
+              ...(rawSource !== undefined ? { source: rawSource } : {}),
+              ...(comment !== undefined ? { comment } : {}),
+            }),
+          };
+        }
       }
 
       if (shouldFocus) {
@@ -4348,6 +4890,11 @@ async function handleRpcRequest(
       }
 
       const targetSid = explicitSid ?? (sessionsStore().activeSessionId || undefined);
+      if (imageFiles.length > 0 && delegates.addComposerAttachments) {
+        await delegates.addComposerAttachments({ files: imageFiles, ...(targetSid !== undefined ? { sessionId: targetSid } : {}) });
+      }
+      if (mentionReference === undefined && quoteReference === undefined) return null;
+
       const scope = composerSessionScope(targetSid);
       let editor = liveComposerEditorFor(scope);
       if (!editor && shouldFocus) {
@@ -4406,7 +4953,7 @@ function bindPortToInstance(
     if (!raw || typeof raw !== 'object') return;
     const msg = raw as Record<string, unknown>;
     const type = msg['type'];
-    if (type === 'kimi.plugin.card.activated') {
+    if (type === 'kimi.plugin.card.activated' || type === 'kimi.plugin.page.activated') {
       delete pluginCrashErrors[instance.pluginId];
       bumpRegistry();
       return;
@@ -4475,8 +5022,15 @@ function bindPortToInstance(
           });
         },
         (error: unknown) => {
-          const code = (error as { code?: unknown })?.code;
-          if (code !== 'PERMISSION_DENIED' && code !== 'NETWORK_ORIGIN_DENIED' && code !== 'RESERVED_COMMAND') {
+          const rawCode = (error as { code?: unknown })?.code;
+          const isAbort = isAbortLikeError(error);
+          const code = rawCode ?? (isAbort ? 'ABORT_ERR' : undefined);
+          if (
+            !isAbort &&
+            code !== 'PERMISSION_DENIED' &&
+            code !== 'NETWORK_ORIGIN_DENIED' &&
+            code !== 'RESERVED_COMMAND'
+          ) {
             recordPluginDiagnostic(
               instance.pluginId,
               'runtime-error',
@@ -4549,6 +5103,15 @@ export function teardownUiPlugin(
   }
   instance.sessionCardFrames.clear();
 
+  for (const frame of instance.pageFrames.values()) {
+    if (frame.portBinding) try { frame.portBinding.port.postMessage({ type: 'callback.invoke', id: nextCallbackId(), kind: 'sandbox.dispose', targetId: pluginId }); } catch {}
+    frame.iframeWindow = null;
+  }
+  instance.pageFrames.clear();
+  instance.keptAlivePanelIds.clear();
+  instance.abortedKeepAliveMounts.clear();
+  instance.pendingPanelParams.clear();
+
   if (instance.primaryPort !== null) {
     try {
       instance.primaryPort.port.postMessage({
@@ -4582,6 +5145,12 @@ export function teardownUiPlugin(
   keepAliveHiddenPanelsLru.value = keepAliveHiddenPanelsLru.value.filter(
     (k) => !k.startsWith(`${pluginId}:`),
   );
+
+  for (const map of [inFlightNetFetches, inFlightBackendCalls]) {
+    for (const [k, ctrl] of Array.from(map.entries())) if (k.startsWith(`${pluginId}\0`)) { map.delete(k); ctrl.abort(createHostAbortError()); }
+  }
+  inFlightSaveFilePlugins.delete(pluginId);
+  activeSlashCommandPlugins.delete(pluginId);
 
   if (!options?.preserveOpenViews) {
     if (activePluginPageKey.value?.startsWith(`${pluginId}:`)) {
@@ -4623,6 +5192,7 @@ function createSandboxInstanceRecord(init: {
   booted: boolean;
   directPortAttached: boolean;
   manifest: AppPluginUiManifest;
+  interfaceLocales?: Record<string, Record<string, unknown>>;
   declaredPermissions: AppPluginUiPermissions;
   effectivePermissions: AppPluginUiPermissions;
   needsPermissionApproval: boolean;
@@ -4645,6 +5215,7 @@ function createSandboxInstanceRecord(init: {
     booted: init.booted,
     directPortAttached: init.directPortAttached,
     manifest: init.manifest,
+    ...(init.interfaceLocales !== undefined ? { interfaceLocales: init.interfaceLocales } : {}),
     declaredPermissions: init.declaredPermissions,
     effectivePermissions: init.effectivePermissions,
     needsPermissionApproval: init.needsPermissionApproval,
@@ -4660,14 +5231,23 @@ function createSandboxInstanceRecord(init: {
     mountedViewKey: null,
     mountedCallbackTargetId: null,
     mountingViewKey: null,
+    mountingToken: 0,
+    keptAlivePanelIds: new Set(),
+    abortedKeepAliveMounts: new Set(),
+    pendingPanelParams: new Map(),
     sessionSubscribed: false,
     watchedSessionIds: new Set(),
     pluginsSubscribed: false,
     pages: new Map(),
+    pageFrames: new Map(),
+    pageTitleSpecs: new Map(),
     marketplacePages: new Map(),
+    marketplaceTitleSpecs: new Map(),
     panels: new Map(),
+    panelTitleSpecs: new Map(),
     sessionCards: new Map(),
     sessionCardFrames: new Map(),
+    sessionCardTitleSpecs: new Map(),
     tools: new Map(),
     hooks: new Map(),
     commands: new Map(),
@@ -4708,6 +5288,7 @@ export function registerUiPluginMetadata(
     booted: false,
     directPortAttached: false,
     manifest: summary.ui,
+    interfaceLocales: summary.interfaceLocales,
     declaredPermissions,
     effectivePermissions,
     needsPermissionApproval,
@@ -4834,6 +5415,7 @@ export function attachUiPluginPort(
     assetToken?: string;
     version?: string;
     manifest?: AppPluginUiManifest;
+    interfaceLocales?: Record<string, Record<string, unknown>>;
     declaredPermissions?: AppPluginUiPermissions;
     effectivePermissions?: AppPluginUiPermissions;
   },
@@ -4841,6 +5423,7 @@ export function attachUiPluginPort(
 ): PluginSandboxInstance {
   const shelfSummary = usePlugins().state.installed.find((p) => p.id === input.pluginId);
   const resolvedAssetToken = input.assetToken ?? shelfSummary?.assetToken;
+  const resolvedInterfaceLocales = input.interfaceLocales ?? shelfSummary?.interfaceLocales;
   const resolvedPluginIcon =
     input.icon ?? input.manifest?.icon ?? shelfSummary?.icon ?? shelfSummary?.ui?.icon;
   let instance = instances[input.pluginId];
@@ -4857,6 +5440,7 @@ export function attachUiPluginPort(
       booted: false,
       directPortAttached: true,
       manifest: input.manifest ?? { main: './dist/index.js', entryPath: 'dist/index.js' },
+      interfaceLocales: resolvedInterfaceLocales,
       declaredPermissions: input.declaredPermissions ?? input.effectivePermissions ?? {},
       effectivePermissions: input.effectivePermissions ?? {},
       needsPermissionApproval: false,
@@ -4871,6 +5455,9 @@ export function attachUiPluginPort(
     instance.needsPermissionApproval = false;
     if (resolvedAssetToken !== undefined && instance.assetToken === undefined) {
       instance.assetToken = resolvedAssetToken;
+    }
+    if (resolvedInterfaceLocales !== undefined) {
+      instance.interfaceLocales = resolvedInterfaceLocales;
     }
     if (input.icon !== undefined || input.manifest?.icon !== undefined) {
       instance.pluginIcon = input.icon ?? input.manifest?.icon;
@@ -4887,9 +5474,15 @@ export function attachUiPluginPort(
       instance.declaredPermissions = input.declaredPermissions;
     }
     instance.pages.clear();
+    instance.pageTitleSpecs.clear();
     instance.marketplacePages.clear();
+    instance.marketplaceTitleSpecs.clear();
     instance.panels.clear();
+    instance.panelTitleSpecs.clear();
     instance.sessionCards.clear();
+    instance.sessionCardTitleSpecs.clear();
+    instance.keptAlivePanelIds.clear();
+    instance.pendingPanelParams.clear();
     seedStaticContributions(instance);
   }
   bindPortToInstance(instance, port, true);
@@ -4914,119 +5507,81 @@ export function registerHostIframeWindow(pluginId: string, win: Window | null): 
   instance.iframeWindow = win;
 }
 
+function acceptHandshakeFrame(
+  pluginId: string,
+  readyLabel: string,
+  sourceWindow: Window,
+  msgNonce: string,
+  isRetry: boolean,
+  target: { handshakeNonce: string; handshakeConsumed: boolean; iframeWindow: Window | null },
+): boolean {
+  if (target.handshakeConsumed && isRetry && target.iframeWindow === sourceWindow && msgNonce && msgNonce === target.handshakeNonce) return false;
+  if (target.handshakeConsumed || !msgNonce || msgNonce !== target.handshakeNonce) {
+    recordPluginDiagnostic(pluginId, 'handshake-denied', `Rejected ${readyLabel} with invalid or replayed handshake nonce`);
+    return false;
+  }
+  if (target.iframeWindow === null) target.iframeWindow = sourceWindow;
+  target.handshakeConsumed = true;
+  return true;
+}
+
+function handleAuxiliaryViewReadyMessage<TFrame extends { handshakeNonce: string; handshakeConsumed: boolean; iframeWindow: Window | null; portBinding: PortBinding | null }>(
+  sourceWindow: Window | null, msg: Record<string, unknown>, isRetry: boolean,
+  readyType: 'kimi.plugin.page.ready' | 'kimi.plugin.card.ready', idField: 'pageId' | 'cardId',
+  viewMode: 'page' | 'sessionCard', targetField: 'targetPageId' | 'targetCardId',
+  framesOf: (inst: PluginSandboxInstance) => Iterable<TFrame>, frameIdOf: (frame: TFrame) => string,
+): void {
+  if (!sourceWindow || typeof MessageChannel === 'undefined') return;
+  const msgNonce = typeof msg['nonce'] === 'string' ? msg['nonce'] : '';
+  let inst: PluginSandboxInstance | undefined, frame: TFrame | undefined;
+  for (const matchByWin of [true, false]) {
+    if (frame || (!matchByWin && !msgNonce)) break;
+    for (const c of Object.values(instances)) {
+      if (!c) continue;
+      for (const f of framesOf(c)) {
+        if (matchByWin ? f.iframeWindow === sourceWindow : (f.iframeWindow === null && !f.handshakeConsumed && f.handshakeNonce === msgNonce)) { inst = c; frame = f; break; }
+      }
+      if (frame) break;
+    }
+  }
+  if (!inst || !frame) return;
+  const expectedId = frameIdOf(frame);
+  if ((msg['pluginId'] !== undefined && msg['pluginId'] !== inst.pluginId) || msg[idField] !== expectedId) {
+    recordPluginDiagnostic(inst.pluginId, 'handshake-denied', `Rejected ${readyType} with mismatched pluginId or ${idField}`);
+    return;
+  }
+  if (!acceptHandshakeFrame(inst.pluginId, readyType, sourceWindow, msgNonce, isRetry, frame)) return;
+  if (frame.portBinding) { inst.auxiliaryPorts.delete(frame.portBinding); closePortBinding(frame.portBinding); }
+  const channel = new MessageChannel();
+  frame.portBinding = bindPortToInstance(inst, channel.port1, false);
+  sourceWindow.postMessage({ type: 'kimi.plugin.init', viewMode, [targetField]: expectedId, ...buildEnvPayload(inst) }, '*', [channel.port2]);
+}
+
 function handleWindowMessage(event: MessageEvent<unknown>): void {
   const data = event.data;
   if (!data || typeof data !== 'object') return;
-  const msg = data as Record<string, unknown>;
-  const type = msg['type'];
-
-  if (type === 'kimi.plugin.card.ready') {
-    const sourceWindow = event.source as Window | null;
-    if (!sourceWindow || typeof MessageChannel === 'undefined') return;
-    let matchedInstance: PluginSandboxInstance | undefined;
-    let matchedFrame: SessionCardFrameState | undefined;
-    for (const candidate of Object.values(instances)) {
-      if (!candidate) continue;
-      for (const frame of candidate.sessionCardFrames.values()) {
-        if (frame.iframeWindow !== null && frame.iframeWindow === sourceWindow) {
-          matchedInstance = candidate;
-          matchedFrame = frame;
-          break;
-        }
-      }
-      if (matchedFrame) break;
-    }
-    if (!matchedInstance || !matchedFrame) return;
-    const msgPluginId = msg['pluginId'];
-    const msgCardId = msg['cardId'];
-    if (
-      (msgPluginId !== undefined && msgPluginId !== matchedInstance.pluginId) ||
-      msgCardId !== matchedFrame.cardId
-    ) {
-      recordPluginDiagnostic(
-        matchedInstance.pluginId,
-        'handshake-denied',
-        'Rejected kimi.plugin.card.ready with mismatched pluginId or cardId',
-      );
-      return;
-    }
-    const msgNonce = typeof msg['nonce'] === 'string' ? msg['nonce'] : '';
-    if (
-      matchedFrame.handshakeConsumed ||
-      msgNonce.length === 0 ||
-      msgNonce !== matchedFrame.handshakeNonce
-    ) {
-      recordPluginDiagnostic(
-        matchedInstance.pluginId,
-        'handshake-denied',
-        'Rejected kimi.plugin.card.ready with invalid or replayed handshake nonce',
-      );
-      return;
-    }
-    matchedFrame.handshakeConsumed = true;
-    if (matchedFrame.portBinding) {
-      matchedInstance.auxiliaryPorts.delete(matchedFrame.portBinding);
-      closePortBinding(matchedFrame.portBinding);
-    }
-    const channel = new MessageChannel();
-    matchedFrame.portBinding = bindPortToInstance(matchedInstance, channel.port1, false);
-    sourceWindow.postMessage(
-      {
-        type: 'kimi.plugin.init',
-        viewMode: 'sessionCard',
-        targetCardId: matchedFrame.cardId,
-        ...buildEnvPayload(matchedInstance),
-      },
-      '*',
-      [channel.port2],
-    );
-    return;
-  }
-
+  const msg = data as Record<string, unknown>, type = msg['type'], isRetry = msg['retry'] === true, sourceWindow = event.source as Window | null;
+  if (type === 'kimi.plugin.page.ready') { handleAuxiliaryViewReadyMessage(sourceWindow, msg, isRetry, 'kimi.plugin.page.ready', 'pageId', 'page', 'targetPageId', (c) => c.pageFrames.values(), (f) => f.pageId); return; }
+  if (type === 'kimi.plugin.card.ready') { handleAuxiliaryViewReadyMessage(sourceWindow, msg, isRetry, 'kimi.plugin.card.ready', 'cardId', 'sessionCard', 'targetCardId', (c) => c.sessionCardFrames.values(), (f) => f.cardId); return; }
   if (type === 'kimi.plugin.ready') {
-    const sourceWindow = event.source as Window | null;
     if (!sourceWindow || typeof MessageChannel === 'undefined') return;
-    const instance = Object.values(instances).find(
-      (candidate) =>
-        candidate !== undefined &&
-        candidate.booted &&
-        candidate.iframeWindow !== null &&
-        candidate.iframeWindow === sourceWindow,
-    );
-    if (!instance) return;
-    const msgPluginId = msg['pluginId'];
-    if (msgPluginId !== undefined && msgPluginId !== instance.pluginId) {
-      recordPluginDiagnostic(
-        instance.pluginId,
-        'handshake-denied',
-        'Rejected kimi.plugin.ready with mismatched pluginId',
-      );
-      return;
-    }
     const msgNonce = typeof msg['nonce'] === 'string' ? msg['nonce'] : '';
-    if (instance.handshakeConsumed || msgNonce.length === 0 || msgNonce !== instance.handshakeNonce) {
-      recordPluginDiagnostic(
-        instance.pluginId,
-        'handshake-denied',
-        'Rejected kimi.plugin.ready with invalid or replayed handshake nonce',
-      );
+    const instance = Object.values(instances).find((c) => c?.booted && c.iframeWindow === sourceWindow) ??
+      (msgNonce ? Object.values(instances).find((c) => c?.booted && c.iframeWindow === null && !c.handshakeConsumed && c.handshakeNonce === msgNonce) : undefined);
+    if (!instance) return;
+    if (msg['pluginId'] !== undefined && msg['pluginId'] !== instance.pluginId) {
+      recordPluginDiagnostic(instance.pluginId, 'handshake-denied', 'Rejected kimi.plugin.ready with mismatched pluginId');
       return;
     }
-    instance.handshakeConsumed = true;
+    if (!acceptHandshakeFrame(instance.pluginId, 'kimi.plugin.ready', sourceWindow, msgNonce, isRetry, instance)) return;
     instance.activated = false;
     instance.mountedViewKey = null;
     instance.mountedCallbackTargetId = null;
     instance.mountingViewKey = null;
+    instance.keptAlivePanelIds.clear();
     const channel = new MessageChannel();
     bindPortToInstance(instance, channel.port1, true);
-    sourceWindow.postMessage(
-      {
-        type: 'kimi.plugin.init',
-        ...buildEnvPayload(instance),
-      },
-      '*',
-      [channel.port2],
-    );
+    sourceWindow.postMessage({ type: 'kimi.plugin.init', ...buildEnvPayload(instance) }, '*', [channel.port2]);
   }
 }
 
@@ -5186,20 +5741,20 @@ function syncPluginsWithShelf(
   }
 }
 
-function retitleStaticEntries<E extends { title: string }>(
-  entries: Map<string, E>,
-  previous: ReadonlyArray<{ id: string; title: string }> | undefined,
-  next: ReadonlyArray<{ id: string; title: string }> | undefined,
-): boolean {
-  const previousTitles = new Map((previous ?? []).map((item) => [item.id, item.title]));
+function refreshReactiveContributionTitles(instance: PluginSandboxInstance): boolean {
   let changed = false;
-  for (const item of next ?? []) {
-    const entry = entries.get(item.id);
-    if (!entry || entry.title === item.title) continue;
-    if (entry.title !== previousTitles.get(item.id)) continue;
-    entries.set(item.id, { ...entry, title: item.title });
-    changed = true;
-  }
+  const syncMap = <T extends { title: string }>(map: Map<string, T>, specs: Map<string, PluginTitleSpec | undefined>, kind: 'pages' | 'panels' | 'sessionCards' | 'marketplaces') => {
+    for (const [id, entry] of map) {
+      const spec = specs.get(id);
+      if (typeof spec === 'string') continue;
+      const nextTitle = resolveEffectiveContributionTitle(instance, kind, id, spec);
+      if (entry.title !== nextTitle) { map.set(id, { ...entry, title: nextTitle }); changed = true; }
+    }
+  };
+  syncMap(instance.pages, instance.pageTitleSpecs, 'pages');
+  syncMap(instance.panels, instance.panelTitleSpecs, 'panels');
+  syncMap(instance.sessionCards, instance.sessionCardTitleSpecs, 'sessionCards');
+  syncMap(instance.marketplacePages, instance.marketplaceTitleSpecs, 'marketplaces');
   return changed;
 }
 
@@ -5209,7 +5764,6 @@ function applySummaryPresentation(
 ): void {
   const nextUi = summary.ui;
   if (!nextUi) return;
-  const previousUi = instance.manifest;
   let changed = false;
   const displayName = summary.displayName || summary.id;
   if (instance.displayName !== displayName) {
@@ -5222,12 +5776,13 @@ function applySummaryPresentation(
     }
     changed = true;
   }
-  if (retitleStaticEntries(instance.pages, previousUi.pages, nextUi.pages)) changed = true;
-  if (retitleStaticEntries(instance.panels, previousUi.panels, nextUi.panels)) changed = true;
-  if (retitleStaticEntries(instance.sessionCards, previousUi.sessionCards, nextUi.sessionCards)) {
+  instance.manifest = nextUi;
+  if (summary.interfaceLocales !== undefined) {
+    instance.interfaceLocales = summary.interfaceLocales;
+  }
+  if (refreshReactiveContributionTitles(instance)) {
     changed = true;
   }
-  instance.manifest = nextUi;
   if (changed) bumpRegistry();
 }
 
@@ -5248,6 +5803,8 @@ async function reRegisterAllWsExtensions(): Promise<void> {
             parameters: tool.parameters,
             hasPresent: tool.hasPresent,
             hasTitle: tool.hasTitle,
+            ...(tool.staticTitle !== undefined ? { title: tool.staticTitle } : {}),
+            ...(tool.titleTemplate !== undefined ? { titleTemplate: tool.titleTemplate } : {}),
           })
           .catch(() => {});
       }
@@ -5370,7 +5927,16 @@ async function handleWsHookInvoke(frame: PluginWsHookInvokeFrame): Promise<void>
         ? (rawResult as Record<string, unknown>)
         : null;
     conn?.sendPluginHookResult?.({ callId: frame.callId, result });
-  } catch {
+  } catch (error) {
+    const errMsg = error instanceof Error ? error.message : String(error);
+    const isTimeout = errMsg.includes('timed out after');
+    recordPluginDiagnostic(
+      instance.pluginId,
+      'callback-error',
+      errMsg,
+      `hooks.${frame.event}`,
+      isTimeout ? 'timeout' : undefined,
+    );
     conn?.sendPluginHookResult?.({ callId: frame.callId, result: null });
   }
 }
@@ -5399,6 +5965,19 @@ function ensureWsBridgeAttached(): void {
         });
     },
   });
+}
+
+function deactivatePreviousMountedHostView(instance: PluginSandboxInstance): void {
+  if (instance.mountedViewKey === null) return;
+  const colon = instance.mountedViewKey.indexOf(':'), prevKind = instance.mountedViewKey.slice(0, colon);
+  const prevId = instance.mountedCallbackTargetId ?? instance.mountedViewKey.slice(colon + 1);
+  instance.mountedViewKey = null;
+  instance.mountedCallbackTargetId = null;
+  if (!instance.primaryPort) return;
+  if (prevKind === 'panel' && instance.panels.get(prevId)?.keepAlive === true) {
+    instance.keptAlivePanelIds.add(prevId);
+    void invokePortCallback(instance.primaryPort, 'ui.hide', prevId, { viewKind: 'panel' }).catch(() => {});
+  } else void invokePortCallback(instance.primaryPort, 'ui.unmount', prevId, { viewKind: prevKind }).catch(() => {});
 }
 
 function syncActiveHostFrameMount(targetInstance?: PluginSandboxInstance): void {
@@ -5430,30 +6009,37 @@ function syncActiveHostFrameMount(targetInstance?: PluginSandboxInstance): void 
   const viewKey = `${target.viewKind}:${target.viewId}`;
   if (instance.mountedViewKey === viewKey || instance.mountingViewKey === viewKey) return;
   if (instance.mountedViewKey !== null) {
-    const colon = instance.mountedViewKey.indexOf(':');
-    const prevKind = instance.mountedViewKey.slice(0, colon);
-    const prevId = instance.mountedCallbackTargetId ?? instance.mountedViewKey.slice(colon + 1);
-    instance.mountedViewKey = null;
-    instance.mountedCallbackTargetId = null;
-    void invokePortCallback(instance.primaryPort, 'ui.unmount', prevId, {
-      viewKind: prevKind,
-    }).catch(() => {});
+    deactivatePreviousMountedHostView(instance);
   }
   const callbackTargetId =
     target.viewKind === 'marketplacePage' && 'targetViewId' in registered
       ? registered.targetViewId
       : target.viewId;
-  const portAtMount = instance.primaryPort;
+  const pendingParams = target.viewKind === 'panel' ? instance.pendingPanelParams.get(target.viewId) : undefined;
+  if (pendingParams !== undefined) instance.pendingPanelParams.delete(target.viewId);
+  if (target.viewKind === 'panel') instance.abortedKeepAliveMounts.delete(callbackTargetId);
+  const portAtMount = instance.primaryPort, mountToken = ++instance.mountingToken;
   instance.mountingViewKey = viewKey;
   void invokePortCallback(portAtMount, 'ui.mount', callbackTargetId, {
     viewKind: target.viewKind,
+    ...(pendingParams !== undefined ? { hasParams: true, params: pendingParams.params } : {}),
   })
     .then((mounted) => {
-      if (instance.primaryPort !== portAtMount || instance.mountingViewKey !== viewKey) {
+      if (instance.primaryPort !== portAtMount) return;
+      if (instance.mountingToken !== mountToken || instance.mountingViewKey !== viewKey) {
+        const aborted = target.viewKind === 'panel' && instance.abortedKeepAliveMounts.delete(callbackTargetId);
+        const lt = activeHostTarget.value, stillTargeted = lt?.pluginId === instance.pluginId && `${lt.viewKind}:${lt.viewId}` === viewKey;
+        if (mounted === true && !stillTargeted && instance.mountedViewKey !== viewKey) {
+          if (!aborted && target.viewKind === 'panel' && instance.panels.get(callbackTargetId)?.keepAlive === true) {
+            instance.keptAlivePanelIds.add(callbackTargetId);
+            void invokePortCallback(portAtMount, 'ui.hide', callbackTargetId, { viewKind: 'panel' }).catch(() => {});
+          } else void invokePortCallback(portAtMount, 'ui.unmount', callbackTargetId, { viewKind: target.viewKind }).catch(() => {});
+        }
         return;
       }
       instance.mountingViewKey = null;
       if (mounted === true) {
+        if (target.viewKind === 'panel') instance.keptAlivePanelIds.delete(target.viewId);
         instance.mountedViewKey = viewKey;
         instance.mountedCallbackTargetId = callbackTargetId;
       }
@@ -5467,7 +6053,7 @@ function syncActiveHostFrameMount(targetInstance?: PluginSandboxInstance): void 
       }
     })
     .catch((err: unknown) => {
-      if (instance.primaryPort === portAtMount && instance.mountingViewKey === viewKey) {
+      if (instance.primaryPort === portAtMount && instance.mountingToken === mountToken && instance.mountingViewKey === viewKey) {
         instance.mountingViewKey = null;
       }
       reportPluginSandboxCrash(
@@ -5495,14 +6081,7 @@ export function setActivePluginHostTarget(
       if (prevInstance.mountingViewKey === prevKey) {
         prevInstance.mountingViewKey = null;
       }
-      if (prevInstance.mountedViewKey === prevKey && prevInstance.primaryPort) {
-        const unmountId = prevInstance.mountedCallbackTargetId ?? previous.viewId;
-        prevInstance.mountedViewKey = null;
-        prevInstance.mountedCallbackTargetId = null;
-        void invokePortCallback(prevInstance.primaryPort, 'ui.unmount', unmountId, {
-          viewKind: previous.viewKind,
-        }).catch(() => {});
-      }
+      if (prevInstance.mountedViewKey === prevKey) deactivatePreviousMountedHostView(prevInstance);
     }
   }
   if (target) {
@@ -5542,6 +6121,10 @@ function checkLocalPluginPageAvailability(pageKey: string): PluginPageAvailabili
 }
 
 export function openPluginPage(pageKey: string, options?: OpenPluginPageOptions): void {
+  const prevKey = activePluginPageKey.value;
+  if (prevKey !== null && prevKey !== pageKey) {
+    teardownPluginPageFrame(prevKey);
+  }
   const urlMode: SessionUrlMode =
     options?.fromRoute === true ? 'none' : (options?.urlMode ?? 'push');
   if (urlMode !== 'none' && sessionShellStore().mainView !== 'chat') {
@@ -5573,9 +6156,13 @@ export function openPluginPage(pageKey: string, options?: OpenPluginPageOptions)
 }
 
 export function closePluginPage(options?: ClosePluginPageOptions): void {
-  const wasActive = activePluginPageKey.value !== null;
+  const prevKey = activePluginPageKey.value;
+  const wasActive = prevKey !== null;
   const onPluginRoute = isCurrentlyOnPluginPageRoute();
   activePluginPageKey.value = null;
+  if (prevKey !== null) {
+    teardownPluginPageFrame(prevKey);
+  }
   if (options?.fromRoute === true || options?.syncUrl === false) {
     return;
   }
@@ -5596,7 +6183,11 @@ export function emitPluginSessionEvent(ev: {
   type: string;
   sessionId: string;
   agentId?: string;
+  turnId?: string;
+  userText?: string;
   turn?: unknown;
+  todos?: unknown;
+  modes?: unknown;
   data?: unknown;
   delta?: string;
   fullText?: string;
@@ -5606,6 +6197,10 @@ export function emitPluginSessionEvent(ev: {
 }): void {
   if (ev.type === 'turn.start') {
     activateSessionHookAndToolPlugins();
+  } else if (ev.type === 'session.activated') {
+    activatePluginsForSessionOpen();
+  } else if (ev.type === 'tool.call') {
+    activatePluginsForToolCall(ev.toolName);
   }
   for (const instance of Object.values(instances)) {
     if (
@@ -5728,7 +6323,12 @@ export async function runPluginSlashCommand(rawCmd: string): Promise<boolean> {
   if (!instance || !cmd) return false;
   const binding = bindingForPort(instance, cmd.port);
   if (!binding) return false;
-  await invokePortCallback(binding, 'command.run', entry.name, { argsText: parsed.argsText });
+  activeSlashCommandPlugins.add(entry.pluginId);
+  try {
+    await invokePortCallback(binding, 'command.run', entry.name, { argsText: parsed.argsText });
+  } finally {
+    activeSlashCommandPlugins.delete(entry.pluginId);
+  }
   return true;
 }
 
@@ -5839,6 +6439,24 @@ export async function resolvePluginMentionItemContext(
 
 registerPluginMentionContextResolver(resolvePluginMentionItemContext);
 
+const toolHasPresentationMeta = (t: RegisteredToolInternal): boolean =>
+  t.hasPresent || t.hasTitle || t.staticTitle !== undefined || t.titleTemplate !== undefined;
+
+function resolveStaticOrTemplatedToolLabel(tool: RegisteredToolInternal, parsedArgs: Readonly<Record<string, unknown>>): string | undefined {
+  if (tool.titleTemplate !== undefined) {
+    const r = renderHostToolTitleTemplate(tool.titleTemplate, parsedArgs);
+    if (r) return r;
+  }
+  if (tool.staticTitle !== undefined) {
+    if (tool.staticTitle.includes('{{') && tool.staticTitle.includes('}}')) {
+      const r = renderHostToolTitleTemplate(tool.staticTitle, parsedArgs);
+      if (r) return r;
+    }
+    return tool.staticTitle;
+  }
+  return undefined;
+}
+
 function findMatchedDynamicTool(toolName: string): {
   instance: PluginSandboxInstance;
   tool: RegisteredToolInternal;
@@ -5846,14 +6464,14 @@ function findMatchedDynamicTool(toolName: string): {
   for (const instance of Object.values(instances)) {
     if (!instance) continue;
     const direct = instance.tools.get(toolName);
-    if (direct && (direct.hasPresent || direct.hasTitle)) {
+    if (direct && toolHasPresentationMeta(direct)) {
       return { instance, tool: direct };
     }
     const sanitizedPrefix = `${instance.pluginId.replace(/[^A-Za-z0-9_-]/g, '_')}__`;
     if (toolName.startsWith(sanitizedPrefix)) {
       const stripped = toolName.slice(sanitizedPrefix.length);
       const prefixed = instance.tools.get(stripped);
-      if (prefixed && (prefixed.hasPresent || prefixed.hasTitle)) {
+      if (prefixed && toolHasPresentationMeta(prefixed)) {
         return { instance, tool: prefixed };
       }
     }
@@ -5887,6 +6505,12 @@ export function resolvePluginToolPresentation(
       return null;
     }
   }
+  const staticOrTemplated = resolveStaticOrTemplatedToolLabel(matchedTool, parsedArgs);
+  if (!matchedTool.hasPresent && !matchedTool.hasTitle) {
+    const p = staticOrTemplated !== undefined ? { label: staticOrTemplated } : null;
+    toolPresentations[cacheKey] = p;
+    return p;
+  }
 
   const binding = bindingForPort(matchedInstance, matchedTool.port);
   if (!binding) return null;
@@ -5895,20 +6519,20 @@ export function resolvePluginToolPresentation(
     .then((raw) => {
       if (raw && typeof raw === 'object') {
         const obj = raw as Record<string, unknown>;
-        if (typeof obj['label'] === 'string' && obj['label'].trim().length > 0) {
+        const rawLabel = typeof obj['label'] === 'string' && obj['label'].trim() ? obj['label'].trim() : undefined;
+        const rawSummary = typeof obj['summary'] === 'string' && obj['summary'].trim() ? obj['summary'].trim() : undefined;
+        if (rawLabel !== undefined || rawSummary !== undefined) {
           toolPresentations[cacheKey] = {
-            label: obj['label'].trim(),
-            ...(typeof obj['summary'] === 'string' && obj['summary'].trim().length > 0
-              ? { summary: obj['summary'].trim() }
-              : {}),
+            label: rawLabel ?? staticOrTemplated ?? matchedTool.name,
+            ...(rawSummary !== undefined ? { summary: rawSummary } : {}),
           };
           return;
         }
       }
-      toolPresentations[cacheKey] = null;
+      toolPresentations[cacheKey] = staticOrTemplated !== undefined ? { label: staticOrTemplated } : null;
     })
     .catch(() => {
-      toolPresentations[cacheKey] = null;
+      toolPresentations[cacheKey] = staticOrTemplated !== undefined ? { label: staticOrTemplated } : null;
     })
     .finally(() => {
       toolPresentationInFlight.delete(cacheKey);
@@ -5946,8 +6570,12 @@ export function updateUiPluginEnvironment(env: {
     changed = true;
   }
   if (!changed) return;
+  let titlesMutated = false;
   for (const instance of Object.values(instances)) {
     if (!instance) continue;
+    if (localeChanged && refreshReactiveContributionTitles(instance)) {
+      titlesMutated = true;
+    }
     if (
       instance.booted ||
       instance.directPortAttached ||
@@ -5955,6 +6583,9 @@ export function updateUiPluginEnvironment(env: {
     ) {
       sendEventToInstance(instance, 'env.change', buildEnvPayload(instance));
     }
+  }
+  if (titlesMutated) {
+    bumpRegistry();
   }
   if (localeChanged && env.locale !== undefined) {
     refreshLocalizedPluginMetadata(env.locale);
@@ -6138,16 +6769,44 @@ export function startUiPluginHost(options?: {
   stops.push(onPluginConversationFrame(handlePluginConversationFrame));
 
   let previousBusyBySession = new Map<string, boolean>();
+  const activeEmittedTurnSessions = new Set<string>();
   stops.push(
     watch(
       () => sessionsStore().activeSessionId,
       (sessionId) => {
         if (sessionId) {
+          activatePluginsForSessionOpen();
           emitPluginSessionEvent({ type: 'session.activated', sessionId });
         }
       },
+      { immediate: true },
     ),
   );
+
+  stops.push(watch(
+    () => {
+      const names = new Set<string>();
+      for (const list of Object.values(approvalsStore().approvalsBySession)) for (const a of list ?? []) if (a.toolName) names.add(a.toolName);
+      return [...names].toSorted().join('\0');
+    },
+    (digest) => { if (digest) for (const name of digest.split('\0')) if (name) activatePluginsForToolCall(name); },
+    { immediate: true },
+  ));
+
+  const emitTurnStartedIfNeeded = (sid: string): void => {
+    if (activeEmittedTurnSessions.has(sid)) return;
+    activeEmittedTurnSessions.add(sid);
+    const meta = resolveTurnStartPayload(sid);
+    const payload = { turnId: meta.turnId, ...(meta.userText !== undefined ? { userText: meta.userText } : {}) };
+    emitPluginSessionEvent({ type: 'turn.start', sessionId: sid, ...payload, data: payload });
+  };
+
+  const emitTurnEndedIfNeeded = (sid: string): void => {
+    activeEmittedTurnSessions.delete(sid);
+    pluginActiveTurnMetaBySession.delete(sid);
+    pluginLiveTurnsBySession.delete(sid);
+    emitPluginSessionEvent({ type: 'turn.end', sessionId: sid });
+  };
 
   stops.push(
     watch(
@@ -6161,9 +6820,9 @@ export function startUiPluginHost(options?: {
           const wasBusy = previousBusyBySession.get(id);
           nextBusy.set(id, busy);
           if ((wasBusy === false || wasBusy === undefined) && busy) {
-            emitPluginSessionEvent({ type: 'turn.start', sessionId: id });
+            emitTurnStartedIfNeeded(id);
           } else if (wasBusy === true && !busy) {
-            emitPluginSessionEvent({ type: 'turn.end', sessionId: id });
+            emitTurnEndedIfNeeded(id);
             if (modeStore().pluginDevModeBySession[id]) {
               void syncUiPluginFromDevToolOutput();
             }
@@ -6198,15 +6857,36 @@ export function startUiPluginHost(options?: {
           const wasRunning = previousWatchedRunning.get(sid);
           nextMap.set(sid, running);
           if ((wasRunning === false || wasRunning === undefined) && running) {
-            emitPluginSessionEvent({ type: 'turn.start', sessionId: sid });
+            emitTurnStartedIfNeeded(sid);
           } else if (wasRunning === true && !running) {
-            emitPluginSessionEvent({ type: 'turn.end', sessionId: sid });
+            emitTurnEndedIfNeeded(sid);
           }
         }
         previousWatchedRunning = nextMap;
       },
     ),
   );
+
+  const watchSessionDigest = <T>(collectIds: () => Iterable<string>, buildVal: (sid: string) => T, emitChanged: (sid: string, val: T, isNew: boolean) => void) => {
+    const prevMap = new Map<string, string>();
+    let captured = false;
+    stops.push(watch(
+      () => {
+        const snap: Array<readonly [string, T, string]> = [];
+        for (const sid of new Set(collectIds())) if (sid) { const v = buildVal(sid); snap.push([sid, v, JSON.stringify(v)] as const); }
+        return snap;
+      },
+      (entries) => {
+        if (!captured) { for (const [sid, , d] of entries) prevMap.set(sid, d); captured = true; return; }
+        const seen = new Set<string>();
+        for (const [sid, val, d] of entries) { seen.add(sid); const prev = prevMap.get(sid); prevMap.set(sid, d); if (prev === undefined || prev !== d) emitChanged(sid, val, prev === undefined); }
+        for (const sid of Array.from(prevMap.keys())) if (!seen.has(sid)) prevMap.delete(sid);
+      },
+      { immediate: true },
+    ));
+  };
+  watchSessionDigest(() => [...sessionsStore().sessions.map((s) => s.id), ...Object.keys(agentStatesStore().bySession), ...globalWatchedSessionRefs.keys()], buildSessionTodos, (sid, todos, isNew) => { if (!isNew || todos.length > 0) emitPluginSessionEvent({ type: 'todos.updated', sessionId: sid, todos, data: { todos } }); });
+  watchSessionDigest(() => [...sessionsStore().sessions.map((s) => s.id), ...Object.keys(agentStatesStore().bySession), ...Object.keys(modeStore().planModeBySession), ...Object.keys(modeStore().planArmedBySession), ...Object.keys(modeStore().swarmModeBySession), ...Object.keys(modeStore().towerModeBySession), ...Object.keys(modeStore().thinkingBySession), ...Object.keys(permissionsStore().explicit), ...Object.keys(permissionsStore().modes), ...globalWatchedSessionRefs.keys()], buildSessionModes, (sid, modes, isNew) => { if (!isNew) emitPluginSessionEvent({ type: 'modes.updated', sessionId: sid, modes, data: { modes } }); });
 
   stops.push(
     watch(
@@ -6340,6 +7020,10 @@ export function stopUiPluginHost(): void {
   globalWatchedSessionRefs.clear();
   globalWatchedSessionVersion.value += 1;
   pluginStreamStates.clear();
+  seenConversationFrames = new WeakMap<object, Set<string>>();
+  pluginLiveTurnsBySession.clear();
+  pluginActiveTurnMetaBySession.clear();
+  lastSubmittedPromptBySession.clear();
 }
 
 export function __resetUiPluginHostForTests(): void {
@@ -6360,10 +7044,24 @@ export function __resetUiPluginHostForTests(): void {
   installedFingerprints.clear();
   seenPendingApprovalFingerprints.clear();
   inFlightAutoApprovalIds.clear();
+  for (const controller of inFlightNetFetches.values()) {
+    controller.abort();
+  }
+  inFlightNetFetches.clear();
+  for (const controller of inFlightBackendCalls.values()) {
+    controller.abort();
+  }
+  inFlightBackendCalls.clear();
+  inFlightSaveFilePlugins.clear();
+  activeSlashCommandPlugins.clear();
   pendingApprovalBaselineCaptured = false;
   globalWatchedSessionRefs.clear();
   globalWatchedSessionVersion.value = 0;
   pluginStreamStates.clear();
+  seenConversationFrames = new WeakMap<object, Set<string>>();
+  pluginLiveTurnsBySession.clear();
+  pluginActiveTurnMetaBySession.clear();
+  lastSubmittedPromptBySession.clear();
   keepAliveHiddenPanelsLru.value = [];
   sessionInfoPanelOpen.value = false;
   activePluginPageKey.value = null;
@@ -6617,6 +7315,9 @@ export function useUiPlugins(): {
   isPluginPanelKeptAlive: typeof isPluginPanelKeptAlive;
   triggerSessionCardAction: typeof triggerPluginSessionCardAction;
   triggerSessionCardToggle: typeof triggerPluginSessionCardToggle;
+  ensurePageFrame: typeof ensurePluginPageFrame;
+  teardownPageFrame: typeof teardownPluginPageFrame;
+  registerPageIframeWindow: typeof registerPageIframeWindow;
   ensureSessionCardFrame: typeof ensurePluginSessionCardFrame;
   teardownSessionCardFrame: typeof teardownPluginSessionCardFrame;
   registerSessionCardIframeWindow: typeof registerSessionCardIframeWindow;
@@ -6663,6 +7364,9 @@ export function useUiPlugins(): {
     isPluginPanelKeptAlive,
     triggerSessionCardAction: triggerPluginSessionCardAction,
     triggerSessionCardToggle: triggerPluginSessionCardToggle,
+    ensurePageFrame: ensurePluginPageFrame,
+    teardownPageFrame: teardownPluginPageFrame,
+    registerPageIframeWindow,
     ensureSessionCardFrame: ensurePluginSessionCardFrame,
     teardownSessionCardFrame: teardownPluginSessionCardFrame,
     registerSessionCardIframeWindow,

@@ -63,6 +63,7 @@ import { IExternalHooksRunnerService, type HookExecutionError } from '../app/ext
 import {
   blockDecision,
   collectAdditionalContext,
+  collectAppendedToolOutputs,
   updatedInputDecision,
   updatedToolOutputDecision,
 } from '../internal/matchHooks';
@@ -106,6 +107,8 @@ interface SteeredPromptCheck {
   readonly controller: AbortController;
   readonly block: Promise<RenderedHookResult | undefined>;
 }
+
+const POST_TOOL_BATCH_TIMEOUT_MS = 5_000;
 
 export class AgentExternalHooksService extends Service implements IAgentExternalHooksService {
   declare readonly _serviceBrand: undefined;
@@ -452,9 +455,8 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       loop.addLoopHook({
         id: 'externalHooks:step-facts',
         point: 'step.stopping',
-        blocking: false,
         hook: async (event, signal) => {
-          if (event.draft.type === 'aborted') return;
+          if (event.draft.type === 'aborted') return undefined;
           const turn = this.loop.snapshot().turn;
           this.stepFactsByTurn.set(event.turnId, {
             turnId: event.turnId,
@@ -465,8 +467,11 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
           });
           const tools = this.loop.stepTools();
           if (tools.length > 0) {
-            await this.runPostToolBatch(event.turnId, event.step, tools, signal);
+            try {
+              await this.runPostToolBatch(event.turnId, event.step, tools, signal);
+            } catch {}
           }
+          return undefined;
         },
       }),
     );
@@ -481,10 +486,11 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     await this.runner.settled();
     if (!this.runner.hasHooksFor('PostToolBatch')) return;
     if (signal.aborted) return;
+    const batchSignal = AbortSignal.any([signal, AbortSignal.timeout(POST_TOOL_BATCH_TIMEOUT_MS)]);
     const toolNames = tools.map((item) => item.toolCall.name);
     const results = await this.runner.trigger('PostToolBatch', {
       matcherValue: toolNames.join(','),
-      signal,
+      signal: batchSignal,
       cwd: await this.hookCwd(),
       sessionId: this.sessionContext.sessionId,
       inputData: this.withSessionFacts({
@@ -654,18 +660,33 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       });
       return undefined;
     }
-    if (mutation.value === undefined) return undefined;
-    const replacedOutput = updatedToolOutputValue(mutation.value);
-    if (replacedOutput === undefined) {
+    const appended = collectAppendedToolOutputs(results);
+    if (appended.invalid !== undefined) {
       this.warnHookFailure({
         event,
         sessionId: this.sessionContext.sessionId,
-        message:
-          'PostToolUse hook returned updatedToolOutput content parts that are not valid content parts',
+        message: `PostToolUse hook returned a malformed appendToolOutput: ${appended.invalid}`,
       });
       return undefined;
     }
-    return replacedOutput;
+    let baseOutput: AgentToolResultData['output'] | undefined;
+    if (mutation.value !== undefined) {
+      const replacedOutput = updatedToolOutputValue(mutation.value);
+      if (replacedOutput === undefined) {
+        this.warnHookFailure({
+          event,
+          sessionId: this.sessionContext.sessionId,
+          message:
+            'PostToolUse hook returned updatedToolOutput content parts that are not valid content parts',
+        });
+        return undefined;
+      }
+      baseOutput = replacedOutput;
+    }
+    if (appended.value === undefined) {
+      return baseOutput;
+    }
+    return appendChunksToToolOutput(baseOutput ?? ctx.result.output, appended.value);
   }
 
   private notifyTurnEnded(turnId: number, result: CoreTurnEndResult): void {
@@ -810,6 +831,24 @@ function toolOutputText(output: AgentToolResultData['output']): string {
     })
     .map((part) => part.text)
     .join('');
+}
+
+function appendChunksToToolOutput(
+  target: AgentToolResultData['output'],
+  chunks: readonly string[],
+): AgentToolResultData['output'] {
+  const suffix = chunks.map((chunk) => `\n${chunk}`).join('');
+  if (typeof target === 'string') {
+    return `${target}${suffix}`;
+  }
+  const nextParts: ContentPart[] = [...target];
+  const last = nextParts.at(-1);
+  if (last !== undefined && last.type === 'text') {
+    nextParts[nextParts.length - 1] = { ...last, text: `${last.text}${suffix}` };
+    return nextParts;
+  }
+  nextParts.push({ type: 'text', text: suffix });
+  return nextParts;
 }
 
 function updatedToolOutputValue(

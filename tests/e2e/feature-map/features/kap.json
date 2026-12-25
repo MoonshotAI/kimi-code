@@ -185,6 +185,9 @@
     {"id": "K185", "feature": "按已启用插件授权的网络域名白名单代发 HTTP/HTTPS 请求，消除沙盒空源跨域失败", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/plugins/{plugin_id}/net:fetch"], "tests": ["packages/kap-server/test/uiPlugins.test.ts"], "flag": "ui_plugins"},
     {"id": "K186", "feature": "校验指定工作树是否已合入主分支，支持安全清理已合并工作树", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/plugins/{plugin_id}/worktrees:check-merged"], "tests": ["packages/kap-server/test/uiPlugins.test.ts"], "flag": "ui_plugins"},
     {"id": "K187", "feature": "独立列出已启用且已授权 UI 插件贡献的自定义插件市场源", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/plugins/custom-marketplaces"], "tests": ["packages/kap-server/test/plugins.test.ts"], "flag": "ui_plugins"},
-    {"id": "K188", "feature": "将已安装插件代码目录打包导出为过滤敏感文件与外部符号链接的脱敏 .zip 归档", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/plugins/{plugin_id}/package"], "tests": ["packages/kap-server/test/uiPlugins.test.ts"], "flag": "ui_plugins"}
+    {"id": "K188", "feature": "将已安装插件代码目录打包导出为过滤敏感文件与外部符号链接的脱敏 .zip 归档", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/plugins/{plugin_id}/package"], "tests": ["packages/kap-server/test/uiPlugins.test.ts"], "flag": "ui_plugins"},
+    {"id": "K189", "feature": "按 workspace:files 权限与 realpath 边界、敏感文件及 deny 规则守卫只读列出和读取工作区文本文件", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/plugins/{plugin_id}/workspace:list-files", "kap:POST /api/v1/plugins/{plugin_id}/workspace:read-text"], "tests": ["packages/kap-server/test/uiPlugins.test.ts"], "flag": "ui_plugins"},
+    {"id": "K190", "feature": "按 workspace:git 权限只读查询工作区或会话工作树的分支、HEAD 提交与变更文件状态", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/plugins/{plugin_id}/workspace:git-status"], "tests": ["packages/kap-server/test/uiPlugins.test.ts"], "flag": "ui_plugins"},
+    {"id": "K191", "feature": "调用指定已启用且已获 local-process 信任插件的私有本地 Node.js 后端导出方法并注入可信会话上下文", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/plugins/{plugin_id}/backend:call"], "tests": ["packages/kap-server/test/plugins.test.ts"], "flag": "ui_plugins"}
   ]
 }

@@ -122,8 +122,12 @@ function emptyDaemon(): KimiWebApi {
     pluginFsList: async () => ({ entries: [] }),
     pluginFsDelete: () => notScripted('pluginFsDelete'),
     pluginWorktreeCheckMerged: async () => ({ merged: true, dirty: false }),
+    pluginWorkspaceGitStatus: () => notScripted('pluginWorkspaceGitStatus'),
+    pluginWorkspaceListFiles: () => notScripted('pluginWorkspaceListFiles'),
+    pluginWorkspaceReadText: () => notScripted('pluginWorkspaceReadText'),
     reportPluginDiagnostic: async () => ({ ok: true }),
     callPluginMcpTool: () => notScripted('callPluginMcpTool'),
+    callPluginBackend: () => notScripted('callPluginBackend'),
     pluginNetFetch: () => notScripted('pluginNetFetch'),
     getPluginAssetUrl: (assetToken, assetPath) =>
       `http://localhost/api/v1/plugin-assets/${encodeURIComponent(assetToken)}/${assetPath.replace(/^\/+/, '')}`,
