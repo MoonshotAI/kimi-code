@@ -43,6 +43,7 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import type { HookResult } from '#/features/externalHooks/internal/types';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
+import { shouldKeepUnsignedThinking } from '#/features/tokenCounting/agent/tokenCounting';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { IHostClock } from '#/os/interface/hostClock';
@@ -808,8 +809,7 @@ export class Conversation {
   }
 
   async compact(rejected = false): Promise<boolean> {
-    const thinking = this.loop().resolveRequestParams().model?.thinking;
-    const keepThinking = thinking?.keep === 'all' && thinking.effort !== 'off';
+    const keepThinking = shouldKeepUnsignedThinking(this.loop());
     const estimate = (message: ContextMessage): number =>
       estimateMessageTokens(message, { keepThinking });
     const cut = this.planCut();

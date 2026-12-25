@@ -234,7 +234,7 @@ export function matchUnknownClaudeProfile(model: string): AnthropicModelProfile 
 
 const CLAUDE_FAMILY_WORD_RE = /\b(?:opus|sonnet|haiku|fable|mythos)\b/;
 
-function shouldPreserveUnsignedThinking(model: string): boolean {
+export function shouldPreserveUnsignedThinking(model: string): boolean {
   return (
     parseAnthropicModelVersion(model) === null &&
     matchKnownAnthropicModelProfile(model) === undefined &&

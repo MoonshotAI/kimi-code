@@ -6000,6 +6000,46 @@ describe('FullCompaction default-threshold invariants', () => {
     expect(ctx.tokenCounting.statusSize()).toBe(28_842);
   });
 
+  it('excludes stripped Claude thinking from the context and status after K = 1 compaction', async () => {
+    const ctx = await openTestAgent({ model: model(), initialConfig: { providers: {} } });
+    await ctx.restorePersisted();
+    ctx.configure({
+      provider: { ...CATALOGUED_PROVIDER, type: 'anthropic', model: 'claude-opus-4-5' },
+      modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: 200_000 },
+      tools: ['Read'],
+    });
+    const loop = ctx.get(IAgentLoopService);
+    loop.update({ thinkingLevel: 'medium' });
+    const reasoning = 'r'.repeat(30_000);
+    model().script(
+      withUsage({ input: 4_000, output: 60 }, thinkSigned('first thought', 'sig_1', say('first'))),
+      withUsage({ input: 8_000, output: 11_000 }, thinkSigned(reasoning, 'sig_2', say('answer'))),
+      withUsage({ input: 18_000, output: 42 }, thinkSigned('third thought', 'sig_3', say('third'))),
+    );
+    for (const text of ['first question', 'second question']) {
+      await ctx.rpc.prompt({ input: [{ type: 'text', text }] });
+      await ctx.untilTurnEnd();
+    }
+    model().lane('compaction').script(say('Earlier work.'));
+    const completed = ctx.once('compaction.completed');
+    await ctx.rpc.beginCompaction({});
+    await completed;
+
+    const expected = estimateTokensForMessages(ctx.context.history());
+    expect(estimateTokensForMessages(ctx.context.history(), { keepThinking: true }))
+      .toBeGreaterThan(expected + 10_000);
+    const prefix = ctx.get(ISessionTokenCountingService).requestSize({
+      systemPrompt: loop.getSystemPrompt(),
+      tools: loop.previewRequestContent().tools.filter(tool => tool.deferred !== true),
+      messages: [],
+    });
+    expect(ctx.tokenCounting.get()).toEqual({ size: expected, measured: 0, estimated: expected });
+    expect(ctx.tokenCounting.statusSize()).toBe(prefix + expected);
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
+    await ctx.untilTurnEnd();
+    expect(model().requests('main').at(-1)!.rawBody).not.toContain(reasoning);
+  });
+
   it('clears encrypted thinking signatures on retained steps across K = 1 compaction so the next Anthropic request omits stale blocks', async () => {
     const ctx = await openTestAgent({ model: model(), initialConfig: { providers: {} } });
     await ctx.restorePersisted();
