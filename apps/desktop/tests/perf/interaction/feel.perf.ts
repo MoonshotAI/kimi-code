@@ -196,14 +196,10 @@ it('types, scrolls and follows a reply in conversations of several lengths', asy
       const { home, server, model } = session;
       await writeFile(join(home.workspace, LONG_SESSION_NOTES), longSessionNotes());
       for (let i = 0; i < 12; i++) await seed(session, `Earlier task ${i + 1}`, 'Done.');
-      const ids: string[] = [];
       for (let round = 0; round < rounds; round++) {
         const { id } = await server.createSession({ title: `Review round ${round + 1}` });
         await runTurns(server, model, { sessionId: id, from: 1, to: turns, turn: pastTurn });
-        ids.push(id);
-      }
-      await server.restart();
-      for (const [round, id] of ids.entries()) {
+        await server.restart();
         const name = `${label}-${turns}-${round}`;
         const { phases, viewport } = await withRenderer(session, page => journey(page, session, id, turns, name));
         if (directory) await writeFile(join(directory, `${name}.json`), JSON.stringify({ label, turns, round, injection, viewport, platform: process.platform, phases }));

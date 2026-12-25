@@ -7,10 +7,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: tmp-perf-desktop-interaction
-  cancel-in-progress: true
-
 jobs:
   measure:
     name: Baseline (${{ matrix.os }})
@@ -19,10 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-latest }
-          - { os: macos-15 }
-          - { os: windows-latest }
+        os: ${{ fromJSON(contains(github.event.head_commit.message, '[all systems]') && '["ubuntu-latest","macos-15","windows-latest"]' || '["ubuntu-latest"]') }}
     defaults:
       run:
         shell: bash
@@ -56,8 +49,6 @@ jobs:
           feel() { ${prefix[@]+"${prefix[@]}"} pnpm exec vitest run --config apps/desktop/tests/perf/interaction/vitest.config.ts feel; }
           mkdir -p "$PERF_SAMPLES_DIR/maps"
           cp apps/desktop/desktop-dist/assets/*.map "$PERF_SAMPLES_DIR/maps/"
-          FEEL_LABEL=cpu FEEL_CPU=1 FEEL_TURNS=10 FEEL_ROUNDS=1 feel
-          FEEL_LABEL=trace FEEL_TRACE=1 FEEL_TURNS=10 FEEL_ROUNDS=1 feel || echo "::warning::The trace pass failed"
           FEEL_LABEL=baseline FEEL_TURNS=2,10,30 FEEL_ROUNDS=6 feel
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
