@@ -1,13 +1,18 @@
 <script lang="ts">
 import type { ComposerCommandPayload, ComposerSteerPayload, ComposerSubmitPayload } from '../../client/composables';
+import type { ThinkingLevel } from '../../core/api';
+import type { PermissionMode } from '../../core/client/types';
 
 export type { ComposerCommandPayload, ComposerSteerPayload, ComposerSubmitPayload };
+export type { ComposerThreadState } from './composerThread';
 
 export type ComposerEmits = {
   submit: [payload: ComposerSubmitPayload];
   steer: [payload: ComposerSteerPayload];
   steerQueued: [promptId: string];
   command: [payload: ComposerCommandPayload];
+  selectPermission: [mode: PermissionMode];
+  selectModel: [modelId: string, thinking: ThinkingLevel | undefined];
   interrupt: [];
   focusGoal: [];
   login: [];
@@ -66,11 +71,12 @@ import ComposerMediaRail from './ComposerMediaRail.vue';
 import MentionMenu from './MentionMenu.vue';
 import SlashMenu from './SlashMenu.vue';
 import ComposerAddMenu, { type AddMenuItemId, type ComposerMode } from './ComposerAddMenu.vue';
-import type { PermissionMode } from '../../core/client/types';
+import type { ComposerThreadState } from './composerThread';
 import ComposerToolbar from './ComposerToolbar.vue';
 
 const props = defineProps<{
-  variant?: 'full' | 'side-chat';
+  variant?: 'full' | 'side-chat' | 'thread';
+  thread?: ComposerThreadState;
   workingOverride?: boolean;
   interruptArmed?: boolean;
   hideContext?: boolean;
@@ -82,15 +88,10 @@ const props = defineProps<{
   deferSubmitReset?: boolean;
   draftScopeKey?: string;
   placeholderText?: string;
-  /** Replaces the placeholder of an idle, empty composer outside plan and goal mode. */
   idlePlaceholder?: string;
-  /** A question waits for this message: send it as the answer, not to the running turn. */
   answering?: boolean;
-  /** The built-in slash commands to offer; all of them when omitted. Modes whose command is left out are not offered either. */
   builtinCommands?: readonly SlashCommand[];
-  /** The permission modes the permission menu offers; all of them when omitted. */
   permissionModes?: readonly PermissionMode[];
-  /** Threads of the project that the @ menu offers, in menu order. */
   threadMentions?: readonly ThreadMentionCandidate[];
   extraBuiltinCommands?: readonly SlashCommand[];
   onCaptureScreenshot?: () => void;
@@ -101,6 +102,8 @@ const props = defineProps<{
 }>();
 
 const isSideChat = computed(() => props.variant === 'side-chat');
+const isThread = computed(() => props.variant === 'thread');
+const isSecondary = computed(() => isSideChat.value || isThread.value);
 const composerStatusNote = computed(() => props.sessionSubmitBlockedReason ?? props.statusNote);
 
 const { t, locale } = useI18n();
@@ -116,7 +119,8 @@ const {
   handlePromptPredictionInput,
   handlePromptPredictionSubmit,
 } = usePromptPrediction();
-const { queued } = useQueuedPrompts();
+const { queued: sessionQueued } = useQueuedPrompts();
+const queued = computed(() => (isThread.value ? props.thread?.queued ?? [] : sessionQueued.value));
 const { planMode, planArmed, swarmMode, towerMode, goalMode, togglePlanMode, toggleSwarmMode, toggleTowerMode, toggleGoalMode } = useSessionModes();
 const { skills, skillsLoaded } = useActiveSkills();
 const { status } = useConversationStatus();
@@ -132,13 +136,13 @@ const {
 const { activeWorkspaceId, visibleWorkspace } = useWorkspaceViews();
 
 const scopeId = computed(() => props.draftScopeKey ?? sessionId.value);
-const running = computed(() => activity.value !== 'idle');
+const running = computed(() => (isThread.value ? Boolean(props.workingOverride) : activity.value !== 'idle'));
 const stopButtonVisible = computed(() =>
-  isSideChat.value
+  isSecondary.value
     ? Boolean(props.workingOverride)
     : working.value || activeSessionEnvironment.value === 'settingUp',
 );
-const sending = computed(() => !isSideChat.value && inFlight.value);
+const sending = computed(() => !isSecondary.value && inFlight.value);
 const { searchFiles } = useWorkspaceFiles();
 
 const isMobile = useIsMobile();
@@ -161,7 +165,7 @@ const placeholder = computed(() =>
     ? props.placeholderText
     : starting.value
       ? t('composer.starting')
-      : running.value && !isSideChat.value
+      : running.value && !isSecondary.value
         ? runningSendMode.value === 'steer'
           ? isMobile.value
             ? t('composer.placeholderRunningSteerMobile')
@@ -198,7 +202,7 @@ const promptPredictionIdle = computed(() =>
   promptPredictionHasTurn.value === true &&
   props.placeholderText === undefined &&
   !starting.value &&
-  !isSideChat.value &&
+  !isSecondary.value &&
   !running.value &&
   !goalMode.value &&
   !planArmed.value &&
@@ -319,7 +323,7 @@ watch(promptPredictionSuggestion, (suggestion) => {
 const highlightCommands = computed(() =>
   buildSlashItems([], {
     towerEnabled: towerEnabled.value,
-    extraBuiltins: [...(props.extraBuiltinCommands ?? []), ...builtinPluginDevCommands.value],
+    extraBuiltins: isThread.value ? [] : [...(props.extraBuiltinCommands ?? []), ...builtinPluginDevCommands.value],
     builtins: props.builtinCommands,
   }),
 );
@@ -675,16 +679,24 @@ const {
   togglePluginDevMode,
   slashCommands: pluginSlashCommands,
   mentionSources: pluginMentionSources,
-  findSlashCommand: findPluginSlashCommand,
+  findSlashCommand: findUiPluginSlashCommand,
   runSlashCommand: runPluginSlashCommand,
   searchMentionSource: searchPluginMentionSource,
 } = useUiPlugins();
 
-const mergedExtraBuiltinCommands = computed<readonly SlashCommand[]>(() => [
-  ...(props.extraBuiltinCommands ?? []),
-  ...builtinPluginDevCommands.value,
-  ...pluginSlashCommands.value,
-]);
+function findPluginSlashCommand(cmd: string): ReturnType<typeof findUiPluginSlashCommand> {
+  return isThread.value ? undefined : findUiPluginSlashCommand(cmd);
+}
+
+const mergedExtraBuiltinCommands = computed<readonly SlashCommand[]>(() =>
+  isThread.value
+    ? []
+    : [
+        ...(props.extraBuiltinCommands ?? []),
+        ...builtinPluginDevCommands.value,
+        ...pluginSlashCommands.value,
+      ],
+);
 
 const {
   open: slashOpen,
@@ -1045,12 +1057,16 @@ const { currentSubmitDecision, isBlockedByProjectTrust, canSend } = useSubmitDec
   context: () => ({
     skills: skills.value,
     skillsLoaded: skillsLoaded.value,
-    working: working.value,
-    running: running.value,
-    queueLength: queued.value.length,
-    goalMode: goalMode.value,
-    towerEnabled: towerEnabled.value,
-    extraBuiltins: [...(props.extraBuiltinCommands ?? []), ...builtinPluginDevCommands.value],
+    ...(isThread.value
+      ? { working: false, running: false, queueLength: 0, goalMode: false, towerEnabled: false }
+      : {
+          working: working.value,
+          running: running.value,
+          queueLength: queued.value.length,
+          goalMode: goalMode.value,
+          towerEnabled: towerEnabled.value,
+          extraBuiltins: [...(props.extraBuiltinCommands ?? []), ...builtinPluginDevCommands.value],
+        }),
     builtins: props.builtinCommands,
   }),
   findPluginSlashCommand,
@@ -1063,6 +1079,7 @@ const { submitComposer, sendWhileRunning, clearAfterDispatch } = useComposerSubm
   editor: () => editor,
   isSideChat: () => isSideChat.value,
   running: () => running.value && props.answering !== true,
+  skillsWhileRunning: () => isThread.value,
   sending: () => sending.value,
   runningSendMode: () => runningSendMode.value,
   sessionBlocked: () => props.sessionSubmitBlockedReason !== undefined,
@@ -1535,7 +1552,7 @@ function openHostSetup(): void {
       :index="previewIndex"
       @close="closeMediaAttachment"
     />
-    <div v-if="runningSendTipVisible && !isSideChat" class="composer-tip" role="status">
+    <div v-if="runningSendTipVisible && !isSecondary" class="composer-tip" role="status">
       <Icon name="info" size="sm" class="composer-tip-icon" aria-hidden="true" />
       <span class="composer-tip-text">{{ t('composer.runningSteerTipLead') }}<button type="button" class="composer-tip-link" @click="openRunningSendSettings">{{ t('composer.runningSteerTipSettings') }}</button>{{ t('composer.runningSteerTipTail') }}</span>
       <IconButton
@@ -1597,7 +1614,7 @@ function openHostSetup(): void {
         />
 
         <ComposerAddMenu
-          v-if="!isSideChat && !isMobile"
+          v-if="!isSecondary && !isMobile"
           ref="addMenu"
           v-bind="addMenuProps"
           @pick="pickAddItem"
@@ -1644,6 +1661,7 @@ function openHostSetup(): void {
         ref="toolbar"
         :inert="composerStatusNote !== undefined || undefined"
         :is-side-chat="isSideChat"
+        :thread="isThread ? props.thread : undefined"
         :modes="offeredModes"
         :permission-modes="props.permissionModes"
         :has-upload="hasUpload"
@@ -1662,6 +1680,8 @@ function openHostSetup(): void {
         @configure-model="emit('configureModel')"
         @login="emit('login')"
         @interrupt="emit('interrupt')"
+        @select-permission="(mode) => emit('selectPermission', mode)"
+        @select-model="(modelId, thinking) => emit('selectModel', modelId, thinking)"
         @send="submitComposer()"
       />
 
@@ -1775,7 +1795,7 @@ function openHostSetup(): void {
     </BottomSheet>
   </Teleport>
   <ComposerAddMenu
-    v-if="!isSideChat && isMobile"
+    v-if="!isSecondary && isMobile"
     v-bind="addMenuProps"
     @pick="pickAddItem"
     @close="closeAddMenu"
