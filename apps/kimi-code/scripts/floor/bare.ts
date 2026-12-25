@@ -7,7 +7,7 @@ const editor = new Editor(ui, {
   borderColor: plain,
   selectList: { selectedPrefix: plain, selectedText: plain, description: plain, scrollInfo: plain, noMatch: plain },
 });
-const label: Component = { render: () => ['startup-cache-model fake-model'], invalidate: () => {} };
+const label: Component = { render: () => ['startup-cache-model testkit-model'], invalidate: () => {} };
 const prompt: Component = {
   render: (width) => editor.render(width - 2).map((line, index) => (index === 1 ? `> ${line}` : `  ${line}`)),
   invalidate: () => { editor.invalidate(); },

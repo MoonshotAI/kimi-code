@@ -6,7 +6,7 @@ import { TuiRendererSession } from '#/tui/tui-renderer';
 const session = new TuiRendererSession({ terminal: new ProcessTerminal(), initialMode: 'regular', copyOnSelect: true });
 const { ui } = session;
 const editor = new CustomEditor(ui, {});
-const label: Component = { render: () => ['startup-cache-model fake-model'], invalidate: () => {} };
+const label: Component = { render: () => ['startup-cache-model testkit-model'], invalidate: () => {} };
 editor.onCtrlC = () => { editor.setText(''); };
 editor.onSubmit = (text) => {
   if (text !== '/exit') return;
