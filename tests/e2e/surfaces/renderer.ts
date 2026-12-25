@@ -9,6 +9,7 @@ import type { Locator, Page } from '@playwright/test';
 
 import { describeUsage, figureValue, usageMismatch, type ShownUsage } from '../support/context-usage';
 import { mostlyColored } from '../support/pasted-image';
+import { clockTime, sentAtMatches, showsClockTime } from '../support/sent-time';
 import type { DriverEvidence } from '../support/record-data';
 import {
   APPROVAL_PENDING,
@@ -307,7 +308,6 @@ const CONTINUE = 'Continue';
 const QUEUE_WAITING = /\d+ waiting to send$/;
 const RETRYING = /Retrying \((\d+)\/\d+\)/;
 const MESSAGE_TIME = '.msg-time';
-const CLOCK_TIME = /^\d\d:\d\d$/;
 const QUEUE_COUNT = /(\d+) waiting to send$/;
 const COMPACTION_FIGURES = /^(\S+) → (\S+) tokens$/;
 const CONTEXT_USAGE = /Used (\S+) (?:\/ (\S+) tokens|· \S+ left of (\S+)) \((\d+)%\)$/;
@@ -1025,16 +1025,13 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     try {
       await until(`the message ${JSON.stringify(text)} to show when it was sent`, async () => {
         shown = squashed((await label.allTextContents()).at(0) ?? '');
-        return CLOCK_TIME.test(shown) ? true : undefined;
+        return showsClockTime(shown) ? true : undefined;
       }, { timeoutMs: TIMEOUTS.wait });
     } catch {
       return;
     }
-    const minutes = (at: number): string => new Date(at).toTimeString().slice(0, 5);
-    const allowed = new Set<string>();
-    for (let at = from - 60_000; at <= Date.now() + 60_000; at += 30_000) allowed.add(minutes(at));
-    if (!allowed.has(shown)) {
-      throw new Error(`send() found ${JSON.stringify(text)} marked as sent at ${shown}, but it was sent at ${minutes(from)} on this computer's clock.\n${await this.describe()}`);
+    if (!sentAtMatches(shown, from, Date.now())) {
+      throw new Error(`send() found ${JSON.stringify(text)} marked as sent at ${shown}, but it was sent at ${clockTime(from)} on this computer's clock.\n${await this.describe()}`);
     }
   }
 
