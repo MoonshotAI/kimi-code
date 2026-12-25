@@ -122,7 +122,7 @@ describe('Projects Beta runtime E2E', () => {
     expect(toolNames).toContain('ThreadCreate');
     expect(toolNames).toContain('SendMessage');
     expect(toolNames).toContain('ForwardMessage');
-    expect(toolNames).toContain('TurnProgress');
+    expect(toolNames).not.toContain('TurnProgress');
     expect(toolNames).toContain('WrapUp');
     expect(toolNames).not.toContain('TodoList');
     expect(toolNames).not.toContain('ExitPlanMode');
@@ -218,6 +218,7 @@ describe('Projects Beta runtime E2E', () => {
     );
     model.lane('subagent').script(
       call('TurnProgress', {
+        intro: 'I am checking the routes against the schemas.',
         items: [
           { content: 'Inspect REST routes', status: 'completed' },
           { content: 'Verify schemas', status: 'in_progress' },

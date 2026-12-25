@@ -62,6 +62,10 @@ function isProjectCoordinator(accessor: ServicesAccessor): boolean {
   return accessor.get(IAgentScopeContext).agentId === MAIN_AGENT_ID;
 }
 
+function isProjectThread(accessor: ServicesAccessor): boolean {
+  return isProjectSession(accessor) && accessor.get(IAgentScopeContext).meta?.type === 'independent';
+}
+
 function isProjectAgent(accessor: ServicesAccessor): boolean {
   if (!isProjectSession(accessor)) return false;
   const scope = accessor.get(IAgentScopeContext);
@@ -150,7 +154,7 @@ export class ProjectFeature extends Feature {
     this.registerProjectTool(IRoleDeleteTool, RoleDeleteTool, 'RoleDelete', isProjectCoordinator);
 
     this.registerProjectTool(ISendMessageTool, SendMessageTool, 'SendMessage', isProjectAgent);
-    this.registerProjectTool(ITurnProgressTool, TurnProgressTool, 'TurnProgress', isProjectAgent);
+    this.registerProjectTool(ITurnProgressTool, TurnProgressTool, 'TurnProgress', isProjectThread);
     this.registerProjectTool(IWrapUpTool, WrapUpTool, 'WrapUp', isProjectAgent);
 
     this.contributeProfiles([PROJECT_THREAD_PROFILE_DEF]);

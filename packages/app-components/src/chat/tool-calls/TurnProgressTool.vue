@@ -1,135 +1,79 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue';
+import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
+import type { AppTurnProgressItem } from '@moonshot-ai/app-core/api';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
+import ThreadSteps from '../../projects/ThreadSteps.vue';
+import { ThreadStepsKey } from '../../projects/threadSteps';
 import { useHistoryState } from '../historyState';
 import { parseArgRecord, str } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
-import ToolPanel from './ToolPanel.vue';
-import StatusGlyph, { type StatusGlyphStatus } from '../StatusGlyph.vue';
 
-const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
+const props = withDefaults(defineProps<{ tool: ToolCall; tools?: readonly ToolCall[]; mobile?: boolean }>(), {
+  tools: undefined,
+  mobile: false,
+});
 
 const { t } = useI18n();
+const context = inject(ThreadStepsKey, undefined);
 
-interface ProgressStep {
-  content: string;
-  status: 'pending' | 'in_progress' | 'completed';
-}
-
-const steps = computed<ProgressStep[]>(() => {
-  const rec = parseArgRecord(props.tool.arg);
-  const raw = rec && Array.isArray(rec.steps) ? rec.steps : [];
-  const out: ProgressStep[] = [];
+function stepsOf(tool: ToolCall): AppTurnProgressItem[] {
+  const rec = parseArgRecord(tool.arg);
+  const raw = rec && Array.isArray(rec.items) ? rec.items : rec && Array.isArray(rec.steps) ? rec.steps : [];
+  const out: AppTurnProgressItem[] = [];
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
     const obj = item as Record<string, unknown>;
     const content = str(obj.content);
     if (!content) continue;
     const s = str(obj.status);
-    out.push({
-      content,
-      status: s === 'completed' ? 'completed' : s === 'in_progress' ? 'in_progress' : 'pending',
-    });
+    out.push({ content, status: s === 'completed' ? 'completed' : s === 'in_progress' ? 'in_progress' : 'pending' });
   }
   return out;
+}
+
+const calls = computed(() => (props.tools ?? [props.tool]).filter((tool) => tool.status !== 'error'));
+const steps = computed(() => {
+  for (const tool of calls.value.toReversed()) {
+    const found = stepsOf(tool);
+    if (found.length > 0) return found;
+  }
+  return [];
+});
+const intro = computed(() => {
+  for (const tool of calls.value.toReversed()) {
+    const text = str(parseArgRecord(tool.arg)?.intro)?.trim();
+    if (text) return text;
+  }
+  return undefined;
 });
 
-const doneCount = computed(() => steps.value.filter((s) => s.status === 'completed').length);
-const totalCount = computed(() => steps.value.length);
-const pct = computed(() => (totalCount.value > 0 ? Math.round((doneCount.value / totalCount.value) * 100) : 0));
-const currentStep = computed(() => steps.value.find((s) => s.status === 'in_progress'));
-
-const open = useHistoryState(`tool:${props.tool.id}:open`, props.tool.status === 'running');
-
-watch(
-  () => props.tool.status,
-  (next, prev) => {
-    if (prev === 'running' && next !== 'running') {
-      open.value = false;
-    }
-  },
+const card = computed(() => context?.card(props.tool.id) === true);
+const live = computed(() => card.value && context?.live.value === true);
+const done = computed(() => steps.value.filter((step) => step.status === 'completed').length);
+const title = computed(() =>
+  done.value === steps.value.length
+    ? t('projects.steps.count', { n: steps.value.length }, steps.value.length)
+    : t('projects.steps.done', { done: done.value, n: steps.value.length }, steps.value.length),
 );
 
-function glyphStatus(step: ProgressStep): StatusGlyphStatus {
-  if (step.status === 'completed') return 'done';
-  if (step.status === 'in_progress') return 'run';
-  return 'pending';
-}
+const open = useHistoryState(`tool:${props.tool.id}:open`, false);
 </script>
 
 <template>
-  <ToolDisclosure
-    :status="tool.status"
-    :open="open"
-    :expandable="totalCount > 0"
-    @toggle="open = !open"
-  >
-    <template #leading><Icon name="list" size="sm" /></template>
-    <span class="tl-name">{{ t('projects.activity.steps') }}</span>
-    <span v-if="currentStep && !open" class="tl-dim">{{ currentStep.content }}</span>
-    <span v-if="totalCount > 0" class="tp-bar-wrap" aria-hidden="true">
-      <span class="tp-bar-track">
-        <span class="tp-bar-fill" :style="{ width: `${pct}%` }" />
-      </span>
-      <span class="tp-count">{{ doneCount }}/{{ totalCount }}</span>
-    </span>
-    <template #body>
-      <ToolPanel v-if="totalCount > 0" scroll>
-        <div class="tp-list">
-          <div v-for="(step, idx) in steps" :key="idx" class="tp-row" :class="`s-${step.status}`">
-            <StatusGlyph :status="glyphStatus(step)" />
-            <span class="tp-step-text">{{ step.content }}</span>
-          </div>
-        </div>
-      </ToolPanel>
-    </template>
-  </ToolDisclosure>
+  <template v-if="steps.length > 0">
+    <ThreadSteps v-if="card" class="tp-card" :steps="steps" :intro="intro" :live="live" />
+    <ToolDisclosure v-else status="ok" :open="open" expandable @toggle="open = !open">
+      <template #leading><Icon name="list" size="sm" /></template>
+      <span class="tl-name">{{ title }}</span>
+      <template #body>
+        <ThreadSteps :steps="steps" :intro="intro" />
+      </template>
+    </ToolDisclosure>
+  </template>
 </template>
 
 <style scoped>
-.tp-bar-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: none;
-}
-.tp-bar-track {
-  width: 56px;
-  height: 4px;
-  border-radius: var(--radius-full);
-  background: var(--color-fill-2);
-  overflow: hidden;
-}
-.tp-bar-fill {
-  display: block;
-  height: 100%;
-  border-radius: var(--radius-full);
-  background: var(--color-accent);
-  transition: width var(--duration-base) var(--ease-out);
-}
-.tp-count {
-  font-size: var(--text-xs);
-  color: var(--color-text-faint);
-  font-variant-numeric: tabular-nums;
-}
-.tp-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-}
-.tp-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-sm);
-  color: var(--color-text);
-}
-.tp-row.s-completed .tp-step-text {
-  color: var(--color-text-muted);
-}
-.tp-row.s-pending .tp-step-text {
-  color: var(--color-text-faint);
-}
+.tp-card { margin-block: var(--space-1); }
 </style>

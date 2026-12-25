@@ -24,10 +24,10 @@ import ChatPane from '../chat/ChatPane.vue';
 import JumpToBottomPill from '../chat/JumpToBottomPill.vue';
 import ThreadQuestion from '../chat/ThreadQuestion.vue';
 import { ThreadApprovalCardKey, toUiQuestion, type ThreadApprovalResponse } from '../chat/threadInteraction';
+import { ThreadStepsKey, provideThreadSteps } from './threadSteps';
 import Composer from '../composer/Composer.vue';
 import ModelSwitchLine from './ModelSwitchLine.vue';
 import ThreadNotice from './ThreadNotice.vue';
-import ThreadSteps from './ThreadSteps.vue';
 import ThreadTitle from './ThreadTitle.vue';
 import { provideLimitContinues } from './limitContinues';
 import { switchesByTurn } from './modelSwitches';
@@ -90,7 +90,7 @@ const busy = computed(() => working.value || compaction.value !== null);
 const turns = computed(() => store.mergedThreadTurns(props.sessionId, threadId.value, props.turns));
 const switches = computed(() => switchesByTurn(turns.value, props.thread.modelSwitches ?? [], props.hasMore === true));
 const queued = computed(() => store.queuedThreadPromptsFor(props.sessionId, threadId.value));
-const steps = computed(() => (working.value ? props.thread.turnProgress ?? [] : []));
+provide(ThreadStepsKey, provideThreadSteps(turns, working));
 const modelId = computed(() => props.thread.model ?? agentState.value?.model);
 const thinking = computed(() => (props.thread.thinking ?? agentState.value?.thinking) as ThinkingLevel | undefined);
 const place = computed(() =>
@@ -413,7 +413,6 @@ defineExpose({ focusComposer });
         <IconButton size="sm" class="thread-view-dismiss" :label="t('projects.question.dismiss')" :tooltip="t('projects.question.dismiss')" :disabled="questionBusy" @click="dismissQuestion(question.questionId)"><Icon name="close" size="sm" /></IconButton>
       </div>
       <component :is="approvalCard" v-else-if="approval && approvalCard" :key="approval.id" :block="approval.block" :request-id="approval.id" :busy="approvalBusy" class="dock-approval" @decide="onDecide" />
-      <ThreadSteps v-if="steps.length > 0" :steps="steps" />
       <Composer
         ref="composerRef"
         variant="thread"
@@ -489,7 +488,7 @@ defineExpose({ focusComposer });
 .thread-view-empty { margin: 16px 14px; color: var(--color-text-muted); }
 .thread-view-jump { position: relative; display: flex; justify-content: center; height: 0; }
 .thread-view-dock { flex: none; width: 100%; max-width: 792px; margin: 0 auto; padding: 0 2px 2px; }
-.thread-view-dock > :deep(:is(.thread-notice, .thread-steps, .thread-view-card, .dock-approval)) { margin-inline: 14px; }
+.thread-view-dock > :deep(:is(.thread-notice, .thread-view-card, .dock-approval)) { margin-inline: 14px; }
 .thread-view-card { position: relative; margin-bottom: var(--space-2); border: var(--p-hairline) solid var(--color-text-quaternary); border-radius: var(--radius-2xl); background: var(--color-composer-bg); box-shadow: var(--shadow-input); }
 .thread-view-card :deep(.tq-text) { padding-right: 44px; }
 .thread-view-dismiss { position: absolute; top: 11px; right: 10px; }

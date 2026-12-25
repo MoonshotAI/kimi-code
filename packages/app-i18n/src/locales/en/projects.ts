@@ -111,7 +111,6 @@ export default {
     message: 'Message {title}',
     ownAnswer: 'Or write your own answer',
     empty: 'Write a message to start this thread.',
-    stepOf: 'Step {current} of {total}',
     steps: 'Steps',
     continue: 'Continue',
     continueAll: 'Continue all',
@@ -242,7 +241,12 @@ export default {
     configured: 'Changed the settings of {name}',
     listed: 'Checked the threads',
     listedModels: 'Checked the models',
-    steps: 'Planned the steps',
+  },
+  steps: {
+    label: 'Steps',
+    count: '{n} step | {n} steps',
+    done: '{done} of {n} step done | {done} of {n} steps done',
+    state: { done: 'Done', now: 'In progress', todo: 'Not done' },
   },
   question: {
     waiting: '{n} threads are waiting on you',
