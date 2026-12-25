@@ -7,6 +7,7 @@ import { Notices, type NoticeWindows } from './notices';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
 
+import { mostlyColored } from '../support/pasted-image';
 import type { DriverEvidence } from '../support/record-data';
 import {
   APPROVAL_PENDING,
@@ -55,6 +56,7 @@ import {
   type GoalControl,
   type GoalState,
   type InstallPluginOptions,
+  type PictureColor,
   type PlanModeState,
   type WorktreeRecovery,
   type ToolExpectation,
@@ -2630,6 +2632,14 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (times > 1) {
       throw new Error(`expectReply() found ${JSON.stringify(text)} ${times} times in the replies of this turn; it must appear exactly once.\n${await this.describe()}`);
     }
+  }
+
+  async expectReplyPicture(alt: string, color: PictureColor): Promise<void> {
+    const picture = this.replies().getByRole('img', { name: alt, exact: true }).filter({ visible: true });
+    await this.wait(`the picture ${JSON.stringify(alt)} to be shown in the reply in the color ${color.join(', ')}`, async () => {
+      if ((await picture.count()) !== 1) return undefined;
+      return mostlyColored(await picture.screenshot({ timeout: TIMEOUTS.wait }), color) ? true : undefined;
+    });
   }
 
   async expectError(text: string): Promise<void> {
