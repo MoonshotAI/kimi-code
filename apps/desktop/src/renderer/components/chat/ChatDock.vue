@@ -29,6 +29,7 @@ import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, 
 import type { DockPillKey } from '../../client/lib';
 import type { SlashCommand } from '../../core/lib';
 import { formatDuration } from '../../features';
+import { useProjectChatComposer } from '../../features/projects/projectComposer';
 import { useAppDialogs } from '../../client/composables';
 
 const props = defineProps<{
@@ -94,6 +95,7 @@ const activeSession = computed(() => {
   return sid ? sessionsStore().sessions.find((session) => session.id === sid) : undefined;
 });
 const isProjectSession = computed(() => Boolean(activeSession.value?.projectId));
+const projectComposer = useProjectChatComposer(() => activeSessionId.value);
 const mobilePredictionHost = ref<HTMLElement | null>(null);
 provide(MobilePredictionHostKey, mobilePredictionHost);
 const focusComposer = computed(
@@ -777,6 +779,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
         :status-note="props.statusNote"
         :placeholder-text="props.answerPlaceholder"
         :answering="props.answerPlaceholder !== undefined"
+        v-bind="projectComposer"
         :session-submit-blocked-reason="props.sessionSubmitBlockedReason"
         :session-submit-blocked-tooltip="props.sessionSubmitBlockedTooltip"
         :before-submit="props.beforeSubmit"
