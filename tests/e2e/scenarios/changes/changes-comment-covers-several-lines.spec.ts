@@ -31,13 +31,13 @@ scenario(
     await product.expectChangesKeptAcrossTabs('other.md');
     await product.expectChangesComment('Use digits here', { path: 'guide.md', line: 'note twenty-one' });
 
-    await product.sendChangesComment('Please change both.');
+    await product.sendChangesComment('Please change both.', 'click the comment');
     await product.waitIdle();
     await product.expectReply('Both lines are spelled out now.');
     const sent = model.requests('main')[1]?.userTextsSinceReply.join('\n') ?? '';
     expect(sent, '评论的来源写着完整的行号范围').toContain('guide.md:L20-L21');
     expect(sent, '范围里的每一行代码都交给了模型').toContain('> note twenty\n> note twenty-one');
-    expect(sent, '评论的文字交给了模型').toContain('Use digits here');
+    expect(sent, '评论的文字在前，随后写的消息在后，都交给了模型').toMatch(/Use digits here[\s\S]*Please change both\./);
     await workspace.expectFile('guide.md', text(EDITED));
     await workspace.expectFile('other.md', 'other\n');
   },

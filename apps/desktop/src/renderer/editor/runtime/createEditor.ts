@@ -482,6 +482,17 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
     return docText(state.doc).slice(match.argumentRange.start, match.argumentRange.end).trim() === '';
   };
 
+  const putCaretAfterClickedQuote = (view: EditorView, _pos: number, node: PMNode, nodePos: number, event: MouseEvent, direct: boolean): boolean => {
+    if (!direct || node.type.name !== 'quote' || event.button !== 0 || event.metaKey || event.ctrlKey) return false;
+    const end = nodePos + node.nodeSize;
+    const caret = view.state.doc.resolve(end).nodeAfter?.text?.startsWith(' ') === true ? end + 1 : end;
+    view.focus();
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, caret)).setMeta('pointer', true));
+    const { node: textNode, offset } = view.domAtPos(caret);
+    view.dom.ownerDocument.getSelection()?.collapse(textNode, offset);
+    return true;
+  };
+
   const view: EditorView = new EditorView(host, {
     state: EditorState.create({
       schema: composerSchema,
@@ -542,6 +553,8 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
       link: (node) => new LinkNodeView(node),
     },
     handleKeyDown: (_view, event) => options.handleKeyDown(event),
+    handleClickOn: putCaretAfterClickedQuote,
+    handleDoubleClickOn: putCaretAfterClickedQuote,
     handleDOMEvents: {
       keydown: (_view, event) => {
         if (event.key !== 'Escape') return false;

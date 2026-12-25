@@ -67,6 +67,7 @@ import {
   type ChangesBaseAnswer,
   type ChangesCommentLines,
   type ChangesCommentPlace,
+  type ClickBeforeTyping,
   type ChangesFreshness,
   type ChangesScope,
   type ChangesWidth,
@@ -239,6 +240,7 @@ const COMMENT_ON_LINE = /^Comment on (?:deleted )?line \d+$/;
 const COMMENT_BOX = '.ccb';
 const COMMENT_RANGE = /(?:Lines|Old lines) \S+/;
 const ADD_COMMENT = /^Comment/;
+const COMMENT_PILL = '[data-quote-comment]';
 const CHANGES_BASE_BUTTON = '.chdr-base';
 const CHANGES_BASE_SEARCH = 'Search branches or type a ref';
 const OPEN_FILE_IN_TAB = 'Open in a tab';
@@ -1361,7 +1363,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait('the comment box to name a range of lines', async () => ((await this.page.locator(COMMENT_BOX).getByText(COMMENT_RANGE).count()) > 0 ? true : undefined));
   }
 
-  async sendChangesComment(message: string): Promise<void> {
+  async sendChangesComment(message: string, before?: ClickBeforeTyping): Promise<void> {
     const verb = 'sendChangesComment()';
     const panel = await this.openChanges(verb);
     const box = panel.locator(COMMENT_BOX);
@@ -1369,13 +1371,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.assertEmptyInput(verb);
     await this.press(verb, 'the button that attaches the comment', box.getByRole('button', { name: ADD_COMMENT }));
     await this.wait('the message input to hold the comment', async () => ((await this.composerText()) !== '' && (await box.count()) === 0 ? true : undefined));
-    const before = await this.conversationSize();
+    const messages = await this.conversationSize();
     const held = await this.composerText();
     await this.wait('the cursor to follow the comment into the message input', async () => ((await this.composer().and(this.page.locator(':focus')).count()) > 0 ? true : undefined));
+    if (before !== undefined) await (before === 'click the input' ? this.composer() : this.composer().locator(COMMENT_PILL)).click({ timeout: TIMEOUTS.wait });
     await this.page.keyboard.type(message);
     if (!(await this.composerText()).includes(held)) throw new Error(`${verb} typed the message, and the comment left the message input.\n${await this.describe()}`);
+    if (!(await this.composerText()).endsWith(message)) throw new Error(`${verb} typed ${JSON.stringify(message)}, but it is not at the end of the message input.\n${await this.describe()}`);
     await this.pressSend();
-    await this.wait('the comment and its message to appear in the conversation', async () => ((await this.conversationSize()) > before ? true : undefined));
+    await this.wait('the comment and its message to appear in the conversation', async () => ((await this.conversationSize()) > messages ? true : undefined));
     this.steered = [];
   }
 

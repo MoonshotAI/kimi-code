@@ -127,7 +127,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
     typeof lines === 'string'
       ? `用户在 Changes 视图里给${quote(path)}的${quote(lines)}这一行写评论${quote(text)}，先不发送`
       : `用户在 Changes 视图里按住${quote(path)}的${quote(lines.from)}这一行的评论按钮，拖到${quote(lines.to)}，检查评论框写着行号范围，再写评论${quote(text)}，先不发送`,
-  sendChangesComment: (message) => `用户提交写好的评论，它进入输入框，再输入${quote(message)}一起发送`,
+  sendChangesComment: (message, before) => `用户提交写好的评论，它进入输入框，${before === undefined ? '再' : before === 'click the input' ? '点一下输入框，再' : '点一下评论标签，再'}输入${quote(message)}一起发送`,
   compareChangesWith: (ref, answer) =>
     answer === 'found'
       ? `用户在 Changes 视图里把比较基准换成${quote(ref)}，检查菜单关上、基准换成它`
