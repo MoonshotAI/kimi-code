@@ -14,6 +14,7 @@ env:
   PAY: ${{ contains(github.event.head_commit.message, '[pay]') }}
   ENVS: ${{ contains(github.event.head_commit.message, '[envs]') }}
   SCENES: ${{ contains(github.event.head_commit.message, '[scenes]') }}
+  BASE: ${{ contains(github.event.head_commit.message, '[baseline]') }}
   COMPARE: ${{ contains(github.event.head_commit.message, '[compare]') }}
 
 jobs:
@@ -75,7 +76,9 @@ jobs:
           mkdir -p "$PERF_SAMPLES_DIR/maps"
           cp apps/desktop/desktop-dist/assets/*.map "$PERF_SAMPLES_DIR/maps/"
           if [[ "$COMPARE" == true ]]; then cp -n reference/apps/desktop/desktop-dist/assets/*.map "$PERF_SAMPLES_DIR/maps/" || true; fi
-          if [[ "$SCENES" == true ]]; then
+          if [[ "$SCENES" == true && "$BASE" == true ]]; then
+            FEEL_SCENES=base,code,long FEEL_GESTURE=one FEEL_TURNS=10 FEEL_ROUNDS=6 feel
+          elif [[ "$SCENES" == true ]]; then
             FEEL_SCENES=base,code,calls FEEL_GESTURE=one FEEL_TURNS=10 FEEL_ROUNDS=3 feel
             FEEL_SCENES=code,calls,long FEEL_GESTURE=one FEEL_CPU=1 FEEL_TRACE=1 FEEL_TURNS=10 FEEL_ROUNDS=1 PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/profile" feel
           elif [[ "$ENVS" == true ]]; then
