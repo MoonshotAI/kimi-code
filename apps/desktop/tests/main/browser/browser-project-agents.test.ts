@@ -12,9 +12,9 @@ import { startServer } from '@moonshot-ai/kap-server';
 import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { runBrowserAutomation } from '../../../src/main/browser/browser-automation';
 import { browserControlOwnership, browserUserTakeoverError } from '../../../src/main/browser/browser-control-ownership';
-import { HostBrowserFeature } from '../../../src/main/browser/browser-feature';
+import { HostBrowserFeature } from '../../../src/engine/browser/browser-feature';
 import { createDesktopBrowserHost } from '../../../src/main/browser/browser-host';
-import { IHostBrowser } from '../../../src/main/browser/browser-host-contract';
+import { IHostBrowser } from '../../../src/engine/browser/browser-host-contract';
 import type { BrowserControlPresentation } from '../../../src/shared/browser-control';
 
 vi.mock('../../../src/main/browser/browser-automation', () => ({
