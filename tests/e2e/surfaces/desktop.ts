@@ -459,14 +459,12 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
   await mkdir(join(home.home, 'Downloads'), { recursive: true });
   const networkLog = join(home.root, `desktop-network-${launch}.log`);
   const workspace = reopen === undefined ? [`--workspace=${home.workspace}`] : [];
-  const windowsHome = process.platform === 'win32' ? { HOME: undefined, HOMEDRIVE: '', HOMEPATH: '' } : {};
   const softwareRendering = process.platform === 'linux' && process.env['E2E_DESKTOP_SOFTWARE_RENDERING'] === '1' ? ['--disable-gpu'] : [];
   const app = await _electron.launch({
     args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), '-r', fileURLToPath(ELECTRON_BROWSER_PRELOAD), '-r', fileURLToPath(STALL_PRELOAD), ...softwareRendering, desktop, `--user-data-dir=${join(home.root, 'user-data')}`, '--lang=en-US', ...workspace, OFFLINE_NAMES],
     cwd: home.workspace,
     env: {
       ...productEnv(home, kimiAccount, {
-        ...windowsHome,
         ...(external ? { KIMI_SERVER_URL: external.origin, KIMI_CODE_HOME: join(home.root, 'desktop-home') } : {}),
         ELECTRON_RUN_AS_NODE: undefined,
         LANG: 'en_US.UTF-8',

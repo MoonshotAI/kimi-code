@@ -144,6 +144,32 @@ export function updatedToolOutputDecision(
   return { value, invalid };
 }
 
+export function collectAppendedToolOutputs(
+  results: readonly HookResult[],
+): HookMutationDecision<readonly string[]> {
+  const appended: string[] = [];
+  let invalid: string | undefined;
+  for (const result of results) {
+    if (result.invalidAppendToolOutput !== undefined) {
+      invalid ??= result.invalidAppendToolOutput;
+    }
+    if (
+      result.action !== 'block' &&
+      result.timedOut !== true &&
+      result.errored !== true &&
+      (result.exitCode === undefined || result.exitCode === 0) &&
+      typeof result.appendToolOutput === 'string' &&
+      result.appendToolOutput.length > 0
+    ) {
+      appended.push(result.appendToolOutput);
+    }
+  }
+  return {
+    value: appended.length > 0 ? appended : undefined,
+    invalid,
+  };
+}
+
 export function collectAdditionalContext(results: readonly HookResult[]): string | undefined {
   const contexts = results
     .filter(

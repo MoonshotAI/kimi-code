@@ -81,7 +81,7 @@ import { productEnv } from './environment';
 import { describeUsage, usageMismatch, type ShownUsage } from '../support/context-usage';
 import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, promptBlockedSince, rowsSince, squash, taskDetails, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
-import { windowsLauncher } from './windows-console';
+import { typedCommand, windowsLauncher } from './windows-console';
 import type { WindowsStartup } from './tui-startup';
 import { MissingPlugin } from './plugin-list';
 import { sessionMismatch } from './session-list';
@@ -3535,6 +3535,12 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (evidence) evidence.observed = 'queued';
   }
 
+  async queueSkill(name: string, args?: string, _entry?: 'picked' | 'typed', file?: string): Promise<void> {
+    if (file !== undefined) throw new Error(`queueSkill() cannot add ${JSON.stringify(file)} in the terminal UI, which has no Add menu; leave the file out here.`);
+    this.assertTurnRunning('queueSkill()', await this.read());
+    await this.queue(args === undefined ? `${SKILL_COMMAND}${name}` : `${SKILL_COMMAND}${name} ${args}`);
+  }
+
   async steer(text: string): Promise<void> {
     const screen = await this.read();
     this.assertTurnRunning('steer()', screen);
@@ -5290,7 +5296,8 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   if (process.platform === 'win32') {
     if (windowsConsole || windowsClipboard) {
       exitMarker = `WIN_EXIT_${randomUUID()}=`;
-      const probe = await windowsLauncher(home, args, exitMarker, { image: windowsClipboard, readsConsole: windowsConsole === true });
+      const typed = windowsConsole ? typedCommand(process.env['E2E_TYPED_COMMAND'], preloads.filter((part) => part !== '--import'), options.env['NODE_OPTIONS']) : undefined;
+      const probe = await windowsLauncher(home, typed === undefined ? args : cliArgs, exitMarker, { image: windowsClipboard, readsConsole: windowsConsole === true, typed });
       startup = probe.startup;
       pty = spawn('pwsh.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', probe.file], options);
     } else {

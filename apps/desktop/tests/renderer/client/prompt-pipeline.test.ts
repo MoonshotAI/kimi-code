@@ -394,6 +394,18 @@ describe('sending while the session is busy', () => {
 });
 
 describe('what a sent message carries', () => {
+  it('gives an attached skill the same arguments an idle activation gets: names for attached files, not composer links', async () => {
+    const { api, pipeline, prompt } = rig();
+    const link = '[notes.txt](kimi-code-composer://attachments/1)';
+    const pill = '[deploy](kimi-code://skill/deploy)';
+    await pipeline.sendPrompt(prompt(`${pill} read ${link} now`, { skills: [{ name: 'deploy', args: `read ${link} now` }] }));
+    await pipeline.sendPrompt(prompt(pill, { skills: [{ name: 'deploy' }] }));
+
+    expect(sent(api)[0]?.skills).toEqual([{ name: 'deploy', args: 'read notes.txt now' }]);
+    expect(sent(api)[1]?.skills).toEqual([{ name: 'deploy' }]);
+    expect(bubbles()[0]?.metadata).toMatchObject({ origin: { skillActivations: [{ skillName: 'deploy', skillArgs: 'read notes.txt now' }] } });
+  });
+
   it('sends skills and the composer content only when there are any', async () => {
     const { api, pipeline, prompt } = rig();
     const snapshot = { version: 1, doc: { type: 'doc', content: [{ type: 'paragraph' }] }, attachments: [], attachmentOrder: [] };

@@ -225,9 +225,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
   }
 
   private syncGroups(): void {
-    for (const group of this.groups.values()) {
-      group.setLayoutWidth(this.layoutWidth);
-    }
+    for (const group of this.groups.values()) group.followViewport();
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
@@ -366,9 +364,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
         const { item } = projection;
         const row = this.rows.get(item.source) ?? new TranscriptRowComponent(item, this.timeline, this);
         row.setItem(item, this.timeline);
-        row.setLayoutWidth(this.layoutWidth);
         nextRows.set(item.source, row);
-        widthAware.push(row);
         viewChildren.push(row);
         viewSourceIndices.push(item.sourceIndex);
         continue;
@@ -403,7 +399,6 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
         timeline: this.timeline,
       };
       const group = this.groups.get(projection.anchor) ?? new TranscriptGroupComponent(model, this);
-      group.setLayoutWidth(this.layoutWidth);
       group.setModel(model);
       nextGroups.set(projection.anchor, group);
       viewChildren.push(group);

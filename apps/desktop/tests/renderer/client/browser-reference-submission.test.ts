@@ -2,7 +2,7 @@ import { commandArgumentText, commandPromptContent } from '../../../src/renderer
 import { describe, expect, it } from 'vitest';
 import { browserReferenceNode, composerSchema, createComposerSnapshot, docToText, parseComposerSnapshot } from '../../../src/renderer/editor/model';
 import type { BrowserCapture } from '../../../src/renderer/core/browserReference';
-import { buildPromptContent, buildPromptMetadata } from '../../../src/renderer/client/lib/browserReferenceSubmission';
+import { buildPromptContent, buildPromptMetadata, skillArgsForSubmit } from '../../../src/renderer/client/lib/browserReferenceSubmission';
 import { prepareMergedPromptSnapshots } from '../../../src/renderer/client/lib/composerMessageSnapshot';
 import type { PromptEnvelopeContent } from '../../../src/renderer/client/client/types';
 
@@ -24,6 +24,18 @@ function prompt(fileId = 'image-file') {
 }
 
 describe('browser reference model content', () => {
+  it('cleans skill arguments the way it cleans the message: browser references become tags, attachment links become names', () => {
+    const input = prompt();
+    const args = `${input.text} [notes.txt](kimi-code-composer://attachments/1)`;
+    const cleaned = skillArgsForSubmit(args, input.snapshot);
+    expect(cleaned).toContain('<browser_ref id="ref-a">Button: Save</browser_ref>');
+    expect(cleaned).toContain('notes.txt');
+    expect(cleaned).not.toContain('kimi-code-composer://');
+    expect(skillArgsForSubmit('read [notes.txt](kimi-code-composer://attachments/1) now')).toBe('read notes.txt now');
+    expect(skillArgsForSubmit(undefined)).toBeUndefined();
+    expect(skillArgsForSubmit('', input.snapshot)).toBeUndefined();
+  });
+
   it('sends text evidence without requiring an explicitly omitted failed screenshot', () => {
     const input = prompt();
     input.snapshot.browserReferences!.forEach((reference) => { reference.includeScreenshot = false; });

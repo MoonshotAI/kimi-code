@@ -43,9 +43,24 @@ const nonPrintingCharRegex = /^(?:\p{Default_Ignorable_Code_Point}|\p{Control}|\
 const markCharRegex = /^\p{Mark}$/v;
 // Marks that terminals allocate cells for when attached to a base character.
 // This includes Unicode spacing marks and non-spacing exceptions in legacy wcwidth tables.
-const terminalSpacingMarkRegex =
-	/^(?:[\p{Spacing_Mark}--[\u1734\u302E\u302F]]|[\u065F\u0F7F\u102B\u102C\u1031\u1033-\u1035\u1038\u103A-\u103E])+$/v;
-const rgiEmojiRegex = /^\p{RGI_Emoji}$/v;
+// A lookahead instead of a `v` set difference, which takes about 10 ms to compile.
+export const terminalSpacingMarkRegex =
+	/^(?:(?![\u1734\u302E\u302F])\p{Spacing_Mark}|[\u065F\u0F7F\u102B\u102C\u1031\u1033-\u1035\u1038\u103A-\u103E])+$/u;
+
+const emojiPresentationRegex = /^(?![\u{1F1E6}-\u{1F1FF}])\p{Emoji_Presentation}$/u;
+let rgiEmojiRegex: RegExp | undefined;
+
+/**
+ * Same result as `/^\p{RGI_Emoji}$/v`. That regex takes about 10 ms to compile,
+ * so it is only created for the first segment with more than one code point.
+ */
+export function isRgiEmoji(segment: string): boolean {
+	const cp = segment.codePointAt(0);
+	if (cp === undefined) return false;
+	if (segment.length === (cp > 0xffff ? 2 : 1)) return emojiPresentationRegex.test(segment);
+	rgiEmojiRegex ??= /^\p{RGI_Emoji}$/v;
+	return rgiEmojiRegex.test(segment);
+}
 
 // Cache for non-ASCII strings
 const WIDTH_CACHE_SIZE = 4096;
@@ -273,7 +288,7 @@ function clusterWidth(segment: string): number {
 	}
 
 	// Emoji check with pre-filter
-	if (couldBeEmoji(segment) && rgiEmojiRegex.test(segment)) {
+	if (couldBeEmoji(segment) && isRgiEmoji(segment)) {
 		return 2;
 	}
 

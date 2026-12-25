@@ -164,6 +164,13 @@ describe('ChatDock pending approvals', () => {
     pressKey('1');
     await settle();
     expect(decisions).toEqual([]);
+
+    pressKey('Enter');
+    await settle();
+    expect(answers, 'the 1 key picked the first answer of the question instead').toEqual([['covering-question', expect.objectContaining({
+      answers: { framework: { kind: 'single', optionId: 'vue' } },
+    })]]);
+    expect(decisions).toEqual([]);
   });
 
   it('lists the todos of a todo approval as list items whose state is drawn as an icon, not as a text mark', async () => {
