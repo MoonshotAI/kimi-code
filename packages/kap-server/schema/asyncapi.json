@@ -1234,6 +1234,12 @@
               "minLength": 1,
               "type": "string"
             },
+            "title": {
+              "type": "string"
+            },
+            "title_template": {
+              "type": "string"
+            },
             "type": {
               "const": "plugin.tool.register",
               "type": "string"

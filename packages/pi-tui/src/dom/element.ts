@@ -187,6 +187,18 @@ export interface BoxStyle extends FlexItemStyle {
 	borderBottomColor?: StyleColor;
 	borderLeftColor?: StyleColor;
 	/**
+	 * The color under the box's border, padding and content, as CSS background-color is with its default
+	 * background-clip: border-box. The border and the children paint over it, and their cells without a background of
+	 * their own keep it. Unset, the box paints no background, as with CSS's transparent. An opaque color hides what was
+	 * painted under the box, and a color with an opacity, such as withAlpha() makes, mixes with it.
+	 *
+	 * Unlike CSS:
+	 * - A color with an opacity paints nothing until the terminal reported its background, as on a TextBlock.
+	 * - An opaque color also hides the lines of an AnsiComponentElement in the box, which a host paints before the
+	 *   elements.
+	 */
+	backgroundColor?: StyleColor;
+	/**
 	 * How much of what the box paints shows, from 0 to 1, as CSS opacity: the rest is what was under it. What the box
 	 * paints includes its descendants, and absolutely positioned ones that show outside it too. A terminal cannot blend,
 	 * so each cell's colors are mixed with the background under it, and until the terminal reported its background the
@@ -298,6 +310,7 @@ export function insetsOf(style: BoxStyle): Insets {
 /** How text looks. A span takes what its TextBlock and outer spans set, and overrides what it sets itself. */
 export interface CharStyle extends TextAttributes {
 	color?: StyleColor;
+	/** The background of the cells the text takes. Unset, they keep the one painted under them, as CSS's transparent. */
 	backgroundColor?: StyleColor;
 }
 
@@ -310,8 +323,24 @@ export interface TextBlockStyle extends FlexItemStyle, CharStyle {
 	 * ScrollView whose overflowX is "auto" scrolls to its end instead; see there.
 	 */
 	textWrap?: "wrap" | "nowrap";
-	/** "ellipsis" ends a row cut at the right edge with …, as CSS text-overflow: ellipsis does. */
+	/**
+	 * "ellipsis" ends a row cut at the right edge with …, as CSS text-overflow: ellipsis does. As in Chrome, the …
+	 * belongs to the text its row shows last: it takes the style of that text and the pointer events over it. It stands
+	 * for the rest of the row, which a selection that reaches it copies, and a search finds no match under it.
+	 */
 	textOverflow?: "clip" | "ellipsis";
+	/**
+	 * Shows at most this many rows of the text, as CSS line-clamp does. When more text follows the last row shown, that
+	 * row ends with an ellipsis, …, cut to leave room for it where it is too wide, and the text after it is neither
+	 * painted nor measured: the block is only as tall as the rows it shows, and as wide as them where its content sets
+	 * its width. The ellipsis follows the rules of the one of textOverflow, and belongs to the line break the row ends
+	 * at where the row keeps all its text, as in Chrome. It stands for all the text it hides, which a selection that
+	 * reaches it, or goes past the block, copies. Spans in the rows it hides get no pointer events.
+	 *
+	 * Unlike CSS, which sizes the block as if there were no ellipsis, the ellipsis counts toward the width the content
+	 * sets: a row that fits keeps its text whole, with the ellipsis after it.
+	 */
+	lineClamp?: number;
 }
 
 export interface SpanStyle extends CharStyle {
@@ -423,6 +452,7 @@ export class LayoutExtras {
 	scrollRequests: Map<Element | null, ScrollAlignment> | undefined = undefined;
 	/** On a document root: the elements that scrolled while they were laid out, to be told once the frame ends. */
 	scrolledInLayout: Set<Element> | undefined = undefined;
+	scrolledViews: Set<ScrollView> | undefined = undefined;
 	resizeObservations: ResizeObservation[] | undefined = undefined;
 	pendingResizeChecks: Set<Element> | undefined = undefined;
 	resizeLeavers: WeakRef<Element>[] | undefined = undefined;
@@ -451,7 +481,7 @@ const OBSERVED_WITHIN = 2048;
 export class LayoutNode {
 	parent: Element | null = null;
 	children: readonly Element[] = NO_CHILDREN;
-	readonly style: ScrollStyle & CharStyle & Pick<TextBlockStyle, "textWrap" | "textOverflow"> = {};
+	readonly style: ScrollStyle & CharStyle & Pick<TextBlockStyle, "textWrap" | "textOverflow" | "lineClamp"> = {};
 	/** Relative to the parent's top left corner, as if the parent did not scroll; EMPTY_RECT while not laid out. */
 	rect: Rect = EMPTY_RECT;
 	/**
@@ -1535,6 +1565,8 @@ export interface ScrollMetrics {
 	dragged: "x" | "y" | undefined;
 }
 
+const reportedScrollSymbol = Symbol("pi-tui.dom.reportedScroll");
+
 export interface ScrollStyle extends BoxStyle {
 	/**
 	 * The scroll bars of the view, both the one down its side and the one across it, as scrollbar-width sets both in a
@@ -1582,6 +1614,13 @@ export interface ScrollStyle extends BoxStyle {
 /**
  * A box that shows its children through a window it scrolls, as a browser box with overflow: auto does: up and down,
  * and sideways where its overflowX is "auto". The wheel scrolls it, and its scroll bar can be dragged.
+ *
+ * It sends a scroll event when a layout shows its content from another place than when it last sent one, whatever moved
+ * it: the wheel, its scroll bar, scrollIntoView(), setting scrollTop or scrollLeft, or content that shrank under it. As
+ * in a browser, the event comes before the frame is painted, and what its listeners change is laid out again and
+ * painted in that frame; a view that its listeners scroll again sends its next event in the next frame. The event does
+ * not bubble, and a capture listener on an ancestor gets it. Unlike a browser, which sends it before it lays the frame
+ * out, it comes once the frame is laid out, as the layout is what places a view that follows its content or shrank.
  */
 export class ScrollView extends Box {
 	declare readonly style: ScrollStyle;
@@ -1591,6 +1630,7 @@ export class ScrollView extends Box {
 		afterLayout: (contentHeight, viewportHeight) => {
 			this.layOutAcross();
 			this.afterLayout(contentHeight, viewportHeight - scrollbarRows(this));
+			reportScrollIfMoved(this);
 		},
 	};
 	/** @internal */
@@ -1601,6 +1641,8 @@ export class ScrollView extends Box {
 		viewportHeight: 0,
 		dragged: undefined,
 	};
+	/** @internal */
+	readonly [reportedScrollSymbol] = { top: 0, left: 0 };
 	private currentScrollLeft = 0;
 	private currentScrollTop = 0;
 
@@ -1699,6 +1741,16 @@ export class ScrollView extends Box {
 		metrics.viewportHeight = viewportHeight;
 		this.currentScrollTop = Math.max(0, Math.min(this.currentScrollTop, contentHeight - viewportHeight));
 	}
+}
+
+export function reportScrollIfMoved(view: ScrollView): void {
+	const reported = view[reportedScrollSymbol];
+	const { scrollTop, scrollLeft } = view;
+	if (scrollTop === reported.top && scrollLeft === reported.left) return;
+	reported.top = scrollTop;
+	reported.left = scrollLeft;
+	const { extras } = rootOf(view)[layoutSymbol];
+	if (extras?.host) (extras.scrolledViews ??= new Set()).add(view);
 }
 
 /**

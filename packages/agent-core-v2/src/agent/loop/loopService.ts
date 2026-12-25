@@ -147,6 +147,7 @@ import { AgentPromptProjection } from './promptProjection';
 import { AgentTurnProjection, loopLastRequestIdKey } from './turnProjection';
 import { AgentNotificationProjection } from './notificationProjection';
 import { AgentLoopProfileAdapter } from './profileAdapter';
+import { IAcpTurnRunnerService } from '#/agent/acp/acpTurnRunnerService';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { requestModelOf } from '#/features/providerCatalog/catalog/requester';
 
@@ -219,6 +220,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
     @IAgentTaskLifecycleBridge private readonly taskLifecycle: AgentTaskLifecycleBridge,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
+    @ref(IAcpTurnRunnerService)
+    private readonly acpTurnRunnerRef?: LiveRef<IAcpTurnRunnerService>,
   ) {
     super();
     this.taskLifecycle.bindNotifications({
@@ -308,13 +311,20 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       llmObserver: this.observer,
       shouldQueueTaskNotification: (taskId) => !this.suppressedTaskNotifications.has(taskId),
       completionMessage: (input: ToolCompletionInput) => {
-        const handler = this.toolExecutor.handlerForCall(input.toolCall.id);
+        const handler =
+          this.toolExecutor.handlerForCall(input.toolCall.id) ??
+          this.acpTurnRunner?.handlerForCall(input.toolCall.id);
         if (handler?.snapshot().fields.task === undefined) {
           return coreCompletionMessage(input.toolCall, input.outcome, input.result);
         }
         return this.taskOutputs.createCompletion(agentTaskInfo(handler), input.toolCall.id);
       },
-      executor: this.toolExecutor.executor,
+      executor: {
+        execute: (call, ctx) =>
+          this.acpTurnRunner?.canHandleToolCall(call) === true
+            ? this.acpTurnRunner.executeToolCall(call, ctx)
+            : this.toolExecutor.executor.execute(call, ctx),
+      },
       toolContext: () => ({
         steerSignal: this.turns.steerSignal,
         requestId: this.turns.requestTrace?.requestId,
@@ -345,7 +355,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     loop.policy.addResolver(createBashToolSchemaResolver());
     this.startupGate = loop.acquireGate();
     loop.subscribe((event) => {
-      const enriched = this.turns.enrich(event, this.toolExecutor);
+      const enriched = this.turns.enrich(event, this.toolExecutor, this.acpTurnRunner);
       if (enriched.type !== 'turn.ended' || !this.turns.commitsTurnEnded(enriched)) {
         this.publishCoreEvent(enriched);
       }
@@ -356,6 +366,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       this.prompts.project(enriched);
       if ((event.type === 'tool.async_ended' || (event.type === 'tool.ended' && !event.detached)) && event.taskId !== undefined) {
         this.toolExecutor.release(event.taskId);
+        this.acpTurnRunner?.release(event.taskId);
       }
     });
     this.states.contributeState(turnKey);
@@ -500,9 +511,19 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     };
   }
 
+  private get acpTurnRunner(): IAcpTurnRunnerService | undefined {
+    return this.acpTurnRunnerRef?.current;
+  }
+
   private bindRequester(config: RequestConfigSnapshot): InitializedLlmRequester {
     const resolved = config.resolved;
     const model = this.providerCatalog.get(resolved.modelAlias);
+    if (
+      (model.acpTransport !== undefined || model.backendTransport !== undefined) &&
+      this.acpTurnRunner !== undefined
+    ) {
+      return this.acpTurnRunner.createRequester(model, config) as InitializedLlmRequester;
+    }
     const maxOutputTokens = this.resolveMaxOutputTokens(resolved.maxOutputSize);
     const spec = {
       ...model.spec,
@@ -857,6 +878,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       } finally {
         this.loop.flushReminders();
         await this.loop.close();
+        await this.acpTurnRunner?.closeAll().catch(() => undefined);
         await this.turns.drain();
         await this.journal.settled();
         await this.wire.flush();

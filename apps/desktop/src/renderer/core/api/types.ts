@@ -1158,6 +1158,8 @@ export interface PluginWsToolRegisterInput {
   parameters: Record<string, unknown>;
   hasPresent?: boolean;
   hasTitle?: boolean;
+  title?: string;
+  titleTemplate?: string;
 }
 
 export interface PluginWsToolUnregisterInput {
@@ -1622,13 +1624,69 @@ export type AppPluginPermissionScope =
   | 'session:write'
   | 'session:interactions'
   | 'workspace:read'
+  | 'workspace:files'
+  | 'workspace:git'
   | 'workspace:sessions'
   | 'workspace:all'
   | 'tools:register'
   | 'hooks:register'
   | 'commands:register'
   | 'mentions:register'
+  | 'providers:register'
   | 'plugins:manage';
+
+export type AppPluginProviderEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type AppPluginProviderCapability = 'thinking' | 'always_thinking' | 'image_in' | 'video_in';
+export type AppPluginProviderHttpProtocol = 'openai' | 'openai_responses' | 'anthropic' | 'google-genai';
+
+export interface AppPluginProviderAcpTransport {
+  kind: 'acp';
+  command: string;
+  args?: string[];
+  cwd?: string;
+  env?: Record<string, string>;
+  scrubEnv?: string[];
+}
+
+export interface AppPluginProviderBackendTransport {
+  kind: 'backend';
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+export interface AppPluginProviderHttpTransport {
+  kind: 'http';
+  protocol: AppPluginProviderHttpProtocol;
+  baseUrl: string;
+  apiKey?: string;
+  headers?: Record<string, string>;
+}
+
+export interface AppPluginProviderModelSpec {
+  id: string;
+  name?: string;
+  wireModel?: string;
+  maxContextSize?: number;
+  capabilities?: AppPluginProviderCapability[];
+  supportEfforts?: AppPluginProviderEffort[];
+  defaultEffort?: AppPluginProviderEffort;
+  effortWireModels?: Partial<Record<AppPluginProviderEffort, string>>;
+}
+
+export interface AppRegisterPluginProviderInput {
+  id: string;
+  name: string;
+  transport:
+    | AppPluginProviderAcpTransport
+    | AppPluginProviderBackendTransport
+    | AppPluginProviderHttpTransport;
+  models: AppPluginProviderModelSpec[];
+}
+
+export interface AppRegisterPluginProviderResult {
+  providerId: string;
+  modelIds: string[];
+}
 
 export type AppPluginUiKimiPermission = AppPluginPermissionScope;
 
@@ -1704,6 +1762,7 @@ export interface AppPluginUiManifest {
   entryPath?: string;
   displayName?: string;
   icon?: string;
+  activationEvents?: string[];
   pages?: AppPluginContributedPage[];
   panels?: AppPluginContributedPanel[];
   sessionCards?: AppPluginContributedSessionCard[];
@@ -1789,8 +1848,10 @@ export interface AppPluginNetFetchInput {
   method?: string;
   headers?: Record<string, string>;
   body?: string;
+  bodyBase64?: string;
   timeoutMs?: number;
   redirect?: AppPluginNetFetchRedirect;
+  signal?: AbortSignal;
 }
 
 export interface AppPluginNetFetchResult {
@@ -1798,6 +1859,8 @@ export interface AppPluginNetFetchResult {
   statusText: string;
   headers: Record<string, string>;
   bodyText: string;
+  bodyBase64?: string;
+  redirected?: boolean;
 }
 
 export interface AppPluginFsEntry {
@@ -1806,6 +1869,60 @@ export interface AppPluginFsEntry {
   isDirectory: boolean;
   size: number;
   updatedAt: string;
+}
+
+export interface AppPluginWorkspaceGitEntry {
+  path: string;
+  status: string;
+  staged: boolean;
+  indexStatus?: string;
+  worktreeStatus?: string;
+  renamedFrom?: string;
+}
+
+export interface AppPluginWorkspaceGitStatus {
+  cwd: string;
+  branch: string;
+  headSha: string | null;
+  ahead: number;
+  behind: number;
+  detached: boolean;
+  clean: boolean;
+  upstream?: string;
+  entries: AppPluginWorkspaceGitEntry[];
+}
+
+export interface AppPluginWorkspaceGitStatusInput {
+  workspaceId?: string;
+  sessionId?: string;
+  cwd?: string;
+}
+
+export interface AppPluginWorkspaceListFilesInput {
+  workspaceId?: string;
+  sessionId?: string;
+  subPath?: string;
+  glob?: string;
+  maxEntries?: number;
+  includeHidden?: boolean;
+}
+
+export interface AppPluginWorkspaceListFilesResult {
+  files: string[];
+  truncated: boolean;
+}
+
+export interface AppPluginWorkspaceReadTextInput {
+  workspaceId?: string;
+  sessionId?: string;
+  path: string;
+  maxBytes?: number;
+}
+
+export interface AppPluginWorkspaceReadTextResult {
+  path: string;
+  content: string;
+  sizeBytes: number;
 }
 
 export interface AppPluginDiagnostic {
@@ -1827,6 +1944,7 @@ export interface AppPluginSummary {
   enabledMcpServerCount: number;
   hookCount: number;
   commandCount: number;
+  hasBackend?: boolean;
   hasErrors: boolean;
   diagnostics?: readonly AppPluginDiagnostic[];
   managed?: boolean;
@@ -1846,6 +1964,7 @@ export interface AppPluginSummary {
   assetToken?: string;
   ui?: AppPluginUiManifest;
   uiGovernance?: AppPluginUiGovernance;
+  interfaceLocales?: Record<string, Record<string, unknown>>;
 }
 
 export interface AppPluginSkillInfo {
@@ -1870,6 +1989,12 @@ export interface AppPluginMcpServerInfo {
   headerKeys?: string[];
 }
 
+export interface AppPluginBackendInfo {
+  entry: string;
+  enabled: boolean;
+  envKeys?: string[];
+}
+
 export interface AppPluginPreviewTarget {
   id: string;
   displayName: string;
@@ -1877,6 +2002,7 @@ export interface AppPluginPreviewTarget {
   description?: string;
   icon?: string;
   hookCount: number;
+  hasBackend?: boolean;
 }
 
 export type AppPluginPreviewInput =
@@ -1895,6 +2021,7 @@ export interface AppPluginCapabilities {
   target?: AppPluginPreviewTarget;
   skills: AppPluginSkillInfo[];
   mcpServers: AppPluginMcpServerInfo[];
+  backend?: AppPluginBackendInfo;
   staticAgents?: AppPluginStaticAgentInfo[];
   trustLevel?: AppPluginTrustLevel;
   ui?: AppPluginUiManifest;
@@ -2293,6 +2420,18 @@ export interface KimiWebApi {
     pluginId: string,
     input: { path: string; baseRef?: string },
   ): Promise<{ merged: boolean; dirty: boolean }>;
+  pluginWorkspaceGitStatus(
+    pluginId: string,
+    input?: AppPluginWorkspaceGitStatusInput,
+  ): Promise<AppPluginWorkspaceGitStatus>;
+  pluginWorkspaceListFiles(
+    pluginId: string,
+    input?: AppPluginWorkspaceListFilesInput,
+  ): Promise<AppPluginWorkspaceListFilesResult>;
+  pluginWorkspaceReadText(
+    pluginId: string,
+    input: AppPluginWorkspaceReadTextInput,
+  ): Promise<AppPluginWorkspaceReadTextResult>;
   reportPluginDiagnostic(
     pluginId: string,
     input: AppPluginDiagnosticReportInput,
@@ -2303,6 +2442,25 @@ export interface KimiWebApi {
     toolName: string,
     args?: Record<string, unknown>,
   ): Promise<AppPluginMcpToolCallResult>;
+  callPluginBackend?(
+    pluginId: string,
+    method: string,
+    args?: unknown,
+    options?: {
+      hasArgs?: boolean;
+      sessionId?: string;
+      timeoutMs?: number;
+      signal?: AbortSignal;
+    },
+  ): Promise<{ result: unknown }>;
+  registerPluginProvider?(
+    pluginId: string,
+    input: AppRegisterPluginProviderInput,
+  ): Promise<AppRegisterPluginProviderResult>;
+  unregisterPluginProvider?(
+    pluginId: string,
+    providerId: string,
+  ): Promise<{ ok: true; removed: boolean }>;
   pluginNetFetch(
     pluginId: string,
     input: AppPluginNetFetchInput,

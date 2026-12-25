@@ -504,6 +504,7 @@ const showPluginHostSlot = computed<boolean>(
 );
 
 let previousActivePluginKey: string | null = null;
+let previousOpenPluginKeys = new Set<string>();
 watch(
   [() => props.panel.panelTabs.value, () => activePluginEntry.value?.key ?? null],
   ([tabs, currentActiveKey]) => {
@@ -523,11 +524,17 @@ watch(
     if (currentActiveKey) {
       touchKeepAlivePluginPanel(currentActiveKey, true);
     }
+    for (const prevKey of previousOpenPluginKeys) {
+      if (!openPluginKeys.has(prevKey)) {
+        removeKeepAlivePluginPanel(prevKey);
+      }
+    }
     for (const entry of registeredPluginPanels.value) {
       if (!openPluginKeys.has(entry.key)) {
         removeKeepAlivePluginPanel(entry.key);
       }
     }
+    previousOpenPluginKeys = openPluginKeys;
     previousActivePluginKey = currentActiveKey;
   },
   { immediate: true },

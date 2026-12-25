@@ -269,6 +269,36 @@ import TablerBlocks from '~icons/tabler/blocks';
 import TablerDatabase from '~icons/tabler/database';
 import TablerLayoutGrid from '~icons/tabler/layout-grid';
 import TablerLayoutKanban from '~icons/tabler/layout-kanban';
+import TablerActivity from '~icons/tabler/activity';
+import TablerCreditCard from '~icons/tabler/credit-card';
+import TablerMessageCircle from '~icons/tabler/message-circle';
+import TablerGitCommit from '~icons/tabler/git-commit';
+import TablerAlertCircle from '~icons/tabler/alert-circle';
+import TablerStack2 from '~icons/tabler/stack-2';
+import TablerUsers from '~icons/tabler/users';
+import TablerShield from '~icons/tabler/shield';
+import TablerShieldCheck from '~icons/tabler/shield-check';
+import TablerBook from '~icons/tabler/book';
+import TablerBook2 from '~icons/tabler/book-2';
+import TablerCpu from '~icons/tabler/cpu';
+import TablerChartBar from '~icons/tabler/chart-bar';
+import TablerTrendingUp from '~icons/tabler/trending-up';
+import TablerCalendar from '~icons/tabler/calendar';
+import TablerPackage from '~icons/tabler/package';
+import TablerBug from '~icons/tabler/bug';
+import TablerCloud from '~icons/tabler/cloud';
+import TablerFilter from '~icons/tabler/filter';
+import TablerBookmark from '~icons/tabler/bookmark';
+import TablerTag from '~icons/tabler/tag';
+import TablerLock from '~icons/tabler/lock';
+import TablerKey from '~icons/tabler/key';
+import TablerHome from '~icons/tabler/home';
+import TablerInbox from '~icons/tabler/inbox';
+import TablerHeart from '~icons/tabler/heart';
+import TablerFlame from '~icons/tabler/flame';
+import TablerRocket from '~icons/tabler/rocket';
+import TablerWand from '~icons/tabler/wand';
+import TablerCompass from '~icons/tabler/compass';
 
 import RiBracesLine from '~icons/ri/braces-line';
 import RiCalendarCloseLine from '~icons/ri/calendar-close-line';
@@ -526,34 +556,50 @@ import RawTablerBlocks from '~icons/tabler/blocks?raw';
 import RawTablerDatabase from '~icons/tabler/database?raw';
 import RawTablerLayoutGrid from '~icons/tabler/layout-grid?raw';
 import RawTablerLayoutKanban from '~icons/tabler/layout-kanban?raw';
-import TablerRoleBug from '~icons/tabler/bug';
-import RawTablerRoleBug from '~icons/tabler/bug?raw';
-import TablerRolePackage from '~icons/tabler/package';
-import RawTablerRolePackage from '~icons/tabler/package?raw';
+import RawTablerActivity from '~icons/tabler/activity?raw';
+import RawTablerCreditCard from '~icons/tabler/credit-card?raw';
+import RawTablerMessageCircle from '~icons/tabler/message-circle?raw';
+import RawTablerGitCommit from '~icons/tabler/git-commit?raw';
+import RawTablerAlertCircle from '~icons/tabler/alert-circle?raw';
+import RawTablerStack2 from '~icons/tabler/stack-2?raw';
+import RawTablerUsers from '~icons/tabler/users?raw';
+import RawTablerShield from '~icons/tabler/shield?raw';
+import RawTablerShieldCheck from '~icons/tabler/shield-check?raw';
+import RawTablerBook from '~icons/tabler/book?raw';
+import RawTablerBook2 from '~icons/tabler/book-2?raw';
+import RawTablerCpu from '~icons/tabler/cpu?raw';
+import RawTablerChartBar from '~icons/tabler/chart-bar?raw';
+import RawTablerTrendingUp from '~icons/tabler/trending-up?raw';
+import RawTablerCalendar from '~icons/tabler/calendar?raw';
+import RawTablerPackage from '~icons/tabler/package?raw';
+import RawTablerBug from '~icons/tabler/bug?raw';
+import RawTablerCloud from '~icons/tabler/cloud?raw';
+import RawTablerFilter from '~icons/tabler/filter?raw';
+import RawTablerBookmark from '~icons/tabler/bookmark?raw';
+import RawTablerTag from '~icons/tabler/tag?raw';
+import RawTablerLock from '~icons/tabler/lock?raw';
+import RawTablerKey from '~icons/tabler/key?raw';
+import RawTablerHome from '~icons/tabler/home?raw';
+import RawTablerInbox from '~icons/tabler/inbox?raw';
+import RawTablerHeart from '~icons/tabler/heart?raw';
+import RawTablerFlame from '~icons/tabler/flame?raw';
+import RawTablerRocket from '~icons/tabler/rocket?raw';
+import RawTablerWand from '~icons/tabler/wand?raw';
+import RawTablerCompass from '~icons/tabler/compass?raw';
 import TablerRoleApi from '~icons/tabler/api';
 import RawTablerRoleApi from '~icons/tabler/api?raw';
 import TablerRoleDeviceLaptop from '~icons/tabler/device-laptop';
 import RawTablerRoleDeviceLaptop from '~icons/tabler/device-laptop?raw';
-import TablerRoleCpu from '~icons/tabler/cpu';
-import RawTablerRoleCpu from '~icons/tabler/cpu?raw';
-import TablerRoleCalendar from '~icons/tabler/calendar';
-import RawTablerRoleCalendar from '~icons/tabler/calendar?raw';
 import TablerRoleFlag from '~icons/tabler/flag';
 import RawTablerRoleFlag from '~icons/tabler/flag?raw';
 import TablerRoleGauge from '~icons/tabler/gauge';
 import RawTablerRoleGauge from '~icons/tabler/gauge?raw';
-import TablerRoleRocket from '~icons/tabler/rocket';
-import RawTablerRoleRocket from '~icons/tabler/rocket?raw';
 import TablerRoleTrophy from '~icons/tabler/trophy';
 import RawTablerRoleTrophy from '~icons/tabler/trophy?raw';
 import TablerRoleMap from '~icons/tabler/map';
 import RawTablerRoleMap from '~icons/tabler/map?raw';
-import TablerRoleCompass from '~icons/tabler/compass';
-import RawTablerRoleCompass from '~icons/tabler/compass?raw';
 import TablerRoleQuote from '~icons/tabler/quote';
 import RawTablerRoleQuote from '~icons/tabler/quote?raw';
-import TablerRoleBook from '~icons/tabler/book';
-import RawTablerRoleBook from '~icons/tabler/book?raw';
 import TablerRoleNotebook from '~icons/tabler/notebook';
 import RawTablerRoleNotebook from '~icons/tabler/notebook?raw';
 import TablerRolePalette from '~icons/tabler/palette';
@@ -564,40 +610,24 @@ import TablerRoleVideo from '~icons/tabler/video';
 import RawTablerRoleVideo from '~icons/tabler/video?raw';
 import TablerRoleChartPie from '~icons/tabler/chart-pie';
 import RawTablerRoleChartPie from '~icons/tabler/chart-pie?raw';
-import TablerRoleCloud from '~icons/tabler/cloud';
-import RawTablerRoleCloud from '~icons/tabler/cloud?raw';
 import TablerRoleNetwork from '~icons/tabler/network';
 import RawTablerRoleNetwork from '~icons/tabler/network?raw';
-import TablerRoleStack2 from '~icons/tabler/stack-2';
-import RawTablerRoleStack2 from '~icons/tabler/stack-2?raw';
-import TablerRoleLock from '~icons/tabler/lock';
-import RawTablerRoleLock from '~icons/tabler/lock?raw';
-import TablerRoleKey from '~icons/tabler/key';
-import RawTablerRoleKey from '~icons/tabler/key?raw';
 import TablerRoleTestPipe from '~icons/tabler/test-pipe';
 import RawTablerRoleTestPipe from '~icons/tabler/test-pipe?raw';
 import TablerRoleAtom from '~icons/tabler/atom';
 import RawTablerRoleAtom from '~icons/tabler/atom?raw';
 import TablerRoleTelescope from '~icons/tabler/telescope';
 import RawTablerRoleTelescope from '~icons/tabler/telescope?raw';
-import TablerRoleMessageCircle from '~icons/tabler/message-circle';
-import RawTablerRoleMessageCircle from '~icons/tabler/message-circle?raw';
 import TablerRoleSpeakerphone from '~icons/tabler/speakerphone';
 import RawTablerRoleSpeakerphone from '~icons/tabler/speakerphone?raw';
 import TablerRolePhone from '~icons/tabler/phone';
 import RawTablerRolePhone from '~icons/tabler/phone?raw';
-import TablerRoleUsers from '~icons/tabler/users';
-import RawTablerRoleUsers from '~icons/tabler/users?raw';
 import TablerRoleBriefcase from '~icons/tabler/briefcase';
 import RawTablerRoleBriefcase from '~icons/tabler/briefcase?raw';
 import TablerRoleBuilding from '~icons/tabler/building';
 import RawTablerRoleBuilding from '~icons/tabler/building?raw';
-import TablerRoleHome from '~icons/tabler/home';
-import RawTablerRoleHome from '~icons/tabler/home?raw';
 import TablerRoleShoppingCart from '~icons/tabler/shopping-cart';
 import RawTablerRoleShoppingCart from '~icons/tabler/shopping-cart?raw';
-import TablerRoleCreditCard from '~icons/tabler/credit-card';
-import RawTablerRoleCreditCard from '~icons/tabler/credit-card?raw';
 import TablerRoleWallet from '~icons/tabler/wallet';
 import RawTablerRoleWallet from '~icons/tabler/wallet?raw';
 import TablerRoleCoins from '~icons/tabler/coins';
@@ -610,8 +640,6 @@ import TablerRoleSun from '~icons/tabler/sun';
 import RawTablerRoleSun from '~icons/tabler/sun?raw';
 import TablerRoleMoon from '~icons/tabler/moon';
 import RawTablerRoleMoon from '~icons/tabler/moon?raw';
-import TablerRoleFlame from '~icons/tabler/flame';
-import RawTablerRoleFlame from '~icons/tabler/flame?raw';
 import TablerRoleDroplet from '~icons/tabler/droplet';
 import RawTablerRoleDroplet from '~icons/tabler/droplet?raw';
 import TablerRoleMountain from '~icons/tabler/mountain';
@@ -622,8 +650,6 @@ import TablerRolePuzzle from '~icons/tabler/puzzle';
 import RawTablerRolePuzzle from '~icons/tabler/puzzle?raw';
 import TablerRoleGift from '~icons/tabler/gift';
 import RawTablerRoleGift from '~icons/tabler/gift?raw';
-import TablerRoleHeart from '~icons/tabler/heart';
-import RawTablerRoleHeart from '~icons/tabler/heart?raw';
 import TablerRoleCoffee from '~icons/tabler/coffee';
 import RawTablerRoleCoffee from '~icons/tabler/coffee?raw';
 import TablerRoleDeviceGamepad2 from '~icons/tabler/device-gamepad-2';
@@ -966,55 +992,75 @@ export type IconName =
   | 'dots-horizontal'
   | 'model'
   | 'thinking'
-  | 'bug'
+  | 'activity'
+  | 'credit-card'
+  | 'message-circle'
+  | 'message-square'
+  | 'git-branch'
+  | 'git-commit'
+  | 'check-circle'
+  | 'alert-circle'
+  | 'layers'
+  | 'users'
+  | 'shield'
+  | 'shield-check'
+  | 'zap'
+  | 'book'
+  | 'book-open'
+  | 'cpu'
+  | 'bar-chart'
+  | 'chart-bar'
+  | 'trending-up'
+  | 'calendar'
   | 'package'
+  | 'puzzle'
+  | 'wrench'
+  | 'bug'
+  | 'cloud'
+  | 'filter'
+  | 'bookmark'
+  | 'tag'
+  | 'lock'
+  | 'key'
+  | 'home'
+  | 'inbox'
+  | 'heart'
+  | 'flame'
+  | 'rocket'
+  | 'wand'
+  | 'compass'
   | 'api'
   | 'device-laptop'
-  | 'cpu'
-  | 'calendar'
   | 'flag'
   | 'gauge'
-  | 'rocket'
   | 'trophy'
   | 'map'
-  | 'compass'
   | 'quote'
-  | 'book'
   | 'notebook'
   | 'palette'
   | 'ruler'
   | 'video'
   | 'chart-pie'
-  | 'cloud'
   | 'network'
-  | 'stack'
-  | 'lock'
-  | 'key'
   | 'test-pipe'
   | 'atom'
   | 'telescope'
-  | 'message-circle'
   | 'speakerphone'
   | 'phone'
-  | 'users'
   | 'briefcase'
   | 'building'
-  | 'home'
   | 'shopping-cart'
-  | 'credit-card'
   | 'wallet'
   | 'coins'
   | 'scale'
   | 'leaf'
   | 'sun'
   | 'moon'
-  | 'flame'
   | 'droplet'
   | 'mountain'
   | 'plane'
-  | 'puzzle'
+  | 'puzzle-piece'
   | 'gift'
-  | 'heart'
   | 'coffee'
   | 'device-gamepad'
   | 'ft-typescript'
@@ -1338,56 +1384,76 @@ export const ICONS: Record<IconName, IconEntry> = {
   'dots-horizontal': entry(KimiMore, RawKimiMore),
   model: entry(KimiModel, RawKimiModel),
   thinking: entry(KimiThinking, RawKimiThinking),
-  'bug': entry(TablerRoleBug, RawTablerRoleBug),
-  'package': entry(TablerRolePackage, RawTablerRolePackage),
-  'api': entry(TablerRoleApi, RawTablerRoleApi),
+  activity: entry(TablerActivity, RawTablerActivity),
+  'credit-card': entry(TablerCreditCard, RawTablerCreditCard),
+  'message-circle': entry(TablerMessageCircle, RawTablerMessageCircle),
+  'message-square': entry(KimiComment, RawKimiComment),
+  'git-branch': entry(RiGitBranchLine, RawGitBranchLine),
+  'git-commit': entry(TablerGitCommit, RawTablerGitCommit),
+  'check-circle': entry(KimiCircleCheck, RawKimiCircleCheck),
+  'alert-circle': entry(TablerAlertCircle, RawTablerAlertCircle),
+  layers: entry(TablerStack2, RawTablerStack2),
+  users: entry(TablerUsers, RawTablerUsers),
+  shield: entry(TablerShield, RawTablerShield),
+  'shield-check': entry(TablerShieldCheck, RawTablerShieldCheck),
+  zap: entry(RiFlashlightLine, RawFlashlightLine),
+  book: entry(TablerBook2, RawTablerBook2),
+  'book-open': entry(TablerBook, RawTablerBook),
+  cpu: entry(TablerCpu, RawTablerCpu),
+  'bar-chart': entry(TablerChartBar, RawTablerChartBar),
+  'chart-bar': entry(TablerChartBar, RawTablerChartBar),
+  'trending-up': entry(TablerTrendingUp, RawTablerTrendingUp),
+  calendar: entry(TablerCalendar, RawTablerCalendar),
+  package: entry(TablerPackage, RawTablerPackage),
+  puzzle: entry(KimiPlugin, RawKimiPlugin),
+  wrench: entry(RiToolsLine, RawToolsLine),
+  bug: entry(TablerBug, RawTablerBug),
+  cloud: entry(TablerCloud, RawTablerCloud),
+  filter: entry(TablerFilter, RawTablerFilter),
+  bookmark: entry(TablerBookmark, RawTablerBookmark),
+  tag: entry(TablerTag, RawTablerTag),
+  lock: entry(TablerLock, RawTablerLock),
+  key: entry(TablerKey, RawTablerKey),
+  home: entry(TablerHome, RawTablerHome),
+  inbox: entry(TablerInbox, RawTablerInbox),
+  heart: entry(TablerHeart, RawTablerHeart),
+  flame: entry(TablerFlame, RawTablerFlame),
+  rocket: entry(TablerRocket, RawTablerRocket),
+  wand: entry(TablerWand, RawTablerWand),
+  compass: entry(TablerCompass, RawTablerCompass),
+  api: entry(TablerRoleApi, RawTablerRoleApi),
   'device-laptop': entry(TablerRoleDeviceLaptop, RawTablerRoleDeviceLaptop),
-  'cpu': entry(TablerRoleCpu, RawTablerRoleCpu),
-  'calendar': entry(TablerRoleCalendar, RawTablerRoleCalendar),
-  'flag': entry(TablerRoleFlag, RawTablerRoleFlag),
-  'gauge': entry(TablerRoleGauge, RawTablerRoleGauge),
-  'rocket': entry(TablerRoleRocket, RawTablerRoleRocket),
-  'trophy': entry(TablerRoleTrophy, RawTablerRoleTrophy),
-  'map': entry(TablerRoleMap, RawTablerRoleMap),
-  'compass': entry(TablerRoleCompass, RawTablerRoleCompass),
-  'quote': entry(TablerRoleQuote, RawTablerRoleQuote),
-  'book': entry(TablerRoleBook, RawTablerRoleBook),
-  'notebook': entry(TablerRoleNotebook, RawTablerRoleNotebook),
-  'palette': entry(TablerRolePalette, RawTablerRolePalette),
-  'ruler': entry(TablerRoleRuler2, RawTablerRoleRuler2),
-  'video': entry(TablerRoleVideo, RawTablerRoleVideo),
+  flag: entry(TablerRoleFlag, RawTablerRoleFlag),
+  gauge: entry(TablerRoleGauge, RawTablerRoleGauge),
+  trophy: entry(TablerRoleTrophy, RawTablerRoleTrophy),
+  map: entry(TablerRoleMap, RawTablerRoleMap),
+  quote: entry(TablerRoleQuote, RawTablerRoleQuote),
+  notebook: entry(TablerRoleNotebook, RawTablerRoleNotebook),
+  palette: entry(TablerRolePalette, RawTablerRolePalette),
+  ruler: entry(TablerRoleRuler2, RawTablerRoleRuler2),
+  video: entry(TablerRoleVideo, RawTablerRoleVideo),
   'chart-pie': entry(TablerRoleChartPie, RawTablerRoleChartPie),
-  'cloud': entry(TablerRoleCloud, RawTablerRoleCloud),
-  'network': entry(TablerRoleNetwork, RawTablerRoleNetwork),
-  'stack': entry(TablerRoleStack2, RawTablerRoleStack2),
-  'lock': entry(TablerRoleLock, RawTablerRoleLock),
-  'key': entry(TablerRoleKey, RawTablerRoleKey),
+  network: entry(TablerRoleNetwork, RawTablerRoleNetwork),
   'test-pipe': entry(TablerRoleTestPipe, RawTablerRoleTestPipe),
-  'atom': entry(TablerRoleAtom, RawTablerRoleAtom),
-  'telescope': entry(TablerRoleTelescope, RawTablerRoleTelescope),
-  'message-circle': entry(TablerRoleMessageCircle, RawTablerRoleMessageCircle),
-  'speakerphone': entry(TablerRoleSpeakerphone, RawTablerRoleSpeakerphone),
-  'phone': entry(TablerRolePhone, RawTablerRolePhone),
-  'users': entry(TablerRoleUsers, RawTablerRoleUsers),
-  'briefcase': entry(TablerRoleBriefcase, RawTablerRoleBriefcase),
-  'building': entry(TablerRoleBuilding, RawTablerRoleBuilding),
-  'home': entry(TablerRoleHome, RawTablerRoleHome),
+  atom: entry(TablerRoleAtom, RawTablerRoleAtom),
+  telescope: entry(TablerRoleTelescope, RawTablerRoleTelescope),
+  speakerphone: entry(TablerRoleSpeakerphone, RawTablerRoleSpeakerphone),
+  phone: entry(TablerRolePhone, RawTablerRolePhone),
+  briefcase: entry(TablerRoleBriefcase, RawTablerRoleBriefcase),
+  building: entry(TablerRoleBuilding, RawTablerRoleBuilding),
   'shopping-cart': entry(TablerRoleShoppingCart, RawTablerRoleShoppingCart),
-  'credit-card': entry(TablerRoleCreditCard, RawTablerRoleCreditCard),
-  'wallet': entry(TablerRoleWallet, RawTablerRoleWallet),
-  'coins': entry(TablerRoleCoins, RawTablerRoleCoins),
-  'scale': entry(TablerRoleScale, RawTablerRoleScale),
-  'leaf': entry(TablerRoleLeaf, RawTablerRoleLeaf),
-  'sun': entry(TablerRoleSun, RawTablerRoleSun),
-  'moon': entry(TablerRoleMoon, RawTablerRoleMoon),
-  'flame': entry(TablerRoleFlame, RawTablerRoleFlame),
-  'droplet': entry(TablerRoleDroplet, RawTablerRoleDroplet),
-  'mountain': entry(TablerRoleMountain, RawTablerRoleMountain),
-  'plane': entry(TablerRolePlane, RawTablerRolePlane),
-  'puzzle': entry(TablerRolePuzzle, RawTablerRolePuzzle),
-  'gift': entry(TablerRoleGift, RawTablerRoleGift),
-  'heart': entry(TablerRoleHeart, RawTablerRoleHeart),
-  'coffee': entry(TablerRoleCoffee, RawTablerRoleCoffee),
+  wallet: entry(TablerRoleWallet, RawTablerRoleWallet),
+  coins: entry(TablerRoleCoins, RawTablerRoleCoins),
+  scale: entry(TablerRoleScale, RawTablerRoleScale),
+  leaf: entry(TablerRoleLeaf, RawTablerRoleLeaf),
+  sun: entry(TablerRoleSun, RawTablerRoleSun),
+  moon: entry(TablerRoleMoon, RawTablerRoleMoon),
+  droplet: entry(TablerRoleDroplet, RawTablerRoleDroplet),
+  mountain: entry(TablerRoleMountain, RawTablerRoleMountain),
+  plane: entry(TablerRolePlane, RawTablerRolePlane),
+  'puzzle-piece': entry(TablerRolePuzzle, RawTablerRolePuzzle),
+  gift: entry(TablerRoleGift, RawTablerRoleGift),
+  coffee: entry(TablerRoleCoffee, RawTablerRoleCoffee),
   'device-gamepad': entry(TablerRoleDeviceGamepad2, RawTablerRoleDeviceGamepad2),
   'ft-typescript': entry(FtTypescript, RawFtTypescript),
   'ft-javascript': entry(FtJavascript, RawFtJavascript),
@@ -1459,6 +1525,47 @@ export const ICONS: Record<IconName, IconEntry> = {
   'ft-vitest': entry(FtVitest, RawFtVitest),
   'ft-webpack': entry(FtWebpack, RawFtWebpack),
 };
+
+export const PLUGIN_ICON_ALIASES: Readonly<Record<string, IconName>> = {
+  'sliders-horizontal': 'sliders',
+  'bar-chart-2': 'bar-chart',
+  layout: 'layout-grid',
+  'layout-dashboard': 'layout-grid',
+  box: 'package',
+  bot: 'robot',
+  'circle-alert': 'alert-circle',
+  'circle-help': 'help-circle',
+  'check-square': 'checkbox-checked',
+  'check-circle-2': 'check-circle',
+  'x-circle': 'ban',
+  'link-2': 'link',
+  'trash-2': 'trash',
+  edit: 'file-edit',
+  'edit-2': 'pencil',
+  'edit-3': 'pencil',
+  pen: 'pencil',
+  'folder-open': 'folder',
+  'refresh-cw': 'refresh',
+  'rotate-cw': 'refresh',
+  'settings-2': 'sliders',
+  'list-todo': 'check-list',
+  'list-checks': 'check-list',
+  'wand-2': 'wand',
+  'sparkles-2': 'sparkles',
+};
+
+export function resolveBuiltinIconName(raw: string | undefined): IconName | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (Object.hasOwn(ICONS, trimmed)) {
+    return trimmed as IconName;
+  }
+  if (Object.hasOwn(PLUGIN_ICON_ALIASES, trimmed)) {
+    return PLUGIN_ICON_ALIASES[trimmed] ?? null;
+  }
+  return null;
+}
 
 export function getIcon(name: IconName): IconEntry {
   return ICONS[name];

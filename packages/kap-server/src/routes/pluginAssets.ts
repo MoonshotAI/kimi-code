@@ -83,8 +83,9 @@ const runtimeAssetParamSchema = z.object({
 const hostHtmlQuerySchema = z.object({
   pluginId: z.string().min(1).optional(),
   plugin_id: z.string().min(1).optional(),
-  mode: z.enum(['primary', 'sessionCard']).optional(),
+  mode: z.enum(['primary', 'sessionCard', 'page']).optional(),
   cardId: z.string().min(1).optional(),
+  pageId: z.string().min(1).optional(),
   nonce: z.string().optional(),
   theme: z.enum(['light', 'dark']).optional(),
   v: z.string().optional(),

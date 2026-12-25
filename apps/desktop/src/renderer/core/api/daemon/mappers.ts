@@ -18,6 +18,7 @@ import type {
   AppMcpParseResult,
   AppMcpServerLocator,
   AppModel,
+  AppPluginBackendInfo,
   AppPluginCapabilities,
   AppCustomPluginMarketplace,
   AppPluginMarketplaceEntry,
@@ -94,6 +95,7 @@ import type {
   WireMcpEntryContent,
   WireMcpParseResult,
   WireMcpServerLocator,
+  WirePluginBackendInfo,
   WirePluginCapabilities,
   WirePluginInfo,
   WireCustomPluginMarketplace,
@@ -944,6 +946,9 @@ export function toAppPluginUiManifest(
     ...(wire.entry_path !== undefined ? { entryPath: wire.entry_path } : {}),
     ...(wire.display_name !== undefined ? { displayName: wire.display_name } : {}),
     ...(wire.icon !== undefined ? { icon: wire.icon } : {}),
+    ...(wire.activation_events !== undefined
+      ? { activationEvents: [...wire.activation_events] }
+      : {}),
     ...(wire.pages !== undefined
       ? {
           pages: wire.pages.map((p) => ({
@@ -1061,6 +1066,7 @@ export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
     enabledMcpServerCount: wire.enabled_mcp_server_count,
     hookCount: wire.hook_count,
     commandCount: wire.command_count,
+    ...(wire.has_backend === true ? { hasBackend: true } : {}),
     hasErrors: wire.has_errors,
     diagnostics: wire.diagnostics,
     managed: wire.managed,
@@ -1088,6 +1094,9 @@ export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
     ...(ui !== undefined ? { ui } : {}),
     ...(wire.ui_governance !== undefined
       ? { uiGovernance: toAppPluginUiGovernance(wire.ui_governance) }
+      : {}),
+    ...(wire.interface_locales !== undefined
+      ? { interfaceLocales: wire.interface_locales }
       : {}),
   };
 }
@@ -1118,6 +1127,14 @@ function toAppPluginMcpServerInfo(wire: WirePluginMcpServerInfo): AppPluginMcpSe
   };
 }
 
+function toAppPluginBackendInfo(wire: WirePluginBackendInfo): AppPluginBackendInfo {
+  return {
+    entry: wire.entry,
+    enabled: wire.enabled,
+    ...(wire.env_keys !== undefined ? { envKeys: wire.env_keys } : {}),
+  };
+}
+
 export function toAppPluginCapabilities(
   wire: WirePluginCapabilities | WirePluginInfo,
 ): AppPluginCapabilities {
@@ -1135,12 +1152,14 @@ export function toAppPluginCapabilities(
           ...(wire.target.description !== undefined ? { description: wire.target.description } : {}),
           ...(wire.target.icon !== undefined ? { icon: wire.target.icon } : {}),
           hookCount: wire.target.hook_count,
+          ...(wire.target.has_backend === true ? { hasBackend: true } : {}),
         }
       : undefined;
   return {
     ...(target !== undefined ? { target } : {}),
     skills: wire.skills.map(toAppPluginSkillInfo),
     mcpServers: wire.mcp_servers.map(toAppPluginMcpServerInfo),
+    ...(wire.backend !== undefined ? { backend: toAppPluginBackendInfo(wire.backend) } : {}),
     ...(wire.static_agents !== undefined
       ? {
           staticAgents: wire.static_agents.map((a) => ({

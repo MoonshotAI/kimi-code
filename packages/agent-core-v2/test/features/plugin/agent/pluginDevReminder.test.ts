@@ -37,7 +37,7 @@ function userMessage(text: string): ContextMessage {
 }
 
 describe('AgentPluginDevService reminder cadence and Node execution architecture anchor', () => {
-  it('delivers the 3-tier execution model in full reminders and preserves the stdio MCP / hooks anchor in sparse reminders', async () => {
+  it('delivers the 3-tier execution model in full reminders and preserves the backend / mcpServers / hooks anchor in sparse reminders', async () => {
     const history: ContextMessage[] = [];
     let registeredProvider: ContextInjectionProvider | undefined;
 
@@ -116,6 +116,8 @@ describe('AgentPluginDevService reminder cadence and Node execution architecture
       expect(firstFull).toContain('Plugin Dev mode is active across turns');
       expect(firstFull).toContain('Background & Local Node.js Execution Model (3 Tiers)');
       expect(firstFull).toContain('KIMI_BUNDLED_NODE_PATH');
+      expect(firstFull).toContain('"backend": "./backend/index.mjs"');
+      expect(firstFull).toContain('ctx.backend.call');
       expect(firstFull).toContain('ctx.mcp.callTool');
       expect(firstFull).toContain('"hooks"');
       expect(firstFull).toContain('127.0.0.1:<port>');
@@ -133,10 +135,12 @@ describe('AgentPluginDevService reminder cadence and Node execution architecture
       expect(typeof sparse).toBe('string');
       expect(sparse).toContain('Plugin Dev mode remains active.');
       expect(sparse).toContain('<iframe sandbox="allow-scripts">');
+      expect(sparse).toContain('activationEvents');
       expect(sparse).toContain('tools:register');
-      expect(sparse).toContain('stdio');
       expect(sparse).toContain('mcpServers');
-      expect(sparse).toContain('ctx.mcp.callTool');
+      expect(sparse).toContain('ctx.tools.register');
+      expect(sparse).toContain('"backend": "./backend/index.mjs"');
+      expect(sparse).toContain('ctx.backend.call(method, args)');
       expect(sparse).toContain('hooks');
       expect(sparse).toContain('trustLevel: "local-process"');
       expect(sparse).toContain('never self-host a `127.0.0.1` HTTP server');
