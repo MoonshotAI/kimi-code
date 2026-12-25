@@ -67,6 +67,7 @@ class EarlyEditor extends Editor {
 export class EarlyInput {
   readonly terminal = new EarlyTerminal();
   readonly background: Promise<ResolvedTheme | null>;
+  readonly backgroundAskedAt = performance.now();
 
   private readonly ui: TuiAltScreen;
   private readonly editor: EarlyEditor;

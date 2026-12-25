@@ -9,6 +9,7 @@ import { setEarlyInput } from '#/early-input/slot';
 import { promptForForcedUpgradeChoice } from '#/cli/update/forced-prompt';
 import { CustomEditor } from '#/tui/components/editor/custom-editor';
 import { CTRL_C_HINT, CTRL_D_HINT } from '#/tui/constant/kimi-tui';
+import { TERMINAL_THEME_DETECT_TIMEOUT_MS } from '#/tui/constant/terminal';
 import { currentTheme, detectTerminalTheme, getBuiltInPalette } from '#/tui/theme';
 import { createTUIState, mountFooter, setEditorSlot } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
@@ -111,6 +112,43 @@ describe('the box shown before the interface has loaded', () => {
     const box = (rows: readonly string[]) => rows.flatMap((row, index) => (/^ [╭│╰]/u.test(row) ? [[index, row]] : []));
     expect(box(before)).toHaveLength(3);
     expect(box(after)).toEqual(box(before));
+  });
+
+  it('counts the time spent loading towards the wait for a terminal that does not report its background', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    vi.stubEnv('CI', undefined);
+    vi.stubEnv('NO_COLOR', undefined);
+    vi.stubEnv('FORCE_COLOR', undefined);
+    vi.stubEnv('COLORFGBG', '0;15');
+    onTestFinished(() => {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    });
+    useFakeStdio();
+    showEarly(true);
+    vi.advanceTimersByTime(TERMINAL_THEME_DETECT_TIMEOUT_MS);
+    const theme = detectTerminalTheme();
+    vi.advanceTimersByTime(1);
+    await expect(theme).resolves.toBe('light');
+  });
+
+  it('still takes a background report that was waiting to be read when the wait ended', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    vi.stubEnv('CI', undefined);
+    vi.stubEnv('NO_COLOR', undefined);
+    vi.stubEnv('FORCE_COLOR', undefined);
+    vi.stubEnv('COLORFGBG', undefined);
+    onTestFinished(() => {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    });
+    const stdio = useFakeStdio();
+    showEarly(true);
+    vi.advanceTimersByTime(TERMINAL_THEME_DETECT_TIMEOUT_MS);
+    const theme = detectTerminalTheme();
+    vi.advanceTimersByTime(1);
+    stdio.type('\u001B]11;rgb:ffff/ffff/ffff\u0007');
+    await expect(theme).resolves.toBe('light');
   });
 
   it('draws a waiting key between two loading steps without waiting for a timer', async () => {

@@ -16,7 +16,7 @@ export async function detectTerminalTheme(opts: DetectOptions = {}): Promise<Res
   const early = getEarlyInput();
   const fromOsc =
     early?.isShown === true
-      ? await raceWithTimeout(early.background, timeoutMs)
+      ? await raceWithTimeout(early.background, timeoutMs - (performance.now() - early.backgroundAskedAt))
       : await queryOsc11({ timeoutMs });
   if (fromOsc !== null) return fromOsc;
 
@@ -33,8 +33,10 @@ async function raceWithTimeout(
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<null>((resolve) => {
     timer = setTimeout(() => {
-      resolve(null);
-    }, timeoutMs);
+      setImmediate(() => {
+        resolve(null);
+      });
+    }, Math.max(0, timeoutMs));
   });
   try {
     return await Promise.race([background, timeout]);

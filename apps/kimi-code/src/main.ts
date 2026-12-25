@@ -1,7 +1,6 @@
 import { isSshAskpassEnvironment, runSshAskpass } from '@moonshot-ai/kimi-code-sdk/ssh-askpass';
 
 import { isExecServerArgv, runExecServerCommand } from './cli/exec-server';
-import type { EarlyInput } from './early-input/early-input';
 
 if (isSshAskpassEnvironment()) {
   delete process.env['OSC7577_TOKEN'];
@@ -28,7 +27,7 @@ async function startTerminalOrCommand(): Promise<void> {
   main();
 }
 
-async function loadInSlices(early: EarlyInput): Promise<void> {
+async function loadInSlices(early: { drawWaitingKeys(): Promise<void> }): Promise<void> {
   const slices = [
     () => import('@moonshot-ai/agent-core-v2'),
     () => import('@moonshot-ai/kimi-code-sdk'),
