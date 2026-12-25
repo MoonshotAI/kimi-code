@@ -342,14 +342,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(contains(github.event.head_commit.message, '[macos-only]') && '["macos-15"]' || contains(github.event.head_commit.message, '[windows-only]') && '["windows-latest"]' || contains(github.event.head_commit.message, '[linux-only]') && '["ubuntu-latest"]' || '["ubuntu-latest","macos-15","windows-latest"]') }}
+        os: ${{ fromJSON(contains(github.event.head_commit.message, '[macos-only]') && '["macos-15"]' || contains(github.event.head_commit.message, '[windows-only]') && '["windows-latest"]' || contains(github.event.head_commit.message, '[linux-only]') && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest"]') }}
     defaults:
       run:
         shell: bash
     env:
       KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
-      BASE: ${{ (contains(github.event.head_commit.message, '[early]') || contains(github.event.head_commit.message, '[resend]')) && 'origin/claude/project-thread-4t3nth' || '7cf488f23802533c35db720372d5506cab4ebd07' }}
-      NEW: ${{ contains(github.event.head_commit.message, '[early]') && 'origin/perf/early-input-box' || contains(github.event.head_commit.message, '[resend]') && 'origin/tmp/telemetry-resend' || 'fde78f8778800f8583ae0c1d2403c3aa53967d20' }}
+      BASE: be117e0749991bbda08cd27f0ea8cb9b3916b32b
+      NEW: 77ecf7d7b226cbda83bac0e1b6f3b53f5467327c
     steps:
       - run: git config --global core.longpaths true
       - uses: actions/checkout@v6
@@ -377,7 +377,7 @@ jobs:
             mv apps/kimi-code/dist-native/bin/*/ "$RUNNER_TEMP/$1/native"
             ls -l "$RUNNER_TEMP/$1/native"
           }
-          git fetch origin main claude/project-thread-4t3nth:refs/remotes/origin/claude/project-thread-4t3nth perf/early-input-box:refs/remotes/origin/perf/early-input-box tmp/telemetry-resend:refs/remotes/origin/tmp/telemetry-resend
+          git fetch origin main perf/early-input-box
           (build old "$BASE")
           (build new "$NEW")
       - name: Build the npm bundle the floor measurement starts
