@@ -154,6 +154,23 @@ function onBodyScroll(): void {
 const remoteControl = useRemoteControl();
 const navGroups = computed(() => visibleSettingsNavGroups(desktopBridge));
 
+const PAGE_TITLE_TABS: ReadonlySet<SettingsTab> = new Set([
+  'account',
+  'providers',
+  'hosts',
+  'remoteControl',
+  'browser',
+  'shortcuts',
+  'archived',
+]);
+const pageTitle = computed(() => {
+  if (!PAGE_TITLE_TABS.has(activeTab.value)) return '';
+  const tab = navGroups.value
+    .flatMap((group) => group.items)
+    .find((item) => item.kind === 'tab' && item.id === activeTab.value);
+  return tab ? t(tab.labelKey) : '';
+});
+
 const pageActionsRef = ref<HTMLElement | null>(null);
 provide(SettingsPageActionsKey, pageActionsRef);
 const subpageDepth = ref(0);
@@ -291,6 +308,7 @@ defineExpose({ confirmDiscard });
 
       <div ref="bodyRef" class="body" :class="{ scrolling: bodyScrolling }" @scroll="onBodyScroll">
         <header v-if="!subpageOpen" class="settings-page-head">
+          <h2 v-if="pageTitle" class="settings-page-title settings-heading">{{ pageTitle }}</h2>
           <div ref="pageActionsRef" class="settings-page-actions" />
         </header>
         <GeneralPanel
@@ -397,6 +415,8 @@ defineExpose({ confirmDiscard });
 
 <style scoped src="../../features/settings/settings-heading.css"></style>
 
+<style scoped src="../../features/settings/settings-heading.css"></style>
+
 <style scoped>
 .sd {
   display: grid;
@@ -499,12 +519,13 @@ defineExpose({ confirmDiscard });
   display: flex;
   flex: none;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: var(--space-4);
   min-height: var(--space-8);
-  margin-bottom: var(--space-6);
+  margin-bottom: var(--space-4);
 }
-.settings-page-head:has(.settings-page-actions:empty) { display: none; }
+.settings-page-head:not(:has(.settings-page-title)):has(.settings-page-actions:empty) { display: none; }
+.settings-page-head:not(:has(.settings-page-title)) { justify-content: flex-end; }
 .settings-page-actions {
   display: flex;
   flex: none;
