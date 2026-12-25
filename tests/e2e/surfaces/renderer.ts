@@ -234,6 +234,8 @@ const CHANGES_REFRESH = 'Refresh';
 const CHANGES_REFRESHING = '.ctb-spin';
 const CHANGES_REFRESHED = 'Changes refreshed';
 const CHANGES_LIST = '.cp-list';
+const CHANGES_NOTICE = '.cp-empty';
+const CHANGES_LOADING = 'Loading diff…';
 const CHANGES_CARD_GAP = 12;
 const JUMP_TO_FILE = 'Jump to file';
 const JUMP_LIST = '#changes-jump-list';
@@ -1356,6 +1358,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async expectGitChanges(files: GitChanges, control?: Control<GitChanges>): Promise<void> {
     const verb = 'expectGitChanges()';
     const panel = await this.openChanges(verb);
+    await this.waitForChanges(verb, panel);
     const wanted = wantedGitList(files);
     const alternative = control && wantedGitList(control.against);
     await observe(`the Changes view to show ${describeGitList(wanted)}`, {
@@ -1837,6 +1840,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await this.wait('the Changes tab to open', async () => ((await selected.count()) > 0 ? true : undefined));
     }
     return panel;
+  }
+
+  private async waitForChanges(verb: string, panel: Locator): Promise<void> {
+    const loaded = panel.locator(CHANGES_LIST).or(panel.locator(CHANGES_NOTICE).filter({ hasNotText: CHANGES_LOADING }));
+    try {
+      await loaded.first().waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    } catch (cause) {
+      throw new Error(`${verb} found the Changes view still loading: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
   }
 
   private async turnCardReading(): Promise<TurnCardReading | null> {
