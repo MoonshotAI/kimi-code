@@ -73,6 +73,9 @@ import {
   type WireRecord,
 } from './record';
 
+const LARGE_JOURNAL_BYTES = 8 * 1024 * 1024;
+const SLOW_JOURNAL_LOAD_MS = 1_000;
+
 interface PreparedAppend {
   readonly persistent: WireRecord;
   readonly runtime: WireRecord;
@@ -182,6 +185,8 @@ export class WireService extends Service implements IWireService, IAgentJournal 
 
   private async scanIntoReplica(): Promise<void> {
     await this.waitForWrites();
+    const startedAt = Date.now();
+    const heapUsedBeforeBytes = process.memoryUsage().heapUsed;
     const rescan = this.writeBuffer.length > 0 && this.externallyModified();
     if (!rescan) {
       await this.drainWriteBuffer();
@@ -225,6 +230,21 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     if (scan.rewriteRecords !== undefined) {
       await this.waitForWrites();
     }
+    this.reportLargeLoad(startedAt, heapUsedBeforeBytes);
+  }
+
+  private reportLargeLoad(startedAt: number, heapUsedBeforeBytes: number): void {
+    const durationMs = Date.now() - startedAt;
+    const bytes = this.journalBytes() ?? 0;
+    if (bytes < LARGE_JOURNAL_BYTES && durationMs < SLOW_JOURNAL_LOAD_MS) return;
+    this.logger.info('wire journal loaded into memory', {
+      agentId: this.agentId,
+      bytes,
+      records: this.lines,
+      durationMs,
+      heapUsedBeforeBytes,
+      heapUsedAfterBytes: process.memoryUsage().heapUsed,
+    });
   }
 
   async ensureOpened(): Promise<void> {
@@ -672,6 +692,10 @@ export class WireService extends Service implements IWireService, IAgentJournal 
 
   journalPath(): string | undefined {
     return this.storage.pathFor(this.wireScope, AGENT_WIRE_RECORD_KEY);
+  }
+
+  journalBytes(): number | undefined {
+    return this.storage.sizeSync(this.wireScope, AGENT_WIRE_RECORD_KEY);
   }
 
   externallyModified(): boolean {

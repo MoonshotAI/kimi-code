@@ -43,6 +43,7 @@ export class EngineMemorySampler {
   private ticks = 0;
   private lastFlushErrors = 0;
   private lastMaxFlushMs = 0;
+  private readonly reportedSessions = new WeakMap<object, string>();
   private readonly memory: () => NodeJS.MemoryUsage;
   private readonly heapLimit: () => number;
 
@@ -107,6 +108,24 @@ export class EngineMemorySampler {
     const last = this.recent[(this.gcCount - 1) % GC_WINDOW];
     const lag = read(() => Math.max(0, Math.round(this.timerIntervals.percentile(99) / 1e6 - LAG_TIMER_PERIOD_MS)));
     read(() => this.timerIntervals.reset());
+    for (const session of engine?.details ?? []) {
+      read(() => {
+        const signature = `${session.scopes}:${session.wireRecords}:${session.wireBytes}`;
+        if (this.reportedSessions.get(session.log) === signature) return;
+        this.reportedSessions.set(session.log, signature);
+        session.log.info('engine.memory.session', {
+          schema_version: 1,
+          ...(usage && { heap_used_bytes: count(usage.heapUsed) }),
+          ...(limit !== undefined && { heap_limit_bytes: count(limit) }),
+          scopes: count(session.scopes), subagent_scopes: count(session.subagentScopes),
+          wire_records: count(session.wireRecords), wire_bytes: count(session.wireBytes),
+          agents: session.agents.slice(0, 8).map(agent => ({
+            agent_id: agent.agentId, state: agent.state,
+            wire_records: count(agent.wireRecords), wire_bytes: count(agent.wireBytes),
+          })),
+        });
+      });
+    }
     read(() => this.options.log.info('engine.memory', {
       schema_version: 1,
       pid: process.pid,
@@ -125,12 +144,14 @@ export class EngineMemorySampler {
       ...(engine && {
         sessions: count(engine.sessions), active_scopes: count(engine.activeScopes),
         retired_scopes: count(engine.retiredScopes), read_only_scopes: count(engine.readOnlyScopes),
-        closing_scopes: count(engine.closingScopes), wire_records: count(engine.wireRecords),
+        closing_scopes: count(engine.closingScopes), subagent_scopes: count(engine.subagentScopes),
+        wire_records: count(engine.wireRecords), wire_bytes: count(engine.wireBytes),
         output_bodies: count(engine.outputBodies), output_handles: count(engine.outputHandles),
         output_writers: count(engine.outputWriters), output_readers: count(engine.outputReaders),
         output_queues: count(engine.outputQueues),
         largest: engine.largest.slice(0, 5).map(item => ({
-          slot: count(item.slot), wire_records: count(item.wireRecords), scopes: count(item.scopes),
+          slot: count(item.slot), wire_records: count(item.wireRecords), wire_bytes: count(item.wireBytes),
+          scopes: count(item.scopes),
         })),
       }),
       ...(append && {

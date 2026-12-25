@@ -63,8 +63,16 @@ describe('server-v2 boot', () => {
       const first = await sessions.create({ workDir: home, ensureMainAgent: true });
       const second = await sessions.create({ workDir: home, ensureMainAgent: true });
       const samples = () => info.mock.calls.filter(([message]) => message === 'engine.memory');
+      const sessionInfo = vi.spyOn(first.accessor.get(ILogService), 'info');
       vi.advanceTimersByTime(300_000);
-      expect(samples().at(-1)?.[1]).toMatchObject({ sessions: 2, active_scopes: 2 });
+      expect(samples().at(-1)?.[1]).toMatchObject({ sessions: 2, active_scopes: 2, subagent_scopes: 0, wire_bytes: expect.any(Number) });
+      expect(sessionInfo.mock.calls.filter(([message]) => message === 'engine.memory.session')).toEqual([[
+        'engine.memory.session',
+        expect.objectContaining({
+          scopes: 1, subagent_scopes: 0,
+          agents: [{ agent_id: 'main', state: 'active', wire_records: expect.any(Number), wire_bytes: expect.any(Number) }],
+        }),
+      ]]);
       await sessions.close(first.id);
       vi.advanceTimersByTime(300_000);
       expect(samples().at(-1)?.[1]).toMatchObject({ sessions: 1, active_scopes: 1 });
