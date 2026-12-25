@@ -1205,7 +1205,7 @@ const previewProjectFile = useProjectFilePreview({
   openFile: (request) => panel.openFilePreview(request),
   openMedia: onOpenMedia,
   notifyError: (error) => pushWarning({ severity: 'warning', title: t('filePreview.openFailed'), message: error instanceof Error ? error.message : undefined }),
-  notifyMissing: () => pushWarning({ severity: 'warning', title: t('filePreview.openFailed'), message: t('filePreview.notFound') }),
+  notifyMissing: () => pushWarning({ severity: 'warning', title: t('filePreview.openFailed'), message: t('filePreview.errors.notFound') }),
 });
 const projectPanel = computed(() => activeProjectId.value === undefined ? undefined : {
   projectId: activeProjectId.value,

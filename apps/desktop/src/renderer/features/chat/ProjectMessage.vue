@@ -6,6 +6,9 @@ import { Markdown } from '../../markdown';
 import { Icon } from '../../ui';
 import { mentionIconSvg } from '../../editor/features/mention';
 import { panelApiKey } from '../../client/panel';
+import { useProjectPane } from '../../client/composables';
+import { projectsStore, sessionsStore } from '../../client/stores';
+import { PIN_FILE_ID_PREFIX } from '../projects/fileItems';
 import type { AppProjectReportPin } from '../../core/api';
 import PeerIcon from './PeerIcon.vue';
 import { previewText, type ProjectMessageView, type ProjectReportItem } from './projectMessageView';
@@ -37,12 +40,26 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const panelApi = inject(panelApiKey, undefined);
 
-/** Files open from the line of pins below a report; folders only show their name. */
+const paneSessionId = computed(() => sessionsStore().activeSessionId ?? undefined);
+const pane = useProjectPane(paneSessionId);
+
+function pinnedFolderId(pin: AppProjectReportPin): string | undefined {
+  const projectId = sessionsStore().sessions.find((session) => session.id === paneSessionId.value)?.projectId;
+  const pinned = projectId ? projectsStore().detailById[projectId]?.pins.find((item) => item.kind === 'folder' && item.path === pin.path) : undefined;
+  return pinned === undefined ? undefined : `${PIN_FILE_ID_PREFIX}${pinned.id}`;
+}
+
+/** Files open in the preview from the line of pins below a report, folders on their page in Details. */
 function opensPin(pin: AppProjectReportPin): boolean {
-  return pin.kind === 'file' && panelApi?.openFile !== undefined;
+  return pin.kind === 'file' ? panelApi?.openFile !== undefined : pinnedFolderId(pin) !== undefined;
 }
 function openPin(pin: AppProjectReportPin): void {
-  if (opensPin(pin)) panelApi?.openFile?.({ path: pin.path });
+  if (pin.kind === 'file') {
+    panelApi?.openFile?.({ path: pin.path });
+    return;
+  }
+  const fileId = pinnedFolderId(pin);
+  if (fileId !== undefined) pane.showDetails({ section: 'files', fileId, path: '' });
 }
 
 const COORDINATOR = 'main';

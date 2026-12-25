@@ -86,7 +86,7 @@ function projectEntryOf(project: AppProjectDetail, fileId: string, path: string 
     const relative = [fileId.slice(OUTPUT_FILE_ID_PREFIX.length), path ?? ''].filter((part) => part !== '').join('/');
     const output = project.outputs.find((item) => item.id === `${OUTPUT_FILE_ID_PREFIX}${relative}`);
     if (output !== undefined) return { kind: 'output', output };
-    return path === undefined || path === '' ? undefined : { kind: 'outputs-folder', relative };
+    return relative === '' ? undefined : { kind: 'outputs-folder', relative };
   }
   const pin = fileId.startsWith(PIN_FILE_ID_PREFIX) ? project.pins.find((item) => item.id === fileId.slice(PIN_FILE_ID_PREFIX.length)) : undefined;
   return pin === undefined ? undefined : { kind: 'pin', pin };
