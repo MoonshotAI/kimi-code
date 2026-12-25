@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -366,11 +367,72 @@ describe('cache of other CLI versions', () => {
     writeFileSync(join(taken, HASH_A, '.in-use', '4242'), `${hostname()}\n`);
     let checks = 0;
 
-    const result = await prune('2.0.0', { isProcessAlive: () => (checks += 1) > 1 });
+    const result = await prune('2.0.0', { isProcessAlive: () => (checks += 1) > 2 });
 
+    expect(checks).toBe(3);
     expect(readFileSync(join(taken, HASH_A, 'payload', 'file.bin'), 'utf-8')).toBe('1.0.0');
     expect(result.kept).toContainEqual({ path: taken, reason: 'in-use' });
     expect(readdirSync(join(root, 'web')).toSorted()).toEqual(['1.0.0', '1.1.0']);
+  });
+
+  it('does not move a version aside when a process took it into use while its files were being checked', async () => {
+    const taken = makeUnit('web', '1.0.0', 60);
+    makeUnit('web', '1.1.0', 1);
+    mkdirSync(join(taken, HASH_A, '.in-use'));
+    writeFileSync(join(taken, HASH_A, '.in-use', '4242'), `${hostname()}\n`);
+    let checks = 0;
+
+    const result = await prune('2.0.0', { isProcessAlive: () => (checks += 1) > 1 });
+
+    expect(checks).toBe(2);
+    expect(result.kept).toContainEqual({ path: taken, reason: 'in-use' });
+    expect(readFileSync(join(taken, HASH_A, 'payload', 'file.bin'), 'utf-8')).toBe('1.0.0');
+  });
+
+  it('unpacks the web UI again when its folder was moved aside while kimi web was starting', () => {
+    const pages = { 'index.html': '<html>1</html>', 'assets/a.js': 'a', 'assets/b.js': 'b' };
+    const webManifest: WebAssetManifest = {
+      version: WEB_ASSET_MANIFEST_VERSION,
+      target: TARGET,
+      root: 'web-dist',
+      files: Object.entries(pages).map(([relativePath, content]) => ({
+        assetKey: relativePath,
+        relativePath,
+        sha256: sha256(content),
+      })),
+    };
+    let movedAside = false;
+    const source: NativeAssetSource = {
+      getAssetKeys: () => Object.keys(pages),
+      getRawAsset: (assetKey) => {
+        if (assetKey === 'assets/b.js' && !movedAside) {
+          movedAside = true;
+          renameSync(unit('web', '1.0.0'), join(root, 'web', '.removing-1.0.0-test-target-1-1'));
+        }
+        return Buffer.from(pages[assetKey as keyof typeof pages]);
+      },
+    };
+
+    const dir = getNativeWebAssetsDir({ source, manifest: webManifest, cacheBase: root, version: '1.0.0' });
+
+    expect(movedAside).toBe(true);
+    for (const [relativePath, content] of Object.entries(pages)) {
+      expect(readFileSync(join(dir!, relativePath), 'utf-8')).toBe(content);
+    }
+    expect(readdirSync(join(dirname(dir!), '.in-use'))).toEqual([String(process.pid)]);
+  });
+
+  it('never removes the folder of the version that is running, however long it has gone unused', async () => {
+    const current = makeUnit('native', '2.0.0', 90);
+    const currentWeb = makeUnit('web', '2.0.0', 90);
+    makeUnit('native', '1.1.0', 10);
+    makeUnit('web', '1.1.0', 10);
+
+    const result = await prune('2.0.0');
+
+    expect(existsSync(join(current, HASH_A, 'payload', 'file.bin'))).toBe(true);
+    expect(existsSync(join(currentWeb, HASH_A, 'payload', 'file.bin'))).toBe(true);
+    expect(result.removed).toEqual([]);
   });
 
   it('leaves a half-removed folder alone while a process still holds it', async () => {

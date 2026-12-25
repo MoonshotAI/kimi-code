@@ -1,4 +1,4 @@
-import { type Dirent, mkdirSync, readFileSync, readdirSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { type Dirent, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { lstat, open, readFile, readdir, rename, rm, rmdir, unlink, utimes, writeFile } from 'node:fs/promises';
 import { hostname as osHostname } from 'node:os';
 import { join } from 'node:path';
@@ -197,6 +197,10 @@ async function pruneKind(kind: CacheKind, options: PruneOptions, result: PruneRe
         result.kept.push({ path: unit.path, reason: 'busy' });
         continue;
       }
+      if (await hasLiveLease(unit.path, hostname, alive)) {
+        result.kept.push({ path: unit.path, reason: 'in-use' });
+        continue;
+      }
     } catch (error) {
       result.errors.push({ path: unit.path, error });
       continue;
@@ -241,13 +245,20 @@ export function markCacheUsed(unit: string): void {
   } catch {}
 }
 
-const heldLeases = new Set<string>();
+const leasesReleasedOnExit = new Set<string>();
+
+function leasePath(hashDir: string): string {
+  return join(hashDir, LEASE_DIR, String(process.pid));
+}
+
+export function holdsCacheLease(hashDir: string): boolean {
+  return existsSync(leasePath(hashDir));
+}
 
 export function holdCacheLease(hashDir: string): void {
-  if (heldLeases.has(hashDir)) return;
-  heldLeases.add(hashDir);
+  const lease = leasePath(hashDir);
+  if (existsSync(lease)) return;
   const leaseDir = join(hashDir, LEASE_DIR);
-  const lease = join(leaseDir, String(process.pid));
   const host = osHostname();
   try {
     mkdirSync(leaseDir, { recursive: true });
@@ -261,6 +272,8 @@ export function holdCacheLease(hashDir: string): void {
   } catch {
     return;
   }
+  if (leasesReleasedOnExit.has(lease)) return;
+  leasesReleasedOnExit.add(lease);
   process.once('exit', () => {
     try {
       unlinkSync(lease);
