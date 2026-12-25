@@ -65,9 +65,9 @@ jobs:
                 FEEL_LABEL=frame$ms FEEL_INJECT=frame:$ms feel
               done ;;
             cpu)
-              FEEL_LABEL=cpu FEEL_CPU=1 feel
               mkdir -p "$RUNNER_TEMP/samples/maps"
-              cp apps/desktop/desktop-dist/assets/*.map "$RUNNER_TEMP/samples/maps/" ;;
+              cp apps/desktop/desktop-dist/assets/*.map "$RUNNER_TEMP/samples/maps/"
+              FEEL_LABEL=cpu FEEL_CPU=1 feel ;;
             *) FEEL_LABEL=${{ matrix.label }} feel ;;
           esac
       - uses: actions/upload-artifact@v7

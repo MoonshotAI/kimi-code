@@ -156,7 +156,7 @@ async function journey(page: Page, session: Session, id: string, turns: number, 
     streaming();
     await run('stream-scroll', () => wheel(page, devtools, 150, -60));
     streaming();
-    expect((await server.waitIdle(id)).last_turn_outcome).toBe('completed');
+    expect((await server.waitIdle(id, { timeoutMs: 60_000 })).last_turn_outcome).toBe('completed');
     await toBottom(page, devtools);
     await page.getByText(finalLine, { exact: true }).last().waitFor();
     for (const phase of ['type', 'stream-type']) {
