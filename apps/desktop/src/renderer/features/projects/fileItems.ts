@@ -3,8 +3,8 @@ import type {
   AppProjectFileKind,
   AppProjectFileSearchHit,
   AppProjectFolderEntry,
+  AppProjectOutcomeEntry,
   AppProjectOutput,
-  AppProjectPin,
 } from '../../core/api';
 
 export interface FileMaker {
@@ -30,11 +30,10 @@ export interface FileItem {
   readonly made?: boolean;
   readonly maker?: FileMaker;
   readonly note?: string;
-  readonly pinId?: string;
   readonly outputsFolder?: boolean;
 }
 
-export const PIN_FILE_ID_PREFIX = 'pin:';
+export const OUTCOME_FILE_ID_PREFIX = 'outcome:';
 
 const COUNT_CAP = 10000;
 const IMAGE_EXTENSIONS = /^(?:png|jpe?g|gif|webp|svg|avif|bmp|ico)$/;
@@ -181,44 +180,39 @@ function makerOf(threadId: string | undefined, titles: ReadonlyMap<string, strin
   return title === undefined ? undefined : { threadId: threadId!, title };
 }
 
-export function itemOfPin(pin: AppProjectPin, maker?: FileMaker): FileItem {
+function itemOfOutcome(entry: AppProjectOutcomeEntry, maker?: FileMaker): FileItem {
   return {
-    key: `${PIN_FILE_ID_PREFIX}${pin.id}`,
-    fileId: `${PIN_FILE_ID_PREFIX}${pin.id}`,
-    kind: pin.kind,
-    name: pin.name,
-    at: pin.pinnedAt,
-    size: pin.size,
-    count: pin.childCount,
-    missing: pin.missing,
-    mimeType: pin.mimeType,
-    target: pin.path,
+    key: entry.id,
+    fileId: entry.id,
+    kind: entry.kind,
+    name: entry.name,
+    at: entry.addedAt,
+    size: entry.size,
+    count: entry.childCount,
+    mimeType: entry.mimeType,
+    target: entry.path,
     top: true,
     made: true,
-    pinId: pin.id,
-    ...(pin.note === undefined ? {} : { note: pin.note }),
+    ...(entry.note === undefined ? {} : { note: entry.note }),
     ...(maker === undefined ? {} : { maker }),
   };
 }
 
-export function filesPinned(
-  pins: readonly AppProjectPin[],
-  files: readonly AppProjectFile[],
+export function filesInOutcome(
+  entries: readonly AppProjectOutcomeEntry[],
   threads: readonly { readonly id: string; readonly title: string }[],
 ): FileItem[] {
-  const kept = new Set(files.map((file) => file.path));
   const titles = new Map(threads.map((thread) => [thread.id, thread.title]));
-  return newestFirst(pins.filter((pin) => !kept.has(pin.path)).map((pin) => itemOfPin(pin, makerOf(pin.threadId, titles))));
+  return newestFirst(entries.map((entry) => itemOfOutcome(entry, makerOf(entry.threadId, titles))));
 }
 
 export function otherOutputs(
   outputs: readonly AppProjectOutput[],
-  pins: readonly AppProjectPin[],
   files: readonly AppProjectFile[],
   threads: readonly { readonly id: string; readonly title: string }[],
   outputsDir?: string,
 ): FileItem[] {
-  const pinned = new Set([...pins.map((pin) => pin.path), ...files.map((file) => file.path)]);
+  const kept = new Set(files.map((file) => file.path));
   const titles = new Map(threads.map((thread) => [thread.id, thread.title]));
   const folders = new Map<string, { children: Set<string>; size: number; at: string; threads: Set<string | undefined> }>();
   const loose: FileItem[] = [];
@@ -252,7 +246,7 @@ export function otherOutputs(
       ...(maker === undefined ? {} : { maker }),
     };
   });
-  return newestFirst([...subfolders, ...loose].filter((item) => item.target === undefined || !pinned.has(item.target)));
+  return newestFirst([...subfolders, ...loose].filter((item) => item.target === undefined || !kept.has(item.target)));
 }
 
 export function nameMatches(name: string, query: string): boolean {

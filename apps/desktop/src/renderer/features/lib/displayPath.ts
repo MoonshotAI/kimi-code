@@ -40,7 +40,7 @@ export function shortFilePath(path: string, folders: readonly PathFolder[]): str
 
 export function projectFolders(
   mainFolder: string | undefined,
-  paths: { readonly outputsDir: string; readonly memoryDir: string } | undefined,
+  paths: { readonly outcomeDir?: string; readonly outputsDir: string; readonly memoryDir: string } | undefined,
   threads: readonly { readonly workspace?: { readonly kind: string; readonly path: string } }[],
 ): PathFolder[] {
   const folders: PathFolder[] = [];
@@ -48,6 +48,7 @@ export function projectFolders(
   for (const thread of threads) {
     if (thread.workspace?.kind === 'worktree') folders.push({ path: thread.workspace.path, name: basename(thread.workspace.path) });
   }
+  if (paths?.outcomeDir !== undefined) folders.push({ path: paths.outcomeDir, name: 'outcome' });
   if (paths !== undefined) folders.push({ path: paths.outputsDir, name: 'outputs' }, { path: paths.memoryDir, name: 'memory' });
   return folders;
 }

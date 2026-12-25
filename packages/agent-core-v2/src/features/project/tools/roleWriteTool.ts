@@ -36,7 +36,7 @@ export const RoleWriteInputSchema = z.object({
       off: z
         .array(toolGroupSchema)
         .optional()
-        .describe('What threads with this role may not do any more, in addition to the present limits. With both "edit" and "commands" off they can change nothing in the workspace, by no tool; notes in the memory folder and files in the outputs folder stay allowed.'),
+        .describe('What threads with this role may not do any more, in addition to the present limits. With both "edit" and "commands" off they can change nothing in the workspace, by no tool; notes in the memory folder and results in Outcome stay allowed.'),
       allow: z.array(toolGroupSchema).optional().describe('Limits to take back, only when the user asks for it.'),
       servers: z
         .record(z.string(), z.union([z.enum(['all', 'none']), z.array(z.string())]))

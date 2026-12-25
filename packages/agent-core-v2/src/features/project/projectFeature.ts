@@ -9,7 +9,6 @@ import {
   AgentProjectContextInjectionService,
   IAgentProjectContextInjectionService,
 } from './projectContextInjection';
-import { AgentOutputAuthorService, IAgentOutputAuthorService } from './outputAuthors';
 import { IProjectChatMarksService, ProjectChatMarksService } from './projectChatMarks';
 import { IProjectDeletionService, ProjectDeletionService } from './projectDeletion';
 import { IProjectLimitResumeService, ProjectLimitResumeService } from './projectLimitResume';
@@ -32,6 +31,7 @@ import { ISessionMessagingService } from './sessionMessaging';
 import { SessionMessagingService } from './sessionMessagingService';
 import { ISessionThreadsService } from './sessionThreads';
 import { SessionThreadsService } from './sessionThreadsService';
+import { AddToOutcomeTool, IAddToOutcomeTool } from './tools/addToOutcomeTool';
 import { IForwardMessageTool, ForwardMessageTool } from './tools/forwardMessageTool';
 import { IListModelsTool, ListModelsTool } from './tools/listModelsTool';
 import {
@@ -46,7 +46,6 @@ import { IThreadConfigureTool, ThreadConfigureTool } from './tools/threadConfigu
 import { IThreadCreateTool, ThreadCreateTool } from './tools/threadCreateTool';
 import { IThreadListTool, ThreadListTool } from './tools/threadListTool';
 import { IThreadStopTool, ThreadStopTool } from './tools/threadStopTool';
-import { IPinFilesTool, PinFilesTool } from './tools/pinFilesTool';
 import { ITurnProgressTool, TurnProgressTool } from './tools/turnProgressTool';
 import { IWrapUpTool, WrapUpTool } from './tools/wrapUpTool';
 import { ProjectWorktreeService } from './worktree/projectWorktreeService';
@@ -121,9 +120,6 @@ export class ProjectFeature extends Feature {
       AgentProjectGuardService,
       { activation: ScopeActivation.OnScopeCreated },
     );
-    this.contributeService(LifecycleScope.Agent, IAgentOutputAuthorService, AgentOutputAuthorService, {
-      activation: ScopeActivation.OnScopeCreated,
-    });
     this.contributeService(
       LifecycleScope.Agent,
       IAgentProjectContextInjectionService,
@@ -161,7 +157,7 @@ export class ProjectFeature extends Feature {
     this.registerProjectTool(ISendMessageTool, SendMessageTool, 'SendMessage', isProjectAgent);
     this.registerProjectTool(ITurnProgressTool, TurnProgressTool, 'TurnProgress', isProjectThread);
     this.registerProjectTool(IWrapUpTool, WrapUpTool, 'WrapUp', isProjectAgent);
-    this.registerProjectTool(IPinFilesTool, PinFilesTool, 'PinFiles', isProjectThread);
+    this.registerProjectTool(IAddToOutcomeTool, AddToOutcomeTool, 'AddToOutcome', isProjectAgent);
 
     this.contributeProfiles([PROJECT_THREAD_PROFILE_DEF]);
   }

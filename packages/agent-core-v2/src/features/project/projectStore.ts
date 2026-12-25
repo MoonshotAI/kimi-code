@@ -240,12 +240,6 @@ export interface IProjectStoreService {
   dailyUsage(projectId: string, timeZone?: string): Promise<ProjectDailyUsageReport>;
 
   listOutputs(projectId: string): Promise<readonly ProjectOutputEntry[]>;
-  /** For new files, given by their path in outputs/. Without a thread the coordinator made them. */
-  recordOutputAuthor(
-    projectId: string,
-    paths: readonly string[],
-    by: { readonly threadId: string | undefined; readonly since: number },
-  ): Promise<void>;
   resolveFileContent(
     projectId: string,
     fileId: string,

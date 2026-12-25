@@ -46,7 +46,7 @@ export function allowsNoChanges(access: ProjectRoleAccess | undefined): boolean 
 /** The refusal for a role that may change nothing; it names the role. */
 export function noChangesRefusal(roleName: string | undefined): string {
   const role = roleName === undefined ? 'The role of this thread' : `The role "${roleName}"`;
-  return `${role} can't edit files or run commands. You may read workspace files and write notes to the project's memory folder and deliverables to its outputs folder.`;
+  return `${role} can't edit files or run commands. You may read workspace files, write notes to the project's memory folder, and put a finished result into Outcome with AddToOutcome, as a file name and its text.`;
 }
 
 /** Says why the role does not allow a call; undefined when it does. */

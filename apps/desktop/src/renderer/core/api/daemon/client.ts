@@ -3298,13 +3298,6 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { deleted: data.deleted, fileId: data.file_id };
   }
 
-  async unpinProjectFile(projectId: string, pinId: string): Promise<{ unpinned: true; pinId: string }> {
-    const data = await this.http.delete<{ unpinned: true; pin_id: string }>(
-      `/projects/${encodeURIComponent(projectId)}/pins/${encodeURIComponent(pinId)}`,
-    );
-    return { unpinned: data.unpinned, pinId: data.pin_id };
-  }
-
   async downloadProjectFile(
     projectId: string,
     fileId: string,

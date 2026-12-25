@@ -313,15 +313,11 @@ function createProjectActions(store: ProjectsStore) {
 
   async function deleteFile(projectId: string, fileId: string): Promise<void> {
     await getClientApi().deleteProjectFile(projectId, fileId);
-    patchDetail(projectId, ({ files, outputs }) => ({
+    patchDetail(projectId, ({ files, outcome, outputs }) => ({
       files: files.filter((file) => file.id !== fileId),
+      outcome: outcome?.filter((entry) => entry.id !== fileId),
       outputs: outputs.filter((output) => output.id !== fileId),
     }));
-  }
-
-  async function unpinFile(projectId: string, pinId: string): Promise<void> {
-    await getClientApi().unpinProjectFile(projectId, pinId);
-    patchDetail(projectId, ({ pins }) => ({ pins: pins.filter((pin) => pin.id !== pinId) }));
   }
 
   async function downloadFile(
@@ -735,7 +731,6 @@ function createProjectActions(store: ProjectsStore) {
     loadDailyUsage,
     uploadFile,
     deleteFile,
-    unpinFile,
     downloadFile,
     fetchProjectSession,
     createProjectSession,

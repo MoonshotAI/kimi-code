@@ -131,6 +131,21 @@ export interface ProjectOutputEntry {
   readonly updatedAt: number;
 }
 
+/** A file or folder in the project's outcome folder. */
+export interface ProjectOutcomeEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly path: string;
+  readonly kind: 'file' | 'folder';
+  readonly note?: string;
+  /** The agent that added it; absent for what the user put there. */
+  readonly by?: string;
+  readonly addedAt: number;
+  readonly size?: number;
+  readonly mimeType?: string;
+  readonly childCount?: number;
+}
+
 export interface ProjectMemoryEntry {
   readonly file: string;
   readonly isIndex: boolean;
@@ -239,6 +254,9 @@ export interface ProjectDirectoryPaths {
   readonly memoryDir: string;
   readonly memoryIndexFile: string;
   readonly filesDir: string;
+  /** What the user sees under Outcome; agents add to it with AddToOutcome only. */
+  readonly outcomeDir: string;
+  /** Where agents of earlier versions wrote their results. */
   readonly outputsDir: string;
   readonly rolesDir: string;
   readonly setupScriptFile: string;
@@ -262,6 +280,7 @@ export interface ProjectSnapshot {
   readonly instructions: string;
   readonly memory: readonly ProjectMemoryEntry[];
   readonly memoryIndexContent: string;
+  readonly outcome: readonly ProjectOutcomeEntry[];
   readonly outputs: readonly ProjectOutputEntry[];
   readonly roles: readonly ProjectRoleEntry[];
 }
@@ -550,9 +569,9 @@ export interface ProjectMessageReport {
   readonly stepCount?: number;
   readonly turnNumber?: number;
   readonly branch?: string;
-  /** The report as the UI shows it, when it differs from what the model got: the whole answer, without the pins. */
+  /** The report as the UI shows it, when it differs from what the model got: the whole answer, without the results. */
   readonly fullContent?: string;
-  /** What the thread pinned in this turn; the UI shows them as files to open below the report. */
+  /** What the thread added to Outcome in this turn, or pinned in an earlier version; the UI shows them as files to open below the report. */
   readonly pins?: readonly ProjectReportPin[];
 }
 

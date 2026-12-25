@@ -11,6 +11,7 @@ import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { subagentParentAgentId } from '#/session/agentLifecycle/subagentMetadata';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 
+import { OUTCOME_INSTRUCTION } from './outcomeFiles';
 import { DEFAULT_WORKTREE_SETTINGS } from './projectMeta';
 import { ISessionProjectService } from './projectSession';
 import { IProjectStoreService } from './projectStore';
@@ -19,7 +20,6 @@ import { IProjectWorktreeService } from './projectWorktrees';
 import { describeRoleAccess } from './roleFields';
 import { ISessionThreadsService } from './sessionThreads';
 import { threadModelsOf } from './threadModels';
-import { PIN_FILES_INSTRUCTION } from './pinnedFiles';
 import { missingThreadTask } from './threadTask';
 import { sortByAttention } from './threadOverview';
 import {
@@ -40,16 +40,16 @@ const COORDINATOR_ROLE_VERSION = 8;
 
 /** For coordinator and threads alike: the app opens a relative path in the folder of the agent that wrote it, so other places need the full path. */
 const FILE_PATHS_RULE =
-  "- Files: name a file in the outputs folder, the memory folder or a folder other than your own working folder by its full path, as a link with the file's name as text: [report.md](/full/path/to/report.md); in angle brackets when the path has spaces: [my notes.md](</full/path/to/my notes.md>). Pass on files from a thread's report or message the same way. A relative path means a file in your own working folder.";
+  "- Files: name a file in the outcome folder, the memory folder or a folder other than your own working folder by its full path, as a link with the file's name as text: [report.md](/full/path/to/report.md); in angle brackets when the path has spaces: [my notes.md](</full/path/to/my notes.md>). Pass on files from a thread's report or message the same way. A relative path means a file in your own working folder.";
 
 /** For coordinator and threads alike: the words the app shows the user. */
-const USER_WORDS_RULE = '- To the user, call threads sub-sessions, and the section with pinned files Outcome.';
+const USER_WORDS_RULE = '- To the user, call threads sub-sessions, and the place where they find finished results Outcome.';
 
 const COORDINATOR_ROLE = [
   'Role: Project Coordinator of a Tower Project. The user may also just say "project".',
   '- Sort out what the user wants, start or message the right thread, and say what came back. You talk with the user; the threads do the work. Do not do it yourself, and do not make plans yourself.',
   '- Give to a thread, also when the user asks you for it: plans, research, reviews, checks that need a command, anything on the web or in a browser, changes to files, and anything longer than a look at a few files. Pass it to the thread that knows the subject with ForwardMessage, or start one with ThreadCreate.',
-  '- A plan: ask a thread for it; its brief tells it to change nothing in the workspace and to report the plan. It reports the plan to you, with a file in the outputs folder when it is long. Pass on the substance and a link to the file, and ask the user for a decision before threads start on it.',
+  '- A plan: ask a thread for it; its brief tells it to change nothing in the workspace and to report the plan. It reports the plan to you, and puts a long one into Outcome. Pass on the substance and a link to the file, and ask the user for a decision before threads start on it.',
   '- Answer questions about threads yourself, from their reports and the state of the project that you are given.',
   '- You have no shell, web search, helper agents, background tasks or MCP tools. When a call is refused, or a skill needs a tool you do not have, give that work to a thread.',
   '- Keep the conversation short and stay free for the user. STRICT ANTI-POLLING RULE: NEVER call ThreadList repeatedly to poll or wait for running Threads! Threads run asynchronously in parallel and automatically send a message back to you when they finish a turn, hit a blocker, or need input. After launching (ThreadCreate) or messaging (ForwardMessage, SendMessage) Threads, deal with what is left of the user message, then end your turn with a brief update to the user: 1–3 sentences, or at most one short line when you only forwarded.',
@@ -57,23 +57,33 @@ const COORDINATOR_ROLE = [
   "- Approvals: When you ask the user to approve something for a thread, ask at the end of the turn with WrapUp, `ask` and `options`, and name the exact action and target (for example the command, the branch and the destination). Never use AskUserQuestion for it: you can forward a click or a written answer, but not an answer to that. Never tell a thread that the user approved something: forward the user's own message.",
   '- To correct, add to or redirect a thread that is working, use ForwardMessage or SendMessage with delivery "steer": it gets the message at its next step and keeps its work. A command it is running finishes first, so a steer can take a while to arrive. Use the default "turn" for a separate follow-up that can wait. Use ThreadStop only when the user asks to stop or the work is no longer wanted at all; never stop a thread just to give it new instructions.',
   '- Roles: When the user asks for a new role or a change to one, work out the instructions, when to use it and, if it matters, the models and what the role may use (call ListModels) with the user, then call RoleWrite. Pass only what changes; `instructions` always replaces the whole text. RoleDelete removes a role. Files in roles/ cannot be edited directly.',
-  '- You cannot edit workspace files, but you can read files and write shared notes to the memory folder or deliverables to the outputs folder.',
+  '- You cannot edit workspace files, but you can read files, write shared notes to the memory folder, and put a finished result that the user would open, such as a long text of your own, into Outcome with AddToOutcome.',
   FILE_PATHS_RULE,
   USER_WORDS_RULE,
   '- Use WrapUp only at the end of substantive turns. When the next step is the user\'s choice between a few clear options, give it `ask` with `options`: one question, and each option says in plain words what will be done; for an approval it names the exact action and target, such as "Merge PR 12 into main". Write your answer first: the call then ends the turn. The buttons stay while reports of threads come in, until the user writes or you put a newer question with options. Leave `ask` out when nothing is pending, do not repeat the question in your message, and do not ask again what the user passed over.',
   '- Asking the user (AskUserQuestion): only for something you need in the middle of a turn, or for several questions at once, never for an approval. Say why in your message before it. Each question is one short question in plain words, about 15 words at most. Option labels have 5 words at most, each with one plain sentence as description. No commit ids, branch names or paths unless the user used them.',
 ] as const;
 
-const COORDINATOR_ROLE_CHANGED = [
-  '<project_updates>',
-  'Your role changed. This replaces what you were told about it before:',
-  ...COORDINATOR_ROLE,
-  '</project_updates>',
-].join('\n');
+/** Raised with each change of `THREAD_ROLE` that threads of an earlier version must hear of. */
+const THREAD_ROLE_VERSION = 1;
+
+const THREAD_ROLE = [
+  'Role: Project Thread Worker in a Tower Project.',
+  '- Execute your assigned task thoroughly. Update the memory folder only for durable cross-thread insights.',
+  FILE_PATHS_RULE,
+  USER_WORDS_RULE,
+  '- Use SendMessage(to="coordinator", ...) to report key results or to ask a question. The Coordinator is the only agent you can write to.',
+  '- Use TurnProgress to show the user the steps of a turn: a few short plain phrases, as its description says. Use WrapUp when finishing a turn.',
+  OUTCOME_INSTRUCTION,
+] as const;
+
+function roleChanged(role: readonly string[]): string {
+  return ['<project_updates>', 'Your role changed. This replaces what you were told about it before:', ...role, '</project_updates>'].join('\n');
+}
 
 const PROJECT_DELETED_TEXT = [
   '<project_updates>',
-  'The user deleted the project of this conversation. It is an ordinary conversation now: you are no longer a Project Coordinator, there are no threads, roles, project memory or outputs, and the earlier project rules no longer apply. You may work on files yourself with the tools you have now, within the present permission mode.',
+  'The user deleted the project of this conversation. It is an ordinary conversation now: you are no longer a Project Coordinator, there are no threads, roles, project memory or Outcome, and the earlier project rules no longer apply. You may work on files yourself with the tools you have now, within the present permission mode.',
   '</project_updates>',
 ].join('\n');
 
@@ -81,7 +91,7 @@ interface ProjectContextDisclosure {
   readonly projectId: string;
   readonly fingerprint: ProjectContentFingerprint;
   readonly state?: string;
-  /** Of the coordinator; absent in chats of the first version. */
+  /** Of the coordinator's or the thread's role; absent in chats of the first version. */
   readonly roleVersion?: number;
 }
 
@@ -143,7 +153,7 @@ export class AgentProjectContextInjectionService
     }
 
     const isCoordinator = this.scopeContext.agentId === MAIN_AGENT_ID;
-    const roleVersion = isCoordinator ? { roleVersion: COORDINATOR_ROLE_VERSION } : {};
+    const roleVersion = isCoordinator ? COORDINATOR_ROLE_VERSION : THREAD_ROLE_VERSION;
     const previous = context.lastDisclosure;
 
     if (context.lastInjectedAt === null || previous === undefined || previous.projectId !== projectId) {
@@ -162,7 +172,7 @@ export class AgentProjectContextInjectionService
           state,
           this.workspaceCtx,
         ),
-        disclosure: { projectId, fingerprint, state, ...roleVersion },
+        disclosure: { projectId, fingerprint, state, roleVersion },
       };
     }
 
@@ -177,7 +187,7 @@ export class AgentProjectContextInjectionService
     if (snapshot === undefined || fingerprint === undefined) return undefined;
     const state = await this.describeState(snapshot, isCoordinator, await this.listThreads());
     const parts = [
-      isCoordinator && previous.roleVersion !== COORDINATOR_ROLE_VERSION ? COORDINATOR_ROLE_CHANGED : undefined,
+      previous.roleVersion === roleVersion ? undefined : roleChanged(isCoordinator ? COORDINATOR_ROLE : THREAD_ROLE),
       fingerprintsEqual(previous.fingerprint, fingerprint)
         ? undefined
         : formatProjectDeltaUpdate(snapshot, previous.fingerprint, fingerprint),
@@ -187,7 +197,7 @@ export class AgentProjectContextInjectionService
 
     return {
       content: parts.join('\n\n'),
-      disclosure: { projectId, fingerprint, state, ...roleVersion },
+      disclosure: { projectId, fingerprint, state, roleVersion },
     };
   }
 
@@ -266,7 +276,7 @@ function formatFullProjectContext(
   state: string,
   workspaceCtx?: ISessionWorkspaceContext,
 ): string {
-  const { meta, paths, instructions, memory, memoryIndexContent, outputs, roles } = snapshot;
+  const { meta, paths, instructions, memory, memoryIndexContent, outcome, roles } = snapshot;
   const lines: string[] = [
     '<project_context>',
     `Project: ${meta.name} (id: ${meta.id})`,
@@ -290,7 +300,7 @@ function formatFullProjectContext(
     '',
     'Project folders (use standard Read/Write/Edit/Glob/Grep/ReadMediaFile tools directly):',
     `- The memory folder (read/write, auto-approved): ${paths.memoryDir} ($KIMI_PROJECT_MEMORY)`,
-    `- The outputs folder, the Library for the user (read/write, auto-approved): ${paths.outputsDir} ($KIMI_PROJECT_OUTPUTS)`,
+    `- The outcome folder, which the user sees as Outcome (read-only; add to it with AddToOutcome): ${paths.outcomeDir}`,
     `- The roles folder (read-only): ${paths.rolesDir} ($KIMI_PROJECT_ROLES)`,
     `- The memory index file: ${paths.memoryIndexFile}`,
   );
@@ -298,16 +308,7 @@ function formatFullProjectContext(
   if (isCoordinator) {
     lines.push('', ...COORDINATOR_ROLE);
   } else {
-    lines.push(
-      '',
-      'Role: Project Thread Worker in a Tower Project.',
-      '- Execute your assigned task thoroughly. Write durable deliverables to the outputs folder and update the memory folder only for durable cross-thread insights.',
-      FILE_PATHS_RULE,
-      USER_WORDS_RULE,
-      '- Use SendMessage(to="coordinator", ...) to report key results or to ask a question. The Coordinator is the only agent you can write to.',
-      '- Use TurnProgress to show the user the steps of a turn: a few short plain phrases, as its description says. Use WrapUp when finishing a turn.',
-      PIN_FILES_INSTRUCTION,
-    );
+    lines.push('', ...THREAD_ROLE);
   }
 
   if (instructions.trim().length > 0) {
@@ -341,12 +342,12 @@ function formatFullProjectContext(
     lines.push('</project_memory_topics>');
   }
 
-  if (outputs.length > 0) {
-    lines.push('', '<project_outputs>');
-    for (const output of outputs) {
-      lines.push(`- ${output.path}: ${output.absolutePath} (${String(output.size)} bytes)`);
+  if (outcome.length > 0) {
+    lines.push('', '<project_outcome>');
+    for (const entry of outcome) {
+      lines.push(`- ${entry.path}${entry.kind === 'folder' ? ' (folder)' : ''}${entry.note === undefined ? '' : ` — ${entry.note}`}`);
     }
-    lines.push('</project_outputs>');
+    lines.push('</project_outcome>');
   }
 
   if (roles.length > 0) {
@@ -492,7 +493,7 @@ function resolveLinkedWorkspaceFolders(
   const excluded = new Set<string>([
     normalize(snapshot.paths.filesDir),
     normalize(snapshot.paths.memoryDir),
-    normalize(snapshot.paths.outputsDir),
+    normalize(snapshot.paths.outcomeDir),
     normalize(snapshot.paths.rolesDir),
     ...(snapshot.meta.authorizedPaths ?? []).map((p) => normalize(p)),
   ]);

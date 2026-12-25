@@ -156,6 +156,7 @@ export default {
     instructions: '指令',
     memory: '记忆，{n} 篇笔记',
     roles: '{n} 个角色',
+    outcome: '成果，{n} 项',
     outputs: '子会话生成的 {n} 个文件',
     uploads: '你添加到这里的 {n} 个文件和笔记',
     onlySettings: '项目的名称和设置',

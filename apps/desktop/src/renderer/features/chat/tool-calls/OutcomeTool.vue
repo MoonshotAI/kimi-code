@@ -7,16 +7,16 @@ import type { ToolCall } from '../../../core/client/types';
 import { panelApiKey } from '../../../client/panel';
 import ActivityLine from '../ActivityLine.vue';
 import { useHistoryState } from '../historyState';
-import { projectToolResult } from '../projectTools';
+import { projectToolKind, projectToolResult } from '../projectTools';
 import { parseArgRecord, str } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 
-interface PinLine {
+interface ResultLine {
   readonly key: string;
   readonly title: string;
   readonly name: string;
-  readonly path: string;
-  readonly folder: boolean;
+  /** Where the file is, when it can be opened. */
+  readonly path?: string;
   readonly icon: string;
 }
 
@@ -29,24 +29,29 @@ function baseName(path: string): string {
   return path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? path;
 }
 
-function linesOf(value: unknown, title: string, icon: string): PinLine[] {
+function linesOf(value: unknown, title: string, icon: string): ResultLine[] {
   if (!Array.isArray(value)) return [];
-  return value.flatMap((entry: unknown, index): PinLine[] => {
+  return value.flatMap((entry: unknown, index): ResultLine[] => {
     const record = (typeof entry === 'string' ? { path: entry } : entry) as Record<string, unknown> | null;
-    const path = str(record?.path);
+    const path = str(record?.path) ?? str(record?.name);
     if (path === undefined) return [];
-    return [{ key: `${title}:${String(index)}`, title, name: str(record?.name) ?? baseName(path), path, folder: record?.kind === 'folder', icon }];
+    return [{ key: `${title}:${String(index)}`, title, name: str(record?.name) ?? baseName(path), ...(typeof entry === 'string' || record?.kind === 'folder' ? {} : { path: str(record?.path) }), icon }];
   });
 }
 
+/** Chats of an earlier version have calls of PinFiles, which pinned a file where it was. */
+const words = projectToolKind(props.tool) === 'pinfiles'
+  ? { put: 'pin', done: ['pinned', 'unpinned'], take: 'unpin', lines: ['pinned', 'unpinned'], failed: ['pinFailed', 'unpinFailed', 'pinsFailed'] } as const
+  : { put: 'add', done: ['added', 'removed'], take: 'remove', lines: ['addedResult', 'removedResult'], failed: ['addResultFailed', 'removeResultFailed', 'resultsFailed'] } as const;
+
 /** From the answer once the call is done; from the arguments while it runs. */
-const lines = computed<PinLine[]>(() => {
+const lines = computed<ResultLine[]>(() => {
   const result = projectToolResult(props.tool);
   const done = result.ok === true;
   const args = parseArgRecord(props.tool.arg) ?? {};
   return [
-    ...linesOf(done ? result.pinned : args.pin, 'projects.activity.pinned', 'tower-pin-file'),
-    ...linesOf(done ? result.unpinned : args.unpin, 'projects.activity.unpinned', 'tower-unpin-file'),
+    ...linesOf(done ? result[words.done[0]] : args[words.put], `projects.activity.${words.lines[0]}`, 'tower-pin-file'),
+    ...linesOf(done ? result[words.done[1]] : args[words.take], `projects.activity.${words.lines[1]}`, 'tower-unpin-file'),
   ];
 });
 
@@ -63,19 +68,19 @@ const failure = computed(() => {
   if (props.tool.status !== 'error') return undefined;
   const args = parseArgRecord(props.tool.arg) ?? {};
   const names = (value: unknown): string => linesOf(value, '', '').map((line) => line.name).join(', ');
-  const pin = names(args.pin);
-  const unpin = names(args.unpin);
-  const text = pin !== '' && unpin === ''
-    ? titled(t, 'projects.activity.pinFailed', { name: pin })
-    : unpin !== '' && pin === ''
-      ? titled(t, 'projects.activity.unpinFailed', { name: unpin })
-      : t('projects.activity.pinsFailed');
-  return { text, icon: pin === '' && unpin !== '' ? 'tower-unpin-file' : 'tower-pin-file', reason: readableReason(props.tool.resultText ?? props.tool.output?.join('\n') ?? '') };
+  const put = names(args[words.put]);
+  const taken = names(args[words.take]);
+  const text = put !== '' && taken === ''
+    ? titled(t, `projects.activity.${words.failed[0]}`, { name: put })
+    : taken !== '' && put === ''
+      ? titled(t, `projects.activity.${words.failed[1]}`, { name: taken })
+      : t(`projects.activity.${words.failed[2]}`);
+  return { text, icon: put === '' && taken !== '' ? 'tower-unpin-file' : 'tower-pin-file', reason: readableReason(props.tool.resultText ?? props.tool.output?.join('\n') ?? '') };
 });
 const failureOpen = useHistoryState(`tool:${props.tool.id}:open`, false);
 
-function open(line: PinLine): void {
-  if (!line.folder) panelApi?.openFile?.({ path: line.path });
+function open(line: ResultLine): void {
+  if (line.path !== undefined) panelApi?.openFile?.({ path: line.path });
 }
 </script>
 
@@ -93,7 +98,7 @@ function open(line: PinLine): void {
       :icon="line.icon"
       :title="line.title"
       :name="line.name"
-      :target="panelApi && !line.folder ? line.name : undefined"
+      :target="panelApi && line.path !== undefined ? line.name : undefined"
       @open="open(line)"
     />
   </template>

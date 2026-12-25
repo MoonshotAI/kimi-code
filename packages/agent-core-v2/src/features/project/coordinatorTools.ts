@@ -11,7 +11,7 @@ export const PROJECT_COORDINATOR_TOOL_NAMES = [
   'RoleDelete',
 ] as const;
 
-export const PROJECT_SHARED_TOOL_NAMES = ['SendMessage', 'WrapUp'] as const;
+export const PROJECT_SHARED_TOOL_NAMES = ['SendMessage', 'WrapUp', 'AddToOutcome'] as const;
 
 /** Everything the coordinator may use. Where it may write is up to the guard. */
 export const COORDINATOR_TOOLS: ReadonlySet<string> = new Set([

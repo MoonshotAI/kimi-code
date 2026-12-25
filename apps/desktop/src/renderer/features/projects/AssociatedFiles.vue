@@ -35,7 +35,7 @@ const props = withDefaults(
     files: AppProjectFile[];
     added: readonly FileItem[];
     made: readonly FileItem[];
-    /** The rest of outputs/ after the pins of the threads. */
+    /** What the old outputs/ folder of the project still holds. */
     others?: readonly FileItem[];
     kind: FilesKind;
     view: FilesView;
@@ -54,7 +54,6 @@ const emit = defineEmits<{
   locate: [fileId: string];
   remove: [fileId: string];
   keep: [item: FileItem];
-  unpin: [pinId: string];
   add: [kind: AddKind];
   dropItems: [event: DragEvent];
 }>();
@@ -67,7 +66,6 @@ const { addMenu, menuOf, openItem, onItemMenu } = useFileMenus({
   locate: (fileId) => emit('locate', fileId),
   remove: (fileId) => emit('remove', fileId),
   keep: (item) => emit('keep', item),
-  unpin: (pinId) => emit('unpin', pinId),
 });
 const { dropping, dropListeners } = useDropZone(
   (event) => emit('dropItems', event),
@@ -83,9 +81,9 @@ const tabs = computed(() => [
   { id: 'made' as const, label: t('projectDetails.files.madeByThreads'), count: props.made.length + props.others.length },
 ]);
 
-const inMade = computed(() => /^(?:pin|output):/.test(props.folder?.fileId ?? ''));
+const inMade = computed(() => /^(?:outcome|output):/.test(props.folder?.fileId ?? ''));
 const madeScope = computed(() => (props.folder === undefined ? props.kind === 'made' : inMade.value));
-/** What this page lists: the folder's entries, or the tab's items with the rest of outputs/. */
+/** What this page lists: the folder's entries, or the tab's items with those of outputs/. */
 const listed = computed(() => (props.folder === undefined ? top.value.length + others.value.length : entries.value.length));
 const others = computed(() => (props.kind === 'made' && props.folder === undefined ? props.others : []));
 const rootFile = computed(() => props.files.find((file) => file.id === props.folder?.fileId));

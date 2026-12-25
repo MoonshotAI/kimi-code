@@ -9,6 +9,7 @@ import type { FileItem } from './fileItems';
 import FilesDropNote from './FilesDropNote.vue';
 import FilesViewSwitch from './FilesViewSwitch.vue';
 import MoreMenu from './MoreMenu.vue';
+import { canShowOnDisk, showOnDisk } from './showOnDisk';
 import { useDropZone } from './useDropZone';
 import type { AddKind } from './useFileAdding';
 import { useFileMenus } from './useFileMenus';
@@ -24,7 +25,9 @@ const props = defineProps<{
   view: FilesView;
   folded: boolean;
   tall?: boolean;
-  /** For the section of threads: how many other files and folders outputs/ holds besides the pins. */
+  /** For the section of threads: the folder that holds what it shows. */
+  outcomeDir?: string;
+  /** For the section of threads: how many files and folders the old outputs/ folder still holds. */
   others?: number;
 }>();
 const emit = defineEmits<{
@@ -37,7 +40,6 @@ const emit = defineEmits<{
   locate: [fileId: string];
   remove: [fileId: string];
   keep: [item: FileItem];
-  unpin: [pinId: string];
   add: [kind: AddKind];
   dropItems: [event: DragEvent];
 }>();
@@ -50,7 +52,6 @@ const { addMenu, menuOf, openItem, onItemMenu } = useFileMenus({
   locate: (fileId) => emit('locate', fileId),
   remove: (fileId) => emit('remove', fileId),
   keep: (item) => emit('keep', item),
-  unpin: (pinId) => emit('unpin', pinId),
 });
 const { dropping, dropListeners } = useDropZone((event) => emit('dropItems', event), () => props.kind === 'files');
 
@@ -101,6 +102,10 @@ const title = computed(() => t(`projectDetails.files.${props.kind === 'made' ? '
       />
     </template>
     <div ref="body" class="files-body">
+      <p v-if="kind === 'made'" class="dt-empty files-about">
+        {{ t('projectDetails.files.outcomeAbout') }}
+        <button v-if="outcomeDir !== undefined && canShowOnDisk()" type="button" class="dt-quiet files-open" @click="showOnDisk(outcomeDir)">{{ t('projectDetails.files.openFolder') }}</button>
+      </p>
       <template v-if="items.length > 0">
         <FileCollection
           :project-id="projectId"
@@ -138,4 +143,6 @@ const title = computed(() => t(`projectDetails.files.${props.kind === 'made' ? '
 .files-all { display: block; height: 28px; }
 .files-all.is-indented { margin-left: 22px; }
 .files-first { margin-top: 4px; }
+.files-about { margin-bottom: 8px; }
+.files-open { color: var(--color-text); }
 </style>

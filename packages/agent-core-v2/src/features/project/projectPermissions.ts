@@ -22,6 +22,7 @@ import { mcpToolOriginOf } from '#/mcpCore/tool-naming';
 import { isMcpToolName } from '#/tool/toolContract';
 
 import { COORDINATOR_TOOLS, coordinatorToolRefusal } from './coordinatorTools';
+import { OUTCOME_WRITE_REFUSAL } from './outcomeFiles';
 import { canonicalPath, isInsideDir, isSameOrInsidePath } from './projectPaths';
 import { ISessionProjectService } from './projectSession';
 import { IProjectStoreService } from './projectStore';
@@ -151,11 +152,13 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
       );
     }
 
+    if (await reaches(paths.outcomeDir, [], readings, { writesOnly: true })) return this.deny(OUTCOME_WRITE_REFUSAL);
+
     if (writes.length === 0) return undefined;
 
     if (isMain) {
       return this.deny(
-        'As the Project Coordinator, you cannot edit workspace files directly. Delegate workspace edits to a Thread via ThreadCreate, change roles with RoleWrite, and write notes to the memory folder and deliverables to the outputs folder.',
+        'As the Project Coordinator, you cannot edit workspace files directly. Delegate workspace edits to a Thread via ThreadCreate, change roles with RoleWrite, write notes to the memory folder, and put finished results into Outcome with AddToOutcome.',
       );
     }
 
@@ -184,7 +187,7 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
     return undefined;
   }
 
-  /** Without the right to edit files a thread may still write notes and deliverables of the project. */
+  /** Without the right to edit files a thread may still write notes of the project. */
   private refuse(
     toolName: string,
     { record, limits }: OwningThread,
@@ -225,6 +228,7 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
       [paths.projectFile, paths.instructionsFile, paths.worktreesFile].map((path) => at(path).toLowerCase()),
     );
 
+    if (writes.some((path) => isSameOrInsidePath(path, at(paths.outcomeDir)))) return this.deny(OUTCOME_WRITE_REFUSAL);
     if (
       writes.some(
         (path) =>
@@ -234,15 +238,14 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
       )
     ) {
       return this.deny(
-        'Project configuration, instructions, roles, and reference files cannot be edited directly; they are read-only. The coordinator changes roles with RoleWrite and RoleDelete. Write shared notes to the memory folder or deliverables to the outputs folder instead.',
+        'Project configuration, instructions, roles, and reference files cannot be edited directly; they are read-only. The coordinator changes roles with RoleWrite and RoleDelete. Write shared notes to the memory folder instead.',
       );
     }
 
     const allApproved = writes.every(
       (path) =>
         scripts.has(path) ||
-        isInsideDir(path, at(paths.memoryDir)) ||
-        isInsideDir(path, at(paths.outputsDir)),
+        isInsideDir(path, at(paths.memoryDir)),
     );
     if (!allApproved) return undefined;
     for (const path of writes) {
@@ -260,8 +263,7 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
 
   /**
    * A role without editing and commands may change nothing in the workspace by any tool: what writes
-   * files, and MCP tools that their server does not mark read-only. Notes and deliverables were approved
-   * before this. Commands were refused by the role already.
+   * files, and MCP tools that their server does not mark read-only. Notes were approved before this. Commands were refused by the role already.
    */
   private authorizeNoChanges(
     context: AgentToolDecisionContext,
@@ -338,7 +340,6 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
         KIMI_CODE_HOME: dirname(this.projectStore.projectsDir),
         KIMI_PROJECT_FILES: paths.filesDir,
         KIMI_PROJECT_MEMORY: paths.memoryDir,
-        KIMI_PROJECT_OUTPUTS: paths.outputsDir,
         KIMI_PROJECT_ROLES: paths.rolesDir,
       },
     };

@@ -19,6 +19,7 @@ import {
   isError2,
   listMadeFolder,
   listPins,
+  OUTCOME_FILE_ID_PREFIX,
   resolveProjectModel,
   resumeSessionById,
   thinkingWithin,
@@ -867,7 +868,7 @@ function registerFileRoutes(app: ProjectsRouteHost, core: Scope): void {
       answer(req, reply, async () => {
         const project = await requireProject(store(), req.params.project_id);
         const fileId = req.params.file_id;
-        if (!fileId.startsWith(OUTPUT_FILE_ID_PREFIX)) requireProjectFile(project, fileId);
+        if (![OUTPUT_FILE_ID_PREFIX, OUTCOME_FILE_ID_PREFIX].some((prefix) => fileId.startsWith(prefix))) requireProjectFile(project, fileId);
         await store().deleteFile(project.id, fileId);
         return { deleted: true as const, file_id: fileId };
       }),

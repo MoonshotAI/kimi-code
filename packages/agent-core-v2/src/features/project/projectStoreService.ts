@@ -22,6 +22,8 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { Error2, ErrorCodes } from '#/errors';
 import { watchCandidates, type WatchHandle } from '#human/utils/watch';
 
+import { copyPinsToOutcome } from './copyPinsToOutcome';
+import { deleteFromOutcome, listOutcome, OUTCOME_FILE_ID_PREFIX } from './outcomeFiles';
 import { entryRoot, inferMimeType, listFolder, resolveInEntry, withDiskState } from './projectFolders';
 import { normalizeKimiProjectMeta, patchKimiProjectMeta } from './projectMeta';
 import { canonicalPath, isInsideDir, isSameOrInsidePath } from './projectPaths';
@@ -79,6 +81,7 @@ const PROJECT_META_FILE = 'project.json';
 const INSTRUCTIONS_FILE = 'instructions.md';
 const MEMORY_DIR_NAME = 'memory';
 const FILES_DIR_NAME = 'files';
+const OUTCOME_DIR_NAME = 'outcome';
 const OUTPUTS_DIR_NAME = 'outputs';
 const ROLES_DIR_NAME = 'roles';
 const SETUP_SCRIPT_FILE = 'setup.sh';
@@ -144,6 +147,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       memoryDir,
       memoryIndexFile: join(memoryDir, PROJECT_MEMORY_INDEX_FILE),
       filesDir: join(rootDir, FILES_DIR_NAME),
+      outcomeDir: join(rootDir, OUTCOME_DIR_NAME),
       outputsDir: join(rootDir, OUTPUTS_DIR_NAME),
       rolesDir: join(rootDir, ROLES_DIR_NAME),
       setupScriptFile: join(rootDir, SETUP_SCRIPT_FILE),
@@ -183,9 +187,11 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     const meta = await this.get(projectId);
     if (meta === undefined) return undefined;
     const paths = this.pathsOf(projectId);
-    const [instructions, memory, outputs, roles] = await Promise.all([
+    await copyPinsToOutcome(this, projectId);
+    const [instructions, memory, outcome, outputs, roles] = await Promise.all([
       this.readInstructionsUnchecked(paths),
       this.listMemoryUnchecked(paths, false),
+      listOutcome(this, projectId),
       this.listOutputsUnchecked(paths),
       this.listRolesUnchecked(paths),
     ]);
@@ -199,6 +205,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       instructions,
       memory,
       memoryIndexContent,
+      outcome,
       outputs,
       roles,
     };
@@ -795,6 +802,12 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
 
   async deleteFile(projectId: string, fileId: string): Promise<void> {
     assertValidProjectId(projectId);
+    if (fileId.startsWith(OUTCOME_FILE_ID_PREFIX)) {
+      await this.requireMeta(projectId);
+      if (!(await deleteFromOutcome(this, projectId, fileId.slice(OUTCOME_FILE_ID_PREFIX.length)))) throw fileNotFound(fileId);
+      this.emitChange(projectId, ['outputs']);
+      return;
+    }
     await this.withProjectLock(projectId, async () => {
       const meta = await this.requireMeta(projectId);
       const paths = this.pathsOf(projectId);
@@ -936,8 +949,8 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
 
   async usage(projectId: string): Promise<ProjectUsage> {
     const meta = await this.requireMeta(projectId);
-    const outputs = await this.listOutputsUnchecked(this.pathsOf(projectId));
-    return this.threadsReader.usage(projectId, meta.coordinatorSessionId, outputs.length);
+    const [outcome, outputs] = await Promise.all([listOutcome(this, projectId), this.listOutputsUnchecked(this.pathsOf(projectId))]);
+    return this.threadsReader.usage(projectId, meta.coordinatorSessionId, outcome.length + outputs.length);
   }
 
   async dailyUsage(projectId: string, timeZone?: string): Promise<ProjectDailyUsageReport> {
@@ -1019,31 +1032,6 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     }
   }
 
-  async recordOutputAuthor(
-    projectId: string,
-    paths: readonly string[],
-    { threadId, since }: { readonly threadId: string | undefined; readonly since: number },
-  ): Promise<void> {
-    await this.withProjectLock(projectId, async () => {
-      const { approvalsDir, outputsDir } = this.pathsOf(projectId);
-      const file = join(approvalsDir, OUTPUT_AUTHORS_FILE);
-      const authors = await readOutputAuthors(file);
-      const now = Date.now();
-      // Who was recorded while this call ran made the file with a call of its own.
-      const own = paths.filter((path) => (authors[path]?.at ?? 0) < since);
-      if (own.length === 0) return;
-      const kept = await Promise.all(
-        Object.entries(authors).map(async (entry) => ((await fileExists(join(outputsDir, entry[0]))) ? [entry] : [])),
-      );
-      const next = {
-        ...Object.fromEntries(kept.flat()),
-        ...Object.fromEntries(own.map((path) => [path, { ...(threadId === undefined ? {} : { threadId }), at: now }])),
-      };
-      await writeInside(join(approvalsDir, '..', '..'), file, `${JSON.stringify(next, null, 2)}\n`);
-    });
-    this.emitChange(projectId, ['outputs']);
-  }
-
   async recordScriptChange(
     projectId: string,
     kind: ProjectScriptKind,
@@ -1086,6 +1074,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
         paths.instructionsFile,
         paths.memoryDir,
         paths.filesDir,
+        paths.outcomeDir,
         paths.outputsDir,
         paths.rolesDir,
         paths.setupScriptFile,
@@ -1186,6 +1175,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       mkdir(paths.rootDir, { recursive: true }),
       mkdir(paths.memoryDir, { recursive: true }),
       mkdir(paths.filesDir, { recursive: true }),
+      mkdir(paths.outcomeDir, { recursive: true }),
       mkdir(paths.outputsDir, { recursive: true }),
       mkdir(paths.rolesDir, { recursive: true }),
     ]);
@@ -1474,7 +1464,7 @@ function classifyProjectChangePath(
   if (normalized === normalize(paths.instructionsFile)) return 'instructions';
   if (isSameOrInsidePath(normalized, paths.memoryDir)) return 'memory';
   if (isSameOrInsidePath(normalized, paths.filesDir)) return 'files';
-  if (isSameOrInsidePath(normalized, paths.outputsDir)) return 'outputs';
+  if ([paths.outcomeDir, paths.outputsDir].some((dir) => isSameOrInsidePath(normalized, dir))) return 'outputs';
   if (isSameOrInsidePath(normalized, paths.rolesDir)) return 'roles';
   if (normalized === normalize(paths.setupScriptFile)) return 'scripts';
   if (normalized === normalize(paths.cleanupScriptFile)) return 'scripts';
@@ -1563,13 +1553,6 @@ async function readSavedInstructionsHash(file: string): Promise<string | undefin
   } catch {
     return undefined;
   }
-}
-
-async function fileExists(path: string): Promise<boolean> {
-  return stat(path).then(
-    () => true,
-    () => false,
-  );
 }
 
 async function readScriptChanges(

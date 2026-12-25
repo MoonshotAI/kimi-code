@@ -2478,7 +2478,6 @@ export interface KimiWebApi {
     input: { file: Blob; name?: string; note?: string; signal?: AbortSignal },
   ): Promise<AppProjectFile>;
   deleteProjectFile(projectId: string, fileId: string): Promise<{ deleted: true; fileId: string }>;
-  unpinProjectFile(projectId: string, pinId: string): Promise<{ unpinned: true; pinId: string }>;
   downloadProjectFile(
     projectId: string,
     fileId: string,
@@ -2876,6 +2875,19 @@ export interface AppProjectOutput {
   updatedAt: string;
 }
 
+export interface AppProjectOutcomeEntry {
+  id: string;
+  name: string;
+  path: string;
+  kind: 'file' | 'folder';
+  note?: string;
+  threadId?: string;
+  addedAt: string;
+  size?: number;
+  mimeType?: string;
+  childCount?: number;
+}
+
 export interface AppProjectPin {
   id: string;
   name: string;
@@ -2972,6 +2984,7 @@ export interface AppProjectPaths {
   rootDir: string;
   filesDir: string;
   memoryDir: string;
+  outcomeDir?: string;
   outputsDir: string;
   rolesDir: string;
 }
@@ -3011,6 +3024,7 @@ export interface AppProjectSummary {
 export interface AppProjectDetail extends AppProjectSummary {
   instructions: string;
   memory: AppProjectMemoryEntry[];
+  outcome?: AppProjectOutcomeEntry[];
   outputs: AppProjectOutput[];
   pins: AppProjectPin[];
   roles: AppProjectRole[];

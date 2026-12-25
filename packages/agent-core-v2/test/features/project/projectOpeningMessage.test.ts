@@ -21,6 +21,7 @@ function snapshot(meta: { name: string; description?: string }, instructions = '
     instructions,
     memory: [],
     memoryIndexContent: '',
+    outcome: [],
     outputs: [],
     roles: [],
   };

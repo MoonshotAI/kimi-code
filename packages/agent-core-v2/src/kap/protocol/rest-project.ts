@@ -86,6 +86,20 @@ export const projectOutputSchema = z.object({
 });
 export type ProjectOutput = z.infer<typeof projectOutputSchema>;
 
+export const projectOutcomeEntrySchema = z.object({
+  id: z.string().min(1).describe('Its file id: content, folder entries and deletion go through the file routes.'),
+  name: z.string().min(1),
+  path: z.string().min(1),
+  kind: z.enum(['file', 'folder']),
+  note: z.string().optional(),
+  thread_id: z.string().min(1).optional().describe('The thread that added it. Absent for what the coordinator or the user put there.'),
+  added_at: isoDateTimeSchema,
+  size: z.number().int().nonnegative().optional(),
+  mime_type: z.string().optional(),
+  child_count: z.number().int().nonnegative().optional(),
+});
+export type ProjectOutcomeEntry = z.infer<typeof projectOutcomeEntrySchema>;
+
 export const projectPinSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -178,6 +192,7 @@ export const projectPathsSchema = z.object({
   root_dir: z.string().min(1),
   files_dir: z.string().min(1),
   memory_dir: z.string().min(1),
+  outcome_dir: z.string().min(1).optional(),
   outputs_dir: z.string().min(1),
   roles_dir: z.string().min(1),
 });
@@ -251,10 +266,14 @@ export type ProjectSummary = z.infer<typeof projectSummarySchema>;
 export const projectDetailSchema = projectSummarySchema.extend({
   instructions: z.string(),
   memory: z.array(projectMemoryEntrySchema),
+  outcome: z
+    .array(projectOutcomeEntrySchema)
+    .optional()
+    .describe('What is in the outcome folder of the project, newest first. Absent in versions without that folder.'),
   outputs: z.array(projectOutputSchema),
   pins: z
     .array(projectPinSchema)
-    .describe('The files and folders that threads pinned as their results, newest first. Their content goes through the file routes with the file id "pin:" and the pin id.'),
+    .describe('The files and folders that threads of earlier versions pinned as their results, newest first; now they are added to outcome. Their content goes through the file routes with the file id "pin:" and the pin id.'),
   roles: z.array(projectRoleSchema),
   paths: projectPathsSchema,
 });

@@ -361,10 +361,11 @@ describe('project permissions through the real policy chain', () => {
       ).toContain('approvals');
     });
 
-    it('may still write notes and deliverables', async () => {
+    it('may still write notes, and puts results into Outcome with the tool', async () => {
       const decide = chainOf(agentId);
       expect(await decide(file('Write', join(paths.memoryDir, 'note.md')))).toBe('allowed');
-      expect(await decide(file('Edit', join(paths.outputsDir, 'report.md')))).toBe('allowed');
+      expect(await decide(file('Edit', join(paths.outcomeDir, 'report.md')))).toContain('only with AddToOutcome');
+      expect(await decide(call('AddToOutcome', { add: [{ name: 'report.md', content: 'x' }] }))).toBe('allowed');
     });
   });
 
@@ -404,10 +405,10 @@ describe('project permissions through the real policy chain', () => {
       expect(await decide(call('SendMessage', { to: 'coordinator' }))).toBe('allowed');
     });
 
-    it('without editing it still writes notes and deliverables, but not the settings of the project', async () => {
+    it('without editing it still writes notes, but not the settings of the project', async () => {
       allow({ off: ['edit'] });
       const decide = chainOf(agentId);
-      expect(await decide(file('Write', join(paths.outputsDir, 'report.md')))).toBe('allowed');
+      expect(await decide(file('Write', join(paths.outcomeDir, 'report.md')))).toContain('only with AddToOutcome');
       expect(await decide(file('Edit', join(paths.memoryDir, 'note.md')))).toBe('allowed');
       expect(await decide(file('Write', paths.instructionsFile))).not.toBe('allowed');
       expect(await decide(file('Write', join(homeDir, 'approvals', 'x')))).toContain('approvals');
@@ -416,7 +417,8 @@ describe('project permissions through the real policy chain', () => {
     it('without editing and commands it is read-only: notes yes, commands and changing MCP tools no', async () => {
       allow({ off: ['edit', 'commands'] });
       const decide = chainOf(agentId);
-      expect(await decide(file('Write', join(paths.outputsDir, 'report.md')))).toBe('allowed');
+      expect(await decide(file('Write', join(paths.memoryDir, 'note.md')))).toBe('allowed');
+      expect(await decide(file('Read', join(paths.outcomeDir, 'report.md')))).toBe('allowed');
       expect(await decide(file('Read', join(worktree, 'a.ts')))).toBe('allowed');
       expect(await decide(bash('ls'))).toContain('run commands');
       expect(await decide(mcp('linear', 'create'))).toContain("can't edit files or run commands");
@@ -550,7 +552,7 @@ describe('project permissions through the real policy chain', () => {
       const decide = chainOf(agentId);
       for (const allowed of [
         join(paths.memoryDir, 'MEMORY.md'),
-        join(paths.outputsDir, 'deep', 'out.md'),
+        join(paths.memoryDir, 'deep', 'note.md'),
         join(paths.rootDir, 'setup.sh'),
         join(paths.rootDir, 'cleanup.sh'),
       ]) {
@@ -563,6 +565,8 @@ describe('project permissions through the real policy chain', () => {
         join(paths.rolesDir, 'reviewer.md'),
         join(paths.rootDir, 'worktrees.json'),
         join(paths.memoryDir, '..', 'project.json'),
+        join(paths.outcomeDir, 'report.md'),
+        join(paths.outcomeDir, 'site', 'index.html'),
       ]) {
         expect(await decide(file('Write', denied)), denied).not.toBe('allowed');
         expect(await decide(file('Edit', denied)), denied).not.toBe('allowed');
@@ -571,10 +575,10 @@ describe('project permissions through the real policy chain', () => {
 
     it('does not treat a link inside memory/ as memory', async () => {
       await symlink(mainFolder, join(paths.memoryDir, 'escape'));
-      await symlink(join(mainFolder, 'not-there-yet.ts'), join(paths.outputsDir, 'dangling.ts'));
+      await symlink(join(mainFolder, 'not-there-yet.ts'), join(paths.memoryDir, 'dangling.ts'));
       const decide = chainOf(NO_CHANGES);
       expect(await decide(file('Write', join(paths.memoryDir, 'escape', 'app.ts')))).toContain(NO_CHANGES_REFUSAL);
-      expect(await decide(file('Write', join(paths.outputsDir, 'dangling.ts')))).toContain(NO_CHANGES_REFUSAL);
+      expect(await decide(file('Write', join(paths.memoryDir, 'dangling.ts')))).toContain(NO_CHANGES_REFUSAL);
     });
   });
 
@@ -680,7 +684,7 @@ describe('project permissions through the real policy chain', () => {
       roles: paths.rolesDir,
       files: paths.filesDir,
       memory: paths.memoryDir,
-      outputs: paths.outputsDir,
+      outcome: paths.outcomeDir,
       home: homeDir,
       id: nodePath.basename(paths.rootDir),
     });
@@ -724,11 +728,21 @@ describe('project permissions through the real policy chain', () => {
     });
 
     it.each([
+      'cp report.md "<outcome>/"',
+      'echo x > "<outcome>/report.md"',
+      'rm "<outcome>/report.md"',
+      'cd "<outcome>" && touch a.md',
+    ])('changes Outcome only with the tool: `%s`', async (command) => {
+      expect(await chainOf(WRITABLE)(bash(fill(command)))).toContain('only with AddToOutcome');
+    });
+
+    it.each([
       'cat "<root>/instructions.md"',
       'cat "<roles>/implementer.md" | head -5',
       'cp "<files>/a.csv" .',
-      'python3 count.py "<files>/a.csv" > "<outputs>/count.txt"',
-      'unzip -o "<files>/a.zip" -d "<outputs>"',
+      'python3 count.py "<files>/a.csv" > "<memory>/count.txt"',
+      'unzip -o "<files>/a.zip" -d "<memory>"',
+      'cat "<outcome>/report.md" > copy.md',
       'echo note >> "<memory>/MEMORY.md"',
       'echo "npm ci" > "<root>/setup.sh"',
       'rm -f build.log && npm test',
