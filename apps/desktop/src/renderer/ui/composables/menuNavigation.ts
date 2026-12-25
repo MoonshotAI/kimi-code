@@ -44,6 +44,7 @@ export interface MenuKeydownHandlers {
 }
 
 export function handleMenuKeydown(event: KeyboardEvent, handlers: MenuKeydownHandlers): void {
+  if (isImeKeyEvent(event)) return;
   if (event.key === 'Escape') {
     event.preventDefault();
     event.stopPropagation();
@@ -54,7 +55,7 @@ export function handleMenuKeydown(event: KeyboardEvent, handlers: MenuKeydownHan
     handlers.close({ restoreFocus: false });
     return;
   }
-  if (event.defaultPrevented || isImeKeyEvent(event)) return;
+  if (event.defaultPrevented) return;
   const inInput = event.target instanceof HTMLInputElement;
   if (event.key === 'ArrowDown') {
     event.preventDefault();

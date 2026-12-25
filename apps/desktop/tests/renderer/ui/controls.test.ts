@@ -304,6 +304,24 @@ describe('the select control', () => {
     expect(changes).toEqual(['inter']);
     expect(isOpen()).toBe(false);
   });
+
+  it('leaves Escape and Tab to the input method while composing', async () => {
+    const { trigger, isOpen } = mountSelect('', { filterable: true, filterPlaceholder: 'Filter fonts' });
+    trigger.click();
+    await settle();
+    const input = screen.getByRole('textbox', { name: 'Filter fonts' });
+    document.dispatchEvent(new Event('compositionstart'));
+    press(input, 'Escape');
+    await settle();
+    expect(isOpen()).toBe(true);
+    press(input, 'Tab');
+    await settle();
+    expect(isOpen()).toBe(true);
+    input.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    press(input, 'Escape');
+    await settle();
+    expect(isOpen()).toBe(false);
+  });
 });
 
 describe('dragging a scrollbar', () => {
