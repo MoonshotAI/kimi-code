@@ -1537,6 +1537,63 @@ describe('ChangesPanel', () => {
       expect(cardOf(el).querySelector('.cfc-body')!.textContent).toBe(before);
     });
 
+    it('leaves the hidden lines that were opened as they are after going to another base and back', async () => {
+      const store = changesStore();
+      const linesOf = { main: [10, 'from main'], older: [7, 'from older'] } as const;
+      apiMock.getFileDiff.mockImplementation(async (_sid: string, path: string, input: { base: 'main' | 'older' }) => {
+        const [at, line] = linesOf[input.base];
+        return { path, diff: `@@ -${at},4 +${at},4 @@\n-old line\n+${line}\n one\n two\n three\n`, truncated: false };
+      });
+      const keyOf = (base: string): string => store.diffCacheKey('s1\0/repo', `branch:${base}`, 'src/gitService.ts');
+      mountPanel();
+      await flush();
+      await compareWith('older');
+      store.revealLines(keyOf('older'), [4, 12]);
+      await compareWith('main');
+      store.revealLines(keyOf('main'), [1, 9]);
+      for (const base of ['older', 'main', 'older', 'main']) await compareWith(base);
+      expect(store.revealedLinesOf(keyOf('main'))).toEqual([[1, 9]]);
+      expect(store.revealedLinesOf(keyOf('older'))).toEqual([[4, 12]]);
+    });
+
+    it('keeps the lines while the answer for a base chosen before comes in', async () => {
+      const el = await openOn('main');
+      await compareWith('older');
+      const older = last('older');
+      await compareWith('oldest');
+      older.answer('from older');
+      await flush();
+      expect(cardOf(el).querySelector('.cfc-loading')).toBeNull();
+      expect(cardOf(el).textContent).toContain('from main');
+    });
+
+    it('does not keep lines that could not be updated', async () => {
+      const el = await openOn('main');
+      const refreshed = useChanges().refreshChanges('s1', { root: '/repo' });
+      await flush();
+      last('main').fail();
+      await refreshed;
+      await flush();
+      expect(cardOf(el).querySelector('.cfc-stale')).not.toBeNull();
+      await compareWith('older');
+      expect(cardOf(el).querySelector('.cfc-loading')).not.toBeNull();
+      expect(cardOf(el).textContent).not.toContain('from main');
+    });
+
+    it('does not bring old lines back for a file that the other base only lists later', async () => {
+      const el = await openOn('main');
+      const listing = (files: unknown[]) => async () => ({ ...statusFixture(), revision: { files, additions: 6, deletions: 2 } });
+      apiMock.getGitStatus.mockImplementation(listing(statusFixture().files!.slice(1)));
+      await compareWith('older');
+      expect(cardOf(el)).toBeNull();
+
+      apiMock.getGitStatus.mockImplementation(listing(statusFixture().files!));
+      await useChanges().refreshChanges('s1', { root: '/repo' });
+      await flush();
+      expect(cardOf(el).querySelector('.cfc-loading')).not.toBeNull();
+      expect(cardOf(el).textContent).not.toContain('from main');
+    });
+
     it('shows the placeholder for a file that was closed, and for another view', async () => {
       const el = await openOn('main');
       const store = changesStore();

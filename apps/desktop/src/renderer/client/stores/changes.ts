@@ -367,6 +367,8 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     view.status = status;
     view.revision = revision;
     view.missingBase = missingBase;
+    const listed = new Set(revision?.files.map(({ path }) => path));
+    view.previousDiffKeys = Object.fromEntries(Object.entries(view.previousDiffKeys).filter(([path]) => listed.has(path)));
     view.statusVersion += 1;
     view.loading = false;
     view.refreshing = false;
@@ -473,9 +475,11 @@ export const useChangesStore = defineStore('kimi.changes', () => {
   function commitDiff(cacheKey: string, seq: number, state: Omit<ChangesFileDiffState, 'loading' | 'refreshing'>): void {
     if (diffSeqs.get(cacheKey) !== seq) return;
     const replaced = forgetPreviousDiff(cacheKey);
-    const previous = (replaced === undefined ? diffs.value[cacheKey] : diffOf(replaced))?.lines ?? [];
-    if (sameLines(previous, state.lines)) {
-      diffs.value[cacheKey] = { ...state, lines: previous, loading: false, refreshing: false };
+    const existing = diffs.value[cacheKey];
+    const previous = existing?.lines ?? [];
+    const shown = existing?.fetchedVersion === undefined && replaced !== undefined ? diffOf(replaced)?.lines ?? [] : previous;
+    if (sameLines(shown, state.lines)) {
+      diffs.value[cacheKey] = { ...state, lines: shown, loading: false, refreshing: false };
       return;
     }
     const revealed = revealedLines.value[cacheKey];
