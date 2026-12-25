@@ -214,7 +214,7 @@ function confirm(): void {
           />
         </FormField>
       </div>
-      <FormField :label="t('providers.advanced.supportEfforts')">
+      <FormField group :label="t('providers.advanced.supportEfforts')">
         <div class="pmad-efforts">
           <div v-for="(item, index) in efforts" :key="item.id" class="pmad-effort">
             <Input
@@ -249,7 +249,7 @@ function confirm(): void {
           </IconButton>
         </div>
       </FormField>
-      <FormField :label="t('providers.advanced.capabilities')">
+      <FormField group :label="t('providers.advanced.capabilities')">
         <div class="pmad-caps">
           <div v-for="cap in MANAGED_MODEL_CAPABILITIES" :key="cap" class="pmad-cap">
             <span>{{ t(CAPABILITY_LABEL_KEYS[cap]) }}</span>

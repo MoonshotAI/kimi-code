@@ -161,6 +161,17 @@ describe('ProviderModelTable advanced settings', () => {
     expect(switches().map((el) => el.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
   });
 
+  it('gives every control a unique id and points every field label at an existing control', async () => {
+    mountTable([modelRow()], { locale: 'zh' });
+    await openAdvanced();
+    const ids = [...dialog().querySelectorAll('[id]')].map((el) => el.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    const dangling = [...dialog().querySelectorAll('label[for]')]
+      .map((label) => label.getAttribute('for') ?? '')
+      .filter((target) => dialog().querySelectorAll(`[id="${target}"]`).length !== 1);
+    expect(dangling).toEqual([]);
+  });
+
   it('adds a level box from the plus button, edits and removes levels, and writes them back on confirm', async () => {
     const { rows, change } = mountTable([modelRow()]);
     await openAdvanced();

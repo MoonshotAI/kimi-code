@@ -8,24 +8,37 @@ const props = withDefaults(defineProps<{
   hint?: string;
   error?: string;
   reserveMessage?: boolean;
+  group?: boolean;
 }>(), {
   reserveMessage: true,
+  group: false,
 });
 
 const uid = useId();
 const controlId = `${uid}-control`;
+const labelId = `${uid}-label`;
 const messageId = `${uid}-message`;
 
 const invalid = computed(() => Boolean(props.error));
 const message = computed(() => props.error || props.hint || '');
 const describedBy = computed(() => (message.value ? messageId : undefined));
 
-provide(FormFieldContextKey, { controlId, messageId, describedBy, invalid });
+if (!props.group) {
+  provide(FormFieldContextKey, { controlId, messageId, describedBy, invalid });
+}
 </script>
 
 <template>
-  <div class="ui-form-field" :class="{ 'has-error': invalid }">
-    <label v-if="label" class="ui-form-field__label" :for="controlId">
+  <div
+    class="ui-form-field"
+    :class="{ 'has-error': invalid }"
+    :role="group ? 'group' : undefined"
+    :aria-labelledby="group && label ? labelId : undefined"
+  >
+    <span v-if="group && label" :id="labelId" class="ui-form-field__label">
+      {{ label }}<span v-if="required" class="ui-form-field__req" aria-hidden="true">*</span>
+    </span>
+    <label v-else-if="label" class="ui-form-field__label" :for="controlId">
       {{ label }}<span v-if="required" class="ui-form-field__req" aria-hidden="true">*</span>
     </label>
     <slot />

@@ -45,6 +45,7 @@ const props = withDefaults(defineProps<{
   filterPlaceholder?: string;
   menuMinWidth?: number;
   menuAlign?: 'start' | 'end';
+  id?: string;
 }>(), {
   placeholder: '',
   variant: 'filled',
@@ -361,7 +362,7 @@ onUnmounted(() => {
   >
     <button
       v-bind="attrs"
-      :id="field?.controlId"
+      :id="id ?? field?.controlId"
       ref="triggerRef"
       class="ui-select__trigger"
       type="button"
