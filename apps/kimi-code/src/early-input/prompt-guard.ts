@@ -6,10 +6,13 @@ export interface PromptGuard {
   dispose(): void;
 }
 
-export function guardPromptFromEarlyKeys(): PromptGuard {
+export async function guardPromptFromEarlyKeys(): Promise<PromptGuard> {
   const early = getEarlyInput();
-  if (early === undefined) return { accepts: () => true, dispose: () => {} };
+  const unguarded = { accepts: () => true, dispose: () => {} };
+  if (early === undefined) return unguarded;
+  const pressed = await early.takeWaitingKeys();
   early.withdraw();
+  if (!pressed) return unguarded;
   let open = false;
   const gate = new QuietGate(() => {
     open = true;

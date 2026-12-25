@@ -9,11 +9,16 @@ export class EarlyTerminal extends ProcessTerminal {
   onReport: ((data: string) => void) | undefined;
   onKeyboardProtocol: ((kittyActive: boolean) => void) | undefined;
 
+  private lastInput = '';
   private deliverTo: ((data: string) => void) | undefined;
   private resized: (() => void) | undefined;
   private running = false;
   private handingOver = false;
   private writing = false;
+
+  get hasUnfinishedKey(): boolean {
+    return this.lastInput.endsWith('\u001B');
+  }
 
   get isWriting(): boolean {
     return this.writing;
@@ -24,6 +29,7 @@ export class EarlyTerminal extends ProcessTerminal {
     this.resized = onResize;
     if (this.running) return;
     this.running = true;
+    process.stdin.on('data', this.noteInput);
     super.start(
       (data) => {
         this.receive(data);
@@ -37,6 +43,7 @@ export class EarlyTerminal extends ProcessTerminal {
   override stop(): void {
     if (this.handingOver) return;
     this.running = false;
+    process.stdin.off('data', this.noteInput);
     super.stop();
   }
 
@@ -66,6 +73,10 @@ export class EarlyTerminal extends ProcessTerminal {
   deliver(data: string): void {
     this.deliverTo?.(data);
   }
+
+  private readonly noteInput = (data: string | Buffer): void => {
+    this.lastInput = data.toString();
+  };
 
   private receive(data: string): void {
     this.onKeyboardProtocol?.(this.kittyProtocolActive);

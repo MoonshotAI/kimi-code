@@ -75,6 +75,7 @@ export class EarlyInput {
   private readonly cleanups: (() => void)[] = [];
   private state: 'shown' | 'taken' | 'withdrawn' = 'shown';
   private holding = true;
+  private pressed = false;
   private echoing = true;
   private gate: QuietGate | undefined;
   private flowControlClaimed = false;
@@ -136,9 +137,23 @@ export class EarlyInput {
     this.ui.stop();
   }
 
+  async takeWaitingKeys(): Promise<boolean> {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
+    return this.pressed || this.terminal.hasUnfinishedKey;
+  }
+
   letPromptAnswer(): void {
     this.log.keepTextOnly();
     this.gate?.dispose();
+    if (!this.pressed && !this.terminal.hasUnfinishedKey) {
+      this.stopHolding();
+      return;
+    }
     this.gate = new QuietGate(() => {
       this.stopHolding();
     });
@@ -154,12 +169,22 @@ export class EarlyInput {
   replay(target: ReplayTarget, options: { readonly canSubmit: boolean; readonly disablePasteBurst: boolean }): void {
     this.gate?.dispose();
     this.gate = undefined;
-    if (!options.canSubmit) this.log.keepTextOnly();
+    if (!options.canSubmit) {
+      this.log.keepTextOnly();
+      this.gate = new QuietGate(() => {
+        this.finishReplay(target, options.disablePasteBurst);
+      });
+      return;
+    }
+    this.finishReplay(target, options.disablePasteBurst);
+  }
+
+  private finishReplay(target: ReplayTarget, disablePasteBurst: boolean): void {
     target.setDisablePasteBurst(true);
     try {
       for (const key of this.log.take()) target.handleInput?.(key);
     } finally {
-      target.setDisablePasteBurst(options.disablePasteBurst);
+      target.setDisablePasteBurst(disablePasteBurst);
     }
     this.stopHolding();
   }
@@ -172,6 +197,7 @@ export class EarlyInput {
   private receiveKey(data: string): boolean {
     if (!this.holding) return false;
     if (isKeyRelease(data)) return true;
+    this.pressed = true;
     this.gate?.touch();
     if (this.state === 'shown' && this.echoing && this.handleExitKey(data)) return true;
     this.clearPendingExit();
@@ -197,11 +223,7 @@ export class EarlyInput {
       this.ui.requestRender();
       return true;
     }
-    if (this.pendingExit === kind) {
-      this.withdraw();
-      process.stdout.write(`${' '.repeat(CHROME_GUTTER)}Bye!\n`);
-      process.exit(0);
-    }
+    if (this.pendingExit === kind) return this.exit();
     this.clearPendingExit();
     this.pendingExit = kind;
     this.pendingExitTimer = setTimeout(() => {
@@ -210,6 +232,12 @@ export class EarlyInput {
     }, EXIT_CONFIRM_WINDOW_MS);
     this.ui.requestRender();
     return true;
+  }
+
+  private exit(): never {
+    this.withdraw();
+    process.stdout.write(`${' '.repeat(CHROME_GUTTER)}Bye!\n`);
+    process.exit(0);
   }
 
   private clearPendingExit(): void {

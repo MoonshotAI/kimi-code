@@ -1068,6 +1068,13 @@ export class KimiTUI {
     this.refreshTerminalThemeTracking();
   }
 
+  private letStartupPromptAnswer(): void {
+    const early = getEarlyInput();
+    if (early === undefined) return;
+    this.state.ui.renderNow();
+    early.letPromptAnswer();
+  }
+
   private replayEarlyKeys(): void {
     const { editor } = this.state;
     getEarlyInput()?.replay(editor, {
@@ -5367,6 +5374,7 @@ export class KimiTUI {
   }
 
   private async runMigrationScreen(plan: MigrationPlan): Promise<MigrationScreenResult> {
+    await getEarlyInput()?.takeWaitingKeys();
     const result = await new Promise<MigrationScreenResult>((resolve) => {
       const screen = new MigrationScreenComponent({
         plan,
@@ -5381,7 +5389,7 @@ export class KimiTUI {
         },
       });
       this.mountEditorReplacement(screen);
-      getEarlyInput()?.letPromptAnswer();
+      this.letStartupPromptAnswer();
     });
     getEarlyInput()?.holdAgain();
     this.restoreEditor();
@@ -5426,6 +5434,7 @@ export class KimiTUI {
       return false;
     }
     this.startEventLoop();
+    await getEarlyInput()?.takeWaitingKeys();
     const interaction = this.programStatus.startInteraction({
       kind: 'permission',
       message: 'Workspace trust required',
@@ -5444,7 +5453,7 @@ export class KimiTUI {
             },
           }),
         );
-        getEarlyInput()?.letPromptAnswer();
+        this.letStartupPromptAnswer();
       });
     } finally {
       this.programStatus.endInteraction(interaction);

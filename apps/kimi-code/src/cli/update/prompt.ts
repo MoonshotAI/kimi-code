@@ -148,7 +148,7 @@ export async function promptForInstallChoice(
   const input = options.input ?? process.stdin;
   const output = options.output ?? process.stdout;
   const choices = createInstallPromptChoices(options.plan);
-  const guard = guardPromptFromEarlyKeys();
+  const guard = await guardPromptFromEarlyKeys();
   let selectedIndex = getDefaultInstallPromptSelection(choices);
 
   return new Promise<InstallPromptChoiceValue>((resolve) => {

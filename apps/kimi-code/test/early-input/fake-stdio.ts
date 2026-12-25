@@ -1,40 +1,38 @@
-import { PassThrough } from 'node:stream';
+import { EventEmitter } from 'node:events';
+import { StringDecoder } from 'node:string_decoder';
 
-import { onTestFinished, vi } from 'vitest';
+import { expect, onTestFinished, vi } from 'vitest';
 
 import { VirtualTerminal } from '../../../../packages/pi-tui/test/virtual-terminal';
 
 export interface FakeStdio {
   readonly output: () => string;
   readonly isRaw: () => boolean;
-  type(data: string | Buffer): Promise<void>;
+  type(data: string | Buffer): void;
   rows(): Promise<string[]>;
+  rowsShowing(text: string): Promise<string[]>;
   resize(columns: number, rows: number): void;
 }
 
-export async function settle(): Promise<void> {
-  for (let turn = 0; turn < 3; turn += 1) {
-    await new Promise((resolve) => {
-      setImmediate(resolve);
-    });
-  }
-}
-
-export function useFakeStdio(columns = 100, rows = 30): FakeStdio {
-  const screen = new VirtualTerminal(columns, rows);
+export function useFakeStdio(columns = 100, height = 30): FakeStdio {
+  const screen = new VirtualTerminal(columns, height);
   let raw = false;
   let output = '';
-  const stdin = Object.assign(new PassThrough(), {
+  const decoder = new StringDecoder('utf8');
+  const stdin = Object.assign(new EventEmitter(), {
     isTTY: true,
     setRawMode(mode: boolean) {
       raw = mode;
       return stdin;
     },
+    setEncoding: () => stdin,
+    resume: () => stdin,
+    pause: () => stdin,
   });
   Object.defineProperty(stdin, 'isRaw', { get: () => raw });
   const originalStdin = Object.getOwnPropertyDescriptor(process, 'stdin')!;
   Object.defineProperty(process, 'stdin', { configurable: true, value: stdin });
-  const size = { columns, rows };
+  const size = { columns, rows: height };
   const originals = (['isTTY', 'columns', 'rows'] as const).map(
     (key) => [key, Object.getOwnPropertyDescriptor(process.stdout, key)] as const,
   );
@@ -54,20 +52,25 @@ export function useFakeStdio(columns = 100, rows = 30): FakeStdio {
       if (descriptor === undefined) Reflect.deleteProperty(process.stdout, key);
       else Object.defineProperty(process.stdout, key, descriptor);
     }
-    stdin.destroy();
   });
+  const rows = async (): Promise<string[]> => {
+    await screen.flush();
+    return screen.getViewport().map((line) => line.trimEnd());
+  };
   return {
     output: () => output,
     isRaw: () => raw,
-    async type(data) {
-      stdin.write(data);
-      await settle();
+    type(data) {
+      const text = decoder.write(Buffer.from(data));
+      if (text !== '') stdin.emit('data', text);
     },
-    async rows() {
-      await vi.waitFor(async () => {
-        await screen.flush();
+    rows,
+    async rowsShowing(text) {
+      return vi.waitFor(async () => {
+        const shown = await rows();
+        expect(shown.join('\n')).toContain(text);
+        return shown;
       });
-      return screen.getViewport().map((line) => line.trimEnd());
     },
     resize(nextColumns, nextRows) {
       Object.assign(size, { columns: nextColumns, rows: nextRows });

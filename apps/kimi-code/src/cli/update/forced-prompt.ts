@@ -84,7 +84,7 @@ export async function promptForForcedUpgradeChoice(
   const output = options.output ?? process.stdout;
   const choiceCount = options.canInstall ? 2 : 1;
   let selectedIndex = 0;
-  const guard = guardPromptFromEarlyKeys();
+  const guard = await guardPromptFromEarlyKeys();
   return new Promise((resolve) => {
     let lineCount = 0;
     let settled = false;
