@@ -48,6 +48,7 @@ import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSe
 import {
   DANGEROUS_COMMAND_GUARD_ENV,
   PERMISSION_SECTION,
+  SENSITIVE_FILE_GUARD_ENV,
 } from '#/agent/permissionRules/configSection';
 import type { PermissionConfig } from '#/agent/permissionRules/permissionConfig';
 import { IMAGE_SECTION } from '#/agent/media/configSection';
@@ -1512,6 +1513,25 @@ describe('config deprecations', () => {
     return { config, disposables, storage };
   }
 
+  it('keeps reporting a broken file while the file is read again', async () => {
+    const { config, disposables } = await createConfig({}, 'broken = = 1');
+    const broken = [{ severity: 'error', message: expect.stringContaining('Failed to parse') }];
+    expect(config.diagnostics()).toEqual(broken);
+
+    const seen: unknown[] = [];
+    let reading = true;
+    const reload = config.reload().finally(() => { reading = false; });
+    while (reading) {
+      seen.push([...config.diagnostics()]);
+      await Promise.resolve();
+    }
+    await reload;
+
+    expect(seen.length).toBeGreaterThan(1);
+    for (const diagnostics of seen) expect(diagnostics).toEqual(broken);
+    disposables.dispose();
+  });
+
   it('warns and ignores retired TOML keys and environment variables', async () => {
     const deprecated = await createConfig({}, '[loop_control]\nmax_retries_per_step = 3\n');
 
@@ -1975,6 +1995,53 @@ describe('permission config section', () => {
     ).toBe(persisted);
 
     restarted.disposables.dispose();
+  });
+
+  it('round-trips sensitive_file_guard in TOML and honors env override without persisting it', async () => {
+    const storage = new InMemoryStorageService();
+    await storage.write(
+      '',
+      'config.toml',
+      new TextEncoder().encode('[permission]\nsensitive_file_guard = false\n'),
+    );
+    const running = await createConfig(storage, {});
+    expect(running.config.get<PermissionConfig>(PERMISSION_SECTION)?.sensitiveFileGuard).toBe(false);
+
+    await running.config.set(PERMISSION_SECTION, { sensitiveFileGuard: true });
+    running.disposables.dispose();
+
+    const persisted = await createConfig(storage, {});
+    expect(persisted.config.get<PermissionConfig>(PERMISSION_SECTION)?.sensitiveFileGuard).toBe(true);
+    persisted.disposables.dispose();
+
+    await storage.write(
+      '',
+      'config.toml',
+      new TextEncoder().encode('[permission]\nsensitive_file_guard = false\n'),
+    );
+    const overridden = await createConfig(storage, { [SENSITIVE_FILE_GUARD_ENV]: 'true' });
+    expect(overridden.config.get<PermissionConfig>(PERMISSION_SECTION)?.sensitiveFileGuard).toBe(true);
+    await overridden.config.set(PERMISSION_SECTION, { rules: DENY_RM });
+    overridden.disposables.dispose();
+
+    const restarted = await createConfig(storage, {});
+    expect(
+      restarted.config.inspect<PermissionConfig | undefined>(PERMISSION_SECTION).userValue
+        ?.sensitiveFileGuard,
+    ).toBe(false);
+    restarted.disposables.dispose();
+
+    await storage.write(
+      '',
+      'config.toml',
+      new TextEncoder().encode('[permission]\nsensitive_file_guard = "nope"\n'),
+    );
+    const invalid = await createConfig(storage, {});
+    expect(invalid.config.get<PermissionConfig>(PERMISSION_SECTION)?.sensitiveFileGuard).toBeUndefined();
+    expect(invalid.config.diagnostics().map((diagnostic) => diagnostic.domain)).toContain(
+      PERMISSION_SECTION,
+    );
+    invalid.disposables.dispose();
   });
 });
 

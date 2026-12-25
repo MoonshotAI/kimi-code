@@ -17,6 +17,7 @@ import { permissionsStore } from '../../../src/renderer/client/stores/permission
 import { queuedPromptViews } from '../../../src/renderer/client/client/queuedPromptViews';
 import { useOptimisticPrompts } from '../../../src/renderer/client/composables/useOptimisticPrompts';
 import { promptStore } from '../../../src/renderer/client/stores/prompt';
+import { sessionViewsStore } from '../../../src/renderer/client/stores/sessionViews';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { warningsStore } from '../../../src/renderer/client/stores/warnings';
 import { workspacesStore } from '../../../src/renderer/client/stores/workspaces';
@@ -133,6 +134,8 @@ function resetStores(): void {
   }
   sessionsStore().setSessions([]);
   sessionsStore().setActiveSessionId(undefined);
+  sessionViewsStore().clearUnread(SID);
+  sessionViewsStore().clearUnread(OTHER);
   modeStore().resetMode();
   permissionsStore().$reset();
   useNewSessionEnvironment().reset();
@@ -1455,5 +1458,115 @@ describe('waiting for a worktree', () => {
     expect(api.getWorkspaceGitBranches).not.toHaveBeenCalled();
     await start(apiError(40001));
     expect(api.getWorkspaceGitBranches).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe('unread clearing when the user speaks in this window', () => {
+  function markBoth(): void {
+    sessionViewsStore().markUnread(SID);
+    sessionViewsStore().markManualUnread(SID);
+  }
+
+  it.each(['turn', 'queue', 'steer'] as const)('clears automatic and manual unread once submitPromptInternal is accepted as %s', async (kind) => {
+    const { pipeline, prompt, api } = rig();
+    api.submitPrompt.mockImplementationOnce(acceptAs(kind));
+    markBoth();
+
+    const outcome = await pipeline.submitPromptInternal(SID, prompt('hello'), {
+      delivery: kind === 'steer' ? 'steer' : 'queue',
+    });
+
+    expect(outcome).toBe(kind === 'queue' ? 'queued' : 'ok');
+    expect(sessionViewsStore().unreadBySession[SID]).toBeUndefined();
+  });
+
+  it('clears unread on sendPrompt, including while the queue is held', async () => {
+    const { pipeline, prompt, state } = rig();
+    state.held = true;
+    markBoth();
+
+    expect(await pipeline.sendPrompt(prompt('queued while held'))).toBe('queued');
+
+    expect(sessionViewsStore().unreadBySession[SID]).toBeUndefined();
+    expect(linedTexts()).toEqual(['queued while held']);
+  });
+
+  it('clears unread on local enqueue and on steerPrompt routed into a held queue', async () => {
+    const { pipeline, prompt, state } = rig();
+    markBoth();
+    pipeline.enqueue(prompt('first'));
+    expect(sessionViewsStore().unreadBySession[SID]).toBeUndefined();
+
+    state.held = true;
+    markBoth();
+    expect(await pipeline.steerPrompt(prompt('steer held'))).toBe('queued');
+    expect(sessionViewsStore().unreadBySession[SID]).toBeUndefined();
+  });
+
+  it('clears unread when activateSkill succeeds or is queued while held, and keeps it when activation fails', async () => {
+    const { pipeline, deps, state } = rig();
+    markBoth();
+    expect(await pipeline.activateSkill('review')).toBe(true);
+    expect(sessionViewsStore().unreadBySession[SID]).toBeUndefined();
+
+    state.held = true;
+    markBoth();
+    expect(await pipeline.activateSkill('review', 'src')).toBe(true);
+    expect(sessionViewsStore().unreadBySession[SID]).toBeUndefined();
+    expect(linedTexts()).toEqual(['/review src']);
+
+    state.held = false;
+    deps.modelProvider.activateSkill.mockResolvedValueOnce(false);
+    markBoth();
+    expect(await pipeline.activateSkill('review')).toBe(false);
+    expect(sessionViewsStore().unreadBySession[SID]).toBe(true);
+  });
+
+  it('clears unread when continueSession succeeds and keeps it when rejected', async () => {
+    const ok = rig();
+    markBoth();
+    expect(await ok.pipeline.continueSession()).toBe('ok');
+    expect(sessionViewsStore().unreadBySession[SID]).toBeUndefined();
+    resetStores();
+
+    const rejected = rig();
+    rejected.api.continueSession.mockRejectedValueOnce(apiError(50001));
+    markBoth();
+    expect(await rejected.pipeline.continueSession()).toBe('rejected');
+    expect(sessionViewsStore().unreadBySession[SID]).toBe(true);
+  });
+
+  it('keeps unread when a submission is rejected, aborted, or withdrawn before reaching the server', async () => {
+    const rejected = rig();
+    rejected.api.submitPrompt.mockRejectedValueOnce(apiError(50001));
+    markBoth();
+    expect(await rejected.pipeline.sendPrompt(rejected.prompt('nope'))).toBe('rejected');
+    expect(sessionViewsStore().unreadBySession[SID]).toBe(true);
+    resetStores();
+
+    const aborted = rig();
+    aborted.api.submitPrompt.mockImplementationOnce(async (_sid: string, input: PromptSubmission) => ({
+      promptId: input.promptId!,
+      userMessageId: input.promptId!,
+      aborted: true,
+    }));
+    markBoth();
+    expect(await aborted.pipeline.sendPrompt(aborted.prompt('stop'))).toBe('stopped');
+    expect(sessionViewsStore().unreadBySession[SID]).toBe(true);
+    resetStores();
+
+    const withdrawn = rig();
+    const gate = Promise.withResolvers<boolean>();
+    withdrawn.deps.whenSessionProfileSettled.mockImplementationOnce(() => gate.promise);
+    markBoth();
+    const sending = withdrawn.pipeline.submitPromptInternal(SID, withdrawn.prompt('withdraw'));
+    const pendingId = (promptStore().optimisticMessagesBySession[SID] ?? [])[0]?.metadata?.['kimiWeb.promptId'] as string;
+    withdrawn.state.abortable = pendingId;
+    await withdrawn.pipeline.abortCurrentPrompt();
+    gate.resolve(true);
+    expect(await sending).toBe('ok');
+    expect(withdrawn.api.submitPrompt).not.toHaveBeenCalled();
+    expect(sessionViewsStore().unreadBySession[SID]).toBe(true);
   });
 });

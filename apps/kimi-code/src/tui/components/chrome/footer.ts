@@ -10,12 +10,13 @@ import {
   spansFromAnsi,
   TextBlock,
   themeColor,
-  withAlpha,
   type DomComponent,
+  type ThemeColor,
 } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 import { effectiveModelAlias } from '@moonshot-ai/kimi-code-sdk/lite';
 
+import { bindPointerLook, POINTER_BACKGROUNDS } from '#/tui/components/messages/truncated-header-line';
 import { WIDTH_BEFORE_LAYOUT } from '#/tui/constant/rendering';
 import { ALL_TIPS, TRANSCRIPT_GROUPING_TIP, type ToolbarTip } from '#/tui/constant/tips';
 import { transcriptGroupingActive } from '#/tui/config';
@@ -26,7 +27,7 @@ import {
 } from '#/tui/easter-eggs/dance';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
-import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
+import type { PointerLook } from '#/tui/theme/theme';
 import type { AppState, EnvironmentSlotState } from '#/tui/types';
 import { PERMISSION_MODE_DISPLAY_NAMES } from '#/tui/utils/permission-mode';
 import { sessionWorkDir, sessionWorktree } from '#/tui/utils/session-work-dir';
@@ -53,8 +54,14 @@ import {
 export type ToolOutputExpandHint = 'expand' | 'collapse';
 
 type FooterSegment =
-  | { readonly kind: 'plain'; readonly text: string }
-  | { readonly kind: 'styled'; readonly text: string; readonly color: ColorToken; readonly bold?: boolean }
+  | { readonly kind: 'plain'; readonly text: string; readonly copy?: string }
+  | {
+      readonly kind: 'styled';
+      readonly text: string;
+      readonly color: ColorToken;
+      readonly bold?: boolean;
+      readonly copy?: string;
+    }
   | { readonly kind: 'ansi'; readonly ansi: string }
   | { readonly kind: 'pr-link'; readonly text: string; readonly pullRequest: PullRequestInfo };
 
@@ -72,17 +79,13 @@ type Line1Plan =
 interface FooterDom {
   readonly root: Box;
   readonly line1: Box;
-  readonly line1Prefix: TextBlock;
-  readonly prBlock: TextBlock;
-  readonly prSpan: Span;
-  readonly line1Suffix: TextBlock;
+  readonly line1Parts: FooterPart[];
   readonly line1Spacer: Box;
   readonly line1Right: TextBlock;
   readonly line2: Box;
   readonly line2Left: TextBlock;
   readonly line2Spacer: Box;
   readonly line2Right: TextBlock;
-  prHovered: boolean;
   lastWidth: number;
   lastExpandHint: ToolOutputExpandHint | null;
   lastTipIndex: number;
@@ -100,7 +103,6 @@ const GOAL_TIMER_INTERVAL_MS = 1_000;
 
 const TIP_ROTATE_INTERVAL_MS = 10_000;
 const TIP_SEPARATOR = ' | ';
-const PR_HOVER_BACKGROUND = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.hovered);
 
 export function buildWeightedTips(tips: readonly ToolbarTip[]): readonly ToolbarTip[] {
   const items = tips.map((t) => ({
@@ -226,13 +228,13 @@ function worktreeCwdSegments(
 ): FooterSegment[] {
   const subdir = relative(worktree.root, cwd);
   const segments: FooterSegment[] = [
-    { kind: 'styled', text: 'worktree', color: 'textDim' },
-    { kind: 'plain', text: ' ' },
-    { kind: 'styled', text: worktree.name, color: 'accent' },
+    { kind: 'styled', text: 'worktree', color: 'textDim', copy: cwd },
+    { kind: 'plain', text: ' ', copy: cwd },
+    { kind: 'styled', text: worktree.name, color: 'accent', copy: cwd },
   ];
   const outside = subdir === '' || subdir === '..' || subdir.startsWith('../') || subdir.startsWith('..\\');
   if (!outside) {
-    segments.push({ kind: 'styled', text: `${sep}${subdir}`, color: 'textDim' });
+    segments.push({ kind: 'styled', text: `${sep}${subdir}`, color: 'textDim', copy: cwd });
   }
   return segments;
 }
@@ -241,7 +243,12 @@ function gitBadgeSegments(status: GitStatus): FooterSegment[] {
   const baseText = formatGitBadgeBase(
     status.branch === '' ? { ...status, branch: 'detached' } : status,
   );
-  const base: FooterSegment = { kind: 'styled', text: baseText, color: 'textDim' };
+  const base: FooterSegment = {
+    kind: 'styled',
+    text: baseText,
+    color: 'textDim',
+    copy: status.branch === '' ? undefined : status.branch,
+  };
   if (status.pullRequest === null) return [base];
   return [
     base,
@@ -320,7 +327,7 @@ function truncateSegments(segments: readonly FooterSegment[], maxWidth: number):
     }
     break;
   }
-  out.push({ kind: 'plain', text: '…' });
+  out.push({ kind: 'plain', text: '…', copy: copyOf(out.at(-1)) });
   return out;
 }
 
@@ -366,9 +373,9 @@ function setInlineSegments(block: TextBlock, segments: readonly FooterSegment[])
 function segmentKey(segment: FooterSegment): string {
   switch (segment.kind) {
     case 'plain':
-      return `p:${segment.text}`;
+      return `p:${segment.copy ?? ''}\u0000${segment.text}`;
     case 'styled':
-      return `s:${segment.color}:${segment.bold === true ? '1' : '0'}:${segment.text}`;
+      return `s:${segment.color}:${segment.bold === true ? '1' : '0'}:${segment.copy ?? ''}\u0000${segment.text}`;
     case 'ansi':
       return `a:${segment.ansi}`;
     case 'pr-link':
@@ -378,6 +385,62 @@ function segmentKey(segment: FooterSegment): string {
 
 function segmentsKey(segments: readonly FooterSegment[]): string {
   return segments.map(segmentKey).join('\u0001');
+}
+
+function copyOf(segment: FooterSegment | undefined): string | undefined {
+  return segment?.kind === 'plain' || segment?.kind === 'styled' ? segment.copy : undefined;
+}
+
+function partsOf(segments: readonly FooterSegment[]): FooterSegment[][] {
+  const parts: FooterSegment[][] = [];
+  let part: FooterSegment[] = [];
+  for (const segment of segments) {
+    const last = part.at(-1);
+    const joins =
+      last !== undefined &&
+      last.kind !== 'pr-link' &&
+      segment.kind !== 'pr-link' &&
+      copyOf(last) === copyOf(segment);
+    if (!joins) {
+      part = [];
+      parts.push(part);
+    }
+    part.push(segment);
+  }
+  return parts;
+}
+
+class FooterPart extends TextBlock {
+  copyText: string | undefined;
+  private link = false;
+  private look: PointerLook | undefined;
+
+  constructor() {
+    super('');
+    Object.assign(this.style, { textWrap: 'nowrap', flexShrink: 0 });
+    bindPointerLook(this, (look) => {
+      this.look = look;
+      this.paint();
+    });
+  }
+
+  show(segments: readonly FooterSegment[], color?: ThemeColor): void {
+    const [first] = segments;
+    this.copyText = copyOf(first);
+    this.link = first?.kind === 'pr-link';
+    this.style.color = color;
+    this.style.cursor = this.copyText === undefined ? undefined : 'pointer';
+    setInlineSegments(this, segments);
+    this.paint();
+  }
+
+  private paint(): void {
+    const [span] = this.children;
+    const link = this.link ? span : undefined;
+    const look = this.copyText !== undefined || link?.href !== undefined ? this.look : undefined;
+    this.style.backgroundColor = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
+    if (link !== undefined) link.style.underline = look === undefined ? undefined : true;
+  }
 }
 
 export function formatFooterGitBadge(status: GitStatus, colors: ColorPalette): string {
@@ -393,6 +456,7 @@ export class FooterComponent implements Component, DomComponent {
   private state: AppState;
   private readonly onRefresh: () => void;
   private runningFullscreen: boolean;
+  private readonly copy: (text: string) => void;
   private gitBinding: ((state: AppState) => FooterGitBinding | null) | null = null;
   private gitCache: GitStatusCache | null = null;
   private gitCacheKey: string | null = null;
@@ -414,10 +478,16 @@ export class FooterComponent implements Component, DomComponent {
   private backgroundAgentCount = 0;
   private dom: FooterDom | undefined;
 
-  constructor(state: AppState, onRefresh: () => void = () => {}, runningFullscreen = false) {
+  constructor(
+    state: AppState,
+    onRefresh: () => void = () => {},
+    runningFullscreen = false,
+    copy: (text: string) => void = () => {},
+  ) {
     this.state = state;
     this.onRefresh = onRefresh;
     this.runningFullscreen = runningFullscreen;
+    this.copy = copy;
     this.syncGoalClock(state.goal);
     this.syncGoalTimer(state.goal);
     this.syncEnvironmentSpinner(state.environment);
@@ -539,17 +609,6 @@ export class FooterComponent implements Component, DomComponent {
     const root = new Box();
     root.style.userSelect = 'none';
 
-    const line1Prefix = new TextBlock('');
-    Object.assign(line1Prefix.style, { textWrap: 'nowrap', flexShrink: 0 });
-    const prSpan = new Span('');
-    prSpan.style.color = themeColor('primary');
-    const prBlock = new TextBlock('');
-    Object.assign(prBlock.style, { textWrap: 'nowrap', flexShrink: 0 });
-    prBlock.append(prSpan);
-    prBlock.hidden = true;
-    const line1Suffix = new TextBlock('');
-    Object.assign(line1Suffix.style, { textWrap: 'nowrap', flexShrink: 0 });
-    line1Suffix.hidden = true;
     const line1Spacer = new Box();
     Object.assign(line1Spacer.style, { flexGrow: 1, flexBasis: 0, minWidth: 0 });
     line1Spacer.hidden = true;
@@ -558,7 +617,7 @@ export class FooterComponent implements Component, DomComponent {
     line1Right.hidden = true;
     const line1 = new Box();
     Object.assign(line1.style, { flexDirection: 'row', height: 1, flexShrink: 0 });
-    line1.append(line1Prefix, prBlock, line1Suffix, line1Spacer, line1Right);
+    line1.append(line1Spacer, line1Right);
 
     const line2Left = new TextBlock('');
     Object.assign(line2Left.style, {
@@ -586,17 +645,13 @@ export class FooterComponent implements Component, DomComponent {
     const dom: FooterDom = {
       root,
       line1,
-      line1Prefix,
-      prBlock,
-      prSpan,
-      line1Suffix,
+      line1Parts: [],
       line1Spacer,
       line1Right,
       line2,
       line2Left,
       line2Spacer,
       line2Right,
-      prHovered: false,
       lastWidth: 0,
       lastExpandHint: null,
       lastTipIndex: -1,
@@ -605,14 +660,6 @@ export class FooterComponent implements Component, DomComponent {
       line1Key: '',
       line2Key: '',
     };
-    prBlock.addEventListener('pointerenter', () => {
-      dom.prHovered = true;
-      this.applyPrHover(dom);
-    });
-    prBlock.addEventListener('pointerleave', () => {
-      dom.prHovered = false;
-      this.applyPrHover(dom);
-    });
     this.dom = dom;
     this.syncDom(WIDTH_BEFORE_LAYOUT);
     return root;
@@ -745,49 +792,32 @@ export class FooterComponent implements Component, DomComponent {
   private applyLine1Dom(dom: FooterDom, plan: Line1Plan, width: number): void {
     if (plan.kind === 'custom') {
       const fitted = truncateToWidth(plan.text, width);
-      dom.line1Prefix.style.color = themeColor('text');
-      dom.line1Prefix.hidden = false;
-      dom.line1Prefix.replaceChildren(...spansFromAnsi(fitted));
-      this.hidePrLink(dom);
-      setInlineSegments(dom.line1Suffix, []);
+      this.showLine1Parts(dom, [[{ kind: 'ansi', ansi: fitted }]], themeColor('text'));
       dom.line1Spacer.hidden = true;
       setInlineSegments(dom.line1Right, []);
       return;
     }
 
     const shownLeft = plan.truncatedLeft ? truncateSegments(plan.left, width) : plan.left;
-    const prIndex = shownLeft.findIndex((segment) => segment.kind === 'pr-link');
-    dom.line1Prefix.style.color = undefined;
-    if (prIndex === -1) {
-      setInlineSegments(dom.line1Prefix, shownLeft);
-      this.hidePrLink(dom);
-      setInlineSegments(dom.line1Suffix, []);
-    } else {
-      const prSegment = shownLeft[prIndex] as Extract<FooterSegment, { readonly kind: 'pr-link' }>;
-      setInlineSegments(dom.line1Prefix, shownLeft.slice(0, prIndex));
-      const url = safePullRequestUrl(prSegment.pullRequest);
-      if (dom.prBlock.hidden) dom.prBlock.hidden = false;
-      if (dom.prSpan.textContent !== prSegment.text) dom.prSpan.textContent = prSegment.text;
-      dom.prSpan.href = url;
-      this.applyPrHover(dom);
-      setInlineSegments(dom.line1Suffix, shownLeft.slice(prIndex + 1));
-    }
+    this.showLine1Parts(dom, partsOf(shownLeft));
     dom.line1Spacer.hidden = plan.right.length === 0;
     setInlineSegments(dom.line1Right, plan.right);
   }
 
-  private applyPrHover(dom: FooterDom): void {
-    const hoveredLink = dom.prHovered && dom.prSpan.href !== undefined;
-    dom.prSpan.style.underline = hoveredLink ? true : undefined;
-    dom.prSpan.style.backgroundColor = hoveredLink ? PR_HOVER_BACKGROUND : undefined;
-  }
-
-  private hidePrLink(dom: FooterDom): void {
-    if (!dom.prBlock.hidden) dom.prBlock.hidden = true;
-    dom.prHovered = false;
-    dom.prSpan.href = undefined;
-    this.applyPrHover(dom);
-    if (dom.prSpan.textContent !== '') dom.prSpan.textContent = '';
+  private showLine1Parts(
+    dom: FooterDom,
+    parts: readonly (readonly FooterSegment[])[],
+    color?: ThemeColor,
+  ): void {
+    while (dom.line1Parts.length < parts.length) {
+      const part = new FooterPart();
+      part.addEventListener('click', () => {
+        if (part.copyText !== undefined) this.copy(part.copyText);
+      });
+      dom.line1.insertBefore(part, dom.line1Spacer);
+      dom.line1Parts.push(part);
+    }
+    dom.line1Parts.forEach((part, index) => part.show(parts[index] ?? [], color));
   }
 
   private refreshCustomStatusLine(): string | null {
@@ -975,12 +1005,13 @@ export class FooterComponent implements Component, DomComponent {
     }
 
     const worktree = sessionWorktree(state);
+    const workDir = sessionWorkDir(state);
     const cwd = shortenCwd(
-      sessionWorkDir(state),
+      workDir,
       remote && environment.cwd !== undefined ? undefined : process.env['HOME'],
     );
     if (worktree !== undefined) slots['cwd'] = [worktreeCwdSegments(worktree, state.workDir)];
-    else if (cwd) slots['cwd'] = [[{ kind: 'styled', text: cwd, color: 'textDim' }]];
+    else if (cwd) slots['cwd'] = [[{ kind: 'styled', text: cwd, color: 'textDim', copy: workDir }]];
 
     const git = this.gitCache?.getStatus() ?? null;
     if (git !== null && (git.branch !== '' || worktree !== undefined)) {

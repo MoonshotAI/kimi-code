@@ -39,6 +39,12 @@ export class PageObserver {
     return [...this.problems(), frames].join('\n\n');
   }
 
+  readings(): string {
+    const lines = [...this.pages.values()].flat().map((event) =>
+      'withdrawn' in event ? 'the user takes a message back' : `${event.at} ms, frame ${event.frames}${event.settled ? '' : ', changed again before it was read'}: ${event.areas.map(({ name, texts }) => `${name} ${JSON.stringify(texts.map(({ text, opacity }) => (opacity === 1 ? text : `${text} at ${opacity}`)))}`).join(', ')}`);
+    return lines.join('\n');
+  }
+
   private eventsOf(page: Page): PictureEvent[] {
     const events = this.pages.get(page) ?? [];
     this.pages.set(page, events);

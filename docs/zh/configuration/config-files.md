@@ -18,7 +18,7 @@ TOML 字段名一律用下划线（snake_case），如 `default_model`、`max_co
 
 ### 某一段写错时
 
-某一段校验不通过时（例如 `[permission]` 下的 `rules` 写成了字符串，而不是规则列表），Kimi Code 会忽略这一段现在写的内容，照常运行。这时生效的是哪套值，取决于这一段是什么时候写错的：启动时就已经写错的，这一段用默认值；运行中把原本合法的一段改错的，继续沿用这一段上一次合法的内容，直到你改好文件。重启之后，仍然写错的段会改用默认值。同时给出一条警告，写明是哪一段、哪个键出错，例如 `Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string`。终端界面在启动时、以及运行中把文件改错时，把警告显示在对话里；桌面端和 Web 界面显示一条提示，直到你手动关掉。
+某一段校验不通过时（例如 `[permission]` 下的 `rules` 写成了字符串，而不是规则列表），Kimi Code 会忽略这一段现在写的内容，照常运行。这时生效的是哪套值，取决于这一段是什么时候写错的：启动时就已经写错的，这一段用默认值；运行中把原本合法的一段改错的，继续沿用这一段上一次合法的内容，直到你改好文件。重启之后，仍然写错的段会改用默认值。同时给出一条警告，写明是哪一段、哪个键出错，例如 `Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string`。终端界面在启动时、以及运行中把文件改错时，把警告显示在对话里；桌面端和 Web 界面显示一条提示，直到你手动关掉；使用 `kimi acp` 时，编辑器在每个会话里显示。
 
 ## 完整示例
 
@@ -687,6 +687,8 @@ api_key = "sk-xxx"
 项目规则仅在本地环境且 workspace 已信任时从 `.kimi-code/local.toml` 读取，省略 `scope` 时默认为 `project`。远程环境不支持项目规则。项目规则修改后需要新建会话生效，不会热重载。
 
 也可以在 `[permission]` 下设置 `dangerous_command_guard = false` 完全关闭所有内置 guard 确认策略：危险命令、敏感文件（如 `.env`、`id_rsa`）访问、git 控制路径访问在 "Always Ask" 和 "Ask When Needed" 模式下不再触发审批（"Never Ask" 模式本就不启用这些策略），默认 `true`。环境变量 `KIMI_CODE_DANGEROUS_COMMAND_GUARD=false` 会覆盖文件设置。全部内置 guard 关闭后，"Ask When Needed" 模式下只有你自己配置的 `ask` 规则仍会要求确认；"Always Ask" 模式下未被自动放行的工具照旧逐个询问。`Read`/`Write`/`Edit` 对秘密文件的硬阻断保持不变。此开关只适用于已经在 Agent 之外统一命令限权的环境。
+
+如需开启敏感文件确认策略，可以在 `[permission]` 下设置 `sensitive_file_guard = true`（默认 `false`，可被环境变量 `KIMI_CODE_SENSITIVE_FILE_GUARD` 覆盖）。开启后（且 `dangerous_command_guard` 未关闭），直接文件工具以及带字面敏感路径参数或重定向目标的 Bash 命令（如 `cat .env`、`echo TOKEN=x > ~/.ssh/id_rsa`）在 "Always Ask" 和 "Ask When Needed" 模式下都会先询问；显式 `allow` 规则仍优先生效。默认（或设为 `false` 时）不触发这些敏感文件询问，但保留危险命令与 git 控制路径守卫，`Read`/`Write`/`Edit` 对秘密文件的硬阻断也保持不变。
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |

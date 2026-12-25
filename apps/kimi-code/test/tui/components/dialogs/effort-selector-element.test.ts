@@ -194,7 +194,6 @@ describe('EffortSelectorComponent on the new host', () => {
       expect(await copyRows(screen, copies, 'Select thinking effort', 'Light reasoning.')).toBe(
         [
           'Select thinking effort for kimi-k3',
-          '←→ switch · Enter select · Alt+S session-only · Esc cancel',
           'Note: Switching effort invalidates the existing prompt cache. Use /new to avoid extra token costs.',
           '',
           'Off  Low  Medium  High  Max',

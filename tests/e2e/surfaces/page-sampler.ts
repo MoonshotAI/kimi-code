@@ -93,9 +93,10 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const RESTLESS_FRAMES = 60;
   const HEARTBEAT_MS = 1000;
   const HIDDEN = 0.05;
+  const CLOCK_STEP_MS = 0.1;
   const PASSING = '[data-worktree-create-block], .composer-placeholder-overlay, .sending-placeholder, .se .act, .msg-time, .a-time, svg';
   const SCROLLS = '.jump-pill, .conversation-toc';
-  const CHANGES = '.sif-diff-button';
+  const CHANGES = '.sif-diff-button, .chdr, .chdr ~ .cp-body';
   const ANSWERING = '.dock-approval button:disabled, .dock-question [aria-busy="true"]';
   const NO_TEXTS: readonly SampledText[] = [];
   const AREAS: readonly (readonly [name: string, selector: string])[] = [
@@ -129,6 +130,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   let unsettledFrames = 0;
   let pointer = '';
   let animated = new Set<Element>();
+  const waiting = new WeakMap<Animation, { opacity: number; start: Animation['startTime'] }>();
   const acts = new Map<string, number>();
   const elements = new WeakMap<Element, number>();
   let known = 0;
@@ -220,15 +222,38 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const targetOf = (animation: Animation): Element | null => (animation.effect instanceof KeyframeEffect ? animation.effect.target : null);
   const onElement = (animation: Animation): boolean => animation.effect instanceof KeyframeEffect && animation.effect.pseudoElement === null;
 
+  const fading = (): readonly Animation[] => document.getAnimations().filter((animation) => animation.playState === 'running' && !endless(animation) && onElement(animation));
+  const noteWaiting = (): void => {
+    for (const animation of fading()) {
+      const target = targetOf(animation);
+      if (target === null || animation.startTime !== null) continue;
+      const opacity = Number(getComputedStyle(target).opacity);
+      const seen = waiting.get(animation);
+      if (seen !== undefined) {
+        seen.opacity = opacity;
+        continue;
+      }
+      const wait = { opacity, start: null as Animation['startTime'] };
+      waiting.set(animation, wait);
+      void animation.ready.then(() => { wait.start = animation.startTime; }, () => undefined);
+    }
+  };
+  const startsNow = (animation: Animation): boolean => {
+    const at = Number(animation.currentTime);
+    return at < 0 && at > -CLOCK_STEP_MS && waiting.get(animation)?.start === animation.startTime;
+  };
+
   const readTexts = (root: Element): readonly SampledText[] => {
     const texts: SampledText[] = [];
     const area = areaOf(root);
     const nested = AREAS.filter(([name]) => name !== area).map(([, selector]) => selector).join(', ');
     const pulsing = new Set(document.getAnimations().filter((animation) => endless(animation) && onElement(animation)).map(targetOf));
+    const starting = new Map(fading().filter((animation) => startsNow(animation)).map((animation) => [targetOf(animation), waiting.get(animation)!.opacity]));
+    const opacityOf = (element: Element, style: CSSStyleDeclaration): number => starting.get(element) ?? Number(style.opacity);
     const walk = (element: Element, above: number, slot: string): void => {
       const style = getComputedStyle(element);
       if (style.display === 'none') return;
-      const opacity = above * (pulsing.has(element) ? 1 : Number(style.opacity));
+      const opacity = above * (pulsing.has(element) ? 1 : opacityOf(element, style));
       if (opacity < HIDDEN) return;
       if (style.overflow !== 'visible') {
         const box = element.getBoundingClientRect();
@@ -239,7 +264,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       for (const child of element.children) if (!child.matches(PASSING) && (area === 'conversation' || !child.matches(nested))) walk(child, opacity, child.getAttribute('data-session-id') ?? (child.matches(CHANGES) ? 'changes' : slot));
     };
     let above = 1;
-    for (let parent = root.parentElement; parent !== null; parent = parent.parentElement) above *= Number(getComputedStyle(parent).opacity);
+    for (let parent = root.parentElement; parent !== null; parent = parent.parentElement) above *= opacityOf(parent, getComputedStyle(parent));
     walk(root, above, '');
     return texts;
   };
@@ -398,6 +423,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       const changes = mutations.takeRecords();
       forget(changes);
       if (changes.length > 0) stale = true;
+      noteWaiting();
       touched = false;
       paintedTop = scroller()?.scrollTop ?? 0;
       painted = placement();

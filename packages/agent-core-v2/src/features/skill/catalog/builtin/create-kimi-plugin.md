@@ -167,7 +167,7 @@ Kimi Code never executes plugin JavaScript directly inside the host `kap-server`
   - `"workspace:read"`: Read current project name, Git branch, pull request number, and session summaries (`ctx.workspace.getCurrent / listSessions`). **Never** grants background access to project source files; for single-file user imports, call `ctx.ui.pickFile({ accept? })`.
   - `"workspace:sessions"`: Create visible or hidden background sessions (`ctx.workspace.createSession({ hidden?, model?, tools? })`), fork, archive, restore, or delete sessions (`ctx.session.fork`, `ctx.workspace.forkSession / archiveSession / restoreSession / deleteSession`), switch active sessions, or clean up merged clean worktrees (`ctx.workspace.removeMergedWorktree`).
   - `"workspace:all"`: List all workspaces and access non-active workspaces (`ctx.workspace.listWorkspaces`).
-  - `"tools:register"`: Register runtime tools (`ctx.tools.register`) with dynamic `title(args)` presentation in the chat stream.
+  - `"tools:register"`: Register runtime tools (`ctx.tools.register`) with dynamic `title(args)` presentation in the chat stream. Pass `disclosure: 'inline'` (default `'deferred'`) so tools registered before session start enter the first-turn inline tool baseline directly, callable without `select_tools` even on models without `dynamically_loaded_tools`.
   - `"hooks:register"`: Subscribe to lifecycle hooks (`ctx.hooks.on`).
   - `"commands:register"`: Register runtime slash commands (`ctx.commands.register`).
   - `"mentions:register"`: Register `@` mention data sources (`ctx.composer.registerMention`).
@@ -316,7 +316,7 @@ All three UI locations (`pages`, `panels`, `sessionCards`) share **one unified m
 - **Environment, Runtime & Guarded Plugin Catalog APIs**:
   - `ctx.env.get()` / `ctx.env.onChange(cb)`, `ctx.onDeepLink(cb)`, `ctx.openExternal(url)`, `ctx.clipboard.{readText, writeText}`.
   - `ctx.settings.{get, set, onChange}`, `ctx.permissions.contains(query)`.
-  - `ctx.tools.register({ name, description, parameters, title?(args), execute(args, context) })`, `ctx.hooks.on`, `ctx.commands.register`, `ctx.composer.{registerMention, insertReference}`, `ctx.mcp.callTool`.
+  - `ctx.tools.register({ name, description, parameters, disclosure?: 'inline' | 'deferred', title?(args), execute(args, context) })` (`disclosure` defaults to `'deferred'`; `'inline'` enters the first-turn inline tool baseline when registered before session start), `ctx.hooks.on`, `ctx.commands.register`, `ctx.composer.{registerMention, insertReference}`, `ctx.mcp.callTool`.
   - `ctx.plugins.{list, onChange, install, reload, openDetails, exportPackage}` (requires `"plugins:manage"`):
     - `ctx.plugins.install({ source })`: Prompts with the native host confirmation dialog on first-time installs, upgrades that request new permissions / `local-process` trust / added MCP servers or hooks, or upgrades that overwrite `locallyModified: true` (or ahead local versions); already-installed plugins with zero new permissions and no local divergence upgrade smoothly in place without a redundant confirmation modal.
     - `ctx.plugins.exportPackage(pluginId)` (or `{ pluginId }`): Packages the target installed plugin's code root into a sanitized `.zip` archive (`{ pluginId, version, fileName, zipBase64, sizeBytes }`, `20 MB` cap), automatically excluding `.git`, `node_modules`, `.DS_Store`, `.env` / `.env.*` (keeping `.env.example`), and out-of-root symlinks while never reading `~/.kimi-code/plugin-data/<id>` or `ui-secrets.json`.

@@ -57,7 +57,7 @@ import { bindListedDefaultModel, couldPickModel } from './available-model';
 import { acpMcpServersToConfigRecord } from './convert';
 import { log } from './log';
 import { isAcpModeId, type AcpModeId } from './modes';
-import { AcpSession, rethrowSessionOccupied, type SteeringResponse } from './session';
+import { AcpSession, rethrowSessionBusy, type SteeringResponse } from './session';
 import { negotiateVersion } from './version';
 
 const SESSION_NOT_FOUND_CODE = 40404;
@@ -96,6 +96,7 @@ export interface AcpServerOptions {
   readonly resolveTodos?: (sessionId: string) => readonly TodoItem[];
   readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined;
   readonly resolveTranscript?: (sessionId: string) => Promise<readonly ContextMessage[] | undefined>;
+  readonly closeOutdatedSession?: (sessionId: string) => Promise<void>;
   readonly slashCommands?: SlashCommandsResolver;
   readonly agentProfile?: string;
 }
@@ -118,12 +119,13 @@ export class AcpServer {
   private readonly resolveTodos: AcpServerOptions['resolveTodos'];
   private readonly resolveMainAgentBus: AcpServerOptions['resolveMainAgentBus'];
   private readonly resolveTranscript: AcpServerOptions['resolveTranscript'];
+  private readonly closeOutdatedSession: AcpServerOptions['closeOutdatedSession'];
   private readonly resolveSlashCommands: (
     session: SessionHandle,
   ) => Promise<ReadonlyArray<AvailableCommand> | SlashCommandsSnapshot>;
   private readonly agentProfile: string | undefined;
   private readonly sessions = new Map<string, AcpSession>();
-  private readonly opening = new Map<string, Promise<unknown>>();
+  private readonly lastStep = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly conn: AcpClient,
@@ -141,6 +143,7 @@ export class AcpServer {
     this.resolveTodos = opts.resolveTodos;
     this.resolveMainAgentBus = opts.resolveMainAgentBus;
     this.resolveTranscript = opts.resolveTranscript;
+    this.closeOutdatedSession = opts.closeOutdatedSession;
     this.agentProfile = opts.agentProfile;
     const slashCommands = opts.slashCommands;
     this.resolveSlashCommands =
@@ -236,7 +239,7 @@ export class AcpServer {
           `Unknown sessionId: ${params.sessionId}`,
         );
       }
-      rethrowSessionOccupied(error);
+      rethrowSessionBusy(error);
     }
     const restored = await this.klient.session(forkedId).restore();
     if (!restored) {
@@ -253,7 +256,7 @@ export class AcpServer {
   }
 
   async loadSession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
-    return this.whileOpening(params.sessionId, () => this.replaySession(params));
+    return this.inOrder(params.sessionId, () => this.replaySession(params));
   }
 
   private async replaySession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
@@ -267,7 +270,7 @@ export class AcpServer {
   }
 
   async resumeSession(params: ResumeSessionRequest): Promise<ResumeSessionResponse> {
-    return this.whileOpening(params.sessionId, async () => {
+    return this.inOrder(params.sessionId, async () => {
       await this.ensureAuthed();
       const acpSession = await this.resumeAcpSession(params);
       await acpSession.emitUsageUpdate();
@@ -275,14 +278,15 @@ export class AcpServer {
     });
   }
 
-  private async whileOpening<T>(sessionId: string, open: () => Promise<T>): Promise<T> {
-    const opened = open();
-    const settled = Promise.allSettled([this.opening.get(sessionId), opened]);
-    this.opening.set(sessionId, settled);
+  private async inOrder<T>(sessionId: string, step: () => Promise<T>): Promise<T> {
+    const previous = this.lastStep.get(sessionId);
+    const answer = previous === undefined ? step() : previous.then(step);
+    const settled = Promise.allSettled([answer]);
+    this.lastStep.set(sessionId, settled);
     try {
-      return await opened;
+      return await answer;
     } finally {
-      if (this.opening.get(sessionId) === settled) this.opening.delete(sessionId);
+      if (this.lastStep.get(sessionId) === settled) this.lastStep.delete(sessionId);
     }
   }
 
@@ -295,9 +299,13 @@ export class AcpServer {
   }
 
   async closeSession(params: CloseSessionRequest): Promise<CloseSessionResponse | void> {
-    await this.opening.get(params.sessionId);
+    return this.inOrder(params.sessionId, () => this.endSession(params));
+  }
+
+  private async endSession(params: CloseSessionRequest): Promise<void> {
     const acpSession = this.sessions.get(params.sessionId);
     this.sessions.delete(params.sessionId);
+    await acpSession?.prepareToEnd();
     try {
       await this.klient.session(params.sessionId).close();
     } finally {
@@ -306,22 +314,29 @@ export class AcpServer {
   }
 
   async deleteSession(params: DeleteSessionRequest): Promise<DeleteSessionResponse> {
+    return this.inOrder(params.sessionId, () => this.removeSession(params));
+  }
+
+  private async removeSession(params: DeleteSessionRequest): Promise<DeleteSessionResponse> {
+    const acpSession = this.sessions.get(params.sessionId);
+    this.sessions.delete(params.sessionId);
+    await acpSession?.prepareToEnd();
     try {
       await this.klient.session(params.sessionId).delete();
     } catch (error) {
+      if (acpSession !== undefined) {
+        acpSession.keepOpen();
+        this.sessions.set(params.sessionId, acpSession);
+      }
       if (isSessionNotFound(error)) {
         throw RequestError.invalidParams(
           { sessionId: params.sessionId },
           `Unknown sessionId: ${params.sessionId}`,
         );
       }
-      rethrowSessionOccupied(error);
+      rethrowSessionBusy(error);
     }
-    const acpSession = this.sessions.get(params.sessionId);
-    if (acpSession !== undefined) {
-      acpSession.dispose();
-      this.sessions.delete(params.sessionId);
-    }
+    acpSession?.dispose();
     return {};
   }
 
@@ -405,7 +420,7 @@ export class AcpServer {
         `Unknown modeId: ${params.modeId}`,
       );
     }
-    await acpSession.setMode(params.modeId);
+    await acpSession.setMode(params.modeId).catch(rethrowSessionBusy);
   }
 
   async setSessionConfigOption(
@@ -427,11 +442,11 @@ export class AcpServer {
         if (!isAcpModeId(value)) {
           throw RequestError.invalidParams({ modeId: value }, `Unknown modeId: ${String(value)}`);
         }
-        await acpSession.setMode(value);
+        await acpSession.setMode(value).catch(rethrowSessionBusy);
         break;
       }
       case 'thinking': {
-        const accepted = await acpSession.setThinking(String(value));
+        const accepted = await acpSession.setThinking(String(value)).catch(rethrowSessionBusy);
         if (!accepted) {
           throw RequestError.invalidParams(
             { configId: params.configId, value },
@@ -465,7 +480,7 @@ export class AcpServer {
     try {
       await acpSession.setModel(modelId);
     } catch (error) {
-      if (await acpSession.offersModel(modelId)) throw error;
+      if (await acpSession.offersModel(modelId)) rethrowSessionBusy(error);
       throw RequestError.invalidParams({ modelId }, `Unknown modelId: ${modelId}`);
     }
   }
@@ -475,16 +490,18 @@ export class AcpServer {
     await this.assertSessionDirectory(sessionId, params.cwd);
     const saved = (await this.klient.global.sessions.get(sessionId))?.additionalDirs;
     await assertAdditionalDirectories(params.additionalDirectories, saved);
+    await this.closeOutdatedSession?.(sessionId).catch(rethrowSessionBusy);
     const restored = await this.klient.session(sessionId).restore({
       mcpServers: acpMcpServersToConfigRecord(params.mcpServers),
       additionalDirs: params.additionalDirectories ?? [],
       additionalDirsMode: 'replace',
-    }).catch(rethrowSessionOccupied);
+    }).catch(rethrowSessionBusy);
     if (!restored) {
       throw RequestError.invalidParams({ sessionId }, `Unknown sessionId: ${sessionId}`);
     }
-    const acpSession = await this.wireSession(sessionId);
     const previous = this.sessions.get(sessionId);
+    await previous?.stopPrompt();
+    const acpSession = await this.wireSession(sessionId);
     if (previous !== undefined) {
       acpSession.adoptAgentStartedTurns(previous);
       previous.dispose();
@@ -574,8 +591,13 @@ export class AcpServer {
     if (await couldPickModel(this.klient)) return;
     const summaries = await this.klient.global.auth.summarize();
     if (!summaries.some((s) => s.loggedIn)) {
-      throw RequestError.authRequired();
+      throw RequestError.authRequired(undefined, await this.unreadableConfig());
     }
+  }
+
+  private async unreadableConfig(): Promise<string | undefined> {
+    const diagnostics = await this.klient.global.config.diagnostics();
+    return diagnostics.find(({ severity }) => severity === 'error')?.message;
   }
 }
 

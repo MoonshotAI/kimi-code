@@ -3,6 +3,7 @@ import {
   AnsiComponentElement,
   Box,
   DOM_ELEMENT,
+  Span,
   spansFromAnsi,
   TextBlock,
   themeColor,
@@ -11,6 +12,7 @@ import {
 
 import type { MoonLoader } from '#/tui/components/chrome/moon-loader';
 import { blankRow, singleLine } from '#/tui/components/dialogs/dialog-elements';
+import { bindPointerLook, POINTER_BACKGROUNDS } from '#/tui/components/messages/truncated-header-line';
 import { ACTIVITY_DETAIL_INDENT, WIDTH_BEFORE_LAYOUT } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
 import { workedSummary } from '#/tui/utils/activity-label';
@@ -23,6 +25,7 @@ export interface ActivityPaneOptions {
   readonly spinner?: MoonLoader;
   readonly tip?: string;
   readonly detail?: string;
+  readonly copyDetail?: () => void;
 }
 
 interface LastTurnSummaryDom {
@@ -38,6 +41,7 @@ export class ActivityPaneComponent extends Container implements DomComponent {
   private spinnerRef?: MoonLoader;
   private readonly active: boolean;
   private readonly detail?: string;
+  private readonly copyDetail?: () => void;
   private domRoot: Box | undefined;
   private detailBox: Box | undefined;
   private lastDomWidth = 0;
@@ -46,6 +50,7 @@ export class ActivityPaneComponent extends Container implements DomComponent {
     super();
     this.spinnerRef = options.spinner;
     this.detail = options.detail;
+    this.copyDetail = options.copyDetail;
     this.active =
       (options.mode === 'waiting' ||
         options.mode === 'tool' ||
@@ -114,12 +119,21 @@ export class ActivityPaneComponent extends Container implements DomComponent {
       const detailBox = new Box();
       const detailBlock = new TextBlock('');
       detailBlock.style.color = themeColor('textDim');
+      const detailText = new Span();
       if (this.detail.includes('\u001B')) {
-        detailBlock.replaceChildren(...spansFromAnsi(this.detail));
+        detailText.append(...spansFromAnsi(this.detail));
       } else {
-        detailBlock.textContent = this.detail;
+        detailText.textContent = this.detail;
       }
+      detailBlock.append(detailText);
       detailBox.append(detailBlock);
+      if (this.copyDetail !== undefined) {
+        detailText.style.cursor = 'pointer';
+        detailText.addEventListener('click', this.copyDetail);
+        bindPointerLook(detailText, (look) => {
+          detailText.style.backgroundColor = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
+        });
+      }
       this.detailBox = detailBox;
       this.syncDetailPadding(WIDTH_BEFORE_LAYOUT);
       root.append(detailBox);

@@ -5,10 +5,15 @@ import { createKimiI18n } from '../../src/renderer/i18n';
 import { IconResolverKey } from '../../src/renderer/ui';
 
 const confirmMock = vi.fn().mockResolvedValue(true);
+const refreshPluginsMock = vi.fn().mockResolvedValue(undefined);
 
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
-  return { ...actual, useConfirmDialog: () => ({ confirm: confirmMock }) };
+  return {
+    ...actual,
+    useConfirmDialog: () => ({ confirm: confirmMock }),
+    usePlugins: () => ({ ...actual.usePlugins(), refresh: refreshPluginsMock }),
+  };
 });
 
 let app: App | undefined;
@@ -21,6 +26,7 @@ describe('DebugMenu capsule with PR preview and custom backend environment', () 
   beforeEach(() => {
     vi.resetModules();
     confirmMock.mockClear();
+    refreshPluginsMock.mockClear();
     vi.stubGlobal('ResizeObserver', class {
       observe(): void {}
       unobserve(): void {}
@@ -670,5 +676,156 @@ describe('DebugMenu capsule with PR preview and custom backend environment', () 
     await flushPromises();
     expect(exitPrPreview).toHaveBeenCalledOnce();
   });
-});
 
+  it('lists all stage="canary" features in DebugMenu with Off-in-Stable status, toggles them via configStore, and locks env-forced entries', async () => {
+    (globalThis as { kimiDesktop?: unknown }).kimiDesktop = {
+      getCanaryInfo: vi.fn(async () => ({ enabled: true, isCanaryBuild: true, isRealCanaryBuild: true })),
+      getUpdateStatus: vi.fn(async () => ({ state: 'idle' })),
+      checkForUpdates: vi.fn(async () => ({ outcome: 'latest' })),
+      onUpdateStatus: vi.fn(() => () => {}),
+      downloadUpdate: vi.fn(async () => {}),
+      installUpdate: vi.fn(async () => {}),
+      getPrPreviewState: vi.fn(async () => ({
+        available: true,
+        hostVersion: '1.40.0-canary.2',
+        active: null,
+        lastRollback: null,
+      })),
+      startPrPreview: vi.fn(async () => ({ status: 'cancelled' as const })),
+      cancelPrPreviewDownload: vi.fn(async () => {}),
+      exitPrPreview: vi.fn(async () => ({ status: 'relaunching' })),
+      dismissPrPreviewRollback: vi.fn(async () => {}),
+      onPrPreviewProgress: vi.fn(() => () => {}),
+      getRuntimeEnvironmentState: vi.fn(async () => ({
+        available: false,
+        enabled: false,
+        overrides: {},
+        appliedEnabled: false,
+        appliedOverrides: {},
+      })),
+      saveRuntimeEnvironment: vi.fn(),
+    };
+
+    const setConfig = vi.fn().mockResolvedValue({ providers: {} });
+    const getMeta = vi.fn().mockResolvedValue(null);
+
+    const { IconResolverKey: DynamicIconResolverKey } = await import('../../src/renderer/ui');
+    const { createFakeKimiWebApi } = await import('../../src/renderer/client/testing');
+    const { initClientApi, resetClientApi } = await import('../../src/renderer/client/client');
+    const { configStore } = await import('../../src/renderer/client/stores');
+    const { default: DebugMenu } = await import('../../src/renderer/components/DebugMenu.vue');
+
+    initClientApi(createFakeKimiWebApi({ setConfig, getMeta } as never));
+    configStore().experimentalBeta = {
+      profile: 'desktop',
+      enabled: false,
+      source: 'default',
+      env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+    };
+    configStore().experimentalFeatures = [
+      {
+        id: 'tower',
+        title: 'Tower mode',
+        description: 'Multi-agent mode',
+        env: 'KIMI_CODE_EXPERIMENTAL_TOWER',
+        stage: 'experimental',
+        effectTiming: 'restart',
+        enabled: true,
+        active: true,
+        source: 'config',
+      },
+      {
+        id: 'ui_plugins',
+        title: 'UI extensions',
+        description: 'Enable sandboxed UI plugin extensions',
+        env: 'KIMI_CODE_EXPERIMENTAL_UI_PLUGINS',
+        stage: 'canary',
+        effectTiming: 'immediate',
+        enabled: true,
+        active: true,
+        source: 'default',
+      },
+      {
+        id: 'next_canary_capability',
+        title: 'Next Canary capability',
+        description: 'Future canary-gated feature',
+        env: 'KIMI_CODE_EXPERIMENTAL_NEXT_CANARY',
+        stage: 'canary',
+        effectTiming: 'immediate',
+        enabled: true,
+        active: true,
+        source: 'env',
+      },
+    ];
+    configStore().experimentalFlags = {
+      tower: true,
+      ui_plugins: true,
+      next_canary_capability: true,
+    };
+
+    try {
+      const i18n = createKimiI18n({ locale: 'zh' });
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp({ render: () => h(DebugMenu) });
+      app.use(i18n);
+      app.provide(DynamicIconResolverKey, (name: string) =>
+        defineComponent({ name: `StubIcon_${name}`, render: () => h('span', { 'data-icon': name }) }),
+      );
+      app.mount(host);
+      await flushPromises();
+
+      const pill = host.querySelector<HTMLButtonElement>('.dbg-pill')!;
+      pill.click();
+      await flushPromises();
+
+      expect(document.body.querySelector('.dbg-section-label')?.textContent).toBe('Canary 先行功能');
+
+      const checkboxItems = Array.from(
+        document.body.querySelectorAll<HTMLButtonElement>('[role="menuitemcheckbox"]'),
+      );
+      expect(checkboxItems).toHaveLength(2);
+
+      const uiPluginsItem = document.body.querySelector<HTMLButtonElement>(
+        '[data-testid="debug-menu-canary-feature-ui_plugins"]',
+      )!;
+      expect(uiPluginsItem.getAttribute('aria-checked')).toBe('true');
+      expect(uiPluginsItem.disabled).toBe(false);
+      expect(uiPluginsItem.textContent).toContain('UI 扩展');
+      expect(uiPluginsItem.textContent).toContain('Canary 默认开启 · 正式版未开放');
+
+      const lockedItem = document.body.querySelector<HTMLButtonElement>(
+        '[data-testid="debug-menu-canary-feature-next_canary_capability"]',
+      )!;
+      expect(lockedItem.getAttribute('aria-checked')).toBe('true');
+      expect(lockedItem.disabled).toBe(true);
+      expect(lockedItem.textContent).toContain('Next Canary capability');
+      expect(lockedItem.textContent).toContain('正式版未开放 · 由 KIMI_CODE_EXPERIMENTAL_NEXT_CANARY 控制');
+
+      uiPluginsItem.click();
+      await vi.waitFor(() => expect(uiPluginsItem.getAttribute('aria-checked')).toBe('false'));
+      expect(setConfig).toHaveBeenCalledWith({
+        experimental: { desktop: { ui_plugins: false } },
+      });
+      expect(uiPluginsItem.textContent).toContain('已临时关闭 · 正式版未开放');
+
+      i18n.global.locale.value = 'en';
+      await flushPromises();
+      expect(document.body.querySelector('.dbg-section-label')?.textContent).toBe('Canary-only features');
+      expect(uiPluginsItem.textContent).toContain('UI extensions');
+      expect(uiPluginsItem.textContent).toContain('Temporarily off · Off in Stable');
+
+      uiPluginsItem.click();
+      await vi.waitFor(() => expect(uiPluginsItem.getAttribute('aria-checked')).toBe('true'));
+      expect(setConfig).toHaveBeenLastCalledWith({
+        experimental: { desktop: { ui_plugins: true } },
+      });
+      expect(refreshPluginsMock).toHaveBeenCalledTimes(2);
+      expect(refreshPluginsMock).toHaveBeenCalledWith(true);
+      expect(uiPluginsItem.textContent).toContain('On in Canary · Off in Stable');
+    } finally {
+      configStore().resetConfig();
+      resetClientApi();
+    }
+  });
+});

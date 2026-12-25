@@ -1,9 +1,10 @@
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { IOAuthService, IProviderDiscoveryService, ISessionManager } from '@moonshot-ai/agent-core-v2';
 import { startServer, type RunningServer } from '@moonshot-ai/kap-server';
-import { fakeMcpServer, runGit, slashPathOf, startHttpFixture } from '@moonshot-ai/testkit/fixtures';
+import { fakeMcpServer, nodeShellCommand, runGit, slashPathOf, startHttpFixture } from '@moonshot-ai/testkit/fixtures';
 import { startKap, type KapHarness } from '@moonshot-ai/testkit/kap';
 import { askUserQuestion, bash, call, createFakeModel, createGoal, held, say, todoList, updateGoal, write, type FakeModel } from '@moonshot-ai/testkit/model';
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -206,6 +207,96 @@ describe('opening a project file in another program', () => {
 });
 
 describe('a session', () => {
+  it('is the one the server made when the answer to creating it came after the client stopped waiting', async () => {
+    const cwd = await projectFolder('slow-start');
+    const send = globalThis.fetch;
+    const late = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const response = await send(input, init);
+      if (init?.method !== 'POST' || typeof input !== 'string' || !input.endsWith('/sessions')) return response;
+      throw new DOMException('The operation timed out.', 'TimeoutError');
+    });
+    onTestFinished(() => late.mockRestore());
+
+    const session = await api.createSession({ cwd });
+
+    late.mockRestore();
+    const made = (await api.listSessions({ pageSize: 100, localOnly: true })).items.filter((item) => item.cwd === session.cwd);
+    expect(made.map((item) => item.id), 'the folder has the one session the client was given').toEqual([session.id]);
+  });
+
+  it('is found in its own project when 20 newer sessions of another project came after it', async () => {
+    const mine = await api.addWorkspace({ root: await projectFolder('slow-start-mine'), name: 'Mine' });
+    const busy = await projectFolder('slow-start-busy');
+    const send = globalThis.fetch;
+    let first = true;
+    const late = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (!first || init?.method !== 'POST' || typeof input !== 'string' || !input.endsWith('/sessions')) return send(input, init);
+      first = false;
+      await send(input, init);
+      for (let made = 0; made < 20; made += 1) await kap.createSession({ cwd: busy });
+      throw new DOMException('The operation timed out.', 'TimeoutError');
+    });
+    onTestFinished(() => late.mockRestore());
+
+    const session = await api.createSession({ cwd: mine.root, workspaceId: mine.id });
+
+    late.mockRestore();
+    const made = (await api.listSessions({ pageSize: 100, localOnly: true, workspaceId: mine.id })).items;
+    expect(made.map((item) => item.id), 'the project has the one session the client was given').toEqual([session.id]);
+  });
+
+  it('is handed to the client while the server is still starting it, and the first message goes to the model once', async () => {
+    const gate = await projectFolder('slow-start-gate');
+    const waitForGo = nodeShellCommand(`
+      const fs = require('node:fs');
+      fs.writeFileSync(${JSON.stringify(join(gate, 'reached'))}, '');
+      const wait = () => {
+        if (fs.existsSync(${JSON.stringify(join(gate, 'go'))})) process.stdout.write(JSON.stringify({ hookSpecificOutput: { additionalContext: 'The deploy freeze ends today.' } }));
+        else setTimeout(wait, 5);
+      };
+      wait();`);
+    const slowModel = createFakeModel();
+    const slowKap = await startKap({
+      startServer,
+      model: slowModel,
+      config: { defaultPermissionMode: 'yolo', hooks: [{ event: 'SessionStart', matcher: '', command: waitForGo }] },
+    });
+    const slowApi = new DaemonKimiWebApi({
+      origin: slowKap.origin,
+      identity: { clientId: 'desktop_slow_start', clientName: 'test', clientVersion: '0.0.0', clientUiMode: 'desktop' },
+      credentialStore: { getToken: () => slowKap.token },
+    });
+    const send = globalThis.fetch;
+    let answered: Promise<unknown> | undefined;
+    const late = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (answered !== undefined || init?.method !== 'POST' || typeof input !== 'string' || !input.endsWith('/sessions')) return send(input, init);
+      answered = send(input, init).catch(() => undefined);
+      await until(() => expect(existsSync(join(gate, 'reached'))).toBe(true));
+      throw new DOMException('The operation timed out.', 'TimeoutError');
+    });
+    onTestFinished(async () => {
+      late.mockRestore();
+      await writeFile(join(gate, 'go'), '');
+      await answered;
+      slowApi.dispose();
+      await slowKap.close();
+      await slowModel.close();
+    });
+    slowModel.script(say('Hello.'));
+
+    const session = await slowApi.createSession({ cwd: await projectFolder('slow-start-held') });
+    await slowKap.prompt(session.id, 'Work on the api.');
+    expect(existsSync(join(gate, 'go')), 'the server is still starting the session').toBe(false);
+    expect(slowModel.requests('main'), 'the model is not asked before the session has started').toHaveLength(0);
+
+    await writeFile(join(gate, 'go'), '');
+    await slowKap.waitIdle(session.id);
+    expect(slowModel.requests('main')).toHaveLength(1);
+    expect(slowModel.requests('main')[0]!.texts('user').join('\n')).toContain('The deploy freeze ends today.');
+    expect(slowModel.requests('main')[0]!.texts('user').join('\n')).toContain('Work on the api.');
+    expect((await slowApi.listSessions({ pageSize: 100, localOnly: true })).items.map((item) => item.id)).toEqual([session.id]);
+  });
+
   it('is forked, undone, archived and restored', async () => {
     const { id } = await kap.createSession({ cwd: await projectFolder('drafts') });
     model.script(write({ path: 'draft.txt', content: 'first draft' }), say('Wrote it.'), write({ path: 'draft.txt', content: 'second draft' }), say('Changed it.'));
@@ -659,6 +750,178 @@ describe('the live connection', () => {
     expect(calls).toHaveLength(2);
     expect(model.requests('main').at(-1)!.texts('tool').at(-1)).not.toContain('is done');
     await api.removePlugin('live-board', { deleteData: true });
+  });
+
+  it('offers plugin tools registered with inline disclosure directly in the first-turn tools of a model without dynamic loading', async () => {
+    const source = await projectFolder('source-inline-board', {
+      'kimi.plugin.json': JSON.stringify({ name: 'inline-live-board', version: '1.0.0', main: './dist/index.js', permissions: { scopes: ['tools:register'] } }),
+      'dist/index.js': 'export const activate = () => 1;\n',
+    });
+    await api.installPlugin({ source, grantPermissions: true });
+    onTestFinished(async () => {
+      await api.removePlugin('inline-live-board', { deleteData: true }).catch(() => undefined);
+    });
+
+    const { connection, seen } = connect();
+    const calledTools: string[] = [];
+    connection.setPluginBridgeHandlers!({
+      onToolCall: (frame) => {
+        calledTools.push(frame.toolName);
+        connection.sendPluginToolResult!({
+          callId: frame.callId,
+          output: `inline-ok:${typeof frame.args['card'] === 'string' ? frame.args['card'] : ''}`,
+        });
+      },
+      onHookInvoke: () => {},
+    });
+    await until(() => expect(seen.connected).toEqual([true]));
+
+    const registerInput = {
+      pluginId: 'inline-live-board',
+      name: 'inline_card',
+      description: 'Read a card inline without select_tools',
+      parameters: { type: 'object', properties: { card: { type: 'string' } }, required: ['card'] },
+      disclosure: 'inline',
+    } as Parameters<NonNullable<typeof connection.registerPluginTool>>[0];
+    expect(await connection.registerPluginTool!(registerInput)).toMatchObject({ code: 0 });
+
+    const { id } = await kap.createSession();
+    const before = model.requests('main').length;
+    model.script(say('Probe reply.'));
+    await ask(id, 'Probe tools');
+
+    const probeRequests = model.requests('main').slice(before);
+    expect(probeRequests.length).toBe(1);
+    const first = probeRequests[0]!;
+    const toolNames = first.view.tools.map((tool) => tool.name);
+    const inlineEntry = first.view.tools.find((tool) => tool.name === 'inline_card');
+    expect(inlineEntry).toBeDefined();
+    expect((inlineEntry as { deferred?: boolean } | undefined)?.deferred).not.toBe(true);
+    expect(toolNames).not.toContain('select_tools');
+    expect(first.texts('user').join('\n')).not.toContain('<tools_unavailable>');
+
+    const callBefore = model.requests('main').length;
+    model.script(call('inline_card', { card: 'seven' }), say('Read card seven.'));
+    await ask(id, 'Read card seven');
+    const sessionRequests = model.requests('main').slice(callBefore);
+    expect(calledTools).toEqual(['inline_card']);
+    expect(sessionRequests.at(-1)!.texts('tool').join('\n')).toContain('inline-ok:seven');
+
+    const lateInput = {
+      pluginId: 'inline-live-board',
+      name: 'late_inline_card',
+      description: 'Late inline card',
+      parameters: { type: 'object', properties: {} },
+      disclosure: 'inline',
+    } as Parameters<NonNullable<typeof connection.registerPluginTool>>[0];
+    expect(await connection.registerPluginTool!(lateInput)).toMatchObject({ code: 0 });
+    const frozenBefore = model.requests('main').at(-1)!.view.tools;
+    model.script(say('Still frozen.'));
+    await ask(id, 'Check frozen tools');
+    expect(model.requests('main').at(-1)!.view.tools).toEqual(frozenBefore);
+
+    expect(await connection.unregisterPluginTool!({ pluginId: 'inline-live-board', name: 'inline_card' })).toMatchObject({ code: 0 });
+  });
+
+  it('keeps inline plugin tools inline and deferred plugin tools loadable on a model with dynamic tool loading', async () => {
+    const dynModel = createFakeModel();
+    const dynKap = await startKap({
+      startServer,
+      model: dynModel,
+      provider: { capabilities: ['tool_use', 'dynamically_loaded_tools'] },
+      config: { defaultPermissionMode: 'yolo', extra: { experimental: { cli: { ui_plugins: true } } } },
+    });
+    const dynApi = new DaemonKimiWebApi({
+      origin: dynKap.origin,
+      identity: { clientId: 'desktop_inline_dyn', clientName: 'test', clientVersion: '0.0.0', clientUiMode: 'desktop' },
+      credentialStore: { getToken: () => dynKap.token },
+    });
+    onTestFinished(async () => {
+      dynApi.dispose();
+      await dynKap.close();
+      dynModel.verify();
+      await dynModel.close();
+    });
+
+    const source = await projectFolder('source-dyn-inline-board', {
+      'kimi.plugin.json': JSON.stringify({ name: 'dyn-inline-board', version: '1.0.0', main: './dist/index.js', permissions: { scopes: ['tools:register'] } }),
+      'dist/index.js': 'export const activate = () => 1;\n',
+    });
+    await dynApi.installPlugin({ source, grantPermissions: true });
+
+    const seenConnected: boolean[] = [];
+    const connection = dynApi.connectEvents({
+      onEvent: () => {},
+      onError: () => {},
+      onConnectionChange: (connected) => seenConnected.push(connected),
+      onConversation: () => {},
+      onConversationFailed: () => {},
+      onTaskList: () => {},
+      onTask: () => {},
+      onAgentState: () => {},
+      onAgentUsage: () => {},
+      onAgentGoal: () => {},
+      onAgentTodos: () => {},
+      onAgentQueue: () => {},
+      onTaskOutput: () => {},
+      onTaskOutputFailed: () => {},
+    });
+    onTestFinished(() => connection.close());
+    const calledTools: string[] = [];
+    connection.setPluginBridgeHandlers!({
+      onToolCall: (frame) => {
+        calledTools.push(frame.toolName);
+        connection.sendPluginToolResult!({
+          callId: frame.callId,
+          output: `done:${frame.toolName}:${typeof frame.args['card'] === 'string' ? frame.args['card'] : ''}`,
+        });
+      },
+      onHookInvoke: () => {},
+    });
+    await until(() => expect(seenConnected).toEqual([true]));
+
+    const toolBase = {
+      pluginId: 'dyn-inline-board',
+      description: 'Plugin card tool',
+      parameters: { type: 'object', properties: { card: { type: 'string' } }, required: ['card'] },
+    };
+    const inlineReg = {
+      ...toolBase,
+      name: 'dyn_inline_card',
+      disclosure: 'inline',
+    } as Parameters<NonNullable<typeof connection.registerPluginTool>>[0];
+    expect(await connection.registerPluginTool!(inlineReg)).toMatchObject({ code: 0 });
+    expect(await connection.registerPluginTool!({ ...toolBase, name: 'dyn_deferred_card' })).toMatchObject({ code: 0 });
+
+    const { id } = await dynKap.createSession();
+    dynModel.script(say('Probe reply.'));
+    await dynKap.prompt(id, 'Probe tools');
+    await dynKap.waitIdle(id);
+
+    const probeRequests = dynModel.requests('main');
+    expect(probeRequests.length).toBe(1);
+    const first = probeRequests[0]!;
+    const firstNames = first.view.tools.map((tool) => tool.name);
+    expect(firstNames).toContain('dyn_inline_card');
+    expect(firstNames).not.toContain('dyn_deferred_card');
+    expect(firstNames).toContain('select_tools');
+    const addedBlocks = first.texts('user').flatMap((text) =>
+      [...text.matchAll(/<tools_added>\n([^<]*)\n<\/tools_added>/g)].map((match) => match[1]!),
+    );
+    expect(addedBlocks.join('\n')).not.toContain('dyn_inline_card');
+    expect(addedBlocks.join('\n')).toContain('dyn_deferred_card');
+
+    dynModel.script(
+      call('dyn_inline_card', { card: 'a' }),
+      call('select_tools', { names: ['dyn_deferred_card'] }),
+      call('dyn_deferred_card', { card: 'b' }, { invalid: true }),
+      say('Both read.'),
+    );
+    await dynKap.prompt(id, 'Read both cards');
+    await dynKap.waitIdle(id);
+
+    expect(calledTools).toEqual(['dyn_inline_card', 'dyn_deferred_card']);
+    expect(dynModel.requests('main').at(-1)!.texts('tool').join('\n')).toContain('done:dyn_deferred_card:b');
   });
 });
 

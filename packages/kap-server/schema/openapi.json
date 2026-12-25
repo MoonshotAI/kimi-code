@@ -12842,6 +12842,7 @@
                                 "enum": [
                                   "experimental",
                                   "beta",
+                                  "canary",
                                   "ga"
                                 ],
                                 "type": "string"

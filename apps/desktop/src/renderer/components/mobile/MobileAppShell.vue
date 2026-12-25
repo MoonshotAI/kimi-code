@@ -33,8 +33,6 @@ const props = withDefaults(
     activeWorkspaceId: string | null;
     activeId: string;
     mainView?: MainView;
-    attentionBySession?: Record<string, number>;
-    unreadBySession?: Record<string, boolean>;
     pinnedIds?: string[];
     pinnedEntries?: PinnedEntry[];
     status: ConversationStatus;
@@ -51,8 +49,6 @@ const props = withDefaults(
   {
     flatHasMore: false,
     flatLoadingMore: false,
-    attentionBySession: () => ({}),
-    unreadBySession: () => ({}),
     pinnedIds: () => [],
     pinnedEntries: () => [],
     workspaceName: '',
@@ -477,8 +473,6 @@ const listSharedProps = computed(() => ({
   flatLoadingMore: props.flatLoadingMore,
   activeWorkspaceId: props.activeWorkspaceId,
   activeId: props.activeId,
-  attentionBySession: props.attentionBySession,
-  unreadBySession: props.unreadBySession,
   onSelect: onPickSession,
   onCreateInWorkspace: onCreateInWorkspace,
   onMenuProject: openProjectMenu,

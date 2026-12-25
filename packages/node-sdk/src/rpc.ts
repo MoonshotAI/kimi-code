@@ -94,6 +94,7 @@ import type {
   SuggestFilesStreamEvent,
   SuggestFilesStreamInput,
   Unsubscribe,
+  SessionAttachmentContent,
   UploadFileOptions,
   WorkspaceTrustInfo,
   WorkspaceTrustInfoOptions,
@@ -327,6 +328,10 @@ export abstract class SDKRpcClientBase {
   abstract deleteFile(fileId: string): Promise<void>;
 
   async attachFile(_input: { sessionId: string; data: Uint8Array; options: Pick<UploadFileOptions, 'name' | 'mimeType'> }): Promise<string> {
+    throw new Error('Session attachments are unavailable on this engine.');
+  }
+
+  async readAttachment(_input: { sessionId: string; fileId: string }): Promise<SessionAttachmentContent | undefined> {
     throw new Error('Session attachments are unavailable on this engine.');
   }
 

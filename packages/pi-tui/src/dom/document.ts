@@ -13,6 +13,7 @@ import {
 	fadeOver,
 	PLAIN_CELL_COLORS,
 	paintBackdrop,
+	resetFullMixTable,
 } from "./cell-buffer.ts";
 import type { Theme } from "./color.ts";
 import {
@@ -204,6 +205,7 @@ export function topLayerRects(document: TuiDocument, rowOffset = 0): TopLayerRec
 /** Releases what the frame laid out and no longer needs, see TextSweep, and sends the scroll events of its layout. */
 export function endDocumentFrame(document: TuiDocument): void {
 	document[textSweepSymbol].endFrame();
+	resetFullMixTable();
 	const { extras } = document.root[layoutSymbol];
 	const scrolled = extras?.scrolledInLayout;
 	if (!scrolled) return;
