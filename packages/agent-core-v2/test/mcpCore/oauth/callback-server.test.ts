@@ -7,9 +7,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   type CallbackServer,
   OAuthCallbackClosedError,
+  OAuthCallbackDeniedError,
   startCallbackServer,
 } from '#/mcpCore/oauth/callback-server';
-import { McpOAuthService } from '#/mcpCore/oauth/service';
+import { McpOAuthCancelledError, McpOAuthService } from '#/mcpCore/oauth/service';
 
 import { createMemoryMcpOAuthStore, UNREACHABLE_SERVER_ORIGIN } from '../stubs';
 
@@ -41,8 +42,9 @@ async function startRegistrationServer(): Promise<{ readonly url: string }> {
 describe('startCallbackServer', () => {
   it.each([
     { query: 'code=code-1&state=state-1', status: 200, heading: 'Sign-in complete' },
-    { query: 'error=access_denied', status: 400, heading: 'Sign-in failed' },
-  ])('closes unused connections and delivers the full $status HTML', async ({ query, status, heading }) => {
+    { query: 'error=access_denied', status: 400, heading: 'Sign-in cancelled' },
+    { query: 'error=server_error&error_description=boom', status: 400, heading: 'Sign-in failed' },
+  ])('closes unused connections and delivers the full $status HTML for $query', async ({ query, status, heading }) => {
     const server = await startCallbackServer();
     trackServer(server);
     await openUnusedConnection(server);
@@ -58,8 +60,12 @@ describe('startCallbackServer', () => {
     const result = await pending;
     if (status === 200) {
       expect(result).toEqual({ code: 'code-1', state: 'state-1' });
+    } else if (query.startsWith('error=access_denied')) {
+      expect(result).toBeInstanceOf(OAuthCallbackDeniedError);
+      expect((result as Error).message).toBe('OAuth error: access_denied');
     } else {
-      expect(result).toEqual(new Error('OAuth error: access_denied'));
+      expect(result).not.toBeInstanceOf(OAuthCallbackDeniedError);
+      expect((result as Error).message).toBe('OAuth error: server_error — boom');
     }
   }, 2_000);
 
@@ -134,7 +140,10 @@ describe('startCallbackServer', () => {
 });
 
 describe('McpOAuthService cancellation', () => {
-  it('rejects an in-flight completion when its authorization wait is cancelled', async () => {
+  async function beginFlow(): Promise<{
+    readonly service: McpOAuthService;
+    readonly flow: Awaited<ReturnType<McpOAuthService['beginAuthorization']>>;
+  }> {
     const service = new McpOAuthService({ store: createMemoryMcpOAuthStore() });
     cleanups.push(() => service.dispose());
     const registrationServer = await startRegistrationServer();
@@ -152,13 +161,38 @@ describe('McpOAuthService cancellation', () => {
         token_endpoint_auth_methods_supported: ['none'],
       },
     });
-
     const flow = await service.beginAuthorization('example', `${UNREACHABLE_SERVER_ORIGIN}/rpc`);
+    return { service, flow };
+  }
+
+  it('rejects an in-flight completion with a cancelled reason when its wait is cancelled', async () => {
+    const { flow } = await beginFlow();
     const completion = flow.complete({ timeoutMs: 10_000 });
-    const rejection = expect(completion).rejects.toThrow('OAuth authorization wait cancelled');
+    const rejection = expect(completion).rejects.toMatchObject({
+      name: 'McpOAuthCancelledError',
+      message: expect.stringContaining('OAuth authorization wait cancelled'),
+      details: { reason: 'cancelled' },
+    });
 
     await flow.cancel();
 
     await rejection;
+  }, 15000);
+
+  it('rejects an in-flight completion with a cancelled reason when the browser denies access', async () => {
+    const { flow } = await beginFlow();
+    const completion = flow.complete({ timeoutMs: 10_000 });
+    const rejection = expect(completion).rejects.toBeInstanceOf(McpOAuthCancelledError);
+    const redirectUri = flow.authorizationUrl.searchParams.get('redirect_uri')!;
+    const state = flow.authorizationUrl.searchParams.get('state');
+    const callbackUrl = new URL(redirectUri);
+    callbackUrl.searchParams.set('error', 'access_denied');
+    if (state !== null) callbackUrl.searchParams.set('state', state);
+
+    const response = await fetch(callbackUrl);
+    await response.text();
+
+    await rejection;
+    await expect(completion).rejects.toMatchObject({ details: { reason: 'cancelled' } });
   }, 15000);
 });

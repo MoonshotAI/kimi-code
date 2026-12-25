@@ -7,6 +7,7 @@ import {
   useMcpAuthorization,
   useMcpPanel,
   type ExtensionListErrorKind,
+  type McpAuthErrorKind,
   type McpPanelGroups,
   type SectionExpansion,
 } from '../../../client/composables';
@@ -51,7 +52,12 @@ const emit = defineEmits<{
   toggle: [entry: AppMcpEntry, enabled: boolean];
   delete: [entry: AppMcpEntry];
   managePlugin: [pluginId: string];
-  authorized: [entry: AppMcpEntry, result: 'success' | 'cancelled' | 'failed', error: string | undefined];
+  authorized: [
+    entry: AppMcpEntry,
+    result: 'success' | 'cancelled' | 'failed',
+    error: string | undefined,
+    errorKind: McpAuthErrorKind | undefined,
+  ];
   browseMarketplace: [];
   retry: [];
 }>();
@@ -88,7 +94,7 @@ const {
   onEdit: (entry) => emit('edit', entry),
   onDelete: (entry) => emit('delete', entry),
   onManagePlugin: (pluginId) => emit('managePlugin', pluginId),
-  onAuthorized: (entry, result, error) => emit('authorized', entry, result, error),
+  onAuthorized: (entry, result, error, errorKind) => emit('authorized', entry, result, error, errorKind),
 });
 </script>
 <template>

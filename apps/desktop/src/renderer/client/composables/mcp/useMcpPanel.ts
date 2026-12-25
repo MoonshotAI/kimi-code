@@ -3,7 +3,7 @@ import { useKimiI18n } from '../../../i18n';
 import type { AppMcpEntry, AppMcpEntryTransport } from '../../../core/api';
 import { customMcpAuthStateKey, type McpAuthorizationTarget, type McpAuthorizationViewState, type useMcpAuthorization } from './useMcpAuthorization';
 import { mcpEntryKey, mcpTargetOf } from './useMcpEntries';
-import { isMcpAuthAuthorized, isMcpAuthCancellable, isMcpAuthVisible } from './mcpAuthPresentation';
+import { isMcpAuthAuthorized, isMcpAuthCancellable, isMcpAuthVisible, type McpAuthErrorKind } from './mcpAuthPresentation';
 import { useMcpAuthFlow, type McpAuthOutcome } from './useMcpAuthFlow';
 import { itemProjectLabel, matchesItemQuery } from '../plugins/itemUtils';
 import { useDeleteConfirm } from '../plugins/useDeleteConfirm';
@@ -45,7 +45,12 @@ export function useMcpPanel(options: {
   onEdit: (entry: AppMcpEntry) => void;
   onDelete: (entry: AppMcpEntry) => void;
   onManagePlugin: (pluginId: string) => void;
-  onAuthorized: (entry: AppMcpEntry, result: 'success' | 'cancelled' | 'failed', error: string | undefined) => void;
+  onAuthorized: (
+    entry: AppMcpEntry,
+    result: 'success' | 'cancelled' | 'failed',
+    error: string | undefined,
+    errorKind: McpAuthErrorKind | undefined,
+  ) => void;
 }) {
   const { t } = useKimiI18n();
   const { states } = options.authorization;
@@ -166,11 +171,11 @@ export function useMcpPanel(options: {
   const authFlow = useMcpAuthFlow({
     authorization: options.authorization,
     requireIdle: false,
-    onSettled: ({ outcome, error }) => {
+    onSettled: ({ outcome, error, errorKind }) => {
       const entry = pendingAuthEntry.value;
       if (entry === null) return;
       pendingAuthEntry.value = null;
-      options.onAuthorized(entry, OUTCOME_RESULT[outcome], error);
+      options.onAuthorized(entry, OUTCOME_RESULT[outcome], error, errorKind);
     },
   });
 

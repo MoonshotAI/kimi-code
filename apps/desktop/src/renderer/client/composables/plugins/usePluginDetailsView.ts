@@ -144,7 +144,7 @@ export function usePluginDetailsView(options: {
 
   const authFlow = useMcpAuthFlow({
     authorization,
-    onSettled: ({ target, outcome, error }) => {
+    onSettled: ({ target, outcome, error, errorKind }) => {
       trackExtensionManageOAuthFinished({
         objectType: 'plugin',
         entry: 'detail_button',
@@ -152,7 +152,7 @@ export function usePluginDetailsView(options: {
         origin: pluginOriginOf(row.value),
         outcome,
       });
-      notifyMcpAuthOutcome(t, outcome, 'name' in target ? target.name : target.serverName, error);
+      notifyMcpAuthOutcome(t, outcome, 'name' in target ? target.name : target.serverName, error, errorKind);
     },
   });
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppMcpAuthBeginResult } from '../../../src/renderer/core/api';
+import { DaemonApiError, type AppMcpAuthBeginResult } from '../../../src/renderer/core/api';
 import { initClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { setKimiClientDeps } from '../../../src/renderer/client/client/deps';
@@ -165,7 +165,7 @@ describe('useMcpAuthorization', () => {
     expect(apiMock.beginMcpAuth).toHaveBeenCalledTimes(2);
   });
 
-  it('reports cancellation after the completion watcher observes the cancelled flow first', async () => {
+  it('keeps the cancelling state error-free when the completion watcher rejects first', async () => {
     const completion = deferred<null>();
     const cancellation = deferred<null>();
     apiMock.completeMcpAuth.mockReturnValue(completion.promise);
@@ -174,10 +174,19 @@ describe('useMcpAuthorization', () => {
     await auth.authorize(target);
 
     const cancelling = auth.cancel(target.runtimeName);
-    completion.reject(new Error('flow cancelled'));
-    await vi.waitFor(() => {
-      expect(auth.states[target.runtimeName]?.error).toBe('flow cancelled');
+    completion.reject(new DaemonApiError({
+      code: 40929,
+      msg: 'OAuth flow for "vercel" failed: OAuth authorization wait cancelled',
+      requestId: 'req-1',
+      details: { reason: 'cancelled' },
+    }));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(auth.states[target.runtimeName]).toMatchObject({
+      phase: 'cancelling',
+      error: undefined,
     });
+
     cancellation.resolve(null);
     await cancelling;
 
@@ -185,6 +194,57 @@ describe('useMcpAuthorization', () => {
       phase: 'idle',
       error: undefined,
       cancelled: true,
+    });
+  });
+
+  it('returns to the cancelled state when the browser callback denies access', async () => {
+    const completion = deferred<null>();
+    apiMock.completeMcpAuth.mockReturnValue(completion.promise);
+    const auth = useMcpAuthorization();
+    await auth.authorize(target);
+
+    completion.reject(new DaemonApiError({
+      code: 40929,
+      msg: 'OAuth flow for "vercel" failed: OAuth error: access_denied',
+      requestId: 'req-2',
+      details: { reason: 'cancelled' },
+    }));
+    await vi.waitFor(() => {
+      expect(auth.states[target.runtimeName]).toMatchObject({
+        status: 'oauth-required',
+        phase: 'idle',
+        error: undefined,
+        cancelled: true,
+      });
+    });
+  });
+
+  it('classifies missing OAuth client configuration separately from other failures', async () => {
+    const auth = useMcpAuthorization();
+    apiMock.beginMcpAuth.mockRejectedValueOnce(new DaemonApiError({
+      code: 40929,
+      msg: 'failed to start OAuth flow for "vercel": Incompatible auth server: does not support dynamic client registration',
+      requestId: 'req-3',
+      details: { reason: 'config' },
+    }));
+
+    await auth.authorize(target);
+
+    expect(auth.states[target.runtimeName]).toMatchObject({
+      phase: 'idle',
+      errorKind: 'config',
+    });
+
+    apiMock.beginMcpAuth.mockRejectedValueOnce(new DaemonApiError({
+      code: 40929,
+      msg: 'OAuth flow for "vercel" failed: OAuth callback timed out',
+      requestId: 'req-4',
+    }));
+    await auth.authorize(target);
+
+    expect(auth.states[target.runtimeName]).toMatchObject({
+      phase: 'idle',
+      errorKind: 'failed',
     });
   });
 

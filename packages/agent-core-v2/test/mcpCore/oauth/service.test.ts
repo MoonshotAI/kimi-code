@@ -646,6 +646,27 @@ describe('McpOAuthService interactive flow serialization', () => {
     await flow.cancel();
   }, 15000);
 
+  it('marks missing client registration support as a configuration error', async () => {
+    const fixture = makeFixture();
+    cleanups.push(() => fixture.service.dispose());
+    const authServer = await startFakeAuthServer({ registration: false });
+    const provider = await readyProvider(fixture);
+    const discovery = authServerState(authServer.url).discovery;
+    const { registration_endpoint: _omitted, ...metadataWithoutRegistration } =
+      discovery.authorizationServerMetadata;
+    await provider.saveDiscoveryState({
+      ...discovery,
+      authorizationServerMetadata: metadataWithoutRegistration,
+    });
+
+    await expect(
+      fixture.service.beginAuthorization(SERVER_NAME, SERVER_URL),
+    ).rejects.toMatchObject({
+      code: 'mcp.oauth_failed',
+      details: { reason: 'config' },
+    });
+  }, 15000);
+
   it('closes the callback listener when stale registration cleanup fails', async () => {
     const memory = createMemoryMcpOAuthStore();
     const store: McpOAuthStore = {
