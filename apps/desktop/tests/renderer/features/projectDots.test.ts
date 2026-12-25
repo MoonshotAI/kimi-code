@@ -5,9 +5,11 @@ import type { AppProjectThread } from '../../../src/renderer/core/api';
 import { projectNewsStore } from '../../../src/renderer/client/stores';
 import { projectThreadFixture } from '../../../src/renderer/client/testing';
 import { createKimiI18n } from '../../../src/renderer/i18n';
+import ThreadList from '../../../src/renderer/features/projects/ThreadList.vue';
 import ThreadMark from '../../../src/renderer/features/projects/ThreadMark.vue';
 import ThreadNotice from '../../../src/renderer/features/projects/ThreadNotice.vue';
 import ThreadRow from '../../../src/renderer/features/projects/ThreadRow.vue';
+import ThreadsDot from '../../../src/renderer/features/projects/ThreadsDot.vue';
 import ThreadSwitcher from '../../../src/renderer/features/projects/ThreadSwitcher.vue';
 import ThreadTitle from '../../../src/renderer/features/projects/ThreadTitle.vue';
 import NoticeCard from '../../../src/renderer/features/projects/settings/NoticeCard.vue';
@@ -76,7 +78,34 @@ describe('the dot for something new', () => {
   it('leaves failed and working threads their own mark', () => {
     expect(row(finished('f', { status: 'failed' })).querySelector('.thread-mark')?.classList.contains('is-failed')).toBe(true);
     expect(row(finished('g', { status: 'working' })).querySelector('.thread-mark')?.classList.contains('is-working')).toBe(true);
-    expect(isDot(row(finished('d', { status: 'done' })))).toBe(true);
+    expect(isDot(row(finished('d', { status: 'done' })))).toBe(false);
+  });
+
+  it('adds a dot to a thread that could not finish until it was opened', async () => {
+    const thread = finished('f', { status: 'failed', lastTurn: { outcome: 'failed', at: later(1) } });
+    const host = row(thread);
+    expect(host.querySelector('.kw-dot--unread')).not.toBeNull();
+    expect(host.querySelector('button')?.getAttribute('aria-label')).toContain('Not opened yet');
+    projectNewsStore().markSeen('f', thread.lastTurn?.at);
+    await nextTick();
+    expect(host.querySelector('.kw-dot--unread')).toBeNull();
+  });
+
+  it('says what waits and what was not opened yet, and nothing for done and working threads', () => {
+    const waiting = projectThreadFixture({ id: 'w', title: 'w', status: 'waiting_on_you' });
+    const label = (threads: AppProjectThread[]) => mount(ThreadsDot, { threads }).querySelector('[role="img"]')?.getAttribute('aria-label');
+    expect(label([finished('d', { status: 'done' }), finished('g', { status: 'working' })])).toBeUndefined();
+    expect(label([waiting, finished('n')])).toBe('1 sub-session is waiting on you\n1 finished, not opened yet');
+  });
+
+  it('marks a group that hides a dot, folded or behind "Show all"', () => {
+    const threads = Array.from({ length: 12 }, (_, at) => finished(`t${at}`, { updatedAt: later(-at), ...(at < 11 ? { lastTurn: undefined } : {}) }));
+    const list = (folded: Record<string, boolean>) => mount(ThreadList, { threads, roles: [], search: '', folded });
+    expect(list({}).querySelector('.thread-group-all [role="img"]')).not.toBeNull();
+    expect(list({}).querySelector('.thread-group-label [role="img"]')).not.toBeNull();
+    expect(list({ idle: true }).querySelector('.thread-group-label [role="img"]')).not.toBeNull();
+    projectNewsStore().markSeen('t11', threads[11]!.lastTurn?.at);
+    expect(list({ idle: true }).querySelector('.thread-group-label [role="img"]')).toBeNull();
   });
 
   it('left no question mark behind', () => {

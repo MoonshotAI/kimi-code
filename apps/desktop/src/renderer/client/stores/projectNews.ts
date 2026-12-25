@@ -8,7 +8,9 @@ export const PROJECT_NEWS_STORAGE_KEY = 'kimi-web.project-threads-seen';
 
 const KEPT = 2000;
 const FINISHED: ReadonlySet<AppThreadTurnEnd['outcome']> = new Set(['completed', 'failed', 'interrupted']);
-const BUSY: ReadonlySet<AppProjectThread['status']> = new Set(['working', 'queued', 'waiting_on_you']);
+const NOTHING_TO_READ: ReadonlySet<AppProjectThread['status']> = new Set(['working', 'queued', 'waiting_on_you', 'done']);
+
+type NewsThread = Pick<AppProjectThread, 'id' | 'status' | 'lastTurn'>;
 
 export interface ProjectThreadFinish {
   threadId: string;
@@ -60,21 +62,33 @@ export const useProjectNewsStore = defineStore('kimi.projectNews', () => {
     const finished = finishedAt === undefined ? Number.NaN : Date.parse(finishedAt);
     const at = Number.isNaN(finished) ? Date.now() : Math.max(Date.now(), finished);
     if (at <= seenAt(threadId)) return;
+    remember({ [threadId]: at });
+  }
+
+  function remember(seen: Record<string, number>): void {
     const stored = readSeen();
     state.value = trimmed({
       since: Math.max(stored.since, state.value.since),
-      seen: { ...state.value.seen, ...stored.seen, [threadId]: at },
+      seen: { ...state.value.seen, ...stored.seen, ...seen },
     });
     safeSetJson(PROJECT_NEWS_STORAGE_KEY, state.value);
+  }
+
+  function markDoneSeen(threads: readonly NewsThread[]): void {
+    const seen: Record<string, number> = {};
+    for (const { id, status, lastTurn } of threads) {
+      if (status === 'done' && lastTurn !== undefined && isNew({ threadId: id, at: lastTurn.at })) seen[id] = Date.parse(lastTurn.at);
+    }
+    if (Object.keys(seen).length > 0) remember(seen);
   }
 
   function isNew({ threadId, at }: ProjectThreadFinish): boolean {
     return Date.parse(at) > seenAt(threadId);
   }
 
-  function threadHasNews(thread: Pick<AppProjectThread, 'id' | 'status' | 'lastTurn'>): boolean {
+  function threadHasNews(thread: NewsThread): boolean {
     const { lastTurn } = thread;
-    if (lastTurn === undefined || BUSY.has(thread.status) || !FINISHED.has(lastTurn.outcome)) return false;
+    if (lastTurn === undefined || NOTHING_TO_READ.has(thread.status) || !FINISHED.has(lastTurn.outcome)) return false;
     return isNew({ threadId: thread.id, at: lastTurn.at });
   }
 
@@ -85,11 +99,18 @@ export const useProjectNewsStore = defineStore('kimi.projectNews', () => {
     };
   }
 
+  function threadsNews(threads: readonly NewsThread[]): ProjectNews {
+    return {
+      waiting: threads.filter((thread) => thread.status === 'waiting_on_you').length,
+      finished: threads.filter(threadHasNews).length,
+    };
+  }
+
   function reloadSeen(): void {
     state.value = readSeen();
   }
 
-  return { seenAt, markSeen, threadHasNews, projectNews, reloadSeen };
+  return { seenAt, markSeen, markDoneSeen, threadHasNews, projectNews, threadsNews, reloadSeen };
 });
 
 export function projectNewsStore() {

@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectRole, AppProjectThread, AppProjectWorktree } from '../../core/api';
 import { projectNewsStore } from '../../client/stores';
-import { Icon } from '../../ui';
+import { Icon, StatusDot } from '../../ui';
 import MatchText from './MatchText.vue';
 import RoleIcon from './RoleIcon.vue';
 import ThreadMark from './ThreadMark.vue';
@@ -54,7 +54,7 @@ const browserLabel = computed(() => {
 });
 const sharedLabel = computed(() => t('projects.place.sharedWith', { n: props.sharedCount }));
 const name = computed(() =>
-  [props.thread.title, threadStatusLabel(t, props.thread.status), news.value ? t('projects.status.news') : '', note.value?.text, roleName.value, time.value]
+  [props.thread.title, threadStatusLabel(t, props.thread.status), news.value ? t(mark.value === 'news' ? 'projects.status.news' : 'projects.status.notOpened') : '', note.value?.text, roleName.value, time.value]
     .filter((part, index, all) => part && all.indexOf(part) === index)
     .join(', '));
 </script>
@@ -80,7 +80,10 @@ const name = computed(() =>
       @click="emit('open')"
     />
     <ThreadMark :status="mark" />
-    <MatchText class="thread-row-title" aria-hidden="true" :text="thread.title" :query="query" />
+    <span class="thread-row-name" aria-hidden="true">
+      <MatchText class="thread-row-title" :text="thread.title" :query="query" />
+      <StatusDot v-if="news && mark !== 'news'" class="thread-row-new" status="unread" size="sm" />
+    </span>
     <template v-if="!compact">
       <button
         v-if="browser"
@@ -146,6 +149,7 @@ const name = computed(() =>
 }
 .thread-row > .thread-row-main { pointer-events: auto; }
 .thread-row-main:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.thread-row-name { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .thread-row-title {
   overflow: hidden;
   text-overflow: ellipsis;

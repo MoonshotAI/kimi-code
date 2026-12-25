@@ -17,6 +17,7 @@ import type {
 import type { ChatTurn } from '../../core/client/types';
 import { dropRemovedThreads } from '../composables/useProjectPane';
 import { clientPinia } from './pinia';
+import { projectNewsStore } from './projectNews';
 
 export interface SidebarProject {
   id: string;
@@ -162,6 +163,7 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
   function setSessionThreads(sessionId: string, threads: AppProjectThread[]): void {
     const previous = threadsBySession.value[sessionId];
     const known = previous === undefined ? undefined : new Set(toRaw(previous).map((thread) => thread.id));
+    projectNewsStore().markDoneSeen(threads);
     threadsBySession.value = { ...threadsBySession.value, [sessionId]: threads };
     const listed = new Set(threads.map((thread) => thread.id));
     dropRemovedThreads(

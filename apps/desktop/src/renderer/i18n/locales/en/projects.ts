@@ -63,6 +63,7 @@ export default {
     interrupted: 'Interrupted',
     queued: 'Waiting to start',
     news: 'Finished, not opened yet',
+    notOpened: 'Not opened yet',
   },
   wait: {
     slot: 'Waiting its turn',

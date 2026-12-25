@@ -31,8 +31,11 @@ import { parseResting, THREADS_FILE_NAME as THREADS_FILE, type StoredThreadsFile
 const SESSION_META_FILE = 'state.json';
 const READ_BATCH = 32;
 const MAX_FINISHES = 20;
-/** A thread that has something to do or asks something is not finished, whatever its last turn did. */
-const UNFINISHED: ReadonlySet<ProjectThreadStatus> = new Set(['working', 'waiting_on_you', 'queued']);
+/**
+ * A thread that has something to do or asks something is not finished, whatever its last turn did, and nobody has to
+ * look at one that is marked as done.
+ */
+const NOTHING_TO_READ: ReadonlySet<ProjectThreadStatus> = new Set(['working', 'waiting_on_you', 'queued', 'done']);
 const FINISHED: ReadonlySet<ThreadTurnEnd['outcome'] | undefined> = new Set(['completed', 'failed', 'interrupted']);
 
 const EMPTY_USAGE: ThreadUsage = {
@@ -84,7 +87,7 @@ export class ProjectThreadsReader {
       ...threads.flatMap(({ lastTurn, usage }) => [lastTurn?.at, usage?.updatedAt]),
     ].filter((at): at is number => typeof at === 'number' && at > 0);
     const finishes = threads
-      .filter(({ status }) => !UNFINISHED.has(status))
+      .filter(({ status }) => !NOTHING_TO_READ.has(status))
       .flatMap(({ id, lastTurn }) => (FINISHED.has(lastTurn?.outcome) ? [{ threadId: id, at: lastTurn!.at }] : []))
       .toSorted((a, b) => b.at - a.at);
     return {
