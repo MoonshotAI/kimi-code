@@ -252,7 +252,12 @@ async function executeSlashCommand(
         reason: intent.reason,
         command: intent.commandName,
       });
-      host.showError(`Invalid slash command: /${intent.commandName}`);
+      host.showError(
+        t({
+          en: `Invalid slash command: /${intent.commandName}`,
+          zh: `无效的斜杠命令：/${intent.commandName}`,
+        }),
+      );
       return;
     case 'plugin-command': {
       if (host.state.appState.model.trim().length === 0) {
@@ -509,7 +514,12 @@ async function handleBuiltInSlashCommand(
       await handleRemoteControlCommand(host);
       return;
     default:
-      host.showError(`Unknown slash command: /${String(name)}`);
+      host.showError(
+        t({
+          en: `Unknown slash command: /${String(name)}`,
+          zh: `未知的斜杠命令：/${String(name)}`,
+        }),
+      );
       return;
   }
 }

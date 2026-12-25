@@ -27,6 +27,11 @@ export async function handleBtwCommand(
       activations.length > 0 ? activations : undefined,
     );
   } catch (error) {
-    host.showError(`Failed to start /btw: ${formatErrorMessage(error)}`);
+    host.showError(
+      t({
+        en: `Failed to start /btw: ${formatErrorMessage(error)}`,
+        zh: `启动 /btw 失败：${formatErrorMessage(error)}`,
+      }),
+    );
   }
 }

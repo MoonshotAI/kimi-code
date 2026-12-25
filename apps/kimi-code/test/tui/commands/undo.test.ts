@@ -1,8 +1,9 @@
 import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { handleUndoCommand } from '#/tui/commands/undo';
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
+import { setLocale } from '#/tui/i18n';
 import type { TranscriptEntry } from '#/tui/types';
 import type { UndoSelectorOptions } from '#/tui/components/dialogs/undo-selector';
 
@@ -27,6 +28,10 @@ function hostWith(entries: TranscriptEntry[]): SlashCommandHost {
     showError: vi.fn(),
   } as unknown as SlashCommandHost;
 }
+
+afterEach(() => {
+  setLocale('en');
+});
 
 describe('/undo with bundled prompts', () => {
   it('removes the bundle cards with their prompt, keeping a standalone skill card before them', async () => {
@@ -128,6 +133,36 @@ describe('/undo with bundled prompts', () => {
     selector.onSelect(selector.choices[0]!);
     await vi.waitFor(() => {
       expect(restoreInputText).toHaveBeenCalledWith('/skill:review', activations);
+    });
+  });
+
+  it('lists a skill the user ran as the command that ran it, in Chinese too', async () => {
+    setLocale('zh');
+    const entries = [
+      entry({
+        kind: 'skill_activation',
+        content: '已激活 Skill：review',
+        skillName: 'review',
+        skillArgs: 'src/a.ts',
+        skillTrigger: 'user-slash',
+      }),
+      entry({ kind: 'assistant', content: 'review result' }),
+    ];
+    const host = hostWith(entries);
+    const restoreInputText = vi.fn();
+    let options: UndoSelectorOptions | undefined;
+    host.restoreInputText = restoreInputText;
+    host.mountEditorReplacement = vi.fn((component) => {
+      options = (component as unknown as { opts: UndoSelectorOptions }).opts;
+    });
+
+    await handleUndoCommand(host);
+
+    const selector = options as UndoSelectorOptions;
+    expect(selector.choices.map((choice) => choice.label)).toEqual(['/review src/a.ts']);
+    selector.onSelect(selector.choices[0]!);
+    await vi.waitFor(() => {
+      expect(restoreInputText).toHaveBeenCalledWith('/review src/a.ts', undefined);
     });
   });
 

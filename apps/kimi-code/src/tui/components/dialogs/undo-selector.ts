@@ -16,6 +16,7 @@ import {
   type DockPart,
 } from '#/tui/components/chrome/dock-section';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import {
   focusOnUnfocusedMouse,
@@ -42,8 +43,11 @@ import { KeyHints } from './key-hints';
 
 const MAX_VISIBLE_CHOICES = 5;
 const PREFERRED_SELECTED_OFFSET = 2;
-const TITLE = 'Select messages to undo';
-const HINT = ['↑↓ navigate', 'Enter select', 'Esc cancel'].join(' · ');
+const TITLE: LocalizedText = { en: 'Select messages to undo', zh: '选择要撤销的消息' };
+const HINT: LocalizedText = {
+  en: '↑↓ navigate · Enter select · Esc cancel',
+  zh: '↑↓ 移动 · Enter 确认 · Esc 取消',
+};
 
 export interface UndoChoice {
   readonly id: string;
@@ -176,8 +180,8 @@ export class UndoSelectorComponent extends DockSection implements Focusable {
         return finishDialogLines(
           [
             currentTheme.fg('primary', '─'.repeat(width)),
-            currentTheme.boldFg('primary', ` ${TITLE}`),
-            currentTheme.fg('textMuted', ` ${HINT}`),
+            currentTheme.boldFg('primary', ` ${t(TITLE)}`),
+            currentTheme.fg('textMuted', ` ${t(HINT)}`),
             '',
           ],
           width,
@@ -224,7 +228,10 @@ export class UndoSelectorComponent extends DockSection implements Focusable {
     this.press.watch(box);
     this.body = {
       box,
-      empty: indented(3, singleLine('No messages', { color: themeColor('textMuted') })),
+      empty: indented(
+        3,
+        singleLine(t({ en: 'No messages', zh: '没有消息' }), { color: themeColor('textMuted') }),
+      ),
       rows: [],
       mode: 'none',
       shownCount: 0,
@@ -293,7 +300,7 @@ export class UndoSelectorComponent extends DockSection implements Focusable {
     const view = this.list.view();
     if (view.items.length === 0) {
       this.choiceRegions = [];
-      return [currentTheme.fg('textMuted', '   No messages')];
+      return [currentTheme.fg('textMuted', t({ en: '   No messages', zh: '   没有消息' }))];
     }
 
     const { start, end } = this.visibleRange(view.items.length, view.selectedIndex);
@@ -342,8 +349,8 @@ export class UndoSelectorComponent extends DockSection implements Focusable {
 function headElement(): Box {
   const head = ruledHead();
   head.append(
-    indented(1, singleLine(TITLE, { color: themeColor('primary'), bold: true })),
-    new KeyHints('textMuted', { paddingLeft: 1 }, HINT).element,
+    indented(1, singleLine(t(TITLE), { color: themeColor('primary'), bold: true })),
+    new KeyHints('textMuted', { paddingLeft: 1 }, t(HINT)).element,
     blankRow(),
   );
   return head;
