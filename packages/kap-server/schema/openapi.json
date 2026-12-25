@@ -5826,6 +5826,9 @@
           "branch": {
             "type": "string"
           },
+          "full_content": {
+            "type": "string"
+          },
           "outcome": {
             "$ref": "#/components/schemas/GetSessionsThreadsResponseOkPendingMessageReportOutcome"
           },

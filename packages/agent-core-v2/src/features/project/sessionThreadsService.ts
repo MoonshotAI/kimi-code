@@ -2307,7 +2307,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       const thread = this.threadsById.get(threadId);
       if (thread === undefined || messaging === undefined || this.closing || this.disposed || this.stoppingAll) return;
       const ended = { ...thread, status: owed.status };
-      const { summary, content } = formatThreadTurnReport(ended, owed.turn, owed.recap, pinned);
+      const { summary, content, fullContent } = formatThreadTurnReport(ended, owed.turn, owed.recap, pinned);
       await messaging
         .sendMessage({
           id: owed.messageId,
@@ -2317,7 +2317,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
           content,
           delivery: 'turn',
           isSystemFallback: true,
-          report: threadReportOf(ended, owed.turn),
+          report: { ...threadReportOf(ended, owed.turn), ...(fullContent === undefined ? {} : { fullContent }) },
         })
         .catch((error: unknown) => {
           this.log.warn('a thread report did not reach the coordinator', { threadId, error: errorText(error) });
@@ -3588,7 +3588,7 @@ function extractLastAssistantSummary(handle: IAgentScopeHandle | undefined): str
       .join('\n')
       .trim();
     if (text.length === 0) continue;
-    return text.length > 320 ? `${text.slice(0, 317)}...` : text;
+    return text;
   }
   return undefined;
 }

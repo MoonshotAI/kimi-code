@@ -3,8 +3,12 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
 import { Markdown } from '@moonshot-ai/app-markdown';
+import type { AppProjectThread, AppProjectThreadStatus } from '@moonshot-ai/app-core/api';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
+import ThreadMark from '../../projects/ThreadMark.vue';
+import { clockTime, threadStatusLabel, waitReasonText } from '../../projects/threadPresentation';
 import ActivityLine, { type ActivityKind } from '../ActivityLine.vue';
+import PeerIcon from '../PeerIcon.vue';
 import { useHistoryState } from '../historyState';
 import { useProjectChatContext } from '../projectChatContext';
 import { THREAD_BRIEF_REF } from '../projectMessageView';
@@ -14,9 +18,7 @@ import ToolDisclosure from './ToolDisclosure.vue';
 
 const props = defineProps<{ tool: ToolCall; tools?: readonly ToolCall[] }>();
 
-const SHOWN_AT_ONCE = 5;
-
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const context = useProjectChatContext();
 
 const kind = computed(() => projectToolKind(props.tool));
@@ -27,11 +29,15 @@ const threads = computed(() => (props.tools ?? [props.tool]).map((tool) => {
     key: tool.id,
     id: thread.id,
     title: (thread.id === undefined ? undefined : context.titles.value[thread.id]) ?? thread.title ?? thread.id ?? '',
+    gone: thread.id !== undefined && context.threadGone(thread.id),
+    running: tool.status === 'running',
   };
 }));
 const first = computed(() => threads.value[0]!);
 const many = computed(() => threads.value.length > 1);
-const target = computed(() => (context.linked.value && !many.value ? first.value.id : undefined));
+const target = computed(() => (context.linked.value && !many.value && !first.value.gone ? first.value.id : undefined));
+const running = computed(() => threads.value.some((thread) => thread.running) || props.tool.status === 'running');
+const failed = computed(() => props.tool.status === 'error' && kind.value !== 'threadcompact');
 
 const tooLate = computed(() => {
   const { resolved, already_resolved: alreadyResolved } = projectToolResult(props.tool);
@@ -40,10 +46,10 @@ const tooLate = computed(() => {
 const line = computed<{ kind: ActivityKind; title: string } | undefined>(() => {
   switch (kind.value) {
     case 'threadcreate':
-      if (many.value) return { kind: 'started', title: 'projects.activity.startedMany' };
-      return { kind: 'started', title: props.tool.status === 'running' ? 'projects.activity.starting' : 'projects.activity.started' };
+      if (many.value) return { kind: 'started', title: running.value ? 'projects.activity.startingMany' : 'projects.activity.startedMany' };
+      return { kind: 'started', title: running.value ? 'projects.activity.starting' : 'projects.activity.started' };
     case 'threadstop':
-      return { kind: 'stopped', title: 'projects.activity.stopped' };
+      return { kind: 'stopped', title: running.value ? 'projects.activity.stopping' : 'projects.activity.stopped' };
     case 'threadcompact':
       return compaction.value.failed
         ? { kind: 'failed', title: 'projects.activity.compactFailed' }
@@ -53,6 +59,16 @@ const line = computed<{ kind: ActivityKind; title: string } | undefined>(() => {
     default:
       return undefined;
   }
+});
+const lineIcon = computed(() => {
+  if (kind.value !== 'resolvethreadinteraction') return undefined;
+  if (tooLate.value) return 'clock';
+  const decision = str(args.value.decision);
+  return decision === 'approved' ? 'check' : decision === 'rejected' ? 'ban' : undefined;
+});
+const lineStatus = computed<'running' | 'error' | undefined>(() => {
+  if (kind.value === 'threadcompact') return compaction.value.failed ? 'error' : compaction.value.running ? 'running' : undefined;
+  return running.value ? 'running' : undefined;
 });
 
 const compaction = computed(() => {
@@ -101,30 +117,146 @@ const quiet = computed(() => {
   return { icon: 'list', text: t('projects.activity.listed') };
 });
 
-const open = useHistoryState(`tool:${props.tool.id}:open`, many.value && threads.value.length <= SHOWN_AT_ONCE);
+const failure = computed(() => {
+  const name = first.value.title || str(args.value.name) || str(args.value.role) || '';
+  const reason = (props.tool.resultText ?? props.tool.output?.join('\n') ?? '').trim();
+  switch (kind.value) {
+    case 'threadcreate':
+      return { icon: 'thread', text: name ? t('projects.activity.startFailed', { name }) : t('projects.activity.startFailedOne'), reason };
+    case 'threadstop':
+      return { icon: 'stop', text: t('projects.activity.stopFailed', { name }), reason };
+    case 'resolvethreadinteraction':
+      return { icon: 'message', text: t('projects.activity.answerFailed', { name }), reason };
+    case 'rolewrite':
+      return { icon: 'user', text: t('projects.activity.roleWriteFailed', { name }), reason };
+    case 'roledelete':
+      return { icon: 'trash', text: t('projects.activity.roleDeleteFailed', { name }), reason };
+    default:
+      return { icon: quiet.value.icon, text: quiet.value.text, reason };
+  }
+});
+
+type RowState = { status: AppProjectThreadStatus; text: string };
+function rowState(thread: AppProjectThread | undefined): RowState | undefined {
+  if (thread === undefined) return undefined;
+  switch (thread.status) {
+    case 'queued':
+      return { status: 'queued', text: thread.waitReason?.kind === 'offline' ? t('projects.wait.offlineTitle') : waitReasonText(t, locale.value, thread) };
+    case 'idle': {
+      const time = clockTime(locale.value, thread.updatedAt);
+      return { status: 'idle', text: time ? t('projects.message.finishedAt', { time }) : t('projects.message.finished') };
+    }
+    default:
+      return { status: thread.status, text: threadStatusLabel(t, thread.status) };
+  }
+}
+const rows = computed(() => threads.value.map((thread) => {
+  const live = thread.id === undefined ? undefined : context.threadOf(thread.id);
+  const role = thread.id === undefined ? undefined : context.roleOf(thread.id)?.name;
+  const state = rowState(live);
+  return {
+    ...thread,
+    role,
+    state,
+    label: [thread.title, role, state?.text].filter(Boolean).join(', '),
+    opens: context.linked.value && !thread.gone && thread.id !== undefined,
+  };
+}));
+const LIVE: ReadonlySet<AppProjectThreadStatus> = new Set(['working', 'queued', 'waiting_on_you']);
+const live = computed(() => running.value || rows.value.some((row) => row.state !== undefined && LIVE.has(row.state.status)));
+
+const choice = useHistoryState<boolean | null>(`tool:${props.tool.id}:open`, null);
+const open = computed(() => choice.value ?? (many.value && live.value));
+function toggle(): void {
+  choice.value = !open.value;
+}
 
 function openThread(id: string): void {
+  if (context.threadGone(id)) return;
   context.openPeer(id, kind.value === 'threadcreate' ? THREAD_BRIEF_REF : undefined);
 }
 </script>
 
 <template>
+  <ToolDisclosure v-if="failed" status="error" :open="open" :expandable="failure.reason !== ''" @toggle="toggle">
+    <template #leading><Icon :name="failure.icon" size="sm" /></template>
+    <span class="tl-dim">{{ failure.text }}</span>
+    <template #body><p class="ptt-reason">{{ failure.reason }}</p></template>
+  </ToolDisclosure>
   <ActivityLine
-    v-if="line && many"
+    v-else-if="line && many"
     :kind="line.kind"
     :title="line.title"
     :name="t('projects.message.threads', { n: threads.length }, threads.length)"
-    :items="threads.map((thread) => ({ id: thread.id ?? thread.key, title: thread.title }))"
+    :status="lineStatus"
     :open="open"
-    @toggle="open = !open"
-    @open="openThread"
-  />
-  <ActivityLine v-else-if="line && body" :kind="line.kind" :title="line.title" :name="first.title" :target="target" :open="open" @toggle="open = !open" @open="openThread">
+    @toggle="toggle"
+  >
+    <ul class="ptt-starts">
+      <li v-for="row in rows" :key="row.key">
+        <component
+          :is="row.opens ? 'button' : 'div'"
+          class="ptt-start"
+          :class="{ 'is-gone': row.gone }"
+          :type="row.opens ? 'button' : undefined"
+          :aria-label="row.label"
+          :title="row.title"
+          @click="row.opens && row.id !== undefined && openThread(row.id)"
+        >
+          <PeerIcon :agent="row.id" tile aria-hidden="true" />
+          <span class="ptt-start-name">{{ row.title }}</span>
+          <span v-if="row.role" class="ptt-start-role">{{ row.role }}</span>
+          <span v-if="row.state" class="ptt-start-state" :class="`is-${row.state.status}`">
+            <ThreadMark :status="row.state.status" />
+            <span>{{ row.state.text }}</span>
+          </span>
+          <span v-else-if="row.running" class="ptt-start-state is-queued">
+            <ThreadMark status="queued" />
+            <span>{{ t('projects.status.queued') }}</span>
+          </span>
+        </component>
+      </li>
+    </ul>
+  </ActivityLine>
+  <ActivityLine v-else-if="line && body" :kind="line.kind" :title="line.title" :name="first.title" :target="target" :icon="lineIcon" :status="lineStatus" :open="open" @toggle="toggle" @open="openThread">
     <Markdown :text="body" />
   </ActivityLine>
-  <ActivityLine v-else-if="line" :kind="line.kind" :title="line.title" :name="first.title" :target="target" @open="openThread" />
+  <ActivityLine v-else-if="line" :kind="line.kind" :title="line.title" :name="first.title" :target="target" :icon="lineIcon" :status="lineStatus" @open="openThread" />
   <ToolDisclosure v-else :status="tool.status" :open="false" :expandable="false">
     <template #leading><Icon :name="quiet.icon" size="sm" /></template>
     <span class="tl-name">{{ quiet.text }}</span>
   </ToolDisclosure>
 </template>
+
+<style scoped>
+.ptt-reason { margin: 0; color: var(--color-text-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The started threads stand in one thinly outlined group, like the message cards. */
+.ptt-starts {
+  container-type: inline-size;
+  margin: 2px 0 2px;
+  padding: 4px;
+  list-style: none;
+  border: max(var(--p-hairline), 1px) solid var(--color-line-strong);
+  border-radius: var(--radius-lg);
+}
+.act .ptt-start {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px 4px 6px;
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  line-height: 20px;
+}
+button.ptt-start:hover { background: var(--color-hover); }
+.ptt-start-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ptt-start.is-gone .ptt-start-name { color: var(--color-text-muted); }
+.ptt-start-role { flex: 0 10 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); }
+.ptt-start-state { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding-left: var(--space-2); color: var(--color-text-muted); font-size: var(--text-sm); white-space: nowrap; }
+.ptt-start-state:is(.is-failed, .is-interrupted) { color: var(--color-text); }
+@container (max-width: 340px) {
+  .ptt-start-role { display: none; }
+}
+</style>

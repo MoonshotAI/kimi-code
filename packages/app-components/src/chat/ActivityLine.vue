@@ -1,10 +1,25 @@
 <script setup lang="ts">
 import { computed, useSlots } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon, StatusDot } from '@moonshot-ai/app-ui';
 
 export type ActivityKind =
   | 'started' | 'stopped' | 'compacted' | 'failed' | 'answered' | 'role' | 'file' | 'work' | 'browser' | 'interrupted' | 'worktree' | 'model';
+
+const KIND_ICONS: Record<ActivityKind, string> = {
+  started: 'thread',
+  stopped: 'stop',
+  compacted: 'collapse',
+  failed: 'alert-triangle',
+  answered: 'message',
+  role: 'user',
+  file: 'file-plus',
+  work: 'tool',
+  browser: 'globe',
+  interrupted: 'pause',
+  worktree: 'worktree-branch',
+  model: 'model',
+};
 
 export interface ActivityItem {
   id: string;
@@ -21,12 +36,15 @@ const props = defineProps<{
   open?: boolean;
   items?: readonly ActivityItem[];
   highlight?: boolean;
+  icon?: string;
+  status?: 'running' | 'error';
 }>();
 
 const emit = defineEmits<{ toggle: []; open: [target: string] }>();
 const slots = useSlots();
 const { t } = useI18n();
 
+const glyph = computed(() => props.icon ?? KIND_ICONS[props.kind]);
 const expandable = computed(() => slots.default !== undefined || (props.items?.length ?? 0) > 0);
 const parts = computed(() => {
   const mark = '\u0000';
@@ -45,6 +63,7 @@ function onLine(): void {
 <template>
   <div class="act" :class="{ 'is-open': open, 'is-marked': highlight }" :data-kind="kind">
     <div class="act-line" :class="{ 'is-still': !expandable && target === undefined }" @click="onLine">
+      <span class="act-ic" aria-hidden="true"><Icon :name="glyph" size="sm" /></span>
       <span class="act-text">{{ parts.before }}<button
         v-if="name && target !== undefined"
         type="button"
@@ -55,6 +74,10 @@ function onLine(): void {
       <button v-if="expandable" type="button" class="act-toggle" :aria-expanded="open === true" :aria-label="label" @click.stop="emit('toggle')">
         <Icon name="chevron-right" />
       </button>
+      <span v-if="status" class="act-status" :class="`is-${status}`" role="status" :aria-label="status">
+        <Icon v-if="status === 'error'" name="close" size="sm" />
+        <StatusDot v-else status="running" />
+      </span>
     </div>
     <div v-if="expandable && open" class="act-body">
       <slot>
@@ -67,19 +90,34 @@ function onLine(): void {
 </template>
 
 <style scoped>
-.act { color: var(--color-text-muted); font-size: var(--text-base); border-radius: var(--radius-md); transition: background-color .5s; }
+/* Same geometry as ToolDisclosure and Thinking: a 20px icon column, 8px gap, 20px rows,
+   so project lines and ordinary tool lines share one icon column and one text column. */
+.act {
+  --act-gutter: 20px;
+  --act-gap: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-base);
+  border-radius: var(--radius-md);
+  transition: background-color .5s;
+}
 .act.is-marked { background: var(--color-accent-soft); }
-.act-line { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; line-height: 22px; cursor: pointer; }
+.act-line { display: flex; align-items: center; gap: var(--act-gap); width: 100%; min-height: var(--act-gutter); line-height: var(--act-gutter); cursor: pointer; }
 .act-line.is-still { cursor: default; }
 .act-line:not(.is-still):hover { color: var(--color-text); }
+.act-ic { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--act-gutter); height: var(--act-gutter); color: var(--color-text-faint); }
+.act-ic :deep(.kw-icon) { width: 18px; height: 18px; }
+.act[data-kind='failed'] .act-ic { color: var(--color-danger); }
+.act[data-kind='interrupted'] .act-ic { color: var(--color-warning); }
 .act-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .act button { padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
 .act .act-name { color: var(--color-text); }
 button.act-name:hover { text-decoration: underline; text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
-.act-toggle { flex: none; display: flex; color: var(--color-text-faint); }
+.act-toggle { flex: none; display: flex; margin-left: calc(4px - var(--act-gap)); color: var(--color-text-faint); }
 .act-toggle :deep(svg) { width: 12px; height: 12px; }
 .is-open > .act-line > .act-toggle { transform: rotate(90deg); }
-.act-body { padding: 2px 0 4px 16px; color: var(--color-text); line-height: var(--leading-prose); overflow-wrap: anywhere; }
+.act-status { flex: none; display: inline-flex; align-items: center; margin-left: auto; }
+.act-status.is-error { color: var(--color-danger); }
+.act-body { padding: 4px 0 4px calc(var(--act-gutter) + var(--act-gap)); color: var(--color-text); line-height: var(--leading-prose); overflow-wrap: anywhere; }
 .act-body :deep(.md .node-slot.node-slot) { padding-top: 6px; }
 .act-body :deep(.md .node-slot.node-slot:first-of-type) { padding-top: 0; }
 .act-items { display: flex; flex-direction: column; align-items: flex-start; line-height: 26px; }

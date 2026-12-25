@@ -128,6 +128,7 @@ function openPath(path: string): void {
     v-if="asLine && !loading"
     class="files-line"
     kind="file"
+    icon="file-edit"
     title="projects.activity.changed"
     :name="lineName"
     :target="lineItems === undefined && interactive ? changes[0]?.path : undefined"
