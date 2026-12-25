@@ -166,6 +166,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   stop: () => '用户停止回合',
   expectStopped: () => '检查最近一回合带着「已停止」的标记',
   waitIdle: () => '等回合结束',
+  expectRetrying: (attempt) => `检查界面说正在第 ${attempt} 次请求模型`,
   expectContextUsage: (tokens) => `检查界面上的上下文用量就是模型报的 ${tokens} 个 token，占比也对得上`,
   waitForUsageUpdates: (count) => `等 ACP 编辑器收到 ${count} 次用量更新`,
   listEditorTasks: (tasks) => `在编辑器输入 /tasks，检查当前后台任务${tasks.length === 0 ? '为空' : tasks.map((task) => quote(task.description)).join('、')}`,

@@ -328,6 +328,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectQueued(text);
   }
 
+  expectRetrying(attempt: number): Promise<void> {
+    return this.window().expectRetrying(attempt);
+  }
+
   expectContextUsage(tokens: number): Promise<void> {
     return this.window().expectContextUsage(tokens);
   }

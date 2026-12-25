@@ -883,6 +883,7 @@ function goalState(screen: Screen): GoalState {
   return badge === 'active' || badge === 'paused' || badge === 'blocked' ? badge : 'none';
 }
 
+const TUI_RETRYING = /Retrying \((\d+)\/\d+\)/;
 const CONTEXT_USAGE = /context: (\d+)% \((\S+)\/(\S+)\)/;
 
 function contextUsage(screen: Screen): ShownUsage | undefined {
@@ -3671,6 +3672,19 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     );
     if ('over' in settled) throw this.failure(`steerQueued() did not see ${JSON.stringify(text)} reach the turn before it ended.`, settled.over);
     this.queued = this.queued.filter((message) => message.text !== text);
+  }
+
+  async expectRetrying(attempt: number): Promise<void> {
+    const seen = new Set<string>();
+    const outcome = await this.wait(`the CLI to say it is making attempt ${attempt}`, (screen) => {
+      for (const row of screen.viewport) {
+        const match = TUI_RETRYING.exec(row);
+        if (match) seen.add(match[0]);
+        if (match?.[1] === String(attempt)) return 'shown' as const;
+      }
+      return this.turnOver(screen) ? ('over' as const) : undefined;
+    });
+    if (outcome === 'over') throw this.failure(`expectRetrying() wanted the CLI to say it is making attempt ${attempt}, but the turn ended after it showed ${seen.size === 0 ? 'no retry' : JSON.stringify([...seen])}.`, await this.read());
   }
 
   async expectContextUsage(tokens: number): Promise<void> {

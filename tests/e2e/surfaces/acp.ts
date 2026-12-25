@@ -1218,6 +1218,16 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     }
   }
 
+  async expectRetrying(attempt: number): Promise<void> {
+    const wanted = `retrying (attempt ${attempt})`;
+    const seen = (): string[] => this.updates.slice(this.turn?.updates ?? 0).flatMap((update) => [...JSON.stringify(update).matchAll(/retrying \(attempt \d+\)/g)].map((match) => match[0]));
+    const outcome = await this.wait(`the editor to hear that the model is retried as attempt ${attempt}`, () => {
+      if (seen().includes(wanted)) return 'shown' as const;
+      return this.turn?.done === true ? ('over' as const) : undefined;
+    });
+    if (outcome === 'over') throw new Error(`expectRetrying() wanted the editor to hear about attempt ${attempt}, but the turn ended after ${seen().length === 0 ? 'no retry notice' : JSON.stringify(seen())}.\n${this.describe()}`);
+  }
+
   async expectContextUsage(tokens: number): Promise<void> {
     let latest: { readonly used?: unknown; readonly size?: unknown } | undefined;
     try {

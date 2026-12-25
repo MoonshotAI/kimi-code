@@ -304,6 +304,7 @@ export const VERBS = {
   expectStopped: { on: ['tui', 'desktop', 'web'], absentBecause: NO_STOP_MARK_OVER_ACP, checksInterface: true },
   waitIdle: { on: SURFACES, checksInterface: false },
   expectContextUsage: { on: SURFACES, checksInterface: true },
+  expectRetrying: { on: SURFACES, checksInterface: true },
   waitForUsageUpdates: { on: ['acp'], absentBecause: 'This action waits for usage updates delivered to an ACP editor.', checksInterface: false },
   listEditorTasks: { on: ['acp'], absentBecause: 'Only the editor receives the /tasks list as an ACP prompt reply.', checksInterface: true },
   expectTool: { on: SURFACES, checksInterface: true },
@@ -869,6 +870,7 @@ interface VerbSignatures {
   waitIdle(): Promise<void>;
   waitForUsageUpdates(count: number): Promise<void>;
   expectContextUsage(tokens: number): Promise<void>;
+  expectRetrying(attempt: number): Promise<void>;
   listEditorTasks(expected: readonly EditorTask[]): Promise<void>;
   expectTool(expectation: ToolExpectation): Promise<void>;
   expectReply(text: string): Promise<void>;

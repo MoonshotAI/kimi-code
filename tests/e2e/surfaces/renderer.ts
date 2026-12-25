@@ -305,6 +305,9 @@ const MANUALLY_STOPPED = 'Manually stopped';
 const STOP_MARK_QUIET_MS = 200;
 const CONTINUE = 'Continue';
 const QUEUE_WAITING = /\d+ waiting to send$/;
+const RETRYING = /Retrying \((\d+)\/\d+\)/;
+const MESSAGE_TIME = '.msg-time';
+const CLOCK_TIME = /^\d\d:\d\d$/;
 const QUEUE_COUNT = /(\d+) waiting to send$/;
 const COMPACTION_FIGURES = /^(\S+) → (\S+) tokens$/;
 const CONTEXT_USAGE = /Used (\S+) (?:\/ (\S+) tokens|· \S+ left of (\S+)) \((\d+)%\)$/;
@@ -1010,8 +1013,29 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.assertEmptyInput('send()');
     const before = await this.conversationSize();
     await this.typeMessage('send()', text);
+    const sentFrom = Date.now();
     await this.enter(text, before);
+    await this.expectSentTime(text, sentFrom);
     this.steered = [];
+  }
+
+  private async expectSentTime(text: string, from: number): Promise<void> {
+    const label = this.userRows().last().locator(MESSAGE_TIME);
+    let shown = '';
+    try {
+      await until(`the message ${JSON.stringify(text)} to show when it was sent`, async () => {
+        shown = squashed((await label.allTextContents()).at(0) ?? '');
+        return CLOCK_TIME.test(shown) ? true : undefined;
+      }, { timeoutMs: TIMEOUTS.wait });
+    } catch {
+      return;
+    }
+    const minutes = (at: number): string => new Date(at).toTimeString().slice(0, 5);
+    const allowed = new Set<string>();
+    for (let at = from - 60_000; at <= Date.now() + 60_000; at += 30_000) allowed.add(minutes(at));
+    if (!allowed.has(shown)) {
+      throw new Error(`send() found ${JSON.stringify(text)} marked as sent at ${shown}, but it was sent at ${minutes(from)} on this computer's clock.\n${await this.describe()}`);
+    }
   }
 
   async submit(text: string): Promise<void> {
@@ -2052,6 +2076,17 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press('steerQueued()', 'the message input', this.composer());
     await this.page.keyboard.press('ControlOrMeta+s');
     await this.waitForSteer('steerQueued()', latest, text);
+  }
+
+  async expectRetrying(attempt: number): Promise<void> {
+    const shown = this.page.getByText(RETRYING).filter({ visible: true });
+    let seen: string[] = [];
+    const outcome = await this.wait(`the conversation to say it is making attempt ${attempt}`, async () => {
+      seen = [...new Set([...seen, ...(await shown.allTextContents()).map(squashed)])];
+      if (seen.some((text) => RETRYING.exec(text)?.[1] === String(attempt))) return 'shown' as const;
+      return (await this.idle()) ? ('over' as const) : undefined;
+    });
+    if (outcome === 'over') throw new Error(`expectRetrying() wanted the conversation to say it is making attempt ${attempt}, but the turn ended after it showed ${seen.length === 0 ? 'no retry' : JSON.stringify(seen)}.\n${await this.describe()}`);
   }
 
   async expectContextUsage(tokens: number): Promise<void> {
