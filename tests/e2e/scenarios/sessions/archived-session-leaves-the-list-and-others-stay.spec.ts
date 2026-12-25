@@ -43,14 +43,21 @@ scenario(
 );
 
 scenario(
-  'keeps a session where the user last put it, in the list or in the archive, when what the server sends arrives late or another tab moves it',
+  'keeps a session where the user last put it, in the list or in the archive, when what the server sends arrives late or another tab reopens it',
   {
     onlyOn: ['web'],
-    reason: 'Only the Web driver can delay what the server sends the page and open a second tab; Desktop runs the same list code.',
-    serverMessageLagMs: 400,
+    reason:
+      'Only the Web driver can hold back what the server sends the page and open a second tab; Desktop runs the same list code.',
+    serverMessagesCanBeHeld: true,
   },
   async ({ product, model, secondClient }) => {
-    model.script(say('Alpha reply.'), say('Beta reply.'), say('Alpha again.'), say('Alpha once more.'), say('Alpha third.'), say('Alpha fourth.'));
+    model.script(
+      say('Alpha reply.'),
+      say('Beta reply.'),
+      say('Alpha again.'),
+      say('Alpha once more.'),
+      say('Alpha third.'),
+    );
     await product.send('Alpha question');
     await product.expectReply('Alpha reply.');
     await product.newSession();
@@ -59,15 +66,19 @@ scenario(
     await product.waitIdle();
     await product.openSession('Alpha question');
 
+    await product.holdServerMessages();
     await product.archiveSession('Beta question');
     await product.undoArchive();
+    await product.releaseServerMessages();
     await product.expectSessions(['Alpha question', 'Beta question']);
     await product.send('Alpha after the undo');
     await product.expectReply('Alpha again.');
     await product.waitIdle();
     await product.expectSessions(['Alpha question', 'Beta question']);
 
+    await product.holdServerMessages();
     await product.archiveSession('Beta question');
+    await product.releaseServerMessages();
     await product.send('Alpha after the archive');
     await product.expectReply('Alpha once more.');
     await product.waitIdle();
@@ -80,13 +91,5 @@ scenario(
     await product.expectReply('Alpha third.');
     await product.waitIdle();
     await product.expectSessions(['Alpha question', 'Beta question']);
-
-    await other.archiveSession('Beta question');
-    await product.expectSessions(['Alpha question']);
-    await product.send('Alpha after the other tab archived');
-    await product.expectReply('Alpha fourth.');
-    await product.waitIdle();
-    await product.expectSessions(['Alpha question']);
-
   },
 );

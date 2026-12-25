@@ -11,7 +11,8 @@ import type { ConversationFrame } from '../../../src/renderer/core/conversation'
 import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps, startKimiClient } from '../../../src/renderer/client/client';
 import { setSessionLifecycleHandlers } from '../../../src/renderer/client/client/sessionLifecycle';
 import { useActiveSession, useActiveSkills, useApprovalActions, useConversationViews, useMainConversation, useManagedAccount, usePendingInteractions, usePromptPipeline, useQueuedPrompts, useSessionSelection, useSessionViews, useSidebarSessionLists, useWorkspaceBoot, useWorkspaceNavigation } from '../../../src/renderer/client/composables';
-import { authStore, modelsStore, warningsStore } from '../../../src/renderer/client/stores';
+import { useSessionMutations } from '../../../src/renderer/client/composables/useSessionMutations';
+import { authStore, modelsStore, sessionsStore, warningsStore } from '../../../src/renderer/client/stores';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import { appSession, appWorkspace, sessionWorktree } from '../../../src/renderer/client/testing/worktreeFixtures';
 import { createKimiI18n } from '../../../src/renderer/i18n';
@@ -19,7 +20,7 @@ import { createKimiI18n } from '../../../src/renderer/i18n';
 const i18n = createKimiI18n({ locale: 'en' });
 const AT = '2026-12-01T00:00:00.000Z';
 const ALREADY_ANSWERED = 40902;
-const rows: AppSession[] = ['asks', 'waits', 'queue', 'goal', 'moves', 'work', 'tree'].map((id) => appSession({
+const rows: AppSession[] = ['asks', 'waits', 'queue', 'goal', 'moves', 'work', 'tree', 'late', 'flaky', 'away', 'kept', 'reread'].map((id) => appSession({
   id, title: id, workspaceId: 'ws', cwd: '/ws', model: 'kimi-k3', lastPrompt: 'hello',
 }));
 const MODEL = { id: 'kimi-k3', model: 'kimi-k3', provider: 'managed:kimi-code', maxContextSize: 1000 };
@@ -366,6 +367,101 @@ describe('changes made somewhere else', () => {
     await new Promise<void>((resolve) => { queueMicrotask(resolve); });
     expect(onSessionDestroyed).toHaveBeenCalledTimes(1);
     expect(useSidebarSessionLists().flatSessions.value.map((row) => row.id)).toContain('moves');
+  });
+
+  const listed = (): string[] => useSidebarSessionLists().flatSessions.value.map((row) => row.id);
+  const row = (id: string): AppSession => rows.find((entry) => entry.id === id)!;
+  const update = (id: string, archived: boolean): void =>
+    events.onEvent(
+      {
+        type: 'sessionWorkChanged',
+        sessionId: id,
+        busy: false,
+        mainTurnActive: false,
+        session: { ...row(id), archived, title: `${id} renamed` },
+      },
+      { sessionId: id } as never,
+    );
+  const archiveThenReopen = async (id: string): Promise<void> => {
+    events.onEvent({ type: 'sessionArchived', sessionId: id, workspaceId: 'ws' }, {
+      sessionId: id,
+    } as never);
+    await vi.waitFor(() => expect(listed()).not.toContain(id));
+    events.onEvent({ type: 'sessionRestored', sessionId: id }, { sessionId: id } as never);
+    await vi.waitFor(() => expect(listed()).toContain(id));
+    getSession.mockClear();
+  };
+  const settled = async (): Promise<void> => {
+    for (const asked of getSession.mock.results) await Promise.resolve(asked.value).catch(() => undefined);
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    await nextTick();
+  };
+
+  it('keeps a reopened session in the list when an update from before the reopening says it is archived', async () => {
+    await archiveThenReopen('late');
+    update('late', true);
+    await vi.waitFor(() => expect(getSession).toHaveBeenCalledTimes(1));
+    await settled();
+    expect(listed()).toContain('late');
+    expect(sessionsStore().sessions.find((entry) => entry.id === 'late')).toMatchObject({
+      archived: false,
+      title: 'late renamed',
+    });
+  });
+
+  it('takes a reopened session out of the list when an update says it was archived again, even if asking the server fails once', async () => {
+    await archiveThenReopen('flaky');
+    getSession.mockRejectedValueOnce(new Error('offline'));
+    getSession.mockResolvedValueOnce({ ...row('flaky'), archived: true });
+    update('flaky', true);
+    await vi.waitFor(() => expect(listed()).not.toContain('flaky'), { timeout: 3000 });
+    expect(useSidebarSessionLists().doneSessions.value.map((entry) => entry.id)).toContain('flaky');
+  });
+
+  it('takes a session out of the list when the first word that it was archived elsewhere is an update', async () => {
+    getSession.mockClear();
+    update('away', true);
+    await vi.waitFor(() => expect(listed()).not.toContain('away'));
+    expect(getSession).not.toHaveBeenCalled();
+  });
+
+  it('puts a session that is listed as archived back when it was reopened elsewhere, and asks the server only while the two disagree', async () => {
+    sessionsStore().updateSession('kept', (entry) => ({ ...entry, archived: true }));
+    expect(listed()).not.toContain('kept');
+    getSession.mockClear();
+    update('kept', true);
+    await settled();
+    expect(getSession).not.toHaveBeenCalled();
+
+    getSession.mockResolvedValueOnce({ ...row('kept'), archived: true });
+    update('kept', false);
+    await vi.waitFor(() => expect(getSession).toHaveBeenCalledTimes(1));
+    await settled();
+    expect(listed()).not.toContain('kept');
+
+    events.onEvent({ type: 'sessionRestored', sessionId: 'kept' }, { sessionId: 'kept' } as never);
+    await vi.waitFor(() => expect(listed()).toContain('kept'));
+    getSession.mockClear();
+    update('kept', false);
+    await settled();
+    expect(getSession).not.toHaveBeenCalled();
+  });
+
+  it('keeps a reopened session in the list when a reading of its row from before the reopening arrives late', async () => {
+    await archiveThenReopen('reread');
+    let answer: ((session: AppSession) => void) | undefined;
+    getSession.mockImplementationOnce(
+      () =>
+        new Promise<AppSession>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    useSessionMutations().scheduleSessionRowRefresh('reread');
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    answer!({ ...row('reread'), archived: true, archivedAt: AT });
+    await vi.waitFor(() => expect(getSession).toHaveBeenCalledTimes(2));
+    await settled();
+    expect(listed()).toContain('reread');
   });
 
   it('reads models, providers and sign-in again when the model list changes on the server', async () => {

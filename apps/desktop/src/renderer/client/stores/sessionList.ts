@@ -65,6 +65,7 @@ export function withFallbackSessionTitle(s: AppSession): AppSession {
 }
 
 const ARCHIVE_TOMBSTONE_CAP = 500;
+const ARCHIVE_CHECK_RETRY_PAUSES_MS = [300, 1500];
 const TITLE_GEN_MAX_ATTEMPTS = 3;
 
 export const useSessionListStore = defineStore('kimi.sessionList', () => {
@@ -291,19 +292,60 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     return (await deleteSessionWithOptions(id)) !== null;
   }
 
+  async function readArchivedOnServer(
+    sessionId: string,
+    options: ReadRequestOptions & { signal: AbortSignal },
+  ): Promise<boolean | undefined> {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return (await getClientApi().getSession(sessionId, options)).archived;
+      } catch {
+        const pause = ARCHIVE_CHECK_RETRY_PAUSES_MS[attempt];
+        if (pause === undefined || options.signal.aborted) return undefined;
+        await new Promise((resolve) => setTimeout(resolve, pause));
+        if (options.signal.aborted) return undefined;
+      }
+    }
+  }
+
+  const archiveChecks = new Map<string, { again: (() => Promise<void>) | undefined }>();
+
+  async function checkArchivedAgainstUpdate(
+    sessionId: string,
+    archivedInUpdate: boolean,
+    workspaceId?: string,
+  ): Promise<boolean> {
+    const row = sessionsStore().sessions.find((s) => s.id === sessionId);
+    if (row === undefined || row.archived === archivedInUpdate) return false;
+    const check = async (): Promise<boolean> =>
+      archivedInUpdate
+        ? applyRemoteSessionArchived(sessionId, workspaceId)
+        : (await applyRemoteSessionRestored(sessionId), false);
+    const running = archiveChecks.get(sessionId);
+    if (running !== undefined) {
+      running.again = async () => {
+        await checkArchivedAgainstUpdate(sessionId, archivedInUpdate, workspaceId);
+      };
+      return false;
+    }
+    const mine: { again: (() => Promise<void>) | undefined } = { again: undefined };
+    archiveChecks.set(sessionId, mine);
+    try {
+      return await check();
+    } finally {
+      archiveChecks.delete(sessionId);
+      await mine.again?.();
+    }
+  }
+
   async function applyRemoteSessionArchived(
     sessionId: string,
     workspaceId?: string,
   ): Promise<boolean> {
     if (restoredAtBySession.has(sessionId)) {
       const options = backgroundReadOptions();
-      let archivedOnServer: boolean;
-      try {
-        archivedOnServer = (await getClientApi().getSession(sessionId, options)).archived;
-      } catch {
-        return false;
-      }
-      if (options.signal.aborted || !archivedOnServer) return false;
+      const archivedOnServer = await readArchivedOnServer(sessionId, options);
+      if (options.signal.aborted || archivedOnServer !== true) return false;
     }
     if (archiveInFlightIds.delete(sessionId)) archiveConfirmedIds.add(sessionId);
     clearRestoredRecently(sessionId);
@@ -321,7 +363,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
 
   async function applyRemoteSessionRestored(sessionId: string): Promise<void> {
     if (deletedTombstoneIds.has(sessionId)) return;
-    if (!archivedTombstoneIds.has(sessionId) && sessionsStore().sessions.some((s) => s.id === sessionId)) return;
+    if (!archivedTombstoneIds.has(sessionId) && sessionsStore().sessions.some((s) => s.id === sessionId && !s.archived)) return;
     const serial = archiveSerialById.get(sessionId);
     const options = backgroundReadOptions();
     let restored: AppSession;
@@ -1039,6 +1081,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     deletedTombstoneIds.clear();
     restoredRecentlyIds.clear();
     restoredAtBySession.clear();
+    archiveChecks.clear();
     poolInsertsDuringLoad.clear();
     pendingLiveHydrateIds.length = 0;
     archiveInFlightIds.clear();
@@ -1097,6 +1140,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     deleteSessionWithOptions,
     applyRemoteSessionArchived,
     applyRemoteSessionRestored,
+    checkArchivedAgainstUpdate,
     restoreSession,
     loadArchivedSessions,
     maybeGenerateSessionTitle,
