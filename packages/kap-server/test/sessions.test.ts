@@ -6289,13 +6289,12 @@ const remoteMachineTest = base.extend<KapFixtures<RunningServer>>(kapFixtures({
   },
 }));
 
-remoteMachineTest('gives a session on a remote machine the global AGENTS.md of this machine and the project AGENTS.md of the remote one', { timeout: 60_000 }, async ({ kap, model }) => {
+async function openRemoteSession(kap: KapFixtures<RunningServer>['kap']): Promise<string> {
   await writeFile(join(kap.home.dataDir, 'AGENTS.md'), 'Global rules kept on this machine.\n');
   await writeFile(join(kap.home.dataDir, LOCAL_MACHINE_MARKER), '');
   await mkdir(join(remoteAccountHome, '.agents'), { recursive: true });
   await writeFile(join(remoteAccountHome, '.agents', 'AGENTS.md'), 'Rules of the remote account.\n');
   await writeFile(join(kap.home.workspace, 'AGENTS.md'), 'Project rules on the remote machine.\n');
-  model.script(say('done'));
   const mainAgentBinding = await creationMainAgentBinding(kap.server.core, {});
   const handle = await kap.server.core.accessor.get(ISessionManager).create({
     workDir: kap.home.workspace,
@@ -6303,7 +6302,12 @@ remoteMachineTest('gives a session on a remote machine the global AGENTS.md of t
     environmentCwd: kap.home.workspace,
     mainAgentBinding,
   });
-  const sessionId = handle.accessor.get(ISessionContext).sessionId;
+  return handle.accessor.get(ISessionContext).sessionId;
+}
+
+remoteMachineTest('gives a session on a remote machine the global AGENTS.md of this machine and the project AGENTS.md of the remote one', { timeout: 60_000 }, async ({ kap, model }) => {
+  const sessionId = await openRemoteSession(kap);
+  model.script(say('done'));
   await kap.prompt(sessionId, 'hi');
   await kap.waitIdle(sessionId);
 
@@ -6312,6 +6316,41 @@ remoteMachineTest('gives a session on a remote machine the global AGENTS.md of t
   expect(sent).toContain('Project rules on the remote machine.');
   expect(sent).toContain('Global rules kept on this machine.');
   expect(sent).not.toContain('Rules of the remote account.');
+});
+
+remoteMachineTest('tells a reloaded session on a remote machine what the changed global AGENTS.md says, and only then', { timeout: 60_000 }, async ({ kap, model }) => {
+  const sessionId = await openRemoteSession(kap);
+  const globalFile = join(kap.home.dataDir, 'AGENTS.md');
+  const projectFile = join(kap.home.workspace, 'AGENTS.md');
+  const send = async (prompt: string): Promise<readonly string[]> => {
+    model.script(say('done'));
+    await kap.prompt(sessionId, prompt);
+    await kap.waitIdle(sessionId);
+    return model.requests('main').at(-1)!.texts('user');
+  };
+  let seen = await send('start');
+  const newsAfterReload = async (prompt: string): Promise<string> => {
+    await kap.rest.post(`/api/v1/sessions/${sessionId}:reload`, {});
+    const before = seen.length;
+    seen = await send(prompt);
+    return seen.slice(before).join('\n');
+  };
+
+  await writeFile(globalFile, 'New global rules.\n');
+  const afterGlobal = await newsAfterReload('global file changed');
+  expect(afterGlobal).toContain('New global rules.');
+  expect(afterGlobal).not.toContain(`- ${globalFile}`);
+
+  await writeFile(projectFile, 'New project rules.\n');
+  const afterProject = await newsAfterReload('project file changed');
+  expect(afterProject).toContain(`Read them for the latest instructions:\n- ${projectFile}`);
+  expect(afterProject).not.toContain('New global rules.');
+  expect(afterProject).not.toContain(globalFile);
+
+  await rm(globalFile);
+  const afterRemoval = await newsAfterReload('global file removed');
+  expect(afterRemoval).toContain(`can be disregarded:\n- ${globalFile}`);
+  expect(await newsAfterReload('nothing changed')).not.toContain('AGENTS.md');
 });
 
 async function runLoopStepHooks(loop: IAgentLoopService): Promise<void> {
