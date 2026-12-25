@@ -689,7 +689,8 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     };
     expect(elicitation.mode).toBe('form');
     expect(elicitation.toolCallId).toContain('call_q');
-    expect(elicitation.requestedSchema?.required).toEqual(['q0', 'q1']);
+    expect(elicitation.requestedSchema?.required).toBeUndefined();
+    expect(Object.keys(elicitation.requestedSchema?.properties ?? {})).toEqual(['q0', 'q0_other', 'q1', 'q1_other']);
     expect(elicitation.requestedSchema?.properties?.['q0']?.type).toBe('string');
     expect(elicitation.requestedSchema?.properties?.['q1']?.type).toBe('array');
 

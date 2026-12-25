@@ -9,6 +9,7 @@ const MARKER = "printf 'x\\n' > marker.txt";
 selfTest('answerOther', {
   positive: {
     'types an answer of their own and the model gets it word for word': {
+      exceptVariants: { 'bare-editor': 'An editor without forms gets a permission request, which takes only the listed options.' },
       run: async ({ product, model }) => {
         model.script(ASK, say('Noted the choice.'));
         await product.send('Help me choose a database.');
@@ -19,6 +20,7 @@ selfTest('answerOther', {
       },
     },
     'types an answer to a question asked after another tool, whose group of tool calls folds as soon as the model replies': {
+      exceptVariants: { 'bare-editor': 'An editor without forms gets a permission request, which takes only the listed options.' },
       workspace: { 'a.txt': 'hello\n' },
       run: async ({ product, model }) => {
         model.script(read('a.txt'), ASK, say('Noted the choice.'));

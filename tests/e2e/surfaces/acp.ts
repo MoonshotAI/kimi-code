@@ -165,7 +165,7 @@ interface PendingPermission {
 
 interface QuestionForm {
   readonly message: string;
-  readonly fields: readonly { readonly key: string; readonly several: boolean; readonly choices: readonly { readonly value: string; readonly title: string }[] }[];
+  readonly fields: readonly { readonly key: string; readonly several: boolean; readonly textKey: string; readonly choices: readonly { readonly value: string; readonly title: string }[] }[];
   submit(response: CreateElicitationResponse): void;
 }
 
@@ -252,18 +252,27 @@ function questionForm(params: CreateElicitationRequest): Pick<QuestionForm, 'mes
     throw new Error(`The editor can show only a form for a tool call in a session, but got ${JSON.stringify(params)}.`);
   }
   const { requestedSchema, message } = params as { requestedSchema: { properties?: Record<string, unknown> }; message: string };
-  const fields = Object.entries(requestedSchema.properties ?? {}).map(([key, schema]) => {
+  const properties = requestedSchema.properties ?? {};
+  const isText = (key: string): boolean => key.endsWith('_other') && property(properties[key], 'type') === 'string' && property(properties[key], 'oneOf') === undefined;
+  const fields = Object.entries(properties).filter(([key]) => !isText(key)).map(([key, schema]) => {
     const several = property(schema, 'type') === 'array';
     const offered: unknown = several ? property(property(schema, 'items'), 'anyOf') : property(schema, 'oneOf');
     const choices = (Array.isArray(offered) ? offered : []).map((choice: unknown) => ({ value: String(property(choice, 'const')), title: String(property(choice, 'title')) }));
-    return { key, several, choices };
+    const textKey = `${key}_other`;
+    if (!isText(textKey)) throw new Error(`The form has no field to type an own answer to ${key}: ${JSON.stringify(requestedSchema)}.`);
+    return { key, several, textKey, choices };
   });
   if (fields.length === 0 || fields.some(({ choices }) => choices.length === 0)) throw new Error(`The editor got a form with nothing to pick: ${JSON.stringify(requestedSchema)}.`);
   return { sessionId, toolCallId, message, fields };
 }
 
-function filledForm({ fields }: QuestionForm, answers: readonly (readonly string[])[] | undefined): CreateElicitationResponse {
+function isPickedOptions(answers: readonly (readonly string[])[] | Readonly<Record<string, string>>): answers is readonly (readonly string[])[] {
+  return Array.isArray(answers);
+}
+
+function filledForm({ fields }: QuestionForm, answers: readonly (readonly string[])[] | Readonly<Record<string, string>> | undefined): CreateElicitationResponse {
   if (answers === undefined || fields.length === 0) return { action: 'cancel' };
+  if (!isPickedOptions(answers)) return { action: 'accept', content: { ...answers } };
   const content = answers.flatMap((picked, index) => {
     const field = fields[index];
     if (field === undefined) return [];
@@ -829,6 +838,14 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
       }
     }
     await this.answerQuestion(pending, '', options.map((option) => [option]));
+  }
+
+  async answerOther(text: string): Promise<void> {
+    const pending = await this.pendingQuestion('answerOther()');
+    const field = pending.form?.fields[0];
+    if (field === undefined) throw new Error(`answerOther() needs an editor that shows forms; a permission request takes only the listed options.\n${this.describe()}`);
+    if (this.askedQuestions(pending).length > 1) throw new Error(`answerOther() answers one question at a time, but the model asked several at once.\n${this.describe()}`);
+    await this.answerQuestion(pending, '', { [field.textKey]: text });
   }
 
   async dismissQuestion(): Promise<void> {
@@ -1668,7 +1685,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     return asked;
   }
 
-  private async answerQuestion(pending: PendingPermission, optionId: string, answers: readonly (readonly string[])[] | undefined): Promise<void> {
+  private async answerQuestion(pending: PendingPermission, optionId: string, answers: readonly (readonly string[])[] | Readonly<Record<string, string>> | undefined): Promise<void> {
     this.permissions.shift();
     this.questionReplies.set(pending.params.toolCall.toolCallId, pending.requestId);
     if (pending.form === undefined) pending.answer({ outcome: { outcome: 'selected', optionId } });
