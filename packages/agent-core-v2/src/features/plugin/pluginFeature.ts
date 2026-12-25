@@ -17,6 +17,10 @@ import { IPluginService } from './app/plugin';
 import { IPluginBackendService, PluginBackendService } from './app/pluginBackendService';
 import { PluginService } from './app/pluginService';
 import {
+  IPluginRuntimeProviderService,
+  PluginRuntimeProviderService,
+} from './app/runtimeProviders';
+import {
   AgentPluginRuntimeToolService,
   IAgentPluginRuntimeToolService,
   IPluginRuntimeToolService,
@@ -51,6 +55,12 @@ export class PluginFeature extends Feature {
       LifecycleScope.App,
       IPluginRuntimeToolService,
       PluginRuntimeToolService,
+      { activation: ScopeActivation.OnScopeCreated },
+    );
+    this.contributeService(
+      LifecycleScope.App,
+      IPluginRuntimeProviderService,
+      PluginRuntimeProviderService,
       { activation: ScopeActivation.OnScopeCreated },
     );
     this.contributeAgentService(IAgentPluginService, AgentPluginService, {

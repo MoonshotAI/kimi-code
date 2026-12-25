@@ -740,19 +740,27 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
     }
   }
 
+  let bridgeDisposing = false;
+
   function disposeAllSubscriptions(permanentlyCloseBridge = false) {
-    sessionEventSubs.clear();
-    globalSessionSubCount = 0;
-    while (subscriptions.length > 0) {
-      const sub = subscriptions.pop();
-      try { if (typeof sub === 'function') sub(); else if (sub && typeof sub.dispose === 'function') sub.dispose(); } catch {}
+    const prevDisposing = bridgeDisposing;
+    bridgeDisposing = true;
+    try {
+      sessionEventSubs.clear();
+      globalSessionSubCount = 0;
+      while (subscriptions.length > 0) {
+        const sub = subscriptions.pop();
+        try { if (typeof sub === 'function') sub(); else if (sub && typeof sub.dispose === 'function') sub.dispose(); } catch {}
+      }
+      for (const key of new Set([...activeMountCleanups.keys(), ...viewSlots.keys()])) {
+        const sep = key.indexOf(':');
+        if (sep > 0) unmountRegisteredView(key.slice(0, sep), key.slice(sep + 1));
+      }
+      if (permanentlyCloseBridge) bridgeDisposed = true;
+      rejectAllPendingRpc('Plugin sandbox disposed before RPC completed', !permanentlyCloseBridge);
+    } finally {
+      bridgeDisposing = prevDisposing;
     }
-    for (const key of new Set([...activeMountCleanups.keys(), ...viewSlots.keys()])) {
-      const sep = key.indexOf(':');
-      if (sep > 0) unmountRegisteredView(key.slice(0, sep), key.slice(sep + 1));
-    }
-    if (permanentlyCloseBridge) bridgeDisposed = true;
-    rejectAllPendingRpc('Plugin sandbox disposed before RPC completed', !permanentlyCloseBridge);
   }
 
   function addChannelListener(channel, cb) {
@@ -2036,6 +2044,38 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         };
       },
     },
+    providers: Object.freeze({
+      async register(input) {
+        if (!input || typeof input !== 'object' || Array.isArray(input)) {
+          throw new TypeError('ctx.providers.register requires a provider configuration object');
+        }
+        const rawId = typeof input.id === 'string' ? input.id.trim() : '';
+        if (!rawId) {
+          throw new TypeError('ctx.providers.register requires a non-empty provider id');
+        }
+        const res = await rpc('providers.register', { provider: input });
+        const providerId =
+          res && typeof res === 'object' && typeof res.providerId === 'string' && res.providerId
+            ? res.providerId
+            : rawId;
+        return {
+          async dispose() {
+            if (bridgeDisposing) {
+              return;
+            }
+            await rpc('providers.unregister', { providerId });
+          },
+        };
+      },
+      async unregister(providerId) {
+        const cleanId = typeof providerId === 'string' ? providerId.trim() : '';
+        if (!cleanId) {
+          throw new TypeError('ctx.providers.unregister requires a non-empty providerId');
+        }
+        await rpc('providers.unregister', { providerId: cleanId });
+        return undefined;
+      },
+    }),
     composer: {
       registerMention: registerMentionImpl,
       registerMentionSource: registerMentionImpl,

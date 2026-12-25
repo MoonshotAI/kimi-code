@@ -29,6 +29,7 @@ export const PLUGIN_PERMISSION_SCOPES = [
   'hooks:register',
   'commands:register',
   'mentions:register',
+  'providers:register',
   'plugins:manage',
 ] as const;
 
@@ -788,3 +789,147 @@ export function isPluginNetworkFetchUrlAllowed(
   const origins = normalizeUiPermissions(effectivePermissions).network;
   return isUrlAllowedAgainstOriginList(targetUrl, origins);
 }
+
+export const PLUGIN_PROVIDER_ID_REGEX = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+export const PLUGIN_PROVIDER_PROTOCOLS = [
+  'openai',
+  'openai_responses',
+  'anthropic',
+  'google-genai',
+] as const;
+
+export type PluginProviderProtocol = (typeof PLUGIN_PROVIDER_PROTOCOLS)[number];
+
+export const PLUGIN_PROVIDER_CAPABILITIES = [
+  'thinking',
+  'always_thinking',
+  'image_in',
+  'video_in',
+] as const;
+
+export type PluginProviderCapability = (typeof PLUGIN_PROVIDER_CAPABILITIES)[number];
+
+export const PLUGIN_PROVIDER_EFFORTS = [
+  'off',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const;
+
+export type PluginProviderEffort = (typeof PLUGIN_PROVIDER_EFFORTS)[number];
+
+export interface RegisterPluginProviderInput {
+  id: string;
+  name: string;
+  transport:
+    | {
+        kind: 'acp';
+        command: string;
+        args?: string[];
+        cwd?: string;
+        env?: Record<string, string>;
+        scrubEnv?: string[];
+      }
+    | {
+        kind: 'http';
+        protocol: 'openai' | 'openai_responses' | 'anthropic' | 'google-genai';
+        baseUrl: string;
+        apiKey?: string;
+        headers?: Record<string, string>;
+      };
+  models: Array<{
+    id: string;
+    name?: string;
+    wireModel?: string;
+    maxContextSize?: number;
+    capabilities?: Array<'thinking' | 'always_thinking' | 'image_in' | 'video_in'>;
+    supportEfforts?: Array<'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'>;
+    defaultEffort?: 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+    effortWireModels?: Partial<Record<'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max', string>>;
+  }>;
+}
+
+const PluginProviderModelIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .refine(
+    (val) => !val.startsWith('/') && !val.endsWith('/') && !/\s/.test(val) && !hasAsciiControlCharacter(val),
+    {
+      error: 'Model id must be a non-empty identifier without whitespace, control characters, or leading/trailing "/"',
+    },
+  );
+
+const PluginProviderEffortSchema = z.enum(PLUGIN_PROVIDER_EFFORTS);
+const PluginProviderCapabilitySchema = z.enum(PLUGIN_PROVIDER_CAPABILITIES);
+const PluginProviderProtocolSchema = z.enum(PLUGIN_PROVIDER_PROTOCOLS);
+
+export const PluginProviderAcpTransportSchema = z
+  .object({
+    kind: z.literal('acp'),
+    command: z.string().trim().min(1),
+    args: z.array(z.string()).optional(),
+    cwd: z.string().trim().min(1).optional(),
+    env: z.record(z.string().min(1), z.string()).optional(),
+    scrubEnv: z.array(z.string().trim().min(1)).optional(),
+  })
+  .strict();
+
+export const PluginProviderHttpTransportSchema = z
+  .object({
+    kind: z.literal('http'),
+    protocol: PluginProviderProtocolSchema,
+    baseUrl: z.string().trim().min(1),
+    apiKey: z.string().optional(),
+    headers: z.record(z.string().min(1), z.string()).optional(),
+  })
+  .strict();
+
+export const PluginProviderModelInputSchema = z
+  .object({
+    id: PluginProviderModelIdSchema,
+    name: z.string().trim().min(1).optional(),
+    wireModel: z.string().trim().min(1).optional(),
+    maxContextSize: z.number().int().positive().optional(),
+    capabilities: z.array(PluginProviderCapabilitySchema).optional(),
+    supportEfforts: z.array(PluginProviderEffortSchema).optional(),
+    defaultEffort: PluginProviderEffortSchema.optional(),
+    effortWireModels: z
+      .partialRecord(PluginProviderEffortSchema, z.string().trim().min(1))
+      .optional(),
+  })
+  .strict();
+
+export const RegisterPluginProviderInputSchema = z
+  .object({
+    id: z
+      .string()
+      .trim()
+      .regex(PLUGIN_PROVIDER_ID_REGEX, {
+        error: 'Provider id must match /^[a-z0-9][a-z0-9._-]{0,63}$/',
+      }),
+    name: z.string().trim().min(1).max(128),
+    transport: z.discriminatedUnion('kind', [
+      PluginProviderAcpTransportSchema,
+      PluginProviderHttpTransportSchema,
+    ]),
+    models: z.array(PluginProviderModelInputSchema).min(1).max(256),
+  })
+  .strict()
+  .superRefine((val, ctx) => {
+    const seen = new Set<string>();
+    val.models.forEach((model, idx) => {
+      if (seen.has(model.id)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['models', idx, 'id'],
+          message: `Duplicate model id "${model.id}" in provider "${val.id}"`,
+        });
+      }
+      seen.add(model.id);
+    });
+  });

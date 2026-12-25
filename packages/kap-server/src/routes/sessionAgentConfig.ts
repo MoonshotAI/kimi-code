@@ -64,6 +64,12 @@ async function bindableDefaultModel(core: Scope): Promise<string | undefined> {
     models.get(model);
     return model;
   } catch {
+    for (const candidate of models.aliases()) {
+      try {
+        models.get(candidate);
+        return candidate;
+      } catch {}
+    }
     return undefined;
   }
 }

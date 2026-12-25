@@ -70,6 +70,8 @@ import type {
   AppPluginWorkspaceListFilesResult,
   AppPluginWorkspaceReadTextInput,
   AppPluginWorkspaceReadTextResult,
+  AppRegisterPluginProviderInput,
+  AppRegisterPluginProviderResult,
   PluginWsBridgeHandlers,
   PluginWsHookRegisterInput,
   PluginWsHookResultInput,
@@ -330,6 +332,8 @@ import type {
   WirePluginCustomMarketplacesResponse,
   WirePluginMarketplaceResponse,
   WirePluginBackendCallResponse,
+  WireRegisterPluginProviderResponse,
+  WireUnregisterPluginProviderResponse,
   WirePluginMcpToolCallResponse,
   WirePluginNetFetchResponse,
   WirePluginPackageExportResponse,
@@ -1906,6 +1910,64 @@ export class DaemonKimiWebApi implements KimiWebApi {
       },
     );
     return { result: data.result };
+  }
+
+  async registerPluginProvider(
+    pluginId: string,
+    input: AppRegisterPluginProviderInput,
+  ): Promise<AppRegisterPluginProviderResult> {
+    const data = await this.http.post<WireRegisterPluginProviderResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/providers`,
+      {
+        id: input.id,
+        name: input.name,
+        transport:
+          input.transport.kind === 'http'
+            ? {
+                kind: 'http' as const,
+                protocol: input.transport.protocol,
+                base_url: input.transport.baseUrl,
+                ...(input.transport.apiKey !== undefined ? { api_key: input.transport.apiKey } : {}),
+                ...(input.transport.headers !== undefined ? { headers: input.transport.headers } : {}),
+              }
+            : {
+                kind: 'acp' as const,
+                command: input.transport.command,
+                ...(input.transport.args !== undefined ? { args: input.transport.args } : {}),
+                ...(input.transport.cwd !== undefined ? { cwd: input.transport.cwd } : {}),
+                ...(input.transport.env !== undefined ? { env: input.transport.env } : {}),
+                ...(input.transport.scrubEnv !== undefined
+                  ? { scrub_env: input.transport.scrubEnv }
+                  : {}),
+              },
+        models: input.models.map((m) => ({
+          id: m.id,
+          ...(m.name !== undefined ? { name: m.name } : {}),
+          ...(m.wireModel !== undefined ? { wire_model: m.wireModel } : {}),
+          ...(m.maxContextSize !== undefined ? { max_context_size: m.maxContextSize } : {}),
+          ...(m.capabilities !== undefined ? { capabilities: m.capabilities } : {}),
+          ...(m.supportEfforts !== undefined ? { support_efforts: m.supportEfforts } : {}),
+          ...(m.defaultEffort !== undefined ? { default_effort: m.defaultEffort } : {}),
+          ...(m.effortWireModels !== undefined
+            ? { effort_wire_models: m.effortWireModels }
+            : {}),
+        })),
+      },
+    );
+    return {
+      providerId: data.provider_id,
+      modelIds: data.model_ids,
+    };
+  }
+
+  async unregisterPluginProvider(
+    pluginId: string,
+    providerId: string,
+  ): Promise<{ ok: true; removed: boolean }> {
+    const data = await this.http.delete<WireUnregisterPluginProviderResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/providers/${encodeURIComponent(providerId)}`,
+    );
+    return { ok: true, removed: data.removed };
   }
 
   async pluginNetFetch(
