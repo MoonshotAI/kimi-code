@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { computed, createApp, h, nextTick, ref, type App, type ComponentPublicInstance } from 'vue';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../src/renderer/i18n';
@@ -12,7 +14,6 @@ import { changesStore } from '../../src/renderer/client/stores';
 import type { KimiWebApi } from '../../src/renderer/core/api';
 import type { FileData } from '../../src/renderer/core/client/types';
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
-import appSource from '../../src/renderer/App.vue?raw';
 import filePreviewSource from '../../src/renderer/features/FilePreview.vue?raw';
 import sideChatPanelSource from '../../src/renderer/features/chat/SideChatPanel.vue?raw';
 import agentDetailPanelSource from '../../src/renderer/features/chat/AgentDetailPanel.vue?raw';
@@ -22,6 +23,8 @@ import changesPanelSource from '../../src/renderer/features/changes/ChangesPanel
 import chatPaneSource from '../../src/renderer/features/chat/ChatPane.vue?raw';
 import turnFailedCardSource from '../../src/renderer/features/chat/TurnFailedCard.vue?raw';
 import workingIndicatorSource from '../../src/renderer/features/chat/WorkingIndicator.vue?raw';
+
+const appMenuSource = readFileSync(resolve(__dirname, '../../src/renderer/composables/useAppMenu.ts'), 'utf8');
 
 const mocks = vi.hoisted(() => ({
   client: {} as Record<string, unknown>,
@@ -541,9 +544,9 @@ describe('select-all scope contracts', () => {
   });
 
   it('routes terminal menu select-all to the terminal buffer before textarea selection', () => {
-    const fnStart = appSource.indexOf('function selectAllFromMenu()');
-    const fnEnd = appSource.indexOf('function undoRedoFromMenu', fnStart);
-    const body = appSource.slice(fnStart, fnEnd);
+    const fnStart = appMenuSource.indexOf('function selectAllFromMenu()');
+    const fnEnd = appMenuSource.indexOf('function undoRedoFromMenu', fnStart);
+    const body = appMenuSource.slice(fnStart, fnEnd);
     expect(body.indexOf('selectAllTerminalIn')).toBeGreaterThanOrEqual(0);
     expect(body.indexOf('selectAllTerminalIn')).toBeLessThan(body.indexOf('HTMLTextAreaElement'));
   });

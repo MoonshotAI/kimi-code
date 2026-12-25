@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, effectScope, h, nextTick, provide, shallowRef, watch, type App, type EffectScope } from 'vue';
 import { createKimiI18n } from '../../src/renderer/i18n';
@@ -8,6 +10,8 @@ import GlobalFeedbackDialog from '../../src/renderer/components/feedback/GlobalF
 import appSource from '../../src/renderer/App.vue?raw';
 import { DesktopFeedbackKey, FEEDBACK_DESCRIPTION_LIMIT, useDesktopFeedback, type GlobalFeedbackTarget } from '../../src/renderer/composables/useDesktopFeedback';
 import { rendererTrackEventSchema } from '../../src/shared/track-events';
+
+const appMenuSource = readFileSync(resolve(__dirname, '../../src/renderer/composables/useAppMenu.ts'), 'utf8');
 
 const { api, getClientConfig, track } = vi.hoisted(() => ({
   api: {
@@ -463,8 +467,8 @@ describe('global_feedback_dialog telemetry', () => {
     expect(appSource).toContain(`@open-feedback="openGlobalFeedback('user_menu')"`);
     expect(appSource).not.toContain(`openGlobalFeedback('sidebar')`);
     expect(appSource).toContain(`openGlobalFeedback('command')`);
-    expect(appSource).toContain(`track('action_invoked', { action: 'open-feedback', source: 'menu' });`);
-    expect(appSource).toContain(`openGlobalFeedback('menu');`);
+    expect(appMenuSource).toContain(`track('action_invoked', { action: 'open-feedback', source: 'menu' });`);
+    expect(appMenuSource).toContain(`openGlobalFeedback('menu');`);
     expect(appSource).toContain(`track('global_feedback_dialog', { action: 'blocked', source, host_kind: 'none' });`);
     expect(appSource).toContain(`desktopFeedback.closePopover(undefined, 'opened_dialog');`);
     expect(appSource).toContain(`anyOverlayOpen.value ? 'opened_dialog' : mainView.value !== 'chat' ? 'left_chat' : 'switched_session'`);
