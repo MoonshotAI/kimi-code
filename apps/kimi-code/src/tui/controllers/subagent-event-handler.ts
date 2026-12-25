@@ -24,6 +24,7 @@ import type {
 import { formatBackgroundAgentTranscript } from '../utils/background-agent-status';
 import { argsRecord, serializeToolResultOutput } from '../utils/event-payload';
 import { formatHookResultPlain } from '../utils/hook-result-format';
+import { toolStatusText } from '../utils/tool-status-text';
 import { markTranscriptComponentTurnId } from '../utils/transcript-component-metadata';
 import { nextTranscriptId } from '../utils/transcript-id';
 import type { SessionEventHost } from './session-event-handler';
@@ -141,8 +142,8 @@ export class SubAgentEventHandler {
           toolCall.appendSubToolLiveOutput(`${childAgentId}:${event.toolCallId}`, event.output.text);
         }
       } else {
-        const status = event.fields['status'];
-        if (typeof status === 'string' && status.length > 0 && this.toolStatuses.get(key) !== status) {
+        const status = toolStatusText(event.fields);
+        if (status !== undefined && this.toolStatuses.get(key) !== status) {
           this.toolStatuses.set(key, status);
           toolCall.appendSubToolLiveOutput(
             `${childAgentId}:${event.toolCallId}`,

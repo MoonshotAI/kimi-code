@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { setLocale } from '@/tui/i18n';
+
 import { startLiveTui, type LiveTui } from '../helpers/live-tui';
 
 beforeEach(() => {
@@ -8,6 +10,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  setLocale('en');
 });
 
 const step = (number: number) => ({ type: 'turn.step.started', turnId: 1, step: number }) as const;
@@ -245,6 +248,30 @@ describe('output of a hook', () => {
       /Checking the rules\.[^]*PostToolUse hook[^]*Formatting fixed\.[^]*Now the tests\.[^]*Stop hook blocked[^]*Run the tests first\./,
     );
     expect(live.tui.streamingUI.hasActiveThinkingComponent()).toBe(false);
+  });
+});
+
+describe('a wait for background tasks', () => {
+  const waiting = (elapsedS: number) =>
+    ({
+      type: 'tool.updated', origin: 'loop', turnId: 1, toolCallId: 'w1', taskId: 'task-w1', status: 'running', detached: false,
+      fields: {
+        status: `Waiting ${String(elapsedS)}s / 10m · 2 background tasks still running`,
+        statusReplace: true,
+        wait: { elapsedS, timeoutS: 600, runningCount: 2 },
+      },
+    }) as const;
+
+  it.each([
+    ['en', 'Waiting 20s / 10m · 2 background tasks still running'],
+    ['zh', '已等待 20s / 10m 00s · 2 个后台任务仍在运行'],
+  ] as const)('shows in %s how long it has lasted so far', async (language, line) => {
+    const live = await startTurn();
+    live.tui.applyLanguage(language);
+    live.emit(call('w1', 'WaitFor', { timeout: 600 }), waiting(10), waiting(20));
+
+    expect(live.screen().split('\n').map((row) => row.trim())).toContain(line);
+    expect(live.screen()).not.toContain('10s /');
   });
 });
 
