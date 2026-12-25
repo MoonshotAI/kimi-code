@@ -22,6 +22,7 @@ const reference = process.env['PERF_REFERENCE_ENTRY'];
 const sides = reference ? [{ side: 'old', entry: reference }, { side: 'new', entry: current }] : [{ side: label, entry: current }];
 const [on, ms] = (process.env['FEEL_INJECT'] ?? '').split(':');
 const injection = on === 'key' || on === 'frame' ? { on, ms: Number(ms) } satisfies Injection : undefined;
+const passes = Number(process.env['FEEL_PASSES'] ?? 1);
 const keyMs = Number(process.env['FEEL_KEY_MS'] ?? 60);
 const draft = 'please check the layout of this pane again and then compare the two'.slice(0, Math.floor(3960 / keyMs)).trim();
 const liveSteps = 12;
@@ -151,8 +152,10 @@ async function journey(page: Page, session: Session, id: string, turns: number, 
     await input(page).click();
     await run('type', () => type(page), draft);
     await clear(page);
-    await run('scroll', () => wheel(page, devtools, 150, -60));
-    await toBottom(page, devtools);
+    for (let pass = 1; pass <= passes; pass++) {
+      await run(pass === 1 ? 'scroll' : `scroll-${pass}`, () => wheel(page, devtools, 150, -60));
+      await toBottom(page, devtools);
+    }
 
     const before = model.requests('main').length;
     const steps = Array.from({ length: liveSteps }, (_, i) => read(LONG_SESSION_NOTES, { text: `Step ${i + 1} reads the notes again.` }));
@@ -174,8 +177,11 @@ async function journey(page: Page, session: Session, id: string, turns: number, 
     await input(page).click();
     await run('stream-type', () => type(page), draft);
     streaming();
-    await run('stream-scroll', () => wheel(page, devtools, 150, -60));
-    streaming();
+    for (let pass = 1; pass <= passes; pass++) {
+      if (pass > 1) await toBottom(page, devtools);
+      await run(pass === 1 ? 'stream-scroll' : `stream-scroll-${pass}`, () => wheel(page, devtools, 150, -60));
+      streaming();
+    }
     expect((await server.waitIdle(id, { timeoutMs: 60_000 })).last_turn_outcome).toBe('completed');
     await toBottom(page, devtools);
     await page.getByText(finalLine, { exact: true }).last().waitFor();
@@ -183,7 +189,7 @@ async function journey(page: Page, session: Session, id: string, turns: number, 
       expect(phases[phase]!.keys).toBe(draft.length);
       expect(phases[phase]!.raw.echoes).toHaveLength(draft.length);
     }
-    for (const phase of ['scroll', 'stream-scroll']) expect(phases[phase]!.travelled).toBeGreaterThan(1000);
+    for (const phase of Object.keys(phases).filter(key => key.includes('scroll'))) expect(phases[phase]!.travelled).toBeGreaterThan(1000);
     const viewport = await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]);
     return { phases, viewport };
   } finally {

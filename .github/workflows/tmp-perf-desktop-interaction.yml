@@ -83,7 +83,7 @@ jobs:
             elif [[ "$PROFILE" == true ]]; then
               FEEL_CPU=1 FEEL_TURNS=10 FEEL_ROUNDS=2 feel
             else
-              FEEL_TURNS=10 FEEL_ROUNDS=6 feel
+              FEEL_TURNS=10 FEEL_ROUNDS=10 FEEL_PASSES=3 feel
               if [[ "$RUNNER_OS" == Linux ]]; then
                 PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/reading" "${prefix[@]}" pnpm exec vitest run --config apps/desktop/tests/perf/interaction/vitest.config.ts reading
               fi
