@@ -480,15 +480,15 @@ async function submit(): Promise<void> {
   font-size: var(--ui-c1);
   line-height: 1.5;
 }
-.feedback-contact-field .ui-input::placeholder { color: var(--color-text-quaternary); }
-.feedback-contact-field .ui-input:focus,
+.feedback-contact-field .ui-input__control::placeholder { color: var(--color-text-quaternary); }
+.feedback-contact-field .ui-input:focus-within,
 .feedback-contact-field .ui-input.has-error,
-.feedback-contact-field .ui-input.has-error:focus {
+.feedback-contact-field .ui-input.has-error:focus-within {
   border: 0;
   outline: none;
   box-shadow: none;
 }
-.feedback-contact-field .ui-input:disabled { opacity: 1; }
+.feedback-contact-field .ui-input.is-disabled { opacity: 1; }
 .feedback-contact-clear {
   display: inline-flex;
   align-items: center;

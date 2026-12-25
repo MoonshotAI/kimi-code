@@ -231,9 +231,10 @@ onBeforeUnmount(() => {
 }
 .ui-dialog__desc { margin-top: var(--space-3); font-size: var(--text-base); color: var(--color-text-muted); }
 .ui-dialog__close { flex: none; margin-top: -2px; }
-.ui-dialog__body { flex: 1; min-height: 0; padding: var(--space-4) var(--dialog-pad-x); color: var(--color-text); overflow: auto; }
-.ui-dialog__head + .ui-dialog__body { padding-top: var(--space-3); }
-.ui-dialog__body:has(+ .ui-dialog__foot) { padding-bottom: 0; }
+.ui-dialog__body { flex: 1; min-height: 0; color: var(--color-text); overflow: auto; }
+:where(.ui-dialog__body) { padding: var(--space-4) var(--dialog-pad-x); }
+:where(.ui-dialog__head + .ui-dialog__body) { padding-top: var(--space-3); }
+:where(.ui-dialog__body:has(+ .ui-dialog__foot)) { padding-bottom: 0; }
 .ui-dialog__foot {
   display: flex;
   align-items: center;

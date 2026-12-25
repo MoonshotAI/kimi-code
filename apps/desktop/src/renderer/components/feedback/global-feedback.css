@@ -210,15 +210,15 @@
   line-height: 1.5;
 }
 
-.global-feedback-contact-field .ui-input:focus,
+.global-feedback-contact-field .ui-input:focus-within,
 .global-feedback-contact-field .ui-input.has-error,
-.global-feedback-contact-field .ui-input.has-error:focus {
+.global-feedback-contact-field .ui-input.has-error:focus-within {
   border: 0;
   outline: none;
   box-shadow: none;
 }
 
-.global-feedback-contact-field .ui-input::placeholder { color: var(--color-text-quaternary); }
+.global-feedback-contact-field .ui-input__control::placeholder { color: var(--color-text-quaternary); }
 
 .global-feedback-contact-clear {
   display: inline-flex;
@@ -416,7 +416,7 @@
 .global-feedback-buttons .is-loading .ui-button__content { display: none; }
 .global-feedback-buttons .ui-button__spinner { width: 18px; height: 18px; }
 .global-feedback-form .global-feedback-description .ui-textarea:disabled,
-.global-feedback-form .global-feedback-contact .ui-input:disabled,
+.global-feedback-form .global-feedback-contact .ui-input.is-disabled,
 .global-feedback-form .global-feedback-categories .ui-pill:disabled,
 .global-feedback-form .global-feedback-options .ui-check.is-disabled,
 .global-feedback-form .global-feedback-close:disabled,

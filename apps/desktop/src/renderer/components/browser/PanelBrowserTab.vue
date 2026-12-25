@@ -557,6 +557,7 @@ onUnmounted(() => {
         class="pb-find-input"
         size="sm"
         type="search"
+        clearable
         autocomplete="off"
         :placeholder="t('browser.find.placeholder')"
         :aria-label="t('browser.find.placeholder')"
