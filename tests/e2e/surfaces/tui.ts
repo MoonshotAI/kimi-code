@@ -17,6 +17,7 @@ import {
   WaitTimeoutError,
 } from '@moonshot-ai/testkit/fixtures';
 import { FAKE_PROVIDER_DEFAULTS } from '@moonshot-ai/testkit/model';
+import { stripVTControlCharacters } from 'node:util';
 import type { IPty } from 'node-pty';
 
 import type { DriverEvidence } from '../support/record-data';
@@ -885,6 +886,8 @@ function goalState(screen: Screen): GoalState {
 
 const DEFAULT_WINDOW = FAKE_PROVIDER_DEFAULTS.maxContextSize;
 const TUI_RETRYING = /Retrying \((\d+)\/\d+\)/;
+const TUI_RETRYING_ALL = /Retrying \((\d+)\/\d+\)/g;
+const RETRY_TAIL = 32;
 const CONTEXT_USAGE = /context: (\d+)% \((\S+)\/(\S+)\)/;
 
 function contextUsage(screen: Screen): ShownUsage | undefined {
@@ -1872,6 +1875,8 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   private redrawTail = '';
   private frames = 0;
   private frameTail = '';
+  private retryTail = '';
+  private retries: string[] = [];
   private received = 0;
   private readonly kitty: boolean;
   private readonly fullscreen: boolean;
@@ -1952,6 +1957,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
         this.countFullRedraws(text);
         this.countFrames(text);
         this.followNotifications(text);
+        this.followRetries(text);
         if (this.kitty) this.followKeyboard(text);
         this.show(text);
       });
@@ -2777,6 +2783,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       throw this.failure('send() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
     }
     this.assertEmptyInput('send()', screen);
+    this.retries = [];
     await this.type(text);
     await this.enter(text, screen);
     this.steered = [];
@@ -3676,16 +3683,12 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   async expectRetrying(attempt: number): Promise<void> {
-    const seen = new Set<string>();
+    const shown = (): boolean => this.retries.some((notice) => TUI_RETRYING.exec(notice)?.[1] === String(attempt));
     const outcome = await this.wait(`the CLI to say it is making attempt ${attempt}`, (screen) => {
-      for (const row of screen.viewport) {
-        const match = TUI_RETRYING.exec(row);
-        if (match) seen.add(match[0]);
-        if (match?.[1] === String(attempt)) return 'shown' as const;
-      }
+      if (shown()) return 'shown' as const;
       return this.turnOver(screen) ? ('over' as const) : undefined;
     });
-    if (outcome === 'over') throw this.failure(`expectRetrying() wanted the CLI to say it is making attempt ${attempt}, but the turn ended after it showed ${seen.size === 0 ? 'no retry' : JSON.stringify([...seen])}.`, await this.read());
+    if (outcome === 'over' && !shown()) throw this.failure(`expectRetrying() wanted the CLI to say it is making attempt ${attempt}, but the turn ended after it showed ${this.retries.length === 0 ? 'no retry' : JSON.stringify(this.retries)}.`, await this.read());
   }
 
   async expectContextUsage(tokens: number, window: number = DEFAULT_WINDOW): Promise<void> {
@@ -5132,6 +5135,12 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (key === undefined || (this.keyboardFlags & KITTY_DISAMBIGUATE) === 0) return input;
     const press = key.modifiers === 1 ? `\x1b[${key.code}u` : `\x1b[${key.code};${key.modifiers}u`;
     return (this.keyboardFlags & KITTY_EVENT_TYPES) === 0 ? press : `${press}\x1b[${key.code};${key.modifiers}:3u`;
+  }
+
+  private followRetries(text: string): void {
+    const scanned = this.retryTail + stripVTControlCharacters(text);
+    for (const match of scanned.matchAll(TUI_RETRYING_ALL)) if (this.retries.at(-1) !== match[0]) this.retries.push(match[0]);
+    this.retryTail = scanned.slice(-RETRY_TAIL);
   }
 
   private countFrames(text: string): void {

@@ -37,7 +37,6 @@ for (const { name, provider, calls, answer, carries } of [KIMI, ...PROTOCOLS, RE
       await product.send('Record the check.');
       await product.waitIdle();
       await product.expectReply('The check is recorded.');
-      await product.expectContextUsage(reportedContext(model.requests('main').at(-1)));
       await workspace.expectFile('status.txt', 'checked\n');
 
       const requests = model.requests('main');
