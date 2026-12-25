@@ -63,7 +63,7 @@ Built-in defaults → user config.toml → section env bindings → environment 
 | Category | Sections / top-level fields | Purpose |
 | --- | --- | --- |
 | Models and providers | `default_model`, `[providers]`, `[models]`, `[model_catalog]`, `[thinking]`, `[secondary_model]` | Pin the default model, define enterprise gateway providers and model aliases, set Thinking levels and subagent model pools |
-| Permissions and security | `default_permission_mode`, `default_plan_mode`, `[permission]`, `[tools]`, `[workspace]` | Pin the default permission mode and initial Plan mode, define permission rules and `dangerous_command_guard`, toggle global tools, and set workspace trust requirements |
+| Permissions and security | `default_permission_mode`, `default_plan_mode`, `[permission]`, `[tools]`, `[workspace]` | Pin the default permission mode and initial Plan mode, define permission rules and guard switches (`dangerous_command_guard`, `sensitive_file_guard`), toggle global tools, and set workspace trust requirements |
 | Lifecycle and extensions | `[[hooks]]`, `extra_skill_dirs`, `extra_agent_dirs`, `merge_all_available_skills`, `builtin_product_skills`, `[hosts]`, `[experimental]` | Managed hooks, extra Skill / Agent search directories, built-in product Skills, remote host declarations, and Beta / experimental feature flags |
 | Loop and background tasks | `[loop_control]`, `[task]`, `[background]`, `[subagent]`, `[swarm]`, `[cron]` | Steps per turn, retry and compaction thresholds, background task retention and timeouts, subagent / swarm timeouts, and scheduled task switches |
 | MCP and external services | `[mcp]`, `[services]`, `[environments]` | Global MCP timeouts and lazy-loading defaults, built-in search / fetch endpoints, and remote environment declarations |
@@ -139,7 +139,7 @@ Managed permission rules are declared in `config.toml` or `config.d/*.toml` and 
 | `reason` | `string` | No | Explanation shown when blocking or auditing |
 | `scope` | `string` | No | No need to set; loaded managed rules are always assigned the internal `managed` scope |
 
-Managed rules are evaluated in **`deny` → `ask` → `allow`** order: any matching `deny` blocks the action immediately (`Blocked by managed policy: <reason>`) and cannot be overridden by a later `allow`. `[permission] dangerous_command_guard` still participates as a regular configuration value.
+Managed rules are evaluated in **`deny` → `ask` → `allow`** order: any matching `deny` blocks the action immediately (`Blocked by managed policy: <reason>`) and cannot be overridden by a later `allow`. `[permission] dangerous_command_guard` and `[permission] sensitive_file_guard` still participate as regular configuration values.
 
 ## Constraint layer: `policy.toml`
 

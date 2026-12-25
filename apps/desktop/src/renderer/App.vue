@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { setBrowserSeeThroughCovered } from './lib/browserSeeThrough';
-import { composerSnapshotFromMetadata } from './client/lib';
 import type { ComposerDocumentSnapshot } from './editor/model';
 import { useMenuDragRegions } from './composables/useMenuDragRegions';
 import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue';
@@ -44,7 +43,7 @@ import { GlobalLoading } from './features';
 import { getDraftPromotion, turnFileContentFetcher } from './client/client';
 import { approvalsStore, sessionShellStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore, sessionListStore, configStore, modeStore, agentStatesStore } from './client/stores';
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from './client/contracts';
-import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from './core/contracts';
+import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from './core/contracts';
 import {
   dispatchPluginDeepLink,
   ensurePluginSandboxBooted,
@@ -56,10 +55,11 @@ import {
   type UiPluginHostViewKind,
 } from './client/plugins';
 import { getKimiWebApi } from './api';
-import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useActiveSkills, useQueuedPrompts, usePromptPipeline, useSendDrafts, useSendGates, registerSendFlowHost, useSideChat, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, usePendingInteractions, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission } from './client/composables';
+import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useActiveSkills, useQueuedPrompts, usePromptPipeline, useSendDrafts, useSendGates, registerSendFlowHost, useSideChat, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission } from './client/composables';
+import { runComposerMenuEdit } from './editor/runtime';
 import { startMentionTooltip } from './editor/transcript';
 import { sweepPendingQuotes, captureQuoteSource, PANEL_QUOTE_CONTAINER, type SelectionActionPayload } from './client/lib';
-import type { OpenMediaRequest, ToolMedia, TurnAttachment } from './types';
+import type { TurnAttachment } from './types';
 import { usePageTitle } from './client/composables';
 import { useSidebarLayout } from './client/composables';
 import { useFilePreview } from './client/composables';
@@ -67,17 +67,15 @@ import { usePanelTabs } from './client/composables';
 import { panelApiKey, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type PluginTabPayload, type TermTabPayload, type TurnDiffTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from './client/panel';
 import { panelLauncherItems } from './lib/panelLauncher';
 import { useIsMobile } from './client/composables';
-import { createAppViewportVarsWriter, openFileAttachment } from './client/lib';
+import { createAppViewportVarsWriter } from './client/lib';
 import type { FilePreviewRequest, SwarmMember } from './core/client';
-import { collectTurnAttachmentImages } from './core/client';
 import ServerAuthDialog from './components/ServerAuthDialog.vue';
-import { getCredential, initServerAuth, isAbsoluteLocalPath, onAuthRequired, pathRelativeTo, resolveLocalPath } from './core/lib';
+import { getCredential, initServerAuth, onAuthRequired, pathRelativeTo } from './core/lib';
 import { clearEmbeddedServerCredential } from './lib/embeddedServerAuth';
 import type { AppConfig } from './api/types';
 import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from './core/lib';
 import { isAllowedRemotePluginInstallSource, parsePluginInstallQuery, stripPluginInstallQuery } from './core/lib';
 import { useSessionMentions, useAppearance } from './core/composables';
-import { sessionDisplayStatus, type SessionDisplayStatus } from './core/lib';
 import { Icon, IconButton, inAppMenuOpen, inAppTooltipOpen, StatusDot } from './ui';
 import { isBrowserHostFloatingOccluded, isBrowserHostModalOccluded } from './lib/browserHostOcclusion';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from './core/lib';
@@ -107,6 +105,7 @@ import { useBrowserApprovals } from './composables/useBrowserApprovals';
 import { useBrowserAutomation } from './composables/useBrowserAutomation';
 import { useBrowserControl } from './composables/useBrowserControl';
 import { useBrowserPageRequests } from './composables/useBrowserPageRequests';
+import { useMediaLightbox } from './composables/useMediaLightbox';
 import { browserPanelResidency } from './lib/browserPanelResidency';
 import {
   canUseNativeBrowser,
@@ -159,7 +158,6 @@ const { loadMoreMessagesError, goal } = useConversationViews();
 const { turns, getFileUrl, getSessionMediaUrl } = useMainTranscript();
 const { activeAppTasks, findBashCommandForTask, swarmMembersByToolCallId } = useTaskViews();
 const { auxiliaryConversations } = useConversations();
-const { questions, pendingApprovals } = usePendingInteractions();
 const { watchTaskOutput, unwatchTaskOutput, taskOutputOf } = useKimiConnection();
 const { sessionLoading, mainView } = storeToRefs(sessionShellStore());
 const { running: agentRunningOf } = agentStatesStore();
@@ -188,7 +186,7 @@ const { pushWarning } = warningsStore();
 const { flatSessions, flatSessionsHasMore, loadMoreFlatSessions } = useSidebarSessionLists();
 const { flatSessionsLoadingMore } = storeToRefs(sessionListStore());
 const { renameSession, regenerateSessionTitle, loadMoreSessions } = sessionListStore();
-const { archiveSessionWithToast, deleteSessionWithToast, showActionToast } = useSessionToasts();
+const { archiveSessionWithToast, deleteSessionWithToast } = useSessionToasts();
 const { ensureFlatSessions } = useFlatSessions();
 const { unreadBySession } = storeToRefs(sessionViewsStore());
 const { forkSession } = useSessionActions();
@@ -254,8 +252,6 @@ const {
   mobileWorkspaceGroups,
   pinnedSessions,
   pinnedEntries,
-  attentionBySession,
-  activeLastTurnReason,
   activeSessionTitle,
   sessions: allSessions,
 } = useSessionViews();
@@ -367,19 +363,6 @@ function toggleSessionUnread(id: string): void {
   if (unreadBySession.value[id]) sessionViewsStore().clearUnread(id);
   else sessionViewsStore().markManualUnread(id);
 }
-
-  const activeDisplayStatus = computed<SessionDisplayStatus>(() => {
-  const id = activeSessionId.value;
-  const session = allSessions.value.find((s) => s.id === id);
-  return sessionDisplayStatus({
-    busy: session?.busy ?? false,
-    unread: unreadBySession.value[id ?? ''] ?? false,
-    questionCount: questions.value.length,
-    approvalCount: pendingApprovals.value.length,
-    pendingInteraction: session?.pendingInteraction,
-    lastTurnReason: activeLastTurnReason.value ?? undefined,
-  });
-});
 
 usePageTitle({ title: desktopBridge ? 'Kimi Code' : documentBaseTitle });
 
@@ -1074,6 +1057,17 @@ onMounted(() => {
   });
 });
 
+const {
+  mediaLightbox,
+  mediaLightboxImg,
+  mediaLightboxImages,
+  mediaLightboxIndex,
+  onOpenMedia,
+  closeMediaLightbox,
+  onAttachmentOpen,
+  resolveAttachmentPreviewUrl,
+} = useMediaLightbox();
+
 const pastedTextStats = usePastedTextStats();
 
 onMounted(() => {
@@ -1097,15 +1091,7 @@ onMounted(() => {
         : error === 'upload-interrupted'
           ? t('mention.attachmentUploadInterrupted')
           : undefined,
-    resolveAttachmentPreviewUrl: async (target) => {
-      const api = getKimiWebApi();
-      try {
-        const blob = target.sessionId !== undefined ? await api.getSessionMediaBlob(target.sessionId, target.fileId) : await api.getFileBlob(target.fileId);
-        return URL.createObjectURL(blob);
-      } catch {
-        return null;
-      }
-    },
+    resolveAttachmentPreviewUrl,
     mediaFullscreenLabel: () => t('mention.viewFullscreen'),
     mediaPreviewStateLabel: (state) =>
       state === 'loading'
@@ -1124,27 +1110,6 @@ onMounted(() => {
     probeScope: () => activeSessionId.value || activeWorkspaceId.value,
   });
   onUnmounted(stop);
-});
-
-const mediaLightbox = ref<ToolMedia | null>(null);
-const mediaLightboxImg = ref<HTMLImageElement | null>(null);
-const mediaLightboxImages = ref<ToolMedia[] | undefined>(undefined);
-const mediaLightboxIndex = ref<number | undefined>(undefined);
-
-function onOpenMedia(payload: OpenMediaRequest): void {
-  mediaLightboxImg.value = payload.originImg ?? null;
-  mediaLightbox.value = payload.media;
-  mediaLightboxImages.value = payload.images;
-  mediaLightboxIndex.value = payload.imageIndex;
-}
-
-provide(OpenMarkdownImageKey, ({ src, alt, originImg, path }) => {
-  const cwd = status.value.cwd;
-  const localPath = path !== undefined && cwd ? resolveLocalPath(cwd, path) : path;
-  onOpenMedia({
-    media: { kind: 'image', url: src, name: alt, path: localPath !== undefined && isAbsoluteLocalPath(localPath) ? localPath : undefined },
-    originImg,
-  });
 });
 
 const TERMINAL_HEIGHT_KEY = 'kimi-web.terminal-panel-height';
@@ -1485,33 +1450,6 @@ provide(OpenSidebarBrowserUrlKey, () => {
   };
 });
 
-function onAttachmentOpen(target: { url: string; fileId?: string; name: string; mediaType?: string; kind?: string; sessionId?: string }): void {
-  if (target.kind === 'image' || target.kind === 'video') {
-    const media = { kind: target.kind, url: target.url, name: target.name, fileId: target.fileId, sessionId: target.sessionId } as ToolMedia;
-    const gallery = collectTurnAttachmentImages(turns.value, (turn) => {
-      const snapshot = composerSnapshotFromMetadata(turn.clientMetadata);
-      return new Set(
-        (snapshot?.attachments ?? [])
-          .filter((entry) => entry.purpose === 'browser-screenshot')
-          .map((entry) => `${entry.sessionId ?? ''}:${entry.fileId}`),
-      );
-    });
-    const inGallery = gallery.some(
-      (item) =>
-        (media.fileId !== undefined && item.fileId === media.fileId && item.sessionId === media.sessionId) ||
-        (media.url !== '' && item.url === media.url),
-    );
-    onOpenMedia({ media, images: inGallery ? gallery : undefined });
-    return;
-  }
-  const fileId = target.fileId;
-  if (fileId === undefined) return;
-  void openFileAttachment(getKimiWebApi(), fileId, target.name, target.mediaType).then((result) => {
-    if (result !== 'unsupported') return;
-    showActionToast({ kind: 'attachmentOpen', name: target.name || fileId });
-  });
-}
-
 const { sessionAdminBatchRunning, runSessionAdminBatch } = useSessionAdminBatch();
 
 const pendingQuoteInserts = ref<Array<{ quote: string; comment?: string; source?: string; sessionId: string | undefined }>>([]);
@@ -1740,8 +1678,6 @@ function openPr(url: string): void {
       :active-workspace-id="activeWorkspaceId"
       :active-id="activeSessionId"
       :main-view="mainView"
-      :attention-by-session="attentionBySession"
-      :unread-by-session="unreadBySession"
       :pinned-ids="pinnedSessionIds"
       :status="status"
       :session-title="activeSessionTitle"
@@ -2150,12 +2086,7 @@ function openPr(url: string): void {
       :origin-img="mediaLightboxImg"
       :images="mediaLightboxImages"
       :index="mediaLightboxIndex"
-      @close="
-        mediaLightbox = null;
-        mediaLightboxImg = null;
-        mediaLightboxImages = undefined;
-        mediaLightboxIndex = undefined;
-      "
+      @close="closeMediaLightbox"
     />
     <FileContextMenuHost />
     <PluginRuntimePermissionHost />
