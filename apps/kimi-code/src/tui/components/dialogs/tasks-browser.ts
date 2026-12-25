@@ -26,6 +26,8 @@ import {
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
+import { stopReasonText } from '#/tui/utils/background-task-status';
+import { thinkingEffortText } from '#/tui/utils/model-switch';
 import {
   focusOnUnfocusedMouse,
   handleActionBarMouse,
@@ -803,7 +805,7 @@ export class TasksBrowserApp extends VStack implements Focusable {
       this.taskRegions = [];
       const empty =
         this.props.filter === 'active'
-          ? t({ en: 'No active tasks. Tab = show all.', zh: '没有任务运行。Tab 全部。' })
+          ? t({ en: 'No active tasks. Tab = show all.', zh: '没有任务运行。Tab 看全部。' })
           : t({ en: 'No tasks in this session.', zh: '这个会话还没有任务。' });
       return [fitExactly(currentTheme.fg('textMuted', empty), innerWidth)];
     }
@@ -1009,7 +1011,7 @@ export class TasksBrowserApp extends VStack implements Focusable {
       pushField(t({ en: 'Model:', zh: '模型：' }), value(this.agentModelText(task) ?? task.model));
     }
     if (task.kind === 'agent' && task.thinkingEffort !== undefined) {
-      pushField(t({ en: 'Effort:', zh: '思考强度：' }), value(task.thinkingEffort));
+      pushField(t({ en: 'Effort:', zh: '思考强度：' }), value(thinkingEffortText(task.thinkingEffort)));
     }
     if (task.kind === 'question') {
       pushField(
@@ -1041,7 +1043,7 @@ export class TasksBrowserApp extends VStack implements Focusable {
     if (task.stopReason !== undefined && task.stopReason.length > 0) {
       pushField(
         t({ en: 'Reason:', zh: '原因：' }),
-        currentTheme.fg('textMuted', singleLine(task.stopReason)),
+        currentTheme.fg('textMuted', singleLine(stopReasonText(task.stopReason))),
       );
     }
     return lines;

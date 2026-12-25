@@ -272,7 +272,7 @@ describe('ApprovalPanelComponent on TuiDomScreen', () => {
     {
       hint: 'the Chinese count of hidden changes of a diff',
       locale: 'zh' as const,
-      start: '按 ctrl+e',
+      start: '行改动',
       display: [
         {
           type: 'diff' as const,
