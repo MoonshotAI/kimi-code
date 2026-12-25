@@ -140,20 +140,25 @@ const more = computed(() => sentences(empty.value.more));
 .is-sm .project-empty-action { display: block; margin-top: 4px; }
 
 .is-sm.is-boxed {
-  --figure-behind: color-mix(in srgb, var(--color-text-strong) 4%, var(--color-sidebar-bg));
+  --figure-behind: color-mix(in srgb, var(--color-text-strong) 7%, var(--color-sidebar-bg));
   position: relative;
   box-sizing: border-box;
   flex-flow: column nowrap;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 10px 8px;
-  border-radius: var(--radius-sm);
+  padding: 16px 14px 14px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
   background: var(--figure-behind);
+  text-align: center;
 }
-.is-boxed > .project-figure { --figure-width: 2; width: 60px; height: 40px; margin: -6px 0 -4px calc(var(--inset) * -.625); }
-.is-boxed > .project-empty-text { flex: none; }
-.project-empty-dismiss { position: absolute; top: 3px; right: 3px; }
+/* The drawing is symmetric in its frame; only its few pixels of air above and below are trimmed. */
+.is-boxed > .project-figure { --figure-width: 2; width: 60px; height: 40px; margin: -3px 0 -2px; }
+.is-boxed > .project-empty-text { flex: none; width: 100%; }
+.is-boxed p { text-wrap: balance; }
+.is-sm.is-boxed .project-empty-action { margin: 6px auto 0; }
+.project-empty-dismiss { position: absolute; top: 6px; right: 6px; }
 
 .is-lg,
 .is-xl {
