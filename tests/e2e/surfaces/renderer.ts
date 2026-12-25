@@ -1429,6 +1429,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press(verb, `Collapse ${name}`, fold);
     const treeWasOpen = await tree.isVisible();
     if (!treeWasOpen) await this.toggleChangesTree(verb, panel);
+    await this.wait('the file tree to slide all the way into the panel', async () => ((await this.isInside(panel, tree)) ? true : undefined));
     await filter.fill(name, { timeout: TIMEOUTS.wait });
     const reading = async (): Promise<string> =>
       JSON.stringify({
@@ -1455,6 +1456,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (!treeWasOpen) await this.toggleChangesTree(verb, panel);
     await this.press(verb, `Expand ${name}`, card.getByRole('button', { name: `Expand ${name}`, exact: true }));
     await this.press(verb, CLOSE_TAB, this.panelTabClose(other));
+  }
+
+  private async isInside(area: Locator, part: Locator): Promise<boolean> {
+    const [outer, inner] = [await area.boundingBox(), await part.boundingBox()];
+    return outer !== null && inner !== null && inner.x >= outer.x - 0.1 && inner.x + inner.width <= outer.x + outer.width + 0.1;
   }
 
   async expectChangesComment(text: string, place: ChangesCommentPlace): Promise<void> {

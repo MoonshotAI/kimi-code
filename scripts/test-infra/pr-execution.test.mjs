@@ -217,7 +217,7 @@ await test('a manual run takes the user scenarios on Linux unless its inputs ask
       linux: ALL_SURFACES, windows: ['tui 1/1', 'acp 1/1', 'desktop 1/1', 'web 1/1'], self_tests: 'true', extras: 'false',
       cases: `${file} self-test/send.spec.ts:12`, filter: `--pass-with-no-tests ${file} self-test/send.spec.ts:12`,
     }],
-    'one surface on macOS': [{ surface: 'web', macos: true }, { macos: 'true', macos_jobs: ['web 1/2', 'web 2/2'] }],
+    'one surface on macOS': [{ surface: 'web', macos: true }, { macos: 'true', macos_jobs: ['web 1/4', 'web 2/4', 'web 3/4', 'web 4/4'] }],
     'the nightly checks': [{ notify: true, surface: 'web', cases: file }, { linux: ALL_SURFACES, windows: ALL_WINDOWS, self_tests: 'true', extras: 'true', filter: '' }],
   })) {
     const actual = scope(t, 'workflow_dispatch', inputs);
