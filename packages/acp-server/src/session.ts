@@ -491,6 +491,7 @@ export class AcpSession {
     this.replacedModel = previous.replacedModel;
     for (const turnId of previous.agentStartedTurnIds) this.agentStartedTurnIds.add(turnId);
     for (const [key, result] of previous.finishedCalls) this.finishedCalls.set(key, result);
+    for (const key of previous.detachedCalls) this.detachedCalls.add(key);
   }
 
   dispose(): void {
@@ -513,6 +514,7 @@ export class AcpSession {
   }
 
   async replayHistory(cwd?: string): Promise<void> {
+    this.detachedCalls.clear();
     let messages: readonly ContextMessage[];
     let history: readonly ContextMessage[];
     try {

@@ -2,4 +2,4 @@
 "@moonshot-ai/kimi-code": patch
 ---
 
-Keep finished tool calls marked as finished when an editor loads a session of `kimi acp` again while Kimi is working on its own, for example after a background command ended. Before, they stayed "in progress".
+Fix tool calls that stayed "in progress" for good when an editor reopens a session of `kimi acp` that is still at work: calls that had finished while another one was still running, and background commands that end after the session was resumed.

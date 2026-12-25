@@ -261,6 +261,25 @@ test('keeps the cards of finished calls finished when the session is loaded whil
   await vi.waitFor(() => { expect(model.requests()).toHaveLength(4); }, T);
 });
 
+test.for(['session/resume', 'session/load'])('leaves no card of a background command open when the command ends after %s', T, async (reopen, { openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor(YOLO);
+  const session = await openSession();
+  const release = join(testHome.workspace, 'release');
+  model.script(
+    bash({ command: `until [ -e '${release}' ]; do sleep 0.05; done`, run_in_background: true, description: 'Wait' }),
+    say('Started.'),
+    say('It ended.'),
+  );
+  await session.prompt('Wait in the background.');
+  const before = reopen === 'session/load' ? session.updates().length : 0;
+
+  await client.send(reopen, { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
+  await writeFile(release, '');
+
+  await vi.waitFor(() => { expect(session.shownTexts().at(-1)).toBe('It ended.'); }, T);
+  expect([...lastStatuses(session.updates().slice(before)).values()]).toEqual(['completed']);
+});
+
 test('does not find a session that is being deleted', T, async ({ openEditor, model }) => {
   const { client, openSession } = await openEditor();
   const session = await openSession();
