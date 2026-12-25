@@ -71,6 +71,21 @@ test('answers /compact when the compaction is done, so the next prompt is accept
   expect(await session.prompt('What does it return?')).toEqual({ stopReason: 'end_turn' });
 });
 
+test('says why a session cannot be forked while its compaction runs', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor();
+  const session = await openSession();
+  model.lane('compaction').script(held('summary', say('Summary: the parser was read.')));
+  model.script(say('Read the parser.'));
+  await session.prompt('Read the parser.');
+  const compacted = session.prompt('/compact');
+  await model.hold('summary').reached();
+
+  await expect(client.send('session/fork', { sessionId: session.id, cwd: testHome.workspace })).rejects.toThrow(/"code":-32600.*cannot be forked while compaction/);
+
+  model.hold('summary').release();
+  await compacted;
+});
+
 test('stops a requested compaction when the user cancels, and accepts the next prompt', { timeout: 30_000 }, async ({ session, model }) => {
   model.lane('compaction').script(held('summary', say('Summary: the parser was read.')));
   model.script(say('The parser reads tokens.'), say('It returns a tree.'));

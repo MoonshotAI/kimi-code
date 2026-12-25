@@ -57,7 +57,7 @@ import { bindListedDefaultModel, couldPickModel } from './available-model';
 import { acpMcpServersToConfigRecord } from './convert';
 import { log } from './log';
 import { isAcpModeId, type AcpModeId } from './modes';
-import { AcpSession, rethrowSessionOccupied, type SteeringResponse } from './session';
+import { AcpSession, rethrowSessionBusy, type SteeringResponse } from './session';
 import { negotiateVersion } from './version';
 
 const SESSION_NOT_FOUND_CODE = 40404;
@@ -236,7 +236,7 @@ export class AcpServer {
           `Unknown sessionId: ${params.sessionId}`,
         );
       }
-      rethrowSessionOccupied(error);
+      rethrowSessionBusy(error);
     }
     const restored = await this.klient.session(forkedId).restore();
     if (!restored) {
@@ -306,22 +306,21 @@ export class AcpServer {
   }
 
   async deleteSession(params: DeleteSessionRequest): Promise<DeleteSessionResponse> {
+    const acpSession = this.sessions.get(params.sessionId);
+    this.sessions.delete(params.sessionId);
     try {
       await this.klient.session(params.sessionId).delete();
     } catch (error) {
+      if (acpSession !== undefined) this.sessions.set(params.sessionId, acpSession);
       if (isSessionNotFound(error)) {
         throw RequestError.invalidParams(
           { sessionId: params.sessionId },
           `Unknown sessionId: ${params.sessionId}`,
         );
       }
-      rethrowSessionOccupied(error);
+      rethrowSessionBusy(error);
     }
-    const acpSession = this.sessions.get(params.sessionId);
-    if (acpSession !== undefined) {
-      acpSession.dispose();
-      this.sessions.delete(params.sessionId);
-    }
+    acpSession?.dispose();
     return {};
   }
 
@@ -479,12 +478,13 @@ export class AcpServer {
       mcpServers: acpMcpServersToConfigRecord(params.mcpServers),
       additionalDirs: params.additionalDirectories ?? [],
       additionalDirsMode: 'replace',
-    }).catch(rethrowSessionOccupied);
+    }).catch(rethrowSessionBusy);
     if (!restored) {
       throw RequestError.invalidParams({ sessionId }, `Unknown sessionId: ${sessionId}`);
     }
-    const acpSession = await this.wireSession(sessionId);
     const previous = this.sessions.get(sessionId);
+    await previous?.stopPrompt();
+    const acpSession = await this.wireSession(sessionId);
     if (previous !== undefined) {
       acpSession.adoptAgentStartedTurns(previous);
       previous.dispose();

@@ -42,6 +42,7 @@ export interface ReplayContext {
   readonly skillCommandMap?: ReadonlyMap<string, string>;
   readonly images?: ReadonlyMap<string, ReplayImage>;
   readonly callIdPrefix?: string;
+  readonly runningTurnId?: number;
 }
 
 export interface ReplayImage {
@@ -95,6 +96,7 @@ export function projectHistoryToSessionUpdates(
   let turnId = 0;
   let userIndex = 0;
   const calls = new Map<string, ReplayedCall>();
+  const answered = new Set(messages.flatMap((message) => message.role === 'tool' ? [message.toolCallId] : []));
   const skillCommandMap = context.skillCommandMap ?? new Map<string, string>();
 
   for (const message of messages) {
@@ -119,9 +121,24 @@ export function projectHistoryToSessionUpdates(
         for (const toolCall of message.toolCalls ?? []) {
           const args = parseToolCallArguments(toolCall.arguments);
           const display = message.toolCallDisplays?.[toolCall.id] ?? editDisplay(toolCall.name, args, context.cwd);
-          const toolCallId = `${context.callIdPrefix ?? ''}${acpToolCallId(turnId, toolCall.id)}`;
-          calls.set(toolCall.id, { toolCallId, display, title: replayedToolTitle(toolCall.name, args, context.cwd) });
+          const title = replayedToolTitle(toolCall.name, args, context.cwd);
+          const running = context.runningTurnId !== undefined && !answered.has(toolCall.id);
+          const toolCallId = running
+            ? acpToolCallId(context.runningTurnId, toolCall.id)
+            : `${context.callIdPrefix ?? ''}${acpToolCallId(turnId, toolCall.id)}`;
+          calls.set(toolCall.id, { toolCallId, display, title });
           out.push(syntheticToolCall(sessionId, turnId, toolCallId, toolCall, args, display, context.cwd));
+          if (running || !answered.has(toolCall.id)) {
+            out.push({
+              sessionId,
+              update: {
+                sessionUpdate: 'tool_call_update',
+                toolCallId,
+                ...(title === undefined ? {} : { title }),
+                status: running ? 'in_progress' : 'failed',
+              },
+            });
+          }
         }
         break;
       }
