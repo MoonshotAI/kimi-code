@@ -625,7 +625,7 @@ export class SearchBoxElement extends Box {
 		super();
 		this[layoutSymbol].topLayer = true;
 		this.search = search;
-		this.input.placeholder = "Find in transcript";
+		this.input.placeholder = search.labels.searchPlaceholder;
 		this.input.autoFocus = true;
 		this.input.style.paddingLeft = 1;
 		this.input.value = search.getQuery();
