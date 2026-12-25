@@ -2778,12 +2778,20 @@ describe('handover ops and review gates', () => {
     expect(stopped.isError).toBeFalsy();
     expect(currentPermissionMode).toBe('yolo');
     expect((await store.load()).handover).toBeUndefined();
-    expect(stopped.output).toContain('代码生成');
+    expect(stopped.output).toContain('交接班报告（摘要）');
     expect(stopped.output).toContain('Do NOT repeat');
+    expect(stopped.output).toContain('.tower/handover-reports/');
+    expect(stopped.output).not.toContain('禁改路径红线（merge gate 强制）');
     const reportFile = await readFile(join(repo, '.tower', 'HANDOVER-REPORT.md'), 'utf8');
+    expect(reportFile).toContain('代码生成');
     expect(reportFile).toContain('`pnpm run lint`');
+    expect(reportFile).toContain('`pnpm run test`');
     expect(reportFile).toContain('主控主动调用 handover.stop 收工');
-    expect(dispatchedWarnings.some((w) => w.code === 'tower.handover_report' && w.message.includes('pnpm run test'))).toBe(true);
+    const reportWarnings = dispatchedWarnings.filter((w) => w.code === 'tower.handover_report');
+    expect(reportWarnings).toHaveLength(1);
+    expect(reportWarnings[0]!.message).toContain('交接班报告（摘要）');
+    expect(reportWarnings[0]!.message).toContain('.tower/handover-reports/');
+    expect(reportWarnings[0]!.message).not.toContain('`pnpm run test`');
   });
 
   it('refuses handover start when tower mode is not active without touching permission', async () => {
@@ -2875,7 +2883,10 @@ describe('handover ops and review gates', () => {
 
     const stopped = await run(ix.createInstance(TowerHandoverStopOp), { reason: 'shift done' });
     expect(stopped.isError).toBeFalsy();
-    const reportText = typeof stopped.output === 'string' ? stopped.output : JSON.stringify(stopped.output);
+    const stopOutput = typeof stopped.output === 'string' ? stopped.output : JSON.stringify(stopped.output);
+    expect(stopOutput).toContain('交接班报告（摘要）');
+    const reportText = await readFile(join(repo, '.tower', 'HANDOVER-REPORT.md'), 'utf8');
+    expect(stopOutput).toContain('.tower/handover-reports/');
     const createdHeaderIdx = reportText.indexOf('交接期间新建的 mission（共 1 个');
     const inheritedHeaderIdx = reportText.indexOf('接班时未完结的遗留 mission（共 1 个');
     expect(createdHeaderIdx).toBeGreaterThan(0);

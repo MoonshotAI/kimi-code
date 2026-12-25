@@ -204,10 +204,22 @@ export const TowerHandoverStartInputSchema = z
     directions: z.array(z.string().trim().min(1).max(4_000)).max(50).optional(),
     forbiddenScopes: z.array(z.string().trim().min(1).max(500)).max(50).optional(),
     verifyCommands: z.array(z.string().trim().min(1).max(2_000)).max(30).optional(),
+    allowExternalSideEffects: z
+      .boolean()
+      .optional()
+      .describe('Allow git push / gh write / package publish during handover. Only pass true when the human explicitly authorized it in their own words; default false holds them in .tower/HANDOVER-DEFERRED.md.'),
     hours: z.number().min(HANDOVER_MIN_HOURS).max(HANDOVER_MAX_HOURS).optional(),
   })
   .strict();
 export type TowerHandoverStartInput = z.infer<typeof TowerHandoverStartInputSchema>;
+
+export const TowerHandoverNoteInputSchema = z
+  .object({
+    kind: z.enum(['dead-end', 'declined', 'evidence']),
+    text: z.string().trim().min(10).max(2_000),
+  })
+  .strict();
+export type TowerHandoverNoteInput = z.infer<typeof TowerHandoverNoteInputSchema>;
 
 export const TowerHandoverStopInputSchema = z
   .object({

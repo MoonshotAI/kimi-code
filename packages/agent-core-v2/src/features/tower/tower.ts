@@ -103,6 +103,7 @@ export interface IAgentTowerService {
   withBranchLease<T>(branch: string, execute: () => Promise<T>): Promise<T>;
   autoWakeState(): TowerAutoWakeState;
   noteProgress(): void;
+  activeAgentIds?(): ReadonlySet<string> | undefined;
   handoverState?(): TowerHandoverState | undefined;
   syncHandoverState?(handover: TowerHandoverState | undefined): void;
   takeHandoverExitNotice?(): string | undefined;

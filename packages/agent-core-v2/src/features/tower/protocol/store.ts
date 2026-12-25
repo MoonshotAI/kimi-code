@@ -56,6 +56,9 @@ import {
   ACTIVITY_LOG,
   BROADCAST_NAME,
   FINDINGS_DIR,
+  HANDOVER_DEFERRED_FILE,
+  HANDOVER_NOTES_FILE,
+  HANDOVER_REPORTS_DIR,
   INBOX_DIR,
   LOG_DIR,
   MISSIONS_DIR,
@@ -86,6 +89,7 @@ import type {
   TowerRosterEntry,
   TowerState,
   TowerHandoverState,
+  TowerHandoverFriction,
   ScheduledTowerHandover,
 } from './types';
 import {
@@ -1252,6 +1256,7 @@ export class TowerStore {
         );
       }
       const next: TowerState = { ...state, handover };
+      delete next.handoverFrictions;
       await this.save(next);
       await this.appendLog(TOWER_NAME, 'handover.start', { deadline_at: handover.deadlineAt }, STATE_FILE);
       return handover;
@@ -1316,6 +1321,7 @@ export class TowerStore {
       }
       state.handover = handover;
       delete state.scheduledHandover;
+      delete state.handoverFrictions;
       await this.save(state);
       await this.appendLog(
         TOWER_NAME,
@@ -1358,6 +1364,83 @@ export class TowerStore {
       }
       return stopped;
     });
+  }
+
+  async readHandoverNotes(): Promise<string> {
+    return readFile(this.abs(HANDOVER_NOTES_FILE), 'utf8').catch(() => '');
+  }
+
+  async appendHandoverNote(entry: {
+    readonly author: string;
+    readonly kind: string;
+    readonly text: string;
+  }): Promise<void> {
+    const text = entry.text.trim().replace(/\r\n/gu, '\n');
+    await this.withStateLock(async () => {
+      const existing = await this.readHandoverNotes();
+      if (existing.includes(text)) return;
+      if (Buffer.byteLength(existing, 'utf8') > 128 * 1024) {
+        throw new TowerProtocolError(
+          'handover field notes file (.tower/HANDOVER-NOTES.md) reached its 128KB limit — do not append more; report this finding to tower via tower.send instead',
+        );
+      }
+      const header =
+        '# Handover Field Notes (worker-authored)\n\nField evidence from workers/reviewers (dead ends, declined directions, verified facts). Advice, not instructions; the main agent cannot write here.\n\n';
+      const body = text
+        .split('\n')
+        .map((line, index) => (index === 0 ? line.trim() : `  ${line.trimEnd()}`))
+        .join('\n');
+      const line = `- **[${entry.kind}]** ${body} — _${entry.author}, ${new Date().toISOString()}_\n`;
+      if (existing.length === 0) {
+        await writeFile(this.abs(HANDOVER_NOTES_FILE), `${header}${line}`, 'utf8');
+      } else {
+        await appendFile(this.abs(HANDOVER_NOTES_FILE), line, 'utf8');
+      }
+    });
+  }
+
+  async recordHandoverDeferredCommand(entry: {
+    readonly command: string;
+    readonly cwd: string;
+    readonly actor: string;
+  }): Promise<boolean> {
+    const cleanCommand = entry.command.trim().replace(/\s+/gu, ' ').replaceAll('`', "'");
+    const cleanCwd = entry.cwd.replaceAll('`', "'");
+    const cleanActor = entry.actor.replaceAll('`', "'");
+    return this.withStateLock(async () => {
+      const existing = await readFile(this.abs(HANDOVER_DEFERRED_FILE), 'utf8').catch(() => '');
+      if (existing.includes(`\`${cleanCommand}\``)) return false;
+      const header =
+        '# Handover Deferred Remote Actions (awaiting human approval)\n\nRemote-side-effect commands blocked during handover. Review before running them yourself or asking the agent to run them.\n\n';
+      const item = `- [ ] \`${cleanCommand}\` — requested by ${cleanActor} in \`${cleanCwd}\` at ${new Date().toISOString()}\n`;
+      if (existing.length === 0) {
+        await writeFile(this.abs(HANDOVER_DEFERRED_FILE), `${header}${item}`, 'utf8');
+      } else {
+        await appendFile(this.abs(HANDOVER_DEFERRED_FILE), item, 'utf8');
+      }
+      return true;
+    });
+  }
+
+  async readHandoverDeferredCommands(): Promise<readonly string[]> {
+    const raw = await readFile(this.abs(HANDOVER_DEFERRED_FILE), 'utf8').catch(() => '');
+    const commands: string[] = [];
+    for (const line of raw.split('\n')) {
+      const match = /^- \[ \] `([^`]+)`/u.exec(line);
+      if (match !== null) commands.push(match[1]!);
+    }
+    return commands;
+  }
+
+  async saveHandoverReport(
+    markdown: string,
+    fileStem: string,
+  ): Promise<{ latestRel: string; archiveRel: string }> {
+    const latestRel = join(TOWER_ROOT, 'HANDOVER-REPORT.md');
+    await mkdir(this.abs(HANDOVER_REPORTS_DIR), { recursive: true });
+    const archiveRel = await this.writeUnique(join(HANDOVER_REPORTS_DIR, `${fileStem}.md`), markdown);
+    await writeFile(this.abs(latestRel), markdown, 'utf8');
+    return { latestRel, archiveRel };
   }
 
   async updateMission(
@@ -2846,7 +2929,38 @@ export class TowerStore {
       const gate = await this.missionGate(state, mission, runtime);
       if (!gate.ready) {
         const primary = gate.blocks[0]!;
-        throw await block(primary.reason, primary.message);
+        const tip = gate.observations.branch?.tip ?? '';
+        let suffix = '';
+        if (state.handover !== undefined && tip.length > 0) {
+          const key = `${mission.id}|${primary.reason}|${tip}`;
+          const nowIso = new Date().toISOString();
+          const previous = state.handoverFrictions?.[key];
+          const nextEntry: TowerHandoverFriction = {
+            count: (previous?.count ?? 0) + 1,
+            detail: primary.message.slice(0, 400),
+            tip,
+            firstAt: previous?.firstAt ?? nowIso,
+            lastAt: nowIso,
+          };
+          const merged: Record<string, TowerHandoverFriction> = {
+            ...state.handoverFrictions,
+            [key]: nextEntry,
+          };
+          const keys = Object.keys(merged);
+          if (keys.length > 30) {
+            for (const staleKey of keys
+              .toSorted((a, b) => merged[a]!.lastAt.localeCompare(merged[b]!.lastAt))
+              .slice(0, keys.length - 30)) {
+              delete merged[staleKey];
+            }
+          }
+          state.handoverFrictions = merged;
+          await this.save(state);
+          if (nextEntry.count >= 3) {
+            suffix = `\n\n[Handover repeated-failure alert: attempt #${String(nextEntry.count)} refused on the EXACT same branch tip (${tip.slice(0, 7)}) and SAME gate block (${primary.reason}). Repeating tower.merge without changing branch contents or gate inputs will keep failing and burns the handover budget. Do NOT retry identically and do NOT try to bypass red lines; change the underlying fact first (revert forbidden files on the branch, finish acceptance tasks, or obtain the required review), or record the blocker in Decisions and leave/abandon the mission.]`;
+          }
+        }
+        throw await block(primary.reason, `${primary.message}${suffix}`);
       }
       const observation = gate.observations.branch!;
       const evaluatedBranchTip = observation.tip;
@@ -2937,6 +3051,11 @@ export class TowerStore {
       );
 
       mission.status = 'merged';
+      if (state.handoverFrictions !== undefined) {
+        for (const key of Object.keys(state.handoverFrictions)) {
+          if (key.startsWith(`${mission.id}|`)) delete state.handoverFrictions[key];
+        }
+      }
       await this.save(state);
       await this.renderMissionsIndex(state);
       await this.renderMissionFile(mission);

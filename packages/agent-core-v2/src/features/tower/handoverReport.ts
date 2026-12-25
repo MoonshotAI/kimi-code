@@ -1,5 +1,5 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import { WarningIssued } from '#/agent/profile/profileOps';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
@@ -9,7 +9,9 @@ import {
   ACTIVITY_LOG,
   TOWER_NAME,
   TOWER_ROOT,
+  WORKTREES_DIR,
   tryGit,
+  type TowerHandoverFriction,
   type TowerMission,
   type TowerStore,
 } from './protocol/index';
@@ -40,6 +42,14 @@ export interface HandoverJournalExcerpt {
   readonly markdown: string;
 }
 
+export interface HandoverActiveAgentItem {
+  readonly name: string;
+  readonly kind: 'worker' | 'reviewer';
+  readonly missionId?: string;
+  readonly branch?: string;
+  readonly worktreePath?: string;
+}
+
 export interface HandoverReportData {
   readonly exitKind: HandoverExitKind;
   readonly generatedAtMs: number;
@@ -57,6 +67,11 @@ export interface HandoverReportData {
   readonly unreadInbox: number;
   readonly totalInbox: number;
   readonly runningAgentCount?: number;
+  readonly repoRoot?: string;
+  readonly activeAgents?: readonly HandoverActiveAgentItem[];
+  readonly deferredCommands?: readonly string[];
+  readonly repeatedFrictions?: readonly TowerHandoverFriction[];
+  readonly workerNotes?: string;
   readonly permissionAfter: PermissionMode;
   readonly permissionRestored: boolean;
 }
@@ -400,6 +415,31 @@ function journalSummaryNames(journalMarkdown: string | undefined): Map<string, s
   return result;
 }
 
+function missionDisplayTitle(
+  mission: TowerMission,
+  contractLabels: ReadonlyMap<string, string>,
+  summaryNames: ReadonlyMap<string, string>,
+): { title: string; businessDesc?: string } {
+  const ctxInfo = contextTitleAndSummary(mission.context);
+  const contractLabel = contractLabels.get(mission.id);
+  const summaryName = summaryNames.get(mission.id);
+  const fallbackMissionTitle = clipOneLine(mission.title.replace(new RegExp(`\\s*${mission.id}$`), ''), 80);
+  if (summaryName !== undefined) {
+    return { title: summaryName, businessDesc: contractLabel ?? ctxInfo.summary };
+  }
+  if (contractLabel !== undefined) {
+    return { title: clipOneLine(contractLabel.split(/[，,。]/u)[0]!, 60), businessDesc: contractLabel };
+  }
+  return { title: ctxInfo.title ?? fallbackMissionTitle, businessDesc: ctxInfo.summary };
+}
+
+function reviewVerdictPart(mission: TowerMission, data: HandoverReportData): string {
+  const review = data.latestReviewByBranch.get(mission.branch);
+  if (mission.kind === 'survey') return 'survey 无需代码评审';
+  if (review === undefined) return '独立 review 尚无记录';
+  return `独立 review \`${review.status} / ${review.merge}\`（\`${review.reviewer}\` @ \`${shortSha(review.reviewedCommit)}\`）`;
+}
+
 function renderMissionBlock(
   mission: TowerMission,
   data: HandoverReportData,
@@ -407,23 +447,7 @@ function renderMissionBlock(
   summaryNames: ReadonlyMap<string, string>,
 ): string[] {
   const statusLabel = MISSION_STATUS_LABELS[mission.status];
-  const ctxInfo = contextTitleAndSummary(mission.context);
-  const contractLabel = contractLabels.get(mission.id);
-  const summaryName = summaryNames.get(mission.id);
-  const fallbackMissionTitle = clipOneLine(mission.title.replace(new RegExp(`\\s*${mission.id}$`), ''), 80);
-
-  let headingTitle: string;
-  let businessDesc: string | undefined;
-  if (summaryName !== undefined) {
-    headingTitle = summaryName;
-    businessDesc = contractLabel ?? ctxInfo.summary;
-  } else if (contractLabel !== undefined) {
-    headingTitle = clipOneLine(contractLabel.split(/[，,。]/u)[0]!, 60);
-    businessDesc = contractLabel;
-  } else {
-    headingTitle = ctxInfo.title ?? fallbackMissionTitle;
-    businessDesc = ctxInfo.summary;
-  }
+  const { title: headingTitle, businessDesc } = missionDisplayTitle(mission, contractLabels, summaryNames);
   const lines = [`#### \`${mission.id}\` ${headingTitle}（${statusLabel}）`, ''];
   if (businessDesc !== undefined && businessDesc !== headingTitle) {
     lines.push(`- 业务目标：${businessDesc}`);
@@ -439,13 +463,7 @@ function renderMissionBlock(
       : mission.completionTip !== undefined
         ? ` · 完成提交 \`${shortSha(mission.completionTip)}\``
         : '';
-  const review = data.latestReviewByBranch.get(mission.branch);
-  const reviewPart =
-    mission.kind === 'survey'
-      ? 'survey 无需代码评审'
-      : review === undefined
-        ? '独立 review 尚无记录'
-        : `独立 review \`${review.status} / ${review.merge}\`（\`${review.reviewer}\` @ \`${shortSha(review.reviewedCommit)}\`）`;
+  const reviewPart = reviewVerdictPart(mission, data);
 
   lines.push(
     `- 核验状态：验收任务 ${String(doneTasks)}/${String(activeTasks.length)} 完成${droppedCount > 0 ? `（${String(droppedCount)} 项已放弃）` : ''} · 分支 \`${mission.branch}\`${commitPart} · ${reviewPart}`,
@@ -496,7 +514,11 @@ export function renderHandoverReportMarkdown(data: HandoverReportData): string {
     forbidden.length === 0 ? '（无额外路径红线）' : forbidden.map((g) => `\`${g}\``).join('、');
 
   const runningText =
-    data.runningAgentCount === undefined ? '见普通 Tower roster' : `${String(data.runningAgentCount)} 个`;
+    data.activeAgents !== undefined
+      ? `${String(data.activeAgents.length)} 个`
+      : data.runningAgentCount === undefined
+        ? '见普通 Tower roster'
+        : `${String(data.runningAgentCount)} 个`;
 
   const contractLabels = journalContractLabels(data.journalMarkdown);
   const summaryNames = journalSummaryNames(data.journalMarkdown);
@@ -516,7 +538,7 @@ export function renderHandoverReportMarkdown(data: HandoverReportData): string {
     HANDOVER_REPORT_MARKER,
     '## 交接班报告（代码生成 · 业务语义版）',
     '',
-    '> 退出时零模型调用：报告只摘录主控手记中业务文体段落（交接总结、顶层业务缺口、顶层方向取舍）与各任务契约级业务目标，并附代码核验的 Git/review 事实。字段名、Schema、文件 diff 清单与测试断言不复制进正文（原文索引见 §7）。建议先看 §1/§2 理解业务主线与取舍，再看 §3/§4 各任务状态。',
+    '> 退出时零模型调用：本文件为完整报告。报告摘录主控手记中业务文体段落与各任务契约级业务目标，并附代码核验的 Git/review 事实；字段名、Schema、文件 diff 清单与测试断言不复制进正文（原始文件索引见 §9）。建议先看 §1/§6/§7 理解业务结果、未完成项与验证边界，再看 §3–§5 各任务明细。',
     '',
     `- 退出原因：${EXIT_KIND_LABELS[data.exitKind]}`,
     `- 时段：${data.handover.startedAt} → ${new Date(data.generatedAtMs).toISOString()}（约 ${hoursText}，原定截止 ${data.handover.deadlineAt}）`,
@@ -596,33 +618,245 @@ export function renderHandoverReportMarkdown(data: HandoverReportData): string {
     }
   }
 
+  const relevant = relevantHandoverMissions(selection);
+  const openRelevant = relevant.filter((mission) => !isClosedStatus(mission));
+  const deferredCommands = data.deferredCommands ?? [];
+  const repeatedFrictions = data.repeatedFrictions ?? [];
+  const buildMissions = relevant.filter((mission) => mission.kind === 'build');
+  const uncoveredBuilds = buildMissions.filter((mission) => {
+    const review = data.latestReviewByBranch.get(mission.branch);
+    if (review === undefined) return true;
+    return !(review.status === 'clean' || (review.status.startsWith('p2-') && review.merge === 'merge'));
+  });
+  const deferredNote = data.handover.allowExternalSideEffects === true
+    ? '本次契约 `allowExternalSideEffects: true`（人类明确授权放行外部副作用），handover 远端副作用拦截未启用。'
+    : '交接期间 `git push`（非 `--dry-run`）、`gh` 写子命令 / 写参数 `gh api`、`npm|pnpm|yarn publish` 由代码拦截并自动记入下方待批清单；本地 commit 与本地合入 base 不受影响。';
+  const frictionLines =
+    repeatedFrictions.length === 0
+      ? ['- 未出现同一分支 tip + 同一原因反复撞 merge gate（≥3 次）的情况。']
+      : repeatedFrictions.map(
+          (friction) =>
+            `- merge 被拒 **${String(friction.count)}** 次（分支 tip \`${shortSha(friction.tip)}\`）：${clipOneLine(friction.detail, 180)}`,
+        );
+  const activeAgentLines =
+    data.activeAgents === undefined
+      ? []
+      : data.activeAgents.length === 0
+        ? ['- 结束时没有正在运行中的 worker/reviewer 任务句柄（空闲待命或已结束的不在此列）。']
+        : data.activeAgents.slice(0, 30).map((agent) => {
+            const missionPart = agent.missionId === undefined ? '' : ` · ${agent.missionId}`;
+            const branchPart = agent.branch === undefined ? '' : ` · 分支 \`${agent.branch}\``;
+            const wtPart = agent.worktreePath === undefined ? '' : ` · worktree \`${agent.worktreePath}\``;
+            return `- \`${agent.name}\`（${agent.kind}${missionPart}）${branchPart}${wtPart}`;
+          });
+  const workerNotesBody = cleanExcerpt(
+    (data.workerNotes ?? '')
+      .split('\n')
+      .filter((line) => !line.startsWith('# ') && !line.startsWith('Field evidence from workers'))
+      .join('\n'),
+  );
+  const workerNotesExcerpt =
+    workerNotesBody.length <= 4_000
+      ? workerNotesBody
+      : `…（篇幅较长，仅摘录末尾 4,000 字符；全文见 \`.tower/HANDOVER-NOTES.md\`）\n${workerNotesBody.slice(-4_000)}`;
+  const deferredDirectionBody = summarySubsectionExcerpt(data.journalMarkdown, '变更/暂缓的方向与理由');
+  const remainingRiskBody = summarySubsectionExcerpt(data.journalMarkdown, '遗留风险与建议下一步');
+  const ranChecksBody = summarySubsectionExcerpt(data.journalMarkdown, '实际运行的验证');
+
   lines.push(
     `### 5. Git 实测合入结果（${data.base} 分支）`,
     '',
     `- base 分支 HEAD：\`${shortSha(data.baseTipAfter)}\`（交接开始时 \`${shortSha(data.handover.baseTipAtStart)}\`）`,
     ...commitLines,
     '',
-    '### 6. Charter 红线与声明的验证命令',
+    '### 6. 未完成 / 搁置项（Not done · 代码实测）',
+    '',
+  );
+  if (openRelevant.length === 0) {
+    lines.push('- 本次相关任务均已合入或放弃，没有未完结 mission。', '');
+  } else {
+    for (const mission of openRelevant.slice(0, 40)) {
+      const activeTasks = mission.tasks.filter((task) => task.dropped !== true);
+      const doneTasks = activeTasks.filter((task) => task.done).length;
+      const { title } = missionDisplayTitle(mission, contractLabels, summaryNames);
+      const blockerPart =
+        mission.blockers.length === 0
+          ? ''
+          : ` · 未解阻塞：${mission.blockers.slice(0, 2).map((b) => clipOneLine(b, 120)).join('；')}`;
+      lines.push(
+        `- \`${mission.id}\` ${title}（${MISSION_STATUS_LABELS[mission.status]}）— 验收任务 ${String(doneTasks)}/${String(activeTasks.length)} 完成 · 分支 \`${mission.branch}\` · ${reviewVerdictPart(mission, data)}${blockerPart}`,
+      );
+    }
+    if (openRelevant.length > 40) {
+      lines.push(`- …另有 ${String(openRelevant.length - 40)} 个未完结 mission 见 §3/§4 与 \`.tower/comms/missions/\`。`);
+    }
+    lines.push('');
+  }
+  if (deferredDirectionBody.length > 0) {
+    lines.push('**方向变更 / 暂缓说明（主控手记原文）：**', '', ...toBlockquoteLines(deferredDirectionBody, ''), '');
+  }
+  if (remainingRiskBody.length > 0) {
+    lines.push('**遗留风险与建议下一步（主控手记原文）：**', '', ...toBlockquoteLines(remainingRiskBody, ''), '');
+  }
+
+  lines.push(
+    '### 7. 验证证据边界与未验证声明',
+    '',
+    '- 本报告在退出时纯代码生成，**未代为执行任何验证命令**。「已合入」只代表合并当下通过了 tower merge gate（review 结论、`forbiddenScopes` 路径检查等），不代表退出当下重新跑过测试。',
+    `- charter \`verifyCommands\` 共声明 ${String(verifyCommands.length)} 条（完整清单见 §10）：**声明清单本身不构成已执行证明**；未在下文或会话工具记录中实际跑过的项，一律视为未验证。`,
+    `- build 分支独立评审结论覆盖：${String(buildMissions.length - uncoveredBuilds.length)}/${String(buildMissions.length)} 个有通过结论（clean 或 handover 允许的 p2 merge）的独立 review 记录${
+      uncoveredBuilds.length === 0
+        ? ''
+        : `；未达此覆盖的 mission：${uncoveredBuilds.slice(0, 10).map((m) => m.id).join('、')}${uncoveredBuilds.length > 10 ? ` 等 ${String(uncoveredBuilds.length)} 个` : ''}`
+    }。`,
+    '',
+  );
+  if (ranChecksBody.length > 0) {
+    lines.push(
+      '**主控手记「实际运行的验证」自述原文（代码未复核其真实性）：**',
+      '',
+      ...toBlockquoteLines(ranChecksBody, ''),
+      '',
+    );
+  } else {
+    lines.push('- 主控未填写「实际运行的验证」小节：除 merge gate 核验记录外，其余验证均视为未确认执行。', '');
+  }
+
+  lines.push('### 8. 待人批准的远端操作与反复撞墙信号', '', deferredNote, '');
+  if (deferredCommands.length === 0) {
+    lines.push('- 待批清单为空：没有记录到被拦截的远端副作用命令（或未启用拦截）。', '');
+  } else {
+    lines.push('**被拦截、待你批准后手动执行（或吩咐主控执行）的命令：**', '');
+    for (const command of deferredCommands) lines.push(`- \`${command}\``);
+    lines.push('');
+  }
+  lines.push('**反复撞墙信号（同一分支 tip + 同一 merge gate 原因被拒 ≥3 次，代码计数）**：', '', ...frictionLines, '');
+
+  lines.push(
+    '### 9. 仍在运行的现场与接管方式',
+    '',
+    `- 主 checkout 目录：\`${data.repoRoot ?? '(unknown)'}\` · base 分支 \`${data.base}\`（当前 HEAD \`${shortSha(data.baseTipAfter)}\`）`,
+    `- 结束时仍在运行的 agent：${runningText}（普通 Tower 保留在途 worker，不强制杀死）；inbox 未读 ${String(data.unreadInbox)} / ${String(data.totalInbox)}`,
+    ...activeAgentLines,
+    '- 接管方式：直接在当前会话发消息说明要接管或调整哪项工作即可（普通 Tower 继续调度，信箱唤醒仍有效）；也可让主控用 `tower.status()` / `tower.worker.transcript` 查看上述 agent 的最新进展，或到上方列出的 worktree 目录检查未提交改动。',
+    '',
+  );
+  if (workerNotesExcerpt.length > 0) {
+    lines.push(
+      '**一线 worker/reviewer 现场笔记摘录（`.tower/HANDOVER-NOTES.md`，worker 自述证据，供参考）：**',
+      '',
+      ...toBlockquoteLines(workerNotesExcerpt, ''),
+      '',
+    );
+  } else {
+    lines.push('- 本轮暂无 worker/reviewer 写入的现场笔记（`.tower/HANDOVER-NOTES.md`）。', '');
+  }
+  lines.push(
+    '- 原始记录索引：主控手记 `.tower/HANDOVER.md`；worker 现场笔记 `.tower/HANDOVER-NOTES.md`；待批远端命令 `.tower/HANDOVER-DEFERRED.md`；任务验收字段 `.tower/comms/missions/`；worker 交付报告全文 `.tower/comms/inbox/`（action 为 complete）；独立评审全文 `.tower/comms/reviews/`。',
+    '',
+    '### 10. Charter 红线与契约原文',
     '',
     `- 交付级预期：${handoverDeliveryLevelLabel(handoverDeliveryLevel(data.handover))}（${handoverDeliveryLevelShortRule(handoverDeliveryLevel(data.handover))}）`,
     `- 禁改路径红线（merge gate 强制）：${forbiddenText}`,
     '- 声明的基线验证命令（charter `verifyCommands`）：',
     ...verifyLines,
-    '- 说明：上方只列出声明过的验证命令，不代表每条都已跑过；实际执行与退出码以会话工具调用记录和 §1 验证小节为准。',
     '',
     '愿景（charter 原文）：',
     '',
     ...toBlockquoteLines(data.handover.vision, ''),
     '',
-    '### 7. 现场残余与完整记录索引',
-    '',
-    `- 结束时仍在运行的 agent：${runningText}（普通 Tower 保留在途 worker，不强制杀死）；inbox 未读 ${String(data.unreadInbox)} / ${String(data.totalInbox)}`,
-    '- 完整主控手记：`.tower/HANDOVER.md`；任务验收字段原文：`.tower/comms/missions/`；worker 交付报告全文：`.tower/comms/inbox/`（action 为 complete）；独立评审全文：`.tower/comms/reviews/`。',
-    '- 想看具体改了哪些字段、文件 diff 或测试断言时，直接打开上述目录原文核对；本报告只保留业务层叙述与核验结论。',
-    '',
   );
 
   return lines.join('\n');
+}
+
+function relevantHandoverMissions(selection: HandoverReportMissionSelection): readonly TowerMission[] {
+  if (selection.legacy) return selection.created;
+  const seen = new Set<string>();
+  const result: TowerMission[] = [];
+  for (const mission of [...selection.created, ...selection.inherited]) {
+    if (seen.has(mission.id)) continue;
+    seen.add(mission.id);
+    result.push(mission);
+  }
+  return result;
+}
+
+function summarySubsectionExcerpt(journalMarkdown: string | undefined, headingPrefix: string): string {
+  if (journalMarkdown === undefined) return '';
+  const summary = extractH2Section(journalMarkdown, 'Final Handoff Summary') ?? '';
+  return cleanExcerpt(stripFullLineGuidance(extractH3Section(summary, headingPrefix) ?? ''));
+}
+
+function handoverConclusionLine(journalMarkdown: string | undefined): string | undefined {
+  const body = summarySubsectionExcerpt(journalMarkdown, '交付结论');
+  if (body.length === 0) return undefined;
+  const lines = body
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith('#'));
+  return lines.length === 0 ? undefined : clipOneLine(lines.slice(0, 2).join(' '), 180);
+}
+
+export function renderHandoverReportSummary(data: HandoverReportData, fullRelPath: string): string {
+  const startedMs = Date.parse(data.handover.startedAt);
+  const durationMin = Number.isFinite(startedMs)
+    ? Math.max(0, Math.round((data.generatedAtMs - startedMs) / 60_000))
+    : 0;
+  const hoursText = `${Math.floor(durationMin / 60)}h ${String(durationMin % 60)}m`;
+  const selection = selectHandoverReportMissions(data.handover, data.missions);
+  const relevant = relevantHandoverMissions(selection);
+  const statusOrder: readonly TowerMission['status'][] = [
+    'merged',
+    'completed',
+    'active',
+    'blocked',
+    'paused',
+    'planned',
+    'abandoned',
+  ];
+  const statusParts = statusOrder
+    .map((status) => ({
+      label: MISSION_STATUS_LABELS[status],
+      count: relevant.filter((mission) => mission.status === status).length,
+    }))
+    .filter((entry) => entry.count > 0)
+    .map((entry) => `${entry.label} ${String(entry.count)}`);
+  const openMissions = relevant.filter((mission) => !isClosedStatus(mission));
+  const openText =
+    openMissions.length === 0
+      ? '无未完结 mission'
+      : `${openMissions.slice(0, 4).map((mission) => `${mission.id}(${MISSION_STATUS_LABELS[mission.status]})`).join('、')}${
+          openMissions.length > 4 ? ` 等 ${String(openMissions.length)} 项` : ''
+        }`;
+  const agentsText =
+    data.activeAgents !== undefined
+      ? data.activeAgents.length === 0
+        ? '结束时无正在运行的 worker/reviewer 任务句柄'
+        : `仍有 ${String(data.activeAgents.length)} 个运行中的 agent（${data.activeAgents
+            .slice(0, 3)
+            .map((agent) => agent.name)
+            .join('、')}${data.activeAgents.length > 3 ? ' 等' : ''}）`
+      : `运行中 agent 见普通 Tower roster${data.runningAgentCount === undefined ? '' : `（${String(data.runningAgentCount)} 个）`}`;
+  const deferredCount = (data.deferredCommands ?? []).length;
+  const frictionCount = (data.repeatedFrictions ?? []).length;
+
+  return [
+    HANDOVER_REPORT_MARKER,
+    '## 交接班报告（摘要）',
+    '',
+    `- 退出与权限：${EXIT_KIND_LABELS[data.exitKind]}；权限${data.permissionRestored ? '已恢复为' : '保持为'} \`${data.permissionAfter}\`（${PERMISSION_MODE_NOTES[data.permissionAfter]}）。`,
+    `- 时段与代码：约 ${hoursText}；base \`${data.base}\` \`${shortSha(data.handover.baseTipAtStart)}\` → \`${shortSha(data.baseTipAfter)}\`（新增非 merge 提交 ${String(data.baseNonMergeCommitTotal ?? data.baseCommits.length)} 个）。`,
+    `- 任务状态：${statusParts.join(' · ') || '无相关 mission'}。`,
+    `- 业务结论：${handoverConclusionLine(data.journalMarkdown) ?? '主控未留下可摘录的交付结论（见完整报告各任务与手记摘录）。'}`,
+    `- 未完结（Not done）：${openText}。`,
+    `- 现场接管：${agentsText}；普通 Tower 保持开启，在途工作保留；inbox 未读 ${String(data.unreadInbox)}。`,
+    `- 待人处理与异常信号：待批远端命令 ${String(deferredCount)} 条${data.handover.allowExternalSideEffects === true ? '（本次契约已授权外部副作用）' : ''}；同一状态反复撞 merge gate（≥3 次）${String(frictionCount)} 处。`,
+    '- 验证边界：「已合入」代表通过 merge gate 与当时 review，退出时未重跑测试；verifyCommands 清单不等于已执行，未验证核对见全文 §7。',
+    '',
+    `**完整报告全文（各任务详情、未验证核对、待批命令与现场 worktree 路径）：\`${fullRelPath}\`**`,
+    '用 Read 打开该文件查看，或吩咐主控读取后回答你的具体问题；最新一份同内容也保存在 `.tower/HANDOVER-REPORT.md`。',
+  ].join('\n');
 }
 
 export interface EmitHandoverReportInput {
@@ -634,11 +868,12 @@ export interface EmitHandoverReportInput {
   readonly permissionAfter: PermissionMode;
   readonly permissionRestored: boolean;
   readonly runningAgentCount?: number;
+  readonly activeAgentIds?: ReadonlySet<string>;
 }
 
 export async function emitHandoverReport(
   input: EmitHandoverReportInput,
-): Promise<{ markdown: string; savedPath?: string }> {
+): Promise<{ markdown: string; summary: string; savedPath?: string }> {
   const store = input.store;
   const state = await store.load().catch(() => undefined);
   const base = state?.base ?? '(unknown)';
@@ -700,10 +935,41 @@ export async function emitHandoverReport(
   );
 
   const inbox = await store.inboxCounts(TOWER_NAME).catch(() => ({ unread: 0, total: 0 }));
+  const [deferredCommands, workerNotes] = await Promise.all([
+    store.readHandoverDeferredCommands().catch(() => [] as readonly string[]),
+    store.readHandoverNotes().catch(() => ''),
+  ]);
+  const activeIds = input.activeAgentIds;
+  const activeAgents: HandoverActiveAgentItem[] | undefined =
+    activeIds === undefined || state === undefined
+      ? undefined
+      : state.roster.agents
+          .filter((agent) => agent.diedAt === undefined && activeIds.has(agent.agentId))
+          .map((agent) => {
+            const mission =
+              agent.missionId === undefined
+                ? undefined
+                : state.missions.find((candidate) => candidate.id === agent.missionId);
+            const branch = agent.branch ?? agent.reviewTarget ?? mission?.branch;
+            const worktreeSlot = agent.worktree ?? (agent.kind === 'worker' ? mission?.worktree : undefined);
+            return {
+              name: agent.name,
+              kind: agent.kind,
+              ...(agent.missionId === undefined ? {} : { missionId: agent.missionId }),
+              ...(branch === undefined ? {} : { branch }),
+              ...(worktreeSlot === undefined
+                ? {}
+                : { worktreePath: store.abs(join(WORKTREES_DIR, worktreeSlot)) }),
+            };
+          });
+  const repeatedFrictions = Object.values(state?.handoverFrictions ?? {})
+    .filter((friction) => friction.count >= 3)
+    .toSorted((a, b) => b.count - a.count);
+  const generatedAtMs = Date.now();
 
   const data: HandoverReportData = {
     exitKind: input.exitKind,
-    generatedAtMs: Date.now(),
+    generatedAtMs,
     handover: input.handover,
     base,
     ...(baseTipAfter === undefined ? {} : { baseTipAfter }),
@@ -718,29 +984,33 @@ export async function emitHandoverReport(
     unreadInbox: inbox.unread,
     totalInbox: inbox.total,
     ...(input.runningAgentCount === undefined ? {} : { runningAgentCount: input.runningAgentCount }),
+    repoRoot: store.repoRoot,
+    ...(activeAgents === undefined ? {} : { activeAgents }),
+    deferredCommands,
+    repeatedFrictions,
+    workerNotes,
     permissionAfter: input.permissionAfter,
     permissionRestored: input.permissionRestored,
   };
   const markdown = renderHandoverReportMarkdown(data);
 
-  const relPath = join(TOWER_ROOT, HANDOVER_REPORT_FILE);
-  const absPath = store.abs(relPath);
+  const fileStem = `${new Date(generatedAtMs).toISOString().slice(0, 19).replaceAll(':', '-')}-${input.exitKind}`;
   let savedPath: string | undefined;
   try {
-    await mkdir(dirname(absPath), { recursive: true });
-    await writeFile(absPath, markdown, 'utf8');
-    savedPath = relPath;
+    const saved = await store.saveHandoverReport(markdown, fileStem);
+    savedPath = saved.archiveRel;
   } catch {}
+  const summary = renderHandoverReportSummary(data, savedPath ?? join(TOWER_ROOT, HANDOVER_REPORT_FILE));
 
   await input.dispatcher
     .dispatch(
       new WarningIssued({
         agentId: input.agentId,
         code: HANDOVER_REPORT_WARNING_CODE,
-        message: markdown,
+        message: summary,
       }),
     )
     .catch(() => undefined);
 
-  return { markdown, ...(savedPath === undefined ? {} : { savedPath }) };
+  return { markdown, summary, ...(savedPath === undefined ? {} : { savedPath }) };
 }

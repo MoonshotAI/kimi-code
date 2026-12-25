@@ -61,6 +61,7 @@ import {
   TowerSpawnInputSchema,
   TowerStateReadInputSchema,
   TowerTeardownInputSchema,
+  TowerHandoverNoteInputSchema,
   TowerHandoverStartInputSchema,
   TowerHandoverStopInputSchema,
   TowerWorkerTranscriptInputSchema,
@@ -82,6 +83,7 @@ import {
 import DESCRIPTION from './exec.md?raw';
 import WORKER_DESCRIPTION from './worker-exec.md?raw';
 import { TOWER_EXEC_TOOL_NAME } from '../tower';
+import { HANDOVER_NOTES_FILE } from '../protocol/paths';
 import {
   ITowerExecTool,
   TowerExecToolInputSchema,
@@ -96,8 +98,15 @@ const MAIN_READ_METHODS = [
   'worker.transcript',
   'inbox.list',
   'inbox.ack',
+  'handover.notes',
 ] as const;
-const WORKER_READ_METHODS = ['status', 'missions', 'inbox.list', 'inbox.ack'] as const;
+const WORKER_READ_METHODS = [
+  'status',
+  'missions',
+  'inbox.list',
+  'inbox.ack',
+  'handover.notes',
+] as const;
 const PROGRESS_ACTIONS: ReadonlySet<string> = new Set([
   'plan',
   'spawn',
@@ -116,6 +125,7 @@ const PASSIVE_READ_METHODS: ReadonlySet<string> = new Set([
   'gate',
   'worker.transcript',
   'inbox.list',
+  'handover.notes',
 ]);
 type ReadMethod = (typeof MAIN_READ_METHODS)[number];
 
@@ -209,7 +219,11 @@ export class TowerExecTool implements ITowerExecTool {
       this.actions.set(method, { toolName, schema });
       this.toolExecutor.executor.addExecute(create(instantiation));
     }
-    this.methods = [...this.readMethods, ...this.actions.keys()];
+    this.methods = [
+      ...this.readMethods,
+      ...this.actions.keys(),
+      ...(worker ? ['handover.note'] : []),
+    ];
   }
 
   prepare(_context: ToolPrepareContext<TowerExecToolInput>): ToolPreparation<AgentToolPrepared> {
@@ -255,6 +269,26 @@ export class TowerExecTool implements ITowerExecTool {
         throw new Error(`tower exec exceeded the operation budget (${String(MAX_TOWER_EXEC_OPS)} calls)`);
       }
       const callArgs = JSON.parse(argsJson) as unknown[];
+      if (method === 'handover.note') {
+        if (!this.isWorker) {
+          throw new Error(
+            'tower.handover.note is worker/reviewer-only — the main agent must not author field notes; record main rulings in HANDOVER.md Decisions',
+          );
+        }
+        const noteInput = parseTowerInput(method, TowerHandoverNoteInputSchema, callArgs[0]);
+        const store = newTowerStore(this.sessionContext);
+        const state = await store.load();
+        if (state.handover === undefined) {
+          throw new Error('handover is not active — field notes are only written during an active handover');
+        }
+        const author = callerName(this.scopeContext.agentId, store, state);
+        await store.appendHandoverNote({ author, kind: noteInput.kind, text: noteInput.text });
+        return JSON.stringify({
+          ok: true,
+          output: `Recorded field note in ${HANDOVER_NOTES_FILE} (author: ${author})`,
+          fields: {},
+        });
+      }
       if (this.readMethods.includes(method)) {
         const value = await this.read(method as ReadMethod, callArgs[0]);
         return value === undefined ? undefined : JSON.stringify(value);
@@ -384,6 +418,14 @@ export class TowerExecTool implements ITowerExecTool {
     const store = newTowerStore(this.sessionContext);
     const state = await store.load();
     const caller = callerName(this.scopeContext.agentId, store, state);
+    if (method === 'handover.notes') {
+      const notes = await store.readHandoverNotes();
+      const clipped =
+        notes.length > 24_000
+          ? `… [earlier notes omitted; full file at ${store.abs(HANDOVER_NOTES_FILE)}]\n${notes.slice(-24_000)}`
+          : notes;
+      return { path: HANDOVER_NOTES_FILE, notes: clipped };
+    }
     if (method === 'inbox.list') {
       const options = parseTowerInput(method, TowerInboxListInputSchema, input);
       const limit = options.limit ?? 20;

@@ -12,6 +12,7 @@ Run an async JavaScript script in the Tower worker sandbox (`tower.*` is the onl
 - `await tower.missions(options?: { include_closed?: boolean })` → `{ base, mode, recoveredAt?, missions, roster, missionCounts, rosterCounts, caller }`.
 - `await tower.inbox.list(options?: { limit?: number, include_read?: boolean })` → `Array<{ messageId, file, from, to, subject, body, sentAt, scope?, action? }>`. Unread by default; peeks without marking read.
 - `await tower.inbox.ack(input: { message_ids: string[] })` → `{ remaining: number }`.
+- `await tower.handover.notes()` → `{ path: ".tower/HANDOVER-NOTES.md", notes: string }` — field notes from other workers/reviewers across worktrees (advice, not orders).
 
 ## Action API
 
@@ -26,3 +27,5 @@ Run an async JavaScript script in the Tower worker sandbox (`tower.*` is the onl
   - Refuses `"clean"` while any of your background tasks are still running — wait for every verification process you launched and confirm its exit result first.
   - `findings`: Markdown body of `## Findings` — a STRING, NOT an array (`"None"` when clean). `checks`: verified items rendered as `- [x] ...`. `decision`: Markdown body of `## Decision`.
 - `tower.complete(input: { report: string, key_artifacts?: string[] })` — workers only; `report` must be non-empty; refuses while unread inbox messages remain. `key_artifacts` (committed repo-relative file paths) is required for artifact missions.
+- `tower.handover.note(input: { kind: "dead-end" | "declined" | "evidence", text: string })` — workers/reviewers ONLY, active handover only; returns `{ ok, output, fields }`. Record a field note for later rounds and other workers into shared `.tower/HANDOVER-NOTES.md` (main agent cannot write it). Use `dead-end` for an approach you actually tried that failed (name the command and real error/symptom), `declined` for a direction proven not worth pursuing and why, or `evidence` for a non-obvious verified fact that saves others from repeating work. `text` 10–2,000 chars with concrete evidence; read `tower.handover.notes()` first and do not repeat an existing note. Exact duplicates are skipped; file cap 128KB.
+- During handover, remote side effects (`git push` non-dry-run, `gh` writes, package `publish`) are code-blocked into `.tower/HANDOVER-DEFERRED.md` for the human unless the charter explicitly authorized them; keep commits local in your worktree and never work around the hold.

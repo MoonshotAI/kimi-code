@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -25,7 +25,9 @@ import {
   extractHandoverSummaryExcerpt,
   parseMergeCommitsFromActivityLog,
   renderHandoverReportMarkdown,
+  renderHandoverReportSummary,
 } from '#/features/tower/handoverReport';
+import { WarningIssued } from '#/agent/profile/profileOps';
 import type { TowerHandoverState, TowerMission, TowerReviewInfo } from '#/features/tower/protocol/index';
 import { IAgentTowerService, TOWER_FLAG_ID } from '#/features/tower/tower';
 import { _setTowerFeatureAssembledForTests } from '#/features/tower/towerFeature';
@@ -346,6 +348,84 @@ describe('handover pure rules', () => {
     expect(md).not.toContain('settleTickItem');
   });
 
+  it('keeps the TUI summary compact with conclusion and Not done while full report carries Not done, verification boundary and handover site', () => {
+    const journal = [
+      '## Final Handoff Summary',
+      '### 交付结论',
+      '门派集市已经能实时看到外部货架并完成补库闭环。',
+      '### 实际运行的验证',
+      '- 已运行 `pnpm test shop`：通过（exit 0）。',
+      '- 未运行/未验证：`pnpm run lint` 本轮未执行。',
+      '### 变更/暂缓的方向与理由',
+      '- 暂缓拍卖行跨服同步：需要服务器间协议改造，超出本轮红线。',
+      '### 遗留风险与建议下一步',
+      '- 非主路径断网重连尚未压测。',
+    ].join('\n');
+    const openMission: TowerMission = {
+      id: 'M1',
+      title: '大厅断线重连',
+      slug: 'm1',
+      kind: 'build',
+      scope: ['src/**'],
+      branch: 'feat/reconnect',
+      worktree: 'wt-1',
+      deps: [],
+      status: 'active',
+      tasks: [{ text: 'handleSocketCloseInternal 字段重连状态机', done: false }],
+      notes: [],
+      blockers: ['等本地网关 mock 就绪'],
+    };
+    const data = {
+      exitKind: 'human-message' as const,
+      generatedAtMs: Date.parse('2030-06-01T03:00:00.000Z'),
+      handover: handoverFixture({ verifyCommands: ['pnpm run lint'] }),
+      base: 'main',
+      baseTipAfter: 'bbbbbbb2',
+      baseCommits: [],
+      baseCommitTotal: 1,
+      baseNonMergeCommitTotal: 1,
+      missions: [openMission],
+      latestReviewByBranch: new Map(),
+      journalMarkdown: journal,
+      unreadInbox: 1,
+      totalInbox: 3,
+      activeAgents: [
+        { name: 'w-reconnect', kind: 'worker' as const, missionId: 'M1', branch: 'feat/reconnect', worktreePath: '/repo/.tower/worktrees/wt-1' },
+      ],
+      deferredCommands: ['git push origin feat/reconnect'],
+      repeatedFrictions: [
+        { count: 3, detail: 'merge blocked: no review', tip: 'abc123456', firstAt: '2030-06-01T00:00:00Z', lastAt: '2030-06-01T01:00:00Z' },
+      ],
+      workerNotes: '## field note\n- 本地网关端口 8123 已被占用，用 18123',
+      permissionAfter: 'yolo' as const,
+      permissionRestored: true,
+    };
+    const summary = renderHandoverReportSummary(data, '.tower/handover-reports/2030-06-01T03-00-00-human-message.md');
+    expect(summary).toContain('## 交接班报告（摘要）');
+    expect(summary).toContain('门派集市已经能实时看到外部货架');
+    expect(summary).toContain('M1(进行中)');
+    expect(summary).toContain('待批远端命令 1 条');
+    expect(summary).toContain('同一状态反复撞 merge gate（≥3 次）1 处');
+    expect(summary).toContain('.tower/handover-reports/2030-06-01T03-00-00-human-message.md');
+    expect(summary.length).toBeLessThan(2000);
+    expect(summary).not.toContain('git push origin feat/reconnect');
+    expect(summary).not.toContain('/repo/.tower/worktrees/wt-1');
+    expect(summary).not.toContain('handleSocketCloseInternal');
+
+    const full = renderHandoverReportMarkdown(data);
+    expect(full).toContain('### 6. 未完成 / 搁置项（Not done · 代码实测）');
+    expect(full).toContain('### 7. 验证证据边界与未验证声明');
+    expect(full).toContain('### 8. 待人批准的远端操作与反复撞墙信号');
+    expect(full).toContain('### 9. 仍在运行的现场与接管方式');
+    expect(full).toContain('暂缓拍卖行跨服同步');
+    expect(full).toContain('代码未复核其真实性');
+    expect(full).toContain('`pnpm run lint` 本轮未执行');
+    expect(full).toContain('`git push origin feat/reconnect`');
+    expect(full).toContain('/repo/.tower/worktrees/wt-1');
+    expect(full).toContain('本地网关端口 8123 已被占用');
+    expect(full).not.toContain('handleSocketCloseInternal');
+  });
+
   it('parses merge commits from activity log only for the handover window and target base', () => {
     const log = [
       '2030-05-31T23:00:00.000Z tower merge branch=feat/a base=main merge_commit=old1111',
@@ -579,6 +659,124 @@ describe('handover exit report assembly', () => {
       expect(report.markdown).not.toContain('old0000');
       expect(report.markdown).not.toContain('bad9999');
       expect(await readFile(join(repo, '.tower', 'HANDOVER-REPORT.md'), 'utf8')).toBe(report.markdown);
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  it('counts identical merge-gate refusals on the same tip, resets on new tip, and archives full reports per run while warning summaries stay short', async () => {
+    const repo = await mkdtemp(join(tmpdir(), 'tower-handover-friction-'));
+    try {
+      await execFileAsync('git', ['init', '-b', 'main'], { cwd: repo });
+      await execFileAsync('git', ['config', 'user.email', 'handover-test@example.com'], { cwd: repo });
+      await execFileAsync('git', ['config', 'user.name', 'Handover Test'], { cwd: repo });
+      await writeFile(join(repo, 'README.md'), '# fixture\n');
+      await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+      await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+
+      const store = new TowerStore(repo);
+      await store.init('session-friction');
+      const [mission] = await store.plan([{ title: 'Friction bet', scope: ['src/**'] }]);
+      await store.addWorktree(mission!.worktree, mission!.branch, 'main');
+      const wtAbs = join(repo, '.tower', 'worktrees', mission!.worktree);
+      await mkdir(join(wtAbs, 'src'), { recursive: true });
+      await writeFile(join(wtAbs, 'src', 'a.ts'), 'export const a = 1;\n');
+      await execFileAsync('git', ['add', 'src/a.ts'], { cwd: wtAbs });
+      await execFileAsync('git', ['commit', '-m', 'add a'], { cwd: wtAbs });
+
+      const statePath = store.abs(STATE_FILE);
+      const rawState = JSON.parse(await readFile(statePath, 'utf8')) as {
+        missions: Array<{ id: string; status: string; tasks: Array<{ text: string; done: boolean }> }>;
+      };
+      rawState.missions[0]!.status = 'completed';
+      rawState.missions[0]!.tasks = [{ text: '已实现基础逻辑', done: true }];
+      await writeFile(statePath, JSON.stringify(rawState), 'utf8');
+
+      const handover = handoverFixture({ verifyCommands: ['pnpm run lint'] });
+      await store.startHandover(handover);
+
+      const messages: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        await store.merge(mission!.branch, { activeAgentIds: new Set() }).then(
+          () => {
+            throw new Error('expected merge to be refused by gate');
+          },
+          (error: unknown) => {
+            messages.push(error instanceof Error ? error.message : String(error));
+          },
+        );
+      }
+      expect(messages[0]).toContain('no review');
+      expect(messages[0]).not.toContain('Handover repeated-failure alert');
+      expect(messages[1]).not.toContain('Handover repeated-failure alert');
+      expect(messages[2]).toContain('Handover repeated-failure alert');
+      expect(messages[2]).toContain('attempt #3');
+
+      await execFileAsync('git', ['commit', '--allow-empty', '-m', 'new tip'], { cwd: wtAbs });
+      await store.merge(mission!.branch, { activeAgentIds: new Set() }).then(
+        () => {
+          throw new Error('expected merge on new tip to be refused');
+        },
+        (error: unknown) => {
+          expect(error instanceof Error ? error.message : String(error)).not.toContain('Handover repeated-failure alert');
+        },
+      );
+
+      await store.recordHandoverDeferredCommand({ command: 'git push origin main', cwd: repo, actor: 'w1' });
+      await store.appendHandoverNote({
+        author: 'w1',
+        kind: 'dead-end',
+        text: '试过直接跳过 review 合并被 no-review 拦下，必须先跑独立评审',
+      });
+      await store.stopHandover('converged', { byUser: true });
+
+      const warnings: string[] = [];
+      const dispatcher = {
+        dispatch: async (event: unknown) => {
+          if (event instanceof WarningIssued) warnings.push(event.message);
+        },
+      } as unknown as IEventDispatcher;
+
+      const first = await emitHandoverReport({
+        store,
+        dispatcher,
+        agentId: 'main',
+        handover,
+        exitKind: 'agent-stop',
+        permissionAfter: 'yolo',
+        permissionRestored: true,
+      });
+      const second = await emitHandoverReport({
+        store,
+        dispatcher,
+        agentId: 'main',
+        handover,
+        exitKind: 'agent-stop',
+        permissionAfter: 'yolo',
+        permissionRestored: true,
+      });
+
+      expect(first.savedPath).toBeDefined();
+      expect(second.savedPath).toBeDefined();
+      expect(second.savedPath).not.toBe(first.savedPath);
+      expect(await readdir(join(repo, '.tower', 'handover-reports'))).toHaveLength(2);
+      expect(await readFile(join(repo, second.savedPath!), 'utf8')).toBe(second.markdown);
+      expect(await readFile(join(repo, '.tower', 'HANDOVER-REPORT.md'), 'utf8')).toBe(second.markdown);
+
+      expect(second.markdown).toContain('### 6. 未完成 / 搁置项');
+      expect(second.markdown).toContain('### 7. 验证证据边界与未验证声明');
+      expect(second.markdown).toContain('### 8. 待人批准的远端操作与反复撞墙信号');
+      expect(second.markdown).toContain('`git push origin main`');
+      expect(second.markdown).toContain('试过直接跳过 review 合并被 no-review 拦下');
+      expect(second.summary).toContain('同一状态反复撞 merge gate（≥3 次）1 处');
+
+      expect(warnings).toHaveLength(2);
+      expect(warnings[0]).toContain('## 交接班报告（摘要）');
+      expect(warnings[1]).toContain(second.savedPath!);
+      for (const warning of warnings) {
+        expect(warning).not.toContain('禁改路径红线（merge gate 强制）');
+        expect(warning).not.toContain('git push origin main');
+      }
     } finally {
       await rm(repo, { recursive: true, force: true });
     }

@@ -5354,6 +5354,144 @@ describe('AgentTowerService', () => {
     });
   });
 
+  describe('handover remote side-effect hold', () => {
+    let repo: string;
+    let store: TowerStore;
+
+    beforeEach(async () => {
+      repo = await mkdtemp(join(tmpdir(), 'tower-ext-hold-'));
+      await initGitRepo(repo);
+      await writeFile(join(repo, 'README.md'), '# fixture\n');
+      await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+      await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+      store = new TowerStore(repo);
+      await store.init('session-main');
+      ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
+      ix.stub(IBashParserService, new BashParserService());
+    });
+
+    afterEach(async () => {
+      await rm(repo, { recursive: true, force: true });
+    });
+
+    async function startHandover(allowExternalSideEffects?: boolean): Promise<void> {
+      await store.startHandover({
+        vision: 'v',
+        boundaries: '',
+        directions: [],
+        ...(allowExternalSideEffects === true ? { allowExternalSideEffects: true } : {}),
+        startedAt: new Date().toISOString(),
+        deadlineAt: new Date(Date.now() + 3_600_000).toISOString(),
+        permissionModeBefore: 'yolo',
+      });
+    }
+
+    function extBashContext(command: string): TestToolHookContext {
+      ix.get(IAgentTowerService);
+      const call = toolCall('Bash', 'call_ext_hold');
+      return {
+        turnId: 0,
+        signal,
+        toolCall: call,
+        toolCalls: [call],
+        args: { command },
+        execution: { approvalRule: 'Bash' },
+      };
+    }
+
+    it('blocks git push, gh writes and package publish during active handover and dedupes deferred commands', async () => {
+      await startHandover();
+
+      const first = await fire(extBashContext('git push origin main'));
+      expect(vetoOf(first)?.isError).toBe(true);
+      expect(vetoOf(first)?.output).toContain('Handover holds remote side effects');
+      expect(vetoOf(first)?.output).toContain('.tower/HANDOVER-DEFERRED.md');
+      expect(permissionGateRan).toBe(false);
+
+      const spaced = await fire(extBashContext('git   push   origin main'));
+      expect(vetoOf(spaced)?.isError).toBe(true);
+      const gh = await fire(extBashContext('gh pr create --title demo'));
+      expect(vetoOf(gh)?.isError).toBe(true);
+
+      const deferredText = await readFile(join(repo, '.tower', 'HANDOVER-DEFERRED.md'), 'utf8');
+      const items = deferredText.split('\n').filter((line) => line.startsWith('- [ ] '));
+      expect(items).toHaveLength(2);
+      expect(items[0]).toContain('`git push origin main`');
+      expect(items[1]).toContain('`gh pr create --title demo`');
+    });
+
+    it.each([
+      'git -C . push origin main',
+      'bash -c "git push origin main"',
+      'eval "git push origin main"',
+      'env FOO=1 git push origin main',
+      'sudo git push origin main',
+      'gh issue close 3',
+      'gh release upload v1 dist.zip',
+      'gh api repos/a/b/issues -f title=x',
+      'gh api -X POST repos/a/b',
+      'gh api --method=PATCH repos/a/b -F a=1',
+      'npm publish',
+      'pnpm --filter web publish',
+      'yarn npm publish',
+      'git push $REMOTE_URL main',
+    ])('blocks remote side-effect variant "%s"', async (command) => {
+      await startHandover();
+      const decision = await fire(extBashContext(command));
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('.tower/HANDOVER-DEFERRED.md');
+      expect(permissionGateRan).toBe(false);
+      const deferredCommands = await store.readHandoverDeferredCommands();
+      expect(deferredCommands.length).toBeGreaterThan(0);
+    });
+
+    it.each([
+      'git push --dry-run origin main',
+      'git status --short',
+      'git commit --allow-empty -m local',
+      'gh pr list',
+      'gh pr view 12',
+      'gh api repos/a/b',
+      'gh api -X GET repos/a/b',
+      'npm run publish',
+      'pnpm test',
+      'pnpm build',
+    ])('allows local or read-only command "%s" during handover', async (command) => {
+      await startHandover();
+      const decision = await fire(extBashContext(command));
+      expect(decision).toBeUndefined();
+      expect(permissionGateRan).toBe(true);
+      expect(await store.readHandoverDeferredCommands()).toHaveLength(0);
+    });
+
+    it('does not block when allowExternalSideEffects is true, handover ended, or state belongs to another session', async () => {
+      await startHandover(true);
+      expect(await fire(extBashContext('git push origin main'))).toBeUndefined();
+
+      await store.stopHandover('done', { byUser: true });
+      await startHandover();
+      await store.stopHandover('done again', { byUser: true });
+      expect(await fire(extBashContext('git push origin main'))).toBeUndefined();
+
+      await startHandover();
+      const stateFile = join(repo, '.tower', 'comms', 'state.json');
+      const stored = JSON.parse(await readFile(stateFile, 'utf8')) as Record<string, unknown>;
+      await writeFile(stateFile, JSON.stringify({ ...stored, sessionId: 'other-session' }), 'utf8');
+      expect(await fire(extBashContext('git push origin main'))).toBeUndefined();
+    });
+
+    it('vetoes an unparseable external-looking command conservatively and still records it once', async () => {
+      await startHandover();
+      ix.stub(IBashParserService, {
+        parse: () => ({ ok: false as const, reason: 'aborted' as const }),
+      } as unknown as IBashParserService);
+      const decision = await fire(extBashContext('git push origin main && ('));
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('blocked conservatively');
+      expect(await store.readHandoverDeferredCommands()).toHaveLength(1);
+    });
+  });
+
   describe('handover lifecycle', () => {
     let loop: StubLoop;
     let mode: 'manual' | 'yolo' | 'auto';
@@ -5542,9 +5680,13 @@ describe('AgentTowerService', () => {
           .map((call) => call[0])
           .filter((event): event is WarningIssued => event instanceof WarningIssued && event.code === 'tower.handover_report');
         expect(reportPushes).toHaveLength(1);
+        expect(reportPushes[0]!.message).toContain('交接班报告（摘要）');
         expect(reportPushes[0]!.message).toContain('时间预算与收官宽限耗尽');
-        expect(reportPushes[0]!.message).toContain('`pnpm run test`');
-        expect(await readFile(join(repo, '.tower', 'HANDOVER-REPORT.md'), 'utf8')).toContain('代码生成');
+        expect(reportPushes[0]!.message).toContain('.tower/handover-reports/');
+        expect(reportPushes[0]!.message).not.toContain('`pnpm run test`');
+        const fullReport = await readFile(join(repo, '.tower', 'HANDOVER-REPORT.md'), 'utf8');
+        expect(fullReport).toContain('代码生成');
+        expect(fullReport).toContain('`pnpm run test`');
 
         await tickAt(reconcileTick, handoverAutoStopAtMs(handover) + 5 * 60_000);
         expect(loop.queue.hasPendingRequests()).toBe(false);
