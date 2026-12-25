@@ -7,42 +7,52 @@ using System.Text.RegularExpressions;
 static class PowerShellBrowserStandIn
 {
     const string LogVariable = "TESTKIT_SYSTEM_BROWSER_LOG";
+    const string Unrecognized = "The testkit PowerShell stand-in cannot tell what this command opens: ";
 
     static int Main(string[] args)
     {
         string log = Environment.GetEnvironmentVariable(LogVariable);
-        string target = StartedTarget(args);
-        if (!string.IsNullOrEmpty(log) && target != null)
+        string script = EncodedScript(args);
+        if (!string.IsNullOrEmpty(log) && script != null && Regex.IsMatch(script, @"\bStart-Process\b", RegexOptions.IgnoreCase))
         {
+            string target = StartedTarget(script);
+            bool recognized = !string.IsNullOrEmpty(target);
+            string line = recognized ? target : Unrecognized + Regex.Replace(script, @"\s+", " ");
+            if (!recognized) Console.Error.WriteLine(line);
             try
             {
-                File.AppendAllText(log, target + "\n");
-                return 0;
+                File.AppendAllText(log, line + "\n");
+                return recognized ? 0 : 1;
             }
             catch (Exception error)
             {
-                Console.Error.WriteLine("The testkit PowerShell stand-in could not record " + target + " in " + log + ": " + error.Message);
+                Console.Error.WriteLine("The testkit PowerShell stand-in could not record " + line + " in " + log + ": " + error.Message);
                 return 1;
             }
         }
         return RunRealPowerShell();
     }
 
-    static string StartedTarget(string[] args)
+    static string EncodedScript(string[] args)
     {
         int at = Array.FindIndex(args, arg => arg.Equals("-EncodedCommand", StringComparison.OrdinalIgnoreCase));
         if (at < 0 || at + 1 >= args.Length) return null;
-        string script;
         try
         {
-            script = Encoding.Unicode.GetString(Convert.FromBase64String(args[at + 1]));
+            return Encoding.Unicode.GetString(Convert.FromBase64String(args[at + 1]));
         }
         catch (FormatException)
         {
             return null;
         }
-        Match started = Regex.Match(script, @"\bStart-Process\s+(?:-FilePath\s+)?'((?:[^']|'')*)'", RegexOptions.IgnoreCase);
-        return started.Success ? started.Groups[1].Value.Replace("''", "'") : null;
+    }
+
+    static string StartedTarget(string script)
+    {
+        Match started = Regex.Match(script, @"\bStart-Process\s+(?:-FilePath\s+)?(?:'(?<text>(?:[^']|'')*)'|\$env:(?<variable>\w+))", RegexOptions.IgnoreCase);
+        if (!started.Success) return null;
+        Group variable = started.Groups["variable"];
+        return variable.Success ? Environment.GetEnvironmentVariable(variable.Value) : started.Groups["text"].Value.Replace("''", "'");
     }
 
     static int RunRealPowerShell()

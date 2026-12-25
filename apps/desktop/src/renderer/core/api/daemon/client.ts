@@ -48,6 +48,7 @@ import type {
   AppMcpEntryContent,
   AppMcpParseResult,
   AppMcpServerLocator,
+  AppExportedPluginPackage,
   AppPluginCapabilities,
   AppPluginDiagnosticReportInput,
   AppPluginFsEntry,
@@ -319,6 +320,7 @@ import type {
   WirePluginMarketplaceResponse,
   WirePluginMcpToolCallResponse,
   WirePluginNetFetchResponse,
+  WirePluginPackageExportResponse,
   WirePluginSummary,
   WirePluginUiGovernance,
   WirePluginWorktreeCheckMergedResponse,
@@ -1783,6 +1785,21 @@ export class DaemonKimiWebApi implements KimiWebApi {
       statusText: data.status_text,
       headers: { ...data.headers },
       bodyText: data.body_text,
+    };
+  }
+
+  async exportPluginPackage(pluginId: string): Promise<AppExportedPluginPackage> {
+    const data = await this.http.get<WirePluginPackageExportResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/package`,
+      undefined,
+      { timeoutMs: 60_000 },
+    );
+    return {
+      pluginId: data.plugin_id,
+      version: data.version,
+      fileName: data.file_name,
+      zipBase64: data.zip_base64,
+      sizeBytes: data.size_bytes,
     };
   }
 

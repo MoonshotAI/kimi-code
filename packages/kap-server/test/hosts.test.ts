@@ -291,7 +291,7 @@ if (!process.argv.some((arg) => arg.includes('--probe'))) process.stdin.resume()
       const posixArgs = fakeSshChildren.get(ssh)!.at(-1)!.child.spawnargs.slice(2);
       expect(posixArgs).toContain('ControlMaster=auto');
       expect(posixArgs).toContain('ControlPersist=60');
-      expect(posixArgs.some((arg) => arg.startsWith(`ControlPath=${join(tmpdir(), 'kimi-ssh-mux-')}`) && arg.endsWith('/cm-%C'))).toBe(true);
+      expect(posixArgs).toContainEqual(expect.stringMatching(/^ControlPath=.*(kimi-ssh-mux|km)-\w+[\\/]cm-%C$/));
 
       const winBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, platform: 'win32' });
       try {
@@ -316,7 +316,7 @@ if (!process.argv.some((arg) => arg.includes('--probe'))) process.stdin.resume()
         expect(expandedBytes + 17).toBeLessThan(sunPathBytes);
       }
       const shortTmpArgs = sshMultiplexArgs({ platform: 'darwin', directory: '/tmp' });
-      expect(shortTmpArgs).toContain('ControlPath=/tmp/cm-%C');
+      expect(shortTmpArgs).toContain(`ControlPath=${join('/tmp', 'cm-%C')}`);
     } finally {
       vi.unstubAllEnvs();
     }

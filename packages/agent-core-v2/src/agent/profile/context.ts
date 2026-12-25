@@ -69,8 +69,9 @@ export async function loadAgentsMdDetailed(
   deps: ProfileContextDeps,
   workDir: string,
   brandHome?: string,
+  personalFs?: IHostFileSystem,
 ): Promise<LoadedAgentsMd> {
-  return loadAgentsMdForRoots(deps, brandHome, [workDir]);
+  return loadAgentsMdForRoots(deps, brandHome, [workDir], personalFs);
 }
 
 export interface LoadedAgentsMd {
@@ -78,6 +79,7 @@ export interface LoadedAgentsMd {
   readonly warning: string | undefined;
   readonly paths: readonly string[];
   readonly files: ReadonlyMap<string, string>;
+  readonly personal: { readonly content: string; readonly paths: readonly string[] };
 }
 
 export function splitAgentsMdFiles(
@@ -197,6 +199,10 @@ export async function loadAgentsMdForRoots(
   for (const file of genericFiles) {
     if (await collect(personalFs, file)) break;
   }
+  const personal = {
+    content: renderAgentFiles(discovered),
+    paths: discovered.map((file) => normalize(file.path)),
+  };
 
   for (const workDir of workDirs) {
     const rootWorkDir = normalize(workDir);
@@ -223,7 +229,7 @@ export async function loadAgentsMdForRoots(
   const warning = loadWarnings.length > 0 ? loadWarnings.join('\n') : undefined;
   const paths = discovered.map((file) => normalize(file.path));
   const files = new Map(discovered.map((file) => [normalize(file.path), file.content]));
-  return { content, warning, paths, files };
+  return { content, warning, paths, files, personal };
 }
 
 export interface AgentsMdWatchRoot {
@@ -259,7 +265,7 @@ export async function agentsMdWatchRoots(
   return plan;
 }
 
-async function loadAdditionalDirsInfo(
+export async function loadAdditionalDirsInfo(
   deps: ProfileContextDeps,
   additionalDirs: readonly string[],
 ): Promise<string> {
@@ -412,7 +418,7 @@ function shouldCollapseDirectory(entry: Entry, options: ListDirectoryOptions): b
   return options.collapseHiddenDirs === true && entry.name.startsWith('.');
 }
 
-async function listDirectory(
+export async function listDirectory(
   deps: ProfileContextDeps,
   workDir: string,
   options: ListDirectoryOptions = {},

@@ -122,6 +122,7 @@
     "PUT /api/v1/plugins/{plugin_id}/kv/{key}": { "kind": "product", "domain": "plugins", "status": "route" },
     "POST /api/v1/plugins/{plugin_id}/mcp/{server_name}/tools/{tool_name}:call": { "kind": "product", "domain": "plugins", "status": "route" },
     "POST /api/v1/plugins/{plugin_id}/net:fetch": { "kind": "product", "domain": "plugins", "status": "route" },
+    "GET /api/v1/plugins/{plugin_id}/package": { "kind": "product", "domain": "plugins", "status": "route" },
     "PUT /api/v1/plugins/{plugin_id}/settings": { "kind": "product", "domain": "plugins", "status": "route" },
     "POST /api/v1/plugins/{plugin_id}/settings:resolve": { "kind": "product", "domain": "plugins", "status": "route" },
     "POST /api/v1/plugins/{plugin_id}/worktrees:check-merged": { "kind": "product", "domain": "plugins", "status": "route" },

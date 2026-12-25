@@ -122,7 +122,8 @@ const SCOPE_USAGE_RULES: ReadonlyArray<{
   },
   {
     scope: 'plugins:manage',
-    pattern: /\bctx\.plugins\.(?:(?:list|onChange|install|openDetails)\s*\(|reload\s*\(\s*[^)\s])/,
+    pattern:
+      /\b(?:ctx\.plugins\.(?:(?:list|onChange|install|openDetails|exportPackage)\s*\(|reload\s*\(\s*[^)\s])|ctx\.ui\.registerMarketplacePage\s*\()/,
   },
 ];
 

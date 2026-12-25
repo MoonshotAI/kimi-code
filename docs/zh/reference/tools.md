@@ -134,7 +134,9 @@ Agent 任务默认 2 小时超时，可通过 `config.toml` 的 `[subagent] time
 
 swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按工具名 `AgentSwarm` 匹配，不支持 `AgentSwarm(swarm)` 这类参数模式。
 
-默认情况下，本工具会逐步提升并发且不设上限：立即启动 5 个 subagent，之后每 700 毫秒再启动 1 个。将 `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` 设为正整数可限制同时运行的 subagent 数量，不设置则不限制。若设置为非正整数的值，本次 AgentSwarm 调用会立即失败。
+`AgentSwarm` 先启动 1 个 subagent，让后续请求可以复用已缓存的提示词前缀。它首次收到模型流式输出时立即启动第 2 个；若提前失败则立即启动后续 subagent；若 10 秒内未收到输出也未结束，则在第 10 秒启动第 2 个。之后每 700 毫秒再启动 1 个。即使在预热期间遇到供应商限流，`AgentSwarm` 也会切换到重试调度。
+
+将 `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` 设为正整数可限制同时运行的 subagent 数量，不设置则不限制。若设置为非正整数的值，本次 `AgentSwarm` 调用会立即失败。
 
 **`AskUserQuestion`** 以结构化多选题的形式向用户提问，适用于需要消歧或选择方案的场景。`questions` 参数接受 1–4 道题，每道题需提供 `question`（以 `?` 结尾）、`options`（2–4 个选项，每项含 `label` 和 `description`）以及可选的 `header`（最多 12 字符）和 `multi_select`（默认 false）。系统自动附加 "其他" 选项。在 Kimi Code for VS Code 中，包含多道题的提问支持 Back 导航，并在题目之间切换时保留已选择或自定义的答案。`background` 为 true 时启动后台问题任务并立即返回任务 ID；问题在本轮结束后仍保持待答，用户作答后答案会以通知形式直接送回 Agent。宿主未实现交互式提问能力时返回失败提示，Agent 应改为在文本回复中直接提问。
 

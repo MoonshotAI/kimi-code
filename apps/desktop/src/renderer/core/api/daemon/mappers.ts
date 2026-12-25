@@ -583,6 +583,7 @@ export function toAppQueuedInput(wire: WireQueuedInput): AppQueuedInput {
     ...(wire.skills === undefined ? {} : { skills: wire.skills }),
     ...(wire.client_metadata === undefined ? {} : { clientMetadata: wire.client_metadata }),
     createdAt: wire.created_at,
+    ...(wire.steer === undefined ? {} : { steer: wire.steer }),
   };
 }
 
@@ -950,7 +951,14 @@ export function toAppPluginUiManifest(
         }
       : {}),
     ...(wire.marketplaces !== undefined
-      ? { marketplaces: wire.marketplaces.map((m) => ({ id: m.id, title: m.title, url: m.url })) }
+      ? {
+          marketplaces: wire.marketplaces.map((m) => ({
+            id: m.id,
+            title: m.title,
+            url: m.url,
+            ...(m.page !== undefined ? { page: m.page } : {}),
+          })),
+        }
       : {}),
     ...(wire.permissions !== undefined
       ? { permissions: toAppPluginUiPermissions(wire.permissions) }

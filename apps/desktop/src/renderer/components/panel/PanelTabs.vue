@@ -629,7 +629,21 @@ watch(
         @browser-tab-action="onBrowserTabAction"
         @toggle-expanded="panel.toggleExpanded()"
         @hide="panel.hidePanel()"
-      />
+      >
+        <template #tail-leading>
+          <IconButton
+            v-if="activePluginEntry && activePluginIsLocalPath && !activePluginEntry.needsPermissionApproval"
+            size="sm"
+            :label="t('settings.plugins.reloadPlugin')"
+            :tooltip="t('settings.plugins.reloadPlugin')"
+            :disabled="activePluginReloadBusy"
+            data-testid="plugin-panel-reload-btn"
+            @click="onReloadActivePluginPanel"
+          >
+            <Icon name="refresh" />
+          </IconButton>
+        </template>
+      </PanelTabBar>
       <div ref="terminalArea" class="pt-body">
         <PanelBrowserTab
           v-for="binding in browserBindings"
@@ -658,51 +672,36 @@ watch(
           @quote-action="onQuoteAction"
         />
         <div
-          v-if="activePluginEntry && (activePluginCrashMessage || activePluginIsLocalPath)"
-          class="pt-plugin-bar"
-          :class="{ 'is-crash': Boolean(activePluginCrashMessage) }"
+          v-if="activePluginEntry && activePluginCrashMessage"
+          class="pt-plugin-bar is-crash"
         >
-          <span v-if="activePluginCrashMessage" class="pt-plugin-crash-msg">
+          <span class="pt-plugin-crash-msg">
             {{ t('settings.plugins.sandboxCrashBanner', { message: activePluginCrashMessage }) }}
           </span>
-          <span v-else />
           <div class="pt-plugin-bar-btns">
-            <template v-if="activePluginCrashMessage">
-              <Button
-                size="xs"
-                variant="secondary"
-                :loading="activePluginReloadBusy"
-                @click="onReloadActivePluginPanel"
-              >
-                {{ t('settings.plugins.reloadPlugin') }}
-              </Button>
-              <Button
-                size="xs"
-                variant="secondary"
-                @click="onDisableActivePluginPanel"
-              >
-                {{ t('settings.plugins.disablePlugin') }}
-              </Button>
-              <IconButton
-                size="sm"
-                :label="t('common.close')"
-                :tooltip="t('common.close')"
-                data-testid="plugin-crash-dismiss-btn"
-                @click="onDismissActivePluginCrash"
-              >
-                <Icon name="close" size="sm" />
-              </IconButton>
-            </template>
-            <IconButton
-              v-else-if="activePluginIsLocalPath"
-              size="sm"
-              :label="t('settings.plugins.reloadPlugin')"
-              :tooltip="t('settings.plugins.reloadPlugin')"
-              :disabled="activePluginReloadBusy"
-              data-testid="plugin-panel-reload-btn"
+            <Button
+              size="xs"
+              variant="secondary"
+              :loading="activePluginReloadBusy"
               @click="onReloadActivePluginPanel"
             >
-              <Icon name="refresh" size="sm" />
+              {{ t('settings.plugins.reloadPlugin') }}
+            </Button>
+            <Button
+              size="xs"
+              variant="secondary"
+              @click="onDisableActivePluginPanel"
+            >
+              {{ t('settings.plugins.disablePlugin') }}
+            </Button>
+            <IconButton
+              size="sm"
+              :label="t('common.close')"
+              :tooltip="t('common.close')"
+              data-testid="plugin-crash-dismiss-btn"
+              @click="onDismissActivePluginCrash"
+            >
+              <Icon name="close" size="sm" />
             </IconButton>
           </div>
         </div>
@@ -738,7 +737,7 @@ watch(
           v-show="activePluginUrlKey === entry.key && !entry.needsPermissionApproval"
           :key="`plugin-url:${entry.key}:${entry.bootNonce}`"
           class="pt-plugin-frame"
-          :class="{ 'has-bar': Boolean(activePluginCrashMessage || activePluginIsLocalPath) }"
+          :class="{ 'has-bar': Boolean(activePluginCrashMessage) }"
           :src="entry.resolvedUrl"
           :sandbox="entry.iframeSandbox"
           :allow="entry.iframeAllow || undefined"
@@ -749,7 +748,7 @@ watch(
           v-show="showPluginHostSlot"
           ref="pluginHostSlotEl"
           class="pt-plugin-host-slot"
-          :class="{ 'has-bar': Boolean(activePluginCrashMessage || activePluginIsLocalPath) }"
+          :class="{ 'has-bar': Boolean(activePluginCrashMessage) }"
         />
         <KeepAlive :max="6">
           <component

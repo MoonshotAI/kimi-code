@@ -46,20 +46,21 @@ describe('builtin agent profiles', () => {
     expect(profile('coder').tools).not.toContain('ExitPlanMode');
   });
 
-  it('uses read-only prompts for explore and plan while preserving AGENTS.md', () => {
-    const coderPrompt = profile('coder').renderSystemPrompt({ agentsMd: 'AGENTS' }).text;
+  it('uses read-only prompts for explore and plan without dynamic runtime sections', () => {
+    const context = { cwd: '/work', agentsMd: 'SENTINEL_AGENTS_BODY' };
+    const coderPrompt = profile('coder').renderSystemPrompt(context).text;
     expect(coderPrompt).toContain('# Coding');
     expect(coderPrompt).toContain('Before you call a change done');
-    expect(coderPrompt).toContain('# Project information');
-    expect(coderPrompt).toContain('AGENTS');
+    expect(coderPrompt).not.toContain('# Project information');
+    expect(coderPrompt).not.toContain('SENTINEL_AGENTS_BODY');
 
     for (const name of ['explore', 'plan']) {
-      const prompt = profile(name).renderSystemPrompt({ agentsMd: 'AGENTS' }).text;
+      const prompt = profile(name).renderSystemPrompt(context).text;
       expect(prompt).not.toContain('# Coding');
       expect(prompt).not.toContain('Before you call a change done');
       expect(prompt).toContain('distinguish confirmed findings from hypotheses');
-      expect(prompt).toContain('# Project information');
-      expect(prompt).toContain('AGENTS');
+      expect(prompt).not.toContain('# Project information');
+      expect(prompt).not.toContain('SENTINEL_AGENTS_BODY');
     }
   });
 

@@ -523,7 +523,7 @@ Customizes how the agent identifies itself. Leave it unset and nothing changes.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `name` | `string` | — | Display name the agent calls itself in the system prompt (fills the `${product_name}` slot, including in your own `SYSTEM.md` and agent files) |
+| `name` | `string` | — | Display name the agent calls itself in the built-in system prompt (fills `${product_name}` in the built-in template; custom `SYSTEM.md` and agent files do not expand `${product_name}`) |
 | `slug` | `string` | derived from `name` | Machine identifier in protocol fields (`User-Agent` product token, MCP client name); derived from `name` when omitted: lowercased, non-alphanumeric runs folded to `-` |
 
 ```toml

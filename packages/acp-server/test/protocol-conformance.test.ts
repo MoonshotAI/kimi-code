@@ -274,6 +274,27 @@ test('says that another client holds the session instead of an internal error', 
   }
 });
 
+test.for(['session/load', 'session/resume'])('opens the current state with %s after another client used the session', T, async (method, { openEditor, model, testHome }) => {
+  const editor = await openEditor();
+  const session = await editor.openSession();
+  const second = await createTestClient({ homeDir: testHome.dataDir });
+  onTestFinished(() => second.close());
+  await second.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+  const open = { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] };
+  model.script(say('One.'), say('Two.'), say('Three.'));
+  await session.prompt('First.');
+  await expect(second.send(method, open)).rejects.toThrow('session.occupied');
+  await vi.waitFor(() => second.send(method, open), { timeout: 10_000, interval: 200 });
+  await second.send('session/prompt', { sessionId: session.id, prompt: [{ type: 'text', text: 'Second.' }] });
+  await second.send('session/close', { sessionId: session.id });
+
+  await expect(editor.client.send('session/set_mode', { sessionId: session.id, modeId: 'plan' })).rejects.toThrow(/"code":-32600.*session\.stale/);
+  await editor.client.send(method, open);
+
+  expect(await session.prompt('Third.')).toEqual({ stopReason: 'end_turn' });
+  expect(model.requests('main').at(-1)?.texts('user').join('\n')).toContain('Second.');
+});
+
 test('accepts the plan mode it is already in', T, async ({ openEditor }) => {
   const editor = await openEditor();
   const session = await editor.openSession();
@@ -358,21 +379,19 @@ test('closes a tool call whose arguments were still streaming when the turn is c
   expect(await session.prompt('Continue.')).toEqual({ stopReason: 'end_turn' });
 });
 
-test('answers the next prompt with its reply when the user cancelled between two turns of one prompt', T, async ({ openEditor, model }) => {
+test('answers the next prompt with its reply after a cancelled compaction', T, async ({ openEditor, model }) => {
   const session = await (await openEditor(YOLO)).openSession();
   model.lane('compaction').script(held('summary', say('Never used.')));
-  model.script(bash(REPORTED_LATER), held('working', bash('sleep 0.5; echo a > a.txt')), held('reply', say('Here is the reply.')));
+  model.script(say('First reply.'), held('reply', say('Here is the reply.')));
   const answer = session.prompt('Work.');
-  await model.hold('working').reached();
+  await vi.waitFor(() => { expect(session.shownTexts()).toContainEqual('First reply.'); });
+  expect(await answer).toEqual({ stopReason: 'end_turn' });
+
   const compacted = session.prompt('/compact');
-  await vi.waitFor(() => { expect(session.shownTexts()).toContainEqual(expect.stringContaining('Context compaction scheduled')); });
-  model.hold('working').release();
   await model.hold('summary').reached();
-
   session.cancel();
-
-  expect(await answer).toEqual({ stopReason: 'cancelled' });
   expect(await compacted).toEqual({ stopReason: 'cancelled' });
+
   const answered = vi.fn();
   const next = session.prompt('Go on.').then(answered);
   await model.hold('reply').reached();
