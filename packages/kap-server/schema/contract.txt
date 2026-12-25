@@ -396,7 +396,7 @@ GET /api/v1/meta response 200.data.experimental_features[].enabled: boolean
 GET /api/v1/meta response 200.data.experimental_features[].env: string minLength=1
 GET /api/v1/meta response 200.data.experimental_features[].id: string minLength=1
 GET /api/v1/meta response 200.data.experimental_features[].source: enum "beta-config"|"config"|"default"|"env"|"master-env"
-GET /api/v1/meta response 200.data.experimental_features[].stage: enum "beta"|"experimental"|"ga"
+GET /api/v1/meta response 200.data.experimental_features[].stage: enum "beta"|"canary"|"experimental"|"ga"
 GET /api/v1/meta response 200.data.experimental_features[].title: string minLength=1
 GET /api/v1/meta response 200.data.experimental_features[]: object closed
 GET /api/v1/meta response 200.data.experimental_flags: object optional
