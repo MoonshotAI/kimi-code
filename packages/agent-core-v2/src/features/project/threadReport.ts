@@ -84,11 +84,11 @@ export function formatThreadTurnReport(
   if (changed.length > 0) {
     lines.push('', `It changed files in the main folder, which it should have left alone: ${changed.join(', ')}`);
   }
-  const pins = pinned.length > 0 ? ['', `Pinned files: ${pinned.join(', ')}`] : [];
+  if (pinned.length > 0) lines.push('', `Pinned files: ${pinned.join(', ')}`);
   const withRecap = (text: string): string =>
     recap === undefined || recap.length === 0
-      ? [...lines, ...pins].join('\n')
-      : [...lines, '', turn.outcome === 'completed' ? text : `Before that: ${text}`, ...pins].join('\n');
+      ? lines.join('\n')
+      : [...lines, '', turn.outcome === 'completed' ? text : `Before that: ${text}`].join('\n');
   const content = withRecap(recap === undefined ? '' : recapForModel(recap));
   const fullContent = withRecap(recap ?? '');
   return {
