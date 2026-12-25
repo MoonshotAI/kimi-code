@@ -339,7 +339,7 @@ function onDrop(event: DragEvent): void {
       <p v-if="failure" class="pp-error" role="alert">{{ failure }}</p>
       <p v-else class="pp-custom-hint">{{ t('settings.plugins.customInstallHint') }}</p>
     </form>
-    <div v-if="canDrop" class="pp-drop-overlay" :class="{ show: dropOverlayVisible }" aria-hidden="true">
+    <div v-if="canDrop" class="drop-overlay pp-drop-overlay" :class="{ show: dropOverlayVisible }" aria-hidden="true">
       <div class="drop-card">
         <Icon name="folder" size="lg" />
         <span>{{ t('settings.plugins.dropToInstall') }}</span>
@@ -455,24 +455,9 @@ function onDrop(event: DragEvent): void {
   position: absolute;
   inset: 0;
   z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   padding: var(--space-4);
   box-sizing: border-box;
   border-radius: var(--radius-xl);
-  background: color-mix(in srgb, var(--color-bg) 72%, transparent);
-  pointer-events: none;
-  opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity var(--duration-base) ease,
-    visibility var(--duration-base);
-}
-
-.pp-drop-overlay.show {
-  opacity: 1;
-  visibility: visible;
 }
 
 .pp-drop-overlay .drop-card {
