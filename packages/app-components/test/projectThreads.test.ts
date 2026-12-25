@@ -408,13 +408,13 @@ describe('questions of several threads', () => {
     expect(host.textContent.trim()).toBe('3 threads are waiting on you');
     host.querySelector('button')!.click();
     await nextTick();
-    expect(host.textContent).toContain('1 of 3');
-    expect(button(host, 'Previous question').disabled).toBe(true);
-    button(host, 'Next question').click();
+    expect(host.textContent).toContain('1/3');
+    expect(button(host, 'Previous thread that asks').disabled).toBe(true);
+    button(host, 'Next thread that asks').click();
     await nextTick();
-    expect(host.textContent).toContain('2 of 3');
+    expect(host.textContent).toContain('2/3');
     expect(host.textContent).toContain('Question 1?');
-    button(host, '2Second').click();
+    host.querySelectorAll<HTMLElement>('.pq-option')[1]!.click();
     expect(events).toEqual([['answer', 'q1', { answers: { item: { kind: 'single', optionId: 'b' } }, method: 'click' }]]);
   });
 
@@ -427,7 +427,7 @@ describe('questions of several threads', () => {
     items.value = questions.slice(0, 2);
     await nextTick();
     await nextTick();
-    expect(host.textContent).toContain('2 of 2');
+    expect(host.textContent).toContain('2/2');
   });
 
   it('does not take a click meant for a question that was just answered elsewhere', async () => {
@@ -438,23 +438,23 @@ describe('questions of several threads', () => {
     items.value = questions.slice(1);
     await nextTick();
     expect(host.textContent).toContain('Question 1?');
-    host.querySelector<HTMLElement>('.tq-option')!.click();
+    host.querySelector<HTMLElement>('.pq-option')!.click();
     expect(events).toEqual([]);
     vi.advanceTimersByTime(700);
     await nextTick();
-    host.querySelector<HTMLElement>('.tq-option')!.click();
+    host.querySelector<HTMLElement>('.pq-option')!.click();
     expect(events).toHaveLength(1);
     expect(events[0]![1]).toBe('q1');
   });
 
-  it('answers with a number key, and sends you to the thread for your own words', async () => {
+  it('answers with a number key, and sends you to the thread to reply in your own words', async () => {
     const { host, events } = mountStrip(questions.slice(0, 1), { other: true });
     expect(host.textContent.replaceAll(/\s+/g, ' ').trim()).toBe('Upgrade to Node 24is also waiting on you');
     host.querySelector('button')!.click();
     await nextTick();
-    const options = host.querySelector('.tq-options')!;
+    const options = host.querySelector('.pq-options')!;
     press(options, '1');
-    press(options, '3');
+    button(host, 'reply in chat').click();
     expect(events).toEqual([
       ['answer', 'q0', { answers: { item: { kind: 'single', optionId: 'a' } }, method: 'number_key' }],
       ['open', 'node', true],
@@ -472,7 +472,7 @@ describe('questions of several threads', () => {
       await nextTick();
     }
     expect(events).toEqual([]);
-    button(host, 'Send answer').click();
+    button(host, 'Continue').click();
     expect(events).toEqual([['answer', 'q0', { answers: { item: { kind: 'multi', optionIds: ['a', 'b'] } }, method: 'click' }]]);
   });
 });

@@ -11,12 +11,15 @@ const props = defineProps<{
   question: UIQuestion;
   busyKind?: 'answer' | 'dismiss';
   bottomInset?: number;
+  stack?: { at: number; total: number };
+  locked?: boolean;
 }>();
 const emit = defineEmits<{
   answer: [questionId: string, response: QuestionResponse];
   dismiss: [questionId: string];
   replyInChat: [];
   visible: [shown: boolean];
+  page: [index: number];
 }>();
 
 const { t } = useI18n();
@@ -28,6 +31,7 @@ const total = computed(() => props.question.questions.length);
 const step = computed(() => Math.min(draft.value.step, total.value - 1));
 const current = computed(() => props.question.questions[step.value]);
 const busy = computed(() => props.busyKind !== undefined);
+const stacked = computed(() => total.value > 1 || (props.stack?.total ?? 0) > 1);
 const announcement = ref('');
 let sent = false;
 
@@ -70,7 +74,7 @@ function proceed(method: QuestionResponse['method']): void {
 
 function choose(optionId: string, method: QuestionResponse['method']): void {
   const item = current.value;
-  if (item === undefined || busy.value) return;
+  if (item === undefined || busy.value || props.locked) return;
   if (item.multiSelect === true) {
     const ids = chosen(item.id);
     setAnswer(item.id, { kind: 'multi', optionIds: ids.includes(optionId) ? ids.filter((id) => id !== optionId) : [...ids, optionId] });
@@ -146,7 +150,7 @@ function reveal(): void {
   const el = rootRef.value;
   if (el === undefined) return;
   const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
-  el.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+  el.scrollIntoView?.({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
   optionsRef.value?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
 }
 
@@ -154,10 +158,11 @@ defineExpose({ reveal });
 </script>
 
 <template>
-  <div v-if="current" class="pq" :class="{ 'is-stack': total > 1 }">
+  <div v-if="current" class="pq" :class="{ 'is-stack': stacked }">
     <div class="pq-stack">
     <section ref="rootRef" class="pq-card" :aria-label="t('projects.question.card')" :aria-busy="busy || undefined" @keydown="onKeydown">
       <span class="pq-sr" role="status" aria-live="polite">{{ announcement }}</span>
+      <div v-if="$slots.head" class="pq-head"><slot name="head" /></div>
       <Markdown class="pq-question" :text="current.question" />
       <Markdown v-if="current.body" class="pq-body" :text="current.body" />
       <div ref="optionsRef" class="pq-options" role="group" :aria-label="plain(current.question)">
@@ -204,7 +209,8 @@ defineExpose({ reveal });
       </div>
     </section>
     </div>
-    <div v-if="total > 1" class="pq-pager">
+    <div v-if="stacked" class="pq-pager">
+      <template v-if="total > 1">
       <button type="button" class="pq-turn" :aria-label="t('projects.question.previous')" :title="t('projects.question.previous')" :disabled="step === 0" @click="goTo(step - 1)">
         <Icon name="chevron-left" size="sm" />
       </button>
@@ -212,6 +218,17 @@ defineExpose({ reveal });
       <button type="button" class="pq-turn" :aria-label="t('projects.question.next')" :title="t('projects.question.next')" :disabled="step === total - 1" @click="goTo(step + 1)">
         <Icon name="chevron-right" size="sm" />
       </button>
+      </template>
+      <template v-if="stack && stack.total > 1">
+        <span v-if="total > 1" class="pq-gap" />
+        <button type="button" class="pq-turn" :aria-label="t('projects.question.previousThread')" :title="t('projects.question.previousThread')" :disabled="stack.at === 0" @click="emit('page', stack.at - 1)">
+          <Icon name="chevron-left" size="sm" />
+        </button>
+        <span class="pq-of" role="status" :aria-label="t('projects.question.ofTotal', { current: stack.at + 1, total: stack.total })">{{ stack.at + 1 }}/{{ stack.total }}</span>
+        <button type="button" class="pq-turn" :aria-label="t('projects.question.nextThread')" :title="t('projects.question.nextThread')" :disabled="stack.at >= stack.total - 1" @click="emit('page', stack.at + 1)">
+          <Icon name="chevron-right" size="sm" />
+        </button>
+      </template>
     </div>
   </div>
 </template>
@@ -308,6 +325,8 @@ defineExpose({ reveal });
 .pq-link:disabled { cursor: default; opacity: .6; }
 .pq-dot { margin: 0 6px; }
 .pq-pager { display: flex; align-items: center; justify-content: flex-end; gap: 2px; margin-top: 2px; color: var(--color-text-muted); font-size: var(--text-sm); }
+.pq-head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; margin-bottom: 8px; color: var(--color-text-muted); font-size: var(--text-sm); }
+.pq-gap { width: 12px; }
 .pq-of { min-width: 28px; text-align: center; font-variant-numeric: tabular-nums; }
 .pq-turn {
   display: flex;

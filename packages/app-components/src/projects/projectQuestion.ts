@@ -33,6 +33,32 @@ export function isAnswered(answer: QuestionAnswer | undefined): boolean {
   }
 }
 
+const POINTER = /^Answered together with "([\s\S]*)" in the same reply\.$/;
+
+function replyPointer(question: string): string {
+  return `Answered together with "${question}" in the same reply.`;
+}
+
+export function pointedQuestion(answer: string): string | undefined {
+  return POINTER.exec(answer.trim())?.[1];
+}
+
+export interface AnswerRecordItem {
+  questions: string[];
+  answer: string;
+}
+
+export function answerRecord(rows: readonly { question: string; answer: string }[]): AnswerRecordItem[] {
+  const items: AnswerRecordItem[] = [];
+  for (const row of rows) {
+    const pointed = pointedQuestion(row.answer);
+    const shared = pointed === undefined ? undefined : (items.find((item) => item.questions.includes(pointed)) ?? items.at(-1));
+    if (shared !== undefined) shared.questions.push(row.question);
+    else if (pointed === undefined) items.push({ questions: [row.question], answer: row.answer });
+  }
+  return items;
+}
+
 export function openQuestions(question: UIQuestion, answers: Record<string, QuestionAnswer>): UIQuestion['questions'] {
   return question.questions.filter((item) => !isAnswered(answers[item.id]));
 }
@@ -53,7 +79,7 @@ export function answerByMessage(
   for (const item of question.questions) {
     const chosen = answers[item.id];
     if (item === first) next[item.id] = { kind: 'other', text: reply };
-    else if (targets.includes(item)) next[item.id] = { kind: 'other', text: `Answered together with "${first.question}" in the same reply.` };
+    else if (targets.includes(item)) next[item.id] = { kind: 'other', text: replyPointer(first.question) };
     else if (chosen !== undefined && isAnswered(chosen)) next[item.id] = chosen;
   }
   return { answers: next, method: 'enter' };

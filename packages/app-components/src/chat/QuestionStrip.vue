@@ -4,7 +4,8 @@ import { useI18n } from 'vue-i18n';
 import type { QuestionResponse } from '@moonshot-ai/app-core/api';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import ThreadMark from '../projects/ThreadMark.vue';
-import ThreadQuestion from './ThreadQuestion.vue';
+import ProjectQuestionCard from '../projects/ProjectQuestionCard.vue';
+import PeerIcon from './PeerIcon.vue';
 import { ThreadApprovalCardKey, type ThreadApprovalResponse, type WaitingThreadQuestion } from './threadInteraction';
 
 const props = defineProps<{
@@ -25,7 +26,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const approvalCard = inject(ThreadApprovalCardKey, undefined);
 const open = ref(false);
-const bodyRef = ref<InstanceType<typeof ThreadQuestion>>();
+const cardRef = ref<InstanceType<typeof ProjectQuestionCard>>();
 const rootRef = ref<HTMLElement>();
 
 const count = computed(() => props.questions.length);
@@ -81,7 +82,7 @@ async function expand(event: MouseEvent): Promise<void> {
   show(0);
   if (event.detail !== 0) return;
   await nextTick();
-  bodyRef.value?.focusFirst();
+  cardRef.value?.reveal();
 }
 
 async function collapse(): Promise<void> {
@@ -92,7 +93,7 @@ async function collapse(): Promise<void> {
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'Escape' || event.isComposing || !open.value) return;
+  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !open.value) return;
   event.preventDefault();
   event.stopPropagation();
   void collapse();
@@ -112,6 +113,28 @@ function onKeydown(event: KeyboardEvent): void {
       <span class="qs-space" />
       <Icon class="qs-chevron" name="chevron-up" size="sm" />
     </button>
+    <ProjectQuestionCard
+      v-else-if="current.interaction.kind === 'question'"
+      ref="cardRef"
+      :key="current.interaction.question.questionId"
+      class="qs-question"
+      :question="current.interaction.question"
+      :busy-kind="busy ? 'answer' : undefined"
+      :locked="replaced"
+      :stack="{ at, total: count }"
+      @answer="(id, response) => emit('answer', id, response)"
+      @dismiss="emit('dismiss', $event)"
+      @reply-in-chat="emit('openThread', current.threadId, true)"
+      @page="show"
+    >
+      <template #head>
+        <PeerIcon :agent="current.threadId" tile />
+        <span class="qs-dir">{{ t('projects.message.from') }}</span>
+        <button type="button" class="qs-thread" :title="current.title" @click="emit('openThread', current.threadId, false)">{{ current.title }}</button>
+        <span class="qs-space" />
+        <IconButton size="sm" :label="t('projects.question.collapse')" :tooltip="t('projects.question.collapse')" @click="collapse"><Icon name="chevron-down" size="sm" /></IconButton>
+      </template>
+    </ProjectQuestionCard>
     <div v-else class="qs-card" role="group" :aria-label="current.title">
       <div class="qs-from">
         <button type="button" class="qs-thread" :title="current.title" @click="emit('openThread', current.threadId, false)">{{ current.title }}</button>
@@ -121,31 +144,11 @@ function onKeydown(event: KeyboardEvent): void {
           <IconButton size="sm" class="qs-previous" :label="t('projects.question.previous')" :disabled="at === 0" @click="show(at - 1)"><Icon name="chevron-right" size="sm" /></IconButton>
           <IconButton size="sm" :label="t('projects.question.next')" :disabled="at >= count - 1" @click="show(at + 1)"><Icon name="chevron-right" size="sm" /></IconButton>
         </template>
-        <IconButton
-          v-if="current.interaction.kind === 'question'"
-          size="sm"
-          :label="t('projects.question.dismiss')"
-          :tooltip="t('projects.question.dismiss')"
-          :disabled="busy"
-          @click="emit('dismiss', current.interaction.question.questionId)"
-        ><Icon name="close" size="sm" /></IconButton>
         <IconButton size="sm" :label="t('projects.question.collapse')" @click="collapse"><Icon name="chevron-down" size="sm" /></IconButton>
       </div>
-      <ThreadQuestion
-        v-if="current.interaction.kind === 'question'"
-        ref="bodyRef"
-        :key="current.interaction.question.questionId"
-        class="qs-question"
-        :question="current.interaction.question"
-        :busy="busy"
-        :locked="replaced"
-        own
-        @answer="(id, response) => emit('answer', id, response)"
-        @own-answer="emit('openThread', current.threadId, true)"
-      />
       <component
         :is="approvalCard"
-        v-else-if="approvalCard"
+        v-if="approvalCard && current.interaction.kind === 'approval'"
         :key="current.interaction.approvalId"
         class="qs-approval"
         :inert="replaced"
@@ -190,6 +193,8 @@ function onKeydown(event: KeyboardEvent): void {
 .qs-thread:hover { color: var(--color-text); text-decoration: underline; text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
 .qs-of { flex: none; margin: 0 4px 0 12px; font-variant-numeric: tabular-nums; }
 .qs-previous :deep(svg) { transform: scaleX(-1); }
-.qs-question :deep(.tq-text) { padding-top: 4px; }
+.qs-question { margin: 0; }
+.qs-question .qs-thread { color: var(--color-text); font-weight: var(--weight-medium); }
+.qs-dir { flex: none; }
 .qs-approval { margin: 8px; }
 </style>
