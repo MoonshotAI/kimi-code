@@ -405,6 +405,10 @@ jobs:
         run: |
           export PERF_USE="$(node -p 'JSON.stringify({ base: process.env.PERF_BASE_NATIVE })')"
           pnpm exec vitest run --config apps/desktop/tests/perf/tui-startup/vitest.config.ts
+      - if: ${{ !cancelled() }}
+        run: |
+          cp "$RUNNER_TEMP/new/apps/kimi-code/dist-native/intermediates/early.cjs" "$RUNNER_TEMP/tui-startup/" || true
+          gzip -c "$RUNNER_TEMP/new/apps/kimi-code/dist-native/intermediates/main.cjs" > "$RUNNER_TEMP/tui-startup/main.cjs.gz"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
