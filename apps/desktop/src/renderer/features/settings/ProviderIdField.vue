@@ -97,6 +97,7 @@ function onInputKeydown(event: KeyboardEvent): void {
   display: inline-flex;
   align-items: center;
   flex: none;
+  color: var(--color-text-faint);
 }
 .pid-info {
   display: inline-flex;
@@ -126,6 +127,8 @@ function onInputKeydown(event: KeyboardEvent): void {
 .pid-cancel {
   flex: none;
   height: var(--space-8);
+  font-size: var(--text-base);
+  line-height: 20px;
   white-space: nowrap;
 }
 .pid-cancel:hover {

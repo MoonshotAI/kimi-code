@@ -7,13 +7,13 @@ import { MANAGED_KIMI_CODE_PROVIDER_ID } from '../../core/api';
 import { providerDisplayName, providerModelRows, providerRegistryHost } from '../../core/lib';
 import { configStore, authStore } from '../../client/stores';
 import { useModelProvider } from '../../client/composables';
-import { Badge, Button, Icon } from '../../ui';
+import { Badge, Button, Icon, Spinner } from '../../ui';
 import AddProviderPage from './AddProviderPage.vue';
 import ManagedProviderView from './ManagedProviderView.vue';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import ProviderForm from './ProviderForm.vue';
 import SettingsPageAction, { SettingsPageActionsKey } from './SettingsPageAction.vue';
-import { ListSectionSkeleton, SettingsRow, SettingsSection } from './ui';
+import { SettingsRow, SettingsSection, StatusLabel } from './ui';
 
 const emit = defineEmits<{
   login: [];
@@ -114,18 +114,21 @@ function onManagedRow(): void {
   <section class="pp">
     <template v-if="view.kind === 'list'">
       <SettingsPageAction v-if="hasPageActionHost">
-        <Button variant="primary" icon="plus" @click="navigate({ kind: 'add' })">
+        <Button variant="secondary" icon="plus" @click="navigate({ kind: 'add' })">
           {{ t('providers.addProvider') }}
         </Button>
       </SettingsPageAction>
       <div v-else class="pp-head">
         <h3 class="pp-title">{{ t('settings.tabs.providers') }}</h3>
-        <Button variant="primary" size="xs" icon="plus" @click="navigate({ kind: 'add' })">
+        <Button variant="secondary" icon="plus" @click="navigate({ kind: 'add' })">
           {{ t('providers.addProvider') }}
         </Button>
       </div>
 
-      <ListSectionSkeleton v-if="loading" :rows="3" />
+      <div v-if="loading" class="pp-loading">
+        <Spinner size="xs" />
+        <span>{{ t('providers.loading') }}</span>
+      </div>
 
       <template v-else>
         <SettingsSection :title="t('providers.groupManaged')">
@@ -143,7 +146,9 @@ function onManagedRow(): void {
                 <span class="pp-count">{{ t('providers.modelCount', { count: managedModelCount }) }}</span>
                 <Icon name="chevron-right" size="sm" class="pp-chev" />
               </template>
-              <span v-else class="pp-login-tag">{{ t('providers.loginAction') }}</span>
+              <Button v-else variant="secondary" size="xs" @click.stop="emit('login')">
+                {{ t('providers.loginAction') }}
+              </Button>
             </template>
           </SettingsRow>
         </SettingsSection>
@@ -170,12 +175,12 @@ function onManagedRow(): void {
               <Badge v-if="p.registry !== undefined" variant="neutral" size="sm">
                 {{ t('providers.registry.badge', { host: providerRegistryHost(p.registry.url) }) }}
               </Badge>
+              <StatusLabel v-if="!p.hasApiKey" type="pending" :label="t('providers.pendingConfig')" />
             </span>
             <template #trail>
               <span v-if="p.hasApiKey" class="pp-count">
                 {{ t('providers.modelCount', { count: modelCountFor(p) }) }}
               </span>
-              <span v-else class="pp-pending">{{ t('providers.pendingConfig') }}</span>
               <Icon name="chevron-right" size="sm" class="pp-chev" />
             </template>
           </SettingsRow>
@@ -257,33 +262,24 @@ function onManagedRow(): void {
   color: var(--color-text-muted);
   white-space: nowrap;
 }
-.pp-pending {
-  flex: none;
-  font-size: var(--text-xs);
-  line-height: 18px;
-  color: var(--color-text-muted);
-  white-space: nowrap;
-}
 .pp-chev {
   flex: none;
   color: var(--color-text-faint);
 }
 
-.pp-login-tag {
-  flex: none;
-  display: inline-flex;
+.pp-loading {
+  display: flex;
   align-items: center;
-  height: 26px;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-md);
-  background: var(--color-text);
-  color: var(--color-bg);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
+  gap: var(--space-2);
+  padding: var(--space-6) 0;
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  line-height: 20px;
+  color: var(--color-text-faint);
 }
 
 .pp-empty {
-  padding: var(--space-6) 0;
+  padding: var(--space-8) var(--space-4);
   text-align: center;
 }
 .pp-empty-title {

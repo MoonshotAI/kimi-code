@@ -10,9 +10,7 @@ import { useModelProvider } from '../../client/composables';
 import { Badge, Button, Icon, IconButton, Spinner } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import SettingsSubpage from './SettingsSubpage.vue';
-import { ExpandToggle, SettingsRow, SettingsSection } from './ui';
-
-const COLLAPSED_MODEL_COUNT = 6;
+import { SettingsRow, SettingsSection } from './ui';
 
 const props = defineProps<{
   provider?: AppProvider;
@@ -40,11 +38,6 @@ const models = computed(() =>
     ? []
     : providerModelRows(props.provider, config.value?.models),
 );
-const modelsExpanded = ref(false);
-const canToggleModels = computed(() => models.value.length > COLLAPSED_MODEL_COUNT);
-const visibleModels = computed(() =>
-  modelsExpanded.value ? models.value : models.value.slice(0, COLLAPSED_MODEL_COUNT),
-);
 
 const refreshing = ref(false);
 async function refreshModels(): Promise<void> {
@@ -66,7 +59,7 @@ function formatContext(size: string): string {
   const n = Number(size);
   if (!Number.isFinite(n) || n <= 0) return size;
   if (n >= 1048576) return `${Math.round(n / 1048576)}M`;
-  if (n >= 1024) return `${Math.round(n / 1024)}K`;
+  if (n >= 1024) return `${Math.round(n / 1024)}k`;
   return size;
 }
 </script>
@@ -75,6 +68,7 @@ function formatContext(size: string): string {
   <SettingsSubpage
     :parent-title="t('settings.tabs.providers')"
     :title="t('providers.kimiSubscription')"
+    :description="signedIn ? t('providers.managedReadonly') : undefined"
     @back="emit('cancel')"
   >
     <template #lead>
@@ -85,22 +79,20 @@ function formatContext(size: string): string {
       <Badge v-if="signedIn" variant="neutral" size="sm">{{ t('providers.managedBadge') }}</Badge>
     </template>
 
-    <template v-if="signedIn">
-      <SettingsSection>
-        <SettingsRow :label="t('providers.managedAccount')">
-          <template #trail>
-            <span class="mpv-value">{{ accountName }}</span>
-          </template>
-        </SettingsRow>
-        <SettingsRow :label="t('providers.managedAccessMode')">
-          <template #trail>
-            <span class="mpv-value">{{ t('providers.managedOauth') }}</span>
-          </template>
-        </SettingsRow>
-      </SettingsSection>
-
-      <SettingsSection :title="t('providers.availableModels', { count: models.length })">
-        <template #action>
+    <SettingsSection v-if="signedIn">
+      <SettingsRow :label="t('providers.managedAccount')">
+        <template #trail>
+          <span class="mpv-value">{{ accountName }}</span>
+        </template>
+      </SettingsRow>
+      <SettingsRow :label="t('providers.managedAccessMode')">
+        <template #trail>
+          <span class="mpv-value">{{ t('providers.managedOauth') }}</span>
+        </template>
+      </SettingsRow>
+      <div class="mpv-models">
+        <div class="mpv-models-head">
+          <span class="mpv-models-title">{{ t('providers.availableModels', { count: models.length }) }}</span>
           <IconButton
             size="sm"
             :label="t('providers.refreshModels')"
@@ -108,31 +100,18 @@ function formatContext(size: string): string {
             :disabled="refreshing"
             @click="refreshModels"
           >
-            <Spinner v-if="refreshing" size="sm" />
+            <Spinner v-if="refreshing" size="xs" />
             <Icon v-else name="refresh" size="md" />
           </IconButton>
-        </template>
-        <div class="mpv-models">
-          <div class="mpv-chips">
-            <span v-for="m in visibleModels" :key="m.model" class="mpv-chip">
-              {{ m.model }}
-              <span v-if="formatContext(m.maxContextSize)" class="mpv-chip-ctx">{{ formatContext(m.maxContextSize) }}</span>
-            </span>
-          </div>
-          <ExpandToggle
-            v-if="canToggleModels"
-            :expanded="modelsExpanded"
-            :label="modelsExpanded ? t('providers.collapseModels') : t('providers.expandAllModels')"
-            @update:expanded="modelsExpanded = $event"
-          />
         </div>
-      </SettingsSection>
-
-      <p class="mpv-note">
-        <Icon name="info" size="md" />
-        {{ t('providers.managedReadonly') }}
-      </p>
-    </template>
+        <div class="mpv-chips">
+          <span v-for="m in models" :key="m.model" class="mpv-chip">
+            <span class="mpv-chip-name">{{ m.model }}</span>
+            <span v-if="formatContext(m.maxContextSize)" class="mpv-chip-ctx">{{ formatContext(m.maxContextSize) }}</span>
+          </span>
+        </div>
+      </div>
+    </SettingsSection>
 
     <SettingsSection v-else>
       <SettingsRow
@@ -141,7 +120,7 @@ function formatContext(size: string): string {
         :description="t('providers.managedLoginHint')"
       >
         <template #trail>
-          <Button variant="primary" size="xs" @click="emit('login')">
+          <Button variant="primary" @click="emit('login')">
             {{ t('providers.loginAction') }}
           </Button>
         </template>
@@ -158,8 +137,8 @@ function formatContext(size: string): string {
 <style scoped>
 .mpv-value {
   font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  line-height: 18px;
+  font-size: var(--text-base);
+  line-height: 20px;
   color: var(--color-text-muted);
 }
 .mpv-value-faint { color: var(--color-text-faint); }
@@ -168,8 +147,27 @@ function formatContext(size: string): string {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  gap: var(--space-3);
+  padding: 11px 0 var(--space-3);
+}
+.mpv-models-head {
+  display: flex;
+  align-items: center;
   gap: var(--space-2);
-  padding: var(--space-3) 0;
+  width: 100%;
+  min-height: 20px;
+}
+.mpv-models-title {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  line-height: 20px;
+  color: var(--color-text);
+}
+.mpv-models-head :deep(.ui-icon-button--sm svg) {
+  width: 16px;
+  height: 16px;
 }
 .mpv-chips { display: flex; flex-wrap: wrap; gap: var(--space-1-5); }
 .mpv-chip {
@@ -178,22 +176,18 @@ function formatContext(size: string): string {
   gap: var(--space-1);
   height: 24px;
   padding: 0 var(--space-2);
-  border-radius: var(--radius-sm);
-  background: var(--color-fill-1);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-.mpv-chip-ctx { color: var(--color-text-quaternary); }
-
-.mpv-note {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  margin: var(--space-4) 0 0;
-  color: var(--color-text-faint);
+  border-radius: var(--radius-xs);
+  background: var(--color-fill-2);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   line-height: 18px;
+  white-space: nowrap;
 }
+.mpv-chip-name {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-text);
+}
+.mpv-chip-ctx { color: var(--color-text-faint); }
 </style>

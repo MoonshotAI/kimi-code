@@ -907,7 +907,7 @@ describe('the Kimi subscription', () => {
     authStore().managedUserInfo = { ...authStore().managedUserInfo!, nickname: '' };
     await settle();
     getByText(host, 'kim@example.test');
-    expect([...host.querySelectorAll('.mpv-chip')].map(textOf)).toEqual(['k3 1M', 'k2 256K', 'tiny 500', 'bare']);
+    expect([...host.querySelectorAll('.mpv-chip')].map(textOf)).toEqual(['k3 1M', 'k2 256k', 'tiny 500', 'bare']);
 
     let finish = () => {};
     refreshOAuthProviderModels.mockImplementationOnce(async () => {

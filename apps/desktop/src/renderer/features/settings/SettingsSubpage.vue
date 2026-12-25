@@ -53,6 +53,8 @@ onBeforeUnmount(() => {
   </section>
 </template>
 
+<style scoped src="./settings-heading.css"></style>
+
 <style scoped>
 .settings-subpage {
   display: flex;
@@ -75,28 +77,11 @@ onBeforeUnmount(() => {
   flex: none;
   margin-left: calc(-1 * var(--space-1));
 }
-.settings-subpage-sep {
-  flex: none;
-  padding-right: var(--space-2);
-  color: var(--color-text-faint);
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  line-height: 20px;
-}
 .settings-subpage-lead {
   display: inline-flex;
   flex: none;
   align-items: center;
   margin-right: var(--space-2);
-}
-.settings-subpage-title {
-  margin: 0;
-  min-width: 0;
-  color: var(--color-text);
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  font-weight: var(--weight-regular);
-  line-height: 20px;
 }
 .settings-subpage-title + :deep(*) {
   margin-left: var(--space-1-5);

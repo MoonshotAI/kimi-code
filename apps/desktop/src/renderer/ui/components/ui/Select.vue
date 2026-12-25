@@ -295,7 +295,9 @@ onUnmounted(() => {
       @focusout="onFocusOut"
     >
       <span class="ui-select__value" :class="{ 'is-placeholder': !selectedOption }">
-        <img v-if="selectedOption?.icon" class="ui-select__icon" :src="selectedOption.icon" alt="" />
+        <slot name="icon" :option="selectedOption">
+          <img v-if="selectedOption?.icon" class="ui-select__icon" :src="selectedOption.icon" alt="" />
+        </slot>
         <span class="ui-select__value-text">{{ displayLabel }}</span>
       </span>
       <Icon class="ui-select__chevron" name="chevron-down" size="sm" />
@@ -315,6 +317,11 @@ onUnmounted(() => {
       >
         <template v-for="(option, index) in options" :key="`${option.group ?? ''}:${option.value}`">
           <div
+            v-if="option.group && option.group !== options[index - 1]?.group && index > 0"
+            class="ui-select__divider"
+            role="separator"
+          />
+          <div
             v-if="option.group && option.group !== options[index - 1]?.group"
             class="ui-select__group"
           >
@@ -332,7 +339,9 @@ onUnmounted(() => {
             @click="selectOption(option)"
           >
             <Icon class="ui-select__check" name="check" size="sm" />
-            <img v-if="option.icon" class="ui-select__icon ui-select__icon--option" :src="option.icon" alt="" />
+            <slot name="option-icon" :option="option">
+              <img v-if="option.icon" class="ui-select__icon ui-select__icon--option" :src="option.icon" alt="" />
+            </slot>
             <span v-if="option.description" class="ui-select__option-content">
               <span>{{ option.label }}</span>
               <span class="ui-select__option-description">{{ option.description }}</span>
@@ -425,10 +434,15 @@ onUnmounted(() => {
   box-shadow: var(--shadow-lg);
 }
 .ui-select__group {
-  padding: var(--space-2) var(--space-2) var(--space-1);
+  padding: var(--space-1) var(--space-2) 2px;
   color: var(--color-text-faint);
   font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
+  line-height: 18px;
+}
+.ui-select__divider {
+  height: 0;
+  margin: var(--space-1) var(--space-2);
+  border-top: var(--p-hairline) solid var(--color-line);
 }
 .ui-select__option {
   display: flex;

@@ -20,12 +20,12 @@ import {
 import { warningsStore, modelsStore } from '../../client/stores';
 import { useModelProvider } from '../../client/composables';
 import { splitSearchMatches } from '../../lib/highlightMatch';
-import { Banner, Button, Icon, IconButton, Input, isImeKeyEvent, Link, Select } from '../../ui';
+import { Button, Icon, IconButton, Input, isImeKeyEvent, Link, Select } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import ProviderForm from './ProviderForm.vue';
 import ProviderIdField from './ProviderIdField.vue';
 import ProviderModelTable from './ProviderModelTable.vue';
-import { BackLink, BlockState, InlineNotice, ListSectionSkeleton, SettingsRow, SettingsSection } from './ui';
+import { BackLink, BlockState, InlineNotice, SettingsRow, SettingsSection } from './ui';
 import { SettingsSubpageDepthKey } from './useSettingsSubpage';
 
 const emit = defineEmits<{
@@ -90,17 +90,38 @@ const sourceValue = computed(() =>
   source.value === 'preset' ? `${PRESET_VALUE_PREFIX}${presetKey.value}` : source.value,
 );
 
-const sourceOptions = computed(() => [
-  ...visiblePresets.value.map((p) => ({
-    value: `${PRESET_VALUE_PREFIX}${p.key}`,
-    label: presetLabel(p),
-  })),
-  ...(catalogState.value === 'unsupported'
-    ? []
-    : [{ value: 'catalog', label: t('providers.catalog.sourceCatalog') }]),
-  { value: 'registry', label: 'api.json' },
-  { value: 'manual', label: t('providers.chipManual') },
-]);
+const sourceOptions = computed(() => {
+  const presetGroup = t('providers.sourceGroupPreset');
+  const otherGroup = t('providers.sourceGroupOther');
+  return [
+    ...visiblePresets.value.map((p) => ({
+      value: `${PRESET_VALUE_PREFIX}${p.key}`,
+      label: presetLabel(p),
+      group: presetGroup,
+    })),
+    ...(catalogState.value === 'unsupported'
+      ? []
+      : [{ value: 'catalog', label: t('providers.catalog.sourceCatalog'), group: otherGroup }]),
+    { value: 'registry', label: 'api.json', group: otherGroup },
+    { value: 'manual', label: t('providers.chipManual'), group: otherGroup },
+  ];
+});
+
+const SOURCE_ICONS: Record<Exclude<Source, 'preset'>, string> = {
+  catalog: 'layout-grid',
+  registry: 'code',
+  manual: 'tool',
+};
+
+function presetIconId(value: string): string | null {
+  if (!value.startsWith(PRESET_VALUE_PREFIX)) return null;
+  const key = value.slice(PRESET_VALUE_PREFIX.length);
+  return PROVIDER_PRESETS.find((p) => p.key === key)?.catalogId ?? null;
+}
+
+function sourceIconName(value: string): string | null {
+  return SOURCE_ICONS[value as Exclude<Source, 'preset'>] ?? null;
+}
 
 function onSourceChange(value: string): void {
   if (value.startsWith(PRESET_VALUE_PREFIX)) {
@@ -371,29 +392,57 @@ async function submitRegistry(): Promise<void> {
           :aria-label="t('settings.backTo', { page: t('settings.tabs.providers') })"
           @click="emit('cancel')"
         />
-        <h3 v-if="selected === null" class="ap-title settings-heading">
+        <span class="settings-subpage-sep" aria-hidden="true">/</span>
+        <h3 v-if="selected === null" class="settings-subpage-title">
           {{ t('providers.addProvider') }}
         </h3>
         <template v-else>
           <Link variant="muted" class="ap-crumb" @click="backToCatalog">
             {{ t('providers.addProvider') }}
           </Link>
-          <h3 class="ap-title settings-heading">{{ selected.name }}</h3>
+          <span class="settings-subpage-sep" aria-hidden="true">/</span>
+          <h3 class="settings-subpage-title">{{ selected.name }}</h3>
         </template>
       </div>
     </header>
 
-    <div v-show="selected === null" class="ap">
-      <div class="ap-field">
-        <label class="ap-label">{{ t('providers.fieldSource') }}</label>
+    <div v-show="selected === null" class="ap provider-form">
+      <div class="ap-source">
+        <label class="provider-form__label">{{ t('providers.fieldSource') }}</label>
         <Select
           :model-value="sourceValue"
           :options="sourceOptions"
           :aria-label="t('providers.fieldSource')"
           size="sm"
           @update:model-value="onSourceChange"
-        />
-        <p v-if="source === 'registry'" class="ap-hint">{{ t('providers.catalog.registryHint') }}</p>
+        >
+          <template #icon="{ option }">
+            <ProviderBrandIcon
+              v-if="option && presetIconId(String(option.value)) !== null"
+              :id="presetIconId(String(option.value))!"
+              size="xs"
+            />
+            <Icon
+              v-else-if="option && sourceIconName(String(option.value)) !== null"
+              :name="sourceIconName(String(option.value))!"
+              size="md"
+              class="ap-source-icon"
+            />
+          </template>
+          <template #option-icon="{ option }">
+            <ProviderBrandIcon
+              v-if="presetIconId(String(option.value)) !== null"
+              :id="presetIconId(String(option.value))!"
+              size="xs"
+            />
+            <Icon
+              v-else-if="sourceIconName(String(option.value)) !== null"
+              :name="sourceIconName(String(option.value))!"
+              size="md"
+            />
+          </template>
+        </Select>
+        <p v-if="source === 'registry'" class="provider-form__help">{{ t('providers.catalog.registryHint') }}</p>
       </div>
 
       <ProviderForm
@@ -405,16 +454,7 @@ async function submitRegistry(): Promise<void> {
       />
 
       <div v-show="source === 'catalog'" class="ap-catalog">
-        <Input
-          v-model="search"
-          type="search"
-          size="sm"
-          :aria-label="t('providers.catalog.searchPlaceholder')"
-          :placeholder="t('providers.catalog.searchPlaceholder')"
-          autocomplete="off"
-          spellcheck="false"
-        />
-        <ListSectionSkeleton v-if="catalogState === 'loading'" :rows="4" />
+        <BlockState v-if="catalogState === 'loading'" state="loading" />
         <BlockState
           v-else-if="catalogState === 'error'"
           state="error"
@@ -422,76 +462,87 @@ async function submitRegistry(): Promise<void> {
           :retry-label="t('providers.catalog.retry')"
           @retry="loadCatalog"
         />
-        <BlockState
-          v-else-if="filtered.length === 0"
-          state="empty"
-          :title="t('providers.catalog.empty')"
-          :hint="t('providers.catalog.emptyHint')"
-        >
-          <template #icon>
-            <Icon name="search" />
-          </template>
-        </BlockState>
         <template v-else>
-          <SettingsSection v-if="importableEntries.length > 0">
-            <SettingsRow
-              v-for="entry in importableEntries"
-              :key="entry.id"
-              class="ap-row"
-              interactive
-              @click="selectEntry(entry)"
-            >
-              <template #lead>
-                <ProviderBrandIcon :id="entry.id" size="xs" />
-              </template>
-              <span class="ap-name">
-                <template v-for="(segment, index) in splitSearchMatches(entry.name, search)" :key="index">
-                  <mark v-if="segment.match" class="ap-match">{{ segment.text }}</mark>
-                  <template v-else>{{ segment.text }}</template>
-                </template>
-              </span>
-              <template #trail>
-                <span class="ap-count">{{ t('providers.modelCount', { count: entry.models.length }) }}</span>
-                <Icon name="chevron-right" size="sm" class="ap-chev" />
-              </template>
-            </SettingsRow>
-          </SettingsSection>
-          <section v-if="rejectedEntries.length > 0" class="ap-rejected">
-            <h4 class="ap-rejected-title">{{ t('providers.catalog.rejected') }}</h4>
-            <div class="ap-rejected-list">
-              <SettingsRow v-for="entry in rejectedEntries" :key="entry.id" class="ap-row">
+          <label class="settings-search-field">
+            <Icon name="search" size="md" />
+            <input
+              v-model="search"
+              class="settings-search-input"
+              type="search"
+              :aria-label="t('providers.catalog.searchPlaceholder')"
+              :placeholder="t('providers.catalog.searchPlaceholder')"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </label>
+          <div v-if="filtered.length === 0" class="ap-empty">
+            <Icon name="search" size="lg" class="ap-empty-icon" />
+            <div class="ap-empty-title">{{ t('providers.catalog.empty') }}</div>
+            <div class="ap-empty-hint">{{ t('providers.catalog.emptyHint') }}</div>
+          </div>
+          <template v-else>
+            <SettingsSection v-if="importableEntries.length > 0">
+              <SettingsRow
+                v-for="entry in importableEntries"
+                :key="entry.id"
+                class="ap-row"
+                interactive
+                @click="selectEntry(entry)"
+              >
                 <template #lead>
                   <ProviderBrandIcon :id="entry.id" size="xs" />
                 </template>
-                <span class="ap-name ap-name--faint">
+                <span class="ap-name">
                   <template v-for="(segment, index) in splitSearchMatches(entry.name, search)" :key="index">
                     <mark v-if="segment.match" class="ap-match">{{ segment.text }}</mark>
                     <template v-else>{{ segment.text }}</template>
                   </template>
                 </span>
                 <template #trail>
-                  <span class="ap-reason">{{ rejectReasonText(entry) }}</span>
+                  <span class="ap-count">{{ t('providers.modelCount', { count: entry.models.length }) }}</span>
+                  <Icon name="chevron-right" size="lg" class="ap-chev" />
                 </template>
               </SettingsRow>
-            </div>
-          </section>
+            </SettingsSection>
+            <section v-if="rejectedEntries.length > 0" class="ap-rejected">
+              <h4 class="ap-rejected-title">{{ t('providers.catalog.rejected') }}</h4>
+              <div class="ap-rejected-list">
+                <SettingsRow v-for="entry in rejectedEntries" :key="entry.id" class="ap-row">
+                  <template #lead>
+                    <ProviderBrandIcon :id="entry.id" size="xs" />
+                  </template>
+                  <span class="ap-name ap-name--faint">
+                    <template v-for="(segment, index) in splitSearchMatches(entry.name, search)" :key="index">
+                      <mark v-if="segment.match" class="ap-match">{{ segment.text }}</mark>
+                      <template v-else>{{ segment.text }}</template>
+                    </template>
+                  </span>
+                  <template #trail>
+                    <span class="ap-reason">{{ rejectReasonText(entry) }}</span>
+                  </template>
+                </SettingsRow>
+              </div>
+            </section>
+          </template>
         </template>
       </div>
 
-      <div v-show="source === 'registry'" class="ap-registry">
-        <div class="ap-field">
-          <label class="ap-label">{{ t('providers.catalog.registryUrlLabel') }}<span class="req"> *</span></label>
+      <div v-show="source === 'registry'" class="provider-form">
+        <div class="provider-form__field">
+          <label class="provider-form__label">{{ t('providers.catalog.registryUrlLabel') }}<span class="provider-form__req">*</span></label>
           <Input
             v-model="registryForm.url"
             size="sm"
             placeholder="https://example.com/api.json"
+            :error="registryError !== ''"
             autocomplete="off"
             spellcheck="false"
           />
+          <p v-if="registryError" ref="registryErrorBox" class="provider-form__error">{{ registryError }}</p>
         </div>
-        <div class="ap-field">
-          <label class="ap-label">{{ t('providers.fieldApiKey') }}</label>
-          <div class="ap-key-wrap">
+        <div class="provider-form__field">
+          <label class="provider-form__label">{{ t('providers.fieldApiKey') }}</label>
+          <div class="provider-form__key-wrap">
             <Input
               v-model="registryForm.apiKey"
               size="sm"
@@ -501,20 +552,18 @@ async function submitRegistry(): Promise<void> {
               spellcheck="false"
             />
             <IconButton
-              class="ap-key-eye"
+              class="provider-form__key-eye"
               size="sm"
               :label="t(showRegistryKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
               :tooltip="t(showRegistryKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
               @click="showRegistryKey = !showRegistryKey"
             >
-              <Icon :name="showRegistryKey ? 'eye-off' : 'eye'" size="sm" />
+              <Icon :name="showRegistryKey ? 'eye-off' : 'eye'" size="md" />
             </IconButton>
           </div>
         </div>
-        <div v-if="registryError" ref="registryErrorBox">
-          <Banner variant="danger">{{ registryError }}</Banner>
-        </div>
-        <div class="ap-foot">
+        <div class="provider-form__foot">
+          <span class="provider-form__spacer" />
           <Button variant="primary" :disabled="importingRegistry" @click="submitRegistry">
             {{ t('providers.catalog.importAction') }}
           </Button>
@@ -529,9 +578,9 @@ async function submitRegistry(): Promise<void> {
       />
     </div>
 
-    <div v-if="selected !== null" class="ap-import">
-      <div class="ap-field">
-        <label class="ap-label">{{ t('providers.fieldId') }}<span class="req"> *</span></label>
+    <div v-if="selected !== null" class="ap-import provider-form">
+      <div class="provider-form__field">
+        <label class="provider-form__label">{{ t('providers.fieldId') }}<span class="provider-form__req">*</span></label>
         <Input
           v-model="importForm.name"
           size="sm"
@@ -544,31 +593,33 @@ async function submitRegistry(): Promise<void> {
           {{ t('providers.catalog.overwriteWarning', { name: providerDisplayName(overwritten.id, t, [overwritten]) }) }}
         </InlineNotice>
       </div>
-      <div class="ap-field">
-        <label class="ap-label">{{ t('providers.fieldApiKey') }}<span class="req"> *</span></label>
-        <div class="ap-key-wrap">
+      <div class="provider-form__field">
+        <label class="provider-form__label">{{ t('providers.fieldApiKey') }}<span class="provider-form__req">*</span></label>
+        <div class="provider-form__key-wrap">
           <Input
             v-model="importForm.apiKey"
             size="sm"
             :type="showApiKey ? 'text' : 'password'"
             placeholder="sk-…"
+            :error="importError !== ''"
             autocomplete="off"
             spellcheck="false"
           />
           <IconButton
-            class="ap-key-eye"
+            class="provider-form__key-eye"
             size="sm"
             :label="t(showApiKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
             :tooltip="t(showApiKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
             @click="showApiKey = !showApiKey"
           >
-            <Icon :name="showApiKey ? 'eye-off' : 'eye'" size="sm" />
+            <Icon :name="showApiKey ? 'eye-off' : 'eye'" size="md" />
           </IconButton>
         </div>
+        <p v-if="importError" ref="importErrorBox" class="provider-form__error">{{ importError }}</p>
       </div>
-      <div class="ap-field">
-        <label class="ap-label">
-          {{ t('providers.fieldBaseUrl') }}<span v-if="selected.needsBaseUrl" class="req"> *</span>
+      <div class="provider-form__field">
+        <label class="provider-form__label">
+          {{ t('providers.fieldBaseUrl') }}<span v-if="selected.needsBaseUrl" class="provider-form__req">*</span>
         </label>
         <Input
           v-model="importForm.baseUrl"
@@ -578,21 +629,19 @@ async function submitRegistry(): Promise<void> {
           spellcheck="false"
         />
       </div>
-      <div class="ap-field">
-        <label class="ap-label">
-          {{ t('providers.fieldModels') }}<span class="req"> *</span>
-          <span class="ap-hint-inline">{{ t('providers.modelCount', { count: importForm.models.length }) }}</span>
-        </label>
+      <div class="provider-form__field">
+        <div class="provider-form__label">
+          {{ t('providers.fieldModels') }}<span class="provider-form__req">*</span>
+          <span class="provider-form__hint-inline">{{ t('providers.modelCount', { count: importForm.models.length }) }}</span>
+        </div>
         <ProviderModelTable
           v-model="importForm.models"
           :catalog-models="selectedCatalogModels"
           @change="tableTouched = true"
         />
       </div>
-      <div v-if="importError" ref="importErrorBox">
-        <Banner variant="danger">{{ importError }}</Banner>
-      </div>
-      <div class="ap-foot">
+      <div class="provider-form__foot">
+        <span class="provider-form__spacer" />
         <Button variant="primary" :disabled="importing" @click="submitImport">
           {{ t('providers.catalog.importAction') }}
         </Button>
@@ -602,6 +651,10 @@ async function submitRegistry(): Promise<void> {
 </template>
 
 <style scoped src="./settings-heading.css"></style>
+
+<style scoped src="./provider-form.css"></style>
+
+<style scoped src="./search-field.css"></style>
 
 <style scoped>
 .ap-page {
@@ -614,7 +667,6 @@ async function submitRegistry(): Promise<void> {
 .ap-headline {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
   min-height: var(--space-8);
 }
 .ap-back {
@@ -624,6 +676,7 @@ async function submitRegistry(): Promise<void> {
 .ap-crumb {
   flex: none;
   height: 26px;
+  padding-right: var(--space-2);
   font-size: var(--text-base);
   line-height: 20px;
   white-space: nowrap;
@@ -633,8 +686,55 @@ async function submitRegistry(): Promise<void> {
   text-underline-offset: 2px;
 }
 
-.ap { display: flex; flex-direction: column; gap: var(--space-4); }
+.ap-source {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-bottom: var(--space-4);
+}
+.ap-source :deep(.ui-select__value) { gap: var(--space-1-5); }
+.ap-source-icon {
+  width: 18px;
+  height: 18px;
+  color: var(--color-text-muted);
+}
+
 .ap-catalog { display: flex; flex-direction: column; gap: var(--space-3); }
+.ap-catalog > .settings-search-field { flex: none; }
+.ap-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 120px var(--space-4) var(--space-10);
+  text-align: center;
+}
+.ap-empty-icon {
+  width: 24px;
+  height: 24px;
+  margin-bottom: 10px;
+  color: var(--color-text-faint);
+}
+.ap-empty-title {
+  font-size: var(--text-base);
+  line-height: 20px;
+  color: var(--color-text-muted);
+}
+.ap-empty-hint {
+  margin-top: var(--space-1-5);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--color-text-faint);
+}
+
+.ap-row {
+  gap: var(--space-2);
+  min-height: 0;
+  padding: 11px var(--space-2);
+}
+.ap-row::before {
+  inset: 0;
+  border-radius: 0;
+}
 .ap-row :deep(.settings-row__main) { gap: var(--space-2); }
 .ap-name {
   font-size: var(--text-base);
@@ -661,54 +761,18 @@ async function submitRegistry(): Promise<void> {
   flex: none;
   color: var(--color-text-faint);
 }
-.ap-rejected { margin-top: var(--space-3); }
+.ap-rejected {
+  margin-top: var(--space-2);
+  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+}
 .ap-rejected-title {
-  margin: 0 0 var(--space-2);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  line-height: 18px;
-  font-weight: var(--weight-regular);
-  color: var(--color-text-muted);
-}
-.ap-rejected-list > * + * { border-top: var(--p-hairline) solid var(--color-line); }
-
-.ap-import { display: flex; flex-direction: column; gap: var(--space-4); }
-.ap-registry { display: flex; flex-direction: column; gap: var(--space-4); }
-.ap-hint {
   margin: 0;
+  padding: 20px var(--space-2) var(--space-1-5);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   line-height: 18px;
-  color: var(--color-text-faint);
-}
-.ap-field { display: flex; flex-direction: column; gap: var(--space-1); }
-.ap-label {
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-regular);
   color: var(--color-text-muted);
 }
-.req { color: var(--color-danger); }
-.ap-key-wrap { position: relative; }
-.ap-key-wrap :deep(.ui-input) { padding-right: calc(var(--icon-button-sm) + var(--space-2)); }
-.ap-key-eye { position: absolute; right: var(--space-1); top: 50%; transform: translateY(-50%); }
-.ap-hint-inline {
-  font-size: var(--text-xs);
-  color: var(--color-text-faint);
-  font-weight: var(--weight-regular);
-}
-.ap-foot {
-  position: sticky;
-  bottom: 0;
-  z-index: 5;
-  background: var(--color-bg);
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  padding-top: var(--space-3);
-  padding-bottom: var(--space-2);
-  box-shadow: 0 var(--space-5) 0 var(--color-bg);
-  border-top: var(--p-hairline) solid var(--color-subtle);
-}
+.ap-rejected-list > * + * { border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent); }
 </style>

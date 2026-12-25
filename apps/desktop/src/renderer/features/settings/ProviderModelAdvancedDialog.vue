@@ -179,7 +179,7 @@ function confirm(): void {
     panel-class="pmad-panel"
     @close="emit('close')"
   >
-    <div class="pmad">
+    <div class="pmad provider-form">
       <Field :label="t('providers.colModelId')" :error="modelError || undefined">
         <Input
           v-model="model"
@@ -240,12 +240,12 @@ function confirm(): void {
             </button>
           </div>
           <IconButton
-            size="md"
+            size="sm"
             :label="t('providers.advanced.addEffort')"
             :tooltip="t('providers.advanced.addEffort')"
             @click="addEffort"
           >
-            <Icon name="plus" size="sm" />
+            <Icon name="plus" size="md" />
           </IconButton>
         </div>
       </Field>
@@ -270,12 +270,24 @@ function confirm(): void {
   </Dialog>
 </template>
 
+<style scoped src="./provider-form.css"></style>
+
 <style scoped>
 .pmad {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
+  gap: 0;
   padding-top: 4px;
+}
+.pmad :deep(.ui-field) {
+  gap: var(--space-1);
+  padding-bottom: var(--space-4);
+}
+.pmad :deep(.ui-field__label) {
+  padding-bottom: 2px;
+  font-size: var(--text-base);
+  line-height: 20px;
+}
+.pmad :deep(.ui-field__error) {
+  line-height: 18px;
 }
 .pmad-grid2 {
   display: grid;
@@ -324,18 +336,17 @@ function confirm(): void {
 .pmad-caps {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
 }
 .pmad-cap {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
-  min-height: 40px;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-fill-2);
+  gap: var(--space-6);
+  min-height: 42px;
+  padding: var(--space-3) 0;
+  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
   color: var(--color-text);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
+  line-height: 20px;
 }
 </style>
