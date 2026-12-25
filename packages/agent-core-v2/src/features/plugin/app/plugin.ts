@@ -69,6 +69,7 @@ export interface ListPluginsInput {
 export interface GetPluginInfoInput {
   readonly id: string;
   readonly locale?: string;
+  readonly refreshLocalModifications?: boolean;
 }
 
 export interface ExportPluginPackageInput {

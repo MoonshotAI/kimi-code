@@ -517,7 +517,7 @@ export class PluginService extends Service implements IPluginService {
 
   getPluginInfo(input: GetPluginInfoInput): Promise<PluginInfo> {
     return this.runManagementRead(async () => {
-      await this.manager.refreshLocalModificationStates();
+      if (input.refreshLocalModifications !== false) await this.manager.refreshLocalModificationStates();
       const info = this.manager.info(input.id, input.locale);
       if (info === undefined) {
         throw new Error2(
@@ -637,7 +637,7 @@ export class PluginService extends Service implements IPluginService {
         env:
           Object.keys(managedEnv).length === 0
             ? entry.env
-            : { ...managedEnv, ...entry.env },
+            : { ...entry.env, ...managedEnv },
       };
     });
   }

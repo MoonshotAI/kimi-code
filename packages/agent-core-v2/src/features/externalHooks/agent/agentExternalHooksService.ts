@@ -455,6 +455,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       loop.addLoopHook({
         id: 'externalHooks:step-facts',
         point: 'step.stopping',
+        order: -100,
         hook: async (event, signal) => {
           if (event.draft.type === 'aborted') return undefined;
           const turn = this.loop.snapshot().turn;

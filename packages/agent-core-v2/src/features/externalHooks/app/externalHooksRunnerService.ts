@@ -443,7 +443,7 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
 
   private async isRuntimeHookActive(pluginId: string): Promise<boolean> {
     try {
-      const info = await this.plugins.getPluginInfo({ id: pluginId });
+      const info = await this.plugins.getPluginInfo({ id: pluginId, refreshLocalModifications: false });
       if (!info.enabled || info.state !== 'ok') return false;
       if (this.governance === undefined) return true;
       return await this.governance.hasActiveScope(

@@ -442,9 +442,13 @@ interface PendingCallback {
 }
 
 interface PortBinding {
+  instance: PluginSandboxInstance;
   port: PluginMessagePortLike;
   detach: () => void;
   pendingCallbacks: Map<string, PendingCallback>;
+  inFlightRpcs: Map<string, AbortController>;
+  sessionSubscribed: boolean;
+  watchedSessionIds: Set<string>;
 }
 
 interface SessionCardFrameState {
@@ -1550,6 +1554,37 @@ function invokePortCallback(
   });
 }
 
+function syncInstanceSessionWatchState(instance: PluginSandboxInstance): void {
+  const ports = [instance.primaryPort, ...instance.auxiliaryPorts].filter((b): b is PortBinding => b !== null);
+  instance.sessionSubscribed = ports.some((b) => b.sessionSubscribed);
+  instance.watchedSessionIds.clear();
+  for (const b of ports) for (const sid of b.watchedSessionIds) instance.watchedSessionIds.add(sid);
+}
+
+function retainWatchedSession(instance: PluginSandboxInstance, binding: PortBinding, sessionId: string): void {
+  if (binding.watchedSessionIds.has(sessionId)) return;
+  binding.watchedSessionIds.add(sessionId);
+  instance.watchedSessionIds.add(sessionId);
+  const prev = globalWatchedSessionRefs.get(sessionId) ?? 0;
+  globalWatchedSessionRefs.set(sessionId, prev + 1);
+  globalWatchedSessionVersion.value += 1;
+  if (prev === 0) getEventConn()?.subscribeConversation(sessionId, 'main');
+}
+
+function releaseWatchedSession(instance: PluginSandboxInstance, binding: PortBinding, sessionId: string): void {
+  if (!binding.watchedSessionIds.delete(sessionId)) return;
+  syncInstanceSessionWatchState(instance);
+  const next = (globalWatchedSessionRefs.get(sessionId) ?? 1) - 1;
+  if (next <= 0) {
+    globalWatchedSessionRefs.delete(sessionId);
+    globalWatchedSessionVersion.value += 1;
+    forgetPluginStreamSession(sessionId);
+    if (sessionsStore().activeSessionId !== sessionId) getEventConn()?.unsubscribeConversation(sessionId, ['main']);
+  } else {
+    globalWatchedSessionRefs.set(sessionId, next);
+  }
+}
+
 function closePortBinding(binding: PortBinding): void {
   binding.detach();
   for (const [, pending] of binding.pendingCallbacks) {
@@ -1557,42 +1592,25 @@ function closePortBinding(binding: PortBinding): void {
     pending.reject(new Error('Plugin sandbox port closed'));
   }
   binding.pendingCallbacks.clear();
+  for (const ctrl of binding.inFlightRpcs.values()) ctrl.abort(createHostAbortError());
+  binding.inFlightRpcs.clear();
+  for (const sid of Array.from(binding.watchedSessionIds)) releaseWatchedSession(binding.instance, binding, sid);
+  if (binding.sessionSubscribed) {
+    binding.sessionSubscribed = false;
+    syncInstanceSessionWatchState(binding.instance);
+  }
   try {
     binding.port.close?.();
   } catch {}
 }
 
-function retainWatchedSession(instance: PluginSandboxInstance, sessionId: string): void {
-  if (instance.watchedSessionIds.has(sessionId)) return;
-  instance.watchedSessionIds.add(sessionId);
-  const prev = globalWatchedSessionRefs.get(sessionId) ?? 0;
-  globalWatchedSessionRefs.set(sessionId, prev + 1);
-  globalWatchedSessionVersion.value += 1;
-  if (prev === 0) {
-    getEventConn()?.subscribeConversation(sessionId, 'main');
-  }
-}
-
-function releaseWatchedSession(instance: PluginSandboxInstance, sessionId: string): void {
-  if (!instance.watchedSessionIds.delete(sessionId)) return;
-  const next = (globalWatchedSessionRefs.get(sessionId) ?? 1) - 1;
-  if (next <= 0) {
-    globalWatchedSessionRefs.delete(sessionId);
-    globalWatchedSessionVersion.value += 1;
-    forgetPluginStreamSession(sessionId);
-    const isActiveInApp = sessionsStore().activeSessionId === sessionId;
-    if (!isActiveInApp) {
-      getEventConn()?.unsubscribeConversation(sessionId, ['main']);
-    }
-  } else {
-    globalWatchedSessionRefs.set(sessionId, next);
-  }
-}
-
 function releaseAllWatchedSessions(instance: PluginSandboxInstance): void {
-  for (const sid of Array.from(instance.watchedSessionIds)) {
-    releaseWatchedSession(instance, sid);
+  for (const b of [instance.primaryPort, ...instance.auxiliaryPorts]) {
+    if (!b) continue;
+    b.sessionSubscribed = false;
+    for (const sid of Array.from(b.watchedSessionIds)) releaseWatchedSession(instance, b, sid);
   }
+  syncInstanceSessionWatchState(instance);
 }
 
 function flushPendingDeepLinks(instance: PluginSandboxInstance): void {
@@ -3154,11 +3172,16 @@ export const removeKeepAlivePluginPanel = (panelKey: string): void => {
 };
 export const isPluginPanelKeptAlive = (panelKey: string): boolean => keepAliveHiddenPanelsLru.value.includes(panelKey);
 
+const withHiddenSignal = <T extends object>(obj: T, signal?: AbortSignal): T =>
+  signal ? Object.defineProperty(obj, 'signal', { value: signal, enumerable: false, configurable: true }) : obj;
+const assertNotAborted = (signal?: AbortSignal): void => { if (signal?.aborted) throw createHostAbortError(); };
+
 async function handleRpcRequest(
   instance: PluginSandboxInstance,
   binding: PortBinding,
   method: string,
   params: Record<string, unknown>,
+  rpcSignal?: AbortSignal,
 ): Promise<unknown> {
   const api = getClientApi();
   const pluginId = instance.pluginId;
@@ -3921,27 +3944,15 @@ async function handleRpcRequest(
     }
     case 'session.subscribeEvents': {
       assertScopePermission(instance, 'session:read', method);
-      const explicitSid =
-        typeof params['sessionId'] === 'string' && params['sessionId'].trim().length > 0
-          ? params['sessionId'].trim()
-          : '';
-      if (explicitSid) {
-        retainWatchedSession(instance, explicitSid);
-      } else {
-        instance.sessionSubscribed = true;
-      }
+      const explicitSid = typeof params['sessionId'] === 'string' && params['sessionId'].trim() ? params['sessionId'].trim() : '';
+      if (explicitSid) retainWatchedSession(instance, binding, explicitSid);
+      else { binding.sessionSubscribed = true; instance.sessionSubscribed = true; }
       return null;
     }
     case 'session.unsubscribeEvents': {
-      const explicitSid =
-        typeof params['sessionId'] === 'string' && params['sessionId'].trim().length > 0
-          ? params['sessionId'].trim()
-          : '';
-      if (explicitSid) {
-        releaseWatchedSession(instance, explicitSid);
-      } else {
-        instance.sessionSubscribed = false;
-      }
+      const explicitSid = typeof params['sessionId'] === 'string' && params['sessionId'].trim() ? params['sessionId'].trim() : '';
+      if (explicitSid) releaseWatchedSession(instance, binding, explicitSid);
+      else { binding.sessionSubscribed = false; syncInstanceSessionWatchState(instance); }
       return null;
     }
     case 'session.sendPrompt': {
@@ -4136,10 +4147,10 @@ async function handleRpcRequest(
     case 'workspace.deleteSession': {
       assertAnyScopePermission(instance, ['workspace:sessions', 'workspace:all'], method);
       const sessionId = requireExplicitPluginSessionId(params, method);
-      const res = await api.deleteSession(sessionId, {
+      const res = await api.deleteSession(sessionId, withHiddenSignal({
         ...(params['removeWorktree'] === true ? { removeWorktree: true } : {}),
         ...(params['deleteBranch'] === true ? { deleteBranch: true } : {}),
-      });
+      }, rpcSignal));
       return { id: sessionId, deleted: true, ...(res.worktree ? { worktree: res.worktree } : {}) };
     }
     case 'session.listInteractions': {
@@ -4222,7 +4233,7 @@ async function handleRpcRequest(
     case 'workspace.getGitStatus': {
       assertScopePermission(instance, 'workspace:git', method);
       const cwd = typeof params['cwd'] === 'string' && params['cwd'].trim() ? params['cwd'].trim() : undefined;
-      try { return await api.pluginWorkspaceGitStatus(pluginId, { ...resolveCurrentPluginWorkspaceAndSession(), ...(cwd !== undefined ? { cwd } : {}) }); }
+      try { return await api.pluginWorkspaceGitStatus(pluginId, withHiddenSignal({ ...resolveCurrentPluginWorkspaceAndSession(), ...(cwd !== undefined ? { cwd } : {}) }, rpcSignal)); }
       catch (e) { throw normalizePluginWorkspaceRpcError(instance, method, e); }
     }
     case 'workspace.listFiles': {
@@ -4236,13 +4247,13 @@ async function handleRpcRequest(
       const glob = typeof params['glob'] === 'string' && params['glob'].trim() ? params['glob'].trim() : undefined;
       const maxEntries = typeof params['maxEntries'] === 'number' && Number.isFinite(params['maxEntries']) ? Math.max(1, Math.min(10_000, Math.trunc(params['maxEntries']))) : undefined;
       try {
-        return (await api.pluginWorkspaceListFiles(pluginId, {
+        return (await api.pluginWorkspaceListFiles(pluginId, withHiddenSignal({
           ...resolveCurrentPluginWorkspaceAndSession(),
           ...(subPath !== undefined ? { subPath } : {}),
           ...(glob !== undefined ? { glob } : {}),
           ...(maxEntries !== undefined ? { maxEntries } : {}),
           ...(params['includeHidden'] === true ? { includeHidden: true } : {}),
-        })).files;
+        }, rpcSignal))).files;
       } catch (e) { throw normalizePluginWorkspaceRpcError(instance, method, e); }
     }
     case 'workspace.readText': {
@@ -4255,7 +4266,7 @@ async function handleRpcRequest(
         throw Object.assign(new Error(msg), { code: 'PERMISSION_DENIED' });
       }
       const maxBytes = typeof params['maxBytes'] === 'number' && Number.isFinite(params['maxBytes']) ? Math.max(1, Math.min(1_048_576, Math.trunc(params['maxBytes']))) : undefined;
-      try { return (await api.pluginWorkspaceReadText(pluginId, { ...resolveCurrentPluginWorkspaceAndSession(), path: relPath, ...(maxBytes !== undefined ? { maxBytes } : {}) })).content; }
+      try { return (await api.pluginWorkspaceReadText(pluginId, withHiddenSignal({ ...resolveCurrentPluginWorkspaceAndSession(), path: relPath, ...(maxBytes !== undefined ? { maxBytes } : {}) }, rpcSignal))).content; }
       catch (e) { throw normalizePluginWorkspaceRpcError(instance, method, e); }
     }
     case 'workspace.listWorkspaces': {
@@ -4317,7 +4328,7 @@ async function handleRpcRequest(
           : params['tools'] === 'default'
             ? 'default'
             : undefined;
-      const created = await api.createSession({
+      const created = await api.createSession(withHiddenSignal({
         title: typeof params['title'] === 'string' ? params['title'] : undefined,
         workspaceId: requestedWsId,
         cwd: ws?.root,
@@ -4335,7 +4346,8 @@ async function handleRpcRequest(
               },
             }
           : {}),
-      });
+      }, rpcSignal));
+      assertNotAborted(rpcSignal);
       if (params['permissionMode'] === 'manual' || params['permissionMode'] === 'auto') {
         await api.updateSession(created.id, { permissionMode: params['permissionMode'] });
       }
@@ -4386,12 +4398,14 @@ async function handleRpcRequest(
       }
       const wtPath = session.worktree?.path;
       if (!wtPath) return { removed: false, reason: 'not_a_worktree' };
-      const inspection = await api.inspectWorktrees([wtPath]);
+      const inspection = await api.inspectWorktrees(withHiddenSignal([wtPath], rpcSignal));
+      assertNotAborted(rpcSignal);
       const risk = inspection.items.find((item) => item.path === wtPath);
       if (risk && risk.uncommittedFiles > 0) {
         return { removed: false, reason: 'dirty_worktree' };
       }
-      const mergeCheck = await api.pluginWorktreeCheckMerged(pluginId, { path: wtPath });
+      const mergeCheck = await api.pluginWorktreeCheckMerged(pluginId, withHiddenSignal({ path: wtPath }, rpcSignal));
+      assertNotAborted(rpcSignal);
       if (mergeCheck.dirty) {
         return { removed: false, reason: 'dirty_worktree' };
       }
@@ -4405,9 +4419,10 @@ async function handleRpcRequest(
         return { removed: false, reason: 'unmerged_commits' };
       }
       try {
-        await api.removeWorktree({ path: wtPath, deleteBranch: false });
+        await api.removeWorktree(withHiddenSignal({ path: wtPath, deleteBranch: false }, rpcSignal));
         return { removed: true };
       } catch (error) {
+        if (rpcSignal?.aborted || isAbortLikeError(error)) throw error;
         return {
           removed: false,
           reason: error instanceof Error ? error.message : String(error),
@@ -4944,9 +4959,13 @@ function bindPortToInstance(
 ): PortBinding {
   const pendingCallbacks = new Map<string, PendingCallback>();
   const binding: PortBinding = {
+    instance,
     port,
     detach: () => {},
     pendingCallbacks,
+    inFlightRpcs: new Map(),
+    sessionSubscribed: false,
+    watchedSessionIds: new Set(),
   };
 
   binding.detach = attachPortListener(port, (raw) => {
@@ -5001,6 +5020,12 @@ function bindPortToInstance(
       }
       return;
     }
+    if (type === 'rpc.cancel') {
+      const id = typeof msg['id'] === 'string' ? msg['id'] : '';
+      const ctrl = binding.inFlightRpcs.get(id);
+      if (ctrl) { binding.inFlightRpcs.delete(id); ctrl.abort(createHostAbortError()); }
+      return;
+    }
     if (type === 'rpc.request') {
       const id = typeof msg['id'] === 'string' ? msg['id'] : '';
       const method = typeof msg['method'] === 'string' ? msg['method'] : '';
@@ -5012,8 +5037,12 @@ function bindPortToInstance(
             ? { text: rawParams }
             : {};
       if (!id || !method) return;
-      void handleRpcRequest(instance, binding, method, params).then(
+      const rpcCtrl = new AbortController();
+      binding.inFlightRpcs.set(id, rpcCtrl);
+      void handleRpcRequest(instance, binding, method, params, rpcCtrl.signal).then(
         (result) => {
+          binding.inFlightRpcs.delete(id);
+          if (rpcCtrl.signal.aborted) return;
           port.postMessage({
             type: 'rpc.response',
             id,
@@ -5022,6 +5051,8 @@ function bindPortToInstance(
           });
         },
         (error: unknown) => {
+          binding.inFlightRpcs.delete(id);
+          if (rpcCtrl.signal.aborted) return;
           const rawCode = (error as { code?: unknown })?.code;
           const isAbort = isAbortLikeError(error);
           const code = rawCode ?? (isAbort ? 'ABORT_ERR' : undefined);
@@ -6203,12 +6234,13 @@ export function emitPluginSessionEvent(ev: {
     activatePluginsForToolCall(ev.toolName);
   }
   for (const instance of Object.values(instances)) {
-    if (
-      instance &&
-      (instance.sessionSubscribed || instance.watchedSessionIds.has(ev.sessionId)) &&
-      hasScopePermission(instance.effectivePermissions, 'session:read')
-    ) {
-      sendEventToInstance(instance, 'session.event', ev);
+    if (!instance || !hasScopePermission(instance.effectivePermissions, 'session:read')) continue;
+    let frame: { type: 'event'; channel: string; eventId: string; payload: unknown } | undefined;
+    for (const b of [instance.primaryPort, ...instance.auxiliaryPorts]) {
+      if (b && (b.sessionSubscribed || b.watchedSessionIds.has(ev.sessionId))) {
+        frame ??= { type: 'event', channel: 'session.event', eventId: `pev_${++pluginEventFrameSeq}`, payload: unwrapReactiveForClone(ev) };
+        b.port.postMessage(frame);
+      }
     }
   }
 }

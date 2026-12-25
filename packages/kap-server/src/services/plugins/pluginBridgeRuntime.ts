@@ -311,10 +311,19 @@ function createNoopDisposable() {
 }
 
 const DEFAULT_RPC_TIMEOUT_MS = 15000;
+const WORKSPACE_IO_RPC_TIMEOUT_MS = 35000;
+const WORKTREE_RPC_TIMEOUT_MS = 135000;
 const READY_RETRY_INTERVAL_MS = 150;
 const MAX_READY_RETRIES = 60;
 const NO_DEFAULT_TIMEOUT_RPC_METHODS = new Set(['ui.pickFile', 'ui.saveFile', 'session.runPrompt', 'session.ask', 'session.sendPrompt', 'session.generateTitle', 'session.compact', 'mcp.callTool', 'net.fetch', 'backend.call', 'plugins.install', 'plugins.exportPackage']);
-const resolveDefaultRpcTimeoutMs = (m) => (typeof m === 'string' && NO_DEFAULT_TIMEOUT_RPC_METHODS.has(m) ? 0 : DEFAULT_RPC_TIMEOUT_MS);
+const WORKSPACE_IO_RPC_METHODS = new Set(['workspace.getGitStatus', 'workspace.listFiles', 'workspace.readText']);
+const WORKTREE_RPC_METHODS = new Set(['workspace.createSession', 'workspace.removeWorktree', 'workspace.deleteSession', 'workspace.forkSession', 'session.fork']);
+const resolveDefaultRpcTimeoutMs = (m) => (typeof m !== 'string' ? DEFAULT_RPC_TIMEOUT_MS : NO_DEFAULT_TIMEOUT_RPC_METHODS.has(m) ? 0 : WORKTREE_RPC_METHODS.has(m) ? WORKTREE_RPC_TIMEOUT_MS : WORKSPACE_IO_RPC_METHODS.has(m) ? WORKSPACE_IO_RPC_TIMEOUT_MS : DEFAULT_RPC_TIMEOUT_MS);
+const splitRpcTimeout = (o) => {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return [{}, undefined];
+  const { timeoutMs, ...rest } = o;
+  return [rest, typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) ? { timeoutMs } : undefined];
+};
 
 function normalizeTitleSpecInput(rawTitle) {
   if (typeof rawTitle === 'string') return rawTitle;
@@ -793,7 +802,10 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
     const timeoutMs = options && typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs) ? options.timeoutMs : resolveDefaultRpcTimeoutMs(method);
     return new Promise((resolve, reject) => {
       const timer = timeoutMs > 0 ? setTimeout(() => {
-        if (pendingRpc.delete(id)) reject(Object.assign(new Error('Bridge RPC "' + method + '" timed out after ' + timeoutMs + 'ms'), { name: 'TimeoutError', code: 'RPC_TIMEOUT' }));
+        if (pendingRpc.delete(id)) {
+          try { port.postMessage({ type: 'rpc.cancel', id }); } catch {}
+          reject(Object.assign(new Error('Bridge RPC "' + method + '" timed out after ' + timeoutMs + 'ms'), { name: 'TimeoutError', code: 'RPC_TIMEOUT' }));
+        }
       }, timeoutMs) : null;
       pendingRpc.set(id, { resolve, reject, timer, method });
       try { port.postMessage({ type: 'rpc.request', id, method, params }); }
@@ -1910,11 +1922,11 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
       getCurrent() {
         return rpc('workspace.getCurrent', {});
       },
-      getGitStatus(opts = {}) { return rpc('workspace.getGitStatus', opts && typeof opts === 'object' && !Array.isArray(opts) ? { ...opts } : {}); },
-      listFiles(opts = {}) { return rpc('workspace.listFiles', opts && typeof opts === 'object' && !Array.isArray(opts) ? { ...opts } : {}); },
+      getGitStatus(opts = {}) { const [p, rOpts] = splitRpcTimeout(opts); return rpc('workspace.getGitStatus', p, rOpts); },
+      listFiles(opts = {}) { const [p, rOpts] = splitRpcTimeout(opts); return rpc('workspace.listFiles', p, rOpts); },
       readText(relativePath, opts = {}) {
-        const extra = opts && typeof opts === 'object' && !Array.isArray(opts) ? opts : {};
-        return rpc('workspace.readText', { path: typeof relativePath === 'string' ? relativePath : String(relativePath ?? ''), ...(typeof extra.maxBytes === 'number' && Number.isFinite(extra.maxBytes) ? { maxBytes: extra.maxBytes } : {}) });
+        const [extra, rOpts] = splitRpcTimeout(opts);
+        return rpc('workspace.readText', { path: typeof relativePath === 'string' ? relativePath : String(relativePath ?? ''), ...(typeof extra.maxBytes === 'number' && Number.isFinite(extra.maxBytes) ? { maxBytes: extra.maxBytes } : {}) }, rOpts);
       },
       listWorkspaces() {
         return rpc('workspace.listWorkspaces', {});
@@ -1923,7 +1935,8 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         return rpc('workspace.listSessions', opts);
       },
       createSession(input = {}) {
-        return rpc('workspace.createSession', input);
+        const [p, rOpts] = splitRpcTimeout(input);
+        return rpc('workspace.createSession', p, rOpts);
       },
       openSession(input) {
         const sessionId = typeof input === 'string' ? input : input?.sessionId;
@@ -1933,20 +1946,20 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         const sessionId = typeof input === 'string' ? input : input?.sessionId;
         return rpc('workspace.activateSession', { sessionId }).then(() => undefined);
       },
-      removeMergedWorktree(input) {
+      removeMergedWorktree(input, maybeOpts) {
         const sessionId = typeof input === 'string' ? input : input?.sessionId;
-        return rpc('workspace.removeWorktree', { sessionId });
+        const [, rOpts] = splitRpcTimeout(typeof input === 'object' && input ? input : maybeOpts);
+        return rpc('workspace.removeWorktree', { sessionId }, rOpts);
       },
-      removeWorktree(input) {
+      removeWorktree(input, maybeOpts) {
         const sessionId = typeof input === 'string' ? input : input?.sessionId;
-        return rpc('workspace.removeWorktree', { sessionId });
+        const [, rOpts] = splitRpcTimeout(typeof input === 'object' && input ? input : maybeOpts);
+        return rpc('workspace.removeWorktree', { sessionId }, rOpts);
       },
       forkSession(sessionIdOrOpts, maybeOpts) {
-        const payload =
-          typeof sessionIdOrOpts === 'string'
-            ? { ...(maybeOpts || {}), sessionId: sessionIdOrOpts }
-            : { ...(sessionIdOrOpts || {}) };
-        return rpc('workspace.forkSession', payload);
+        const raw = typeof sessionIdOrOpts === 'string' ? { ...(maybeOpts || {}), sessionId: sessionIdOrOpts } : { ...(sessionIdOrOpts || {}) };
+        const [payload, rOpts] = splitRpcTimeout(raw);
+        return rpc('workspace.forkSession', payload, rOpts);
       },
       archiveSession(input) {
         const sessionId = typeof input === 'string' ? input : input?.sessionId;
@@ -1957,11 +1970,9 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         return rpc('workspace.restoreSession', { sessionId });
       },
       deleteSession(input, maybeOpts) {
-        const payload =
-          typeof input === 'string'
-            ? { ...(maybeOpts || {}), sessionId: input }
-            : { ...(input || {}) };
-        return rpc('workspace.deleteSession', payload);
+        const raw = typeof input === 'string' ? { ...(maybeOpts || {}), sessionId: input } : { ...(input || {}) };
+        const [payload, rOpts] = splitRpcTimeout(raw);
+        return rpc('workspace.deleteSession', payload, rOpts);
       },
     },
     tools: {

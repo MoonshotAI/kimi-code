@@ -212,6 +212,8 @@ const CREATED_SESSION_LOOKUP_MS = 30_000;
 const CREATED_SESSION_LOOKUP_PAUSE_MS = 2_000;
 const CREATED_SESSION_LOOKUP_PAGE = 20;
 const VALIDATION_FAILED_CODE = 40001;
+const sigOpt = (v: unknown): { signal?: AbortSignal } =>
+  (v as { signal?: AbortSignal } | undefined)?.signal ? { signal: (v as { signal: AbortSignal }).signal } : {};
 import {
   toAppAgentState,
   toAppCapabilityStatus,
@@ -706,9 +708,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input.tools !== undefined) agentConfig['tools'] = input.tools;
     if (Object.keys(agentConfig).length > 0) body['agent_config'] = agentConfig;
     try {
-      return toAppSession(await this.http.post<WireSession>('/sessions', body));
+      return toAppSession(await this.http.post<WireSession>('/sessions', body, sigOpt(input)));
     } catch (error) {
-      if (!isDaemonTimeoutError(error)) throw error;
+      if (!isDaemonTimeoutError(error) || sigOpt(input).signal?.aborted) throw error;
       const made = await this.findCreatedSession(createId, input.worktree === undefined ? input.workspaceId : undefined);
       if (made === undefined) throw error;
       return toAppSession(made);
@@ -896,6 +898,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     const data = await this.http.post<WireDeleteSessionResponse>(
       `/sessions/${encodeURIComponent(sessionId)}:delete`,
       body,
+      sigOpt(input),
     );
     return toDeleteSessionResult(data);
   }
@@ -1767,6 +1770,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
         path: input.path,
         ...(input.baseRef !== undefined ? { base_ref: input.baseRef } : {}),
       },
+      sigOpt(input),
     );
     return { merged: data.merged, dirty: data.dirty };
   }
@@ -1782,6 +1786,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
         ...(input?.sessionId !== undefined ? { session_id: input.sessionId } : {}),
         ...(input?.cwd !== undefined ? { cwd: input.cwd } : {}),
       },
+      sigOpt(input),
     );
     return {
       cwd: data.cwd,
@@ -1817,6 +1822,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
         ...(input?.maxEntries !== undefined ? { max_entries: input.maxEntries } : {}),
         ...(input?.includeHidden !== undefined ? { include_hidden: input.includeHidden } : {}),
       },
+      sigOpt(input),
     );
     return {
       files: [...data.files],
@@ -1836,6 +1842,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
         path: input.path,
         ...(input.maxBytes !== undefined ? { max_bytes: input.maxBytes } : {}),
       },
+      sigOpt(input),
     );
     return {
       path: data.path,
@@ -2532,7 +2539,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
   }
 
   async inspectWorktrees(paths: string[]): Promise<WorktreeInspection> {
-    const data = await this.http.post<WireInspectWorktreesResponse>('/worktrees:inspect', { paths });
+    const data = await this.http.post<WireInspectWorktreesResponse>('/worktrees:inspect', { paths }, sigOpt(paths));
     return toWorktreeInspection(data);
   }
 
@@ -2542,6 +2549,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input.batchCount !== undefined) body['batch_count'] = input.batchCount;
     const data = await this.http.post<WireRemoveWorktreeResponse>('/worktrees:remove', body, {
       timeoutMs: WORKTREE_SLOW_REQUEST_TIMEOUT_MS,
+      ...sigOpt(input),
     });
     return { removed: true, branchDeleted: data.branch_deleted };
   }

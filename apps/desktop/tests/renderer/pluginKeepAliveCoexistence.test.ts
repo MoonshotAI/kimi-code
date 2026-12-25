@@ -8,6 +8,7 @@ import type {
   AppPluginUiPermissions,
   KimiEventConnection,
   PluginWsBridgeHandlers,
+  WorktreeInspection,
 } from '../../src/renderer/core/api';
 import { createKimiI18n } from '../../src/renderer/i18n';
 import { IconResolverKey } from '../../src/renderer/ui';
@@ -23,6 +24,8 @@ import {
   __resetUiPluginHostForTests,
   bootstrapUiPlugin,
   closePluginPage,
+  emitPluginSessionEvent,
+  ensurePluginPageFrame,
   ensurePluginSandboxBooted,
   ensurePluginSessionCardFrame,
   openPluginPage,
@@ -30,6 +33,7 @@ import {
   removeKeepAlivePluginPanel,
   resolvePluginToolPresentation,
   startUiPluginHost,
+  teardownPluginPageFrame,
   useUiPlugins,
   type PluginMessagePortLike,
   type UiPluginHostViewKind,
@@ -204,7 +208,7 @@ function adaptWorkerPort(port: MicrotaskPort): MicrotaskPort {
 const FULL_PERMISSIONS: AppPluginUiPermissions = {
   network: ['https://api.example.com'],
   sandbox: ['clipboardRead', 'clipboardWrite'],
-  scopes: ['session:read', 'workspace:read', 'tools:register'],
+  scopes: ['session:read', 'workspace:read', 'workspace:sessions', 'tools:register'],
 };
 
 function makeSummary(
@@ -1399,5 +1403,166 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
       });
     });
     expect(wsHandlers).not.toBeNull();
+  });
+
+  it('ref-counts session WS subscriptions per port binding across page and panel bridges and cleans up on page teardown', async () => {
+    const { createKimiBridge } = await loadBridge();
+    const summary = makeSummary('sample-notes', {
+      ui: {
+        apiVersion: 1,
+        main: './dist/index.js',
+        pages: [{ id: 'home', title: 'Home' }],
+      },
+    });
+    usePlugins().state.uiPluginsEnabled = true;
+    usePlugins().state.installed = [summary];
+    startUiPluginHost({ enabled: () => true });
+
+    const inst = bootstrapUiPlugin(summary)!;
+    const primaryWin = createFakeChildWindow();
+    primaryWin.postToHost({
+      type: 'kimi.plugin.ready',
+      pluginId: 'sample-notes',
+      nonce: inst.handshakeNonce,
+    });
+    const primaryPort = adaptWorkerPort(primaryWin.received[0]!.port!);
+    const ctxPrimary = createKimiBridge(primaryPort, primaryWin.received[0]!.data);
+    primaryPort.postMessage({ type: 'kimi.plugin.activated', pluginId: 'sample-notes' });
+
+    const pageSrc = ensurePluginPageFrame('sample-notes:home')!;
+    const pageNonce = new URL(pageSrc).searchParams.get('nonce')!;
+    const pageWin = createFakeChildWindow();
+    pageWin.postToHost({
+      type: 'kimi.plugin.page.ready',
+      pluginId: 'sample-notes',
+      pageId: 'home',
+      nonce: pageNonce,
+    });
+    const pagePort = adaptWorkerPort(pageWin.received[0]!.port!);
+    const ctxPage = createKimiBridge(pagePort, pageWin.received[0]!.data);
+
+    const primaryEvents: string[] = [];
+    const pageEvents: string[] = [];
+    const unsubPrimary = ctxPrimary.session.onEvent('sess-bg-1', (ev: { type: string }) => {
+      primaryEvents.push(ev.type);
+    });
+    const unsubPage = ctxPage.session.onEvent('sess-bg-1', (ev: { type: string }) => {
+      pageEvents.push(ev.type);
+    });
+    const unsubPageOnly = ctxPage.session.onEvent('sess-page-only', () => {});
+    expect(typeof unsubPageOnly).toBe('function');
+
+    await vi.waitFor(() => {
+      expect(fakeEventConn.subscribeConversation).toHaveBeenCalledWith('sess-bg-1', 'main');
+      expect(fakeEventConn.subscribeConversation).toHaveBeenCalledWith('sess-page-only', 'main');
+    });
+    expect(
+      vi.mocked(fakeEventConn.subscribeConversation).mock.calls.filter(([sid]) => sid === 'sess-bg-1'),
+    ).toHaveLength(1);
+
+    emitPluginSessionEvent({ type: 'turn.start', sessionId: 'sess-bg-1' });
+    await vi.waitFor(() => {
+      expect(primaryEvents).toEqual(['turn.start']);
+      expect(pageEvents).toEqual(['turn.start']);
+    });
+
+    unsubPage();
+    await nextTick();
+    expect(fakeEventConn.unsubscribeConversation).not.toHaveBeenCalledWith('sess-bg-1', ['main']);
+
+    emitPluginSessionEvent({ type: 'turn.end', sessionId: 'sess-bg-1' });
+    await vi.waitFor(() => expect(primaryEvents).toEqual(['turn.start', 'turn.end']));
+    expect(pageEvents).toEqual(['turn.start']);
+
+    teardownPluginPageFrame('sample-notes:home');
+    expect(fakeEventConn.unsubscribeConversation).toHaveBeenCalledWith('sess-page-only', ['main']);
+    expect(fakeEventConn.unsubscribeConversation).not.toHaveBeenCalledWith('sess-bg-1', ['main']);
+
+    unsubPrimary();
+    await vi.waitFor(() => {
+      expect(fakeEventConn.unsubscribeConversation).toHaveBeenCalledWith('sess-bg-1', ['main']);
+    });
+  });
+
+  it('uses >=130s default timeout for worktree operations and aborts underlying requests on RPC timeout cancellation', async () => {
+    vi.useFakeTimers();
+    try {
+      const { createKimiBridge } = await loadBridge();
+      let resolveSlowInspect: ((val: WorktreeInspection) => void) | null = null;
+      let inspectAborted = false;
+      const removeWorktreeSpy = vi.fn(async () => ({ removed: true as const, branchDeleted: false }));
+
+      initClientApi(
+        createFakeKimiWebApi({
+          getPluginAssetUrl: (token, rel) => `http://127.0.0.1:54321/api/v1/plugin-assets/${token}/${rel}`,
+          listPluginsState: async () => ({
+            plugins: [...usePlugins().state.installed],
+            uiPluginsEnabled: true,
+            hostVersion: '1.8.0',
+          }),
+          getSession: async (sid) => ({
+            id: sid,
+            title: 'WT Session',
+            cwd: '/wt/slow',
+            busy: false,
+            mainTurnActive: false,
+            model: 'kimi-k2',
+            worktree: { path: '/wt/slow', branch: 'feat/wt' },
+            usage: { contextTokens: 0, contextLimit: 128000 },
+          } as never),
+          inspectWorktrees: (paths) => {
+            const sig = (paths as unknown as { signal?: AbortSignal }).signal;
+            sig?.addEventListener('abort', () => {
+              inspectAborted = true;
+            });
+            return new Promise((resolve) => {
+              resolveSlowInspect = resolve;
+            });
+          },
+          pluginWorktreeCheckMerged: async () => ({ merged: true, dirty: false }),
+          removeWorktree: removeWorktreeSpy,
+        }),
+      );
+
+      const summary = makeSummary('sample-notes');
+      usePlugins().state.uiPluginsEnabled = true;
+      usePlugins().state.installed = [summary];
+      startUiPluginHost({ enabled: () => true });
+
+      const inst = bootstrapUiPlugin(summary)!;
+      const child = createFakeChildWindow();
+      child.postToHost({
+        type: 'kimi.plugin.ready',
+        pluginId: 'sample-notes',
+        nonce: inst.handshakeNonce,
+      });
+      const port = adaptWorkerPort(child.received[0]!.port!);
+      const ctx = createKimiBridge(port, child.received[0]!.data);
+      port.postMessage({ type: 'kimi.plugin.activated', pluginId: 'sample-notes' });
+
+      const slowRemove = ctx.workspace.removeWorktree({ sessionId: 'sess-wt-1' });
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(inspectAborted).toBe(false);
+      resolveSlowInspect!({ items: [{ path: '/wt/slow', uncommittedFiles: 0, unpushedCommits: 0, sessions: [] }], errors: {} });
+      await expect(slowRemove).resolves.toEqual({ removed: true });
+      expect(removeWorktreeSpy).toHaveBeenCalledTimes(1);
+
+      removeWorktreeSpy.mockClear();
+      inspectAborted = false;
+      resolveSlowInspect = null;
+
+      const timedOutRemove = ctx.workspace.removeWorktree({ sessionId: 'sess-wt-2', timeoutMs: 80 });
+      const caught = timedOutRemove.catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(100);
+      const timeoutErr = await caught;
+      expect(timeoutErr).toMatchObject({ code: 'RPC_TIMEOUT' });
+      expect(inspectAborted).toBe(true);
+
+      resolveSlowInspect!({ items: [{ path: '/wt/slow', uncommittedFiles: 0, unpushedCommits: 0, sessions: [] }], errors: {} });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(removeWorktreeSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

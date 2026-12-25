@@ -777,7 +777,7 @@ export function registerPluginsRoutes(
       try {
         const info = await core.accessor
           .get(IPluginService)
-          .getPluginInfo({ id: req.params.plugin_id });
+          .getPluginInfo({ id: req.params.plugin_id, refreshLocalModifications: false });
         const snap = await core.accessor
           .get(IPluginUiGovernanceService)
           .getSnapshot(info.id, info.manifest?.ui, info.trustLevel);
@@ -813,7 +813,7 @@ export function registerPluginsRoutes(
       try {
         const info = await core.accessor
           .get(IPluginService)
-          .getPluginInfo({ id: req.params.plugin_id });
+          .getPluginInfo({ id: req.params.plugin_id, refreshLocalModifications: false });
         const snap = await core.accessor
           .get(IPluginUiGovernanceService)
           .updateGovernance(
@@ -861,7 +861,7 @@ export function registerPluginsRoutes(
       try {
         const info = await core.accessor
           .get(IPluginService)
-          .getPluginInfo({ id: req.params.plugin_id });
+          .getPluginInfo({ id: req.params.plugin_id, refreshLocalModifications: false });
         const snap = await core.accessor
           .get(IPluginUiGovernanceService)
           .updateSettings(info.id, info.manifest?.ui, req.body.values, info.trustLevel);
@@ -906,7 +906,7 @@ export function registerPluginsRoutes(
         }
         const info = await core.accessor
           .get(IPluginService)
-          .getPluginInfo({ id: req.params.plugin_id });
+          .getPluginInfo({ id: req.params.plugin_id, refreshLocalModifications: false });
         if (!info.enabled || info.state !== 'ok') {
           reply.send(
             errEnvelope(
@@ -1827,7 +1827,7 @@ async function resolveAuthorizedActivePlugin(
   try {
     info = await core.accessor
       .get(IPluginService)
-      .getPluginInfo({ id: normalizePluginId(rawPluginId) });
+      .getPluginInfo({ id: normalizePluginId(rawPluginId), refreshLocalModifications: false });
   } catch (error) {
     reply.send(mapPluginError(error, reqId));
     return null;
@@ -2186,7 +2186,7 @@ async function resolveEnabledUiPluginForHostRoute(
   try {
     info = await core.accessor
       .get(IPluginService)
-      .getPluginInfo({ id: normalizePluginId(rawPluginId) });
+      .getPluginInfo({ id: normalizePluginId(rawPluginId), refreshLocalModifications: false });
   } catch (error) {
     if (isError2(error) && error.code === PluginErrors.codes.PLUGIN_NOT_FOUND) {
       reply.code?.(404);
@@ -2441,7 +2441,7 @@ async function loadInstalledUiPluginInfo(core: Scope, rawPluginId: string): Prom
   if (!core.accessor.get(IFlagService).enabled(UI_PLUGINS_FLAG_ID)) {
     throw new Error('UI_PLUGINS_DISABLED');
   }
-  return core.accessor.get(IPluginService).getPluginInfo({ id: normalizePluginId(rawPluginId) });
+  return core.accessor.get(IPluginService).getPluginInfo({ id: normalizePluginId(rawPluginId), refreshLocalModifications: false });
 }
 
 async function assertUiPluginInstalledForStorage(core: Scope, rawPluginId: string): Promise<string> {

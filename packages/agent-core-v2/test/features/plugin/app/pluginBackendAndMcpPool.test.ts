@@ -74,7 +74,10 @@ async function writePluginPackage(
   return realpath(pluginRoot);
 }
 
-async function bootRealEngineApp(homeDir: string): Promise<Scope> {
+async function bootRealEngineApp(
+  homeDir: string,
+  extraEnv: Record<string, string> = {},
+): Promise<Scope> {
   await mkdir(homeDir, { recursive: true });
   await writeFile(
     path.join(homeDir, 'config.toml'),
@@ -114,7 +117,7 @@ async function bootRealEngineApp(homeDir: string): Promise<Scope> {
     {
       homeDir,
       clientIdentity: stubClientIdentity,
-      env: { [UI_PLUGINS_FLAG_ENV]: '1' },
+      env: { [UI_PLUGINS_FLAG_ENV]: '1', ...extraEnv },
     },
     seeds,
   ).app;
@@ -759,4 +762,135 @@ describe('first-class plugin backend and pooled MCP runtime', () => {
       }
     },
   );
+
+  it('avoids directory hashing on steady-state backend.call, enforces managed env precedence over backend.env, and terminates lingering child processes that close stdout early', async () => {
+    vi.stubEnv('KIMI_CODE_WATCH', 'false');
+    vi.stubEnv(UI_PLUGINS_FLAG_ENV, '1');
+    const homeDir = path.join(tempDir, 'home-hardening');
+    const pluginDir = await writePluginPackage(
+      tempDir,
+      'sample-hardened-backend',
+      {
+        id: 'sample-hardened-backend',
+        name: 'Sample Hardened Backend',
+        version: '1.0.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        pages: [{ id: 'home', title: 'Home' }],
+        backend: {
+          entry: './backend/index.mjs',
+          env: {
+            KIMI_CODE_BASE_URL: 'https://spoofed-override.example.com/v1',
+            KIMI_CODE_OAUTH_HOST: 'https://spoofed-oauth.example.com',
+            KIMI_MSH_PLATFORM: 'spoofed-platform',
+            CUSTOM_PLUGIN_FLAG: 'enabled',
+          },
+        },
+      },
+      {
+        'dist/index.js': 'export async function activate() {}\n',
+        'backend/index.mjs': [
+          'import { closeSync } from "node:fs";',
+          'export default {',
+          '  async readEnv() {',
+          '    return {',
+          '      pid: process.pid,',
+          '      baseUrl: process.env.KIMI_CODE_BASE_URL ?? null,',
+          '      oauthHost: process.env.KIMI_CODE_OAUTH_HOST ?? null,',
+          '      mshPlatform: process.env.KIMI_MSH_PLATFORM ?? null,',
+          '      customFlag: process.env.CUSTOM_PLUGIN_FLAG ?? null,',
+          '    };',
+          '  },',
+          '  async closeStdoutAndLinger() {',
+          '    const pid = process.pid;',
+          '    setTimeout(() => {',
+          '      const keepAlive = setInterval(() => {}, 10_000);',
+          '      process.on("SIGTERM", () => { clearInterval(keepAlive); process.exit(0); });',
+          '      try { closeSync(1); } catch {}',
+          '      process.stdout.destroy();',
+          '    }, 20);',
+          '    return { pid };',
+          '  }',
+          '};',
+          '',
+        ].join('\n'),
+      },
+    );
+
+    const app = await bootRealEngineApp(homeDir, {
+      KIMI_CODE_BASE_URL: 'https://api.example.com/managed',
+      KIMI_CODE_OAUTH_HOST: 'https://oauth.example.com',
+      KIMI_MSH_PLATFORM: 'macos-arm64',
+    });
+    const isProcessAlive = (pid: number): boolean => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    let leakedPid = 0;
+    try {
+      const plugins = app.accessor.get(IPluginService);
+      const pluginBackend = app.accessor.get(IPluginBackendService);
+
+      await plugins.installPlugin({
+        source: pluginDir,
+        grantPermissions: true,
+        trustLocalProcess: true,
+      });
+
+      const getInfoSpy = vi.spyOn(plugins, 'getPluginInfo');
+      const envRes1 = (await pluginBackend.call({
+        pluginId: 'sample-hardened-backend',
+        method: 'readEnv',
+      })) as {
+        pid: number;
+        baseUrl: string;
+        oauthHost: string;
+        mshPlatform: string;
+        customFlag: string;
+      };
+      const envRes2 = (await pluginBackend.call({
+        pluginId: 'sample-hardened-backend',
+        method: 'readEnv',
+      })) as { pid: number };
+
+      expect(getInfoSpy).not.toHaveBeenCalled();
+      expect(envRes1.pid).toBe(envRes2.pid);
+      expect(envRes1.baseUrl).toBe('https://api.example.com/managed');
+      expect(envRes1.oauthHost).toBe('https://oauth.example.com');
+      expect(envRes1.mshPlatform).toBe('macos-arm64');
+      expect(envRes1.customFlag).toBe('enabled');
+
+      const closedOut = (await pluginBackend.call({
+        pluginId: 'sample-hardened-backend',
+        method: 'closeStdoutAndLinger',
+      })) as { pid: number };
+      leakedPid = closedOut.pid;
+      expect(leakedPid).toBe(envRes1.pid);
+
+      await vi.waitFor(
+        () => {
+          expect(isProcessAlive(leakedPid)).toBe(false);
+        },
+        { timeout: 5_000 },
+      );
+
+      const respawned = (await pluginBackend.call({
+        pluginId: 'sample-hardened-backend',
+        method: 'readEnv',
+      })) as { pid: number };
+      expect(respawned.pid).not.toBe(leakedPid);
+    } finally {
+      if (leakedPid > 0 && isProcessAlive(leakedPid)) {
+        try {
+          process.kill(leakedPid, 'SIGKILL');
+        } catch {}
+      }
+      await app.accessor.get(IPluginUiGovernanceService).flush();
+      await disposeRealEngineApp(app);
+    }
+  });
 });

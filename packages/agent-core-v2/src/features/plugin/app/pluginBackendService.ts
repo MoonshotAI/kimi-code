@@ -54,6 +54,7 @@ export class PluginBackendService extends Service implements IPluginBackendServi
   declare readonly _serviceBrand: undefined;
   private readonly procs = new Map<string, PooledProc>();
   private readonly inflight = new Map<string, Promise<PooledProc>>();
+  private readonly reaping = new Set<Promise<void>>();
   private seq = 0;
   private disposed = false;
 
@@ -86,11 +87,13 @@ export class PluginBackendService extends Service implements IPluginBackendServi
     }
     const pluginId = normalizePluginId(input.pluginId.trim()), method = input.method.trim();
     if (!pluginId || !isPubMethod(method)) throw fail(`Invalid backend method "${method}" on plugin "${pluginId}"`);
-    const info = await this.plugins.getPluginInfo({ id: pluginId });
-    if (!info.enabled || info.state !== 'ok') throw fail(`Plugin "${pluginId}" is not enabled`);
     const entry = await this.plugins.backendEntry?.(pluginId);
-    if (!entry) throw fail(`Plugin "${pluginId}" does not declare a backend`);
-    if (!entry.enabled) throw fail(`Backend on plugin "${pluginId}" is disabled until local-process trust is approved`);
+    if (!entry || !entry.enabled) {
+      const info = await this.plugins.getPluginInfo({ id: pluginId, refreshLocalModifications: false });
+      if (!info.enabled || info.state !== 'ok') throw fail(`Plugin "${pluginId}" is not enabled`);
+      if (!entry) throw fail(`Plugin "${pluginId}" does not declare a backend`);
+      throw fail(`Backend on plugin "${pluginId}" is disabled until local-process trust is approved`);
+    }
     const handle = await this.acquire(pluginId, entry);
     if ((input.signal as AbortSignal | undefined)?.aborted) throw abortErr(input.signal?.reason);
     const sCtx = await this.resolveSession(input.sessionId);
@@ -104,10 +107,12 @@ export class PluginBackendService extends Service implements IPluginBackendServi
     await this.inflight.get(key)?.catch(() => undefined);
     const cur = this.procs.get(key);
     if (cur) { this.procs.delete(key); await this.killHandle(cur, `Plugin "${key}" backend stopped`); }
+    if (this.reaping.size > 0) await Promise.allSettled(this.reaping);
   }
 
   async stopAll(): Promise<void> {
     await Promise.allSettled([...new Set([...this.procs.keys(), ...this.inflight.keys()])].map((id) => this.stopPlugin(id)));
+    if (this.reaping.size > 0) await Promise.allSettled(this.reaping);
   }
 
   private async resolveSession(raw?: string): Promise<Record<string, string>> {
@@ -174,22 +179,23 @@ export class PluginBackendService extends Service implements IPluginBackendServi
       else w.reject(fail(typeof msg['message'] === 'string' && msg['message'] ? msg['message'] : `Backend call "${w.method}" failed`));
     };
     const drain = () => { for (;;) { const i = buf.indexOf('\n'); if (i === -1) break; const l = buf.slice(0, i); buf = buf.slice(i + 1); onLine(l); } };
-    const onClose = () => {
+    const onClose = (exited: boolean) => {
       if (h.closed) return;
       h.closed = true;
       if (this.procs.get(pluginId) === h) this.procs.delete(pluginId);
       buf += dec.end(); drain(); if (buf) { const t = buf; buf = ''; onLine(t); }
       const msg = `Backend process for "${pluginId}" exited${h.stderrTail.trim() ? `: ${h.stderrTail.trim()}` : ''}`;
       for (const [id, w] of Array.from(h.pending)) { h.pending.delete(id); w.cleanup(); w.reject(fail(msg)); }
-      void proc.dispose(); lease.dispose();
+      if (exited) { void proc.dispose(); lease.dispose(); } else void this.killHandle(h, msg);
     };
     proc.stdin.on('error', () => {});
     proc.stdout.on('data', (c: Buffer | string) => { if (!h.closed) { buf += typeof c === 'string' ? c : dec.write(c); drain(); } });
-    proc.stdout.on('end', onClose);
-    proc.stdout.on('error', onClose);
+    proc.stdout.on('end', () => onClose(false));
+    proc.stdout.on('close', () => onClose(false));
+    proc.stdout.on('error', () => onClose(false));
     proc.stderr.on('data', (c: Buffer | string) => { h.stderrTail = (h.stderrTail + (typeof c === 'string' ? c : c.toString('utf8'))).slice(-4096); });
     proc.stderr.on('error', () => {});
-    void proc.wait().then(onClose, onClose);
+    void proc.wait().then(() => onClose(true), () => onClose(true));
     try { await this.rpc(h, { type: 'ping' }, '__ping__', 30_000); } catch (e) { await this.killHandle(h, 'Startup failed'); throw e; }
     return h;
   }
@@ -217,12 +223,15 @@ export class PluginBackendService extends Service implements IPluginBackendServi
     if (h.stopping) return h.stopping;
     h.closed = true;
     for (const [id, w] of Array.from(h.pending)) { h.pending.delete(id); w.cleanup(); w.reject(fail(reason)); }
-    h.stopping = (async () => {
+    const task = (async () => {
       try { h.proc.stdin.end(); } catch {}
       const wait = (ms: number) => Promise.race([h.proc.wait().then(() => true, () => true), new Promise<false>((r) => { const t = setTimeout(() => r(false), ms); t.unref?.(); })]);
       try { if (!(await wait(250))) { await h.proc.kill(); if (!(await wait(800))) await h.proc.kill('SIGKILL'); } } catch {}
       void h.proc.dispose(); h.lease.dispose();
     })();
-    return h.stopping;
+    h.stopping = task;
+    this.reaping.add(task);
+    void task.finally(() => this.reaping.delete(task));
+    return task;
   }
 }

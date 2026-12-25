@@ -422,4 +422,79 @@ describe('plugin workspace:files & workspace:git guards and PostToolUse / PostTo
       }
     },
   );
+
+  engineTest(
+    'runs final-step PostToolBatch and reports exact final step in Stop when toolDedupe repeat_breaker stops the turn',
+    async ({ model }) => {
+      vi.stubEnv(UI_PLUGINS_FLAG_ENV, '1');
+      vi.stubEnv('KIMI_CODE_REPEAT_BREAKER', '1');
+      const homeDir = await createTempDir('kimi-plugin-repeat-breaker-home-');
+      const workDir = await createTempDir('kimi-plugin-repeat-breaker-work-');
+      cleanups.push(homeDir, workDir);
+      const pluginDir = await writeUiPluginDir(workDir, 'batch-tracker', ['hooks:register']);
+
+      const agent = await openTestAgent(
+        [
+          execEnvServices({
+            processRunner: createCommandRunner('same-out'),
+          }),
+          appService(
+            IBootstrapService,
+            stubBootstrap(homeDir, { [UI_PLUGINS_FLAG_ENV]: '1', KIMI_CODE_REPEAT_BREAKER: '1' }),
+          ),
+        ],
+        { cwd: workDir },
+        { model },
+      );
+
+      try {
+        await agent.rpc.setPermission({ mode: 'auto' });
+        const plugins = agent.get(IPluginService);
+        const hooksRunner = agent.get(IExternalHooksRunnerService);
+        await plugins.installPlugin({ source: pluginDir, grantPermissions: true });
+
+        const batchSteps: number[] = [];
+        const stopDone = deferred<number>();
+
+        const dBatch = await hooksRunner.registerRuntimeHook!({
+          id: 'conn-rb:batch',
+          pluginId: 'batch-tracker',
+          connectionId: 'conn-rb',
+          event: 'PostToolBatch',
+          invoke: async (input) => {
+            batchSteps.push(Number(input['step']));
+            return {};
+          },
+        });
+        const dStop = await hooksRunner.registerRuntimeHook!({
+          id: 'conn-rb:stop',
+          pluginId: 'batch-tracker',
+          connectionId: 'conn-rb',
+          event: 'Stop',
+          invoke: async (input) => {
+            stopDone.resolve(Number(input['step']));
+            return {};
+          },
+        });
+
+        const repeatedCalls = Array.from({ length: 13 }, () => bash('echo loop'));
+        model.script(...repeatedCalls);
+
+        await agent.rpc.prompt({
+          input: [{ type: 'text', text: 'Run repeated command.' }],
+        });
+        await agent.get(IAgentLoopService).settled();
+        const stopStep = await stopDone.promise;
+
+        expect(batchSteps).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+        expect(stopStep).toBe(13);
+
+        dBatch.dispose();
+        dStop.dispose();
+      } finally {
+        await agent.get(IPluginUiGovernanceService).flush();
+        await agent.dispose();
+      }
+    },
+  );
 });

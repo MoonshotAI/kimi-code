@@ -178,7 +178,7 @@ Kimi Code never executes plugin JavaScript directly inside the host `kap-server`
      ```
    - **Top-level `"hooks"` vs. sandbox `ctx.hooks.on(...)`**:
      - Use **top-level `"hooks"`** (`trustLevel: "local-process"`, default `30`s / max `600`s timeout) when the hook needs local Node.js / OS filesystem or git inspection, or must run headlessly in CLI/TUI when no UI window is open.
-     - Use **`ctx.hooks.on(event, matcher?, fn)`** (`trustLevel: "sandbox"`, `"hooks:register"` scope, strict `3s` / `3000ms` timeout) for fast in-memory JavaScript policy checks or hooks that interact with live UI sandbox state without requiring local-process approval.
+     - Use **`ctx.hooks.on(event, matcher?, fn)`** (`trustLevel: "sandbox"`, `"hooks:register"` scope, strict `4s` / `4000ms` timeout) for fast in-memory JavaScript policy checks or hooks that interact with live UI sandbox state without requiring local-process approval.
 
 - **Security Boundary (`trustLevel: "local-process"` Exact Meaning)**:
   - Declaring Tier 2 (`"backend"` or `stdio` `mcpServers`) or Tier 3 (top-level `"hooks"`) automatically sets `trustLevel: "local-process"`.
@@ -196,7 +196,7 @@ Kimi Code never executes plugin JavaScript directly inside the host `kap-server`
   - `"workspace:sessions"`: Create visible or hidden background sessions (`ctx.workspace.createSession({ hidden?, model?, tools? })`), fork, archive, restore, or delete sessions (`ctx.session.fork`, `ctx.workspace.forkSession / archiveSession / restoreSession / deleteSession`), switch active sessions, or clean up merged clean worktrees (`ctx.workspace.removeMergedWorktree`).
   - `"workspace:all"`: List all workspaces and access non-active workspaces (`ctx.workspace.listWorkspaces`).
   - `"tools:register"`: Register runtime tools (`ctx.tools.register`) with dynamic `title(args)` presentation in the chat stream. Pass `disclosure: 'inline'` (default `'deferred'`) so tools registered before session start enter the first-turn inline tool baseline directly, callable without `select_tools` even on models without `dynamically_loaded_tools`.
-  - `"hooks:register"`: Subscribe to lifecycle hooks (`ctx.hooks.on`, including non-truncating `{ appendToolOutput }` on `PostToolUse` and awaited `{ additionalContext }` injection on `PostToolBatch`).
+  - `"hooks:register"`: Subscribe to lifecycle hooks (`ctx.hooks.on`, including `{ appendToolOutput }` on `PostToolUse`—appended after the full tool result without dropping content beyond the 2,000-character hook preview, subject to the engine's overall 50,000-character tool output cap—and bounded-await `{ additionalContext }` injection on `PostToolBatch`).
   - `"commands:register"`: Register runtime slash commands (`ctx.commands.register`).
   - `"mentions:register"`: Register `@` mention data sources (`ctx.composer.registerMention`).
   - `"plugins:manage"`: Query installed plugins, listen for changes, open details, reload, export sanitized `.zip` plugin packages, register custom marketplace tab views, or trigger guarded `.zip` / directory installation (`ctx.plugins`, `ctx.ui.registerMarketplacePage`).
