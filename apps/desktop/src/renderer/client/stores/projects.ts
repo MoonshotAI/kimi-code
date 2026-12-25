@@ -290,7 +290,7 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     };
   }
 
-  function acceptOptimisticPrompt(key: string, id: string, acceptedAs: 'queue' | 'steer'): void {
+  function acceptOptimisticPrompt(key: string, id: string, acceptedAs: 'turn' | 'queue' | 'steer'): void {
     const current = optimisticThreadPromptsByKey.value[key] ?? [];
     optimisticThreadPromptsByKey.value = {
       ...optimisticThreadPromptsByKey.value,
@@ -300,7 +300,7 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
               ...item,
               metadata: {
                 ...item.metadata,
-                ...(acceptedAs === 'queue' ? { 'kimiWeb.queued': true } : {}),
+                'kimiWeb.queued': acceptedAs === 'queue' ? true : undefined,
                 ...(acceptedAs === 'steer' ? { 'kimiWeb.steerPhase': 'accepted' } : {}),
               },
             }

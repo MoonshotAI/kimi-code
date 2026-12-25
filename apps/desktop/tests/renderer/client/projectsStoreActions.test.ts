@@ -8,6 +8,7 @@ import {
 } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { handleProjectPushEvent } from '../../../src/renderer/client/composables/projectEvents';
+import { agentStatesStore } from '../../../src/renderer/client/stores/agentStates';
 import { projectsStore } from '../../../src/renderer/client/stores/projects';
 import {
   createFakeKimiWebApi,
@@ -359,5 +360,22 @@ describe('project actions', () => {
     start({ sendQueuedPromptNow });
     await expect(projectActions().sendQueuedNow(SID, 'main', 'q1')).resolves.toBeUndefined();
     await expect(projectActions().sendQueuedNow(SID, 'main', 'q1')).rejects.toMatchObject({ code: 40401 });
+  });
+
+  it.each([
+    ['a sub-session at rest', false, 'turn', true, true],
+    ['a working sub-session', true, 'queue', false, false],
+    ['a sub-session that came to rest in the meantime', true, 'turn', false, true],
+  ] as const)('a message to %s shows in the conversation only when it does not wait', async (_name, working, acceptedAs, atOnce, afterwards) => {
+    const answer = Promise.withResolvers<{ acceptedAs: 'turn' | 'queue' }>();
+    start({ submitPrompt: (() => answer.promise) as never });
+    agentStatesStore().setState(SID, 't1', { status: working ? 'running' : 'idle', compacting: false, planMode: false, swarmMode: false, towerMode: false });
+    const shown = () => projectActions().mergedThreadTurns(SID, 't1', []).length > 0;
+    const sent = projectActions().submitThreadPrompt(SID, { promptId: 'p1', agentId: 't1', content: [{ type: 'text', text: 'Add a table.' }] });
+    expect(shown()).toBe(atOnce);
+    answer.resolve({ acceptedAs });
+    await sent;
+    expect(shown()).toBe(afterwards);
+    agentStatesStore().$resetSession(SID);
   });
 });

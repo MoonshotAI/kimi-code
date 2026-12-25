@@ -42,6 +42,7 @@ import { getClientApi } from '../client/api';
 import { clientLocale } from '../client/deps';
 import { createKeyedRefetch } from '../lib/keyedRefetch';
 import { movedQueue } from '../lib/queueOrder';
+import { agentStatesStore } from '../stores/agentStates';
 import { projectNewsStore } from '../stores/projectNews';
 import { projectsStore, projectThreadKey, type LoadOptions } from '../stores/projects';
 import { armProjectWelcomeReveal } from './useProjectWelcomeReveal';
@@ -467,7 +468,8 @@ function createProjectActions(store: ProjectsStore) {
     const { promptId, content, metadata } = request;
     const snapshot = metadata?.['kimi_code_composer'];
     await sendOptimistically(
-      projectThreadKey(sessionId, threadId),
+      sessionId,
+      threadId,
       {
         id: `opt_${promptId}`,
         promptId,
@@ -529,21 +531,33 @@ function createProjectActions(store: ProjectsStore) {
       },
     };
     await sendOptimistically(
-      projectThreadKey(sessionId, agentId),
+      sessionId,
+      agentId,
       optimistic,
       async () => (await getClientApi().submitPrompt(sessionId, request)).acceptedAs,
     );
   }
 
+  function threadIsBusy(sessionId: string, threadId: string): boolean {
+    const state = agentStatesStore().stateOf(sessionId, threadId);
+    return state?.status === 'running'
+      || state?.compacting === true
+      || state?.pendingCompaction !== undefined
+      || (store.threadQueueByKey[projectThreadKey(sessionId, threadId)]?.length ?? 0) > 0;
+  }
+
   async function sendOptimistically(
-    key: string,
+    sessionId: string,
+    threadId: string,
     optimistic: AppMessage,
     deliver: () => Promise<'turn' | 'steer' | 'queue' | undefined>,
   ): Promise<void> {
-    store.addOptimisticPrompt(key, optimistic);
+    const key = projectThreadKey(sessionId, threadId);
+    const waits = optimistic.metadata?.['kimiWeb.steered'] !== true && threadIsBusy(sessionId, threadId);
+    store.addOptimisticPrompt(key, waits ? { ...optimistic, metadata: { ...optimistic.metadata, 'kimiWeb.queued': true } } : optimistic);
     try {
       const acceptedAs = await deliver();
-      if (acceptedAs === 'queue' || acceptedAs === 'steer') {
+      if (acceptedAs !== undefined) {
         store.acceptOptimisticPrompt(key, optimistic.id, acceptedAs);
       }
     } catch (error) {

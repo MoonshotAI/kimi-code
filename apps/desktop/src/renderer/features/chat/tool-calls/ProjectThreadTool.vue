@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { titled } from '../../projects/titleSpacing';
 import { Icon } from '../../../ui';
@@ -167,8 +167,15 @@ const one = computed(() => (many.value ? undefined : rows.value[0]));
 const LIVE: ReadonlySet<AppProjectThreadStatus> = new Set(['working', 'queued', 'waiting_on_you']);
 const live = computed(() => running.value || rows.value.some((row) => row.state !== undefined && LIVE.has(row.state.status)));
 
+// The list is open until every sub-session in it came to rest once. Later turns leave the past chat as it is.
+const rested = useHistoryState(`tool:${props.tool.id}:rested`, false);
+watch(
+  () => many.value && !live.value && rows.value.every((row) => row.state !== undefined || row.gone || row.id === undefined),
+  (atRest) => { if (atRest) rested.value = true; },
+  { immediate: true },
+);
 const choice = useHistoryState<boolean | null>(`tool:${props.tool.id}:open`, null);
-const open = computed(() => choice.value ?? (many.value && live.value));
+const open = computed(() => choice.value ?? (many.value && live.value && !rested.value));
 function toggle(): void {
   choice.value = !open.value;
 }

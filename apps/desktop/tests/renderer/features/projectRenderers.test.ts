@@ -547,6 +547,28 @@ describe('what the coordinator did', () => {
     expect(kinds([start('a', 'error')])).toEqual(['tool']);
   });
 
+  it('keeps the list of started sub-sessions open until all came to rest, and folded when one works again later', async () => {
+    const [one, two] = atlasProjectFixture().threads;
+    const threads = async (first: string, second: string) => {
+      projectActions().setSessionThreads('s1', [{ ...one!, status: first }, { ...two!, status: second }] as never);
+      await nextTick();
+    };
+    const start = (thread: typeof one) => tool('ThreadCreate', { title: thread!.title, brief: 'b' }, { thread_id: thread!.id });
+    await threads('working', 'queued');
+    const { host } = chat([assistant([start(one), start(two)])]);
+    const open = () => host.querySelector('.act-toggle')!.getAttribute('aria-expanded');
+    expect(open()).toBe('true');
+    await threads('idle', 'working');
+    expect(open()).toBe('true');
+    await threads('idle', 'idle');
+    expect(open()).toBe('false');
+    await threads('working', 'idle');
+    expect(open()).toBe('false');
+    host.querySelector<HTMLElement>('.act-toggle')!.click();
+    await nextTick();
+    expect(open()).toBe('true');
+  });
+
   describe('adding finished work', () => {
     const add = (ids: string[], results: object[] | undefined, args: object = {}, overrides: Partial<ToolCall> = {}) =>
       tool('MergeThreads', { thread_ids: ids, ...args }, results && { results, pushed: false }, overrides);
