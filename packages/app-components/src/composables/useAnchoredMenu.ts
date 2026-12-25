@@ -8,17 +8,22 @@ interface AnchoredMenuEl {
 const GAP = 4;
 const VIEWPORT_MARGIN = 8;
 
-export function useAnchoredMenu(menuRef: Ref<AnchoredMenuEl | null | undefined>, additionalMenuRef?: Ref<AnchoredMenuEl | null | undefined>) {
+export function useAnchoredMenu(
+  menuRef: Ref<AnchoredMenuEl | null | undefined>,
+  additionalMenuRef?: Ref<AnchoredMenuEl | null | undefined>,
+  options: { keepOpenOnResize?: boolean } = {},
+) {
   const open = ref(false);
   const menuStyle = ref<Record<string, string>>({});
   let trigger: HTMLElement | null = null;
   let returnFocus: HTMLElement | undefined;
+  let anchoredRight = false;
 
   function removeListeners(): void {
     document.removeEventListener('mousedown', onDocMouseDown);
     document.removeEventListener('keydown', onOutsideKeyDown, true);
     document.removeEventListener('keydown', onDocKeyDown);
-    window.removeEventListener('resize', close);
+    window.removeEventListener('resize', onResize);
     window.removeEventListener('blur', close);
   }
 
@@ -26,7 +31,7 @@ export function useAnchoredMenu(menuRef: Ref<AnchoredMenuEl | null | undefined>,
     document.addEventListener('mousedown', onDocMouseDown);
     document.addEventListener('keydown', onOutsideKeyDown, true);
     document.addEventListener('keydown', onDocKeyDown);
-    window.addEventListener('resize', close);
+    window.addEventListener('resize', onResize);
     window.addEventListener('blur', close);
   }
 
@@ -35,6 +40,18 @@ export function useAnchoredMenu(menuRef: Ref<AnchoredMenuEl | null | undefined>,
     open.value = false;
     trigger = null;
     removeListeners();
+  }
+
+  function onResize(): void {
+    if (!options.keepOpenOnResize || trigger === null || !trigger.isConnected) {
+      close();
+      return;
+    }
+    const r = trigger.getBoundingClientRect();
+    void place(r.left, r.bottom + GAP, {
+      flipAboveGap: r.height + GAP * 2,
+      alignRightTo: anchoredRight ? r.right : undefined,
+    });
   }
 
   function onDocMouseDown(e: MouseEvent): void {
@@ -95,12 +112,14 @@ export function useAnchoredMenu(menuRef: Ref<AnchoredMenuEl | null | undefined>,
 
   async function show(e: MouseEvent): Promise<void> {
     trigger = e.currentTarget as HTMLElement;
+    anchoredRight = false;
     const r = trigger.getBoundingClientRect();
     await place(r.left, r.bottom + GAP, { flipAboveGap: r.height + GAP * 2 });
   }
 
   async function showAnchored(e: MouseEvent, align: 'left' | 'right'): Promise<void> {
     trigger = e.currentTarget as HTMLElement;
+    anchoredRight = align === 'right';
     const r = trigger.getBoundingClientRect();
     await place(r.left, r.bottom + GAP, {
       flipAboveGap: r.height + GAP * 2,

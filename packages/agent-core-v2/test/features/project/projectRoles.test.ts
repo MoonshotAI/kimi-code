@@ -124,7 +124,7 @@ describe('project roles', () => {
       [undefined, { name: ' ' }],
       [undefined, { prompt: 'no name' }],
       ['writer', { name: '' }],
-      ['writer', { color: 'orange' as never }],
+      ['writer', { color: 'magenta' as never }],
       ['writer', { icon: '../x' }],
       ['writer', { raw: '---\nname: [\n---\n' }],
     ] as const) {

@@ -51,8 +51,16 @@ export const RoleWriteInputSchema = z.object({
     .string()
     .optional()
     .describe('The complete instructions for threads with this role. They replace the present ones, so include everything that should stay.'),
-  icon: z.string().optional().describe('Icon id. Leave it out unless the user asks for an icon.'),
-  color: z.enum(PROJECT_COLORS as [ProjectColor, ...ProjectColor[]]).optional().describe('Color of the icon. Leave it out unless the user asks for a color.'),
+  icon: z
+    .string()
+    .optional()
+    .describe(
+      'Icon id, optional; leave it out unless the user asks for an icon. Any id from the app\'s icon list works, for example x-code, terminal, bug, x-pull, x-eye, todo, rocket, search, microscope, pencil, file-text, palette, x-database, server, cloud, chat, briefcase or leaf.',
+    ),
+  color: z
+    .enum(PROJECT_COLORS as [ProjectColor, ...ProjectColor[]])
+    .optional()
+    .describe(`Color of the icon: ${PROJECT_COLORS.join(', ')}. Leave it out unless the user asks for a color.`),
 });
 
 export type RoleWriteInput = z.infer<typeof RoleWriteInputSchema>;

@@ -16,7 +16,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const button = ref<HTMLButtonElement | null>(null);
 const picker = ref<InstanceType<typeof IconColorPicker> | null>(null);
-const { open, menuStyle, toggleAnchored, close } = useAnchoredMenu(picker);
+const { open, menuStyle, toggleAnchored, close } = useAnchoredMenu(picker, undefined, { keepOpenOnResize: true });
 trackMenuSurface(open, computed(() => picker.value?.el));
 
 async function toggle(event: MouseEvent): Promise<void> {
@@ -24,13 +24,22 @@ async function toggle(event: MouseEvent): Promise<void> {
   if (open.value) picker.value?.focusSelected();
 }
 
+function leavesPicker(event: KeyboardEvent): boolean {
+  const stops = [...(picker.value?.el?.querySelectorAll<HTMLElement>('input, [tabindex="0"]') ?? [])];
+  const at = stops.indexOf(document.activeElement as HTMLElement);
+  return at === -1 || (event.shiftKey ? at === 0 : at === stops.length - 1);
+}
+
 function onPickerKeydown(event: KeyboardEvent): void {
   if (event.isComposing) return;
   if (event.key === 'Escape') {
     event.preventDefault();
     event.stopPropagation();
-  } else if (event.key !== 'Tab') {
+    if (picker.value?.clearQuery()) return;
+  } else if (event.key !== 'Tab' || !leavesPicker(event)) {
     return;
+  } else {
+    event.preventDefault();
   }
   close();
   button.value?.focus();

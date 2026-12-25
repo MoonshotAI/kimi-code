@@ -1,4 +1,5 @@
 import type { AppProjectColor } from '@moonshot-ai/app-core/api';
+import type { IconName } from '@moonshot-ai/app-ui/icons';
 
 const ICON_BY_ID = {
   'x-code': 'code',
@@ -6,37 +7,133 @@ const ICON_BY_ID = {
   'x-tool': 'tool',
   'x-blocks': 'blocks',
   'x-pull': 'git-pull-request',
+  branch: 'worktree-branch',
+  merge: 'git-merge',
   'x-eye': 'eye',
+  bug: 'bug',
+  package: 'package',
+  api: 'api',
+  'x-mobile': 'device-mobile',
+  laptop: 'device-laptop',
+  cpu: 'cpu',
+  robot: 'robot',
   todo: 'check-list',
   target: 'target',
-  search: 'search',
-  microscope: 'microscope',
-  'x-flask': 'flask',
-  thinking: 'thinking',
+  calendar: 'calendar',
+  flag: 'flag',
+  kanban: 'kanban',
+  gauge: 'gauge',
+  rocket: 'rocket',
+  trophy: 'trophy',
+  map: 'map',
+  compass: 'compass',
   pencil: 'pencil',
   'file-text': 'file-text',
   translate: 'translate',
-  mail: 'mail',
   'x-highlight': 'highlight',
   'x-type': 'typography',
+  quote: 'quote',
+  book: 'book',
+  notebook: 'notebook',
+  palette: 'palette',
+  ruler: 'ruler',
   image: 'image',
-  'x-mobile': 'device-mobile',
-  'full-access': 'full-access',
+  camera: 'camera',
+  video: 'video',
+  music: 'music',
   'x-database': 'database',
   histogram: 'histogram',
+  'chart-pie': 'chart-pie',
   server: 'server',
-} as const satisfies Record<string, string>;
+  cloud: 'cloud',
+  network: 'network',
+  layers: 'stack',
+  lock: 'lock',
+  key: 'key',
+  'full-access': 'full-access',
+  search: 'search',
+  microscope: 'microscope',
+  'x-flask': 'flask',
+  'test-tube': 'test-pipe',
+  thinking: 'thinking',
+  brain: 'brain',
+  atom: 'atom',
+  telescope: 'telescope',
+  mail: 'mail',
+  chat: 'message-circle',
+  megaphone: 'speakerphone',
+  bell: 'bell',
+  phone: 'phone',
+  microphone: 'microphone',
+  users: 'users',
+  globe: 'globe',
+  briefcase: 'briefcase',
+  building: 'building',
+  home: 'home',
+  cart: 'shopping-cart',
+  card: 'credit-card',
+  wallet: 'wallet',
+  coins: 'coins',
+  scales: 'scale',
+  leaf: 'leaf',
+  sun: 'sun',
+  moon: 'moon',
+  flame: 'flame',
+  drop: 'droplet',
+  mountain: 'mountain',
+  plane: 'plane',
+  puzzle: 'puzzle',
+  gift: 'gift',
+  heart: 'heart',
+  star: 'star-outline',
+  coffee: 'coffee',
+  gamepad: 'device-gamepad',
+} as const satisfies Record<string, IconName>;
 
-export const ROLE_ICON_IDS: string[] = Object.keys(ICON_BY_ID);
+export type RoleIconGroupId =
+  | 'code'
+  | 'work'
+  | 'writing'
+  | 'data'
+  | 'research'
+  | 'communication'
+  | 'business'
+  | 'nature';
+
+export interface RoleIconGroup {
+  readonly id: RoleIconGroupId;
+  readonly icons: readonly (keyof typeof ICON_BY_ID)[];
+}
+
+export const ROLE_ICON_GROUPS: readonly RoleIconGroup[] = [
+  { id: 'code', icons: ['x-code', 'terminal', 'x-tool', 'x-blocks', 'x-pull', 'branch', 'merge', 'x-eye', 'bug', 'package', 'api', 'x-mobile', 'laptop', 'cpu', 'robot'] },
+  { id: 'work', icons: ['todo', 'target', 'calendar', 'flag', 'kanban', 'gauge', 'rocket', 'trophy', 'map', 'compass'] },
+  { id: 'writing', icons: ['pencil', 'file-text', 'translate', 'x-highlight', 'x-type', 'quote', 'book', 'notebook', 'palette', 'ruler', 'image', 'camera', 'video', 'music'] },
+  { id: 'data', icons: ['x-database', 'histogram', 'chart-pie', 'server', 'cloud', 'network', 'layers', 'lock', 'key', 'full-access'] },
+  { id: 'research', icons: ['search', 'microscope', 'x-flask', 'test-tube', 'thinking', 'brain', 'atom', 'telescope'] },
+  { id: 'communication', icons: ['mail', 'chat', 'megaphone', 'bell', 'phone', 'microphone', 'users', 'globe'] },
+  { id: 'business', icons: ['briefcase', 'building', 'home', 'cart', 'card', 'wallet', 'coins', 'scales'] },
+  { id: 'nature', icons: ['leaf', 'sun', 'moon', 'flame', 'drop', 'mountain', 'plane', 'puzzle', 'gift', 'heart', 'star', 'coffee', 'gamepad'] },
+];
+
+export const ROLE_ICON_IDS: string[] = ROLE_ICON_GROUPS.flatMap((group) => group.icons);
 
 export const ROLE_COLORS: readonly AppProjectColor[] = [
-  'blue',
-  'indigo',
-  'violet',
-  'pink',
+  'red',
   'rose',
-  'green',
+  'pink',
+  'violet',
+  'indigo',
+  'blue',
+  'sky',
   'teal',
+  'green',
+  'lime',
+  'yellow',
+  'amber',
+  'orange',
+  'brown',
+  'slate',
   'grey',
 ];
 
@@ -53,13 +150,21 @@ export function roleIconName(id: string | undefined): string {
 }
 
 const COLOR_VARS: Record<AppProjectColor, string> = {
-  blue: 'var(--color-role-blue)',
-  indigo: 'var(--color-role-indigo)',
-  violet: 'var(--color-role-violet)',
-  pink: 'var(--color-role-pink)',
+  red: 'var(--color-role-red)',
   rose: 'var(--color-role-rose)',
-  green: 'var(--color-role-green)',
+  pink: 'var(--color-role-pink)',
+  violet: 'var(--color-role-violet)',
+  indigo: 'var(--color-role-indigo)',
+  blue: 'var(--color-role-blue)',
+  sky: 'var(--color-role-sky)',
   teal: 'var(--color-role-teal)',
+  green: 'var(--color-role-green)',
+  lime: 'var(--color-role-lime)',
+  yellow: 'var(--color-role-yellow)',
+  amber: 'var(--color-role-amber)',
+  orange: 'var(--color-role-orange)',
+  brown: 'var(--color-role-brown)',
+  slate: 'var(--color-role-slate)',
   grey: 'var(--color-role-grey)',
 };
 

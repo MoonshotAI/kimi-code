@@ -50,7 +50,15 @@ export type ProjectColor =
   | 'rose'
   | 'green'
   | 'teal'
-  | 'grey';
+  | 'grey'
+  | 'red'
+  | 'sky'
+  | 'lime'
+  | 'yellow'
+  | 'amber'
+  | 'orange'
+  | 'brown'
+  | 'slate';
 
 export type ProjectIconId = string;
 

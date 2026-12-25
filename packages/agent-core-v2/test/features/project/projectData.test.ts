@@ -199,7 +199,7 @@ describe('stored project data', () => {
     });
 
     it.each<UpdateProjectInput>([
-      { color: 'orange' as never },
+      { color: 'magenta' as never },
       { icon: '../x' },
       { worktree: { maxSpares: 21 } },
       { worktree: { spareTtlDays: 0 } },
