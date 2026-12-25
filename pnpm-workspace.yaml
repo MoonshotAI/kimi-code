@@ -9,7 +9,7 @@ packages:
   - docs
 
 catalog:
-  zod: 4.6.7
+  zod: 4.3.6
 
 overrides:
   "kimi-code>@tailwindcss/vite": "4.1.18"
