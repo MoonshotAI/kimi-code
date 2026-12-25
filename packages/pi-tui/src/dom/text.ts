@@ -571,7 +571,7 @@ function offsetPaintedAt(
 	column: number,
 	lineIndex: number,
 ): number | undefined {
-	const line = content.renderedText === "" ? undefined : layout.lines[lineIndex];
+	const line = layout.lines[lineIndex];
 	if (!line) return undefined;
 	const cut = ellipsisColumn(content, line, width);
 	let x = 0;
