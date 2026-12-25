@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as slowDisk } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
 import { mcpResultToToolResultData } from '@moonshot-ai/agent-core-v2/features/mcp/agent/output';
@@ -6166,6 +6167,10 @@ function resolveTsxCli(): string {
   return join(dirname(packageJson), 'dist', 'cli.mjs');
 }
 
+function resolveTsxLoader(): string {
+  return pathToFileURL(join(dirname(resolveTsxCli()), 'loader.mjs')).href;
+}
+
 function resolveExecServerFixture(): string {
   const packageJson = require.resolve('@moonshot-ai/agent-core-v2/package.json');
   return join(dirname(packageJson), 'test', 'remote', 'fixtures', 'exec-server-child.ts');
@@ -6243,6 +6248,70 @@ slowEnvironmentTest('offers the MCP tools of the project in the first request of
   await kap.waitIdle(sessionId);
 
   expect(model.requests()[0]!.tools).toContain('mcp__slow__echo');
+});
+
+const remoteAccountHome = mkdtempSync(join(tmpdir(), 'kimi-remote-account-'));
+const LOCAL_MACHINE_MARKER = 'only-on-the-local-machine';
+const hideLocalMachineFolders = `data:text/javascript,${encodeURIComponent(`
+  import { existsSync } from 'node:fs';
+  import fsp from 'node:fs/promises';
+  import { syncBuiltinESMExports } from 'node:module';
+  import { dirname, join } from 'node:path';
+  for (const name of ['readFile', 'open', 'stat', 'lstat', 'realpath']) {
+    const real = fsp[name];
+    fsp[name] = async (path, ...rest) => {
+      if (existsSync(join(dirname(String(path)), ${JSON.stringify(LOCAL_MACHINE_MARKER)}))) {
+        throw Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' });
+      }
+      return real(path, ...rest);
+    };
+  }
+  syncBuiltinESMExports();
+`)}`;
+
+afterAll(async () => {
+  await rm(remoteAccountHome, { recursive: true, force: true });
+});
+
+const remoteMachineTest = base.extend<KapFixtures<RunningServer>>(kapFixtures({
+  startServer,
+  env: PRODUCT_DEFAULT_READ_MODEL,
+  config: {
+    extra: {
+      environments: {
+        remote: {
+          command: process.execPath,
+          args: ['--import', hideLocalMachineFolders, '--import', resolveTsxLoader(), resolveExecServerFixture()],
+          env: { EXEC_SERVER_VERSION: '9.9.9-test', HOME: remoteAccountHome, USERPROFILE: remoteAccountHome },
+        },
+      },
+    },
+  },
+}));
+
+remoteMachineTest('gives a session on a remote machine the global AGENTS.md of this machine and the project AGENTS.md of the remote one', { timeout: 60_000 }, async ({ kap, model }) => {
+  await writeFile(join(kap.home.dataDir, 'AGENTS.md'), 'Global rules kept on this machine.\n');
+  await writeFile(join(kap.home.dataDir, LOCAL_MACHINE_MARKER), '');
+  await mkdir(join(remoteAccountHome, '.agents'), { recursive: true });
+  await writeFile(join(remoteAccountHome, '.agents', 'AGENTS.md'), 'Rules of the remote account.\n');
+  await writeFile(join(kap.home.workspace, 'AGENTS.md'), 'Project rules on the remote machine.\n');
+  model.script(say('done'));
+  const mainAgentBinding = await creationMainAgentBinding(kap.server.core, {});
+  const handle = await kap.server.core.accessor.get(ISessionManager).create({
+    workDir: kap.home.workspace,
+    environmentId: 'remote',
+    environmentCwd: kap.home.workspace,
+    mainAgentBinding,
+  });
+  const sessionId = handle.accessor.get(ISessionContext).sessionId;
+  await kap.prompt(sessionId, 'hi');
+  await kap.waitIdle(sessionId);
+
+  const request = model.requests('main')[0]!;
+  const sent = [request.view.system, ...request.texts('user')].join('\n');
+  expect(sent).toContain('Project rules on the remote machine.');
+  expect(sent).toContain('Global rules kept on this machine.');
+  expect(sent).not.toContain('Rules of the remote account.');
 });
 
 async function runLoopStepHooks(loop: IAgentLoopService): Promise<void> {

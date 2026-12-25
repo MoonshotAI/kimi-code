@@ -2,11 +2,14 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { removeDirectory, startHttpFixture, writeKimiConfig, type HttpEndpoint, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { createFakeModel, held, say as answer, type FakeModel } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestClient, type TestClient } from './_helpers/acpClient';
+
+useFileWatching();
 
 interface SessionAnswer {
   readonly sessionId: string;
