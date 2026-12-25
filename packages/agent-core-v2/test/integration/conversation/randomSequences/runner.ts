@@ -803,7 +803,7 @@ export class Conversation {
     const cut = this.planCut();
     return (
       cut.summaryPrefix.length > 1 ||
-      (cut.preservedStepCount > 0 && this.planCut(0).summaryPrefix.length > 1)
+      (cut.preserveLatestStep && this.planCut(false).summaryPrefix.length > 1)
     );
   }
 
@@ -818,8 +818,8 @@ export class Conversation {
       rejected &&
       prefix.length > 1 &&
       shrinkCompactionHistoryAfterOverflow(prefix, 1, estimate).length > 0;
-    if (rejected && !dropsOldest && cut.preservedStepCount > 0) {
-      const fallbackPrefix = this.planCut(0).summaryPrefix;
+    if (rejected && !dropsOldest && cut.preserveLatestStep) {
+      const fallbackPrefix = this.planCut(false).summaryPrefix;
       dropsOldest =
         fallbackPrefix.length > 1 &&
         shrinkCompactionHistoryAfterOverflow(fallbackPrefix, 1, estimate).length > 0;
@@ -1092,8 +1092,8 @@ export class Conversation {
     return sent;
   }
 
-  private planCut(maxPreservedSteps?: number): CompactionCut {
-    return (this.agent.get(IAgentFullCompactionService) as AgentFullCompactionService).planCut(maxPreservedSteps);
+  private planCut(preserveLatestStep?: boolean): CompactionCut {
+    return (this.agent.get(IAgentFullCompactionService) as AgentFullCompactionService).planCut(preserveLatestStep);
   }
 
   private observeAutomaticCompaction(): void {

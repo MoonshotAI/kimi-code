@@ -14,7 +14,6 @@ import { afterEach, describe, expect, it, test as base, vi } from 'vitest';
 import { compactionRequestUsedTokens } from '#/features/compaction/compactionBudget';
 import {
   COMPACTION_TOOL_RESULT_STUB,
-  MAX_PRESERVED_TAIL_STEP_TOKENS,
   planCompactionCut,
   fullCompactionActiveTurnIdKey,
   fullCompactionCompactionCountInTurnKey,
@@ -224,7 +223,7 @@ describe('compaction cut point', () => {
   it('includes the latest usage-anchored assistant reply in a single-turn history', () => {
     const history: Message[] = [createUserMessage('u1'), assistant('a1', { attributes: { usage } })];
     const cut = planCompactionCut(history);
-    expect(cut).toMatchObject({ anchorIndex: 1, latestUsageIndex: 1, preservedStepCount: 0, compactedCount: 2 });
+    expect(cut).toMatchObject({ anchorIndex: 1, latestUsageIndex: 1, preserveLatestStep: false, compactedCount: 2 });
     expect(cut.summaryPrefix).toHaveLength(2);
     expect(cut.toolStubs).toEqual([]);
   });
@@ -237,7 +236,7 @@ describe('compaction cut point', () => {
       createUserMessage('pending u3'),
     ];
     const cut = planCompactionCut(history);
-    expect(cut).toMatchObject({ anchorIndex: 1, latestUsageIndex: 3, preservedStepCount: 1, compactedCount: 3 });
+    expect(cut).toMatchObject({ anchorIndex: 1, latestUsageIndex: 3, preserveLatestStep: true, compactedCount: 3 });
     expect(cut.summaryPrefix).toEqual(history.slice(0, 3));
     expect(cut.toolStubs).toEqual([]);
     expect(history.slice(cut.compactedCount).map((message) => message.role)).toEqual(['assistant', 'tool', 'tool', 'user']);
@@ -252,19 +251,17 @@ describe('compaction cut point', () => {
     ];
     const expectedStubs = [stub('c1'), stub('c2')];
     const cases: [string, Message[], Parameters<typeof planCompactionCut>[1], number][] = [
-      ['maxPreservedSteps = 0', history, { maxPreservedSteps: 0 }, 6],
+      ['preserveLatestStep = false', history, { preserveLatestStep: false }, 6],
       ['no earlier assistant step', history.slice(2), undefined, 4],
-      ['over 15k hard cap', history, { estimateMessage: () => Math.ceil(MAX_PRESERVED_TAIL_STEP_TOKENS / 2) + 1 }, 6],
-      ['over 20% budget ratio', history, { postCompactionBudget: 1_000, estimateMessage: () => 100 }, 6],
       ['dangling tool calls', history, { hasDanglingToolCalls: true }, 6],
       ['unanswered tool call', [...history.slice(0, 5), createUserMessage('pending u3')], undefined, 5],
     ];
     for (const [name, input, options, compactedCount] of cases) {
       const cut = planCompactionCut(input, options);
-      expect({ name, preservedStepCount: cut.preservedStepCount, compactedCount: cut.compactedCount, toolStubs: cut.toolStubs })
-        .toEqual({ name, preservedStepCount: 0, compactedCount, toolStubs: expectedStubs });
+      expect({ name, preserveLatestStep: cut.preserveLatestStep, compactedCount: cut.compactedCount, toolStubs: cut.toolStubs })
+        .toEqual({ name, preserveLatestStep: false, compactedCount, toolStubs: expectedStubs });
     }
-    const zeroPreserved = planCompactionCut(history, { maxPreservedSteps: 0 });
+    const zeroPreserved = planCompactionCut(history, { preserveLatestStep: false });
     expect(zeroPreserved.anchorIndex).toBe(3);
     expect(zeroPreserved.summaryPrefix.at(-1)).toBe(history[3]);
   });
@@ -278,37 +275,33 @@ describe('compaction cut point', () => {
       assistant('a2', { attributes: { usage: zeroUsage } }),
     ];
     expect(planCompactionCut(zeroUsageHistory)).toMatchObject({
-      anchorIndex: 1, latestUsageIndex: 1, preservedStepCount: 1, compactedCount: 3,
+      anchorIndex: 1, latestUsageIndex: 1, preserveLatestStep: true, compactedCount: 3,
     });
     expect(planCompactionCut([...zeroUsageHistory, partial])).toMatchObject({
-      anchorIndex: 3, latestUsageIndex: 1, preservedStepCount: 0, compactedCount: 4,
+      anchorIndex: 3, latestUsageIndex: 1, preserveLatestStep: false, compactedCount: 4,
     });
 
     const noUsageHistory: Message[] = [createUserMessage('u1'), assistant('a1', { attributes: { usage: zeroUsage } }), ...toolStep(zeroUsage)];
     const preserved = planCompactionCut(noUsageHistory);
-    expect(preserved).toMatchObject({ anchorIndex: -1, latestUsageIndex: -1, preservedStepCount: 1, compactedCount: 3 });
+    expect(preserved).toMatchObject({ anchorIndex: -1, latestUsageIndex: -1, preserveLatestStep: true, compactedCount: 3 });
     expect(preserved.summaryPrefix).toEqual(noUsageHistory.slice(0, 3));
     expect(preserved.toolStubs).toEqual([]);
 
-    for (const cut of [
-      planCompactionCut([...noUsageHistory, partial]),
-      planCompactionCut(noUsageHistory, { estimateMessage: () => MAX_PRESERVED_TAIL_STEP_TOKENS + 1 }),
-    ]) {
-      expect(cut).toMatchObject({ anchorIndex: 3, latestUsageIndex: -1, preservedStepCount: 0, compactedCount: 6 });
-      expect(cut.summaryPrefix).toEqual(noUsageHistory.slice(0, 4));
-      expect(cut.toolStubs).toEqual([stub('c1'), stub('c2')]);
-    }
+    const cut = planCompactionCut([...noUsageHistory, partial]);
+    expect(cut).toMatchObject({ anchorIndex: 3, latestUsageIndex: -1, preserveLatestStep: false, compactedCount: 6 });
+    expect(cut.summaryPrefix).toEqual(noUsageHistory.slice(0, 4));
+    expect(cut.toolStubs).toEqual([stub('c1'), stub('c2')]);
   });
 
   it('summarizes through the committed assistant and stubs its tool results when no assistant carries positive usage on a single-step history', () => {
     const history: Message[] = [createUserMessage('u1'), assistant('a1')];
     const cut = planCompactionCut(history);
-    expect(cut).toMatchObject({ anchorIndex: 1, latestUsageIndex: -1, preservedStepCount: 0, compactedCount: 2 });
+    expect(cut).toMatchObject({ anchorIndex: 1, latestUsageIndex: -1, preserveLatestStep: false, compactedCount: 2 });
     expect(cut.summaryPrefix).toHaveLength(2);
 
     const toolHistory: Message[] = [createUserMessage('u1'), ...toolStep().slice(1)];
     const toolCut = planCompactionCut(toolHistory);
-    expect(toolCut).toMatchObject({ anchorIndex: 1, latestUsageIndex: -1, preservedStepCount: 0, compactedCount: 4 });
+    expect(toolCut).toMatchObject({ anchorIndex: 1, latestUsageIndex: -1, preserveLatestStep: false, compactedCount: 4 });
     expect(toolCut.summaryPrefix).toEqual(toolHistory.slice(0, 2));
     expect(toolCut.toolStubs).toEqual([stub('c1'), stub('c2')]);
   });
@@ -319,11 +312,12 @@ describe('compaction cut point', () => {
       [firstUser, assistant('a1', { attributes: { usage } }), ...toolStep(usage)],
       { postCompactionBudget: 20_000, estimateMessage: (message) => (message === firstUser ? 15_000 : 1_000) },
     );
-    expect(cut).toMatchObject({ preservedStepCount: 0, compactedCount: 6 });
+    expect(cut).toMatchObject({ preserveLatestStep: false, compactedCount: 6 });
     expect(cut.toolStubs).toEqual([stub('c1'), stub('c2')]);
   });
 
   it('falls back to K = 0 when an oversized dynamic tool schema sits in the latest step or must be carried into it', () => {
+    const budget = { postCompactionBudget: 10_000 };
     const schemaMessage: ContextMessage = {
       role: 'system',
       content: [],
@@ -350,15 +344,15 @@ describe('compaction cut point', () => {
     ];
 
     const trailing = [...leading, ...callStep('call_sel', 'select_tools'), schemaMessage];
-    expect(planCompactionCut(trailing)).toMatchObject({ preservedStepCount: 0, compactedCount: trailing.length });
-    expect(planCompactionCut(trailing).toolStubs).toEqual([stub('call_sel')]);
+    expect(planCompactionCut(trailing, budget)).toMatchObject({ preserveLatestStep: false, compactedCount: trailing.length });
+    expect(planCompactionCut(trailing, budget).toolStubs).toEqual([stub('call_sel')]);
 
     const carried = [
       ...trailing,
       ...callStep('call_huge', LARGE_MCP_TOOL),
     ];
-    expect(planCompactionCut(carried)).toMatchObject({ preservedStepCount: 0 });
-    expect(planCompactionCut(carried).toolStubs).toEqual([stub('call_huge')]);
+    expect(planCompactionCut(carried, budget)).toMatchObject({ preserveLatestStep: false });
+    expect(planCompactionCut(carried, budget).toolStubs).toEqual([stub('call_huge')]);
   });
 
   it('falls back to K = 0 when a large trailing pending user prompt exhausts postCompactionBudget, and preserves K = 1 when signed thinking is stripped', () => {
@@ -373,8 +367,8 @@ describe('compaction cut point', () => {
       },
     ];
     const hugePending: ContextMessage = { role: 'user', content: [{ type: 'text', text: 'u '.repeat(40_000) }], origin: { kind: 'user' } };
-    expect(planCompactionCut(history, { postCompactionBudget: 25_000 }).preservedStepCount).toBe(1);
-    expect(planCompactionCut([...history, hugePending], { postCompactionBudget: 25_000 }).preservedStepCount).toBe(0);
+    expect(planCompactionCut(history, { postCompactionBudget: 25_000 }).preserveLatestStep).toBe(true);
+    expect(planCompactionCut([...history, hugePending], { postCompactionBudget: 25_000 }).preserveLatestStep).toBe(false);
   });
 });
 
@@ -634,28 +628,21 @@ describe('FullCompaction', () => {
       'user',
       'assistant',
       'user',
-      'assistant',
-      'tool',
-      'tool',
       'user',
     ]);
     expect(sentTexts(summaryRequest).some((text) => text.includes('LARGE-TOOL-PAYLOAD-'))).toBe(false);
-    expect(
-      summaryRequest.view.messages
-        .filter((message) => message.role === 'tool')
-        .flatMap((message) => message.parts.map((part) => (part.type === 'text' ? part.text : ''))),
-    ).toEqual([COMPACTION_TOOL_RESULT_STUB, COMPACTION_TOOL_RESULT_STUB]);
     expect(maxCompletionTokens(summaryRequest)).toBeGreaterThan(32_000);
     expect(events).toContainEqual(
       expect.objectContaining({
         event: 'compaction.completed',
         args: expect.objectContaining({
-          result: expect.objectContaining({ compactedCount: 6, tokensBefore: 200_000 }),
+          result: expect.objectContaining({ compactedCount: 3, tokensBefore: 200_000 }),
         }),
       }),
     );
     const lastMain = model().requests('main').at(-1)!;
     expect(sentTexts(lastMain).some((text) => text.includes('Summary without large tool payloads.'))).toBe(true);
+    expect(sentTexts(lastMain).some((text) => text.includes('LARGE-TOOL-PAYLOAD-'))).toBe(true);
     const lastAssistant = ctx.context.history().findLast((message) => message.role === 'assistant');
     expect(lastAssistant?.content.map((part) => (part.type === 'text' ? part.text : '')).join('')).toBe('Recovered after large tool overflow.');
     await ctx.expectResumeMatches();
@@ -697,7 +684,7 @@ describe('FullCompaction', () => {
       ),
       say('Recovered after near-window length truncation.'),
     );
-    model().expectCacheBreak('compaction replaces large trailing tool results with stubs after the main response stops at the window limit', { at: 'history' });
+    model().expectCacheBreak('compaction summarizes the prefix and keeps the large trailing tool step after the main response stops at the window limit', { at: 'history' });
     model().lane('compaction').script(say('Summary without large tool payloads.'));
 
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first question' }] });
@@ -710,28 +697,25 @@ describe('FullCompaction', () => {
     expect(compactions).toHaveLength(1);
     const summaryRequest = compactions[0]!;
     expect(sentTexts(summaryRequest).some((text) => text.includes('LARGE-TOOL-PAYLOAD-'))).toBe(false);
-    expect(
-      summaryRequest.view.messages
-        .filter((message) => message.role === 'tool')
-        .flatMap((message) => message.parts.map((part) => (part.type === 'text' ? part.text : ''))),
-    ).toEqual([COMPACTION_TOOL_RESULT_STUB, COMPACTION_TOOL_RESULT_STUB]);
+    expect(summaryRequest.view.messages.some((message) => message.role === 'tool')).toBe(false);
     expect(maxCompletionTokens(summaryRequest)).toBeGreaterThan(1);
     expect(events).toContainEqual(
       expect.objectContaining({
         event: 'compaction.completed',
         args: expect.objectContaining({
-          result: expect.objectContaining({ compactedCount: 6, tokensBefore: 200_000 }),
+          result: expect.objectContaining({ compactedCount: 3, tokensBefore: 200_000 }),
         }),
       }),
     );
     const lastMain = model().requests('main').at(-1)!;
     expect(sentTexts(lastMain).some((text) => text.includes('Summary without large tool payloads.'))).toBe(true);
+    expect(sentTexts(lastMain).some((text) => text.includes('LARGE-TOOL-PAYLOAD-'))).toBe(true);
     const lastAssistant = ctx.context.history().findLast((message) => message.role === 'assistant');
     expect(lastAssistant?.content.map((part) => (part.type === 'text' ? part.text : '')).join('')).toBe('Recovered after near-window length truncation.');
     await ctx.expectResumeMatches();
   });
 
-  it('drops to K = 0 on a second consecutive overflow compaction when keeping the latest step still overflows', async () => {
+  it('drops to K = 0 on a second overflow compaction when no earlier assistant remains in the prefix', async () => {
     const ctx = await openTestAgent({ model: model() }, permissionModeServices('yolo'));
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
@@ -2258,7 +2242,8 @@ describe('FullCompaction', () => {
       expect(compactionRequest.view.messages.slice(0, turnRequest.view.messages.length)).toEqual(
         turnRequest.view.messages,
       );
-      expect(sentTexts(compactionRequest)).toContain('turn two ok');
+      expect(sentTexts(compactionRequest)).not.toContain('turn two ok');
+      expect(ctx.context.history().some((message) => message.role === 'assistant' && messageText(message) === 'turn two ok')).toBe(true);
       await ctx.expectResumeMatches();
     },
   );
@@ -5388,7 +5373,7 @@ describe('FullCompaction request window', () => {
     await ctx.expectResumeMatches();
   });
 
-  it('sends the full history through the latest assistant when an auto compaction request fits the window', async () => {
+  it('preserves the latest step verbatim when an auto compaction request fits the window', async () => {
     const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
@@ -5402,8 +5387,6 @@ describe('FullCompaction request window', () => {
         step === 4 ? 210_000 : 0,
       );
     }
-    const previousHistory = ctx.context.history().map(messageText);
-
     model().lane('compaction').script(say('Full-history summary.'));
     model().script(say('Answer after compaction.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: `large prompt ${' zz'.repeat(12_000)}` }] });
@@ -5412,11 +5395,14 @@ describe('FullCompaction request window', () => {
     expect(model().requests()).toHaveLength(2);
     const [compactionCall, answerCall] = model().requests();
     const compactionTexts = sentTexts(compactionCall);
-    expect(compactionTexts.slice(0, previousHistory.length)).toEqual(previousHistory);
+    expect(compactionTexts).toHaveLength(8);
+    expect(compactionTexts[0]).toBe('user 1');
+    expect(compactionTexts.some((text) => text.startsWith('assistant 3 lorem'))).toBe(true);
+    expect(compactionTexts.some((text) => text.startsWith('assistant 4 lorem'))).toBe(false);
     expect(compactionTexts.at(-1)).toBe(renderCompactionInstruction({}));
     const answerTexts = sentTexts(answerCall);
     expect(answerTexts.some((text) => text.includes('Full-history summary.'))).toBe(true);
-    expect(answerTexts.some((text) => text.includes('assistant 4 lorem'))).toBe(false);
+    expect(answerTexts.some((text) => text.includes('assistant 4 lorem'))).toBe(true);
   });
 
   it('sends the configured compaction budget to kimi without shrinking it to the remaining window', async () => {
@@ -5977,7 +5963,7 @@ describe('FullCompaction default-threshold invariants', () => {
 
     model().script(
       withUsage({ input: 4_000, output: 80 }, think('Short reasoning.', say('first answer'))),
-      withUsage({ input: 8_000, output: 20_000 }, think(`deep reasoning ${'r '.repeat(35_000)}`, say('short final answer'))),
+      withUsage({ input: 8_000, output: 20_000 }, think(`deep reasoning ${'r '.repeat(500_000)}`, say('short final answer'))),
     );
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first prompt' }] });
     await ctx.untilTurnEnd();

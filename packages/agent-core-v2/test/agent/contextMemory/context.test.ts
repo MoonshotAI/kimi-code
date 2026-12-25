@@ -1324,8 +1324,8 @@ describe('Agent context', () => {
       const step: ContextMessage = { role: 'assistant', content: [{ type: 'text', text: 'recent reply' }], toolCalls: [] };
       const continuation = createCompactionContinuationMessage();
       const baseCost = estimateTokensForMessages([first, step]) + MAX_PRESERVED_TAIL_SUMMARY_RESERVE_TOKENS;
-      expect(planCompactionCut([first, earlier, step], { postCompactionBudget: baseCost }).preservedStepCount).toBe(0);
-      expect(planCompactionCut([first, earlier, step], { postCompactionBudget: baseCost + estimateMessageTokens(continuation) }).preservedStepCount).toBe(1);
+      expect(planCompactionCut([first, earlier, step], { postCompactionBudget: baseCost }).preserveLatestStep).toBe(false);
+      expect(planCompactionCut([first, earlier, step], { postCompactionBudget: baseCost + estimateMessageTokens(continuation) }).preserveLatestStep).toBe(true);
 
       const updated = buildCompactionSummaryText('updated');
       expect(buildContextCompactionShape([first, step, continuation], {

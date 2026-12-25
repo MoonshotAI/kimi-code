@@ -10,11 +10,9 @@ import {
   buildContextCompactionShape,
   COMPACTION_TOOL_RESULT_STUB,
   compactionProtectedTailStart,
-  DEFAULT_MAX_PRESERVED_TAIL_STEPS,
   findLatestAssistantUsageIndex,
   findLatestCommittedAssistantIndex,
   isRealUserInput,
-  MAX_PRESERVED_TAIL_STEP_TOKENS,
   planCompactionCut,
   POST_COMPACT_PRESERVED_TAIL_NOTE,
   type CompactionCut,
@@ -1002,26 +1000,32 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       : this.tokenCounting.estimateMessages(messages);
   }
 
-  planCut(
-    maxPreservedSteps = this.consecutiveOverflowCompactions > 1 ? 0 : DEFAULT_MAX_PRESERVED_TAIL_STEPS,
-  ): CompactionCut {
+  planCut(preserveLatestStep = true): CompactionCut {
     const preview = this.loopService.previewRequestContent().messages;
     const pendingReminders = this.loopService.loop.state.inbox.remind;
     const history = [...preview, ...pendingReminders].map((entry) => contextFromHistoryEntry(entry));
-    return this.computeCut(history, maxPreservedSteps, this.shouldKeepUnsignedThinking());
+    return this.computeCut(history, preserveLatestStep, this.shouldKeepUnsignedThinking());
+  }
+
+  private latestStepHasDanglingToolCall(): boolean {
+    const dangling = this.loopService.loop.state.danglingToolCallIds;
+    if (dangling.size === 0) return false;
+    const raw = this.loopService.rawHistory();
+    const step = raw[findLatestCommittedAssistantIndex(raw)];
+    return step?.role === 'assistant' && step.toolCalls.some((call) => dangling.has(call.id));
   }
 
   private computeCut(
     history: readonly ContextMessage[],
-    maxPreservedSteps: number,
+    preserveLatestStep: boolean,
     keepThinking: boolean,
   ): CompactionCut {
     return planCompactionCut(history, {
-      maxPreservedSteps,
+      preserveLatestStep,
       postCompactionBudget: this.postCompactionBudget(),
       strategy: this.strategy.retentionStrategy,
       estimateMessage: (message) => this.estimateHistoryMessage(message, keepThinking),
-      hasDanglingToolCalls: this.loopService.loop.state.danglingToolCallIds.size > 0,
+      hasDanglingToolCalls: this.latestStepHasDanglingToolCall(),
     });
   }
 
@@ -1042,11 +1046,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       signal.throwIfAborted();
 
       const keepThinking = this.shouldKeepUnsignedThinking();
-      let cut = this.computeCut(
-        originalHistory,
-        this.consecutiveOverflowCompactions > 1 ? 0 : DEFAULT_MAX_PRESERVED_TAIL_STEPS,
-        keepThinking,
-      );
+      let cut = this.computeCut(originalHistory, true, keepThinking);
       const latestCommittedIndex = findLatestCommittedAssistantIndex(originalHistory);
       const latestAnchor = cut.latestUsageIndex >= 0 ? originalHistory[cut.latestUsageIndex]! : undefined;
       const latestStepHasUsage = latestAnchor !== undefined && cut.latestUsageIndex === latestCommittedIndex;
@@ -1055,7 +1055,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         : this.historyRequestTokens(originalHistory);
       const latestAnchorUsage = latestStepHasUsage ? assistantUsageOf(latestAnchor) : undefined;
       const measuredPrefixTokensFor = (activeCut: CompactionCut): number | undefined => {
-        if (activeCut.preservedStepCount > 0) {
+        if (activeCut.preserveLatestStep) {
           if (!latestStepHasUsage) return undefined;
           return latestAnchorUsage !== undefined && inputTotal(latestAnchorUsage) > 0
             ? inputTotal(latestAnchorUsage)
@@ -1099,7 +1099,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       const measureSummaryRequest = (messagesToCompact: readonly ContextMessage[]): SummaryRequest => {
         const anchor = cut.anchorIndex >= 0 ? originalHistory[cut.anchorIndex]! : undefined;
         const activeToolStubs =
-          cut.preservedStepCount === 0 && cut.anchorIndex >= 0 && messagesToCompact.at(-1) === anchor
+          !cut.preserveLatestStep && cut.anchorIndex >= 0 && messagesToCompact.at(-1) === anchor
             ? cut.toolStubs
             : [];
         const messages: Message[] = [...messagesToCompact, ...activeToolStubs, instructionMessage];
@@ -1115,7 +1115,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
             : profiledRequestTokens;
         const usedTokens = compactionRequestUsedTokens({
           anchorUsage: latestAnchorUsage,
-          includeAnchorOutput: cut.preservedStepCount === 0,
+          includeAnchorOutput: !cut.preserveLatestStep,
           toolStubTokens: activeToolStubTokens,
           instructionTokens,
           estimatedRequestTokens: estimatedTokens,
@@ -1192,7 +1192,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
             if (
               shrinkCount >= MAX_COMPACTION_OVERFLOW_SHRINK_ATTEMPTS ||
               attemptsUsed >= maxAttempts ||
-              (historyForModel.length <= 1 && cut.preservedStepCount === 0)
+              (historyForModel.length <= 1 && !cut.preserveLatestStep)
             ) {
               return undefined;
             }
@@ -1201,8 +1201,8 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
               shrinkCount + 1,
               tokenProfile.estimateMessage,
             );
-            if (shrunk.length === 0 && cut.preservedStepCount > 0) {
-              cut = this.computeCut(originalHistory, 0, keepThinking);
+            if (shrunk.length === 0 && cut.preserveLatestStep) {
+              cut = this.computeCut(originalHistory, false, keepThinking);
               historyForModel = cut.summaryPrefix;
               droppedCount = 0;
               shrunk = shrinkCompactionHistoryAfterOverflow(
@@ -1337,7 +1337,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         const wireLines = await this.captureWireLines();
         signal.throwIfAborted();
         const recoveryFooter = this.renderRecoveryFooter(wireLines);
-        const hasPreservedTail = cut.preservedStepCount > 0;
+        const hasPreservedTail = cut.preserveLatestStep;
         const summaryText = buildCompactionSummaryText(summary, { hasPreservedTail });
         const contextSummary = recoveryFooter === undefined ? summaryText : `${summaryText}\n\n${recoveryFooter}`;
         this.loopService.flushReminders();
@@ -1352,7 +1352,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           summary,
           contextSummary,
           compactedCount: cut.compactedCount,
-          ...(hasPreservedTail ? { preservedStepCount: cut.preservedStepCount } : {}),
+          ...(hasPreservedTail ? { preservedStepCount: 1 } : {}),
           tokensBefore,
           droppedCount: dropped,
           postCompactionBudget: this.postCompactionBudget(),
@@ -1484,8 +1484,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
 export {
   COMPACTION_TOOL_RESULT_STUB,
-  DEFAULT_MAX_PRESERVED_TAIL_STEPS,
-  MAX_PRESERVED_TAIL_STEP_TOKENS,
   planCompactionCut,
   type CompactionCut,
   type PlanCompactionCutOptions,

@@ -37,11 +37,8 @@ export const HEAD_TAIL_RETENTION_STRATEGY_ID = HEAD_TAIL_V2_RETENTION_STRATEGY_I
 export const POST_COMPACT_PRESERVED_TAIL_NOTE =
   'The messages after this summary are the most recent step from before compaction, kept verbatim. The summary was written without seeing them, so something it says has not happened yet may already have happened in them.';
 export const COMPACTION_TOOL_RESULT_STUB = '[Tool result omitted for compaction]';
-export const DEFAULT_MAX_PRESERVED_TAIL_STEPS = 1;
-export const MAX_PRESERVED_TAIL_STEP_TOKENS = 15_000;
 export const MAX_PRESERVED_TAIL_SUMMARY_RESERVE_TOKENS = 4_096;
 
-const MAX_PRESERVED_TAIL_BUDGET_RATIO = 0.2;
 const MAX_PRESERVED_TAIL_SUMMARY_RESERVE_RATIO = 0.25;
 const COMPACT_USER_MESSAGE_TAIL_TOKENS = COMPACT_USER_MESSAGE_MAX_TOKENS - COMPACT_USER_MESSAGE_HEAD_TOKENS;
 const MIN_TRUNCATED_INPUT_BUDGET_TOKENS = 192;
@@ -70,7 +67,7 @@ export function tokenEstimateFor(keepThinking?: boolean): TokenEstimate {
 }
 
 export interface PlanCompactionCutOptions {
-  readonly maxPreservedSteps?: number;
+  readonly preserveLatestStep?: boolean;
   readonly postCompactionBudget?: number;
   readonly estimateMessage?: (message: Message) => number;
   readonly hasDanglingToolCalls?: boolean;
@@ -83,7 +80,7 @@ export interface CompactionCut {
   readonly summaryPrefix: readonly ContextMessage[];
   readonly toolStubs: readonly ToolMessage[];
   readonly compactedCount: number;
-  readonly preservedStepCount: number;
+  readonly preserveLatestStep: boolean;
 }
 
 export interface CompactionUserSelection<T> {
@@ -97,7 +94,7 @@ export interface CompactionRetentionInput {
   readonly history: readonly ContextMessage[];
   readonly compactedCount: number;
   readonly droppedCount?: number;
-  readonly preservedStepCount?: number;
+  readonly preserveLatestStep?: boolean;
   readonly summaryMessage: ContextMessage;
   readonly maxTokens: number;
   readonly estimate: TokenEstimate;
@@ -294,7 +291,7 @@ function retainHeadTailV2(input: CompactionRetentionInput): CompactionRetentionR
     : estimate.message(createCompactionContinuationMessage());
   const available = Math.max(0, maxTokens - estimate.message(input.summaryMessage) - continuationTokens);
   const fullSuffixTokens = estimate.messages(fullSuffix);
-  const preserveLeadingExchange = (input.preservedStepCount ?? 0) > 0;
+  const preserveLeadingExchange = input.preserveLatestStep === true;
 
   if (droppedCount === 0 && available >= COMPACT_USER_MESSAGE_MAX_TOKENS + fullSuffixTokens) {
     const selection = selectCompactionUserMessages(
@@ -923,7 +920,7 @@ export function planCompactionCut(
       summaryPrefix: messages,
       toolStubs: [],
       compactedCount: messages.length,
-      preservedStepCount: 0,
+      preserveLatestStep: false,
     };
   }
   const latestStepEnd = findAssistantStepEnd(messages, stepStart);
@@ -936,15 +933,14 @@ export function planCompactionCut(
         summaryPrefix: messages,
         toolStubs: [],
         compactedCount: messages.length,
-        preservedStepCount: 0,
+        preserveLatestStep: false,
       };
     }
     return buildInclusiveCompactionCut(messages, latestUsageIndex, latestUsageIndex);
   }
 
-  const maxPreservedSteps = options?.maxPreservedSteps ?? DEFAULT_MAX_PRESERVED_TAIL_STEPS;
   if (
-    maxPreservedSteps >= 1 &&
+    options?.preserveLatestStep !== false &&
     canPreserveLatestStep(messages, stepStart, latestStepEnd, options)
   ) {
     const summaryPrefix = messages.slice(0, stepStart);
@@ -954,7 +950,7 @@ export function planCompactionCut(
       summaryPrefix,
       toolStubs: [],
       compactedCount: stepStart,
-      preservedStepCount: 1,
+      preserveLatestStep: true,
     };
   }
 
@@ -1013,7 +1009,7 @@ function buildInclusiveCompactionCut(
     summaryPrefix: messages.slice(0, anchorIndex + 1),
     toolStubs,
     compactedCount: stepEnd,
-    preservedStepCount: 0,
+    preserveLatestStep: false,
   };
 }
 
@@ -1035,44 +1031,15 @@ function canPreserveLatestStep(
     .every((message) => message.role !== 'assistant' && message.role !== 'tool');
   if (!noTrailingAssistantOrTool) return false;
 
+  const postBudget = options?.postCompactionBudget;
+  if (postBudget === undefined || !Number.isFinite(postBudget)) return true;
+
   const estimateMsg = options?.estimateMessage ?? estimateTokensForMessage;
   const estimate: TokenEstimate = {
     text: estimateTokens,
     message: estimateMsg,
     messages: (entries) => sumTokens(entries, estimateMsg),
   };
-  const estimateRetained = (message: ContextMessage): number =>
-    estimateMsg(stripPrefixBoundSignatures(message));
-  const postBudget = options?.postCompactionBudget;
-  const hasFiniteBudget = postBudget !== undefined && Number.isFinite(postBudget);
-  const stepBudget = hasFiniteBudget
-    ? Math.min(MAX_PRESERVED_TAIL_STEP_TOKENS, Math.floor(postBudget * MAX_PRESERVED_TAIL_BUDGET_RATIO))
-    : MAX_PRESERVED_TAIL_STEP_TOKENS;
-  if (stepBudget <= 0) return false;
-
-  let stepTokens = 0;
-  for (let i = stepStart; i < stepEnd; i++) {
-    stepTokens += estimateRetained(messages[i]!);
-    if (stepTokens > stepBudget) return false;
-  }
-  for (let i = stepEnd; i < messages.length; i++) {
-    const trailing = messages[i]!;
-    if (isDynamicToolSchemaMessage(trailing)) {
-      stepTokens += estimateRetained(trailing);
-      if (stepTokens > stepBudget) return false;
-    }
-  }
-  const carried = carryPrefixToolDeclarations(
-    messages.slice(0, stepStart),
-    messages.slice(stepStart),
-  );
-  for (const declaration of carried) {
-    stepTokens += estimateRetained(declaration);
-    if (stepTokens > stepBudget) return false;
-  }
-
-  if (!hasFiniteBudget) return true;
-
   const summaryReserve = Math.min(
     MAX_PRESERVED_TAIL_SUMMARY_RESERVE_TOKENS,
     Math.floor(postBudget * MAX_PRESERVED_TAIL_SUMMARY_RESERVE_RATIO),
@@ -1086,7 +1053,7 @@ function canPreserveLatestStep(
   const { retained, messages: retainedMessages } = retainCompactionMessages({
     history: messages,
     compactedCount: stepStart,
-    preservedStepCount: 1,
+    preserveLatestStep: true,
     summaryMessage: placeholderSummary,
     maxTokens: reservedBudget,
     estimate,

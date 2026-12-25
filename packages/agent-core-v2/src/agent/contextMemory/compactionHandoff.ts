@@ -21,13 +21,11 @@ export {
   COMPACTION_ELISION_VARIANT,
   COMPACTION_SUFFIX_ELISION_VARIANT,
   COMPACTION_TOOL_RESULT_STUB,
-  DEFAULT_MAX_PRESERVED_TAIL_STEPS,
   findLatestAssistantUsageIndex,
   findLatestCommittedAssistantIndex,
   HEAD_TAIL_RETENTION_STRATEGY_ID,
   HEAD_TAIL_V1_RETENTION_STRATEGY_ID,
   HEAD_TAIL_V2_RETENTION_STRATEGY_ID,
-  MAX_PRESERVED_TAIL_STEP_TOKENS,
   MAX_PRESERVED_TAIL_SUMMARY_RESERVE_TOKENS,
   POST_COMPACT_PRESERVED_TAIL_NOTE,
   buildCompactionElisionText,
@@ -129,12 +127,11 @@ export function buildContextCompactionShape(
   const contextSummary = input.contextSummary ?? input.summary;
   const summaryMessage = createCompactionSummaryMessage(contextSummary);
   const strategy = retentionStrategy ?? resolveCompactionRetentionStrategy(input.retentionStrategy);
-  const preservedStepCount = input.preservedStepCount ?? 0;
   const { retained, messages } = retainCompactionMessages({
     history: retentionHistory,
     compactedCount: input.compactedCount,
     droppedCount: input.droppedCount,
-    preservedStepCount,
+    preserveLatestStep: (input.preservedStepCount ?? 0) > 0,
     summaryMessage,
     maxTokens: input.postCompactionBudget ?? Number.POSITIVE_INFINITY,
     estimate: resolvedEstimate,
