@@ -31,6 +31,7 @@ const panelApi = inject(panelApiKey, undefined);
 provide(panelApiKey, panelApi && {
   ...panelApi,
   openTurnDiff: (payload) => panelApi.openTurnDiff({ ...payload, sessionId: props.sessionId, agentId: props.threadId }),
+  openAgent: (id, cwd) => panelApi.openAgent(id, cwd ?? thread.value?.workspace?.path),
 });
 const viewRef = ref<InstanceType<typeof ThreadView>>();
 

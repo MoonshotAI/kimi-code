@@ -34,6 +34,7 @@ export { default as ProjectEmpty, type ProjectEmptyKind } from './projects/empty
 export { default as EmptyFigure } from './projects/empty/EmptyFigure.vue';
 export { FIGURE_NAMES, type EmptyKind, type FigureName } from './projects/empty/figures';
 export { default as ProjectDetailsPane } from './projects/ProjectDetailsPane.vue';
+export { projectFileLabel } from './projects/projectFileLabel';
 export { default as TowerProjectsView } from './projects/TowerProjectsView.vue';
 export { default as NewProjectDialog } from './projects/NewProjectDialog.vue';
 export { default as RoleDialog } from './projects/RoleDialog.vue';

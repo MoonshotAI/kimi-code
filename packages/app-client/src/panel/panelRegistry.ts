@@ -60,6 +60,7 @@ export interface AgentTabPayload {
   sessionId: string;
   subagentId: string;
   shellTask?: boolean;
+  cwd?: string;
 }
 
 export interface TurnDiffTabPayload {

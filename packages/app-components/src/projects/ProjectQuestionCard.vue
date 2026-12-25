@@ -6,6 +6,7 @@ import type { UIQuestion } from '@moonshot-ai/app-core/client/types';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { Button, Icon, isImeKeyEvent } from '@moonshot-ai/app-ui';
 import { dropQuestionDraft, isAnswered, questionDraft } from './projectQuestion';
+import { useWriterFileLinks } from '../chat/projectChatContext';
 
 const props = defineProps<{
   question: UIQuestion;
@@ -24,6 +25,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const links = useWriterFileLinks(() => props.question.agentId);
 const LETTERS = 'ABCDEFGH';
 const rootRef = ref<HTMLElement>();
 const optionsRef = ref<HTMLElement>();
@@ -166,8 +168,8 @@ defineExpose({ reveal });
     <section ref="rootRef" class="pq-card" tabindex="-1" :style="{ scrollMarginBottom: `${Math.round(bottomInset ?? 0) + 12}px` }" :aria-label="t('projects.question.card')" :aria-busy="busy || undefined" @keydown="onKeydown">
       <span class="pq-sr" role="status" aria-live="polite">{{ announcement }}</span>
       <div v-if="$slots.head" class="pq-head"><slot name="head" /></div>
-      <Markdown class="pq-question" :text="current.question" />
-      <Markdown v-if="current.body" class="pq-body" :text="current.body" />
+      <Markdown class="pq-question" :text="current.question" :open-file="links.openFile.value" :resolve-file-path="links.resolveFilePath.value" :resolve-image="links.resolveImage.value" />
+      <Markdown v-if="current.body" class="pq-body" :text="current.body" :open-file="links.openFile.value" :resolve-file-path="links.resolveFilePath.value" :resolve-image="links.resolveImage.value" />
       <p v-if="current.multiSelect" class="pq-many">{{ t('projects.question.chooseMany') }}</p>
       <div ref="optionsRef" class="pq-options" role="group" :aria-label="plain(current.question)">
         <button

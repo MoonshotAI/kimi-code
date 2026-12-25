@@ -6,7 +6,7 @@ import { Markdown } from '@moonshot-ai/app-markdown';
 import ActivityLine from './ActivityLine.vue';
 import ProjectMessage from './ProjectMessage.vue';
 import { useHistoryState } from './historyState';
-import { useProjectChatContext } from './projectChatContext';
+import { useProjectChatContext, useWriterFileLinks } from './projectChatContext';
 import {
   isCoordinatorAgent,
   projectMessageReportOf,
@@ -30,6 +30,7 @@ const context = useProjectChatContext();
 const messageId = (turn: ChatTurn): string => turn.projectMessage?.messageId ?? turn.id;
 const message = computed(() => props.turn.projectMessage);
 const fromAgentId = computed(() => message.value?.fromAgentId ?? '');
+const recapLinks = useWriterFileLinks(() => fromAgentId.value);
 const report = computed(() => projectMessageReportOf(props.turn));
 const text = computed(() => projectMessageText(props.turn));
 const isForwarded = computed(() => message.value?.forwarded === true);
@@ -132,7 +133,7 @@ function openPeer(threadId: string, id?: string): void {
         <p>{{ stoppedText }} <i18n-t v-if="outcome?.branch" keypath="projects.activity.stoppedBody.branch" scope="global"><template #branch><code>{{ outcome.branch }}</code></template></i18n-t></p>
         <p v-if="outcome?.reason">{{ outcome.reason }}</p>
         <p v-if="stop.violation">{{ t('projects.activity.stoppedBody.changedFiles', { files: stop.violation }) }}</p>
-        <Markdown v-if="stop.recap" :text="stop.recap" />
+        <Markdown v-if="stop.recap" :text="stop.recap" :open-file="recapLinks.openFile.value" :resolve-file-path="recapLinks.resolveFilePath.value" :resolve-image="recapLinks.resolveImage.value" />
       </template>
       <p v-else>{{ outcome?.reason || view.body || t('projects.activity.failedBody') }}</p>
     </ActivityLine>

@@ -1,13 +1,18 @@
 import { computed, inject, type ComputedRef, type InjectionKey } from 'vue';
-import { OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
+import { OpenThreadLinkKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
+import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import type { AppProjectRole, AppProjectThread, AppThreadCompaction } from '@moonshot-ai/app-core/api';
 import { threadRole, threadRoleName } from '../projects/threadPresentation';
 import type { ProjectLineScope } from './projectTools';
+import { projectFolders, type PathFolder } from '../lib/displayPath';
+import { createCwdAssumedResolver, imageSourceIn } from './turnFilePathIndex';
+import { isCoordinatorAgent } from './projectMessageView';
 
 export interface ProjectChatContext {
   scope: ComputedRef<ProjectLineScope | undefined>;
   side: ComputedRef<'chat' | 'thread'>;
+  selfId: ComputedRef<string>;
   highlightId: ComputedRef<string | undefined>;
   titles: ComputedRef<Record<string, string>>;
   titleOf: (threadId: string) => string;
@@ -16,6 +21,8 @@ export interface ProjectChatContext {
   threadGone: (threadId: string) => boolean;
   queuedFor: (messageId: string) => string[];
   compactionOf: (threadId: string, compactionId: string) => AppThreadCompaction | undefined;
+  folderOf: (agentId: string | undefined) => string | undefined;
+  folders: ComputedRef<readonly PathFolder[]>;
   linked: ComputedRef<boolean>;
   openPeer: (threadId: string, messageId?: string) => void;
   sendNow: (messageId: string) => void;
@@ -55,9 +62,13 @@ export function createProjectChatContext(options: {
     return sid !== undefined && Object.hasOwn(store.threadsBySession, sid);
   });
   const inProject = computed(() => options.threadId?.() !== undefined || Boolean(projectId.value));
+  const detail = computed(() => (projectId.value === undefined ? undefined : store.detailById[projectId.value]));
+  const folders = computed(() =>
+    detail.value === undefined ? [] : projectFolders(detail.value.workspacePath, detail.value.paths, store.threadsFor(sessionId())));
   return {
     scope: computed(() => (inProject.value ? { outputsDir: outputsDir.value } : undefined)),
     side: computed(() => (options.threadId?.() === undefined ? 'chat' : 'thread')),
+    selfId: computed(() => options.threadId?.() ?? 'main'),
     highlightId: computed(() => options.highlightId?.()),
     titles,
     titleOf: (threadId) => titles.value[threadId] ?? threadId,
@@ -65,6 +76,8 @@ export function createProjectChatContext(options: {
     threadOf: (threadId) => threadById.value.get(threadId),
     threadGone: (threadId) => threadsLoaded.value && !threadById.value.has(threadId),
     queuedFor: (messageId) => queued.value.get(messageId) ?? [],
+    folderOf: (agentId) => (isCoordinatorAgent(agentId) ? detail.value?.workspacePath : threadById.value.get(agentId!)?.workspace?.path),
+    folders,
     compactionOf: (threadId, compactionId) =>
       store.threadsFor(sessionId()).find((thread) => thread.id === threadId)?.compactions?.find(({ id }) => id === compactionId),
     linked: computed(() => resolveThreadLink?.() !== undefined),
@@ -79,4 +92,21 @@ export function createProjectChatContext(options: {
 
 export function useProjectChatContext(): ProjectChatContext {
   return inject(ProjectChatContextKey, () => createProjectChatContext(), true);
+}
+
+export function useWriterFileLinks(writer: () => string | undefined) {
+  const context = useProjectChatContext();
+  const panelApi = inject(panelApiKey, undefined);
+  const folder = computed(() => context.folderOf(writer()));
+  const resolveImage = inject(ResolveImageKey, undefined);
+  const resolveFilePath = computed(() => (folder.value === undefined ? undefined : createCwdAssumedResolver(folder.value)));
+  return {
+    resolveImage: computed(() => {
+      const resolve = resolveFilePath.value;
+      return resolve === undefined || resolveImage === undefined ? undefined : (src: string) => resolveImage(imageSourceIn(src, resolve));
+    }),
+    panelOpenFile: panelApi?.openFile,
+    openFile: computed(() => (folder.value === undefined ? undefined : panelApi?.openFile)),
+    resolveFilePath,
+  };
 }

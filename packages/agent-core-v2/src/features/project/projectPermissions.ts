@@ -155,7 +155,7 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
 
     if (isMain) {
       return this.deny(
-        'As the Project Coordinator, you cannot edit workspace files directly. Delegate workspace edits to a Thread via ThreadCreate, change roles with RoleWrite, and write notes to memory/ and deliverables to outputs/.',
+        'As the Project Coordinator, you cannot edit workspace files directly. Delegate workspace edits to a Thread via ThreadCreate, change roles with RoleWrite, and write notes to the memory folder and deliverables to the outputs folder.',
       );
     }
 
@@ -234,7 +234,7 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
       )
     ) {
       return this.deny(
-        'Project configuration, instructions, roles, and reference files cannot be edited directly; they are read-only. The coordinator changes roles with RoleWrite and RoleDelete. Write shared notes to memory/ or deliverables to outputs/ instead.',
+        'Project configuration, instructions, roles, and reference files cannot be edited directly; they are read-only. The coordinator changes roles with RoleWrite and RoleDelete. Write shared notes to the memory folder or deliverables to the outputs folder instead.',
       );
     }
 

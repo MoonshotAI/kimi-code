@@ -17,6 +17,7 @@ import type { OpenMediaRequest } from '../../types';
 import { isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
 import { useFileDiffs, useWorkspaceTrust, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { filesStore } from '@moonshot-ai/app-client/stores';
+import { projectFileLabel } from '@moonshot-ai/app-components';
 import { focusAfterTabClose } from './tabCloseFocus';
 
 export interface PanelAdapterClient {
@@ -80,6 +81,8 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
       const workspaceId = activeWorkspaceId.value;
       const { root: panelRoot, roots } = activePanelRoots.value;
       const root = filesStore().resolveFileTreeRoot(workspaceId, roots, panelRoot);
+      const displayPath = filePreview.previewAbsolutePath.value ?? undefined;
+      const label = displayPath === undefined ? undefined : projectFileLabel(sessionId);
       return {
         preview: {
           file: filePreview.previewFile.value,
@@ -88,7 +91,8 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
           line: payload.line,
           downloadUrl: filePreview.previewDownloadUrl.value,
           mediaUrl: filePreview.previewMediaUrl.value,
-          displayPath: filePreview.previewAbsolutePath.value ?? undefined,
+          displayPath,
+          ...(label === undefined ? {} : { displayTitle: label(displayPath!) }),
           closable: true,
           externalActions: filePreview.previewExternalActions.value,
           assumed: filePreview.previewTarget.value?.assumed === true,
@@ -208,7 +212,7 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         hasMore: panel.agentPanelHasMoreOf(payload),
         loadingMore: panel.agentPanelLoadingMoreOf(payload),
         loadMoreError: panel.agentPanelLoadMoreErrorOf(payload),
-        cwd: client.status.value.cwd,
+        cwd: payload.cwd ?? client.status.value.cwd,
         onClose: closeThis,
         onLoadOlderMessages: () => panel.loadOlderAgentMessages(payload),
         onOpenMedia: ctx.onOpenMedia,

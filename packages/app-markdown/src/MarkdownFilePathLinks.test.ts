@@ -70,7 +70,7 @@ describe('Markdown file path links with resolveFilePath', () => {
     expect(target.assumed).toBeUndefined();
   });
 
-  it('keeps the relative open target but flags assumed when resolved against cwd', async () => {
+  it('opens the full path resolved against cwd and flags it assumed', async () => {
     const openFile = vi.fn();
     await render('查看 package.json 了解详情', {
       openFile,
@@ -80,7 +80,7 @@ describe('Markdown file path links with resolveFilePath', () => {
     expect(link.title).toBe('/ws/a/package.json');
     click(link);
     const target = openFile.mock.calls[0]![0] as Target;
-    expect(target.path).toBe('package.json');
+    expect(target.path).toBe('/ws/a/package.json');
     expect(target.assumed).toBe(true);
   });
 
@@ -209,7 +209,7 @@ describe('Markdown file path links with resolveFilePath', () => {
     const link = host.querySelector<HTMLAnchorElement>('a.mention-pill')!;
     click(link);
     const target = openFile.mock.calls[0]![0] as Target;
-    expect(target.path).toBe('package.json');
+    expect(target.path).toBe('/ws/a/package.json');
     expect(target.assumed).toBe(true);
   });
 
