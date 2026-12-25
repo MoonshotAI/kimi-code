@@ -45,8 +45,34 @@ const made = computed(() => filesPinned(project.value?.pins ?? [], project.value
 const others = computed(() => {
   const detail = project.value;
   if (detail === undefined) return [];
-  return otherOutputs(detail.outputs, detail.pins, detail.files, projectThreads.value, detail.paths.outputsDir);
+  const listed = otherOutputs(detail.outputs, detail.pins, detail.files, projectThreads.value, detail.paths.outputsDir);
+  return listed.map((item) => (outputCounts.value[item.key] === undefined ? item : { ...item, count: outputCounts.value[item.key] }));
 });
+/** outputs/ lists files only, so a subfolder's count comes from what it lists when opened, empty folders included. */
+const outputCounts = ref<Record<string, number>>({});
+const outputFolders = computed(() => {
+  const detail = project.value;
+  if (detail === undefined) return [];
+  return otherOutputs(detail.outputs, detail.pins, detail.files, [], detail.paths.outputsDir)
+    .filter((item) => item.outputsFolder === true)
+    .map((item) => ({ key: item.key, fileId: item.fileId, at: item.at }));
+});
+watch(
+  () => `${props.projectId}|${outputFolders.value.map((folder) => `${folder.key}@${folder.at}`).join('|')}`,
+  () => {
+    const projectId = props.projectId;
+    outputCounts.value = {};
+    for (const folder of outputFolders.value) {
+      void store.loadFolder(projectId, folder.fileId).then(
+        (entries) => {
+          if (props.projectId === projectId) outputCounts.value = { ...outputCounts.value, [folder.key]: entries.length };
+        },
+        () => undefined,
+      );
+    }
+  },
+  { immediate: true },
+);
 /** Pinned folders and subfolders of outputs/ open like folders of the project. */
 const browsable = computed<AppProjectFile[]>(() => [
   ...(project.value?.files ?? []),

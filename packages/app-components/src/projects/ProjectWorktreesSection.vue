@@ -236,7 +236,7 @@ function leaveTo(where: 'openThread' | 'viewChanges', threadId: string): void {
         :title="target.state === 'spare' ? t('projectWorktrees.list.noThread') : undefined"
         @click="act('thread')"
       >
-        <template #icon><Icon name="tower-thread" size="md" /></template>
+        <template #icon><Icon name="thread" size="md" /></template>
         {{ t('projectWorktrees.list.openThread') }}
       </MenuItem>
       <MenuItem
