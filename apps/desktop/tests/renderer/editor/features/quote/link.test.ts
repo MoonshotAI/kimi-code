@@ -109,6 +109,17 @@ describe('quotePillLabel', () => {
   it('never returns an empty label (the link form needs one to parse back)', () => {
     expect(quotePillLabel('   \n  ')).toBe('…');
   });
+
+  it('labels a markdown table quote from its selected data rows rather than the header', () => {
+    const selectedRow = '| 序号 | 模块 | 说明 |\n| --- | --- | --- |\n| 5 | 通用设置页 | 调整主题与语言选项 |';
+    expect(quotePillLabel(selectedRow)).toBe('5 | 通用设置页 |…');
+    expect(quotePillLabel(selectedRow)).not.toBe(quotePillLabel('| 序号 | 模块 | 说明 |\n| --- | --- | --- |'));
+    expect(quotePillLabel(selectedRow)).not.toBe(quotePillLabel('| 序号 | 模块 | 说明 |\n| --- | --- | --- |\n| 1 | 消息列表 | 展示历史消息 |'));
+  });
+
+  it('falls back to the header row label for a header-only table quote', () => {
+    expect(quotePillLabel('| 序号 | 模块 | 说明 |\n| --- | --- | --- |')).toBe('序号 | 模块 | 说明');
+  });
 });
 
 describe('buildQuoteInsertion', () => {
