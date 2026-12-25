@@ -220,7 +220,7 @@ defineExpose({ reveal });
       <button type="button" class="pq-turn" :aria-label="t('projects.question.previous')" :title="t('projects.question.previous')" :disabled="step === 0" @click="goTo(step - 1)">
         <Icon name="chevron-left" size="sm" />
       </button>
-      <span class="pq-of" :aria-label="t('projects.question.ofTotal', { current: step + 1, total })">{{ step + 1 }}/{{ total }}</span>
+      <span class="pq-of" :aria-label="t('projects.question.questionOf', { current: step + 1, total })">{{ stack && stack.total > 1 ? t('projects.question.questionOf', { current: step + 1, total }) : `${step + 1}/${total}` }}</span>
       <button type="button" class="pq-turn" :aria-label="t('projects.question.next')" :title="t('projects.question.next')" :disabled="step === total - 1" @click="goTo(step + 1)">
         <Icon name="chevron-right" size="sm" />
       </button>
@@ -230,7 +230,7 @@ defineExpose({ reveal });
         <button type="button" class="pq-turn" :aria-label="t('projects.question.previousThread')" :title="t('projects.question.previousThread')" :disabled="stack.at === 0" @click="emit('page', stack.at - 1)">
           <Icon name="chevron-left" size="sm" />
         </button>
-        <span class="pq-of" role="status" :aria-label="t('projects.question.ofTotal', { current: stack.at + 1, total: stack.total })">{{ stack.at + 1 }}/{{ stack.total }}</span>
+        <span class="pq-of" role="status" :aria-label="t('projects.question.threadOf', { current: stack.at + 1, total: stack.total })">{{ total > 1 ? t('projects.question.threadOf', { current: stack.at + 1, total: stack.total }) : `${stack.at + 1}/${stack.total}` }}</span>
         <button type="button" class="pq-turn" :aria-label="t('projects.question.nextThread')" :title="t('projects.question.nextThread')" :disabled="stack.at >= stack.total - 1" @click="emit('page', stack.at + 1)">
           <Icon name="chevron-right" size="sm" />
         </button>

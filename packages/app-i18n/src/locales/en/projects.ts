@@ -269,6 +269,8 @@ export default {
     waitingOne: '{name} is waiting on you',
     waitingOneOther: '{name} is also waiting on you',
     ofTotal: '{current} of {total}',
+    questionOf: 'Question {current} of {total}',
+    threadOf: 'Thread {current} of {total}',
     previous: 'Previous question',
     next: 'Next question',
     expand: 'Show the question',

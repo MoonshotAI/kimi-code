@@ -49,6 +49,14 @@ const lines = computed<PinLine[]>(() => {
   ];
 });
 
+/** The tool's answer for a person: file names instead of full paths, no notes meant for the model. */
+function readableReason(raw: string): string {
+  return raw
+    .replace(/<system>[\s\S]*?<\/system>/g, '')
+    .replace(/(?:[A-Za-z]:)?(?:[\\/][^\s\\/,;:'"()<>]+){2,}[\\/]?/g, (path) => baseName(path))
+    .trim();
+}
+
 /** A refused or failed call names what it tried; its reason shows when opened. */
 const failure = computed(() => {
   if (props.tool.status !== 'error') return undefined;
@@ -61,7 +69,7 @@ const failure = computed(() => {
     : unpin !== '' && pin === ''
       ? t('projects.activity.unpinFailed', { name: unpin })
       : t('projects.activity.pinsFailed');
-  return { text, icon: pin === '' && unpin !== '' ? 'tower-unpin-file' : 'tower-pin-file', reason: (props.tool.resultText ?? props.tool.output?.join('\n') ?? '').trim() };
+  return { text, icon: pin === '' && unpin !== '' ? 'tower-unpin-file' : 'tower-pin-file', reason: readableReason(props.tool.resultText ?? props.tool.output?.join('\n') ?? '') };
 });
 const failureOpen = useHistoryState(`tool:${props.tool.id}:open`, false);
 
@@ -91,5 +99,7 @@ function open(line: PinLine): void {
 </template>
 
 <style scoped>
+/* Lines of one call keep the 24px rhythm of the lines around them. */
+.act + .act { margin-top: 4px; }
 .pft-reason { margin: 0; color: var(--color-text-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

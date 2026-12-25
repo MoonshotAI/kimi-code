@@ -140,6 +140,7 @@ watch(canExpand, (now, before) => {
   <ActivityLine
     v-if="recognized && status === 'ok' && (isDismissed || answeredCount === 0) && inProject"
     kind="answered"
+    icon="help-circle"
     :title="questions[0] ? 'projects.activity.unanswered' : 'projects.activity.unansweredOne'"
     :name="questions[0]?.question"
   />
