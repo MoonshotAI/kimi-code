@@ -238,13 +238,14 @@ onBeforeUnmount(() => {
             :aria-expanded="isExpanded(group.key)"
             @click="toggleIn(collapsed, group.key)"
           >
+            <Icon class="wtp-group-folder" name="folder-closed" />
             <span class="wtp-group-name">{{ group.name }}</span>
             <span class="wtp-group-summary">{{ group.summary }}</span>
             <Icon
               class="wtp-group-chevron"
-              :class="{ 'is-expanded': isExpanded(group.key) }"
-              name="chevron-right"
-              size="md"
+              :class="{ 'is-collapsed': !isExpanded(group.key) }"
+              name="chevron-down"
+              size="sm"
             />
           </button>
         </div>
@@ -317,33 +318,45 @@ onBeforeUnmount(() => {
   outline: none;
   box-shadow: var(--p-focus-ring);
 }
+.wtp-group-folder {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--color-text-muted);
+}
 .wtp-group-name {
-  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--text-base);
+  font-weight: var(--weight-medium);
   line-height: 20px;
   color: var(--color-text);
 }
 .wtp-group-summary {
-  flex: none;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--text-xs);
   line-height: 18px;
+  color: var(--color-text-faint);
   font-variant-numeric: tabular-nums;
 }
 .wtp-group-chevron {
   flex: none;
+  color: var(--color-text-faint);
   transition: transform var(--duration-base) var(--ease-out);
 }
-.wtp-group-chevron.is-expanded { transform: rotate(90deg); }
+.wtp-group-chevron.is-collapsed { transform: rotate(-90deg); }
 .wtp-group-body {
   overflow: hidden;
   interpolate-size: allow-keywords;
 }
 .wtp-group-body > * + * {
-  border-top: var(--p-hairline) solid var(--color-line);
+  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
 }
 .wtp-collapse-enter-active,
 .wtp-collapse-leave-active {

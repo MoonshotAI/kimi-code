@@ -160,6 +160,7 @@ function onSelect(): void {
   color: var(--color-text);
 }
 .manage-row__meta {
+  margin-top: 2px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
