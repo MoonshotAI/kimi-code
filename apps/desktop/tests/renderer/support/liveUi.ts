@@ -58,6 +58,11 @@ export function installBrowserGaps(): void {
     matches: false, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
   }));
   if (typeof document.elementFromPoint !== 'function') document.elementFromPoint = () => null;
+  const caret = (): DOMRect => new DOMRect(0, 0, 10, 20);
+  Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [caret()] });
+  Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: caret });
+  window.scrollBy = () => {};
+  HTMLElement.prototype.scrollIntoView = () => {};
   const measure = { font: '', measureText: (text: string) => ({ width: text.length * 8 }) };
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => measure as never);
 }
