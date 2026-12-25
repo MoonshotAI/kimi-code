@@ -270,6 +270,7 @@ export const VERBS = {
   expectGitChanges: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
   selectChangesScope: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: false },
   expandUnchangedLines: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
+  expectUnchangedLines: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
   startChangesComment: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: false },
   expectChangesComment: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
   sendChangesComment: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: false },
@@ -832,6 +833,7 @@ interface VerbSignatures {
   expectGitChanges(files: GitChanges, control?: Control<GitChanges>): Promise<void>;
   selectChangesScope(scope: ChangesScope): Promise<void>;
   expandUnchangedLines(path: string, lines: readonly string[]): Promise<void>;
+  expectUnchangedLines(path: string, lines: readonly string[]): Promise<void>;
   startChangesComment(path: string, lines: ChangesCommentLines, text: string): Promise<void>;
   expectChangesComment(text: string, place: ChangesCommentPlace): Promise<void>;
   sendChangesComment(message: string, before?: ClickBeforeTyping): Promise<void>;

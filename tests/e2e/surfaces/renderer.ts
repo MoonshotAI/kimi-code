@@ -1306,6 +1306,26 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait(`the Changes view to switch to ${name}`, async () => (squashed((await button.textContent()) ?? '').startsWith(name) ? true : undefined));
   }
 
+  async expectUnchangedLines(path: string, lines: readonly string[]): Promise<void> {
+    const verb = 'expectUnchangedLines()';
+    const panel = await this.openChanges(verb);
+    const context = panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(path)}]`).locator(CHANGES_CONTEXT);
+    let shown: string[] = [];
+    try {
+      await until(
+        `the diff of ${JSON.stringify(path)} to show ${lines.length} unchanged lines`,
+        async () => {
+          shown = await context.allTextContents();
+          return JSON.stringify(shown) === JSON.stringify(lines) ? true : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(`${verb} wanted ${JSON.stringify(path)} to show ${lines.length} unchanged lines, but it shows ${shown.length}: missing ${JSON.stringify(lines.filter((line) => !shown.includes(line)))}, unexpected ${JSON.stringify(shown.filter((line) => !lines.includes(line)))}.\n${await this.describe()}`, { cause });
+    }
+  }
+
   async expandUnchangedLines(path: string, lines: readonly string[]): Promise<void> {
     const verb = 'expandUnchangedLines()';
     const panel = await this.openChanges(verb);
