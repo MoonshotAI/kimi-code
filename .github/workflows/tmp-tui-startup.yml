@@ -178,7 +178,7 @@ jobs:
 
   related-tests:
     needs: plan
-    if: needs.plan.outputs.pairs != '[]'
+    if: ${{ needs.plan.outputs.pairs != '[]' && !contains(github.event.head_commit.message, '[zod]') }}
     name: related ${{ matrix.part.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -330,3 +330,84 @@ jobs:
           name: final-${{ runner.os }}
           path: ${{ runner.temp }}/tui-startup
           retention-days: 30
+
+  zod-tests:
+    needs: plan
+    if: contains(github.event.head_commit.message, '[zod]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [947075af25, dac5d06986]
+        shard: [1, 2, 3, 4]
+    env:
+      KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 100
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: git checkout -q ${{ matrix.side }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build:packages
+      - run: pnpm run test --shard=${{ matrix.shard }}/4 --exclude='**/tests/renderer/core/reconnect/**' --no-color --silent=passed-only --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/report.json"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: tests-${{ matrix.side }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/report.json
+          retention-days: 7
+
+  zod-contract:
+    needs: plan
+    if: contains(github.event.head_commit.message, '[zod]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 100
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: |
+          for side in 947075af25 dac5d06986; do
+            (
+              git worktree add --detach "$RUNNER_TEMP/$side" "$side"
+              cd "$RUNNER_TEMP/$side"
+              pnpm install --frozen-lockfile --prefer-offline
+              pnpm --filter @moonshot-ai/kimi-code run build
+              node "$GITHUB_WORKSPACE/scripts/perf-zod-contract.mjs" . "$RUNNER_TEMP/contract/$side"
+              cat > packages/kap-server/test/tmpZodContract.test.ts <<'EOF'
+          import { writeFileSync } from 'node:fs';
+          import { expect, it } from 'vitest';
+          import { sharedAuthHeaders, sharedServer } from './helpers/sharedServer';
+          it.each(['openapi', 'asyncapi'])('saves %s', async (name) => {
+            const response = await fetch(`${sharedServer().base}/${name}.json`, { headers: sharedAuthHeaders() } as never);
+            expect(response.status).toBe(200);
+            writeFileSync(`${process.env['CONTRACT_OUT']}/${name}.json`, JSON.stringify(await response.json(), null, 2));
+          });
+          EOF
+              CONTRACT_OUT="$RUNNER_TEMP/contract/$side" pnpm --filter @moonshot-ai/kap-server exec vitest run test/tmpZodContract.test.ts
+              pnpm --filter @moonshot-ai/kimi-code --filter @moonshot-ai/agent-core-v2 --filter @moonshot-ai/kap-server --filter @moonshot-ai/klient --filter @moonshot-ai/kimi-code-account --filter @moonshot-ai/kimi-code-product --filter kimi-code-app --no-bail run typecheck > "$RUNNER_TEMP/contract/$side/typecheck.txt" 2>&1 || echo "RESULT typecheck failed on $side"
+            )
+          done
+          diff -r "$RUNNER_TEMP/contract/947075af25" "$RUNNER_TEMP/contract/dac5d06986" > "$RUNNER_TEMP/contract/diff.txt" || true
+          wc -l "$RUNNER_TEMP/contract/diff.txt"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: contract
+          path: ${{ runner.temp }}/contract
+          retention-days: 7
