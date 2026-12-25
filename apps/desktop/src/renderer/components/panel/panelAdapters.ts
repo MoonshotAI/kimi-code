@@ -54,6 +54,7 @@ export interface ProjectPanelContext {
   requestRolePrompt: (request: { roleId?: string; mode: 'describe' | 'change' }) => void;
   openSettings: (section?: string) => void;
   openBrowserTab: (browserId: string) => void;
+  stepBack?: () => void;
   quoteToThread: (threadId: string, payload: SelectionActionPayload, source: string) => void;
 }
 

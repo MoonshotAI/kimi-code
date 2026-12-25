@@ -10,6 +10,7 @@ import type {
   PutProjectRoleInput,
 } from '../../core/api';
 import { Button, Dialog, Field, Icon, IconButton, Input, Textarea } from '../../ui';
+import { useBackStep } from '../../client/composables';
 import ConflictChoice from './ConflictChoice.vue';
 import IconColorButton from './IconColorButton.vue';
 import RoleIcon from './RoleIcon.vue';
@@ -200,6 +201,7 @@ const leave = useDiscardQuestion(
   () => changed.value,
   () => emit('close'),
 );
+useBackStep(() => props.open, leave);
 </script>
 
 <template>

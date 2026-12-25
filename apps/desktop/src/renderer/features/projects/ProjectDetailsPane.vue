@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, toRef, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectFile, AppProjectRole, PutProjectRoleInput } from '../../core/api';
-import { useConfirmDialog, useProjectPane, type ProjectDetailsPath } from '../../client/composables';
+import { phoneStepBack, useConfirmDialog, useProjectPane, type ProjectDetailsPath } from '../../client/composables';
 import { modelsStore, projectsStore } from '../../client/stores';
 import { Button, Spinner } from '../../ui';
 import AddFileDialog from './AddFileDialog.vue';
@@ -119,11 +119,12 @@ function goTo(next: ProjectDetailsPath): void {
   pane.value.detailsPath = next;
 }
 
-async function goBack(): Promise<void> {
-  pane.value.detailsPath = undefined;
-  await nextTick();
-  if (scroller.value) scroller.value.scrollTop = summaryScroll;
+function goBack(): void {
+  if (!phoneStepBack()) pane.value.detailsPath = undefined;
 }
+watch(() => place.value.mode, (mode) => {
+  if (mode === 'summary' && scroller.value) scroller.value.scrollTop = summaryScroll;
+}, { flush: 'post' });
 
 const { request, busy, add, keep, locate, answer, drop, paste } = useFileAdding(() => props.projectId);
 

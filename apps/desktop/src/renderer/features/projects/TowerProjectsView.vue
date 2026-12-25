@@ -29,7 +29,7 @@ const ORDER_LABELS: Record<ProjectPageOrder, string> = {
   created: 'sidebar.sortCreated',
 };
 
-const props = defineProps<{ active: boolean }>();
+const props = defineProps<{ active: boolean; embedded?: boolean }>();
 const emit = defineEmits<{
   open: [projectId: string];
   new: [];
@@ -164,14 +164,14 @@ watch(() => archive.value && archived.value.length === 0 && query.value === '', 
 <template>
   <section
     class="con projects-page"
-    :class="{ 'macos-desktop': isMacosDesktop }"
+    :class="{ 'macos-desktop': isMacosDesktop, 'is-embedded': embedded }"
     :aria-label="t('projects.page.title')"
     @keydown.esc="onEscape"
   >
-    <div class="topbar" aria-hidden="true" />
+    <div v-if="!embedded" class="topbar" aria-hidden="true" />
     <div v-if="active" ref="scroller" class="scroll" @scroll.passive="onScroll">
       <div class="column">
-        <header class="head">
+        <header v-if="!embedded || archive" class="head">
           <IconButton
             v-if="archive"
             class="back"
@@ -394,4 +394,10 @@ watch(() => archive.value && archived.value.length === 0 && query.value === '', 
 .nothing-found + .archived-link { align-self: center; margin: 0 0 48px; }
 .quiet { height: 28px; margin-top: -6px; padding: 0 12px; background: var(--color-fill-1); color: var(--color-text); font-weight: var(--weight-medium); }
 .quiet:hover { background: var(--color-fill-2); }
+.is-embedded .column { padding: 4px var(--space-4) var(--space-4); }
+.is-embedded .find { height: 40px; border-radius: var(--radius-lg); }
+.is-embedded .sort { height: 40px; }
+.is-embedded .tools { margin-bottom: var(--space-3); }
+.is-embedded .archived-link { height: 44px; margin-top: var(--space-2); }
+.is-embedded .restore { min-height: 32px; }
 </style>

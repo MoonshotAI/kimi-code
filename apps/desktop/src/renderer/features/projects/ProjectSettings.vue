@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Dialog, Icon, IconButton, Spinner, anyMenuOpen } from '../../ui';
+import { useBackStep } from '../../client/composables';
 import { projectsStore } from '../../client/stores';
 import DeleteProjectDialog from './DeleteProjectDialog.vue';
 import ProjectSettingsGeneral from './settings/ProjectSettingsGeneral.vue';
@@ -109,6 +110,10 @@ function onKeydown(event: KeyboardEvent): void {
   event.preventDefault();
   if (page.value?.onEscape?.() !== true) emit('close');
 }
+
+useBackStep(() => true, () => {
+  if (page.value?.onEscape?.() !== true) emit('close');
+});
 
 watch(() => props.tab, select);
 onMounted(() => {

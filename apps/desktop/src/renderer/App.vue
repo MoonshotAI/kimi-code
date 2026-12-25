@@ -55,7 +55,7 @@ import {
   type UiPluginHostViewKind,
 } from './client/plugins';
 import { getKimiWebApi } from './api';
-import { useAccount, useConfirmDialog, useExtensionsNavigation, useProjectsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useActiveSkills, useQueuedPrompts, usePromptPipeline, useSendDrafts, useSendGates, registerSendFlowHost, useSideChat, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission } from './client/composables';
+import { useAccount, useConfirmDialog, useExtensionsNavigation, useProjectsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useActiveSkills, useQueuedPrompts, usePromptPipeline, useSendDrafts, useSendGates, registerSendFlowHost, useSideChat, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission, phoneArrivedFromList, phoneStepsSettled, projectActions, usePhoneSteps } from './client/composables';
 import { runComposerMenuEdit } from './editor/runtime';
 import { startMentionTooltip } from './editor/transcript';
 import { sweepPendingQuotes, captureQuoteSource, PANEL_QUOTE_CONTAINER, type SelectionActionPayload } from './client/lib';
@@ -76,7 +76,7 @@ import { useIsMobile } from './client/composables';
 import { createAppViewportVarsWriter } from './client/lib';
 import type { FilePreviewRequest, SwarmMember } from './core/client';
 import ServerAuthDialog from './components/ServerAuthDialog.vue';
-import { getCredential, initServerAuth, onAuthRequired, pathRelativeTo } from './core/lib';
+import { getCredential, initServerAuth, mainViewFromLocation, onAuthRequired, pathRelativeTo, stripRcDevicePrefix } from './core/lib';
 import { clearEmbeddedServerCredential } from './lib/embeddedServerAuth';
 import type { AppConfig } from './api/types';
 import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from './core/lib';
@@ -541,7 +541,7 @@ const resolvedPluginTheme = computed<'light' | 'dark'>(() =>
         : 'light',
 );
 const { openExtensions } = useExtensionsNavigation();
-const { clearChatBehindProjects } = useProjectsNavigation();
+const { clearChatBehindProjects, leaveProjectChat } = useProjectsNavigation();
 
 const { openInService, openWorkspaceInDefaultApp } = createWorkspaceOpenIn({
   isLocalWorkspace: () => isLocalWorkspace.value,
@@ -786,7 +786,11 @@ const projectShell = useProjectShell({
   }),
   details: () => panelTabsRef.value?.projectDetails() ?? null,
   selectSession: (sessionId) => handleSelectSession({ sessionId, source: 'sidebar' }),
-  leaveSession: () => { if (!clearChatBehindProjects()) handleCreateSession(); },
+  openOnPhone: openProjectChatOnPhone,
+  leaveSession: () => {
+    if (isMobile.value) void leaveProjectOnPhone();
+    else if (!clearChatBehindProjects()) handleCreateSession();
+  },
   pickFolder: pickProjectFolder,
   notifyWarning: (title) => pushWarning({ severity: 'warning', title }),
   modelName: (id) => modelDisplayName(id, models.value) ?? id,
@@ -814,6 +818,7 @@ const projectPanel = computed(() => activeProjectId.value === undefined ? undefi
   changes: projectShell.changes.value,
   previewFile: previewProjectFile,
   openBrowserTab: openBrowserPage,
+  ...(isMobile.value ? { stepBack: projectShell.stepBackOnPhone } : {}),
   requestRolePrompt: projectShell.requestRolePrompt,
   openSettings: (section?: string) => projectShell.openSettings(activeProjectId.value!, section as ProjectSettingsTab | undefined),
   quoteToThread: (threadId: string, payload: SelectionActionPayload, source: string) => {
@@ -825,6 +830,56 @@ const projectPanel = computed(() => activeProjectId.value === undefined ? undefi
 function openBrowserPage(browserId: string): void {
   const page = panel.panelTabs.value.find((tab) => tab.type === 'browser' && (tab.payload as BrowserTabPayload).browserId === browserId);
   if (page !== undefined) panel.activateTab(page.id);
+}
+
+if (isMobile.value) {
+  watch(mainView, (view) => { if (view === 'projects') mainView.value = 'chat'; }, { immediate: true, flush: 'sync' });
+  runWhenInitialized(initialized, () => {
+    void projectActions().loadProjects({ background: true }).catch(() => undefined);
+  });
+}
+
+usePhoneSteps({
+  active: isMobile,
+  sessionId: activeSessionId,
+  place: computed(() => {
+    if (activeProjectId.value === undefined) return undefined;
+    const tab = panel.panelVisible.value ? panel.activeTab.value : null;
+    if (tab === null) return {};
+    const { threadId, detailsPath } = projectShell.pane.state.value;
+    return {
+      tab: tab.id,
+      ...(tab.type === 'project-threads' && threadId !== undefined ? { threadId } : {}),
+      ...(tab.type === 'project-details' && detailsPath !== undefined ? { details: detailsPath } : {}),
+    };
+  }),
+  restore: ({ tab, threadId, details }) => {
+    if (tab === undefined || !panel.panelTabs.value.some((item) => item.id === tab)) {
+      projectShell.closePanel();
+      return;
+    }
+    const pane = projectShell.pane.state.value;
+    if (tab === 'project-threads') pane.threadId = threadId;
+    if (tab === 'project-details') pane.detailsPath = details as typeof pane.detailsPath;
+    panel.activateTab(tab);
+  },
+});
+
+async function openProjectChatOnPhone(sessionId: string, keepPanel: boolean): Promise<void> {
+  await phoneStepsSettled();
+  const fromList = mainViewFromLocation({ pathname: stripRcDevicePrefix(window.location.pathname) }) === 'projects';
+  handleSelectSession({ sessionId, source: 'sidebar' });
+  await nextTick();
+  if (activeSessionId.value !== sessionId) return;
+  if (!keepPanel) projectShell.closePanel();
+  mobileAppShellRef.value?.openTowerChat(sessionId);
+  if (fromList) phoneArrivedFromList();
+}
+
+async function leaveProjectOnPhone(): Promise<void> {
+  await phoneStepsSettled();
+  leaveProjectChat();
+  mobileAppShellRef.value?.showTower();
 }
 
 async function pickProjectFolder(): Promise<string | undefined> {
@@ -1802,7 +1857,23 @@ function openPr(url: string): void {
       @toggle-unread="toggleSessionUnread"
       @fork="!activeProjectId && void forkSession()"
       @open-side-chat="toggleBtwPanel"
-    />
+      @new-tower-project="projectShell.newProjectOpen.value = true"
+    >
+      <template #tower="{ active }">
+        <TowerProjectsView
+          embedded
+          :active="active"
+          @open="void projectShell.openProject($event)"
+          @new="projectShell.newProjectOpen.value = true"
+          @settings="projectShell.openSettings($event)"
+          @rename="(id, name) => void projectShell.renameProject(id, name)"
+          @archive="void projectShell.archiveProject($event)"
+          @restore="void projectShell.restoreProject($event)"
+          @locate="void projectShell.locateProject($event)"
+          @delete="projectShell.deletingId.value = $event"
+        />
+      </template>
+    </MobileAppShell>
 
     <ConversationPane
       ref="conversationPaneRef"
@@ -1868,6 +1939,7 @@ function openPr(url: string): void {
     />
 
     <TowerProjectsView
+      v-if="!isMobile"
       v-show="mainView === 'projects' && activePluginPageKey === null"
       :active="mainView === 'projects'"
       @open="void projectShell.openProject($event)"

@@ -17,5 +17,9 @@ export function useProjectsNavigation() {
     return true;
   }
 
-  return { openProjects, closeProjects, clearChatBehindProjects };
+  function leaveProjectChat(): void {
+    getStandaloneMainViewRoute()?.leaveToDraft();
+  }
+
+  return { openProjects, closeProjects, clearChatBehindProjects, leaveProjectChat };
 }

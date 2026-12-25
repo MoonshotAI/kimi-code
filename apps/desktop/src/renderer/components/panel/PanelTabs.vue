@@ -654,7 +654,7 @@ watch(
         @add-plugin="onOpenPluginPanel"
         @browser-tab-action="onBrowserTabAction"
         @toggle-expanded="panel.toggleExpanded()"
-        @hide="panel.hidePanel()"
+        @hide="project?.stepBack ? project.stepBack() : panel.hidePanel()"
       >
         <template #fixed-tab-end="{ tab }">
           <ThreadsDot v-if="tab.type === 'project-threads'" :threads="projectsStore().threadsFor(activeSessionId)" />

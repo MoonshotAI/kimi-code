@@ -300,7 +300,7 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
 
       const nextSession = sessionsStore().sessions[0];
       const mobileRootLanding =
-        deepLinkMainView === 'chat' &&
+        (deepLinkMainView === 'chat' || deepLinkMainView === 'projects') &&
         urlSessionId === undefined &&
         activePluginPageKey.value === null &&
         isMobileDeviceFamily({

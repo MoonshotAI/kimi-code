@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useBackStep } from '../../client/composables';
 import { Button, Dialog, Field, Input, Textarea, isImeKeyEvent } from '../../ui';
 import { useDiscardQuestion } from './useDiscardQuestion';
 import { webLink, type AddAnswer, type AddRequest } from './useFileAdding';
@@ -37,6 +38,8 @@ const leave = useDiscardQuestion(
   () => form.value === 'text' && value.value.trim() !== '',
   () => emit('close'),
 );
+
+useBackStep(() => props.request !== undefined, leave);
 
 function onEnter(event: KeyboardEvent): void {
   if (isImeKeyEvent(event)) return;

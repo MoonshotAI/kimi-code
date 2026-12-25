@@ -135,6 +135,7 @@ export * from './projectActions';
 export * from './projectWorktreeActions';
 export { useCoordinatorRequest } from './useCoordinatorRequest';
 export * from './useProjectPane';
+export * from './phoneSteps';
 export * from './useProjectsNavigation';
 export * from './useProjectNotifications';
 export * from './useUserWatching';
