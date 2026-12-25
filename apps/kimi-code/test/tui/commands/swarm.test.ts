@@ -258,7 +258,7 @@ describe('handleSwarmCommand', () => {
     expect(host.setAppState).toHaveBeenCalledWith({ permissionMode: 'auto' });
     expect(host.setAppState).toHaveBeenCalledWith({ swarmMode: true, towerMode: false });
     expect(host.showNotice).toHaveBeenCalledWith('Permission mode: Never Ask');
-    expect(host.showStatus).toHaveBeenCalledWith(PERMISSION_MODE_DESCRIPTIONS.auto, 'warning');
+    expect(host.showStatus).toHaveBeenCalledWith(PERMISSION_MODE_DESCRIPTIONS.auto.en, 'warning');
     expect(host.state.swarmModeEntry).toBe('task');
     expectSwarmMarker(host, 'Swarm activated');
     expect(host.showStatus).toHaveBeenCalledWith(USAGE_NOTICE, 'warning');
@@ -280,7 +280,10 @@ describe('handleSwarmCommand', () => {
     expect(session.setSwarmMode).toHaveBeenCalledWith(true, 'task');
     expect(session.setSwarmMode).toHaveBeenCalledTimes(1);
     expect(host.showNotice).not.toHaveBeenCalled();
-    expect(host.showStatus).not.toHaveBeenCalledWith(PERMISSION_MODE_DESCRIPTIONS.auto, 'warning');
+    expect(host.showStatus).not.toHaveBeenCalledWith(
+      PERMISSION_MODE_DESCRIPTIONS.auto.en,
+      'warning',
+    );
     expect(host.state.swarmModeEntry).toBe('task');
     expectSwarmMarker(host, 'Swarm activated');
     expect(host.showStatus).toHaveBeenCalledWith(USAGE_NOTICE, 'warning');
@@ -303,7 +306,7 @@ describe('handleSwarmCommand', () => {
     expect(host.setAppState).toHaveBeenCalledWith({ permissionMode: 'yolo' });
     expect(host.setAppState).toHaveBeenCalledWith({ swarmMode: true, towerMode: false });
     expect(host.showNotice).toHaveBeenCalledWith('Permission mode: Ask When Needed');
-    expect(host.showStatus).toHaveBeenCalledWith(PERMISSION_MODE_DESCRIPTIONS.yolo, 'warning');
+    expect(host.showStatus).toHaveBeenCalledWith(PERMISSION_MODE_DESCRIPTIONS.yolo.en, 'warning');
     expect(host.state.swarmModeEntry).toBe('task');
     expectSwarmMarker(host, 'Swarm activated');
     expect(host.showStatus).toHaveBeenCalledWith(USAGE_NOTICE, 'warning');

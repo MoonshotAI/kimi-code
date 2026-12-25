@@ -1,3 +1,4 @@
+import { t } from '#/tui/i18n';
 import { NO_ACTIVE_SESSION_MESSAGE } from '../constant/kimi-tui';
 import { ChoicePickerComponent } from '../components/dialogs/choice-picker';
 import type { SlashCommandHost } from './dispatch';
@@ -80,7 +81,7 @@ async function handleAddDirChoice(
 
   const session = host.session;
   if (session === undefined || session.id !== sessionId) {
-    host.showError(NO_ACTIVE_SESSION_MESSAGE);
+    host.showError(t(NO_ACTIVE_SESSION_MESSAGE));
     return;
   }
 

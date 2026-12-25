@@ -15,6 +15,7 @@ import {
   sortSlashCommands,
   swarmArgumentCompletions,
   towerArgumentCompletions,
+  type BuiltinSlashCommandSpec,
   type KimiSlashCommand,
 } from '#/tui/commands/index';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -62,7 +63,7 @@ describe('built-in slash command registry', () => {
   it('keeps swarm mode changes and swarm tasks idle-only', () => {
     const swarm = findBuiltInSlashCommand('swarm');
     expect(swarm).toBeDefined();
-    expect((swarm as KimiSlashCommand).experimentalFlag).toBeUndefined();
+    expect((swarm as BuiltinSlashCommandSpec).experimentalFlag).toBeUndefined();
     expect(resolveSlashCommandAvailability(swarm!, 'on')).toBe('idle-only');
     expect(resolveSlashCommandAvailability(swarm!, 'off')).toBe('idle-only');
     expect(resolveSlashCommandAvailability(swarm!, 'Ship feature X')).toBe('idle-only');
@@ -175,7 +176,7 @@ describe('built-in slash command registry', () => {
   it('registers goal with subcommand-aware availability', () => {
     const goal = findBuiltInSlashCommand('goal');
     expect(goal).toBeDefined();
-    expect((goal as KimiSlashCommand).experimentalFlag).toBeUndefined();
+    expect((goal as BuiltinSlashCommandSpec).experimentalFlag).toBeUndefined();
     expect(resolveSlashCommandAvailability(goal!, '')).toBe('always');
     expect(resolveSlashCommandAvailability(goal!, 'status')).toBe('always');
     expect(resolveSlashCommandAvailability(goal!, 'pause')).toBe('always');
@@ -249,20 +250,20 @@ describe('built-in slash command registry', () => {
   it('exposes secondary-model unconditionally, always available', () => {
     const command = findBuiltInSlashCommand('secondary-model');
     expect(command).toBeDefined();
-    expect((command as KimiSlashCommand).experimentalFlag).toBeUndefined();
+    expect((command as BuiltinSlashCommandSpec).experimentalFlag).toBeUndefined();
     expect(resolveSlashCommandAvailability(command!, '')).toBe('always');
   });
 
   it('gates tower behind the tower experiment', () => {
     const command = findBuiltInSlashCommand('tower');
     expect(command).toBeDefined();
-    expect((command as KimiSlashCommand).experimentalFlag).toBe('tower');
+    expect((command as BuiltinSlashCommandSpec).experimentalFlag).toBe('tower');
   });
 
   it('registers worktree without an experimental flag and keeps it idle-only', () => {
     const command = findBuiltInSlashCommand('worktree');
     expect(command).toBeDefined();
-    expect((command as KimiSlashCommand).experimentalFlag).toBeUndefined();
+    expect((command as BuiltinSlashCommandSpec).experimentalFlag).toBeUndefined();
     expect(resolveSlashCommandAvailability(command!, '')).toBe('idle-only');
   });
 
@@ -280,7 +281,7 @@ describe('built-in slash command registry', () => {
   it('registers remote-control as always available', () => {
     const command = findBuiltInSlashCommand('remote-control');
     expect(command).toBeDefined();
-    expect((command as KimiSlashCommand).experimentalFlag).toBeUndefined();
+    expect((command as BuiltinSlashCommandSpec).experimentalFlag).toBeUndefined();
     expect(resolveSlashCommandAvailability(command!, '')).toBe('always');
   });
 
@@ -292,7 +293,7 @@ describe('built-in slash command registry', () => {
     it('registers find as always available and visible only in fullscreen mode', () => {
       const command = findBuiltInSlashCommand('find');
       expect(command).toBeDefined();
-      expect((command as KimiSlashCommand).argumentHint).toBe('[query]');
+      expect((command as BuiltinSlashCommandSpec).argumentHint?.en).toBe('[query]');
       expect(resolveSlashCommandAvailability(command!, '')).toBe('always');
       expect(isSlashCommandVisible(command!, 'regular')).toBe(false);
       expect(isSlashCommandVisible(command!, 'fullscreen')).toBe(true);
@@ -316,8 +317,8 @@ describe('built-in slash command registry', () => {
   it('registers workspace as idle-only without an experimental flag', () => {
     const command = findBuiltInSlashCommand('workspace');
     expect(command).toBeDefined();
-    expect(command?.description).toBe('Switch to a business or personal workspace');
-    expect((command as KimiSlashCommand).experimentalFlag).toBeUndefined();
+    expect(command?.description.en).toBe('Switch to a business or personal workspace');
+    expect((command as BuiltinSlashCommandSpec).experimentalFlag).toBeUndefined();
     expect(resolveSlashCommandAvailability(command!, '')).toBe('idle-only');
   });
 });

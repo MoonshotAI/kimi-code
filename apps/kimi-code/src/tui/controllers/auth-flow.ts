@@ -20,6 +20,7 @@ import {
   DEFAULT_OAUTH_PROVIDER_NAME,
   OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE,
 } from '../constant/kimi-tui';
+import { t } from '#/tui/i18n';
 import { refreshEffortSwitchConfig } from '#/utils/effort-switch-config';
 import { refreshModelSwitchConfirmConfig } from '#/utils/model-switch-confirm-config';
 import { refreshKimiRegion } from '#/utils/region';
@@ -114,7 +115,7 @@ export class AuthFlowController {
       managedWorkspace: null,
     });
     this.host.setAuthRequired(true);
-    this.host.appendStartupNotice(OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE);
+    this.host.appendStartupNotice(t(OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE));
     this.host.setStartupReady();
   }
 

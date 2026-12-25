@@ -13,6 +13,7 @@ import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 import { formatSessionLabel } from '#/migration/index';
 import { DockSection, type DockLayout, type DockPart } from '#/tui/components/chrome/dock-section';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import {
   focusOnUnfocusedMouse,
@@ -663,7 +664,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       const isSelected = index === selectedIndex;
       const isCurrent = session.id === this.currentSessionId;
       const time = formatRelativeTime(session.updated_at);
-      const badge = isCurrent ? CURRENT_MARK : '';
+      const badge = isCurrent ? t(CURRENT_MARK) : '';
       const rawTitle = (session.title ?? session.id).trim() || session.id;
       const titleSource = formatSessionLabel({ title: rawTitle, metadata: session.metadata });
 
@@ -1048,7 +1049,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       isSelected ? currentTheme.boldFg(titleColor, text) : currentTheme.fg(titleColor, text);
 
     const time = formatRelativeTime(session.updated_at);
-    const badge = isCurrent ? CURRENT_MARK : '';
+    const badge = isCurrent ? t(CURRENT_MARK) : '';
     const rawTitle = (session.title ?? session.id).trim() || session.id;
     const titleSource = formatSessionLabel({ title: rawTitle, metadata: session.metadata });
 

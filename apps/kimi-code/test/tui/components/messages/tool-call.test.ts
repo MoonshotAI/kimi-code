@@ -556,7 +556,7 @@ describe('ToolCallComponent', () => {
 
       const collapsed = component.render(100).map(strip).filter((line) => line.trim().length > 0);
       expect(collapsed).toHaveLength(1);
-      expect(collapsed[0]).toBe(`${NOTIFY_USER_MARK} Login module is clean.`);
+      expect(collapsed[0]).toBe(`${NOTIFY_USER_MARK.en} Login module is clean.`);
       expect(collapsed[0]).not.toContain('Sent you an update');
       expect(collapsed[0]).not.toContain('session expiry');
       expect(collapsed[0]).not.toContain('Update shown');
@@ -564,7 +564,7 @@ describe('ToolCallComponent', () => {
 
       component.setExpanded(true);
       const expanded = strip(component.render(100).join('\n'));
-      expect(expanded).toContain(`${NOTIFY_USER_MARK} Login module is clean.`);
+      expect(expanded).toContain(`${NOTIFY_USER_MARK.en} Login module is clean.`);
       expect(expanded).toContain('  The bug must be in session expiry.');
       expect(expanded).not.toContain('Update shown');
       expect(component.hasHiddenContent()).toBe(true);
@@ -578,7 +578,9 @@ describe('ToolCallComponent', () => {
       );
 
       const output = component.render(100).join('\n');
-      const expectedMark = chalk.bgHex(darkColors.primary)(chalk.hex('#FFFFFF')(NOTIFY_USER_MARK));
+      const expectedMark = chalk.bgHex(darkColors.primary)(
+        chalk.hex('#FFFFFF')(NOTIFY_USER_MARK.en),
+      );
       expect(output).toContain(expectedMark);
     });
 
@@ -596,7 +598,7 @@ describe('ToolCallComponent', () => {
 
       const collapsedRaw = component.render(100).join('\n');
       expect(collapsedRaw).toContain(chalk.hex(darkColors.primary)(STATUS_BULLET));
-      expect(collapsedRaw).not.toContain(NOTIFY_USER_MARK);
+      expect(collapsedRaw).not.toContain(NOTIFY_USER_MARK.en);
 
       const collapsed = component.render(60).map(strip).filter((line) => line.trim().length > 0);
       expect(collapsed).toHaveLength(1);
@@ -607,7 +609,7 @@ describe('ToolCallComponent', () => {
       component.setExpanded(true);
       const expandedRaw = component.render(60).join('\n');
       expect(expandedRaw).toContain(chalk.hex(darkColors.primary)(STATUS_BULLET));
-      expect(expandedRaw).not.toContain(NOTIFY_USER_MARK);
+      expect(expandedRaw).not.toContain(NOTIFY_USER_MARK.en);
 
       const rows = component.render(60).map(strip).filter((line) => line.trim().length > 0);
       expect(rows[0]).toBe(`${STATUS_BULLET}${'x'.repeat(58)}`);
@@ -629,7 +631,7 @@ describe('ToolCallComponent', () => {
 
       const collapsed = component.render(100).map(strip).filter((line) => line.trim().length > 0);
       expect(collapsed).toHaveLength(1);
-      expect(collapsed[0]).toBe(`${NOTIFY_USER_MARK} Root cause found`);
+      expect(collapsed[0]).toBe(`${NOTIFY_USER_MARK.en} Root cause found`);
       expect(collapsed[0]).not.toContain('Sent you an update');
       expect(collapsed[0]).not.toContain('Login module is clean.');
 
@@ -654,7 +656,7 @@ describe('ToolCallComponent', () => {
       );
 
       const rows = component.render(100).map(strip).filter((line) => line.trim().length > 0);
-      expect(rows).toEqual([`${NOTIFY_USER_MARK} Root cause found`]);
+      expect(rows).toEqual([`${NOTIFY_USER_MARK.en} Root cause found`]);
     });
 
     it('wraps an expanded title using each row\'s own available width', () => {
@@ -677,7 +679,7 @@ describe('ToolCallComponent', () => {
       const rows = component.render(60).map(strip).filter((line) => line.trim().length > 0);
       const titleRows = rows.filter((line) => line.includes('x'));
       expect(titleRows).toHaveLength(3);
-      expect(titleRows[0]!.replace(`${NOTIFY_USER_MARK} `, '')).toHaveLength(51);
+      expect(titleRows[0]!.replace(`${NOTIFY_USER_MARK.en} `, '')).toHaveLength(51);
       expect(titleRows[1]).toBe(`  ${'x'.repeat(58)}`);
       expect(titleRows[2]).toBe(`  ${'x'.repeat(5)}`);
       expect(rows.at(-1)).toBe('  Body');
@@ -811,7 +813,7 @@ describe('ToolCallComponent', () => {
       const rendered = strip(component.render(100).join('\n'));
       expect(rendered).toContain('Could not send you an update');
       expect(rendered).toContain('Delivery failed.');
-      expect(rendered).not.toContain(`${NOTIFY_USER_MARK} `);
+      expect(rendered).not.toContain(`${NOTIFY_USER_MARK.en} `);
     });
 
     it('streams the collapsed title and the expanded message before delivery', () => {
@@ -825,7 +827,7 @@ describe('ToolCallComponent', () => {
         undefined,
       );
       let rows = component.render(100).map(strip).filter((line) => line.trim().length > 0);
-      expect(rows).toEqual([`${NOTIFY_USER_MARK} Root c`]);
+      expect(rows).toEqual([`${NOTIFY_USER_MARK.en} Root c`]);
       expect(component.hasHiddenContent()).toBe(false);
 
       component.updateToolCall({
@@ -835,7 +837,7 @@ describe('ToolCallComponent', () => {
         streamingArguments: '{"title":"Root cause","message":"Login module is cl',
       });
       rows = component.render(100).map(strip).filter((line) => line.trim().length > 0);
-      expect(rows).toEqual([`${NOTIFY_USER_MARK} Root cause`]);
+      expect(rows).toEqual([`${NOTIFY_USER_MARK.en} Root cause`]);
       expect(component.hasHiddenContent()).toBe(true);
 
       component.setExpanded(true);
@@ -844,7 +846,7 @@ describe('ToolCallComponent', () => {
         .map(strip)
         .filter((line) => line.trim().length > 0)
         .map((line) => line.trimEnd());
-      expect(rows).toEqual([`${NOTIFY_USER_MARK} Root cause`, '  Login module is cl']);
+      expect(rows).toEqual([`${NOTIFY_USER_MARK.en} Root cause`, '  Login module is cl']);
       expect(rows.join('\n')).not.toContain('sending');
       component.setExpanded(false);
 
@@ -861,7 +863,7 @@ describe('ToolCallComponent', () => {
         is_error: false,
       }, { known: false });
       rows = component.render(100).map(strip).filter((line) => line.trim().length > 0);
-      expect(rows).toEqual([`${NOTIFY_USER_MARK} Root cause`]);
+      expect(rows).toEqual([`${NOTIFY_USER_MARK.en} Root cause`]);
       expect(component.hasHiddenContent()).toBe(true);
     });
 
@@ -879,7 +881,7 @@ describe('ToolCallComponent', () => {
       for (const width of [20, 40, 60]) {
         const rows = component.render(width).map(strip).filter((line) => line.trim().length > 0);
         expect(rows).toHaveLength(1);
-        expect(rows[0]).toContain(NOTIFY_USER_MARK);
+        expect(rows[0]).toContain(NOTIFY_USER_MARK.en);
         expect(visibleWidth(rows[0]!)).toBeLessThanOrEqual(width);
       }
     });
@@ -892,7 +894,7 @@ describe('ToolCallComponent', () => {
       );
       const output = strip(component.render(100).join('\n'));
       expect(output).toContain('Used NotifyUser');
-      expect(output).not.toContain(`${NOTIFY_USER_MARK} `);
+      expect(output).not.toContain(`${NOTIFY_USER_MARK.en} `);
       expect(output).not.toContain('Sent you an update');
       expect(output).toContain('Update shown to the user.');
     });
@@ -907,7 +909,7 @@ describe('ToolCallComponent', () => {
         .map(strip)
         .filter((line) => line.trim().length > 0)
         .map((line) => line.trimEnd());
-      expect(rows).toEqual([NOTIFY_USER_MARK.trimEnd()]);
+      expect(rows).toEqual([NOTIFY_USER_MARK.en.trimEnd()]);
       expect(component.hasHiddenContent()).toBe(false);
     });
 
@@ -922,7 +924,7 @@ describe('ToolCallComponent', () => {
         component.setExpanded(expanded);
         const rendered = strip(component.render(150).join('\n'));
         expect(rendered).not.toContain('Sent you an update');
-        expect(rendered).not.toContain(`${NOTIFY_USER_MARK} `);
+        expect(rendered).not.toContain(`${NOTIFY_USER_MARK.en} `);
         expect(rendered).toContain(output);
         if (enabled) expect(rendered).toContain('Update not displayed');
       }
@@ -935,7 +937,7 @@ describe('ToolCallComponent', () => {
       );
       const rendered = strip(component.render(150).join('\n'));
       expect(rendered).not.toContain('Sent you an update');
-      expect(rendered).not.toContain(`${NOTIFY_USER_MARK} `);
+      expect(rendered).not.toContain(`${NOTIFY_USER_MARK.en} `);
       expect(rendered).toContain('An unrecognized result.');
     });
 
@@ -954,7 +956,7 @@ describe('ToolCallComponent', () => {
       expect(out).toContain('Update cut off');
       expect(out).not.toContain('Sending you an update');
       expect(out).toContain('call never executed');
-      expect(out).not.toContain(`${NOTIFY_USER_MARK} `);
+      expect(out).not.toContain(`${NOTIFY_USER_MARK.en} `);
       expect(component.hasHiddenContent()).toBe(false);
     });
   });
@@ -988,7 +990,7 @@ describe('ToolCallComponent', () => {
       const rows = component.render(50).map(strip).filter((line) => line.trim().length > 0);
       expect(rows).toHaveLength(1);
       expect(visibleWidth(rows[0]!)).toBeLessThanOrEqual(50);
-      expect(rows[0]).toContain(NOTIFY_USER_MARK);
+      expect(rows[0]).toContain(NOTIFY_USER_MARK.en);
       expect(rows[0]).toContain('…');
       expect(component.hasHiddenContent()).toBe(true);
     });

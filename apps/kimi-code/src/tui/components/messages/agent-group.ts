@@ -4,6 +4,7 @@ import { Box, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 import { HintRow } from '#/tui/components/dialogs/key-hints';
 import { DETACH_HINT_TEXT } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { formatTokenCount } from '#/utils/usage/usage-format';
 
@@ -58,7 +59,7 @@ export class AgentGroupComponent extends ToolCallGroupComponent<
       this.appendLines(snap, isLast);
     });
     if (shouldShowDetachHint(snapshots)) {
-      this.bodyLines.addChild(new Text(currentTheme.dim(DETACH_HINT_TEXT), 2, 0));
+      this.bodyLines.addChild(new Text(currentTheme.dim(t(DETACH_HINT_TEXT)), 2, 0));
     }
   }
 
@@ -74,7 +75,11 @@ export class AgentGroupComponent extends ToolCallGroupComponent<
     const header = new Box();
     header.style.flexDirection = 'row';
     header.append(bullet, title);
-    const detachHint = new HintRow({ dim: true }, { paddingLeft: 2, paddingRight: 2 }, DETACH_HINT_TEXT).element;
+    const detachHint = new HintRow(
+      { dim: true },
+      { paddingLeft: 2, paddingRight: 2 },
+      t(DETACH_HINT_TEXT),
+    ).element;
     const body = new Box();
     body.append(detachHint);
     this.append(header, body);

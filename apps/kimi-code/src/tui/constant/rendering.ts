@@ -1,3 +1,5 @@
+import type { LocalizedText } from '#/tui/i18n';
+
 export const MESSAGE_INDENT = '  ';
 
 export const OSC133_ZONE_START = '\u001B]133;A\u0007';
@@ -60,7 +62,10 @@ export const TRANSCRIPT_TAIL_MIN_NAME_COLUMNS = 12;
 export const TRANSCRIPT_TAIL_TIMER_COLUMNS = ' · 99s'.length;
 export const TRANSCRIPT_TAIL_THINKING_THROTTLE_MS = 150;
 export const FOREGROUND_BASH_HINT_DELAY_MS = 10_000;
-export const DETACH_HINT_TEXT = 'Press Ctrl+B to run in background';
+export const DETACH_HINT_TEXT: LocalizedText = {
+  en: 'Press Ctrl+B to run in background',
+  zh: '按 Ctrl+B 转到后台运行',
+};
 
 export const MOON_SPINNER_FRAMES = ['🌑', '🌒', '🌓', '🌔', '🌕', '🌖', '🌗', '🌘'];
 export const MOON_LOADER_FRAME_MS = 120;

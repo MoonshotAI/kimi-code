@@ -13,6 +13,8 @@ import {
   type ToolInputDisplay,
 } from '@moonshot-ai/kimi-code-sdk/lite';
 
+import { t } from '#/tui/i18n';
+
 import { isAgentSwarmRejection } from '../components/messages/agent-swarm-progress';
 import { ToolCallComponent } from '../components/messages/tool-call';
 import { ShellRunComponent } from '../components/messages/shell-run';
@@ -298,29 +300,29 @@ export class SessionReplayRenderer {
       });
     };
     if (reason === 'cancelled') {
-      show(TURN_INTERRUPTED_BY_USER_NOTICE, 'error');
+      show(t(TURN_INTERRUPTED_BY_USER_NOTICE), 'error');
       return;
     }
     if (reason === 'blocked') {
-      show(PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE, 'error');
+      show(t(PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE), 'error');
       return;
     }
     if (reason !== 'failed' || error === undefined) return;
     if (error.code === ErrorCodes.PROVIDER_FILTERED) {
-      show(PROVIDER_FILTERED_TURN_STOPPED_NOTICE, 'error');
+      show(t(PROVIDER_FILTERED_TURN_STOPPED_NOTICE), 'error');
     }
     if (
       isBusinessMembershipRevokedCode(error.details?.['providerErrorCode']) ||
       error.message === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
     ) {
-      show(`${ERROR_STATUS_PREFIX}${formatCliBusinessMembershipRevokedMessage()}`, 'error');
+      show(`${t(ERROR_STATUS_PREFIX)}${formatCliBusinessMembershipRevokedMessage()}`, 'error');
       return;
     }
     if (error.code === OAUTH_LOGIN_REQUIRED_CODE) {
-      show(`${ERROR_STATUS_PREFIX}${OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE}`, 'error');
+      show(`${t(ERROR_STATUS_PREFIX)}${t(OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE)}`, 'error');
       return;
     }
-    show(`${ERROR_STATUS_PREFIX}${formatErrorPayload(error)}`, 'error');
+    show(`${t(ERROR_STATUS_PREFIX)}${formatErrorPayload(error)}`, 'error');
     show(errorReportHintLine());
   }
 
@@ -769,7 +771,7 @@ export class SessionReplayRenderer {
         'status',
         mode === 'manual'
           ? 'Ask When Needed mode: OFF'
-          : `Permission mode: ${PERMISSION_MODE_DISPLAY_NAMES[mode]}`,
+          : `Permission mode: ${t(PERMISSION_MODE_DISPLAY_NAMES[mode])}`,
         'notice',
       ),
     );

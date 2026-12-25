@@ -53,6 +53,7 @@ import {
   type TuiModeResolution,
   type WheelScrollLines,
 } from '../config';
+import { t } from '#/tui/i18n';
 import type { ThemeName } from '#/tui/theme';
 import { currentTheme, isBuiltInTheme, lightColors, loadCustomThemeMerged } from '#/tui/theme';
 import {
@@ -133,7 +134,7 @@ export function applyTranscriptPresentation(host: SlashCommandHost): void {
 export async function handlePlanCommand(host: SlashCommandHost, args: string): Promise<void> {
   const session = host.session;
   if (session === undefined) {
-    host.showError(NO_ACTIVE_SESSION_MESSAGE);
+    host.showError(t(NO_ACTIVE_SESSION_MESSAGE));
     return;
   }
 
@@ -183,7 +184,7 @@ async function applyPlanMode(host: SlashCommandHost, session: Session, enabled: 
 export async function handleCompactCommand(host: SlashCommandHost, args: string): Promise<void> {
   const session = host.session;
   if (session === undefined) {
-    host.showError(NO_ACTIVE_SESSION_MESSAGE);
+    host.showError(t(NO_ACTIVE_SESSION_MESSAGE));
     return;
   }
   const customInstruction = args.trim() || undefined;
@@ -1165,7 +1166,7 @@ export async function applyUpdatePreferenceChoice(
 
 async function applyPermissionChoice(host: SlashCommandHost, mode: PermissionMode): Promise<void> {
   if (mode === host.state.appState.permissionMode) {
-    host.showStatus(`Permission mode unchanged: ${PERMISSION_MODE_DISPLAY_NAMES[mode]}.`);
+    host.showStatus(`Permission mode unchanged: ${t(PERMISSION_MODE_DISPLAY_NAMES[mode])}.`);
     return;
   }
 
@@ -1180,9 +1181,9 @@ async function applyPermissionChoice(host: SlashCommandHost, mode: PermissionMod
   }
 
   host.setAppState({ permissionMode: mode });
-  host.showNotice(`Permission mode: ${PERMISSION_MODE_DISPLAY_NAMES[mode]}`);
+  host.showNotice(`Permission mode: ${t(PERMISSION_MODE_DISPLAY_NAMES[mode])}`);
   if (mode !== 'manual') {
-    host.showStatus(PERMISSION_MODE_DESCRIPTIONS[mode], 'warning');
+    host.showStatus(t(PERMISSION_MODE_DESCRIPTIONS[mode]), 'warning');
   }
 }
 
@@ -1532,7 +1533,7 @@ export async function applyTuiModeChoice(host: TuiModeHost, tuiMode: TuiMode): P
       return;
     case 'blocked':
       reportConfigStatus();
-      host.showNotice(TUI_MODE_SWITCH_BLOCKED_NOTICE);
+      host.showNotice(t(TUI_MODE_SWITCH_BLOCKED_NOTICE));
       return;
   }
 }

@@ -1798,8 +1798,8 @@ describe('TranscriptRowComponent', () => {
 
     click(container, 1);
     vi.advanceTimersByTime(FOREGROUND_BASH_HINT_DELAY_MS);
-    expect(plain(bash.render(80))).toContain(DETACH_HINT_TEXT);
-    expect(plain(container.render(80))).not.toContain(DETACH_HINT_TEXT);
+    expect(plain(bash.render(80))).toContain(DETACH_HINT_TEXT.en);
+    expect(plain(container.render(80))).not.toContain(DETACH_HINT_TEXT.en);
     expect(container.foldedBashHintAt()).toBeDefined();
     container.clear();
   });

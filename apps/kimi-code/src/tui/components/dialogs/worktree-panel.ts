@@ -18,6 +18,7 @@ import {
   type DockPart,
 } from '#/tui/components/chrome/dock-section';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
+import { t } from '#/tui/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import {
   focusOnUnfocusedMouse,
@@ -486,7 +487,7 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
       if (tag !== undefined) item.tagSpan.style.color = themeColor(tag.tone);
       showText(
         item.currentSpan,
-        row.current ? (tag === undefined ? CURRENT_MARK : ` ${CURRENT_MARK}`) : '',
+        row.current ? (tag === undefined ? t(CURRENT_MARK) : ` ${t(CURRENT_MARK)}`) : '',
       );
       item.sideCell.hidden = tag === undefined && !row.current;
       item.sideCell.style.userSelect = tag === undefined ? 'none' : undefined;
@@ -729,7 +730,7 @@ function renderRow(row: WorktreePanelRow, repoName: string, selected: boolean, n
   const tag = rowSideTag(row);
   const side = tag === undefined ? '' : currentTheme.fg(tag.tone, tag.text);
   const current = row.current
-    ? (side === '' ? '' : ' ') + currentTheme.fg('success', CURRENT_MARK)
+    ? (side === '' ? '' : ' ') + currentTheme.fg('success', t(CURRENT_MARK))
     : '';
   const tail =
     side === '' && current === ''

@@ -29,6 +29,7 @@ import {
 import type { AppState, ManagedWorkspaceSummary } from '../types';
 import { isExperimentalFlagEnabled } from './experimental-flags';
 import { LiveReport, type Resource } from './live-report';
+import { t } from '#/tui/i18n';
 import { quotaUsageRows } from '#/utils/usage/usage-format';
 import {
   isBusinessMembershipRevokedResult,
@@ -74,24 +75,24 @@ export async function handleFeedbackCommand(host: SlashCommandHost): Promise<voi
       host.state.appState.sessionId,
     );
   } catch {
-    fallback(FEEDBACK_STATUS_FALLBACK);
+    fallback(t(FEEDBACK_STATUS_FALLBACK));
     return;
   }
   if (availability.kind === 'needs-login') {
-    host.showStatus(FEEDBACK_STATUS_NOT_SIGNED_IN);
+    host.showStatus(t(FEEDBACK_STATUS_NOT_SIGNED_IN));
     host.showStatus(kimiCodeSignupUrl());
     host.showStatus(FEEDBACK_ISSUE_URL);
     return;
   }
   if (availability.kind === 'error') {
     host.showStatus(availability.message);
-    fallback(FEEDBACK_STATUS_FALLBACK);
+    fallback(t(FEEDBACK_STATUS_FALLBACK));
     return;
   }
 
   const input = await promptFeedbackInput(host);
   if (input === undefined) {
-    host.showStatus(FEEDBACK_STATUS_CANCELLED);
+    host.showStatus(t(FEEDBACK_STATUS_CANCELLED));
     return;
   }
 
@@ -105,12 +106,12 @@ export async function handleFeedbackCommand(host: SlashCommandHost): Promise<voi
   }
   const level = await promptFeedbackAttachment(host, remoteSession, availability.session);
   if (level === undefined) {
-    host.showStatus(FEEDBACK_STATUS_CANCELLED);
+    host.showStatus(t(FEEDBACK_STATUS_CANCELLED));
     return;
   }
 
   const version = withFeedbackVersionPrefix(host.state.appState.version);
-  const spinner = host.showLoginProgressSpinner(FEEDBACK_STATUS_SUBMITTING);
+  const spinner = host.showLoginProgressSpinner(t(FEEDBACK_STATUS_SUBMITTING));
   let stopped = false;
   const stopSpinner = (opts: { ok: boolean; label: string }): void => {
     if (stopped) return;
@@ -133,27 +134,27 @@ export async function handleFeedbackCommand(host: SlashCommandHost): Promise<voi
     const res = await host.harness.submitFeedback(body, modelAlias);
 
     if (res.kind === 'needs-login') {
-      stopSpinner({ ok: false, label: FEEDBACK_STATUS_NOT_SIGNED_IN });
+      stopSpinner({ ok: false, label: t(FEEDBACK_STATUS_NOT_SIGNED_IN) });
       host.showStatus(kimiCodeSignupUrl());
       host.showStatus(FEEDBACK_ISSUE_URL);
       return;
     }
     if (res.kind !== 'ok') {
       stopSpinner({ ok: false, label: res.message });
-      fallback(FEEDBACK_STATUS_FALLBACK);
+      fallback(t(FEEDBACK_STATUS_FALLBACK));
       return;
     }
 
-    stopSpinner({ ok: true, label: FEEDBACK_STATUS_SUCCESS });
+    stopSpinner({ ok: true, label: t(FEEDBACK_STATUS_SUCCESS) });
     host.showStatus(feedbackSessionLine(host.state.appState.sessionId));
     host.showStatus(feedbackIdLine(res.feedbackId));
     host.track(FEEDBACK_TELEMETRY_EVENT);
     if (res.attachmentFailed === true) {
-      host.showStatus(FEEDBACK_STATUS_UPLOAD_FAILED);
+      host.showStatus(t(FEEDBACK_STATUS_UPLOAD_FAILED));
     }
   } catch (error) {
-    stopSpinner({ ok: false, label: FEEDBACK_STATUS_NETWORK_ERROR });
-    fallback(FEEDBACK_STATUS_FALLBACK);
+    stopSpinner({ ok: false, label: t(FEEDBACK_STATUS_NETWORK_ERROR) });
+    fallback(t(FEEDBACK_STATUS_FALLBACK));
     throw error;
   }
 }

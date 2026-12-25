@@ -47,6 +47,7 @@ import {
   STATUS_BULLET,
   SUCCESS_MARK,
 } from '#/tui/constant/symbols';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import type { PointerLook } from '#/tui/theme/theme';
@@ -664,7 +665,7 @@ function notifyUserPrefix(fullscreen: boolean): string {
   if (fullscreen) return currentTheme.fg('primary', STATUS_BULLET);
   return `${currentTheme.bg(
     'primary',
-    chalk.hex(NOTIFY_USER_MARK_FOREGROUND)(NOTIFY_USER_MARK),
+    chalk.hex(NOTIFY_USER_MARK_FOREGROUND)(t(NOTIFY_USER_MARK)),
   )} `;
 }
 
@@ -1886,7 +1887,7 @@ export class ToolCallComponent extends Container implements DomComponent {
   private buildDetachHintBlock(): void {
     if (!this.detachHintVisible) return;
     if (this.result !== undefined) return;
-    this.addChild(new CardOnly(dimPaddedText(DETACH_HINT_TEXT, 2, 'none')));
+    this.addChild(new CardOnly(dimPaddedText(t(DETACH_HINT_TEXT), 2, 'none')));
   }
 
   private syncSubagentElapsedTimer(): void {

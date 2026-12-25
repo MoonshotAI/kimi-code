@@ -8,13 +8,13 @@ describe('tips constants', () => {
   });
 
   it('tip texts are unique across ALL_TIPS', () => {
-    const texts = ALL_TIPS.map((tip) => tip.text);
+    const texts = ALL_TIPS.map((tip) => tip.text.en);
     expect(new Set(texts).size).toBe(texts.length);
   });
 
   it('every tip has a non-empty text', () => {
     for (const tip of ALL_TIPS) {
-      expect(tip.text.length).toBeGreaterThan(0);
+      expect(tip.text.en.length).toBeGreaterThan(0);
     }
   });
 

@@ -1985,7 +1985,7 @@ describe('runtime TUI mode switching', () => {
       for (let tick = 0; tick < 60; tick++) {
         vi.setSystemTime(tick * 10_000);
         const rendered = stripAnsi(tui.state.footer.render(160).join('\n'));
-        if (rendered.includes(TRANSCRIPT_GROUPING_TIP.text)) return true;
+        if (rendered.includes(TRANSCRIPT_GROUPING_TIP.text.en)) return true;
       }
       return false;
     } finally {

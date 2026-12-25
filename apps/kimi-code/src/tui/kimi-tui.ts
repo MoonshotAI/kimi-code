@@ -52,6 +52,7 @@ import type { CLIOptions } from '#/cli/options';
 import { raceWithTimeout, signalExitCode } from '#/cli/run-prompt';
 import { MigrationScreenComponent, type MigrationScreenResult } from '#/migration/index';
 import { TuiModePromptController } from '#/tui/controllers/tui-mode-prompt';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { appendInputHistory, inputHistoryEntryEquals, loadInputHistory, type InputHistoryEntry } from '#/utils/history/input-history';
 import { openUrl } from '#/utils/open-url';
@@ -487,7 +488,7 @@ export class KimiTUI {
   private lastActivityMode: string | undefined;
   private readonly activityPane = new ActivityPaneComponent({ mode: 'hidden' });
   private lastTurnRows: readonly Component[] | undefined;
-  private currentLoadingTip: { kind: LoadingTipKind; tip: string | undefined } | undefined =
+  private currentLoadingTip: { kind: LoadingTipKind; tip: LocalizedText | undefined } | undefined =
     undefined;
   private activityHintTimer: ReturnType<typeof setTimeout> | undefined;
   private lastHistoryEntry: InputHistoryEntry | undefined;
@@ -1394,7 +1395,7 @@ export class KimiTUI {
         if (this.creationEnvironment?.environmentId !== undefined && this.creationEnvironment.environmentId !== 'local') {
           void this.ensureSession();
         } else {
-          this.appendStartupNotice(SESSIONLESS_STARTUP_NOTICE);
+          this.appendStartupNotice(t(SESSIONLESS_STARTUP_NOTICE));
         }
       }
       if (session !== undefined && shouldReplayHistory) {
@@ -1457,7 +1458,7 @@ export class KimiTUI {
     }
     this.reverseRpcDisposers.length = 0;
     this.disposeTerminalTracking();
-    this.setShutdownHint(SHUTTING_DOWN_HINT);
+    this.setShutdownHint(t(SHUTTING_DOWN_HINT));
     try {
       await this.closeSession('shutting down');
       this.clearQueuedMessages();
@@ -1817,7 +1818,7 @@ export class KimiTUI {
     if (hasUnavailableSessionModel(this)) return;
     if (this.btwPanelController.sendUserInput(text)) return;
     if (this.state.appState.model.trim().length === 0) {
-      this.showError(LLM_NOT_SET_MESSAGE);
+      this.showError(t(LLM_NOT_SET_MESSAGE));
       return;
     }
     let extraction: ReturnType<typeof extractMediaAttachments>;
@@ -1891,7 +1892,7 @@ export class KimiTUI {
     if (hasUnavailableSessionModel(this)) return;
     if (this.btwPanelController.sendUserInput(text, activations)) return;
     if (this.state.appState.model.trim().length === 0) {
-      this.showError(LLM_NOT_SET_MESSAGE);
+      this.showError(t(LLM_NOT_SET_MESSAGE));
       return;
     }
     const originatingSession = this.session;
@@ -3474,7 +3475,7 @@ export class KimiTUI {
 
   requireSession(): Session {
     if (this.session === undefined) {
-      throw new Error(NO_ACTIVE_SESSION_MESSAGE);
+      throw new Error(t(NO_ACTIVE_SESSION_MESSAGE));
     }
     return this.session;
   }
@@ -3545,7 +3546,7 @@ export class KimiTUI {
     this.cacheHint.refreshConfigInBackground();
     const model = this.state.appState.model.trim();
     if (model.length === 0) {
-      throw new Error(LLM_NOT_SET_MESSAGE);
+      throw new Error(t(LLM_NOT_SET_MESSAGE));
     }
     const explicitPlanMode =
       this.session !== undefined
@@ -4672,9 +4673,9 @@ export class KimiTUI {
     const toDispose: Component[] = [];
     for (let i = 0; i < boundaries[0]!; i++) newChildren.push(children[i]!);
 
-    for (let t = 0; t < boundaries.length; t++) {
-      const turnStart = boundaries[t]!;
-      const turnEnd = t + 1 < boundaries.length ? boundaries[t + 1]! : children.length;
+    for (let turn = 0; turn < boundaries.length; turn++) {
+      const turnStart = boundaries[turn]!;
+      const turnEnd = turn + 1 < boundaries.length ? boundaries[turn + 1]! : children.length;
       newChildren.push(children[turnStart]!);
 
       let summaryIndex = -1;
@@ -4751,7 +4752,7 @@ export class KimiTUI {
   }
 
   showError(message: string): void {
-    this.showStatus(`${ERROR_STATUS_PREFIX}${message}`, 'error');
+    this.showStatus(`${t(ERROR_STATUS_PREFIX)}${message}`, 'error');
   }
 
   showLoginProgressSpinner(label: string): LoginProgressSpinnerHandle {
@@ -4863,6 +4864,8 @@ export class KimiTUI {
     this.state.activityContainer.addChild(this.activityPane);
     const { timeline } = this.streamingUI;
     const working: SpinnerLabel = (now) => workingLabel(timeline.turn(), instant(now));
+    const tip = this.currentLoadingTip?.tip;
+    const loadingTip = tip === undefined ? undefined : t(tip);
 
     switch (effectiveMode) {
       case 'hidden':
@@ -4879,7 +4882,7 @@ export class KimiTUI {
         this.activityPane.update({
           mode: 'compacting',
           spinner,
-          tip: this.currentLoadingTip?.tip,
+          tip: loadingTip,
         });
         break;
       }
@@ -4894,7 +4897,7 @@ export class KimiTUI {
         this.activityPane.update({
           mode: 'waiting',
           spinner,
-          tip: stepRetry === null ? this.currentLoadingTip?.tip : undefined,
+          tip: stepRetry === null ? loadingTip : undefined,
           detail: stepRetry === null ? undefined : formatStepRetryDetail(stepRetry),
           copyDetail:
             stepRetry === null
@@ -4915,7 +4918,7 @@ export class KimiTUI {
         this.activityPane.update({
           mode: 'thinking',
           spinner,
-          tip: this.currentLoadingTip?.tip,
+          tip: loadingTip,
         });
         break;
       }
@@ -4927,7 +4930,7 @@ export class KimiTUI {
         this.activityPane.update({
           mode: 'composing',
           spinner,
-          tip: this.currentLoadingTip?.tip,
+          tip: loadingTip,
         });
         break;
       }
@@ -4941,7 +4944,7 @@ export class KimiTUI {
         this.activityPane.update({
           mode: 'tool',
           spinner,
-          tip: this.currentLoadingTip?.tip,
+          tip: loadingTip,
         });
         break;
       }
@@ -4958,7 +4961,7 @@ export class KimiTUI {
     if (showBackgroundHint && !placeSpinnerInAgentSwarm) {
       const spinner = this.state.activitySpinner?.instance;
       if (spinner?.currentLabel === '') spinner.setLabel('Working…');
-      spinner?.setTip(` · ${DETACH_HINT_TEXT}`);
+      spinner?.setTip(` · ${t(DETACH_HINT_TEXT)}`);
     }
     this.syncActivityBackgroundHintTimer(hintAt);
     this.state.ui.requestRender();
@@ -5052,7 +5055,7 @@ export class KimiTUI {
 
     const session = this.session;
     if (session === undefined) {
-      this.showError(NO_ACTIVE_SESSION_MESSAGE);
+      this.showError(t(NO_ACTIVE_SESSION_MESSAGE));
       return;
     }
 

@@ -12,6 +12,7 @@ import { Box, Span, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { warningLines } from '#/tui/components/chrome/dock-section';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { focusOnUnfocusedMouse, rowIndexAt } from '#/tui/utils/mouse-hit-test';
 import { SearchableList } from '#/tui/utils/searchable-list';
@@ -244,7 +245,7 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
       parts.push('  ' + currentTheme.fg('textDim', 'disabled'));
     }
     if (choice.workspace.current) {
-      parts.push(' ' + currentTheme.fg('success', CURRENT_MARK));
+      parts.push(' ' + currentTheme.fg('success', t(CURRENT_MARK)));
     }
     return parts.join('');
   }
@@ -413,7 +414,9 @@ function choiceRow(choice: WorkspaceChoice, nameWidth: number): ChoiceRow {
   const details = singleLine(choice.secondaryLabel, { color: themeColor('textMuted') });
   if (choice.workspace.disabled) details.append(span('  disabled', { color: themeColor('textDim') }));
   if (choice.workspace.current) {
-    details.append(span(` ${CURRENT_MARK}`, { color: themeColor('success'), userSelect: 'none' }));
+    details.append(
+      span(` ${t(CURRENT_MARK)}`, { color: themeColor('success'), userSelect: 'none' }),
+    );
   }
   const element = new Box();
   Object.assign(element.style, { flexDirection: 'row', gap: 2 });

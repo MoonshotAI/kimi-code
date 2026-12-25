@@ -7,19 +7,30 @@ import { effectiveModelAlias } from '@moonshot-ai/kimi-code-sdk/lite';
 import { blankRow, multiLine, singleLine, span } from '#/tui/components/dialogs/dialog-elements';
 import { WIDTH_BEFORE_LAYOUT } from '#/tui/constant/rendering';
 import { danceWelcomeColors, isRainbowDancing, renderDanceWelcomeHeader } from '#/tui/easter-eggs/dance';
+import { t, type LocalizedText } from '#/tui/i18n';
 import type { AppState } from '#/tui/types';
 import { currentTheme } from '#/tui/theme';
 import { sessionWorkDir, sessionWorktree } from '#/tui/utils/session-work-dir';
+import { padEndToWidth } from '#/tui/utils/text-width';
 import { abbreviateHome } from '#/utils/paths';
 
 const LOGO = ['▐█▛█▛█▌', '▐█████▌'] as const;
-const TITLE = 'Welcome to Kimi Code!';
+const TITLE: LocalizedText = { en: 'Welcome to Kimi Code!', zh: '欢迎使用 Kimi Code！' };
 const BOXED_MIN_WIDTH = 24;
-const LABEL_WIDTH = 11;
-const INFO_LABELS = ['Directory:', 'Worktree:', 'Session:', 'Model:', 'Version:', 'MCP:'] as const;
+const INFO_FIELDS = ['directory', 'worktree', 'session', 'model', 'version', 'mcp'] as const;
+type InfoField = (typeof INFO_FIELDS)[number];
+const INFO_LABELS: Readonly<Record<InfoField, LocalizedText>> = {
+  directory: { en: 'Directory:', zh: '目录：' },
+  worktree: { en: 'Worktree:', zh: 'Worktree：' },
+  session: { en: 'Session:', zh: '会话：' },
+  model: { en: 'Model:', zh: '模型：' },
+  version: { en: 'Version:', zh: '版本：' },
+  mcp: { en: 'MCP:', zh: 'MCP：' },
+};
+const COMPACT_MODEL_LABEL: LocalizedText = { en: 'Model: ', zh: '模型：' };
 
 interface InfoRow {
-  readonly label: (typeof INFO_LABELS)[number];
+  readonly field: InfoField;
   readonly value: string;
   readonly warning: boolean;
 }
@@ -31,31 +42,44 @@ interface WelcomeView {
   readonly info: readonly InfoRow[];
 }
 
+function infoLabelWidth(info: readonly InfoRow[]): number {
+  return Math.max(...info.map(({ field }) => visibleWidth(t(INFO_LABELS[field])))) + 1;
+}
+
 function welcomeView(state: AppState): WelcomeView {
   const loggedOut = !state.model;
   const activeModel = state.availableModels[state.model];
   const effectiveActiveModel = activeModel === undefined ? undefined : effectiveModelAlias(activeModel);
   const model = loggedOut
-    ? 'not set, run /login or /provider'
+    ? t({ en: 'not set, run /login or /provider', zh: '未设置，运行 /login 或 /provider' })
     : (effectiveActiveModel?.displayName ?? effectiveActiveModel?.model ?? state.model);
   const worktree = sessionWorktree(state);
-  const info: InfoRow[] = [{ label: 'Directory:', value: sessionWorkDir(state), warning: false }];
+  const info: InfoRow[] = [{ field: 'directory', value: sessionWorkDir(state), warning: false }];
   if (worktree !== undefined) {
     info.push({
-      label: 'Worktree:',
-      value: `${worktree.name} of ${abbreviateHome(worktree.repoRoot)}`,
+      field: 'worktree',
+      value: t({
+        en: `${worktree.name} of ${abbreviateHome(worktree.repoRoot)}`,
+        zh: `${worktree.name}（属于 ${abbreviateHome(worktree.repoRoot)}）`,
+      }),
       warning: false,
     });
   }
   info.push(
-    { label: 'Session:', value: state.sessionId, warning: false },
-    { label: 'Model:', value: model, warning: loggedOut },
-    { label: 'Version:', value: state.version, warning: false },
+    { field: 'session', value: state.sessionId, warning: false },
+    { field: 'model', value: model, warning: loggedOut },
+    { field: 'version', value: state.version, warning: false },
   );
-  if (state.mcpServersSummary) info.push({ label: 'MCP:', value: state.mcpServersSummary, warning: false });
+  if (state.mcpServersSummary)
+    info.push({ field: 'mcp', value: state.mcpServersSummary, warning: false });
   return {
     loggedOut,
-    prompt: loggedOut ? 'Run /login or /provider to get started.' : 'Send /help for help information.',
+    prompt: loggedOut
+      ? t({
+          en: 'Run /login or /provider to get started.',
+          zh: '运行 /login 或 /provider 开始使用。',
+        })
+      : t({ en: 'Send /help for help information.', zh: '输入 /help 查看帮助。' }),
     model,
     info,
   };
@@ -63,6 +87,7 @@ function welcomeView(state: AppState): WelcomeView {
 
 interface InfoElements {
   readonly row: Box;
+  readonly label: TextBlock;
   readonly value: TextBlock;
 }
 
@@ -72,10 +97,13 @@ export class WelcomeComponent extends Box implements DomComponent {
   private readonly boxed = new Box();
   private readonly compact = new Box();
   private readonly logoChars: readonly (readonly Span[])[];
-  private readonly titleChars: readonly Span[];
+  private readonly titleLine = singleLine('');
+  private titleChars: readonly Span[] = [];
   private readonly prompt = singleLine('', { color: themeColor('textDim') });
-  private readonly info: ReadonlyMap<InfoRow['label'], InfoElements>;
+  private readonly info: ReadonlyMap<InfoField, InfoElements>;
+  private readonly compactTitle = singleLine('', { bold: true, color: themeColor('primary') });
   private readonly compactPrompt = singleLine('');
+  private readonly compactModelLabel = span('', {});
   private readonly compactModel = span('', {});
 
   constructor(state: AppState) {
@@ -88,17 +116,14 @@ export class WelcomeComponent extends Box implements DomComponent {
       logo.append(...(index === 0 ? [] : ['\n']), ...chars);
       return chars;
     });
-    const title = singleLine('');
-    this.titleChars = Array.from(TITLE, (char) => span(char, {}));
-    title.append(...this.titleChars);
     const heading = new Box();
     Object.assign(heading.style, { flexGrow: 1, flexBasis: 0 });
-    heading.append(title, this.prompt);
+    heading.append(this.titleLine, this.prompt);
     const header = new Box();
     Object.assign(header.style, { flexDirection: 'row', columnGap: 2 });
     header.append(logo, heading);
 
-    const info = new Map<InfoRow['label'], InfoElements>();
+    const info = new Map<InfoField, InfoElements>();
     const frame = new Box();
     Object.assign(frame.style, {
       borderStyle: 'rounded',
@@ -108,29 +133,23 @@ export class WelcomeComponent extends Box implements DomComponent {
       paddingLeft: 2,
     });
     frame.append(header, blankRow());
-    for (const label of INFO_LABELS) {
+    for (const field of INFO_FIELDS) {
       const row = new Box();
       row.style.flexDirection = 'row';
+      const label = singleLine('', { flexShrink: 0, bold: true, color: themeColor('textDim') });
       const value = singleLine('');
-      row.append(
-        singleLine(label, { width: LABEL_WIDTH, flexShrink: 0, bold: true, color: themeColor('textDim') }),
-        value,
-      );
+      row.append(label, value);
       frame.append(row);
-      info.set(label, { row, value });
+      info.set(field, { row, label, value });
     }
     this.info = info;
     Object.assign(this.boxed.style, { paddingTop: 1, paddingBottom: 1 });
     this.boxed.append(frame);
 
-    const compactModel = singleLine('Model: ');
-    compactModel.append(this.compactModel);
+    const compactModel = singleLine('');
+    compactModel.append(this.compactModelLabel, this.compactModel);
     this.compact.style.paddingTop = 1;
-    this.compact.append(
-      singleLine(TITLE, { bold: true, color: themeColor('primary') }),
-      this.compactPrompt,
-      compactModel,
-    );
+    this.compact.append(this.compactTitle, this.compactPrompt, compactModel);
 
     this.append(this.boxed, this.compact);
     this.setLayoutWidth(WIDTH_BEFORE_LAYOUT);
@@ -149,14 +168,24 @@ export class WelcomeComponent extends Box implements DomComponent {
   refresh(): void {
     if (!this.mounted) return;
     const view = welcomeView(this.state);
+    const title = t(TITLE);
+    if (this.titleLine.textContent !== title) {
+      this.titleChars = Array.from(title, (char) => span(char, {}));
+      this.titleLine.replaceChildren(...this.titleChars);
+      this.compactTitle.textContent = title;
+    }
     this.prompt.textContent = view.prompt;
     this.compactPrompt.textContent = view.prompt;
     this.compactPrompt.style.color = themeColor(view.loggedOut ? 'warning' : 'textDim');
+    this.compactModelLabel.textContent = t(COMPACT_MODEL_LABEL);
     this.compactModel.textContent = view.model;
     this.compactModel.style.color = view.loggedOut ? themeColor('warning') : undefined;
-    for (const [label, { row, value }] of this.info) {
-      const shown = view.info.find((item) => item.label === label);
+    const labelWidth = infoLabelWidth(view.info);
+    for (const [field, { row, label, value }] of this.info) {
+      const shown = view.info.find((item) => item.field === field);
       row.hidden = shown === undefined;
+      label.textContent = t(INFO_LABELS[field]);
+      label.style.width = labelWidth;
       value.textContent = shown?.value ?? '';
       value.style.color = shown?.warning === true ? themeColor('warning') : undefined;
     }
@@ -170,12 +199,12 @@ export class WelcomeComponent extends Box implements DomComponent {
     const warn = chalk.hex(currentTheme.palette.warning);
 
     if (safeWidth < BOXED_MIN_WIDTH) {
-      const title = chalk.bold.hex(currentTheme.palette.primary)(TITLE);
+      const title = chalk.bold.hex(currentTheme.palette.primary)(t(TITLE));
       const prompt = view.loggedOut
         ? warn(view.prompt)
         : chalk.hex(currentTheme.palette.textDim)(view.prompt);
       const model = view.loggedOut ? warn(view.model) : view.model;
-      return ['', title, prompt, `Model: ${model}`].map((line) =>
+      return ['', title, prompt, `${t(COMPACT_MODEL_LABEL)}${model}`].map((line) =>
         truncateToWidth(line, safeWidth, '…'),
       );
     }
@@ -188,7 +217,7 @@ export class WelcomeComponent extends Box implements DomComponent {
     const textWidth = Math.max(4, innerWidth - logoWidth - gap.length);
 
     const rightRow0 = truncateToWidth(
-      chalk.bold.hex(currentTheme.palette.primary)(TITLE),
+      chalk.bold.hex(currentTheme.palette.primary)(t(TITLE)),
       textWidth,
       '…',
     );
@@ -201,12 +230,14 @@ export class WelcomeComponent extends Box implements DomComponent {
       primary(LOGO[1].padEnd(logoWidth)) + gap + rightRow1,
     ];
     if (isRainbowDancing()) {
-      renderedHeaderLines = renderDanceWelcomeHeader(LOGO, textWidth, rightRow1);
+      renderedHeaderLines = renderDanceWelcomeHeader(LOGO, t(TITLE), textWidth, rightRow1);
     }
 
+    const labelWidth = infoLabelWidth(view.info);
     const infoLines = view.info.map(
-      ({ label, value, warning }) =>
-        labelStyle(label.padEnd(LABEL_WIDTH)) + (warning ? warn(value) : value),
+      ({ field, value, warning }) =>
+        labelStyle(padEndToWidth(t(INFO_LABELS[field]), labelWidth)) +
+        (warning ? warn(value) : value),
     );
 
     const contentLines: string[] = [...renderedHeaderLines, '', ...infoLines];
@@ -240,7 +271,7 @@ export class WelcomeComponent extends Box implements DomComponent {
   }
 
   private paintBrand(): void {
-    const dance = danceWelcomeColors(LOGO, TITLE);
+    const dance = danceWelcomeColors(LOGO, t(TITLE));
     this.logoChars.forEach((chars, row) => {
       paintChars(chars, dance?.logo[row], false);
     });

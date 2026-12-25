@@ -5,6 +5,7 @@ import type { ReverseRpcModalOwner } from '../reverse-rpc/modal-coordinator';
 import type { KimiHarness, Session, ThinkingEffort } from '@moonshot-ai/kimi-code-sdk';
 
 import type { StatusPart } from '#/tui/components/messages/status-message';
+import { t } from '#/tui/i18n';
 import type { ColorToken, ThemeName } from '#/tui/theme';
 
 import { LLM_NOT_SET_MESSAGE } from '../constant/kimi-tui';
@@ -254,7 +255,7 @@ async function executeSlashCommand(
       return;
     case 'plugin-command': {
       if (host.state.appState.model.trim().length === 0) {
-        host.showError(LLM_NOT_SET_MESSAGE);
+        host.showError(t(LLM_NOT_SET_MESSAGE));
         return;
       }
       if (hasUnavailableSessionModel(host)) return;

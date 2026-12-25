@@ -1,6 +1,8 @@
 import type { PermissionMode } from '@moonshot-ai/kimi-code-sdk';
 import { TuiDomScreen } from '@moonshot-ai/pi-tui';
 
+import { t } from '#/tui/i18n';
+
 import {
   SwarmStartPermissionPromptComponent,
   type SwarmStartPermissionChoice,
@@ -20,7 +22,7 @@ const SWARM_USAGE_NOTICE =
 
 export async function handleSwarmCommand(host: SlashCommandHost, args: string): Promise<void> {
   if (host.session === undefined) {
-    host.showError(NO_ACTIVE_SESSION_MESSAGE);
+    host.showError(t(NO_ACTIVE_SESSION_MESSAGE));
     return;
   }
 
@@ -37,7 +39,7 @@ export async function handleSwarmCommand(host: SlashCommandHost, args: string): 
   }
 
   if (host.state.appState.model.trim().length === 0) {
-    host.showError(LLM_NOT_SET_MESSAGE);
+    host.showError(t(LLM_NOT_SET_MESSAGE));
     return;
   }
 
@@ -92,8 +94,8 @@ async function setPermissionForSwarm(host: SlashCommandHost, mode: PermissionMod
     return false;
   }
   host.setAppState({ permissionMode: mode });
-  host.showNotice(`Permission mode: ${PERMISSION_MODE_DISPLAY_NAMES[mode]}`);
-  host.showStatus(PERMISSION_MODE_DESCRIPTIONS[mode], 'warning');
+  host.showNotice(`Permission mode: ${t(PERMISSION_MODE_DISPLAY_NAMES[mode])}`);
+  host.showStatus(t(PERMISSION_MODE_DESCRIPTIONS[mode]), 'warning');
   return true;
 }
 
