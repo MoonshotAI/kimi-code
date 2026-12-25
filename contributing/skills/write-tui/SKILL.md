@@ -36,7 +36,8 @@ import { t } from '#/tui/i18n';
 host.showStatus(t({ en: 'Theme unchanged.', zh: '主题没有变化。' }));
 ```
 
-- At module scope the user's language is not loaded yet. Keep the text there as `LocalizedText` data and call `t()` where it is drawn. A lint rule rejects `t()` calls at module scope.
+- Lint reports an English phrase that goes to the screen without Chinese. If it is a name that stays in English, disable the rule on that line.
+- At module scope the user's language is not loaded yet. Keep the text there as `LocalizedText` data and call `t()` where it is drawn. Lint reports `t()` calls at module scope.
 - Never branch on displayed text. Branch on the state or enum behind it.
 - A Chinese character takes two columns, and a Chinese sentence has no spaces. Measure with `visibleWidth`, pad with `padEndToWidth`, wrap with `wrapWords`.
 - A component that stays on screen reads its text while drawing or in `invalidate()`, so a language change reaches it.

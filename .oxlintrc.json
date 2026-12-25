@@ -16,7 +16,7 @@
   "plugins": ["typescript", "import", "unicorn", "promise", "node", "oxc"],
   "jsPlugins": [
     "./scripts/no-crypto-random-uuid-lint-plugin.mjs",
-    "./scripts/no-module-level-t-lint-plugin.mjs"
+    "./scripts/tui-text-lint-plugin.mjs"
   ],
   "rules": {
     "kimi/no-crypto-random-uuid": "error",
@@ -266,6 +266,13 @@
     "unicorn/prefer-add-event-listener": "off"
   },
   "overrides": [
+    {
+      // Command output, saved files, and logs stay in English; these files draw the terminal UI.
+      "files": ["apps/kimi-code/src/tui/**", "apps/kimi-code/src/session-import/screen.ts"],
+      "rules": {
+        "kimi-tui/no-untranslated-text": "error"
+      }
+    },
     {
       "files": ["**/examples/**/*.ts", "**/examples/**/*.tsx"],
       "rules": {

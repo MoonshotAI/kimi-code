@@ -25,12 +25,24 @@
   ],
   "jsPlugins": [
     "./scripts/no-crypto-random-uuid-lint-plugin.mjs",
-    "./scripts/no-module-level-t-lint-plugin.mjs"
+    "./scripts/tui-text-lint-plugin.mjs"
   ],
   "options": {
     "typeAware": true
   },
   "overrides": [
+    {
+      "env": null,
+      "files": [
+        "apps/kimi-code/src/tui/**",
+        "apps/kimi-code/src/session-import/screen.ts"
+      ],
+      "globals": null,
+      "plugins": null,
+      "rules": {
+        "kimi-tui/no-untranslated-text": "deny"
+      }
+    },
     {
       "env": null,
       "files": [
