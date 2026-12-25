@@ -202,7 +202,7 @@ function scope(t, event, options = {}) {
 }
 
 const ALL_SURFACES = 'tui acp desktop web';
-const ALL_WINDOWS = Object.entries({ tui: 2, acp: 1, desktop: 5, web: 5 }).flatMap(([surface, shards]) => Array.from({ length: shards }, (_, index) => `${surface} ${index + 1}/${shards}`));
+const ALL_WINDOWS = Object.entries({ tui: 2, acp: 1, desktop: 5, web: 6 }).flatMap(([surface, shards]) => Array.from({ length: shards }, (_, index) => `${surface} ${index + 1}/${shards}`));
 
 await test('a manual run takes the user scenarios on Linux unless its inputs ask for more or for less', t => {
   const file = 'scenarios/turn/stop-running-command.spec.ts';
