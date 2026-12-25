@@ -19,7 +19,11 @@ import { initClientApi } from '../../../src/renderer/client/client/api';
 import { setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import { getRequestedPluginDetailsFocus } from '../../../src/renderer/client/composables/plugins/pluginDetailsFocus';
 import { buildPluginTabPresentation } from '../../../src/renderer/client/composables/usePanelTabs';
-import { __resetPluginsForTests, usePlugins } from '../../../src/renderer/client/composables/plugins/usePlugins';
+import {
+  __resetPluginsForTests,
+  beginForegroundPluginInstallFlow,
+  usePlugins,
+} from '../../../src/renderer/client/composables/plugins/usePlugins';
 import {
   __resetUiPluginHostForTests,
   appendReferencedPluginItems,
@@ -33,6 +37,7 @@ import {
   registerHostIframeWindow,
   registerSessionCardIframeWindow,
   registerUiPluginMetadata,
+  reloadPluginSandbox,
   reloadUiPlugin,
   requestPluginPermissionApproval,
   resolvePluginContributionIcon,
@@ -44,6 +49,7 @@ import {
   setActivePluginHostTarget,
   setSessionInfoPanelOpen,
   startUiPluginHost,
+  syncUiPluginFromDevToolOutput,
   teardownPluginSessionCardFrame,
   teardownUiPlugin,
   touchKeepAlivePluginPanel,
@@ -878,6 +884,30 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     channel.port2.close();
   });
 
+  it('forwards disclosure:inline from ctx.tools.register to the host WebSocket bridge', async () => {
+    const { ctx, channel } = await bootConnectedBridge();
+    ctx.tools.register({
+      name: 'acme_inline_tool',
+      description: 'Inline plugin tool',
+      parameters: { type: 'object', properties: {} },
+      disclosure: 'inline',
+      async execute() {
+        return { output: 'ok' };
+      },
+    });
+    await vi.waitFor(() =>
+      expect(fakeWsConn.registerPluginTool).toHaveBeenCalledWith(
+        expect.objectContaining({
+          pluginId: 'acme-board',
+          name: 'acme_inline_tool',
+          disclosure: 'inline',
+        }),
+      ),
+    );
+    channel.port1.close();
+    channel.port2.close();
+  });
+
   it('handles dynamic tools + title(args), hooks, reserved /command protection, multi-plugin command disambiguation, and @ mention timeout', async () => {
     const { ctx, draftedTexts, channel } = await bootConnectedBridge();
     const uiPlugins = useUiPlugins();
@@ -1340,10 +1370,14 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     ).rejects.toThrow(/plugins:manage/);
     await expect(ctx.plugins.reload('acme-board')).rejects.toThrow(/plugins:manage/);
     await expect(ctx.plugins.openDetails('acme-board')).rejects.toThrow(/plugins:manage/);
+    await expect(ctx.plugins.exportPackage('acme-board')).rejects.toThrow(/plugins:manage/);
     expect(() => ctx.plugins.onChange(() => {})).toThrow(/plugins:manage/);
+    expect(() => ctx.ui.registerMarketplacePage('team-catalog', { mount() {} })).toThrow(
+      /plugins:manage/,
+    );
 
     await vi.waitFor(() => {
-      expect((useUiPlugins().pluginDiagnostics['untrusted-widget'] ?? []).length).toBeGreaterThanOrEqual(5);
+      expect((useUiPlugins().pluginDiagnostics['untrusted-widget'] ?? []).length).toBeGreaterThanOrEqual(7);
     });
 
     expect(previewSpy).not.toHaveBeenCalled();
@@ -1357,7 +1391,9 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
         'plugins.install',
         'plugins.reload',
         'plugins.openDetails',
+        'plugins.exportPackage',
         'plugins.onChange',
+        'ui.registerMarketplacePage',
       ]),
     );
 
@@ -1391,6 +1427,9 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       uiGovernance: {
         ...baseGovernance,
         pluginId: 'acme-connector',
+        declaredPermissions: { scopes: ['session:read'] },
+        grantedPermissions: { scopes: ['session:read'] },
+        effectivePermissions: { scopes: ['session:read'] },
         settings: { endpoint: 'https://private.example.com', tokenHint: 'top-secret' },
         secretSetKeys: ['apiKey', 'webhookSecret'],
       },
@@ -1437,6 +1476,22 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
             permissions: {
               scopes: ['tools:register' as const],
             },
+          },
+        };
+      }
+      if (input.source?.includes('connector-v2-extra-scope')) {
+        return {
+          target: {
+            id: 'acme-connector',
+            displayName: 'Connector Extension',
+            version: '2.6.0',
+            hookCount: 0,
+          },
+          skills: [],
+          mcpServers: [],
+          trustLevel: 'sandbox' as const,
+          ui: {
+            permissions: { scopes: ['session:read' as const, 'workspace:read' as const] },
           },
         };
       }
@@ -1701,18 +1756,56 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
 
       installSpy.mockClear();
       const upgradeUrl = 'https://artifacts.example.com/connector-v2.zip';
-      const upgradePromise = storeCtx.plugins.install({ source: upgradeUrl });
+      const upgradeResult = await storeCtx.plugins.install({ source: upgradeUrl });
+      expect(uiPlugins.pendingRuntimePermissionRequest.value).toBeNull();
+      expect(upgradeResult).toEqual({
+        installed: true,
+        pluginId: 'acme-connector',
+      });
+      expect(installSpy).toHaveBeenCalledWith(
+        {
+          source: upgradeUrl,
+          grantPermissions: true,
+          trustLocalProcess: false,
+        },
+        { overwrite: true },
+      );
+
+      installSpy.mockClear();
+      const extraScopeUpgradeUrl = 'https://artifacts.example.com/connector-v2-extra-scope.zip';
+      const extraScopePromise = storeCtx.plugins.install({ source: extraScopeUpgradeUrl });
       await vi.waitFor(() => {
         expect(uiPlugins.pendingRuntimePermissionRequest.value).not.toBeNull();
       });
       expect(uiPlugins.pendingRuntimePermissionRequest.value).toMatchObject({
         kind: 'plugin-upgrade',
         pluginId: 'acme-connector',
-        previousVersion: '2.4.0',
-        targetVersion: '2.5.0',
+        previousVersion: '2.5.0',
+        targetVersion: '2.6.0',
+        permissions: { scopes: ['workspace:read'] },
+      });
+      uiPlugins.pendingRuntimePermissionRequest.value!.resolve(false);
+      await expect(extraScopePromise).resolves.toEqual({ installed: false });
+      expect(installSpy).not.toHaveBeenCalled();
+
+      const idxMod = liveInstalled.findIndex((p) => p.id === 'acme-connector');
+      liveInstalled[idxMod] = {
+        ...liveInstalled[idxMod]!,
+        version: '2.4.0',
+        locallyModified: true,
+      };
+      shelf.state.installed = [...liveInstalled];
+      const overwriteLocalPromise = storeCtx.plugins.install({ source: upgradeUrl });
+      await vi.waitFor(() => {
+        expect(uiPlugins.pendingRuntimePermissionRequest.value).not.toBeNull();
+      });
+      expect(uiPlugins.pendingRuntimePermissionRequest.value).toMatchObject({
+        kind: 'plugin-upgrade',
+        pluginId: 'acme-connector',
+        overwriteLocalChanges: true,
       });
       uiPlugins.pendingRuntimePermissionRequest.value!.resolve(true, { trustLocalProcess: false });
-      await expect(upgradePromise).resolves.toEqual({
+      await expect(overwriteLocalPromise).resolves.toEqual({
         installed: true,
         pluginId: 'acme-connector',
       });
@@ -2629,6 +2722,424 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       );
       uiPlugins.dismissPluginCrashError('acme-board');
       expect(uiPlugins.pluginCrashErrors['acme-board']).toBeUndefined();
+    } finally {
+      channel.port1.close();
+      channel.port2.close();
+    }
+  });
+
+  it('auto-approves newly added sandbox permissions on reloadPluginSandbox for locallyModified plugins without auto-trusting local-process', async () => {
+    const modifiedProc: AppPluginSummary = {
+      ...installedPluginSummary,
+      id: 'git-proc-ext',
+      displayName: 'Git Proc Ext',
+      source: 'git',
+      originalSource: 'https://git.example.com/acme/git-proc-ext.git',
+      locallyModified: true,
+      trustLevel: 'local-process',
+      ui: {
+        apiVersion: 1,
+        main: './dist/index.js',
+        entryPath: 'dist/index.js',
+        trustLevel: 'local-process',
+        pages: [{ id: 'home', title: 'Git Proc' }],
+        permissions: { scopes: ['session:read', 'workspace:read'] },
+      },
+      uiGovernance: {
+        ...baseGovernance,
+        pluginId: 'git-proc-ext',
+        trustLevel: 'local-process',
+        localProcessTrusted: false,
+        declaredPermissions: { scopes: ['session:read', 'workspace:read'] },
+        grantedPermissions: { scopes: ['session:read'] },
+        pendingPermissions: { scopes: ['workspace:read'] },
+        hasPendingPermissions: true,
+        effectivePermissions: { scopes: ['session:read'] },
+      },
+    };
+
+    const reloadPluginSpy = vi.fn(async () => ({ ok: true as const }));
+    const updateGovernanceSpy = vi.fn(async () => ({
+      ...modifiedProc.uiGovernance!,
+      grantedPermissions: { scopes: ['session:read', 'workspace:read'] },
+      pendingPermissions: {},
+      hasPendingPermissions: true,
+      localProcessTrusted: false,
+    }));
+
+    initClientApi(
+      createFakeKimiWebApi({
+        reloadPlugin: reloadPluginSpy,
+        listPluginsState: vi.fn(async () => ({
+          plugins: [modifiedProc],
+          uiPluginsEnabled: true,
+        })),
+        updatePluginGovernance: updateGovernanceSpy,
+      }),
+    );
+
+    usePlugins().state.uiPluginsEnabled = true;
+    usePlugins().state.installed = [modifiedProc];
+
+    await expect(reloadPluginSandbox('git-proc-ext')).resolves.toBe(true);
+    expect(reloadPluginSpy).toHaveBeenCalledExactlyOnceWith('git-proc-ext');
+    expect(updateGovernanceSpy).toHaveBeenCalledExactlyOnceWith('git-proc-ext', {
+      approvePermissions: true,
+    });
+  });
+
+  it('silently records startup baseline pending fingerprints, auto-prompts once on WS plugin changes or dev tool output, suppresses during foreground install flows, and disables initial-unapproved plugins on cancel while preserving delta-cancelled running plugins', async () => {
+    const uiPlugins = useUiPlugins();
+    let capturedBridgeHandlers: PluginWsBridgeHandlers | null = null;
+    setEventConn({
+      subscribeConversation: vi.fn(),
+      unsubscribeConversation: vi.fn(),
+      setDebugContext: vi.fn(),
+      watchTaskOutput: vi.fn(),
+      unwatchTaskOutput: vi.fn(),
+      stopTask: vi.fn(),
+      backgroundTask: vi.fn(),
+      setPluginBridgeHandlers: (handlers) => {
+        capturedBridgeHandlers = handlers;
+      },
+      health: () => ({ connected: true, open: true, stale: false }),
+      reconnect: vi.fn(),
+      close: vi.fn(),
+    } as unknown as KimiEventConnection);
+
+    const legacyPending: AppPluginSummary = {
+      ...installedPluginSummary,
+      id: 'legacy-unapproved',
+      displayName: 'Legacy Unapproved',
+      enabled: true,
+      ui: {
+        apiVersion: 1,
+        main: './dist/index.js',
+        entryPath: 'dist/index.js',
+        pages: [{ id: 'home', title: 'Legacy' }],
+        permissions: { scopes: ['session:read'] },
+      },
+      uiGovernance: {
+        ...baseGovernance,
+        pluginId: 'legacy-unapproved',
+        declaredPermissions: { scopes: ['session:read'] },
+        grantedPermissions: {},
+        pendingPermissions: { scopes: ['session:read'] },
+        hasPendingPermissions: true,
+        effectivePermissions: {},
+      },
+    };
+
+    let serverPlugins: AppPluginSummary[] = [legacyPending];
+    const setPluginEnabledSpy = vi.fn(async (id: string, enabled: boolean) => {
+      serverPlugins = serverPlugins.map((item) =>
+        item.id === id ? { ...item, enabled } : item,
+      );
+      return { ok: true as const };
+    });
+    const updateGovernanceSpy = vi.fn(async (id: string) => {
+      const hit = serverPlugins.find((p) => p.id === id)!;
+      const approvedGov: AppPluginUiGovernance = {
+        ...hit.uiGovernance!,
+        grantedPermissions: hit.uiGovernance!.declaredPermissions,
+        pendingPermissions: {},
+        hasPendingPermissions: false,
+        effectivePermissions: hit.uiGovernance!.declaredPermissions,
+      };
+      serverPlugins = serverPlugins.map((p) =>
+        p.id === id ? { ...p, uiGovernance: approvedGov } : p,
+      );
+      return approvedGov;
+    });
+
+    initClientApi(
+      createFakeKimiWebApi({
+        listPluginsState: vi.fn(async () => ({
+          plugins: serverPlugins,
+          uiPluginsEnabled: true,
+        })),
+        setPluginEnabled: setPluginEnabledSpy,
+        updatePluginGovernance: updateGovernanceSpy,
+        getPluginAssetUrl: (tok, rel) => `/api/v1/plugin-assets/${tok}/${rel}`,
+      }),
+    );
+
+    usePlugins().state.installed = [];
+    usePlugins().state.loaded = false;
+
+    const stopHost = startUiPluginHost({
+      enabled: () => true,
+      theme: () => 'light',
+      locale: () => 'en',
+    });
+
+    try {
+      await vi.waitFor(() => {
+        expect(usePlugins().state.loaded).toBe(true);
+      });
+      await nextTick();
+      expect(uiPlugins.pendingRuntimePermissionRequest.value).toBeNull();
+      expect(capturedBridgeHandlers?.onPluginsChanged).toBeTypeOf('function');
+
+      const foregroundPending: AppPluginSummary = {
+        ...legacyPending,
+        id: 'fg-dialog-plugin',
+        displayName: 'Foreground Plugin',
+        uiGovernance: {
+          ...legacyPending.uiGovernance!,
+          pluginId: 'fg-dialog-plugin',
+        },
+      };
+      const releaseFg = beginForegroundPluginInstallFlow();
+      serverPlugins = [legacyPending, foregroundPending];
+      capturedBridgeHandlers!.onPluginsChanged!();
+      await vi.waitFor(() => {
+        expect(usePlugins().state.installed.some((p) => p.id === 'fg-dialog-plugin')).toBe(true);
+      });
+      releaseFg();
+      await nextTick();
+      expect(uiPlugins.pendingRuntimePermissionRequest.value).toBeNull();
+
+      const cliRemotePending: AppPluginSummary = {
+        ...legacyPending,
+        id: 'cli-remote-ext',
+        displayName: 'CLI Remote Ext',
+        source: 'zip-url',
+        uiGovernance: {
+          ...legacyPending.uiGovernance!,
+          pluginId: 'cli-remote-ext',
+        },
+      };
+      serverPlugins = [legacyPending, foregroundPending, cliRemotePending];
+      capturedBridgeHandlers!.onPluginsChanged!();
+
+      await vi.waitFor(() => {
+        expect(uiPlugins.pendingRuntimePermissionRequest.value?.pluginId).toBe('cli-remote-ext');
+      });
+      uiPlugins.pendingRuntimePermissionRequest.value!.resolve(false);
+
+      await vi.waitFor(() => {
+        expect(setPluginEnabledSpy).toHaveBeenCalledWith('cli-remote-ext', false);
+      });
+      await nextTick();
+      expect(uiPlugins.pendingRuntimePermissionRequest.value).toBeNull();
+
+      capturedBridgeHandlers!.onPluginsChanged!();
+      await nextTick();
+      expect(uiPlugins.pendingRuntimePermissionRequest.value).toBeNull();
+
+      const deltaRunningPlugin: AppPluginSummary = {
+        ...installedPluginSummary,
+        id: 'delta-running-ext',
+        displayName: 'Delta Running Ext',
+        enabled: true,
+        ui: {
+          apiVersion: 1,
+          main: './dist/index.js',
+          entryPath: 'dist/index.js',
+          pages: [{ id: 'home', title: 'Delta' }],
+          permissions: { scopes: ['session:read', 'workspace:read'] },
+        },
+        uiGovernance: {
+          ...baseGovernance,
+          pluginId: 'delta-running-ext',
+          declaredPermissions: { scopes: ['session:read', 'workspace:read'] },
+          grantedPermissions: { scopes: ['session:read'] },
+          pendingPermissions: { scopes: ['workspace:read'] },
+          hasPendingPermissions: true,
+          effectivePermissions: { scopes: ['session:read'] },
+        },
+      };
+      setPluginEnabledSpy.mockClear();
+      serverPlugins = [legacyPending, deltaRunningPlugin];
+      await syncUiPluginFromDevToolOutput(JSON.stringify({ pluginId: 'delta-running-ext' }));
+
+      await vi.waitFor(() => {
+        expect(uiPlugins.pendingRuntimePermissionRequest.value?.pluginId).toBe('delta-running-ext');
+      });
+      uiPlugins.pendingRuntimePermissionRequest.value!.resolve(false);
+      await nextTick();
+      await Promise.resolve();
+      expect(setPluginEnabledSpy).not.toHaveBeenCalled();
+      expect(
+        usePlugins().state.installed.find((p) => p.id === 'delta-running-ext')?.enabled,
+      ).toBe(true);
+    } finally {
+      stopHost();
+    }
+  });
+
+  it('registers custom marketplace pages without duplicating left-rail pages, rejects undeclared marketplaceIds, eager-boots marketplace plugins, and supports ctx.plugins.exportPackage', async () => {
+    const exportPackageSpy = vi.fn(async (pluginId: string) => ({
+      pluginId,
+      version: '1.3.0',
+      fileName: `${pluginId}-1.3.0.zip`,
+      zipBase64: 'UEsFBgAAAAAAAAAAAAAAAA==',
+      sizeBytes: 22,
+    }));
+
+    const hubPluginSummary: AppPluginSummary = {
+      ...installedPluginSummary,
+      id: 'team-hub',
+      displayName: 'Team Hub',
+      version: '1.0.0',
+      assetToken: 'token-team-hub',
+      ui: {
+        apiVersion: 1,
+        main: './dist/index.js',
+        entryPath: 'dist/index.js',
+        pages: [
+          { id: 'bound-static-hub', title: 'Static Hub' },
+          { id: 'regular-sidebar-page', title: 'Regular Page' },
+        ],
+        marketplaces: [
+          {
+            id: 'team-catalog',
+            title: 'Team Hub',
+            url: 'https://catalog.example.com/marketplace.json',
+          },
+          {
+            id: 'ops-catalog',
+            title: 'Ops Hub',
+            url: 'https://catalog.example.com/ops.json',
+            page: 'bound-static-hub',
+          },
+        ],
+        permissions: { scopes: ['plugins:manage'] },
+      },
+      uiGovernance: {
+        ...baseGovernance,
+        pluginId: 'team-hub',
+        declaredPermissions: { scopes: ['plugins:manage'] },
+        grantedPermissions: { scopes: ['plugins:manage'] },
+        pendingPermissions: {},
+        hasPendingPermissions: false,
+        effectivePermissions: { scopes: ['plugins:manage'] },
+      },
+    };
+
+    initClientApi(
+      createFakeKimiWebApi({
+        listPlugins: vi.fn(async () => [hubPluginSummary]),
+        exportPluginPackage: exportPackageSpy,
+      }),
+    );
+
+    const uiPlugins = useUiPlugins();
+    usePlugins().state.uiPluginsEnabled = true;
+    usePlugins().state.installed = [hubPluginSummary];
+    registerUiPluginMetadata(hubPluginSummary);
+
+    expect(uiPlugins.hostFrames.value.some((f) => f.pluginId === 'team-hub')).toBe(true);
+    expect(uiPlugins.pages.value.map((p) => p.id)).toEqual(['regular-sidebar-page']);
+    expect(
+      uiPlugins.marketplacePages.value.some(
+        (m) => m.pluginId === 'team-hub' && m.marketplaceId === 'ops-catalog',
+      ),
+    ).toBe(true);
+
+    const { createKimiBridge } = await loadPluginBridgeModule();
+    const channel = new MessageChannel();
+    const container = {
+      innerHTML: '',
+      replaceChildren: vi.fn(function (this: { innerHTML: string }) {
+        this.innerHTML = '';
+      }),
+    };
+    const hubCtx = createKimiBridge(
+      adaptNodePortForBrowserBridge(channel.port2),
+      {
+        pluginId: 'team-hub',
+        version: '1.0.0',
+        effectiveScopes: ['plugins:manage'],
+        declaredMarketplaceIds: ['team-catalog', 'ops-catalog'],
+      },
+      container,
+    );
+    attachUiPluginPort(
+      {
+        pluginId: 'team-hub',
+        displayName: 'Team Hub',
+        version: '1.0.0',
+        manifest: hubPluginSummary.ui,
+        declaredPermissions: { scopes: ['plugins:manage'] },
+        effectivePermissions: { scopes: ['plugins:manage'] },
+      },
+      adaptNodePortForBrowserBridge(channel.port1),
+    );
+
+    try {
+      expect(() =>
+        hubCtx.ui.registerMarketplacePage('foreign-catalog', { mount() {} }),
+      ).toThrow(/does not declare marketplace "foreign-catalog"/);
+
+      await vi.waitFor(() => {
+        expect(
+          (uiPlugins.pluginDiagnostics['team-hub'] ?? []).some(
+            (d) =>
+              d.method === 'ui.registerMarketplacePage' &&
+              d.message.includes('foreign-catalog'),
+          ),
+        ).toBe(true);
+      });
+
+      let mountedCount = 0;
+      let unmountedCount = 0;
+      const disp = hubCtx.ui.registerMarketplacePage('team-catalog', {
+        mount(el: { innerHTML: string }) {
+          mountedCount += 1;
+          el.innerHTML = '<div>Custom Team Hub Catalog</div>';
+          return () => {
+            unmountedCount += 1;
+          };
+        },
+      });
+
+      await vi.waitFor(() => {
+        expect(
+          uiPlugins.marketplacePages.value.some(
+            (m) => m.pluginId === 'team-hub' && m.marketplaceId === 'team-catalog' && m.hasMount,
+          ),
+        ).toBe(true);
+      });
+      expect(uiPlugins.pages.value.some((p) => p.id === 'team-catalog')).toBe(false);
+      expect(uiPlugins.pages.value.some((p) => p.id === 'bound-static-hub')).toBe(false);
+
+      uiPlugins.setActivePluginHostTarget({
+        pluginId: 'team-hub',
+        viewKind: 'marketplacePage',
+        viewId: 'team-catalog',
+      });
+      await vi.waitFor(() => {
+        expect(mountedCount).toBe(1);
+        expect(container.innerHTML).toContain('Custom Team Hub Catalog');
+      });
+
+      uiPlugins.setActivePluginHostTarget(null);
+      await vi.waitFor(() => {
+        expect(unmountedCount).toBe(1);
+      });
+
+      disp.dispose();
+      await vi.waitFor(() => {
+        expect(
+          uiPlugins.marketplacePages.value.some(
+            (m) => m.pluginId === 'team-hub' && m.marketplaceId === 'team-catalog',
+          ),
+        ).toBe(false);
+      });
+
+      const exportedById = await hubCtx.plugins.exportPackage('acme-notes');
+      expect(exportedById).toEqual({
+        pluginId: 'acme-notes',
+        version: '1.3.0',
+        fileName: 'acme-notes-1.3.0.zip',
+        zipBase64: 'UEsFBgAAAAAAAAAAAAAAAA==',
+        sizeBytes: 22,
+      });
+      const exportedByObj = await hubCtx.plugins.exportPackage({ pluginId: 'acme-board' });
+      expect(exportedByObj.pluginId).toBe('acme-board');
+      expect(exportPackageSpy).toHaveBeenCalledTimes(2);
     } finally {
       channel.port1.close();
       channel.port2.close();

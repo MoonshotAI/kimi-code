@@ -24,6 +24,7 @@ import { promptStore } from '../stores/prompt';
 import { sessionAccessStore } from '../stores/sessionAccess';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
+import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
 import { uiPreferencesStore } from '../stores/uiPreferences';
 import { warningsStore } from '../stores/warnings';
@@ -38,7 +39,6 @@ import { useOptimisticPrompts } from './useOptimisticPrompts';
 import { usePinnedOrdering } from './usePinnedOrdering';
 import { useSessionHost } from './useSessionHost';
 import { useSessionMutations } from './useSessionMutations';
-import { useSessionNavigation } from './useSessionSelection';
 import { useSessionWorkReconcile } from './useSessionWorkReconcile';
 import { useSideChat } from './useSideChat';
 import { useWorkspaceLifecycle } from './useWorkspaceLifecycle';
@@ -66,7 +66,7 @@ function createKimiEvents() {
   const { reconcileSessionWorkAfterReconnect } = useSessionWorkReconcile();
   const { refreshSkillsForRoots, hasFailedSkillsRefresh, forgetWorkspaceSkillRoots } = useWorkspaceSkillsRefresh();
   const { loadHostSessions, loadActiveHostModels, refreshActiveHostWorkspace } = useHostWorkspaceRefresh();
-  const { applyWorkspaceEvent } = useWorkspaceLifecycle(useSessionNavigation());
+  const { applyWorkspaceEvent } = useWorkspaceLifecycle();
 
   function applyEvent(event: ReturnType<typeof toAppEvent>, sessionId: string): void {
     if (event.type === 'sessionDeleted') {
@@ -140,8 +140,20 @@ function createKimiEvents() {
     ) {
       return;
     }
-    const wasMainTurnActive = sessionsStore().sessions.find((s) => s.id === meta.sessionId)?.mainTurnActive === true;
+    const previous = sessionsStore().sessions.find((s) => s.id === meta.sessionId);
+    const wasMainTurnActive = previous?.mainTurnActive === true;
     applyEvent(appEvent, meta.sessionId);
+
+    if (
+      previous !== undefined &&
+      (appEvent.type === 'sessionWorkChanged' || appEvent.type === 'sessionMetaUpdated')
+    ) {
+      const nextLastPrompt =
+        appEvent.type === 'sessionWorkChanged' ? appEvent.session?.lastPrompt : appEvent.lastPrompt;
+      if (nextLastPrompt !== undefined && nextLastPrompt.trim() !== '' && nextLastPrompt !== previous.lastPrompt) {
+        sessionViewsStore().clearUnread(meta.sessionId);
+      }
+    }
 
     if (
       appEvent.type === 'approvalRequested' &&

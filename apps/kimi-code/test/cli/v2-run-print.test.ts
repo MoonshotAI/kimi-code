@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { normalize } from 'pathe';
@@ -38,6 +38,7 @@ import {
   ISessionIndex,
   ISessionIndexMirror,
   ISessionLockService,
+  ISessionAdditionalDirs,
   ISessionRunGate,
   ISessionManager,
   ITelemetryService,
@@ -331,6 +332,7 @@ function makeFakeHarness(toolUpdates = false) {
         cwd: process.cwd(),
       }),
     ],
+    [ISessionAdditionalDirs, { missingWarning: undefined }],
     [
       ISessionRunGate,
       {
@@ -380,7 +382,11 @@ function makeFakeHarness(toolUpdates = false) {
     [ISessionLockService, new InMemorySessionLockService()],
     [
       IAppendLogStore,
-      { externallyModified: vi.fn(() => false), drainRetirements: vi.fn(async () => {}) },
+      {
+        externallyModified: vi.fn(() => false),
+        drainRetirements: vi.fn(async () => {}),
+        unflushedCount: vi.fn(() => 0),
+      },
     ],
     [
       IBootstrapService,
@@ -563,6 +569,46 @@ describe('runV2Print', () => {
       expect(process.exitCode).toBe(4);
       expect(stderr.text()).toContain('was updated by another client; reloaded it');
       expect(stderr.text()).toContain('occupied');
+    } finally {
+      process.exitCode = previousExitCode;
+    }
+  });
+
+  it('exits non-zero and reports unsaved session records on stderr when journal flush fails on close', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, agentServices, appServices } = makeFakeHarness();
+    const dispatcher = agentServices.get(IEventDispatcher) as { flush: ReturnType<typeof vi.fn> };
+    dispatcher.flush.mockRejectedValue(new Error('Wire journal has unflushed records'));
+    const appendLogs = appServices.get(IAppendLogStore) as { unflushedCount: ReturnType<typeof vi.fn> };
+    appendLogs.unflushedCount.mockReturnValue(0);
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+    const previousExitCode = process.exitCode;
+
+    try {
+      await runV2Print(opts() as never, '1.2.3-test', { stdout, stderr });
+      expect(process.exitCode).toBe(1);
+      expect(stderr.text()).toContain('Session history was not fully saved');
+    } finally {
+      process.exitCode = previousExitCode;
+    }
+  });
+
+  it('exits non-zero and reports unsaved session records on stderr when records are still unflushed after close', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, appServices } = makeFakeHarness();
+    const appendLogs = appServices.get(IAppendLogStore) as { unflushedCount: ReturnType<typeof vi.fn> };
+    appendLogs.unflushedCount.mockReturnValue(3);
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+    const previousExitCode = process.exitCode;
+
+    try {
+      await runV2Print(opts() as never, '1.2.3-test', { stdout, stderr });
+      expect(process.exitCode).toBe(1);
+      expect(stderr.text()).toContain('Session history was not fully saved');
     } finally {
       process.exitCode = previousExitCode;
     }
@@ -992,6 +1038,32 @@ describe('runV2Print', () => {
     expect(index.listRecent).not.toHaveBeenCalled();
     expect(sessions.resume.mock.calls.map(([id]) => id)).toEqual(['ses_here']);
     expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('adds --add-dir to a resumed session and warns about a saved directory that is gone', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, appServices, sessionServices } = makeFakeHarness();
+    sessionServices.set(ISessionAdditionalDirs, { missingWarning: 'Skipped /tmp/gone.' });
+    const index = appServices.get(ISessionIndex) as { get: ReturnType<typeof vi.fn> };
+    index.get.mockResolvedValue({
+      id: 'ses_here',
+      projectId: 'wd_v2',
+      cwd: process.cwd(),
+      environmentCwd: process.cwd(),
+      createdAt: 1,
+      updatedAt: 1,
+      archived: false,
+    });
+    const sessions = appServices.get(ISessionManager) as { resume: ReturnType<typeof vi.fn> };
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+    await runV2Print(opts({ session: 'ses_here', addDirs: ['../extra'] }) as never, '1.2.3-test', { stdout, stderr });
+
+    expect(sessions.resume).toHaveBeenCalledWith('ses_here', expect.objectContaining({ additionalDirs: [normalize(resolve(process.cwd(), '../extra'))] }));
+    expect(stderr.text()).toContain('Warning: Skipped /tmp/gone.\n');
+    expect(stdout.text()).not.toContain('Skipped');
   });
 
   it('skips newer sessions hidden from the CLI host when continuing in print mode', async () => {

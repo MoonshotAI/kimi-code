@@ -4,29 +4,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../src/renderer/i18n';
 import { IconResolverKey } from '../../src/renderer/ui';
 
-vi.mock('../../src/renderer/client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
-  return {
-    ...actual,
-    useKimiWebClient: () => ({
-      goal: ref(null),
-      activeSessionId: ref(undefined),
-      activeSessionWorktree: ref(undefined),
-      planMode: ref(false),
-      planArmed: ref(false),
-      status: ref({ cwd: '/workspace' }),
-      controlGoal: vi.fn(),
-      togglePlanMode: vi.fn(),
-    }),
-  };
-});
-
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
   const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
+    useSessionModes: () => ({ planMode: vue.ref(false), planArmed: vue.ref(false), togglePlanMode: vi.fn() }),
     useConfirmDialog: () => ({ confirm: vi.fn(), isConfirmOpen: ref(false) }),
     useAppDialogs: () => ({ anyOverlayOpen: ref(false) }),
+    useConversationStatus: () => ({ status: ref({ cwd: '/workspace' }) }),
+    useGoalActions: () => ({ controlGoal: vi.fn() }),
+    useConversationViews: () => ({ goal: vue.ref(null) }),
+    useActiveSession: () => ({ activeSessionWorktree: vue.ref(undefined), activeSessionId: ref(undefined) }),
   };
 });
 

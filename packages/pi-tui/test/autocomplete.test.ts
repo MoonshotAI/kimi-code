@@ -55,6 +55,16 @@ const getSuggestions = (
 ) => provider.getSuggestions(lines, cursorLine, cursorCol, { signal: new AbortController().signal, force });
 
 describe("CombinedAutocompleteProvider", () => {
+	it("lists the home directory for ~\\ on Windows", { skip: sep !== "\\" }, async () => {
+		const provider = new CombinedAutocompleteProvider([], tmpdir());
+		const values = async (line: string) =>
+			(await getSuggestions(provider, [line], 0, line.length, true))?.items.map((item) => item.value);
+
+		const listed = await values("~\\");
+		assert.ok(listed && listed.length > 0);
+		assert.deepStrictEqual(listed, await values("~/"));
+	});
+
 	describe("extractPathPrefix", () => {
 		it("extracts / from 'hey /' when forced", async () => {
 			const provider = new CombinedAutocompleteProvider([], "/tmp");
@@ -762,10 +772,8 @@ describe("CombinedAutocompleteProvider", () => {
 				{ prefix: "文", value: "文档/" },
 				{ prefix: "文档/说", value: "文档/说明.md" },
 				{ prefix: "./文档/说", value: "./文档/说明.md" },
+				{ prefix: join(baseDir, "文档", "说"), value: `${baseDir.replace(/\\/g, "/")}/文档/说明.md` },
 			];
-			if (process.platform !== "win32") {
-				completions.push({ prefix: `${baseDir}/文档/说`, value: `${baseDir}/文档/说明.md` });
-			}
 			for (const separator of " \t\u3000\u00a0，：；。！？（「《") {
 				for (const { prefix, value } of completions) {
 					const before = `查看𠮷${separator}`;

@@ -1,9 +1,5 @@
 import {
   bootstrap,
-  drainQueryStoreDisposals,
-  drainSessionMetadataWrites,
-  drainSessionIndexMirror,
-  drainLogCloses,
   ConfigWarning,
   CapabilityChanged,
   IAppendLogStore,
@@ -11,10 +7,9 @@ import {
   IEventService,
   IFeatureManager,
   IFlagService,
-  IMcpOAuthService,
+  ILogService,
   IProviderDiscoveryService,
   ISessionIndex,
-  ISessionIndexMirror,
   ISessionManager,
   ICapabilityService,
   IPluginService,
@@ -28,9 +23,11 @@ import {
   NOTIFY_USER_UI_CAPABILITY,
   PluginChanged,
   logSeed,
+  prepareAppShutdown,
   resolveConfigPath,
   resolveKimiHome,
   resolveLoggingConfig,
+  shutdownApp,
   type Scope,
   type ScopeSeed,
   type ClientKind,
@@ -41,6 +38,7 @@ import {
   type KimiHostIdentity,
 } from '@moonshot-ai/kimi-code-account';
 import type { ServiceClassRecipe } from '@moonshot-ai/agent-core-v2/_base/di/fiber';
+import { EngineMemory } from '@moonshot-ai/agent-core-v2/app/diagnostics/engineMemory';
 import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
 import { createAsyncApiDocument } from './protocol/asyncapi';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -95,6 +93,7 @@ import { ModelCatalogRefreshScheduler } from './services/modelCatalog/modelCatal
 import { HostBridgeManager, hostSnapshots } from './services/hosts/hostBridgeManager';
 import { matchHostProxyPath, proxyHostWebSocket, registerHostProxyRoutes } from './services/hosts/hostProxy';
 import { DEFAULT_MANAGED_IDLE_EXIT_MS, ManagedIdleExit } from './services/managedIdleExit';
+import { EngineMemorySampler } from './services/engineMemorySampler';
 import { SessionIdleReaper, closeIdleSessions, resolveSessionIdleReclaimMs } from './services/sessionIdleReaper';
 import { heldPromptDispatcher } from './routes/heldPromptDispatcher';
 import { SessionWorktreeService } from './services/worktrees/sessionWorktreeService';
@@ -406,11 +405,12 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
 
   let rpcServer: { close(): Promise<void> } | undefined;
   let remoteEnvironmentProvider: { dispose(): Promise<void> } | undefined;
-  const sessionIndexMirror = core.accessor.get(ISessionIndexMirror);
-  const mcpOAuth = core.accessor.get(IMcpOAuthService);
+  prepareAppShutdown(core);
   const appendLogStore = core.accessor.get(IAppendLogStore);
+  let memorySampler: EngineMemorySampler | undefined;
 
   const close = async (): Promise<void> => {
+    memorySampler?.dispose();
     await rpcServer?.close();
     configChangedPublisher.close();
     await pluginMcpCaller.close();
@@ -441,18 +441,12 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       );
     }
     try {
-      await drainSessionMetadataWrites();
-      await sessionIndexMirror.drain();
-      await mcpOAuth.shutdown();
-      legacyAcpBindingSubscription?.dispose();
-      await remoteEnvironmentProvider?.dispose();
-      core.dispose();
-      await core.instantiation.disposeAsync();
-      await appendLogStore.drainRetirements();
-      await drainSessionIndexMirror();
-      await drainQueryStoreDisposals();
-      await drainSessionMetadataWrites();
-      await drainLogCloses();
+      await shutdownApp(core, {
+        beforeDispose: async () => {
+          legacyAcpBindingSubscription?.dispose();
+          await remoteEnvironmentProvider?.dispose();
+        },
+      });
     } finally {
       try {
         await registration.release();
@@ -763,6 +757,20 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   });
   sessionIdleReaper.start();
   managedIdleExit?.start();
+  const engineLog = core.accessor.get(ILogService);
+  if (engineLog.level === 'info' || engineLog.level === 'debug') {
+    try {
+      memorySampler = new EngineMemorySampler({
+        source: new EngineMemory(sessionManager),
+        append: () => appendLogStore.memoryStats?.(),
+        log: engineLog,
+      });
+      memorySampler.start();
+    } catch {
+      memorySampler?.dispose();
+      engineLog.warn('engine memory sampling unavailable');
+    }
+  }
 
   process.on('unhandledRejection', onUnhandledRejection);
   process.on('uncaughtException', onUncaughtException);

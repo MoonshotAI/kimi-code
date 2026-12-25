@@ -6,6 +6,7 @@ import { parse as parseToml } from 'smol-toml';
 import { type CollectionView } from '#/_base/di/collection';
 import { Disposable } from '#/_base/di/lifecycle';
 import { Emitter, type Event } from '#/_base/event';
+import { withoutByteOrderMark } from '#/_base/text/encoding';
 import { TimeoutTimer } from '#/_base/utils/timer';
 import { BugIndicatingError, Error2, ErrorCodes, onUnexpectedError } from '#/errors';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -703,7 +704,7 @@ export class ConfigService extends Disposable implements IConfigService {
   private seedInitialLoad(): void {
     let fileData: ResolvedConfig;
     try {
-      const text = readFileSync(this.bootstrap.configPath, 'utf8');
+      const text = withoutByteOrderMark(readFileSync(this.bootstrap.configPath, 'utf8'));
       const data: unknown = text.trim().length === 0 ? {} : parseToml(text);
       if (!isPlainObject(data)) return;
       fileData = data;

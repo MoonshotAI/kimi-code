@@ -8,13 +8,7 @@ import {
 } from "../alt-screen-selection.ts";
 import type { ScrollView as ScrollViewComponent } from "../components/scroll-view.ts";
 import { isImageLine } from "../terminal-image.ts";
-import {
-	getGraphemeCellRange,
-	parseOsc8Hyperlink,
-	sliceByColumn,
-	stripTerminalSequences,
-	visibleWidth,
-} from "../utils.ts";
+import { getGraphemeCellRange, sliceByColumn, stripTerminalSequences, visibleWidth } from "../utils.ts";
 import { AnsiComponentElement, renderedSymbol } from "./ansi-component-element.ts";
 import { CellAttr, type CellBuffer } from "./cell-buffer.ts";
 import { Dialog } from "./dialog.ts";
@@ -39,6 +33,7 @@ import {
 	overflows,
 	type Rect,
 	ScrollView,
+	selectableWithin,
 	type SelectionHolder,
 	takeSelection,
 } from "./element.ts";
@@ -137,14 +132,6 @@ function selectableBy(value: BoxStyle["userSelect"], inherited: boolean): boolea
 
 function childSelectable(box: Box, selectable: boolean): boolean {
 	return selectableBy(box[layoutSymbol].style.userSelect, selectable);
-}
-
-function selectableWithin(element: Element | null): boolean {
-	for (let at = element; at; at = at.parent) {
-		const value = at[layoutSymbol].style.userSelect;
-		if (value !== undefined) return value !== "none";
-	}
-	return true;
 }
 
 /** Whether the parent placed the element, which it does not for a hidden one or one in the top layer. */
@@ -844,8 +831,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	linkAt(x: number, y: number): string | undefined {
 		const cells = this.cells();
 		if (!cells || dialogAt(this.document, x, y) === null) return undefined;
-		const link = cells.links[clamp(y, 0, cells.height - 1) * cells.width + clamp(x, 0, cells.width - 1)];
-		return link ? parseOsc8Hyperlink(link)?.url : undefined;
+		return cells.hrefs[clamp(y, 0, cells.height - 1) * cells.width + clamp(x, 0, cells.width - 1)] || undefined;
 	}
 
 	isAttached(point: ElementPoint): boolean {

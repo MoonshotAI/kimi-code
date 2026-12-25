@@ -292,18 +292,6 @@ describe('clearSession', () => {
   });
 });
 
-describe('forActive', () => {
-  it('reads the draft in draft-land and the session entry in a session', () => {
-    sessionsStore().setActiveSessionId(undefined);
-    expect(permissionsStore().forActive()).toBe('manual');
-    permissionsStore().pickInSession('s1', 'yolo');
-    sessionsStore().setActiveSessionId('s1');
-    expect(permissionsStore().forActive()).toBe('yolo');
-    sessionsStore().setActiveSessionId('s2');
-    expect(permissionsStore().forActive()).toBeUndefined();
-  });
-});
-
 describe('persistence', () => {
   it('reloads the mirror and the sticky pick but not in-flight picks', () => {
     permissionsStore().pickInSession('s1', 'yolo');

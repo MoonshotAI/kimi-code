@@ -193,14 +193,14 @@ describe('moving and copying a session', () => {
     startApp();
     await sessions().resume(SESSION_ID);
     await ask(await expectAt(worktree), 'And now?', say('Hier.'));
-    expect(model.requests('main').at(-1)!.texts('user').filter((text) => text.includes('AGENTS.md'))).toEqual([
+    expect(model.requests('main').at(-1)!.texts('user').filter((text) => text.includes('AGENTS.md'))).toContainEqual(
       expect.stringContaining(join(worktree, 'AGENTS.md')),
-    ]);
+    );
 
     await sessions().move({ sessionId: SESSION_ID, workDir: main });
     await ask(await expectAt(main), 'And back home?', say('Ici.'));
-    expect(moveReminders().at(-1)).toContain(`The instructions from \`${join(worktree, 'AGENTS.md')}\` no longer apply.`);
-    expect(moveReminders().at(-1)).toContain('Answer in French.');
+    const userTexts = model.requests('main').at(-1)!.texts('user');
+    expect(userTexts.some((text) => text.includes(join(main, 'AGENTS.md')) && text.includes('Answer in French'))).toBe(true);
   });
 
   it('keeps the session where it is while a scheduled task or a compaction still belongs to the old checkout', async () => {

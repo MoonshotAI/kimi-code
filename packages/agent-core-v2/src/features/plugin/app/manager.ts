@@ -26,6 +26,7 @@ import {
   extractZip,
   hasZipMagicBytes,
   looksLikeHtmlPayload,
+  packPluginDirectoryToZip,
 } from './archive';
 import { PluginAvailabilityStore } from './availability';
 import { loadPluginCommand } from './commands';
@@ -46,6 +47,7 @@ import {
 import { readInstalled, writeInstalled, type InstalledRecord } from './store';
 import { discoverSubdirectoryPlugins } from './subpath';
 import {
+  type ExportedPluginPackage,
   type PluginAgentRoot,
   normalizePluginId,
   type EnabledPluginSessionStart,
@@ -367,9 +369,10 @@ export class PluginManager {
           { details: { sourceType } },
         );
       }
-      this.assertExpectedManifestId(parsed.manifest.name, options.expectedPluginId);
+      const manifestId = parsed.manifest.id ?? parsed.manifest.name;
+      this.assertExpectedManifestId(manifestId, options.expectedPluginId);
 
-      const id = normalizePluginId(parsed.manifest.name);
+      const id = normalizePluginId(manifestId);
       if (migrateFrom === id) {
         throw new Error2(
           ErrorCodes.VALIDATION_FAILED,
@@ -392,8 +395,14 @@ export class PluginManager {
           {
             details: {
               pluginId: id,
-              displayName: existing.manifest?.interface?.displayName ?? existing.id,
-              incomingDisplayName: parsed.manifest.interface?.displayName ?? id,
+              displayName:
+                existing.manifest?.displayName ??
+                existing.manifest?.interface?.displayName ??
+                existing.id,
+              incomingDisplayName:
+                parsed.manifest.displayName ??
+                parsed.manifest.interface?.displayName ??
+                id,
               incomingVersion: parsed.manifest.version,
             },
           },
@@ -923,6 +932,23 @@ export class PluginManager {
     return record === undefined ? undefined : recordToInfo(record, locale);
   }
 
+  async exportPackage(id: string): Promise<ExportedPluginPackage> {
+    const record = this.get(id);
+    if (record === undefined) {
+      throw pluginNotFound(normalizePluginId(id));
+    }
+    const zipBuffer = await packPluginDirectoryToZip(record.root);
+    const version = record.manifest?.version ?? '0.0.0';
+    const safeVersion = version.replace(/[^A-Za-z0-9._+-]/g, '_') || '0.0.0';
+    return {
+      pluginId: record.id,
+      version,
+      fileName: `${record.id}-${safeVersion}.zip`,
+      zipBase64: zipBuffer.toString('base64'),
+      sizeBytes: zipBuffer.byteLength,
+    };
+  }
+
   async inspect(
     source: string,
     options: PluginInspectionOptions,
@@ -989,9 +1015,10 @@ export class PluginManager {
           { details: { source: rawSource } },
         );
       }
-      this.assertExpectedManifestId(parsed.manifest.name, options.expectedPluginId);
+      const manifestId = parsed.manifest.id ?? parsed.manifest.name;
+      this.assertExpectedManifestId(manifestId, options.expectedPluginId);
       const record = await recordFrom({
-        id: normalizePluginId(parsed.manifest.name),
+        id: normalizePluginId(manifestId),
         root: sourceRoot,
         enabled: true,
         installedAt: new Date(0).toISOString(),
@@ -2113,6 +2140,7 @@ function pluginCapabilities(
   const localized = pluginInterfaceForLocale(record, locale);
   const displayName =
     localized?.displayName ??
+    record.manifest?.displayName ??
     record.manifest?.interface?.displayName ??
     record.manifest?.ui?.displayName ??
     record.id;

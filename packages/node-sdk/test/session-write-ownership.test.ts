@@ -1,16 +1,16 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import {
   getLiveSessionById,
-  IAgentChangeNotifierService,
-  IAgentLifecycleService,
   IAppendLogStore,
   IFileSystemStorageService,
   ISessionContext,
+  ISessionInstructionsProvider,
   ISessionLockService,
+  ISessionManager,
   ISessionPermissionModeCoordinator,
-  MAIN_AGENT_ID,
 } from '@moonshot-ai/agent-core-v2';
 import { resetUnexpectedErrorHandler, setUnexpectedErrorHandler } from '@moonshot-ai/agent-core-v2/_base/errors/unexpectedError';
 import { AGENT_WIRE_RECORD_KEY } from '@moonshot-ai/agent-core-v2/wire/record';
@@ -21,6 +21,8 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { ErrorCodes, KimiHarness, SDKRpcClientV2, type Session } from '#/index';
 
 import { TEST_IDENTITY } from './test-identity';
+
+useFileWatching();
 
 async function clients() {
   const home = await createTestHome('session-writers');
@@ -67,16 +69,14 @@ async function clients() {
     await a.close();
     lease.release();
   }
-  return { owner, a, observer, reader, connect, model, globalFile, rpc, closeOwner };
+  return { owner, a, observer, reader, connect, model, globalFile, rpc, lease, closeOwner };
 }
 
 function mainScope(client: SDKRpcClientV2, sessionId: string) {
   const live = getLiveSessionById(client.engineAccessor, sessionId)!;
-  const main = live.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
   const scope = live.accessor.get(ISessionContext).scope('agents/main');
   const storage = client.engineAccessor.get(IFileSystemStorageService);
   return {
-    changes: main.accessor.get(IAgentChangeNotifierService),
     async read() {
       const bytes = await storage.read(scope, AGENT_WIRE_RECORD_KEY);
       return new TextDecoder().decode(bytes).trim().split('\n');
@@ -135,6 +135,96 @@ it('continues both turns after opening a session before its first journal record
   model.verify();
 });
 
+it('sends after taking over a session it opened while the other client held it', async () => {
+  const { a, observer, model, closeOwner } = await clients();
+  const b = await observer.resumeSession({ id: a.id });
+  await expect(b.prompt('blocked')).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
+  model.lane('main').script(say('First reply.'), say('Second reply.'));
+  await prompt(a, 'First question.');
+  await closeOwner();
+  expect(await b.takeOverLock()).toMatchObject({ status: 'accepted' });
+  await prompt(b, 'Second question.');
+  const requests = model.requests('main');
+  expect(requests).toHaveLength(2);
+  expect(requests[1]!.texts('user')).toContain('First question.');
+  expect(requests[1]!.texts('user')).toContain('Second question.');
+  model.verify();
+});
+
+it('lets the client that handed a session over take it back and send', async () => {
+  const { a, observer, model, rpc } = await clients();
+  model.lane('main').script(say('First reply.'), say('Second reply.'), say('Third reply.'));
+  await prompt(a, 'First question.');
+  const b = await observer.resumeSession({ id: a.id });
+  expect(await b.takeOverLock()).toMatchObject({ status: 'accepted' });
+  await prompt(b, 'Second question.');
+  await b.close();
+  await expect(a.prompt('blocked')).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
+  expect(await a.takeOverLock()).toMatchObject({ status: 'accepted' });
+  await prompt(a, 'Third question.');
+  expect(rpc.engineAccessor.get(ISessionLockService).held(a.id)).toBe(true);
+  expect(model.requests('main')[2]!.texts('user')).toEqual(expect.arrayContaining(['First question.', 'Second question.', 'Third question.']));
+  model.verify();
+});
+
+function isAgentsMdPathUpdate(text: string, file: string): boolean {
+  return (
+    text.includes('AGENTS.md file(s) may have changed. Read them for the latest instructions:') &&
+    text.includes(`- ${slashPathOf(file)}`)
+  );
+}
+
+async function released(client: SDKRpcClientV2, sessionId: string): Promise<void> {
+  const locks = client.engineAccessor.get(ISessionLockService);
+  await vi.waitFor(() => {
+    locks.release(sessionId);
+    expect(locks.held(sessionId)).toBe(false);
+  });
+}
+
+async function takeOverWhileAThirdClientTries(resume?: () => Promise<never>) {
+  const { a, observer, rpc, reader, connect, model, lease } = await clients();
+  model.lane('main').script(say('First reply.'), say('Second reply.'), say('Third reply.'));
+  await prompt(a, 'First question.');
+  lease.release();
+  await released(rpc, a.id);
+  const b = await observer.resumeSession({ id: a.id });
+  await released(reader, a.id);
+  await prompt(a, 'Second question.');
+  await released(rpc, a.id);
+  const locks = (await connect()).rpc.engineAccessor.get(ISessionLockService);
+  const manager = reader.engineAccessor.get(ISessionManager);
+  const original = manager.resume.bind(manager);
+  const taken: boolean[] = [];
+  const spy = vi.spyOn(manager, 'resume').mockImplementation(async (id, options) => {
+    taken.push(locks.tryHold(id));
+    return resume === undefined ? original(id, options) : resume();
+  });
+  onTestFinished(() => spy.mockRestore());
+  return { b, id: a.id, locks, taken, model };
+}
+
+it('keeps the lock while it reads a taken-over session again', async () => {
+  const { b, taken, model } = await takeOverWhileAThirdClientTries();
+  expect(await b.takeOverLock()).toMatchObject({ status: 'accepted' });
+  await prompt(b, 'Third question.');
+  expect(taken.length).toBeGreaterThan(0);
+  expect(taken).not.toContain(true);
+  expect(model.requests('main')[2]!.texts('user')).toEqual(expect.arrayContaining(['First question.', 'Second question.', 'Third question.']));
+  model.verify();
+});
+
+it('frees the lock when reading a taken-over session again fails', async () => {
+  const { b, id, locks, taken } = await takeOverWhileAThirdClientTries(async () => {
+    throw new Error('unreadable');
+  });
+  expect(await b.takeOverLock()).toMatchObject({ status: 'accepted' });
+  await expect(b.prompt('Third question.')).rejects.toThrow('unreadable');
+  expect(taken.length).toBeGreaterThan(0);
+  expect(taken).not.toContain(true);
+  expect(locks.tryHold(id)).toBe(true);
+});
+
 it.each(['reload', 'move', 'passive close'] as const)(
   'keeps the first committed prefix and reports just the real instruction change after %s',
   async (scenario) => {
@@ -158,11 +248,12 @@ it.each(['reload', 'move', 'passive close'] as const)(
     expect(next.workDir).toBe(cwd);
     const requests = model.requests('main');
     expect(requests).toHaveLength(2);
-    expect(requests[0]!.texts('system').join('')).toContain('Global instructions v1.');
+    expect(requests[0]!.texts('system').join('')).not.toContain('Global instructions v1.');
     expect(requests[1]!.texts('system')).toEqual(requests[0]!.texts('system'));
     const user = requests[1]!.texts('user');
     expect(user.filter((text) => text.includes('has moved from'))).toHaveLength(scenario === 'move' ? 1 : 0);
-    expect(user.filter((text) => text.includes(slashPathOf(globalFile)))).toHaveLength(1);
+    expect(user.filter((text) => isAgentsMdPathUpdate(text, globalFile))).toHaveLength(1);
+    expect(user.join('\n')).not.toContain('Global instructions v2.');
     expect(user.join('\n')).not.toContain('AGENTS.md (deleted)');
     expect(requests[1]!.texts('assistant')).toContain('First reply.');
     model.verify();
@@ -190,14 +281,15 @@ it('retains the model selected after the writer releases a stale session, even o
   model.verify();
 });
 
-it('rebuilds the first binding after a reader becomes the writer even if the file never changed', async () => {
+it('rebuilds the first binding after a reader becomes the writer and discloses latest AGENTS.md via reminder', async () => {
   const { a, observer, model, globalFile, closeOwner } = await clients();
   const b = await observer.resumeSession({ id: a.id });
   await writeFile(globalFile, 'Latest instructions.\n');
   await closeOwner();
   model.lane('main').script(say('Reply.'));
   await prompt(b, 'Start.');
-  expect(model.requests('main')[0]!.texts('system').join('')).toContain('Latest instructions.');
+  expect(model.requests('main')[0]!.texts('system').join('')).not.toContain('Latest instructions.');
+  expect(model.requests('main')[0]!.texts('user').join('\n')).toContain('Latest instructions.');
   model.verify();
 });
 
@@ -247,56 +339,87 @@ it('persists each accepted change once before returning and retains it across an
   model.verify();
 });
 
-it('discloses a file change exactly once after two idle clients restored the same session', async () => {
-  const { a, owner, observer, rpc, reader, globalFile, model, closeOwner } = await clients();
+it('discloses a changed global AGENTS.md exactly once across resume and subsequent turns', async () => {
+  const { a, observer, connect, model, globalFile, closeOwner } = await clients();
   model.lane('main').script(say('First.'), say('Second.'), say('Third.'));
   await prompt(a, 'Start.');
   await closeOwner();
-  const writer = await owner.resumeSession({ id: a.id });
-  const b = await observer.resumeSession({ id: a.id });
   await writeFile(globalFile, 'Updated instructions.\n');
-  for (const client of [rpc, reader]) {
-    await mainScope(client, a.id).changes.notifyAgentsMdChanges();
-    await client.engineAccessor.get(IAppendLogStore).flush();
-  }
-  rpc.engineAccessor.get(ISessionLockService).release(a.id);
+
+  const b = await observer.resumeSession({ id: a.id });
   await prompt(b, 'Continue.');
   await b.close();
-  await prompt(writer, 'Finish.');
+
+  const c = await (await connect()).harness.resumeSession({ id: a.id });
+  await prompt(c, 'Finish.');
+
   const requests = model.requests('main');
   expect(requests).toHaveLength(3);
-  for (const request of requests.slice(1)) {
-    expect(request.texts('user').filter((text) => text.includes(slashPathOf(globalFile)))).toHaveLength(1);
+  const updatedCounts = requests.map(
+    (request) => request.texts('user').filter((text) => isAgentsMdPathUpdate(text, globalFile)).length,
+  );
+  expect(updatedCounts).toEqual([0, 1, 1]);
+  for (const request of requests) {
+    expect(request.texts('user').join('\n')).not.toContain('Updated instructions.');
   }
+  const initialCounts = requests.map(
+    (request) =>
+      request.texts('user').join('\n').split('Global instructions v1.').length - 1,
+  );
+  expect(initialCounts).toEqual([1, 1, 1]);
   model.verify();
 });
 
-it('recovers a snapshot cut before delivery without swallowing a later change with identical reminder text', async () => {
-  const { a, observer, connect, rpc, reader, model, globalFile, closeOwner } = await clients();
-  model.lane('main').script(say('First.'), say('Second.'), say('Third.'));
-  await prompt(a, 'Start.');
+it('recovers a journal cut before reminder delivery and discloses a later change without loss or duplication', async () => {
+  const { a, rpc, observer, connect, reader, model, globalFile, closeOwner } = await clients();
+  await a.getStatus();
+  await rpc.engineAccessor.get(IAppendLogStore).flush();
   const journal = mainScope(rpc, a.id);
-  await writeFile(globalFile, 'Updated instructions.\n');
-  await journal.changes.notifyAgentsMdChanges();
-  await closeOwner();
-  const lines = await journal.read();
-  const cut = lines.findIndex((line) => {
-    const event = JSON.parse(line) as { pendingChange?: { variant: string } };
-    return event.pendingChange?.variant === 'agents_md_change';
+  model.lane('main').script(say('First.'), say('Second.'), say('After cut.'), say('After later edit.'));
+  await prompt(a, 'Start.');
+  await rpc.engineAccessor.get(IAppendLogStore).flush();
+  const afterFirstLines = await journal.read();
+  const instructions = getLiveSessionById(rpc.engineAccessor, a.id)!.accessor.get(ISessionInstructionsProvider);
+  const watched = new Promise<void>((resolve) => {
+    const sub = instructions.onDidChange(() => {
+      sub.dispose();
+      resolve();
+    });
   });
-  expect(cut).toBeGreaterThan(0);
-  await journal.replace(lines.slice(0, cut + 1));
+  await writeFile(globalFile, 'Updated instructions.\n');
+  await watched;
+  await prompt(a, 'Second.');
+
+  await closeOwner();
+  await journal.replace(afterFirstLines);
+  model.expectCacheBreak('journal cut rewinds history', { at: 'history' });
+
   const b = await observer.resumeSession({ id: a.id });
   await prompt(b, 'Continue.');
-  await writeFile(globalFile, 'Changed again.\n');
-  await mainScope(reader, a.id).changes.notifyAgentsMdChanges();
+  await reader.engineAccessor.get(IAppendLogStore).flush();
   await b.close();
+  await reader.engineAccessor.get(IAppendLogStore).flush();
+
+  await writeFile(globalFile, 'Changed again.\n');
   const c = await (await connect()).harness.resumeSession({ id: a.id });
   await prompt(c, 'Finish.');
-  const counts = model.requests('main').map((request) =>
-    request.texts('user').filter((text) => text.includes(slashPathOf(globalFile))).length,
-  );
-  expect(counts).toEqual([0, 1, 2]);
+
+  const requests = model.requests('main');
+  expect(requests).toHaveLength(4);
+  const occurrences = (index: number, needle: string) =>
+    requests[index]!.texts('user').join('\n').split(needle).length - 1;
+  const pathUpdates = (index: number) =>
+    requests[index]!.texts('user').filter((text) => isAgentsMdPathUpdate(text, globalFile)).length;
+  expect(occurrences(0, 'Global instructions v1.')).toBe(1);
+  expect(pathUpdates(0)).toBe(0);
+  expect(pathUpdates(1)).toBe(1);
+  expect(occurrences(1, 'Updated instructions.')).toBe(0);
+  expect(pathUpdates(2)).toBe(1);
+  expect(occurrences(2, 'Updated instructions.')).toBe(0);
+  expect(occurrences(2, 'Changed again.')).toBe(0);
+  expect(pathUpdates(3)).toBe(2);
+  expect(occurrences(3, 'Changed again.')).toBe(0);
+  expect(occurrences(3, 'Updated instructions.')).toBe(0);
   model.verify();
 });
 

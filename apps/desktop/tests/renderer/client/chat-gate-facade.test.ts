@@ -54,7 +54,7 @@ async function freshFacade() {
   vi.resetModules();
   const { initClientApi: initFreshClientApi } = await import('../../../src/renderer/client/client/api');
   initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
-  const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+  const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
   startKimiClient();
   const { authStore } = await import('../../../src/renderer/client/stores/auth');
   const { modelsStore } = await import('../../../src/renderer/client/stores/models');
@@ -62,7 +62,7 @@ async function freshFacade() {
   const { warningsStore } = await import('../../../src/renderer/client/stores/warnings');
   const { DaemonApiError, DaemonNetworkError } = await import('../../../src/renderer/core/api');
   return {
-    client: useKimiWebClient(),
+    hooks: await import('../../../src/renderer/client/composables'),
     auth: authStore(),
     models: modelsStore(),
     sessions: sessionsStore(),
@@ -106,123 +106,123 @@ function authError(f: Facade, code: number, details?: unknown): DaemonApiError {
 
 describe('ensureChatReady — the §2.3 decision flow', () => {
   it('passes without any probe when the resolution chain already yields a valid model', async () => {
-    const { client, models } = await freshFacade();
+    const { hooks, models } = await freshFacade();
     clientApiMock.getAuth = vi.fn();
     models.setModels([MODEL]);
     models.setDefaultModel('openai/gpt-4o');
 
-    await expect(client.ensureChatReady()).resolves.toBe('ok');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('ok');
     expect(clientApiMock.getAuth).not.toHaveBeenCalled();
   });
 
   it('passes when the active session model resolves', async () => {
-    const { client, models, sessions } = await freshFacade();
+    const { hooks, models, sessions } = await freshFacade();
     stubEventConnection();
     models.setModels([MODEL]);
     sessions.setSessions([session('s1', 'openai/gpt-4o')]);
     sessions.setActiveSessionId('s1');
 
-    await expect(client.ensureChatReady()).resolves.toBe('ok');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('ok');
   });
 
   it('re-probes and passes when the server snapshot reports modelsReady (cold cache window)', async () => {
-    const { client } = await freshFacade();
+    const { hooks } = await freshFacade();
     clientApiMock.getAuth = vi.fn(async () => ({ modelsReady: true, providersCount: 1, managedProvider: null }));
     clientApiMock.listModels = vi.fn(async () => []);
 
-    await expect(client.ensureChatReady()).resolves.toBe('ok');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('ok');
     expect(clientApiMock.getAuth).toHaveBeenCalledTimes(1);
   });
 
   it('re-probes even when a stale modelsReady:true is cached (the fast path requires a valid local resolution chain)', async () => {
-    const { client, models } = await freshFacade();
+    const { hooks, models } = await freshFacade();
     models.setModelsReady(true);
     clientApiMock.getAuth = vi.fn(async () => ({ modelsReady: true, providersCount: 1, managedProvider: null }));
     clientApiMock.listModels = vi.fn(async () => [MODEL]);
     clientApiMock.getConfig = vi.fn(async () => ({ providers: {}, defaultModel: 'openai/gpt-4o' }));
 
-    await expect(client.ensureChatReady()).resolves.toBe('ok');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('ok');
     expect(clientApiMock.getAuth).toHaveBeenCalledTimes(1);
     expect(clientApiMock.getConfig).toHaveBeenCalled();
     expect(models.defaultModel).toBe('openai/gpt-4o');
   });
 
   it('passes on a transient probe failure (retry) instead of mapping stale caches to login/configure', async () => {
-    const { client } = await freshFacade();
+    const { hooks } = await freshFacade();
     clientApiMock.getAuth = vi.fn(async () => {
       throw new Error('connection refused');
     });
     clientApiMock.listModels = vi.fn(async () => []);
     clientApiMock.getConfig = vi.fn(async () => ({ providers: {} }));
 
-    await expect(client.ensureChatReady()).resolves.toBe('ok');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('ok');
   });
 
   it('passes when /auth proceeds but the models probe fails transiently', async () => {
-    const { client } = await freshFacade();
+    const { hooks } = await freshFacade();
     clientApiMock.getAuth = vi.fn(async () => ({ modelsReady: false, providersCount: 1, managedProvider: null }));
     clientApiMock.listModels = vi.fn(async () => {
       throw new Error('network down');
     });
     clientApiMock.getConfig = vi.fn(async () => ({ providers: {} }));
 
-    await expect(client.ensureChatReady()).resolves.toBe('ok');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('ok');
   });
 
   it('passes when /auth proceeds but the config probe fails transiently', async () => {
-    const { client } = await freshFacade();
+    const { hooks } = await freshFacade();
     clientApiMock.getAuth = vi.fn(async () => ({ modelsReady: false, providersCount: 1, managedProvider: null }));
     clientApiMock.listModels = vi.fn(async () => [MODEL]);
     clientApiMock.getConfig = vi.fn(async () => {
       throw new Error('network down');
     });
 
-    await expect(client.ensureChatReady()).resolves.toBe('ok');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('ok');
   });
 
   it("returns 'server-auth-required' when the daemon wants a server credential (ServerAuthDialog owns recovery)", async () => {
-    const { client, DaemonApiError } = await freshFacade();
+    const { hooks, DaemonApiError } = await freshFacade();
     clientApiMock.getAuth = vi.fn(async () => {
       throw new DaemonApiError({ code: 401, msg: 'Unauthorized', requestId: 'req_1' });
     });
     clientApiMock.listModels = vi.fn(async () => []);
     clientApiMock.getConfig = vi.fn(async () => ({ providers: {} }));
 
-    await expect(client.ensureChatReady()).resolves.toBe('server-auth-required');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('server-auth-required');
   });
 
   it('pick-model when models exist but no default resolves', async () => {
-    const { client } = await freshFacade();
+    const { hooks } = await freshFacade();
     clientApiMock.getAuth = vi.fn(async () => ({ modelsReady: false, providersCount: 1, managedProvider: null }));
     clientApiMock.listModels = vi.fn(async () => [MODEL]);
     clientApiMock.getConfig = vi.fn(async () => ({ providers: {}, defaultModel: null }));
 
-    await expect(client.ensureChatReady()).resolves.toBe('pick-model');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('pick-model');
   });
 
   it('refreshes the /config channel on re-probe so a pass also converges the prompt model parameter', async () => {
-    const { client, models } = await freshFacade();
+    const { hooks, models } = await freshFacade();
     clientApiMock.getAuth = vi.fn(async () => ({ modelsReady: true, providersCount: 1, managedProvider: null }));
     clientApiMock.listModels = vi.fn(async () => [MODEL]);
     clientApiMock.getConfig = vi.fn(async () => ({ providers: {}, defaultModel: 'openai/gpt-4o' }));
     expect(models.defaultModel).toBeNull();
 
-    await expect(client.ensureChatReady()).resolves.toBe('ok');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('ok');
     expect(clientApiMock.getConfig).toHaveBeenCalled();
     expect(models.defaultModel).toBe('openai/gpt-4o');
   });
 
   it('login when signed out with no models', async () => {
-    const { client } = await freshFacade();
+    const { hooks } = await freshFacade();
     clientApiMock.getAuth = vi.fn(async () => ({ modelsReady: false, providersCount: 0, managedProvider: null }));
     clientApiMock.listModels = vi.fn(async () => []);
     clientApiMock.getConfig = vi.fn(async () => ({ providers: {} }));
 
-    await expect(client.ensureChatReady()).resolves.toBe('login');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('login');
   });
 
   it('upgrade when signed in and the awaited membership probe confirms free', async () => {
-    const { client } = await freshFacade();
+    const { hooks } = await freshFacade();
     clientApiMock.getAuth = vi.fn(async () => ({
       modelsReady: false,
       providersCount: 0,
@@ -232,24 +232,24 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
     clientApiMock.getConfig = vi.fn(async () => ({ providers: {} }));
     clientApiMock.getUserInfo = vi.fn(async () => ({ kind: 'error', message: 'payment required', status: 402 }));
 
-    await expect(client.ensureChatReady()).resolves.toBe('upgrade');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('upgrade');
   });
 
   it('upgrade when a free account resolves a managed subscription model on the fast path', async () => {
-    const { client, auth, models } = await freshFacade();
+    const { hooks, auth, models } = await freshFacade();
     clientApiMock.getAuth = vi.fn();
     auth.managedProviderStatus = 'authenticated';
     models.setModels([MANAGED_MODEL]);
     models.setDefaultModel('managed:kimi-code/kimi-k2');
     clientApiMock.getUserInfo = vi.fn(async () => ({ kind: 'error', message: 'payment required', status: 402 }));
 
-    await expect(client.ensureChatReady()).resolves.toBe('upgrade');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('upgrade');
     expect(clientApiMock.getUserInfo).toHaveBeenCalledTimes(1);
     expect(clientApiMock.getAuth).not.toHaveBeenCalled();
   });
 
   it('ok on the fast path when the probe supersedes a cached free membership', async () => {
-    const { client, auth, models } = await freshFacade();
+    const { hooks, auth, models } = await freshFacade();
     clientApiMock.getAuth = vi.fn();
     auth.managedProviderStatus = 'authenticated';
     auth.managedMembership = 'free';
@@ -260,12 +260,12 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
       userInfo: { userId: 'u', nickname: 'n', status: 'active', region: 'global', userLevel: 30, userLevelName: 'Vivace', domain: 1, domainName: 'd' },
     }));
 
-    await expect(client.ensureChatReady()).resolves.toBe('ok');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('ok');
     expect(clientApiMock.getAuth).not.toHaveBeenCalled();
   });
 
   it('passes without any probe on the fast path once membership is known to be paid', async () => {
-    const { client, auth, models } = await freshFacade();
+    const { hooks, auth, models } = await freshFacade();
     clientApiMock.getAuth = vi.fn();
     clientApiMock.getUserInfo = vi.fn();
     auth.managedProviderStatus = 'authenticated';
@@ -273,13 +273,13 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
     models.setModels([MANAGED_MODEL]);
     models.setDefaultModel('managed:kimi-code/kimi-k2');
 
-    await expect(client.ensureChatReady()).resolves.toBe('ok');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('ok');
     expect(clientApiMock.getUserInfo).not.toHaveBeenCalled();
     expect(clientApiMock.getAuth).not.toHaveBeenCalled();
   });
 
   it('ok when a free account resolves a non-managed model (no membership probe needed)', async () => {
-    const { client, auth, models } = await freshFacade();
+    const { hooks, auth, models } = await freshFacade();
     clientApiMock.getAuth = vi.fn();
     clientApiMock.getUserInfo = vi.fn();
     auth.managedProviderStatus = 'authenticated';
@@ -287,13 +287,13 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
     models.setModels([MODEL]);
     models.setDefaultModel('openai/gpt-4o');
 
-    await expect(client.ensureChatReady()).resolves.toBe('ok');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('ok');
     expect(clientApiMock.getUserInfo).not.toHaveBeenCalled();
     expect(clientApiMock.getAuth).not.toHaveBeenCalled();
   });
 
   it('upgrade on the fast path when a v2-plan account at level 15 resolves a managed model', async () => {
-    const { client, auth, models } = await freshFacade();
+    const { hooks, auth, models } = await freshFacade();
     clientApiMock.getAuth = vi.fn();
     auth.managedProviderStatus = 'authenticated';
     models.setModels([MANAGED_MODEL]);
@@ -303,11 +303,11 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
       userInfo: { userId: 'u', nickname: 'n', status: 'active', region: 'global', userLevel: 15, userLevelName: 'Andante', domain: 1, domainName: 'd', goodsVersion: 2 },
     }));
 
-    await expect(client.ensureChatReady()).resolves.toBe('upgrade');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('upgrade');
   });
 
   it('ok on the fast path when a v2-plan account at level 16 resolves a managed model', async () => {
-    const { client, auth, models } = await freshFacade();
+    const { hooks, auth, models } = await freshFacade();
     clientApiMock.getAuth = vi.fn();
     auth.managedProviderStatus = 'authenticated';
     models.setModels([MANAGED_MODEL]);
@@ -317,11 +317,11 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
       userInfo: { userId: 'u', nickname: 'n', status: 'active', region: 'global', userLevel: 16, userLevelName: 'Allegro', domain: 1, domainName: 'd', goodsVersion: 2 },
     }));
 
-    await expect(client.ensureChatReady()).resolves.toBe('ok');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('ok');
   });
 
   it('configure-model when the fresh membership probe supersedes a cached free membership', async () => {
-    const { client, auth } = await freshFacade();
+    const { hooks, auth } = await freshFacade();
     auth.managedMembership = 'free';
     clientApiMock.getAuth = vi.fn(async () => ({
       modelsReady: false,
@@ -340,7 +340,7 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
       failed: [{ provider: 'managed:kimi-code', reason: 'token expired' }],
     }));
 
-    const ready = client.ensureChatReady();
+    const ready = hooks.useChatGate().ensureChatReady();
     await vi.waitFor(() => expect(clientApiMock.getUserInfo).toHaveBeenCalled());
     resolveUserInfo({
       kind: 'ok',
@@ -351,7 +351,7 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
   });
 
   it('configure-model when signed in with no models and the OAuth refresh fails', async () => {
-    const { client } = await freshFacade();
+    const { hooks } = await freshFacade();
     clientApiMock.getAuth = vi.fn(async () => ({
       modelsReady: false,
       providersCount: 0,
@@ -365,12 +365,12 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
     }));
     clientApiMock.refreshOAuthProviderModels = vi.fn(async () => ({ changed: [], unchanged: [], failed: [{ provider: 'managed:kimi-code', reason: 'token expired' }] }));
 
-    await expect(client.ensureChatReady()).resolves.toBe('configure-model');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('configure-model');
     expect(clientApiMock.refreshOAuthProviderModels).toHaveBeenCalledTimes(1);
   });
 
   it('configure-model when the OAuth refresh throws', async () => {
-    const { client, auth } = await freshFacade();
+    const { hooks, auth } = await freshFacade();
     auth.managedProviderStatus = 'authenticated';
     auth.managedMembership = 'member';
     clientApiMock.getAuth = vi.fn(async () => ({
@@ -384,11 +384,11 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
       throw new Error('network down');
     });
 
-    await expect(client.ensureChatReady()).resolves.toBe('configure-model');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('configure-model');
   });
 
   it('blocks ensureChatReady while a workspace switch is in flight and evaluates the switched workspace state', async () => {
-    const { client, auth, models } = await freshFacade();
+    const { hooks, auth, models } = await freshFacade();
     auth.managedProviderStatus = 'authenticated';
     auth.managedMembership = 'member';
     models.setModels([MANAGED_MODEL]);
@@ -423,7 +423,7 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
 
     const switching = auth.switchManagedWorkspace({ kind: 'personal' }, 'Personal');
     let gateResolved = false;
-    const ready = client.ensureChatReady().then((verdict) => {
+    const ready = hooks.useChatGate().ensureChatReady().then((verdict) => {
       gateResolved = true;
       return verdict;
     });
@@ -442,7 +442,7 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
   });
 
   it('rejects switchManagedWorkspace while a local managed session turn is busy', async () => {
-    const { client, auth, models, sessions } = await freshFacade();
+    const { hooks, auth, models, sessions } = await freshFacade();
     auth.managedProviderStatus = 'authenticated';
     auth.managedMembership = 'member';
     models.setModels([MANAGED_MODEL]);
@@ -455,7 +455,7 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
     ]);
     clientApiMock.switchManagedWorkspace = vi.fn();
 
-    const outcome = await client.switchManagedWorkspace(
+    const outcome = await hooks.useManagedAccount().switchManagedWorkspace(
       { kind: 'business', businessId: 'biz_1' },
       'Acme AI',
     );
@@ -468,7 +468,7 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
   });
 
   it('configure-model when the OAuth refresh lands but the auth convergence probe retries (ok:false, no stale-cache recovery)', async () => {
-    const { client, auth } = await freshFacade();
+    const { hooks, auth } = await freshFacade();
     auth.managedProviderStatus = 'authenticated';
     auth.managedMembership = 'member';
     let authCall = 0;
@@ -489,12 +489,12 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
       failed: [],
     }));
 
-    await expect(client.ensureChatReady()).resolves.toBe('configure-model');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('configure-model');
     expect(clientApiMock.refreshOAuthProviderModels).toHaveBeenCalledTimes(1);
   });
 
   it('ok after the OAuth refresh self-heals the catalog (loadModels → loadConfig → checkAuth converge)', async () => {
-    const { client } = await freshFacade();
+    const { hooks } = await freshFacade();
     let modelsCall = 0;
     let authCall = 0;
     clientApiMock.getAuth = vi.fn(async () => {
@@ -520,11 +520,11 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
     }));
     clientApiMock.getConfig = vi.fn(async () => ({ providers: {}, defaultModel: 'openai/gpt-4o' }));
 
-    await expect(client.ensureChatReady()).resolves.toBe('ok');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('ok');
   });
 
   it('single-flight: concurrent ensureChatReady calls share one decision flow', async () => {
-    const { client } = await freshFacade();
+    const { hooks } = await freshFacade();
     let resolveAuth!: (value: unknown) => void;
     clientApiMock.getAuth = vi.fn(
       () =>
@@ -535,8 +535,8 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
     clientApiMock.listModels = vi.fn(async () => [MODEL]);
     clientApiMock.getConfig = vi.fn(async () => ({ providers: {}, defaultModel: null }));
 
-    const first = client.ensureChatReady();
-    const second = client.ensureChatReady();
+    const first = hooks.useChatGate().ensureChatReady();
+    const second = hooks.useChatGate().ensureChatReady();
     resolveAuth({ modelsReady: false, providersCount: 1, managedProvider: null });
 
     await expect(first).resolves.toBe('pick-model');
@@ -573,12 +573,12 @@ describe('remote chat isolation', () => {
   }
 
   it('lets the remote server authorize drafts and sessions without probing the local free account', async () => {
-    const { client, sessions } = await remoteFacade();
-    expect(client.chatGateVerdict.value).toBe('ok');
-    await expect(client.ensureChatReady()).resolves.toBe('ok');
+    const { hooks, sessions } = await remoteFacade();
+    expect(hooks.useChatGate().chatGateVerdict.value).toBe('ok');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('ok');
     sessions.setSessions([{ ...session('remote', 'managed:kimi-code/kimi-k2'), hostId: 'devbox' }]);
     sessions.setActiveSessionId('remote');
-    await expect(client.ensureChatReady()).resolves.toBe('ok');
+    await expect(hooks.useChatGate().ensureChatReady()).resolves.toBe('ok');
     expect(clientApiMock.getAuth).not.toHaveBeenCalled();
     expect(clientApiMock.getUserInfo).not.toHaveBeenCalled();
   });
@@ -590,28 +590,28 @@ describe('remote chat isolation', () => {
     clientApiMock.submitPrompt = vi.fn(async () => {
       throw authError(f, 40111, { provider_id: 'managed:kimi-code' });
     });
-    await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
+    await expect(f.hooks.usePromptPipeline().sendPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
     expect(f.warnings.warnings).toHaveLength(1);
-    expect(f.client.sendFailureVerdict.value).toBeNull();
+    expect(f.hooks.useChatGate().sendFailureVerdict.value).toBeNull();
     expect(clientApiMock.getAuth).not.toHaveBeenCalled();
   });
 
   it('keeps the local default when selecting a remote model and still saves local selections', async () => {
-    const { client, models, workspaces, nextTick } = await remoteFacade();
+    const { hooks, models, workspaces, nextTick } = await remoteFacade();
     models.setModels([MODEL]);
     models.setDefaultModel('openai/gpt-4o');
     clientApiMock.getConfig = vi.fn(async () => ({ providers: {}, defaultModel: 'openai/gpt-4o' }));
     clientApiMock.setConfig = vi.fn(async (patch) => patch);
-    await client.selectModel('managed:kimi-code/kimi-k2');
-    await client.saveModelSelection('managed:kimi-code/kimi-k2');
+    await hooks.useModelSwitching().selectModel('managed:kimi-code/kimi-k2');
+    await hooks.useModelSwitching().saveModelSelection('managed:kimi-code/kimi-k2');
     expect(clientApiMock.setConfig).not.toHaveBeenCalled();
     expect(models.defaultModel).toBe('openai/gpt-4o');
     workspaces.workspaces = [];
     workspaces.storedActiveWorkspaceId = null;
     models.setDefaultModel(null);
     await nextTick();
-    await client.selectModel('openai/gpt-4o');
-    await client.saveModelSelection('openai/gpt-4o');
+    await hooks.useModelSwitching().selectModel('openai/gpt-4o');
+    await hooks.useModelSwitching().saveModelSelection('openai/gpt-4o');
     expect(clientApiMock.setConfig).toHaveBeenCalledWith(expect.objectContaining({ defaultModel: 'openai/gpt-4o' }));
   });
 });
@@ -637,23 +637,23 @@ describe('model picker default persistence', () => {
     ['thinking off for a Kimi subscription model as picked', SUBSCRIPTION_MODEL, 'off', { enabled: false }],
     ['an effort above the default of another provider model as picked', OTHER_MODEL, 'max', { enabled: true, effort: 'max' }],
   ])('saves %s together with the model', async (_label, model, level, thinking) => {
-    const { client } = await localFacade();
+    const { hooks } = await localFacade();
     const { id } = model as { id: string };
-    await client.setThinking(level);
-    await client.saveModelSelection(id);
+    await hooks.useModelSwitching().setThinking(level);
+    await hooks.useModelSwitching().saveModelSelection(id);
     expect(clientApiMock.setConfig).toHaveBeenCalledWith({ defaultModel: id, thinking });
   });
 
   it('skips the write when the config already holds the picked model and effort', async () => {
-    const { client, config } = await localFacade();
+    const { hooks, config } = await localFacade();
     clientApiMock.getConfig = vi.fn(async () => ({
       providers: {},
       defaultModel: 'openai/effort-model',
       thinking: { enabled: true, effort: 'low' },
     }));
     await config.loadConfig();
-    await client.setThinking('low');
-    await client.saveModelSelection('openai/effort-model');
+    await hooks.useModelSwitching().setThinking('low');
+    await hooks.useModelSwitching().saveModelSelection('openai/effort-model');
     expect(clientApiMock.setConfig).not.toHaveBeenCalled();
   });
 });
@@ -692,70 +692,70 @@ describe('load — global event socket', () => {
     stubEventConnection();
     mockLoadEndpoints();
 
-    await f.client.load();
+    await f.hooks.useWorkspaceBoot().load();
     expect(clientApiMock.connectEvents).toHaveBeenCalledTimes(1);
 
-    await f.client.load();
+    await f.hooks.useWorkspaceBoot().load();
     expect(clientApiMock.connectEvents).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('chatGateVerdict — the sync facade computed', () => {
   it('recomputes on defaultModel / models / draftModel changes', async () => {
-    const { client, models } = await freshFacade();
+    const { hooks, models } = await freshFacade();
 
-    expect(client.chatGateVerdict.value).toBe('login');
+    expect(hooks.useChatGate().chatGateVerdict.value).toBe('login');
 
     models.setDefaultModel('openai/gpt-4o');
-    expect(client.chatGateVerdict.value).toBe('login');
+    expect(hooks.useChatGate().chatGateVerdict.value).toBe('login');
 
     models.setModels([MODEL]);
-    expect(client.chatGateVerdict.value).toBe('ok');
+    expect(hooks.useChatGate().chatGateVerdict.value).toBe('ok');
 
     models.setDefaultModel('deleted/model');
-    expect(client.chatGateVerdict.value).toBe('pick-model');
+    expect(hooks.useChatGate().chatGateVerdict.value).toBe('pick-model');
 
     models.setDraftModel('openai/gpt-4o');
-    expect(client.chatGateVerdict.value).toBe('ok');
+    expect(hooks.useChatGate().chatGateVerdict.value).toBe('ok');
   });
 
   it('flips between upgrade and ok on a managed model as membership resolves', async () => {
-    const { client, auth, models } = await freshFacade();
+    const { hooks, auth, models } = await freshFacade();
 
     auth.managedProviderStatus = 'authenticated';
     models.setModels([MANAGED_MODEL]);
     models.setDefaultModel('managed:kimi-code/kimi-k2');
-    expect(client.chatGateVerdict.value).toBe('ok');
+    expect(hooks.useChatGate().chatGateVerdict.value).toBe('ok');
 
     auth.managedMembership = 'free';
-    expect(client.chatGateVerdict.value).toBe('upgrade');
+    expect(hooks.useChatGate().chatGateVerdict.value).toBe('upgrade');
 
     auth.managedMembership = 'member';
-    expect(client.chatGateVerdict.value).toBe('ok');
+    expect(hooks.useChatGate().chatGateVerdict.value).toBe('ok');
   });
 
   it('recomputes on modelsReady / sign-in / membership / active-session changes', async () => {
-    const { client, auth, models, sessions } = await freshFacade();
+    const { hooks, auth, models, sessions } = await freshFacade();
 
-    expect(client.chatGateVerdict.value).toBe('login');
+    expect(hooks.useChatGate().chatGateVerdict.value).toBe('login');
 
     models.setModelsReady(true);
-    expect(client.chatGateVerdict.value).toBe('ok');
+    expect(hooks.useChatGate().chatGateVerdict.value).toBe('ok');
     models.setModelsReady(false);
 
     auth.managedProviderStatus = 'authenticated';
-    expect(client.chatGateVerdict.value).toBe('configure-model');
+    expect(hooks.useChatGate().chatGateVerdict.value).toBe('configure-model');
     auth.managedMembership = 'free';
-    expect(client.chatGateVerdict.value).toBe('upgrade');
+    expect(hooks.useChatGate().chatGateVerdict.value).toBe('upgrade');
 
     models.setModels([MODEL]);
     auth.managedMembership = 'member';
     stubEventConnection();
     sessions.setSessions([session('s1', 'openai/gpt-4o'), session('s2', 'deleted/model')]);
     sessions.setActiveSessionId('s1');
-    expect(client.chatGateVerdict.value).toBe('ok');
+    expect(hooks.useChatGate().chatGateVerdict.value).toBe('ok');
     sessions.setActiveSessionId('s2');
-    expect(client.chatGateVerdict.value).toBe('pick-model');
+    expect(hooks.useChatGate().chatGateVerdict.value).toBe('pick-model');
   });
 });
 
@@ -793,16 +793,16 @@ describe('send-failure → verdict channel (§2.2)', () => {
       throw authError(f, 40111, { provider_id: 'managed:kimi-code' });
     });
 
-    await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
+    await expect(f.hooks.usePromptPipeline().sendPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
 
-    expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'login', sessionId: 's1' });
+    expect(f.hooks.useChatGate().sendFailureVerdict.value).toEqual({ verdict: 'login', sessionId: 's1' });
     expect(f.warnings.warnings).toHaveLength(1);
     expect(f.warnings.warnings[0]).toMatchObject({
       severity: 'error',
       title: 'warnings.daemonApiTitle',
     });
-    f.client.dismissSendFailureVerdict();
-    expect(f.client.sendFailureVerdict.value).toBeNull();
+    f.hooks.useChatGate().dismissSendFailureVerdict();
+    expect(f.hooks.useChatGate().sendFailureVerdict.value).toBeNull();
   });
 
   it('submits an immutable composer snapshot as client metadata separately from model text', async () => {
@@ -817,9 +817,9 @@ describe('send-failure → verdict channel (§2.2)', () => {
     const expected = structuredClone(snapshot);
     const submit = vi.fn(async () => ({ promptId: 'prompt-snapshot', userMessageId: 'prompt-snapshot', status: 'running' as const }));
     clientApiMock.submitPrompt = submit;
-    const envelope = f.client.createPromptEnvelope({ text: 'model text', snapshot });
+    const envelope = f.hooks.usePromptPipeline().createPromptEnvelope({ text: 'model text', snapshot });
     snapshot.doc.content[0]!.content[0]!.text = 'later edit';
-    await expect(f.client.sendPrompt(envelope)).resolves.toBe('ok');
+    await expect(f.hooks.usePromptPipeline().sendPrompt(envelope)).resolves.toBe('ok');
     expect(submit).toHaveBeenCalledWith('s1', expect.objectContaining({
       metadata: { kimi_code_composer: expected, display_text: '[literal](example.md)' },
       content: [{ type: 'text', text: 'model text' }],
@@ -834,11 +834,11 @@ describe('send-failure → verdict channel (§2.2)', () => {
       throw authError(f, 40113);
     });
 
-    await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
+    await expect(f.hooks.usePromptPipeline().sendPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
 
     expectSendFailureNotice(f);
     await vi.waitFor(() => {
-      expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'ok', sessionId: 's1' });
+      expect(f.hooks.useChatGate().sendFailureVerdict.value).toEqual({ verdict: 'ok', sessionId: 's1' });
     });
   });
 
@@ -850,7 +850,7 @@ describe('send-failure → verdict channel (§2.2)', () => {
       throw authError(f, 40113, { model_id: 'openai/gpt-4o' });
     });
 
-    await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
+    await expect(f.hooks.usePromptPipeline().sendPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
 
     expect(f.warnings.warnings).toHaveLength(1);
     expect(f.warnings.warnings[0]).toMatchObject({
@@ -859,7 +859,7 @@ describe('send-failure → verdict channel (§2.2)', () => {
       message: 'auth error 40113',
     });
     await vi.waitFor(() => {
-      expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'ok', sessionId: 's1' });
+      expect(f.hooks.useChatGate().sendFailureVerdict.value).toEqual({ verdict: 'ok', sessionId: 's1' });
     });
   });
 
@@ -881,7 +881,7 @@ describe('send-failure → verdict channel (§2.2)', () => {
     });
 
     try {
-      const result = f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }));
+      const result = f.hooks.usePromptPipeline().sendPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello' }));
       await vi.advanceTimersByTimeAsync(499);
       expect(clientApiMock.submitPrompt).toHaveBeenCalledTimes(1);
       expect(f.warnings.warnings).toHaveLength(0);
@@ -894,7 +894,7 @@ describe('send-failure → verdict channel (§2.2)', () => {
       await expect(result).resolves.toBe('rejected');
       expect(clientApiMock.submitPrompt).toHaveBeenCalledTimes(3);
 
-      expect(f.client.sendFailureVerdict.value).toBeNull();
+      expect(f.hooks.useChatGate().sendFailureVerdict.value).toBeNull();
       expect(f.warnings.warnings).toHaveLength(1);
       expect(f.warnings.warnings[0]).toMatchObject({
         severity: 'error',
@@ -936,13 +936,13 @@ describe('send-failure → verdict channel (§2.2)', () => {
     clientApiMock.steerPrompt = clientApiMock.submitPrompt;
     clientApiMock.steerPrompts = vi.fn(async (_sid: string, promptIds: string[]) => ({ steered: true, promptIds }));
 
-    const first = f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'first' }));
+    const first = f.hooks.usePromptPipeline().sendPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text: 'first' }));
     await vi.waitFor(() => expect(bodies).toHaveLength(1));
     resolveFirst();
     await first;
-    await vi.waitFor(() => expect(f.client.activity.value).toBe('running'));
+    await vi.waitFor(() => expect(f.hooks.useSessionActivity().activity.value).toBe('running'));
 
-    await f.client.steerPrompt(f.client.createPromptEnvelope({ text, attachments, snapshot }));
+    await f.hooks.usePromptPipeline().steerPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text, attachments, snapshot }));
     await vi.waitFor(() => expect(bodies).toHaveLength(2));
     expect(clientApiMock.steerPrompts).not.toHaveBeenCalled();
     const carried = bodies[1]!;
@@ -950,7 +950,7 @@ describe('send-failure → verdict channel (§2.2)', () => {
     expect(carried.content.some((part) => part.type === 'image')).toBe(true);
     expect(carried.metadata).toMatchObject({ kimi_code_composer: { browserReferences: [{ id: 'ref-a' }] } });
 
-    await f.client.steerPrompt(f.client.createPromptEnvelope({ text, attachments }));
+    await f.hooks.usePromptPipeline().steerPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text, attachments }));
     await vi.waitFor(() => expect(bodies).toHaveLength(3));
     const dropped = bodies[2]!;
     expect(dropped.content.map((part) => part.text ?? '').join('\n')).not.toContain('<browser_references');
@@ -979,14 +979,14 @@ describe('send-failure → verdict channel (§2.2)', () => {
       throw authError(f, 40113);
     });
 
-    const first = f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'first' }));
-    await vi.waitFor(() => expect(f.client.activity.value).toBe('running'));
+    const first = f.hooks.usePromptPipeline().sendPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text: 'first' }));
+    await vi.waitFor(() => expect(f.hooks.useSessionActivity().activity.value).toBe('running'));
 
-    await expect(f.client.steerPrompt(f.client.createPromptEnvelope({ text: 'steer note' }))).resolves.toBe('rejected');
+    await expect(f.hooks.usePromptPipeline().steerPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text: 'steer note' }))).resolves.toBe('rejected');
 
     expectSendFailureNotice(f);
     await vi.waitFor(() => {
-      expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'configure-model', sessionId: 's1' });
+      expect(f.hooks.useChatGate().sendFailureVerdict.value).toEqual({ verdict: 'configure-model', sessionId: 's1' });
     });
 
     resolveSubmit();
@@ -1009,10 +1009,10 @@ describe('send-failure → verdict channel (§2.2)', () => {
       throw authError(f, 40113);
     });
 
-    await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
+    await expect(f.hooks.usePromptPipeline().sendPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
 
     await vi.waitFor(() => {
-      expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'configure-model', sessionId: 's1' });
+      expect(f.hooks.useChatGate().sendFailureVerdict.value).toEqual({ verdict: 'configure-model', sessionId: 's1' });
     });
     expect(clientApiMock.listModels).toHaveBeenCalled();
     expectSendFailureNotice(f);
@@ -1030,10 +1030,10 @@ describe('send-failure → verdict channel (§2.2)', () => {
       throw authError(f, 40113);
     });
 
-    await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
+    await expect(f.hooks.usePromptPipeline().sendPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
 
     await vi.waitFor(() => {
-      expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'pick-model', sessionId: 's1' });
+      expect(f.hooks.useChatGate().sendFailureVerdict.value).toEqual({ verdict: 'pick-model', sessionId: 's1' });
     });
     expect(
       f.warnings.warnings.some(
@@ -1054,10 +1054,10 @@ describe('send-failure → verdict channel (§2.2)', () => {
       throw authError(f, 40113, { model_id: 'openai/gpt-4o' });
     });
 
-    await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
+    await expect(f.hooks.usePromptPipeline().sendPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
 
     await vi.waitFor(() => {
-      expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'pick-model', sessionId: 's1' });
+      expect(f.hooks.useChatGate().sendFailureVerdict.value).toEqual({ verdict: 'pick-model', sessionId: 's1' });
     });
   });
 
@@ -1075,10 +1075,10 @@ describe('send-failure → verdict channel (§2.2)', () => {
       throw authError(f, 40113, { model_id: 'openai/gpt-4o' });
     });
 
-    await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
+    await expect(f.hooks.usePromptPipeline().sendPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
 
     await vi.waitFor(() => {
-      expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'configure-model', sessionId: 's1' });
+      expect(f.hooks.useChatGate().sendFailureVerdict.value).toEqual({ verdict: 'configure-model', sessionId: 's1' });
     });
   });
 
@@ -1089,9 +1089,9 @@ describe('send-failure → verdict channel (§2.2)', () => {
       throw authError(f, 40901);
     });
 
-    await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
+    await expect(f.hooks.usePromptPipeline().sendPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
 
-    expect(f.client.sendFailureVerdict.value).toBeNull();
+    expect(f.hooks.useChatGate().sendFailureVerdict.value).toBeNull();
     await vi.waitFor(() => {
       expect(f.warnings.warnings.length).toBeGreaterThan(0);
     });
@@ -1105,9 +1105,9 @@ describe('send-failure → verdict channel (§2.2)', () => {
       throw authError(f, 40112, { provider_id: 'managed:kimi-code' });
     });
 
-    await expect(f.client.activateSkill('agent-browser', 'do it')).resolves.toBe(false);
+    await expect(f.hooks.usePromptPipeline().activateSkill('agent-browser', 'do it')).resolves.toBe(false);
 
-    expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'login', sessionId: 's1' });
+    expect(f.hooks.useChatGate().sendFailureVerdict.value).toEqual({ verdict: 'login', sessionId: 's1' });
     expect(f.warnings.warnings).toHaveLength(1);
     expect(f.warnings.warnings[0]).toMatchObject({
       severity: 'error',
@@ -1123,7 +1123,7 @@ describe('send-failure → verdict channel (§2.2)', () => {
     clientApiMock.getSession = vi.fn(() => lookup.promise);
     clientApiMock.activateSkill = vi.fn(async () => ({}));
 
-    const activating = f.client.activateSkill('agent-browser', 'compare [Other](kimi-code://sessions/s_other)');
+    const activating = f.hooks.usePromptPipeline().activateSkill('agent-browser', 'compare [Other](kimi-code://sessions/s_other)');
     await vi.waitFor(() => expect(clientApiMock.getSession).toHaveBeenCalled());
     expect(promptStore().inFlightBySession.s1).toBe(true);
 
@@ -1141,11 +1141,11 @@ describe('send-failure → verdict channel (§2.2)', () => {
     });
     mockPassingGateRecheck();
 
-    await expect(f.client.activateSkill('agent-browser', 'do it')).resolves.toBe(false);
+    await expect(f.hooks.usePromptPipeline().activateSkill('agent-browser', 'do it')).resolves.toBe(false);
 
     expectSendFailureNotice(f);
     await vi.waitFor(() => {
-      expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'ok', sessionId: 's1' });
+      expect(f.hooks.useChatGate().sendFailureVerdict.value).toEqual({ verdict: 'ok', sessionId: 's1' });
     });
   });
 
@@ -1157,11 +1157,11 @@ describe('send-failure → verdict channel (§2.2)', () => {
       throw authError(f, 40111, { provider_id: 'openai' });
     });
 
-    const opened = await f.client.openSideChatOn('s1');
+    const opened = await f.hooks.useSideChat().openSideChatOn('s1');
     expect(opened.target?.agentId).toBe('agent-1');
-    await expect(f.client.sendSideChatPromptOn('s1', 'agent-1', 'btw question')).resolves.toBe(false);
+    await expect(f.hooks.useSideChat().sendSideChatPromptOn('s1', 'agent-1', 'btw question')).resolves.toBe(false);
 
-    expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'configure-model', sessionId: 's1' });
+    expect(f.hooks.useChatGate().sendFailureVerdict.value).toEqual({ verdict: 'configure-model', sessionId: 's1' });
     expect(f.warnings.warnings).toHaveLength(1);
     expect(f.warnings.warnings[0]).toMatchObject({
       severity: 'error',
@@ -1178,43 +1178,43 @@ describe('send-failure → verdict channel (§2.2)', () => {
     });
     mockPassingGateRecheck();
 
-    const opened = await f.client.openSideChatOn('s1');
+    const opened = await f.hooks.useSideChat().openSideChatOn('s1');
     expect(opened.target?.agentId).toBe('agent-1');
-    await expect(f.client.sendSideChatPromptOn('s1', 'agent-1', 'btw question')).resolves.toBe(false);
+    await expect(f.hooks.useSideChat().sendSideChatPromptOn('s1', 'agent-1', 'btw question')).resolves.toBe(false);
 
     expectSendFailureNotice(f);
     await vi.waitFor(() => {
-      expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'ok', sessionId: 's1' });
+      expect(f.hooks.useChatGate().sendFailureVerdict.value).toEqual({ verdict: 'ok', sessionId: 's1' });
     });
   });
 });
 
 describe('the just-opened cold session model window', () => {
   it('suppresses the premature pick-model pill until the first agent frame arrives', async () => {
-    const { client, models, sessions } = await freshFacade();
+    const { hooks, models, sessions } = await freshFacade();
     stubEventConnection();
     models.setModels([MODEL]);
     sessions.setSessions([session('s1', '')]);
 
-    void client.selectSession('s1');
+    void hooks.useSessionSelection().selectSession('s1');
     await vi.waitFor(() => expect(eventHandlers).toBeDefined());
-    expect(client.chatGateVerdict.value).toBe('ok');
+    expect(hooks.useChatGate().chatGateVerdict.value).toBe('ok');
 
     emitMainAgentState('s1');
-    await vi.waitFor(() => expect(client.chatGateVerdict.value).toBe('pick-model'));
+    await vi.waitFor(() => expect(hooks.useChatGate().chatGateVerdict.value).toBe('pick-model'));
   });
 
   it('ensureChatReady waits for the first agent frame before judging the resolution chain', async () => {
-    const { client, models, sessions } = await freshFacade();
+    const { hooks, models, sessions } = await freshFacade();
     stubEventConnection();
     clientApiMock.getAuth = vi.fn();
     models.setModels([MODEL]);
     sessions.setSessions([session('s1', '')]);
 
-    void client.selectSession('s1');
+    void hooks.useSessionSelection().selectSession('s1');
     await vi.waitFor(() => expect(eventHandlers).toBeDefined());
     let settled = false;
-    const gate = client.ensureChatReady().then((v) => {
+    const gate = hooks.useChatGate().ensureChatReady().then((v) => {
       settled = true;
       return v;
     });
@@ -1227,19 +1227,19 @@ describe('the just-opened cold session model window', () => {
   });
 
   it('a draft-screen model pick does not leak into an existing session without a model', async () => {
-    const { client, models, sessions } = await freshFacade();
+    const { hooks, models, sessions } = await freshFacade();
     stubEventConnection();
     models.setModels([MODEL]);
     models.setDraftModel('openai/gpt-4o');
     sessions.setSessions([session('s1', '')]);
 
-    void client.selectSession('s1');
+    void hooks.useSessionSelection().selectSession('s1');
     await vi.waitFor(() => expect(eventHandlers).toBeDefined());
     emitMainAgentState('s1');
-    await vi.waitFor(() => expect(client.chatGateVerdict.value).toBe('pick-model'));
+    await vi.waitFor(() => expect(hooks.useChatGate().chatGateVerdict.value).toBe('pick-model'));
 
     sessions.setActiveSessionId(undefined);
-    expect(client.chatGateVerdict.value).toBe('ok');
+    expect(hooks.useChatGate().chatGateVerdict.value).toBe('ok');
   });
 
   it('an older 40113 mapping does not overwrite a newer failure verdict', async () => {
@@ -1265,12 +1265,12 @@ describe('the just-opened cold session model window', () => {
       throw authError(f, 40111, { provider_id: 'managed:kimi-code' });
     });
 
-    await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'first' }))).resolves.toBe('rejected');
-    await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'second' }))).resolves.toBe('rejected');
-    await vi.waitFor(() => expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'login', sessionId: 's1' }));
+    await expect(f.hooks.usePromptPipeline().sendPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text: 'first' }))).resolves.toBe('rejected');
+    await expect(f.hooks.usePromptPipeline().sendPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text: 'second' }))).resolves.toBe('rejected');
+    await vi.waitFor(() => expect(f.hooks.useChatGate().sendFailureVerdict.value).toEqual({ verdict: 'login', sessionId: 's1' }));
     resolveModels([MODEL]);
     await new Promise((r) => setTimeout(r, 20));
-    expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'login', sessionId: 's1' });
+    expect(f.hooks.useChatGate().sendFailureVerdict.value).toEqual({ verdict: 'login', sessionId: 's1' });
   });
 
   it('a non-auth failure does not preempt an in-flight 40113 mapping', async () => {
@@ -1294,12 +1294,12 @@ describe('the just-opened cold session model window', () => {
       throw new Error('network down');
     });
 
-    await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'first' }))).resolves.toBe('rejected');
-    await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'second' }))).resolves.toBe('rejected');
+    await expect(f.hooks.usePromptPipeline().sendPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text: 'first' }))).resolves.toBe('rejected');
+    await expect(f.hooks.usePromptPipeline().sendPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text: 'second' }))).resolves.toBe('rejected');
     await vi.waitFor(() => expect(f.warnings.warnings.length).toBeGreaterThan(0));
-    expect(f.client.sendFailureVerdict.value).toBeNull();
+    expect(f.hooks.useChatGate().sendFailureVerdict.value).toBeNull();
     resolveModels([MODEL]);
-    await vi.waitFor(() => expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'pick-model', sessionId: 's1' }));
+    await vi.waitFor(() => expect(f.hooks.useChatGate().sendFailureVerdict.value).toEqual({ verdict: 'pick-model', sessionId: 's1' }));
   });
 
   it('ensureChatReady keys its flight by the originating session', async () => {
@@ -1307,14 +1307,14 @@ describe('the just-opened cold session model window', () => {
     stubEventConnection();
     f.models.setModels([MODEL]);
     f.sessions.setSessions([session('s1', ''), session('s2', '')]);
-    void f.client.selectSession('s1');
+    void f.hooks.useSessionSelection().selectSession('s1');
     await vi.waitFor(() => expect(eventHandlers).toBeDefined());
     clientApiMock.getConfig = vi.fn(async () => ({ providers: {}, defaultModel: null }));
     clientApiMock.getAuth = vi.fn(async () => ({ modelsReady: true, providersCount: 1, managedProvider: null }));
 
-    const gateA = f.client.ensureChatReady();
+    const gateA = f.hooks.useChatGate().ensureChatReady();
     f.sessions.setActiveSessionId('s2');
-    const gateB = f.client.ensureChatReady();
+    const gateB = f.hooks.useChatGate().ensureChatReady();
     emitMainAgentState('s2', 'openai/gpt-4o');
     const raced = await Promise.race([
       gateB.then(() => 'settled' as const),
@@ -1350,12 +1350,12 @@ describe('the just-opened cold session model window', () => {
       throw authError(f, 40113, { model_id: 'openai/gpt-4o' });
     });
 
-    const opened = await f.client.openSideChatOn('s2');
+    const opened = await f.hooks.useSideChat().openSideChatOn('s2');
     expect(opened.target?.agentId).toBe('agent-1');
-    await expect(f.client.sendSideChatPromptOn('s2', 'agent-1', 'btw question')).resolves.toBe(false);
+    await expect(f.hooks.useSideChat().sendSideChatPromptOn('s2', 'agent-1', 'btw question')).resolves.toBe(false);
 
     await vi.waitFor(() => {
-      expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'pick-model', sessionId: 's2' });
+      expect(f.hooks.useChatGate().sendFailureVerdict.value).toEqual({ verdict: 'pick-model', sessionId: 's2' });
     });
   });
 
@@ -1367,7 +1367,7 @@ describe('the just-opened cold session model window', () => {
     f.sessions.setActiveSessionId('s1');
     clientApiMock.updateSession = vi.fn(async () => ({}));
 
-    await expect(f.client.setSessionModel('s2', MODEL.id)).resolves.toBe(true);
+    await expect(f.hooks.useModelSwitching().setSessionModel('s2', MODEL.id)).resolves.toBe(true);
 
     expect(clientApiMock.updateSession).toHaveBeenCalledWith(
       's2',

@@ -12,6 +12,8 @@ import REVIEW_REQUEST from './auto-review-request.md?raw';
 
 const SECTION_TAG = /<(\/?(?:project_instructions|history|pending_action)\b)/gi;
 const BASH_PARSE_OPTIONS = { timeoutMs: 500, maxNodes: 10_000 } as const;
+const DETACHED_QUESTION_RESULT = /^task_id: (\S+)\nstatus: running/;
+const QUESTION_ANSWER_BLOCK = /<answer>\n([\s\S]*?)\n<\/answer>/;
 export const REPLY_TO_MAX_CHARS = 2000;
 export const EDIT_OLD_STRING_MAX_CHARS = 3000;
 
@@ -50,6 +52,7 @@ export function buildReviewMessages(
   const toolResults = new Map(
     messages.flatMap((message) => (message.role === 'tool' ? [[message.toolCallId, message] as const] : [])),
   );
+  const backgroundQuestions = backgroundQuestionCalls(messages, toolResults);
   return [createUserMessage(renderPrompt(REVIEW_REQUEST, {
     project_instructions: sectionJson({
       role: 'constraint',
@@ -58,10 +61,14 @@ export function buildReviewMessages(
     }),
     history: sectionJson([
       ...inherited.map((entry) => ({ kind: 'instruction', ...entry })),
-      ...messages.flatMap((message, index) => [
-        ...authorizationEntry(message, index, messages).map((entry) => ({ kind: 'instruction', ...entry })),
-        ...actionEntries(message, toolResults, bashParser, callDecisions),
-      ]),
+      ...messages.flatMap((message, index) => {
+        const answered = backgroundQuestionEntry(message, backgroundQuestions);
+        return [
+          ...authorizationEntry(message, index, messages).map((entry) => ({ kind: 'instruction', ...entry })),
+          ...(answered === undefined ? [] : [answered]),
+          ...actionEntries(message, toolResults, bashParser, callDecisions),
+        ];
+      }),
     ]),
     pending_action: sectionJson({
       cwd,
@@ -181,13 +188,51 @@ function historyCallArguments(call: ToolCall): string {
   });
 }
 
+function messageText(message: ContextMessage): string {
+  return message.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+}
+
+function backgroundQuestionCalls(
+  messages: readonly ContextMessage[],
+  toolResults: ReadonlyMap<string, ToolMessage>,
+): ReadonlyMap<string, ToolCall> {
+  const calls = new Map<string, ToolCall>();
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue;
+    for (const call of message.toolCalls) {
+      if (call.name !== 'AskUserQuestion') continue;
+      const result = toolResults.get(call.id);
+      if (result === undefined || result.attributes?.isError === true) continue;
+      const taskId = DETACHED_QUESTION_RESULT.exec(messageText(result))?.[1];
+      if (taskId !== undefined) calls.set(taskId, call);
+    }
+  }
+  return calls;
+}
+
+function backgroundQuestionEntry(
+  message: ContextMessage,
+  backgroundQuestions: ReadonlyMap<string, ToolCall>,
+): unknown {
+  if (message.role !== 'user') return undefined;
+  const { origin } = message;
+  if (origin?.kind !== 'task' || origin.status !== 'completed') return undefined;
+  const call = backgroundQuestions.get(origin.taskId);
+  if (call === undefined) return undefined;
+  const block = QUESTION_ANSWER_BLOCK.exec(messageText(message))?.[1];
+  if (block === undefined) return undefined;
+  const answers = parseAnswerMap(block.replaceAll('&lt;', '<').replaceAll('&gt;', '>'));
+  return questionEntryFromAnswers(call, answers);
+}
+
 function answeredQuestionEntry(call: ToolCall, result: ToolMessage): unknown {
-  if (result.attributes?.isError === true || call.arguments === null) return undefined;
-  let args: unknown;
+  if (result.attributes?.isError === true) return undefined;
+  return questionEntryFromAnswers(call, parseAnswerMap(messageText(result)));
+}
+
+function parseAnswerMap(text: string): Readonly<Record<string, unknown>> | undefined {
   let output: unknown;
   try {
-    args = JSON.parse(call.arguments);
-    const text = result.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
     output = JSON.parse(text);
   } catch {
     return undefined;
@@ -195,7 +240,20 @@ function answeredQuestionEntry(call: ToolCall, result: ToolMessage): unknown {
   if (typeof output !== 'object' || output === null) return undefined;
   const answers = (output as { readonly answers?: unknown }).answers;
   if (typeof answers !== 'object' || answers === null || Array.isArray(answers)) return undefined;
-  const answerMap = answers as Readonly<Record<string, unknown>>;
+  return answers as Readonly<Record<string, unknown>>;
+}
+
+function questionEntryFromAnswers(
+  call: ToolCall,
+  answerMap: Readonly<Record<string, unknown>> | undefined,
+): unknown {
+  if (answerMap === undefined || call.arguments === null) return undefined;
+  let args: unknown;
+  try {
+    args = JSON.parse(call.arguments);
+  } catch {
+    return undefined;
+  }
   const questions = typeof args === 'object' && args !== null
     ? (args as { readonly questions?: unknown }).questions
     : undefined;

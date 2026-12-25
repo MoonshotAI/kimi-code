@@ -1,5 +1,8 @@
 import type { ProviderConfig } from '@moonshot-ai/kimi-code-sdk';
-import { getOpenPlatformById, isOpenPlatformId } from '@moonshot-ai/kimi-code-account';
+import {
+  getOpenPlatformById,
+  isOpenPlatformId,
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/open-platform';
 import {
   Key,
   matchesKey,
@@ -24,6 +27,7 @@ import {
   indented,
   listView,
   multiLine,
+  ONE_ROW,
   PointerPressTracker,
   revealRow,
   RULED_FRAME_STYLE,
@@ -32,7 +36,7 @@ import {
   singleLine,
 } from './dialog-elements';
 import { scrollingFrame } from './form-elements';
-import { KeyHints } from './key-hints';
+import { HintRow, KeyHints } from './key-hints';
 import { providerDisplayName } from './model-selector';
 
 interface ConfirmState {
@@ -152,8 +156,7 @@ interface ManagerElements {
   readonly rows: Box;
   readonly confirmRow: Box;
   readonly confirm: TextBlock;
-  readonly pageRow: Box;
-  readonly pageNote: TextBlock;
+  readonly pageNote: HintRow;
   shown: RowElements[];
 }
 
@@ -353,13 +356,12 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
 
   protected createElements(): ManagerElements {
     const confirm = multiLine('', { color: themeColor('warning'), bold: true });
-    const pageNote = singleLine('', { color: themeColor('textMuted') });
+    const pageNote = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
     const elements: ManagerElements = {
       root: scrollingFrame(RULED_FRAME_STYLE),
       rows: listView(),
       confirmRow: indented(2, confirm),
       confirm,
-      pageRow: indented(1, pageNote),
       pageNote,
       shown: [],
     };
@@ -371,7 +373,7 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
       elements.rows,
       blankRow(),
       elements.confirmRow,
-      elements.pageRow,
+      elements.pageNote.element,
     );
     return elements;
   }
@@ -417,8 +419,8 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
     elements.confirmRow.hidden = this.confirm === undefined;
     showText(elements.confirm, this.confirm === undefined ? '' : this.confirmText());
     const pageNote = this.pageNote();
-    elements.pageRow.hidden = this.confirm !== undefined || pageNote === undefined;
-    showText(elements.pageNote, pageNote ?? '');
+    elements.pageNote.element.hidden = this.confirm !== undefined || pageNote === undefined;
+    elements.pageNote.text = pageNote ?? '';
   }
 }
 

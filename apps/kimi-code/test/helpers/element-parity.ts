@@ -180,17 +180,64 @@ export function expectElementsSameAsLines<TPicked>(
   );
 }
 
-export async function copyRows(screen: Screen, copies: readonly string[], from: string, through: string): Promise<string> {
+export interface Cell {
+  readonly x: number;
+  readonly y: number;
+}
+
+function dragPath(screen: Screen, from: string, through: string): { from: Cell; to: Cell } {
   const rows = screen.vt.getViewport();
   const top = rows.findIndex((row) => row.includes(from));
   const below = rows.findIndex((row, index) => index >= top && row.includes(through)) + 1;
   if (top < 0 || below === 0) throw new Error(`no "${from}" above "${through}" on the screen:\n${rows.join('\n')}`);
-  screen.vt.sendInput(`\u001B[<0;${String(rows[top]!.indexOf(from) + 1)};${String(top + 1)}M`);
-  screen.vt.sendInput(`\u001B[<32;1;${String(below + 1)}M`);
-  screen.vt.sendInput(`\u001B[<0;1;${String(below + 1)}m`);
+  return { from: { x: rows[top]!.indexOf(from), y: top }, to: { x: 0, y: below } };
+}
+
+function mouse(button: number, { x, y }: Cell, final: 'M' | 'm' = 'M'): string {
+  return `\u001B[<${String(button)};${String(x + 1)};${String(y + 1)}${final}`;
+}
+
+async function copyAfter(screen: Screen, copies: readonly string[], before: number): Promise<string | undefined> {
+  for (let frame = 0; frame < 20 && copies.length === before; frame++) await screen.vt.waitForRender();
+  return copies.length === before ? undefined : copies.at(-1);
+}
+
+export async function copyRows(screen: Screen, copies: readonly string[], from: string, through: string): Promise<string> {
+  const path = dragPath(screen, from, through);
+  screen.vt.sendInput(mouse(0, path.from));
+  screen.vt.sendInput(mouse(32, path.to));
+  screen.vt.sendInput(mouse(0, path.to, 'm'));
   const before = copies.length;
   for (let frame = 0; frame < 20 && copies.length === before; frame++) await screen.vt.waitForRender();
   return copies.at(-1) ?? '';
+}
+
+export interface Drag {
+  readonly copied: string | undefined;
+  readonly highlighted: readonly string[];
+}
+
+function inverseCells(vt: VirtualTerminal): boolean[][] {
+  return Array.from({ length: vt.rows }, (_, y) => Array.from({ length: vt.columns }, (_, x) => vt.getCell(x, y).inverse));
+}
+
+export async function drag(screen: Screen, copies: readonly string[], from: Cell, to: Cell): Promise<Drag> {
+  const inverseBefore = inverseCells(screen.vt);
+  const before = copies.length;
+  screen.vt.sendInput(mouse(0, from));
+  screen.vt.sendInput(mouse(32, to));
+  await settle(screen);
+  const highlighted = inverseBefore.flatMap((row, y) => {
+    const text = row.map((was, x) => (was || !screen.vt.getCell(x, y).inverse ? ' ' : screen.vt.getCell(x, y).chars)).join('');
+    return text.trim() === '' ? [] : [text.trim()];
+  });
+  screen.vt.sendInput(mouse(0, to, 'm'));
+  return { copied: await copyAfter(screen, copies, before), highlighted };
+}
+
+export async function dragRows(screen: Screen, copies: readonly string[], from: string, through: string): Promise<Drag> {
+  const path = dragPath(screen, from, through);
+  return drag(screen, copies, path.from, path.to);
 }
 
 export const key =

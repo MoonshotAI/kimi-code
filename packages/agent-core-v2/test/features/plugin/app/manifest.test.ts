@@ -42,6 +42,15 @@ describe('plugin manifest parser', () => {
     expect(result.diagnostics).toEqual([]);
   });
 
+  it('reads a manifest saved with a byte order mark', async () => {
+    await writeFile(join(dir, 'kimi.plugin.json'), '\uFEFF{"name":"demo","version":"1.2.3"}', 'utf8');
+
+    const result = await parseManifest(dir);
+
+    expect(result.manifest).toMatchObject({ name: 'demo', version: '1.2.3' });
+    expect(result.diagnostics).toEqual([]);
+  });
+
   it('warns on invalid hooks and command paths', async () => {
     await writeFile(
       join(dir, 'kimi.plugin.json'),
@@ -562,5 +571,43 @@ describe('plugin manifest parser', () => {
     expect(result.diagnostics).toEqual([
       { severity: 'warn', message: '"interface.locales" path is not a directory' },
     ]);
+  });
+
+  it('resolves interface.iconUrl and bare relative or http(s) icon fields while rejecting credentialed URLs', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>';
+    const expectedDataUri = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
+
+    const fromInterfaceLocal = await parseWith(
+      { name: 'demo', interface: { displayName: 'Demo', iconUrl: './assets/logo.svg' } },
+      { 'assets/logo.svg': svg },
+    );
+    expect(fromInterfaceLocal.diagnostics).toEqual([]);
+    expect(fromInterfaceLocal.manifest?.icon).toBe(expectedDataUri);
+    expect(fromInterfaceLocal.manifest?.interface?.iconUrl).toBe(expectedDataUri);
+
+    const fromBareRelative = await parseWith(
+      { name: 'demo', icon: 'assets/logo.svg' },
+      { 'assets/logo.svg': svg },
+    );
+    expect(fromBareRelative.diagnostics).toEqual([]);
+    expect(fromBareRelative.manifest?.icon).toBe(expectedDataUri);
+
+    const fromInterfaceHttps = await parseWith({
+      name: 'demo',
+      interface: { iconUrl: 'https://cdn.example.com/icons/demo.png' },
+    });
+    expect(fromInterfaceHttps.diagnostics).toEqual([]);
+    expect(fromInterfaceHttps.manifest?.icon).toBe('https://cdn.example.com/icons/demo.png');
+    expect(fromInterfaceHttps.manifest?.interface?.iconUrl).toBe(
+      'https://cdn.example.com/icons/demo.png',
+    );
+
+    const credentialed = await parseWith({
+      name: 'demo',
+      interface: { iconUrl: 'https://user:secret@cdn.example.com/icons/demo.png' },
+    });
+    expect(credentialed.manifest?.icon).toBeUndefined();
+    expect(credentialed.diagnostics).toHaveLength(1);
+    expect(credentialed.diagnostics[0]?.severity).toBe('warn');
   });
 });

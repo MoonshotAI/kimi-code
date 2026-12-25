@@ -690,7 +690,7 @@ GET /api/v1/plugins response 200.data.plugins[].static_agents[].description: str
 GET /api/v1/plugins response 200.data.plugins[].static_agents[].name: string
 GET /api/v1/plugins response 200.data.plugins[].static_agents[]: object closed
 GET /api/v1/plugins response 200.data.plugins[].trust_level: enum "local-process"|"sandbox" optional
-GET /api/v1/plugins response 200.data.plugins[].ui: shape 06098120 optional
+GET /api/v1/plugins response 200.data.plugins[].ui: shape 18f6f1a8 optional
 GET /api/v1/plugins response 200.data.plugins[].ui_governance: shape 62fc504b optional
 GET /api/v1/plugins response 200.data.plugins[].updated_at: string optional
 GET /api/v1/plugins response 200.data.plugins[].version: string optional
@@ -831,6 +831,23 @@ GET /api/v1/plugins/{plugin_id}/kv/{key} response 200<code=40001>: shape a642160
 GET /api/v1/plugins/{plugin_id}/kv/{key} response 200<code=40419>: shape 9284928a
 GET /api/v1/plugins/{plugin_id}/kv/{key}: operation
 GET /api/v1/plugins/{plugin_id}/kv: operation
+GET /api/v1/plugins/{plugin_id}/package param path:plugin_id: string minLength=1
+GET /api/v1/plugins/{plugin_id}/package response 200: oneOf
+GET /api/v1/plugins/{plugin_id}/package response 200<code=0>.code: enum 0
+GET /api/v1/plugins/{plugin_id}/package response 200<code=0>.data.file_name: string
+GET /api/v1/plugins/{plugin_id}/package response 200<code=0>.data.plugin_id: string
+GET /api/v1/plugins/{plugin_id}/package response 200<code=0>.data.size_bytes: integer minimum=0 maximum=9007199254740991
+GET /api/v1/plugins/{plugin_id}/package response 200<code=0>.data.version: string
+GET /api/v1/plugins/{plugin_id}/package response 200<code=0>.data.zip_base64: string
+GET /api/v1/plugins/{plugin_id}/package response 200<code=0>.data: object closed
+GET /api/v1/plugins/{plugin_id}/package response 200<code=0>.details: any optional
+GET /api/v1/plugins/{plugin_id}/package response 200<code=0>.msg: string
+GET /api/v1/plugins/{plugin_id}/package response 200<code=0>.request_id: string
+GET /api/v1/plugins/{plugin_id}/package response 200<code=0>: object closed
+GET /api/v1/plugins/{plugin_id}/package response 200<code=40001>: shape a642160a
+GET /api/v1/plugins/{plugin_id}/package response 200<code=40419>: shape 9284928a
+GET /api/v1/plugins/{plugin_id}/package response 200<code=41301>: shape b2ce4116
+GET /api/v1/plugins/{plugin_id}/package: operation
 GET /api/v1/plugins/{tail} param path:tail: string minLength=1
 GET /api/v1/plugins/{tail} param query:locale: string minLength=1 optional
 GET /api/v1/plugins/{tail} response 200: oneOf
@@ -897,7 +914,7 @@ GET /api/v1/plugins/{tail} response 200<code=0>.data.static_agents[].description
 GET /api/v1/plugins/{tail} response 200<code=0>.data.static_agents[].name: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.static_agents[]: object closed
 GET /api/v1/plugins/{tail} response 200<code=0>.data.trust_level: enum "local-process"|"sandbox" optional
-GET /api/v1/plugins/{tail} response 200<code=0>.data.ui: shape 06098120 optional
+GET /api/v1/plugins/{tail} response 200<code=0>.data.ui: shape 18f6f1a8 optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.ui_governance: shape 62fc504b optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.updated_at: string optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.version: string optional
@@ -2861,7 +2878,7 @@ POST /api/v1/plugins response 200<code=0>.data.static_agents[].description: stri
 POST /api/v1/plugins response 200<code=0>.data.static_agents[].name: string
 POST /api/v1/plugins response 200<code=0>.data.static_agents[]: object closed
 POST /api/v1/plugins response 200<code=0>.data.trust_level: enum "local-process"|"sandbox" optional
-POST /api/v1/plugins response 200<code=0>.data.ui: shape 06098120 optional
+POST /api/v1/plugins response 200<code=0>.data.ui: shape 18f6f1a8 optional
 POST /api/v1/plugins response 200<code=0>.data.ui_governance: shape 62fc504b optional
 POST /api/v1/plugins response 200<code=0>.data.updated_at: string optional
 POST /api/v1/plugins response 200<code=0>.data.version: string optional
@@ -2935,7 +2952,7 @@ POST /api/v1/plugins/preview response 200<code=0>.data.target.id: string
 POST /api/v1/plugins/preview response 200<code=0>.data.target.version: string optional
 POST /api/v1/plugins/preview response 200<code=0>.data.target: object closed optional
 POST /api/v1/plugins/preview response 200<code=0>.data.trust_level: enum "local-process"|"sandbox" optional
-POST /api/v1/plugins/preview response 200<code=0>.data.ui: shape 06098120 optional
+POST /api/v1/plugins/preview response 200<code=0>.data.ui: shape 18f6f1a8 optional
 POST /api/v1/plugins/preview response 200<code=0>.data: object closed
 POST /api/v1/plugins/preview response 200<code=0>.details: any optional
 POST /api/v1/plugins/preview response 200<code=0>.msg: string
@@ -3454,7 +3471,10 @@ POST /api/v1/sessions/{session_id}/export param path:session_id: string minLengt
 POST /api/v1/sessions/{session_id}/export request.desktop: boolean optional
 POST /api/v1/sessions/{session_id}/export request.web_log: string optional
 POST /api/v1/sessions/{session_id}/export request: object closed
-POST /api/v1/sessions/{session_id}/export response 200: shape 4c937256
+POST /api/v1/sessions/{session_id}/export response 200: string format binary
+POST /api/v1/sessions/{session_id}/export response 400: shape a642160a
+POST /api/v1/sessions/{session_id}/export response 404: shape 2bda561c
+POST /api/v1/sessions/{session_id}/export response 500: shape c8fef53e
 POST /api/v1/sessions/{session_id}/export: operation
 POST /api/v1/sessions/{session_id}/interactions/{interaction_id} param path:interaction_id: string minLength=1
 POST /api/v1/sessions/{session_id}/interactions/{interaction_id} param path:session_id: string minLength=1
@@ -3966,14 +3986,27 @@ POST /api/v1/sessions/{session_id}/{tail} request<#7>.max_total_matches: integer
 POST /api/v1/sessions/{session_id}/{tail} request<#7>.pattern: string minLength=1
 POST /api/v1/sessions/{session_id}/{tail} request<#7>.regex: boolean default=false optional
 POST /api/v1/sessions/{session_id}/{tail} request<#7>: object
+POST /api/v1/sessions/{session_id}/{tail} request<#8>.commit_limit: integer minimum=1 maximum=200 optional
+POST /api/v1/sessions/{session_id}/{tail} request<#8>.include_file_details: boolean optional
 POST /api/v1/sessions/{session_id}/{tail} request<#8>.include_pull_request: boolean optional
+POST /api/v1/sessions/{session_id}/{tail} request<#8>.include_refs: boolean optional
+POST /api/v1/sessions/{session_id}/{tail} request<#8>.include_repo_operation: boolean optional
 POST /api/v1/sessions/{session_id}/{tail} request<#8>.include_untracked: boolean optional
 POST /api/v1/sessions/{session_id}/{tail} request<#8>.paths: array optional
 POST /api/v1/sessions/{session_id}/{tail} request<#8>.paths[]: string minLength=1
+POST /api/v1/sessions/{session_id}/{tail} request<#8>.revision.base: string minLength=1 optional
+POST /api/v1/sessions/{session_id}/{tail} request<#8>.revision.ref: string minLength=1 optional
+POST /api/v1/sessions/{session_id}/{tail} request<#8>.revision.scope: enum "branch"|"commit"
+POST /api/v1/sessions/{session_id}/{tail} request<#8>.revision: object optional
 POST /api/v1/sessions/{session_id}/{tail} request<#8>.root: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/{tail} request<#8>: object
+POST /api/v1/sessions/{session_id}/{tail} request<#9>.base: string minLength=1 optional
+POST /api/v1/sessions/{session_id}/{tail} request<#9>.context_lines: integer minimum=0 maximum=2000 optional
+POST /api/v1/sessions/{session_id}/{tail} request<#9>.original_path: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/{tail} request<#9>.path: string minLength=1
+POST /api/v1/sessions/{session_id}/{tail} request<#9>.ref: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/{tail} request<#9>.root: string minLength=1 optional
+POST /api/v1/sessions/{session_id}/{tail} request<#9>.scope: enum "branch"|"commit"|"staged"|"uncommitted"|"unstaged" optional
 POST /api/v1/sessions/{session_id}/{tail} request<#9>: object
 POST /api/v1/sessions/{session_id}/{tail} response 200: oneOf
 POST /api/v1/sessions/{session_id}/{tail} response 200<#0>.code: integer minimum=-9007199254740991 maximum=9007199254740991
@@ -4095,17 +4128,77 @@ POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.additions: integ
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.ahead: integer minimum=0 maximum=9007199254740991
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.behind: integer minimum=0 maximum=9007199254740991
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.branch: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits: array optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[].author: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[].body: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[].date: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[].email: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[].local: boolean
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[].parents: array
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[].parents[]: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[].sha: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[].short_sha: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[].subject: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[]: object closed
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.default_branch: string optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.deletions: integer minimum=0 maximum=9007199254740991
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.detached: boolean optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.entries: object
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.entries{*}: enum "added"|"clean"|"conflicted"|"deleted"|"ignored"|"modified"|"renamed"|"untracked" optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files: array optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].index_status: enum "added"|"conflicted"|"copied"|"deleted"|"modified"|"renamed"|"typechange"|"unchanged"|"untracked"
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].path: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].renamed_from: string optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].staged_stats: shape ecd0456a optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].uncommitted_stats: shape ecd0456a optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].unstaged_stats: shape ecd0456a optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].worktree_status: enum "added"|"conflicted"|"copied"|"deleted"|"modified"|"renamed"|"typechange"|"unchanged"|"untracked"
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[]: object closed
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.head: string optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.operation.kind: enum "bisect"|"cherry-pick"|"merge"|"rebase"|"revert"
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.operation.onto: string optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.operation.step: integer maximum=9007199254740991 exclusiveMinimum=true optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.operation.total: integer maximum=9007199254740991 exclusiveMinimum=true optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.operation: object nullable closed optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.pullRequest.number: integer maximum=9007199254740991 exclusiveMinimum=true
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.pullRequest.state: enum "closed"|"draft"|"merged"|"open"
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.pullRequest.url: string format uri
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.pullRequest: object nullable closed
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.pull_request_error: string optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.pull_request_status: enum "failed"|"found"|"none"|"unavailable" optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.refs: array optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.refs[].full_name: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.refs[].is_head: boolean optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.refs[].kind: enum "local"|"remote"
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.refs[].name: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.refs[].sha: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.refs[].upstream: string optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.refs[]: object closed
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.additions: integer minimum=0 maximum=9007199254740991
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.base: string optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit.author: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit.body: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit.date: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit.email: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit.local: boolean
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit.parents: array
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit.parents[]: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit.sha: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit.short_sha: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit.subject: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit: object closed optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.deletions: integer minimum=0 maximum=9007199254740991
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files: array
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[].index_status: enum "added"|"conflicted"|"copied"|"deleted"|"modified"|"renamed"|"typechange"|"unchanged"|"untracked"
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[].path: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[].renamed_from: string optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[].staged_stats: shape ecd0456a optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[].uncommitted_stats: shape ecd0456a optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[].unstaged_stats: shape ecd0456a optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[].worktree_status: enum "added"|"conflicted"|"copied"|"deleted"|"modified"|"renamed"|"typechange"|"unchanged"|"untracked"
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[]: object closed
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.merge_base: string optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision: object closed optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.stats_error: string optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.upstream: string optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data: object nullable closed
@@ -4114,6 +4207,7 @@ POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.msg: string
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.request_id: string
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>: object closed
 POST /api/v1/sessions/{session_id}/{tail} response 200<#9>.code: integer minimum=-9007199254740991 maximum=9007199254740991
+POST /api/v1/sessions/{session_id}/{tail} response 200<#9>.data.binary: boolean optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#9>.data.diff: string
 POST /api/v1/sessions/{session_id}/{tail} response 200<#9>.data.path: string
 POST /api/v1/sessions/{session_id}/{tail} response 200<#9>.data.truncated: boolean
@@ -5075,6 +5169,7 @@ ws client message plugin_hook_unregister.request_id: string minLength=1
 ws client message plugin_hook_unregister.type: const "plugin.hook.unregister"
 ws client message plugin_hook_unregister: object
 ws client message plugin_tool_register.description: string
+ws client message plugin_tool_register.disclosure: enum "deferred"|"inline" optional
 ws client message plugin_tool_register.has_present: boolean optional
 ws client message plugin_tool_register.has_title: boolean optional
 ws client message plugin_tool_register.name: string minLength=1
@@ -5551,6 +5646,7 @@ ws server message queue.inputs[].created_at: string
 ws server message queue.inputs[].prompt_id: string minLength=1
 ws server message queue.inputs[].skills: array optional
 ws server message queue.inputs[].skills[]: shape abe2bf45
+ws server message queue.inputs[].steer: enum "checking"|"refused" optional
 ws server message queue.inputs[].user_message_id: string minLength=1 optional
 ws server message queue.inputs[]: object
 ws server message queue.session_id: string minLength=1
@@ -6144,23 +6240,6 @@ shape 00776ba9.request_id: string
 shape 044701ab.data: string minLength=1
 shape 044701ab.kind: const "base64"
 shape 044701ab.media_type: string minLength=1
-shape 06098120.api_version: integer minimum=-9007199254740991 maximum=9007199254740991 optional
-shape 06098120.display_name: string optional
-shape 06098120.entry_path: string optional
-shape 06098120.icon: string optional
-shape 06098120.main: string optional
-shape 06098120.marketplaces: array optional
-shape 06098120.marketplaces[]: shape 62230501
-shape 06098120.pages: array optional
-shape 06098120.pages[]: shape 835243b5
-shape 06098120.panels: array optional
-shape 06098120.panels[]: shape cf1984ef
-shape 06098120.permissions: shape 52034522 optional
-shape 06098120.session_cards: array optional
-shape 06098120.session_cards[]: shape 43a7e66e
-shape 06098120.settings: array optional
-shape 06098120.settings[]: shape b5b46253
-shape 06098120.trust_level: enum "local-process"|"sandbox" optional
 shape 0631faa8.name: string minLength=1 optional
 shape 0631faa8.source: oneOf
 shape 0631faa8.source<#0>: shape 2128f315
@@ -6201,6 +6280,23 @@ shape 159d8045.data: enum null nullable
 shape 159d8045.details: any optional
 shape 159d8045.msg: string
 shape 159d8045.request_id: string
+shape 18f6f1a8.api_version: integer minimum=-9007199254740991 maximum=9007199254740991 optional
+shape 18f6f1a8.display_name: string optional
+shape 18f6f1a8.entry_path: string optional
+shape 18f6f1a8.icon: string optional
+shape 18f6f1a8.main: string optional
+shape 18f6f1a8.marketplaces: array optional
+shape 18f6f1a8.marketplaces[]: shape a13bef5f
+shape 18f6f1a8.pages: array optional
+shape 18f6f1a8.pages[]: shape 835243b5
+shape 18f6f1a8.panels: array optional
+shape 18f6f1a8.panels[]: shape cf1984ef
+shape 18f6f1a8.permissions: shape 52034522 optional
+shape 18f6f1a8.session_cards: array optional
+shape 18f6f1a8.session_cards[]: shape 43a7e66e
+shape 18f6f1a8.settings: array optional
+shape 18f6f1a8.settings[]: shape b5b46253
+shape 18f6f1a8.trust_level: enum "local-process"|"sandbox" optional
 shape 197643f0.code: enum 40409
 shape 197643f0.data: enum null nullable
 shape 197643f0.details: any optional
@@ -6409,9 +6505,6 @@ shape 61b53ca3.data: shape f6d43544
 shape 61b53ca3.details: any optional
 shape 61b53ca3.msg: string
 shape 61b53ca3.request_id: string
-shape 62230501.id: string
-shape 62230501.title: string
-shape 62230501.url: string
 shape 62fc504b.data_dir_bytes: integer minimum=0 maximum=9007199254740991
 shape 62fc504b.declared_permissions: shape 52034522
 shape 62fc504b.disabled_capabilities: array
@@ -6593,6 +6686,10 @@ shape a0b6c77b.startup_timeout_ms: integer minimum=1 maximum=2147483647 optional
 shape a0b6c77b.tool_timeout_ms: integer minimum=1 maximum=2147483647 optional
 shape a0b6c77b.transport: enum "http"
 shape a0b6c77b.url: string format uri
+shape a13bef5f.id: string
+shape a13bef5f.page: string optional
+shape a13bef5f.title: string
+shape a13bef5f.url: string
 shape a1ffb7b0.child_count: integer minimum=0 maximum=9007199254740991 optional
 shape a1ffb7b0.etag: string optional
 shape a1ffb7b0.git_status: enum "added"|"clean"|"conflicted"|"deleted"|"ignored"|"modified"|"renamed"|"untracked" optional
@@ -6854,6 +6951,9 @@ shape eb0e2a5b.data: enum null nullable
 shape eb0e2a5b.details: any optional
 shape eb0e2a5b.msg: string
 shape eb0e2a5b.request_id: string
+shape ecd0456a.additions: integer minimum=0 maximum=9007199254740991
+shape ecd0456a.binary: boolean optional
+shape ecd0456a.deletions: integer minimum=0 maximum=9007199254740991
 shape effe1903.command: string optional
 shape effe1903.kind: enum "changes"|"create"|"fetch"|"include"|"prune"
 shape effe1903.output: string optional

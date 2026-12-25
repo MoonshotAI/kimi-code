@@ -3,6 +3,8 @@ import { getClientApi } from '../client/api';
 import { track } from '../contracts';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore, type WorkspaceLifecycleEvent } from '../stores/workspaces';
+import { usePinnedOrdering } from './usePinnedOrdering';
+import { useSessionNavigation } from './useSessionSelection';
 import type { WorkspaceNavigation } from './useWorkspaceNavigation';
 import { useWorkspaceViews } from './useWorkspaceViews';
 
@@ -11,7 +13,7 @@ interface HostSelection {
   workspaceAffected: boolean;
 }
 
-export function useWorkspaceLifecycle(navigation: WorkspaceNavigation) {
+export function createWorkspaceLifecycle(navigation: WorkspaceNavigation) {
   const store = workspacesStore();
   const { firstAvailableWorkspaceId, mergedWorkspaces, workspaceById, workspacesView } = useWorkspaceViews();
 
@@ -133,4 +135,27 @@ export function useWorkspaceLifecycle(navigation: WorkspaceNavigation) {
     removeHostWorkspaces,
     handleUnavailableHosts,
   };
+}
+
+function createSharedWorkspaceLifecycle() {
+  const lifecycle = createWorkspaceLifecycle(useSessionNavigation());
+  const { unpinWorkspace } = usePinnedOrdering();
+
+  async function deleteWorkspace(id: string): Promise<void> {
+    unpinWorkspace(id);
+    try {
+      await lifecycle.deleteWorkspace(id);
+    } finally {
+      unpinWorkspace(id);
+    }
+  }
+
+  return { ...lifecycle, deleteWorkspace };
+}
+
+let sharedLifecycle: ReturnType<typeof createSharedWorkspaceLifecycle> | undefined;
+
+export function useWorkspaceLifecycle() {
+  sharedLifecycle ??= createSharedWorkspaceLifecycle();
+  return sharedLifecycle;
 }

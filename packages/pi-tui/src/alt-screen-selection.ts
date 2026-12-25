@@ -132,6 +132,10 @@ export class TextSelection<P> {
 		return this.press !== undefined;
 	}
 
+	get dragging(): boolean {
+		return this.press !== undefined && this.startedSelection && this.dragged;
+	}
+
 	get scrollView(): ScrollView | undefined {
 		return this.startedSelection && this.anchor ? this.model.scrollViewOf(this.anchor) : undefined;
 	}

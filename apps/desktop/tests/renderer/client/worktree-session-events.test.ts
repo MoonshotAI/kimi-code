@@ -39,7 +39,7 @@ afterEach(() => {
   resetKimiClientDeps();
 });
 
-describe('useKimiWebClient worktree session', () => {
+describe('Kimi client worktree session', () => {
   it('shows the prompt the server holds until the session update reports a ready worktree', async () => {
     vi.stubGlobal('WebSocket', class { close(): void {} });
     vi.stubGlobal('localStorage', memoryStorage());
@@ -107,24 +107,24 @@ describe('useKimiWebClient worktree session', () => {
     fresh.initClientApi(createFakeKimiWebApi(api as KimiWebApi));
     setKimiClientDeps({ t: (key) => key });
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
     const { useNewSessionEnvironment } = await import('../../../src/renderer/client/composables/useNewSessionEnvironment');
     const { promptStore } = await import('../../../src/renderer/client/stores/prompt');
     const { useWorkspaceViews } = await import('../../../src/renderer/client/composables/useWorkspaceViews');
     const { activePanelRoot } = useWorkspaceViews();
-    const client = useKimiWebClient();
-    await client.load();
+    const hooks = await import('../../../src/renderer/client/composables');
+    await hooks.useWorkspaceBoot().load();
     useNewSessionEnvironment().selectEnvironment('worktree');
     await useNewSessionEnvironment().ensureBranches('workspace-1');
 
-    const started = await client.startSessionAndSendPrompt('workspace-1', client.createPromptEnvelope({ text: 'hello' }));
+    const started = await hooks.usePromptPipeline().startSessionAndSendPrompt('workspace-1', hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello' }));
 
     expect(started).toEqual({ sessionId: SID, promptRejected: false });
-    expect(client.activeSessionEnvironment.value).toBe('settingUp');
+    expect(hooks.useActiveSession().activeSessionEnvironment.value).toBe('settingUp');
     expect(activePanelRoot.value).toBe('/workspace');
     await flushMicrotasks();
-    expect(client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['hello']);
+    expect(hooks.useMainTranscript().turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['hello']);
     expect(submitPrompt).toHaveBeenCalledTimes(1);
     expect(promptStore().heldFirstPromptBySession[SID]).toBeDefined();
 
@@ -135,12 +135,12 @@ describe('useKimiWebClient worktree session', () => {
       { sessionId: SID },
     );
 
-    await vi.waitFor(() => expect(client.activeSessionEnvironment.value).toBe('worktree'));
+    await vi.waitFor(() => expect(hooks.useActiveSession().activeSessionEnvironment.value).toBe('worktree'));
     expect(activePanelRoot.value).toBe('/wt/a');
-    expect(client.status.value.cwd).toBe('/wt/a');
+    expect(hooks.useConversationStatus().status.value.cwd).toBe('/wt/a');
     expect(getGitStatus).toHaveBeenCalled();
     expect(promptStore().heldFirstPromptBySession[SID]).toBeUndefined();
-    expect(client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['hello']);
+    expect(hooks.useMainTranscript().turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['hello']);
 
     handlers!.onEvent(
       { type: 'sessionWorkChanged', sessionId: SID, busy: false, mainTurnActive: false, session: ready },

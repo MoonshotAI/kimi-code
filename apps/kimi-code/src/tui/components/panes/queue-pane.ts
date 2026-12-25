@@ -88,7 +88,7 @@ export class QueuePaneComponent extends DockSection {
       userSelect: 'none',
     });
     const body = new Box();
-    const hints = new KeyHints('textDim', { paddingLeft: 2, flexShrink: 0, userSelect: 'none' });
+    const hints = new KeyHints('textDim', { paddingLeft: 2, flexShrink: 0 });
     this.dom = { head, body, foot: hints.element, hints };
     this.syncDom();
     return this.dom;

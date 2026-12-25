@@ -30,6 +30,7 @@ const WORKSPACE = '{{WORKSPACE}}';
 const HOME = '{{HOME}}';
 const DESCRIPTION_FILES = new Set(['README.md', 'manifest.json']);
 const EXPECTED_DIR = 'expected/';
+const PROJECT_LISTS = new Set(['projects.json', 'workspaces.json']);
 const WORK_DIR_KEY = /^sessions\/(wd_[^/]+)\//;
 
 export type CorpusRecipe = 'greeting' | 'rich' | 'interactive' | 'tools' | 'interactive-tools';
@@ -133,7 +134,8 @@ export function installedCorpusPath(corpus: ReleasedCorpus, file: string, home: 
 
 export async function installedCorpusText(corpus: ReleasedCorpus, file: string, home: TestHome): Promise<string> {
   const template = await readFile(join(corpus.dir, file), 'utf8');
-  return relocated(corpus, template, home)
+  const named = PROJECT_LISTS.has(file) ? template.replaceAll(nameField(RELEASED_WORKSPACE), () => nameField(basename(home.workspace))) : template;
+  return relocated(corpus, named, home)
     .replaceAll(DATA_DIR, () => jsonText(home.dataDir))
     .replaceAll(WORKSPACE, () => jsonText(home.workspace))
     .replaceAll(HOME, () => jsonText(home.home));
@@ -214,6 +216,10 @@ export function templateOf(content: string, paths: CapturedPaths): string {
     ...paths.home.map((path) => [jsonText(path), HOME] as const),
   ].toSorted(([a], [b]) => b.length - a.length);
   return replacements.reduce((text, [path, placeholder]) => text.replaceAll(path, placeholder), content);
+}
+
+function nameField(name: string): string {
+  return `"name":${JSON.stringify(name)}`;
 }
 
 function jsonText(value: string): string {

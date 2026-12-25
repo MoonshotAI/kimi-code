@@ -1,4 +1,4 @@
-import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type ComposerKey, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SessionMode, type SwarmMemberStatus, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
+import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type ChangesScope, type ClickBeforeTyping, type ComposerKey, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SessionMode, type SwarmMemberStatus, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
 
 const LONGEST_QUOTE = 60;
 
@@ -14,6 +14,8 @@ const WAIT_OUTCOME_WORDS: { readonly [O in WaitOutcome]: string } = { finished: 
 const SESSION_BADGE_WORDS: { readonly [B in SessionBadge]: string } = { unread: '标着未读', approval: '标着待审批', question: '标着待回答', none: '没有任何标记' };
 
 const COMPOSER_KEY_WORDS: { readonly [K in ComposerKey]: string } = { left: '左键', right: '右键', up: '上键', down: '下键', backspace: '退格键' };
+
+const BEFORE_TYPING: { readonly [B in ClickBeforeTyping]: string } = { 'click the input': '点一下输入框', 'click the comment': '点一下评论标签', 'click the comment three times': '连点评论标签三次', 'nudge the comment': '按住评论标签时鼠标动了一下' };
 
 const GOAL_ACTION_STEPS: { readonly [A in GoalAction]: string } = { pause: '用户暂停目标', resume: '用户恢复目标', cancel: '用户取消目标并确认' };
 
@@ -37,6 +39,7 @@ const SWARM_MEMBER_WORDS: { readonly [S in SwarmMemberStatus]: string } = { runn
 
 const TODO_STATUS_WORDS: { readonly [S in TodoStatus]: string } = { pending: '待办', in_progress: '进行中', done: '已完成' };
 
+const CHANGES_SCOPE_WORDS: { readonly [S in ChangesScope]: string } = { uncommitted: '「未提交」', staged: '「已暂存」', unstaged: '「未暂存」', branch: '「分支」' };
 const GIT_STATUS_WORDS: { readonly [S in GitFileStatus]: string } = { added: '新增', modified: '修改', deleted: '删除' };
 
 function fileChangeWords(path: string, change: FileChange): string {
@@ -97,6 +100,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   queue: (text) => `用户趁回合还在进行，把${quote(text)}排进队列`,
   steer: (text) => `用户趁回合还在进行，插话${quote(text)}`,
   steerQueued: () => '用户把排队的那条消息改成插进当前回合（Ctrl+S）',
+  expectQueued: (text) => `检查${quote(text)}在排队区里，并且只有这一条，对话里没有它`,
   background: () => '用户把正在跑的命令转到后台',
   expectTask: ({ description, status, output }) => `检查后台任务：${quote(description)}${TASK_STATUS_WORDS[status]}${output === undefined ? '' : `，输出里有${quote(output)}`}`,
   openTask: (description) => `用户在任务列表里点开${quote(description)}，详情面板一直开着`,
@@ -117,8 +121,31 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
       : `检查最新一张改动文件卡片列出${Object.entries(files).map(([path, change]) => fileChangeWords(path, change)).join('、')}，逐个点开核对改动的行`,
   expectGitChanges: (files) =>
     Object.keys(files).length === 0
-      ? '用户打开 Changes 视图（Ctrl+Shift+G），检查工作区没有改动'
-      : `用户打开 Changes 视图（Ctrl+Shift+G），检查列出${Object.entries(files).map(([path, change]) => `${GIT_STATUS_WORDS[change.status]}${fileChangeWords(path, change)}`).join('、')}，逐个点开核对改动的行`,
+      ? '用户看 Changes 视图（没开着就按 Ctrl+Shift+G 打开），检查工作区没有改动'
+      : `用户看 Changes 视图（没开着就按 Ctrl+Shift+G 打开），检查列出${Object.entries(files).map(([path, change]) => `${GIT_STATUS_WORDS[change.status]}${fileChangeWords(path, change)}`).join('、')}，逐个点开核对改动的行`,
+  selectChangesScope: (scope) => `用户在 Changes 视图的范围菜单里选${CHANGES_SCOPE_WORDS[scope]}`,
+  expandUnchangedLines: (path, lines) => `用户在 Changes 视图里点开${quote(path)}收起的 ${lines.length} 行未改动内容，检查这些行一次全部出现，其他收起的部分不动`,
+  startChangesComment: (path, lines, text) =>
+    typeof lines === 'string'
+      ? `用户在 Changes 视图里给${quote(path)}的${quote(lines)}这一行写评论${quote(text)}，先不发送`
+      : `用户在 Changes 视图里按住${quote(path)}的${quote(lines.from)}这一行的评论按钮，拖到${quote(lines.to)}，检查评论框写着行号范围，再写评论${quote(text)}，先不发送`,
+  sendChangesComment: (message, before) => `用户提交写好的评论，它进入输入框，${before === undefined ? '再' : `${BEFORE_TYPING[before]}，再`}输入${quote(message)}一起发送`,
+  compareChangesWith: (ref, answer) =>
+    answer === 'found'
+      ? `用户在 Changes 视图里把比较基准换成${quote(ref)}，检查菜单关上、基准换成它`
+      : `用户在 Changes 视图里把比较基准换成不存在的${quote(ref)}，检查菜单说明找不到它、输入的文字还在，基准没有变，然后关上菜单`,
+  expectChangesKeptAcrossTabs: (path) => `用户在 Changes 视图里打开文件树并筛选，把${quote(path)}收起，换到别的标签再回来，检查文件树、筛选、收起的文件和滚动位置都没变，再恢复原样`,
+  expectChangesComment: (text, place) =>
+    place === 'line gone'
+      ? `检查没写完的评论${quote(text)}还在，并说明这一行已不在差异里`
+      : `检查没写完的评论${quote(text)}还在${quote(place.path)}的${quote(place.line)}这一行下面`,
+  refreshChanges: (outcome) => (outcome === 'current' ? '用户在 Changes 视图里点刷新，检查刷新按钮变成对勾' : '用户在 Changes 视图里点刷新，检查提示更新失败、改动可能过时，刷新按钮不变成对勾'),
+  expectChangesFreshness: (state) => (state === 'current' ? '检查 Changes 视图不再提示改动可能过时' : '检查 Changes 视图提示改动可能过时'),
+  expectCommitButtonsBesideTree: (subject) => `用户把右侧面板拖到最窄，在 Changes 视图里选提交${quote(subject)}并展开提交卡片，再打开文件树，检查卡片上的按钮没被文件树挡住、都能点，然后按 Esc 收起文件树`,
+  expectChangesLayout: (width) =>
+    width === 'wide'
+      ? '用户把右侧面板展开到最宽，检查 Changes 视图自动并排显示改动，文件树停靠在旁边，显示选项菜单里没有工具栏上已有的选项；在文件树里先后点列表开头和末尾的文件，检查列表滚到它们的卡片；按查找快捷键打开跳转到文件，同时按住 Shift 则不打开，再收回面板'
+      : '用户把右侧面板拖到最窄，检查 Changes 视图自动用统一视图、文件树默认收起；从显示选项菜单打开文件树后，菜单仍在文件树上层，按 Esc 或选中文件都会收起文件树；选一个提交再打开文件树，检查它从工具栏下沿开始、占满高度、盖在提交卡片上，再切回未提交的改动',
   stopTask: (description) => `用户在任务列表里停掉${quote(description)}`,
   approve: (options) => (options?.for === 'session' ? '用户批准，本会话内同样的操作不再询问' : '用户批准'),
   reject: () => '用户拒绝',
@@ -130,6 +157,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   expectPlanReview: (text) => `检查待审阅的计划里有${quote(text)}`,
   answer: (option) => `用户回答问题，选${quote(option)}`,
   answerSeveral: (options) => `用户回答问题，选${options.map((option) => quote(option)).join('和')}`,
+  answerEach: (options) => `用户依次回答一起问的几个问题，分别选${options.map((option) => quote(option)).join('、')}`,
   answerOther: (text) => `用户回答问题，自己填${quote(text)}`,
   dismissQuestion: () => '用户关掉问题，不回答',
   setPermissionMode: (mode) => `用户把权限模式切到${quote(PERMISSION_MODE_NAMES[mode])}`,
@@ -141,6 +169,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   listEditorTasks: (tasks) => `在编辑器输入 /tasks，检查当前后台任务${tasks.length === 0 ? '为空' : tasks.map((task) => quote(task.description)).join('、')}`,
   expectTool: toolCheck,
   expectReply: (text) => `检查回复里有${quote(text)}`,
+  expectReplyPicture: (alt) => `检查回复里的图片${quote(alt)}已经显示出来`,
   expectError: (text) => `检查回合失败了，错误里有${quote(text)}`,
   expectAbsent: (text) => `检查回复里没有${quote(text)}`,
   continue: () => '用户点「继续」，让失败的回合接着做',
@@ -223,8 +252,9 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   sendTreeFile: (path, text) => `用户将文件树中的${quote(path)}加入聊天并发送${quote(text)}`,
   addWorkspace: () => '用户把同一个文件夹重新加成项目',
   expectSessions: (titles) => `检查会话列表：${titles.map((title) => quote(title)).join('、')}`,
+  startCompaction: () => '用户手动压缩上下文（/compact），压缩还在进行',
   compact: (instruction) => (instruction === undefined ? '用户手动压缩上下文（/compact）' : `用户手动压缩上下文，附加要求${quote(instruction)}`),
-  resize: (size) => (size === 'narrow' ? '用户把窗口拉窄' : '用户把窗口拉回原来的大小'),
+  resize: (size) => (size === 'narrow' ? '用户把窗口拉窄' : size === 'tall' ? '用户把窗口拉高' : size === 'small' ? '用户把窗口缩到小屏幕那么大' : '用户把窗口拉回原来的大小'),
   reloadPage: () => '用户刷新页面',
   expectTranscript: (text, expectedCount) => expectedCount === 0 ? `检查整段对话里没有${quote(text)}` : `检查整段对话里有${quote(text)}`,
   expectNotice: (text) => `检查有一条提示写着${quote(text)}`,
@@ -280,10 +310,19 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   importCliSession: (title) => `用户从侧栏导入并打开另一个终端的会话${quote(title)}`,
   sendWhileInUse: (text, holder) => `用户发送${quote(text)}，产品说这个会话正被另一个 ${holder} 使用，没有发出去`,
   retrySend: () => '用户在「Session in use」提示里选 Retry，消息发了出去',
+  retryStillInUse: () => '用户在「Session in use」提示里选 Retry，产品说会话仍被占用，给出「Take over」',
+  takeOver: (answer) => {
+    if (answer === undefined) return '用户点「Take over」，对方交出会话，消息发了出去';
+    if ('refusedBecause' in answer) return `用户点「Take over」，对方没有交出会话，产品说明原因${quote(answer.refusedBecause)}，消息回到输入框`;
+    if ('stopsTasks' in answer) return `用户点「Take over」，产品列出对方的后台任务${answer.stopsTasks.map(quote).join('、')}，用户确认停掉它们再接管，消息发了出去`;
+    return `用户点「Take over」，产品列出对方的后台任务${answer.keepsTasks.map(quote).join('、')}，用户取消，消息回到输入框`;
+  },
+  expectTakenOver: (owner, draft) => `检查窗口标为只读，写明被 ${owner} 接管；用户写下${quote(draft)}按回车，没有发出去，草稿还在`,
+  takeOverHere: () => '用户在只读提示里点「Take over here」，窗口恢复可写，草稿还在',
   sendWithoutProject: (text) => `用户还没有项目时发送${quote(text)}，产品先要求建项目；用户把测试工作区建成项目后，这条消息发了出去`,
   stopServer: () => '用户在终端里按 Ctrl+C 停掉独立的 kimi web 服务，保留聊天窗口',
   startServer: () => '用户在终端里用同一个端口重新启动 kimi web，原窗口自动重连',
-  steerOffline: (text) => `回合进行中断了网，用户追加${quote(text)}，提示连不上服务，消息没有发出、文字回到输入框`,
+  steerOffline: (text, attachment) => `回合进行中断了网，用户追加${quote(text)}${attachment === undefined ? '' : `和附件${quote(attachment)}`}，提示连不上服务，消息没有发出、${attachment === undefined ? '文字' : '文字和附件'}回到输入框`,
   sendWithoutServer: (text) => `用户发送${quote(text)}，提示连不上服务，消息没有发出、文字回到输入框`,
   signIn: () => '用户登录 Kimi 账号，在产品打开的授权页里同意',
   signOut: () => '用户退出 Kimi 账号',
@@ -312,6 +351,10 @@ export const CLOCK_TITLE = (time: string): string => `本机的时间变成${quo
 export const CONFIG_TITLE = '用户编辑配置文件';
 
 export const FREE_SERVER_FOLDER_TITLE = '用户删掉占着 server/instances 登记目录位置的文件';
+
+export const IDLE_SESSIONS_RELEASED_TITLE = '等几秒，直到没有客户端还占着空闲的会话';
+
+export const SESSION_IN_USE_TITLE = '等到有客户端占着会话';
 
 export const SECOND_CLIENT_TITLE = '用户在浏览器里另开一个标签页，打开同一个会话的地址';
 

@@ -30,7 +30,7 @@ vi.mock('#/os/backends/node-local/tools/rgLocator', () => ({
 const signal = new AbortController().signal;
 const NO_MATCH = { Glob: 'No matches found', Grep: 'No non-sensitive matches found' } as const;
 const isWindows = process.platform === 'win32';
-const canReadEverything = isWindows || process.getuid?.() === 0;
+const canReadEverything = process.getuid?.() === 0;
 
 let root: string;
 let host: IHostEnvironment;
@@ -80,6 +80,20 @@ async function write(files: Readonly<Record<string, string | Buffer>>): Promise<
     await fs.mkdir(path.dirname(target), { recursive: true });
     await fs.writeFile(target, content);
   }
+}
+
+function windowsUser(): string {
+  return execFileSync('whoami', { encoding: 'utf8' }).trim();
+}
+
+async function denyAccess(folder: string): Promise<void> {
+  if (isWindows) execFileSync('icacls', [folder, '/deny', `${windowsUser()}:(OI)(CI)(RX)`]);
+  else await fs.chmod(folder, 0o000);
+}
+
+async function allowAccess(folder: string): Promise<void> {
+  if (isWindows) execFileSync('icacls', [folder, '/remove:d', windowsUser()]);
+  else await fs.chmod(folder, 0o755);
 }
 
 function needles(names: readonly string[]): Record<string, string> {
@@ -138,9 +152,9 @@ describe('file patterns of Grep and Glob (real ripgrep)', () => {
     expect((await glob({ pattern: 'main/*.js', path: 'migrations' })).output).toBe('main/a.js');
   });
 
-  it.skipIf(isWindows)('reads the pattern relative to a search path that is a symbolic link', async () => {
+  it('reads the pattern relative to a search path that is a link', async () => {
     await write(needles(TREE.map((name) => `real/${name}`)));
-    await fs.symlink(path.join(root, 'real'), path.join(root, 'link'));
+    await fs.symlink(path.join(root, 'real'), path.join(root, 'link'), 'junction');
 
     expect((await grep({ pattern: 'needle', path: 'link', glob: 'migrations/main/*.js' })).output)
       .toBe('link/migrations/main/a.js');
@@ -531,11 +545,11 @@ describe('unreadable paths in Grep and Glob (real ripgrep)', () => {
 
   beforeEach(async () => {
     await write(needles(['a.ts', 'src/b.ts', ...locked.map((name) => `${name}/c.ts`)]));
-    for (const name of locked) await fs.chmod(path.join(root, name), 0o000);
+    for (const name of locked) await denyAccess(path.join(root, name));
   });
 
   afterEach(async () => {
-    for (const name of locked) await fs.chmod(path.join(root, name), 0o755);
+    for (const name of locked) await allowAccess(path.join(root, name));
   });
 
   it.skipIf(canReadEverything).each<[mode: GrepInput['output_mode'], expected: readonly string[]]>([
@@ -548,7 +562,7 @@ describe('unreadable paths in Grep and Glob (real ripgrep)', () => {
     expect(isError).toBe(false);
     expect(output.split('\n')).toEqual(expect.arrayContaining([...expected]));
     expect(output).toContain('Some paths could not be read and were not searched:');
-    expect(output.match(/Permission denied/g)).toHaveLength(5);
+    expect(output.match(isWindows ? /os error 5\b/g : /Permission denied/g)).toHaveLength(5);
     expect(output).toContain('(+2 more)');
   });
 
@@ -628,8 +642,7 @@ describe.runIf(isWindows)('Windows paths (real ripgrep)', () => {
 
   it('keeps the other results when a folder denies access', async () => {
     const denied = path.join(root, 'src', 'deep');
-    const user = execFileSync('whoami', { encoding: 'utf8' }).trim();
-    execFileSync('icacls', [denied, '/deny', `${user}:(OI)(CI)(RX)`]);
+    await denyAccess(denied);
     try {
       expect(() => globSync('*', { cwd: denied }).length + execFileSync('cmd', ['/c', 'type', path.join(denied, 'b.ts')], { stdio: 'pipe' }).length).toThrow();
 
@@ -641,7 +654,7 @@ describe.runIf(isWindows)('Windows paths (real ripgrep)', () => {
       expect(found.output).toMatch(/deep.*os error 5/);
       expect(listed.output).toContain('a.ts');
     } finally {
-      execFileSync('icacls', [denied, '/remove:d', user]);
+      await allowAccess(denied);
     }
   });
 

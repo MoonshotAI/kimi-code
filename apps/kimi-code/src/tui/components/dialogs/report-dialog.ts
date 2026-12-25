@@ -21,8 +21,10 @@ import { BRAILLE_SPINNER_FRAMES } from '#/tui/constant/rendering';
 import type { ColorToken } from '#/tui/theme';
 import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
 import type { TUIState } from '#/tui/tui-state';
-import { copySelection } from '#/tui/utils/copy-selection';
+import { copySelectionWithToast } from '#/tui/utils/copy-selection';
 import { SpinnerTicker } from '#/tui/utils/spinner-ticker';
+
+import { HintRow } from './key-hints';
 
 const TITLE_LEFT = 2;
 const TAB_GAP = 1;
@@ -33,7 +35,6 @@ const PADDING_X = 2;
 const PADDING_Y = 1;
 const HOVER_BACKGROUND = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.hovered);
 const PRESSED_BACKGROUND = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.pressed);
-const COPY_ERROR_FLASH_MS = 5000;
 
 const CONTROL: Partial<TextBlockStyle> = { color: themeColor('textMuted'), bold: false };
 const CONTROL_HOVERED: Partial<TextBlockStyle> = { color: themeColor('text') };
@@ -87,11 +88,15 @@ export class ReportDialog {
   private readonly dialog = new Dialog();
   private readonly view = new ScrollView();
   private readonly heading = new TextBlock('');
+  private readonly headingRow = new Box();
   private readonly tabs: readonly TextBlock[];
   private readonly tabListeners: (() => void)[] = [];
   private selected: number;
   private pages: readonly (readonly Element[])[] = [];
-  private readonly footer = new TextBlock('');
+  private readonly footer = new HintRow(
+    { color: themeColor('textMuted') },
+    { position: 'absolute', bottom: 0, left: 2 },
+  );
   private readonly closeButton = new TextBlock(' Esc ');
   private readonly actionButton = new TextBlock();
   private readonly actionLabel = new Span('');
@@ -126,14 +131,9 @@ export class ReportDialog {
       scrollbarWidth: 'thin',
       overscrollBehavior: 'contain',
     });
-    Object.assign(this.heading.style, {
-      position: 'absolute',
-      top: 0,
-      left: TITLE_LEFT,
-      color: themeColor('primary'),
-      bold: true,
-      userSelect: 'none',
-    });
+    Object.assign(this.heading.style, { color: themeColor('primary'), bold: true });
+    Object.assign(this.headingRow.style, { position: 'absolute', top: 0, left: TITLE_LEFT, userSelect: 'none' });
+    this.headingRow.append(this.heading);
     if (typeof title === 'string') this.setTitle(title);
     let left = TITLE_LEFT;
     for (const tab of this.tabs) {
@@ -148,13 +148,6 @@ export class ReportDialog {
       userSelect: 'none',
       ...CONTROL,
     });
-    Object.assign(this.footer.style, {
-      position: 'absolute',
-      bottom: 0,
-      left: 2,
-      color: themeColor('textMuted'),
-      userSelect: 'none',
-    });
     const key = new Span('R');
     Object.assign(key.style, { color: themeColor('primary'), bold: true });
     this.actionLabel.style.color = themeColor('text');
@@ -166,8 +159,8 @@ export class ReportDialog {
       userSelect: 'none',
     });
     this.actionButton.hidden = true;
-    const titles = this.tabs.length > 0 ? this.tabs : [this.heading];
-    this.dialog.append(this.view, ...titles, this.closeButton, this.footer, this.actionButton);
+    const titles = this.tabs.length > 0 ? this.tabs : [this.headingRow];
+    this.dialog.append(this.view, ...titles, this.closeButton, this.footer.element, this.actionButton);
     this.listen();
   }
 
@@ -268,7 +261,9 @@ export class ReportDialog {
       tab.addEventListener('click', () => this.selectTab(index));
     });
     this.view.addEventListener('click', ({ target }) => {
-      if (target instanceof CopyText && !this.host.hasActiveSelection()) void this.copy(target.copy);
+      if (target instanceof CopyText && !this.host.hasActiveSelection()) {
+        void copySelectionWithToast(this.host, target.copy);
+      }
     });
     this.dialog.addEventListener('keydown', (event) => this.handleKeyDown(event));
     this.dialog.addEventListener('close', () => this.dispose());
@@ -340,12 +335,6 @@ export class ReportDialog {
     this.host.requestRender();
   }
 
-  private async copy(text: string): Promise<void> {
-    const result = await copySelection(text);
-    if (result === true) this.host.flash('Copied!');
-    else this.host.flash(result, COPY_ERROR_FLASH_MS);
-  }
-
   private styleTabs(): void {
     this.tabs.forEach((tab, index) => Object.assign(tab.style, index === this.selected ? TAB_SELECTED : CONTROL));
   }
@@ -362,8 +351,8 @@ export class ReportDialog {
     let footer = '';
     if (hidden > 0) footer = ` ▼ ${hidden} more · ↑↓ scroll `;
     else if (view.scrollHeight > view.clientHeight) footer = ' ↑↓ scroll ';
-    if (this.footer.textContent !== footer) {
-      this.footer.textContent = footer;
+    if (this.footer.text !== footer) {
+      this.footer.text = footer;
       this.host.requestRender();
     }
   }

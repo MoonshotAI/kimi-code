@@ -361,6 +361,7 @@ export interface CompactionFinishedEvent {
   source: 'manual' | 'auto';
   tokens_before: number;
   tokens_after: number;
+  summary_chars: number;
   duration_ms: number;
   compacted_count: number;
   dropped_count?: number;
@@ -440,7 +441,7 @@ export interface BashCommandExecutedEvent {
   run_in_background: boolean;
   nonsense_kind: 'raw_sleep' | 'no_output' | 'noop_only' | 'sleep_with_output';
   sleep_seconds?: number;
-  output_content?: string;
+  output_length: number;
 }
 
 export interface ModelSwitchEvent {
@@ -1418,6 +1419,7 @@ export const telemetryEventDefinitions = {
       source: 'Whether compaction was triggered manually or automatically',
       tokens_before: 'Token count before compaction',
       tokens_after: 'Token count after compaction',
+      summary_chars: 'Length of the accepted handoff summary in UTF-16 code units, never its text',
       duration_ms: 'Compaction wall-clock time in milliseconds',
       compacted_count: 'Number of entries compacted',
       dropped_count: 'Number of entries dropped',
@@ -1474,8 +1476,8 @@ export const telemetryEventDefinitions = {
       nonsense_kind:
         'raw_sleep for sleep-only commands, no_output for sleep plus no-op commands (true, :, exit 0), noop_only for no-op-only commands without sleep (such as bare true), and sleep_with_output for other sleep-containing commands',
       sleep_seconds: 'Parsed total duration in seconds of sleep segment duration arguments when present',
-      output_content:
-        'Non-empty text output delivered with the settled tool call, truncated to 8000 code units on UTF-16 code point boundaries; omitted when empty',
+      output_length:
+        'Length in UTF-16 code units of the settled text output after joining text parts with newline; 0 when output is empty; raw output text is not reported',
     },
   }),
   background_task_created: defineAgentTelemetryEvent<BackgroundTaskCreatedEvent>({

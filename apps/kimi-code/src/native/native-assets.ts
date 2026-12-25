@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import {
-  existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -384,18 +383,6 @@ export function getNativePackageRoot(
 
   const cacheRoot = ensureNativeAssetTree({ ...options, source, manifest: rawManifest });
   return cacheRoot === null ? null : resolveAssetPath(cacheRoot, pkg.root);
-}
-
-export function hasNativePackage(packageName: string, manifest: NativeAssetManifest): boolean {
-  return manifest.packages.some((pkg) => pkg.name === packageName);
-}
-
-export function nativeAssetCacheExists(
-  packageName: string,
-  options: NativeAssetOptions = {},
-): boolean {
-  const root = getNativePackageRoot(packageName, options);
-  return root !== null && existsSync(root);
 }
 
 export interface CleanupOptions {

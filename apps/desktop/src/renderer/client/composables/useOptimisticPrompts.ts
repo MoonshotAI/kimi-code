@@ -23,7 +23,11 @@ function hasSeenAgentRun(message: AppMessage): boolean {
 }
 
 function isUnlaunchedAcceptedSteer(message: AppMessage): boolean {
-  return message.metadata?.['kimiWeb.steered'] === true && message.metadata?.['kimiWeb.steerPhase'] === 'accepted';
+  return (
+    message.metadata?.['kimiWeb.steered'] === true &&
+    message.metadata?.['kimiWeb.steerPhase'] === 'accepted' &&
+    message.metadata?.['kimiWeb.steerMissed'] !== true
+  );
 }
 
 export function useOptimisticPrompts() {
@@ -60,23 +64,40 @@ export function useOptimisticPrompts() {
     }
   }
 
-  function pendingTranscriptOptimisticMessages(sid: string): AppMessage[] {
+  function pendingOptimisticMessages(sid: string): { transcript: AppMessage[]; queue: AppMessage[] } {
     const unechoed = unechoedOptimisticMessages(sid);
-    if (unechoed.length === 0) return unechoed;
+    const transcript: AppMessage[] = [];
+    const queue: AppMessage[] = [];
+    if (unechoed.length === 0) return { transcript, queue };
     const listed = new Set((promptStore().queueBySession[sid] ?? []).map((input) => input.promptId));
     const latestByPromptId = new Map<string, number>();
     unechoed.forEach((message, index) => {
       const promptId = promptIdOf(message);
       if (promptId !== undefined) latestByPromptId.set(promptId, index);
     });
-    return unechoed.filter((message, index) => {
+    unechoed.forEach((message, index) => {
       const promptId = promptIdOf(message);
-      if (promptId === undefined) return true;
-      if (latestByPromptId.get(promptId) !== index) return false;
-      if (listed.has(promptId)) return message.metadata?.['kimiWeb.steered'] === true;
-      if (isAwaitingServerQueue(message)) return isShownWhileAwaitingQueue(message);
-      return true;
+      if (promptId === undefined) {
+        transcript.push(message);
+        return;
+      }
+      if (latestByPromptId.get(promptId) !== index) return;
+      if (listed.has(promptId)) {
+        if (message.metadata?.['kimiWeb.steered'] === true) transcript.push(message);
+        return;
+      }
+      if (isAwaitingServerQueue(message) && !isShownWhileAwaitingQueue(message)) queue.push(message);
+      else transcript.push(message);
     });
+    return { transcript, queue };
+  }
+
+  function pendingTranscriptOptimisticMessages(sid: string): AppMessage[] {
+    return pendingOptimisticMessages(sid).transcript;
+  }
+
+  function pendingQueueOptimisticMessages(sid: string): AppMessage[] {
+    return pendingOptimisticMessages(sid).queue;
   }
 
   function noteAgentRunStarted(sid: string): void {
@@ -120,13 +141,20 @@ export function useOptimisticPrompts() {
     if (missed.length === 0) return;
     const inFlight = promptStore().inFlightBySession[sid] === true;
     const busy = mainTurnRunning(sid) || mainCompacting(sid) || promptStore().pendingCompactionBySession[sid] !== undefined;
+    const recordedRunning = mainTurnsOf(sid).findLast((turn) => turn.kind === 'agent')?.status === 'running';
     for (const message of missed) {
+      const ran = message.metadata?.['kimiWeb.steerPlaced'] === true ? !recordedRunning : !inFlight && !busy;
       promptStore().patchOptimisticMessage(sid, message.id, {
         'kimiWeb.updatesMissed': undefined,
-        ...(inFlight || busy ? {} : { 'kimiWeb.agentRan': true }),
+        ...(ran ? { 'kimiWeb.agentRan': true } : {}),
       });
     }
     pruneSettledOptimisticPrompts(sid);
+  }
+
+  function pruneMissedSteers(sid: string): void {
+    const messages = promptStore().optimisticMessagesBySession[sid] ?? [];
+    if (messages.some((message) => message.metadata?.['kimiWeb.steerMissed'] === true)) pruneSettledOptimisticPrompts(sid);
   }
 
   function pruneSettledOptimisticPrompts(sid: string): void {
@@ -177,11 +205,13 @@ export function useOptimisticPrompts() {
     unechoedOptimisticMessages,
     pruneEchoedPrompts,
     pendingTranscriptOptimisticMessages,
+    pendingQueueOptimisticMessages,
     noteAgentRunStarted,
     noteDequeuedPromptsRunning,
     noteAgentRunRecorded,
     noteAgentUpdatesMissed,
     settleMissedPrompts,
+    pruneMissedSteers,
     pruneSettledOptimisticPrompts,
     keepQueuedOptimisticPrompts,
     mainPromptIdToAbort,

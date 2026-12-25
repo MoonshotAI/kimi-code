@@ -2,6 +2,7 @@ import { watch } from 'vue';
 import {
   FS_DIRECTORY_NOT_FOUND_CODE,
   isDaemonApiError,
+  isGitMissingError,
   isFileTooLargeError,
   type AppSession,
   type FsEntry,
@@ -10,7 +11,7 @@ import {
   type SuggestFilesOptions,
 } from '../../core/api';
 import type { FileItem } from '../../core/client';
-import { createImageObjectUrl, expandWorkspacePathTilde, fileUrlPath, isAbsoluteLocalPath, logWarn, pathRelativeTo, releaseImageObjectUrl, workspaceRootKey } from '../../core/lib';
+import { createImageObjectUrl, expandWorkspacePathTilde, fileUrlPath, isAbsoluteLocalPath, isHomePathInput, logWarn, pathRelativeTo, releaseImageObjectUrl, workspaceRootKey } from '../../core/lib';
 import { getClientApi, getDeviceApi } from '../client/api';
 import { filesStore, type FileTreeWorkspaceScope } from '../stores/files';
 import { sessionsStore } from '../stores/sessions';
@@ -162,6 +163,7 @@ export function useWorkspaceFiles() {
         samePullRequest(s.pullRequest, pr) ? s : { ...s, pullRequest: pr },
       );
     } catch (error) {
+      if (isCurrent()) store.setGitStatusProblem(requestKey, isGitMissingError(error) ? 'unavailable' : 'failed');
       if (!isDaemonApiError(error) || error.code !== FS_DIRECTORY_NOT_FOUND_CODE || !isCurrent()) return;
       if (checkout?.setup.status !== 'ready' || !checkout.path) return;
       const fresh = await getClientApi().getSession(sessionId, options).catch(() => undefined);
@@ -340,7 +342,7 @@ export function useWorkspaceFiles() {
     const deviceApi = getDeviceApi(hostId);
     let path = /^file:/i.test(candidate) ? fileUrlPath(candidate) : candidate;
     if (path === null) return null;
-    if (path === '~' || path.startsWith('~/')) {
+    if (isHomePathInput(path)) {
       const { home } = await deviceApi.getFsHome();
       if (!home) return null;
       path = expandWorkspacePathTilde(path, home);

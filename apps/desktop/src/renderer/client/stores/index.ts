@@ -7,6 +7,28 @@ export { useApprovalsStore, approvalsStore } from './approvals';
 export { useTasksStore, tasksStore } from './tasks';
 export { useAgentStatesStore, agentStatesStore } from './agentStates';
 export { useFilesStore, filesStore } from './files';
+export {
+  useChangesStore,
+  changesStore,
+  changesViewKey,
+  changesScopeId,
+  changesScopeToken,
+  lacksChangeDetails,
+  shownChangesScope,
+  fileStageState,
+  isGeneratedChangePath,
+  type ChangesPanelScope,
+  type ChangesDiffLayout,
+  type ChangesViewState,
+  type ChangesFileDiffState,
+  type ChangesDisplayPrefs,
+  type ChangesCommentAnchor,
+  type ChangesCommentSession,
+  type ChangesCommentSide,
+  type ChangesPanelState,
+  type ChangesScrollMark,
+  type TurnDiffUnavailable,
+} from './changes';
 export { useConfigStore, configStore, setConfigHooks, type ConfigHooks } from './config';
 export { useHostsStore, hostsStore, setHostsHooks, hostDefinition, type HostAccount, type HostDisplayState, type HostProviderCopy, type HostSnapshotDiff, type HostsHooks } from './hosts';
 export { usePermissionsStore, permissionsStore } from './permissions';
@@ -18,7 +40,7 @@ export { useSessionShellStore, sessionShellStore } from './sessionShell';
 export { useSessionAccessStore, sessionAccessStore, type SessionReadOnlyInfo } from './sessionAccess';
 export { useSessionViewsStore, sessionViewsStore, formatTime } from './sessionViews';
 export { useSessionListStore, sessionListStore, setSessionListHooks, type SessionListHooks } from './sessionList';
-export { useModeStore, modeStore, setModeHooks, type ModeHooks } from './mode';
+export { useModeStore, modeStore } from './mode';
 export { useGoalStore, goalStore } from './goal';
 export { useWarningsStore, warningsStore, operationFailureNotice, warningDetail, warningKey } from './warnings';
 export { useSessionRatingStore, sessionRatingStore, enableSessionRating, SESSION_RATING_EVALUATION_DELAY_MS, SESSION_RATING_THANKS_VISIBLE_MS, SESSION_RATING_UNDO_WINDOW_MS, type SessionRatingOptions } from './sessionRating';

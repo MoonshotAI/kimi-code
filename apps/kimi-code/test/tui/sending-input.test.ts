@@ -26,6 +26,9 @@ const ESC = '\u001B';
 const CTRL_C = '\u0003';
 const CTRL_G = '\u0007';
 const CTRL_S = '\u0013';
+const HOME = '\u001B[H';
+const UP = '\u001B[A';
+const DOWN = '\u001B[B';
 
 async function start(overrides: Record<string, unknown> = {}) {
   const session = {
@@ -238,6 +241,10 @@ describe('a shell command typed with !', () => {
 });
 
 describe('keys pressed in the prompt', () => {
+  function type(live: LiveTui, ...keys: string[]): void {
+    for (const key of keys) live.state.editor.handleInput?.(key);
+  }
+
   function startTurn(live: LiveTui): void {
     live.emit(
       { type: 'turn.started', turnId: 1, origin: { kind: 'user' } },
@@ -364,5 +371,34 @@ describe('keys pressed in the prompt', () => {
     expect(live.state.editor.getText()).toBe('a long prompt');
     expect(live.state.ui.getFocusedComponent()).toBe(live.state.editor);
     expect(live.state.externalEditorRunning).toBe(false);
+  });
+
+  it('Ctrl+G opens the whole text of a long paste, not the note that stands for it', async () => {
+    const { live } = await start();
+    vi.spyOn(live.state.ui, 'stop').mockImplementation(() => {});
+    vi.spyOn(live.state.ui, 'start').mockImplementation(() => {});
+    const pasted = Array.from({ length: 40 }, (_, line) => `line ${String(line)}`).join('\n');
+    vi.mocked(editInExternalEditor).mockClear();
+    type(live, 'fix: ', `\u001B[200~${pasted}\u001B[201~`);
+    expect(live.state.editor.getText()).not.toContain('line 20');
+
+    type(live, CTRL_G);
+
+    await vi.waitFor(() => {
+      expect(vi.mocked(editInExternalEditor).mock.calls.map(([text]) => text)).toEqual([`fix: ${pasted}`]);
+    });
+  });
+
+  it('going through earlier messages and back leaves a half-typed shell command a shell command', async () => {
+    const { live } = await start();
+    live.state.editor.addToHistory('!git status');
+    type(live, '!', 'make te');
+    expect(live.state.editor.inputMode).toBe('bash');
+
+    type(live, HOME, UP);
+    expect([live.state.editor.getText(), live.state.editor.inputMode]).toEqual(['git status', 'bash']);
+    type(live, DOWN);
+
+    expect([live.state.editor.getText(), live.state.editor.inputMode]).toEqual(['make te', 'bash']);
   });
 });
