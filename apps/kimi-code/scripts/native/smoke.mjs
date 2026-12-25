@@ -230,6 +230,9 @@ try {
     KIMI_PLUGIN_ROOT: pluginRoot,
   });
   assertIncludes(pluginOutput, 'plugin entry ran alpha beta', 'plugin node entry');
+  if (pluginOutput.trim() !== 'plugin entry ran alpha beta') {
+    fail(`The plugin node entry printed more than its own output:\n${pluginOutput}`);
+  }
 } finally {
   await rm(smokeHome, { recursive: true, force: true });
 }
