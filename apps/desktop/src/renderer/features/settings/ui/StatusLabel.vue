@@ -70,7 +70,10 @@ const isDot = computed(
 }
 .status-label--connecting,
 .status-label--muted { color: var(--color-text-faint); }
-.status-label--error { gap: var(--space-1-5); }
+.status-label--error,
+.status-label--pending,
+.status-label--success,
+.status-label--muted { gap: var(--space-1-5); }
 .status-label--pending .status-label__dot { color: var(--color-warning); }
 .status-label--error .status-label__dot { color: var(--color-danger); }
 .status-label--success .status-label__dot { color: var(--color-success); }

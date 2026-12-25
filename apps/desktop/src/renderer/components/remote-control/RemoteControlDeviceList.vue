@@ -291,12 +291,14 @@ function deviceMeta(device: RcDevice): string {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 18px;
+  height: 18px;
   flex: none;
-  border-radius: var(--radius-md);
-  background: var(--color-fill-2);
   color: var(--color-text-muted);
+}
+.rc-device__icon :deep(svg) {
+  width: 18px;
+  height: 18px;
 }
 .rc-device__name-line {
   display: flex;
