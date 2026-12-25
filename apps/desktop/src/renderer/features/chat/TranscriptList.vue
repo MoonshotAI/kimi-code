@@ -30,7 +30,7 @@ const MAX_CASCADE = 8;
 const WARM_VIEWPORTS = 8;
 const WARM_QUIET_MS = 300;
 
-const slots = defineSlots<{ default(scope: { item: T; index: number }): VNode[] }>();
+const slots = defineSlots<{ default?(scope: { item: T; index: number }): VNode[] }>();
 const renderRow: RowRenderer = scope => slots.default?.(scope);
 
 const { t } = useI18n();
