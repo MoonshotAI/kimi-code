@@ -91,7 +91,14 @@ export function choiceText(option: string, items: readonly string[]): string {
   return items.length === 0 ? option : `${option}: ${items.join(', ')}`;
 }
 
+const MAX_ANSWER_CHARS = 8000;
+
+export function isTooLongToSend(option: string, items: readonly string[]): boolean {
+  return choiceText(option, items).length > MAX_ANSWER_CHARS;
+}
+
 export function canChoose(question: WrapUpQuestion, option: string, items: readonly string[]): boolean {
+  if (isTooLongToSend(option, items)) return false;
   if (!question.options.includes(option)) return false;
   if (question.items === undefined) return items.length === 0;
   return items.length > 0 && items.every((item) => question.items!.includes(item));

@@ -8,12 +8,12 @@ export function openPullRequest(item: MergePreviewItem): MergePreviewItem['pullR
 }
 
 function isFinished(item: MergePreviewItem): boolean {
-  return item.blockedBy !== 'working' && item.finished !== false;
+  return item.finished ?? item.blockedBy !== 'working';
 }
 
 export function notInMainState(item: MergePreviewItem): NotInMainState {
   if (item.finishing === true) return 'solving';
-  if (!isFinished(item)) return 'working';
+  if (item.blockedBy === 'working') return 'working';
   if (openPullRequest(item) !== undefined) return 'pullRequest';
   return item.blockedBy === 'main_dirty' ? 'inTheWay' : 'branch';
 }

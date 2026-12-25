@@ -274,6 +274,7 @@ export default {
     threadOf: 'Sub-session {current} of {total}',
     previous: 'Previous question',
     next: 'Next question',
+    tooLong: 'This is too long to send at once. Tick fewer.',
     expand: 'Show the question',
     collapse: 'Collapse',
     ownAnswer: 'Write your own answer',

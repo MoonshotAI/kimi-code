@@ -274,6 +274,7 @@ export default {
     threadOf: '子会话 {current}/{total}',
     previous: '上一个问题',
     next: '下一个问题',
+    tooLong: '内容太长，无法一次发送。请少选几项。',
     expand: '显示问题',
     collapse: '收起',
     ownAnswer: '自己写回答',

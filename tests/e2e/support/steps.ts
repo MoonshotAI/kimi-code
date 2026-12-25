@@ -354,7 +354,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   expectProjectWorktrees: (rows) => `项目设置的 Worktrees 页列出${rows.length === 0 ? '零个工作树' : rows.map((row) => `${quote(row.title)}（${row.status}）`).join('、')}`,
   expectManagedWorktrees: (project, titles) => `应用设置的 Worktrees 页在项目${quote(project)}下只列出${titles.map(quote).join('、')}，不能在这里删除`,
   markThreadDone: (title) => `用户把子会话${quote(title)}标成完成`,
-  mergeThreads: (titles) => `用户点开“可以合并”，合并${titles.map(quote).join('、')}`,
+  mergeThreads: (titles) => `协调者问完成的工作怎么处理，用户${titles.length > 1 ? `勾选${titles.map(quote).join('、')}，` : ''}点“Add to main on this computer”，把${titles.map(quote).join('、')}加进主文件夹`,
   removeProjectWorktree: (title, files, choice) => `用户在 Worktrees 页删除${quote(title)}的工作树，看到${files.length === 0 ? '不会丢东西' : `没提交的文件${files.map(quote).join('、')}`}，选择${choice === 'cancel' ? '取消' : '删除'}`,
   deleteThread: (title, files, choice) => `用户删除子会话${quote(title)}，看到${files.length === 0 ? '不会丢文件' : `没提交的文件${files.map(quote).join('、')}`}，选择${choice === 'cancel' ? '取消' : '删除'}`,
   writeSetupScript: (text) => `用户在项目设置里写准备脚本${quote(text)}，保存即批准`,

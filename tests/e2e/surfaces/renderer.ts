@@ -6716,24 +6716,17 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   async mergeThreads(titles: readonly string[]): Promise<void> {
     const verb = 'mergeThreads()';
-    const count = titles.length;
-    const ready = this.page.locator('.project-dock').getByRole('button', { name: new RegExp(`^${count} sub-sessions? (?:is|are) ready to merge into `) });
-    await this.wait(`${count} thread(s) to be ready to merge`, async () => ((await ready.isVisible()) ? true : undefined));
-    await this.press(verb, 'ready to merge', ready);
-    const dialog = this.page.getByRole('dialog', { name: /^Merge into / });
-    for (const title of titles) {
-      const pick = dialog.getByRole('checkbox', { name: `Merge ${title}`, exact: true });
-      await this.wait(`${JSON.stringify(title)} to be picked for the merge`, async () => ((await pick.count()) === 1 && (await pick.isChecked()) ? true : undefined));
+    const option = 'Add to main on this computer';
+    const box = this.conversation().locator('.wrap-up-box');
+    const plain = box.getByRole('button', { name: option, exact: true });
+    await this.wait(`the project chat to offer ${JSON.stringify(option)}`, async () => ((await plain.isVisible()) ? true : undefined));
+    if (titles.length > 1) {
+      for (const title of titles) await this.press(verb, title, box.locator('.wrap-up-item').filter({ hasText: exactly(title) }));
     }
-    await this.pictureDialog('合并对话框');
-    await this.press(verb, `Merge ${count}`, dialog.getByRole('button', { name: `Merge ${count}`, exact: true }));
-    const done = dialog.getByRole('button', { name: 'Done', exact: true });
-    await this.wait('the merge to finish', async () => ((await done.isVisible()) ? true : undefined));
-    const merged = await dialog.getByText('Merged', { exact: true }).count();
-    if (merged !== count) throw new Error(`${verb} merged ${merged} of ${count} threads:\n${await dialog.innerText({ timeout: TIMEOUTS.wait })}`);
-    await this.pictureDialog('合并完成的对话框');
-    await this.press(verb, 'Done', done);
-    await this.wait('the merge dialog to close', async () => ((await dialog.count()) === 0 ? true : undefined));
+    const answer = titles.length > 1 ? `${option}: ${titles.join(', ')}` : option;
+    await this.press(verb, answer, box.getByRole('button', { name: answer, exact: true, disabled: false }));
+    await this.wait('the question to close', async () => ((await box.count()) === 0 ? true : undefined));
+    await this.waitIdle();
   }
 
   async removeProjectWorktree(title: string, files: readonly string[], choice: 'cancel' | 'remove'): Promise<void> {

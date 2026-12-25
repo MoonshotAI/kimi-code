@@ -65,6 +65,9 @@ describe('a question about several things', () => {
     expect(canChoose(question, 'Add to main', [])).toBe(false);
     expect(canChoose(question, 'Add to main', ['Something else'])).toBe(false);
     expect(canChoose(wrapUpQuestion(choice())!, 'Wait', [])).toBe(true);
+    const long = Array.from({ length: 10 }, (_, index) => `${index} ${'x'.repeat(900)}`);
+    expect(canChoose(call(long)!, 'Leave', long.slice(0, 8))).toBe(true);
+    expect(canChoose(call(long)!, 'Leave', long)).toBe(false);
   });
 });
 

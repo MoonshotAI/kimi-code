@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, inject, ref } from 'vue';
+import { useI18n } from 'vue-i18n';
 import type { ToolCall } from '../../../core/client/types';
 import { Markdown } from '../../../markdown';
 import { Button, Checkbox } from '../../../ui';
-import { canChoose, choiceText, WrapUpChoicesKey, wrapUpQuestion } from '../projectTools';
+import { canChoose, choiceText, isTooLongToSend, WrapUpChoicesKey, wrapUpQuestion } from '../projectTools';
 import { parseArgRecord, str } from './toolArgs';
 
 const props = defineProps<{ tool: ToolCall; question?: 'alone' | 'after-recap' }>();
 
+const { t } = useI18n();
 const choices = inject(WrapUpChoicesKey, undefined);
 const args = computed(() => parseArgRecord(props.tool.arg) ?? {});
 const asked = computed(() => (props.question === undefined ? undefined : wrapUpQuestion(props.tool)));
@@ -51,6 +53,8 @@ function tick(item: string, on: boolean): void {
             variant="outline"
             class="wrap-up-option"
             :disabled="choices?.disabled.value || !canChoose(asked, option, chosen)"
+            :data-hint="isTooLongToSend(option, chosen) ? t('projects.question.tooLong') : undefined"
+            :aria-description="isTooLongToSend(option, chosen) ? t('projects.question.tooLong') : undefined"
             @click="choices?.choose(asked, option, chosen)"
           >{{ choiceText(option, chosen) }}</Button>
         </div>

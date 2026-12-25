@@ -4,6 +4,12 @@ import { expect, scenario } from '../../support/scenario';
 
 const COMMIT = "git -c user.name=Thread -c user.email=thread@example.com commit -qam 'Rename the title'";
 
+function titleThread(told: string): string {
+  const id = /thread-rename-the-title-[0-9a-z]+/.exec(told)?.[0];
+  if (id === undefined) throw new Error('The coordinator was not told the id of the thread.');
+  return id;
+}
+
 scenario(
   'each thread works in its own worktree, its changes are shown there, and nothing uncommitted goes without asking before the merge',
   { onlyOn: ['desktop', 'web'], reason: 'Projects exist only in the app.', git: {}, workspace: { 'README.md': '# Atlas\nThe reader.\n' } },
@@ -57,6 +63,11 @@ scenario(
     expect(kept, '取消之后草稿还在工作树里').toContain('First draft.\n');
 
     await workspace.expectFile('README.md', '# Atlas\nThe reader.\n');
+    model.script(call('WrapUp', { recap: 'It is finished.', ask: 'What should happen with it?', options: ['Add to main on this computer', 'Leave it on its own branch'] }), say('The title is finished.'));
+    await product.send('What is finished?');
+    await product.waitIdle();
+    await workspace.expectFile('README.md', '# Atlas\nThe reader.\n');
+    model.script((request) => call('MergeThreads', { thread_ids: [titleThread(request.rawBody)] }), say('The title is in main now.'));
     await product.mergeThreads(['Rename the title']);
     await workspace.expectFile('README.md', '# Atlas Reader\nThe reader.\n');
     await workspace.expectMissing('draft.md');

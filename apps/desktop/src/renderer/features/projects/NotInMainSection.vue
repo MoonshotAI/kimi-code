@@ -60,7 +60,7 @@ watch(
   >
     <div v-for="row in rows" :key="row.id" class="nim-row" :data-thread="row.id">
       <RoleIcon :icon="row.role?.icon" :color="row.role?.color" />
-      <button type="button" class="nim-main" @click="emit('openThread', row.id)">
+      <button type="button" class="nim-main" :data-hint="`${row.title}\n${row.text}`" @click="emit('openThread', row.id)">
         <span class="nim-title">{{ row.title }}</span>
         <span class="nim-state">{{ row.text }}</span>
       </button>
@@ -73,25 +73,23 @@ watch(
       >
         <Icon name="file-diff" size="sm" />
       </IconButton>
-      <template v-if="row.state !== 'solving'">
-        <Button
-          v-if="row.pullRequest"
-          class="nim-act"
-          size="xs"
-          variant="outline"
-          :aria-label="t('projectWorktrees.notInMain.openPrNumber', { n: row.pullRequest.number })"
-          @click="emit('openPr', row.pullRequest.url)"
-        >{{ t('projectWorktrees.notInMain.openPr') }}</Button>
-        <Button
-          v-else
-          class="nim-act"
-          size="xs"
-          variant="outline"
-          :disabled="askBlocked"
-          :aria-label="t('projectWorktrees.notInMain.askAgainAbout', { title: row.title })"
-          @click="emit('ask', row.title)"
-        >{{ t('projectWorktrees.notInMain.askAgain') }}</Button>
-      </template>
+      <Button
+        v-if="row.state !== 'solving' && row.pullRequest"
+        class="nim-act"
+        size="xs"
+        variant="outline"
+        :aria-label="t('projectWorktrees.notInMain.openPrNumber', { n: row.pullRequest.number })"
+        @click="emit('openPr', row.pullRequest.url)"
+      >{{ t('projectWorktrees.notInMain.openPr') }}</Button>
+      <Button
+        v-else-if="row.state === 'branch' || row.state === 'inTheWay'"
+        class="nim-act"
+        size="xs"
+        variant="outline"
+        :disabled="askBlocked"
+        :aria-label="t('projectWorktrees.notInMain.askAgainAbout', { title: row.title })"
+        @click="emit('ask', row.title)"
+      >{{ t('projectWorktrees.notInMain.askAgain') }}</Button>
     </div>
   </DetailsSection>
 </template>
@@ -114,8 +112,8 @@ watch(
 }
 .nim-main:hover .nim-title { text-decoration: underline; }
 .nim-main:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
-.nim-title { display: block; overflow-wrap: anywhere; }
-.nim-state { display: block; color: var(--color-text-muted); font-size: var(--text-xs); }
+.nim-title, .nim-state { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nim-state { color: var(--color-text-muted); font-size: var(--text-xs); }
 .nim-changes, .nim-act { flex: none; }
 .nim-changes :deep(svg) { width: 14px; height: 14px; }
 @media (pointer: coarse), (max-width: 640px) {

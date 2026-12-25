@@ -437,12 +437,18 @@ describe('what is not in main yet', () => {
       ['d2', 'Solving a conflict', undefined],
       ['d3', 'Pull request 128 open', 'Open PR'],
       ['d4', 'Your changes are in the way', 'Ask me again'],
-      ['d1', 'Still working', 'Ask me again'],
+      ['d1', 'Still working', undefined],
     ]);
     await press('[data-thread="d3"] .nim-act');
     expect(openPr).toHaveBeenCalledWith(url);
     await press('[data-thread="d4"] .nim-act');
     expect(ask).toHaveBeenCalledWith(atlas().threads.find((thread) => thread.id === 'd4')!.title);
+  });
+
+  it('does not call a sub-session working that only has not reported a result', async () => {
+    preview((id) => ({ finished: id !== 'd1' }));
+    await section();
+    expect(states().at(-1)).toEqual(['d1', 'On its own branch', 'Ask me again']);
   });
 
   it('works without the new fields, and leaves out merged pull requests', async () => {
