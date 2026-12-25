@@ -84,7 +84,7 @@ jobs:
         run: |
           $env:TMP = $env:TEMP = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AppData\Local\Temp'
           pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop scenarios/shell scenarios/turn/stop-running-command.spec.ts scenarios/turn/stopping-a-command-ends-the-script-it-started.spec.ts
-      - name: Complete a Desktop Bash session without discoverable Git or Git Bash
+      - name: Without discoverable Git, complete a Desktop Bash session and see the terminal UI say to install Git
         shell: pwsh
         env:
           E2E_EXPECT_WINDOWS_BASH: fallback
@@ -107,6 +107,9 @@ jobs:
             if (Get-Command git.exe -ErrorAction SilentlyContinue) { throw 'Expected a PATH without git.exe' }
             pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop scenarios/shell/read-workspace-and-home.spec.ts
             if ($LASTEXITCODE -ne 0) { throw 'Desktop Bash session failed without Git' }
+            $env:E2E_EXPECT_NO_GIT_BASH = '1'
+            pnpm --filter @moonshot-ai/e2e exec playwright test --config=probes/playwright.config.ts probes/tui-launch.spec.ts -g 'without Git Bash'
+            if ($LASTEXITCODE -ne 0) { throw 'The terminal UI did not tell the user to install Git' }
           } finally {
             foreach ($exe in $hidden) {
               Rename-Item -LiteralPath "$exe.e2e-hidden" -NewName (Split-Path -Leaf $exe) -ErrorAction Stop

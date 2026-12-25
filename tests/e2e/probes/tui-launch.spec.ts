@@ -144,6 +144,8 @@ test('the launcher types the command by name in PowerShell when the installed co
     const { file } = await windowsLauncher(home, ["it's", '--yolo'], marker, { image: undefined, readsConsole: false, typed });
     const script = await readFile(file, 'utf8');
     expect(script).toContain('& kimi.cmd @typedArgs');
+    expect(script).toContain('$command = Get-Command kimi.cmd -ErrorAction Stop');
+    expect(script).toContain("if ($command.Source -match '\\.(cmd|bat)$') { & $env:ComSpec /d /c 'exit 0' }");
     expect(script).toContain("$typedArgs = @('it''s', '--yolo')");
     expect(script).toContain("$env:Path = 'C:\\Program Files\\nodejs' + ';' + $env:Path");
     expect(script).toContain("$env:NODE_OPTIONS = '--max-old-space-size=4096 --import file:///guard.mjs --import file:///stall.mjs'");
@@ -158,6 +160,33 @@ test('the launcher types the command by name in PowerShell when the installed co
     await home.remove();
   }
 });
+
+if (process.platform === 'win32' && process.env['E2E_EXPECT_NO_GIT_BASH'] === '1') {
+  test('on a Windows host without Git Bash the terminal UI exits and says to install Git for Windows or set KIMI_SHELL_PATH', async () => {
+    const home = await createTestHome('tui-no-git-bash');
+    const model = createFakeModel();
+    try {
+      const failure = await startTui({ home, model }).then(
+        async driver => {
+          await driver.kill();
+          throw new Error('The terminal UI reached the editor on a host that should have no Git Bash');
+        },
+        (error: unknown) => {
+          if (!(error instanceof StartupFailure)) throw error;
+          return error;
+        },
+      );
+      const shown = failure.message.replace(/\s+/g, '');
+      const hint = 'Git Bash was not found on this Windows host. Install Git for Windows from https://gitforwindows.org/ or set KIMI_SHELL_PATH to a bash.exe.';
+      expect(shown).toContain(hint.replace(/\s+/g, ''));
+      expect(failure.message).toContain('Exit status: 1');
+      expect(model.requests('main'), 'no request reaches the model before the shell is found').toHaveLength(0);
+    } finally {
+      await model.close();
+      await home.remove();
+    }
+  });
+}
 
 if (process.platform === 'win32') {
   test('a Windows startup failure preserves the CLI status and both traces before cleanup', async () => {

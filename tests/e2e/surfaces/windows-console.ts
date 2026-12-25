@@ -81,13 +81,14 @@ try {
     try { [Windows.Forms.Clipboard]::SetImage($bitmap) } finally { $bitmap.Dispose() }
     Mark-Startup image-set
   }
+${typed === undefined ? '' : `  $command = Get-Command ${typed.name} -ErrorAction Stop
+  if ($command.Source -match '\\.(cmd|bat)$') { & $env:ComSpec /d /c 'exit 0' }`}
 ${readsConsole ? `  Mark-Startup reading-console
   $before = [ConsoleInput]::Read()` : ''}
   Mark-Startup starting-cli
 ${typed === undefined ? `  $cli = [Diagnostics.Process]::Start($info)
   Mark-Startup cli-started
-  $cli.WaitForExit()` : `  Get-Command ${typed.name} -ErrorAction Stop | Out-Null
-  Mark-Startup cli-started
+  $cli.WaitForExit()` : `  Mark-Startup cli-started
   & ${typed.name} @typedArgs`}
 ${readsConsole ? '  $after = [ConsoleInput]::Read()' : ''}
   $code = ${typed === undefined ? '$cli.ExitCode' : '$LASTEXITCODE'}
