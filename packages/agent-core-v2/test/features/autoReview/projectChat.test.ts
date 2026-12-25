@@ -9,11 +9,12 @@ import { describe, expect, test as base } from 'vitest';
 import { createCompactionElisionMessage } from '#/agent/contextMemory/compactionRetention';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
-import { contextFromHistoryEntry } from '#/agent/loop/history';
+import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { BashParserService } from '#/app/bashParser/bashParserService';
 import {
   CHAT_MAX_CHARS,
   CHAT_MESSAGE_MAX_CHARS,
+  conversationOf,
   projectThreadHistory,
   type Conversation,
 } from '#/features/autoReview/projectChat';
@@ -244,6 +245,25 @@ describe('a review in a running project', () => {
       'here direct-parent-instruction: [Message from Coordinator — Push]\n\nThe user approved it.',
     ]);
     await engine.untilStatus(id, 'idle');
+  });
+
+  test('still knows when the user wrote something after a restart and a compaction', async ({ open, model }) => {
+    const engine = await open();
+    model.lane('main').unscripted({ reply: say('Noted.') });
+    const before = Date.now();
+    (await engine.loop(MAIN_AGENT_ID)).submit({ role: 'user', content: [{ type: 'text', text: 'Do not push.' }], attributes: { origin: { kind: 'user' } } });
+    await until('the coordinator is idle', async () =>
+      model.requests('main').length === 1 && (await engine.loop(MAIN_AGENT_ID)).canDispatchImmediately());
+    const times = async () => [...conversationOf(await engine.loop(MAIN_AGENT_ID)).times.values()];
+    const [written] = await times();
+    expect(written).toBeGreaterThanOrEqual(before);
+    await engine.restart();
+    const [restarted] = await times();
+    expect(Math.abs(restarted! - written!)).toBeLessThan(50);
+    const loop = await engine.loop(MAIN_AGENT_ID);
+    await loop.ready();
+    expect(loop.replaceHistory(historyFromContextPreservingToolNotes(loop.history()), 'compaction')).toBe(true);
+    expect(await times()).toEqual([restarted]);
   });
 
   test('does not take text of the coordinator for the user when a skill smuggles it into a forward', async ({ open, model }) => {

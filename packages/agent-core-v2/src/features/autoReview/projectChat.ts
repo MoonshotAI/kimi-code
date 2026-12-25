@@ -1,3 +1,5 @@
+import { decodeTime, isValid } from 'ulid';
+
 import type { Message, TextPart, UserMessage } from '@moonshot-ai/core/llm/message';
 import { codePointBoundaryStart, sliceOnCodePointBoundary } from '@moonshot-ai/core/utils/code-points';
 import {
@@ -71,10 +73,17 @@ function timesOf(entries: readonly Message[]): ReadonlyMap<string, number> {
   for (const entry of entries) {
     if (entry.role !== 'user') continue;
     const { promptId, createdAt } = entry.attributes ?? {};
-    const time = createdAt === undefined ? Number.NaN : Date.parse(createdAt);
-    if (promptId !== undefined && Number.isFinite(time)) times.set(promptId, time);
+    if (promptId === undefined) continue;
+    const time = createdAt === undefined ? timeOfId(promptId) : Date.parse(createdAt);
+    if (time !== undefined && Number.isFinite(time)) times.set(promptId, time);
   }
   return times;
+}
+
+/** A restart and a compaction drop `createdAt` but keep the id, and `newMessageId` writes the time into it. */
+function timeOfId(id: string): number | undefined {
+  const value = id.startsWith('msg_') ? id.slice('msg_'.length) : '';
+  return isValid(value) ? decodeTime(value) : undefined;
 }
 
 /**
