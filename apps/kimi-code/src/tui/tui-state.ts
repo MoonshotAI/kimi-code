@@ -9,6 +9,7 @@ import {
 } from '@moonshot-ai/pi-tui';
 import { DOM_ELEMENT, setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
 
+import { getEarlyInput } from '#/early-input/slot';
 import { TranscriptContainer } from '#/tui/components/messages/transcript-container';
 import { TranscriptView } from '#/tui/components/messages/transcript-view';
 
@@ -266,7 +267,8 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
   const initialAppState = options.initialAppState;
   const theme = currentTheme;
 
-  const terminal = new ProcessTerminal();
+  const early = getEarlyInput();
+  const terminal = early?.isShown === true ? early.terminal : new ProcessTerminal();
   setMarkdownRenderLatex(initialAppState.renderLatex ?? DEFAULT_TUI_CONFIG.renderLatex ?? true);
   setMarkdownMermaidMode(initialAppState.markdown?.mermaid ?? DEFAULT_MARKDOWN_CONFIG.mermaid);
   const initialMode =

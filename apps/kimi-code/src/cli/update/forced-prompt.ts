@@ -11,6 +11,8 @@ import {
   UPDATE_PROMPT_WARNING,
 } from '#/constant/update';
 
+import { guardPromptFromEarlyKeys } from '#/early-input/prompt-guard';
+
 export type ForcedUpgradePromptAction = 'install' | 'retry' | 'skip' | 'exit';
 
 export interface ForcedUpgradePromptOptions {
@@ -82,6 +84,7 @@ export async function promptForForcedUpgradeChoice(
   const output = options.output ?? process.stdout;
   const choiceCount = options.canInstall ? 2 : 1;
   let selectedIndex = 0;
+  const guard = guardPromptFromEarlyKeys();
   return new Promise((resolve) => {
     let lineCount = 0;
     let settled = false;
@@ -93,6 +96,7 @@ export async function promptForForcedUpgradeChoice(
     const timer = setInterval(render, 250);
     const cleanup = (): void => {
       clearInterval(timer);
+      guard.dispose();
       input.off('keypress', onKeypress);
       if (canSetRawMode) input.setRawMode(hadRawMode);
       output.write(SHOW_CURSOR);
@@ -105,6 +109,7 @@ export async function promptForForcedUpgradeChoice(
       resolve(action);
     };
     const onKeypress = (_input: string, key: { name?: string; ctrl?: boolean }): void => {
+      if (!guard.accepts()) return;
       if (key.ctrl === true && key.name === 'c') {
         finish('exit');
         return;

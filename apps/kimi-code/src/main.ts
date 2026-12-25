@@ -13,5 +13,28 @@ if (isSshAskpassEnvironment()) {
     process.exitCode = code;
   });
 } else {
-  void import('./cli/main').then(({ main }) => main());
+  void startTerminalOrCommand();
+}
+
+async function startTerminalOrCommand(): Promise<void> {
+  const { showEarlyInput } = await import('./early-input/show');
+  await showEarlyInput();
+  const { getEarlyInput } = await import('./early-input/slot');
+  if (getEarlyInput() !== undefined) await loadInSlices();
+  const { main } = await import('./cli/main');
+  main();
+}
+
+async function loadInSlices(): Promise<void> {
+  const slices = [
+    () => import('@moonshot-ai/agent-core-v2'),
+    () => import('@moonshot-ai/kimi-code-sdk'),
+    () => import('./tui/index'),
+  ];
+  for (const load of slices) {
+    await load();
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
+  }
 }

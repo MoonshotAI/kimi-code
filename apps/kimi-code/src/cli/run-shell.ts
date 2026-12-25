@@ -1,4 +1,3 @@
-import { execFileSync, spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 
 import {
@@ -20,6 +19,7 @@ import {
 } from '@moonshot-ai/kimi-telemetry';
 
 import { CLI_CLIENT_KIND, CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, TUI_HOST_UI_CAPABILITIES } from '#/constant/app';
+import { getEarlyInput } from '#/early-input/slot';
 import { detectPendingMigration, resolveLegacySourceHome, sameLegacyPath } from '#/migration/index';
 import type { TuiConfig } from '#/tui/config';
 import { loadTuiConfig, resolveAnimationFrameRate, resolveTuiMode, TuiConfigParseError } from '#/tui/config';
@@ -31,8 +31,8 @@ import { startupTrace } from '#/utils/startup-trace';
 import { currentTheme, getColorPalette } from '#/tui/theme';
 import { combineStartupNotice } from '#/tui/utils/startup';
 import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
+import { disableFlowControl } from '#/utils/flow-control';
 import { restoreTerminalModes } from '#/utils/terminal-restore';
-import { resolveCommandPath } from '#/utils/process/resolve-command';
 
 import type { CLIOptions } from './options';
 import { resolveAgentProfileSelection } from './agent-selection';
@@ -195,31 +195,15 @@ export async function runShell(
     trackLifecycleForSession(tui.getCurrentSessionId(), event, properties);
   };
 
-  let savedStty: string | undefined;
-  const sttyPath = process.platform === 'win32' ? undefined : resolveCommandPath('stty');
-  if (sttyPath !== undefined) {
-    try {
-      const saved = execFileSync(sttyPath, ['-g'], {
-        encoding: 'utf8',
-        stdio: ['inherit', 'pipe', 'ignore'],
-      });
-      savedStty = saved.trim();
-      execFileSync(sttyPath, ['-ixon'], { stdio: ['inherit', 'ignore', 'ignore'] });
-    } catch {}
-  }
-  const restoreStty = (): void => {
-    if (sttyPath === undefined || savedStty === undefined) return;
-    const args = savedStty.split(/\s+/).filter((arg) => arg.length > 0);
-    if (args.length === 0) return;
-    spawnSync(sttyPath, args, { stdio: ['inherit', 'ignore', 'ignore'] });
-  };
+  const early = getEarlyInput();
+  const restoreFlowControl = early === undefined ? disableFlowControl() : early.claimFlowControl();
 
   const emergencyExit = (exitCode: number): void => {
     try {
       flushDiagnosticLogsSync();
     } catch {}
     restoreTerminalModes();
-    restoreStty();
+    restoreFlowControl?.();
     process.exit(exitCode);
   };
   const onUncaughtException = (error: unknown): void => {
@@ -272,7 +256,7 @@ export async function runShell(
       process.stderr.write(`\n${hints.join('\n')}\n`);
     }
     removeCrashHandlers();
-    restoreStty();
+    restoreFlowControl?.();
     if (tui.exitForegroundTask !== undefined) {
       await tui.exitForegroundTask(exitCode);
       return;

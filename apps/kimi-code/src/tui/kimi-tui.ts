@@ -44,12 +44,14 @@ import {
   isViewportTUI,
   Key,
   matchesKey,
+  setKittyProtocolActive,
   Spacer,
 } from '@moonshot-ai/pi-tui';
 
 import { resolveAdditionalDirs } from '#/cli/launch-paths';
 import type { CLIOptions } from '#/cli/options';
 import { raceWithTimeout, signalExitCode } from '#/cli/run-prompt';
+import { getEarlyInput } from '#/early-input/slot';
 import { MigrationScreenComponent, type MigrationScreenResult } from '#/migration/index';
 import { TuiModePromptController } from '#/tui/controllers/tui-mode-prompt';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
@@ -133,6 +135,7 @@ import {
   LastTurnSummary,
 } from './components/panes/activity-pane';
 import {
+  DEFAULT_TUI_CONFIG,
   removeLegacySurveySetting,
   resolveFollowUpBehavior,
   resolveWheelScrollLines,
@@ -195,7 +198,7 @@ import type { ApprovalPanelData, QuestionPanelData } from './reverse-rpc/types';
 import { currentTheme, getColorPalette, getBuiltInPalette } from './theme';
 import type { ColorToken, ResolvedTheme, ThemeName } from './theme';
 import type { TuiModeSwitchResult } from './tui-renderer';
-import { createTUIState, invalidateThemedContent, mountFooter, setEditorSlot, type TUIState } from './tui-state';
+import { createTUIState, editorSlotComponent, invalidateThemedContent, mountFooter, setEditorSlot, type TUIState } from './tui-state';
 import {
   INITIAL_LIVE_PANE,
   isPromptQueuedMessage,
@@ -920,6 +923,7 @@ export class KimiTUI {
           );
           this.startBackgroundFdAutocomplete();
           await this.finishStartup(shouldReplayHistory);
+          this.replayEarlyKeys();
         } catch (error) {
           if (!trustPromptStartedLoop) {
             this.disposeTerminalTracking();
@@ -931,20 +935,24 @@ export class KimiTUI {
       }
 
       startupTrace('initMainTui:begin');
-      if (!trustPromptStartedLoop) this.startEventLoop();
+      const early = getEarlyInput();
+      const earlyInputShown = early?.isShown === true;
+      if (!trustPromptStartedLoop && !earlyInputShown) this.startEventLoop();
       const startupSpinner = this.showProgressSpinner(this.startupProgressLabel());
       let shouldReplayHistory: boolean;
       try {
         shouldReplayHistory = await this.initMainTui();
       } catch (error) {
         startupSpinner.stop({ ok: false, label: 'Startup failed.' });
-        if (!trustPromptStartedLoop) {
+        if (earlyInputShown) early.withdraw();
+        else if (!trustPromptStartedLoop) {
           this.disposeTerminalTracking();
           this.state.ui.stop();
         }
         throw error;
       }
       startupSpinner.dismiss();
+      if (earlyInputShown) this.startEventLoop();
       startupTrace('initMainTui:end');
       if (process.env['KIMI_TUI_INPUT_LATENCY']) this.inputLatencyProbe = installInputLatencyProbe(this.state.ui);
       startupTrace('eventLoop:started');
@@ -953,6 +961,7 @@ export class KimiTUI {
         startupTrace('finishStartup:begin');
         await this.finishStartup(shouldReplayHistory);
         startupTrace('finishStartup:end');
+        this.replayEarlyKeys();
       } catch (error) {
         if (!trustPromptStartedLoop) {
           this.disposeTerminalTracking();
@@ -1048,6 +1057,7 @@ export class KimiTUI {
 
   private startEventLoop(): void {
     this.disposeTerminalTracking();
+    getEarlyInput()?.handOver(setKittyProtocolActive);
     this.state.ui.start();
     this.programStatus.refresh();
     this.startClipboardImageHintController();
@@ -1056,6 +1066,15 @@ export class KimiTUI {
       this.clipboardImageHintController?.recoverTerminalFocus();
     });
     this.refreshTerminalThemeTracking();
+  }
+
+  private replayEarlyKeys(): void {
+    const { editor } = this.state;
+    getEarlyInput()?.replay(editor, {
+      canSubmit: editorSlotComponent(this.state) === editor,
+      disablePasteBurst: this.state.appState.disablePasteBurst ?? DEFAULT_TUI_CONFIG.disablePasteBurst,
+    });
+    this.state.ui.requestRender();
   }
 
   private startupProgressLabel(): string {
@@ -5362,7 +5381,9 @@ export class KimiTUI {
         },
       });
       this.mountEditorReplacement(screen);
+      getEarlyInput()?.letPromptAnswer();
     });
+    getEarlyInput()?.holdAgain();
     this.restoreEditor();
     if (result.decision === 'never') {
       try {
@@ -5423,9 +5444,11 @@ export class KimiTUI {
             },
           }),
         );
+        getEarlyInput()?.letPromptAnswer();
       });
     } finally {
       this.programStatus.endInteraction(interaction);
+      getEarlyInput()?.holdAgain();
     }
     this.state.activeDialog = null;
     if (choice !== 'trust') {

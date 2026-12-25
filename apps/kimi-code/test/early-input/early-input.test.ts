@@ -1,0 +1,384 @@
+import { TuiAltScreen, setKittyProtocolActive, type Component } from '@moonshot-ai/pi-tui';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+
+import { EarlyInput, type ReplayTarget } from '#/early-input/early-input';
+import { guardPromptFromEarlyKeys } from '#/early-input/prompt-guard';
+import { QUIET_MS } from '#/early-input/quiet-gate';
+import { getEarlyInput, setEarlyInput } from '#/early-input/slot';
+import { promptForForcedUpgradeChoice } from '#/cli/update/forced-prompt';
+import { CustomEditor } from '#/tui/components/editor/custom-editor';
+import { CTRL_C_HINT, CTRL_D_HINT } from '#/tui/constant/kimi-tui';
+import { currentTheme, detectTerminalTheme, getBuiltInPalette } from '#/tui/theme';
+import { createTUIState, mountFooter, setEditorSlot } from '#/tui/tui-state';
+import type { AppState } from '#/tui/types';
+
+import { settle, useFakeStdio } from './fake-stdio';
+
+vi.mock('#/utils/flow-control', () => ({ disableFlowControl: () => undefined }));
+
+const PASTE_START = '\u001B[200~';
+const PASTE_END = '\u001B[201~';
+
+function showEarly(detectTheme = false): EarlyInput {
+  const early = new EarlyInput({ detectTheme, disablePasteBurst: false });
+  setEarlyInput(early);
+  onTestFinished(() => {
+    early.withdraw();
+    setEarlyInput(undefined);
+    currentTheme.setPalette(getBuiltInPalette('dark'));
+  });
+  return early;
+}
+
+function recordingTarget(): ReplayTarget & { readonly keys: string[] } {
+  const keys: string[] = [];
+  return { keys, handleInput: (data) => keys.push(data), setDisablePasteBurst: () => {} };
+}
+
+function realEditor(early: EarlyInput) {
+  const submitted: string[] = [];
+  const ui = new TuiAltScreen(early.terminal);
+  const editor = new CustomEditor(ui);
+  editor.onSubmit = (text) => {
+    submitted.push(text);
+  };
+  editor.onCtrlC = () => {
+    editor.setText('');
+  };
+  ui.addChild(editor);
+  ui.setFocus(editor);
+  early.handOver(setKittyProtocolActive);
+  ui.start();
+  onTestFinished(() => {
+    ui.stop();
+  });
+  return { editor, submitted };
+}
+
+const canSubmit = { canSubmit: true, disablePasteBurst: false };
+
+describe('the box shown before the interface has loaded', () => {
+  it('stands where the real input box stands and looks the same', async () => {
+    const stdio = useFakeStdio();
+    const early = showEarly();
+    await stdio.type('hello');
+    const before = await stdio.rows();
+    const state = createTUIState({
+      initialAppState: {
+        model: 'test-model',
+        workDir: '/tmp/kimi-test',
+        additionalDirs: [],
+        sessionId: '',
+        permissionMode: 'manual',
+        planMode: false,
+        inputMode: 'prompt',
+        swarmMode: false,
+        thinkingEffort: 'off',
+        contextUsage: 0,
+        contextTokens: 0,
+        maxContextTokens: 0,
+        isCompacting: false,
+        isReplaying: false,
+        streamingPhase: 'idle',
+        streamingStartTime: 0,
+        theme: 'dark',
+        version: '0.0.0-test',
+        editorCommand: null,
+        notifications: { enabled: false, condition: 'unfocused' },
+        upgrade: { autoInstall: false },
+        transcript: { toolCallDensity: 'compact', thinking: 'grouped' },
+        statusLine: { items: null, command: null },
+        availableModels: {},
+        availableProviders: {},
+        sessionTitle: null,
+      } as unknown as AppState,
+      startup: { continueLast: false, yolo: false, auto: false, plan: false },
+      resolvedTuiMode: 'fullscreen',
+    } as unknown as Parameters<typeof createTUIState>[0]);
+    mountFooter(state);
+    setEditorSlot(state, state.editor);
+    state.ui.setFocus(state.editor);
+    early.handOver(setKittyProtocolActive);
+    state.ui.start();
+    onTestFinished(() => {
+      state.ui.stop();
+    });
+    early.replay(state.editor, canSubmit);
+    state.ui.renderNow(true);
+    const after = await stdio.rows();
+
+    const box = (rows: readonly string[]) => rows.flatMap((row, index) => (/^ [╭│╰]/u.test(row) ? [[index, row]] : []));
+    expect(box(before)).toHaveLength(3);
+    expect(box(after)).toEqual(box(before));
+  });
+
+  it('shows typed, pasted and split characters while it waits, and keeps terminal reports out of the text', async () => {
+    const stdio = useFakeStdio();
+    const early = showEarly();
+    const bytes = Buffer.from('你好');
+    await stdio.type(bytes.subarray(0, 2));
+    await stdio.type(bytes.subarray(2));
+    await stdio.type('\u001B[?62;c\u001B]11;rgb:ffff/ffff/ffff\u0007\u001B[<0;5;5M');
+    await stdio.type(`${PASTE_START}one\ntwo${PASTE_END}`);
+    expect((await stdio.rows()).join('\n')).toContain('> 你好one');
+
+    const { editor, submitted } = realEditor(early);
+    early.replay(editor, canSubmit);
+    expect(editor.getText()).toBe('你好one\ntwo');
+    expect(submitted).toEqual([]);
+  });
+
+  it('follows the size of the window', async () => {
+    const stdio = useFakeStdio();
+    showEarly();
+    await stdio.type('hello');
+    stdio.resize(60, 20);
+    await vi.waitFor(async () => {
+      const rows = await stdio.rows();
+      expect(rows[17]).toMatch(/^ ╰─{56}╯$/u);
+    });
+  });
+
+  it('takes the colors of a light terminal, and tells the interface', async () => {
+    const stdio = useFakeStdio();
+    vi.stubEnv('CI', '');
+    vi.stubEnv('NO_COLOR', '');
+    vi.stubEnv('FORCE_COLOR', '');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    showEarly(true);
+    const theme = detectTerminalTheme();
+    await stdio.type('\u001B]11;rgb:ffff/ffff/ffff\u0007');
+    await expect(theme).resolves.toBe('light');
+    expect(currentTheme.color('border')).toBe(getBuiltInPalette('light').border);
+  });
+});
+
+describe('keys pressed before the interface has loaded', () => {
+  it('reach the real input box in the order they were pressed', async () => {
+    const stdio = useFakeStdio();
+    const early = showEarly();
+    await stdio.type('first');
+    await stdio.type('\r');
+    await stdio.type('second');
+    const { editor, submitted } = realEditor(early);
+    await stdio.type('!');
+    early.replay(editor, canSubmit);
+    await stdio.type('?');
+    expect(submitted).toEqual(['first']);
+    expect(editor.getText()).toBe('second!?');
+  });
+
+  it('keep a paste that was still arriving when the interface took over', async () => {
+    const stdio = useFakeStdio();
+    const early = showEarly();
+    await stdio.type(`${PASTE_START}one\ntw`);
+    const { editor, submitted } = realEditor(early);
+    await stdio.type(`o\nthree${PASTE_END}`);
+    early.replay(editor, canSubmit);
+    expect(editor.getExpandedText()).toBe('one\ntwo\nthree');
+    expect(submitted).toEqual([]);
+  });
+
+  it('send a slash command only when Enter was pressed', async () => {
+    const stdio = useFakeStdio();
+    const early = showEarly();
+    await stdio.type('/help');
+    await stdio.type('\r');
+    const { editor, submitted } = realEditor(early);
+    early.replay(editor, canSubmit);
+    expect(submitted).toEqual(['/help']);
+  });
+
+  it('are kept as text without sending when a dialog has replaced the input box', async () => {
+    const stdio = useFakeStdio();
+    const early = showEarly();
+    await stdio.type('first');
+    await stdio.type('\r');
+    await stdio.type('second');
+    await stdio.type('\r');
+    const { editor, submitted } = realEditor(early);
+    early.replay(editor, { canSubmit: false, disablePasteBurst: false });
+    expect(submitted).toEqual([]);
+    expect(editor.getText()).toBe('first\nsecond');
+  });
+});
+
+describe('Ctrl-C and Ctrl-D before the interface has loaded', () => {
+  it.each([
+    ['\u0003', CTRL_C_HINT],
+    ['\u0004', CTRL_D_HINT],
+  ])('ask for a second press on an empty box, then exit like the real one', async (key, hint) => {
+    const stdio = useFakeStdio();
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => {}) as unknown as typeof process.exit);
+    onTestFinished(() => {
+      exit.mockRestore();
+    });
+    showEarly();
+    await stdio.type(key);
+    await vi.waitFor(async () => {
+      expect((await stdio.rows()).join('\n')).toContain(hint);
+    });
+    expect(exit).not.toHaveBeenCalled();
+    await stdio.type(key);
+    expect(exit).toHaveBeenCalledWith(0);
+    expect(stdio.isRaw()).toBe(false);
+    expect(stdio.output()).toContain('Bye!');
+  });
+
+  it('clears the text first', async () => {
+    const stdio = useFakeStdio();
+    const early = showEarly();
+    await stdio.type('hello');
+    await stdio.type('\u0003');
+    await stdio.type('again');
+    const { editor } = realEditor(early);
+    early.replay(editor, canSubmit);
+    expect(editor.getText()).toBe('again');
+  });
+});
+
+describe('giving the terminal back', () => {
+  const RESTORED = ['\u001B[?1049l', '\u001B[?2004l', '\u001B[?25h'];
+
+  it.each([
+    ['something else prints to the output', () => process.stdout.write('A warning\n')],
+    ['something else prints an error', () => process.stderr.write('A failure\n')],
+    ['the program crashes while it loads', () => process.emit('uncaughtExceptionMonitor', new Error('boom'), 'uncaughtException')],
+  ])('restores it before %s', async (_name, happen) => {
+    const stdio = useFakeStdio();
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    onTestFinished(() => {
+      stderr.mockRestore();
+    });
+    const early = showEarly();
+    await stdio.type('hello');
+    happen();
+    expect(early.isShown).toBe(false);
+    expect(stdio.isRaw()).toBe(false);
+    for (const sequence of RESTORED) expect(stdio.output()).toContain(sequence);
+    const text = recordingTarget();
+    early.replay(text, canSubmit);
+    expect(text.keys.join('')).toBe('hello');
+  });
+
+  it.each([
+    ['SIGTERM', 143],
+    ['SIGHUP', 129],
+    ['SIGINT', 130],
+  ] as const)('restores it on %s', async (signal, code) => {
+    const stdio = useFakeStdio();
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => {}) as unknown as typeof process.exit);
+    onTestFinished(() => {
+      exit.mockRestore();
+    });
+    showEarly();
+    process.emit(signal, signal);
+    expect(exit).toHaveBeenCalledWith(code);
+    expect(stdio.isRaw()).toBe(false);
+    for (const sequence of RESTORED) expect(stdio.output()).toContain(sequence);
+  });
+});
+
+const EARLY_KEYS = ['y', 'n', ' ', '1', '2', '\r', '\n', '\t', '\u001B', '\u001B[A', '\u001B[B', '\u001B[C', '\u0003', '\u0004'];
+
+describe('prompts shown during startup', () => {
+  it.each(EARLY_KEYS)('do not take %j from before or just after they appear', async (key) => {
+    const stdio = useFakeStdio();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const early = showEarly();
+    const seen: string[] = [];
+    await stdio.type(`a${key}`);
+    early.handOver(setKittyProtocolActive);
+    const prompt: Component = { render: () => ['Trust?'], invalidate: () => {}, handleInput: (data) => seen.push(data) };
+    const ui = new TuiAltScreen(early.terminal);
+    ui.addChild(prompt);
+    ui.setFocus(prompt);
+    await stdio.type(key);
+    ui.start();
+    onTestFinished(() => {
+      ui.stop();
+    });
+    early.letPromptAnswer();
+    await stdio.type(key);
+    vi.advanceTimersByTime(QUIET_MS - 1);
+    await stdio.type(key);
+    vi.advanceTimersByTime(QUIET_MS - 1);
+    await stdio.type(key);
+    expect(seen).toEqual([]);
+
+    vi.advanceTimersByTime(QUIET_MS + 1);
+    await settle();
+    await stdio.type('y');
+    expect(seen).toEqual(['y']);
+  });
+
+  it('do not take mouse clicks from before they appear', async () => {
+    const stdio = useFakeStdio();
+    const early = showEarly();
+    early.handOver(setKittyProtocolActive);
+    const seen: string[] = [];
+    early.terminal.start((data) => seen.push(data), () => {});
+    onTestFinished(() => {
+      early.terminal.stop();
+    });
+    await stdio.type('\u001B[<0;5;5M\u001B[<0;5;5m');
+    expect(seen).toEqual([]);
+  });
+
+  it('do not take a key that was waiting while the program was busy', async () => {
+    const stdio = useFakeStdio();
+    const early = showEarly();
+    early.handOver(setKittyProtocolActive);
+    const seen: string[] = [];
+    early.terminal.start((data) => seen.push(data), () => {});
+    onTestFinished(() => {
+      early.terminal.stop();
+    });
+    early.letPromptAnswer();
+    const busyUntil = performance.now() + QUIET_MS + 50;
+    while (performance.now() < busyUntil) continue;
+    await stdio.type('\r');
+    expect(seen).toEqual([]);
+  });
+
+  it.each(EARLY_KEYS)('of a required upgrade do not take %j', async (key) => {
+    const stdio = useFakeStdio();
+    showEarly();
+    await stdio.type(`a${key}`);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const answered = vi.fn();
+    const answer = promptForForcedUpgradeChoice({
+      currentVersion: '1.0.0',
+      minimumVersion: '2.0.0',
+      targetVersion: '2.0.0',
+      canInstall: true,
+      skipAvailableAt: 0,
+    });
+    void answer.then(answered);
+    await stdio.type(key);
+    vi.advanceTimersByTime(QUIET_MS - 1);
+    await stdio.type(key);
+    expect(answered).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(QUIET_MS + 1);
+    await settle();
+    await stdio.type('\r');
+    await expect(answer).resolves.toBe('install');
+  });
+
+  it('answer at once when no box was shown', () => {
+    setEarlyInput(undefined);
+    expect(getEarlyInput()).toBeUndefined();
+    const guard = guardPromptFromEarlyKeys();
+    expect(guard.accepts()).toBe(true);
+    guard.dispose();
+  });
+});

@@ -1,0 +1,287 @@
+import {
+  Editor,
+  isKeyRelease,
+  Key,
+  matchesKey,
+  TuiAltScreen,
+  VStack,
+  type Component,
+  type TUI,
+} from '@moonshot-ai/pi-tui';
+
+import {
+  injectPromptSymbol,
+  PROMPT_PADDING_X,
+  wrapWithSideBorders,
+} from '#/tui/components/editor/prompt-frame';
+import { CTRL_C_HINT, CTRL_D_HINT, EXIT_CONFIRM_WINDOW_MS } from '#/tui/constant/kimi-tui';
+import { CHROME_GUTTER } from '#/tui/constant/rendering';
+import { OSC11_QUERY } from '#/tui/constant/terminal';
+import { getBuiltInPalette, type ResolvedTheme } from '#/tui/theme/colors';
+import { parseOsc11BackgroundTheme } from '#/tui/theme/terminal-background';
+import { currentTheme } from '#/tui/theme/theme';
+import { disableFlowControl, type RestoreFlowControl } from '#/utils/flow-control';
+
+import { EarlyTerminal } from './early-terminal';
+import { editsText, KeyLog } from './key-log';
+import { QuietGate } from './quiet-gate';
+
+export const EARLY_FOOTER_ROWS = 2;
+
+const ESCAPE_SEQUENCE = /\u001B(?:\][^\u0007\u001B]*(?:\u0007|\u001B\\)|\[[0-9;:?<>=]*[ -/]*[@-~]|[@-Z\\^_=>78])/gu;
+
+const SIGNAL_EXIT_CODES = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 } as const;
+
+export interface EarlyInputOptions {
+  readonly detectTheme: boolean;
+  readonly disablePasteBurst: boolean;
+}
+
+export interface ReplayTarget {
+  handleInput?(data: string): void;
+  setDisablePasteBurst(disabled: boolean): void;
+}
+
+class EarlyEditor extends Editor {
+  constructor(tui: TUI, disablePasteBurst: boolean) {
+    const paint = (text: string): string => text;
+    super(
+      tui,
+      {
+        borderColor: paint,
+        selectList: { selectedPrefix: paint, selectedText: paint, description: paint, scrollInfo: paint, noMatch: paint },
+      },
+      { paddingX: PROMPT_PADDING_X, disablePasteBurst },
+    );
+  }
+
+  override render(width: number): string[] {
+    const lead = ' '.repeat(CHROME_GUTTER);
+    const lines = super.render(Math.max(1, width - CHROME_GUTTER * 2));
+    const first = lines[1];
+    if (first !== undefined) lines[1] = injectPromptSymbol(first) ?? first;
+    return wrapWithSideBorders(lines, (text) => currentTheme.fg('border', text)).map((line) => `${lead}${line}`);
+  }
+}
+
+export class EarlyInput {
+  readonly terminal = new EarlyTerminal();
+  readonly background: Promise<ResolvedTheme | null>;
+
+  private readonly ui: TuiAltScreen;
+  private readonly editor: EarlyEditor;
+  private readonly log = new KeyLog();
+  private readonly restoreFlowControl: RestoreFlowControl | undefined;
+  private readonly cleanups: (() => void)[] = [];
+  private state: 'shown' | 'taken' | 'withdrawn' = 'shown';
+  private holding = true;
+  private echoing = true;
+  private gate: QuietGate | undefined;
+  private flowControlClaimed = false;
+  private pendingExit: 'ctrl-c' | 'ctrl-d' | undefined;
+  private pendingExitTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(options: EarlyInputOptions) {
+    this.restoreFlowControl = disableFlowControl();
+    this.ui = new TuiAltScreen(this.terminal);
+    this.editor = new EarlyEditor(this.ui, options.disablePasteBurst);
+    this.terminal.onKey = (data) => this.receiveKey(data);
+    const root = new VStack();
+    const filler: Component = { render: () => [], invalidate: () => {} };
+    const footer: Component = {
+      render: () => Array.from({ length: EARLY_FOOTER_ROWS }, (_, row) => (row === 0 ? this.hint() : '')),
+      invalidate: () => {},
+    };
+    root.addChild(filler, { basis: 0, grow: 1, shrink: 1, minSize: 0 });
+    root.addChild(this.editor, { shrink: 1, minSize: 3 });
+    root.addChild(footer, { shrink: 0, minSize: EARLY_FOOTER_ROWS });
+    this.ui.setLayoutRoot(root);
+    this.ui.setFocus(this.editor);
+    this.ui.setSuspendSignalHandler(() => {});
+    this.watchProcess();
+    this.ui.start();
+    this.background = options.detectTheme ? this.queryBackground() : Promise.resolve(null);
+    this.ui.renderNow();
+  }
+
+  get isShown(): boolean {
+    return this.state === 'shown';
+  }
+
+  claimFlowControl(): RestoreFlowControl | undefined {
+    this.flowControlClaimed = true;
+    return this.restoreFlowControl;
+  }
+
+  handOver(onKeyboardProtocol: (kittyActive: boolean) => void): void {
+    if (this.state !== 'shown') return;
+    this.state = 'taken';
+    this.terminal.acceptsMouse = false;
+    this.unwatchProcess();
+    if (this.pendingExit !== undefined) this.log.add(this.pendingExit === 'ctrl-c' ? '\u0003' : '\u0004');
+    this.clearPendingExit();
+    onKeyboardProtocol(this.terminal.kittyProtocolActive);
+    this.terminal.onKeyboardProtocol = onKeyboardProtocol;
+    this.terminal.handOver(() => {
+      this.ui.stop();
+    });
+  }
+
+  withdraw(): void {
+    if (this.state !== 'shown') return;
+    this.state = 'withdrawn';
+    this.unwatchProcess();
+    this.clearPendingExit();
+    this.log.keepTextOnly();
+    this.ui.stop();
+  }
+
+  letPromptAnswer(): void {
+    this.log.keepTextOnly();
+    this.gate?.dispose();
+    this.gate = new QuietGate(() => {
+      this.stopHolding();
+    });
+  }
+
+  holdAgain(): void {
+    this.gate?.dispose();
+    this.gate = undefined;
+    this.terminal.acceptsMouse = false;
+    this.holding = true;
+  }
+
+  replay(target: ReplayTarget, options: { readonly canSubmit: boolean; readonly disablePasteBurst: boolean }): void {
+    this.gate?.dispose();
+    this.gate = undefined;
+    if (!options.canSubmit) this.log.keepTextOnly();
+    target.setDisablePasteBurst(true);
+    try {
+      for (const key of this.log.take()) target.handleInput?.(key);
+    } finally {
+      target.setDisablePasteBurst(options.disablePasteBurst);
+    }
+    this.stopHolding();
+  }
+
+  private stopHolding(): void {
+    this.holding = false;
+    this.terminal.acceptsMouse = true;
+  }
+
+  private receiveKey(data: string): boolean {
+    if (!this.holding) return false;
+    if (isKeyRelease(data)) return true;
+    this.gate?.touch();
+    if (this.state === 'shown' && this.echoing && this.handleExitKey(data)) return true;
+    this.clearPendingExit();
+    this.log.add(data);
+    if (this.state !== 'shown' || !this.echoing) return true;
+    if (editsText(data)) {
+      this.terminal.deliver(data);
+    } else {
+      this.echoing = false;
+      this.ui.requestRender();
+    }
+    return true;
+  }
+
+  private handleExitKey(data: string): boolean {
+    const kind = matchesKey(data, Key.ctrl('c')) ? 'ctrl-c' : matchesKey(data, Key.ctrl('d')) ? 'ctrl-d' : undefined;
+    if (kind === undefined) return false;
+    if (this.editor.getText().length > 0) {
+      if (kind === 'ctrl-d') return false;
+      this.clearPendingExit();
+      this.log.clear();
+      this.editor.setText('');
+      this.ui.requestRender();
+      return true;
+    }
+    if (this.pendingExit === kind) {
+      this.withdraw();
+      process.stdout.write(`${' '.repeat(CHROME_GUTTER)}Bye!\n`);
+      process.exit(0);
+    }
+    this.clearPendingExit();
+    this.pendingExit = kind;
+    this.pendingExitTimer = setTimeout(() => {
+      this.clearPendingExit();
+      this.ui.requestRender();
+    }, EXIT_CONFIRM_WINDOW_MS);
+    this.ui.requestRender();
+    return true;
+  }
+
+  private clearPendingExit(): void {
+    clearTimeout(this.pendingExitTimer);
+    this.pendingExit = undefined;
+  }
+
+  private hint(): string {
+    const text =
+      this.pendingExit === undefined
+        ? this.echoing
+          ? ''
+          : 'Preparing Kimi Code…'
+        : this.pendingExit === 'ctrl-c'
+          ? CTRL_C_HINT
+          : CTRL_D_HINT;
+    return text === '' ? '' : `${' '.repeat(CHROME_GUTTER)}${currentTheme.fg('textMuted', text)}`;
+  }
+
+  private queryBackground(): Promise<ResolvedTheme | null> {
+    return new Promise((resolve) => {
+      this.terminal.onReport = (data) => {
+        const theme = parseOsc11BackgroundTheme(data);
+        if (theme === null) return;
+        this.terminal.onReport = undefined;
+        if (this.state === 'shown') {
+          currentTheme.setPalette(getBuiltInPalette(theme));
+          this.ui.requestRender(true);
+        }
+        resolve(theme);
+      };
+      this.terminal.write(OSC11_QUERY);
+    });
+  }
+
+  private watchProcess(): void {
+    const withdraw = (): void => {
+      this.withdraw();
+    };
+    process.on('uncaughtExceptionMonitor', withdraw);
+    this.cleanups.push(() => process.off('uncaughtExceptionMonitor', withdraw));
+    for (const [signal, exitCode] of Object.entries(SIGNAL_EXIT_CODES)) {
+      const exit = (): void => {
+        this.withdraw();
+        process.exit(exitCode);
+      };
+      process.on(signal, exit);
+      this.cleanups.push(() => process.off(signal, exit));
+    }
+    for (const stream of [process.stdout, process.stderr]) {
+      const own = Object.getOwnPropertyDescriptor(stream, 'write');
+      const write = stream.write.bind(stream) as (...args: unknown[]) => boolean;
+      const watched = (...args: unknown[]): boolean => {
+        const chunk = args[0] as string | Uint8Array;
+        const shows =
+          !this.terminal.isWriting &&
+          (typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8')).replaceAll(ESCAPE_SEQUENCE, '') !== '';
+        if (shows) this.withdraw();
+        return write(...args);
+      };
+      Object.defineProperty(stream, 'write', { configurable: true, writable: true, value: watched });
+      this.cleanups.push(() => {
+        if (own === undefined) Reflect.deleteProperty(stream, 'write');
+        else Object.defineProperty(stream, 'write', own);
+      });
+    }
+    process.once('exit', () => {
+      if (!this.flowControlClaimed) this.restoreFlowControl?.();
+    });
+  }
+
+  private unwatchProcess(): void {
+    for (const cleanup of this.cleanups.splice(0)) cleanup();
+  }
+}
