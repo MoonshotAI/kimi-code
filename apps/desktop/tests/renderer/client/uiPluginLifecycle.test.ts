@@ -529,6 +529,7 @@ describe('a plugin draws its pages and panels', () => {
 
     show('page', 'home');
     await eventually(() => expect(root.innerHTML).toBe('home'));
+    await ctx.permissions.contains({});
     show('panel', 'side');
     await eventually(() => expect(root.innerHTML).toBe('side'));
     expect(log).toEqual(['mount home', 'unmount home', 'mount side']);
