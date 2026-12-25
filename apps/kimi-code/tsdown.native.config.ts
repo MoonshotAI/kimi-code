@@ -63,9 +63,6 @@ export default defineConfig({
     neverBundle: [...optionalNativeDependencies],
     onlyBundle: false,
   },
-  inputOptions: {
-    optimization: { pifeForModuleWrappers: false },
-  },
   outputOptions: {
     codeSplitting: false,
     entryFileNames: 'main.cjs',
