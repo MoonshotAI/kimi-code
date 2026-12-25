@@ -3,12 +3,16 @@ import type { AppSession } from '../../core/api';
 import {
   basename,
   filterListedSessions,
+  isSessionWorktreeSettingUp,
   isVisibleToClient,
   parsePinnedEntryKey,
   partitionByPinned,
   reconcilePinnedOrder,
-  sessionDisplayStatus,
   sessionEnvironmentTag,
+  sessionStatusEntry,
+  type SessionDisplayStatusInput,
+  type SessionPendingCounts,
+  type SessionStatusEntry,
 } from '../../core/lib';
 import type { PinnedEntry, Session, WorkspaceGroup } from '../../core/client/types';
 import { createSessionRowMemo, createWorkspaceGroupMemo } from '../../core/client';
@@ -41,7 +45,11 @@ function createSessionViews() {
   }
 
   function isSessionRowBusy(session: AppSession): boolean {
-    return isMainTurnActive(session.id, session.mainTurnActive) || isMainCompactingOrStarting(session.id);
+    return (
+      isMainTurnActive(session.id, session.mainTurnActive) ||
+      isMainCompactingOrStarting(session.id) ||
+      isSessionWorktreeSettingUp(session)
+    );
   }
 
   const forViewRows = createSessionRowMemo();
@@ -52,19 +60,8 @@ function createSessionViews() {
   const desktopPinnedGroups = createWorkspaceGroupMemo();
   const mobileGroups = createWorkspaceGroupMemo();
 
-  const attentionBySession = computed<Record<string, number>>(() => {
-    const out: Record<string, number> = { ...views.localApprovalCounts };
-    for (const [sid, list] of Object.entries(approvalsStore().approvalsBySession)) {
-      if (list.length > 0) out[sid] = (out[sid] ?? 0) + list.length;
-    }
-    for (const [sid, list] of Object.entries(approvalsStore().questionsBySession)) {
-      if (list.length > 0) out[sid] = (out[sid] ?? 0) + list.length;
-    }
-    return out;
-  });
-
-  const pendingBySession = computed<Record<string, { approvals: number; questions: number }>>(() => {
-    const out: Record<string, { approvals: number; questions: number }> = Object.fromEntries(Object.entries(views.localApprovalCounts).map(([sid, count]) => [sid, { approvals: count, questions: 0 }]));
+  const pendingBySession = computed<Record<string, SessionPendingCounts>>(() => {
+    const out: Record<string, SessionPendingCounts> = Object.fromEntries(Object.entries(views.localApprovalCounts).map(([sid, count]) => [sid, { approvals: count, questions: 0 }]));
     for (const [sid, list] of Object.entries(approvalsStore().approvalsBySession)) {
       if (list.length > 0) (out[sid] ??= { approvals: 0, questions: 0 }).approvals += list.length;
     }
@@ -74,40 +71,66 @@ function createSessionViews() {
     return out;
   });
 
+  function statusInputOf(
+    s: AppSession,
+    busy: boolean = isSessionRowBusy(s),
+  ): Omit<SessionDisplayStatusInput, 'approvalCount' | 'questionCount'> {
+    return {
+      busy,
+      unread: views.unreadBySession[s.id] ?? false,
+      pendingInteraction: s.pendingInteraction,
+      lastTurnReason: s.lastTurnReason,
+    };
+  }
+
+  function entryOf(s: AppSession, busy?: boolean): SessionStatusEntry {
+    return sessionStatusEntry(statusInputOf(s, busy), pendingBySession.value[s.id]);
+  }
+
+  function sessionStatusFor(
+    sessionId: string,
+    overrides?: { busy?: boolean; unread?: boolean },
+  ): SessionStatusEntry {
+    const s = sessionById.value.get(sessionId);
+    return sessionStatusEntry(
+      {
+        busy: overrides?.busy ?? (s !== undefined && isSessionRowBusy(s)),
+        unread: overrides?.unread ?? (views.unreadBySession[sessionId] ?? false),
+        pendingInteraction: s?.pendingInteraction,
+        lastTurnReason: s?.lastTurnReason,
+      },
+      pendingBySession.value[sessionId],
+    );
+  }
+
   const listedSessions = computed<readonly AppSession[]>(() =>
     filterListedSessions(sessionsStore().sessions, useHostProfile().visibilityKind.value),
   );
-
-  const attentionByWorkspace = computed<Record<string, number>>(() => {
-    const out: Record<string, number> = {};
-    const perSession = attentionBySession.value;
-    const { workspaceIdForSession } = workspacesStore();
-    for (const s of listedSessions.value) {
-      const count = perSession[s.id] ?? 0;
-      if (count <= 0) continue;
-      const wid = workspaceIdForSession(s);
-      if (!visibleWorkspaceIds.value.has(wid)) continue;
-      out[wid] = (out[wid] ?? 0) + count;
-    }
-    return out;
-  });
 
   const sessions = computed<Session[]>(() => {
     const _trackedClock = views.sessionTimeClock;
     return sessionsStore().sessions
       .toSorted((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
-      .map((s) => ({
-        id: s.id,
-        title: s.title,
-        time: formatTime(t, s.updatedAt),
-        busy: isSessionRowBusy(s),
-        pendingInteraction: s.pendingInteraction,
-        lastTurnReason: s.lastTurnReason,
-        updatedAt: s.updatedAt,
-        archived: s.archived,
-        workspaceId: workspacesStore().workspaceIdForSession(s),
-        cwd: s.cwd,
-      }));
+      .map((s) => {
+        const busy = isSessionRowBusy(s);
+        const entry = entryOf(s, busy);
+        return {
+          id: s.id,
+          title: s.title,
+          time: formatTime(t, s.updatedAt),
+          busy,
+          status: entry.status,
+          unread: views.unreadBySession[s.id] ?? false,
+          approvals: entry.approvals,
+          questions: entry.questions,
+          pendingInteraction: s.pendingInteraction,
+          lastTurnReason: s.lastTurnReason,
+          updatedAt: s.updatedAt,
+          archived: s.archived,
+          workspaceId: workspacesStore().workspaceIdForSession(s),
+          cwd: s.cwd,
+        };
+      });
   });
 
   const sessionsForView = computed<Session[]>(() => {
@@ -142,15 +165,7 @@ function createSessionViews() {
       ) {
         continue;
       }
-      const hasStatus =
-        sessionDisplayStatus({
-          busy: isSessionRowBusy(s),
-          unread: views.unreadBySession[s.id] ?? false,
-          questionCount: pendingBySession.value[s.id]?.questions ?? 0,
-          approvalCount: pendingBySession.value[s.id]?.approvals ?? 0,
-          pendingInteraction: s.pendingInteraction,
-          lastTurnReason: s.lastTurnReason,
-        }) !== 'idle';
+      const hasStatus = entryOf(s).status !== 'idle';
       if (!hasStatus && frontier !== null && new Date(s.updatedAt).getTime() < frontier) continue;
       rows.push(s);
     }
@@ -213,11 +228,17 @@ function createSessionViews() {
   }
 
   function baseRow(s: AppSession): Session {
+    const busy = isSessionRowBusy(s);
+    const entry = entryOf(s, busy);
     return {
       id: s.id,
       title: rowTitle(s),
       time: formatTime(t, s.updatedAt),
-      busy: isSessionRowBusy(s),
+      busy,
+      status: entry.status,
+      unread: views.unreadBySession[s.id] ?? false,
+      approvals: entry.approvals,
+      questions: entry.questions,
       pendingInteraction: s.pendingInteraction,
       lastTurnReason: s.lastTurnReason,
       ...(s.projectId ? { projectId: s.projectId } : {}),
@@ -367,11 +388,6 @@ function createSessionViews() {
     return sessionsStore().sessions.find((s) => s.id === id)?.archived === true;
   });
 
-  const activeLastTurnReason = computed(() => {
-    const id = sessionsStore().activeSessionId;
-    return sessionsStore().sessions.find((s) => s.id === id)?.lastTurnReason ?? null;
-  });
-
   function recentSessionsForWorkspace(
     workspaceId: string | null,
     limit: number,
@@ -380,24 +396,32 @@ function createSessionViews() {
     if (!workspaceId) return [];
     const ws = workspaceById.value.get(workspaceId);
     if (hostsStore().unavailable(ws?.hostId)) return [];
-    const toRow = (s: AppSession, doneAt?: string): Session => ({
-      id: s.id,
-      title: rowTitle(s),
-      time: formatTime(t, doneAt ?? s.updatedAt),
-      busy: doneAt === undefined && isSessionRowBusy(s),
-      pendingInteraction: doneAt === undefined ? s.pendingInteraction : undefined,
-      lastTurnReason: doneAt === undefined ? s.lastTurnReason : undefined,
-      lastPrompt: s.lastPrompt,
-      updatedAt: doneAt ?? s.updatedAt,
-      workspaceId,
-      ...(s.projectId ? { projectId: s.projectId } : {}),
-      workspaceName: ws?.name,
-      hostId: ws?.hostId,
-      archived: doneAt !== undefined,
-      cwdLabel: s.cwd ? basename(s.cwd) : '-',
-      pullRequest: s.pullRequest,
-      environment: sessionEnvironmentTag(s),
-    });
+    const toRow = (s: AppSession, doneAt?: string): Session => {
+      const busy = doneAt === undefined && isSessionRowBusy(s);
+      const entry = doneAt === undefined ? entryOf(s, busy) : sessionStatusEntry({ busy: false, unread: false });
+      return {
+        id: s.id,
+        title: rowTitle(s),
+        time: formatTime(t, doneAt ?? s.updatedAt),
+        busy,
+        status: entry.status,
+        unread: doneAt === undefined && (views.unreadBySession[s.id] ?? false),
+        approvals: entry.approvals,
+        questions: entry.questions,
+        pendingInteraction: doneAt === undefined ? s.pendingInteraction : undefined,
+        lastTurnReason: doneAt === undefined ? s.lastTurnReason : undefined,
+        lastPrompt: s.lastPrompt,
+        updatedAt: doneAt ?? s.updatedAt,
+        workspaceId,
+        ...(s.projectId ? { projectId: s.projectId } : {}),
+        workspaceName: ws?.name,
+        hostId: ws?.hostId,
+        archived: doneAt !== undefined,
+        cwdLabel: s.cwd ? basename(s.cwd) : '-',
+        pullRequest: s.pullRequest,
+        environment: sessionEnvironmentTag(s),
+      };
+    };
     const open = listedSessions.value
       .filter(
         (s) => !s.parentSessionId && !s.archived && workspacesStore().workspaceIdForSession(s) === workspaceId,
@@ -426,14 +450,12 @@ function createSessionViews() {
     mobileWorkspaceGroups,
     pinnedSessions,
     pinnedEntries,
-    attentionBySession,
     pendingBySession,
-    attentionByWorkspace,
     activeSessionTitle,
     activeSessionPinned,
     activeSessionArchived,
-    activeLastTurnReason,
     isMainTurnActive,
+    sessionStatusFor,
     recentSessionsForWorkspace,
   };
 }

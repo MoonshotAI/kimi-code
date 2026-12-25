@@ -1,23 +1,19 @@
 import { STORAGE_KEYS } from '../../core/lib';
 import { recoverConnection } from '../client/connectionRecovery';
-import { PROJECT_NEWS_STORAGE_KEY, projectNewsStore } from '../stores/projectNews';
 import { sessionViewsStore } from '../stores/sessionViews';
-import { sessionsStore } from '../stores/sessions';
+import { PROJECT_NEWS_STORAGE_KEY, projectNewsStore } from '../stores/projectNews';
 import { SIDEBAR_ORDER_STORAGE_KEY, sidebarOrderStore } from '../stores/sidebarOrder';
+import { sessionsStore } from '../stores/sessions';
+import { isUserWatching } from './useUserWatching';
 
 function clearActiveUnread(): void {
   const active = sessionsStore().activeSessionId;
-  if (
-    active &&
-    sessionViewsStore().unreadBySession[active] &&
-    typeof document !== 'undefined' &&
-    document.visibilityState === 'visible'
-  ) {
-    sessionViewsStore().clearAutomaticUnread(active);
-  }
+  if (!active || !sessionViewsStore().unreadBySession[active]) return;
+  if (!isUserWatching(active)) return;
+  sessionViewsStore().clearAutomaticUnread(active);
 }
 
-function onStorageChange(event: StorageEvent): void {
+function onUnreadStorageChange(event: StorageEvent): void {
   if (event.key === STORAGE_KEYS.unread || event.key === STORAGE_KEYS.manualUnread) {
     sessionViewsStore().reloadUnread();
     clearActiveUnread();
@@ -31,21 +27,26 @@ function onDocumentVisibilityChange(): void {
   recoverConnection();
 }
 
+function onWindowFocus(): void {
+  clearActiveUnread();
+  recoverConnection();
+}
+
 export function usePageEvents() {
   function listenToPageEvents(): () => void {
     const hasWindow = typeof window !== 'undefined';
     const hasDocument = typeof document !== 'undefined';
     if (hasWindow) {
-      window.addEventListener('storage', onStorageChange);
-      window.addEventListener('focus', recoverConnection);
+      window.addEventListener('storage', onUnreadStorageChange);
+      window.addEventListener('focus', onWindowFocus);
       window.addEventListener('online', recoverConnection);
       window.addEventListener('pageshow', recoverConnection);
     }
     if (hasDocument) document.addEventListener('visibilitychange', onDocumentVisibilityChange);
     return () => {
       if (hasWindow) {
-        window.removeEventListener('storage', onStorageChange);
-        window.removeEventListener('focus', recoverConnection);
+        window.removeEventListener('storage', onUnreadStorageChange);
+        window.removeEventListener('focus', onWindowFocus);
         window.removeEventListener('online', recoverConnection);
         window.removeEventListener('pageshow', recoverConnection);
       }

@@ -1789,7 +1789,11 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       } else if (entry.isFile) {
         fileWrites.push(
           (async () => {
-            const data = await this.hostFs.readBytes(sourcePath);
+            const data = await this.hostFs.readBytes(sourcePath).catch((error: unknown) => {
+              if (isMissingFileError(error)) return undefined;
+              throw error;
+            });
+            if (data === undefined) return;
             await this.hostFs.mkdir(targetDir, { recursive: true });
             await this.hostFs.writeBytes(targetPath, data);
           })(),

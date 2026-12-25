@@ -14,6 +14,7 @@ import {
 import { logWarn } from '../core/lib';
 import {
   openTabAttention,
+  summarizeSessionStatuses,
   canDropWorkspaceFolders,
   extractDroppedFolderPaths,
   looksLikeFolderDrag,
@@ -33,7 +34,7 @@ import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcut
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
 import { useExtensionsNavigation, useSessionViews, useWorkspaceViews, useSidebarSessionLists, useProjectsNavigation } from '../client/composables';
 import { useUiPlugins, type UiPluginPageEntry } from '../client/plugins';
-import { sessionViewsStore, sessionsStore, workspacesStore, sessionListStore, configStore, warningsStore, sessionShellStore } from '../client/stores';
+import { sessionsStore, workspacesStore, sessionListStore, configStore, warningsStore, sessionShellStore } from '../client/stores';
 import { track } from '../client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
 import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '../ui';
@@ -107,7 +108,6 @@ const { backend } = storeToRefs(configStore());
 const { pushWarning } = warningsStore();
 const { flatSessions, doneSessions } = useSidebarSessionLists();
 const { loadAllSessions, ensureDoneSessions } = sessionListStore();
-const sessionViews = sessionViewsStore();
 const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
 const { pages: pluginPages, activePluginPageKey, openPluginPage, closePluginPage } = useUiPlugins();
@@ -137,10 +137,8 @@ const {
   sessionsForView: sessions,
   pinnedSessions,
   projectSessions,
-  pendingBySession,
   workspaceGroups,
 } = useSessionViews();
-const unreadBySession = computed(() => sessionViews.unreadBySession);
 const { activeWorkspaceId } = useWorkspaceViews();
 const activeId = computed(() => sessionStore.activeSessionId ?? '');
 
@@ -210,29 +208,11 @@ watch(sidebarTabs, (on) => {
 });
 
 const openAttention = computed(() =>
-  openTabAttention(
-    [...pinnedSessions.value, ...projectSessions.value, ...flatSessions.value].map((s) => ({
-      busy: s.busy,
-      unread: unreadBySession.value[s.id] ?? false,
-      questionCount: pendingBySession.value[s.id]?.questions ?? 0,
-      approvalCount: pendingBySession.value[s.id]?.approvals ?? 0,
-      pendingInteraction: s.pendingInteraction,
-      lastTurnReason: s.lastTurnReason,
-    })),
-  ),
+  openTabAttention(summarizeSessionStatuses([...pinnedSessions.value, ...projectSessions.value, ...flatSessions.value])),
 );
 
 const doneAttention = computed(() =>
-  openTabAttention(
-    doneSessions.value.map((s) => ({
-      busy: s.busy,
-      unread: unreadBySession.value[s.id] ?? false,
-      questionCount: pendingBySession.value[s.id]?.questions ?? 0,
-      approvalCount: pendingBySession.value[s.id]?.approvals ?? 0,
-      pendingInteraction: s.pendingInteraction,
-      lastTurnReason: s.lastTurnReason,
-    })),
-  ),
+  openTabAttention(summarizeSessionStatuses(doneSessions.value)),
 );
 
 const TAB_ATTENTION_SWATCH = 'var(--color-accent)';

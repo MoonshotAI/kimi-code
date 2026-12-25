@@ -14,8 +14,6 @@ const fakes = vi.hoisted(() => ({
     pinnedSessions: unknown[];
     projectSessions?: unknown[];
     pinnedEntries?: unknown[];
-    pendingBySession: Record<string, { approvals: number; questions: number }>;
-    unreadBySession: Record<string, boolean>;
   },
   sessions: null as unknown as { activeSessionId: string | null },
   projects: { listLoaded: true, sidebarProjects: [] as unknown[], loadProjects: async () => [] },
@@ -64,7 +62,6 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
       pinnedSessions: computed(() => fakes.views.pinnedSessions),
       projectSessions: computed(() => fakes.views.projectSessions ?? []),
       pinnedEntries: computed(() => fakes.views.pinnedEntries),
-      pendingBySession: computed(() => fakes.views.pendingBySession),
     }),
     usePinnedOrdering: () => fakes.pinned,
     useSidebarSessionLists: () => fakes.lists,
@@ -98,11 +95,27 @@ function session(groupIndex: number, index: number): Session {
     id: `s-${groupIndex}-${index}`,
     title: `session ${groupIndex}-${index}`,
     time: '1m',
+    status: 'idle',
     busy: false,
+    unread: false,
+    approvals: 0,
+    questions: 0,
     pendingInteraction: 'none',
     updatedAt: '2026-01-01T00:00:00.000Z',
     workspaceId: `ws-${groupIndex}`,
-  } as unknown as Session;
+  };
+}
+
+function patchGroupSession(id: string, over: Partial<Session>): void {
+  fakes.views.workspaceGroups = fakes.views.workspaceGroups.map((g) => {
+    const group = g as WorkspaceGroupView;
+    if (!group.sessions.some((s) => s.id === id)) return group;
+    return {
+      ...group,
+      sessions: group.sessions.map((s) => (s.id === id ? { ...s, ...over } : s)),
+    };
+  });
+  fakes.views.unpinnedWorkspaceGroups = fakes.views.workspaceGroups;
 }
 
 function group(groupIndex: number, sessions = PER_GROUP, initialCount = 5): WorkspaceGroupView {
@@ -171,8 +184,6 @@ beforeEach(() => {
     unpinnedWorkspaceGroups: workspaceGroups,
     pinnedWorkspaceGroups: [],
     pinnedSessions: [],
-    pendingBySession: {},
-    unreadBySession: {},
   });
   fakes.sessions = reactive({ activeSessionId: 's-0-0' });
   fakes.workspaceViews = reactive({ activeWorkspaceId: 'ws-0' });
@@ -474,17 +485,13 @@ describe('SessionListPanel re-render scope', () => {
   it('re-renders only the group whose approval badges change', async () => {
     await nextTick();
     const before = renders.count();
-    fakes.views.pendingBySession = { 's-5-0': { approvals: 1, questions: 0 } };
+    patchGroupSession('s-5-0', { status: 'awaiting-approval', approvals: 1 });
     await nextTick();
     expect(renders.count() - before).toBe(1);
     expect(rowOf('s-5-0')?.classList.contains('has-badge')).toBe(true);
 
     const settled = renders.count();
-    fakes.views.pendingBySession = { 's-5-0': { approvals: 1, questions: 0 } };
-    await nextTick();
-    expect(renders.count()).toBe(settled);
-
-    fakes.views.pendingBySession = {};
+    patchGroupSession('s-5-0', { status: 'idle', approvals: 0 });
     await nextTick();
     expect(renders.count() - settled).toBe(1);
     expect(rowOf('s-5-0')?.classList.contains('has-badge')).toBe(false);
@@ -493,12 +500,12 @@ describe('SessionListPanel re-render scope', () => {
   it('re-renders only the group whose unread state changes', async () => {
     await nextTick();
     const before = renders.count();
-    fakes.views.unreadBySession = { 's-9-2': true };
+    patchGroupSession('s-9-2', { status: 'unread', unread: true });
     await nextTick();
     expect(renders.count() - before).toBe(1);
 
     const settled = renders.count();
-    fakes.views.unreadBySession = { 's-9-2': true, 's-11-0': false };
+    patchGroupSession('s-11-0', { unread: false });
     await nextTick();
     expect(renders.count() - settled).toBe(1);
   });
@@ -525,7 +532,6 @@ describe('SessionListPanel re-render scope', () => {
     await nextTick();
     fakes.sessions.activeSessionId = 's-6-0';
     await nextTick();
-    fakes.views.unreadBySession = { 's-8-0': true };
     await nextTick();
     expect(reads).toBe(readsPerPass);
     await flushFrame();

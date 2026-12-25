@@ -14,6 +14,7 @@
     {"file": "approval/approval-shows-the-change-before-it-runs.spec.ts", "features": ["32", "A14", "K104", "L03", "T57"]},
     {"file": "approval/approval-shows-what-will-run.spec.ts", "features": ["32", "A14", "K104", "L02", "L03", "L06", "T57"]},
     {"file": "approval/approve-for-session-skips-the-next-ask.spec.ts", "features": ["32", "A14", "K104", "L06", "T57"]},
+    {"file": "approval/asks-for-sensitive-bash-read-in-yolo.spec.ts", "features": ["31", "32", "A09", "A14", "K104", "K105", "L06", "T03", "T57"]},
     {"file": "approval/new-session-asks-again.spec.ts", "features": ["32", "55", "A01", "A14", "K104", "K130", "L06", "T15", "T57"]},
     {"file": "approval/new-session-starts-in-the-last-picked-permission-mode.spec.ts", "features": ["31", "55", "K105", "K130", "L03", "T03", "T15"]},
     {"file": "approval/parallel-approvals-resolve-in-order.spec.ts", "features": ["32", "A14", "K104", "L06", "T57"]},

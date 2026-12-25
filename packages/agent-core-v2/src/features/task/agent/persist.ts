@@ -98,6 +98,22 @@ export class AgentTaskPersistence {
     private readonly spillTarget?: () => AgentTaskSpillTarget | undefined,
   ) {}
 
+  memoryStats() {
+    let bodies = 0;
+    let handles = 0;
+    let writers = 0;
+    let readers = 0;
+    for (const entry of this.active.values()) {
+      if (entry.body) bodies++;
+      if (entry.writer) {
+        handles++;
+        if (!entry.writer.closed) writers++;
+      }
+      readers += entry.readers?.size ?? 0;
+    }
+    return { bodies, handles, writers, readers, queues: this.outputTails.size };
+  }
+
   private primaryRoot(): AgentTaskPersistenceRoot {
     return { dir: this.agentDir, scope: this.agentScope };
   }

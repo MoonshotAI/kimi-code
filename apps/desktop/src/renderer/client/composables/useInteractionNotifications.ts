@@ -1,7 +1,12 @@
 import type { AppApprovalRequest, AppQuestionRequest } from '../../core/api';
 import type { ConversationContinuation } from '../../core/conversation';
+import {
+  notificationKindForStatus,
+  turnEndAttention,
+  type SessionAttentionNotificationKind,
+  type SessionDisplayStatus,
+} from '../../core/lib';
 import { sessionReadScope } from '../client/observationScope';
-import { approvalsStore } from '../stores/approvals';
 import { filesStore } from '../stores/files';
 import { goalStore } from '../stores/goal';
 import { modelsStore } from '../stores/models';
@@ -14,10 +19,11 @@ import { sessionViewsStore } from '../stores/sessionViews';
 import { refreshChangesForSession } from './useChanges';
 import { useMainConversation } from './useMainConversation';
 import { projectRequestThread } from './projectRequests';
-import { shouldNotifyCompletion } from './useNotification';
 import { projectNotificationSettings } from './useProjectNotifications';
 import { useSessionInfo } from './useSessionInfo';
 import { useSessionSelection } from './useSessionSelection';
+import { useSessionViews } from './useSessionViews';
+import { isUserWatching } from './useUserWatching';
 import { useWarningActions } from './useWarningActions';
 import { useWorkspaceFiles } from './useWorkspaceFiles';
 
@@ -42,19 +48,6 @@ function forgetInteractionNotifications(sessionId: string): void {
   notifiedInteractionIdsBySession.delete(sessionId);
 }
 
-function isUserWatching(sid: string): boolean {
-  return (
-    sid === sessionsStore().activeSessionId &&
-    typeof document !== 'undefined' &&
-    document.visibilityState === 'visible' &&
-    document.hasFocus()
-  );
-}
-
-function isWindowHidden(): boolean {
-  return typeof document !== 'undefined' && document.visibilityState !== 'visible';
-}
-
 function openNotifiedSession(sid: string): void {
   const { selectSession } = useSessionSelection();
   void selectSession(sid, { source: 'notification' });
@@ -70,9 +63,14 @@ function mayNotifySession(sid: string, request: { agentId?: string; threadId?: s
 
 export function useInteractionNotifications() {
   const { isMainCompactingOrStarting } = useMainConversation();
+  const { sessionStatusFor } = useSessionViews();
   const { refresh: refreshSessionInfo } = useSessionInfo();
   const { refreshSessionWarnings } = useWarningActions();
   const { loadGitStatus } = useWorkspaceFiles();
+
+  function shouldNotifyInteraction(sid: string, kind: SessionAttentionNotificationKind): boolean {
+    return notificationKindForStatus(sessionStatusFor(sid).status) === kind;
+  }
 
   function onMainTurnEnd(
     sid: string,
@@ -105,18 +103,26 @@ export function useInteractionNotifications() {
     if (sid === sessionsStore().activeSessionId) {
       const diffRoot = filesStore().selectedDiffRoot;
       if (diffRoot !== undefined) void loadGitStatus(sid, { ...readOptions, root: diffRoot });
-      if (status === 'idle' && !goalActive && !compactionPending && isWindowHidden()) {
-        sessionViewsStore().markUnread(sid);
-      }
-    } else if (status === 'idle' && !goalActive && !compactionPending) {
-      sessionViewsStore().markUnread(sid);
     }
 
-    const hasPendingApproval = (approvalsStore().approvalsBySession[sid] ?? []).length > 0;
-    const hasPendingQuestion = (approvalsStore().questionsBySession[sid] ?? []).length > 0;
-    if (mayNotifySession(sid) && !goalActive && !compactionPending && shouldNotifyCompletion(status, hasPendingApproval, hasPendingQuestion, opts.continuation)) {
+    const watching = isUserWatching(sid);
+    const postTurnStatus: SessionDisplayStatus =
+      status !== 'idle'
+        ? 'aborted'
+        : sessionStatusFor(sid, {
+            busy: opts.continuation === 'turn' || compactionPending,
+            unread: !watching,
+          }).status;
+    const attention = turnEndAttention({
+      status: postTurnStatus,
+      goalActive,
+      compactionPending,
+      continuation: opts.continuation,
+    });
+    if (attention.markUnread) sessionViewsStore().markUnread(sid);
+    if (attention.notifyCompletion && mayNotifySession(sid)) {
       notificationsStore().maybeNotifyCompletion(sid, {
-        isUserWatching: isUserWatching(sid),
+        isUserWatching: watching,
         sessionTitle: sessionsStore().sessions.find((s) => s.id === sid)?.title ?? '',
         promptId: opts.promptId,
         onClick: () => {
@@ -127,7 +133,7 @@ export function useInteractionNotifications() {
   }
 
   function onQuestionRequested(sid: string, question: AppQuestionRequest): void {
-    if (!mayNotifySession(sid, question)) return;
+    if (!mayNotifySession(sid, question) || !shouldNotifyInteraction(sid, 'question')) return;
     const first = question.questions[0];
     const header = first?.header?.trim() ?? '';
     const questionText = first?.question?.trim() ?? '';
@@ -146,7 +152,7 @@ export function useInteractionNotifications() {
   }
 
   function onApprovalRequested(sid: string, approval: AppApprovalRequest): void {
-    if (!mayNotifySession(sid, approval)) return;
+    if (!mayNotifySession(sid, approval) || !shouldNotifyInteraction(sid, 'approval')) return;
     notificationsStore().maybeNotifyApproval({
       isUserWatching: isUserWatching(sid),
       sessionTitle: sessionsStore().sessions.find((s) => s.id === sid)?.title ?? '',

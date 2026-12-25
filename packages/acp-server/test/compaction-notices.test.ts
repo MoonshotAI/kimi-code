@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { held, httpError, read, say, withUsage } from '@moonshot-ai/testkit/model';
+import { bash, held, httpError, read, say, withUsage } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
   modelFixtures,
@@ -42,6 +42,33 @@ test('tells the user an automatic compaction started and finished without asking
   ]);
 });
 
+test('gives a command its own card when the model reuses a call id after a compaction within the turn', { timeout: 30_000 }, async ({ openEditor, model }) => {
+  const { client, openSession } = await openEditor({
+    modelOptions: { maxContextSize: 40_000 },
+    config: { loopControl: { compaction_trigger_ratio: 0.7, compaction_max_attempts: 1 } },
+  });
+  const session = await openSession();
+  const approvals: string[] = [];
+  client.onRequest('session/request_permission', (params) => {
+    approvals.push((params as { toolCall: { toolCallId: string } }).toolCall.toolCallId);
+    return { outcome: { outcome: 'selected', optionId: 'approve_once' } };
+  });
+  model.lane('compaction').script(say('Summary: the first command ran.'));
+  model.script(
+    withUsage({ input: 30_000, output: 10 }, bash('mkdir first', { id: 'Bash_0' })),
+    bash('mkdir second', { id: 'Bash_0' }),
+    say('Both ran.'),
+  );
+
+  await session.prompt('Make both folders.');
+
+  const cards = session.updates().flatMap((update) => (update.sessionUpdate === 'tool_call' ? [update.toolCallId] : []));
+  expect(new Set(cards).size).toBe(2);
+  expect(approvals).toEqual(cards);
+  const finished = session.updates().flatMap((update) => (update.sessionUpdate === 'tool_call_update' && update.status === 'completed' ? [update.toolCallId] : []));
+  expect(finished).toEqual(cards);
+});
+
 test('tells the user why a requested compaction failed', { timeout: 30_000 }, async ({ session, model }) => {
   model.lane('compaction').script(httpError(400, { message: 'The summary request was refused.' }));
   model.script(say('The parser reads tokens.'), say('Still here.'));
@@ -69,6 +96,21 @@ test('answers /compact when the compaction is done, so the next prompt is accept
   expect(answered).toHaveBeenCalledWith({ stopReason: 'end_turn' });
   expect(session.shownTexts().at(-1)).toMatch(/^Compaction completed\.\n/);
   expect(await session.prompt('What does it return?')).toEqual({ stopReason: 'end_turn' });
+});
+
+test('says why a session cannot be forked while its compaction runs', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor();
+  const session = await openSession();
+  model.lane('compaction').script(held('summary', say('Summary: the parser was read.')));
+  model.script(say('Read the parser.'));
+  await session.prompt('Read the parser.');
+  const compacted = session.prompt('/compact');
+  await model.hold('summary').reached();
+
+  await expect(client.send('session/fork', { sessionId: session.id, cwd: testHome.workspace })).rejects.toThrow(/"code":-32600.*cannot be forked while compaction/);
+
+  model.hold('summary').release();
+  await compacted;
 });
 
 test('stops a requested compaction when the user cancels, and accepts the next prompt', { timeout: 30_000 }, async ({ session, model }) => {

@@ -15,7 +15,6 @@ import { useSessionHoverCard } from './sidebar/useSessionHoverCard';
 import { track } from '../client/contracts';
 import { configStore, sessionsStore, sessionViewsStore } from '../client/stores';
 import { useSidebarTabs } from '../core/composables';
-import { sessionDisplayStatus } from '../core/lib';
 
 const { t } = useI18n();
 
@@ -26,18 +25,12 @@ const props = withDefaults(
   defineProps<{
     session: Session;
     active: boolean;
-    approvalCount?: number;
-    questionCount?: number;
-    unread?: boolean;
     stateTag?: 'open' | 'done';
     compactPinned?: boolean;
     showPinnedWorkspace?: boolean;
     nested?: boolean;
   }>(),
   {
-    approvalCount: 0,
-    questionCount: 0,
-    unread: false,
     stateTag: undefined,
     compactPinned: false,
     showPinnedWorkspace: false,
@@ -84,35 +77,19 @@ const showSubIcon = computed(() => !props.compactPinned || props.session.hostId 
 const showCompactPr = computed(
   () => props.compactPinned && !showSubRow.value && !renaming.value && Boolean(props.session.pullRequest),
 );
-const displayStatus = computed(() =>
-  renaming.value
-    ? ('idle' as const)
-    : sessionDisplayStatus({
-        busy: props.session.busy,
-        unread: props.unread,
-        questionCount: props.questionCount,
-        approvalCount: props.approvalCount,
-        pendingInteraction: props.session.pendingInteraction,
-        lastTurnReason: props.session.lastTurnReason,
-      }),
-);
+const displayStatus = computed(() => (renaming.value ? 'idle' : props.session.status));
 const showQuestionBadge = computed(() => displayStatus.value === 'awaiting-question');
 const showApprovalBadge = computed(() => displayStatus.value === 'awaiting-approval');
 const showAbortedBadge = computed(() => displayStatus.value === 'aborted');
 const environment = computed(() => (renaming.value ? undefined : props.session.environment));
-const settingUp = computed(() => environment.value === 'settingUp');
 const environmentLabel = computed(() => {
   if (environment.value === 'invalid') return t('worktreeSession.rowInvalid');
   if (environment.value === 'settingUp') return t('worktreeSession.rowSettingUp');
   return t('worktreeSession.rowWorktree');
 });
-const showBusySpinner = computed(
-  () =>
-    displayStatus.value === 'running' ||
-    (settingUp.value && (displayStatus.value === 'idle' || displayStatus.value === 'unread')),
-);
-const showUnreadDot = computed(() => displayStatus.value === 'unread' && !showBusySpinner.value);
-const hasStatus = computed(() => displayStatus.value !== 'idle' || showBusySpinner.value);
+const showBusySpinner = computed(() => displayStatus.value === 'running');
+const showUnreadDot = computed(() => displayStatus.value === 'unread');
+const hasStatus = computed(() => displayStatus.value !== 'idle');
 const hasBadge = computed(
   () => showQuestionBadge.value || showApprovalBadge.value || showAbortedBadge.value,
 );
@@ -473,7 +450,7 @@ function togglePinRow(): void {
 
 function toggleUnreadRow(): void {
   closeMenu();
-  if (props.unread) sessionViewsStore().clearUnread(props.session.id);
+  if (props.session.unread) sessionViewsStore().clearUnread(props.session.id);
   else sessionViewsStore().markManualUnread(props.session.id);
 }
 
@@ -705,7 +682,7 @@ function openPullRequest(): void {
         </MenuItem>
         <MenuItem @click="toggleUnreadRow">
           <Icon name="mail" size="sm" />
-          {{ t(unread ? 'sidebar.markRead' : 'sidebar.markUnread') }}
+          {{ t(session.unread ? 'sidebar.markRead' : 'sidebar.markUnread') }}
         </MenuItem>
         <MenuItem v-if="!isProject" @click="forkRow">
           <Icon name="git-fork" size="sm" />

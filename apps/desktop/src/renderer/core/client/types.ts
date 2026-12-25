@@ -1,6 +1,7 @@
 
 import type { AppProjectMessageReport, AppTask, SessionPlan } from '../api/types';
 import type { ConversationContinuation, ConversationRequestDebug, ModelContextSource, ModelContextTool } from '../conversation/types';
+import type { SessionDisplayStatus } from '../lib/sessionDisplayStatus';
 import type { SessionEnvironmentKind } from '../lib/sessionWorktree';
 
 export interface FileData {
@@ -28,7 +29,11 @@ export interface Session {
   id: string;
   title: string;
   time: string;
+  status: SessionDisplayStatus;
   busy: boolean;
+  unread: boolean;
+  approvals: number;
+  questions: number;
   pendingInteraction?: 'none' | 'approval' | 'question';
   lastTurnReason?: 'completed' | 'cancelled' | 'failed';
   updatedAt?: string;
