@@ -108,3 +108,25 @@ resumeTest('hydrates spilled inline media with a session path after a cold resum
   );
   expect(texts.join('\n')).toMatch(/<image[^>]*path="[^"]*\/media\/f_[0-9a-f]+\.png">/);
 });
+
+resumeTest('keeps the encoded data of an image the user sends out of the session record', async ({ agent, model }) => {
+  agent.configure({ modelCapabilities: capabilities });
+  const encoded = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.alloc(8192, 7),
+  ]).toString('base64');
+  model.script(say('seen'));
+
+  await agent.rpc.prompt({
+    input: [
+      { type: 'text', text: 'look at this' },
+      { type: 'image_url', imageUrl: { url: `data:image/png;base64,${encoded}` } },
+    ],
+  });
+  expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+  const withEncodedImage = (await agent.persistedWireRecords())
+    .filter((record) => JSON.stringify(record).includes(encoded))
+    .map((record) => record.type);
+  expect(withEncodedImage).toEqual([]);
+});
