@@ -184,13 +184,16 @@ test('answers again in a new message when the connection drops halfway', { timeo
 });
 
 test.for([
-  ['another id', 'call_retried', [['0:call_dropped', 'failed'], ['0:call_retried', 'completed']]],
-  ['the same id', 'call_dropped', [['0:call_dropped', 'completed']]],
+  ['another id', 'call_retried', [['0:call_dropped', 'failed'], ['0:call_cut', 'failed'], ['0:call_retried', 'completed']]],
+  ['the same id', 'call_dropped', [['0:call_dropped', 'completed'], ['0:call_cut', 'failed']]],
 ] as const)('leaves no open card for a call that was cut off when the model repeats it with %s', { timeout: 30_000 }, async ([, id, cards], { openEditor, model, testHome }) => {
   const { openSession } = await openEditor({ config: { defaultPermissionMode: 'yolo' } });
   const session = await openSession();
   model.script(
-    disconnect(paced(40, call('Write', { path: 'notes.txt', content: 'This note is cut off before it reaches the editor in full.' }, { id: 'call_dropped' }))),
+    disconnect(paced(5, batch(
+      call('Write', { path: 'notes.txt', content: 'first try' }, { id: 'call_dropped' }),
+      call('Write', { path: 'other.txt', content: 'This call is cut off before it is complete.' }, { id: 'call_cut' }),
+    ))),
     call('Write', { path: 'notes.txt', content: 'written' }, { id }),
     say('Done.'),
   );
@@ -198,13 +201,17 @@ test.for([
   expect(await session.prompt('Take a note.')).toEqual({ stopReason: 'end_turn' });
 
   const statuses = new Map<string, string | undefined>();
+  const ended: string[] = [];
   const written: string[] = [];
   for (const update of session.updates()) {
     if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') continue;
     statuses.set(update.toolCallId, update.status ?? undefined);
+    if (update.status === 'completed' || update.status === 'failed') ended.push(update.toolCallId);
     written.push(JSON.stringify(update.content ?? ''));
   }
   expect([...statuses]).toEqual(cards);
+  expect(ended.toSorted()).toEqual([...statuses.keys()].toSorted());
+  expect(written.filter((text) => text.includes('first try'))).not.toEqual([]);
   expect(written.filter((text) => text.split('notes.txt').length > 2)).toEqual([]);
   expect(await readFile(join(testHome.workspace, 'notes.txt'), 'utf8')).toBe('written');
 });

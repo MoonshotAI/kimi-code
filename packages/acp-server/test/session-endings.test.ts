@@ -12,11 +12,12 @@ import {
   ISessionMediaStore,
 } from '@moonshot-ai/agent-core-v2';
 import { nodeShellCommand } from '@moonshot-ai/testkit/fixtures';
-import { agent, askUserQuestion, bash, batch, disconnect, held, paced, say, thinkSigned } from '@moonshot-ai/testkit/model';
+import { agent, askUserQuestion, bash, batch, disconnect, held, paced, say, streamError, thinkSigned, withUsage, type ReplyStep } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, useNetworkGuard, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, onTestFinished, test as base, vi } from 'vitest';
 
 import { createTestClient } from './_helpers/acpClient';
+import { AcpSession } from '../src/session';
 import { editorFixtures, type EditorFixtures, type SessionUpdate } from './_helpers/editor';
 
 useNetworkGuard();
@@ -308,6 +309,125 @@ test('keeps one card for a call the model is still writing when the editor resum
 
   await vi.waitFor(() => { expect(model.requests()).toHaveLength(4); }, T);
   await vi.waitFor(() => { expect([...lastStatuses(session.updates()).values()]).toEqual(['completed', 'completed']); }, T);
+});
+
+const COMPACTS = {
+  modelOptions: { maxContextSize: 40_000 },
+  config: { defaultPermissionMode: 'yolo', loopControl: { compaction_trigger_ratio: 0.7, compaction_max_attempts: 1 } },
+} as const;
+
+async function startAgentTurn({ openEditor, model, testHome }: HomeFixtures & ModelFixtures & EditorFixtures, options: Parameters<EditorFixtures['openEditor']>[0], ...steps: readonly ReplyStep[]) {
+  const { client, openSession } = await openEditor(options);
+  const session = await openSession();
+  const prepared = join(testHome.workspace, 'prepared');
+  model.script(bash({ command: `until [ -e '${prepared}' ]; do sleep 0.05; done`, run_in_background: true, description: 'Prepare' }, { id: 'prepare' }), say('Started.'), ...steps);
+  await session.prompt('Prepare.');
+  await writeFile(prepared, '');
+  const reopen = (method: 'session/resume' | 'session/load') => client.send(method, { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
+  const finished = () => vi.waitFor(() => { expect(session.shownTexts().at(-1)).toBe('All done.'); }, T);
+  return { session, reopen, finished };
+}
+
+test('ends the card of a dropped call the model does not repeat after the editor resumed the session', T, async ({ openEditor, model, testHome }) => {
+  const { session, reopen, finished } = await startAgentTurn({ openEditor, model, testHome }, YOLO,
+    disconnect(paced(5, bash('echo first attempt', { id: 'dropped' }))),
+    held('retry', bash('echo second attempt', { id: 'retried' })),
+    say('All done.'));
+  await model.hold('retry').reached();
+
+  await reopen('session/resume');
+  model.hold('retry').release();
+  await finished();
+
+  expect([...lastStatuses(session.updates())]).toEqual([['0:prepare', 'completed'], ['1:dropped', 'failed'], ['1:retried', 'completed']]);
+});
+
+test('ends the card of a call that is cut off after the editor resumed the session', T, async ({ openEditor, model, testHome }) => {
+  const { session, reopen, finished } = await startAgentTurn({ openEditor, model, testHome }, YOLO,
+    held('writing', disconnect(paced(5, bash('echo first attempt', { id: 'dropped' }))), 2),
+    bash('echo second attempt', { id: 'retried' }),
+    say('All done.'));
+  await vi.waitFor(() => { expect(lastStatuses(session.updates()).has('1:dropped')).toBe(true); }, T);
+
+  await reopen('session/resume');
+  model.hold('writing').release();
+  await finished();
+
+  expect([...lastStatuses(session.updates())]).toEqual([['0:prepare', 'completed'], ['1:dropped', 'failed'], ['1:retried', 'completed']]);
+});
+
+test('gives a later call its own card when it reuses the id of a repeated call', T, async ({ openEditor, model, testHome }) => {
+  model.lane('compaction').script(say('Summary.'));
+  const { session, reopen, finished } = await startAgentTurn({ openEditor, model, testHome }, COMPACTS,
+    disconnect(paced(5, bash('echo first', { id: 'reused' }))),
+    held('retry', withUsage({ input: 30_000, output: 10 }, bash('echo first', { id: 'reused' }))),
+    bash('echo second', { id: 'reused' }),
+    say('All done.'));
+  await model.hold('retry').reached();
+
+  await reopen('session/resume');
+  model.hold('retry').release();
+  await finished();
+
+  expect([...lastStatuses(session.updates())]).toEqual([['0:prepare', 'completed'], ['1:reused', 'completed'], ['1:reused:2', 'completed']]);
+});
+
+test('creates the card of a repeated call again when the editor loads the session meanwhile', T, async ({ openEditor, model, testHome }) => {
+  const { session, reopen, finished } = await startAgentTurn({ openEditor, model, testHome }, YOLO,
+    disconnect(paced(5, bash('echo first', { id: 'repeated' }))),
+    held('retry', bash('echo first', { id: 'repeated' })),
+    say('All done.'));
+  await model.hold('retry').reached();
+  const before = session.updates().length;
+  const cards = () => session.updates().slice(before).filter((update) => 'toolCallId' in update && update.toolCallId === '1:repeated');
+  const { replayHistory } = AcpSession.prototype;
+  const replay = vi.spyOn(AcpSession.prototype, 'replayHistory').mockImplementation(async function (this: AcpSession, cwd) {
+    model.hold('retry').release();
+    await vi.waitFor(() => { expect(cards()).not.toEqual([]); }, T);
+    await replayHistory.call(this, cwd);
+  });
+  onTestFinished(() => { replay.mockRestore(); });
+
+  await reopen('session/load');
+  await finished();
+
+  expect(cards()[0]).toMatchObject({ sessionUpdate: 'tool_call' });
+  expect(lastStatuses(cards()).get('1:repeated')).toBe('completed');
+});
+
+test('keeps the card of a background command open when a later model request is retried', T, async ({ openEditor, model, testHome }) => {
+  const { openSession } = await openEditor(YOLO);
+  const session = await openSession();
+  const release = join(testHome.workspace, 'release');
+  model.script(
+    bash({ command: `until [ -e '${release}' ]; do sleep 0.05; done`, run_in_background: true, description: 'Wait' }, { id: 'waiting' }),
+    disconnect(paced(5, bash('echo first attempt', { id: 'dropped' }))),
+    say('Started.'),
+    say('It ended.'),
+  );
+  await session.prompt('Wait in the background.');
+  expect([...lastStatuses(session.updates())]).toEqual([['0:waiting', 'in_progress'], ['0:dropped', 'failed']]);
+
+  await writeFile(release, '');
+
+  await vi.waitFor(() => { expect(session.shownTexts().at(-1)).toBe('It ended.'); }, T);
+  expect(lastStatuses(session.updates()).get('0:waiting')).toBe('completed');
+});
+
+test('ends the card of a call cut off by a full context before the turn goes on', T, async ({ openEditor, model }) => {
+  model.lane('compaction').script(say('Summary.'));
+  model.script(
+    bash('echo one', { id: 'done' }),
+    streamError(paced(5, bash('echo two', { id: 'cut' })), { status: 400, message: "This model's maximum context length is 40000 tokens", code: 'context_length_exceeded' }),
+    bash('echo three', { id: 'next' }),
+    say('All done.'),
+  );
+  const { openSession } = await openEditor(COMPACTS);
+  const session = await openSession();
+
+  expect(await session.prompt('Go.')).toEqual({ stopReason: 'end_turn' });
+
+  expect([...lastStatuses(session.updates())]).toEqual([['0:done', 'completed'], ['0:cut', 'failed'], ['0:next', 'completed']]);
 });
 
 test.for(['session/resume', 'session/load'])('leaves no card of a background command open when the command ends after %s', T, async (reopen, { openEditor, model, testHome }) => {

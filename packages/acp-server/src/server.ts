@@ -260,7 +260,7 @@ export class AcpServer {
 
   private async replaySession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
     await this.ensureAuthed();
-    const acpSession = await this.resumeAcpSession(params);
+    const acpSession = await this.resumeAcpSession(params, 'replayed');
     const summary = await this.klient.global.sessions.get(params.sessionId);
     await acpSession.replayHistory(summary?.cwd ?? params.cwd);
     await acpSession.replayPlan(this.resolveTodos?.(params.sessionId) ?? []);
@@ -271,7 +271,7 @@ export class AcpServer {
   async resumeSession(params: ResumeSessionRequest): Promise<ResumeSessionResponse> {
     return this.inOrder(params.sessionId, async () => {
       await this.ensureAuthed();
-      const acpSession = await this.resumeAcpSession(params);
+      const acpSession = await this.resumeAcpSession(params, 'kept');
       await acpSession.emitUsageUpdate();
       return this.announceSession(acpSession);
     });
@@ -486,7 +486,7 @@ export class AcpServer {
     }
   }
 
-  private async resumeAcpSession(params: LoadSessionRequest | ResumeSessionRequest): Promise<AcpSession> {
+  private async resumeAcpSession(params: LoadSessionRequest | ResumeSessionRequest, cards: 'kept' | 'replayed'): Promise<AcpSession> {
     const { sessionId } = params;
     await this.assertSessionDirectory(sessionId, params.cwd);
     const saved = (await this.klient.global.sessions.get(sessionId))?.additionalDirs;
@@ -505,6 +505,7 @@ export class AcpServer {
     const acpSession = await this.wireSession(sessionId);
     if (previous !== undefined) {
       acpSession.adoptAgentStartedTurns(previous);
+      if (cards === 'kept') acpSession.adoptCards(previous);
       previous.dispose();
     }
     this.sessions.set(sessionId, acpSession);

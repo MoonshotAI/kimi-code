@@ -388,7 +388,10 @@ export class AcpSession {
         const truncated = outcome.type === 'done' && outcome.finish?.finishReason === 'truncated';
         if (truncated) this.truncatedTurnId = turnId;
         else if (this.truncatedTurnId === turnId) this.truncatedTurnId = undefined;
-        this.dispatchTurnEvent(turnId, () => { this.closeDroppedCalls(turnId); });
+        this.dispatchTurnEvent(turnId, () => {
+          if (outcome.type !== 'done') this.dropUnfinishedCalls(turnId);
+          this.closeDroppedCalls(turnId);
+        });
       }),
       onCoreLoopEvent(bus, 'step.started', () => {
         this.finishedCalls.clear();
@@ -495,6 +498,11 @@ export class AcpSession {
     for (const turnId of previous.agentStartedTurnIds) this.agentStartedTurnIds.add(turnId);
     for (const [key, result] of previous.finishedCalls) this.finishedCalls.set(key, result);
     for (const key of previous.detachedCalls) this.detachedCalls.add(key);
+  }
+
+  adoptCards(previous: AcpSession): void {
+    for (const [key, args] of previous.toolCallStreamArgs) this.toolCallStreamArgs.set(key, args);
+    for (const [key, count] of previous.announcedCalls) this.announcedCalls.set(key, count);
     for (const key of previous.droppedCalls) this.droppedCalls.add(key);
   }
 
@@ -519,7 +527,6 @@ export class AcpSession {
 
   async replayHistory(cwd?: string): Promise<void> {
     this.detachedCalls.clear();
-    this.droppedCalls.clear();
     let messages: readonly ContextMessage[];
     let history: readonly ContextMessage[];
     try {
