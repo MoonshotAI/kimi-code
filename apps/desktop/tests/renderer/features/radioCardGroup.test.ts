@@ -13,13 +13,15 @@ afterEach(() => {
   host = null;
 });
 
-const OPTIONS = [
+type Option = { value: string; label: string; description?: string; disabled?: boolean };
+
+const OPTIONS: Option[] = [
   { value: 'system', label: 'System default', description: 'Like other apps' },
   { value: 'kimi', label: 'Kimi Code default' },
   { value: 'custom', label: 'Custom' },
 ];
 
-function mount(initial: string) {
+function mount(initial: string, options: Option[] = OPTIONS) {
   const value = ref(initial);
   const updates: string[] = [];
   host = document.createElement('div');
@@ -30,7 +32,7 @@ function mount(initial: string) {
         RadioCardGroup,
         {
           modelValue: value.value,
-          options: OPTIONS,
+          options,
           ariaLabel: 'Font',
           'onUpdate:modelValue': (next: string) => {
             updates.push(next);
@@ -113,5 +115,47 @@ describe('RadioCardGroup', () => {
     expect(cards()[2]?.contains(details[0]!)).toBe(true);
     (details[0] as HTMLElement).click();
     expect(updates).toEqual([]);
+  });
+
+  it('keeps a disabled option unselectable, unfocusable, and skipped by keyboard navigation', async () => {
+    const options: Option[] = [
+      { value: 'system', label: 'System default' },
+      { value: 'kimi', label: 'Kimi Code default', disabled: true },
+      { value: 'custom', label: 'Custom' },
+    ];
+    const { cards, radios, updates } = mount('system', options);
+    expect(radios()[1]?.disabled).toBe(true);
+    expect(cards()[1]?.classList.contains('is-disabled')).toBe(true);
+    cards()[1]?.click();
+    await nextTick();
+    expect(updates).toEqual([]);
+
+    radios()[0]?.focus();
+    key(radios()[0]!, 'ArrowDown');
+    await nextTick();
+    await nextTick();
+    expect(updates).toEqual(['custom']);
+    expect(document.activeElement).toBe(radios()[2]);
+    key(radios()[2]!, 'ArrowDown');
+    await nextTick();
+    await nextTick();
+    expect(updates).toEqual(['custom', 'system']);
+    key(radios()[0]!, 'End');
+    await nextTick();
+    expect(updates.at(-1)).toBe('custom');
+    key(radios()[2]!, 'Home');
+    await nextTick();
+    expect(updates.at(-1)).toBe('system');
+  });
+
+  it('moves the tab stop to the first enabled option when the selected option is disabled', () => {
+    const options: Option[] = [
+      { value: 'system', label: 'System default', disabled: true },
+      { value: 'kimi', label: 'Kimi Code default' },
+      { value: 'custom', label: 'Custom' },
+    ];
+    const { radios } = mount('system', options);
+    expect(radios().map((r) => r.tabIndex)).toEqual([-1, 0, -1]);
+    expect(radios().map((r) => r.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
   });
 });

@@ -1,37 +1,55 @@
 <script setup lang="ts">
 import Icon from './Icon.vue';
 
-defineProps<{
-  modelValue: boolean;
-  disabled?: boolean;
-  indeterminate?: boolean;
-  label?: string;
-  decorative?: boolean;
+withDefaults(
+  defineProps<{
+    modelValue: boolean;
+    disabled?: boolean;
+    indeterminate?: boolean;
+    label?: string;
+    decorative?: boolean;
+    size?: 'sm' | 'md';
+  }>(),
+  { size: 'sm' },
+);
+
+const emit = defineEmits<{
+  'update:modelValue': [value: boolean];
+  change: [value: boolean];
 }>();
 
-const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>();
+function onChange(event: Event): void {
+  const checked = (event.target as HTMLInputElement).checked;
+  emit('update:modelValue', checked);
+  emit('change', checked);
+}
 </script>
 
 <template>
   <span
     v-if="decorative"
     class="ui-check ui-check--decorative"
-    :class="{ 'is-on': modelValue || indeterminate, 'is-disabled': disabled }"
+    :class="[`ui-check--${size}`, { 'is-on': modelValue || indeterminate, 'is-disabled': disabled }]"
     aria-hidden="true"
   >
     <span class="ui-check__box">
       <Icon :name="indeterminate ? 'minus' : 'check'" size="md" />
     </span>
   </span>
-  <label v-else class="ui-check" :class="{ 'is-on': modelValue || indeterminate, 'is-disabled': disabled }">
+  <label
+    v-else
+    class="ui-check"
+    :class="[`ui-check--${size}`, { 'is-on': modelValue || indeterminate, 'is-disabled': disabled }]"
+  >
     <input
       class="ui-check__input"
       type="checkbox"
       :checked="modelValue"
       :indeterminate="indeterminate"
+      :aria-checked="indeterminate ? 'mixed' : undefined"
       :aria-label="label"
       :disabled="disabled"
-      @change="emit('update:modelValue', ($event.target as HTMLInputElement).checked)"
+      @change="onChange"
     />
     <span class="ui-check__box" aria-hidden="true">
       <Icon :name="indeterminate ? 'minus' : 'check'" size="md" />
@@ -49,21 +67,23 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>();
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
   flex: none;
-  border: var(--p-hairline) solid var(--color-line-strong);
-  border-radius: var(--radius-sm);
-  background: var(--ui-check-background, var(--color-surface-raised));
+  border: 0.8px solid var(--color-fill-4);
+  border-radius: 2px;
+  background: var(--ui-check-background, transparent);
   color: var(--color-text-on-accent);
   transition: background var(--duration-base) var(--ease-out),
     border-color var(--duration-base) var(--ease-out);
 }
+.ui-check--md .ui-check__box { width: 20px; height: 20px; }
 .ui-check.is-on .ui-check__box { background: var(--ui-check-background, var(--color-accent)); border-color: var(--color-accent); }
 .ui-check__input:focus,
 .ui-check__input:focus-visible { outline: none; }
 .ui-check__input:focus-visible + .ui-check__box { box-shadow: var(--p-focus-ring); }
 .ui-check__box svg { width: 12px; height: 12px; visibility: hidden; }
+.ui-check--md .ui-check__box svg { width: 14px; height: 14px; }
 .ui-check.is-on .ui-check__box svg { visibility: visible; }
 .ui-check__label { font-family: var(--font-ui); font-size: var(--text-base); color: var(--color-text); }
 </style>

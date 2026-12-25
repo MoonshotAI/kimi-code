@@ -2,9 +2,16 @@
 import { nextTick, ref } from 'vue';
 import Icon from './Icon.vue';
 
+type RadioCardOption = {
+  value: string;
+  label: string;
+  description?: string;
+  disabled?: boolean;
+};
+
 const props = defineProps<{
   modelValue: string;
-  options: { value: string; label: string; description?: string }[];
+  options: RadioCardOption[];
   ariaLabel?: string;
   disabled?: boolean;
 }>();
@@ -12,41 +19,57 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 
 defineSlots<{
-  'description-addon'?: (props: { option: { value: string; label: string; description?: string } }) => unknown;
-  detail?: (props: { option: { value: string; label: string; description?: string }; selected: boolean }) => unknown;
+  'description-addon'?: (props: { option: RadioCardOption }) => unknown;
+  detail?: (props: { option: RadioCardOption; selected: boolean }) => unknown;
 }>();
 
 const root = ref<HTMLElement>();
 
-function tabIndexOf(value: string, index: number): number {
-  const hasSelection = props.options.some((option) => option.value === props.modelValue);
-  if (hasSelection) return value === props.modelValue ? 0 : -1;
-  return index === 0 ? 0 : -1;
+function isOptionDisabled(option: RadioCardOption): boolean {
+  return props.disabled === true || option.disabled === true;
 }
 
-function select(value: string): void {
-  if (props.disabled || value === props.modelValue) return;
-  emit('update:modelValue', value);
+function tabIndexOf(option: RadioCardOption): number {
+  if (isOptionDisabled(option)) return -1;
+  const selected = props.options.find((item) => item.value === props.modelValue && !isOptionDisabled(item));
+  if (selected !== undefined) return option.value === selected.value ? 0 : -1;
+  const first = props.options.find((item) => !isOptionDisabled(item));
+  return option.value === first?.value ? 0 : -1;
 }
 
-function onCardClick(event: MouseEvent, value: string): void {
+function select(option: RadioCardOption): void {
+  if (isOptionDisabled(option) || option.value === props.modelValue) return;
+  emit('update:modelValue', option.value);
+}
+
+function onCardClick(event: MouseEvent, option: RadioCardOption): void {
   if (event.target instanceof Element && event.target.closest('.ui-radio-card__detail')) return;
-  select(value);
+  select(option);
+}
+
+function stepIndex(from: number, delta: number): number | undefined {
+  const count = props.options.length;
+  for (let step = 1; step <= count; step += 1) {
+    const next = (from + delta * step + count * step) % count;
+    const option = props.options[next];
+    if (option !== undefined && !isOptionDisabled(option)) return next;
+  }
+  return undefined;
 }
 
 function onKeydown(event: KeyboardEvent, index: number): void {
-  const count = props.options.length;
-  if (count === 0) return;
-  let next: number;
-  if (event.key === 'ArrowDown' || event.key === 'ArrowRight') next = (index + 1) % count;
-  else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') next = (index - 1 + count) % count;
-  else if (event.key === 'Home') next = 0;
-  else if (event.key === 'End') next = count - 1;
+  if (props.options.length === 0) return;
+  let next: number | undefined;
+  if (event.key === 'ArrowDown' || event.key === 'ArrowRight') next = stepIndex(index, 1);
+  else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') next = stepIndex(index, -1);
+  else if (event.key === 'Home') next = stepIndex(-1, 1);
+  else if (event.key === 'End') next = stepIndex(0, -1);
   else return;
   event.preventDefault();
+  if (next === undefined) return;
   const option = props.options[next];
   if (option === undefined) return;
-  select(option.value);
+  select(option);
   void nextTick(() => root.value?.querySelectorAll<HTMLElement>('.ui-radio-card__radio')[next]?.focus());
 }
 </script>
@@ -57,8 +80,8 @@ function onKeydown(event: KeyboardEvent, index: number): void {
       v-for="(option, index) in options"
       :key="option.value"
       class="ui-radio-card"
-      :class="{ 'is-on': option.value === modelValue }"
-      @click="onCardClick($event, option.value)"
+      :class="{ 'is-on': option.value === modelValue, 'is-disabled': isOptionDisabled(option) }"
+      @click="onCardClick($event, option)"
     >
       <div class="ui-radio-card__main">
         <button
@@ -66,8 +89,8 @@ function onKeydown(event: KeyboardEvent, index: number): void {
           type="button"
           role="radio"
           :aria-checked="option.value === modelValue"
-          :tabindex="tabIndexOf(option.value, index)"
-          :disabled="disabled"
+          :tabindex="tabIndexOf(option)"
+          :disabled="isOptionDisabled(option)"
           @keydown="onKeydown($event, index)"
         >
           <span class="ui-radio-card__dot" aria-hidden="true">
@@ -109,8 +132,9 @@ function onKeydown(event: KeyboardEvent, index: number): void {
   border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
 }
 .ui-radio-card:hover:not(.is-disabled) { background: var(--color-hover); }
-.ui-radio-cards.is-disabled .ui-radio-card { cursor: not-allowed; }
 .ui-radio-card.is-on { cursor: default; }
+.ui-radio-card.is-disabled { cursor: not-allowed; }
+.ui-radio-cards:not(.is-disabled) .ui-radio-card.is-disabled { opacity: 0.5; }
 .ui-radio-card:has(.ui-radio-card__radio:focus-visible) {
   box-shadow: inset var(--p-focus-ring);
 }
