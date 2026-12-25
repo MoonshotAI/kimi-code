@@ -149,6 +149,9 @@ describe('rejecting with a comment', () => {
     expect(decide).not.toHaveBeenCalled();
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(button(msg('approval.reject')).disabled).toBe(false);
+    key('4');
+    await vi.runAllTimersAsync();
+    expect(comment().value).toBe('');
   });
 });
 

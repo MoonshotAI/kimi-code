@@ -117,6 +117,7 @@ async function flush(): Promise<void> {
     await Promise.resolve();
     await nextTick();
   }
+  await nextMillisecond();
 }
 
 function stubPanelWidth(width: number): void {
@@ -600,7 +601,6 @@ describe('ChangesPanel', () => {
     text.value = 'Never mind';
     text.dispatchEvent(new Event('input'));
     await flush();
-    await nextMillisecond();
     [...el.querySelectorAll<HTMLButtonElement>('.ccb-actions button')].find((button) => button.textContent?.trim() === 'Cancel')!.click();
     await vi.waitFor(() => expect(el.querySelector('.ccb')).toBeNull());
     expect(onAttachComment).not.toHaveBeenCalled();
@@ -1132,11 +1132,16 @@ describe('ChangesPanel', () => {
     stubPanelWidth(420);
     const el = mountPanel();
     await flush();
-    const choose = async (label: string) => {
+    const option = async (label: string) => {
       if (document.querySelector('.ctb-display-menu') === null) await openDisplayMenu(el);
-      [...document.querySelectorAll<HTMLElement>('.ctb-display-menu .ui-menu-item')].find((item) => item.textContent?.trim().startsWith(label))!.click();
+      return [...document.querySelectorAll<HTMLElement>('.ctb-display-menu .ui-menu-item')].find((item) => item.textContent?.trim().startsWith(label))!;
+    };
+    const choose = async (label: string) => {
+      (await option(label)).click();
       await flush();
     };
+    const checked = async (label: string) => (await option(label)).getAttribute('aria-checked') === 'true';
+    const startsOn = ['Highlight changed words', 'Put tests and generated files last'];
     const shown = {
       'Hide whitespace changes': () => el.querySelector('.cfc')!.querySelectorAll('.cdl-row.is-del').length,
       'Highlight changed words': () => el.querySelector('.cfc')!.querySelectorAll('mark').length > 0,
@@ -1153,11 +1158,12 @@ describe('ChangesPanel', () => {
     };
     for (const [label, read] of Object.entries(shown)) {
       const [before, after] = expected[label as keyof typeof shown];
-      expect(read(), label).toEqual(before);
+      const on = startsOn.includes(label);
+      expect([read(), await checked(label)], label).toEqual([before, on]);
       await choose(label);
-      expect(read(), label).toEqual(after);
+      expect([read(), await checked(label)], label).toEqual([after, !on]);
       await choose(label);
-      expect(read(), label).toEqual(before);
+      expect([read(), await checked(label)], label).toEqual([before, on]);
     }
 
     const split = () => el.querySelector('.cdl-split') !== null;
@@ -1181,11 +1187,15 @@ describe('ChangesPanel', () => {
       await flush();
     };
     await search();
+    input.blur();
     el.querySelector<HTMLButtonElement>('.ctb-jump button[aria-label="Dismiss"]')!.click();
     await flush();
     expect([input.value, document.activeElement === input]).toEqual(['', true]);
 
-    const file = () => el.querySelectorAll('.cfc')[1]!;
+    const list = el.querySelector<HTMLElement>('.cp-list')!;
+    const file = () => el.querySelectorAll<HTMLElement>('.cfc')[1]!;
+    Object.defineProperty(list, 'scrollHeight', { value: 2000 });
+    Object.defineProperty(file(), 'offsetTop', { value: 900 });
     file().querySelector<HTMLButtonElement>('.cfc-path')!.click();
     await flush();
     expect(file().querySelector('[aria-expanded="false"]')).not.toBeNull();
@@ -1195,6 +1205,7 @@ describe('ChangesPanel', () => {
     expect(el.querySelector('.ctb-qo')).toBeNull();
     expect(file().textContent).toContain('gitService.test.ts');
     expect(file().querySelector('[aria-expanded="true"]')).not.toBeNull();
+    expect(list.scrollTop).toBeGreaterThan(800);
   });
 
   it('selects the first found file again when the user types on after moving down', async () => {

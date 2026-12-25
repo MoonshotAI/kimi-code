@@ -207,6 +207,7 @@ describe('the options of a conversation', () => {
     await openOptions();
     menuItem(msg('header.reopenSession')).click();
     await eventually(() => expect(restoreSession.mock.calls).toEqual([[rig.sessionId]]));
+    await eventually(() => expect(screen.queryByRole('menu')).toBeNull());
     await eventually(() => expect(sessionsStore().sessions.find(({ id }) => id === rig.sessionId)?.archived).toBeFalsy());
   });
 
