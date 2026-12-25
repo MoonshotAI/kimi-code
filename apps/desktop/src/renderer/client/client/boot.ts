@@ -112,7 +112,34 @@ export interface WorkspaceBootDeps {
   leaveToDraft: () => void;
   unpinSessions: (ids: string[]) => void;
   sessionSelection: UseSessionSelection;
+  prefetchConversation?: (sessionId: string) => void;
+  settleWorkspaceTrust?: () => Promise<void>;
   resumeObservationReads?: () => void;
+}
+
+const TRUST_BEFORE_LIST_MS = 50;
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function onMobileDevice(): boolean {
+  return isMobileDeviceFamily({
+    userAgent: typeof navigator === 'undefined' ? '' : navigator.userAgent,
+    maxTouchPoints: typeof navigator === 'undefined' ? 0 : (navigator.maxTouchPoints ?? 0),
+    hasDesktopBridge: hasDesktopBridge(),
+  });
+}
+
+function landingSessionId(): string | undefined {
+  const { activeSessionId, sessions } = sessionsStore();
+  if (activeSessionId !== undefined || typeof window === 'undefined') return undefined;
+  const requested = readSessionIdFromLocation(routeLocation());
+  if (requested === undefined && onMobileDevice()) return undefined;
+  const id = requested ?? sessions[0]?.id;
+  return id !== undefined && sessions.some((session) => session.id === id) && !sessionListStore().hasDeletedTombstone(id) ? id : undefined;
 }
 
 export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
@@ -235,7 +262,13 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
         sessionListStore().loadInitialSessionsByWorkspace(firedGroups, reportError));
       options.signal.throwIfAborted();
       if (initialLoad !== undefined) {
+        if (firstLoad && deps.settleWorkspaceTrust !== undefined) {
+          await Promise.race([deps.settleWorkspaceTrust(), wait(TRUST_BEFORE_LIST_MS)]);
+          options.signal.throwIfAborted();
+        }
         sessionListStore().setSessionsPreservingLiveUsage(initialLoad.sessions);
+        const landing = firstLoad ? landingSessionId() : undefined;
+        if (landing !== undefined) deps.prefetchConversation?.(landing);
       }
       const liveHydrateIds = sessionListStore().takePendingLiveHydrateIds();
       const hydratedLiveIds = new Set<string>();
@@ -309,11 +342,7 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
         deepLinkMainView === 'chat' &&
         urlSessionId === undefined &&
         activePluginPageKey.value === null &&
-        isMobileDeviceFamily({
-          userAgent: typeof navigator === 'undefined' ? '' : navigator.userAgent,
-          maxTouchPoints: typeof navigator === 'undefined' ? 0 : (navigator.maxTouchPoints ?? 0),
-          hasDesktopBridge: hasDesktopBridge(),
-        });
+        onMobileDevice();
       if (firstLoad && !sessionsStore().activeSessionId && allowMostRecent && !mobileRootLanding && nextSession !== undefined) {
         await hydrateTarget(nextSession.id);
         if (!sessionsStore().activeSessionId && !sessionListStore().hasDeletedTombstone(nextSession.id)) {

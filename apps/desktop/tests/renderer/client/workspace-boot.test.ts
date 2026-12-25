@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { watch } from 'vue';
 import type { AppSession, KimiWebApi, ReadRequestOptions, SessionGroupsPage } from '../../../src/renderer/core/api';
 import { sessionUrl, STORAGE_KEYS, UI_PREFERENCE_KEYS, uiPreferences } from '../../../src/renderer/core/lib';
 import { createWorkspaceBoot, type WorkspaceBootDeps, type UseWorkspaceBoot } from '../../../src/renderer/client/client/boot';
@@ -133,6 +134,8 @@ function setup() {
     unpinSessions: vi.fn(),
     sessionSelection: { selectSession, fetchSessionIntoList, backfillPinnedSession },
     resumeObservationReads: vi.fn(),
+    prefetchConversation: vi.fn(),
+    settleWorkspaceTrust: vi.fn(async () => {}),
   };
   const boot = createWorkspaceBoot(deps as unknown as WorkspaceBootDeps);
   boots.push(boot);
@@ -226,6 +229,51 @@ describe('workspace boot foreground and follow-up reads', () => {
     expect(deps.sessionSelection.selectSession).toHaveBeenCalledOnce();
     expect(deps.sessionSelection.selectSession).toHaveBeenCalledWith('url-target', { urlMode: 'replace', skipTrack: true });
     expect(sessionsStore().activeSessionId).toBe('url-target');
+  });
+
+  it.each([
+    { path: '/', opened: 'recent' },
+    { path: sessionUrl('live'), opened: 'live' },
+  ])('asks for the conversation of the session it is about to open before anything renders: $path', async ({ path, opened }) => {
+    vi.stubGlobal('window', { location: { pathname: path } });
+    const { boot, deps } = setup();
+    const rendered = vi.fn();
+    const stop = watch(() => sessionsStore().sessions, rendered);
+
+    await boot.load();
+    stop();
+
+    expect(deps.prefetchConversation).toHaveBeenCalledExactlyOnceWith(opened);
+    expect(deps.prefetchConversation.mock.invocationCallOrder[0]).toBeLessThan(rendered.mock.invocationCallOrder[0]!);
+    expect(deps.sessionSelection.selectSession.mock.calls.map(([id]) => id)).toEqual([opened]);
+
+    sessionsStore().setActiveSessionId(undefined);
+    await boot.load();
+    expect(deps.prefetchConversation).toHaveBeenCalledOnce();
+  });
+
+  it('renders the list once the workspace trust is known, so the composer is not blocked behind it', async () => {
+    const trust = deferred<void>();
+    const { boot, deps } = setup();
+    deps.settleWorkspaceTrust.mockReturnValue(trust.promise);
+    const pending = boot.load();
+    await vi.waitFor(() => expect(deps.settleWorkspaceTrust).toHaveBeenCalledOnce());
+    expect(sessionsStore().sessions).toEqual([]);
+
+    trust.resolve();
+    await pending;
+    expect(sessionsStore().activeSessionId).toBe('recent');
+
+    await boot.load();
+    expect(deps.settleWorkspaceTrust).toHaveBeenCalledOnce();
+  });
+
+  it('opens the session without waiting for a slow workspace trust read', async () => {
+    const { boot, deps } = setup();
+    deps.settleWorkspaceTrust.mockReturnValue(new Promise<void>(() => {}));
+    await boot.load();
+    expect(boot.initialized.value).toBe(true);
+    expect(sessionsStore().activeSessionId).toBe('recent');
   });
 
   it('does not replace an unresolved URL target with the most recent session on transient failure', async () => {
