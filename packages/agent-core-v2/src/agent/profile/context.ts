@@ -69,8 +69,9 @@ export async function loadAgentsMdDetailed(
   deps: ProfileContextDeps,
   workDir: string,
   brandHome?: string,
+  personalFs?: IHostFileSystem,
 ): Promise<LoadedAgentsMd> {
-  return loadAgentsMdForRoots(deps, brandHome, [workDir]);
+  return loadAgentsMdForRoots(deps, brandHome, [workDir], personalFs);
 }
 
 export interface LoadedAgentsMd {

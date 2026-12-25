@@ -26,7 +26,7 @@ import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInput
 import type { ContentPart, ToolCall } from '@moonshot-ai/core/llm/message';
 import { stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
 
-import { displayBlockToDiff } from './convert';
+import { displayBlockToDiff, userTextToAcpContent } from './convert';
 import {
   assistantDeltaToSessionUpdate,
   replayedToolTitle,
@@ -148,7 +148,7 @@ function userContent(
       const image = images?.get(part.imageUrl.url);
       if (image !== undefined) blocks.push({ type: 'image', ...image });
     } else if (command === undefined && part.type === 'text' && part.text && !isUserPromptSubmitHookPart(part)) {
-      blocks.push({ type: 'text', text: part.text });
+      blocks.push(userTextToAcpContent(part.text));
     }
   }
   return blocks;

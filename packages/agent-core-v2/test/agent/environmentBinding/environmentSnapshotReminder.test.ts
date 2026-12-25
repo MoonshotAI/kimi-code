@@ -1,5 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
 import { join } from 'pathe';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -85,19 +86,19 @@ describe('environment_snapshot reminder', () => {
     expect(texts).toHaveLength(1);
     expect(texts[0]).toContain('<system-reminder>');
     expect(texts[0]).toContain('You are running on **Linux**; the Bash tool executes commands using **bash (`/bin/bash`)**.');
-    expect(texts[0]).toContain(`The current working directory is \`${workDir}\`.`);
+    expect(texts[0]).toContain(`The current working directory is \`${resolve(workDir)}\`.`);
     expect(texts[0]).toContain('src/');
     expect(texts[0]).toContain('index.ts');
     expect(texts[0]).not.toContain('objects/');
     expect(texts[0]).not.toContain('.bin/');
     expect(texts[0]).not.toContain('.DS_Store');
     expect(texts[0]).toContain('## Additional Directories');
-    expect(texts[0]).toContain(`### ${extraDir}`);
+    expect(texts[0]).toContain(`### ${resolve(extraDir)}`);
     expect(texts[0]).toContain('extra.txt');
 
     const sp = loop.getSystemPrompt();
     expect(sp).not.toContain('# Environment');
-    expect(sp).not.toContain(workDir);
+    expect(sp).not.toContain(resolve(workDir));
     expect(sp).not.toContain('src/');
     expect(sp).not.toContain('## Additional Directories');
     expect(sp).toContain('secret files such as `.env`');

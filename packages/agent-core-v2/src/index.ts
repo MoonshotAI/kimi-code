@@ -714,6 +714,7 @@ export * from '#/agent/environmentBinding/workspaceDirsReminder';
 export * from '#/agent/agentsMdReminder/agentsMdContextReminder';
 export * from '#/agent/prompt/messageContent';
 export * from '#/agent/prompt/promptEvents';
+export * from '#/agent/prompt/mentionTag';
 export * from '#/agent/prompt/promptMetadataText';
 export * from '#/agent/replayBuilder/types';
 export * from '#/agent/replayBuilder/fold';

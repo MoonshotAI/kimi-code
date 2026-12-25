@@ -1,5 +1,6 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
 import { join } from 'pathe';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -123,7 +124,7 @@ describe('workspace_dirs reminder', () => {
 
     await compactForReminderTest(ctx, model());
     await runReminderTurn(ctx, model(), 'after compaction');
-    expect(reminderTexts(ctx, 'environment_snapshot').at(-1)).toContain(firstDir);
+    expect(reminderTexts(ctx, 'environment_snapshot').at(-1)).toContain(resolve(firstDir));
     expect(reminderTexts(ctx, 'workspace_dirs')).toHaveLength(0);
 
     dirs.push(secondDir);

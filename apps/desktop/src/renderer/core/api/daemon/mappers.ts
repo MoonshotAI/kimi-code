@@ -583,6 +583,7 @@ export function toAppQueuedInput(wire: WireQueuedInput): AppQueuedInput {
     ...(wire.skills === undefined ? {} : { skills: wire.skills }),
     ...(wire.client_metadata === undefined ? {} : { clientMetadata: wire.client_metadata }),
     createdAt: wire.created_at,
+    ...(wire.steer === undefined ? {} : { steer: wire.steer }),
   };
 }
 
