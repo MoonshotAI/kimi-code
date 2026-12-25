@@ -86,6 +86,7 @@ import type { ColorToken } from '#/tui/theme';
 import { errorReportHintLine } from '../constant/feedback';
 import { formatStepDebugTiming } from '#/utils/usage/debug-timing';
 import { isTurnPromptEvent, isTurnSteerEvent, isUserSteerOrigin } from '../utils/steer-delivery';
+import { toolStatusText } from '../utils/tool-status-text';
 import { nextTranscriptId } from '../utils/transcript-id';
 import { isToolCallId } from '../utils/turn-timeline';
 import type { BtwPanelController } from './btw-panel';
@@ -826,8 +827,8 @@ export class SessionEventHandler {
       if (event.output.text.length > 0) tc.appendLiveOutput(event.output.text);
       return;
     }
-    const status = event.fields['status'];
-    if (typeof status !== 'string' || status.length === 0 || this.toolStatuses.get(event.toolCallId) === status) return;
+    const status = toolStatusText(event.fields);
+    if (status === undefined || this.toolStatuses.get(event.toolCallId) === status) return;
     this.toolStatuses.set(event.toolCallId, status);
     tc.appendProgress(status, { replace: event.fields['statusReplace'] === true });
   }

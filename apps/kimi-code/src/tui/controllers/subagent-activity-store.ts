@@ -14,6 +14,7 @@ import {
   parseStreamingArgs,
   serializeToolResultOutput,
 } from '../utils/event-payload';
+import { toolStatusText } from '../utils/tool-status-text';
 
 export interface SubToolCallActivity {
   readonly id: string;
@@ -196,8 +197,7 @@ export class SubagentActivityStore {
         return;
       }
       case 'tool.updated': {
-        const status = event.fields['status'];
-        const text = event.output?.text ?? (event.output === undefined && typeof status === 'string' ? status : undefined);
+        const text = event.output === undefined ? toolStatusText(event.fields) : event.output.text;
         if (text === undefined || text.trim().length === 0) return;
         const record = this.records.get(event.agentId);
         const call = record === undefined ? undefined : this.findToolCall(record, event.toolCallId);

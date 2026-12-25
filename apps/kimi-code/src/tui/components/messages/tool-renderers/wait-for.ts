@@ -3,6 +3,7 @@ import type { Component } from '@moonshot-ai/pi-tui';
 import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
+import { tasksStillRunningText } from '#/tui/utils/tool-status-text';
 
 import { formatGoalElapsed } from '../goal-format';
 import { renderTruncated } from './truncated';
@@ -102,7 +103,7 @@ function glanceLines(view: WaitForResultView): string[] {
     case 'timed_out':
     case 'interrupted': {
       if (view.runningCount === 0) return [];
-      const summary = stillRunning(view.runningCount);
+      const summary = tasksStillRunningText(view.runningCount);
       if (view.runningSamples.length === 0) return [summary];
       const remaining = view.runningCount - view.runningSamples.length;
       return [
@@ -133,18 +134,11 @@ function glanceLines(view: WaitForResultView): string[] {
           }),
         );
       }
-      if (view.runningCount > 0) parts.push(stillRunning(view.runningCount));
+      if (view.runningCount > 0) parts.push(tasksStillRunningText(view.runningCount));
       if (parts.length > 0) lines.push(parts.join(' · '));
       return lines;
     }
   }
-}
-
-function stillRunning(count: number): string {
-  return t({
-    en: `${String(count)} background task${count === 1 ? '' : 's'} still running`,
-    zh: `${String(count)} 个后台任务仍在运行`,
-  });
 }
 
 export function parseWaitForOutput(output: string): WaitForResultView | undefined {
