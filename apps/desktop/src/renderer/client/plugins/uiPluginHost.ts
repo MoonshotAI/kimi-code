@@ -382,6 +382,7 @@ interface RegisteredToolInternal {
   pluginId: string;
   name: string;
   overwrite: boolean;
+  disclosure?: 'inline' | 'deferred';
   description: string;
   parameters: Record<string, unknown>;
   hasPresent: boolean;
@@ -3899,10 +3900,15 @@ async function handleRpcRequest(
       if (instance.tools.has(name) && !overwrite) {
         throw new Error(`Tool "${name}" is already registered; pass overwrite: true to replace it`);
       }
+      const rawDisclosure = params['disclosure'];
+      if (rawDisclosure !== undefined && rawDisclosure !== 'inline' && rawDisclosure !== 'deferred') {
+        throw new Error('tools.register disclosure must be "inline" or "deferred"');
+      }
       const entry: RegisteredToolInternal = {
         pluginId,
         name,
         overwrite,
+        ...(rawDisclosure !== undefined ? { disclosure: rawDisclosure } : {}),
         description: typeof params['description'] === 'string' ? params['description'] : '',
         parameters:
           typeof params['parameters'] === 'object' && params['parameters'] !== null
@@ -3918,6 +3924,7 @@ async function handleRpcRequest(
           pluginId,
           name: entry.name,
           overwrite: entry.overwrite,
+          ...(entry.disclosure !== undefined ? { disclosure: entry.disclosure } : {}),
           description: entry.description,
           parameters: entry.parameters,
           hasPresent: entry.hasPresent,
@@ -5235,6 +5242,7 @@ async function reRegisterAllWsExtensions(): Promise<void> {
             pluginId: instance.pluginId,
             name: tool.name,
             overwrite: true,
+            ...(tool.disclosure !== undefined ? { disclosure: tool.disclosure } : {}),
             description: tool.description,
             parameters: tool.parameters,
             hasPresent: tool.hasPresent,

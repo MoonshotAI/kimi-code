@@ -219,6 +219,18 @@ export class PluginRuntimeToolService extends Service implements IPluginRuntimeT
       );
     }
 
+    if (
+      input.disclosure !== undefined &&
+      input.disclosure !== 'inline' &&
+      input.disclosure !== 'deferred'
+    ) {
+      throw new Error2(
+        ErrorCodes.VALIDATION_FAILED,
+        `Invalid dynamic plugin tool disclosure "${String(input.disclosure)}"`,
+        { details: { pluginId, toolName: name } },
+      );
+    }
+
     if (this.isBuiltinOrProtectedToolName(name) || this.isHostToolReservedInAnyAgent(name)) {
       const msg = `Plugin "${pluginId}" cannot register or overwrite built-in/host tool "${name}"`;
       await this.governance
@@ -626,6 +638,11 @@ export class AgentPluginRuntimeToolService
         if (event.sessionId !== undefined && event.sessionId !== this.sessionContext.sessionId) {
           return;
         }
+        this.sync();
+      }),
+    );
+    this._register(
+      this.loop.beforeStart('plugin.runtime-tools', async () => {
         this.sync();
       }),
     );
