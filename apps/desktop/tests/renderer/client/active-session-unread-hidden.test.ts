@@ -164,8 +164,15 @@ describe('active session unread on turn end', () => {
     try {
       const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
       startKimiClient();
-      const hooks = await import('../../../src/renderer/client/composables');
-      const stores = await import('../../../src/renderer/client/stores');
+      const hooks = {
+        ...(await import('../../../src/renderer/client/composables/useWorkspaceBoot')),
+        ...(await import('../../../src/renderer/client/composables/useSessionSelection')),
+        ...(await import('../../../src/renderer/client/composables/useActiveSession')),
+        ...(await import('../../../src/renderer/client/composables/usePromptPipeline')),
+      };
+      const stores = {
+        ...(await import('../../../src/renderer/client/stores/sessionViews')),
+      };
       await hooks.useWorkspaceBoot().load();
       await hooks.useSessionSelection().selectSession(target.id);
       expect(hooks.useActiveSession().activeSessionId.value).toBe(target.id);
