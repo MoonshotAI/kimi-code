@@ -132,15 +132,9 @@ function archiveTime(iso: string): string {
         :aria-label="t('settings.archivedSearch')"
         :placeholder="t('settings.archivedSearch')"
       />
-      <Select
-        :model-value="archiveWsFilter"
-        :options="archiveWorkspaceSelectOptions"
-        size="sm"
-        :aria-label="t('settings.archivedAllWorkspaces')"
-        @update:model-value="archiveWsFilter = $event as string"
-      />
       <SegmentedControl
         size="sm"
+        class="archive-sort"
         :model-value="archiveSort"
         :options="[
           { value: 'archived-desc', label: t('settings.archivedSortArchived'), icon: 'clock' },
@@ -149,6 +143,17 @@ function archiveTime(iso: string): string {
         ]"
         @update:model-value="archiveSort = $event as 'archived-desc' | 'created-desc' | 'name-asc'"
       />
+      <div class="archive-ws">
+        <Select
+          :model-value="archiveWsFilter"
+          :options="archiveWorkspaceSelectOptions"
+          :menu-min-width="240"
+          menu-align="end"
+          size="sm"
+          :aria-label="t('settings.archivedAllWorkspaces')"
+          @update:model-value="archiveWsFilter = $event as string"
+        />
+      </div>
     </div>
 
     <div v-if="archivedLoading" class="archive-loading" role="status">
@@ -199,7 +204,7 @@ function archiveTime(iso: string): string {
 
 <style scoped>
 .panel-desc {
-  margin: 0;
+  margin: 0 0 var(--space-6);
   max-width: 560px;
   font-size: var(--text-xs);
   line-height: 18px;
@@ -207,16 +212,22 @@ function archiveTime(iso: string): string {
 }
 .archive-toolbar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   min-height: var(--space-8);
-  margin-bottom: var(--space-3);
+  margin-bottom: var(--space-4);
 }
 .archive-search {
-  flex: 1 1 160px;
+  flex: 1 1 auto;
   width: auto;
-  min-width: 160px;
+  min-width: 0;
+}
+.archive-sort,
+.archive-ws {
+  flex: none;
+}
+.archive-ws {
+  max-width: min(200px, 40%);
 }
 .archive-loading { position: relative; }
 .archive-sr-only {
