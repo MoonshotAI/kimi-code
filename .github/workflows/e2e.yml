@@ -55,8 +55,10 @@ name: E2E
 # The macOS Desktop suite took more than an hour in two shards, so it runs in
 # three. In two shards the Web suite ran into its 105-minute limit on a slow
 # machine, and its first shard is the heaviest, so it runs in four.
-# On Windows the Web suite runs in five. Shards hold equal numbers of cases,
-# not equal minutes, and in four the second one took 62 of its 65 minutes.
+# On Windows the Web suite runs in five. A Windows machine takes one to three
+# times as long as a Linux one for the same cases, and in four the heaviest
+# shard would pass its 65 minutes on a machine more than 2.2 times slower.
+# Windows also runs the scenarios, not the self-tests, of the new terminal renderer.
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
 # minutes past the hour keep it off the top of the hour, when GitHub delays
 # and sometimes drops scheduled runs. If any job does not pass, the notify
@@ -372,6 +374,7 @@ jobs:
           WINDOWS_JOBS: |
             [
               { "surface": "tui", "shard": 1, "shards": 1 },
+              { "surface": "tui", "variant": "dom", "shard": 1, "shards": 1, "scenariosOnly": true },
               { "surface": "acp", "shard": 1, "shards": 1, "extraProjects": "--project=acp-bare" },
               { "surface": "desktop", "shard": 1, "shards": 4 },
               { "surface": "desktop", "shard": 2, "shards": 4 },
@@ -420,10 +423,10 @@ jobs:
           fi
           linux=''
           if [[ "$system" != windows ]]; then linux=${surface/all/tui acp desktop web}; fi
-          # A few named cases do not need shards.
+          # A few named cases do not need shards, nor a second machine for another terminal mode.
           pick() {
             jq -c --arg surface "$surface" --arg cases "$cases" \
-              'map(select($surface == "all" or .surface == $surface)) | if $cases == "" then . else map(select(.shard == 1) | .shards = 1) end' <<<"$1"
+              'map(select($surface == "all" or .surface == $surface)) | if $cases == "" then . else map(select(.shard == 1 and (.variant | not)) | .shards = 1) end' <<<"$1"
           }
           windows='[]'
           if [[ "$system" != linux ]]; then windows=$(pick "$WINDOWS_JOBS"); fi
@@ -868,7 +871,7 @@ jobs:
           retention-days: 7
 
   windows:
-    name: Windows ${{ matrix.surface }} after Linux (optional${{ matrix.shards > 1 && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }})
+    name: Windows ${{ matrix.surface }}${{ matrix.variant && format(' {0}', matrix.variant) || '' }} after Linux (optional${{ matrix.shards > 1 && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }})
     needs: [gate, build, tui, acp, desktop, web]
     if: >-
       ${{ !cancelled() && needs.gate.outputs.nightly != 'true' &&
@@ -941,24 +944,24 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$tmp", "TMP=$tmp"
       - name: Run the scenarios and driver self-tests on Windows
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=${{ matrix.surface }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
         env:
           TESTKIT_CLI_BUILD: dist
-          E2E_SCENARIOS_ONLY: ${{ needs.gate.outputs.self_tests == 'false' && '1' || '' }}
+          E2E_SCENARIOS_ONLY: ${{ (needs.gate.outputs.self_tests == 'false' || matrix.scenariosOnly) && '1' || '' }}
           E2E_SUITE_MINUTES: '65'
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
-          E2E_PROGRESS_SOURCE: e2e-results-windows-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
+          E2E_PROGRESS_SOURCE: e2e-results-windows-${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: e2e-windows-${{ matrix.surface }}-report${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
+          name: e2e-windows-${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}-report${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           path: tests/e2e/playwright-report/
           retention-days: 7
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: e2e-windows-${{ matrix.surface }}-failure${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
+          name: e2e-windows-${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}-failure${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           path: tests/e2e/test-results/
           retention-days: 7
       - name: Rerun each failed case five times on this commit to see whether it fails every time
@@ -971,21 +974,21 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: e2e-records-windows-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
+          name: e2e-records-windows-${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           path: ${{ runner.temp }}/e2e-records/records/
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: e2e-frames-windows-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
+          name: e2e-frames-windows-${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           path: ${{ runner.temp }}/e2e-records/frames/
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: e2e-recordings-windows-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
+          name: e2e-recordings-windows-${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           path: ${{ runner.temp }}/e2e-records/recordings/
           if-no-files-found: ignore
           retention-days: 7
@@ -993,12 +996,12 @@ jobs:
         if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify) }}
         continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
-          name: e2e-results-windows-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
+          name: e2e-results-windows-${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           path: ${{ runner.temp }}/e2e-results.json
           retention-days: 7
 
   windows-nightly:
-    name: Windows ${{ matrix.surface }} (optional${{ matrix.shards > 1 && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }})
+    name: Windows ${{ matrix.surface }}${{ matrix.variant && format(' {0}', matrix.variant) || '' }} (optional${{ matrix.shards > 1 && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }})
     needs: [gate, build]
     if: ${{ needs.gate.outputs.nightly == 'true' }}
     runs-on: windows-latest
