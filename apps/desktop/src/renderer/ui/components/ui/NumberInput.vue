@@ -130,7 +130,7 @@ defineExpose({ focus, el });
       @mousedown.prevent
       @click="stepBy(-1)"
     >
-      <Icon class="ui-number-input__minus" name="minus" size="sm" />
+      <Icon class="ui-number-input__minus" name="minus" size="md" />
       <TooltipBubble :target="decEl ?? null" :text="t('common.decrease')" />
     </button>
     <input
@@ -160,7 +160,7 @@ defineExpose({ focus, el });
       @mousedown.prevent
       @click="stepBy(1)"
     >
-      <Icon name="plus" size="sm" />
+      <Icon name="plus" size="md" />
       <TooltipBubble :target="incEl ?? null" :text="t('common.increase')" />
     </button>
   </div>
@@ -170,19 +170,18 @@ defineExpose({ focus, el });
 .ui-number-input {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
   width: 100%;
-  padding: 0 var(--space-1);
-  border: var(--p-hairline) solid var(--color-line-strong);
+  padding: 3px;
+  border: none;
   border-radius: var(--radius-md);
-  background: var(--color-surface-overlay);
-  box-shadow: var(--shadow-xs);
-  transition: border-color var(--duration-base) var(--ease-out),
+  background: var(--color-hover);
+  transition: background var(--duration-base) var(--ease-out),
     box-shadow var(--duration-base) var(--ease-out);
 }
+.ui-number-input:hover:not(.is-disabled) { background: var(--color-selected); }
 .ui-number-input--md { height: 38px; }
-.ui-number-input--sm { height: 32px; border-radius: var(--radius-sm); }
-.ui-number-input:focus-within { border-color: var(--color-accent); box-shadow: var(--p-focus-ring); }
+.ui-number-input--sm { height: 32px; border-radius: var(--radius-md); }
+.ui-number-input:focus-within { box-shadow: inset 0 0 0 1px var(--color-accent); }
 .ui-number-input.is-disabled { opacity: 0.5; cursor: not-allowed; }
 .ui-number-input__field {
   flex: 1 1 auto;
@@ -198,7 +197,7 @@ defineExpose({ focus, el });
   line-height: var(--leading-normal);
   text-align: center;
 }
-.ui-number-input--sm .ui-number-input__field { font-size: var(--text-sm); }
+.ui-number-input--sm .ui-number-input__field { font-size: var(--text-base); line-height: 20px; }
 .ui-number-input__field:focus { outline: none; }
 .ui-number-input__field::placeholder { color: var(--color-text-faint); }
 .ui-number-input__field:disabled { cursor: not-allowed; }
@@ -211,15 +210,14 @@ defineExpose({ focus, el });
   height: var(--icon-button-sm);
   padding: 0;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--color-text);
   cursor: pointer;
   transition: var(--motion-hover);
 }
-.ui-number-input__step:hover:not(:disabled) { background: var(--color-hover); color: var(--color-text); }
+.ui-number-input__step:hover:not(:disabled) { background: var(--color-selected); color: var(--color-text); }
 .ui-number-input__step:focus,
 .ui-number-input__step:focus-visible { outline: none; }
-.ui-number-input__minus { transform: scaleX(calc(20 / 12)); }
 .ui-number-input__step:disabled { opacity: 0.4; cursor: not-allowed; }
 </style>

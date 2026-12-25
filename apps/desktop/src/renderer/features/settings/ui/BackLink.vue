@@ -23,9 +23,9 @@ defineExpose({ el });
   height: 26px;
   padding: 0 var(--space-2) 0 var(--space-1);
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: transparent;
-  color: var(--color-text);
+  color: var(--color-text-muted);
   font-family: var(--font-ui);
   font-size: var(--text-base);
   line-height: 20px;
@@ -35,6 +35,7 @@ defineExpose({ el });
 }
 .back-link:hover {
   background: var(--color-hover);
+  color: var(--color-text);
 }
 .back-link:focus-visible {
   outline: none;
@@ -44,6 +45,6 @@ defineExpose({ el });
   width: 18px;
   height: 18px;
   flex: none;
-  color: var(--color-text-muted);
+  color: currentColor;
 }
 </style>

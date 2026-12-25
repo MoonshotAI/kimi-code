@@ -42,8 +42,9 @@ onBeforeUnmount(() => {
           @click="emit('back')"
           @keydown="onKeydown"
         />
+        <span class="settings-subpage-sep" aria-hidden="true">/</span>
         <span v-if="$slots.lead" class="settings-subpage-lead"><slot name="lead" /></span>
-        <h3 class="settings-subpage-title settings-heading">{{ title }}</h3>
+        <h3 class="settings-subpage-title">{{ title }}</h3>
         <slot name="title-trail" />
       </div>
       <p v-if="description" class="settings-subpage-desc">{{ description }}</p>
@@ -51,8 +52,6 @@ onBeforeUnmount(() => {
     <slot />
   </section>
 </template>
-
-<style scoped src="./settings-heading.css"></style>
 
 <style scoped>
 .settings-subpage {
@@ -67,17 +66,37 @@ onBeforeUnmount(() => {
 .settings-subpage-headline {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
   min-height: var(--space-8);
 }
 .settings-subpage-back {
   flex: none;
   margin-left: calc(-1 * var(--space-1));
 }
+.settings-subpage-sep {
+  flex: none;
+  padding-right: var(--space-2);
+  color: var(--color-text-faint);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  line-height: 20px;
+}
 .settings-subpage-lead {
   display: inline-flex;
   flex: none;
   align-items: center;
+  margin-right: var(--space-2);
+}
+.settings-subpage-title {
+  margin: 0;
+  min-width: 0;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  font-weight: var(--weight-regular);
+  line-height: 20px;
+}
+.settings-subpage-title + :deep(*) {
+  margin-left: var(--space-1-5);
 }
 .settings-subpage-desc {
   margin: var(--space-1) 0 0;
