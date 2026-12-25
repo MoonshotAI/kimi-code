@@ -1,6 +1,7 @@
 import { ipcRenderer } from 'electron';
 import {
   asPrPreviewExitResult,
+  asPrPreviewOpenWindowResult,
   asPrPreviewProgress,
   asPrPreviewStartResult,
   asPrPreviewState,
@@ -243,6 +244,13 @@ export const releaseBridge: ReleaseBridge = {
     }
     const result = asPrPreviewStartResult(await ipcRenderer.invoke('kimi:pr-preview-start', input));
     return result ?? { status: 'error', code: 'network-error', message: 'invalid pr-preview-start response' };
+  },
+  openPrPreviewWindow: async (input) => {
+    if (typeof input !== 'string') {
+      return { status: 'error', code: 'invalid-pr', message: 'invalid pull request input' };
+    }
+    const result = asPrPreviewOpenWindowResult(await ipcRenderer.invoke('kimi:pr-preview-open-window', input));
+    return result ?? { status: 'error', code: 'network-error', message: 'invalid pr-preview-open-window response' };
   },
   cancelPrPreviewDownload: async () => {
     await ipcRenderer.invoke('kimi:pr-preview-cancel');

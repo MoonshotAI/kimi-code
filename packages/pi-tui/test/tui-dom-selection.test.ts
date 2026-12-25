@@ -451,6 +451,96 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("highlights none of the selected text that an absolutely positioned element paints over, and still copies it", async () => {
+		const screen = new Screen(20, 3);
+		try {
+			const label = block("[x]");
+			Object.assign(label.style, { position: "absolute", top: 0, left: 6, userSelect: "none" });
+			const frame = box({}, block("first line"), block("second line"), label);
+			assert.deepStrictEqual(await screen.show(frame), ["first [x]e", "second line", ""]);
+			assert.strictEqual(await screen.select([0, 0], [19, 1]), "first line\nsecond line");
+			assert.deepStrictEqual(screen.highlighted(), ["first e", "second line", ""]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("leaves the covered text unhighlighted by a selection that starts after frames without one, wherever the cover moved", async () => {
+		const screen = new Screen(20, 3);
+		try {
+			const label = block("[x]");
+			Object.assign(label.style, { position: "absolute", top: 0, left: 6, userSelect: "none" });
+			const frame = box({}, block("first line"), block("second line"), label);
+			await screen.show(frame);
+			assert.deepStrictEqual(await screen.tui.draw(), ["first [x]e", "second line", ""]);
+			assert.strictEqual(await screen.select([0, 0], [19, 1]), "first line\nsecond line");
+			assert.deepStrictEqual(screen.highlighted(), ["first e", "second line", ""]);
+
+			await screen.click([0, 2]);
+			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
+			label.style.left = 2;
+			assert.deepStrictEqual(await screen.tui.draw(), ["fi[x] line", "second line", ""]);
+			assert.deepStrictEqual(screen.highlighted(), ["", "", ""]);
+			assert.strictEqual(await screen.select([0, 0], [19, 1]), "first line\nsecond line");
+			assert.deepStrictEqual(screen.highlighted(), ["fi line", "second line", ""]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("copies the rows a lineClamp hides with the rest of a selection across its block", async () => {
+		const screen = new Screen(20, 3);
+		try {
+			const command = block("npm test\nnpm run lint");
+			command.style.lineClamp = 1;
+			assert.deepStrictEqual(await screen.show(block("before"), command, block("after")), [
+				"before",
+				"npm test…",
+				"after",
+			]);
+			assert.strictEqual(await screen.select([0, 0], [2, 2]), "before\nnpm test\nnpm run lint\naft");
+			assert.deepStrictEqual(screen.highlighted(), ["before", "npm test", "aft"]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("takes the text a lineClamp hides into a selection that reaches its ellipsis, and leaves the ellipsis unlit", async () => {
+		const screen = new Screen(20, 3);
+		try {
+			const command = block("npm test\nnpm run lint");
+			command.style.lineClamp = 1;
+			const cut = block("abcdefgh\nnext");
+			Object.assign(cut.style, { width: 6, lineClamp: 1 });
+			assert.deepStrictEqual(await screen.show(command, cut), ["npm test…", "abcde…", ""]);
+			assert.strictEqual(await screen.select([0, 0], [7, 0]), "npm test");
+			assert.strictEqual(await screen.select([0, 0], [8, 0]), "npm test\nnpm run lint");
+			assert.deepStrictEqual(screen.highlighted(), ["npm test", "", ""]);
+			assert.strictEqual(await screen.select([0, 0], [19, 0]), "npm test\nnpm run lint");
+			assert.strictEqual(await screen.select([0, 1], [4, 1]), "abcde");
+			assert.strictEqual(await screen.select([0, 1], [5, 1]), "abcdefgh\nnext");
+			assert.deepStrictEqual(screen.highlighted(), ["", "abcde", ""]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("takes the rest of a row that textOverflow cuts into a selection that reaches its ellipsis, and leaves the ellipsis unlit, as a lineClamp does", async () => {
+		const screen = new Screen(20, 3);
+		try {
+			const cut = block("hello wide world\nsecond line");
+			Object.assign(cut.style, { width: 8, flexShrink: 0, textWrap: "nowrap", textOverflow: "ellipsis" });
+			assert.deepStrictEqual(await screen.show(cut, block("next")), ["hello w…", "second …", "next"]);
+			assert.strictEqual(await screen.select([0, 0], [6, 0]), "hello w");
+			assert.strictEqual(await screen.select([0, 0], [7, 0]), "hello wide world");
+			assert.deepStrictEqual(screen.highlighted(), ["hello w", "", ""]);
+			assert.strictEqual(await screen.select([7, 0], [3, 1]), "ide world\nseco");
+			assert.deepStrictEqual(screen.highlighted(), ["", "seco", ""]);
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("selects the text of an element moved by its insets where the element shows", async () => {
 		const screen = new Screen(20, 3);
 		try {

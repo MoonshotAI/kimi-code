@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import {
   CoreLoopEvent,
   IAgentCronService,
+  IAgentFileHistoryService,
   IAgentGoalService,
   IAgentLifecycleService,
   IAgentLoopService,
@@ -83,7 +84,10 @@ import {
   CLI_SHUTDOWN_TIMEOUT_MS,
   CLI_USER_AGENT_PRODUCT,
   PROMPT_CLEANUP_TIMEOUT_MS,
+  PROMPT_FILE_HISTORY_TIMEOUT_MS,
+  PROMPT_READER_CHECK_TIMEOUT_MS,
 } from '#/constant/app';
+import { drainStdio, readerGone, tolerateClosedReader } from '#/cli/headless-exit';
 import { WORKTREE_LISTED_FILES, WORKTREE_SHORT_SHA_LENGTH } from '#/constant/worktree';
 import { currentKimiProfile, currentKimiRegionResolution } from '#/utils/region';
 import { isDirectory, resumeElsewhereHint } from '#/utils/session-directory';
@@ -127,6 +131,8 @@ export async function runV2Print(
   io: PromptRunIO = {},
 ): Promise<void> {
   const startedAt = Date.now();
+  tolerateClosedReader(process.stdout);
+  tolerateClosedReader(process.stderr);
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
   const promptProcess = io.process ?? process;
@@ -171,6 +177,7 @@ export async function runV2Print(
   let restorePermission = async (): Promise<void> => {};
   let quiesceAgents = async (): Promise<void> => {};
   let releaseQuiescence: (() => void) | undefined;
+  let settleFileHistory = async (): Promise<void> => {};
   let flushWires = async (): Promise<void> => {};
   let sessionJournalScope = '';
   let journalFlushFailed = false;
@@ -186,9 +193,11 @@ export async function runV2Print(
       } finally {
         try {
           await Promise.all([
-            raceWithTimeout(flushWires(), CLI_SHUTDOWN_TIMEOUT_MS).catch(() => {
-              journalFlushFailed = true;
-            }),
+            raceWithTimeout(settleFileHistory(), PROMPT_FILE_HISTORY_TIMEOUT_MS)
+              .then(() => raceWithTimeout(flushWires(), CLI_SHUTDOWN_TIMEOUT_MS))
+              .catch(() => {
+                journalFlushFailed = true;
+              }),
             telemetryService !== undefined
               ? raceWithTimeout(telemetryService.shutdown(), CLI_SHUTDOWN_TIMEOUT_MS)
               : Promise.resolve(),
@@ -282,6 +291,7 @@ export async function runV2Print(
     quiesceAgents = async () => {
       releaseQuiescence = await quiesceSessionAgents(resolved.session, resolved.agent);
     };
+    settleFileHistory = () => settleSessionFileHistory(resolved.session, resolved.agent);
     flushWires = () => flushSessionWires(resolved.session, resolved.agent);
     sessionJournalScope = `${resolved.session.accessor.get(ISessionContext).scope('agents')}/`;
 
@@ -716,9 +726,9 @@ async function runNativeTurn(
           ceilingS: taskConfig?.printWaitCeilingS ?? PRINT_WAIT_CEILING_S_DEFAULT,
           maxTurns: taskConfig?.printMaxTurns ?? PRINT_MAX_TURNS_DEFAULT,
           countPending: () => countPendingBackgroundTasks(session),
-          suppressTaskNotifications: () => {
+          suppressTaskNotifications: (options) => {
             const active = agent.accessor.get(IAgentTaskService).list(true);
-            loop.suppressTaskNotifications(active.map((task) => task.taskId), { onRestore: true });
+            loop.suppressTaskNotifications(active.map((task) => task.taskId), options);
           },
           drain: () => drainBackgroundTasks(session, taskConfig?.printWaitCeilingS),
           turnEndings,
@@ -728,6 +738,7 @@ async function runNativeTurn(
           goalActive: () => goalService.getGoal().goal?.status === 'active',
           cronNextFireAt: () => cronService.getNextFireTime(),
           turnActive: () => loop.snapshot().state === 'running',
+          readerGone: () => outputLostItsReader(stdout),
         });
       } catch (error) {
         if (error instanceof PrintSteeredTurnFailedError) {
@@ -753,6 +764,12 @@ async function runNativeTurn(
     projectedSubscription.dispose();
     subscription.dispose();
   }
+}
+
+async function outputLostItsReader(output: PromptOutput): Promise<boolean> {
+  if (output !== process.stdout) return false;
+  await drainStdio([process.stdout], PROMPT_READER_CHECK_TIMEOUT_MS);
+  return readerGone(process.stdout);
 }
 
 const PRINT_EXIT_SESSION_OCCUPIED = 4;
@@ -972,7 +989,7 @@ export interface PrintBackgroundPolicyInput {
   readonly ceilingS: number;
   readonly maxTurns: number;
   readonly countPending: () => number;
-  readonly suppressTaskNotifications?: () => void;
+  readonly suppressTaskNotifications?: (options: { readonly onRestore: boolean }) => void;
   readonly drain: () => Promise<void>;
   readonly turnEndings: PrintTurnEndings;
   readonly skipTurnId: number;
@@ -981,6 +998,7 @@ export interface PrintBackgroundPolicyInput {
   readonly goalActive?: () => boolean;
   readonly cronNextFireAt?: () => number | null;
   readonly turnActive?: () => boolean;
+  readonly readerGone?: () => Promise<boolean>;
 }
 
 export async function applyPrintBackgroundPolicy(
@@ -990,7 +1008,12 @@ export async function applyPrintBackgroundPolicy(
   let turns = 0;
   let lastPastFireAt: number | undefined;
   let cronWedged = false;
+  let turnEnded = true;
   for (;;) {
+    if ((turnEnded || input.turnActive?.() !== true) && (await input.readerGone?.()) === true) {
+      input.suppressTaskNotifications?.({ onRestore: false });
+      return;
+    }
     if (input.turnActive?.() === true) {
       const ended = await input.turnEndings.next(deadline - input.now(), input.skipTurnId);
       if (ended !== null && ended.reason !== 'completed') {
@@ -1000,6 +1023,7 @@ export async function applyPrintBackgroundPolicy(
         input.warn(`print turn wait ceiling reached (${input.ceilingS}s), finishing`);
         return;
       }
+      turnEnded = true;
       continue;
     }
 
@@ -1010,6 +1034,10 @@ export async function applyPrintBackgroundPolicy(
       );
       if (ended === null && input.now() >= deadline) {
         input.warn(`print goal wait ceiling reached (${input.ceilingS}s), finishing`);
+        return;
+      }
+      if (ended !== null && (await input.readerGone?.()) === true) {
+        input.suppressTaskNotifications?.({ onRestore: false });
         return;
       }
     }
@@ -1031,13 +1059,14 @@ export async function applyPrintBackgroundPolicy(
           if (ended !== null && ended.reason !== 'completed') {
             throw new PrintSteeredTurnFailedError(formatTurnEndingFailure(ended));
           }
+          turnEnded = ended !== null;
           continue;
         }
       }
     }
 
     if (input.mode !== 'steer') {
-      input.suppressTaskNotifications?.();
+      input.suppressTaskNotifications?.({ onRestore: true });
       if (input.mode === 'drain') await input.drain();
       return;
     }
@@ -1057,6 +1086,7 @@ export async function applyPrintBackgroundPolicy(
     if (ended.reason !== 'completed') {
       throw new PrintSteeredTurnFailedError(formatTurnEndingFailure(ended));
     }
+    turnEnded = true;
   }
 }
 
@@ -1158,6 +1188,17 @@ async function quiesceSessionAgents(
       setTimeout(resolve, PROMPT_QUIESCE_POLL_MS);
     });
   }
+}
+
+async function settleSessionFileHistory(
+  session: ISessionScopeHandle,
+  mainAgent: IAgentScopeHandle,
+): Promise<void> {
+  await Promise.allSettled(
+    collectSessionAgentHandles(session, mainAgent).map(async (handle) =>
+      handle.accessor.get(IAgentFileHistoryService).settled(),
+    ),
+  );
 }
 
 async function flushSessionWires(

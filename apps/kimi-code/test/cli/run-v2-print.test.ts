@@ -6,6 +6,7 @@ import {
   createPrintTurnEndings,
   formatTrustGatedMcpWarning,
   PrintSteeredTurnFailedError,
+  type PrintBackgroundPolicyInput,
   type PrintTurnEnding,
   type PrintTurnEndings,
 } from '#/cli/v2/run-v2-print';
@@ -274,6 +275,69 @@ describe('applyPrintBackgroundPolicy', () => {
     expect(fireTurnEnded).toBe(true);
     expect(cronNextFireAt).toHaveBeenCalledTimes(2);
     expect(countPending).not.toHaveBeenCalled();
+  });
+
+  describe('when nobody reads the output any more', () => {
+    function waitingRun(turns: ScriptedEntry[], overrides: Partial<PrintBackgroundPolicyInput>) {
+      const turnEndings = scriptedTurnEndings(turns);
+      const input = {
+        mode: 'steer',
+        ceilingS: 3600,
+        maxTurns: 50,
+        countPending: vi.fn(() => 1),
+        suppressTaskNotifications: vi.fn(),
+        drain: vi.fn(async () => {}),
+        turnEndings: { next: vi.fn(turnEndings.next) },
+        skipTurnId: 1,
+        warn: vi.fn(),
+        now: () => 0,
+        readerGone: async () => true,
+        ...overrides,
+      } satisfies PrintBackgroundPolicyInput;
+      return input;
+    }
+
+    it.each(['steer', 'drain', 'exit'] as const)('ends after the turn of the prompt in %s mode, without waiting for tasks, a goal or a cron job', async (mode) => {
+      const input = waitingRun([{ event: ending(2) }], { mode, goalActive: () => true, cronNextFireAt: () => 60_000, turnActive: () => true });
+      await applyPrintBackgroundPolicy(input);
+      expect(input.turnEndings.next).not.toHaveBeenCalled();
+      expect(input.drain).not.toHaveBeenCalled();
+      expect(input.suppressTaskNotifications).toHaveBeenCalledExactlyOnceWith({ onRestore: false });
+    });
+
+    it.each([
+      { waitsFor: 'a background task', overrides: {} },
+      { waitsFor: 'a goal', overrides: { goalActive: () => true } },
+      { waitsFor: 'a cron job', overrides: { cronNextFireAt: () => 60_000 } },
+    ])('ends after the later turn during which the reader left, while it waits for $waitsFor', async ({ overrides }) => {
+      let gone = false;
+      const input = waitingRun([
+        { event: ending(2) },
+        { event: ending(3), apply: () => { gone = true; } },
+        { event: ending(4) },
+      ], { ...overrides, readerGone: async () => gone });
+      await applyPrintBackgroundPolicy(input);
+      expect(input.turnEndings.next).toHaveBeenCalledTimes(2);
+    });
+
+    it('lets a turn that is still running finish', async () => {
+      let running = false;
+      let firesAt: number | null = 60_000;
+      const next = vi.fn<PrintTurnEndings['next']>()
+        .mockImplementationOnce(async () => {
+          running = true;
+          firesAt = null;
+          return null;
+        })
+        .mockImplementationOnce(async () => {
+          running = false;
+          return ending(2);
+        });
+      const input = waitingRun([], { turnEndings: { next }, cronNextFireAt: () => firesAt, turnActive: () => running, readerGone: async () => running || firesAt === null });
+      await applyPrintBackgroundPolicy(input);
+      expect(next).toHaveBeenCalledTimes(2);
+      expect(running).toBe(false);
+    });
   });
 
   it('throws when a cron-fire steered turn does not complete', async () => {

@@ -4,6 +4,7 @@ import {
   type PrPreviewActiveInfo,
   type PrPreviewBridge,
   type PrPreviewExitResult,
+  type PrPreviewOpenWindowResult,
   type PrPreviewProgress,
   type PrPreviewRollbackNotice,
   type PrPreviewStartFailureCode,
@@ -17,6 +18,7 @@ export type {
   PrPreviewActiveInfo,
   PrPreviewBridge,
   PrPreviewExitResult,
+  PrPreviewOpenWindowResult,
   PrPreviewProgress,
   PrPreviewRollbackNotice,
   PrPreviewStartFailureCode,
@@ -34,6 +36,7 @@ export interface PrPreviewController {
   active: Ref<PrPreviewActiveInfo | null>;
   lastRollback: Ref<PrPreviewRollbackNotice | null>;
   update: Ref<PrPreviewUpdateInfo | null>;
+  extraWindow: Ref<boolean>;
   busy: Ref<boolean>;
   progress: Ref<PrPreviewProgress | null>;
   modalOpen: Ref<boolean>;
@@ -43,6 +46,7 @@ export interface PrPreviewController {
   refreshState: () => Promise<void>;
   checkUpdate: () => Promise<void>;
   start: (input: string) => Promise<PrPreviewStartResult>;
+  openWindow: (input: string) => Promise<PrPreviewOpenWindowResult>;
   cancel: () => Promise<void>;
   exit: () => Promise<PrPreviewExitResult>;
   dismissRollback: () => Promise<void>;
@@ -63,6 +67,7 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
   const active = shallowRef<PrPreviewActiveInfo | null>(null);
   const lastRollback = shallowRef<PrPreviewRollbackNotice | null>(null);
   const update = shallowRef<PrPreviewUpdateInfo | null>(null);
+  const extraWindow = ref(false);
   const busy = ref(false);
   const progress = shallowRef<PrPreviewProgress | null>(null);
   const modalOpen = ref(false);
@@ -78,6 +83,7 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
     active.value = state.active;
     lastRollback.value = state.lastRollback;
     update.value = normalizeActivePrPreviewUpdate(state.active, state.update);
+    extraWindow.value = state.extraWindow === true;
   };
 
   if (bridge !== undefined && typeof bridge.onPrPreviewProgress === 'function') {
@@ -91,7 +97,7 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
   }
 
   const checkUpdate = async (): Promise<void> => {
-    if (typeof bridge?.checkPrPreviewUpdate !== 'function' || active.value === null || busy.value) return;
+    if (extraWindow.value || typeof bridge?.checkPrPreviewUpdate !== 'function' || active.value === null || busy.value) return;
     lastUpdateCheckAt = Date.now();
     try {
       applyState(await bridge.checkPrPreviewUpdate());
@@ -124,6 +130,24 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
       const result = await bridge.startPrPreview(input);
       await refreshState();
       return result;
+    } catch (error) {
+      return {
+        status: 'error',
+        code: 'network-error',
+        message: error instanceof Error ? error.message : String(error),
+      };
+    } finally {
+      busy.value = false;
+      progress.value = null;
+    }
+  };
+
+  const openWindow = async (input: string): Promise<PrPreviewOpenWindowResult> => {
+    if (bridge === undefined || typeof bridge.openPrPreviewWindow !== 'function') return { status: 'unavailable' };
+    busy.value = true;
+    progress.value = null;
+    try {
+      return await bridge.openPrPreviewWindow(input);
     } catch (error) {
       return {
         status: 'error',
@@ -178,6 +202,7 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
     active,
     lastRollback,
     update,
+    extraWindow,
     busy,
     progress,
     modalOpen,
@@ -187,6 +212,7 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
     refreshState,
     checkUpdate,
     start,
+    openWindow,
     cancel,
     exit,
     dismissRollback,

@@ -139,9 +139,13 @@ const root = new VStack([
   { component: new VStack([editor]), basis: 'auto', minSize: 1 },
 ]);
 tui.setLayoutRoot(root);
-tui.addLayoutEffect(() => {
-  if (view.updateStickyMessage()) tui.requestRender();
-});
+if (tui instanceof TuiDomScreen) {
+  view.followScroll(tui);
+} else {
+  tui.addLayoutEffect(() => {
+    if (view.updateStickyMessage()) tui.requestRender();
+  });
+}
 tui.start();
 const frame = (): void => (tui as unknown as { doRender(): void }).doRender();
 tui.requestRender();

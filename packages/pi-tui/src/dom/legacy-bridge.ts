@@ -54,6 +54,7 @@ import {
 	type Rect,
 	recountChildren,
 	removingChildren,
+	reportScrollIfMoved,
 	rootOf,
 	type ScrollHooks,
 	ScrollView,
@@ -563,6 +564,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		element.contentLinesWidth = width;
 		const metrics = { contentWidth: width, contentHeight, viewportWidth: width, viewportHeight };
 		Object.assign(element[scrollMetricsSymbol], metrics);
+		reportScrollIfMoved(element);
 	}
 
 	detach(document: TuiDocument): void {

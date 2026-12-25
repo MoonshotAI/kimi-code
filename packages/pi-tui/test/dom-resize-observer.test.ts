@@ -398,6 +398,32 @@ describe("ResizeObserver", () => {
 		tui.stop();
 	});
 
+	it("reports 0 by 0 the elements a TuiDomScreen takes out of its document as it stops, and their size on the next screen", async () => {
+		const block = new TextBlock("x");
+		const mounted = new Box();
+		mounted.append(block);
+		const component: DomComponent = {
+			[DOM_ELEMENT]: () => mounted,
+			render: () => [],
+			invalidate: () => {},
+		};
+		const sizes: string[] = [];
+		const observer = new ResizeObserver(([entry]) => sizes.push(size(entry!.contentRect)));
+		observer.observe(block);
+		const first = new TestTui(10, 3);
+		await first.start();
+		first.host.setLayoutRoot(new VStack([{ component, basis: 1 }]));
+		assert.deepStrictEqual(await first.draw(), ["x", "", ""]);
+		first.stop();
+		assert.deepStrictEqual(sizes, ["10x1", "0x0"]);
+		const second = new TestTui(10, 3);
+		await second.start();
+		second.host.setLayoutRoot(new VStack([{ component, basis: 1 }]));
+		assert.deepStrictEqual(await second.draw(), ["x", "", ""]);
+		assert.deepStrictEqual(sizes, ["10x1", "0x0", "10x1"]);
+		second.stop();
+	});
+
 	it("paints in the frame of a TuiDomScreen what a callback changes, without asking the screen for another", async () => {
 		const tui = new TestTui(20, 3);
 		const block = new TextBlock("x");
