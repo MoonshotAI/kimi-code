@@ -161,7 +161,7 @@ With the new fullscreen renderer (**New fullscreen renderer**, Beta) turned on i
 - **Git branch**: click it in the status bar to copy the branch name
 - **Retry error**: while a request is being retried, click the error under `Retrying` to copy the whole error
 
-Each of them lights up under the pointer. After each copy, `Copied!` appears in the top-right corner.
+Each of them lights up under the pointer and darkens while you press it. After a copy, the top-right corner shows `Copied!`, or `Copied via terminal` when no system clipboard was available and your terminal copied the text instead. If the copy fails, it shows the error.
 
 ## External editor
 
