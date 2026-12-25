@@ -5,9 +5,10 @@ import { usingClipboard } from './clipboard';
 import { dropFile } from './drop-file';
 import { Notices, type NoticeWindows } from './notices';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
+import { FAKE_PROVIDER_DEFAULTS } from '@moonshot-ai/testkit/model';
 import type { Locator, Page } from '@playwright/test';
 
-import { describeUsage, figureValue, usageMismatch, type ShownUsage } from '../support/context-usage';
+import { describeUsage, figureMatches, usageMismatch, type ShownUsage } from '../support/context-usage';
 import { mostlyColored } from '../support/pasted-image';
 import { clockTime, sentAtMatches, showsClockTime } from '../support/sent-time';
 import type { DriverEvidence } from '../support/record-data';
@@ -308,6 +309,8 @@ const CONTINUE = 'Continue';
 const QUEUE_WAITING = /\d+ waiting to send$/;
 const RETRYING = /Retrying \((\d+)\/\d+\)/;
 const MESSAGE_TIME = '.msg-time';
+const DEFAULT_WINDOW = FAKE_PROVIDER_DEFAULTS.maxContextSize;
+const QUEUE_REMOVE = 'Remove';
 const QUEUE_COUNT = /(\d+) waiting to send$/;
 const COMPACTION_FIGURES = /^(\S+) → (\S+) tokens$/;
 const CONTEXT_USAGE = /Used (\S+) (?:\/ (\S+) tokens|· \S+ left of (\S+)) \((\d+)%\)$/;
@@ -2086,13 +2089,13 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (outcome === 'over') throw new Error(`expectRetrying() wanted the conversation to say it is making attempt ${attempt}, but the turn ended after it showed ${seen.length === 0 ? 'no retry' : JSON.stringify(seen)}.\n${await this.describe()}`);
   }
 
-  async expectContextUsage(tokens: number): Promise<void> {
+  async expectContextUsage(tokens: number, window: number = DEFAULT_WINDOW): Promise<void> {
     let shown: ShownUsage | undefined;
     let problem = 'it shows no context usage';
     try {
       await until(`the context usage to show ${tokens} tokens`, async () => {
         shown = await this.contextUsage();
-        problem = shown === undefined ? 'it shows no context usage' : usageMismatch(shown, tokens) ?? '';
+        problem = shown === undefined ? 'it shows no context usage' : usageMismatch(shown, tokens, window) ?? '';
         return problem === '' ? true : undefined;
       }, { timeoutMs: TIMEOUTS.wait });
     } catch (cause) {
@@ -2112,7 +2115,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async queueCount(): Promise<{ readonly shown: number; readonly queued: number } | undefined> {
     const header = (await this.queuePanel().getByText(QUEUE_WAITING).allTextContents()).at(0);
     const shown = header === undefined ? undefined : QUEUE_COUNT.exec(header.trim())?.[1];
-    return shown === undefined ? undefined : { shown: Number(shown), queued: (await this.queuedTexts()).length };
+    return shown === undefined ? undefined : { shown: Number(shown), queued: await this.queuePanel().getByRole('button', { name: QUEUE_REMOVE, exact: true }).count() };
   }
 
   async expectQueued(text: string): Promise<void> {
@@ -2943,11 +2946,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     };
   }
 
-  async compact(instruction?: string): Promise<void> {
-    const before = await this.wait('the context usage to show before compacting', async () => {
-      const shown = await this.contextUsage();
-      return shown !== undefined && (figureValue(shown.max) ?? 0) > 0 && (figureValue(shown.used) ?? 0) > 0 ? shown : undefined;
-    });
+  async compact(instruction?: string, reported?: number): Promise<void> {
     const figures = this.conversation().getByText(COMPACTION_FIGURES);
     const earlier = await figures.count();
     const { ended } = await this.submitCompact('compact()', instruction);
@@ -2958,6 +2957,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (outcome === 'failed') throw new Error(`compact() saw the compaction fail.\n${await this.describe()}`);
     let shown = 'no token figures';
     let after: ShownUsage | undefined;
+    const from = reported === undefined ? 'its own count' : `the ${reported} tokens the model last reported`;
     try {
       await until('the compaction to show the context usage before and after it', async () => {
         if ((await figures.count()) <= earlier) return undefined;
@@ -2965,10 +2965,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
         shown = JSON.stringify(text);
         after = await this.contextUsage();
         const match = COMPACTION_FIGURES.exec(text);
-        return match !== null && match[1] === before.used && match[2] === after?.used ? true : undefined;
+        if (match === null || match[2] !== after?.used) return undefined;
+        return reported === undefined || figureMatches(match[1]!, reported) ? true : undefined;
       }, { timeoutMs: TIMEOUTS.wait });
     } catch (cause) {
-      throw new Error(`compact() expected the compaction to count from the ${before.used} tokens the context usage showed before it to the ${after?.used ?? '?'} it shows after it, but the compaction shows ${shown}.\n${await this.describe()}`, { cause });
+      throw new Error(`compact() expected the compaction to count from ${from} to the ${after?.used ?? '?'} tokens the context usage shows after it, but the compaction shows ${shown}.\n${await this.describe()}`, { cause });
     }
   }
 
@@ -5267,8 +5268,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   private async queuedTexts(): Promise<string[]> {
-    const labels = await this.queuePanel().getByRole('button').allTextContents();
-    return labels.map((label) => label.trim()).filter((label) => label !== '' && label !== 'Remove');
+    const labels = await this.queuePanel().locator('button:not([aria-expanded])').allTextContents();
+    return labels.map((label) => label.trim()).filter((label) => label !== '' && label !== QUEUE_REMOVE);
   }
 
   private queuedMessage(text: string): Locator {
@@ -5526,14 +5527,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     let problem = '';
     const counts = async (run: Locator): Promise<string> => {
       const summary = squashed((await run.locator(ACTIVITY_SUMMARY).allTextContents()).at(0) ?? '');
-      if (summary === '') return '';
+      const grouped = await run.locator(`${BLOCK}:not(${REPLY})`).count();
+      if (summary === '') return grouped > 1 ? `its group of ${grouped} cards shows no summary above them` : '';
       const cards = run.locator(`${BLOCK}:not(${REPLY})`).filter({ has: label });
       const count = await cards.count();
-      let failed = 0;
-      for (let index = 0; index < count; index += 1) {
-        const status = await this.toolStatus(cards.nth(index));
-        if (status === 'failed' || status === 'rejected') failed += 1;
-      }
+      const failed = await cards.filter({ has: this.page.locator(`${STATE}[aria-label="error"]${SHOWN}`) }).count();
       const shown = summary.split(' · ').map((part) => clause.exec(part)).find((match) => match !== null);
       if (Number(shown?.[1] ?? 0) === count && Number(shown?.[2] ?? 0) === failed) return '';
       return `its group lists ${count} ${TOOL_LABELS[expectation.name]} call(s) with ${failed} failed while the summary above them says ${JSON.stringify(summary)}`;

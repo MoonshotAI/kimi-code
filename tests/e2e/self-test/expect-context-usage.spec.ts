@@ -4,7 +4,7 @@ import { expect, reportedContext, selfTest } from '../support/scenario';
 
 selfTest('expectContextUsage', {
   positive: {
-    'sees the tokens the model reported for the latest reply': {
+    'sees the tokens the model reported for the latest reply from the second reply on, since the terminal shows its own estimate after the first': {
       run: async ({ product, model }) => {
         model.script(say('Ready.'), say('Still ready.'));
         await product.send('Are you ready?');

@@ -883,6 +883,7 @@ function goalState(screen: Screen): GoalState {
   return badge === 'active' || badge === 'paused' || badge === 'blocked' ? badge : 'none';
 }
 
+const DEFAULT_WINDOW = FAKE_PROVIDER_DEFAULTS.maxContextSize;
 const TUI_RETRYING = /Retrying \((\d+)\/\d+\)/;
 const CONTEXT_USAGE = /context: (\d+)% \((\S+)\/(\S+)\)/;
 
@@ -3687,7 +3688,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (outcome === 'over') throw this.failure(`expectRetrying() wanted the CLI to say it is making attempt ${attempt}, but the turn ended after it showed ${seen.size === 0 ? 'no retry' : JSON.stringify([...seen])}.`, await this.read());
   }
 
-  async expectContextUsage(tokens: number): Promise<void> {
+  async expectContextUsage(tokens: number, window: number = DEFAULT_WINDOW): Promise<void> {
     let shown: ShownUsage | undefined;
     let problem = 'it shows no context usage';
     let screen: Screen | undefined;
@@ -3695,7 +3696,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       await until(`the status line to show ${tokens} tokens of context`, async () => {
         screen = await this.read();
         shown = contextUsage(screen);
-        problem = shown === undefined ? 'it shows no context usage' : usageMismatch(shown, tokens) ?? '';
+        problem = shown === undefined ? 'it shows no context usage' : usageMismatch(shown, tokens, window) ?? '';
         return problem === '' ? true : undefined;
       }, { timeoutMs: TIMEOUTS.wait });
     } catch {
