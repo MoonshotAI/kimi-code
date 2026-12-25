@@ -18,7 +18,7 @@ function setup() {
   };
   const scope = effectScope();
   const preview = scope.run(() => useProjectFilePreview({
-    shell: { projectId: ref('p1'), project: ref(project) } as never, openFile, openMedia, notifyError,
+    shell: { projectId: ref('p1'), project: ref(project) } as never, openFile, openMedia, notifyError, notifyMissing: vi.fn(),
   }))!;
   return { preview, openFile, openMedia, notifyError, scope };
 }
