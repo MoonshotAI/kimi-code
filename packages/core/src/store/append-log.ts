@@ -148,6 +148,7 @@ export class AppendLogStore {
   private flushErrors = 0;
   private maxFlushMs = 0;
   private maxInFlightBytes = 0;
+  private readonly droppedOnClose = new Map<string, number>();
   private readonly listeners = new Set<ListenerEntry>();
   private readonly logger: Pick<LogImpl, 'warn'>;
   private readonly createStorageError: StorageErrorFactory;
@@ -400,6 +401,17 @@ export class AppendLogStore {
     return state !== undefined && this.modified(state, this.diskState(scope, key));
   }
 
+  unflushedCount(scopePrefix: string): number {
+    let total = 0;
+    for (const [id, state] of this.logs) {
+      if (fromLogId(id).scope.startsWith(scopePrefix)) total += state.pending.length;
+    }
+    for (const [scope, count] of this.droppedOnClose) {
+      if (scope.startsWith(scopePrefix)) total += count;
+    }
+    return total;
+  }
+
   private modified(state: LogState, disk: StorageRevision | undefined): boolean {
     if (state.recovery?.externallyModifiedAtStart === true) return true;
     const known = state.knownLength;
@@ -519,6 +531,9 @@ export class AppendLogStore {
       }
     } finally {
       const id = logId(scope, key);
+      if (state.pending.length > 0) {
+        this.droppedOnClose.set(scope, (this.droppedOnClose.get(scope) ?? 0) + state.pending.length);
+      }
       if (this.logs.get(id) === state) this.logs.delete(id);
     }
   }

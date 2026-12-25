@@ -48,6 +48,7 @@ export interface IAppendLogStore {
   acquire(scope: string, key: string): IDisposable;
   drainRetirements(): Promise<void>;
   externallyModified(scope: string, key: string): boolean;
+  unflushedCount(scopePrefix: string): number;
   bindWriteGuard(scope: string, key: string, guard: () => boolean): IDisposable;
 }
 
