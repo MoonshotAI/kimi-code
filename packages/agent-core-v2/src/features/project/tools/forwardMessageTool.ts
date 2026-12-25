@@ -1,3 +1,4 @@
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
@@ -21,19 +22,19 @@ import {
 } from '#/agent/toolExecutor/toolPrepared';
 import { toInputJsonSchema } from '#/tool/input-schema';
 
-import { ISessionMessagingService } from '../sessionMessaging';
-import { userTextWithoutThreadReferences } from '../threadMentions';
+import { wordsToForward, type UserWords } from '../forwardedWords';
+import { ISessionMessagingService, type SendProjectMessageResult } from '../sessionMessaging';
+import { deliveryReceipt, receiversText } from './sendMessageTool';
 
 export const ForwardMessageInputSchema = z.object({
   to: z
-    .string()
-    .min(1)
-    .describe('Target thread_id to receive the forwarded user message verbatim.'),
+    .union([z.string().min(1), z.array(z.string().min(1)).min(1)])
+    .describe('Receiver: a thread_id, or an array of thread_ids to forward the same user message to several threads.'),
   note: z
     .string()
     .max(240)
     .optional()
-    .describe('Optional brief 1-sentence routing note attached alongside the forwarded user message.'),
+    .describe('Optional note of one sentence in your own words, shown apart from the user message: context the thread lacks, or which part of the message is meant for it.'),
   delivery: z
     .enum(['turn', 'steer'])
     .optional()
@@ -49,13 +50,19 @@ export interface IForwardMessageTool extends NativeAgentTool<ForwardMessageInput
 export const IForwardMessageTool = createDecorator<IForwardMessageTool>('projectForwardMessageTool');
 
 const DESCRIPTION =
-  'Forward the current user message verbatim to a target Project Thread and IMMEDIATELY end your Coordinator turn. Prefer ForwardMessage over SendMessage whenever the user sends detailed instructions, logs, feedback, or an @thread message meant directly for an existing Thread so nothing is lost or delayed by paraphrasing.';
+  "Forward the user's message of this turn, word for word and with its attachments, to one or more existing Project Threads. Use it by default when the user gives instructions, feedback, an answer or an approval about work a thread has: only forwarded words count as said by the user. The thread also sees the end of your last message before it, so a short answer such as \"yes\" keeps its question. Your turn goes on: deal with what is left of the message, then finish with at most one short line. Do not repeat the forwarded text, do the work yourself or poll.";
+
+const NOTHING_TO_FORWARD =
+  'The user wrote nothing in this turn, and only messages of the current turn can be forwarded. Use SendMessage for your own words, and do not say that the user approved something.';
 
 export class ForwardMessageTool implements IForwardMessageTool {
   declare readonly _serviceBrand: undefined;
   readonly name = 'ForwardMessage' as const;
   readonly description = DESCRIPTION;
   readonly parameters: Record<string, unknown> = toInputJsonSchema(ForwardMessageInputSchema);
+
+  /** Receivers by the id of the user's message. */
+  private readonly forwarded = new Map<string, Set<string>>();
 
   constructor(
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
@@ -67,7 +74,7 @@ export class ForwardMessageTool implements IForwardMessageTool {
     return {
       type: 'execute',
       prepared: {
-        description: `Forwarding user message to ${args.to}`,
+        description: `Forwarding user message to ${receiversText(args.to)}`,
         concurrencySafe: false,
         approvalRule: this.name,
       },
@@ -79,40 +86,50 @@ export class ForwardMessageTool implements IForwardMessageTool {
   ): Promise<ToolReturn> {
     const { args, context } = ctx;
     try {
-      const userText = extractLatestUserMessageText(this.loop);
-      if (userText.length === 0) {
-        return failedToolReturn(
-          'No user message text found in the current turn to forward. Use SendMessage instead.',
-        );
+      const to = (typeof args.to === 'string' ? [args.to] : args.to).map((id) => id.trim());
+      const receiversOf = (messageId: string): string[] => to.filter((id) => this.forwarded.get(messageId)?.has(id) === true);
+      const words = wordsToForward(this.loop, context.turnId, (id) => receiversOf(id).length > 0);
+      if (words === undefined) return failedToolReturn(NOTHING_TO_FORWARD);
+      const repeated = receiversOf(words.messages.at(-1)!.id);
+      if (repeated.length > 0) {
+        return failedToolReturn(`This message was already forwarded to ${repeated.join(', ')}. Nothing was sent.`);
       }
-      const summary = summarizeForwardedText(userText);
-      const sent = await this.messaging.sendMessage({
-        fromAgentId: this.scopeContext.agentId,
-        to: args.to,
-        summary,
-        content: userText,
-        delivery: args.delivery,
-        turnId: context.turnId,
-        forwarded: true,
-        note: args.note,
-      });
+
+      // One message each, so that every forwarded text equals a message of the user.
+      let sent: SendProjectMessageResult | undefined;
+      for (const { id, text, attachments } of words.messages) {
+        sent = await this.messaging.sendMessage({
+          fromAgentId: this.scopeContext.agentId,
+          to: args.to,
+          summary: headlineOf({ text, attachments }),
+          content: text,
+          delivery: args.delivery,
+          turnId: context.turnId,
+          forwarded: true,
+          note: args.note,
+          replyTo: words.replyTo,
+          attachments,
+        });
+        this.forwarded.set(id, new Set([...(this.forwarded.get(id) ?? []), ...to]));
+      }
+      const attachments = words.messages.flatMap((message) => message.attachments);
+      const left = words.earlier.filter((message) => receiversOf(message.id).length < to.length);
       return textToolReturn(
         JSON.stringify({
-          ok: true,
+          ...deliveryReceipt(sent!),
           forwarded: true,
-          message_id: sent.message.id,
-          to: sent.targetAgentId,
-          target_label: sent.targetLabel,
-          summary: sent.message.summary,
-          note: sent.message.note ?? null,
-          forwarded_text: userText,
-          delivery: sent.message.delivery,
-          accepted_as: sent.acceptedAs,
+          note: sent!.message.note ?? null,
+          ...(attachments.length === 0 ? {} : { attachments: attachmentNames(attachments) }),
+          ...(words.messages.length === 1 ? {} : { user_messages: words.messages.length }),
+          ...(left.length === 0
+            ? {}
+            : {
+                not_forwarded: `These were left out. The user also wrote earlier in this turn: ${left
+                  .map((message) => JSON.stringify(headlineOf(message)))
+                  .join(', ')}. If these receivers need it, tell them with SendMessage, as your own words.`,
+              }),
+          next: 'Deal with what is left of the user message, if anything, then finish with at most one short line. The thread reports back by itself; do not poll ThreadList.',
         }),
-        {
-          stopTurn: true,
-          stopTurnReason: 'forwarded_to_thread',
-        },
       );
     } catch (error) {
       return failedToolReturn(error instanceof Error ? error.message : String(error));
@@ -120,25 +137,18 @@ export class ForwardMessageTool implements IForwardMessageTool {
   }
 }
 
-export function extractLatestUserMessageText(loop: Pick<IAgentLoopService, 'history'>): string {
-  const history = loop.history();
-  for (let i = history.length - 1; i >= 0; i -= 1) {
-    const msg = history[i];
-    if (msg === undefined || msg.role !== 'user') continue;
-    const kind = msg.origin?.kind ?? 'user';
-    if (kind !== 'user' && kind !== 'skill_activation' && kind !== 'plugin_command') continue;
-    const raw = msg.content
-      .filter((part): part is { readonly type: 'text'; readonly text: string } => part.type === 'text')
-      .map((part) => part.text)
-      .join('\n');
-    const cleaned = cleanForwardedUserText(raw);
-    if (cleaned.length > 0) return cleaned;
-  }
-  return '';
+/** One entry per thing the user attached; a compression caption belongs to the image after it. */
+function attachmentNames(parts: readonly ContentPart[]): string[] {
+  return parts.flatMap((part) => {
+    if (part.type === 'image_url') return [part.imageUrl.name ?? 'image'];
+    if (part.type === 'video_url') return [part.videoUrl.name ?? 'video'];
+    if (part.type === 'audio_url') return ['audio'];
+    return part.type === 'text' && !part.text.startsWith('<system>') ? ['file'] : [];
+  });
 }
 
-export function cleanForwardedUserText(raw: string): string {
-  return userTextWithoutThreadReferences(raw);
+function headlineOf({ text, attachments }: Pick<UserWords, 'text' | 'attachments'>): string {
+  return text === '' ? attachmentNames(attachments).join(', ') : summarizeForwardedText(text);
 }
 
 function summarizeForwardedText(text: string): string {

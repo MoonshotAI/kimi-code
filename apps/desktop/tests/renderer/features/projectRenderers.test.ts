@@ -143,6 +143,19 @@ describe('messages in the project chat', () => {
     expect(host.querySelectorAll('.chat-row--none')).toHaveLength(1);
   });
 
+  it('names each receiver of forwarded words, says who still waits, and shows the answer after it', () => {
+    projectsStore().setSessionPendingMessages('s1', [{
+      id: 'f1', from: 'main', fromLabel: 'Coordinator', to: 'node', targetLabel: 'node', summary: 'Hi', content: 'Hi', delivery: 'turn', forwarded: true, createdAt: '2026-12-24T10:52:00.000Z',
+    }]);
+    const { host } = chat([user('Hi'), assistant([forward('f1', ['tests', 'node'], TEXT.mock), 'Passed on to both.'])]);
+    const receipts = [...host.querySelectorAll('.u-forward')].map(words);
+    expect(receipts[0]).toBe('Forwarded to Fix checkout tests');
+    expect(receipts[1]).toContain('Forwarded to Upgrade to Node 24');
+    expect(receipts[1]).toContain('Queued');
+    expect(words(host.querySelector('.pm-head'))).toContain('2 sub-sessions');
+    expect(words(host)).toContain('Passed on to both.');
+  });
+
   it('lists the receivers of one message to many, with what is still queued', async () => {
     projectsStore().setSessionPendingMessages('s1', ['node', 'queue'].map((to) => ({
       id: 'g12', from: 'main', fromLabel: 'Coordinator', to, targetLabel: to, summary: '', content: TEXT.friday, delivery: 'turn' as const, createdAt: '2026-12-24T10:52:00.000Z',

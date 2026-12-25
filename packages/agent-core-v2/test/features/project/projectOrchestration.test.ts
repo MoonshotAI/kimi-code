@@ -266,7 +266,7 @@ describe('project threads and messages', () => {
     await until('the coordinator is idle', async () => (await engine.loop(MAIN_AGENT_ID)).canDispatchImmediately());
   });
 
-  test('ForwardMessage passes the user text on word for word and ends the turn', async ({ open, model }) => {
+  test('ForwardMessage passes the user text on word for word to a thread that is working', async ({ open, model }) => {
     const engine = await open();
     engine.lane('Api').script(held('api', say('Built.')), say('Limited.'));
     model.lane('main').unscripted({ reply: say('Noted.') });

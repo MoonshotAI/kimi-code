@@ -396,6 +396,7 @@ export * from '#/features/project/projectWorktrees';
 export * from '#/features/project/worktree/projectWorktreeService';
 export * from '#/features/project/sessionThreads';
 export * from '#/features/project/sessionThreadsService';
+export { isReplyContextPart } from '#/features/project/projectMessages';
 export * from '#/features/project/sessionMessaging';
 export * from '#/features/project/sessionMessagingService';
 export * from '#/features/project/sessionInteractionBridge';
@@ -711,6 +712,7 @@ export {
   buildMediaPathTag,
   daemonFileRefFromPart,
   mediaExtensionForMime,
+  ATTACHED_FILE_NOTICE,
   matchSingleMediaPathTag,
   parseDaemonFileUrl,
 } from '#/agent/media/mediaRef';

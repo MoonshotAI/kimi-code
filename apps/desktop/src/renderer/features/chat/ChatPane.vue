@@ -43,6 +43,7 @@ import { projectsStore, sessionsStore, configStore, warningsStore } from '../../
 import PeerIcon from './PeerIcon.vue';
 import ProjectLine from './ProjectLine.vue';
 import ProjectMessage from './ProjectMessage.vue';
+import FileAttachmentPills from './FileAttachmentPills.vue';
 import ProjectMessageTurn from './ProjectMessageTurn.vue';
 import { ProjectChatContextKey, createProjectChatContext } from './projectChatContext';
 import { THREAD_BRIEF_REF } from './projectMessageView';
@@ -61,8 +62,8 @@ import { Icon, IconButton, Spinner, Button, Tooltip } from '../../ui';
 import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles, useActiveSkills, usePromptPipeline, useActiveSession } from '../../client/composables';
 import { panelApiKey } from '../../client/panel';
 import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '../../core/lib';
-import { attachmentIconSvg, attachmentTargetFor, buildMessageCopyFlavor } from '../../editor/features/attachment';
-import { canUndoSkillActivation, canUndoSkillActivations, skillActivationEditText, skillActivationsBubbleText, skillActivationsEditText, skillSnapshotWithVariantPaths, skillActivationHasPill, startMentionSelectionSync, truncateMentionName } from '../../editor/features/mention';
+import { attachmentTargetFor, buildMessageCopyFlavor } from '../../editor/features/attachment';
+import { canUndoSkillActivation, canUndoSkillActivations, skillActivationEditText, skillActivationsBubbleText, skillActivationsEditText, skillSnapshotWithVariantPaths, skillActivationHasPill, startMentionSelectionSync } from '../../editor/features/mention';
 import { ComposerText, copyComposerSnapshot, copyTextWithFlavor } from '../../editor/transcript';
 import { activityRunTailIndex as getActivityRunTailIndex, canCopyUserTurn, continuationChains, estimateUserTurnHeight, isoMs, flattenAssistantFold, latestNotifyToolCallId, latestSettledDaemonTurnIds, mergeChainFileChanges, renderBlockKey, splitAssistantFold, toolNoteCue, streamingTailIndex as getStreamingTailIndex, turnInteractionParked, turnActivitySeedMs, turnBlocks, turnHasOutput, turnToMarkdown, turnVisibleFinalText, userTurnDisplayText, type AssistantFold, type AssistantRenderBlock } from '../chatTurnRendering';
 import { projectActions } from '../../client/composables/projectActions';
@@ -1680,34 +1681,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
               :label="t('composer.mediaAttachments')"
               @activate="(att, img) => openRailMedia(att, img, turn.id)"
             />
-            <div v-if="fileAttachments(turn).length > 0" class="u-atts">
-              <template v-for="(att, ai) in fileAttachments(turn)" :key="ai">
-                <button
-                  v-if="att.url !== ''"
-                  type="button"
-                  class="attachment-pill attachment-file"
-                  :data-attachment-id="att.fileId ?? att.name ?? ''"
-                  data-attachment-kind="file"
-                  :data-attachment-name="att.name ?? ''"
-                  :data-attachment-url="att.url"
-                  :data-attachment-file-id="att.fileId"
-                  :data-attachment-media-type="att.mediaType"
-                  :data-attachment-size="att.size"
-                  :aria-label="att.name"
-                ><span class="attachment-pill-icon" aria-hidden="true" v-html="attachmentIconSvg()" /><span class="attachment-pill-name">{{ truncateMentionName(att.name ?? '') }}</span></button>
-                <span
-                  v-else
-                  class="attachment-pill attachment-file"
-                  :data-attachment-id="att.fileId ?? att.name ?? ''"
-                  data-attachment-kind="file"
-                  :data-attachment-name="att.name ?? ''"
-                  :data-attachment-file-id="att.fileId"
-                  :data-attachment-media-type="att.mediaType"
-                  :data-attachment-size="att.size"
-                  :aria-label="att.name"
-                ><span class="attachment-pill-icon" aria-hidden="true" v-html="attachmentIconSvg()" /><span class="attachment-pill-name">{{ truncateMentionName(att.name ?? '') }}</span></span>
-              </template>
-            </div>
+            <FileAttachmentPills v-if="fileAttachments(turn).length > 0" :attachments="fileAttachments(turn)" />
             <!-- Plugin command card (replaces expanded body) -->
             <div v-if="turn.pluginCommand" class="skill-act">
               <div class="skill-act-head">
@@ -1746,10 +1720,10 @@ function streamingTailIndex(turn: ChatTurn): number | null {
               </button>
             </div>
           </div>
-          <div v-for="receipt in projectTranscript.receipts(turn)" :key="receipt.messageId" class="u-forward" :data-message-id="receipt.messageId" :data-block-key="`message:${receipt.messageId}`">
+          <div v-for="receipt in projectTranscript.receipts(turn)" :key="`${receipt.messageId}:${receipt.threadId}`" class="u-forward" :data-message-id="receipt.messageId" :data-block-key="`message:${receipt.messageId}`">
             <Icon class="u-forward-arrow" name="tower-forwarded-message" size="sm" /><PeerIcon :agent="receipt.threadId" />
             <i18n-t tag="span" class="u-forward-to" keypath="projects.message.forwardedTo" scope="global"><template #name><button type="button" class="u-forward-name" :disabled="!projectChat.linked.value" @click="projectChat.openPeer(receipt.threadId, receipt.messageId)">{{ projectChat.titleOf(receipt.threadId) }}</button></template></i18n-t>
-            <span v-if="projectChat.queuedFor(receipt.messageId).length > 0" class="u-forward-queue"><span class="u-forward-queued"><Icon name="tower-queued-message" size="sm" />{{ t('projects.message.queued') }}</span><button type="button" class="u-forward-now" @click="projectChat.sendNow(receipt.messageId)"><Icon name="tower-send-now" size="sm" />{{ t('projects.message.sendNow') }}</button></span>
+            <span v-if="projectChat.queuedFor(receipt.messageId).includes(receipt.threadId)" class="u-forward-queue"><span class="u-forward-queued"><Icon name="tower-queued-message" size="sm" />{{ t('projects.message.queued') }}</span><button type="button" class="u-forward-now" @click="projectChat.sendNow(receipt.messageId)"><Icon name="tower-send-now" size="sm" />{{ t('projects.message.sendNow') }}</button></span>
           </div>
           <div v-if="turn.createdAt || canEditTurn(turn) || steerReceiptPhase(turn)" class="u-meta">
             <Tooltip v-if="steerReceiptPhase(turn)" :text="steerReceiptTooltip(turn)">
@@ -1856,7 +1830,18 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         :group="projectTranscript.groupOf(turn)"
         :brief="projectTranscript.isBrief(turn)"
         :refs="projectTranscript.reportRefs.value"
-      />
+      >
+        <template v-if="turn.attachments?.length" #attachments>
+          <MediaRail
+            v-if="mediaAttachments(turn).length > 0"
+            class="u-media-rail"
+            :attachments="mediaAttachments(turn)"
+            :label="t('composer.mediaAttachments')"
+            @activate="(att, img) => openRailMedia(att, img, turn.id)"
+          />
+          <FileAttachmentPills v-if="fileAttachments(turn).length > 0" :attachments="fileAttachments(turn)" />
+        </template>
+      </ProjectMessageTurn>
       <template v-else-if="turn.role === 'project_message'" />
 
       <!-- Assistant turn → left-aligned, no name/role label. Everything before
@@ -2765,22 +2750,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   }
 }
 
-.u-atts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-  margin-bottom: var(--space-2);
-}
 .u-media-rail {
   margin-bottom: var(--space-2);
-}
-.u-atts button.attachment-pill {
-  appearance: none;
-  border: none;
-  background: none;
-  padding-block: 0;
-  font-family: inherit;
-  font-size: inherit;
 }
 
 .sending-placeholder {

@@ -153,7 +153,9 @@ function openPeer(threadId: string, id?: string): void {
         @toggle-report="toggleReport"
         @open-peer="openPeer"
         @send-now="context.sendNow"
-      />
+      >
+        <template v-if="$slots.attachments" #attachments><slot name="attachments" /></template>
+      </ProjectMessage>
       <ProjectMessage
         v-if="noteView"
         class="project-message-note"

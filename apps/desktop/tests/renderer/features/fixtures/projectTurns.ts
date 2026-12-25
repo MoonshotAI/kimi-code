@@ -72,7 +72,7 @@ export function send(messageId: string, to: string | string[], content: string, 
   return tool('SendMessage', { to, summary: 'Message', content }, { ok: true, message_id: messageId, to }, { startedAt: at(time) });
 }
 
-export function forward(messageId: string, to: string, note?: string): ToolCall {
+export function forward(messageId: string, to: string | string[], note?: string): ToolCall {
   return tool('ForwardMessage', { to, ...(note === undefined ? {} : { note }) }, { ok: true, forwarded: true, message_id: messageId, to, note: note ?? null }, { startedAt: at('10:38') });
 }
 
