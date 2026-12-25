@@ -113,6 +113,59 @@ async function runExecServerSmoke() {
   }
 }
 
+async function runPromptSmoke() {
+  const { createServer } = await import('node:http');
+  const server = createServer((request, response) => {
+    request.resume();
+    const chunk = (delta, finishReason) =>
+      `data: ${JSON.stringify({
+        id: 'native-smoke',
+        object: 'chat.completion.chunk',
+        created: 0,
+        model: 'native-smoke',
+        choices: [{ index: 0, delta, finish_reason: finishReason }],
+      })}\n\n`;
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.end(`${chunk({ role: 'assistant', content: 'native smoke reply' }, null)}${chunk({}, 'stop')}data: [DONE]\n\n`);
+  });
+  await new Promise((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+  const service = `http://127.0.0.1:${server.address().port}`;
+  await rm(smokeHome, { recursive: true, force: true });
+  await mkdir(smokeHome, { recursive: true });
+  try {
+    await writeFile(
+      resolve(smokeHome, 'config.toml'),
+      [
+        'default_model = "native-smoke"',
+        '[providers.native-smoke]',
+        'type = "openai"',
+        `base_url = "${service}/v1"`,
+        'api_key = "unused"',
+        '[models.native-smoke]',
+        'provider = "native-smoke"',
+        'model = "native-smoke"',
+        'max_context_size = 200000',
+        '',
+      ].join('\n'),
+    );
+    const output = await runKimiWithEnv(['-p', 'Say hello.'], {
+      KIMI_CODE_HOME: smokeHome,
+      KIMI_CODE_BASE_URL: service,
+      KIMI_CODE_NO_AUTO_UPDATE: '1',
+      KIMI_CODE_TRUST_WORKSPACE: '1',
+      KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START: '0',
+      KIMI_DISABLE_TELEMETRY: '1',
+    });
+    assertIncludes(output, 'native smoke reply', '-p');
+    if (output.includes('ExperimentalWarning')) fail(`-p printed a Node warning:\n${output}`);
+    console.log('prompt smoke passed');
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    await rm(smokeHome, { recursive: true, force: true });
+  }
+}
+
 async function runSshAskpassSmoke() {
   const { createServer } = await import('node:net');
   const token = 'native-smoke-token';
@@ -237,6 +290,7 @@ try {
   await rm(smokeHome, { recursive: true, force: true });
 }
 
+await runPromptSmoke();
 await runExecServerSmoke();
 await runSshAskpassSmoke();
 
