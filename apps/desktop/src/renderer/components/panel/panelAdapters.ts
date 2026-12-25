@@ -54,6 +54,7 @@ export interface ProjectPanelContext {
   requestRolePrompt: (request: { roleId?: string; mode: 'describe' | 'change' }) => void;
   openSettings: (section?: string) => void;
   openBrowserTab: (browserId: string) => void;
+  quoteToThread: (threadId: string, payload: SelectionActionPayload, source: string) => void;
 }
 
 type LineSpan = readonly [from: number, to: number];
@@ -167,23 +168,27 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
       return {};
     case 'diff': {
       const payload = (tab.payload as DiffTabPayload | undefined) ?? {};
-      const threadChanges = ctx.project?.()?.changes;
-      const thread = payload.agentId !== undefined && threadChanges?.agentId === payload.agentId ? threadChanges : undefined;
+      const project = ctx.project?.();
       const sessionId = client.activeSessionId.value;
-      if (thread !== undefined) {
+      if (payload.agentId !== undefined && project !== undefined) {
+        const agentId = payload.agentId;
+        const threadRoot = payload.root ?? (project.changes?.agentId === agentId ? project.changes.path : undefined);
+        const { root: panelRoot, roots } = activePanelRoots.value;
+        const base = threadRoot ?? panelRoot;
         return {
           sessionId,
-          cwd: thread.path,
-          root: thread.path,
-          roots: [thread.path],
-          agentId: thread.agentId,
+          cwd: base,
+          root: threadRoot,
+          roots: threadRoot === undefined ? roots : [threadRoot],
+          agentId,
           turnNumber: null,
-          onOpenFile: (path: string) => panel.openFilePreview({ path: resolveLocalPath(thread.path, path) }),
-          onOpenFileTab: (path: string) => panel.openFilePreview({ path: resolveLocalPath(thread.path, path) }),
+          onOpenFile: (path: string) => panel.openFilePreview({ path: base === undefined ? path : resolveLocalPath(base, path) }),
+          onOpenFileTab: (path: string) => panel.openFilePreview({ path: base === undefined ? path : resolveLocalPath(base, path) }),
           onAttachComment: (comment: DiffCommentPayload) => {
-            ctx.onQuoteAction?.(
+            project.quoteToThread(
+              agentId,
               { action: 'comment', quote: comment.code, comment: comment.comment },
-              `${resolveLocalPath(thread.path, comment.path)}:${diffCommentPlace(comment)}`,
+              `${base === undefined ? comment.path : resolveLocalPath(base, comment.path)}:${diffCommentPlace(comment)}`,
             );
           },
         };

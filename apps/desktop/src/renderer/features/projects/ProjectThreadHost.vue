@@ -31,9 +31,15 @@ const panelApi = inject(panelApiKey, undefined);
 provide(panelApiKey, panelApi && {
   ...panelApi,
   openTurnDiff: (payload) => panelApi.openTurnDiff({ ...payload, sessionId: props.sessionId, agentId: props.threadId }),
+  openDiff: (options) => panelApi.openDiff({ ...options, agentId: props.threadId, root: threadFolder() }),
   openAgent: (id, cwd) => panelApi.openAgent(id, cwd ?? thread.value?.workspace?.path),
 });
 const viewRef = ref<InstanceType<typeof ThreadView>>();
+
+function threadFolder(): string | undefined {
+  const workspace = thread.value?.workspace;
+  return workspace?.kind === 'main' || workspace?.link === 'attached' ? workspace.path : undefined;
+}
 
 const thread = computed(() => store.threadsFor(props.sessionId).find((item) => item.id === props.threadId));
 useThreadSeen(() => thread.value, () => viewRef.value?.$el as HTMLElement | undefined);
