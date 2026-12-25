@@ -217,8 +217,13 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: AssistantRenderO
   };
 
   const hasText = blocks.some((block) => block.kind === 'text' && block.text.trim().length > 0);
+  const steps: ToolCall[] = [];
 
   blocks.forEach((block, sourceIndex) => {
+    if (block.kind === 'tool' && options?.project !== undefined && projectToolKind(block.tool) === 'turnprogress') {
+      if (options.keepOrderAfterLines !== true) steps.push(block.tool);
+      return;
+    }
     if (block.kind === 'tool' && isProjectLineTool(block.tool, options?.project)) {
       const kind = projectToolKind(block.tool);
       if (kind === 'wrapup' && hasText) return;
@@ -280,6 +285,7 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: AssistantRenderO
 
   flushRun();
   flushNotifications();
+  if (steps.length > 0) rendered.push({ kind: 'project', tools: steps, sourceIndex: Number.MAX_SAFE_INTEGER });
   return rendered;
 }
 

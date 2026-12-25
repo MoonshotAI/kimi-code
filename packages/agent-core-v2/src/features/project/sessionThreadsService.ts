@@ -58,8 +58,8 @@ import { trackPendingWrite } from '#/session/sessionMetadata/sessionMetadataServ
 import { AgentQueues, type QueuedAgentInput } from './agentQueues';
 import { ISessionMainFolderWatch } from './mainFolderWatch';
 import { newProjectMessageId, projectMessageEntry } from './projectMessages';
-import { isConnectionFailure, readModelFailure, type ModelFailure } from './modelFailure';
-import { OfflineWaits } from './offlineWaits';
+import { describeConnectionFailure, isConnectionFailure, readModelFailure, type ModelFailure } from './modelFailure';
+import { OfflineWaits, type OfflineAgent } from './offlineWaits';
 import { resolveProjectModel, type ProjectModelRequest, type ResolvedProjectModel } from './projectModels';
 import { ISessionProjectService, type FollowedCoordinatorSetting } from './projectSession';
 import { IProjectStoreService } from './projectStore';
@@ -241,6 +241,8 @@ interface ThreadRuntime {
   gaveUpTurn?: number;
   /** Set while the running turn waits for a connection, and then for a free place. */
   offline?: { ready: boolean; readonly resume: () => void };
+  /** The last lost connection since a model answered, and since when the agent waits for one. */
+  lostConnection?: { error: unknown; readonly providers: Set<string>; since?: number };
   /** A wait for a usage limit is being checked for another model. */
   leavingWait?: boolean;
   /** What the role allows during the present turn. */
@@ -736,6 +738,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       if (runtime.phase === 'idle') {
         clearTimeout(runtime.retryTimer);
         this.offline.leave(threadId);
+        runtime.lostConnection = undefined;
         runtime.rest = undefined;
         runtime.continueTurn = undefined;
         runtime.parked = patch.status === 'done';
@@ -908,6 +911,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
 
     this.offline.leave(threadId);
     runtime.offline = undefined;
+    runtime.lostConnection = undefined;
     runtime.epoch += 1;
     runtime.preparing?.abort(abortError('Thread stopped'));
     clearTimeout(runtime.retryTimer);
@@ -931,6 +935,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       statusNote: undefined,
       waitReason: undefined,
       turnProgress: undefined,
+      turnIntro: undefined,
       ...(hadWork ? { lastTurn: turn } : {}),
     }));
     if (loop !== undefined && turnId !== undefined) {
@@ -1034,6 +1039,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
             statusNote: undefined,
             waitReason: undefined,
             turnProgress: undefined,
+            turnIntro: undefined,
             lastTurn: { outcome: 'stopped', by: 'app', reason: PROJECT_DELETED, ...turnStepOf(current.turnProgress), at },
           }));
         }
@@ -1079,11 +1085,12 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     return runtime.live;
   }
 
-  async updateTurnProgress(threadId: string, items: readonly TurnProgressItem[]): Promise<void> {
+  async updateTurnProgress(threadId: string, items: readonly TurnProgressItem[], intro?: string): Promise<void> {
     await this.ready;
     this.update(threadId, (current) => ({
       ...current,
       turnProgress: items.map((item) => ({ content: item.content, status: item.status })),
+      ...(intro === undefined ? {} : { turnIntro: intro }),
     }));
     await this.save();
   }
@@ -1259,6 +1266,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         ...(copied && workspace?.kind === 'worktree' ? { workspace: { ...workspace, link: 'released' } } : {}),
         ...(copied ? { usage: undefined } : {}),
         turnProgress: undefined,
+        turnIntro: undefined,
         browser: undefined,
         compactions: stored.compactions?.map((item) => (item.state === 'running' ? { ...item, state: 'failed' } : item)),
       });
@@ -1460,8 +1468,11 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     const mayComeFromClosing =
       event.type === 'prompt.canceled' || (event.type === 'turn.ended' && event.outcome.type === 'aborted');
     if (mayComeFromClosing && this.isLoopClosing(agentId)) return;
-    if (event.type === 'llm.delta.part') this.offline.reached(agentId);
-    if (event.type === 'llm.ended' && event.outcome.type === 'done') this.forgetFailedModels(agentId);
+    if (event.type === 'llm.delta.part') this.noteReached(agentId);
+    if (event.type === 'llm.ended' && event.outcome.type === 'done') {
+      this.forgetFailedModels(agentId);
+      void this.retryOfflineSoon(agentId);
+    }
     if (event.type === 'prompt.submitted' || event.type === 'prompt.notified') {
       this.trackPrompt(agentId, event.message);
       this.noteWork(agentId, event.message);
@@ -1522,7 +1533,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       status: 'working',
       statusNote: undefined,
       waitReason: undefined,
-      ...(carried === undefined ? { turnProgress: undefined, wrapUp: undefined } : {}),
+      ...(carried === undefined ? { turnProgress: undefined, turnIntro: undefined, wrapUp: undefined } : {}),
     }));
     if (carried === undefined) void this.mainFolderWatch.turnStarted(this.requireThread(threadId));
     this.updateGates();
@@ -1720,7 +1731,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private async noteConnection(agentId: string, error: unknown): Promise<void> {
     const runtime = this.runtimeOf(agentId);
     if (!isConnectionFailure(error)) {
-      this.offline.reached(agentId);
+      this.noteReached(agentId);
       runtime.unreached = undefined;
       return;
     }
@@ -1731,6 +1742,48 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     const models = await this.providerCatalog.listModels().catch(() => []);
     const provider = models.find((item) => item.model === model)?.provider;
     if (provider !== undefined) providers.add(provider);
+    runtime.lostConnection ??= { error, providers: new Set() };
+    runtime.lostConnection.error = error;
+    if (provider !== undefined) runtime.lostConnection.providers.add(provider);
+  }
+
+  /** Waits for a connection; the first wait since a model last answered leaves its reason in the log. */
+  private waitOffline(agentId: string, agent: OfflineAgent, opts?: { readonly soon: boolean }): void {
+    const runtime = this.runtimeOf(agentId);
+    runtime.lostConnection ??= { error: undefined, providers: new Set() };
+    if (runtime.lostConnection.since === undefined) {
+      runtime.lostConnection.since = Date.now();
+      this.log.warn('a project agent waits for a connection', {
+        agentId,
+        ...(opts?.soon === true ? { afterRestart: true } : {}),
+        ...describeConnectionFailure(runtime.lostConnection.error),
+      });
+    }
+    this.offline.wait(agentId, agent, opts);
+  }
+
+  private noteReached(agentId: string): void {
+    this.offline.reached(agentId);
+    const runtime = this.runtimes.get(agentId);
+    const since = runtime?.lostConnection?.since;
+    if (runtime === undefined || runtime.lostConnection === undefined) return;
+    runtime.lostConnection = undefined;
+    if (since !== undefined) {
+      this.log.info('a project agent goes on after waiting for a connection', { agentId, waitedMs: Date.now() - since });
+    }
+  }
+
+  /** Another agent reached a provider that the waiting ones could not: the next of them tries now. */
+  private async retryOfflineSoon(agentId: string): Promise<void> {
+    const waiting = [...this.runtimes.entries()]
+      .filter(([id, runtime]) => id !== agentId && runtime.lostConnection?.since !== undefined)
+      .map(([, runtime]) => runtime);
+    if (waiting.length === 0) return;
+    const { model } = this.modelUseOf(agentId);
+    const models = await this.providerCatalog.listModels().catch(() => []);
+    const provider = models.find((item) => item.model === model)?.provider;
+    if (provider === undefined) return;
+    if (waiting.some((runtime) => runtime.lostConnection?.providers.has(provider) === true)) this.offline.retrySoon();
   }
 
   /** The turn stays open meanwhile, so nothing is reported as failed; a waiting thread gives up its place. */
@@ -1742,6 +1795,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       const aborted = onAbort(signal, () => {
         this.offline.leave(agentId);
         runtime.offline = undefined;
+        runtime.lostConnection = undefined;
         resolve();
       });
       const resume = (): void => {
@@ -1749,7 +1803,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         resolve();
       };
       if (agentId === MAIN_AGENT_ID) {
-        this.offline.wait(agentId, {
+        this.waitOffline(agentId, {
           show: (retryAt) => this.showOffline(agentId, retryAt),
           goOn: () => {
             this.endCoordinatorWait();
@@ -1760,7 +1814,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       }
       const place = { ready: false, resume };
       runtime.offline = place;
-      this.offline.wait(agentId, {
+      this.waitOffline(agentId, {
         show: (retryAt) => this.showOffline(agentId, retryAt),
         goOn: () => {
           place.ready = true;
@@ -1820,7 +1874,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
 
   /** The same for a thread, or its turn failed outside of a step: it goes on with a new turn of the loop. */
   private waitOfflineAtRest(threadId: string, soon: boolean): void {
-    this.offline.wait(
+    this.waitOffline(
       threadId,
       {
         show: (retryAt) => this.showOffline(threadId, retryAt),
@@ -1859,7 +1913,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       }
       await this.goBackAfterUnreached(MAIN_AGENT_ID);
       if (!isConnectionFailure(error) || isOver() || !loop.canDispatchImmediately()) return;
-      this.offline.wait(MAIN_AGENT_ID, { show: (retryAt) => this.showOffline(MAIN_AGENT_ID, retryAt), goOn });
+      this.waitOffline(MAIN_AGENT_ID, { show: (retryAt) => this.showOffline(MAIN_AGENT_ID, retryAt), goOn });
     } catch (caught) {
       this.log.warn('could not go on with the next model of the coordinator', { error: errorText(caught) });
     }
@@ -2126,7 +2180,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     const at = Date.now();
     if (stop !== undefined) {
       const turn = thread.lastTurn ?? { outcome: 'stopped', by: stop.by, turnNumber: turnId, at };
-      this.update(threadId, (current) => ({ ...current, turnProgress: undefined }));
+      this.update(threadId, (current) => ({ ...current, turnProgress: undefined, turnIntro: undefined }));
       return turn;
     }
 
@@ -2175,6 +2229,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       failedModels: waitReason === undefined || runtime.triedModels.size === 0 ? undefined : [...runtime.triedModels],
       lastTurn: turn,
       turnProgress: undefined,
+      turnIntro: undefined,
     }));
     if (status === 'done') runtime.parked = this.queues.of(threadId).length === 0;
     if (waitReason !== undefined) this.armUsageLimit(threadId);

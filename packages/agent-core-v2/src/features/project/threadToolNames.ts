@@ -1,7 +1,7 @@
 import { PROJECT_SHARED_TOOL_NAMES } from './coordinatorTools';
 
 /** The project's own tools of a thread's main agent. */
-export const THREAD_PROJECT_TOOL_NAMES: readonly string[] = [...PROJECT_SHARED_TOOL_NAMES, 'PinFiles'];
+export const THREAD_PROJECT_TOOL_NAMES: readonly string[] = [...PROJECT_SHARED_TOOL_NAMES, 'TurnProgress', 'PinFiles'];
 
 /**
  * A chat stores the tools of its profile when it is created. For the project's own tools of a thread

@@ -63,15 +63,14 @@ function isProjectCoordinator(accessor: ServicesAccessor): boolean {
   return accessor.get(IAgentScopeContext).agentId === MAIN_AGENT_ID;
 }
 
+function isProjectThread(accessor: ServicesAccessor): boolean {
+  return isProjectSession(accessor) && accessor.get(IAgentScopeContext).meta?.type === 'independent';
+}
+
 function isProjectAgent(accessor: ServicesAccessor): boolean {
   if (!isProjectSession(accessor)) return false;
   const scope = accessor.get(IAgentScopeContext);
   return scope.agentId === MAIN_AGENT_ID || scope.meta?.type === 'independent';
-}
-
-/** The main agent of a thread; not its helper agents and not the coordinator. */
-function isProjectThread(accessor: ServicesAccessor): boolean {
-  return isProjectSession(accessor) && accessor.get(IAgentScopeContext).meta?.type === 'independent';
 }
 
 export class ProjectFeature extends Feature {
@@ -156,7 +155,7 @@ export class ProjectFeature extends Feature {
     this.registerProjectTool(IRoleDeleteTool, RoleDeleteTool, 'RoleDelete', isProjectCoordinator);
 
     this.registerProjectTool(ISendMessageTool, SendMessageTool, 'SendMessage', isProjectAgent);
-    this.registerProjectTool(ITurnProgressTool, TurnProgressTool, 'TurnProgress', isProjectAgent);
+    this.registerProjectTool(ITurnProgressTool, TurnProgressTool, 'TurnProgress', isProjectThread);
     this.registerProjectTool(IWrapUpTool, WrapUpTool, 'WrapUp', isProjectAgent);
     this.registerProjectTool(IPinFilesTool, PinFilesTool, 'PinFiles', isProjectThread);
 

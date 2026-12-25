@@ -699,6 +699,7 @@ export const projectThreadSchema = z.object({
   last_summary: z.string().optional(),
   wait_reason: threadWaitReasonSchema.optional(),
   last_turn: threadTurnEndSchema.optional(),
+  turn_intro: z.string().optional(),
   turn_progress: z.array(turnProgressItemSchema).optional(),
   wrap_up: threadWrapUpSchema.optional(),
   model: z.string().optional(),
