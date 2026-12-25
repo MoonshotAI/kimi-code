@@ -15,6 +15,7 @@ const fakes = vi.hoisted(() => ({
     pinnedEntries?: unknown[];
   },
   sessions: null as unknown as { activeSessionId: string | null },
+  shell: null as unknown as { mainView: string },
   workspaceViews: null as unknown as {
     activeWorkspaceId: string | null;
   },
@@ -40,6 +41,7 @@ vi.mock('../../../src/renderer/client/stores', () => ({
   sessionViewsStore: () => fakes.views,
   configStore: () => ({ config: null }),
   sessionsStore: () => fakes.sessions,
+  sessionShellStore: () => fakes.shell,
   workspacesStore: () => fakes.workspaces,
   hostsStore: () => ({ displayState: () => 'local', unavailable: () => false, blocked: () => false }),
   cliSessionImportStore: () => fakes.cliImport,
@@ -180,6 +182,7 @@ beforeEach(() => {
     pinnedSessions: [],
   });
   fakes.sessions = reactive({ activeSessionId: 's-0-0' });
+  fakes.shell = reactive({ mainView: 'chat' });
   fakes.workspaceViews = reactive({ activeWorkspaceId: 'ws-0' });
   fakes.workspaces = reactive({
     workspaceSortMode: 'recent',

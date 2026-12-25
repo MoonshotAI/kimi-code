@@ -43,6 +43,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  sessionShellStore().mainView = 'chat';
+  useUiPlugins().activePluginPageKey.value = null;
   closeSidebar();
   Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
   vi.useRealTimers();
@@ -697,6 +699,58 @@ describe('the buttons around the list', () => {
     expect(sessionShellStore().mainView).toBe('extensions');
     button.click();
     await settle();
+  });
+
+  it('hands the list selection to the extensions page, session admin or a plugin page and takes it back on return', async () => {
+    const login = chat('Fix login', web);
+    await openSidebar({ workspaces: [web, api], sessions: [login], active: login.id });
+    const selectedTitles = () => [...document.querySelectorAll('.se.on')].map((row) => row.textContent?.trim());
+    const button = screen.getByRole('button', { name: 'Extensions' });
+
+    expect(selectedTitles()).toEqual([expect.stringContaining('Fix login')]);
+
+    button.click();
+    await settle();
+    expect(button.getAttribute('aria-current')).toBe('page');
+    expect(selectedTitles()).toEqual([]);
+
+    screen.getByRole('button', { name: /^Search/ }).click();
+    await settle();
+    expect(screen.getByRole('dialog').querySelectorAll('.sd-row.active')).toHaveLength(0);
+    screen.getByRole('button', { name: /^Search/ }).click();
+    await settle();
+
+    button.click();
+    await settle();
+    expect(selectedTitles()).toEqual([expect.stringContaining('Fix login')]);
+
+    sessionShellStore().mainView = 'sessionAdmin';
+    await settle();
+    expect(selectedTitles()).toEqual([]);
+
+    sessionShellStore().mainView = 'chat';
+    useUiPlugins().activePluginPageKey.value = 'acme:board';
+    await settle();
+    expect(selectedTitles()).toEqual([]);
+
+    useUiPlugins().activePluginPageKey.value = null;
+    await settle();
+    expect(selectedTitles()).toEqual([expect.stringContaining('Fix login')]);
+  });
+
+  it('drops the highlighted project header while the extensions page is showing', async () => {
+    await openSidebar({ workspaces: [web, api] });
+    const highlightedHeaders = () => [...document.querySelectorAll('.gh.on')].map((el) => el.textContent?.trim());
+
+    expect(highlightedHeaders()).toHaveLength(1);
+
+    screen.getByRole('button', { name: 'Extensions' }).click();
+    await settle();
+    expect(highlightedHeaders()).toEqual([]);
+
+    screen.getByRole('button', { name: 'Extensions' }).click();
+    await settle();
+    expect(highlightedHeaders()).toHaveLength(1);
   });
 });
 
