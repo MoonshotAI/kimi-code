@@ -116,6 +116,7 @@ const approvalBusy = computed(() => approval.value !== undefined && approvals.pe
 const acceptsOwnAnswer = computed(() => question.value?.questions.every((item) => item.allowOther !== false) === true);
 const questionCard = ref<InstanceType<typeof ProjectQuestionCard>>();
 const questionShown = ref(true);
+const questionBelow = ref(true);
 const questionsOpen = computed(() => (question.value === undefined ? 0 : openQuestions(question.value, questionDraft(question.value.questionId).answers).length));
 
 const folderDeleted = computed(() => props.thread.workspace?.kind === 'worktree'
@@ -392,7 +393,7 @@ defineExpose({ focusComposer });
           <template #after-turns>
             <ActivityLine v-if="browserLine" class="thread-view-line" kind="browser" :title="browserLine.title" :suffix="browserLine.host" :target="browserLine.id" @open="emit('openBrowserTab', $event)" />
             <ActivityLine v-if="stoppedLine" class="thread-view-line" kind="stopped" :title="stoppedLine" />
-            <ProjectQuestionCard v-if="question" ref="questionCard" :key="question.questionId" :question="question" :busy-kind="approvals.pendingQuestionActions[question.questionId]" @answer="onAnswer" @dismiss="dismissQuestion" @reply-in-chat="focusComposer" @visible="questionShown = $event" />
+            <ProjectQuestionCard v-if="question" ref="questionCard" :key="question.questionId" :question="question" :busy-kind="approvals.pendingQuestionActions[question.questionId]" @answer="onAnswer" @dismiss="dismissQuestion" @reply-in-chat="focusComposer" @visible="(shown, below) => { questionShown = shown; questionBelow = below; }" />
           </template>
         </ChatPane>
       </div>
@@ -411,7 +412,7 @@ defineExpose({ focusComposer });
       <ThreadNotice v-else-if="thread.status === 'queued' && !compaction" quiet :title="t('projects.thread.waitingToStart')" :text="waitReasonText(t, locale, thread)" />
       <ThreadNotice v-else-if="setupFailed" :title="t('projects.thread.setupFailed')" :text="t('projects.thread.setupFailedBody')" />
       <ThreadNotice v-if="thread.mainFolderChanges" :title="t('projects.thread.mainFolderChanges')" :text="thread.mainFolderChanges.files.join(', ')" />
-      <ProjectQuestionHint v-if="question && !questionShown" :count="Math.max(1, questionsOpen)" @show="questionCard?.reveal()" />
+      <ProjectQuestionHint v-if="question && !questionShown" :count="Math.max(1, questionsOpen)" :below="questionBelow" @show="questionCard?.reveal()" />
       <component :is="approvalCard" v-if="approval && approvalCard" :key="approval.id" :block="approval.block" :request-id="approval.id" :busy="approvalBusy" class="dock-approval" @decide="onDecide" />
       <Composer
         ref="composerRef"

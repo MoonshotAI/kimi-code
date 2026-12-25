@@ -282,6 +282,7 @@ export default {
     replyInChat: '在聊天里回复',
     skip: '跳过',
     continue: '继续',
+    chooseMany: '可以选择多个',
     answered: '已回答',
     previousThread: '上一个提问的线程',
     nextThread: '下一个提问的线程',

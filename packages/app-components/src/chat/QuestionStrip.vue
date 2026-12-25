@@ -25,7 +25,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const approvalCard = inject(ThreadApprovalCardKey, undefined);
-const open = ref(false);
+const open = ref(true);
 const cardRef = ref<InstanceType<typeof ProjectQuestionCard>>();
 const rootRef = ref<HTMLElement>();
 

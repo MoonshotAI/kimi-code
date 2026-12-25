@@ -9,7 +9,6 @@ import { Button, Icon, IconButton, isImeKeyEvent, openDialogCount } from '@moons
 const props = defineProps<{
   question: UIQuestion;
   busyKind?: 'answer' | 'dismiss';
-  sourceThreadTitle?: string;
 }>();
 
 const { t } = useI18n();
@@ -17,7 +16,6 @@ const { t } = useI18n();
 const emit = defineEmits<{
   answer: [questionId: string, response: QuestionResponse];
   dismiss: [questionId: string];
-  openSourceThread: [];
 }>();
 
 const step = ref(0);
@@ -114,8 +112,8 @@ function isCurrentAnswered(): boolean {
 
 const answers = ref<Record<string, QuestionAnswer>>({});
 
-function isRecommendedOption(option: { label: string; recommended?: boolean }): boolean {
-  return option.recommended === true || /[(（]\s*(?:recommended|推荐)\s*[)）]\s*$/i.test(option.label);
+function isRecommendedOption(option: { label: string }): boolean {
+  return /[(（]\s*(?:recommended|推荐)\s*[)）]\s*$/i.test(option.label);
 }
 
 function seedRecommendedAnswers(): void {
@@ -375,12 +373,6 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
 
 <template>
   <div ref="cardEl" class="qcard" :class="{ minimized, animating: paneAnimating }">
-    <div v-if="sourceThreadTitle" class="qsource">
-      <button type="button" class="qsource-btn" @click.stop="emit('openSourceThread')">
-        <Icon name="side-chat" size="sm" aria-hidden="true" />
-        <span>{{ t('projects.thread.fromThreadBadge', { title: sourceThreadTitle }) }}</span>
-      </button>
-    </div>
     <div class="qh" :class="{ clickable: minimized }" @click="expandFromBar">
       <span class="qh-ic" aria-hidden="true"><Icon name="message" size="lg" /></span>
       <span v-if="total > 1" class="qh-chip">{{ step + 1 }}</span>
@@ -422,10 +414,7 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
             >
               <span v-if="current.multiSelect" class="qopt-glyph"><Icon class="qopt-check" name="checkbox-checked" size="lg" /></span>
               <span class="qopt-text">
-                <span class="qopt-label-row">
-                  <span class="qopt-label">{{ opt.label }}</span>
-                  <span v-if="opt.recommended" class="qopt-recommended">{{ t('question.recommended') }}</span>
-                </span>
+                <span class="qopt-label">{{ opt.label }}</span>
                 <span v-if="opt.description" class="qopt-desc">{{ opt.description }}</span>
               </span>
               <span v-if="oi < 9" class="qopt-key">{{ oi + 1 }}</span>
@@ -540,41 +529,6 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
   align-items: center;
   gap: var(--space-1);
   padding: var(--space-3) var(--space-3) 0;
-}
-.qsource {
-  padding: var(--space-2) var(--space-3) 0;
-}
-.qsource-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  padding: var(--space-05) var(--space-2);
-  border: none;
-  border-radius: var(--radius-full);
-  background: var(--color-fill-1);
-  color: var(--color-text-muted);
-  font: var(--weight-medium) var(--text-xs)/1.4 var(--font-ui);
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
-}
-.qsource-btn:hover {
-  background: var(--color-fill-2);
-  color: var(--color-text);
-}
-.qopt-label-row {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-}
-.qopt-recommended {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 var(--space-1-5);
-  border-radius: var(--radius-full);
-  background: var(--color-accent-soft);
-  color: var(--color-accent);
-  font: var(--weight-medium) var(--text-2xs)/1.5 var(--font-ui);
 }
 .qcard.minimized .qh { padding-bottom: var(--space-3); align-items: center; }
 .qcard.minimized .qh.clickable { cursor: pointer; }
