@@ -18,6 +18,7 @@ import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
 import { promptStore } from '../stores/prompt';
 import { sessionRatingStore } from '../stores/sessionRating';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
+import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
 import { warningsStore } from '../stores/warnings';
 import { useConfirmDialog } from './useConfirmDialog';
@@ -302,6 +303,9 @@ function createMainTurnLifecycle() {
     onTurnsRemoved: onMainTurnsRemoved,
     onItem: (entry, item) => {
       if (item.type === 'user_message') {
+        if (item.origin.kind === 'user' || item.origin.kind === 'skill' || item.origin.kind === 'plugin_command') {
+          sessionViewsStore().clearUnread(entry.sessionId);
+        }
         if (item.placement === 'opener') noteAgentRunRecorded(entry.sessionId, item.prompt_ids[0]);
         pruneEchoedPrompts(entry.sessionId);
       }
