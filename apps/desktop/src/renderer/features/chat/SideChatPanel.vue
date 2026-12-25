@@ -171,7 +171,13 @@ function focusInput(): void {
   composerRef.value?.focus();
 }
 
-defineExpose({ focusInput });
+function insertQuote(quote: string, source?: string): boolean {
+  if (!composerRef.value) return false;
+  composerRef.value.insertQuote(quote, undefined, source);
+  return true;
+}
+
+defineExpose({ focusInput, insertQuote });
 </script>
 
 <template>

@@ -379,9 +379,15 @@ function activatePanelTab(id: string): void {
 
 const activePanelRef = ref<{
   focusInput?: () => void;
+  insertQuote?: (quote: string, source?: string) => boolean;
 } | null>(null);
 function focusSideChatInput(): void {
   activePanelRef.value?.focusInput?.();
+}
+
+function insertSideChatQuote(quote: string, source?: string): boolean {
+  if (props.panel.activeTab.value?.type !== 'btw') return false;
+  return activePanelRef.value?.insertQuote?.(quote, source) === true;
 }
 
 
@@ -526,7 +532,7 @@ function onOpenPluginPanel(entry: UiPluginPanelEntry): void {
   });
 }
 
-defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl, pluginHostSlotEl, activePluginHostEntry });
+defineExpose({ focusSideChatInput, insertSideChatQuote, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl, pluginHostSlotEl, activePluginHostEntry });
 const pfcHostH = ref(0);
 const terminalArea = ref<HTMLElement | null>(null);
 useTerminalArea('panelTabs', terminalArea, () => !props.panel.panelVisible.value || props.layoutMoving, pfcHostH);

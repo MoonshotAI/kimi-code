@@ -101,6 +101,7 @@ import { useInternalPageNavigation } from './composables/useInternalPageNavigati
 import { useSettingsNavigation } from './composables/useSettingsNavigation';
 import { useWorkspaceDialogs } from './composables/useWorkspaceDialogs';
 import { useScreenshotCapture } from './composables/useScreenshotCapture';
+import { insertSideChatQuote } from './composables/insertSideChatQuote';
 import { useBrowserApprovals } from './composables/useBrowserApprovals';
 import { useBrowserAutomation } from './composables/useBrowserAutomation';
 import { useBrowserControl } from './composables/useBrowserControl';
@@ -1465,6 +1466,17 @@ watch(
 );
 
 function handleQuoteAction(payload: SelectionActionPayload, quoteSource?: string): void {
+  if (payload.action === 'side-chat') {
+    void insertSideChatQuote({
+      quote: payload.quote,
+      source: quoteSource,
+      activeSessionId,
+      panel,
+      insertQuote: (quote, source) => panelTabsRef.value?.insertSideChatQuote(quote, source) ?? false,
+      onRequiresSession: () => pushWarning({ severity: 'warning', title: t('sideChat.requiresSession') }),
+    });
+    return;
+  }
   const comment = payload.action === 'comment' ? payload.comment : undefined;
   if (conversationPaneRef.value?.insertComposerQuote(payload.quote, comment, quoteSource) !== true) {
     pendingQuoteInserts.value = [
@@ -1500,7 +1512,7 @@ const {
   captureSource: (sel) => captureQuoteSource(sel, activeQuotePath.value ?? ''),
   onAction: (payload, source) => {
     handleQuoteAction(payload, source);
-    if (isMobile.value) panel.hidePanel();
+    if (isMobile.value && payload.action !== 'side-chat') panel.hidePanel();
   },
 });
 

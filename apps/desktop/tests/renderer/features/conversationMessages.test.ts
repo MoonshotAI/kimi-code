@@ -520,7 +520,7 @@ describe('selecting text in a reply', () => {
     const onQuoteAction = vi.fn();
     await openConversation({ turns: talk, on: { onQuoteAction } });
     mouseup(selectIn('a0', 'listens on 8080'));
-    await eventually(() => expect(actions()).toEqual([msg('selection.comment'), msg('selection.addToChat')]));
+    await eventually(() => expect(actions()).toEqual([msg('selection.comment'), msg('selection.addToChat'), msg('selection.addToSideChat')]));
     screen.getByRole('menuitem', { name: msg('selection.addToChat') }).click();
     await settle();
     expect(onQuoteAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'quote', quote: 'listens on 8080' }));
@@ -539,6 +539,8 @@ describe('selecting text in a reply', () => {
     expect(document.activeElement).toBe(comment);
     expect(press(comment, 'ArrowDown').defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: msg('selection.addToChat') }));
+    expect(press(document.activeElement!, 'ArrowDown').defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: msg('selection.addToSideChat') }));
     press(document.activeElement!, 'Escape');
     await settle();
     expect(actions()).toEqual([]);
@@ -548,7 +550,7 @@ describe('selecting text in a reply', () => {
     const again = selectIn('a0', 'listens');
     document.dispatchEvent(new Event('selectionchange'));
     mouseup(again);
-    await eventually(() => expect(actions()).toHaveLength(2));
+    await eventually(() => expect(actions()).toHaveLength(3));
     await settle();
     expect(document.activeElement).toBe(composer());
 
@@ -559,7 +561,7 @@ describe('selecting text in a reply', () => {
     selectIn('a0', '8080');
     document.dispatchEvent(new Event('selectionchange'));
     document.dispatchEvent(new MouseEvent('pointerup', { button: 0 }));
-    await eventually(() => expect(actions()).toHaveLength(2));
+    await eventually(() => expect(actions()).toHaveLength(3));
     await settle();
     expect(document.activeElement).toBe(composer());
   });
@@ -574,7 +576,7 @@ describe('selecting text in a reply', () => {
     expect(actions()).toEqual([]);
     document.dispatchEvent(new MouseEvent('pointerup', { button: 0 }));
     await vi.advanceTimersByTimeAsync(20);
-    expect(actions()).toHaveLength(2);
+    expect(actions()).toHaveLength(3);
 
     press(document.body, 'Escape');
     mouseup(target);
@@ -584,7 +586,7 @@ describe('selecting text in a reply', () => {
     selectIn('a0', 'listens');
     document.dispatchEvent(new Event('selectionchange'));
     await vi.advanceTimersByTimeAsync(1000);
-    expect(actions()).toHaveLength(2);
+    expect(actions()).toHaveLength(3);
 
     press(document.body, 'Escape');
     await vi.advanceTimersByTimeAsync(20);
@@ -595,7 +597,7 @@ describe('selecting text in a reply', () => {
       expect(actions()).toEqual([]);
     }
     await vi.advanceTimersByTimeAsync(100);
-    expect(actions()).toHaveLength(2);
+    expect(actions()).toHaveLength(3);
   });
 
   it('keeps the comment that is being written when the text cursor moves into it', async () => {
@@ -650,7 +652,7 @@ describe('selecting text in a reply', () => {
   it('goes away when the user selects something outside the conversation instead', async () => {
     const rig = await openConversation({ turns: talk });
     mouseup(selectIn('a0', 'listens on 8080'));
-    await eventually(() => expect(actions()).toHaveLength(2));
+    await eventually(() => expect(actions()).toHaveLength(3));
     const elsewhere = document.createElement('p');
     elsewhere.textContent = 'Files changed';
     rig.host.after(elsewhere);
@@ -664,7 +666,7 @@ describe('selecting text in a reply', () => {
     const systemMenu = vi.fn();
     await openConversation({ turns: [exchange(0, 'Look at [port.ts](src/port.ts)', 'It listens on 8080.')], provide: [[SelectionContextMenuKey as never, systemMenu]] });
     mouseup(selectIn('a0', '8080'));
-    await eventually(() => expect(actions()).toHaveLength(2));
+    await eventually(() => expect(actions()).toHaveLength(3));
     const file = messageOf('u0').querySelector('[data-mention-path]')!;
     file.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 6 }));
     await settle();
@@ -695,7 +697,7 @@ describe('selecting text in a reply', () => {
     expect(rightClick(web!)).toBe(true);
 
     mouseup(selectIn('a0', 'listens on 8080'));
-    await eventually(() => expect(actions()).toHaveLength(2));
+    await eventually(() => expect(actions()).toHaveLength(3));
     window.getSelection()!.removeAllRanges();
     mouse('pointerdown', name!, { clientX: 10, clientY: 10 });
     mouse('pointermove', port!, { clientX: 80, clientY: 50 });
@@ -732,7 +734,7 @@ describe('selecting text in a reply', () => {
     expect(actions()).toEqual([]);
     target.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', shiftKey: true, bubbles: true }));
     await vi.advanceTimersByTimeAsync(20);
-    expect(actions()).toEqual([msg('selection.comment'), msg('selection.addToChat')]);
+    expect(actions()).toEqual([msg('selection.comment'), msg('selection.addToChat'), msg('selection.addToSideChat')]);
   });
 
   it('keeps the menu where it is when the selection is right-clicked for the system menu', async () => {
@@ -769,7 +771,7 @@ describe('selecting text in a reply', () => {
     await settle();
     selectIn('a0', '8080');
     document.dispatchEvent(new Event('selectionchange'));
-    await eventually(() => expect(actions()).toHaveLength(2));
+    await eventually(() => expect(actions()).toHaveLength(3));
   });
 
   it('offers nothing for the user\'s own message, or for a reply shown in another panel', async () => {
@@ -781,7 +783,7 @@ describe('selecting text in a reply', () => {
     expect(actions()).toEqual([]);
     mouseup(selectIn('a0', '8080'));
     await vi.advanceTimersByTimeAsync(1000);
-    expect(actions()).toHaveLength(2);
+    expect(actions()).toHaveLength(3);
     press(document.body, 'Escape');
     document.body.append(panel);
     selectIn(panel, 'listens on 8080');
