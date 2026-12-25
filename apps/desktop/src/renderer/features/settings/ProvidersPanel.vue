@@ -227,16 +227,19 @@ function onManagedRow(): void {
 }
 
 .pp-row {
-  min-height: 50px;
-  padding: 11px 0;
+  min-height: 52px;
+  padding: var(--space-3) 0;
 }
 .pp-row :deep(.settings-row__main) {
+  gap: var(--space-3);
+}
+.pp-row :deep(.settings-row__trail) {
   gap: var(--space-3);
 }
 .pp-name {
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-2);
   min-width: 0;
 }
 .pp-id {
@@ -249,9 +252,9 @@ function onManagedRow(): void {
 }
 .pp-count {
   flex: none;
-  font-size: var(--text-xs);
-  line-height: 18px;
-  color: var(--color-text-faint);
+  font-size: var(--text-base);
+  line-height: 20px;
+  color: var(--color-text-muted);
   white-space: nowrap;
 }
 .pp-pending {
