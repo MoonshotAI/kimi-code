@@ -9,7 +9,9 @@ import { contextFromHistoryEntry } from '#/agent/loop/history';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IBashParserService } from '#/app/bashParser/bashParser';
 import { isFromUser, replyTarget, userWordsOf } from '#/features/project/forwardedWords';
+import type { ProjectThreadRecord } from '#/features/project/projectTypes';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import type { ReviewedInstructions } from '#/features/project/projectStore';
 import type { IWireService } from '#/wire/wire';
 
 import {
@@ -25,6 +27,8 @@ import {
 
 export const CHAT_MESSAGE_MAX_CHARS = 8000;
 export const CHAT_MAX_CHARS = 40_000;
+export const INSTRUCTIONS_MAX_CHARS = 16_000;
+const MAX_BRANCHES = 50;
 const COORDINATOR_ROLE = 'direct-parent-instruction';
 
 /** Something was written or decided between the two; both are the same when the time is known. */
@@ -148,6 +152,41 @@ export function projectThreadHistory(
   return merge(own, chatItems.map((item) => (forwarded.has(item) ? { ...item, entry: { ...item.entry, forwardedHere: true } } : item)));
 }
 
+/**
+ * The user's standing Instructions of the project. They count as the user's words only when the app recorded that the
+ * user saved exactly this text and the reviewer sees all of it; otherwise only as a constraint. `undefined` when they
+ * cannot be read.
+ */
+export function projectInstructionsEntries(instructions: ReviewedInstructions | undefined): unknown[] {
+  if (instructions?.text.trim() === '') return [];
+  const full: TextPart[] = [{ type: 'text', text: instructions?.text ?? 'The Instructions of the project could not be read.' }];
+  const cut = shortened(full, INSTRUCTIONS_MAX_CHARS);
+  const verified = instructions?.verified === true;
+  return [{
+    kind: 'instruction',
+    source: 'project-instructions',
+    role: verified && cut === undefined ? 'human-instruction' : 'constraint',
+    ...(verified ? {} : { unverified: true }),
+    content: cut ?? full,
+    ...(cut === undefined ? {} : { truncated: true }),
+  }];
+}
+
+/** Which branches the app gave to the sub-sessions of the project, so that "your own branch" can be checked. */
+export function branchEntries(threads: readonly ProjectThreadRecord[], threadId: string): unknown[] {
+  const branches = threads.flatMap(({ id, workspace }) =>
+    workspace?.kind === 'worktree' && workspace.branch !== undefined ? [{ id, branch: workspace.branch }] : []);
+  if (branches.length === 0) return [];
+  const own = branches.find(({ id }) => id === threadId)?.branch;
+  const others = branches.flatMap(({ id, branch }) => (id === threadId ? [] : [branch])).slice(-MAX_BRANCHES);
+  return [{
+    kind: 'branches',
+    role: 'fact',
+    ...(own === undefined ? {} : { thisSubSession: own }),
+    ...(others.length === 0 ? {} : { otherSubSessions: others }),
+  }];
+}
+
 function spansOf(messages: readonly ContextMessage[], times: Conversation['times']): PlacedSpan[] {
   let latest = Number.NEGATIVE_INFINITY;
   return messages.map((message) => {
@@ -209,11 +248,11 @@ function userItem(message: ContextMessage, span: PlacedSpan, answered: (text: st
   }];
 }
 
-function shortened(parts: readonly TextPart[]): TextPart[] | undefined {
+function shortened(parts: readonly TextPart[], max = CHAT_MESSAGE_MAX_CHARS): TextPart[] | undefined {
   const text = parts.map((part) => part.text).join('\n');
-  if (text.length <= CHAT_MESSAGE_MAX_CHARS) return undefined;
-  const head = sliceOnCodePointBoundary(text, CHAT_MESSAGE_MAX_CHARS / 2);
-  const tail = text.slice(codePointBoundaryStart(text, text.length - CHAT_MESSAGE_MAX_CHARS / 2));
+  if (text.length <= max) return undefined;
+  const head = sliceOnCodePointBoundary(text, max / 2);
+  const tail = text.slice(codePointBoundaryStart(text, text.length - max / 2));
   return [{ type: 'text', text: `${head}\n[… ${String(text.length - head.length - tail.length)} characters left out …]\n${tail}` }];
 }
 
