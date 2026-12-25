@@ -1,30 +1,40 @@
 <script setup lang="ts">
-import { useId } from 'vue';
+import { ref, useId, watch } from 'vue';
 import { Icon } from '@moonshot-ai/app-ui';
+import FoldBody from './FoldBody.vue';
 
-defineProps<{ title: string; count?: number; folded?: boolean }>();
+const props = defineProps<{ title: string; count?: number; folded?: boolean }>();
 const emit = defineEmits<{ toggle: [] }>();
 defineSlots<{ default?: () => unknown; tools?: () => unknown; action?: () => unknown; after?: () => unknown }>();
 
 const bodyId = useId();
+const toggledAt = ref<number>();
+// The header keeps its open corners until the body has folded away.
+const shut = ref(props.folded === true);
+watch(() => props.folded, (folded) => { if (folded !== true) shut.value = false; });
+
+function toggle(): void {
+  toggledAt.value = performance.now();
+  emit('toggle');
+}
 </script>
 
 <template>
-  <section class="ds" :class="{ 'is-folded': folded }" :aria-label="title" data-figure-area>
+  <section class="ds" :class="{ 'is-folded': folded, 'is-shut': shut }" :aria-label="title" data-figure-area>
     <div class="ds-head">
       <h3 class="ds-title">
-        <button type="button" class="ds-fold" :aria-expanded="!folded" :aria-controls="bodyId" @click="emit('toggle')">
+        <button type="button" class="ds-fold" :aria-expanded="!folded" :aria-controls="bodyId" @click="toggle">
           <span>{{ `${title} ` }}</span>
           <span v-if="count" class="ds-count">{{ count }}</span>
           <Icon class="ds-chevron" name="chevron-right" size="sm" />
         </button>
       </h3>
-      <span v-if="$slots.tools && !folded" class="ds-tools"><slot name="tools" /></span>
+      <span v-if="$slots.tools" class="ds-tools" :inert="folded || undefined"><slot name="tools" /></span>
       <slot name="action" />
     </div>
-    <div v-show="!folded" :id="bodyId" class="ds-body">
-      <slot v-if="!folded" />
-    </div>
+    <FoldBody :id="bodyId" :open="!folded" :toggled-at="toggledAt" @settled="shut = !$event">
+      <div class="ds-body"><slot /></div>
+    </FoldBody>
     <slot name="after" />
   </section>
 </template>
@@ -62,8 +72,8 @@ const bodyId = useId();
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   background: var(--ds-surface);
 }
-.is-folded > .ds-head,
-.is-folded > .ds-head::before { border-radius: var(--radius-lg); }
+.is-shut > .ds-head,
+.is-shut > .ds-head::before { border-radius: var(--radius-lg); }
 .ds-title { flex: 1; min-width: 0; align-self: stretch; margin: 0; font-size: var(--text-base); font-weight: var(--weight-medium); line-height: 20px; }
 .ds-fold {
   display: flex;
@@ -99,7 +109,9 @@ const bodyId = useId();
 @media (hover: none) {
   .ds :is(.ds-tools, .ds-chevron) { opacity: 1; }
 }
+.ds.is-folded .ds-tools { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {
-  .ds-chevron { transition: none; }
+  .ds-chevron,
+  .ds-tools { transition: none; }
 }
 </style>
