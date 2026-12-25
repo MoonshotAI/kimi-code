@@ -122,6 +122,7 @@ function onKeydown(event: KeyboardEvent): void {
       :busy-kind="busy ? 'answer' : undefined"
       :locked="replaced"
       :stack="{ at, total: count }"
+      reply-in-thread
       @answer="(id, response) => emit('answer', id, response)"
       @dismiss="emit('dismiss', $event)"
       @reply-in-chat="emit('openThread', current.threadId, true)"
