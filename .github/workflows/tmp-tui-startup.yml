@@ -411,3 +411,37 @@ jobs:
           name: contract
           path: ${{ runner.temp }}/contract
           retention-days: 7
+
+  zod-flake:
+    needs: plan
+    if: contains(github.event.head_commit.message, '[flake]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [947075af25, dac5d06986]
+    env:
+      KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 100
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: git checkout -q ${{ matrix.side }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build:packages
+      - name: Repeat alone and next to a busy machine
+        run: |
+          sed -i "s/it('forwards engine config section changes through onConfigSectionChanged', async/it('forwards engine config section changes through onConfigSectionChanged', { repeats: 60 }, async/" packages/node-sdk/test/sdk-rpc-client-v2.test.ts
+          git diff --stat
+          run() { pnpm exec vitest run packages/node-sdk/test/sdk-rpc-client-v2.test.ts -t 'forwards engine config section changes' 2>&1 | tail -25; }
+          echo "RESULT alone"; run
+          for i in 1 2 3 4 5 6 7 8; do (while true; do :; done) & done
+          echo "RESULT busy"; run
+          kill $(jobs -p) || true
