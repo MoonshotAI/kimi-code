@@ -157,7 +157,7 @@ onMounted(() => void refresh());
           </div>
           <template #trail>
             <span class="browser-sites-cookies">{{ t('browser.sites.cookies', { count: site.cookieCount }) }}</span>
-            <Icon name="chevron-right" size="md" class="browser-sites-chevron" />
+            <Icon name="chevron-right" size="sm" class="browser-sites-chevron" />
           </template>
         </SettingsRow>
       </SettingsSection>

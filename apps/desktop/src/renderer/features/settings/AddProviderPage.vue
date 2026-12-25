@@ -452,7 +452,7 @@ async function submitRegistry(): Promise<void> {
               </span>
               <template #trail>
                 <span class="ap-count">{{ t('providers.modelCount', { count: entry.models.length }) }}</span>
-                <Icon name="chevron-right" size="md" class="ap-chev" />
+                <Icon name="chevron-right" size="sm" class="ap-chev" />
               </template>
             </SettingsRow>
           </SettingsSection>

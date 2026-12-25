@@ -364,7 +364,7 @@ onUnmounted(() => {
       @focusout="onFocusOut"
     >
       <span class="mpm-trigger__text">{{ summary }}</span>
-      <Icon class="mpm-trigger__chevron" name="chevron-down" size="sm" />
+      <Icon class="mpm-trigger__chevron" name="chevron-down" size="md" />
     </button>
 
     <Teleport to="body">
@@ -471,10 +471,10 @@ onUnmounted(() => {
   gap: var(--space-1);
   max-width: 240px;
   height: var(--space-8);
-  padding: 0 var(--space-2);
+  padding: var(--space-1-5) 10px;
   border: none;
   border-radius: var(--radius-md);
-  background: transparent;
+  background: var(--color-hover);
   color: var(--color-text);
   font: inherit;
   font-size: var(--text-base);
@@ -484,7 +484,7 @@ onUnmounted(() => {
 }
 .mpm-trigger:hover,
 .mpm.is-open .mpm-trigger {
-  background: var(--color-hover);
+  background: var(--color-selected);
 }
 .mpm-trigger:focus-visible {
   outline: none;
@@ -501,7 +501,7 @@ onUnmounted(() => {
 }
 .mpm-trigger__chevron {
   flex: none;
-  color: var(--color-text-muted);
+  color: var(--color-text-faint);
   transition: transform var(--duration-base) var(--ease-out);
 }
 .mpm.is-open .mpm-trigger__chevron {

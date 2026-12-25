@@ -149,7 +149,7 @@ defineExpose({ confirmDiscard, reset });
       @click="openPage($event.currentTarget)"
     >
       <template #trail>
-        <Icon name="chevron-right" size="md" class="global-agents-md-chevron" />
+        <Icon name="chevron-right" size="sm" class="global-agents-md-chevron" />
       </template>
     </SettingsRow>
   </SettingsSection>
