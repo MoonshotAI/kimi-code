@@ -194,7 +194,7 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
       !isToolActive({ disallowedTools: record?.disallowedTools }, toolName, source) ||
       !isToolActive({ disallowedTools: limits.disallowedTools }, toolName, source)
     ) {
-      return { message: `This thread may not use the tool ${toolName}.`, exceptNotes: false };
+      return { message: `This sub-session may not use the tool ${toolName}.`, exceptNotes: false };
     }
     const called = { name: toolName, origin: mcpToolOriginOf(this.toolRegistry.resolve(toolName)) };
     const byList = refusedByRole({ tools: limits.tools }, called);

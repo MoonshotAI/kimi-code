@@ -46,7 +46,7 @@ scenario(
     ]);
     await product.expectQueuedInThread('Check the routes', ['Add a table.', 'Skip the admin routes.', 'Name the slowest one.']);
     const before = [routes, report, logs].map((lane) => lane.requests().length);
-    expect(before, '重启之后，用户没点继续，没有线程自己开工').toEqual([1, 1, 1]);
+    expect(before, '重启之后，用户没点继续，没有子会话自己开工').toEqual([1, 1, 1]);
 
     routes.unscripted({ reply: say('The routes are done.') });
     report.unscripted({ reply: say('The report is done.') });
@@ -62,8 +62,8 @@ scenario(
     const arrived = [...told.matchAll(/Add a table\.|Skip the admin routes\.|Name the slowest one\./g)].map(([text]) => text);
     expect(arrived, '排队的消息各到一次，次序不变').toEqual(['Add a table.', 'Skip the admin routes.', 'Name the slowest one.']);
     const forwarded = report.requests().at(-1)?.texts('user').join('\n') ?? '';
-    expect(forwarded.split('keep it to one page.').length - 1, '转给线程的话只到一次').toBe(1);
-    expect(logs.requests().at(-1)?.rawBody, '别的线程没有收到').not.toContain('keep it to one page.');
+    expect(forwarded.split('keep it to one page.').length - 1, '转给子会话的话只到一次').toBe(1);
+    expect(logs.requests().at(-1)?.rawBody, '别的子会话没有收到').not.toContain('keep it to one page.');
     await product.waitIdle();
   },
 );

@@ -215,7 +215,7 @@ describe('general', () => {
     start();
     await open();
     const coordinator = group('Models of the coordinator');
-    const threads = group('Models of the threads');
+    const threads = group('Models of the sub-sessions');
     expect(names(coordinator)).toEqual(['kimi-k2.5']);
     expect(spoken(coordinator)).toEqual(['Thinking always High']);
     expect(spoken(threads)).toEqual(['Thinking always Medium']);
@@ -242,8 +242,8 @@ describe('general', () => {
     modelsStore().defaultModel = 'plain';
     start();
     await open({}, 'zh');
-    expect(names(group('线程的模型'))).toEqual(['gone', 'kimi-k2.5']);
-    expect(textOf(group('线程的模型'))).toContain('已不可用');
+    expect(names(group('子会话的模型'))).toEqual(['gone', 'kimi-k2.5']);
+    expect(textOf(group('子会话的模型'))).toContain('已不可用');
     expect(textOf(group('协调者的模型'))).toContain('应用的默认模型');
     expect(textOf(group('协调者的模型'))).toContain('目前是 plain');
   });
@@ -252,8 +252,8 @@ describe('general', () => {
     const save = spy('updateProject');
     start();
     await open();
-    await choose('Threads at once', '4');
-    await choose('Threads at once', 'No limit');
+    await choose('Sub-sessions at once', '4');
+    await choose('Sub-sessions at once', 'No limit');
     screen.getByRole('switch', { name: msg('projectSettings.threads.continueAfterLimit') }).click();
     await settle(8);
     expect(save.mock.calls.map((call) => call[1])).toEqual([
@@ -354,7 +354,7 @@ describe('memory', () => {
     start();
     await open({ tab: 'memory' });
     expect(textOf(field('[data-note="MEMORY.md"]'))).toContain('Atlas');
-    expect(screen.queryByText('MEMORY.md has 237 lines. Threads read only the first 200.')).not.toBeNull();
+    expect(screen.queryByText('MEMORY.md has 237 lines. Sub-sessions read only the first 200.')).not.toBeNull();
     expect(document.querySelectorAll('[data-note]').length).toBe(3);
   });
 
@@ -572,7 +572,7 @@ describe('deleting the project', () => {
     await settle(12);
     const losses = [...document.querySelectorAll('[data-loss]')].map((item) => item.getAttribute('data-loss'));
     expect(losses).toEqual(['instructions', 'memory', 'roles', 'outputs', 'uploads', 'scripts']);
-    expect(textOf(field('[data-loss="outputs"]'))).toContain(`${atlas().detail.outputs.length} files the threads made`);
+    expect(textOf(field('[data-loss="outputs"]'))).toContain(`${atlas().detail.outputs.length} files the sub-sessions made`);
     expect(textOf(field('[data-loss="memory"]'))).toContain('Memory, 3 notes');
     expect(textOf(field('[data-loss="outputs"]'))).toContain(atlas().detail.outputs[0]!.name);
     expect(screen.queryByText(msg('projectSettings.danger.chat'))).not.toBeNull();

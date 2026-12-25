@@ -413,7 +413,7 @@ describe('merging', () => {
   it('counts the ready threads, merges the chosen ones once, and gives a result for each', async () => {
     const merge = spy('mergeProjectThreads');
     await mount(MergeCard);
-    expect(textOf(one('.ready'))).toBe('4 threads are ready to merge into main');
+    expect(textOf(one('.ready'))).toBe('4 sub-sessions are ready to merge into main');
     await press('.ready');
     expect(document.body.textContent).toContain('Allow 60 searches a minute per user');
     expect(document.body.textContent).toContain('Conflicts in 2 files');
@@ -423,7 +423,7 @@ describe('merging', () => {
     await press('[data-action="merge"]');
     expect(merge.mock.calls).toEqual([['atlas', ['d1', 'd2', 'd4']]]);
     expect(textOf(one('[data-thread="d1"]'))).toContain('Merged');
-    expect(textOf(one('[data-thread="d2"]'))).toContain('The thread is solving conflicts in 2 files');
+    expect(textOf(one('[data-thread="d2"]'))).toContain('The sub-session is solving conflicts in 2 files');
     expect(textOf(one('[data-thread="d3"]'))).toContain('No conflicts');
   });
 

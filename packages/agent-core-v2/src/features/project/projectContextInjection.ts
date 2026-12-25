@@ -36,11 +36,14 @@ export const KIMI_PROJECT_CONTEXT_REMINDER_VARIANT = 'kimi_project_context';
 export const PROJECT_THREAD_TASK_REMINDER_VARIANT = 'project_thread_task';
 
 /** Raised with each change of `COORDINATOR_ROLE`, so that chats that were told an earlier one hear of it. */
-const COORDINATOR_ROLE_VERSION = 5;
+const COORDINATOR_ROLE_VERSION = 6;
 
 /** For coordinator and threads alike: the app opens a relative path in the folder of the agent that wrote it, so other places need the full path. */
 const FILE_PATHS_RULE =
   "- Files: name a file in the outputs folder, the memory folder or a folder other than your own working folder by its full path, as a link with the file's name as text: [report.md](/full/path/to/report.md); in angle brackets when the path has spaces: [my notes.md](</full/path/to/my notes.md>). Pass on files from a thread's report or message the same way. A relative path means a file in your own working folder.";
+
+/** For coordinator and threads alike: the words the app shows the user. */
+const USER_WORDS_RULE = '- To the user, call threads sub-sessions, and the section with pinned files Outcome.';
 
 const COORDINATOR_ROLE = [
   'Role: Project Coordinator of a Tower Project. The user may also just say "project".',
@@ -54,6 +57,7 @@ const COORDINATOR_ROLE = [
   '- Roles: When the user asks for a new role or a change to one, work out the instructions, when to use it and, if it matters, the models and what the role may use (call ListModels) with the user, then call RoleWrite. Pass only what changes; `instructions` always replaces the whole text. RoleDelete removes a role. Files in roles/ cannot be edited directly.',
   '- You cannot edit workspace files, but you can read files and write shared notes to the memory folder or deliverables to the outputs folder.',
   FILE_PATHS_RULE,
+  USER_WORDS_RULE,
   '- Use WrapUp only at the end of substantive turns.',
   '- Asking the user (AskUserQuestion): say why in your message before it. Each question is one short question in plain words, about 15 words at most. Option labels have 5 words at most, each with one plain sentence as description. No commit ids, branch names or paths unless the user used them.',
 ] as const;
@@ -297,6 +301,7 @@ function formatFullProjectContext(
       'Role: Project Thread Worker in a Tower Project.',
       '- Execute your assigned task thoroughly. Write durable deliverables to the outputs folder and update the memory folder only for durable cross-thread insights.',
       FILE_PATHS_RULE,
+      USER_WORDS_RULE,
       '- Use SendMessage(to="coordinator", ...) to report key results or to ask a question. The Coordinator is the only agent you can write to.',
       '- Use TurnProgress to show the user the steps of a turn: a few short plain phrases, as its description says. Use WrapUp when finishing a turn.',
       PIN_FILES_INSTRUCTION,

@@ -108,7 +108,7 @@ describe('thread list', () => {
     expect(rows(host).every((row) => row.querySelector('.thread-row-main')!.getAttribute('aria-label')!.includes('Writer') || row.querySelector('.is-note'))).toBe(true);
     state.search = 'invoice';
     await nextTick();
-    expect(host.querySelector('[role=status]')!.textContent).toBe('No threads match “invoice”. Search looks at titles and roles.');
+    expect(host.querySelector('[role=status]')!.textContent).toBe('No sub-sessions match “invoice”. Search looks at titles and roles.');
     button(host, 'Clear search').click();
     await nextTick();
     expect(state.search).toBe('');
@@ -118,7 +118,7 @@ describe('thread list', () => {
   it('says what threads are for, and starts one', () => {
     const { host, events } = mountList({ threads: [] });
     expect(host.querySelector('[data-empty="threads"]')!.textContent).toContain('threads that run side by side');
-    button(host.querySelector<HTMLElement>('[data-empty="threads"]')!, 'New thread').click();
+    button(host.querySelector<HTMLElement>('[data-empty="threads"]')!, 'New sub-session').click();
     expect(events).toEqual([['new']]);
   });
 
@@ -172,7 +172,7 @@ describe('thread list', () => {
     const { host, events } = mountList({}, 'zh');
     host.querySelector<HTMLElement>('[aria-label="打开它的浏览器页面"]')!.click();
     expect(events[0]?.[0]).toBe('openBrowser');
-    expect(host.querySelector('input')!.placeholder).toBe('搜索 128 个线程');
+    expect(host.querySelector('input')!.placeholder).toBe('搜索 128 个子会话');
   });
 
   it('shows only the first rows of 1,000 threads until asked', () => {
@@ -406,8 +406,8 @@ describe('questions of several threads', () => {
   it('opens on the first question and pages through the threads', async () => {
     const { host, events } = mountStrip();
     expect(host.textContent).toContain('1/3');
-    expect(button(host, 'Previous thread that asks').disabled).toBe(true);
-    button(host, 'Next thread that asks').click();
+    expect(button(host, 'Previous sub-session that asks').disabled).toBe(true);
+    button(host, 'Next sub-session that asks').click();
     await nextTick();
     expect(host.textContent).toContain('2/3');
     expect(host.textContent).toContain('Question 1?');
@@ -445,7 +445,7 @@ describe('questions of several threads', () => {
     expect(host.querySelector('.qs-thread')!.textContent).toBe('Upgrade to Node 24');
     const options = host.querySelector('.pq-options')!;
     press(options, '1');
-    button(host, 'reply in the thread').click();
+    button(host, 'reply in the sub-session').click();
     expect(events).toEqual([
       ['answer', 'q0', { answers: { item: { kind: 'single', optionId: 'a' } }, method: 'number_key' }],
       ['open', 'node', true],

@@ -242,7 +242,7 @@ describe('messages in the project chat', () => {
   it('is Chinese when the app is', () => {
     const { host } = mount(ChatPane, { turns: chatTurns(), sessionId: 's1' }, 'zh');
     expect([...host.querySelectorAll('.pm-dir')].map(words).slice(0, 2)).toEqual(['来自', '发给']);
-    expect(lines(host)[0]).toBe('已启动 3 个线程');
+    expect(lines(host)[0]).toBe('已启动 3 个子会话');
   });
 });
 

@@ -41,7 +41,7 @@ scenario(
     await product.expectProjectLine('Forwarded to Check the routes');
     await product.expectProjectLine('Search is the slowest route.');
     const forwarded = routes.requests().at(-1)?.texts('user').join('\n') ?? '';
-    expect(forwarded, '线程收到用户的原话').toContain('@Check the routes which route is the slowest?');
+    expect(forwarded, '子会话收到用户的原话').toContain('@Check the routes which route is the slowest?');
     expect(forwarded, '协调者的附注一起到达').toContain('Measure on the test server.');
     await product.waitIdle();
     model.script(say(PLAN));
@@ -66,7 +66,7 @@ scenario(
     await product.expectProjectLine('Named in kebab case.');
     await product.expectProjectLine('Named in the report as well.');
     for (const thread of [routes, report]) {
-      expect(thread.requests().at(-1)?.texts('user').join('\n'), '两个线程收到同一条消息').toContain('Name every new file in kebab case.');
+      expect(thread.requests().at(-1)?.texts('user').join('\n'), '两个子会话收到同一条消息').toContain('Name every new file in kebab case.');
     }
     await product.waitIdle();
 

@@ -40,7 +40,7 @@ it('shows a row per project, with a count only where threads wait on the user', 
   const { host, row } = mount();
   expect([...host.querySelectorAll('.project-name')].map((el) => el.textContent)).toEqual(['Atlas Reader', 'Website refresh']);
   expect(row('atlas').querySelector('.project-news')?.textContent?.trim()).toBe('3');
-  expect(row('atlas').querySelector('.project-news')?.getAttribute('aria-label')).toBe('3 threads are waiting on you');
+  expect(row('atlas').querySelector('.project-news')?.getAttribute('aria-label')).toBe('3 sub-sessions are waiting on you');
   expect(row('site').querySelector('.project-news')).toBeNull();
   expect(row('atlas').getAttribute('aria-current')).toBe('page');
   expect(row('site').getAttribute('aria-current')).toBeNull();
@@ -57,14 +57,14 @@ it('shows the same blue dot for one waiting thread and for finished ones, withou
     expect(row(id).querySelector('.project-news')?.textContent?.trim()).toBe('');
     expect(row(id).querySelector('.kw-dot--unread')).not.toBeNull();
   }
-  expect(row('one').querySelector('.project-news')?.getAttribute('aria-label')).toBe('1 thread is waiting on you');
+  expect(row('one').querySelector('.project-news')?.getAttribute('aria-label')).toBe('1 sub-session is waiting on you');
   expect(row('done').querySelector('.project-news')?.getAttribute('aria-label')).toBe('2 finished, not opened yet');
 });
 
 it('says what projects are for in a box with a new one, which can be dismissed', async () => {
   const { host, on, props } = mount({ projects: [], loaded: true });
   const box = host.querySelector<HTMLElement>('.project-none')!;
-  expect(box.textContent).toContain('For work that takes many threads.');
+  expect(box.textContent).toContain('For work that takes many sub-sessions.');
   expect(box.querySelector('[data-figure="projects"]')).not.toBeNull();
   expect(host.querySelector('.project-sort')).toBeNull();
   box.querySelector<HTMLButtonElement>('.project-empty-action')!.click();

@@ -372,7 +372,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       const threadId = this.sessionProject.projectId === undefined ? undefined : this.threadIdOf(agentId);
       if (threadId === undefined) return undefined;
       const mode = this.permissionModeOf(threadId);
-      return { allowedModes: [mode], fallbackMode: mode, reason: `The permission mode of this thread is ${mode}.` };
+      return { allowedModes: [mode], fallbackMode: mode, reason: `The permission mode of this sub-session is ${mode}.` };
     });
     if (constraint !== undefined) this._register(constraint);
     this._register(this.providerCatalog.onChanged(() => this.leaveWaits()));

@@ -34,7 +34,7 @@ scenario(
     await product.commandInThread('Check the routes', '/compact keep the slowest route');
     await product.commandInThread('Check the routes', '/house-style in one line');
     await product.expectQueuedInThread('Check the routes', ['/house-style in one line']);
-    expect(routes.requests(), '线程还在工作，压缩和技能都等着').toHaveLength(1);
+    expect(routes.requests(), '子会话还在工作，压缩和技能都等着').toHaveLength(1);
     model.hold('routes').release();
     await product.expectThreadAt('Check the routes', 'The routes are fine.');
     await product.expectThreadAt('Check the routes', 'Context compacted');
@@ -42,7 +42,7 @@ scenario(
     const [, summary, skill] = routes.requests();
     expect(summary?.userTextsSinceReply.join('\n'), '用户的要求交给了压缩').toContain('keep the slowest route');
     expect(skill?.rawBody, '压缩之后只剩摘要').toContain('Nine routes were checked, and the slowest is login.');
-    expect(skill?.userTextsSinceReply.join('\n'), '技能到了这个线程').toContain('Use only short words. in one line');
+    expect(skill?.userTextsSinceReply.join('\n'), '技能到了这个子会话').toContain('Use only short words. in one line');
     expect(model.requests('main').some((request) => request.rawBody.includes('Use only short words.')), '项目对话没有收到技能').toBe(false);
     await product.expectProjectLine('The routes are fine.');
     await product.waitIdle();
@@ -56,7 +56,7 @@ scenario(
     await product.expectProjectLine('Compacted Check the routes');
     await product.expectThreads([{ title: 'Check the routes', status: 'idle' }]);
     expect(routes.requests(), '协调者的消息在压缩之后到达').toHaveLength(5);
-    expect(routes.requests()[4]?.userTextsSinceReply.join('\n'), '线程收到了协调者的问题').toContain('Which route is the slowest?');
+    expect(routes.requests()[4]?.userTextsSinceReply.join('\n'), '子会话收到了协调者的问题').toContain('Which route is the slowest?');
     await product.expectProjectLine('Login is the slowest of nine.');
     await product.waitIdle();
 
@@ -67,7 +67,7 @@ scenario(
     model.script(say('Yes, the login route.'));
     await product.send('Is login the slowest?');
     await product.expectReply('Yes, the login route.');
-    expect(routes.requests(), '重启之后线程没有自己再跑').toHaveLength(5);
+    expect(routes.requests(), '重启之后子会话没有自己再跑').toHaveLength(5);
     await product.waitIdle();
   },
 );

@@ -111,14 +111,14 @@ describe('Associated Files in Details', () => {
     const detail = atlasProjectFixture().detail;
     expect([...host.querySelectorAll('.ds.files .ds-fold')].map((el) => el.textContent?.replaceAll(/\s+/g, ' ').trim())).toEqual([
       `Associated Files ${detail.files.length}`,
-      `Made by threads ${detail.pins.length}`,
+      `Outcome ${detail.pins.length}`,
     ]);
     expect(names(host)).toHaveLength(4);
     expect(names(host).slice(0, 3)).toEqual(['research', 'screens', 'old-exports']);
     button(host, `Show all ${detail.files.length}`).click();
     await nextTick();
     expect(names(host)).toHaveLength(detail.files.length);
-    button(host, `Made by threads${detail.outputs.length}`).click();
+    button(host, `Outcome${detail.outputs.length}`).click();
     await nextTick();
     const shown = names(host).map((title) => title.split('\n')[0]);
     expect(shown.slice(0, detail.pins.length)).toEqual(detail.pins.map((pin) => pin.name));
@@ -177,7 +177,7 @@ describe('Associated Files in Details', () => {
       [...made(host).querySelectorAll<HTMLElement>('.file-tile')].find((el) => el.title.startsWith(output.name))!;
     expect(tile().querySelector('.dt-main')!.getAttribute('aria-label')).toContain(`Made by ${thread.title}`);
     expect(tile().querySelector('.file-tile-maker')!.textContent).toBe(thread.title);
-    await choose(tile(), 'More', 'Open thread');
+    await choose(tile(), 'More', 'Open sub-session');
     expect(projectPaneState(SESSION)).toMatchObject({ threadId: thread.id, view: 'threads' });
     await choose(tile(), 'More', 'Add to Associated Files');
     const { path } = output;

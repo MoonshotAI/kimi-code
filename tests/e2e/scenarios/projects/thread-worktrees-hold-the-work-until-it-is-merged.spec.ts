@@ -35,7 +35,7 @@ scenario(
     ]);
     await workspace.expectFile('README.md', '# Atlas\nThe reader.\n');
     await workspace.expectMissing('draft.md');
-    expect(await workspace.worktrees(), '每个线程一个工作树').toHaveLength(2);
+    expect(await workspace.worktrees(), '每个子会话一个工作树').toHaveLength(2);
 
     await product.openThread('Rename the title');
     await product.expectGitChanges({ 'README.md': { status: 'modified', added: ['# Atlas Reader'], removed: ['# Atlas'] } });
@@ -46,7 +46,7 @@ scenario(
     await product.expectManagedWorktrees('Atlas Reader', ['Rename the title', 'Draft the notes']);
 
     await product.sendInThread('Rename the title', 'Commit it.', 'Committed on my branch.');
-    expect(title.requests().at(-1)?.texts('tool').at(-1), '线程在自己的工作树里提交成功').not.toContain('fatal');
+    expect(title.requests().at(-1)?.texts('tool').at(-1), '子会话在自己的工作树里提交成功').not.toContain('fatal');
     await product.expectProjectLine('Committed on my branch.');
     await product.waitIdle();
     await product.markThreadDone('Rename the title');

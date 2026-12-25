@@ -38,7 +38,7 @@ export interface IPinFilesTool extends NativeAgentTool<PinFilesInput> {
 export const IPinFilesTool = createDecorator<IPinFilesTool>('projectPinFilesTool');
 
 export const PIN_FILES_DESCRIPTION = [
-  'Pin the finished result of your work, so that the user finds it under "Made by threads" in the project\'s details.',
+  'Pin the finished result of your work, so that the user finds it under "Outcome" in the project\'s details.',
   'Pin only what the user would want to open: usually one file, often none.',
   'Do not pin source files you changed along the way, logs, drafts, temporary files, or one file per step.',
   'Many files that belong together: pin their folder. Unpin what a newer file replaces.',

@@ -139,7 +139,7 @@ export async function mergeCandidate(
     claimed = await claimRecord(host, projectId, candidate.record.id, operation, (record) =>
       threadOf(record) === threadId && (record.state === 'in_use' || record.state === 'kept' || record.state === 'spare')
         ? {}
-        : new Error('This worktree does not belong to the thread any more.'),
+        : new Error('This worktree does not belong to the sub-session any more.'),
     );
     const attempt = await mergeClaimed(host, context, claimed, threadId);
     claimed = attempt.record;
