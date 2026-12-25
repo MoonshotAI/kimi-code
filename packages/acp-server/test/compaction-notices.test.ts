@@ -77,6 +77,7 @@ test('tells the user why a requested compaction failed', { timeout: 30_000 }, as
   expect(await session.prompt('/compact')).toEqual({ stopReason: 'end_turn' });
 
   expect(session.shownTexts().at(-1)).toMatch(/^Compaction failed: .*The summary request was refused\./);
+  expect(session.shownTexts()).not.toContain('Compaction cancelled.');
   expect(await session.prompt('Go on.')).toEqual({ stopReason: 'end_turn' });
 });
 
@@ -96,6 +97,41 @@ test('answers /compact when the compaction is done, so the next prompt is accept
   expect(answered).toHaveBeenCalledWith({ stopReason: 'end_turn' });
   expect(session.shownTexts().at(-1)).toMatch(/^Compaction completed\.\n/);
   expect(await session.prompt('What does it return?')).toEqual({ stopReason: 'end_turn' });
+});
+
+test.for([401, 403])('tells the user why a requested compaction failed when the service answers %i', { timeout: 30_000 }, async (status, { session, model }) => {
+  model.lane('compaction').script(httpError(status, { message: 'The key was turned down.' }));
+  model.script(say('The parser reads tokens.'));
+  await session.prompt('Explain the parser.');
+
+  expect(await session.prompt('/compact')).toEqual({ stopReason: 'end_turn' });
+
+  expect(session.shownTexts().slice(1)).toEqual(['Compacting conversation context…', expect.stringMatching(/^Compaction failed: .*The key was turned down\./)]);
+});
+
+test('reports a failed compaction as failed after an earlier answer was cancelled', { timeout: 30_000 }, async ({ session, model }) => {
+  model.lane('compaction').script(httpError(400, { message: 'The summary request was refused.' }));
+  model.script(say('The parser reads tokens.'), held('answer', say('Never.')));
+  await session.prompt('Explain the parser.');
+  const cancelled = session.prompt('Go on.');
+  await model.hold('answer').reached();
+  session.cancel();
+  expect(await cancelled).toEqual({ stopReason: 'cancelled' });
+
+  await session.prompt('/compact');
+
+  expect(session.shownTexts()).not.toContain('Compaction cancelled.');
+  expect(session.shownTexts().at(-1)).toMatch(/^Compaction failed: /);
+});
+
+test('reports a compaction that failed during an answer as failed, not cancelled', { timeout: 30_000 }, async ({ session, model }) => {
+  model.lane('compaction').script(httpError(400, { message: 'The summary request was refused.' }));
+  model.script(withUsage({ input: 30_000, output: 10 }, read('parser.ts')));
+
+  await expect(session.prompt('Explain the parser.')).rejects.toThrow('The summary request was refused.');
+  await session.prompt('/status');
+
+  expect(session.shownTexts().slice(0, -1)).toEqual(['Compacting conversation context…', expect.stringMatching(/^Compaction failed: .*The summary request was refused\./)]);
 });
 
 test('says why a session cannot be forked while its compaction runs', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
