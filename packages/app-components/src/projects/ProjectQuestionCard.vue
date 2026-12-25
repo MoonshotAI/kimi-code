@@ -14,6 +14,7 @@ const props = defineProps<{
   bottomInset?: number;
   stack?: { at: number; total: number };
   locked?: boolean;
+  replyInThread?: boolean;
 }>();
 const emit = defineEmits<{
   answer: [questionId: string, response: QuestionResponse];
@@ -197,8 +198,8 @@ defineExpose({ reveal });
       </div>
       <div class="pq-foot">
         <span class="pq-reply">
-          <i18n-t keypath="projects.question.orReply" scope="global">
-            <template #reply><button type="button" class="pq-link" @click="emit('replyInChat')">{{ t('projects.question.replyInChat') }}</button></template>
+          <i18n-t :keypath="replyInThread ? 'projects.question.orReplyThread' : 'projects.question.orReply'" scope="global">
+            <template #reply><button type="button" class="pq-link" @click="emit('replyInChat')">{{ t(replyInThread ? 'projects.question.replyInThread' : 'projects.question.replyInChat') }}</button></template>
           </i18n-t>
           <span class="pq-dot" aria-hidden="true">·</span>
           <button type="button" class="pq-link" :disabled="busy" @click="emit('dismiss', question.questionId)">{{ t('projects.question.skip') }}</button>
@@ -251,18 +252,20 @@ defineExpose({ reveal });
 }
 /* Two thin edges below the card when it holds several questions. */
 .pq-stack { position: relative; }
-.pq.is-stack .pq-stack { padding-bottom: 8px; }
+.pq.is-stack .pq-stack { padding-bottom: 12px; }
 .pq.is-stack .pq-stack::before,
 .pq.is-stack .pq-stack::after {
   content: '';
   position: absolute;
   height: 24px;
-  border: var(--p-hairline) solid var(--color-line-strong);
+  border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-xl);
   background: var(--color-bg);
 }
-.pq.is-stack .pq-stack::before { right: 8px; bottom: 4px; left: 8px; z-index: 1; }
+.pq.is-stack .pq-stack::before { right: 8px; bottom: 6px; left: 8px; z-index: 1; }
 .pq.is-stack .pq-stack::after { right: 16px; bottom: 0; left: 16px; z-index: 0; }
+:global(html[data-color-scheme="dark"]) .pq.is-stack .pq-stack::before,
+:global(html[data-color-scheme="dark"]) .pq.is-stack .pq-stack::after { border-color: var(--color-line-strong); }
 .pq-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .pq-question, .pq-body {
   --markdown-block-space-before: 0px;

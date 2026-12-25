@@ -280,6 +280,8 @@ export default {
     forYou: '{n} 个问题等你回答 | {n} 个问题等你回答',
     orReply: '或者直接{reply}。',
     replyInChat: '在聊天里回复',
+    orReplyThread: '或者{reply}',
+    replyInThread: '在线程里回复',
     skip: '跳过',
     continue: '继续',
     chooseMany: '可以选择多个',
