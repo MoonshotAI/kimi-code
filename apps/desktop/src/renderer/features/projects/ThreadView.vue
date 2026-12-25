@@ -25,6 +25,7 @@ import JumpToBottomPill from '../chat/JumpToBottomPill.vue';
 import ProjectQuestionCard from './ProjectQuestionCard.vue';
 import ProjectQuestionHint from './ProjectQuestionHint.vue';
 import { openQuestions, questionDraft, replyToQuestion } from './projectQuestion';
+import { titled } from './titleSpacing';
 import { ThreadApprovalCardKey, toUiQuestion, type ThreadApprovalResponse } from '../chat/threadInteraction';
 import { ThreadStepsKey, provideThreadSteps } from './threadSteps';
 import Composer from '../composer/Composer.vue';
@@ -438,7 +439,7 @@ defineExpose({ focusComposer });
         :permission-modes="PROJECT_PERMISSION_MODES"
         :thread-mentions="threadMentions"
         :draft-scope-key="draftScope"
-        :placeholder-text="question && acceptsOwnAnswer ? t('projects.thread.ownAnswer') : t('projects.thread.message', { title: thread.title })"
+        :placeholder-text="question && acceptsOwnAnswer ? t('projects.thread.ownAnswer') : titled(t, 'projects.thread.message', { title: thread.title })"
         :answering="question !== undefined && acceptsOwnAnswer"
         :working-override="busy"
         :interrupt-armed="escArmed"
