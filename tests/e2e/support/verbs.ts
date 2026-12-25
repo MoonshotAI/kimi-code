@@ -303,6 +303,7 @@ export const VERBS = {
   listEditorTasks: { on: ['acp'], absentBecause: 'Only the editor receives the /tasks list as an ACP prompt reply.', checksInterface: true },
   expectTool: { on: SURFACES, checksInterface: true },
   expectReply: { on: SURFACES, checksInterface: true },
+  expectReplyPicture: { on: ['desktop', 'web'], absentBecause: 'The terminal UI prints the text of a reply without its pictures, and an ACP editor renders the reply itself.', checksInterface: true },
   expectNotice: { on: SURFACES, checksInterface: true },
   expectError: { on: SURFACES, checksInterface: true },
   expectAbsent: { on: SURFACES, checksInterface: false },
@@ -967,6 +968,7 @@ interface VerbSignatures {
   listEditorTasks(expected: readonly EditorTask[]): Promise<void>;
   expectTool(expectation: ToolExpectation): Promise<void>;
   expectReply(text: string): Promise<void>;
+  expectReplyPicture(alt: string, color: PictureColor): Promise<void>;
   expectNotice(text: string): Promise<void>;
   expectError(text: string): Promise<void>;
   expectAbsent(text: string): Promise<void>;
@@ -1182,6 +1184,8 @@ export interface SecondClientDriver extends SecondClient {
   describe(): Promise<string>;
   close(): Promise<void>;
 }
+
+export type PictureColor = readonly [red: number, green: number, blue: number];
 
 export interface InstallPluginOptions {
   readonly asksToAuthorize?: string;
