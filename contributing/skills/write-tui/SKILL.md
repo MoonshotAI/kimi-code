@@ -25,3 +25,20 @@ The feature type decides the landing spot:
 - **Configuration option** → read/write + schema in `src/tui/config.ts`, then the settings UI; persist through `saveTuiConfig` (a component never writes the config file itself).
 - **Constants** → shared CLI/TUI non-copy constants in `src/constant/`; TUI-only non-copy constants in `src/tui/constant/`. Component-local copy, option labels, help text, dialog titles/footers stay next to their component — do not centralize copy into a global module.
 - **General capability** → no TUI-state dependency → `src/utils/`; depends on TUI state or a component → `src/tui/utils/`.
+
+## Interface text
+
+The TUI shows English by default and Chinese when the user picks it in `/settings`. Write both languages where the text is used:
+
+```ts
+import { t } from '#/tui/i18n';
+
+host.showStatus(t({ en: 'Theme unchanged.', zh: '主题没有变化。' }));
+```
+
+- At module scope the user's language is not loaded yet. Keep the text there as `LocalizedText` data and call `t()` where it is drawn. A lint rule rejects `t()` calls at module scope.
+- Never branch on displayed text. Branch on the state or enum behind it.
+- A Chinese character takes two columns, and a Chinese sentence has no spaces. Measure with `visibleWidth`, pad with `padEndToWidth`, wrap with `wrapWords`.
+- A component that stays on screen reads its text while drawing or in `invalidate()`, so a language change reaches it.
+- Text sent to the model, saved to a session or written to a file stays English. Text from the engine, plugins, skills and models is shown as received.
+- Chinese terms follow the glossary in [docs/AGENTS.md](../../../docs/AGENTS.md); key hints follow [DESIGN.md](./DESIGN.md) section 4.
