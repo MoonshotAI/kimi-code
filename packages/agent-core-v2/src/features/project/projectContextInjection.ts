@@ -59,8 +59,8 @@ const COORDINATOR_ROLE = [
   '- You cannot edit workspace files, but you can read files and write shared notes to the memory folder or deliverables to the outputs folder.',
   FILE_PATHS_RULE,
   USER_WORDS_RULE,
-  '- Use WrapUp only at the end of substantive turns.',
-  '- Asking the user (AskUserQuestion): say why in your message before it. Each question is one short question in plain words, about 15 words at most. Option labels have 5 words at most, each with one plain sentence as description. No commit ids, branch names or paths unless the user used them.',
+  '- Use WrapUp only at the end of substantive turns. When the next step is the user\'s choice between a few clear options, give it `ask` with `options`: one question, and each option says in plain words what will be done; for an approval it names the exact action and target, such as "Merge PR 12 into main". Leave `ask` out when nothing is pending, do not repeat the question in your message, and do not ask again what the user passed over.',
+  '- Asking the user (AskUserQuestion): only for something you need in the middle of a turn, or for several questions at once. Say why in your message before it. Each question is one short question in plain words, about 15 words at most. Option labels have 5 words at most, each with one plain sentence as description. No commit ids, branch names or paths unless the user used them.',
 ] as const;
 
 const COORDINATOR_ROLE_CHANGED = [

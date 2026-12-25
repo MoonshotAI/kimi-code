@@ -1,4 +1,5 @@
-import type { ToolCall } from '../../core/client/types';
+import type { ComputedRef, InjectionKey } from 'vue';
+import type { ChatTurn, ToolCall } from '../../core/client/types';
 import { normalizeToolName } from '../../core/lib';
 import { argFilePath, parseArgRecord, str } from './tool-calls/toolArgs';
 
@@ -68,6 +69,40 @@ export function toolThread(tool: ToolCall): { id?: string; title?: string } {
     title: str(thread.title) ?? str(thread.thread_title) ?? str(args.title),
   };
 }
+
+export interface WrapUpQuestion {
+  toolId: string;
+  ask: string;
+  options: readonly string[];
+}
+
+export function wrapUpQuestion(tool: ToolCall): WrapUpQuestion | undefined {
+  if (tool.status !== 'ok' || projectToolKind(tool) !== 'wrapup') return undefined;
+  const { ask, options } = projectToolResult(tool);
+  const isText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
+  if (!isText(ask) || !Array.isArray(options) || options.length < 2 || !options.every(isText)) return undefined;
+  return { toolId: tool.id, ask, options };
+}
+
+export function openWrapUpQuestion(turns: readonly ChatTurn[]): WrapUpQuestion | undefined {
+  const last = turns.findLast((turn) => turn.role !== 'compaction');
+  for (const turn of turns.toReversed()) {
+    if (turn.role === 'compaction') continue;
+    if (turn.role !== 'assistant' || turn.daemonTurnId !== last?.daemonTurnId) return undefined;
+    const tools = turn.tools ?? turn.blocks?.flatMap((block) => (block.kind === 'tool' ? [block.tool] : [])) ?? [];
+    const wrapUp = tools.findLast((tool) => tool.status === 'ok' && projectToolKind(tool) === 'wrapup');
+    if (wrapUp !== undefined) return wrapUpQuestion(wrapUp);
+  }
+  return undefined;
+}
+
+export interface WrapUpChoices {
+  openId: ComputedRef<string | undefined>;
+  sending: ComputedRef<boolean>;
+  choose: (question: WrapUpQuestion, option: string) => void;
+}
+
+export const WrapUpChoicesKey: InjectionKey<WrapUpChoices> = Symbol('wrapUpChoices');
 
 export interface SentMessage {
   id: string;

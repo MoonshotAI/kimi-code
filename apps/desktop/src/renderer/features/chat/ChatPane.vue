@@ -1901,7 +1901,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             <ToolCall :data-block-key="renderBlockKey(blk, bi)" :tool="blk.tool" mobile :resolve-file-path="turnFilePathResolver(turn)" :resolve-image="turnImageResolver(turn)" @open-media="onOpenMedia" @detach="onDetach" />
             <ContextCueRow v-if="showDebugContext && blk.tool.note" :cue="toolNoteCue(blk.tool)!" />
           </template>
-          <ProjectLine v-else-if="blk.kind === 'project'" :data-block-key="renderBlockKey(blk, bi)" :tools="blk.tools" />
+          <ProjectLine v-else-if="blk.kind === 'project'" :data-block-key="renderBlockKey(blk, bi)" :tools="blk.tools" :question="blk.question" />
           <NotificationCard v-else-if="blk.kind === 'notification'" :data-block-key="renderBlockKey(blk, bi)" :items="blk.items" />
           <ContextCueRow v-else-if="blk.kind === 'context'" :data-block-key="renderBlockKey(blk, bi)" :cue="blk.cue" />
           <template v-if="debugModeEnabled && (blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool')"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>

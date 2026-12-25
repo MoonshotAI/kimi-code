@@ -4,7 +4,7 @@ import { createDecorator } from '#/_base/di/instantiation';
 import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { AgentToolContext, AgentToolFields, NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
-import { textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import { failedToolReturn, textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { toInputJsonSchema } from '#/tool/input-schema';
 
@@ -27,7 +27,19 @@ export const WrapUpInputSchema = z.object({
     .describe('Optional thread status transition when called by a Project Thread.'),
 });
 
-export type WrapUpInput = z.infer<typeof WrapUpInputSchema>;
+/** Only the coordinator can put options to the user, so a thread is not offered them and a call that has them is refused. */
+export const CoordinatorWrapUpInputSchema = WrapUpInputSchema.extend({
+  options: z
+    .array(z.string().min(1).max(80))
+    .min(2)
+    .max(4)
+    .optional()
+    .describe(
+      'Optional, only with `ask`: 2 to 4 answers to it, which the user sees as buttons. A click sends exactly this text as the user\'s own message, so write each as one short plain line of about 60 characters at most, in the user\'s language, that says what will be done. For an approval, name the exact action and its target.',
+    ),
+});
+
+export type WrapUpInput = z.infer<typeof CoordinatorWrapUpInputSchema>;
 
 export interface IWrapUpTool extends NativeAgentTool<WrapUpInput> {
   readonly _serviceBrand: undefined;
@@ -38,16 +50,45 @@ export const IWrapUpTool = createDecorator<IWrapUpTool>('projectWrapUpTool');
 const DESCRIPTION =
   'Conclude a substantive turn with a concise 2–3 sentence recap, an optional next-step ask/suggestion, and (for Project Threads) an optional status update (idle, waiting_on_you, or done).';
 
+const COORDINATOR_DESCRIPTION = [
+  'Conclude a substantive turn with a concise 2–3 sentence recap and, if something is the user\'s to decide, one short question in `ask`.',
+  'With `options`, the question and a button for each option appear under your answer when the turn has ended. Nothing waits for it: the user can click one, write something else or ignore it, and the buttons go away with the next message or turn.',
+  'If only a thread\'s report came in between and the question still stands, you may put it again.',
+].join(' ');
+
+/** Characters that show nothing or turn the text around, but for the joiners and selectors that some scripts and emoji need. */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+const NEEDED = /\u200C|\u200D|\uFE0E|\uFE0F/gu;
+
+/** What is wrong with the options, or the options as they are shown and sent. */
+function checkedOptions(options: readonly string[], ask: string | undefined): string | readonly string[] {
+  if (ask === undefined || ask.length === 0) return 'Give `ask` together with `options`: the one question that they answer.';
+  const texts = options.map((option) => option.trim().replace(/\s+/g, ' '));
+  if (texts.some((text) => text.length === 0)) return 'An option is empty. Each option is the text of a button.';
+  if (new Set(texts).size !== texts.length) return 'Two options are the same. Each option must say something different.';
+  if (texts.some((text) => UNSEEN.test(text.replace(NEEDED, '')))) {
+    return 'An option has characters that the user cannot see. A button shows exactly what it sends: use plain visible text.';
+  }
+  if (texts.some((text) => text.includes(']('))) {
+    return 'An option has a link. A button shows exactly what it sends: use plain text without links.';
+  }
+  return texts;
+}
+
 export class WrapUpTool implements IWrapUpTool {
   declare readonly _serviceBrand: undefined;
   readonly name = 'WrapUp' as const;
-  readonly description = DESCRIPTION;
-  readonly parameters: Record<string, unknown> = toInputJsonSchema(WrapUpInputSchema);
+  readonly description: string;
+  readonly parameters: Record<string, unknown>;
 
   constructor(
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @ISessionThreadsService private readonly threads: ISessionThreadsService,
-  ) {}
+  ) {
+    const isCoordinator = scopeContext.agentId === MAIN_AGENT_ID;
+    this.description = isCoordinator ? COORDINATOR_DESCRIPTION : DESCRIPTION;
+    this.parameters = toInputJsonSchema(isCoordinator ? CoordinatorWrapUpInputSchema : WrapUpInputSchema);
+  }
 
   prepare(_ctx: ToolPrepareContext<WrapUpInput>): ToolPreparation<AgentToolPrepared> {
     return {
@@ -67,6 +108,8 @@ export class WrapUpTool implements IWrapUpTool {
     const recap = args.recap.trim();
     const ask = args.ask?.trim();
     const status = this.scopeContext.agentId !== MAIN_AGENT_ID ? args.status : undefined;
+    const options = args.options === undefined ? undefined : checkedOptions(args.options, ask);
+    if (typeof options === 'string') return failedToolReturn(options);
 
     if (this.scopeContext.agentId !== MAIN_AGENT_ID) {
       await this.threads.recordWrapUp(
@@ -85,6 +128,7 @@ export class WrapUpTool implements IWrapUpTool {
         ok: true,
         recap,
         ...(ask !== undefined && ask.length > 0 ? { ask } : {}),
+        ...(options === undefined ? {} : { options }),
         ...(status === undefined ? {} : { status }),
       }),
     );
