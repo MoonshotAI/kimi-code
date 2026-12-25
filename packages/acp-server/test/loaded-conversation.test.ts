@@ -1,4 +1,4 @@
-import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { glob, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { SessionNotification } from '@agentclientprotocol/sdk';
@@ -89,6 +89,40 @@ test('replays the conversation once after a compaction that failed', { timeout: 
   await client.close();
 
   expect(await shownAfterReopening(testHome.dataDir, testHome.workspace, session.id)).toEqual(['user: What does it do?', 'agent: It parses.']);
+});
+
+test.for<{ damage: string; apply: (journal: string) => Promise<void> }>([
+  { damage: 'emptied', apply: (journal) => writeFile(journal, '') },
+  { damage: 'overwritten with garbage', apply: (journal) => writeFile(journal, Buffer.from([0, 159, 146, 150, 10, 0, 255, 10])) },
+  { damage: 'deleted', apply: (journal) => rm(journal) },
+  {
+    damage: 'broken in the line of the answer',
+    apply: async (journal) => {
+      const lines = (await readFile(journal, 'utf8')).split('\n');
+      const at = lines.findIndex((line) => line.includes('Blue it is.'));
+      expect(at).toBeGreaterThan(0);
+      lines[at] = lines[at]!.slice(0, 20);
+      await writeFile(journal, lines.join('\n'));
+    },
+  },
+])('does not open a session as if nothing were missing when its history file was $damage', { timeout: 30_000 }, async ({ apply }, { openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor();
+  const session = await openSession();
+  model.script(say('Blue it is.'), say('Noted.'));
+  await session.prompt('My colour is blue.');
+  await session.prompt('My animal is the otter.');
+  await client.close();
+  const journals = await Array.fromAsync(glob(`**/${session.id}/**/wire.jsonl`, { cwd: testHome.dataDir }));
+  expect(journals).toHaveLength(1);
+  await apply(join(testHome.dataDir, journals[0]!));
+
+  const reopened = await shownAfterReopening(testHome.dataDir, testHome.workspace, session.id).then(
+    (lines) => ({ failed: false, lines }),
+    (error: unknown) => ({ failed: true, lines: [String(error)] }),
+  );
+  const told = reopened.lines.filter((line) => !['user: My colour is blue.', 'agent: Blue it is.', 'user: My animal is the otter.', 'agent: Noted.'].includes(line));
+
+  expect(reopened.failed || told.length > 0).toBe(true);
 });
 
 test('lists the sessions of a folder under each path that leads to it', { timeout: 30_000 }, async ({ openEditor, testHome }) => {
