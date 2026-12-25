@@ -7,7 +7,9 @@ import { onBeforeUnmount, ref, watch } from 'vue';
 // project switch or a reduced-motion setting switches at once. The content is
 // unmounted once the fold has ended and is inert while folding, and it is only
 // clipped while it moves, so popovers, focus rings and drop marks stay whole.
-const props = defineProps<{ open: boolean; toggledAt?: number }>();
+// With `keep` the content stays mounted while folded, hidden but there for the
+// chat's search to find.
+const props = defineProps<{ open: boolean; toggledAt?: number; keep?: boolean }>();
 const emit = defineEmits<{ settled: [open: boolean] }>();
 defineSlots<{ default?: () => unknown }>();
 
@@ -54,11 +56,11 @@ onBeforeUnmount(() => clearTimeout(fallback));
   <div
     ref="root"
     class="fold"
-    :class="{ 'is-shut': !open, 'is-clipped': phase !== 'open', 'is-instant': !moving }"
-    :inert="!open || undefined"
+    :class="{ 'is-shut': !open, 'is-clipped': phase !== 'open', 'is-instant': !moving, 'is-kept': keep }"
+    :inert="(!open && !keep) || undefined"
     @transitionend="onTransitionEnd"
   >
-    <div class="fold-inner"><slot v-if="phase !== 'closed'" /></div>
+    <div class="fold-inner"><slot v-if="phase !== 'closed' || keep" /></div>
   </div>
 </template>
 
@@ -77,6 +79,7 @@ onBeforeUnmount(() => clearTimeout(fallback));
   transition: opacity var(--fold-duration) var(--ease-out);
 }
 .is-shut > .fold-inner { opacity: 0; }
+.is-shut.is-kept > .fold-inner { visibility: hidden; }
 .is-clipped > .fold-inner { overflow: hidden; }
 .fold.is-instant,
 .fold.is-instant > .fold-inner { transition: none; }

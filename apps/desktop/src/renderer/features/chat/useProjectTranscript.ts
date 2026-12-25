@@ -18,20 +18,10 @@ export interface ForwardReceipt {
   messageId: string;
 }
 
-type Edge = 'box' | 'line' | 'text' | 'none';
+type Edge = 'line' | 'text' | 'none';
 
 function toolsOf(turn: ChatTurn): readonly ToolCall[] {
   return turn.tools ?? turn.blocks?.flatMap((block) => (block.kind === 'tool' ? [block.tool] : [])) ?? [];
-}
-
-function isBoxed(turn: ChatTurn): boolean {
-  const outcome = projectMessageReportOf(turn)?.report.outcome;
-  return outcome === undefined || outcome === 'completed' || outcome === 'blocked';
-}
-
-function isCard(tool: ToolCall): boolean {
-  const kind = projectToolKind(tool);
-  return kind === 'sendmessage' || kind === 'forwardmessage' && sentMessage(tool).note !== undefined;
 }
 
 function isForward(tool: ToolCall): boolean {
@@ -49,6 +39,8 @@ export function useProjectTranscript(options: {
   running: () => boolean;
   complete: () => boolean;
   visibleBlocks: (turn: ChatTurn) => readonly AssistantRenderBlock[];
+  waitsOnYou: (threadId: string) => boolean;
+  standsAlone: (messageId: string) => boolean;
 }) {
   const relevant = computed(options.enabled);
 
@@ -65,8 +57,9 @@ export function useProjectTranscript(options: {
       run = [];
     };
     for (const turn of options.turns()) {
-      if (isFinishedReport(turn)) run.push(turn);
-      else flush();
+      const alone = options.standsAlone(turn.projectMessage?.messageId ?? turn.id);
+      if (alone || !isFinishedReport(turn)) flush();
+      else run.push(turn);
     }
     flush();
     return { leaders, merged };
@@ -85,6 +78,19 @@ export function useProjectTranscript(options: {
       }
     }
     return receipts;
+  });
+
+  const waiting = computed(() => {
+    const found = new Set<ChatTurn>();
+    if (!relevant.value || options.threadId() !== undefined) return found;
+    const seen = new Set<string>();
+    for (const turn of options.turns().toReversed()) {
+      const from = turn.projectMessage?.fromAgentId;
+      if (turn.role !== 'project_message' || isCoordinatorAgent(from) || seen.has(from!)) continue;
+      seen.add(from!);
+      if (options.waitsOnYou(from!)) found.add(turn);
+    }
+    return found;
   });
 
   const reportRefs: ComputedRef<Record<string, string>> = computed(() => {
@@ -161,12 +167,12 @@ export function useProjectTranscript(options: {
 
   function linesOf(turn: ChatTurn): { top: Edge; bottom: Edge; any: boolean; only: boolean } {
     if (turn.role === 'project_message') {
-      const edge = turn.projectMessage?.forwarded === true ? 'text' : isBoxed(turn) ? 'box' : 'line';
+      const edge = turn.projectMessage?.forwarded === true ? 'text' : 'line';
       return { top: edge, bottom: edge, any: true, only: true };
     }
     if (turn.role !== 'assistant') return { top: 'none', bottom: 'none', any: false, only: false };
     const blocks = options.visibleBlocks(turn);
-    const edge = (block: AssistantRenderBlock | undefined): Edge => (block?.kind !== 'project' || block.question !== undefined ? 'text' : block.tools[0] !== undefined && isCard(block.tools[0]) ? 'box' : 'line');
+    const edge = (block: AssistantRenderBlock | undefined): Edge => (block?.kind !== 'project' || block.question !== undefined ? 'text' : 'line');
     const any = blocks.some((block) => block.kind === 'project');
     return { top: edge(blocks[0]), bottom: edge(blocks.at(-1)), any, only: any && blocks.every((block) => block.kind === 'project') };
   }
@@ -190,19 +196,11 @@ export function useProjectTranscript(options: {
     if (previous === undefined) return undefined;
     const top = linesOf(turn).top;
     const bottom = linesOf(previous).bottom;
-    const apart = (edge: Edge): boolean => edge === 'line' || edge === 'box';
-    if (!apart(top) && !apart(bottom)) return undefined;
-    if (top === 'box' || bottom === 'box') return { paddingTop: '12px' };
-    if (apart(top) && apart(bottom)) return { paddingTop: '2px' };
-    if (apart(top) && previous.role === 'user') return { paddingTop: '12px' };
+    if (top !== 'line' && bottom !== 'line') return undefined;
+    if (top === 'line' && bottom === 'line') return { paddingTop: '2px' };
+    if (top === 'line' && previous.role === 'user') return { paddingTop: '12px' };
     if (turn.role === 'user') return { paddingTop: '18px' };
     return { paddingTop: turn.role === 'assistant' && top === 'text' && bottom === 'line' ? '4px' : '14px' };
-  }
-
-  function followsCard(turn: ChatTurn, index: number): boolean {
-    if (!relevant.value || index === 0 || turn.role !== 'assistant') return false;
-    const previous = previousOf(index);
-    return previous !== undefined && linesOf(previous).bottom === 'box';
   }
 
   function resolve(reference: string): { turnId: string; messageId: string } | undefined {
@@ -244,7 +242,7 @@ export function useProjectTranscript(options: {
     isMerged,
     isHidden,
     gapStyle,
-    followsCard,
+    waiting,
     resolve,
     groupOf: (turn: ChatTurn): readonly ChatTurn[] | undefined => groups.value.leaders.get(turn),
     isBrief: (turn: ChatTurn): boolean => options.threadId() !== undefined && options.turns()[0] === turn,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, inject, nextTick, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { formatMessageTime } from '../../core/lib';
 import { Markdown } from '../../markdown';
@@ -10,32 +10,36 @@ import { useProjectPane } from '../../client/composables';
 import { projectsStore, sessionsStore } from '../../client/stores';
 import { PIN_FILE_ID_PREFIX } from '../projects/fileItems';
 import type { AppProjectReportPin } from '../../core/api';
+import FoldBody from '../projects/FoldBody.vue';
+import ThreadMark from '../projects/ThreadMark.vue';
+import { threadStatusLabel } from '../projects/threadPresentation';
+import { useHistoryState } from './historyState';
 import PeerIcon from './PeerIcon.vue';
-import { previewText, type ProjectMessageView, type ProjectReportItem } from './projectMessageView';
+import { lineText, type ProjectMessageView } from './projectMessageView';
 import { useProjectChatContext, useWriterFileLinks } from './projectChatContext';
-import { createCwdAssumedResolver, imageSourceIn } from './turnFilePathIndex';
-import { ResolveImageKey } from '../../core/contracts';
+import { PinScrollKey } from '../../core/contracts';
 
 const props = defineProps<{
   message: ProjectMessageView;
   open: boolean;
   side: 'chat' | 'thread';
-  reports?: readonly ProjectReportItem[];
-  openReportIds?: readonly string[];
+  /** The messages of a group: they unfold as lines of their own. */
+  reports?: readonly ProjectMessageView[];
   threadTitles?: Readonly<Record<string, string>>;
   highlight?: boolean;
   highlightId?: string;
   linked?: boolean;
-  /** Only the head: the text stands right above the card already. */
+  /** Only the line: the text stands right above it already. */
   headOnly?: boolean;
 }>();
 
 const emit = defineEmits<{
-  toggle: [];
-  toggleReport: [id: string];
+  toggle: [open: boolean];
+  toggleReport: [id: string, open: boolean];
   openPeer: [threadId: string, messageId?: string];
   sendNow: [messageId: string];
 }>();
+defineSlots<{ default?: () => unknown; attachments?: () => unknown }>();
 
 const { t } = useI18n();
 const panelApi = inject(panelApiKey, undefined);
@@ -63,8 +67,11 @@ function openPin(pin: AppProjectReportPin): void {
 }
 
 const COORDINATOR = 'main';
-const SHOWN_LINES = 3;
-const LINE_HEIGHT = 22;
+/** A message longer than this unfolds cut, with "Show more". */
+const LONG_TEXT = 6000;
+const LONG_LINES = 80;
+/** Longer than the fold moves. */
+const HOLD_MS = 400;
 
 const peer = computed(() => props.message.peer);
 const peerName = computed(() => {
@@ -80,25 +87,40 @@ const peerName = computed(() => {
 const peerId = computed(() => (peer.value.kind === 'coordinator' ? COORDINATOR : peer.value.kind === 'thread' ? peer.value.threadId : undefined));
 const context = useProjectChatContext();
 const bodyLinks = useWriterFileLinks(() => (props.message.direction === 'to' ? context.selfId.value : peerId.value));
-const resolveImage = inject(ResolveImageKey, undefined);
-const reportResolvers = computed(() => new Map((props.reports ?? []).map((item) => {
-  const folder = context.folderOf(item.threadId);
-  return [item.id, folder === undefined ? undefined : createCwdAssumedResolver(folder)] as const;
-})));
-const reportImages = computed(() => new Map([...reportResolvers.value].map(([id, resolve]) =>
-  [id, resolve === undefined || resolveImage === undefined ? undefined : (src: string) => resolveImage(imageSourceIn(src, resolve))] as const)));
 const canOpenPeer = computed(() => props.linked !== false && peerId.value !== undefined);
 const isGroup = computed(() => props.reports !== undefined);
 const recipientIds = computed(() => (peer.value.kind === 'threads' && !isGroup.value ? peer.value.threadIds : []));
 const queuedIds = computed(() => new Set(props.message.queuedThreadIds ?? []));
-const namesOpen = ref(false);
 const time = computed(() => (props.message.createdAt ? formatMessageTime(props.message.createdAt, t('conversation.yesterday')) : ''));
 const directionLabel = computed(() => t(props.message.direction === 'to' ? 'projects.message.to' : 'projects.message.from'));
-const finished = computed(() => props.message.report !== undefined || isGroup.value);
-const stamp = computed(() => {
-  if (!finished.value) return time.value;
-  return time.value ? t('projects.message.finishedAt', { time: time.value }) : t('projects.message.finished');
+const preview = computed(() => {
+  if (props.reports !== undefined) {
+    return props.reports.map(({ peer: sender }) => (sender.kind === 'thread' ? sender.title : '')).filter(Boolean).join(', ');
+  }
+  return lineText(props.message.preview ?? props.message.body);
 });
+const stateLabel = computed(() => (props.message.state === undefined ? '' : threadStatusLabel(t, props.message.state)));
+const expandable = computed(() => !props.headOnly
+  && (isGroup.value || props.message.preview !== undefined || props.message.body !== '' || recipientIds.value.length > 0 || (props.message.report?.pins?.length ?? 0) > 0));
+
+const pinScroll = inject(PinScrollKey, () => {});
+const headEl = ref<HTMLElement | null>(null);
+const toggledAt = ref<number>();
+function toggle(): void {
+  if (!expandable.value) return;
+  toggledAt.value = performance.now();
+  emit('toggle', !props.open);
+  void nextTick(() => { if (headEl.value) pinScroll(headEl.value, HOLD_MS); });
+}
+/** The chat's search goes to a match in the folded text. */
+function unfold(): void {
+  if (expandable.value && !props.open) emit('toggle', true);
+}
+
+const isLong = computed(() => props.message.body.length > LONG_TEXT || props.message.body.split('\n').length > LONG_LINES);
+const wholeShown = useHistoryState(`message:${props.message.id}:whole`, false);
+const isCut = computed(() => isLong.value && !wholeShown.value && !context.searching.value);
+
 const mention = computed(() => /^@(\S[^\n]*)/.exec(props.message.body) !== null
   ? Object.values(props.threadTitles ?? {})
       .filter((title) => title !== '' && props.message.body.startsWith(`@${title}`))
@@ -120,33 +142,6 @@ function copyBubble(event: ClipboardEvent): void {
   event.clipboardData.setData('text/plain', copy.textContent ?? '');
 }
 
-const bodyRef = ref<HTMLElement | null>(null);
-const overflows = ref(false);
-const isLong = ref(false);
-let observer: ResizeObserver | undefined;
-
-function measure(): void {
-  const body = bodyRef.value;
-  if (body === null || isGroup.value) return;
-  const tall = body.clientHeight === 0
-    ? props.message.body.length > 240 || props.message.body.trim().split('\n').length > SHOWN_LINES
-    : body.scrollHeight > (props.open ? SHOWN_LINES * LINE_HEIGHT : body.clientHeight) + 1;
-  if (props.open) isLong.value = tall;
-  else overflows.value = tall;
-}
-
-watch(bodyRef, (body) => {
-  observer?.disconnect();
-  observer = undefined;
-  if (body === null) return;
-  measure();
-  if (typeof ResizeObserver === 'undefined') return;
-  observer = new ResizeObserver(measure);
-  observer.observe(body);
-}, { flush: 'post' });
-onBeforeUnmount(() => observer?.disconnect());
-watch(() => [props.message.body, props.open], () => void nextTick(measure));
-
 function openPeer(): void {
   if (peerId.value !== undefined) emit('openPeer', peerId.value, props.message.id);
 }
@@ -163,127 +158,146 @@ function openPeer(): void {
   <div
     v-else
     class="pm"
-    :class="{ 'is-open': open, 'is-report': message.report !== undefined && !isGroup, 'is-group': isGroup, 'is-marked': highlight }"
+    :class="{ 'is-open': open && expandable, 'is-report': message.report !== undefined && !isGroup, 'is-group': isGroup, 'is-marked': highlight }"
     :data-message-id="message.id" :data-block-key="`message:${message.id}`"
     :data-side="side"
     :data-direction="message.direction"
+    @beforematch="unfold"
   >
-    <div class="pm-head">
+    <div ref="headEl" class="pm-head" :class="{ 'is-still': !expandable }" @click="toggle">
       <PeerIcon :agent="peerId" :icon="isGroup ? 'tower-report-landed' : 'tower-message-to-several'" tile />
       <span class="pm-dir">{{ directionLabel }}</span>
-      <button v-if="canOpenPeer" type="button" class="pm-name" :data-hint="peerName" @click="openPeer">{{ peerName }}</button>
-      <button v-else-if="recipientIds.length > 0" type="button" class="pm-name pm-many" :aria-expanded="namesOpen" @click="namesOpen = !namesOpen">
-        <span class="pm-many-text">{{ peerName }}</span><Icon name="chevron-right" />
-      </button>
+      <button v-if="canOpenPeer" type="button" class="pm-name" :data-hint="peerName" @click.stop="openPeer">{{ peerName }}</button>
       <span v-else class="pm-name" :data-hint="peerName">{{ peerName }}</span>
-      <span v-if="message.withYourMessage" class="pm-state">{{ t('projects.message.withYourMessage') }}</span>
+      <span v-if="message.withYourMessage" class="pm-with">{{ t('projects.message.withYourMessage') }}</span>
+      <button
+        v-if="expandable"
+        type="button"
+        class="pm-toggle"
+        :aria-expanded="open"
+        :data-hint="t(open ? 'projects.message.close' : 'projects.message.open')"
+        :aria-label="[`${t(open ? 'projects.message.close' : 'projects.message.open')}: ${peerName}`, stateLabel].filter(Boolean).join(', ')"
+        @click.stop="toggle"
+      ><Icon name="chevron-right" /></button>
+      <span class="pm-text" :inert="context.searching.value && expandable || undefined">{{ open ? '' : preview }}</span>
       <span class="pm-end">
         <span v-if="queuedIds.size > 0" class="pm-queue"><span class="pm-queue-label"><Icon name="tower-queued-message" size="sm" />{{ t('projects.message.queuedCount', { n: queuedIds.size }) }}</span></span>
-        <span v-else-if="message.queued" class="pm-queue"><span class="pm-queue-label"><Icon name="tower-queued-message" size="sm" />{{ t('projects.message.queued') }}</span><button type="button" class="pm-now" @click="emit('sendNow', message.id)"><Icon name="tower-send-now" size="sm" />{{ t('projects.message.sendNow') }}</button></span>
-        <span v-if="stamp" class="pm-time">{{ stamp }}</span>
+        <span v-else-if="message.queued" class="pm-queue"><span class="pm-queue-label"><Icon name="tower-queued-message" size="sm" />{{ t('projects.message.queued') }}</span><button type="button" class="pm-now" @click.stop="emit('sendNow', message.id)"><Icon name="tower-send-now" size="sm" />{{ t('projects.message.sendNow') }}</button></span>
+        <span v-if="message.state" class="pm-state" :class="`is-${message.state}`"><ThreadMark :status="message.state" />{{ stateLabel }}</span>
+        <span v-if="time" class="pm-time">{{ time }}</span>
       </span>
     </div>
-    <div v-if="namesOpen && recipientIds.length > 0" class="pm-names">
-      <template v-for="id in recipientIds" :key="id">
-        <PeerIcon :agent="id" />
-        <button type="button" class="pm-name" @click="emit('openPeer', id, message.id)">{{ threadTitles?.[id] ?? id }}</button>
-        <span class="pm-queue"><span v-if="queuedIds.has(id)" class="pm-queue-label"><Icon name="tower-queued-message" size="sm" />{{ t('projects.message.queued') }}</span></span>
-      </template>
-    </div>
-    <div v-if="reports" class="pm-subs">
-      <div v-for="item in reports" :key="item.id" class="pm-sub" :class="{ 'is-open': openReportIds?.includes(item.id), 'is-marked': highlightId === item.id }" :data-message-id="item.id" :data-block-key="`message:${item.id}`">
-        <div class="pm-sub-head" @click="emit('toggleReport', item.id)">
-          <PeerIcon :agent="item.threadId" tile />
-          <button type="button" class="pm-name" :data-hint="item.title" @click.stop="emit('openPeer', item.threadId, item.id)">{{ item.title }}</button>
-          <span class="pm-text">{{ openReportIds?.includes(item.id) ? '' : previewText(item.body) }}</span>
-          <button
-            type="button"
-            class="pm-toggle"
-            :aria-expanded="openReportIds?.includes(item.id) === true"
-            :data-hint="t(openReportIds?.includes(item.id) ? 'projects.message.close' : 'projects.message.open')"
-            :aria-label="`${t(openReportIds?.includes(item.id) ? 'projects.message.close' : 'projects.message.open')}: ${item.title}`"
-            @click.stop="emit('toggleReport', item.id)"
-          ><Icon name="chevron-right" /></button>
+    <FoldBody v-if="expandable" :open="open" :toggled-at="toggledAt" :keep="context.searching.value">
+      <div v-if="reports" class="pm-lines">
+        <ProjectMessage
+          v-for="item in reports"
+          :key="item.id"
+          :message="item"
+          :open="context.unfolded(item.id) === true"
+          :side="side"
+          :linked="linked"
+          :highlight="highlightId === item.id"
+          @toggle="emit('toggleReport', item.id, $event)"
+          @open-peer="(threadId, messageId) => emit('openPeer', threadId, messageId)"
+          @send-now="emit('sendNow', $event)"
+        />
+      </div>
+      <div v-else class="pm-card">
+        <div v-if="recipientIds.length > 0" class="pm-names">
+          <template v-for="id in recipientIds" :key="id">
+            <PeerIcon :agent="id" />
+            <button type="button" class="pm-name" :data-hint="threadTitles?.[id] ?? id" @click="emit('openPeer', id, message.id)">{{ threadTitles?.[id] ?? id }}</button>
+            <span class="pm-queue"><span v-if="queuedIds.has(id)" class="pm-queue-label"><Icon name="tower-queued-message" size="sm" />{{ t('projects.message.queued') }}</span></span>
+          </template>
         </div>
-        <div v-if="openReportIds?.includes(item.id)" class="pm-sub-body">
-          <Markdown :text="item.body" :open-file="reportResolvers.get(item.id) && bodyLinks.panelOpenFile" :resolve-file-path="reportResolvers.get(item.id)" :resolve-image="reportImages.get(item.id)" />
-          <div v-if="item.pins?.length" class="pm-pins" role="group" :aria-label="t('projects.message.pinnedFiles')">
-            <Icon class="pm-pins-icon" name="tower-pin-file" size="sm" />
-            <template v-for="pin in item.pins" :key="pin.path"><button v-if="opensPin(pin)" type="button" class="pm-pin" :data-hint="pin.path" :aria-description="pin.path" @click="openPin(pin)">{{ pin.name }}</button><span v-else class="pm-pin" :data-hint="pin.path">{{ pin.name }}</span></template>
-          </div>
+        <div v-if="$slots.default" class="pm-body"><slot /></div>
+        <template v-else-if="message.body">
+          <div class="pm-body" :class="{ 'is-cut': isCut }"><Markdown :text="message.body" :open-file="bodyLinks.openFile.value" :resolve-file-path="bodyLinks.resolveFilePath.value" :resolve-image="bodyLinks.resolveImage.value" /></div>
+          <button v-if="isLong" type="button" class="pm-more" :aria-expanded="!isCut" @click="wholeShown = !wholeShown">
+            {{ t(isCut ? 'projects.message.showMore' : 'projects.message.showLess') }}
+          </button>
+        </template>
+        <div v-if="message.report?.pins?.length" class="pm-pins" role="group" :aria-label="t('projects.message.pinnedFiles')">
+          <Icon class="pm-pins-icon" name="tower-pin-file" size="sm" />
+          <template v-for="pin in message.report.pins" :key="pin.path"><button v-if="opensPin(pin)" type="button" class="pm-pin" :data-hint="pin.path" :aria-description="pin.path" @click="openPin(pin)">{{ pin.name }}</button><span v-else class="pm-pin" :data-hint="pin.path">{{ pin.name }}</span></template>
         </div>
       </div>
-    </div>
-    <template v-else-if="!headOnly">
-      <div ref="bodyRef" class="pm-body" :class="{ 'is-cut': !open }"><Markdown :text="message.body" :open-file="bodyLinks.openFile.value" :resolve-file-path="bodyLinks.resolveFilePath.value" :resolve-image="bodyLinks.resolveImage.value" /></div>
-      <button v-if="isLong || overflows" type="button" class="pm-more" :aria-expanded="open" @click="emit('toggle')">
-        {{ t(open ? 'projects.message.showLess' : 'projects.message.showMore') }}
-      </button>
-      <div v-if="message.report?.pins?.length" class="pm-pins" role="group" :aria-label="t('projects.message.pinnedFiles')">
-        <Icon class="pm-pins-icon" name="tower-pin-file" size="sm" />
-        <template v-for="pin in message.report?.pins" :key="pin.path"><button v-if="opensPin(pin)" type="button" class="pm-pin" :data-hint="pin.path" :aria-description="pin.path" @click="openPin(pin)">{{ pin.name }}</button><span v-else class="pm-pin" :data-hint="pin.path">{{ pin.name }}</span></template>
-      </div>
-    </template>
+    </FoldBody>
   </div>
 </template>
 
 <style scoped>
-/* One outlined card for both directions: the chat's own background shows, so it
-   reads neither as the user's grey bubble nor as a bare tool step. */
+/* One line for both directions, with the geometry of the tool lines around it: 20px rows,
+   a 20px icon column and an 8px gap. The text unfolds below it in an outlined card. */
 .pm {
-  position: relative;
+  --pm-column: 20px;
+  --pm-gap: var(--space-2);
+  container-type: inline-size;
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  font-size: var(--text-base);
+  line-height: var(--pm-column);
+}
+.pm, .pm-bubble { transition: background-color .5s; }
+.pm.is-marked { background: var(--color-accent-soft); }
+.pm-head { display: flex; align-items: center; gap: var(--pm-gap); min-width: 0; min-height: var(--pm-column); cursor: pointer; user-select: none; }
+.pm-head.is-still { cursor: default; }
+.pm-head:not(.is-still):hover { color: var(--color-text); }
+.pm button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pm-head > .peer-icon { --peer-tile: var(--pm-column); }
+.pm .pm-toggle { flex: none; display: flex; align-items: center; height: var(--pm-column); margin-left: calc(4px - var(--pm-gap)); color: var(--color-text-faint); }
+.pm-toggle :deep(svg) { width: 12px; height: 12px; transition: transform var(--duration-base) var(--ease-out); }
+.is-open > .pm-head > .pm-toggle :deep(svg) { transform: rotate(90deg); }
+.pm-dir { flex: none; margin-right: -4px; white-space: nowrap; }
+.pm .pm-name { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--color-text); text-overflow: ellipsis; white-space: nowrap; }
+.pm-head > .pm-name { flex-shrink: 0; max-width: 45%; }
+button.pm-name:hover, .pm-label:not(:disabled):hover { text-decoration: underline; text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
+.pm-with { flex: none; white-space: nowrap; }
+.pm-text { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pm-end { flex: none; display: inline-flex; align-items: center; gap: 10px; margin-left: auto; white-space: nowrap; }
+.pm-time { color: var(--color-text-muted); }
+.pm-state { display: inline-flex; align-items: center; gap: 6px; color: var(--color-text); }
+.pm-state.is-failed { color: var(--color-danger); }
+.pm-state.is-interrupted { color: var(--color-warning); }
+.pm-state.is-waiting_on_you { color: var(--color-accent); }
+.pm-card {
+  margin: 6px 0 10px calc(var(--pm-column) + var(--pm-gap));
   padding: 10px 14px;
   border: max(var(--p-hairline), 1px) solid var(--color-line-strong);
   border-radius: var(--radius-lg);
   color: var(--color-text);
-  font-size: var(--text-base);
   line-height: 22px;
 }
-.pm, .pm-sub, .pm-bubble { transition: background-color .5s; }
-.pm.is-marked, .pm-sub.is-marked { background: var(--color-accent-soft); }
-.pm-head, .pm-sub-head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.pm-sub-head { cursor: pointer; }
-.pm button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.pm-dir { flex: none; color: var(--color-text-muted); white-space: nowrap; }
-.pm-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--weight-medium); }
-.pm .pm-many { display: inline-flex; align-items: center; gap: 4px; }
-.pm-many-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pm-many :deep(svg) { flex: none; width: 12px; height: 12px; color: var(--color-text-faint); }
-.pm-many[aria-expanded='true'] :deep(svg) { transform: rotate(90deg); }
-button.pm-name:hover, .pm-label:not(:disabled):hover { text-decoration: underline; text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
-.pm-state { flex: none; color: var(--color-text-muted); white-space: nowrap; }
-.pm-end { flex: none; display: inline-flex; align-items: center; gap: 10px; margin-left: auto; padding-left: var(--space-2); white-space: nowrap; }
-/* Same face as the time in a reply's action row. */
-.pm-time { color: var(--color-text-muted); font-size: var(--text-base); line-height: 20px; }
-.pm-body, .pm-subs, .pm-names { margin-top: 6px; }
+.pm-lines { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 4px 0 6px calc(var(--pm-column) + var(--pm-gap)); }
+.pm-card > * + * { margin-top: 6px; }
 .pm-body { min-width: 0; overflow-wrap: anywhere; }
 .pm-body :deep(.md .node-slot.node-slot) { padding-top: 8px; }
 .pm-body :deep(.md .node-slot.node-slot:first-of-type) { padding-top: 0; }
 .pm-body :deep(p) { line-height: 22px; }
-/* Three whole lines: every piece of the text runs inline at one line height,
-   so the clamp never cuts a line in half. */
-.pm-body.is-cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; max-height: 66px; overflow: hidden; }
-.pm-body.is-cut :deep(*) { line-height: 22px; }
-.pm-body.is-cut :deep(:is(.md, .markdown-renderer, .node-slot, .node-content, p, ul, ol, li, blockquote, h1, h2, h3, h4, h5, h6, pre, table, tr, td, th, div)) { display: inline; margin: 0; padding: 0; font-size: inherit; }
-.pm-body.is-cut :deep(.node-slot + .node-slot)::before,
-.pm-body.is-cut :deep(li + li)::before { content: " "; }
-.pm .pm-more { display: block; margin-top: 4px; color: var(--color-text-muted); font-size: var(--text-sm); line-height: 20px; }
+.pm-body.is-cut { max-height: 660px; overflow: hidden; mask-image: linear-gradient(#000 calc(100% - 44px), transparent); }
+.pm .pm-more { display: block; color: var(--color-text-muted); font-size: var(--text-sm); line-height: 20px; }
 .pm .pm-more:hover { color: var(--color-text); }
-.pm-sub { margin: 0 -6px; padding: 2px 6px; border-radius: var(--radius-sm); }
-.pm-sub .peer-icon { --peer-tile: 20px; }
-.pm-sub-head > .pm-name { font-weight: 450; }
-.pm-text { flex: 1; min-width: 0; overflow: hidden; color: var(--color-text-muted); text-overflow: ellipsis; white-space: nowrap; }
-.pm .pm-toggle { flex: none; display: flex; color: var(--color-text-faint); border-radius: var(--radius-xs); }
-.pm-toggle :deep(svg) { width: 12px; height: 12px; }
-.pm-sub.is-open .pm-toggle { transform: rotate(90deg); }
-.pm-sub-body { padding: 2px 0 6px 28px; overflow-wrap: anywhere; }
 /* What the turn pinned: one quiet line of file names below the report. */
-.pm-pins { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; margin-top: 6px; color: var(--color-text-muted); font-size: var(--text-sm); line-height: 20px; }
+.pm-pins { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; color: var(--color-text-muted); font-size: var(--text-sm); line-height: 20px; }
 .pm-pins-icon { flex: none; margin-right: -6px; color: var(--color-text-faint); }
 .pm .pm-pin { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.pm-pin:hover { color: var(--color-text); text-decoration: underline; text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
+@container (max-width: 520px) {
+  .pm[data-direction='from'] > .pm-head > .pm-dir,
+  .pm-head > .pm-with,
+  .pm-head:has(.pm-state) > .pm-text,
+  .pm-state ~ .pm-time { display: none; }
+  .pm-head:has(.pm-state) > .pm-name { flex-shrink: 1; max-width: none; }
+  .pm-card { margin-left: 0; }
+}
+@media (max-width: 640px), (hover: none) {
+  .pm-head { min-height: 44px; }
+  .pm-head > .pm-toggle { height: 44px; }
+  .pm-head > button.pm-name { line-height: 44px; }
+  .pm-lines { gap: 0; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .pm, .pm-sub, .pm-bubble { transition: none; }
+  .pm, .pm-bubble, .pm-toggle :deep(svg) { transition: none; }
 }
 .pm-queue { flex: none; display: inline-flex; gap: 10px; color: var(--color-text-muted); font-size: var(--text-sm); }
 .pm-queue-label, .pm-queue .pm-now { align-items: center; gap: 4px; }
@@ -299,7 +313,7 @@ button.pm-pin:hover { color: var(--color-text); text-decoration: underline; text
 }
 .pm-queue .pm-now:hover { text-decoration: underline; text-underline-offset: 3px; }
 .pm-names { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-2); line-height: 26px; }
-.pm-names > .pm-name { justify-self: start; max-width: 100%; font-weight: 450; }
+.pm-names > .pm-name { justify-self: start; max-width: 100%; }
 .pm-forwarded { display: flex; flex-direction: column; align-items: flex-end; max-width: min(568px, 88%); margin-left: auto; color: var(--color-text); font-size: var(--text-base); line-height: var(--leading-normal); }
 .pm-label { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 5px; padding: 0; border: 0; background: none; color: var(--color-text-muted); font: inherit; font-size: var(--text-sm); line-height: 20px; cursor: pointer; }
 .pm-label:disabled { cursor: default; }

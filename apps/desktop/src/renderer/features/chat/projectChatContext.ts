@@ -1,4 +1,4 @@
-import { computed, inject, type ComputedRef, type InjectionKey } from 'vue';
+import { computed, inject, reactive, type ComputedRef, type InjectionKey } from 'vue';
 import { OpenThreadLinkKey, ResolveImageKey } from '../../core/contracts';
 import { panelApiKey } from '../../client/panel';
 import { projectsStore, sessionsStore } from '../../client/stores';
@@ -15,6 +15,9 @@ export interface ProjectChatContext {
   side: ComputedRef<'chat' | 'thread'>;
   selfId: ComputedRef<string>;
   highlightId: ComputedRef<string | undefined>;
+  searching: ComputedRef<boolean>;
+  unfolded: (id: string) => boolean | undefined;
+  setUnfolded: (id: string, open: boolean) => void;
   titles: ComputedRef<Record<string, string>>;
   titleOf: (threadId: string) => string;
   roleOf: (threadId: string) => { name: string; role?: AppProjectRole } | undefined;
@@ -33,15 +36,25 @@ export interface ProjectChatContext {
 export const ProjectChatContextKey: InjectionKey<ProjectChatContext> = Symbol('projectChatContext');
 export const EditProjectRoleKey: InjectionKey<(roleId: string) => void> = Symbol('editProjectRole');
 
+const foldsByHistory = new WeakMap<Map<string, unknown>, Map<string, boolean>>();
+function foldsOf(history: Map<string, unknown>): Map<string, boolean> {
+  let folds = foldsByHistory.get(history);
+  if (folds === undefined) foldsByHistory.set(history, (folds = reactive(new Map<string, boolean>())));
+  return folds;
+}
+
 export function createProjectChatContext(options: {
   sessionId?: () => string | null | undefined;
   threadId?: () => string | undefined;
   highlightId?: () => string | undefined;
+  searching?: () => boolean | undefined;
+  history?: Map<string, unknown>;
 } = {}): ProjectChatContext {
   const resolveThreadLink = inject(OpenThreadLinkKey, undefined);
   const editRole = inject(EditProjectRoleKey, undefined);
   const store = projectsStore();
   const sessionId = () => options.sessionId?.() ?? sessionsStore().activeSessionId ?? undefined;
+  const folds = foldsOf(options.history ?? new Map());
   const titles = computed(() => Object.fromEntries(store.threadsFor(sessionId()).map((thread) => [thread.id, thread.title])));
   const queued = computed(() => {
     const byId = new Map<string, string[]>();
@@ -71,6 +84,9 @@ export function createProjectChatContext(options: {
     side: computed(() => (options.threadId?.() === undefined ? 'chat' : 'thread')),
     selfId: computed(() => options.threadId?.() ?? 'main'),
     highlightId: computed(() => options.highlightId?.()),
+    searching: computed(() => options.searching?.() === true),
+    unfolded: (id) => folds.get(`${sessionId()}:${id}`),
+    setUnfolded: (id, open) => void folds.set(`${sessionId()}:${id}`, open),
     titles,
     titleOf: (threadId) => titles.value[threadId] ?? threadId,
     roleOf: (threadId) => threadRoles.value.get(threadId),

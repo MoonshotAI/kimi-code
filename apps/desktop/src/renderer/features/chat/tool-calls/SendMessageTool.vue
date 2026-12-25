@@ -2,7 +2,6 @@
 import { computed, watch } from 'vue';
 import type { ToolCall } from '../../../core/client/types';
 import ProjectMessage from '../ProjectMessage.vue';
-import { useHistoryState } from '../historyState';
 import { useProjectChatContext } from '../projectChatContext';
 import { isCoordinatorAgent, type ProjectMessagePeer, type ProjectMessageView } from '../projectMessageView';
 import { sentMessage } from '../projectTools';
@@ -26,9 +25,9 @@ const view = computed<ProjectMessageView>(() => ({
   ...(peer.value.kind === 'threads' ? { queuedThreadIds: waiting.value } : {}),
   createdAt: props.tool.startedAt,
 }));
-const open = useHistoryState(`tool:${props.tool.id}:open`, false);
+const open = computed(() => context.unfolded(sent.value.id) === true);
 const highlight = computed(() => context.highlightId.value === sent.value.id);
-watch(highlight, (on) => { if (on) open.value = true; }, { immediate: true });
+watch(highlight, (on) => { if (on) context.setUnfolded(sent.value.id, true); }, { immediate: true });
 </script>
 
 <template>
@@ -39,7 +38,7 @@ watch(highlight, (on) => { if (on) open.value = true; }, { immediate: true });
     :thread-titles="context.titles.value"
     :linked="context.linked.value"
     :highlight="highlight"
-    @toggle="open = !open"
+    @toggle="context.setUnfolded(sent.id, $event)"
     @open-peer="context.openPeer"
     @send-now="context.sendNow"
   />
