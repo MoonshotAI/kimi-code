@@ -1517,6 +1517,7 @@ export class KimiTUI {
     this.unregisterSignalHandlers();
 
     for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
+      if (signal === 'SIGHUP' && process.env['PROBE_BEFORE'] === '1') continue;
       const exitCode = signalExitCode(signal);
       const handler = (): void => {
         if (this.isShuttingDown) {
