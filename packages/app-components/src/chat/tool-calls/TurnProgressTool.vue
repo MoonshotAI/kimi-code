@@ -35,14 +35,14 @@ function stepsOf(tool: ToolCall): AppTurnProgressItem[] {
 
 const calls = computed(() => (props.tools ?? [props.tool]).filter((tool) => tool.status !== 'error'));
 const steps = computed(() => {
-  for (const tool of [...calls.value].reverse()) {
+  for (const tool of calls.value.toReversed()) {
     const found = stepsOf(tool);
     if (found.length > 0) return found;
   }
   return [];
 });
 const intro = computed(() => {
-  for (const tool of [...calls.value].reverse()) {
+  for (const tool of calls.value.toReversed()) {
     const text = str(parseArgRecord(tool.arg)?.intro)?.trim();
     if (text) return text;
   }
