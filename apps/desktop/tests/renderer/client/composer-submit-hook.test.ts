@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { useComposerSubmit, useSubmitDecision } from '../../../src/renderer/client/composables';
 import type { PromptAttachment } from '../../../src/renderer/client/client';
 
-function setup(draft: string) {
+function setup(draft: string, skills: { name: string; description: string; path?: string }[] = [], pills: { name: string; path: string }[] = []) {
+  const editor = () => (pills.length === 0 ? null : { getSkillMentions: () => pills, getSnapshot: () => undefined }) as never;
   const text = ref(draft);
   const gate = ref({ uploading: false, errored: false, missing: false });
   const attachments = ref<PromptAttachment[]>([]);
@@ -28,11 +29,11 @@ function setup(draft: string) {
   const findPluginSlashCommand = (value: string) => (value === '/plug' ? {} : undefined);
   const decision = useSubmitDecision({
     text,
-    editor: () => null,
+    editor,
     isSideChat: () => state.sideChat,
     submitDisabled: () => state.disabled,
     sessionBlocked: () => state.blocked,
-    context: () => ({ skills: [], skillsLoaded: true, working: state.running, running: state.running, queueLength: 0, goalMode: false, towerEnabled: true }),
+    context: () => ({ skills, skillsLoaded: true, working: state.running, running: state.running, queueLength: 0, goalMode: false, towerEnabled: true }),
     findPluginSlashCommand,
     pillGate: computed(() => gate.value) as never,
     submitAssembly: () => ({ promptAttachments: attachments.value, fileAttIds: [], mediaAttIds: [] }),
@@ -40,7 +41,7 @@ function setup(draft: string) {
   });
   const actions = useComposerSubmit({
     text,
-    editor: () => null,
+    editor,
     isSideChat: () => state.sideChat,
     running: () => state.running,
     sending: () => state.sending,
@@ -76,6 +77,18 @@ describe('sending from the composer', () => {
     expect(rig.calls).toEqual(['history:Fix the build', 'clear draft', 'clear attachments', 'submit']);
     expect(rig.submit).toHaveBeenCalledWith(expect.objectContaining({ text: 'Fix the build', restoreText: 'Fix the build' }));
     expect(rig.text.value).toBe('');
+  });
+
+  it('says the skill was picked as a pill, so the pill is not sent as its first argument', () => {
+    const skills = [{ name: 'quote', description: 'Quote a price.' }];
+    const picked = setup('[quote](kimi-code://skill/quote) "budget $5" USD', skills, [{ name: 'quote', path: '' }]);
+    picked.submitComposer();
+    expect(picked.command).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ skillName: 'quote', skillPicked: true }));
+
+    const typed = setup('/skill:quote "budget $5" USD', skills);
+    typed.submitComposer();
+    expect(typed.command).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ skillName: 'quote' }));
+    expect(typed.command.mock.calls[0]).toEqual([expect.not.objectContaining({ skillPicked: true })]);
   });
 
   it('keeps the input until the owner confirms, when the reset is deferred', () => {

@@ -2,4 +2,4 @@
 "@moonshot-ai/kimi-code": patch
 ---
 
-Web UI: fill a skill's arguments from what you type after picking it in the slash menu, as when typing `/skill:name` by hand.
+Web UI: stop passing the skill itself as its first argument when you pick a skill in the slash menu and type arguments after it.

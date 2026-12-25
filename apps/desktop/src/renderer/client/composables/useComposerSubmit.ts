@@ -40,6 +40,7 @@ export interface ComposerCommandPayload {
   restoreText?: string;
   skillName?: string;
   skillPath?: string;
+  skillPicked?: boolean;
   restoreEntries?: AttachmentEntry[];
   snapshot?: ComposerDocumentSnapshot;
   editText?: string;
@@ -266,6 +267,7 @@ export function useComposerSubmit({
           restoreText: decision.restoreText,
           ...(skillName !== undefined ? { skillName } : {}),
           skillPath: decision.kind === 'skill-activation' ? decision.skillPath : undefined,
+          ...(decision.kind === 'skill-activation' ? { skillPicked: true } : {}),
           restoreEntries, snapshot,
         });
         return;

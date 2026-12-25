@@ -2,4 +2,4 @@
 "kimi-code-app": patch
 ---
 
-Fill a skill's arguments from what you type after picking it in the slash menu, as when typing `/skill:name` by hand.
+Stop passing the skill itself as its first argument when you pick a skill in the slash menu and type arguments after it.
