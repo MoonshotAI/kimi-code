@@ -17,6 +17,7 @@ import type { ClientBanner } from '@moonshot-ai/kimi-code-product/resource-confi
 export type { WorkLocation };
 
 import type { FollowUpBehavior, MarkdownConfig, NotificationsConfig, StatusLineConfig, TranscriptConfig, TuiMode, UpgradePreferences, WheelScrollLines } from './config';
+import type { Locale } from './i18n';
 import type { PendingApproval, PendingQuestion } from './reverse-rpc/types';
 import type { ColorToken, ThemeName } from './theme';
 import type { MediaAttachment, VideoAttachment } from './utils/image-attachment-store';
@@ -65,6 +66,7 @@ export interface AppState {
   streamingStartTime: number;
   stepRetry: StepRetryState | null;
   theme: ThemeName;
+  language?: Locale;
   tuiMode?: TuiMode;
   version: string;
   editorCommand: string | null;

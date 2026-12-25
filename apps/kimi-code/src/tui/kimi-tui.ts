@@ -52,7 +52,7 @@ import type { CLIOptions } from '#/cli/options';
 import { raceWithTimeout, signalExitCode } from '#/cli/run-prompt';
 import { MigrationScreenComponent, type MigrationScreenResult } from '#/migration/index';
 import { TuiModePromptController } from '#/tui/controllers/tui-mode-prompt';
-import { t, type LocalizedText } from '#/tui/i18n';
+import { DEFAULT_LOCALE, setLocale, t, type Locale, type LocalizedText } from '#/tui/i18n';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { appendInputHistory, inputHistoryEntryEquals, loadInputHistory, type InputHistoryEntry } from '#/utils/history/input-history';
 import { openUrl } from '#/utils/open-url';
@@ -382,6 +382,7 @@ function createInitialAppState(input: KimiTUIStartupInput): AppState {
     streamingStartTime: 0,
     stepRetry: null,
     theme: input.tuiConfig.theme,
+    language: input.tuiConfig.language,
     tuiMode: input.tuiConfig.tuiMode,
     version: input.version,
     editorCommand: input.tuiConfig.editorCommand,
@@ -5175,6 +5176,16 @@ export class KimiTUI {
     this.setAppState({ theme: themeName });
     this.updateEditorBorderHighlight();
     invalidateThemedContent(this.state);
+    this.state.ui.requestRender(true);
+  }
+
+  applyLanguage(language: Locale | undefined): void {
+    setLocale(language ?? DEFAULT_LOCALE);
+    this.lastActivityMode = undefined;
+    this.setAppState({ language });
+    this.setupAutocomplete();
+    this.updateQueueDisplay();
+    this.state.ui.invalidate();
     this.state.ui.requestRender(true);
   }
 

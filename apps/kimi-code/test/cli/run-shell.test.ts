@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { runShell } from '#/cli/run-shell';
 import { CLI_SHUTDOWN_TIMEOUT_MS, HEADLESS_FORCE_EXIT_GRACE_MS } from '#/constant/app';
 import type { WorktreeExitOutcome } from '#/tui/controllers/worktree-exit';
+import { DEFAULT_LOCALE, setLocale } from '#/tui/i18n';
 import { resetKimiRegionCache } from '#/utils/region';
 import { quoteShellArg } from '#/utils/shell-quote';
 
@@ -209,6 +210,7 @@ describe('runShell', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+    setLocale(DEFAULT_LOCALE);
     resetKimiRegionCache();
     mocks.harnessGetConfig.mockResolvedValue({
       providers: {},
@@ -1357,6 +1359,34 @@ describe('runShell', () => {
       expect(mocks.shutdownTelemetry).toHaveBeenCalledOnce();
       expect(stdout.text()).toBe(' Bye!\n');
       expect(stderr.text()).toContain(' To resume this session: kimi -r ses-1');
+    } finally {
+      exitSpy.mockRestore();
+      stdout.restore();
+      stderr.restore();
+    }
+  });
+
+  it('says goodbye in the language of tui.toml', async () => {
+    stubTuiStartup();
+    mocks.loadTuiConfig.mockResolvedValue({
+      theme: 'dark',
+      language: 'zh',
+      editorCommand: null,
+      notifications: { enabled: true, condition: 'unfocused' },
+    });
+    mocks.tuiGetCurrentSessionId.mockReturnValue('ses-1');
+    mocks.tuiHasSessionContent.mockReturnValue(true);
+    const stdout = captureProcessWrite('stdout');
+    const stderr = captureProcessWrite('stderr');
+    const exitSpy = mockProcessExit();
+    try {
+      await runShell(minimalCliOptions, '1.2.3-test');
+      const [tui] = mocks.kimiTuiConstructor.mock.calls[0]! as [{ onExit: () => Promise<void> }];
+
+      await expectSuccessfulExit(tui.onExit, exitSpy);
+
+      expect(stdout.text()).toBe(' 再见！\n');
+      expect(stderr.text()).toContain(' 恢复这次会话：kimi -r ses-1');
     } finally {
       exitSpy.mockRestore();
       stdout.restore();

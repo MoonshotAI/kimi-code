@@ -22,6 +22,7 @@ import { MermaidPreferenceSelectorComponent } from '../components/dialogs/mermai
 import { ModelPickerDialog } from '../components/dialogs/model-picker-dialog';
 import { modelDisplayName, segmentsFor } from '../components/dialogs/model-selector';
 import { FollowUpBehaviorSelectorComponent } from '../components/dialogs/follow-up-behavior-selector';
+import { LanguageSelectorComponent } from '../components/dialogs/language-selector';
 import { ModelSwitchConfirmDialogComponent } from '../components/dialogs/model-switch-confirm-dialog';
 import { TabbedModelSelectorComponent } from '../components/dialogs/tabbed-model-selector';
 import { PermissionSelectorComponent } from '../components/dialogs/permission-selector';
@@ -53,7 +54,7 @@ import {
   type TuiModeResolution,
   type WheelScrollLines,
 } from '../config';
-import { t } from '#/tui/i18n';
+import { DEFAULT_LOCALE, t, type Locale } from '#/tui/i18n';
 import type { ThemeName } from '#/tui/theme';
 import { currentTheme, isBuiltInTheme, lightColors, loadCustomThemeMerged } from '#/tui/theme';
 import {
@@ -106,6 +107,7 @@ const EFFORT_SWITCH_CACHE_WARNING =
 export function currentTuiConfig(host: Pick<SlashCommandHost, 'state'>): TuiConfig {
   return {
     theme: host.state.appState.theme,
+    language: host.state.appState.language,
     tuiMode: host.state.appState.tuiMode,
     editorCommand: host.state.appState.editorCommand,
     disablePasteBurst: host.state.appState.disablePasteBurst ?? DEFAULT_TUI_CONFIG.disablePasteBurst,
@@ -928,6 +930,48 @@ async function applyThemeChoice(host: SlashCommandHost, theme: ThemeName): Promi
   host.showStatus(`Theme set to "${theme}"${detail}.`);
 }
 
+function showLanguagePicker(host: SlashCommandHost): void {
+  host.mountEditorReplacement(
+    new LanguageSelectorComponent({
+      currentValue: host.state.appState.language ?? DEFAULT_LOCALE,
+      onSelect: (value) => {
+        host.restoreEditor();
+        void applyLanguageChoice(host, value);
+      },
+      onCancel: () => {
+        host.restoreEditor();
+      },
+    }),
+  );
+}
+
+async function applyLanguageChoice(host: SlashCommandHost, language: Locale): Promise<void> {
+  if (language === (host.state.appState.language ?? DEFAULT_LOCALE)) {
+    host.showStatus(t({ en: 'Language unchanged: English.', zh: '界面语言没有变化：简体中文。' }));
+    return;
+  }
+
+  try {
+    await saveTuiConfig({
+      ...currentTuiConfig(host),
+      language,
+    });
+  } catch (error) {
+    host.showStatus(
+      t({
+        en: `Failed to save language: ${formatErrorMessage(error)}`,
+        zh: `保存界面语言失败：${formatErrorMessage(error)}`,
+      }),
+      'error',
+    );
+    return;
+  }
+
+  host.applyLanguage(language);
+  host.track('language_switch', { language });
+  host.showStatus(t({ en: 'Language set to English.', zh: '界面语言已设为简体中文。' }));
+}
+
 export function showPermissionPicker(host: SlashCommandHost, initialMode?: PermissionMode): void {
   host.mountEditorReplacement(
     new PermissionSelectorComponent({
@@ -1605,6 +1649,7 @@ function handleSettingsSelection(host: SlashCommandHost, value: SettingsSelectio
     case 'model': void showModelPicker(host); return;
     case 'permission': showPermissionPicker(host); return;
     case 'theme': showThemePicker(host); return;
+    case 'language': showLanguagePicker(host); return;
     case 'tuiMode': showTuiModePicker(host); return;
     case 'toolCallDensity': showToolCallDensityPicker(host); return;
     case 'thinking': showThinkingDisplayPicker(host); return;

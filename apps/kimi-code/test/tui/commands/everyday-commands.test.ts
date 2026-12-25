@@ -1,11 +1,13 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 
-import { fakeModelConfig, say, startFakeModel } from '@moonshot-ai/testkit/model';
+import { fakeModelConfig, held, say, startFakeModel } from '@moonshot-ai/testkit/model';
 import { useKimiServices } from '@moonshot-ai/testkit/vitest';
 import { parse } from 'smol-toml';
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { DEFAULT_LOCALE, setLocale } from '#/tui/i18n';
 import { currentTheme, darkColors, lightColors } from '#/tui/theme';
 
 import { eventually, KEY, openCommandTerminal, openConversation, writeFiles, type CommandTerminal } from './command-terminal';
@@ -20,8 +22,25 @@ vi.mock('#/cli/update/source', async (original) => ({
 
 useKimiServices();
 
+afterEach(() => {
+  setLocale(DEFAULT_LOCALE);
+});
+
 const savedLook = async (terminal: CommandTerminal) =>
   parse(await readFile(join(terminal.home.dataDir, 'tui.toml'), 'utf8'));
+
+const statusBar = (terminal: CommandTerminal) =>
+  stripVTControlCharacters(terminal.state.footer.render(160).join('\n'));
+
+async function pickLanguage(
+  terminal: CommandTerminal,
+  titles: readonly [string, string],
+  ...keys: string[]
+): Promise<void> {
+  terminal.enter('/settings');
+  await terminal.answer(titles[0], KEY.down, KEY.down, KEY.down, KEY.enter);
+  await terminal.answer(titles[1], ...keys, KEY.enter);
+}
 
 describe('commands that change how the terminal looks and edits', () => {
   it('keeps the picked theme and editor in tui.toml', async () => {
@@ -71,6 +90,54 @@ describe('commands that change how the terminal looks and edits', () => {
     await terminal.shows('Failed to save theme: ');
     expect(terminal.state.appState.theme).toBe('dark');
     expect(currentTheme.palette).toBe(before);
+  });
+
+  it('switches the language during a reply, and keeps it in tui.toml', async () => {
+    const { terminal, model } = await openConversation([held('reply', say('Hello.'))]);
+    const track = vi.spyOn(terminal.harness, 'track');
+    terminal.enter('Hi');
+    await model.hold('reply').reached();
+
+    await pickLanguage(terminal, ['Settings', 'Select language']);
+    await terminal.shows('Language unchanged: English.');
+    await expect(savedLook(terminal)).rejects.toThrow('ENOENT');
+
+    await pickLanguage(terminal, ['Settings', 'Select language'], KEY.down);
+    await terminal.shows('界面语言已设为简体中文。');
+    expect(await savedLook(terminal)).toMatchObject({ language: 'zh' });
+    expect(track).toHaveBeenCalledWith('language_switch', { language: 'zh' });
+    model.hold('reply').release();
+    await terminal.shows('Hello.');
+
+    await pickLanguage(terminal, ['设置', '选择语言'], KEY.up);
+    await terminal.shows('Language set to English.');
+    expect(await savedLook(terminal)).toMatchObject({ language: 'en' });
+    model.verify();
+  });
+
+  it('keeps the language when it cannot be saved', async () => {
+    const terminal = await openCommandTerminal({}, { 'tui.toml/taken': '' });
+
+    await pickLanguage(terminal, ['Settings', 'Select language'], KEY.down);
+
+    await terminal.shows('Failed to save language: ');
+    expect(terminal.state.appState.language).toBeUndefined();
+    expect(statusBar(terminal)).toContain('context: 0%');
+  });
+
+  it('takes the language from tui.toml on /reload-tui, and English once the line is gone', async () => {
+    const terminal = await openCommandTerminal();
+    await writeFiles(terminal.home.dataDir, { 'tui.toml': 'language = "zh"\n' });
+    terminal.enter('/reload-tui');
+    await eventually(() => {
+      expect(statusBar(terminal)).toContain('上下文：0%');
+    });
+
+    await writeFiles(terminal.home.dataDir, { 'tui.toml': '' });
+    terminal.enter('/reload-tui');
+    await eventually(() => {
+      expect(statusBar(terminal)).toContain('context: 0%');
+    });
   });
 
   it('tells what is wrong with tui.toml on /reload, and applies the rest', async () => {
