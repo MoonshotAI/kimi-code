@@ -357,13 +357,15 @@ describe('prompts shown during startup', () => {
     onTestFinished(() => {
       early.terminal.stop();
     });
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'clearImmediate'] });
     onTestFinished(() => {
       vi.useRealTimers();
     });
     stdio.type('a');
     early.letPromptAnswer();
-    vi.advanceTimersByTime(QUIET_MS * 2);
+    vi.advanceTimersToNextTimer();
+    stdio.type('\r');
+    vi.advanceTimersToNextTimer();
     stdio.type('\r');
     expect(seen).toEqual([]);
   });
