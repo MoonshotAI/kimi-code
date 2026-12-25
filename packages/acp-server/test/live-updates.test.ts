@@ -367,6 +367,43 @@ test('releases the terminal of a command the user cancels', { timeout: 30_000 },
   await vi.waitFor(() => { expect(terminalMessages(editor).at(-1)).toBe('release terminal-1'); });
 });
 
+test('keeps the terminal in the card of a running command when the editor resumes the session', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
+  const editor = await openEditor(TERMINALS);
+  const exits = new Map<string, () => void>();
+  const exited = new Map(['terminal-1', 'terminal-2'].map((id) => [id, new Promise<void>((resolve) => { exits.set(id, resolve); })]));
+  let printed = '';
+  editor.client.onRequest('terminal/create', (params) => ({ terminalId: JSON.stringify(params).includes('echo prepare') ? 'terminal-1' : 'terminal-2' }));
+  editor.client.onRequest('terminal/output', () => ({ output: printed, truncated: false, exitStatus: null }));
+  editor.client.onRequest('terminal/wait_for_exit', async (params) => {
+    await exited.get((params as { terminalId: string }).terminalId);
+    return { exitCode: 0, signal: null };
+  });
+  editor.client.onRequest('terminal/release', () => ({}));
+  const session = await editor.openSession();
+  model.script(
+    bash({ command: 'echo prepare', run_in_background: true, description: 'Prepare' }),
+    say('Started.'),
+    bash('echo running'),
+    say('All done.'),
+  );
+  await session.prompt('Prepare.');
+  exits.get('terminal-1')?.();
+  await vi.waitFor(() => { expect(terminalMessages(editor)).toContain('show terminal-2'); });
+  const before = session.updates().length;
+
+  await editor.client.send('session/resume', { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
+  const polled = () => editor.client.received.filter(({ method, params }) => method === 'terminal/output' && (params as { terminalId: string }).terminalId === 'terminal-2').length;
+  const polls = polled();
+  printed = 'running\n';
+  await vi.waitFor(() => { expect(polled()).toBeGreaterThan(polls + 1); });
+  exits.get('terminal-2')?.();
+  await vi.waitFor(() => { expect(session.shownTexts().at(-1)).toBe('All done.'); });
+
+  const shown = session.updates().slice(before).flatMap((update) => update.sessionUpdate === 'tool_call_update' ? (update.content ?? []).map((part) => part.type) : []);
+  expect(shown).toEqual(['terminal']);
+  await vi.waitFor(() => { expect(terminalMessages(editor).slice(-2)).toEqual(['show terminal-2 completed', 'release terminal-2']); });
+});
+
 function terminalMessages(editor: Editor): string[] {
   return editor.client.received.flatMap((message) => {
     if (message.method === 'terminal/release') return [`release ${(message.params as { terminalId: string }).terminalId}`];

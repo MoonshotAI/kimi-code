@@ -504,6 +504,7 @@ export class AcpSession {
     for (const [key, args] of previous.toolCallStreamArgs) this.toolCallStreamArgs.set(key, args);
     for (const [key, count] of previous.announcedCalls) this.announcedCalls.set(key, count);
     for (const key of previous.droppedCalls) this.droppedCalls.add(key);
+    for (const [key, terminalId] of previous.terminalBackedCalls) this.terminalBackedCalls.set(key, terminalId);
   }
 
   dispose(): void {
