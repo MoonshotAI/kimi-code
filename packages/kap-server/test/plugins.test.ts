@@ -630,17 +630,40 @@ describe('server-v2 /api/v1 plugins', () => {
     expect((await call('POST', '/api/v1/plugins', { source: noManifest })).body.code).toBe(40001);
   });
 
-  it('isolates marketplace and shared installs by server client and reconciles catalog changes', async () => {
+  it('isolates marketplace and shared installs by server surface/client and reconciles catalog changes', async () => {
     catalog.plugins[0]!['clients'] = ['desktop'];
     catalog.plugins.push(catalogEntry({ id: 'cli-only', clients: ['cli'] }));
     useDemoArtifact();
 
-    const defaultMarketplace = await call<{ entries: Array<{ id: string }> }>(
+    const webMarketplace = await call<{ entries: Array<{ id: string }> }>(
       'GET',
       '/api/v1/plugins/marketplace',
     );
-    expect(defaultMarketplace.body.data.entries.map((entry) => entry.id)).not.toContain('demo-plugin');
-    expect(defaultMarketplace.body.data.entries.map((entry) => entry.id)).toContain('cli-only');
+    expect(webMarketplace.body.data.entries.map((entry) => entry.id)).toContain('demo-plugin');
+    expect(webMarketplace.body.data.entries.map((entry) => entry.id)).not.toContain('cli-only');
+
+    const bootTui = async (): Promise<void> => {
+      await server?.close();
+      server = await startServer({
+        hostIdentity: TEST_HOST_IDENTITY,
+        surface: 'tui',
+        host: '127.0.0.1',
+        port: 0,
+        homeDir: home!,
+        logLevel: 'silent',
+        pluginMarketplaceUrl: catalogUrl,
+      });
+      base = `http://127.0.0.1:${server.port}`;
+      custom = true;
+    };
+
+    await bootTui();
+    const tuiMarketplace = await call<{ entries: Array<{ id: string }> }>(
+      'GET',
+      '/api/v1/plugins/marketplace',
+    );
+    expect(tuiMarketplace.body.data.entries.map((entry) => entry.id)).not.toContain('demo-plugin');
+    expect(tuiMarketplace.body.data.entries.map((entry) => entry.id)).toContain('cli-only');
     const rejected = await call('POST', '/api/v1/plugins', {
       marketplace_id: 'demo-plugin',
       expected_version: '2.0.0',
@@ -649,22 +672,7 @@ describe('server-v2 /api/v1 plugins', () => {
     expect(rejected.body.code).toBe(40001);
 
     await server?.close();
-    server = await startServer({
-      hostIdentity: { ...TEST_HOST_IDENTITY, platform: 'kimi_code_desktop' },
-      host: '127.0.0.1',
-      port: 0,
-      homeDir: home!,
-      logLevel: 'silent',
-      pluginMarketplaceUrl: catalogUrl,
-    });
-    base = `http://127.0.0.1:${server.port}`;
-    custom = true;
-    const desktopMarketplace = await call<{ entries: Array<{ id: string }> }>(
-      'GET',
-      '/api/v1/plugins/marketplace',
-    );
-    expect(desktopMarketplace.body.data.entries.map((entry) => entry.id)).toContain('demo-plugin');
-    expect(desktopMarketplace.body.data.entries.map((entry) => entry.id)).not.toContain('cli-only');
+    await bootDefault();
     const installed = await call('POST', '/api/v1/plugins', {
       marketplace_id: 'demo-plugin',
       expected_version: '2.0.0',
@@ -674,8 +682,7 @@ describe('server-v2 /api/v1 plugins', () => {
     expect((await call<{ plugins: Array<{ id: string }> }>('GET', '/api/v1/plugins'))
       .body.data.plugins.map((plugin) => plugin.id)).toContain('demo-plugin');
 
-    await server.close();
-    await bootDefault();
+    await bootTui();
     expect((await call<{ plugins: Array<{ id: string }> }>('GET', '/api/v1/plugins'))
       .body.data.plugins.map((plugin) => plugin.id)).not.toContain('demo-plugin');
 

@@ -140,7 +140,10 @@ export class PluginService extends Service implements IPluginService {
     this.hostIdentityEnv = hostIdentityEnvForPlugins(bootstrap);
     this.availability = new PluginAvailabilityStore(this.homeDir);
     this.fallbackGovernance = new PluginUiGovernanceManager(this.homeDir);
-    this.client = pluginClientForIdentity(bootstrap.clientIdentity.platform);
+    this.client = pluginClientForIdentity(
+      bootstrap.clientIdentity.platform,
+      bootstrap.args.surface,
+    );
     this.platform = bootstrap.platform;
     this.manager = this._register(
       new PluginManager({

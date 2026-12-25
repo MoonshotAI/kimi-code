@@ -582,7 +582,10 @@ export function registerPluginsRoutes(
       );
       const capabilities = core.accessor.get(ICapabilityService).describeCapabilities();
       const bootstrap = core.accessor.get(IBootstrapService);
-      const client = pluginClientForIdentity(bootstrap.clientIdentity.platform);
+      const client = pluginClientForIdentity(
+        bootstrap.clientIdentity.platform,
+        bootstrap.args.surface,
+      );
       const entries: PluginMarketplaceEntryWire[] = [];
       for (const entry of marketplace.plugins) {
         if (entry.id === 'kimi-webbridge') continue;

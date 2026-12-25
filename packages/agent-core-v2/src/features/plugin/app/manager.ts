@@ -38,6 +38,7 @@ import {
 } from './git-resolver';
 import { resolveGithubCommitSha, resolveGithubSource } from './github-resolver';
 import { parseManifest, type ParsedManifestResult } from './manifest';
+import type { PluginClient } from './marketplace';
 import { PluginPackageCache } from './packageCache';
 import {
   isBareGitRepoCandidateUrl,
@@ -80,7 +81,7 @@ import { resolvePluginDataDirPath } from './uiGovernance';
 
 export interface PluginManagerOptions {
   readonly kimiHomeDir: string;
-  readonly client?: 'desktop' | 'cli';
+  readonly client?: PluginClient;
   readonly platform?: NodeJS.Platform;
   readonly availability?: PluginAvailabilityStore;
   readonly discoverSkills?: (roots: readonly SkillRoot[]) => Promise<SkillDiscoveryResult>;
@@ -157,7 +158,7 @@ interface ActivePluginUiWatcher {
 
 export class PluginManager {
   private readonly kimiHomeDir: string;
-  private readonly client: 'desktop' | 'cli';
+  private readonly client: PluginClient;
   private readonly platform: NodeJS.Platform;
   private readonly availability: PluginAvailabilityStore;
   private readonly discoverSkills: (roots: readonly SkillRoot[]) => Promise<SkillDiscoveryResult>;
