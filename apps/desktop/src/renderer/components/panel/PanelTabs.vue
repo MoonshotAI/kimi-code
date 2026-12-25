@@ -609,7 +609,7 @@ watch(
   <aside
     ref="rootEl"
     class="global-preview"
-    :class="{ open: panel.panelVisible.value, mobile: isMobile, expanded: panel.panelExpanded.value || covering, covering, moving: layoutMoving && !panel.panelDragging.value }"
+    :class="{ open: panel.panelVisible.value, mobile: isMobile, 'is-project': project !== undefined, expanded: panel.panelExpanded.value || covering, covering, moving: layoutMoving && !panel.panelDragging.value }"
     role="complementary"
     :aria-label="t('layout.detailPanelAria')"
     :aria-hidden="!panel.panelVisible.value"
@@ -861,6 +861,12 @@ watch(
   box-sizing: border-box;
   padding-top: var(--safe-top, 0px);
   background: var(--color-bg);
+}
+.global-preview.mobile.is-project {
+  top: var(--app-top, 0px);
+  bottom: auto;
+  height: 100dvh;
+  height: var(--app-height, 100dvh);
 }
 .global-preview.mobile:not(.open) {
   display: none;

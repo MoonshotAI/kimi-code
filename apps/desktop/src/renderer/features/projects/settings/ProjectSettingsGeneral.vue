@@ -314,4 +314,8 @@ function setArchived(archived: boolean): Promise<void> {
 .goal { width: 320px; height: 54px; min-height: 0; padding: 6px 10px; line-height: 20px; }
 .instructions { display: block; height: 218px; line-height: 21px; }
 .limit { width: 168px; }
+@media (max-width: 640px) {
+  .goal { width: calc(100vw - 2 * var(--space-3) - 2 * var(--space-4)); }
+  .name { width: calc(100vw - 2 * var(--space-3) - 2 * var(--space-4) - 32px - var(--space-2)); }
+}
 </style>

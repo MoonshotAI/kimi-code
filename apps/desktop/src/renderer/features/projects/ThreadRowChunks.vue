@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue';
+import { useIsMobile } from '../../client/composables';
 import type { AppProjectThread } from '../../core/api';
 
 const CHUNK_ROWS = 40;
 const ROW_HEIGHT = 30;
+const PHONE_ROW_HEIGHT = 60;
 const NEARBY = '900px 0px';
 
 const props = defineProps<{ threads: readonly AppProjectThread[]; scroller?: HTMLElement }>();
 defineSlots<{ default: (props: { thread: AppProjectThread }) => unknown }>();
+
+const rowHeight = useIsMobile().value ? PHONE_ROW_HEIGHT : ROW_HEIGHT;
 
 const chunks = computed(() => {
   const list: { index: number; threads: readonly AppProjectThread[] }[] = [];
@@ -59,7 +63,7 @@ onBeforeUnmount(() => observer?.disconnect());
     :key="chunk.index"
     :ref="(element) => register(chunk.index, element)"
     :data-chunk="chunk.index"
-    :style="{ height: `${chunk.threads.length * ROW_HEIGHT}px` }"
+    :style="{ height: `${chunk.threads.length * rowHeight}px` }"
   >
     <template v-if="whole || near.has(chunk.index)">
       <template v-for="thread in chunk.threads" :key="thread.id"><slot :thread="thread" /></template>

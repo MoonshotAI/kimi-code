@@ -17,6 +17,7 @@ import {
   type ThreadGroup,
   type ThreadListFold,
 } from './threadPresentation';
+import './phone.css';
 
 const props = defineProps<{
   threads: readonly AppProjectThread[];

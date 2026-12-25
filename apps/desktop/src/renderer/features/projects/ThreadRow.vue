@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectRole, AppProjectThread, AppProjectWorktree } from '../../core/api';
+import { useIsMobile } from '../../client/composables';
 import { projectNewsStore } from '../../client/stores';
 import { Icon, StatusDot } from '../../ui';
 import MatchText from './MatchText.vue';
@@ -32,6 +33,7 @@ const emit = defineEmits<{
 }>();
 
 const { t, locale } = useI18n();
+const isMobile = useIsMobile();
 const limitContinues = useLimitContinues();
 
 const news = computed(() => projectNewsStore().threadHasNews(props.thread));
@@ -86,7 +88,7 @@ const name = computed(() =>
     </span>
     <template v-if="!compact">
       <button
-        v-if="browser"
+        v-if="browser && !isMobile"
         type="button"
         class="thread-row-side"
         :aria-label="t('projects.list.openBrowser')"
@@ -94,6 +96,7 @@ const name = computed(() =>
         :tabindex="focusable ? 0 : -1"
         @click="emit('openBrowser', browser.browserId)"
       ><Icon name="globe" size="sm" /></button>
+      <span v-else-if="browser" class="thread-row-side is-still" :title="browserLabel"><Icon name="globe" size="sm" /></span>
       <span v-else-if="sharedCount > 1" class="thread-row-side is-still" :title="sharedLabel"><Icon name="folder-closed" size="sm" /></span>
       <span v-else />
     </template>
@@ -194,6 +197,7 @@ button.thread-row-side:hover, .is-menu-open .thread-row-more { background: var(-
 .thread-row:not(.is-compact):is(:hover, :focus-within, .is-menu-open) .thread-row-time { display: none; }
 @media (hover: none) {
   .thread-row:not(.is-compact) { grid-template-columns: 14px minmax(0, 1fr) 22px 104px calc(var(--thread-time) + 18px); }
+  .thread-row.is-compact { height: 44px; }
   .thread-row-end { gap: var(--space-1); }
   .thread-row:not(.is-compact) .thread-row-more { display: flex; }
   .thread-row:not(.is-compact):is(:hover, :focus-within, .is-menu-open) .thread-row-time { display: inline; }

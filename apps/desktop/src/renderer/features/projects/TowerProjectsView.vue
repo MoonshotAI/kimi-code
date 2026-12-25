@@ -12,7 +12,8 @@ import {
   type ProjectOrder,
   type ProjectPageOrder,
 } from '../../client/stores';
-import { Button, Icon, IconButton, Menu, Spinner } from '../../ui';
+import { Button, Icon, IconButton, Spinner } from '../../ui';
+import ActionMenu from '../ActionMenu.vue';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import ProjectMenu from '../sidebar/ProjectMenu.vue';
 import SortMenuItems from '../sidebar/SortMenuItems.vue';
@@ -55,7 +56,7 @@ const now = ref(Date.now());
 const scroller = ref<HTMLElement | null>(null);
 const searchInput = ref<HTMLInputElement | null>(null);
 const menuRef = ref<InstanceType<typeof ProjectMenu> | null>(null);
-const sortMenuRef = ref<InstanceType<typeof Menu> | null>(null);
+const sortMenuRef = ref<InstanceType<typeof ActionMenu> | null>(null);
 const {
   open: sortOpen, menuStyle: sortStyle, toggleMenu: toggleSort, close: closeSort, restoreFocus, onMenuKeydown,
 } = useAnchoredMenu(sortMenuRef);
@@ -273,20 +274,18 @@ watch(() => archive.value && archived.value.length === 0 && query.value === '', 
       @locate="emit('locate', $event)"
       @delete="emit('delete', $event)"
     />
-    <Teleport to="body">
-      <Transition name="ui-menu-pop">
-        <Menu
-          v-if="sortOpen"
-          ref="sortMenuRef"
-          class="ui-menu-floating"
-          :aria-label="t('sidebar.sortProjects')"
-          :style="sortStyle"
-          @keydown="onMenuKeydown"
-        >
-          <SortMenuItems :title="t('sidebar.sortProjects')" :order="orders.pageOrder" without-manual @choose="chooseOrder" />
-        </Menu>
-      </Transition>
-    </Teleport>
+    <ActionMenu
+      ref="sortMenuRef"
+      :open="sortOpen"
+      :title="t('sidebar.sortProjects')"
+      class="ui-menu-floating"
+      :aria-label="t('sidebar.sortProjects')"
+      :style="sortStyle"
+      @keydown="onMenuKeydown"
+      @close="closeSort"
+    >
+      <SortMenuItems :title="t('sidebar.sortProjects')" :order="orders.pageOrder" without-manual @choose="chooseOrder" />
+    </ActionMenu>
   </section>
 </template>
 
@@ -400,4 +399,6 @@ watch(() => archive.value && archived.value.length === 0 && query.value === '', 
 .is-embedded .tools { margin-bottom: var(--space-3); }
 .is-embedded .archived-link { height: 44px; margin-top: var(--space-2); }
 .is-embedded .restore { min-height: 32px; }
+.is-embedded :deep(.acts) { top: 2px; right: 2px; }
+.is-embedded :deep(.acts .ui-icon-button) { width: 44px; height: 44px; }
 </style>

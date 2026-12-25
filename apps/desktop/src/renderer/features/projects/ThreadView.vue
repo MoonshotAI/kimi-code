@@ -16,7 +16,7 @@ import type { ComposerDocumentSnapshot } from '../../editor/model';
 import type { PromptAttachment } from '../../client/client';
 import type { AttachmentEntry } from '../../editor/features/attachment';
 import { buildPromptContent, restoreSendDraftAtOrigin, type SelectionActionPayload } from '../../client/lib';
-import { projectRequestThread, useApprovalActions, useEscInterrupt, usePanelScroll, useWarningActions } from '../../client/composables';
+import { projectRequestThread, useApprovalActions, useEscInterrupt, useIsMobile, usePanelScroll, useWarningActions } from '../../client/composables';
 import { agentStatesStore, approvalsStore, projectsStore } from '../../client/stores';
 import { Icon, IconButton } from '../../ui';
 import ActivityLine from '../chat/ActivityLine.vue';
@@ -36,6 +36,7 @@ import ModelSwitchLine from './ModelSwitchLine.vue';
 import ThreadNotice from './ThreadNotice.vue';
 import ThreadsDot from './ThreadsDot.vue';
 import ThreadTitle from './ThreadTitle.vue';
+import './phone.css';
 import { provideLimitContinues } from './limitContinues';
 import { hasThreadQuotes, takeThreadQuotes } from './threadQuotes';
 import { switchesByTurn } from './modelSwitches';
@@ -87,6 +88,7 @@ const wait = computed(() =>
   (props.thread.status === 'queued' ? retryableWait(t, locale.value, props.thread.waitReason, limitContinues.value) : undefined));
 const queuedIcon = computed(() => waitReasonIcon(props.thread));
 const draftScope = computed(() => `project-thread:${props.sessionId}:${threadId.value}`);
+const isMobile = useIsMobile();
 const threads = computed(() => store.threadsFor(props.sessionId));
 const otherThreads = computed(() => threads.value.filter((thread) => thread.id !== props.thread.id));
 const roles = computed(() => props.roles ?? []);
@@ -382,7 +384,8 @@ defineExpose({ focusComposer });
         <span class="thread-view-rule" />
       </template>
       <span v-else class="thread-view-back">
-        <IconButton size="sm" :label="t('projects.thread.back')" :tooltip="t('projects.thread.back')" @click="emit('back')"><Icon name="arrow-left" /></IconButton>
+        <IconButton v-if="isMobile" size="md" :label="t('mobile.back')" @click="emit('back')"><Icon name="chevron-left" size="lg" /></IconButton>
+        <IconButton v-else size="sm" :label="t('projects.thread.back')" :tooltip="t('projects.thread.back')" @click="emit('back')"><Icon name="arrow-left" /></IconButton>
         <ThreadsDot corner :threads="otherThreads" />
       </span>
       <ThreadTitle :thread="thread" :threads="threads" :roles="roles" @switch="emit('switch', $event)" @rename="actions.rename(thread.id, $event)" @act="(action, target) => actions.act(action, target)" />
@@ -424,7 +427,7 @@ defineExpose({ focusComposer });
             <ModelSwitchLine v-for="item in switches.get(turn.id)" :key="`${item.at}:${item.to}`" class="thread-view-line" :item="item" />
           </template>
           <template #after-turns>
-            <ActivityLine v-if="browserLine" class="thread-view-line" kind="browser" :title="browserLine.title" :suffix="browserLine.host" :target="browserLine.id" @open="emit('openBrowserTab', $event)" />
+            <ActivityLine v-if="browserLine" class="thread-view-line" kind="browser" :title="browserLine.title" :suffix="browserLine.host" :target="isMobile ? undefined : browserLine.id" @open="emit('openBrowserTab', $event)" />
             <ActivityLine v-if="stoppedLine" class="thread-view-line" kind="stopped" :title="stoppedLine" />
             <ProjectQuestionCard v-if="question" ref="questionCard" :key="question.questionId" :question="question" :busy-kind="approvals.pendingQuestionActions[question.questionId]" @answer="onAnswer" @dismiss="dismissQuestion" @reply-in-chat="focusComposer" @visible="(shown, below) => { questionShown = shown; questionBelow = below; }" />
           </template>
