@@ -1,33 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppProjectSummary } from '../../core/api';
-import { basename, isMacosDesktop, nativePath } from '../../core/lib';
-import {
-  projectNewsStore,
-  projectsStore,
-  sidebarOrderStore,
-  sortProjects,
-  type ProjectNews,
-  type ProjectOrder,
-  type ProjectPageOrder,
-} from '../../client/stores';
+import { isMacosDesktop } from '../../core/lib';
+import type { ProjectOrder } from '../../client/stores';
 import { Button, Icon, IconButton, Menu, Spinner } from '../../ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import ProjectMenu from '../sidebar/ProjectMenu.vue';
 import SortMenuItems from '../sidebar/SortMenuItems.vue';
 import ProjectEmpty from './empty/ProjectEmpty.vue';
 import TowerProjectCard from './TowerProjectCard.vue';
-import { projectActions } from '../../client/composables/projectActions';
-
-const TOOLS_FROM = 4;
-const CLOCK_MS = 30_000;
-const ORDER_LABELS: Record<ProjectPageOrder, string> = {
-  recent: 'sidebar.sortRecent',
-  waiting: 'sidebar.sortWaiting',
-  name: 'sidebar.sortName',
-  created: 'sidebar.sortCreated',
-};
+import { PROJECT_ORDER_LABELS, useTowerProjectList } from './useTowerProjectList';
 
 const props = defineProps<{ active: boolean }>();
 const emit = defineEmits<{
@@ -41,17 +23,28 @@ const emit = defineEmits<{
   delete: [projectId: string];
 }>();
 
-const { t, locale } = useI18n();
-const store = projectsStore();
-const news = projectNewsStore();
-const orders = sidebarOrderStore();
+const { t } = useI18n();
+const {
+  store,
+  orders,
+  query,
+  needle,
+  archive,
+  failed,
+  now,
+  current,
+  all,
+  shown,
+  archivedMatches,
+  hasTools,
+  load,
+  show: showPage,
+  menuKind,
+  chooseOrder: setOrder,
+} = useTowerProjectList(() => props.active);
 
-const query = ref('');
-const archive = ref(false);
-const failed = ref(false);
 const renamingId = ref<string | null>(null);
 const openMenuId = ref<string | null>(null);
-const now = ref(Date.now());
 const scroller = ref<HTMLElement | null>(null);
 const searchInput = ref<HTMLInputElement | null>(null);
 const menuRef = ref<InstanceType<typeof ProjectMenu> | null>(null);
@@ -60,74 +53,28 @@ const {
   open: sortOpen, menuStyle: sortStyle, toggleMenu: toggleSort, close: closeSort, restoreFocus, onMenuKeydown,
 } = useAnchoredMenu(sortMenuRef);
 let scrollTop = 0;
-let clock: ReturnType<typeof setInterval> | undefined;
-
-const needle = computed(() => query.value.trim().toLowerCase());
-const current = computed(() => store.projects.filter((project) => project.archivedAt === undefined));
-const archived = computed(() => store.projects.filter((project) => project.archivedAt !== undefined));
-const all = computed(() => (archive.value ? archived.value : current.value));
-const shown = computed(() => {
-  if (!props.active) return [];
-  if (archive.value) {
-    return withNews(matching(archived.value)).toSorted((a, b) => (b.archivedAt ?? '').localeCompare(a.archivedAt ?? ''));
-  }
-  return sortProjects(withNews(matching(current.value)), orders.pageOrder, [], locale.value);
-});
-const archivedMatches = computed(() => (archive.value ? 0 : matching(archived.value).length));
-const hasTools = computed(() => all.value.length >= TOOLS_FROM || query.value !== '');
-
-function matching(list: AppProjectSummary[]): AppProjectSummary[] {
-  if (needle.value === '') return list;
-  return list.filter((project) =>
-    [project.name, project.description, basename(nativePath(project.workspacePath ?? ''))]
-      .some((text) => text.toLowerCase().includes(needle.value)));
-}
-
-function withNews(list: AppProjectSummary[]): (AppProjectSummary & ProjectNews)[] {
-  return list.map((project) => ({ ...project, ...news.projectNews(project) }));
-}
-
-async function load(): Promise<void> {
-  failed.value = false;
-  try {
-    await projectActions().loadProjects({ background: true });
-  } catch {
-    failed.value = true;
-  }
-}
 
 watch(() => props.active, async (active) => {
-  clearInterval(clock);
   if (!active) {
     renamingId.value = null;
     menuRef.value?.close();
     closeSort();
     return;
   }
-  now.value = Date.now();
-  clock = setInterval(() => { now.value = Date.now(); }, CLOCK_MS);
-  if (!store.listLoaded) void load();
   await nextTick();
   if (scroller.value) scroller.value.scrollTop = scrollTop;
 }, { immediate: true });
-onBeforeUnmount(() => clearInterval(clock));
 
 function onScroll(): void {
   if (props.active && scroller.value) scrollTop = scroller.value.scrollTop;
 }
 
 async function show(page: 'all' | 'archive'): Promise<void> {
-  archive.value = page === 'archive';
+  showPage(page);
   renamingId.value = null;
   await nextTick();
   if (scroller.value) scroller.value.scrollTop = 0;
   scroller.value?.querySelector<HTMLElement>(archive.value ? '.back' : '.archived-link')?.focus();
-}
-
-function menuKind(id: string): 'project' | 'folder-missing' | 'archived' {
-  const project = store.projects.find((item) => item.id === id);
-  if (project?.archivedAt !== undefined) return 'archived';
-  return project?.folderMissing ? 'folder-missing' : 'project';
 }
 
 function endRename(id: string, name: string | null): void {
@@ -151,14 +98,10 @@ function onEscape(event: KeyboardEvent): void {
 }
 
 function chooseOrder(order: ProjectOrder): void {
-  if (order !== 'manual') orders.setPageOrder(order);
+  setOrder(order);
   closeSort();
   restoreFocus();
 }
-
-watch(() => archive.value && archived.value.length === 0 && query.value === '', (left) => {
-  if (left) void show('all');
-});
 </script>
 
 <template>
@@ -208,13 +151,13 @@ watch(() => archive.value && archived.value.length === 0 && query.value === '', 
             type="button"
             class="sort"
             :class="{ on: sortOpen }"
-            :aria-label="`${t('sidebar.sortProjects')}: ${t(ORDER_LABELS[orders.pageOrder])}`"
+            :aria-label="`${t('sidebar.sortProjects')}: ${t(PROJECT_ORDER_LABELS[orders.pageOrder])}`"
             :title="t('sidebar.sortProjects')"
             aria-haspopup="menu"
             :aria-expanded="sortOpen"
             @click.stop="toggleSort"
           >
-            {{ t(ORDER_LABELS[orders.pageOrder]) }}
+            {{ t(PROJECT_ORDER_LABELS[orders.pageOrder]) }}
             <Icon name="chevron-down" size="sm" />
           </button>
         </div>
