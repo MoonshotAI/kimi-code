@@ -25,6 +25,8 @@ const ROW_STATE_SCOPES = 4;
 const TOUCH_OVERSCAN = 3;
 const MIN_OVERSCAN_PX = 400;
 const MAX_CASCADE = 8;
+const WARM_VIEWPORTS = 8;
+const WARM_QUIET_MS = 300;
 
 const { t } = useI18n();
 const host = inject(TranscriptScrollKey, null);
@@ -51,6 +53,9 @@ let cascade = 0;
 let cascadeReset = false;
 let disposed = false;
 let detach: (() => void) | null = null;
+const warm = new Set<string>();
+let warmTimer: ReturnType<typeof setTimeout> | undefined;
+let warmIdle = 0;
 
 function rowState(key: string): Map<string, unknown> {
   let state = rowStates.get(key);
@@ -143,6 +148,15 @@ function computeView(source: TranscriptRefreshSource): View {
     const index = model.indexOf(mode.target.row);
     top = scrolled ?? (index === undefined ? domTop() ?? 0 : model.top(index) - viewport / 2);
   }
+  if (warm.size > 0) {
+    const from = model.indexAt(Math.max(0, top - viewport * WARM_VIEWPORTS));
+    const to = model.indexAt(Math.min(model.total(), top + viewport * (WARM_VIEWPORTS + 1)));
+    for (const key of warm) {
+      const index = model.indexOf(key);
+      if (index === undefined || index < from || index > to) warm.delete(key);
+      else keep.add(key);
+    }
+  }
   const range = model.range(top, top + viewport, { overscanPx, tail: props.tail, protected: keep });
   let end = 0;
   const slots = range.rows.map(row => {
@@ -169,6 +183,46 @@ function holdHeight(): void {
   // container WebKit lays out between the removal and applying this style, the scroller
   // sees the list that much shorter, and it pulls scrollTop down for good.
   void list.offsetHeight;
+}
+
+function nextWarmKey(): string | undefined {
+  const top = modelViewTop();
+  if (!host || top === null) return undefined;
+  const model = host.model;
+  const viewport = viewportHeight();
+  const mounted = new Set(view.value.slots.map(slot => slot.index));
+  let above = model.indexAt(Math.max(0, top));
+  let below = above;
+  const from = model.indexAt(Math.max(0, top - viewport * WARM_VIEWPORTS));
+  const to = model.indexAt(Math.min(model.total(), top + viewport * (WARM_VIEWPORTS + 1)));
+  while (above >= from || below <= to) {
+    if (above >= from && !mounted.has(above)) return model.keyAt(above);
+    if (below <= to && !mounted.has(below)) return model.keyAt(below);
+    above--;
+    below++;
+  }
+  return undefined;
+}
+
+function warmNext(): void {
+  warmIdle = 0;
+  if (disposed || !host || props.renderAll || host.touch()) return;
+  const key = nextWarmKey();
+  if (key === undefined) return;
+  for (const slot of view.value.slots) warm.add(slot.key);
+  warm.add(key);
+  refresh('scroll');
+  warmIdle = requestIdleCallback(warmNext);
+}
+
+function scheduleWarm(): void {
+  if (disposed || typeof requestIdleCallback !== 'function') return;
+  if (warmIdle) cancelIdleCallback(warmIdle);
+  warmIdle = 0;
+  clearTimeout(warmTimer);
+  warmTimer = setTimeout(() => {
+    warmIdle = requestIdleCallback(warmNext);
+  }, WARM_QUIET_MS);
 }
 
 function setView(next: View): void {
@@ -365,6 +419,8 @@ onMounted(() => {
   host?.observeAux('tail', root.value, 'list');
   detach = host?.attachList(handle) ?? null;
   document.addEventListener('selectionchange', protectInteraction);
+  for (const type of ['keydown', 'wheel', 'pointerdown']) document.addEventListener(type, scheduleWarm, { capture: true, passive: true });
+  scheduleWarm();
   document.addEventListener('focusin', refreshInteraction, true);
   document.addEventListener('focusout', refreshInteraction, true);
 });
@@ -375,6 +431,9 @@ onBeforeUnmount(() => {
   detach?.();
   detach = null;
   host?.observeAux('tail', null, 'list');
+  if (warmIdle) cancelIdleCallback(warmIdle);
+  clearTimeout(warmTimer);
+  for (const type of ['keydown', 'wheel', 'pointerdown']) document.removeEventListener(type, scheduleWarm, { capture: true });
   document.removeEventListener('selectionchange', protectInteraction);
   document.removeEventListener('focusin', refreshInteraction, true);
   document.removeEventListener('focusout', refreshInteraction, true);
