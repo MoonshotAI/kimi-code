@@ -163,7 +163,7 @@ describe('thread list', () => {
     button(host, 'More').click();
     await nextTick();
     const items = () => [...document.querySelectorAll<HTMLElement>('.thread-menu [role=menuitem]')];
-    expect(items().map((item) => item.textContent.trim())).toEqual(['Try again', 'Mark done', 'Delete']);
+    expect(items().map((item) => item.textContent.trim())).toEqual(['Retry now', 'Mark done', 'Delete']);
     items()[0]!.click();
     expect(events).toEqual([['retry', 'x']]);
   });
@@ -403,11 +403,8 @@ describe('questions of several threads', () => {
     return { host, index, items, events };
   }
 
-  it('is one line, then one question at a time', async () => {
+  it('opens on the first question and pages through the threads', async () => {
     const { host, events } = mountStrip();
-    expect(host.textContent.trim()).toBe('3 threads are waiting on you');
-    host.querySelector('button')!.click();
-    await nextTick();
     expect(host.textContent).toContain('1/3');
     expect(button(host, 'Previous thread that asks').disabled).toBe(true);
     button(host, 'Next thread that asks').click();
@@ -420,8 +417,6 @@ describe('questions of several threads', () => {
 
   it('stays on a question that exists when one is answered', async () => {
     const { host, index, items } = mountStrip();
-    host.querySelector('button')!.click();
-    await nextTick();
     index.value = 2;
     await nextTick();
     items.value = questions.slice(0, 2);
@@ -433,8 +428,6 @@ describe('questions of several threads', () => {
   it('does not take a click meant for a question that was just answered elsewhere', async () => {
     vi.useFakeTimers();
     const { host, items, events } = mountStrip();
-    host.querySelector('button')!.click();
-    await nextTick();
     items.value = questions.slice(1);
     await nextTick();
     expect(host.textContent).toContain('Question 1?');
@@ -449,12 +442,10 @@ describe('questions of several threads', () => {
 
   it('answers with a number key, and sends you to the thread to reply in your own words', async () => {
     const { host, events } = mountStrip(questions.slice(0, 1), { other: true });
-    expect(host.textContent.replaceAll(/\s+/g, ' ').trim()).toBe('Upgrade to Node 24is also waiting on you');
-    host.querySelector('button')!.click();
-    await nextTick();
+    expect(host.querySelector('.qs-thread')!.textContent).toBe('Upgrade to Node 24');
     const options = host.querySelector('.pq-options')!;
     press(options, '1');
-    button(host, 'reply in chat').click();
+    button(host, 'reply in the thread').click();
     expect(events).toEqual([
       ['answer', 'q0', { answers: { item: { kind: 'single', optionId: 'a' } }, method: 'number_key' }],
       ['open', 'node', true],
@@ -465,8 +456,6 @@ describe('questions of several threads', () => {
     const [first] = questions;
     const multi = { ...first!, interaction: { kind: 'question', question: { ...first!.interaction.question, questions: [{ ...first!.interaction.question.questions[0]!, multiSelect: true }] } } };
     const { host, events } = mountStrip([multi]);
-    host.querySelector('button')!.click();
-    await nextTick();
     for (const option of host.querySelectorAll<HTMLElement>('[role=checkbox]')) {
       option.click();
       await nextTick();

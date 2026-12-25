@@ -22,8 +22,7 @@ import { WorkPill } from '@moonshot-ai/app-components';
 import { WorkPanelHead } from '@moonshot-ai/app-components';
 import { Icon, IconButton, isImeKeyEvent, StatusDot } from '@moonshot-ai/app-ui';
 import { useApprovalActions, useConfirmDialog, useTaskActions } from '@moonshot-ai/app-client/composables';
-import { projectsStore, sessionsStore, tasksStore } from '@moonshot-ai/app-client/stores';
-import { OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
+import { sessionsStore, tasksStore } from '@moonshot-ai/app-client/stores';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '@moonshot-ai/app-client/lib';
 import type { DockPillKey } from '@moonshot-ai/app-client/lib';
@@ -48,6 +47,7 @@ const props = defineProps<{
   approvalBusy?: boolean;
   mobile?: boolean;
   statusNote?: string;
+  answerPlaceholder?: string;
   sessionSubmitBlockedReason?: string;
   sessionSubmitBlockedTooltip?: string;
   beforeSubmit?: () => boolean;
@@ -85,23 +85,11 @@ const planMode = client.planMode;
 const planArmed = client.planArmed;
 
 const panelApi = inject(panelApiKey, undefined);
-const resolveOpenThreadLink = inject(OpenThreadLinkKey, undefined);
 const activeSession = computed(() => {
   const sid = client.activeSessionId.value;
   return sid ? sessionsStore().sessions.find((session) => session.id === sid) : undefined;
 });
 const isProjectSession = computed(() => Boolean(activeSession.value?.projectId));
-const pendingQuestionSourceThread = computed(() => {
-  const agentId = props.pendingQuestion?.agentId;
-  const sid = client.activeSessionId.value;
-  if (!agentId || agentId === 'main' || !sid) return undefined;
-  return projectsStore().threadsFor(sid).find((thread) => thread.id === agentId);
-});
-function openPendingQuestionThread(): void {
-  const thread = pendingQuestionSourceThread.value;
-  if (!thread) return;
-  resolveOpenThreadLink?.()?.(thread.id);
-}
 const focusComposer = computed(
   () =>
     !props.mobile &&
@@ -696,10 +684,8 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
           class="dock-question"
           :question="pendingQuestion"
           :busy-kind="questionBusyKind"
-          :source-thread-title="pendingQuestionSourceThread?.title"
           @answer="(qid, resp) => emit('answer', qid, resp)"
           @dismiss="dismissQuestion($event)"
-          @open-source-thread="openPendingQuestionThread"
         />
       </KeepAlive>
       <KeepAlive :max="1">
@@ -726,6 +712,8 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
       <Composer
         :style="composerHidden ? { display: 'none' } : undefined"
         :status-note="props.statusNote"
+        :placeholder-text="props.answerPlaceholder"
+        :answering="props.answerPlaceholder !== undefined"
         :session-submit-blocked-reason="props.sessionSubmitBlockedReason"
         :session-submit-blocked-tooltip="props.sessionSubmitBlockedTooltip"
         :before-submit="props.beforeSubmit"

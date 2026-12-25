@@ -107,9 +107,7 @@ export interface FilePathResolution {
 }
 
 export function isRelativeLinkCandidate(path: string): boolean {
-  if (path.startsWith('~')) return false;
-  if (isAbsoluteLocalPath(path)) return false;
-  return !path.replace(/\\/g, '/').split('/').includes('..');
+  return !path.startsWith('~') && !isAbsoluteLocalPath(path);
 }
 
 function hasCommonFileExtension(path: string): boolean {

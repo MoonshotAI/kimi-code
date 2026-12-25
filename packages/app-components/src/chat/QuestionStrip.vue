@@ -25,7 +25,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const approvalCard = inject(ThreadApprovalCardKey, undefined);
-const open = ref(false);
+const open = ref(true);
 const cardRef = ref<InstanceType<typeof ProjectQuestionCard>>();
 const rootRef = ref<HTMLElement>();
 
@@ -122,6 +122,7 @@ function onKeydown(event: KeyboardEvent): void {
       :busy-kind="busy ? 'answer' : undefined"
       :locked="replaced"
       :stack="{ at, total: count }"
+      reply-in-thread
       @answer="(id, response) => emit('answer', id, response)"
       @dismiss="emit('dismiss', $event)"
       @reply-in-chat="emit('openThread', current.threadId, true)"

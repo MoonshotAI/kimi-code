@@ -38,7 +38,7 @@ export function useFileMenus(actions: FileActions): FileMenus {
 
   function menuOf(item: FileItem): MoreMenuItem[] {
     const list: MoreMenuItem[] = [];
-    if (item.missing) list.push({ id: 'locate', icon: 'search', label: t('projectDetails.files.locate') });
+    if (item.missing) list.push({ id: 'locate', icon: 'tower-locate-folder', label: t('projectDetails.files.locate') });
     else {
       const icon = { link: 'browser', folder: 'folder', file: 'file-text', text: 'file-text' }[item.kind];
       list.push({ id: 'open', icon, label: t('projectDetails.files.open') });
@@ -49,23 +49,23 @@ export function useFileMenus(actions: FileActions): FileMenus {
     }
     if (item.made) {
       if (item.maker !== undefined) {
-        list.push({ id: 'thread', icon: 'message', label: t('projectDetails.files.openThread'), separated: true });
+        list.push({ id: 'thread', icon: 'tower-thread', label: t('projectDetails.files.openThread'), separated: true });
       }
       if (item.target !== undefined) {
         list.push({
           id: 'keep',
-          icon: 'map-pin',
+          icon: 'tower-add-file',
           label: t('projectDetails.files.keep'),
           separated: item.maker === undefined,
         });
       }
       if (item.pinId !== undefined) {
-        list.push({ id: 'unpin', icon: 'unpin', label: t('projectDetails.files.unpin'), separated: true });
+        list.push({ id: 'unpin', icon: 'tower-unpin-file', label: t('projectDetails.files.unpin'), separated: true });
       } else if (!item.outputsFolder) {
         list.push({ id: 'remove', icon: 'trash', label: t('projectDetails.files.delete'), danger: true, separated: true });
       }
     } else if (item.top) {
-      list.push({ id: 'remove', icon: 'close', label: t('projectDetails.files.remove'), separated: true });
+      list.push({ id: 'remove', icon: 'tower-remove-file', label: t('projectDetails.files.remove'), separated: true });
     }
     return list;
   }

@@ -5,7 +5,7 @@ import type { PanelTabType, PluginTabPayload } from './panelRegistry';
 
 export interface PanelApi {
   openFile: (req: FilePreviewRequest) => void;
-  openAgent: (id: string) => void;
+  openAgent: (id: string, cwd?: string) => void;
   openPluginPanel?: (payload: PluginTabPayload) => void;
   openTurnDiff: (payload: {
     turnId: string;

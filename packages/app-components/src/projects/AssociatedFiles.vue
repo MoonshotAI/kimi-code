@@ -301,7 +301,7 @@ function onSearchEscape(event: KeyboardEvent): void {
       <FilesViewSwitch :view="view" @change="emit('update:view', $event)" />
       <MoreMenu
         v-if="folder === undefined && kind === 'files'"
-        icon="plus"
+        icon="tower-add-file"
         large
         :items="addMenu"
         :label="t('projectDetails.files.add.label')"

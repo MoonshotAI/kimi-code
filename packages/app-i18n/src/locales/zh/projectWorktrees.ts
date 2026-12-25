@@ -1,7 +1,7 @@
 export default {
   loading: '正在查看工作树',
   loadFailed: '无法加载工作树。',
-  retry: '重试',
+  retry: '立即重试',
   close: '关闭',
   cancel: '取消',
   save: '保存',

@@ -17,7 +17,8 @@ import { CronToolContextKey, cronToolContexts } from './tool-calls/cronToolConte
 import BlockList from './BlockList.vue';
 import TranscriptList from './TranscriptList.vue';
 import { settledSteerTurnIdsFor, syncSettledSteerTurnIds } from './steerContinuationState';
-import { PinScrollKey, RevealScrollKey, TranscriptScrollKey } from '@moonshot-ai/app-core/contracts';
+import { FilePathLabelKey, PinScrollKey, RevealScrollKey, TranscriptScrollKey } from '@moonshot-ai/app-core/contracts';
+import { foldersOfReader, shortFilePath } from '../lib/displayPath';
 import ActivityRun from './ActivityRun.vue';
 import CreateProgressBlock from '../worktree/CreateProgressBlock.vue';
 import TurnFold from './TurnFold.vue';
@@ -50,7 +51,7 @@ import { useProjectTranscript } from './useProjectTranscript';
 import MessageTime from './MessageTime.vue';
 import MediaLightbox from './MediaLightbox.vue';
 import { openFileContextMenu } from './fileContextMenu';
-import { createChatFilePathResolver, turnToolFilePaths } from './turnFilePathIndex';
+import { createChatFilePathResolver, imageSourceIn, turnToolFilePaths } from './turnFilePathIndex';
 import MediaRail from './MediaRail.vue';
 import WorkingIndicator from './WorkingIndicator.vue';
 import TurnFailedCard from './TurnFailedCard.vue';
@@ -841,8 +842,7 @@ function turnResolvers(turn: ChatTurn): TurnResolvers {
   if (hit?.key === key) return hit;
   const fn = createChatFilePathResolver(turn, cwd);
   const imageFn = (src: string): Promise<string> => {
-    const resolved = fn(src);
-    return resolved !== null && !resolved.assumed ? client.resolveImageUrl(resolved.path) : client.resolveImageUrl(src);
+    return client.resolveImageUrl(imageSourceIn(src, fn));
   };
   const entry = { key, fn, imageFn };
   turnResolverCache.set(id, entry);
@@ -1228,6 +1228,10 @@ const projectChat = createProjectChatContext({
 });
 const isProjectChat = computed(() => projectChat.scope.value !== undefined);
 provide(ProjectChatContextKey, projectChat);
+provide(FilePathLabelKey, computed(() => {
+  const folders = foldersOfReader(props.cwd, projectChat.folders.value);
+  return (path: string) => shortFilePath(path, folders);
+}));
 const projectTranscript = useProjectTranscript({
   turns: () => props.turns,
   threadId: () => props.threadId,
@@ -1756,9 +1760,9 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             </div>
           </div>
           <div v-for="receipt in projectTranscript.receipts(turn)" :key="receipt.messageId" class="u-forward" :data-message-id="receipt.messageId" :data-block-key="`message:${receipt.messageId}`">
-            <Icon class="u-forward-arrow" name="arrow-right" size="sm" /><PeerIcon :agent="receipt.threadId" />
+            <Icon class="u-forward-arrow" name="tower-forwarded-message" size="sm" /><PeerIcon :agent="receipt.threadId" />
             <i18n-t tag="span" class="u-forward-to" keypath="projects.message.forwardedTo" scope="global"><template #name><button type="button" class="u-forward-name" :disabled="!projectChat.linked.value" @click="projectChat.openPeer(receipt.threadId, receipt.messageId)">{{ projectChat.titleOf(receipt.threadId) }}</button></template></i18n-t>
-            <span v-if="projectChat.queuedFor(receipt.messageId).length > 0" class="u-forward-queue">{{ t('projects.message.queued') }}<button type="button" class="u-forward-now" @click="projectChat.sendNow(receipt.messageId)">{{ t('projects.message.sendNow') }}</button></span>
+            <span v-if="projectChat.queuedFor(receipt.messageId).length > 0" class="u-forward-queue"><span class="u-forward-queued"><Icon name="tower-queued-message" size="sm" />{{ t('projects.message.queued') }}</span><button type="button" class="u-forward-now" @click="projectChat.sendNow(receipt.messageId)"><Icon name="tower-send-now" size="sm" />{{ t('projects.message.sendNow') }}</button></span>
           </div>
           <div v-if="turn.createdAt || canEditTurn(turn) || steerReceiptPhase(turn)" class="u-meta">
             <Tooltip v-if="steerReceiptPhase(turn)" :text="steerReceiptTooltip(turn)">
@@ -3263,10 +3267,12 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .u-forward-name:not(:disabled):hover { text-decoration: underline; text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
 .u-forward-queue { flex: none; display: inline-flex; gap: 10px; }
 .u-forward-to + .u-forward-queue { margin-left: 6px; }
+.u-forward-queued, .u-forward-now { align-items: center; gap: 4px; }
+.u-forward-queued { display: inline-flex; }
 .u-forward-now { display: none; color: var(--color-link); }
-.u-turn:is(:hover, :focus-within) .u-forward-now { display: inline; }
+.u-turn:is(:hover, :focus-within) .u-forward-now { display: inline-flex; }
 @media (hover: none) {
-  .u-forward-now { display: inline; position: relative; }
+  .u-forward-now { display: inline-flex; position: relative; }
   .u-forward-now::before { content: ''; position: absolute; inset: -11px; }
 }
 .u-forward-now:hover { text-decoration: underline; text-underline-offset: 3px; }

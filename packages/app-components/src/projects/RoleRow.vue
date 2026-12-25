@@ -23,7 +23,7 @@ const label = computed(() => [props.role.name, all.value, problem.value].filter(
 
 const items = computed<MoreMenuItem[]>(() => [
   { id: 'edit', icon: 'pencil', label: t('projectDetails.roles.edit') },
-  { id: 'prompt', icon: 'message', label: t('projectDetails.roles.changeWithPrompt') },
+  { id: 'prompt', icon: 'tower-ask-coordinator', label: t('projectDetails.roles.changeWithPrompt') },
   { id: 'delete', icon: 'trash', label: t('projectDetails.roles.delete'), danger: true, separated: true },
 ]);
 

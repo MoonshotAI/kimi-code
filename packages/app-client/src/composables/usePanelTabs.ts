@@ -961,12 +961,12 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     if (entry) void client.auxiliaryConversations.loadOlder(entry);
   }
 
-  function openAgentPanel(target: string): void {
+  function openAgentPanel(target: string, cwd?: string): void {
     const sessionId = client.activeSessionId.value;
     if (!target || !sessionId) return;
     const resolved = resolveAgentTarget(target);
     const shellTask = agentTaskOf(target)?.kind === 'bash' || undefined;
-    openTab('agent', { sessionId, subagentId: resolved, shellTask } satisfies AgentTabPayload);
+    openTab('agent', { sessionId, subagentId: resolved, shellTask, ...(cwd === undefined ? {} : { cwd }) } satisfies AgentTabPayload);
   }
 
   const detailDiffMode = ref<'list' | 'detail'>('list');

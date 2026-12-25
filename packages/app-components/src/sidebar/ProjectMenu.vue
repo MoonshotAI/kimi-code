@@ -61,7 +61,7 @@ defineExpose({ toggle, openContext, close });
       <Menu v-if="open" ref="menuRef" class="ui-menu-floating project-menu" :style="menuStyle" @click.stop>
         <template v-if="kind === 'folder-missing'">
           <MenuItem data-project-action="locate" @click="act('locate')">
-            <Icon name="folder-closed" size="sm" />
+            <Icon name="tower-locate-folder" size="sm" />
             {{ t('projects.page.locateFolder') }}
           </MenuItem>
           <MenuItem separator />
