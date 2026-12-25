@@ -3,14 +3,14 @@ import { nextTick } from 'vue';
 
 import type { AppMessage, AppSession, CreateProjectSessionInput } from '../../../src/renderer/core/api';
 import type { ConversationTurn } from '../../../src/renderer/core/conversation';
-import { initClientApi, resetClientApi } from '../src/client/api';
-import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
-import { setConversationHooks, useConversations } from '../src/composables/useConversations';
-import { useMainTranscript } from '../src/composables/useMainTranscript';
-import { armProjectWelcomeReveal, resetProjectWelcomeReveals } from '../src/composables/useProjectWelcomeReveal';
-import { promptStore } from '../src/stores/prompt';
-import { sessionsStore } from '../src/stores/sessions';
-import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
+import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
+import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
+import { setConversationHooks, useConversations } from '../../../src/renderer/client/composables/useConversations';
+import { useMainTranscript } from '../../../src/renderer/client/composables/useMainTranscript';
+import { armProjectWelcomeReveal, resetProjectWelcomeReveals } from '../../../src/renderer/client/composables/useProjectWelcomeReveal';
+import { promptStore } from '../../../src/renderer/client/stores/prompt';
+import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
+import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 const AT = '2026-01-01T00:00:00.000Z';

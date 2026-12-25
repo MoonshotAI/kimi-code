@@ -153,6 +153,7 @@ describe('when the model of the role fails', () => {
       await engine.untilStatus(id, 'idle');
       expect(modelsOf(lane)).toEqual(['alpha-model', 'beta-model', 'beta-model']);
       expect(lane.requests().at(-1)!.rawBody.split('Do Alpha.')).toHaveLength(2);
+      await until('the report is there', async () => (await reportsOf(engine)).length === 1);
       await settled(engine);
       expect(await reportsOf(engine)).toHaveLength(1);
     });

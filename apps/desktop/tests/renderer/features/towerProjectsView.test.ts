@@ -6,7 +6,7 @@ import { initClientApi, resetClientApi } from '../../../src/renderer/client/clie
 import { clientPinia, projectsStore, sidebarOrderStore } from '../../../src/renderer/client/stores';
 import { createFakeKimiWebApi, projectDetailFixture, projectSummaryOf } from '../../../src/renderer/client/testing';
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import TowerProjectsView from '../src/projects/TowerProjectsView.vue';
+import TowerProjectsView from '../../../src/renderer/features/projects/TowerProjectsView.vue';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 const cleanups: Array<() => void> = [];

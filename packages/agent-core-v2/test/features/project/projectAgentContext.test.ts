@@ -210,7 +210,7 @@ describe('what agents of a project are told and can do with roles', () => {
     const text = (await reader(MAIN_AGENT_ID)())!;
     expect(text).toContain('call RoleWrite');
     expect(text).toContain('- Reviewer (id: reviewer): When a change is finished');
-    expect(text).toContain('Roles (read-only)');
+    expect(text).toContain('The roles folder (read-only)');
   });
 
   async function run(

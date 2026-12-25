@@ -22,7 +22,7 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   };
 });
 
-vi.mock('../src/composer/Composer.vue', async () => {
+vi.mock('../../../src/renderer/features/composer/Composer.vue', async () => {
   const vue = await import('vue');
   return {
     default: vue.defineComponent({
@@ -46,14 +46,14 @@ vi.mock('../src/composer/Composer.vue', async () => {
 import type { AppProjectThread } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
 import { useProjectPane } from '../../../src/renderer/client/composables';
-import { approvalsStore, projectsStore, projectWorktreesStore, sessionsStore } from '../../../src/renderer/client/stores';
+import { approvalsStore, projectsStore, projectWorktreesStore, sessionsStore, warningsStore } from '../../../src/renderer/client/stores';
 import { atlasProjectFixture, createFakeKimiWebApi, projectWorktreeFixture } from '../../../src/renderer/client/testing';
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import ProjectChatNotices from '../src/projects/ProjectChatNotices.vue';
-import ProjectThreadsPane from '../src/projects/ProjectThreadsPane.vue';
-import ThreadView from '../src/projects/ThreadView.vue';
-import { useCoordinatorSwitches } from '../src/projects/modelSwitches';
-import { threadDeletionRequest } from '../src/projects/threadDeletion';
+import ProjectChatNotices from '../../../src/renderer/features/projects/ProjectChatNotices.vue';
+import ProjectThreadsPane from '../../../src/renderer/features/projects/ProjectThreadsPane.vue';
+import ThreadView from '../../../src/renderer/features/projects/ThreadView.vue';
+import { useCoordinatorSwitches } from '../../../src/renderer/features/projects/modelSwitches';
+import { threadDeletionRequest } from '../../../src/renderer/features/projects/threadDeletion';
 import { threadTurns } from './fixtures/projectTurns';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 import { projectWorktreeActions } from '../../../src/renderer/client/composables/projectWorktreeActions';
@@ -199,7 +199,7 @@ describe('thread view', () => {
     ['failed', 'This thread couldn’t finish', 'Retry now', 'retryThread', [sessionId, 'tests']],
     ['interrupted', 'This thread was interrupted', 'Continue', 'continueInterrupted', [sessionId, ['tests']]],
   ] as const)('offers the next step when a thread is %s', async (status, title, label, action, args) => {
-    const run = vi.spyOn(projectsStore(), action).mockResolvedValue(undefined as never);
+    const run = vi.spyOn(projectActions(), action).mockResolvedValue(undefined as never);
     const { host } = view(threadOf('tests', { status, lastTurn: { outcome: status, reason: 'No database', at: '2026-12-24T10:00:00.000Z' } }));
     expect(words(host.querySelector('.thread-notice'))).toContain(title);
     [...host.querySelectorAll<HTMLElement>('.thread-notice button')].find((item) => words(item) === label)!.click();
@@ -356,11 +356,11 @@ describe('threads pane', () => {
     [{ requested: 'old' }, 'The model old is no longer available. Choose another one for this thread.'],
     [{ requested: 'new', used: 'new', droppedThinking: 'max' }, 'new doesn’t support the effort max, so the thread uses its default.'],
   ])('says so when a new thread cannot use the chosen model: %j', async (fallback, title) => {
-    notify.mockClear();
+    const warn = vi.spyOn(warningsStore(), 'pushWarning');
     vi.spyOn(projectActions(), 'createThread').mockResolvedValue({ ...threadOf('tests'), modelFallback: { setting: 'default_thread_model', ...fallback } });
     const { host } = mount(ProjectThreadsPane, { sessionId, projectId: fixture.detail.id });
     byLabel(host, 'New thread').click();
-    await vi.waitFor(() => expect(notify).toHaveBeenCalledWith({ severity: 'warning', title }));
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith({ severity: 'warning', title }));
   });
 
   it('asks before deleting a thread', async () => {

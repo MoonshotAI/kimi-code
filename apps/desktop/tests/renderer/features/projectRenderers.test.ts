@@ -25,6 +25,11 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   };
 });
 
+vi.mock('../../../src/renderer/client/composables/usePromptPipeline', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../../src/renderer/client/composables/usePromptPipeline')>();
+  return { ...original, usePromptPipeline: () => ({ ...original.usePromptPipeline(), unqueue }) };
+});
+
 import { ICONS } from '../../../src/renderer/ui/icons/icons';
 import type { ChatTurn, ToolCall } from '../../../src/renderer/core/client/types';
 import { OpenThreadLinkKey, RevealScrollKey } from '../../../src/renderer/core/contracts';
@@ -32,12 +37,12 @@ import { initClientApi, resetClientApi } from '../../../src/renderer/client/clie
 import { projectsStore, sessionsStore } from '../../../src/renderer/client/stores';
 import { atlasProjectFixture, createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import ChatPane from '../src/chat/ChatPane.vue';
-import QuestionCard from '../src/chat/QuestionCard.vue';
-import RoleWriteTool from '../src/chat/tool-calls/RoleWriteTool.vue';
-import { EditProjectRoleKey } from '../src/chat/projectChatContext';
-import { previewText, projectMessageReportOf } from '../src/chat/projectMessageView';
-import { assistantRenderBlocks, splitAssistantFold } from '../src/chatTurnRendering';
+import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
+import ProjectQuestionCard from '../../../src/renderer/features/projects/ProjectQuestionCard.vue';
+import RoleWriteTool from '../../../src/renderer/features/chat/tool-calls/RoleWriteTool.vue';
+import { EditProjectRoleKey } from '../../../src/renderer/features/chat/projectChatContext';
+import { previewText, projectMessageReportOf } from '../../../src/renderer/features/chat/projectMessageView';
+import { assistantRenderBlocks, splitAssistantFold } from '../../../src/renderer/features/chatTurnRendering';
 import { assistant, chatTurns, forward, incoming, manyReports, reported, send, TEXT, threadTurns, tool, TWELVE, user } from './fixtures/projectTurns';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
@@ -63,7 +68,11 @@ function mount(component: Component, props: Record<string, unknown>, locale: 'en
 
 const chat = (turns: ChatTurn[], props: Record<string, unknown> = {}) => mount(ChatPane, { turns, sessionId: 's1', ...props });
 const words = (element: Element | null | undefined): string => (element?.textContent ?? '').replaceAll(/\s+/g, ' ').trim();
-const lines = (host: HTMLElement): string[] => [...host.querySelectorAll('.pm-head, .act-line')].map(words);
+const spaced = (node: Node): string =>
+  (node.nodeType === Node.TEXT_NODE ? node.textContent ?? '' : node.nodeType === Node.ELEMENT_NODE ? [...node.childNodes].map(spaced).join(' ') : '')
+    .replaceAll(/\s+/g, ' ')
+    .trim();
+const lines = (host: HTMLElement): string[] => [...host.querySelectorAll('.pm-head, .act-line')].map((element) => (element.matches('.pm-head') ? spaced(element) : words(element)));
 const clickText = (host: HTMLElement, text: string): void => {
   [...host.querySelectorAll<HTMLElement>('button')].find((item) => words(item) === text || item.getAttribute('aria-label')?.startsWith(text))!.click();
 };
@@ -332,7 +341,7 @@ describe('the same messages in the thread', () => {
   it('opens the brief, keeps the rest closed, and shows your forwarded words as yours', () => {
     const { host } = thread();
     const heads = lines(host);
-    expect(heads[0]).toMatch(/^Coordinator/);
+    expect(heads[0]).toMatch(/^From Coordinator/);
     expect(words(host.querySelector('.pm.is-open .pm-body'))).toBe(TEXT.brief);
     expect(words(host.querySelector('.pm-label'))).toBe('Forwarded from the project chat');
     expect(words(host.querySelector('.pm-bubble'))).toBe(`Fix checkout tests ${TEXT.forward}`);
@@ -352,7 +361,7 @@ describe('the same messages in the thread', () => {
   it('says which answer went to the coordinator, except when the thread wrote itself', () => {
     const { host } = thread();
     const sent = [...host.querySelectorAll('.a-sent')];
-    expect(sent.map(words)).toEqual([expect.stringMatching(/^To Coordinator/)]);
+    expect(sent.map(spaced)).toEqual([expect.stringMatching(/^To Coordinator/)]);
     expect(words(sent[0]!.closest('.a-msg'))).toContain('Gift cards now end at midnight');
     sent[0]!.querySelector('button')!.click();
     expect(links).toEqual([['main', 'report:tests:0']]);
@@ -559,16 +568,16 @@ describe('helpers', () => {
   });
 
   it('uses only icons the app has', async () => {
-    const files = import.meta.glob(['../src/projects/Thread*.vue', '../src/projects/Project*.vue', '../src/projects/thread*.ts', '../src/chat/{ActivityLine,PeerIcon,ProjectMessage,QuestionStrip,ThreadQuestion}.vue', '../src/chat/tool-calls/ProjectThreadTool.vue'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
-    const names = Object.values(files).flatMap((source) => [...source.matchAll(/(?:<Icon [^>]*?\bname="|\bicon: ')([a-z-]+)["']/g)].map((match) => match[1]!));
+    const files = import.meta.glob(['../../../src/renderer/features/projects/Thread*.vue', '../../../src/renderer/features/projects/Project*.vue', '../../../src/renderer/features/projects/thread*.ts', '../../../src/renderer/features/chat/{ActivityLine,PeerIcon,ProjectMessage,QuestionStrip,ThreadQuestion}.vue', '../../../src/renderer/features/chat/tool-calls/ProjectThreadTool.vue'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    const names = Object.values(files).flatMap((source) => [...source.matchAll(/(?:<Icon [^>]*?(?<![:\w-])name="|\bicon: ')([a-z-]+)["']/g)].map((match) => match[1]!));
     expect(names.length).toBeGreaterThan(20);
     expect(names.filter((name) => !(name in ICONS))).toEqual([]);
   });
 
   it('marks a recommended option on the question card', () => {
-    const { host } = mount(QuestionCard, {
+    const { host } = mount(ProjectQuestionCard, {
       question: { questionId: 'q', sessionId: 's1', questions: [{ id: 'i', question: 'Which?', options: [{ id: 'a', label: 'A', recommended: true }, { id: 'b', label: 'B' }] }] },
     });
-    expect(host.querySelectorAll('.qopt-recommended')).toHaveLength(1);
+    expect(host.querySelectorAll('.pq-recommended')).toHaveLength(1);
   });
 });

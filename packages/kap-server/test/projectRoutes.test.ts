@@ -799,6 +799,7 @@ describe('project routes', () => {
       waitReason: { kind: 'usage_limit', resumeAt: AT },
       lastTurn: { outcome: 'stopped', reason: 'R', by: 'user', stepIndex: 3, stepCount: 5, at: AT },
       turnProgress: [{ content: 'one', status: 'completed' }],
+      turnIntro: 'First the tests.',
       wrapUp: { recap: 'done', ask: 'ok?', updatedAt: AT },
       model: 'x', thinking: 'low',
       modelSwitches: [{ from: 'w', to: 'x', reason: 'quota', at: AT, resetsAt: AT }],

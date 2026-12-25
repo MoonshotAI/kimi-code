@@ -12,9 +12,9 @@ import {
   PROJECT_FIXTURE_ID,
 } from '../../../src/renderer/client/testing';
 import type { KimiWebApi } from '../../../src/renderer/core/api';
-import NewProjectDialog from '../src/projects/NewProjectDialog.vue';
-import ProjectDetailsPane from '../src/projects/ProjectDetailsPane.vue';
-import { clearProjectDrafts } from '../src/projects/settings/drafts';
+import NewProjectDialog from '../../../src/renderer/features/projects/NewProjectDialog.vue';
+import ProjectDetailsPane from '../../../src/renderer/features/projects/ProjectDetailsPane.vue';
+import { clearProjectDrafts } from '../../../src/renderer/features/projects/settings/drafts';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 const cleanups: Array<() => void> = [];
@@ -121,7 +121,7 @@ describe('project details', () => {
 
   it('is fully translated', async () => {
     const { host } = await details('zh');
-    expect(titles(host)).toEqual(['指令', '关联文件 27', '由线程生成 15', '角色 4', '记忆 3']);
+    expect(titles(host)).toEqual(['指令', '关联文件 27', '由线程生成 3', '角色 4', '记忆 3']);
     expect(host.innerHTML).not.toContain('projectDetails.');
   });
 

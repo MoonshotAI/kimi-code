@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppProjectThread } from '../../../src/renderer/core/api';
 import { createPinia, setActivePinia } from 'pinia';
-import { PROJECT_NEWS_STORAGE_KEY, useProjectNewsStore } from '../src/stores/projectNews';
+import { PROJECT_NEWS_STORAGE_KEY, useProjectNewsStore } from '../../../src/renderer/client/stores/projectNews';
 
 const START = Date.parse('2026-12-24T10:00:00.000Z');
 const at = (minutes: number): string => new Date(START + minutes * 60_000).toISOString();

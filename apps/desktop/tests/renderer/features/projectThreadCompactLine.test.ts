@@ -9,8 +9,8 @@ import type { ToolCall } from '../../../src/renderer/core/client/types';
 import { sessionsStore } from '../../../src/renderer/client/stores';
 import { atlasProjectFixture } from '../../../src/renderer/client/testing';
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import { isProjectLineTool } from '../src/chat/projectTools';
-import ProjectThreadTool from '../src/chat/tool-calls/ProjectThreadTool.vue';
+import { isProjectLineTool } from '../../../src/renderer/features/chat/projectTools';
+import ProjectThreadTool from '../../../src/renderer/features/chat/tool-calls/ProjectThreadTool.vue';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 const fixture = atlasProjectFixture();

@@ -2,7 +2,7 @@
 import { createApp, h, nextTick, reactive } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import ProjectRows, { type SidebarProject } from '../src/sidebar/ProjectRows.vue';
+import ProjectRows, { type SidebarProject } from '../../../src/renderer/features/sidebar/ProjectRows.vue';
 
 const mounted: Array<() => void> = [];
 afterEach(() => { while (mounted.length > 0) mounted.pop()!(); document.body.replaceChildren(); });

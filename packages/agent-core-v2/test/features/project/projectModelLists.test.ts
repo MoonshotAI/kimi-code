@@ -281,6 +281,7 @@ describe('back to the preferred model', () => {
   const agents = [
     {
       name: 'a thread',
+      tool: () => call('TurnProgress', { items: [] }),
       begin: async (engine: ProjectEngine, model: FakeModel) => {
         model.lane(MAIN_AGENT_ID).unscripted({ reply: say('Noted.') });
         const lane = engine.lane('Alpha');
@@ -291,6 +292,7 @@ describe('back to the preferred model', () => {
     },
     {
       name: 'the coordinator',
+      tool: () => call('ThreadList', {}),
       begin: async (engine: ProjectEngine, model: FakeModel) => ({
         lane: model.lane(MAIN_AGENT_ID),
         first: async () => {
@@ -327,7 +329,7 @@ describe('back to the preferred model', () => {
       passTime(16 * MINUTE);
       expect(await turn(id, 'turn-3', say('3'))).toEqual(['beta']);
       passTime(15 * MINUTE);
-      expect(await turn(id, 'turn-4', batch(call('TurnProgress', { items: [] })), say('4'))).toEqual(['alpha', 'alpha']);
+      expect(await turn(id, 'turn-4', batch(agent.tool()), say('4'))).toEqual(['alpha', 'alpha']);
       const expected = ['alpha>beta failed', 'beta>alpha restored', 'alpha>beta failed', 'beta>alpha restored'];
       await until('it is stored', async () => switchesOf(await agent.use(engine, id)).length === expected.length);
       expect(switchesOf(await agent.use(engine, id))).toEqual(expected);

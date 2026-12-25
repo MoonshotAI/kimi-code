@@ -7,12 +7,12 @@ import { createKimiI18n } from '../../../src/renderer/i18n';
 
 vi.mock('../../../src/renderer/markdown', () => ({ Markdown: { props: ['text'], template: '<div>{{ text }}</div>' } }));
 
-import QuestionStrip from '../src/chat/QuestionStrip.vue';
-import ThreadList from '../src/projects/ThreadList.vue';
-import MoreMenu from '../src/projects/MoreMenu.vue';
-import ThreadSwitcher from '../src/projects/ThreadSwitcher.vue';
-import ThreadTitle from '../src/projects/ThreadTitle.vue';
-import { threadNote, threadPlace, threadTime } from '../src/projects/threadPresentation';
+import QuestionStrip from '../../../src/renderer/features/chat/QuestionStrip.vue';
+import ThreadList from '../../../src/renderer/features/projects/ThreadList.vue';
+import MoreMenu from '../../../src/renderer/features/projects/MoreMenu.vue';
+import ThreadSwitcher from '../../../src/renderer/features/projects/ThreadSwitcher.vue';
+import ThreadTitle from '../../../src/renderer/features/projects/ThreadTitle.vue';
+import { threadNote, threadPlace, threadTime } from '../../../src/renderer/features/projects/threadPresentation';
 
 const fixture = atlasProjectFixture();
 const { threads } = fixture;

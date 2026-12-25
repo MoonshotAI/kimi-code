@@ -64,10 +64,10 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
 import type { AppProjectThread, KimiWebApi } from '../../../src/renderer/core/api';
 import type { ChatTurn } from '../../../src/renderer/core/client/types';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
-import { agentStatesStore, approvalsStore, sessionsStore, warningsStore } from '../../../src/renderer/client/stores';
+import { agentStatesStore, approvalsStore, modelsStore, sessionsStore, warningsStore } from '../../../src/renderer/client/stores';
 import { discardStashedEditorState, liveComposerEditorFor } from '../../../src/renderer/editor/runtime';
-import ChatPane from '../src/chat/ChatPane.vue';
-import ThreadView from '../src/projects/ThreadView.vue';
+import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
+import ThreadView from '../../../src/renderer/features/projects/ThreadView.vue';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 const fixture = atlasProjectFixture();
@@ -97,6 +97,11 @@ beforeEach(() => {
   api = createFakeKimiWebApi({}, { projects: true });
   initClientApi(api);
   sessionsStore().activeSessionId = sessionId;
+  modelsStore().setSkillsForSession(sessionId, [
+    { name: 'stamp', description: 'Put a stamp on it', source: 'project', path: '/w/stamp/SKILL.md' },
+    { name: 'route', description: 'Find the way', source: 'user', path: '/w/route/SKILL.md' },
+  ] as never);
+  modelsStore().skillsFetchedBySession = { [sessionId]: true };
   projectActions().setSessionThreads(sessionId, fixture.threads);
   host = document.createElement('div');
   document.body.append(host);
@@ -269,7 +274,7 @@ describe('review: typing in the composer of a thread', () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
-  it.each(['/plan', '/goal ship it', '/review', '/unknown'])('sends %s to the thread as plain text', async (value) => {
+  it.each(['/review', '/unknown'])('sends %s to the thread as plain text', async (value) => {
     const submit = vi.spyOn(api, 'submitPrompt').mockResolvedValue({ acceptedAs: 'turn' } as never);
     const composer = await openThread('tests');
     await composer.send(value);
@@ -279,11 +284,15 @@ describe('review: typing in the composer of a thread', () => {
     expect(toggles.goal).not.toHaveBeenCalled();
   });
 
-  it('does not switch a mode of the project chat', async () => {
+  it.each(['/plan', '/goal ship it'])('keeps %s in the box: a thread has no modes, and it is not sent', async (value) => {
+    const submit = vi.spyOn(api, 'submitPrompt').mockResolvedValue({ acceptedAs: 'turn' } as never);
     const composer = await openThread('tests');
-    await composer.send('/swarm');
+    await composer.send(value);
+    expect(composer.text()).toBe(value);
+    expect(submit).not.toHaveBeenCalled();
+    expect(toggles.plan).not.toHaveBeenCalled();
+    expect(toggles.goal).not.toHaveBeenCalled();
     expect(toggles.swarm).not.toHaveBeenCalled();
-    expect(host.querySelector('#composer-slash-menu, .slash-menu')).toBeNull();
   });
 });
 

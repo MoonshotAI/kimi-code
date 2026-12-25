@@ -5,13 +5,13 @@ import type { AppProjectThread } from '../../../src/renderer/core/api';
 import { projectNewsStore } from '../../../src/renderer/client/stores';
 import { projectThreadFixture } from '../../../src/renderer/client/testing';
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import ThreadMark from '../src/projects/ThreadMark.vue';
-import ThreadNotice from '../src/projects/ThreadNotice.vue';
-import ThreadRow from '../src/projects/ThreadRow.vue';
-import ThreadSwitcher from '../src/projects/ThreadSwitcher.vue';
-import ThreadTitle from '../src/projects/ThreadTitle.vue';
-import NoticeCard from '../src/projects/settings/NoticeCard.vue';
-import { useThreadSeen } from '../src/projects/useThreadSeen';
+import ThreadMark from '../../../src/renderer/features/projects/ThreadMark.vue';
+import ThreadNotice from '../../../src/renderer/features/projects/ThreadNotice.vue';
+import ThreadRow from '../../../src/renderer/features/projects/ThreadRow.vue';
+import ThreadSwitcher from '../../../src/renderer/features/projects/ThreadSwitcher.vue';
+import ThreadTitle from '../../../src/renderer/features/projects/ThreadTitle.vue';
+import NoticeCard from '../../../src/renderer/features/projects/settings/NoticeCard.vue';
+import { useThreadSeen } from '../../../src/renderer/features/projects/useThreadSeen';
 
 const cleanups: Array<() => void> = [];
 const later = (minutes: number): string => new Date(Date.now() + minutes * 60_000).toISOString();
@@ -80,7 +80,7 @@ describe('the dot for something new', () => {
   });
 
   it('left no question mark behind', () => {
-    const sources = import.meta.glob('../src/**/*.vue', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    const sources = import.meta.glob('../../../src/renderer/features/**/*.vue', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
     expect(Object.keys(sources).length).toBeGreaterThan(100);
     expect(Object.keys(sources).filter((name) => sources[name]!.includes('M5.2 5.5A1.85'))).toEqual([]);
   });

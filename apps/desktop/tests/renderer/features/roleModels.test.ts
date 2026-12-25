@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { AppModel, AppThreadModelSwitch } from '../../../src/renderer/core/api';
 import type { ChatTurn } from '../../../src/renderer/core/client/types';
-import { switchesByTurn } from '../src/projects/modelSwitches';
-import { accessKey, withServer, withTool } from '../src/projects/roleAccess';
-import { modelChangeLines, readRoleAccess, readRoleModels } from '../src/projects/roleChanges';
-import { firstOf, newRoleModel, projectModelChoice, thinkingLevels } from '../src/projects/roleModels';
-import { quotaEnd } from '../src/projects/useModelAvailability';
+import { switchesByTurn } from '../../../src/renderer/features/projects/modelSwitches';
+import { accessKey, withServer, withTool } from '../../../src/renderer/features/projects/roleAccess';
+import { modelChangeLines, readRoleAccess, readRoleModels } from '../../../src/renderer/features/projects/roleChanges';
+import { firstOf, newRoleModel, projectModelChoice, thinkingLevels } from '../../../src/renderer/features/projects/roleModels';
+import { quotaEnd } from '../../../src/renderer/features/projects/useModelAvailability';
 
 const model = (overrides: Partial<AppModel>): AppModel => ({ id: 'm', provider: 'p', model: 'm', maxContextSize: 1, ...overrides });
 
