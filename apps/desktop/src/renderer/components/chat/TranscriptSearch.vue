@@ -191,8 +191,8 @@ async function revealMatch(): Promise<void> {
   const range = matches.value[current.value];
   setSearchHighlights(matches.value, current.value);
   // A folded message with the match in it unfolds first.
-  range?.startContainer.parentElement?.dispatchEvent(new Event('beforematch', { bubbles: true }));
-  await nextTick();
+  const unfolds = range?.startContainer.parentElement?.dispatchEvent(new Event('beforematch', { bubbles: true, cancelable: true })) === false;
+  if (unfolds) await nextTick();
   if (range !== matches.value[current.value]) return;
   if (range !== undefined) props.reveal(range);
   updateRings();

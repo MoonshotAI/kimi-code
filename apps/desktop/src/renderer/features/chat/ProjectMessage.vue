@@ -111,8 +111,10 @@ function toggle(): void {
   void nextTick(() => { if (headEl.value) pinScroll(headEl.value, HOLD_MS); });
 }
 /** The chat's search goes to a match in the folded text. */
-function unfold(): void {
-  if (expandable.value && !props.open) emit('toggle', true);
+function unfold(event: Event): void {
+  if (!expandable.value || props.open) return;
+  event.preventDefault();
+  emit('toggle', true);
 }
 
 const isLong = computed(() => props.message.body.length > LONG_TEXT || props.message.body.split('\n').length > LONG_LINES);
