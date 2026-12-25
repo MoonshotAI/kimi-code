@@ -13,11 +13,14 @@ import {
   type DomComponent,
   type Element,
   Popover,
+  ResizeObserver,
+  ScrollView as ScrollElement,
   setLegacyUserSelect,
 } from '@moonshot-ai/pi-tui/dom';
 
-import { UserSelectGutter } from '#/tui/components/chrome/gutter-container';
+import { type GutterLayout, type GutterRows, UserSelectGutter } from '#/tui/components/chrome/gutter-container';
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
+import { JumpToBottomButton } from '#/tui/components/messages/jump-to-bottom';
 import { StickyUserMessageComponent } from '#/tui/components/messages/sticky-user-message';
 import { TranscriptContainer } from '#/tui/components/messages/transcript-container';
 import { UserMessageComponent } from '#/tui/components/messages/user-message';
@@ -27,7 +30,11 @@ import { StickyUserMessageIndex } from '#/tui/utils/sticky-user-message';
 export class TranscriptView extends VStack {
   private readonly scrollView: ScrollView;
   private readonly pill: StickyUserMessageComponent;
+  private readonly jump: JumpToBottomButton;
   private readonly messages = new StickyUserMessageIndex();
+  private readonly sizes = new ResizeObserver(() => {
+    this.followScroller();
+  });
   private paddingTop = 1;
   private stableViewportRows = 0;
   private contentBox: Box | undefined;
@@ -72,8 +79,13 @@ export class TranscriptView extends VStack {
     });
     const pillContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'contain');
     pillContainer.addChild(this.pill);
+    this.jump = new JumpToBottomButton(() => {
+      const scroller = this.scroller();
+      if (scroller !== undefined) scroller.scrollTop = scroller.scrollHeight;
+    });
     this.addChild(pillContainer, { shrink: 0, minSize: 0 });
     this.addChild(this.scrollView, { basis: 0, grow: 1, shrink: 1, minSize: 0 });
+    this.addChild(this.jump, { shrink: 0, minSize: 0 });
   }
 
   get viewportRows(): number {
@@ -101,22 +113,28 @@ export class TranscriptView extends VStack {
   }
 
   updateStickyMessage(): boolean {
-    const layout = this.transcript.getElementLayout() ?? this.transcript.getRenderedLayout();
+    const layout = this.transcript.getRenderedLayout();
     if (!layout) return false;
-    const rawHeight = this.scrollView.viewportHeight;
-    const height = rawHeight === 0 ? 0 : rawHeight + (this.paddingTop === 0 ? 1 : 0);
-    this.stableViewportRows = height;
-    const judgment =
-      height < 2
-        ? null
-        : this.messages.getJudgment(
-            layout,
-            this.scrollView.scrollTop,
-            this.scrollView.isFollowingEnd,
-          );
-    this.paddingTop = judgment === null ? 1 : 0;
-    if (this.contentBox !== undefined) this.contentBox.style.paddingTop = this.paddingTop;
-    return this.pill.setJudgment(judgment);
+    return this.judgeStickyMessage(
+      layout,
+      this.scrollView.viewportHeight,
+      this.scrollView.scrollTop,
+      this.scrollView.isFollowingEnd,
+    );
+  }
+
+  followScroll(ui: TuiDomScreen): () => void {
+    const listening = new AbortController();
+    ui.document.root.addEventListener(
+      'scroll',
+      (event) => {
+        if (event.target === this.scroller()) this.followScroller();
+      },
+      { capture: true, signal: listening.signal },
+    );
+    return () => {
+      listening.abort();
+    };
   }
 
   listenForMessageJumps(ui: TuiDomScreen): () => void {
@@ -125,7 +143,9 @@ export class TranscriptView extends VStack {
       'keydown',
       (event) => {
         const direction = jumpDirection(event.sequence);
-        if (direction === undefined || !this.scrollView.canScroll || inDialogOrPopover(event.target)) return;
+        const scroller = this.scroller();
+        const canScroll = scroller !== undefined && scroller.scrollHeight > scroller.clientHeight;
+        if (direction === undefined || !canScroll || inDialogOrPopover(event.target)) return;
         if (ui.getFocusedComponent()?.capturesViewportInput === true) return;
         event.preventDefault();
         event.stopPropagation();
@@ -166,9 +186,39 @@ export class TranscriptView extends VStack {
       box = new Box();
       box.style.paddingTop = this.paddingTop;
       this.contentBox = box;
+      this.sizes.observe(box);
     }
     if (transcript.parent !== box) box.append(transcript);
     return box;
+  }
+
+  private scroller(): ScrollElement | undefined {
+    const scroller = this.contentBox?.parent;
+    return scroller instanceof ScrollElement ? scroller : undefined;
+  }
+
+  private followScroller(): void {
+    const scroller = this.scroller();
+    const layout = this.transcript.getElementLayout();
+    if (scroller === undefined || layout === undefined) return;
+    this.sizes.observe(scroller);
+    const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight;
+    this.jump.place(scroller.getBoundingClientRect().width, !atEnd);
+    this.judgeStickyMessage(layout, scroller.clientHeight, scroller.scrollTop, atEnd);
+  }
+
+  private judgeStickyMessage(
+    layout: GutterLayout | GutterRows,
+    rawHeight: number,
+    scrollTop: number,
+    atEnd: boolean,
+  ): boolean {
+    const height = rawHeight === 0 ? 0 : rawHeight + (this.paddingTop === 0 ? 1 : 0);
+    this.stableViewportRows = height;
+    const judgment = height < 2 ? null : this.messages.getJudgment(layout, scrollTop, atEnd);
+    this.paddingTop = judgment === null ? 1 : 0;
+    if (this.contentBox !== undefined) this.contentBox.style.paddingTop = this.paddingTop;
+    return this.pill.setJudgment(judgment);
   }
 }
 
