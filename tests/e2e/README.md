@@ -73,7 +73,17 @@ Desktop 连接独立服务和导入 CLI 会话都需要 CLI 构建产物。令�
 
 ## 在 WebKit 上跑 Web 场景
 
-`web-webkit` 项目用 WebKit（和 Safari 同一个内核）跑一小组 Web 场景，清单是 `playwright.config.ts` 里的 `WEBKIT_SMOKE`。它守的是只在 Safari 上出的问题：`scrolls-back-through-a-long-conversation` 去掉 #7021 的修复后，在 WebKit 上每次都红，在 Chromium 上每次都绿。其余几条走一遍两种内核容易不一样的操作：中文输入、粘贴、选中文字、拖拽、附件、排版、停止和重启。以后修了只在 Safari 上出的问题，把对应的场景加进来。只在夜跑、完整的手动运行、或手动勾选 `webkit` 时跑，PR 不跑。
+`web-webkit` 项目用 WebKit（和 Safari 同一个内核）跑一小组 Web 场景，清单是 `playwright.config.ts` 里的 `WEBKIT_SMOKE`。每条都要说得出它在 WebKit 上守什么：
+
+- `scrolls-back-through-a-long-conversation`：往回滚时被甩到别处。去掉 #7021 的修复，它在 WebKit 上每次都红，在 Chromium 上每次都绿。
+- `permission-mode-changes-what-asks`：打开菜单时页面报 `ResizeObserver` 循环错误。以前在 WebKit 上每次都红，在 Chromium 上每次都绿。
+- `selected-reply-reaches-the-model-with-the-follow-up`：双击选中文字，再从选区取文字。
+- `edited-paste-replaces-the-original-text`：往可编辑区域里粘贴。
+- `pinned-conversations-keep-the-order-the-user-drags`：网页自带的拖放。
+
+后三条守的是两种内核实现不同的浏览器功能，还没有抓到过问题。修了只在 Safari 上出的问题，就把对应的场景加进来；说不出守什么的不加。
+
+只在夜跑、完整的手动运行、或手动勾选 `webkit` 时跑，PR 不跑。
 
 本地先装一次浏览器：`pnpm --filter @moonshot-ai/e2e exec playwright install webkit`，再跑 `playwright test --project=web-webkit`。设 `E2E_WEBKIT_ALL=1` 可以跑全部 Web 场景。
 

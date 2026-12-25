@@ -16,18 +16,10 @@ const INSECURE_ORIGIN_SMOKE = [
 ];
 const WEBKIT_SMOKE = [
   'scenarios/approval/permission-mode-changes-what-asks.spec.ts',
-  'scenarios/changes/changes-comment-covers-several-lines.spec.ts',
-  'scenarios/conversation/chinese-prompt-and-reply.spec.ts',
-  'scenarios/conversation/continues-after-restart.spec.ts',
   'scenarios/conversation/edited-paste-replaces-the-original-text.spec.ts',
-  'scenarios/conversation/markdown-reply-is-rendered.spec.ts',
   'scenarios/conversation/scrolls-back-through-a-long-conversation.spec.ts',
   'scenarios/conversation/selected-reply-reaches-the-model-with-the-follow-up.spec.ts',
-  'scenarios/files/attached-image-reaches-the-model.spec.ts',
-  'scenarios/files/mentioned-file-reaches-the-model.spec.ts',
-  'scenarios/layout/narrow-window-wraps-chinese-text.spec.ts',
   'scenarios/sidebar/pinned-conversations-keep-the-order-the-user-drags.spec.ts',
-  'scenarios/turn/stop-mid-turn.spec.ts',
 ];
 
 export default defineConfig<SurfaceOptions>({
