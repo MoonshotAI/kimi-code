@@ -1,5 +1,5 @@
 export default {
-  title: 'Tower 项目设置',
+  title: '项目设置',
   loading: '正在加载项目',
   loadFailed: '无法加载项目。',
   retry: '立即重试',
