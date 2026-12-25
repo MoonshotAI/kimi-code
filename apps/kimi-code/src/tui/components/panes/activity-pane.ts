@@ -3,6 +3,7 @@ import {
   AnsiComponentElement,
   Box,
   DOM_ELEMENT,
+  Span,
   spansFromAnsi,
   TextBlock,
   themeColor,
@@ -118,16 +119,18 @@ export class ActivityPaneComponent extends Container implements DomComponent {
       const detailBox = new Box();
       const detailBlock = new TextBlock('');
       detailBlock.style.color = themeColor('textDim');
+      const detailText = new Span();
       if (this.detail.includes('\u001B')) {
-        detailBlock.replaceChildren(...spansFromAnsi(this.detail));
+        detailText.append(...spansFromAnsi(this.detail));
       } else {
-        detailBlock.textContent = this.detail;
+        detailText.textContent = this.detail;
       }
+      detailBlock.append(detailText);
       detailBox.append(detailBlock);
       if (this.copyDetail !== undefined) {
-        detailBlock.addEventListener('click', this.copyDetail);
-        bindPointerLook(detailBlock, (look) => {
-          detailBlock.style.backgroundColor = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
+        detailText.addEventListener('click', this.copyDetail);
+        bindPointerLook(detailText, (look) => {
+          detailText.style.backgroundColor = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
         });
       }
       this.detailBox = detailBox;

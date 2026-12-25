@@ -43,6 +43,8 @@ const ERROR_MESSAGE = [
   'Rate limit reached for requests per minute on this organization.',
   `Request id: req_${'7'.repeat(24)}; retry after the window resets, or lower the request rate to stay inside the plan limits.`,
 ].join('\n');
+const STYLED_ERROR_MESSAGE =
+  '\u001B[1mRate limit reached\u001B[22m for requests per minute on this organization; \u001B[33mretry after the window resets\u001B[39m, or lower the request rate.';
 const UNLIT = '0:-1';
 
 interface Driver {
@@ -57,6 +59,7 @@ interface Driver {
 interface Screen {
   readonly driver: Driver;
   readonly vt: VirtualTerminal;
+  readonly git: { additions: number };
 }
 
 type Cell = readonly [x: number, y: number];
@@ -185,6 +188,21 @@ function backgroundsOf(vt: VirtualTerminal, [x, y]: Cell, width: number): string
   return Array.from({ length: width }, (_, offset) => backgroundAt(vt, [x + offset, y]));
 }
 
+function rowLitBetween(width: number, start: number, end: number, look: string): string[] {
+  return Array.from({ length: width }, (_, x) => (x >= start && x < end ? look : UNLIT));
+}
+
+function errorRows(vt: VirtualTerminal): { readonly y: number; readonly start: number; readonly end: number }[] {
+  const rows = screenRows(vt);
+  const top = rows.findIndex((row) => row.includes('429 · '));
+  const start = rows[top]!.indexOf('429 · ');
+  const shown = [];
+  for (let y = top; rows[y]!.length > start && rows[y]!.slice(0, start).trim() === ''; y++) {
+    shown.push({ y, start, end: rows[y]!.length });
+  }
+  return shown;
+}
+
 async function reportDarkBackground({ driver, vt }: Screen): Promise<Looks> {
   currentTheme.setTerminalBackground('#1E1E1E');
   vt.sendInput('\u001B]11;rgb:1e1e/1e1e/1e1e\u0007');
@@ -234,10 +252,11 @@ async function show(
   ) as unknown as Driver;
   const { state } = driver;
   vi.spyOn(state.terminal, 'setProgress').mockImplementation(() => {});
+  const git = { additions: 5 };
   state.footer.setGitBinding(() => ({
     key: 'repo',
     source: {
-      status: async () => ({ branch, dirty: true, ahead: 2, behind: 0, additions: 5, deletions: 1 }),
+      status: async () => ({ branch, dirty: true, ahead: 2, behind: 0, additions: git.additions, deletions: 1 }),
       pullRequest: async () => PULL_REQUEST,
     },
   }));
@@ -249,10 +268,10 @@ async function show(
   state.ui.setFocus(state.editor);
   state.ui.start();
   await until(vt, (rows) => rows.some((row) => row.includes(branch === '' ? 'detached [' : '[PR#42]')));
-  return { driver, vt };
+  return { driver, vt, git };
 }
 
-async function retry({ driver, vt }: Screen): Promise<void> {
+async function retry({ driver, vt }: Screen, errorMessage = ERROR_MESSAGE): Promise<void> {
   const emit = (event: Record<string, unknown>): void => {
     driver.sessionEventHandler.handleEvent({ agentId: 'main', sessionId: 'ses-1', turnId: 1, ...event }, () => {});
   };
@@ -265,7 +284,7 @@ async function retry({ driver, vt }: Screen): Promise<void> {
     maxAttempts: 6,
     delayMs: 30_000,
     errorName: 'RateLimitError',
-    errorMessage: ERROR_MESSAGE,
+    errorMessage,
     statusCode: 429,
   });
   driver.state.ui.requestRender();
@@ -324,6 +343,25 @@ describe('click to copy on the DOM host', () => {
       expect(screenRows(screen.vt).some((row) => row.includes(`${BADGE} [PR#42]`))).toBe(true);
       await click(screen.vt, cellOf(screen.vt, BADGE, offset));
       await expectCopiedWithNotice(screen.vt, BRANCH);
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it.each([
+    ['path', SHOWN_DIR, WORK_DIR],
+    ['branch', BRANCH, BRANCH],
+  ])('copies the %s from a click during which the footer shows a new git status', async (_name, shown, text) => {
+    const screen = await show(true);
+    try {
+      const { driver, vt, git } = screen;
+      const cell = cellOf(vt, shown, 2);
+      await press(vt, cell);
+      git.additions = 6;
+      driver.state.footer.refreshGitStatus();
+      await until(vt, (rows) => rows.some((row) => row.includes(`${SHOWN_DIR}  ${BRANCH} [+6 -1 ↑2]`)));
+      await press(vt, cell, 'm');
+      await expectCopiedWithNotice(vt, text);
     } finally {
       stop(screen);
     }
@@ -486,24 +524,34 @@ describe('pointer looks of what a click copies on the DOM host', () => {
     }
   });
 
-  it('lights the retry detail text under the pointer but not the padding beside it, darker while the button is down', async () => {
+  it.each([
+    ['plain', ERROR_MESSAGE],
+    ['styled', STYLED_ERROR_MESSAGE],
+  ])('lights every cell of a %s retry error on each row it wraps to and no blank cell beside it, and copies it from its text only', async (_name, message) => {
     const screen = await show(true);
     try {
       const looks = await reportDarkBackground(screen);
       const { vt } = screen;
-      await retry(screen);
-      const [x, y] = cellOf(vt, '429 · Rate limit reached');
-      await pointAt(vt, [x + 8, y]);
-      expect(backgroundAt(vt, [x, y])).toBe(looks.hovered);
-      expect(backgroundAt(vt, [x - 1, y])).toBe(UNLIT);
-      expect(backgroundAt(vt, [WIDTH - 1, y])).toBe(UNLIT);
-      await press(vt, [x + 8, y]);
-      expect(backgroundAt(vt, [x, y])).toBe(looks.pressed);
-      await press(vt, [x + 8, y], 'm');
-      expect(backgroundAt(vt, [x, y])).toBe(looks.hovered);
-      await click(vt, [x - 1, y]);
-      await click(vt, [WIDTH - 1, y]);
-      expect(copied()).toEqual([`429 · RateLimitError · ${ERROR_MESSAGE}`]);
+      await retry(screen, message);
+      const rows = errorRows(vt);
+      expect(rows.length).toBeGreaterThan(1);
+      const shown = (): string[][] => rows.map(({ y }) => backgroundsOf(vt, [0, y], WIDTH));
+      const lit = (look: string): string[][] => rows.map(({ start, end }) => rowLitBetween(WIDTH, start, end, look));
+      const last = rows.at(-1)!;
+      const text: Cell = [last.start + 2, last.y];
+      await pointAt(vt, text);
+      expect(shown()).toEqual(lit(looks.hovered));
+      await press(vt, text);
+      expect(shown()).toEqual(lit(looks.pressed));
+      await press(vt, text, 'm');
+      expect(shown()).toEqual(lit(looks.hovered));
+      for (const { y, start, end } of rows) {
+        await pointAt(vt, [end + 2, y]);
+        expect(shown()).toEqual(lit(UNLIT));
+        await click(vt, [end + 2, y]);
+        await click(vt, [start - 1, y]);
+      }
+      expect(copied().map(stripAnsi)).toEqual([stripAnsi(`429 · RateLimitError · ${message}`)]);
     } finally {
       stop(screen);
     }

@@ -28,7 +28,7 @@ import {
 	scrollbarGeometry,
 	scrollForThumb,
 } from "./scrollbar.ts";
-import { TextBlock, textCursorAt } from "./text.ts";
+import { blockAround, Span, spanAt, TextBlock, textCursorAt } from "./text.ts";
 import {
 	pointerDragSymbol,
 	pointerPressSymbol,
@@ -104,7 +104,11 @@ export function hitTest(document: TuiDocument, x: number, y: number): Hit | unde
 
 /** The deepest element at a cell inside the element placed at `rect`, or the element itself. */
 function hitWithin(element: Element, rect: Rect, x: number, y: number): Element {
-	const hit = elementAt(element, rect, rect, rect, x, y)?.element ?? element;
+	const placed = elementAt(element, rect, rect, rect, x, y);
+	const hit =
+		placed?.element instanceof TextBlock
+			? (spanAt(placed.element, x - placed.rect.x, y - placed.rect.y) ?? placed.element)
+			: (placed?.element ?? element);
 	let over = hit;
 	// A view draws its bars after all that is inside it, so the outermost thumb on the cell is on top.
 	for (let at: Element | null = hit; at; at = at === element ? null : at.parent) {
@@ -202,7 +206,8 @@ class ClickCounter {
  *
  * As Chrome does without pointer capture, the moves and the release of a press go to the element under the pointer,
  * and a release of the main button clicks the closest element around both the pressed element and the released one,
- * unless the pressed element left the document.
+ * unless the pressed element left the document. Unlike Chrome, a pressed span that left the document while its text
+ * block stayed counts as a press on the block, so a block that shows new text during a press still clicks.
  */
 export class DocumentPointer {
 	private readonly document: TuiDocument;
@@ -212,6 +217,7 @@ export class DocumentPointer {
 	private pressed:
 		| {
 				readonly target: Element;
+				readonly block?: TextBlock;
 				/** The element of the top layer the press was in, or undefined for the rest of the document. */
 				readonly layer: Element | undefined;
 				readonly button: PointerButton;
@@ -310,7 +316,15 @@ export class DocumentPointer {
 					}
 				}
 				const selects = allowed && input.button === "left" && layer instanceof Dialog;
-				this.pressed = { target, layer, button: input.button, onBackdrop: outside, selects, cancelled: !allowed };
+				this.pressed = {
+					target,
+					block: target instanceof Span ? blockAround(target) : undefined,
+					layer,
+					button: input.button,
+					onBackdrop: outside,
+					selects,
+					cancelled: !allowed,
+				};
 				if (selects) route = "selection";
 				else if (!allowed) route = "document";
 				break;
@@ -479,9 +493,9 @@ export class DocumentPointer {
 		if (clickedOutside && layer instanceof Dialog && layer.closeOnOutsideClick && this.inTopLayer(layer)) {
 			if (dispatchEvent(layer, new TuiCancelEvent("outside"), false)) layer.close();
 		}
-		// As in a browser, only the main button clicks, and a press on an element that left the document clicks nothing.
+		const pressedTarget = pressed.target.isConnected ? pressed.target : pressed.block;
 		const target =
-			pressed.button === "left" && pressed.target.isConnected ? commonAncestor(pressed.target, over) : undefined;
+			pressed.button === "left" && pressedTarget?.isConnected ? commonAncestor(pressedTarget, over) : undefined;
 		if (target) {
 			const detail = this.clicks.count(target, input);
 			const click = new TuiPointerEvent("click", { ...init, detail }, { cancelable: true });
