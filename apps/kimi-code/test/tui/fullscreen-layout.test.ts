@@ -286,14 +286,20 @@ async function clickRow(vt: VirtualTerminal, row: number): Promise<void> {
 
 describe('fullscreen layout', () => {
   it.each([
-    ['a native copy', () => Promise.resolve('native' as const), 'Copied!'],
-    ['an unverified OSC 52 copy', () => Promise.resolve('osc52' as const), 'Copied via terminal'],
+    ['a native copy', () => Promise.resolve('native' as const), 'Copied!', 'en'],
+    ['a native copy in Chinese', () => Promise.resolve('native' as const), '已复制', 'zh'],
+    ['an unverified OSC 52 copy', () => Promise.resolve('osc52' as const), 'Copied via terminal', 'en'],
     [
       'a failed copy',
       () => Promise.reject(new Error('Clipboard unavailable: install `xclip` or `xsel`, or check X11 access')),
       'Clipboard unavailable: install `xclip` or `xsel`',
+      'en',
     ],
-  ])('copies a dragged selection through the app clipboard and flashes %s', async (_name, copy, flash) => {
+  ] as const)('copies a dragged selection through the app clipboard and flashes %s', async (_name, copy, flash, locale) => {
+    setLocale(locale);
+    onTestFinished(() => {
+      setLocale(DEFAULT_LOCALE);
+    });
     clipboardText.copyTextToClipboard.mockImplementationOnce(copy);
     const { state, vt } = await mountFullscreen();
     state.transcriptContainer.addChild(new Text('hello world', 0, 0));
