@@ -282,7 +282,9 @@ const PERM_MODES: { mode: PermissionMode; icon: IconName; color: string; labelKe
 ];
 const offeredPermModes = computed(() => {
   const modes = props.permissionModes;
-  return modes === undefined ? PERM_MODES : PERM_MODES.filter((option) => modes.includes(option.mode));
+  const planOffered = props.modes === undefined || props.modes.includes('plan');
+  const options = planOffered ? PERM_MODES : PERM_MODES.map((option) => (option.mode === 'auto' ? { ...option, descKey: 'status.permissionAutoDescNoPlan' } : option));
+  return modes === undefined ? options : options.filter((option) => modes.includes(option.mode));
 });
 
 const menuMeasureRef = ref<HTMLElement | null>(null);

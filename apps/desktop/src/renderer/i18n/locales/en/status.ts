@@ -9,6 +9,7 @@ export default {
   permissionYolo: 'Ask When Needed',
   permissionManualDesc: 'Auto-read only; everything else needs your approval first',
   permissionAutoDesc: 'Everything runs and is decided automatically; only plans in Plan mode wait for your review',
+  permissionAutoDescNoPlan: 'Everything runs and is decided automatically',
   permissionYoloDesc: 'Routine edits and commands run automatically; risky actions, questions, and plans still ask',
   planLabel: 'Plan',
   planOff: 'off',
