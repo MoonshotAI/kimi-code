@@ -76,7 +76,9 @@ jobs:
               FEEL_CPU=1 FEEL_TURNS=10 FEEL_ROUNDS=2 feel
             else
               FEEL_TURNS=10 FEEL_ROUNDS=6 feel
-              PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/profile" FEEL_CPU=1 FEEL_TURNS=10 FEEL_ROUNDS=1 feel
+              if [[ "$RUNNER_OS" == Linux ]]; then
+                PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/reading" "${prefix[@]}" pnpm exec vitest run --config apps/desktop/tests/perf/interaction/vitest.config.ts reading
+              fi
             fi
           else
             FEEL_LABEL=baseline FEEL_TURNS=2,10,30 FEEL_ROUNDS=6 feel
@@ -105,3 +107,27 @@ jobs:
       - run: pnpm --filter kimi-code-app run typecheck:renderer
       - if: ${{ !cancelled() }}
         run: pnpm --filter kimi-code-app run test
+      - if: ${{ !cancelled() }}
+        name: The new tests fail on the old source
+        run: |
+          git fetch --depth 1 origin "$REFERENCE"
+          git checkout FETCH_HEAD -- apps/desktop/src/renderer/features/chat/ChatPane.vue apps/desktop/src/renderer/features/chat/TranscriptList.vue
+          if pnpm --filter kimi-code-app exec vitest run tests/renderer/features/transcriptList.test.ts tests/renderer/features/chatPaneTranscriptList.test.ts; then exit 1; fi
+          git checkout HEAD -- apps/desktop/src
+  history:
+    name: Mounted history budget
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/test-infra/install-desktop-deps.sh
+      - run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+      - run: xvfb-run --auto-servernum --server-args="-screen 0 1600x1200x24" pnpm run qa:history-perf
