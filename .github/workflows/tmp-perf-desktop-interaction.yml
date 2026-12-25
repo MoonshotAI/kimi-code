@@ -76,6 +76,7 @@ jobs:
               FEEL_CPU=1 FEEL_TURNS=10 FEEL_ROUNDS=2 feel
             else
               FEEL_TURNS=10 FEEL_ROUNDS=6 feel
+              PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/profile" FEEL_CPU=1 FEEL_TURNS=10 FEEL_ROUNDS=1 feel
             fi
           else
             FEEL_LABEL=baseline FEEL_TURNS=2,10,30 FEEL_ROUNDS=6 feel

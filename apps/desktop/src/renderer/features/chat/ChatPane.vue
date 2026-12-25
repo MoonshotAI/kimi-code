@@ -1257,8 +1257,10 @@ const historyList = computed<{ is: Component; key: string; props: Record<string,
       props: { items: props.turns, itemKey: historyTurnKey },
     });
 const slots = useSlots();
-function replySlots(): string {
-  return `${Boolean(slots['assistant-reply-actions'])}:${Boolean(slots['assistant-reply-status'])}`;
+function historyProps(): Record<string, unknown> {
+  if (!transcriptList) return historyList.value.props;
+  const rowRevision = `${Boolean(slots['assistant-reply-actions'])}:${Boolean(slots['assistant-reply-status'])}`;
+  return { ...historyList.value.props, rowRevision };
 }
 const historyRef = ref<{ reveal: (key: string) => Promise<HTMLElement | null>; release: () => void } | null>(null);
 async function revealTurn(id: string): Promise<HTMLElement | null> {
@@ -1574,7 +1576,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       </span>
     </div>
 
-    <component :is="historyList.is" ref="historyRef" :key="historyList.key" v-bind="transcriptList ? { ...historyList.props, rowRevision: replySlots() } : historyList.props">
+    <component :is="historyList.is" ref="historyRef" :key="historyList.key" v-bind="historyProps()">
       <template #default="{ item: turn, index: ti }: { item: ChatTurn; index: number }">
       <LiveCompactionRow
         v-if="showLiveCompaction && ti === liveCompactionBeforeIndex && liveCompactionBeforeIndex < rowTurns.length"
