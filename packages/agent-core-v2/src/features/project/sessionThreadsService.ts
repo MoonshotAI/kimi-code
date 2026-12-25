@@ -929,6 +929,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       statusNote: undefined,
       waitReason: undefined,
       turnProgress: undefined,
+      turnIntro: undefined,
       ...(hadWork ? { lastTurn: turn } : {}),
     }));
     if (loop !== undefined && turnId !== undefined) {
@@ -1031,6 +1032,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
             statusNote: undefined,
             waitReason: undefined,
             turnProgress: undefined,
+            turnIntro: undefined,
             lastTurn: { outcome: 'stopped', by: 'app', reason: PROJECT_DELETED, ...turnStepOf(current.turnProgress), at },
           }));
         }
@@ -1076,11 +1078,12 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     return runtime.live;
   }
 
-  async updateTurnProgress(threadId: string, items: readonly TurnProgressItem[]): Promise<void> {
+  async updateTurnProgress(threadId: string, items: readonly TurnProgressItem[], intro?: string): Promise<void> {
     await this.ready;
     this.update(threadId, (current) => ({
       ...current,
       turnProgress: items.map((item) => ({ content: item.content, status: item.status })),
+      ...(intro === undefined ? {} : { turnIntro: intro }),
     }));
     await this.save();
   }
@@ -1256,6 +1259,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         ...(copied && workspace?.kind === 'worktree' ? { workspace: { ...workspace, link: 'released' } } : {}),
         ...(copied ? { usage: undefined } : {}),
         turnProgress: undefined,
+        turnIntro: undefined,
         browser: undefined,
         compactions: stored.compactions?.map((item) => (item.state === 'running' ? { ...item, state: 'failed' } : item)),
       });
@@ -1519,7 +1523,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       status: 'working',
       statusNote: undefined,
       waitReason: undefined,
-      ...(carried === undefined ? { turnProgress: undefined, wrapUp: undefined } : {}),
+      ...(carried === undefined ? { turnProgress: undefined, turnIntro: undefined, wrapUp: undefined } : {}),
     }));
     if (carried === undefined) void this.mainFolderWatch.turnStarted(this.requireThread(threadId));
     this.updateGates();
@@ -2123,7 +2127,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     const at = Date.now();
     if (stop !== undefined) {
       const turn = thread.lastTurn ?? { outcome: 'stopped', by: stop.by, turnNumber: turnId, at };
-      this.update(threadId, (current) => ({ ...current, turnProgress: undefined }));
+      this.update(threadId, (current) => ({ ...current, turnProgress: undefined, turnIntro: undefined }));
       return turn;
     }
 
@@ -2172,6 +2176,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       failedModels: waitReason === undefined || runtime.triedModels.size === 0 ? undefined : [...runtime.triedModels],
       lastTurn: turn,
       turnProgress: undefined,
+      turnIntro: undefined,
     }));
     if (status === 'done') runtime.parked = this.queues.of(threadId).length === 0;
     if (waitReason !== undefined) this.armUsageLimit(threadId);
