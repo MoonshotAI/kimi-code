@@ -41,3 +41,52 @@ scenario(
     expect(restored?.texts('user').some((text) => text.startsWith('Alpha')), '恢复的会话不混入另一个会话的用户消息').toBe(false);
   },
 );
+
+scenario(
+  'keeps a session where the user last put it, in the list or in the archive, when what the server sends arrives late or another tab moves it',
+  {
+    onlyOn: ['web'],
+    reason: 'Only the Web driver can delay what the server sends the page and open a second tab; Desktop runs the same list code.',
+    serverMessageLagMs: 400,
+  },
+  async ({ product, model, secondClient }) => {
+    model.script(say('Alpha reply.'), say('Beta reply.'), say('Alpha again.'), say('Alpha once more.'), say('Alpha third.'), say('Alpha fourth.'));
+    await product.send('Alpha question');
+    await product.expectReply('Alpha reply.');
+    await product.newSession();
+    await product.send('Beta question');
+    await product.expectReply('Beta reply.');
+    await product.waitIdle();
+    await product.openSession('Alpha question');
+
+    await product.archiveSession('Beta question');
+    await product.undoArchive();
+    await product.expectSessions(['Alpha question', 'Beta question']);
+    await product.send('Alpha after the undo');
+    await product.expectReply('Alpha again.');
+    await product.waitIdle();
+    await product.expectSessions(['Alpha question', 'Beta question']);
+
+    await product.archiveSession('Beta question');
+    await product.send('Alpha after the archive');
+    await product.expectReply('Alpha once more.');
+    await product.waitIdle();
+    await product.expectSessions(['Alpha question']);
+
+    const other = await secondClient();
+    await other.restoreSession('Beta question');
+    await product.expectSessions(['Alpha question', 'Beta question']);
+    await product.send('Alpha after the other tab restored');
+    await product.expectReply('Alpha third.');
+    await product.waitIdle();
+    await product.expectSessions(['Alpha question', 'Beta question']);
+
+    await other.archiveSession('Beta question');
+    await product.expectSessions(['Alpha question']);
+    await product.send('Alpha after the other tab archived');
+    await product.expectReply('Alpha fourth.');
+    await product.waitIdle();
+    await product.expectSessions(['Alpha question']);
+
+  },
+);

@@ -418,7 +418,7 @@ function launchPort(reopen: SurfaceLaunch['reopen'], ownPorts: PortRange): strin
   return String(ownPorts.low + ((Number(previous) - ownPorts.low + 1) % count));
 }
 
-export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, variant, serverToken, withoutProject, sessionLoadLagMs, serverMessageGapMs }: SurfaceLaunch, diagnostics: Diagnostics, desktop = false): Promise<WebDriver> {
+export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, variant, serverToken, withoutProject, sessionLoadLagMs, serverMessageGapMs, serverMessageLagMs }: SurfaceLaunch, diagnostics: Diagnostics, desktop = false): Promise<WebDriver> {
   const installed = installedKimiCliEntry();
   const root = installed === undefined ? repoPath('apps', 'kimi-code') : dirname(dirname(installed));
   const assets = join(root, 'web-dist', 'index.html');
@@ -455,7 +455,7 @@ export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, vari
       viewport: VIEWPORTS[size],
       ...(recordMode() === 'on' ? { recordVideo: { dir: join(home.root, `web-${reopen?.launch ?? 1}-video`), size: VIEWPORTS[size] } } : {}),
     });
-    slowDownSocket(context, { subscribeLagMs: sessionLoadLagMs, serverMessageGapMs });
+    slowDownSocket(context, { subscribeLagMs: sessionLoadLagMs, serverMessageGapMs, serverMessageLagMs });
     const picture = await PageObserver.attach(context);
     driver = new WebDriver(server, context, diagnostics, picture, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, overLan, typedToken: serverToken, withoutProject: withoutProject === true });
     await driver.ready(overLan ? onLanHost(address) : address);

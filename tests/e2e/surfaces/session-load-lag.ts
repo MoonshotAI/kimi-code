@@ -5,10 +5,11 @@ const SUBSCRIBE_FRAME = '"type":"subscribe"';
 interface SocketLag {
   readonly subscribeLagMs: number | undefined;
   readonly serverMessageGapMs: number | undefined;
+  readonly serverMessageLagMs: number | undefined;
 }
 
-export function slowDownSocket(context: BrowserContext, { subscribeLagMs, serverMessageGapMs }: SocketLag): void {
-  if (subscribeLagMs === undefined && serverMessageGapMs === undefined) return;
+export function slowDownSocket(context: BrowserContext, { subscribeLagMs, serverMessageGapMs, serverMessageLagMs }: SocketLag): void {
+  if (subscribeLagMs === undefined && serverMessageGapMs === undefined && serverMessageLagMs === undefined) return;
   void context.routeWebSocket(/\/ws$/, (socket) => {
     const server = socket.connectToServer();
     let free = 0;
@@ -21,12 +22,12 @@ export function slowDownSocket(context: BrowserContext, { subscribeLagMs, server
       setTimeout(() => server.send(message), subscribeLagMs);
     });
     server.onMessage((message) => {
-      if (serverMessageGapMs === undefined) {
+      if (serverMessageGapMs === undefined && serverMessageLagMs === undefined) {
         socket.send(message);
         return;
       }
       const now = performance.now();
-      free = Math.max(free + serverMessageGapMs, now);
+      free = Math.max(free + (serverMessageGapMs ?? 0), now + (serverMessageLagMs ?? 0));
       setTimeout(() => socket.send(message), free - now);
     });
   });

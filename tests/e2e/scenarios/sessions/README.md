@@ -33,7 +33,7 @@
 | `desktop-hands-an-imported-session-to-a-terminal-and-takes-it-back` | 同上，会话先从终端导入 Desktop | 同上，#6908 | 同上。回注：接管后不通知原窗口，报没等到只读标记 |
 | `window-waiting-for-approval-keeps-its-session` | 窗口在等用户批准命令时，终端选 Take over：终端说明对方在等批准，命令没跑；窗口里仍能批准，命令跑完，接着聊 | 同上，#6908 | 契约：等审批时不交出会话，审批不丢。回注：去掉等待审批的检查，终端报没有被拒绝 |
 | `deleted-session-stays-gone-and-others-keep-theirs` | 删掉一个会话后，其他会话还在、能接着聊，模型收不到被删会话的内容；重启后被删的仍然不在 | #5623 | 契约：其他会话的历史不受影响 |
-| `archived-session-leaves-the-list-and-others-stay` | 归档一个会话后它离开列表，当前会话照常对话；重启后仍不在列表里；从设置里恢复后它回到列表，打开能接着聊，请求里有它原来的问答、没有别的会话的内容 | #5623、#6069 | 契约：归档不丢历史，恢复后接着原来的对话。只在 Desktop、Web 跑是现状：TUI 和 ACP 只能删除 |
+| `archived-session-leaves-the-list-and-others-stay` | 归档一个会话后它离开列表，当前会话照常对话；重启后仍不在列表里；从设置里恢复后它回到列表，打开能接着聊，请求里有它原来的问答、没有别的会话的内容。第二个场景（只在 Web）把服务端发给页面的消息拖慢：归档后点提示上的撤销，会话留在列表里；真归档的不会被晚到的消息弄回来；另一个标签页恢复或归档，这边的列表跟着变 | #5623、#6069 | 契约：归档不丢历史，恢复后接着原来的对话。只在 Desktop、Web 跑是现状：TUI 和 ACP 只能删除 |
 | `fork-and-source-continue-apart` | 分叉出的会话和原会话共享分叉前的历史，之后各说各的，互不出现对方的消息 | #5623 | 契约：两边的请求互不包含。列表里的 `Fork: <标题>` 命名是现状 |
 | `fork-from-an-earlier-reply-leaves-the-later-turns-behind` | 从较早的一条回复分叉，新会话只到那条回复为止，原会话保持完整 | #5079 | 契约：分叉会话的请求里没有后面的回合。只有 Desktop、Web 在每条回复下有分叉按钮 |
 | `background-session-marks-unread-and-pending-approval` | 后台会话完成时标未读、等审批时标审批，打开后标记消失；审批前不执行命令 | #5623 | 契约：审批前磁盘不变。标记的种类是现状。只在 Desktop、Web 跑：TUI 一次只显示一个会话，ACP 的会话列表归编辑器 |

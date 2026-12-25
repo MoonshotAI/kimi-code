@@ -3465,6 +3465,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.waitForRemoval(target);
   }
 
+  async undoArchive(): Promise<void> {
+    const undo = this.page.getByRole('button', { name: 'Undo', exact: true });
+    if (!(await undo.isVisible())) {
+      throw new Error(`undoArchive() found no notice about an archived session; it shows only for a few seconds after archiveSession().\n${await this.describe()}`);
+    }
+    await this.press('undoArchive()', 'Undo on the notice that a session was archived', undo);
+    await this.wait('the notice about the archived session to close', async () => !(await undo.isVisible()) || undefined);
+  }
+
   async restoreSession(title: string): Promise<void> {
     const settings = await this.openSettings('restoreSession()', ARCHIVED_SETTINGS);
     try {

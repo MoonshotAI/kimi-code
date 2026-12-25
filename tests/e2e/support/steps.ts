@@ -210,6 +210,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   forkAfter: (reply) => `用户从回复${quote(reply)}处分叉，进入分叉出来的会话`,
   deleteSession: (title) => `用户删除会话${quote(title)}`,
   archiveSession: (title) => `用户归档会话${quote(title)}`,
+  undoArchive: () => '用户在归档提示上点撤销',
   restoreSession: (title) => `用户从归档里恢复会话${quote(title)}`,
   expectSessionTarget: (reply, sessionId, replyId) => `核对回答${quote(reply)}所属会话 ${sessionId}${replyId === undefined ? '' : ` 和回复标识 ${replyId}`}`,
   expectSessionBadge: (title, badge) => `检查侧栏里会话${quote(title)}${SESSION_BADGE_WORDS[badge]}`,

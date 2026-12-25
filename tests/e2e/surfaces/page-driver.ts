@@ -420,6 +420,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().archiveSession(title);
   }
 
+  undoArchive(): Promise<void> {
+    return this.window().undoArchive();
+  }
+
   restoreSession(title: string): Promise<void> {
     return this.window().restoreSession(title);
   }

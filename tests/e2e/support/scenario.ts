@@ -191,6 +191,7 @@ export interface ScenarioOptions {
   readonly terminalLagMs?: number;
   readonly sessionLoadLagMs?: number;
   readonly serverMessageGapMs?: number;
+  readonly serverMessageLagMs?: number;
   readonly clipboard?: true;
   readonly copyOnSelect?: false;
   readonly windowsConsole?: true;
@@ -927,6 +928,7 @@ class ScenarioSession {
   private terminalLagMs: number | undefined;
   private sessionLoadLagMs: number | undefined;
   private serverMessageGapMs: number | undefined;
+  private serverMessageLagMs: number | undefined;
   private serverToken: SurfaceLaunch['serverToken'];
   private externalServer: DesktopServer | undefined;
   private withoutProject: true | undefined;
@@ -960,6 +962,7 @@ class ScenarioSession {
     this.terminalLagMs = options.terminalLagMs;
     this.sessionLoadLagMs = options.sessionLoadLagMs;
     this.serverMessageGapMs = options.serverMessageGapMs;
+    this.serverMessageLagMs = options.serverMessageLagMs;
     this.serverToken = options.serverToken;
     this.withoutProject = options.withoutProject;
     this.serverFolderTaken = options.serverFolderTaken;
@@ -1512,7 +1515,7 @@ class ScenarioSession {
     return { ...diagnostic, name: `launch-${this.launches}-${diagnostic.name}` };
   }
 
-  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'mcpAuthorization' | 'kimiAccount' | 'terminalLagMs' | 'sessionLoadLagMs' | 'serverMessageGapMs' | 'configuredModel' | 'serverToken' | 'withoutProject' | 'serverFolderTaken'> {
+  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'mcpAuthorization' | 'kimiAccount' | 'terminalLagMs' | 'sessionLoadLagMs' | 'serverMessageGapMs' | 'serverMessageLagMs' | 'configuredModel' | 'serverToken' | 'withoutProject' | 'serverFolderTaken'> {
     const kimi = this.kimi;
     return {
       ...(this.variant === undefined ? {} : { variant: this.variant }),
@@ -1524,6 +1527,7 @@ class ScenarioSession {
       ...(this.terminalLagMs === undefined ? {} : { terminalLagMs: this.terminalLagMs }),
       ...(this.sessionLoadLagMs === undefined ? {} : { sessionLoadLagMs: this.sessionLoadLagMs }),
       ...(this.serverMessageGapMs === undefined ? {} : { serverMessageGapMs: this.serverMessageGapMs }),
+      ...(this.serverMessageLagMs === undefined ? {} : { serverMessageLagMs: this.serverMessageLagMs }),
       ...(this.configuredModel === undefined ? {} : { configuredModel: this.configuredModel }),
       ...(this.serverToken === undefined ? {} : { serverToken: this.serverToken }),
       ...(this.withoutProject === undefined ? {} : { withoutProject: this.withoutProject }),
@@ -2170,6 +2174,14 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
     }
     if (!Number.isInteger(options.serverMessageGapMs) || options.serverMessageGapMs <= 0) {
       throw new Error(`Scenario "${title}" sets serverMessageGapMs to ${options.serverMessageGapMs}; give a whole number of milliseconds above 0.`);
+    }
+  }
+  if (options.serverMessageLagMs !== undefined) {
+    if (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'web') {
+      throw new Error(`Scenario "${title}" sets serverMessageLagMs, which only the Web driver applies to what the server sends the page; limit the scenario to Web.`);
+    }
+    if (!Number.isInteger(options.serverMessageLagMs) || options.serverMessageLagMs <= 0) {
+      throw new Error(`Scenario "${title}" sets serverMessageLagMs to ${options.serverMessageLagMs}; give a whole number of milliseconds above 0.`);
     }
   }
   if (options.workspaceTrust !== undefined) {

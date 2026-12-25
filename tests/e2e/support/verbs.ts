@@ -350,6 +350,7 @@ export const VERBS = {
   forkAfter: { on: ['desktop', 'web'], absentBecause: 'The terminal UI and an ACP editor fork a session only as a whole; only the windows have a fork button under each reply.', checksInterface: false },
   deleteSession: { on: SURFACES, checksInterface: false },
   archiveSession: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
+  undoArchive: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
   restoreSession: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
   expectSessions: { on: SURFACES, checksInterface: true },
   expectSessionTarget: { on: ['desktop', 'web'], absentBecause: 'The window exposes the current session and identifies the rendered reply the user selected.', checksInterface: true },
@@ -905,6 +906,7 @@ interface VerbSignatures {
   forkAfter(reply: string): Promise<void>;
   deleteSession(title: string): Promise<void>;
   archiveSession(title: string): Promise<void>;
+  undoArchive(): Promise<void>;
   restoreSession(title: string): Promise<void>;
   expectSessions(titles: readonly string[], control?: Control<readonly string[]>): Promise<void>;
   expectSessionTarget(reply: string, sessionId: string, replyId?: string): Promise<void>;
@@ -1027,7 +1029,7 @@ export type ProductOn<S extends Surface> = { readonly [Name in Verb as [S] exten
 
 export type Product = ProductOn<Surface>;
 
-export const SECOND_CLIENT_VERBS = ['send', 'queue', 'expectApproval', 'approve', 'reject', 'stop', 'expectStopped', 'waitIdle', 'expectTool', 'expectReply', 'expectTranscript'] as const satisfies readonly Verb[];
+export const SECOND_CLIENT_VERBS = ['send', 'queue', 'expectApproval', 'approve', 'reject', 'stop', 'expectStopped', 'waitIdle', 'expectTool', 'expectReply', 'expectTranscript', 'archiveSession', 'restoreSession'] as const satisfies readonly Verb[];
 
 export type SecondClientVerb = (typeof SECOND_CLIENT_VERBS)[number];
 
@@ -1175,6 +1177,7 @@ export interface SurfaceLaunch {
   readonly terminalLagMs?: number;
   readonly sessionLoadLagMs?: number;
   readonly serverMessageGapMs?: number;
+  readonly serverMessageLagMs?: number;
   readonly configuredModel?: string;
   readonly serverToken?: 'typed' | 'corrected';
   readonly kimiCliMigration?: 'with-sessions';
