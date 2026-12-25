@@ -162,6 +162,7 @@ const VARIANT_TITLES: Readonly<Record<Variant, string>> = {
   dom: 'TUI 全屏模式用新渲染引擎',
   'bare-editor': '编辑器不声明 fs 和终端',
   'insecure-origin': '经局域网主机名的 HTTP 打开，页面不是安全上下文',
+  webkit: '浏览器换成 WebKit，和 Safari 同一个内核',
 };
 
 const FRAME_PLACES: Readonly<Record<Surface, string>> = {

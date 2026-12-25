@@ -23,6 +23,7 @@ selfTest('expectExitCode', {
       },
     },
     'fails when a process the command started outlives it': {
+      exceptPlatforms: { win32: 'The sleeping command goes away with the terminal there.' },
       run: async ({ product, model }) => {
         model.script(say('Fine.'));
         await product.typeCommand("nohup sleep 599 > /dev/null 2>&1 & kimi -p 'All good?'; sleep 1");

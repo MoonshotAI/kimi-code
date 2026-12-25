@@ -14,6 +14,7 @@ const INSECURE_ORIGIN_SMOKE = [
   'scenarios/files/attached-image-reaches-the-model.spec.ts',
   'scenarios/approval/new-session-asks-again.spec.ts',
 ];
+const WEBKIT_SMOKE = process.env['E2E_WEBKIT_ALL'] === '1' ? ['scenarios/**/*.spec.ts'] : INSECURE_ORIGIN_SMOKE;
 
 export default defineConfig<SurfaceOptions>({
   testDir: '.',
@@ -43,5 +44,6 @@ export default defineConfig<SurfaceOptions>({
     { name: 'desktop', use: { surface: 'desktop' }, workers: process.env['E2E_HEADED'] === '1' || process.platform !== 'darwin' ? 1 : 2 },
     { name: 'web', testMatch: [...SCENARIOS, 'surfaces/web-*.spec.ts'], use: { surface: 'web' } },
     { name: 'web-insecure', testMatch: INSECURE_ORIGIN_SMOKE, use: { surface: 'web', variant: 'insecure-origin' } },
+    { name: 'web-webkit', testMatch: WEBKIT_SMOKE, use: { surface: 'web', variant: 'webkit' } },
   ],
 });

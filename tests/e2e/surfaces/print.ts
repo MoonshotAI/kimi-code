@@ -23,6 +23,7 @@ import { TerminalProcess, type TerminalExit } from './terminal-process';
 const COLUMNS = 120;
 const ROWS = 40;
 const LAST_OUTPUT_MS = 1_000;
+const SHELL_OUTLIVES_CTRL_C = 'trap : INT';
 
 interface Command {
   readonly line: string;
@@ -73,7 +74,7 @@ class PrintDriver implements SurfaceDriver<'print'> {
     const terminal = await TerminalProcess.startShell({
       label: line,
       shell: this.shell,
-      line,
+      line: `${SHELL_OUTLIVES_CTRL_C}; ${line}`,
       cwd: this.home.workspace,
       env: this.env,
       logDir: this.home.root,
