@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue';
+import Icon from './Icon.vue';
 
 const props = defineProps<{
   modelValue: string;
@@ -69,7 +70,9 @@ function onKeydown(event: KeyboardEvent, index: number): void {
           :disabled="disabled"
           @keydown="onKeydown($event, index)"
         >
-          <span class="ui-radio-card__dot" aria-hidden="true" />
+          <span class="ui-radio-card__dot" aria-hidden="true">
+            <Icon name="check" />
+          </span>
           <span class="ui-radio-card__text">
             <span class="ui-radio-card__label">{{ option.label }}</span>
             <span v-if="option.description || $slots['description-addon']" class="ui-radio-card__desc-line">
@@ -130,16 +133,26 @@ function onKeydown(event: KeyboardEvent, index: number): void {
 .ui-radio-card__radio:focus-visible { outline: none; }
 .ui-radio-card__dot {
   box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
   width: 16px;
   height: 16px;
   margin-top: 2px;
-  border: 1px solid var(--color-line-strong);
+  border: 1.2px solid var(--color-fill-4);
   border-radius: var(--radius-full);
   background: transparent;
-  transition: border var(--duration-base) var(--ease-out);
+  color: transparent;
+  transition: background var(--duration-base) var(--ease-out),
+    border-color var(--duration-base) var(--ease-out);
 }
-.ui-radio-card.is-on .ui-radio-card__dot { border: 5px solid var(--color-accent); background: var(--color-text-on-accent); }
+.ui-radio-card__dot :deep(svg) { width: 11px; height: 11px; }
+.ui-radio-card.is-on .ui-radio-card__dot {
+  border-color: transparent;
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
+}
 .ui-radio-card__text {
   display: flex;
   flex-direction: column;
