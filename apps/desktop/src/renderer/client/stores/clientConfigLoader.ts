@@ -8,6 +8,19 @@ function isAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
 }
 
+function canJoinFlight(
+  flight: ClientConfigFlight | null,
+  signal: AbortSignal | undefined,
+  background: boolean,
+): flight is ClientConfigFlight {
+  return (
+    flight !== null &&
+    flight.background === background &&
+    !isAborted(flight.signal) &&
+    (signal === flight.signal || signal === undefined)
+  );
+}
+
 export interface ClientConfigFlight {
   readonly signal?: AbortSignal;
   readonly background: boolean;
@@ -16,6 +29,8 @@ export interface ClientConfigFlight {
 
 export interface ClientConfigLoaderControl {
   readonly name: string;
+  readonly currentFlight: () => ClientConfigFlight | null;
+  readonly needsLoad: () => boolean;
   readonly begin: (flight: ClientConfigFlight) => object;
   readonly finish: (
     requestId: object,
@@ -42,6 +57,7 @@ export function createClientConfigLoader<T>(
 ): ClientConfigLoader<T> {
   const value = shallowRef<T>();
   let loadState: 'idle' | 'loading' | 'settled' = 'idle';
+  let hasSettled = false;
   let refreshFlight: ClientConfigFlight | null = null;
   let latestRequest: object | null = null;
 
@@ -56,7 +72,6 @@ export function createClientConfigLoader<T>(
   }
 
   function begin(flight: ClientConfigFlight): object {
-    value.value = undefined;
     loadState = 'loading';
     const requestId = {};
     latestRequest = requestId;
@@ -75,11 +90,11 @@ export function createClientConfigLoader<T>(
     }
     if (latestRequest !== requestId) return;
     if (aborted) {
-      value.value = undefined;
-      loadState = 'idle';
+      loadState = hasSettled ? 'settled' : 'idle';
       return;
     }
     value.value = parseRaw(raw);
+    hasSettled = true;
     loadState = 'settled';
   }
 
@@ -91,12 +106,7 @@ export function createClientConfigLoader<T>(
     const signal = options?.signal;
     if (isAborted(signal)) return;
     const background = options?.background ?? true;
-    if (
-      refreshFlight !== null &&
-      refreshFlight.background === background &&
-      !isAborted(refreshFlight.signal) &&
-      (signal === refreshFlight.signal || signal === undefined)
-    ) {
+    if (canJoinFlight(refreshFlight, signal, background)) {
       const flight = refreshFlight;
       await flight.promise;
       if (signal === undefined && isAborted(flight.signal) && needsLoad()) {
@@ -121,6 +131,7 @@ export function createClientConfigLoader<T>(
 
   function reset(): void {
     value.value = undefined;
+    hasSettled = false;
     loadState = 'idle';
     refreshFlight = null;
     latestRequest = null;
@@ -133,6 +144,8 @@ export function createClientConfigLoader<T>(
     reset,
     [CLIENT_CONFIG_LOADER]: {
       name,
+      currentFlight: () => refreshFlight,
+      needsLoad,
       begin,
       finish,
     },
@@ -148,27 +161,58 @@ export async function refreshClientConfigs(
   const controllers = [...new Set(targets.map((target) => target[CLIENT_CONFIG_LOADER]))];
   if (controllers.length === 0) return;
   const background = options?.background ?? true;
-  let resolveFlight!: () => void;
-  const flightPromise = new Promise<void>((resolve) => {
-    resolveFlight = resolve;
-  });
-  const entries = controllers.map((controller) => ({
-    controller,
-    requestId: controller.begin({ signal, background, promise: flightPromise }),
-  }));
-  const names = [...new Set(controllers.map((controller) => controller.name))];
-  try {
-    const configs = await getClientApi().getClientConfigs(names, options);
-    const aborted = isAborted(signal);
-    for (const { controller, requestId } of entries) {
-      controller.finish(requestId, flightPromise, configs[controller.name], aborted);
+  const joined: { controller: ClientConfigLoaderControl; flight: ClientConfigFlight }[] = [];
+  const toFetch: ClientConfigLoaderControl[] = [];
+  for (const controller of controllers) {
+    const flight = controller.currentFlight();
+    if (canJoinFlight(flight, signal, background)) {
+      joined.push({ controller, flight });
+    } else {
+      toFetch.push(controller);
     }
-  } catch {
-    const aborted = isAborted(signal);
-    for (const { controller, requestId } of entries) {
-      controller.finish(requestId, flightPromise, undefined, aborted);
+  }
+
+  const runBatch = async (batchControllers: readonly ClientConfigLoaderControl[]): Promise<void> => {
+    if (batchControllers.length === 0) return;
+    let resolveFlight!: () => void;
+    const flightPromise = new Promise<void>((resolve) => {
+      resolveFlight = resolve;
+    });
+    const entries = batchControllers.map((controller) => ({
+      controller,
+      requestId: controller.begin({ signal, background, promise: flightPromise }),
+    }));
+    const names = [...new Set(batchControllers.map((controller) => controller.name))];
+    try {
+      const configs = await getClientApi().getClientConfigs(names, options);
+      const aborted = isAborted(signal);
+      for (const { controller, requestId } of entries) {
+        controller.finish(requestId, flightPromise, configs[controller.name], aborted);
+      }
+    } catch {
+      const aborted = isAborted(signal);
+      for (const { controller, requestId } of entries) {
+        controller.finish(requestId, flightPromise, undefined, aborted);
+      }
+    } finally {
+      resolveFlight();
     }
-  } finally {
-    resolveFlight();
+  };
+
+  await Promise.all([
+    runBatch(toFetch),
+    ...joined.map(({ flight }) => flight.promise),
+  ]);
+
+  if (signal === undefined && joined.length > 0) {
+    const retry = joined
+      .filter(({ controller, flight }) => isAborted(flight.signal) && controller.needsLoad())
+      .map(({ controller }) => controller);
+    if (retry.length > 0) {
+      await refreshClientConfigs(
+        retry.map((controller) => ({ [CLIENT_CONFIG_LOADER]: controller })),
+        options,
+      );
+    }
   }
 }

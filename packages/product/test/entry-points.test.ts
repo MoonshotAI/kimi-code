@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const resolve = createRequire(import.meta.url).resolve;
 const sourceRoot = fileURLToPath(new URL('../src/', import.meta.url));
+const packagesRoot = fileURLToPath(new URL('../../', import.meta.url));
 const testRoot = import.meta.dirname;
 const tscBinPath = join(dirname(resolve('typescript/package.json')), 'bin/tsc');
 
@@ -120,6 +121,17 @@ describe('product entry points', () => {
       !path.startsWith('skill-menu/common/') &&
       !path.startsWith('shared/common/'),
     )).toEqual([]);
+    const siblingWorkspaceFiles = files
+      .map((file) => file.replaceAll('\\', '/'))
+      .filter((file) => {
+        if (file.includes('/@moonshot-ai/') && !file.includes('/@moonshot-ai/kimi-code-product/')) {
+          return true;
+        }
+        if (file.includes('/node_modules/')) return false;
+        const rel = relative(packagesRoot, file).replaceAll('\\', '/');
+        return !rel.startsWith('../') && !rel.startsWith('product/');
+      });
+    expect(siblingWorkspaceFiles).toEqual([]);
     expect(files.filter((file) => file.replaceAll('\\', '/').includes('/@types/node/'))).toEqual([]);
   });
 

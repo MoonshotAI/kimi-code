@@ -163,6 +163,28 @@ describe('fetchClientConfig', () => {
       }),
     );
   });
+
+  it('fans out individual POSTs for custom paths instead of appending /batch', async () => {
+    const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      const parsed = JSON.parse(init?.body as string) as { name: string };
+      return jsonResponse({ name: parsed.name, config: CONFIG });
+    });
+
+    const result = await requestClientConfigs(
+      'https://api.kimi.com/coding/v1',
+      ['first_resource', 'second_resource'],
+      { path: '/resource_configs', fetchImpl: fetchImpl as typeof fetch },
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      configs: { first_resource: CONFIG, second_resource: CONFIG },
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    for (const [url] of fetchImpl.mock.calls) {
+      expect(url).toBe('https://api.kimi.com/coding/v1/resource_configs');
+    }
+  });
 });
 
 describe('getClientConfig', () => {

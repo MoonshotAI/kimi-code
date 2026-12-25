@@ -181,6 +181,18 @@ export async function requestClientConfigs(
   > = {},
 ): Promise<ClientConfigRequestResult> {
   if (names.length === 0) return { ok: true, configs: {} };
+  const path = options.path ?? CLIENT_CONFIGS_PATH;
+  if (names.length > 1 && path !== CLIENT_CONFIGS_PATH) {
+    const results = await Promise.all(
+      names.map((name) => requestClientConfigs(baseUrl, [name], options)),
+    );
+    const configs: Record<string, unknown> = {};
+    for (const result of results) {
+      if (!result.ok) return result;
+      Object.assign(configs, result.configs);
+    }
+    return { ok: true, configs };
+  }
   const fetchFn = options.fetchImpl ?? fetch;
   const headers: Record<string, string> = {
     ...options.headers,
@@ -191,7 +203,6 @@ export async function requestClientConfigs(
     headers['authorization'] = `Bearer ${options.accessToken}`;
   }
   const batch = names.length > 1;
-  const path = options.path ?? CLIENT_CONFIGS_PATH;
   const timeout = AbortSignal.timeout(options.timeoutMs ?? FETCH_TIMEOUT_MS);
   const signal = options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout]);
   let response: Response;

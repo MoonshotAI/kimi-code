@@ -183,4 +183,41 @@ describe('refreshClientConfigs', () => {
     expect(modelStore.needsLoad()).toBe(false);
     expect(effortStore.needsLoad()).toBe(false);
   });
+
+  it('deduplicates concurrent batch refreshes and keeps existing values while a refresh is in flight', async () => {
+    let releaseBatch!: (configs: Record<string, unknown>) => void;
+    let callCount = 0;
+    const getClientConfigs = vi.fn(() => {
+      callCount += 1;
+      if (callCount === 1) {
+        return Promise.resolve({
+          model_switch_confirm: { enable: true },
+          effort_switch_confirm: { enable: false },
+        });
+      }
+      return new Promise<Record<string, unknown>>((resolve) => {
+        releaseBatch = resolve;
+      });
+    });
+    initClientApi(createFakeKimiWebApi({ getClientConfigs } as never));
+    const model = createClientConfigLoader('model_switch_confirm', parse);
+    const effort = createClientConfigLoader('effort_switch_confirm', parse);
+
+    await refreshClientConfigs([model, effort]);
+    expect(model.value.value).toEqual({ enable: true });
+
+    const first = refreshClientConfigs([model, effort]);
+    const second = refreshClientConfigs([model, effort]);
+    expect(getClientConfigs).toHaveBeenCalledTimes(2);
+    expect(model.value.value).toEqual({ enable: true });
+
+    releaseBatch({
+      model_switch_confirm: { enable: false },
+      effort_switch_confirm: { enable: true },
+    });
+    await Promise.all([first, second]);
+
+    expect(model.value.value).toEqual({ enable: false });
+    expect(effort.value.value).toEqual({ enable: true });
+  });
 });

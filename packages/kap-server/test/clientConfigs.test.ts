@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { serviceError, startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { IOAuthService } from '@moonshot-ai/agent-core-v2';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   EFFORT_SWITCH_CONFIG_NAME,
@@ -296,6 +297,24 @@ describe('server-v2 GET /api/v1/client-configs/{name}', () => {
         [EFFORT_SWITCH_CONFIG_NAME]: null,
       },
     });
+    cloud.verify();
+  });
+
+  it('forwards the managed OAuth bearer token when signed in', async () => {
+    cloud.clientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, { enable: true, rules: [] });
+    await boot();
+    const oauth = server!.core.accessor.get(IOAuthService);
+    const spy = vi.spyOn(oauth, 'resolveTokenProvider').mockReturnValue({
+      getAccessToken: async () => 'desktop-oauth-token',
+    });
+    try {
+      await postClientConfigs(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
+      expect(cloud.requests('client-configs')[0]?.headers['authorization']).toBe(
+        'Bearer desktop-oauth-token',
+      );
+    } finally {
+      spy.mockRestore();
+    }
     cloud.verify();
   });
 });
