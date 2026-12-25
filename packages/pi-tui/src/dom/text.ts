@@ -8,6 +8,7 @@ import {
 	boxAround,
 	type CanvasHooks,
 	type CharStyle,
+	type Cursor,
 	dropLostFocus,
 	Element,
 	hooksSymbol,
@@ -19,6 +20,7 @@ import {
 	type Rect,
 	rootOf,
 	type SpanStyle,
+	selectableWithin,
 	styleChangedSymbol,
 	type TextBlockStyle,
 } from "./element.ts";
@@ -33,6 +35,7 @@ interface RunStyle {
 	readonly link: string;
 	readonly href: string;
 	readonly userSelect: BoxStyle["userSelect"];
+	readonly cursor: Cursor | undefined;
 }
 
 // A class rather than an object literal: V8 shares hidden classes between literals that have as many properties and
@@ -98,7 +101,7 @@ class BlockContent implements CanvasHooks {
 	}
 }
 
-const UNSTYLED: RunStyle = { fg: 0, bg: 0, attrs: 0, link: "", href: "", userSelect: undefined };
+const UNSTYLED: RunStyle = { fg: 0, bg: 0, attrs: 0, link: "", href: "", userSelect: undefined, cursor: undefined };
 
 export const TEXT_ATTRIBUTES: readonly (readonly [keyof TextAttributes, number])[] = [
 	["bold", CellAttr.Bold],
@@ -114,7 +117,7 @@ export const TAB_WIDTH = 3;
 
 function resolveStyle(
 	outer: RunStyle,
-	style: CharStyle & Pick<BoxStyle, "userSelect">,
+	style: CharStyle & Pick<BoxStyle, "userSelect" | "cursor">,
 	href: string | undefined,
 ): RunStyle {
 	let attrs = outer.attrs;
@@ -128,17 +131,19 @@ function resolveStyle(
 	const link = href ? linkOpening(href) : outer.link;
 	const url = href || outer.href;
 	const userSelect = style.userSelect ?? outer.userSelect;
+	const cursor = href ? (style.cursor ?? "auto") : (style.cursor ?? outer.cursor);
 	if (
 		fg === outer.fg &&
 		bg === outer.bg &&
 		attrs === outer.attrs &&
 		link === outer.link &&
 		url === outer.href &&
-		userSelect === outer.userSelect
+		userSelect === outer.userSelect &&
+		cursor === outer.cursor
 	) {
 		return outer;
 	}
-	return { fg, bg, attrs, link, href: url, userSelect };
+	return { fg, bg, attrs, link, href: url, userSelect, cursor };
 }
 
 function linkOpening(url: string): string {
@@ -578,12 +583,48 @@ export function isTextSelectable(block: TextBlock, renderedOffset: number): bool
 	const content = block[contentSymbol];
 	if (content.stale) flatten(content);
 	const own = content.runs[runIndexAt(content.runs, renderedOffset)]?.style.userSelect;
-	if (own !== undefined) return own !== "none";
-	for (let parent = block.parent; parent; parent = parent.parent) {
-		const inherited = parent[layoutSymbol].style.userSelect;
-		if (inherited !== undefined) return inherited !== "none";
-	}
-	return true;
+	return own !== undefined ? own !== "none" : selectableWithin(block.parent);
+}
+
+export interface TextHit {
+	readonly onText: boolean;
+	readonly cursor: Cursor | undefined;
+	readonly hasLink: boolean;
+	readonly selectable: boolean;
+}
+
+const OFF_TEXT: TextHit = { onText: false, cursor: undefined, hasLink: false, selectable: false };
+
+export function textCursorAt(block: TextBlock, localX: number, localY: number): TextHit {
+	const { width } = block.getBoundingClientRect();
+	if (width <= 0 || localX < 0 || localX >= width || localY < 0) return OFF_TEXT;
+	return withTemporaryText(() => {
+		const content = block[contentSymbol];
+		const layout = layOut(content, width);
+		const row = layout.lines[localY];
+		if (localY < 0 || localY >= layout.lines.length || !row) return OFF_TEXT;
+		const ellipsis = block[layoutSymbol].style.textOverflow === "ellipsis" && row.width > width;
+		const cut = ellipsis ? width - 1 : width;
+		let x = 0;
+		for (let index = layout.graphemeIndexAt(row.start); layout.graphemeStart(index) < row.end; index++) {
+			const gWidth = layout.graphemeWidth(index);
+			if (ellipsis && x + gWidth > cut) {
+				if (localX !== x || cut < 0) return OFF_TEXT;
+				return hitAt(content, layout.graphemeStart(index), block);
+			}
+			if (!ellipsis && x + gWidth > width) return OFF_TEXT;
+			if (localX < x + gWidth) return hitAt(content, layout.graphemeStart(index), block);
+			x += gWidth;
+		}
+		return OFF_TEXT;
+	});
+}
+
+function hitAt(content: BlockContent, offset: number, block: TextBlock): TextHit {
+	const run = content.runs[runIndexAt(content.runs, offset)]?.style;
+	if (!run) return OFF_TEXT;
+	const selectable = run.userSelect !== undefined ? run.userSelect !== "none" : selectableWithin(block.parent);
+	return { onText: true, cursor: run.cursor, hasLink: run.href !== "", selectable };
 }
 
 /**

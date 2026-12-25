@@ -3,6 +3,7 @@ import { appendFile, mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ExternalFileBody, FileBody, memoryOutputStore } from '#/tool/output-store';
@@ -136,6 +137,22 @@ describe('As a long-running tool caller, I want bounded output retention and saf
 });
 
 describe('FileBody', () => {
+  it('hands off a closing file writer without losing queued bytes', async () => {
+    const path = join(await temporaryDirectory(), 'handoff.log');
+    const body = new FileBody(path);
+    const first = body.open();
+    first.append('one');
+    const closing = first.close();
+    const next = body.open();
+    expect(next.append('two')).toBe(3);
+    await closing;
+    const competing = body.open();
+    competing.append('blocked');
+    expect(competing.error()).toBe('Tool output is already open for writing');
+    await next.close();
+    expect(await next.read(0, 6)).toBe('onetwo');
+  });
+
   // 来源：PR #3227 的 core 文件恢复子集，验证关闭后仍可读取原始内容，不覆盖 agent 级 spill 文案。
   // https://github.com/MoonshotAI/kimi-code/pull/3227
   it('restores bytes, offsets, previews and reads after close and reopen', async () => {
@@ -304,6 +321,58 @@ describe('ExternalFileBody', () => {
     expect(chunks[0]?.offset).toBe(8);
     unfollow();
     await output.close();
+  });
+
+  it('delivers the final file bytes when the tail cursor arrives after close', async () => {
+    const path = join(await temporaryDirectory(), 'last.log');
+    await writeFile(path, '始');
+    const output = new ExternalFileBody(path).open();
+    let cursor: number | undefined;
+    const chunks: [string, number][] = [];
+    const stop = output.follow!(() => cursor, (text, offset) => chunks.push([text, offset]));
+    try {
+      await appendFile(path, '尾');
+      await output.close();
+      cursor = 3;
+      await vi.waitFor(() => expect(chunks).toEqual([['尾', 3]]));
+    } finally {
+      stop();
+    }
+  });
+
+  it('stops delivering an in-flight read as soon as its reader unsubscribes', async () => {
+    const directory = await temporaryDirectory();
+    const path = join(directory, 'unfollow.log');
+    await writeFile(path, 'pending');
+    const probe = await open(path, 'r');
+    const proto = Object.getPrototypeOf(probe) as { read: (...args: unknown[]) => Promise<unknown> };
+    await probe.close();
+    const entered = deferred();
+    const resume = deferred();
+    const read = proto.read;
+    const spy = vi.spyOn(proto, 'read').mockImplementationOnce(async function (this: unknown, ...args) {
+      const result = await read.apply(this, args);
+      entered.resolve();
+      await resume.promise;
+      return result;
+    });
+    const output = new ExternalFileBody(path).open();
+    const events: string[] = [];
+    const stop = output.follow!(0, text => events.push(text));
+    try {
+      await entered.promise;
+      const drain = output.drain!();
+      stop();
+      events.push('unsubscribed');
+      resume.resolve();
+      await drain;
+      expect(events).toEqual(['unsubscribed']);
+    } finally {
+      resume.resolve();
+      spy.mockRestore();
+      stop();
+      await output.close();
+    }
   });
 
   it('reads final output written while an in-flight pump was observing EOF during drain', async () => {

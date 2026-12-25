@@ -40,6 +40,7 @@ export type AgentConfigUpdateData = Partial<{
 }>;
 
 export interface SystemPromptContext extends AgentProfileContext {
+  readonly agentsMd?: string;
   readonly agentsMdWarning?: string;
   readonly agentsMdPaths?: readonly string[];
 }
@@ -52,7 +53,6 @@ export interface ProfileData extends AgentConfigData {
   readonly disallowedTools?: readonly string[];
   readonly subagents?: readonly string[];
   readonly environmentDisclosure?: EnvironmentDisclosureSnapshot;
-  readonly renderGeneration?: number;
 }
 
 export type ProfileUpdateData = Partial<{

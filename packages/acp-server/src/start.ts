@@ -3,9 +3,12 @@ import { Readable, Writable } from 'node:stream';
 import { ndJsonStream, type AgentConnection, type Stream } from '@agentclientprotocol/sdk';
 import {
   bootstrap,
+  foldWireRecords,
+  fromPersistentWireRecord,
   getLiveSessionById,
   IAgentEnvironmentOverlay,
   IAgentLifecycleService,
+  IAgentLoopService,
   IAgentPermissionModeService,
   IAgentStateService,
   IAgentTodoService,
@@ -29,7 +32,9 @@ import {
   type ModelCatalogConfig,
   type Scope,
   type ScopeSeed,
+  type WireRecord,
   ISessionMediaStore,
+  IWireService,
 } from '@moonshot-ai/agent-core-v2';
 import type { Klient } from '@moonshot-ai/klient';
 import { createKlient } from '@moonshot-ai/klient/memory';
@@ -43,7 +48,7 @@ import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
 const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
 
-export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolveTodos' | 'resolveMainAgentBus' | 'resolveMediaStore'> {
+export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolvePolicyWarnings' | 'resolveTodos' | 'resolveMainAgentBus' | 'resolveMediaStore' | 'resolveTranscript'> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
@@ -135,9 +140,21 @@ export async function runAcpServerWithStream(
       const permission = main.accessor.get(IAgentPermissionModeService).mode;
       return permission === 'manual' ? DEFAULT_MODE_ID : permission;
     },
+    resolvePolicyWarnings: (sessionId) =>
+      getLiveSessionById(core.accessor, sessionId)
+        ?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService).getManagedFallbackWarnings() ?? [],
     resolveTodos: (sessionId) =>
       getLiveSessionById(core.accessor, sessionId)
         ?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentTodoService).get() ?? [],
+    resolveTranscript: async (sessionId) => {
+      const wire = getLiveSessionById(core.accessor, sessionId)
+        ?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IWireService);
+      if (wire === undefined) return undefined;
+      const records: WireRecord[] = [];
+      for await (const record of wire.readJournal()) records.push(record);
+      const { replay } = foldWireRecords(records, fromPersistentWireRecord);
+      return replay.flatMap((record) => (record.type === 'message' ? [record.message] : []));
+    },
     resolveMediaStore: (sessionId) =>
       getLiveSessionById(core.accessor, sessionId)?.accessor.get(ISessionMediaStore),
     resolveMainAgentBus: (sessionId) => {

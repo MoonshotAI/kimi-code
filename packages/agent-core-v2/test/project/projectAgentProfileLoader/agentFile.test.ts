@@ -188,11 +188,13 @@ describe('agentProfileFromFile', () => {
 
   it('returns a plain body verbatim and injects no unreferenced context', () => {
     const profile = agentProfileFromFile(base, basePrompt);
-    const prompt = profile.systemPrompt({
+    const context = {
+      cwd: '/work',
       agentsMd: 'AGENTS_MD_CONTENT',
       skills: 'SKILLS_LISTING',
       pluginSections: 'PLUGIN_INSTRUCTIONS',
-    });
+    };
+    const prompt = profile.systemPrompt(context);
 
     expect(prompt).toBe('PROMPT_BODY');
     expect(profile.tools).toBeUndefined();
@@ -200,36 +202,38 @@ describe('agentProfileFromFile', () => {
     expect(profile.override).toBe(false);
   });
 
-  it('substitutes context variables in the body', () => {
+  it('keeps context variables literal in the body', () => {
     const profile = agentProfileFromFile(
       { ...base, prompt: 'cwd=${cwd} agents=${agents_md} skills=${skills}' },
       basePrompt,
     );
-    const prompt = profile.systemPrompt({
+    const context = {
       cwd: '/work',
       agentsMd: 'AGENTS_MD_CONTENT',
       skills: 'SKILLS_LISTING',
-    });
+    };
 
-    expect(prompt).toBe('cwd=/work agents=AGENTS_MD_CONTENT skills=SKILLS_LISTING');
+    expect(profile.systemPrompt(context)).toBe(
+      'cwd=${cwd} agents=${agents_md} skills=${skills}',
+    );
   });
 
-  it('keeps ${skills} when the file allowlist drops the Skill tool', () => {
+  it('keeps ${skills} literal when the file allowlist drops the Skill tool', () => {
     const profile = agentProfileFromFile(
       { ...base, prompt: 'skills=${skills}', tools: ['Read'] },
       basePrompt,
     );
 
-    expect(profile.systemPrompt({ skills: 'SKILLS_LISTING' })).toBe('skills=SKILLS_LISTING');
+    expect(profile.systemPrompt({})).toBe('skills=${skills}');
   });
 
-  it('keeps ${skills} when Skill is in disallowedTools', () => {
+  it('keeps ${skills} literal when Skill is in disallowedTools', () => {
     const profile = agentProfileFromFile(
       { ...base, prompt: 'skills=${skills}', disallowedTools: ['Skill'] },
       basePrompt,
     );
 
-    expect(profile.systemPrompt({ skills: 'SKILLS_LISTING' })).toBe('skills=SKILLS_LISTING');
+    expect(profile.systemPrompt({})).toBe('skills=${skills}');
   });
 
   it('embeds the effective default prompt via ${base_prompt}', () => {
@@ -255,18 +259,15 @@ describe('agentProfileFromFile', () => {
     expect(rendered.environment).toEqual({ cwd: '/work' });
   });
 
-  it('places plugin instructions where ${plugin_sections} is referenced', () => {
+  it('keeps ${plugin_sections} literal in the body', () => {
     const profile = agentProfileFromFile(
       { ...base, prompt: 'before\n${plugin_sections}after' },
       basePrompt,
     );
 
-    const prompt = profile.systemPrompt({ pluginSections: 'PLUGIN_INSTRUCTIONS' });
+    const prompt = profile.systemPrompt({});
 
-    expect(prompt).toContain('before');
-    expect(prompt).toContain('# Plugin Instructions');
-    expect(prompt).toContain('PLUGIN_INSTRUCTIONS');
-    expect(prompt).toContain('after');
+    expect(prompt).toBe('before\n${plugin_sections}after');
   });
 
   it('passes tools and disallowedTools through', () => {

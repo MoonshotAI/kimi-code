@@ -177,6 +177,8 @@ export interface PluginSessionCardData {
   actions?: PluginSessionCardActionItem[];
 }
 
+export type UiPluginHostViewKind = 'page' | 'panel' | 'marketplacePage';
+
 export interface UiPluginPageEntry {
   key: string;
   pluginId: string;
@@ -186,6 +188,24 @@ export interface UiPluginPageEntry {
   icon?: string;
   iconName: IconName;
   iconUrl?: string;
+  url?: string;
+  resolvedUrl?: string;
+  isLocalAsset: boolean;
+  iframeSandbox: string;
+  iframeAllow: string;
+  html?: string;
+  hasMount: boolean;
+  usesHostFrame: boolean;
+  needsPermissionApproval: boolean;
+  bootNonce: number;
+}
+
+export interface UiPluginMarketplacePageEntry {
+  key: string;
+  pluginId: string;
+  marketplaceId: string;
+  targetViewId: string;
+  title: string;
   url?: string;
   resolvedUrl?: string;
   isLocalAsset: boolean;
@@ -362,6 +382,7 @@ interface RegisteredToolInternal {
   pluginId: string;
   name: string;
   overwrite: boolean;
+  disclosure?: 'inline' | 'deferred';
   description: string;
   parameters: Record<string, unknown>;
   hasPresent: boolean;
@@ -442,11 +463,13 @@ interface PluginSandboxInstance {
   auxiliaryPorts: Set<PortBinding>;
   iframeWindow: Window | null;
   mountedViewKey: string | null;
+  mountedCallbackTargetId: string | null;
   mountingViewKey: string | null;
   sessionSubscribed: boolean;
   watchedSessionIds: Set<string>;
   pluginsSubscribed: boolean;
   pages: Map<string, UiPluginPageEntry>;
+  marketplacePages: Map<string, UiPluginMarketplacePageEntry>;
   panels: Map<string, UiPluginPanelEntry>;
   sessionCards: Map<string, UiPluginSessionCardEntry>;
   sessionCardFrames: Map<string, SessionCardFrameState>;
@@ -611,7 +634,7 @@ function nextCallbackId(): string {
 let diagnosticSeq = 0;
 const instances = shallowReactive<Record<string, PluginSandboxInstance>>({});
 const registryVersion = ref(0);
-const activeHostTarget = ref<{ pluginId: string; viewKind: 'page' | 'panel'; viewId: string } | null>(null);
+const activeHostTarget = ref<{ pluginId: string; viewKind: UiPluginHostViewKind; viewId: string } | null>(null);
 const sessionInfoPanelOpen = ref(false);
 const currentTheme = ref<'light' | 'dark'>('light');
 const currentLocale = ref<string>('en');
@@ -1071,6 +1094,30 @@ function hasEagerBackgroundScopes(perms: AppPluginUiPermissions | undefined): bo
   );
 }
 
+function hasEagerMarketplaceContribution(
+  manifest: AppPluginUiManifest,
+  perms: AppPluginUiPermissions | undefined,
+  disabledCapabilities: ReadonlySet<string>,
+): boolean {
+  return (
+    Boolean(manifest.main) &&
+    (manifest.marketplaces?.length ?? 0) > 0 &&
+    !disabledCapabilities.has('marketplaces') &&
+    hasScopePermission(perms, 'plugins:manage')
+  );
+}
+
+function shouldEagerBootInstance(instance: PluginSandboxInstance): boolean {
+  return (
+    hasEagerBackgroundScopes(instance.effectivePermissions) ||
+    hasEagerMarketplaceContribution(
+      instance.manifest,
+      instance.effectivePermissions,
+      instance.disabledCapabilities,
+    )
+  );
+}
+
 function fingerprintFor(summary: AppPluginSummary): string {
   const eff = effectivePermissionsFor(summary);
   const gov = summary.uiGovernance;
@@ -1109,6 +1156,7 @@ function fingerprintFor(summary: AppPluginSummary): string {
       c.order ?? 0,
       c.collapsed ?? null,
     ]),
+    (ui?.marketplaces ?? []).map((m) => [m.id, m.title, m.url, m.page ?? '']),
   ]);
 }
 
@@ -1153,6 +1201,7 @@ function buildEnvPayload(instance: PluginSandboxInstance): Record<string, unknow
     hostKind: currentHostKind.value,
     uriScheme: currentUriScheme.value,
     effectiveScopes: [...(instance.effectivePermissions.scopes ?? [])],
+    declaredMarketplaceIds: (instance.manifest.marketplaces ?? []).map((m) => m.id),
   };
 }
 
@@ -2010,30 +2059,43 @@ function computeDeltaUiPermissions(
 
 function buildPreviewExtraSummaryItems(
   preview: AppPluginCapabilities,
-  includeBaseCapabilities: boolean,
+  existing: AppPluginSummary | undefined,
 ): UiPluginRuntimePermissionSummaryItem[] {
-  if (!includeBaseCapabilities) return [];
   const items: UiPluginRuntimePermissionSummaryItem[] = [];
-  for (const skill of preview.skills) {
-    items.push({
-      key: `skill:${skill.name}`,
-      label: `Skill · ${skill.displayName || skill.name}`,
-      icon: 'skill',
-      code: `skills:${skill.name}`,
-    });
+  if (existing === undefined) {
+    for (const skill of preview.skills) {
+      items.push({
+        key: `skill:${skill.name}`,
+        label: `Skill · ${skill.displayName || skill.name}`,
+        icon: 'skill',
+        code: `skills:${skill.name}`,
+      });
+    }
   }
-  for (const server of preview.mcpServers) {
-    items.push({
-      key: `mcp:${server.name}`,
-      label: `MCP (${server.transport}) · ${server.displayName || server.name}`,
-      icon: 'mcp',
-      code: server.transport === 'stdio' ? (server.command ?? 'stdio') : (server.url ?? server.transport),
-    });
+  const hasAddedMcpServers =
+    existing === undefined
+      ? preview.mcpServers.length > 0
+      : preview.mcpServers.length > existing.mcpServerCount;
+  if (hasAddedMcpServers) {
+    for (const server of preview.mcpServers) {
+      items.push({
+        key: `mcp:${server.name}`,
+        label: `MCP (${server.transport}) · ${server.displayName || server.name}`,
+        icon: 'mcp',
+        code:
+          server.transport === 'stdio'
+            ? (server.command ?? 'stdio')
+            : (server.url ?? server.transport),
+      });
+    }
   }
-  if ((preview.target?.hookCount ?? 0) > 0) {
+  const incomingHooks = preview.target?.hookCount ?? 0;
+  const hasAddedHooks =
+    existing === undefined ? incomingHooks > 0 : incomingHooks > existing.hookCount;
+  if (hasAddedHooks && incomingHooks > 0) {
     items.push({
       key: 'hooks:manifest',
-      label: `Lifecycle Hooks (${preview.target?.hookCount ?? 0})`,
+      label: `Lifecycle Hooks (${incomingHooks})`,
       icon: 'sparkles',
       code: 'hooks',
     });
@@ -2269,6 +2331,40 @@ function makePageEntry(
   };
 }
 
+function makeMarketplacePageEntry(
+  instance: PluginSandboxInstance,
+  input: {
+    marketplaceId: string;
+    targetViewId: string;
+    title: string;
+    url?: string;
+    html?: string;
+    hasMount: boolean;
+  },
+): UiPluginMarketplacePageEntry {
+  return {
+    key: `${instance.pluginId}:${input.marketplaceId}`,
+    pluginId: instance.pluginId,
+    marketplaceId: input.marketplaceId,
+    targetViewId: input.targetViewId,
+    title: input.title,
+    url: input.url,
+    html: input.html,
+    hasMount: input.hasMount,
+    ...buildViewFrameConfig(instance, input.url),
+  };
+}
+
+function getBoundMarketplacePageIds(manifest: AppPluginUiManifest): Set<string> {
+  const ids = new Set<string>();
+  for (const marketplace of manifest.marketplaces ?? []) {
+    if (typeof marketplace.page === 'string' && marketplace.page.trim().length > 0) {
+      ids.add(marketplace.page.trim());
+    }
+  }
+  return ids;
+}
+
 function makePanelEntry(
   instance: PluginSandboxInstance,
   input: {
@@ -2409,6 +2505,39 @@ function seedStaticContributions(instance: PluginSandboxInstance): void {
       }
     }
   }
+
+  if (
+    !instance.disabledCapabilities.has('marketplaces') &&
+    (hasScopePermission(instance.effectivePermissions, 'plugins:manage') ||
+      (instance.needsPermissionApproval &&
+        hasScopePermission(instance.declaredPermissions, 'plugins:manage')))
+  ) {
+    for (const marketplace of manifest.marketplaces ?? []) {
+      const boundPageId =
+        typeof marketplace.page === 'string' ? marketplace.page.trim() : '';
+      if (!boundPageId) continue;
+      const matchedPage = (manifest.pages ?? []).find((p) => p.id === boundPageId);
+      try {
+        instance.marketplacePages.set(
+          marketplace.id,
+          makeMarketplacePageEntry(instance, {
+            marketplaceId: marketplace.id,
+            targetViewId: boundPageId,
+            title: matchedPage?.title ?? marketplace.title,
+            url: matchedPage?.url,
+            hasMount: matchedPage?.url === undefined,
+          }),
+        );
+      } catch (err) {
+        recordPluginDiagnostic(
+          instance.pluginId,
+          'network-denied',
+          err instanceof Error ? err.message : String(err),
+          'marketplaces',
+        );
+      }
+    }
+  }
 }
 
 export function ensurePluginSandboxBooted(
@@ -2427,7 +2556,12 @@ export function ensurePluginSandboxBooted(
     if (!instance.assetToken) {
       return Promise.resolve(false);
     }
-    const api = getClientApi();
+    let api: KimiWebApi;
+    try {
+      api = getClientApi();
+    } catch {
+      return Promise.resolve(false);
+    }
     instance.bootNonce = ++bootCounter;
     instance.bootKey = `${pluginId}:${instance.bootNonce}`;
     instance.handshakeNonce = generateHandshakeNonce();
@@ -2593,7 +2727,7 @@ export function setSessionInfoPanelOpen(open: boolean): void {
 export function activateSessionHookAndToolPlugins(): void {
   for (const instance of Object.values(instances)) {
     if (!instance || instance.needsPermissionApproval) continue;
-    if (hasEagerBackgroundScopes(instance.effectivePermissions)) {
+    if (shouldEagerBootInstance(instance)) {
       void ensurePluginSandboxBooted(instance.pluginId);
     }
   }
@@ -2932,8 +3066,39 @@ async function handleRpcRequest(
         hasMount,
       });
       instance.pages.set(id, entry);
+      if (
+        !instance.disabledCapabilities.has('marketplaces') &&
+        hasScopePermission(instance.effectivePermissions, 'plugins:manage')
+      ) {
+        for (const marketplace of instance.manifest.marketplaces ?? []) {
+          if (marketplace.page?.trim() === id) {
+            const existingMp = instance.marketplacePages.get(marketplace.id);
+            if (!existingMp || existingMp.targetViewId === id) {
+              instance.marketplacePages.set(
+                marketplace.id,
+                makeMarketplacePageEntry(instance, {
+                  marketplaceId: marketplace.id,
+                  targetViewId: id,
+                  title: title || marketplace.title,
+                  url: rawUrl,
+                  html,
+                  hasMount,
+                }),
+              );
+              if (instance.mountedViewKey === `marketplacePage:${marketplace.id}`) {
+                instance.mountedViewKey = null;
+                instance.mountedCallbackTargetId = null;
+              }
+              if (instance.mountingViewKey === `marketplacePage:${marketplace.id}`) {
+                instance.mountingViewKey = null;
+              }
+            }
+          }
+        }
+      }
       if (instance.mountedViewKey === `page:${id}`) {
         instance.mountedViewKey = null;
+        instance.mountedCallbackTargetId = null;
       }
       if (instance.mountingViewKey === `page:${id}`) {
         instance.mountingViewKey = null;
@@ -2946,16 +3111,88 @@ async function handleRpcRequest(
       const id = typeof params['id'] === 'string' ? params['id'] : '';
       const key = `${pluginId}:${id}`;
       instance.pages.delete(id);
+      for (const [mpId, mpEntry] of Array.from(instance.marketplacePages.entries())) {
+        if (mpEntry.targetViewId === id && mpId !== id) {
+          instance.marketplacePages.delete(mpId);
+          if (instance.mountedViewKey === `marketplacePage:${mpId}`) {
+            instance.mountedViewKey = null;
+            instance.mountedCallbackTargetId = null;
+          }
+          if (instance.mountingViewKey === `marketplacePage:${mpId}`) {
+            instance.mountingViewKey = null;
+          }
+        }
+      }
       if (activePluginPageKey.value === key) {
         closePluginPage({ urlMode: 'replace' });
       }
       if (instance.mountedViewKey === `page:${id}`) {
         instance.mountedViewKey = null;
+        instance.mountedCallbackTargetId = null;
       }
       if (instance.mountingViewKey === `page:${id}`) {
         instance.mountingViewKey = null;
       }
       bumpRegistry();
+      return null;
+    }
+    case 'ui.registerMarketplacePage': {
+      if (instance.disabledCapabilities.has('marketplaces')) return null;
+      assertScopePermission(instance, 'plugins:manage', method);
+      const marketplaceId =
+        typeof params['marketplaceId'] === 'string' ? params['marketplaceId'].trim() : '';
+      if (!marketplaceId) {
+        throw new Error('ui.registerMarketplacePage requires a non-empty marketplaceId');
+      }
+      const declaredMarketplace = (instance.manifest.marketplaces ?? []).find(
+        (m) => m.id === marketplaceId,
+      );
+      if (!declaredMarketplace) {
+        const msg = `Plugin "${pluginId}" does not declare marketplace "${marketplaceId}"`;
+        recordPluginDiagnostic(pluginId, 'permission-denied', msg, method);
+        throw new Error(msg);
+      }
+      const title =
+        typeof params['title'] === 'string' && params['title'].trim().length > 0
+          ? params['title'].trim()
+          : declaredMarketplace.title;
+      const rawUrl = typeof params['url'] === 'string' ? params['url'] : undefined;
+      const html = typeof params['html'] === 'string' ? params['html'] : undefined;
+      const hasMount = params['hasMount'] === true;
+      const entry = makeMarketplacePageEntry(instance, {
+        marketplaceId,
+        targetViewId: marketplaceId,
+        title,
+        url: rawUrl,
+        html,
+        hasMount,
+      });
+      instance.marketplacePages.set(marketplaceId, entry);
+      if (instance.mountedViewKey === `marketplacePage:${marketplaceId}`) {
+        instance.mountedViewKey = null;
+        instance.mountedCallbackTargetId = null;
+      }
+      if (instance.mountingViewKey === `marketplacePage:${marketplaceId}`) {
+        instance.mountingViewKey = null;
+      }
+      bumpRegistry();
+      syncActiveHostFrameMount(instance);
+      return null;
+    }
+    case 'ui.unregisterMarketplacePage': {
+      const marketplaceId =
+        typeof params['marketplaceId'] === 'string' ? params['marketplaceId'].trim() : '';
+      if (marketplaceId) {
+        instance.marketplacePages.delete(marketplaceId);
+        if (instance.mountedViewKey === `marketplacePage:${marketplaceId}`) {
+          instance.mountedViewKey = null;
+          instance.mountedCallbackTargetId = null;
+        }
+        if (instance.mountingViewKey === `marketplacePage:${marketplaceId}`) {
+          instance.mountingViewKey = null;
+        }
+        bumpRegistry();
+      }
       return null;
     }
     case 'ui.openPage': {
@@ -3663,10 +3900,15 @@ async function handleRpcRequest(
       if (instance.tools.has(name) && !overwrite) {
         throw new Error(`Tool "${name}" is already registered; pass overwrite: true to replace it`);
       }
+      const rawDisclosure = params['disclosure'];
+      if (rawDisclosure !== undefined && rawDisclosure !== 'inline' && rawDisclosure !== 'deferred') {
+        throw new Error('tools.register disclosure must be "inline" or "deferred"');
+      }
       const entry: RegisteredToolInternal = {
         pluginId,
         name,
         overwrite,
+        ...(rawDisclosure !== undefined ? { disclosure: rawDisclosure } : {}),
         description: typeof params['description'] === 'string' ? params['description'] : '',
         parameters:
           typeof params['parameters'] === 'object' && params['parameters'] !== null
@@ -3682,6 +3924,7 @@ async function handleRpcRequest(
           pluginId,
           name: entry.name,
           overwrite: entry.overwrite,
+          ...(entry.disclosure !== undefined ? { disclosure: entry.disclosure } : {}),
           description: entry.description,
           parameters: entry.parameters,
           hasPresent: entry.hasPresent,
@@ -3852,31 +4095,40 @@ async function handleRpcRequest(
             existing.uiGovernance?.grantedPermissions,
           )
         : computeMandatoryUiPermissions(preview.ui?.permissions);
-      const extraSummaryItems = buildPreviewExtraSummaryItems(preview, existing === undefined);
+      const extraSummaryItems = buildPreviewExtraSummaryItems(preview, existing);
 
       const hasLocalDivergence =
         existing !== undefined &&
         (existing.locallyModified === true ||
           isPluginVersionAhead(existing.version, targetVersion));
 
-      const decision = await promptPluginInstallConfirmation(instance, {
-        targetPluginId: targetId || source,
-        targetDisplayName,
-        targetVersion,
-        previousVersion: existing?.version,
-        iconUrl:
-          preview.target?.icon ??
-          preview.ui?.icon ??
-          existing?.icon ??
-          existing?.ui?.icon,
-        kind: existing ? 'plugin-upgrade' : 'plugin-install',
-        permissions: permissionsToConfirm,
-        ui: existing ? undefined : preview.ui,
-        trustLevel,
-        requireLocalProcessConfirm,
-        overwriteLocalChanges: hasLocalDivergence,
-        extraSummaryItems,
-      });
+      const canSilentSmoothUpgrade =
+        existing !== undefined &&
+        !hasDeclaredPluginUiPermissions(permissionsToConfirm) &&
+        !requireLocalProcessConfirm &&
+        extraSummaryItems.length === 0 &&
+        !hasLocalDivergence;
+
+      const decision = canSilentSmoothUpgrade
+        ? { approved: true, trustLocalProcess: alreadyTrustedLocal }
+        : await promptPluginInstallConfirmation(instance, {
+            targetPluginId: targetId || source,
+            targetDisplayName,
+            targetVersion,
+            previousVersion: existing?.version,
+            iconUrl:
+              preview.target?.icon ??
+              preview.ui?.icon ??
+              existing?.icon ??
+              existing?.ui?.icon,
+            kind: existing ? 'plugin-upgrade' : 'plugin-install',
+            permissions: permissionsToConfirm,
+            ui: existing ? undefined : preview.ui,
+            trustLevel,
+            requireLocalProcessConfirm,
+            overwriteLocalChanges: hasLocalDivergence,
+            extraSummaryItems,
+          });
 
       if (!decision.approved || (requireLocalProcessConfirm && !decision.trustLocalProcess)) {
         return { installed: false };
@@ -3980,6 +4232,17 @@ async function handleRpcRequest(
       requestPluginDetailsFocus(targetId);
       await delegates.openPluginDetails?.(targetId);
       return null;
+    }
+    case 'plugins.exportPackage': {
+      assertScopePermission(instance, 'plugins:manage', method);
+      const targetId = typeof params['pluginId'] === 'string' ? params['pluginId'].trim() : '';
+      if (!targetId) {
+        throw new Error('plugins.exportPackage requires a non-empty pluginId');
+      }
+      if (typeof api.exportPluginPackage !== 'function') {
+        throw new Error('Plugin package export is not supported by this host');
+      }
+      return api.exportPluginPackage(targetId);
     }
     case 'composer.insertReference': {
       assertScopePermission(instance, 'session:write', method);
@@ -4394,11 +4657,13 @@ function createSandboxInstanceRecord(init: {
     auxiliaryPorts: new Set(),
     iframeWindow: null,
     mountedViewKey: null,
+    mountedCallbackTargetId: null,
     mountingViewKey: null,
     sessionSubscribed: false,
     watchedSessionIds: new Set(),
     pluginsSubscribed: false,
     pages: new Map(),
+    marketplacePages: new Map(),
     panels: new Map(),
     sessionCards: new Map(),
     sessionCardFrames: new Map(),
@@ -4468,7 +4733,7 @@ export function registerUiPluginMetadata(
     options?.eagerBoot === true ||
     isCurrentlyTargeted ||
     wasBooted ||
-    hasEagerBackgroundScopes(effectivePermissions)
+    shouldEagerBootInstance(instance)
   ) {
     void ensurePluginSandboxBooted(summary.id);
   } else {
@@ -4621,6 +4886,7 @@ export function attachUiPluginPort(
       instance.declaredPermissions = input.declaredPermissions;
     }
     instance.pages.clear();
+    instance.marketplacePages.clear();
     instance.panels.clear();
     instance.sessionCards.clear();
     seedStaticContributions(instance);
@@ -4628,9 +4894,11 @@ export function attachUiPluginPort(
   bindPortToInstance(instance, port, true);
   sendEventToInstance(instance, 'permissions.change', {
     effectiveScopes: [...(instance.effectivePermissions.scopes ?? [])],
+    declaredMarketplaceIds: (instance.manifest.marketplaces ?? []).map((m) => m.id),
   });
   instance.activated = true;
   instance.mountedViewKey = null;
+  instance.mountedCallbackTargetId = null;
   instance.mountingViewKey = null;
   settleActivationWaiters(instance, true);
   flushPendingDeepLinks(instance);
@@ -4746,6 +5014,7 @@ function handleWindowMessage(event: MessageEvent<unknown>): void {
     instance.handshakeConsumed = true;
     instance.activated = false;
     instance.mountedViewKey = null;
+    instance.mountedCallbackTargetId = null;
     instance.mountingViewKey = null;
     const channel = new MessageChannel();
     bindPortToInstance(instance, channel.port1, true);
@@ -4973,6 +5242,7 @@ async function reRegisterAllWsExtensions(): Promise<void> {
             pluginId: instance.pluginId,
             name: tool.name,
             overwrite: true,
+            ...(tool.disclosure !== undefined ? { disclosure: tool.disclosure } : {}),
             description: tool.description,
             parameters: tool.parameters,
             hasPresent: tool.hasPresent,
@@ -5143,7 +5413,9 @@ function syncActiveHostFrameMount(targetInstance?: PluginSandboxInstance): void 
   const registered =
     target.viewKind === 'panel'
       ? instance.panels.get(target.viewId)
-      : instance.pages.get(target.viewId);
+      : target.viewKind === 'marketplacePage'
+        ? instance.marketplacePages.get(target.viewId)
+        : instance.pages.get(target.viewId);
   if (registered && !registered.usesHostFrame) {
     return;
   }
@@ -5159,15 +5431,20 @@ function syncActiveHostFrameMount(targetInstance?: PluginSandboxInstance): void 
   if (instance.mountedViewKey !== null) {
     const colon = instance.mountedViewKey.indexOf(':');
     const prevKind = instance.mountedViewKey.slice(0, colon);
-    const prevId = instance.mountedViewKey.slice(colon + 1);
+    const prevId = instance.mountedCallbackTargetId ?? instance.mountedViewKey.slice(colon + 1);
     instance.mountedViewKey = null;
+    instance.mountedCallbackTargetId = null;
     void invokePortCallback(instance.primaryPort, 'ui.unmount', prevId, {
       viewKind: prevKind,
     }).catch(() => {});
   }
+  const callbackTargetId =
+    target.viewKind === 'marketplacePage' && 'targetViewId' in registered
+      ? registered.targetViewId
+      : target.viewId;
   const portAtMount = instance.primaryPort;
   instance.mountingViewKey = viewKey;
-  void invokePortCallback(portAtMount, 'ui.mount', target.viewId, {
+  void invokePortCallback(portAtMount, 'ui.mount', callbackTargetId, {
     viewKind: target.viewKind,
   })
     .then((mounted) => {
@@ -5177,6 +5454,7 @@ function syncActiveHostFrameMount(targetInstance?: PluginSandboxInstance): void 
       instance.mountingViewKey = null;
       if (mounted === true) {
         instance.mountedViewKey = viewKey;
+        instance.mountedCallbackTargetId = callbackTargetId;
       }
       const latestTarget = activeHostTarget.value;
       if (
@@ -5199,7 +5477,7 @@ function syncActiveHostFrameMount(targetInstance?: PluginSandboxInstance): void 
 }
 
 export function setActivePluginHostTarget(
-  target: { pluginId: string; viewKind: 'page' | 'panel'; viewId: string } | null,
+  target: { pluginId: string; viewKind: UiPluginHostViewKind; viewId: string } | null,
 ): void {
   const previous = activeHostTarget.value;
   activeHostTarget.value = target;
@@ -5217,8 +5495,10 @@ export function setActivePluginHostTarget(
         prevInstance.mountingViewKey = null;
       }
       if (prevInstance.mountedViewKey === prevKey && prevInstance.primaryPort) {
+        const unmountId = prevInstance.mountedCallbackTargetId ?? previous.viewId;
         prevInstance.mountedViewKey = null;
-        void invokePortCallback(prevInstance.primaryPort, 'ui.unmount', previous.viewId, {
+        prevInstance.mountedCallbackTargetId = null;
+        void invokePortCallback(prevInstance.primaryPort, 'ui.unmount', unmountId, {
           viewKind: previous.viewKind,
         }).catch(() => {});
       }
@@ -6145,9 +6425,28 @@ const registeredPages: ComputedRef<UiPluginPageEntry[]> = computed(() => {
   const list: UiPluginPageEntry[] = [];
   for (const instance of orderedInstances()) {
     if (instance.disabledCapabilities.has('pages')) continue;
-    list.push(...instance.pages.values());
+    const boundPageIds = getBoundMarketplacePageIds(instance.manifest);
+    for (const page of instance.pages.values()) {
+      if (boundPageIds.has(page.id)) continue;
+      list.push(page);
+    }
   }
   return applyPluginPageOrder(list, pluginPageOrder.value);
+});
+
+const registeredMarketplacePages: ComputedRef<UiPluginMarketplacePageEntry[]> = computed(() => {
+  if (registryVersion.value < 0) return [];
+  const list: UiPluginMarketplacePageEntry[] = [];
+  for (const instance of orderedInstances()) {
+    if (instance.disabledCapabilities.has('marketplaces')) continue;
+    const allowed =
+      hasScopePermission(instance.effectivePermissions, 'plugins:manage') ||
+      (instance.needsPermissionApproval &&
+        hasScopePermission(instance.declaredPermissions, 'plugins:manage'));
+    if (!allowed) continue;
+    list.push(...instance.marketplacePages.values());
+  }
+  return list;
 });
 
 const registeredPanels: ComputedRef<UiPluginPanelEntry[]> = computed(() => {
@@ -6288,6 +6587,7 @@ export function useUiPlugins(): {
   setPluginDevMode: (on: boolean) => void;
   togglePluginDevMode: () => void;
   pages: ComputedRef<UiPluginPageEntry[]>;
+  marketplacePages: ComputedRef<UiPluginMarketplacePageEntry[]>;
   panels: ComputedRef<UiPluginPanelEntry[]>;
   sessionCards: ComputedRef<UiPluginSessionCardEntry[]>;
   canMovePageOrder: typeof canMovePluginPageOrder;
@@ -6300,7 +6600,7 @@ export function useUiPlugins(): {
   pluginDiagnostics: Record<string, UiPluginDiagnosticEntry[]>;
   pluginCrashErrors: Record<string, string | null>;
   activePluginPageKey: Ref<string | null>;
-  activeHostTarget: Ref<{ pluginId: string; viewKind: 'page' | 'panel'; viewId: string } | null>;
+  activeHostTarget: Ref<{ pluginId: string; viewKind: UiPluginHostViewKind; viewId: string } | null>;
   openPluginPage: typeof openPluginPage;
   closePluginPage: typeof closePluginPage;
   setActivePluginHostTarget: typeof setActivePluginHostTarget;
@@ -6333,6 +6633,7 @@ export function useUiPlugins(): {
     setPluginDevMode: setActivePluginDevMode,
     togglePluginDevMode: toggleActivePluginDevMode,
     pages: registeredPages,
+    marketplacePages: registeredMarketplacePages,
     panels: registeredPanels,
     sessionCards: registeredSessionCards,
     canMovePageOrder: canMovePluginPageOrder,
