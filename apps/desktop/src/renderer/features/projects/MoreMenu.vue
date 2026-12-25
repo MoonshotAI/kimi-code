@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
+import { useIsMobile } from '../../client/composables';
 import { Icon, IconButton, MenuItem } from '../../ui';
 import ActionMenu from '../ActionMenu.vue';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
@@ -22,11 +23,14 @@ withDefaults(
     large?: boolean;
     text?: string;
     inDialog?: boolean;
+    /** What a tooltip says on a computer; a phone has none, so its menu begins with it. */
+    about?: string;
   }>(),
   { icon: 'dots-horizontal' },
 );
 const emit = defineEmits<{ select: [id: string]; toggle: [open: boolean] }>();
 
+const isMobile = useIsMobile();
 const menuRef = ref<InstanceType<typeof ActionMenu> | null>(null);
 const { open, menuStyle, toggleMenu, close, restoreFocus, onMenuKeydown } = useAnchoredMenu(menuRef);
 
@@ -66,6 +70,7 @@ watch(open, (isOpen) => emit('toggle', isOpen));
       @keydown="onMenuKeydown"
       @close="close"
     >
+      <p v-if="about && isMobile" class="more-menu-about">{{ about }}</p>
       <template v-for="item in items" :key="item.id">
         <MenuItem v-if="item.separated" separator />
         <MenuItem :danger="item.danger" :disabled="item.disabled" @click="pick(item.id)">
@@ -88,5 +93,6 @@ watch(open, (isOpen) => emit('toggle', isOpen));
 :global(.more-menu) { width: max-content; min-width: 180px; max-width: min(320px, calc(100vw - 16px)); }
 :global(.more-menu.is-wide) { min-width: 210px; }
 :global(.more-menu.is-in-dialog) { z-index: var(--z-modal-dropdown); }
+.more-menu-about { margin: 0; padding: 0 var(--space-3) var(--space-3); color: var(--color-text-muted); font-size: var(--text-sm); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
 .more-menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

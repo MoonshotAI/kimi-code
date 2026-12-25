@@ -1075,6 +1075,22 @@ GET /api/v1/projects/{project_id} response 200<code=0>.data.model_switches: arra
 GET /api/v1/projects/{project_id} response 200<code=0>.data.model_switches[]: shape fe7bc1e4
 GET /api/v1/projects/{project_id} response 200<code=0>.data.name: string minLength=1
 GET /api/v1/projects/{project_id} response 200<code=0>.data.notifications: shape 9c186737 optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.outcome: array optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.outcome[].added_at: any
+GET /api/v1/projects/{project_id} response 200<code=0>.data.outcome[].child_count: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.outcome[].copied_from: string optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.outcome[].file_count: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.outcome[].id: string minLength=1
+GET /api/v1/projects/{project_id} response 200<code=0>.data.outcome[].kind: enum "file"|"folder"
+GET /api/v1/projects/{project_id} response 200<code=0>.data.outcome[].mime_type: string optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.outcome[].name: string minLength=1
+GET /api/v1/projects/{project_id} response 200<code=0>.data.outcome[].note: string optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.outcome[].path: string minLength=1
+GET /api/v1/projects/{project_id} response 200<code=0>.data.outcome[].replaced_at: any optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.outcome[].size: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.outcome[].thread_id: string minLength=1 optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.outcome[].written_as_text: boolean optional
+GET /api/v1/projects/{project_id} response 200<code=0>.data.outcome[]: object closed
 GET /api/v1/projects/{project_id} response 200<code=0>.data.outputs: array
 GET /api/v1/projects/{project_id} response 200<code=0>.data.outputs[].id: string minLength=1
 GET /api/v1/projects/{project_id} response 200<code=0>.data.outputs[].mime_type: string optional
@@ -1086,6 +1102,7 @@ GET /api/v1/projects/{project_id} response 200<code=0>.data.outputs[].updated_at
 GET /api/v1/projects/{project_id} response 200<code=0>.data.outputs[]: object closed
 GET /api/v1/projects/{project_id} response 200<code=0>.data.paths.files_dir: string minLength=1
 GET /api/v1/projects/{project_id} response 200<code=0>.data.paths.memory_dir: string minLength=1
+GET /api/v1/projects/{project_id} response 200<code=0>.data.paths.outcome_dir: string minLength=1 optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.paths.outputs_dir: string minLength=1
 GET /api/v1/projects/{project_id} response 200<code=0>.data.paths.roles_dir: string minLength=1
 GET /api/v1/projects/{project_id} response 200<code=0>.data.paths.root_dir: string minLength=1
@@ -3935,6 +3952,22 @@ POST /api/v1/projects response 200<code=0>.data.model_switches: array optional
 POST /api/v1/projects response 200<code=0>.data.model_switches[]: shape fe7bc1e4
 POST /api/v1/projects response 200<code=0>.data.name: string minLength=1
 POST /api/v1/projects response 200<code=0>.data.notifications: shape 9c186737 optional
+POST /api/v1/projects response 200<code=0>.data.outcome: array optional
+POST /api/v1/projects response 200<code=0>.data.outcome[].added_at: any
+POST /api/v1/projects response 200<code=0>.data.outcome[].child_count: integer minimum=0 maximum=9007199254740991 optional
+POST /api/v1/projects response 200<code=0>.data.outcome[].copied_from: string optional
+POST /api/v1/projects response 200<code=0>.data.outcome[].file_count: integer minimum=0 maximum=9007199254740991 optional
+POST /api/v1/projects response 200<code=0>.data.outcome[].id: string minLength=1
+POST /api/v1/projects response 200<code=0>.data.outcome[].kind: enum "file"|"folder"
+POST /api/v1/projects response 200<code=0>.data.outcome[].mime_type: string optional
+POST /api/v1/projects response 200<code=0>.data.outcome[].name: string minLength=1
+POST /api/v1/projects response 200<code=0>.data.outcome[].note: string optional
+POST /api/v1/projects response 200<code=0>.data.outcome[].path: string minLength=1
+POST /api/v1/projects response 200<code=0>.data.outcome[].replaced_at: any optional
+POST /api/v1/projects response 200<code=0>.data.outcome[].size: integer minimum=0 maximum=9007199254740991 optional
+POST /api/v1/projects response 200<code=0>.data.outcome[].thread_id: string minLength=1 optional
+POST /api/v1/projects response 200<code=0>.data.outcome[].written_as_text: boolean optional
+POST /api/v1/projects response 200<code=0>.data.outcome[]: object closed
 POST /api/v1/projects response 200<code=0>.data.outputs: array
 POST /api/v1/projects response 200<code=0>.data.outputs[].id: string minLength=1
 POST /api/v1/projects response 200<code=0>.data.outputs[].mime_type: string optional
@@ -3946,6 +3979,7 @@ POST /api/v1/projects response 200<code=0>.data.outputs[].updated_at: any
 POST /api/v1/projects response 200<code=0>.data.outputs[]: object closed
 POST /api/v1/projects response 200<code=0>.data.paths.files_dir: string minLength=1
 POST /api/v1/projects response 200<code=0>.data.paths.memory_dir: string minLength=1
+POST /api/v1/projects response 200<code=0>.data.paths.outcome_dir: string minLength=1 optional
 POST /api/v1/projects response 200<code=0>.data.paths.outputs_dir: string minLength=1
 POST /api/v1/projects response 200<code=0>.data.paths.roles_dir: string minLength=1
 POST /api/v1/projects response 200<code=0>.data.paths.root_dir: string minLength=1

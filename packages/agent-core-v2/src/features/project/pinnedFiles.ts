@@ -13,6 +13,7 @@ export interface ProjectPinEntry {
   readonly id: string;
   readonly name: string;
   readonly path: string;
+  readonly worktree?: string;
   readonly kind: 'file' | 'folder';
   readonly note?: string;
   readonly threadId: string;
@@ -81,6 +82,7 @@ async function entryOf(pin: StoredPin, mainFolder: string | undefined): Promise<
     id: pin.id,
     name: basename(path),
     path,
+    ...(pin.worktree === undefined ? {} : { worktree: pin.worktree }),
     ...(pin.note === undefined ? {} : { note: pin.note }),
     threadId: pin.threadId,
     pinnedAt: pin.pinnedAt,

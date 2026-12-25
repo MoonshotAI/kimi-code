@@ -532,6 +532,15 @@ describe('what the coordinator did', () => {
     expect(lines(chat(turns, { sessionId: 'plain' }).host)).toEqual([]);
   });
 
+  it('names what was added to Outcome or taken away, and what an earlier version pinned', () => {
+    const { detail } = atlasProjectFixture();
+    projectsStore().detailById = { [detail.id]: detail };
+    const added = { ok: true, added: [{ name: 'plan.md', path: '/o/plan.md', kind: 'file' }], removed: ['old.md'] };
+    const pinned = { ok: true, pinned: [{ name: 'a.md', path: '/a.md', kind: 'file' }], unpinned: [] };
+    const turns = [assistant([tool('AddToOutcome', { add: [{ name: 'plan.md', content: 'x' }], remove: ['old.md'] }, added), tool('PinFiles', { pin: [{ path: '/a.md' }] }, pinned)])];
+    expect(lines(chat(turns).host)).toEqual(['Added plan.md to Outcome', 'Took old.md out of Outcome', 'Pinned a.md']);
+  });
+
   it('shows a changed role with the text before and after, and leads to editing it', async () => {
     const call = tool('RoleWrite', { role: 'writer' }, {
       role_id: 'writer',

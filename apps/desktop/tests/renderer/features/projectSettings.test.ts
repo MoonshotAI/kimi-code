@@ -575,7 +575,8 @@ describe('deleting the project', () => {
     render(DeleteProjectDialog, { projectId: 'atlas', onDeleted: deleted });
     await settle(12);
     const losses = [...document.querySelectorAll('[data-loss]')].map((item) => item.getAttribute('data-loss'));
-    expect(losses).toEqual(['instructions', 'memory', 'roles', 'outputs', 'uploads', 'scripts']);
+    expect(losses).toEqual(['instructions', 'memory', 'roles', 'outcome', 'outputs', 'uploads', 'scripts']);
+    expect(textOf(field('[data-loss="outcome"]'))).toContain(`Outcome, ${atlas().detail.outcome!.length} items`);
     expect(textOf(field('[data-loss="outputs"]'))).toContain(`${atlas().detail.outputs.length} files the sub-sessions made`);
     expect(textOf(field('[data-loss="memory"]'))).toContain('Memory, 3 notes');
     expect(textOf(field('[data-loss="outputs"]'))).toContain(atlas().detail.outputs[0]!.name);
@@ -588,9 +589,9 @@ describe('deleting the project', () => {
   });
 
   it.each([
-    ['no files made', { outputs: [] }, ['instructions', 'memory', 'roles', 'uploads', 'scripts']],
-    ['an empty MEMORY.md only', { memory: [{ file: 'MEMORY.md', isIndex: true, size: 0, updatedAt: '2026-12-24T00:00:00.000Z' }] }, ['instructions', 'roles', 'outputs', 'uploads', 'scripts']],
-    ['nothing at all', { instructions: ' ', memory: [], roles: [], outputs: [], files: [] }, ['settings']],
+    ['no files made', { outcome: [], outputs: [] }, ['instructions', 'memory', 'roles', 'uploads', 'scripts']],
+    ['an empty MEMORY.md only', { memory: [{ file: 'MEMORY.md', isIndex: true, size: 0, updatedAt: '2026-12-24T00:00:00.000Z' }] }, ['instructions', 'roles', 'outcome', 'outputs', 'uploads', 'scripts']],
+    ['nothing at all', { instructions: ' ', memory: [], roles: [], outcome: [], outputs: [], files: [] }, ['settings']],
   ])('lists only what exists: %s', async (_name, patch, expected) => {
     Object.assign(atlas().detail, patch);
     if (expected.length === 1) atlas().scripts = [];

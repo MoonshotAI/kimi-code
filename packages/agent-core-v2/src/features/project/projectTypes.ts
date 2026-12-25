@@ -141,6 +141,14 @@ export interface ProjectOutcomeEntry {
   /** The agent that added it; absent for what the user put there. */
   readonly by?: string;
   readonly addedAt: number;
+  /** When it was last replaced, if it was. */
+  readonly replacedAt?: number;
+  /** Where the original is: its path in the repository when it is there. Absent for a text, and when not known. */
+  readonly copiedFrom?: string;
+  /** Handed in as a text, not copied. */
+  readonly writtenAsText?: boolean;
+  /** Of a folder: all files in it when it was added, with `size` as their total size. */
+  readonly fileCount?: number;
   readonly size?: number;
   readonly mimeType?: string;
   readonly childCount?: number;

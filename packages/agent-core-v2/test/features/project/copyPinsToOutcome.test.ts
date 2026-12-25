@@ -27,8 +27,11 @@ test('what an earlier version pinned is copied into the outcome folder once, and
   await writeFile(join(approvalsDir, 'pinned-files.json'), JSON.stringify({ pins }));
 
   const [snapshot] = await Promise.all([store.getSnapshot(engine.projectId), store.getSnapshot(engine.projectId)]);
-  expect(snapshot!.outcome.map(({ name, by, note, kind }) => [name, by, note, kind]).toSorted()).toEqual([
-    ['docs report.md', 't1', undefined, 'file'], ['plan.md', 't2', undefined, 'file'], ['report.md', 't1', 'The report', 'file'], ['site', 't1', undefined, 'folder'],
+  expect(snapshot!.outcome.map(({ name, by, note, kind, addedAt, copiedFrom }) => [name, by, note, kind, addedAt, copiedFrom]).toSorted()).toEqual([
+    ['docs report.md', 't1', undefined, 'file', 3, 'docs/report.md'],
+    ['plan.md', 't2', undefined, 'file', 4, 'plan.md'],
+    ['report.md', 't1', 'The report', 'file', 1, 'outputs/report.md'],
+    ['site', 't1', undefined, 'folder', 2, 'site'],
   ]);
   for (const file of files) expect(await readFile(file, 'utf8')).toBe(file);
 

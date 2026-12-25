@@ -32,6 +32,11 @@ interface OutcomeRecord {
   readonly by: string;
   readonly note?: string;
   readonly addedAt: number;
+  readonly replacedAt?: number;
+  readonly copiedFrom?: string;
+  readonly writtenAsText?: boolean;
+  readonly fileCount?: number;
+  readonly size?: number;
 }
 
 /** The user took this away; the agent may not add it again by itself. */
@@ -76,9 +81,17 @@ export type OutcomeResult =
     }
   | { readonly ok: false; readonly message: string };
 
-type Source =
-  | { readonly content: string }
-  | { readonly from: string; readonly folder: boolean; readonly folders: readonly string[]; readonly files: readonly string[]; readonly leftOut: number };
+interface CopySource {
+  readonly from: string;
+  readonly shownFrom: string;
+  readonly folder: boolean;
+  readonly folders: readonly string[];
+  readonly files: readonly string[];
+  readonly bytes: number;
+  readonly leftOut: number;
+}
+
+type Source = { readonly content: string } | CopySource;
 
 const locks = new Map<string, Promise<unknown>>();
 
@@ -124,6 +137,14 @@ function sameName(a: string, b: string): boolean {
   return a.normalize('NFC').toLowerCase() === b.normalize('NFC').toLowerCase();
 }
 
+function changedAt({ addedAt, replacedAt }: Pick<OutcomeRecord, 'addedAt' | 'replacedAt'>): number {
+  return replacedAt ?? addedAt;
+}
+
+function pickDefined<K extends keyof OutcomeRecord>(record: OutcomeRecord | undefined, keys: readonly K[]): Partial<Pick<OutcomeRecord, K>> {
+  return Object.fromEntries(keys.flatMap((key) => (record?.[key] === undefined ? [] : [[key, record[key]]]))) as Partial<Pick<OutcomeRecord, K>>;
+}
+
 /** What is in the outcome folder now, whoever put it there, newest first. */
 export async function listOutcome(store: IProjectStoreService, projectId: string): Promise<readonly ProjectOutcomeEntry[]> {
   const { outcomeDir } = store.pathsOf(projectId);
@@ -143,14 +164,14 @@ export async function listOutcome(store: IProjectStoreService, projectId: string
         path: join(outcomeDir, file.name),
         kind: file.isDirectory ? 'folder' : 'file',
         ...(record?.note === undefined ? {} : { note: record.note }),
-        ...(record === undefined ? {} : { by: record.by }),
+        ...pickDefined(record, ['by', 'replacedAt', 'copiedFrom', 'writtenAsText', ...(file.isDirectory ? (['fileCount', 'size'] as const) : [])]),
         addedAt: record?.addedAt ?? file.updatedAt,
         ...(file.size === undefined ? {} : { size: file.size }),
         ...(file.mimeType === undefined ? {} : { mimeType: file.mimeType }),
         ...(file.childCount === undefined ? {} : { childCount: file.childCount }),
       };
     })
-    .toSorted((a, b) => b.addedAt - a.addedAt);
+    .toSorted((a, b) => changedAt(b) - changedAt(a));
 }
 
 /** What a thread added since `since`, its turn's start: a report names only the results of that turn. */
@@ -162,10 +183,12 @@ export async function addedToOutcomeSince(
 ): Promise<readonly ProjectOutcomeEntry[]> {
   if (projectId === undefined) return [];
   const entries = await listOutcome(store, projectId).catch(() => []);
-  return entries.filter((entry) => entry.by === threadId && entry.addedAt >= since).toReversed();
+  return entries.filter((entry) => entry.by === threadId && changedAt(entry) >= since).toReversed();
 }
 
 interface Boundaries {
+  /** Folders whose files are named by their path inside: the worktree, the main folder and the project's own folder. */
+  readonly named: readonly string[];
   readonly roots: readonly string[];
   /** Data of the projects and folders that the user closed to this one. */
   readonly isClosed: (path: string) => boolean;
@@ -173,16 +196,18 @@ interface Boundaries {
 
 async function boundariesOf(store: IProjectStoreService, projectId: string, folder: string | undefined): Promise<Boundaries> {
   const meta = await store.get(projectId);
-  const { outputsDir, approvalsDir } = store.pathsOf(projectId);
+  const { rootDir, outputsDir, approvalsDir } = store.pathsOf(projectId);
   const canonical = (paths: readonly (string | undefined)[]): Promise<string[]> =>
     Promise.all(paths.filter((path): path is string => path !== undefined && path !== '').map((path) => canonicalPath(path)));
-  const [roots, [earlier], closed] = await Promise.all([
+  const [named, roots, [earlier], closed] = await Promise.all([
+    canonical([folder, meta?.workspacePath, rootDir]),
     canonical([folder, meta?.workspacePath, outputsDir, ...(meta?.authorizedPaths ?? [])]),
     canonical([outputsDir]),
     canonical([store.projectsDir, join(approvalsDir, '..', '..')]),
   ]);
   const revoked = await canonical(meta?.revokedPaths ?? []);
   return {
+    named,
     roots,
     isClosed: (path) =>
       revoked.some((dir) => isSameOrInsidePath(path, dir)) ||
@@ -191,7 +216,7 @@ async function boundariesOf(store: IProjectStoreService, projectId: string, fold
 }
 
 /** What would be copied, or why it cannot be. */
-async function sourceOf(path: string, { roots, isClosed }: Boundaries): Promise<Source | string> {
+async function sourceOf(path: string, { named, roots, isClosed }: Boundaries): Promise<Source | string> {
   const info = await stat(path).catch(() => undefined);
   if (info === undefined || !(info.isFile() || info.isDirectory())) return `${path} does not exist.`;
   const from = await canonicalPath(path);
@@ -222,7 +247,9 @@ async function sourceOf(path: string, { roots, isClosed }: Boundaries): Promise<
   if (!(info.isDirectory() ? await walk('') : fits(info.size))) {
     return `${path} is too large for Outcome, which takes at most ${String(OUTCOME_MAX_MB)} MB and ${String(OUTCOME_MAX_FILES)} files at once. Add only the finished file, or a smaller folder.`;
   }
-  return { from, folder: info.isDirectory(), folders, files, leftOut };
+  const home = named.find((dir) => isSameOrInsidePath(from, dir));
+  const shownFrom = home === undefined ? from : relative(home, from) || basename(from);
+  return { from, shownFrom, folder: info.isDirectory(), folders, files, bytes, leftOut };
 }
 
 async function copyTo(target: string, source: Source): Promise<void> {
@@ -328,7 +355,15 @@ export async function changeOutcome(
         await rename(join(temporary, String(index)), join(outcomeDir, name));
         const shownNote = note ?? earlier?.note;
         added.push({
-          record: { name, wanted: wantedName, by: request.by, ...(shownNote === undefined ? {} : { note: shownNote }), addedAt: now + index },
+          record: {
+            name,
+            wanted: wantedName,
+            by: request.by,
+            ...(shownNote === undefined ? {} : { note: shownNote }),
+            ...(earlier === undefined ? { addedAt: now + index } : { addedAt: earlier.addedAt, replacedAt: now + index }),
+            ...('content' in source ? { writtenAsText: true } : { copiedFrom: source.shownFrom }),
+            ...('content' in source || !source.folder ? {} : { fileCount: source.files.length, size: source.bytes }),
+          },
           replaced: earlier !== undefined,
           leftOut: 'content' in source ? 0 : source.leftOut,
         });

@@ -2883,6 +2883,10 @@ export interface AppProjectOutcomeEntry {
   note?: string;
   threadId?: string;
   addedAt: string;
+  replacedAt?: string;
+  copiedFrom?: string;
+  writtenAsText?: boolean;
+  fileCount?: number;
   size?: number;
   mimeType?: string;
   childCount?: number;

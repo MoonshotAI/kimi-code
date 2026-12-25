@@ -7892,6 +7892,82 @@
               "notifications": {
                 "$ref": "#/components/schemas/GetProjectsResponseOkProjectNotifications"
               },
+              "outcome": {
+                "description": "What is in the outcome folder of the project, newest first. Absent in versions without that folder.",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "added_at": {},
+                    "child_count": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "copied_from": {
+                      "description": "Where the original is: its path in the repository when it is there.",
+                      "type": "string"
+                    },
+                    "file_count": {
+                      "description": "Of a folder: all files in it when it was added. size is their total size then.",
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "id": {
+                      "description": "Its file id: content, folder entries and deletion go through the file routes.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "file",
+                        "folder"
+                      ],
+                      "type": "string"
+                    },
+                    "mime_type": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "replaced_at": {
+                      "description": "When it was last replaced, if it was."
+                    },
+                    "size": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "thread_id": {
+                      "description": "The thread that added it. Absent for what the coordinator or the user put there.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "written_as_text": {
+                      "description": "An agent handed it in as a text; there is no original.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "path",
+                    "kind",
+                    "added_at"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "outputs": {
                 "items": {
                   "additionalProperties": false,
@@ -7945,6 +8021,10 @@
                     "minLength": 1,
                     "type": "string"
                   },
+                  "outcome_dir": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "outputs_dir": {
                     "minLength": 1,
                     "type": "string"
@@ -7968,7 +8048,7 @@
                 "type": "object"
               },
               "pins": {
-                "description": "The files and folders that threads pinned as their results, newest first. Their content goes through the file routes with the file id \"pin:\" and the pin id.",
+                "description": "The files and folders that threads of earlier versions pinned as their results, newest first; now they are added to outcome. Their content goes through the file routes with the file id \"pin:\" and the pin id.",
                 "items": {
                   "additionalProperties": false,
                   "properties": {

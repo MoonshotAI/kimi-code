@@ -42,9 +42,14 @@ describe('the outcome folder', () => {
     await writeFile(join(main, 'site', 'img', 'a.svg'), 'a');
     await writeFile(join(main, 'site', '.env'), 'secret');
     await symlink(join(main, '..'), join(main, 'site', 'out'));
-    await writeFile(join(main, 'report.md'), 'one');
-    const result = await add('t1', { path: 'report.md', note: 'The report' }, { path: 'site' }, { name: 'plan.md', content: '# Plan' });
-    expect(result).toMatchObject({ ok: true, added: [{ name: 'report.md', replaced: false }, { name: 'site', kind: 'folder', leftOut: 2 }, { name: 'plan.md' }] });
+    await mkdir(join(main, 'docs'));
+    await writeFile(join(main, 'docs', 'report.md'), 'one');
+    const result = await add('t1', { path: 'docs/report.md', note: 'The report' }, { path: 'site' }, { name: 'plan.md', content: '# Plan' });
+    expect(result).toMatchObject({ ok: true, added: [
+      { name: 'report.md', replaced: false, copiedFrom: 'docs/report.md' },
+      { name: 'site', kind: 'folder', leftOut: 2, copiedFrom: 'site', fileCount: 2, size: 6 },
+      { name: 'plan.md', writtenAsText: true },
+    ] });
     await rm(main, { recursive: true });
     expect(await readFile(join(outcomeDir, 'report.md'), 'utf8')).toBe('one');
     expect(await readFile(join(outcomeDir, 'plan.md'), 'utf8')).toBe('# Plan');
@@ -58,9 +63,9 @@ describe('the outcome folder', () => {
 
   it('replaces an own copy, and gives a name that another one has a number', async () => {
     const { outcomeDir, change, add, names } = await setUp();
-    await add('t1', { name: 'report.md', content: 'one', note: 'First' });
+    const first = await add('t1', { name: 'report.md', content: 'one', note: 'First' });
     expect(await add('t2', { name: 'Report.md', content: 'other' })).toMatchObject({ ok: true, added: [{ name: 'Report 2.md' }] });
-    expect(await add('t1', { name: 'report.md', content: 'two' })).toMatchObject({ added: [{ name: 'report.md', note: 'First', replaced: true }] });
+    expect(await add('t1', { name: 'report.md', content: 'two' })).toMatchObject({ added: [{ name: 'report.md', note: 'First', replaced: true, addedAt: first.ok && first.added[0]!.addedAt, replacedAt: expect.any(Number) }] });
     expect(await add('t2', { name: 'Report.md', content: 'again' })).toMatchObject({ added: [{ name: 'Report 2.md', replaced: true }] });
     expect(await names()).toEqual(['Report 2.md', 'report.md']);
     expect(await readFile(join(outcomeDir, 'report.md'), 'utf8')).toBe('two');

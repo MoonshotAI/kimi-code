@@ -1,4 +1,4 @@
-import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'pathe';
 
 import { changeOutcome } from './outcomeFiles';
@@ -19,15 +19,18 @@ async function copyOnce(store: IProjectStoreService, projectId: string, mark: st
   if (await stat(mark).then(() => true, () => false)) return;
   const pins = await listPins(store, projectId);
   if (pins.length === 0) return;
-  const seen = new Set<string>();
-  for (const { path, note, threadId, missing } of pins.toReversed()) {
+  const pinnedAts = new Map<string, number>();
+  for (const { path, worktree, note, threadId, pinnedAt, missing } of pins.toReversed()) {
     if (missing === true) continue;
-    const taken = seen.has(`${threadId}/${basename(path)}`);
-    seen.add(`${threadId}/${basename(path)}`);
-    const name = taken ? `${basename(dirname(path))} ${basename(path)}` : basename(path);
-    await changeOutcome(store, projectId, { by: threadId, folder: dirname(path), add: [{ path, name, note }], remove: [], userAskedFor: () => true })
+    const name = pinnedAts.has(`${threadId}/${basename(path)}`) ? `${basename(dirname(path))} ${basename(path)}` : basename(path);
+    pinnedAts.set(`${threadId}/${name}`, pinnedAt);
+    await changeOutcome(store, projectId, { by: threadId, folder: worktree, add: [{ path, name, note }], remove: [], userAskedFor: () => true })
       .catch(() => undefined);
   }
+  const file = join(dirname(mark), 'outcome.json');
+  const records = JSON.parse(await readFile(file, 'utf8').catch(() => '{"entries":[]}')) as { entries: { by: string; wanted: string; addedAt: number }[] };
+  const entries = records.entries.map((entry) => ({ ...entry, addedAt: pinnedAts.get(`${entry.by}/${entry.wanted}`) ?? entry.addedAt }));
   await mkdir(dirname(mark), { recursive: true });
+  await writeFile(file, `${JSON.stringify({ ...records, entries }, null, 2)}\n`, 'utf8');
   await writeFile(mark, `${JSON.stringify({ at: Date.now() })}\n`, 'utf8');
 }

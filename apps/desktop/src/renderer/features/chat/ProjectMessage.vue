@@ -8,7 +8,6 @@ import { mentionIconSvg } from '../../editor/features/mention';
 import { panelApiKey } from '../../client/panel';
 import { useProjectPane } from '../../client/composables';
 import { projectsStore, sessionsStore } from '../../client/stores';
-import { PIN_FILE_ID_PREFIX } from '../projects/fileItems';
 import type { AppProjectReportPin } from '../../core/api';
 import PeerIcon from './PeerIcon.vue';
 import { previewText, type ProjectMessageView, type ProjectReportItem } from './projectMessageView';
@@ -45,8 +44,7 @@ const pane = useProjectPane(paneSessionId);
 
 function pinnedFolderId(pin: AppProjectReportPin): string | undefined {
   const projectId = sessionsStore().sessions.find((session) => session.id === paneSessionId.value)?.projectId;
-  const pinned = projectId ? projectsStore().detailById[projectId]?.pins.find((item) => item.kind === 'folder' && item.path === pin.path) : undefined;
-  return pinned === undefined ? undefined : `${PIN_FILE_ID_PREFIX}${pinned.id}`;
+  return projectId ? projectsStore().detailById[projectId]?.outcome?.find((item) => item.kind === 'folder' && item.path === pin.path)?.id : undefined;
 }
 
 /** Files open in the preview from the line of pins below a report, folders on their page in Details. */
