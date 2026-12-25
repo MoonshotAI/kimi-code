@@ -353,7 +353,6 @@ async function runFetchModels(): Promise<void> {
         ...(result.detail !== undefined && result.detail !== ''
           ? { message: result.detail }
           : {}),
-        position: 'top-center',
       });
       return;
     }
