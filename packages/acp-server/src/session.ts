@@ -203,7 +203,7 @@ interface CompactionPrompt {
   cancelRequested: boolean;
 }
 
-const COMPACTED_CALL_ID_PREFIX = 'compacted:';
+const REPLAYED_CALL_ID_PREFIX = 'replayed:';
 
 export class AcpSession {
   private readonly klient: Klient;
@@ -521,7 +521,7 @@ export class AcpSession {
       cwd,
       skillCommandMap: this.resolveCommands().skillCommandMap,
       images: await readUserImages(messages, this.resolveMediaStore?.(this.sessionId)),
-      callIdPrefix: messages === history ? undefined : COMPACTED_CALL_ID_PREFIX,
+      callIdPrefix: REPLAYED_CALL_ID_PREFIX,
       runningTurnId: [...this.agentStartedTurnIds].at(-1),
     });
     for (const update of updates) {
