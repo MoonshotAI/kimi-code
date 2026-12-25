@@ -282,6 +282,7 @@ export default {
     replyInChat: 'reply in chat',
     skip: 'Skip',
     continue: 'Continue',
+    chooseMany: 'Choose one or more',
     answered: 'Answered',
     previousThread: 'Previous thread that asks',
     nextThread: 'Next thread that asks',

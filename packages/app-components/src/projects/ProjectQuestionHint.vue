@@ -2,7 +2,7 @@
 import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
 
-defineProps<{ count: number }>();
+defineProps<{ count: number; below?: boolean }>();
 const emit = defineEmits<{ show: [] }>();
 const { t } = useI18n();
 </script>
@@ -10,7 +10,7 @@ const { t } = useI18n();
 <template>
   <div class="pq-hint">
     <button type="button" class="pq-hint-button" @click="emit('show')">
-      <Icon name="arrow-up" size="sm" />
+      <Icon :name="below ? 'arrow-down' : 'arrow-up'" size="sm" />
       <span>{{ t('projects.question.forYou', { n: count }, count) }}</span>
     </button>
   </div>

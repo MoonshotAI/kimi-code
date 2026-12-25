@@ -18,7 +18,7 @@ const emit = defineEmits<{
   answer: [questionId: string, response: QuestionResponse];
   dismiss: [questionId: string];
   replyInChat: [];
-  visible: [shown: boolean];
+  visible: [shown: boolean, below: boolean];
   page: [index: number];
 }>();
 
@@ -129,7 +129,9 @@ function observe(): void {
   if (el === undefined || typeof IntersectionObserver === 'undefined') return;
   observer = new IntersectionObserver(([entry]) => {
     if (entry === undefined) return;
-    emit('visible', entry.isIntersecting && entry.intersectionRect.height >= Math.min(48, entry.boundingClientRect.height));
+    const room = entry.rootBounds?.height ?? Number.POSITIVE_INFINITY;
+    const whole = entry.intersectionRatio > 0.98 || entry.intersectionRect.height >= room - 1;
+    emit('visible', entry.isIntersecting && whole, entry.boundingClientRect.top > (entry.rootBounds?.top ?? 0));
   }, { root: scrollRoot(el), rootMargin: `0px 0px -${Math.max(0, Math.round(props.bottomInset ?? 0))}px 0px`, threshold: [0, 0.1, 0.25, 0.5, 1] });
   observer.observe(el);
 }
@@ -160,11 +162,12 @@ defineExpose({ reveal });
 <template>
   <div v-if="current" class="pq" :class="{ 'is-stack': stacked }">
     <div class="pq-stack">
-    <section ref="rootRef" class="pq-card" :aria-label="t('projects.question.card')" :aria-busy="busy || undefined" @keydown="onKeydown">
+    <section ref="rootRef" class="pq-card" tabindex="-1" :style="{ scrollMarginBottom: `${Math.round(bottomInset ?? 0) + 12}px` }" :aria-label="t('projects.question.card')" :aria-busy="busy || undefined" @keydown="onKeydown">
       <span class="pq-sr" role="status" aria-live="polite">{{ announcement }}</span>
       <div v-if="$slots.head" class="pq-head"><slot name="head" /></div>
       <Markdown class="pq-question" :text="current.question" />
       <Markdown v-if="current.body" class="pq-body" :text="current.body" />
+      <p v-if="current.multiSelect" class="pq-many">{{ t('projects.question.chooseMany') }}</p>
       <div ref="optionsRef" class="pq-options" role="group" :aria-label="plain(current.question)">
         <button
           v-for="(option, index) in current.options"
@@ -200,7 +203,7 @@ defineExpose({ reveal });
         </span>
         <Button
           v-if="current.multiSelect"
-          size="sm"
+          size="xs"
           variant="secondary"
           :disabled="currentChosen.length === 0"
           :loading="busyKind === 'answer'"
@@ -240,8 +243,9 @@ defineExpose({ reveal });
   z-index: 2;
   padding: 16px;
   border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   background: var(--color-bg);
+  box-shadow: var(--shadow-sm);
 }
 /* Two thin edges below the card when it holds several questions. */
 .pq-stack { position: relative; }
@@ -251,25 +255,33 @@ defineExpose({ reveal });
   content: '';
   position: absolute;
   height: 24px;
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-lg);
+  border: var(--p-hairline) solid var(--color-line-strong);
+  border-radius: var(--radius-xl);
   background: var(--color-bg);
 }
 .pq.is-stack .pq-stack::before { right: 8px; bottom: 4px; left: 8px; z-index: 1; }
 .pq.is-stack .pq-stack::after { right: 16px; bottom: 0; left: 16px; z-index: 0; }
 .pq-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.pq-question { font-weight: var(--weight-medium); line-height: 22px; overflow-wrap: anywhere; }
+.pq-question, .pq-body {
+  --markdown-block-space-before: 0px;
+  --markdown-heading-space-before: 0px;
+  --markdown-paragraph-gap: 6px;
+  --markdown-font-family: var(--font-ui);
+  --markdown-body-font-size: var(--text-base);
+  --markdown-body-line-height: 22px;
+}
+.pq-question { --markdown-font-weight-regular: var(--weight-medium); overflow-wrap: anywhere; }
 .pq-question :deep(p), .pq-body :deep(p) { margin: 0; }
 .pq-question :deep(strong) { font-weight: var(--weight-semibold); }
-.pq-body { max-height: 30vh; margin-top: 4px; overflow: auto; color: var(--color-text-muted); font-size: var(--text-sm); }
-.pq-options { display: flex; flex-direction: column; gap: 2px; margin: 10px -8px 0; }
+.pq-body { --markdown-body-font-size: var(--text-sm); --markdown-body-line-height: 20px; --markdown-text-color: var(--color-text-muted); max-height: 30vh; margin-top: 4px; overflow: auto; }
+.pq-options { display: flex; flex-direction: column; gap: 1px; margin: 6px -8px 0; }
 .pq-option {
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr);
   column-gap: 12px;
   align-items: start;
   width: 100%;
-  padding: 7px 8px;
+  padding: 4px 8px;
   border: 0;
   border-radius: var(--radius-md);
   background: none;
@@ -306,7 +318,7 @@ defineExpose({ reveal });
   line-height: 20px;
 }
 .pq-description { grid-column: 2; margin-top: -3px; color: var(--color-text-muted); font-size: var(--text-sm); line-height: 19px; overflow-wrap: anywhere; }
-.pq-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: 12px; }
+.pq-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: 6px; }
 .pq-reply { color: var(--color-text-muted); font-size: var(--text-sm); line-height: 20px; }
 .pq-link {
   padding: 0;
@@ -325,6 +337,9 @@ defineExpose({ reveal });
 .pq-link:disabled { cursor: default; opacity: .6; }
 .pq-dot { margin: 0 6px; }
 .pq-pager { display: flex; align-items: center; justify-content: flex-end; gap: 2px; margin-top: 2px; color: var(--color-text-muted); font-size: var(--text-sm); }
+.pq-card:focus { outline: none; }
+.pq-card:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.pq-many { margin: 4px 0 0; color: var(--color-text-muted); font-size: var(--text-sm); line-height: 20px; }
 .pq-head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; margin-bottom: 8px; color: var(--color-text-muted); font-size: var(--text-sm); }
 .pq-gap { width: 12px; }
 .pq-of { min-width: 28px; text-align: center; font-variant-numeric: tabular-nums; }
