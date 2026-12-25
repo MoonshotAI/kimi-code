@@ -1,31 +1,25 @@
 import {
-  bootstrap,
+  createHarness,
   ConfigWarning,
   CapabilityChanged,
   IConfigService,
   IEventService,
-  IFeatureManager,
-  IFlagService,
   IProviderDiscoveryService,
-  ISessionIndex,
   ISessionManager,
   ICapabilityService,
   IPluginService,
   IPluginUiGovernanceService,
   IEnvironmentService,
-  IProjectService,
   IAgentLifecycleService,
   IAgentEnvironmentBindingService,
   ISessionContext,
   MAIN_AGENT_ID,
   NOTIFY_USER_UI_CAPABILITY,
   PluginChanged,
-  logSeed,
-  prepareAppShutdown,
   resolveConfigPath,
   resolveKimiHome,
   resolveLoggingConfig,
-  shutdownApp,
+  type IDisposable,
   type Scope,
   type ScopeSeed,
   type ClientKind,
@@ -84,7 +78,6 @@ import {
   shutdownServerTelemetry,
 } from './services/telemetry';
 import { createServerSessionRating } from './services/sessionRating';
-import { ConversationService } from './services/conversation/conversationService';
 import type { FeedbackProxyResolver } from './services/feedback/feedbackService';
 import { ModelCatalogRefreshScheduler } from './services/modelCatalog/modelCatalogRefreshScheduler';
 import { HostBridgeManager, hostSnapshots } from './services/hosts/hostBridgeManager';
@@ -231,36 +224,63 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
         };
   const experimentalProfile =
     opts.hostIdentity.platform === 'kimi_code_desktop' ? 'desktop' : 'cli';
-  const { app: core } = bootstrap(
-    {
-      homeDir,
-      configPath,
-      env: baseBootstrapEnv,
-      clientIdentity: opts.hostIdentity,
-      args: {
-        requestHeaders: createKimiDefaultHeaders({ homeDir, ...opts.hostIdentity }),
-        skillDirs: opts.skillDirs,
-        displayName: opts.hostIdentity.displayName,
-        replyRendering: opts.hostIdentity.replyRendering,
-        uiCapabilities: [NOTIFY_USER_UI_CAPABILITY],
-        surface: opts.hostIdentity.platform === 'kimi_code_desktop' ? 'desktop' : 'web',
-        experimentalProfile,
-        clientKind: opts.clientKind,
-      },
+  let telemetry: ServerTelemetry = {};
+  let legacyAcpBindingSubscription: IDisposable | undefined;
+  const harness = await createHarness({
+    homeDir,
+    configPath,
+    env: baseBootstrapEnv,
+    clientIdentity: opts.hostIdentity,
+    args: {
+      requestHeaders: createKimiDefaultHeaders({ homeDir, ...opts.hostIdentity }),
+      skillDirs: opts.skillDirs,
+      displayName: opts.hostIdentity.displayName,
+      replyRendering: opts.hostIdentity.replyRendering,
+      uiCapabilities: [NOTIFY_USER_UI_CAPABILITY],
+      surface: opts.hostIdentity.platform === 'kimi_code_desktop' ? 'desktop' : 'web',
+      experimentalProfile,
+      clientKind: opts.clientKind,
     },
-    [...logSeed(logging), ...(opts.seeds ?? [])],
-  );
-  const featureManager = core.accessor.get(IFeatureManager);
-  for (const feature of opts.features ?? []) featureManager.provideUnit(feature);
-  const environments = core.accessor.get(IEnvironmentService);
-  const legacyAcpBindingSubscription = core.accessor.get(ISessionManager).onDidCreateSession?.((event) => {
-    const main = event.handle.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
-    if (main === undefined) return;
-    const binding = main.accessor.get(IAgentEnvironmentBindingService);
-    const current = binding.current;
-    if (current.environmentId !== `acp:${event.sessionId}` || environments.current(current.environmentId) !== undefined) return;
-    binding.bind('local', current.cwd ?? event.handle.accessor.get(ISessionContext).cwd);
+    logging,
+    seeds: opts.seeds,
+    features: opts.features,
+    logger,
+    beforeReady: async (assembled) => {
+      const assembledEnvironments = assembled.accessor.get(IEnvironmentService);
+      legacyAcpBindingSubscription = assembled.accessor.get(ISessionManager).onDidCreateSession?.((event) => {
+        const main = event.handle.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
+        if (main === undefined) return;
+        const binding = main.accessor.get(IAgentEnvironmentBindingService);
+        const current = binding.current;
+        if (current.environmentId !== `acp:${event.sessionId}` || assembledEnvironments.current(current.environmentId) !== undefined) return;
+        binding.bind('local', current.cwd ?? event.handle.accessor.get(ISessionContext).cwd);
+      });
+      if (opts.telemetry === true) {
+        try {
+          telemetry = await initializeServerTelemetry(assembled, homeDir);
+        } catch (error) {
+          logger.warn(
+            { err: error instanceof Error ? error.message : String(error) },
+            'telemetry initialization failed; continuing without telemetry',
+          );
+        }
+      }
+      if (exposureClass !== 'loopback') {
+        logger.warn(
+          { host, exposureClass },
+          'binding non-loopback host without TLS — use a reverse proxy or tunnel in production',
+        );
+        if (!passwordConfigured) {
+          logger.warn(
+            { host, exposureClass },
+            'binding non-loopback host with token-only auth (no KIMI_CODE_PASSWORD) — the bearer token printed in the startup banner is the only credential protecting this server',
+          );
+        }
+      }
+    },
   });
+  const core = harness.core;
+  const environments = core.accessor.get(IEnvironmentService);
 
   const readManagedOAuth = (): { key?: string; oauthHost?: string } | undefined =>
     core.accessor
@@ -288,30 +308,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     configuredOAuthHost: () => readManagedOAuth()?.oauthHost,
   });
 
-  let telemetry: ServerTelemetry = {};
-  if (opts.telemetry === true) {
-    try {
-      telemetry = await initializeServerTelemetry(core, homeDir);
-    } catch (error) {
-      logger.warn(
-        { err: error instanceof Error ? error.message : String(error) },
-        'telemetry initialization failed; continuing without telemetry',
-      );
-    }
-  }
-
-  if (exposureClass !== 'loopback') {
-    logger.warn(
-      { host, exposureClass },
-      'binding non-loopback host without TLS — use a reverse proxy or tunnel in production',
-    );
-    if (!passwordConfigured) {
-      logger.warn(
-        { host, exposureClass },
-        'binding non-loopback host with token-only auth (no KIMI_CODE_PASSWORD) — the bearer token printed in the startup banner is the only credential protecting this server',
-      );
-    }
-  }
   const modelCatalogRefreshScheduler = new ModelCatalogRefreshScheduler(
     core.accessor.get(IProviderDiscoveryService),
     core.accessor.get(IConfigService),
@@ -322,37 +318,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     logger,
     idleReclaimMs,
   );
-
-  await core.accessor.get(IFlagService).ready;
-
-  try {
-    await core.accessor.get(IProjectService).list();
-  } catch (error) {
-    logger.warn(
-      { err: error instanceof Error ? error.message : String(error) },
-      'workspace catalog startup sync failed',
-    );
-  }
-
-  try {
-    const startedAt = Date.now();
-    const indexStatus = await core.accessor.get(ISessionIndex).prepare({ deadlineMs: 3000 });
-    if (indexStatus.state === 'preparing' || indexStatus.state === 'degraded') {
-      logger.warn(
-        {
-          state: indexStatus.state,
-          reason: indexStatus.reason,
-          elapsedMs: Date.now() - startedAt,
-        },
-        'session index not ready within startup budget; serving authoritative reads until ready',
-      );
-    }
-  } catch (error) {
-    logger.warn(
-      { err: error instanceof Error ? error.message : String(error) },
-      'session index prepare failed; falling back to on-demand reads',
-    );
-  }
 
   const worktrees = new SessionWorktreeService(core, { logger, dispatchHeld: heldPromptDispatcher(core) });
   try {
@@ -401,7 +366,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
 
   let rpcServer: { close(): Promise<void> } | undefined;
   let remoteEnvironmentProvider: { dispose(): Promise<void> } | undefined;
-  prepareAppShutdown(core);
 
   const close = async (): Promise<void> => {
     await rpcServer?.close();
@@ -434,7 +398,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       );
     }
     try {
-      await shutdownApp(core, {
+      await harness.close({
         beforeDispose: async () => {
           legacyAcpBindingSubscription?.dispose();
           await remoteEnvironmentProvider?.dispose();
@@ -472,7 +436,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
           opts.managedIdleExitMs ?? DEFAULT_MANAGED_IDLE_EXIT_MS,
           requestClose,
         );
-  const conversations = new ConversationService(core);
+  const conversations = harness.conversations;
   const sessionRating = createServerSessionRating(core, logger);
   const broadcaster = new SessionEventBroadcaster({
     core,
