@@ -97,17 +97,17 @@ function createSessionViews() {
 
   function sessionStatusFor(
     sessionId: string,
-    overrides?: { busy?: boolean; unread?: boolean },
+    overrides?: { busy?: boolean; unread?: boolean; pending?: SessionPendingCounts },
   ): SessionStatusEntry {
     const s = sessionById.value.get(sessionId);
     return sessionStatusEntry(
       {
         busy: overrides?.busy ?? (s !== undefined && isSessionRowBusy(s)),
         unread: overrides?.unread ?? (views.unreadBySession[sessionId] ?? false),
-        pendingInteraction: s?.pendingInteraction,
+        pendingInteraction: overrides?.pending === undefined ? s?.pendingInteraction : 'none',
         lastTurnReason: s?.lastTurnReason,
       },
-      pendingBySession.value[sessionId],
+      overrides?.pending ?? pendingBySession.value[sessionId],
     );
   }
 

@@ -944,10 +944,13 @@ describe('one main-area page at a time (Extensions, Tower Projects, sessions)', 
   });
 
   it('App.vue shows each main-area page only for its own main view', () => {
+    const phoneShell = appSource.slice(appSource.indexOf('<MobileAppShell'), appSource.indexOf('</MobileAppShell>'));
+    expect(phoneShell).toContain('<TowerProjectsView');
+    const mainArea = appSource.replace(phoneShell, '');
     const shownWhen = (tagOrClass: string) => {
-      const start = appSource.indexOf(tagOrClass);
+      const start = mainArea.indexOf(tagOrClass);
       expect(start).toBeGreaterThan(-1);
-      return appSource.slice(appSource.lastIndexOf('<', start), appSource.indexOf('>', start));
+      return mainArea.slice(mainArea.lastIndexOf('<', start), mainArea.indexOf('>', start));
     };
     expect(shownWhen('<ConversationPane')).toContain("v-show=\"mainView === 'chat'");
     expect(shownWhen('<SessionAdminView')).toContain("v-show=\"mainView === 'sessionAdmin'");

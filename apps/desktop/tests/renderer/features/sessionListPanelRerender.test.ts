@@ -16,7 +16,7 @@ const fakes = vi.hoisted(() => ({
     pinnedEntries?: unknown[];
   },
   sessions: null as unknown as { activeSessionId: string | null },
-  projects: { listLoaded: true, sidebarProjects: [] as unknown[], loadProjects: async () => [] },
+  projects: { listLoaded: true, projects: [] as unknown[], sidebarProjects: [] as unknown[], loadProjects: async () => [] },
   shell: null as unknown as { mainView: string },
   workspaceViews: null as unknown as {
     activeWorkspaceId: string | null;

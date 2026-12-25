@@ -13,6 +13,7 @@ import { useInteractionNotifications } from '../../../src/renderer/client/compos
 import { createProjectNotifications, THREAD_NOTICE_DELAY_MS } from '../../../src/renderer/client/composables/useProjectNotifications';
 import { resetProjectPanes, useProjectPane } from '../../../src/renderer/client/composables/useProjectPane';
 import { useSessionSelection } from '../../../src/renderer/client/composables/useSessionSelection';
+import { approvalsStore } from '../../../src/renderer/client/stores/approvals';
 import { notificationsStore } from '../../../src/renderer/client/stores/notifications';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import {
@@ -50,6 +51,11 @@ function snapshots(...list: AppProjectThread[][]): void {
   for (const threads of list) projectActions().setSessionThreads(SID, threads);
 }
 
+function pending(approvals: AppApprovalRequest[] = [], questions: AppQuestionRequest[] = []): void {
+  approvalsStore().approvalsBySession = { [SID]: approvals };
+  approvalsStore().questionsBySession = { [SID]: questions };
+}
+
 function settle(): Notice[] {
   vi.advanceTimersByTime(THREAD_NOTICE_DELAY_MS);
   return shown;
@@ -64,6 +70,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
   shown = [];
   watching = false;
+  pending();
   resetProjectPanes();
   projectActions().resetProjects();
   sessionsStore().sessions = [
@@ -187,14 +194,29 @@ describe('session notices in a project', () => {
     vi.spyOn(notificationsStore(), 'maybeNotifyApproval').mockImplementation(() => void calls.push('approval'));
     vi.spyOn(notificationsStore(), 'maybeNotifyCompletion').mockImplementation(() => void calls.push('turn'));
     const { onQuestionRequested, onApprovalRequested, onMainTurnEnd } = useInteractionNotifications();
-    onQuestionRequested(SID, { questionId: 'q', questions: [], agentId, threadId } as unknown as AppQuestionRequest);
-    onApprovalRequested(SID, { approvalId: 'a', toolName: 'Bash', agentId, threadId } as unknown as AppApprovalRequest);
+    const question = { questionId: 'q', questions: [], agentId, threadId } as unknown as AppQuestionRequest;
+    const approval = { approvalId: 'a', toolName: 'Bash', agentId, threadId } as unknown as AppApprovalRequest;
+    const { approvalsBySession, questionsBySession } = approvalsStore();
+    const before = { approvals: approvalsBySession[SID] ?? [], questions: questionsBySession[SID] ?? [] };
+    pending(before.approvals, [...before.questions, question]);
+    onQuestionRequested(SID, question);
+    pending([...before.approvals, approval], before.questions);
+    onApprovalRequested(SID, approval);
+    pending(before.approvals, before.questions);
     if (agentId === undefined) onMainTurnEnd(SID, 'idle', { firstTurn: false });
     return calls;
   }
 
   it('cover the coordinator', async () => {
     await start();
+    expect(requests()).toEqual(['question', 'approval', 'turn']);
+  });
+
+  it('cover the coordinator also while a thread waits for an answer', async () => {
+    await start({ threads: 'never' });
+    snapshots([thread('t1', 'waiting_on_you')]);
+    pending([{ approvalId: 'a1', sessionId: SID, toolName: 'Bash', agentId: 't1' } as unknown as AppApprovalRequest]);
+    sessionsStore().sessions = sessionsStore().sessions.map((session) => ({ ...session, pendingInteraction: 'approval' as const }));
     expect(requests()).toEqual(['question', 'approval', 'turn']);
   });
 

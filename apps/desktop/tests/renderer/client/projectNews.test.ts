@@ -105,13 +105,20 @@ describe('project news', () => {
   });
 
   it('keeps a bounded number of threads without bringing old news back', () => {
+    const seenAt = (index: number) => START + index * 1000 + 1000;
+    storage.set(PROJECT_NEWS_STORAGE_KEY, JSON.stringify({
+      since: START,
+      seen: Object.fromEntries(Array.from({ length: 1999 }, (_, index) => [`t${index}`, seenAt(index)])),
+    }));
     const store = fresh();
-    for (let index = 0; index < 2005; index += 1) {
-      vi.setSystemTime(START + index * 1000 + 1000);
+    for (let index = 1999; index < 2005; index += 1) {
+      vi.setSystemTime(seenAt(index));
       store.markSeen(`t${index}`);
     }
     const stored = JSON.parse(storage.get(PROJECT_NEWS_STORAGE_KEY)!) as { seen: Record<string, number> };
     expect(Object.keys(stored.seen).length).toBeLessThanOrEqual(2000);
+    expect(stored.seen['t0']).toBeUndefined();
+    expect(stored.seen['t2004']).toBe(seenAt(2004));
     expect(store.threadHasNews(ended(0, { id: 't0' }))).toBe(false);
   });
 });
