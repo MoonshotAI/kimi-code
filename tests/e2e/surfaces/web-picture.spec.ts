@@ -390,18 +390,28 @@ test('the page observer accepts a card that stays hidden until its fade-in start
   expect(await watch(page, cardThatFadesIn("show(); await startLater('backwards');"))).toEqual([]);
 });
 
-test('the page observer accepts a card whose fade-in gets a slightly later start once its first frame is drawn', async ({ page }) => {
-  expect(await watch(page, cardThatFadesIn(`
-    await frame();
-    show();
-    const fade = fadeIn();
-    await scheduler.postTask(() => { fade.startTime = document.timeline.currentTime + 0.05; }, { priority: 'user-blocking' });
-    if (getComputedStyle(card).opacity !== '1') throw new Error('The fade-in had started already.');`))).toEqual([]);
+const readAsNotStarted = `
+  await frame();
+  show();
+  const fade = fadeIn();
+  await fade.ready;
+  await frame();
+  const styleOf = window.getComputedStyle;
+  Object.defineProperty(fade, 'currentTime', { configurable: true, value: -0.05 });
+  window.getComputedStyle = (element) => (element === card ? new Proxy(styleOf(card), { get: (style, name) => (name === 'opacity' ? '1' : style[name]) }) : styleOf(element));
+  await frame();
+  delete fade.currentTime;
+  window.getComputedStyle = styleOf;`;
+
+test('the page observer accepts a card whose fade-in is read as not started, because the clock of the page is rounded down', async ({ page }) => {
+  expect(await watch(page, cardThatFadesIn(readAsNotStarted))).toEqual([]);
 });
 
 for (const [name, steps] of [
   ['is drawn once before its fade-in starts', 'await frame(); show(); fadeIn().startTime = document.timeline.currentTime + 0.05;'],
   ['is drawn once because its fade-in has a tiny delay', 'await frame(); show(); card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600, delay: 0.05 });'],
+  ['is drawn once because its fade-in is put off a little after it started', 'await frame(); show(); const fade = fadeIn(); await fade.ready; await frame(); fade.startTime = document.timeline.currentTime + 0.05;'],
+  ['is drawn once because its fade-in is put off by more than the rounding', 'await frame(); show(); const fade = fadeIn(); await fade.ready; await frame(); fade.startTime = document.timeline.currentTime + 5;'],
   ['is shown before it fades in', 'show(); await frames(10); fadeIn();'],
   ['is fully shown until its fade-in starts', 'show(); await startLater();'],
   ['fades in twice', 'show(); await fadeIn().finished; await frames(10); fadeIn();'],

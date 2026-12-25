@@ -93,6 +93,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const RESTLESS_FRAMES = 60;
   const HEARTBEAT_MS = 1000;
   const HIDDEN = 0.05;
+  const CLOCK_STEP_MS = 0.1;
   const PASSING = '[data-worktree-create-block], .composer-placeholder-overlay, .sending-placeholder, .se .act, .msg-time, .a-time, svg';
   const SCROLLS = '.jump-pill, .conversation-toc';
   const CHANGES = '.sif-diff-button';
@@ -129,7 +130,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   let unsettledFrames = 0;
   let pointer = '';
   let animated = new Set<Element>();
-  const drawn = new Map<Element, number>();
+  const waiting = new WeakMap<Animation, { opacity: number; start: Animation['startTime'] }>();
   const acts = new Map<string, number>();
   const elements = new WeakMap<Element, number>();
   let known = 0;
@@ -222,9 +223,24 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const onElement = (animation: Animation): boolean => animation.effect instanceof KeyframeEffect && animation.effect.pseudoElement === null;
 
   const fading = (): readonly Animation[] => document.getAnimations().filter((animation) => animation.playState === 'running' && !endless(animation) && onElement(animation));
-  const noteDrawn = (): void => {
-    drawn.clear();
-    for (const target of new Set(fading().map(targetOf))) if (target !== null) drawn.set(target, Number(getComputedStyle(target).opacity));
+  const noteWaiting = (): void => {
+    for (const animation of fading()) {
+      const target = targetOf(animation);
+      if (target === null || animation.startTime !== null) continue;
+      const opacity = Number(getComputedStyle(target).opacity);
+      const seen = waiting.get(animation);
+      if (seen !== undefined) {
+        seen.opacity = opacity;
+        continue;
+      }
+      const wait = { opacity, start: null as Animation['startTime'] };
+      waiting.set(animation, wait);
+      void animation.ready.then(() => { wait.start = animation.startTime; }, () => undefined);
+    }
+  };
+  const startsNow = (animation: Animation): boolean => {
+    const at = Number(animation.currentTime);
+    return at < 0 && at > -CLOCK_STEP_MS && waiting.get(animation)?.start === animation.startTime;
   };
 
   const readTexts = (root: Element): readonly SampledText[] => {
@@ -232,8 +248,8 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     const area = areaOf(root);
     const nested = AREAS.filter(([name]) => name !== area).map(([, selector]) => selector).join(', ');
     const pulsing = new Set(document.getAnimations().filter((animation) => endless(animation) && onElement(animation)).map(targetOf));
-    const unstarted = new Set(fading().filter(({ currentTime }) => Number(currentTime) < 0).map(targetOf));
-    const opacityOf = (element: Element, style: CSSStyleDeclaration): number => (unstarted.has(element) ? drawn.get(element) : undefined) ?? Number(style.opacity);
+    const starting = new Map(fading().filter((animation) => startsNow(animation)).map((animation) => [targetOf(animation), waiting.get(animation)!.opacity]));
+    const opacityOf = (element: Element, style: CSSStyleDeclaration): number => starting.get(element) ?? Number(style.opacity);
     const walk = (element: Element, above: number, slot: string): void => {
       const style = getComputedStyle(element);
       if (style.display === 'none') return;
@@ -407,7 +423,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       const changes = mutations.takeRecords();
       forget(changes);
       if (changes.length > 0) stale = true;
-      noteDrawn();
+      noteWaiting();
       touched = false;
       paintedTop = scroller()?.scrollTop ?? 0;
       painted = placement();
