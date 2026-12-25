@@ -22,6 +22,7 @@ import Frontmatter from './Frontmatter.vue';
 import { configureMarkdownIt } from './lib/inlineMath';
 import { markdownRenderPlan } from './lib/markdownPerformance';
 import { splitDiffFences } from './lib/codeFences';
+import { splitSettledSections } from './lib/settledSections';
 import { imagePlacements, type ImagePlacement } from './lib/imagePlacement';
 import { imageSources, rewriteImageSources } from './lib/imageSources';
 import { codeHighlightPool } from './lib/codeHighlightWorker';
@@ -889,7 +890,12 @@ const codeBlockProps = {
   showTooltips: false,
 };
 
-const segments = computed(() => splitDiffFences(displayBody.value));
+const startedStreaming = props.streaming;
+const segments = computed(() => {
+  const parts = splitDiffFences(displayBody.value);
+  if (!startedStreaming) return parts;
+  return parts.flatMap(part => part.kind === 'md' ? splitSettledSections(part.text).map(text => ({ kind: 'md' as const, text })) : [part]);
+});
 
 type DiffRowType = 'add' | 'del' | 'hunk' | 'ctx';
 interface DiffRow {
