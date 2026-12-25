@@ -11,6 +11,8 @@ import {
   asLines,
   click,
   copyRows,
+  drag,
+  dragRows,
   expectElementsSameAsLines,
   key,
   pastClickGuard,
@@ -324,13 +326,12 @@ describe('TrustPromptComponent on the new host', () => {
     expect(asksAt[1]).toEqual(asksAt[0]);
   });
 
-  it('copies the project, its sources and the choices without the pointer or the indentation', async () => {
+  it('copies the project and its sources without the choices, the pointer or the indentation', async () => {
     const screen = await showOnDomHost(prompt(MIXED, vi.fn()), { width: 80 });
     try {
       expect(await copyRows(screen, copies, 'Trust this project?', 'Exit')).toBe(
         [
           'Trust this project?',
-          '↑↓ navigate · Enter select · Esc exit',
           '',
           '/tmp/example-project',
           '',
@@ -346,11 +347,29 @@ describe('TrustPromptComponent on the new host', () => {
           'Could not read /tmp/example-project/.kimi-code/broken.toml',
           'Trust is remembered for this project, including future project config changes.',
           'Tool approvals follow your permission settings.',
-          '',
-          'Trust and continue',
-          'Exit',
         ].join('\n'),
       );
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
+  it('selects nothing from a drag that starts on a choice, and copies the notes above the choices without them', async () => {
+    const screen = await showOnDomHost(prompt(MIXED, vi.fn()), { width: 80 });
+    try {
+      const rows = screen.vt.getViewport();
+      const notes = rows.findIndex((row) => row.includes('Tool approvals follow'));
+      for (const start of ['Trust and continue', 'Exit']) {
+        const y = rows.findIndex((row) => row.includes(start));
+        expect(await drag(screen, copies, { x: rows[y]!.indexOf(start), y }, { x: 0, y: notes }), start).toEqual({
+          copied: undefined,
+          highlighted: [],
+        });
+      }
+      expect(await dragRows(screen, copies, 'Tool approvals follow', 'Exit')).toEqual({
+        copied: 'Tool approvals follow your permission settings.',
+        highlighted: ['Tool approvals follow your permission settings.'],
+      });
     } finally {
       screen.state.ui.stop();
     }
@@ -366,7 +385,6 @@ describe('TrustPromptComponent on the new host', () => {
       expect(await copyRows(screen, copies, 'Trust this project?', 'Exit')).toBe(
         [
           'Trust this project?',
-          '↑↓ navigate · Enter select · Esc exit',
           '',
           spacedRoot,
           '',
@@ -374,9 +392,6 @@ describe('TrustPromptComponent on the new host', () => {
           '',
           'Trust is remembered for this project, including future project config changes.',
           'Tool approvals follow your permission settings.',
-          '',
-          'Trust and continue',
-          'Exit',
         ].join('\n'),
       );
     } finally {

@@ -116,7 +116,7 @@ function buildSessionUsageSection(usage: SessionUsage | undefined, error: string
 }
 
 export function usageBar(ratio: number): PanelSpan {
-  return { text: renderProgressBar(ratio, 20), tone: severityColor(ratioSeverity(ratio)) };
+  return { text: renderProgressBar(ratio, 20), tone: severityColor(ratioSeverity(ratio)), userSelect: 'none' };
 }
 
 export function managedUsageReportParts(options: ManagedUsageReportLineOptions): PanelPart[][] {
@@ -316,18 +316,11 @@ export class UsagePanelComponent extends Box implements DomComponent {
       paddingRight: SIDE_PADDING,
     });
     frame.append(titleRoom, this.rows);
+    const label = new Box();
+    Object.assign(label.style, { position: 'absolute', top: 0, left: 1, right: 1, userSelect: 'none' });
+    label.append(singleLine(title, { color: themeColor(borderToken) }));
     const card = new Box();
-    card.append(
-      frame,
-      singleLine(title, {
-        position: 'absolute',
-        top: 0,
-        left: 1,
-        right: 1,
-        color: themeColor(borderToken),
-        userSelect: 'none',
-      }),
-    );
+    card.append(frame, label);
     Object.assign(this.style, { flexDirection: 'row', paddingLeft: LEFT_MARGIN });
     this.append(card);
     this.showLines();
@@ -418,13 +411,25 @@ class PanelRow extends Box {
     if (key === this.shown) return;
     this.shown = key;
     let indent = 0;
+    let afterUnselectable = false;
     const nodes: (Span | string)[] = [];
     for (const part of parts) {
-      const text = nodes.length === 0 ? part.text.replace(/^ +/, '') : part.text;
+      let text = nodes.length === 0 ? part.text.replace(/^ +/, '') : part.text;
       if (nodes.length === 0) indent += part.text.length - text.length;
-      if (text !== '') nodes.push(partNode({ ...part, text }));
+      if (afterUnselectable && part.userSelect !== 'none') {
+        const rest = text.replace(/^ +/, '');
+        const gap = text.slice(0, text.length - rest.length);
+        if (gap !== '') nodes.push(partNode({ ...part, text: gap, userSelect: 'none' }));
+        text = rest;
+      }
+      if (text === '') continue;
+      nodes.push(partNode({ ...part, text }));
+      afterUnselectable = part.userSelect === 'none';
     }
+    const hasUnselectable = parts.some((part) => part.userSelect === 'none');
     this.style.paddingLeft = indent;
+    this.style.userSelect = hasUnselectable ? 'none' : undefined;
+    this.block.style.userSelect = hasUnselectable ? 'text' : undefined;
     this.block.replaceChildren(...nodes);
   }
 }
