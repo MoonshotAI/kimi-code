@@ -13,8 +13,12 @@ import WrapUpTool from './WrapUpTool.vue';
 defineOptions({ inheritAttrs: false });
 const props = defineProps<{ tool: ToolCall }>();
 
+const FAILS_AS_LINE: ReadonlySet<string> = new Set(['threadcreate', 'threadstop', 'resolvethreadinteraction', 'rolewrite', 'roledelete']);
+
 const renderer = computed(() => {
-  switch (normalizeToolName(props.tool.name)) {
+  const name = normalizeToolName(props.tool.name);
+  if (props.tool.status === 'error' && FAILS_AS_LINE.has(name)) return ProjectThreadTool;
+  switch (name) {
     case 'forwardmessage': return ForwardMessageTool;
     case 'sendmessage': return SendMessageTool;
     case 'turnprogress': return TurnProgressTool;

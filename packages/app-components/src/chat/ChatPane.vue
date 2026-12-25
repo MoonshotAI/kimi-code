@@ -3196,11 +3196,21 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 
 .chat-row--none { display: none; }
 .chat-row--lines > .a-msg { width: 100%; max-width: 100%; }
-.a-msg :deep(.project-line) { margin-top: 10px; }
+/* Project lines keep the gaps of ordinary tool lines, so the two kinds read as one column. */
+.a-msg :deep(.project-line) { margin-top: var(--chat-group-gap); }
+.a-msg > .msg + :deep(.project-line),
+.a-msg > :deep(.block-list > .history-row:has(> .msg) + .history-row > .project-line) { margin-top: var(--chat-strip-gap); }
 .a-msg > :deep(.project-line:first-child),
 .a-msg > :deep(.block-list > .history-row:first-child > .project-line) { margin-top: 0; }
-.a-msg > :deep(.project-line + .project-line),
-.a-msg > :deep(.block-list > .history-row:has(> .project-line) + .history-row > .project-line) { margin-top: 2px; }
+/* :where() keeps these below the card rules that follow, which hold 12px around a message card. */
+.a-msg > :deep(:where(.project-line, .tool-line) + .project-line),
+.a-msg > :deep(.project-line + :is(.tool-line, .think, .activity-run)),
+.a-msg > :deep(.block-list > .history-row:where(:has(> .project-line, > .tool-line)) + .history-row > .project-line),
+.a-msg > :deep(.block-list > .history-row:where(:has(> .project-line)) + .history-row > :is(.tool-line, .think, .activity-run)) { margin-top: var(--chat-strip-tight); }
+.a-msg > :deep(:where(.project-line:has(.act.is-open), .tool-line.open) + .project-line),
+.a-msg > :deep(.project-line:where(:has(.act.is-open)) + :is(.tool-line, .think, .activity-run)),
+.a-msg > :deep(.block-list > .history-row:where(:has(> .project-line .act.is-open, > .tool-line.open)) + .history-row > .project-line),
+.a-msg > :deep(.block-list > .history-row:where(:has(> .project-line .act.is-open)) + .history-row > :is(.tool-line, .think, .activity-run)) { margin-top: var(--chat-group-gap); }
 /* A sent message card inside a reply keeps 12px to whatever sits around it. */
 .a-msg :deep(.project-line:has(> .pm)),
 .a-msg :deep(.project-line:has(> .pm) + *),
