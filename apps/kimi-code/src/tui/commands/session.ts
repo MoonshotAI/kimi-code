@@ -95,7 +95,7 @@ export async function handleForkCommand(host: SlashCommandHost, _args: string): 
           `  ${clipboardNote}`,
         zh:
           `已 fork 会话（${forkId}）。当前仍在原会话，运行 /sessions 可以切换过去。\n` +
-          `  要在新进程中打开，运行：${command.shown.replace(/^ /, '')}\n` +
+          `  要在新进程中打开，运行${command.shown}\n` +
           `  ${clipboardNote}`,
       }),
     );
