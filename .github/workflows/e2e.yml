@@ -100,7 +100,7 @@ name: E2E
 # when one of those ratios crosses its limit, never on a number alone. The
 # run summary lists it in a part of its own, with the commits since it last passed;
 # like the repeat job, it does not count against the green nights.
-# The webkit job runs twelve Web scenarios in WebKit, the engine of Safari, on
+# The webkit job runs a small set of Web scenarios in WebKit, the engine of Safari, on
 # Linux. It runs every night, on full manual runs and on manual runs with the
 # webkit input, never on pull requests or daytime schedules.
 # The unit jobs run every night and on manual runs with the notify input. They

@@ -127,6 +127,7 @@
     {"file": "conversation/older-session-keeps-the-summary-and-new-file-result-after-restart.spec.ts", "features": ["38", "122", "A02", "A30", "G15", "K032", "K046", "L01", "T16", "T64"]},
     {"file": "conversation/compact-builds-the-next-turn-from-the-summary.spec.ts", "features": ["38", "40", "A02", "A20", "C12", "K032", "K046", "K121", "T25"]},
     {"file": "conversation/long-conversation-stays-on-screen.spec.ts", "features": ["38", "A02", "C12", "K032", "K046", "L01"]},
+    {"file": "conversation/scrolls-back-through-a-long-conversation.spec.ts", "features": ["K032"]},
     {"file": "conversation/compact-with-an-instruction-tells-the-summary-what-to-keep.spec.ts", "features": ["40", "A20", "K121", "T25"]},
     {"file": "conversation/continues-after-restart.spec.ts", "features": ["38", "A02", "C12", "K032", "K046", "L01"]},
     {"file": "conversation/multi-line-prompt-reaches-the-model-as-typed.spec.ts", "features": ["19", "38", "A02", "A12", "C12", "K032", "K046", "K107", "T61"]},

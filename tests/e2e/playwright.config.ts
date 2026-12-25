@@ -21,6 +21,7 @@ const WEBKIT_SMOKE = [
   'scenarios/conversation/continues-after-restart.spec.ts',
   'scenarios/conversation/edited-paste-replaces-the-original-text.spec.ts',
   'scenarios/conversation/markdown-reply-is-rendered.spec.ts',
+  'scenarios/conversation/scrolls-back-through-a-long-conversation.spec.ts',
   'scenarios/conversation/selected-reply-reaches-the-model-with-the-follow-up.spec.ts',
   'scenarios/files/attached-image-reaches-the-model.spec.ts',
   'scenarios/files/mentioned-file-reaches-the-model.spec.ts',
