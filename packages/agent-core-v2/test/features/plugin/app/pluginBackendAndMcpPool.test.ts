@@ -539,6 +539,7 @@ describe('first-class plugin backend and pooled MCP runtime', () => {
       expect(infoAfterTrust.backend?.enabled).toBe(true);
 
       const session = await sessions.create({ workDir, sessionId: 'session-backend-and-mcp' });
+      const sessionDir = workDir.replaceAll('\\', '/');
       const mainAgent = (await ensureMainAgentHandle(session))!;
       const sessionCtx = session.accessor.get(ISessionContext);
       const agentMcp = mainAgent.accessor.get(IAgentMcpService);
@@ -595,8 +596,8 @@ describe('first-class plugin backend and pooled MCP runtime', () => {
         pluginId: 'latex-preview',
         pluginRoot: infoAfterTrust.root,
         sessionId: sessionCtx.sessionId,
-        cwd: workDir,
-        workspaceRoot: workDir,
+        cwd: sessionDir,
+        workspaceRoot: sessionDir,
       });
       expect(secondBackendOut.ctx).toEqual({
         caller: 'ui',
