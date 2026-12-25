@@ -59,8 +59,8 @@ const props = defineProps<{
   canOpenBrowser: boolean;
   browserOccluded: boolean;
   browserFloatingOccluded?: boolean;
-  activeProjectId?: string;
-  project?: ProjectPanelContext;
+  activeProjectId: string | undefined;
+  project: ProjectPanelContext | undefined;
   covering?: boolean;
   onQuoteAction: (payload: SelectionActionPayload, source?: string) => void;
 }>();
