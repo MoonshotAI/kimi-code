@@ -324,7 +324,16 @@ defineExpose({ startRename });
 .project-section > :deep(.fold > .fold-inner) { display: flex; flex-direction: column; }
 .project-new,
 .project-sort {
+  color: var(--color-text-quaternary);
+}
+.project-new:hover,
+.project-sort:hover {
   color: var(--color-text-muted);
+}
+.project-new svg,
+.project-sort svg {
+  width: 13px;
+  height: 13px;
 }
 .project-list {
   min-height: 0;
