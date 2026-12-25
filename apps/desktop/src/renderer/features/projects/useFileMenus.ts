@@ -71,7 +71,8 @@ export function useFileMenus(actions: FileActions): FileMenus {
   }
 
   function openItem(item: FileItem): void {
-    if (item.missing) actions.locate(item.fileId);
+    if (item.missing && !item.made) actions.locate(item.fileId);
+    else if (item.missing) actions.open({ fileId: item.fileId });
     else if (item.kind === 'folder') actions.openFolder({ fileId: item.fileId, path: item.path ?? '' });
     else actions.open({ fileId: item.fileId, ...(item.path === undefined ? {} : { path: item.path }) });
   }

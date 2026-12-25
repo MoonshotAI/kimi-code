@@ -9,6 +9,7 @@ export default {
   permissionYolo: '必要时询问',
   permissionManualDesc: '仅自动读取，其余操作逐一向你确认',
   permissionAutoDesc: '所有操作和判断自动完成；只有计划模式下的计划仍会等你审阅',
+  permissionAutoDescNoPlan: '所有操作和判断自动完成',
   permissionYoloDesc: '自动完成常规修改和命令；高危操作、提问和计划仍会问你',
   planLabel: '计划',
   planOff: '关',
