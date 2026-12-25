@@ -159,6 +159,7 @@ export default {
     sentTo: '已发给 {name}',
     withYourMessage: '随你的消息发出',
     finished: '已结束',
+    finishedAt: '已结束，{time}',
     queued: '排队中',
     queuedCount: '{n} 个排队中',
     sendNow: '立即发送',

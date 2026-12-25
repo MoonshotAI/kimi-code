@@ -29,6 +29,11 @@ function isBoxed(turn: ChatTurn): boolean {
   return outcome === undefined || outcome === 'completed' || outcome === 'blocked';
 }
 
+function isCard(tool: ToolCall): boolean {
+  const kind = projectToolKind(tool);
+  return kind === 'sendmessage' || kind === 'forwardmessage' && sentMessage(tool).note !== undefined;
+}
+
 function isForward(tool: ToolCall): boolean {
   return tool.status !== 'error' && projectToolKind(tool) === 'forwardmessage';
 }
@@ -163,7 +168,7 @@ export function useProjectTranscript(options: {
     }
     if (turn.role !== 'assistant') return { top: 'none', bottom: 'none', any: false, only: false };
     const blocks = options.visibleBlocks(turn);
-    const edge = (block: AssistantRenderBlock | undefined): Edge => (block?.kind === 'project' ? 'line' : 'text');
+    const edge = (block: AssistantRenderBlock | undefined): Edge => (block?.kind !== 'project' ? 'text' : block.tools[0] !== undefined && isCard(block.tools[0]) ? 'box' : 'line');
     const any = blocks.some((block) => block.kind === 'project');
     return { top: edge(blocks[0]), bottom: edge(blocks.at(-1)), any, only: any && blocks.every((block) => block.kind === 'project') };
   }
@@ -185,7 +190,8 @@ export function useProjectTranscript(options: {
     const bottom = linesOf(previous).bottom;
     const apart = (edge: Edge): boolean => edge === 'line' || edge === 'box';
     if (!apart(top) && !apart(bottom)) return undefined;
-    if (apart(top) && apart(bottom)) return { paddingTop: top === 'box' || bottom === 'box' ? '8px' : '2px' };
+    if (top === 'box' || bottom === 'box') return { paddingTop: '12px' };
+    if (apart(top) && apart(bottom)) return { paddingTop: '2px' };
     if (apart(top) && previous.role === 'user') return { paddingTop: '12px' };
     if (turn.role === 'user') return { paddingTop: '18px' };
     return { paddingTop: turn.role === 'assistant' && top === 'text' && bottom === 'line' ? '4px' : '14px' };
