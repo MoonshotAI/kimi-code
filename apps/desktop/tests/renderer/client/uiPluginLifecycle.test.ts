@@ -628,7 +628,9 @@ describe('a plugin draws its pages and panels', () => {
   });
 
   it('cleans up a view that the user left while it was still being drawn', async () => {
-    const { ctx, root } = await connectPlugin({ id: 'board' });
+    const root = document.createElement('div');
+    const shown = (): string => [...root.children].filter((view) => (view as HTMLElement).style.display !== 'none').map((view) => view.textContent).join('|');
+    const { ctx } = await connectPlugin({ id: 'board', root });
     const log: string[] = [];
     let finishHome = (): void => {};
     ctx.ui.registerPage({
@@ -653,12 +655,13 @@ describe('a plugin draws its pages and panels', () => {
     await eventually(() => expect(useUiPlugins().panels.value).toHaveLength(1));
 
     show('page', 'home');
-    await eventually(() => expect(root.innerHTML).toBe('home'));
+    await eventually(() => expect(shown()).toBe('home'));
     show('panel', 'side');
-    finishHome();
-    await eventually(() => expect(root.innerHTML).toBe('side'));
+    await eventually(() => expect(shown()).toContain('side'));
 
+    finishHome();
     await eventually(() => expect(log).toContain('unmount home'));
+    expect(shown()).toBe('side');
   });
 
   it('draws the page the user opened while it was still starting', async () => {
