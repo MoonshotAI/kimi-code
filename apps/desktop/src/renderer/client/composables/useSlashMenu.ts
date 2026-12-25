@@ -1,6 +1,6 @@
 import { nextTick, ref, watch, type Ref } from 'vue';
 import type { AppSkill } from '../../core/api';
-import { buildSlashItems, filterCommandMatches, sortSkillsForMenu, stripSkillPrefix, type SlashCommand, type SlashMatchRanges } from '../../core/lib';
+import { buildSlashItems, filterCommandMatches, SLASH_COMMANDS, sortSkillsForMenu, stripSkillPrefix, type SlashCommand, type SlashMatchRanges } from '../../core/lib';
 import type { TextFieldLike } from '../../editor/runtime';
 
 export interface SlashMenuDeps {
@@ -171,7 +171,10 @@ export function useSlashMenu(deps: SlashMenuDeps) {
       open.value = false;
       return;
     }
-    const matches = filterCommandMatches(`/${token.query}`, candidates, resolveDesc);
+    const offered = builtins?.();
+    const hiddenBuiltin = offered !== undefined && !token.inline &&
+      SLASH_COMMANDS.some((item) => item.name === `/${lowerQuery}` && !offered.some((kept) => kept.name === item.name));
+    const matches = hiddenBuiltin ? [] : filterCommandMatches(`/${token.query}`, candidates, resolveDesc);
     items.value = matches.map((match) => match.item);
     ranges.value = matches.map((match) => match.ranges);
     const kept = completed !== null && completed.start === token.start ? completed.item : null;
