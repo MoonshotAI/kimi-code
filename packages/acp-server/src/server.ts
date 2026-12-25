@@ -123,6 +123,7 @@ export class AcpServer {
   ) => Promise<ReadonlyArray<AvailableCommand> | SlashCommandsSnapshot>;
   private readonly agentProfile: string | undefined;
   private readonly sessions = new Map<string, AcpSession>();
+  private readonly opening = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly conn: AcpClient,
@@ -244,10 +245,18 @@ export class AcpServer {
         `Unknown sessionId: ${forkedId}`,
       );
     }
-    return { sessionId: forkedId, ...(await this.activateSession(forkedId)) };
+    const state = await this.activateSession(forkedId);
+    setTimeout(() => {
+      void this.sessions.get(forkedId)?.emitUsageUpdate();
+    }, 0);
+    return { sessionId: forkedId, ...state };
   }
 
   async loadSession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
+    return this.whileOpening(params.sessionId, () => this.replaySession(params));
+  }
+
+  private async replaySession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
     await this.ensureAuthed();
     const acpSession = await this.resumeAcpSession(params);
     const summary = await this.klient.global.sessions.get(params.sessionId);
@@ -258,10 +267,23 @@ export class AcpServer {
   }
 
   async resumeSession(params: ResumeSessionRequest): Promise<ResumeSessionResponse> {
-    await this.ensureAuthed();
-    const acpSession = await this.resumeAcpSession(params);
-    await acpSession.emitUsageUpdate();
-    return this.announceSession(acpSession);
+    return this.whileOpening(params.sessionId, async () => {
+      await this.ensureAuthed();
+      const acpSession = await this.resumeAcpSession(params);
+      await acpSession.emitUsageUpdate();
+      return this.announceSession(acpSession);
+    });
+  }
+
+  private async whileOpening<T>(sessionId: string, open: () => Promise<T>): Promise<T> {
+    const opened = open();
+    const settled = Promise.allSettled([this.opening.get(sessionId), opened]);
+    this.opening.set(sessionId, settled);
+    try {
+      return await opened;
+    } finally {
+      if (this.opening.get(sessionId) === settled) this.opening.delete(sessionId);
+    }
   }
 
   async listSessions(params: ListSessionsRequest): Promise<ListSessionsResponse> {
@@ -273,12 +295,14 @@ export class AcpServer {
   }
 
   async closeSession(params: CloseSessionRequest): Promise<CloseSessionResponse | void> {
+    await this.opening.get(params.sessionId);
     const acpSession = this.sessions.get(params.sessionId);
-    if (acpSession !== undefined) {
-      acpSession.dispose();
-      this.sessions.delete(params.sessionId);
+    this.sessions.delete(params.sessionId);
+    try {
+      await this.klient.session(params.sessionId).close();
+    } finally {
+      acpSession?.dispose();
     }
-    await this.klient.session(params.sessionId).close();
   }
 
   async deleteSession(params: DeleteSessionRequest): Promise<DeleteSessionResponse> {
@@ -335,8 +359,9 @@ export class AcpServer {
     };
     signal.addEventListener('abort', onAbort, { once: true });
     try {
+      const answer = acpSession.prompt(params.prompt);
       if (signal.aborted) onAbort();
-      return await acpSession.prompt(params.prompt);
+      return await answer;
     } finally {
       signal.removeEventListener('abort', onAbort);
     }
