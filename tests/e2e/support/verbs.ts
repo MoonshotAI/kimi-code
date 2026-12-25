@@ -954,7 +954,7 @@ interface VerbSignatures {
   searchSession(query: string, title: string, open?: 'click' | 'keyboard', firstPrompt?: string): Promise<void>;
   reload(): Promise<void>;
   init(): Promise<void>;
-  useSkill(name: string): Promise<void>;
+  useSkill(name: string, args?: string): Promise<void>;
   switchModel(name: string): Promise<void>;
   switchModelForSession(name: string): Promise<void>;
   editGlobalInstructions(previous: string, draft: string, action: 'save' | 'discard'): Promise<void>;

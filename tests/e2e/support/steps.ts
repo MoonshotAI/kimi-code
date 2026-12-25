@@ -265,7 +265,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   searchSession: (query, title, open) => `用户搜索${quote(query)}，${open === 'keyboard' ? '用键盘' : ''}打开标题为${quote(title)}的会话`,
   reload: () => '用户重新加载会话（/reload）',
   init: () => '用户用 /init 生成 AGENTS.md',
-  useSkill: (name) => `用户使用技能${quote(name)}`,
+  useSkill: (name, args) => (args === undefined ? `用户使用技能${quote(name)}` : `用户使用技能${quote(name)}，参数${quote(args)}`),
   switchModelForSession: (name) => `用户只在本会话里把模型换成${quote(name)}`,
   switchModel: (name) => `用户把模型换成${quote(name)}`,
   editGlobalInstructions: (_, draft, action) => `用户在全局 AGENTS.md 中${action === 'save' ? '保存' : '放弃'}修改${quote(draft)}`,

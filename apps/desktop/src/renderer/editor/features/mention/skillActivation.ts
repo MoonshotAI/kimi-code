@@ -33,9 +33,22 @@ export function skillActivationEditText(
     const linked = serializeMention({ kind: 'skill', name: act.name, path: act.path });
     return `${args.slice(0, pill.start)}${linked}${args.slice(pill.end)}`;
   }
-  if (act.name.includes(' ') || (act.path !== undefined && act.path !== opts.defaultPath)) return null;
   const args = act.args ?? '';
+  if (act.name.includes(' ') || (act.path !== undefined && act.path !== opts.defaultPath)) {
+    if (!opts.revivePill) return null;
+    const linked = serializeMention({ kind: 'skill', name: act.name, path: act.path ?? '' });
+    return args.length > 0 ? `${linked} ${args}` : linked;
+  }
   return `/skill:${act.name}${args.length > 0 ? ` ${args}` : ''}`;
+}
+
+export function skillArgsAfterLeadingPill(args: string | undefined, skill: SkillRef): string | undefined {
+  if (args === undefined) return undefined;
+  const [first] = parseMentionLinks(args);
+  if (first === undefined || first.start !== 0 || first.attrs.kind !== 'skill') return args;
+  if (first.attrs.name.toLowerCase() !== skill.name.toLowerCase()) return args;
+  if (first.attrs.path && skill.path !== undefined && first.attrs.path !== skill.path) return args;
+  return args.slice(first.end).trim() || undefined;
 }
 
 export function canUndoSkillActivation(act: SkillActivationRef, opts: { revivePill: boolean; defaultPath?: string }): boolean {

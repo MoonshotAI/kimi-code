@@ -464,9 +464,12 @@ function lineCheck(verb: 'scrollBack' | 'scrollDown' | 'expectWindowTitle' | 'ex
   };
 }
 
-function assertSkillName(name: string): void {
+function assertSkillUse(name: string, args?: string): void {
   if (!/^(?:[a-z0-9][a-z0-9-]*:)?[a-z0-9][a-z0-9-]*$/.test(name)) {
     throw new Error(`useSkill() takes the name of a skill in lowercase letters, digits and dashes, like "release-notes", or a plugin skill after its plugin, like "release-kit:release-notes", got ${JSON.stringify(name)}`);
+  }
+  if (args !== undefined && (!/^[ -~]+$/.test(args) || args !== args.trim() || args.endsWith('\\'))) {
+    throw new Error(`useSkill() takes the arguments the user types after the skill as one line of printable ASCII without surrounding spaces or a closing backslash, got ${JSON.stringify(args)}`);
   }
 }
 
@@ -808,7 +811,7 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     lineCheck('searchSession')(query);
     promptCheck('searchSession')(title);
   },
-  useSkill: assertSkillName,
+  useSkill: assertSkillUse,
   switchModel: lineCheck('switchModel'),
   setSubagentModel: lineCheck('setSubagentModel'),
   setThinkingEffort: assertEffort,

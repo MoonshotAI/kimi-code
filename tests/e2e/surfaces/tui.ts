@@ -2558,13 +2558,13 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (outcome === 'failed') throw this.failure('init() saw the CLI fail to run /init.', await this.read());
   }
 
-  async useSkill(name: string): Promise<void> {
+  async useSkill(name: string, args?: string): Promise<void> {
     const screen = await this.read();
     if (!this.turnOver(screen)) {
       throw this.failure('useSkill() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
     }
     this.assertEmptyInput('useSkill()', screen);
-    const command = `${SKILL_COMMAND}${name}`;
+    const command = args === undefined ? `${SKILL_COMMAND}${name}` : `${SKILL_COMMAND}${name} ${args}`;
     await this.type(command);
     await this.enter(command, screen);
   }
