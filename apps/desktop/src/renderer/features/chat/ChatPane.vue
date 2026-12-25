@@ -4,7 +4,7 @@ import { browserReferenceAnchor, useComposerBrowserReferenceHost } from '../comp
 import BrowserReferenceDetails from '../composer/BrowserReferenceDetails.vue';
 import { useBrowserReferenceDetails } from '../composer/browserReferenceDetails';
 import { composerSnapshotFromMetadata, rebindComposerSnapshotMedia } from '../../client/lib';
-import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
+import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, shallowReactive, useSlots, watch, watchSyncEffect, type Component } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, UIQuestion } from '../../core/client/types';
@@ -17,6 +17,7 @@ import { browserToolContexts } from './tool-calls/browserToolPresentation';
 import { CronToolContextKey, cronToolContexts } from './tool-calls/cronToolContext';
 import BlockList from './BlockList.vue';
 import TranscriptList from './TranscriptList.vue';
+import { keepEqual } from './keepEqual';
 import { settledSteerTurnIdsFor, syncSettledSteerTurnIds } from './steerContinuationState';
 import { PinScrollKey, TranscriptScrollKey } from '../../core/contracts';
 import ActivityRun from './ActivityRun.vue';
@@ -265,6 +266,12 @@ watch(
   },
 );
 
+const rowTurns = shallowReactive<ChatTurn[]>([]);
+watch(() => props.turns, (turns) => {
+  if (rowTurns.length !== turns.length) rowTurns.length = turns.length;
+  for (const [index, turn] of turns.entries()) if (rowTurns[index] !== turn) rowTurns[index] = turn;
+}, { immediate: true, flush: 'sync' });
+
 function turnStateSettled(state: ChatTurn['daemonTurnState']): boolean {
   return state === 'completed' || state === 'failed' || state === 'cancelled';
 }
@@ -309,11 +316,18 @@ function chainSettled(chain: readonly ChatTurn[][]): boolean {
   return groupSettled(tail);
 }
 
+const settledGroupEnds = computed<ReadonlySet<string>>((previous) => {
+  const ends = new Set<string>();
+  for (const group of assistantTurnGroups.value.values()) {
+    const last = group.at(-1)!;
+    if (last.daemonTurnId !== undefined && groupSettled(group)) ends.add(last.id);
+  }
+  return keepEqual(previous, ends);
+});
+
 function forkEntryAvailable(turn: ChatTurn): boolean {
   if (!props.forkEnabled || props.readOnly || props.inspector || turn.daemonTurnId === undefined || turn.forkTurnIndex === undefined) return false;
-  if (turn.daemonTurnContinuation === 'turn') return false;
-  const group = assistantTurnGroups.value.get(`d${turn.daemonTurnId}`);
-  return group?.at(-1)?.id === turn.id && groupSettled(group);
+  return turn.daemonTurnContinuation !== 'turn' && settledGroupEnds.value.has(turn.id);
 }
 
 function forkAssistantRun(turn: ChatTurn): void {
@@ -332,8 +346,10 @@ watchSyncEffect(() => {
   }
 });
 
-const turnFileChangesById = computed(() => {
-  const map = new Map<string, { changes: TurnFileChange[]; daemonTurnId: number; expected?: number }>();
+type TurnFileChanges = Map<string, { changes: TurnFileChange[]; daemonTurnId: number; expected?: number }>;
+const turnFileChangesById = computed<TurnFileChanges>((previous) => keepEqual(previous, collectTurnFileChanges()));
+function collectTurnFileChanges(): TurnFileChanges {
+  const map: TurnFileChanges = new Map();
   if (props.inspector) return map;
   for (const chain of assistantTurnChains.value) {
     if (!chainSettled(chain)) continue;
@@ -359,7 +375,7 @@ const turnFileChangesById = computed(() => {
     map.set(anchorId, { changes, daemonTurnId });
   }
   return map;
-});
+}
 
 const fetchTurnFileChanges = inject(FetchTurnFileChangesKey, undefined);
 const sessionRating = inject(SessionRatingKey, undefined);
@@ -434,7 +450,7 @@ const showMascot = computed(() => showWorking.value || isCompacting.value || pro
 const localSettledSteerTurnIds = reactive(new Set<string>());
 
 function hasFollowingAssistantOutput(index: number): boolean {
-  return index >= 0 && props.turns
+  return index >= 0 && rowTurns
     .slice(index + 1)
     .some((turn) => turn.role === 'assistant' && turnHasOutput(turn));
 }
@@ -466,7 +482,7 @@ const latestSteer = computed(() => {
 
 function steerContinuationStarted(index: number): boolean {
   if (index < 0) return false;
-  const turn = props.turns[index];
+  const turn = rowTurns[index];
   if (turn !== undefined && isSteerSettled(turn.id)) return true;
   return hasFollowingAssistantOutput(index);
 }
@@ -475,7 +491,7 @@ function steerReceiptPhase(turn: ChatTurn): 'sending' | 'accepted' | 'injected' 
   if (turn.role !== 'user' || turn.steered !== true) return undefined;
   if (turn.steerPhase !== 'injected') return turn.steerPhase;
   if (isSteerSettled(turn.id)) return undefined;
-  return steerContinuationStarted(props.turns.indexOf(turn)) ? undefined : 'injected';
+  return steerContinuationStarted(rowTurns.indexOf(turn)) ? undefined : 'injected';
 }
 
 function steerReceiptText(turn: ChatTurn): string {
@@ -587,8 +603,8 @@ const workingLabel = computed(() => {
   return t(hasOutput ? 'conversation.working' : 'conversation.requesting');
 });
 
-provide(BrowserToolContextKey, computed(() => browserToolContexts(props.turns)));
-provide(CronToolContextKey, computed(() => cronToolContexts(props.turns)));
+provide(BrowserToolContextKey, computed<ReturnType<typeof browserToolContexts>>((previous) => keepEqual(previous, browserToolContexts(props.turns))));
+provide(CronToolContextKey, computed<ReturnType<typeof cronToolContexts>>((previous) => keepEqual(previous, cronToolContexts(props.turns))));
 provide(LatestNotifyToolCallIdKey, computed(() => latestNotifyToolCallId(props.turns)));
 const notifyUserEnabled = computed(
   () => experimentalFlags.value['notify_user'] === true,
@@ -952,11 +968,11 @@ function onQueueDragEnd(): void {
   dragOver.value = null;
 }
 
-const undoableTurnIds = computed(() => {
+const undoableTurnIds = computed<ReadonlySet<string>>((previous) => {
   const afterCompaction = props.turns.slice(
     props.turns.findLastIndex((turn) => turn.role === 'compaction' && turn.compaction?.error === undefined) + 1,
   );
-  return new Set(afterCompaction.flatMap((turn) => (turn.undoTurnId === undefined ? [] : [turn.id])));
+  return keepEqual(previous, new Set(afterCompaction.flatMap((turn) => (turn.undoTurnId === undefined ? [] : [turn.id]))));
 });
 
 function defaultSkillPath(name: string): string | undefined {
@@ -1134,7 +1150,7 @@ function copyConversation(onCopied?: (ok: boolean) => void): void {
 function assistantRunEndingAt(index: number): ChatTurn[] {
   const run: ChatTurn[] = [];
   for (let i = index; i >= 0; i--) {
-    const turn = props.turns[i];
+    const turn = rowTurns[i];
     if (!turn || turn.role !== 'assistant') break;
     run.unshift(turn);
   }
@@ -1155,7 +1171,7 @@ function stableAssistantRun(index: number): ChatTurn[] {
 
 function assistantRunFinal(index: number): { turn: ChatTurn; text: string } | undefined {
   for (let position = index; position >= 0; position -= 1) {
-    const turn = props.turns[position];
+    const turn = rowTurns[position];
     if (turn?.role !== 'assistant') break;
     const text = turnVisibleFinalText(turn);
     if (text) return { turn, text };
@@ -1240,6 +1256,10 @@ const historyList = computed<{ is: Component; key: string; props: Record<string,
       key: `blocks:${props.sessionId ?? 'empty'}`,
       props: { items: props.turns, itemKey: historyTurnKey },
     });
+const slots = useSlots();
+function replySlots(): string {
+  return `${Boolean(slots['assistant-reply-actions'])}:${Boolean(slots['assistant-reply-status'])}`;
+}
 const historyRef = ref<{ reveal: (key: string) => Promise<HTMLElement | null>; release: () => void } | null>(null);
 async function revealTurn(id: string): Promise<HTMLElement | null> {
   return await historyRef.value?.reveal(id) ?? null;
@@ -1247,9 +1267,9 @@ async function revealTurn(id: string): Promise<HTMLElement | null> {
 defineExpose({ copyConversation, copyFinalSummary, revealTurn });
 
 function isAssistantRunEnd(index: number): boolean {
-  const turn = props.turns[index];
+  const turn = rowTurns[index];
   if (!turn || turn.role !== 'assistant') return false;
-  const next = props.turns[index + 1];
+  const next = rowTurns[index + 1];
   return !next || next.role !== 'assistant';
 }
 
@@ -1554,10 +1574,10 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       </span>
     </div>
 
-    <component :is="historyList.is" ref="historyRef" :key="historyList.key" v-bind="historyList.props">
+    <component :is="historyList.is" ref="historyRef" :key="historyList.key" v-bind="transcriptList ? { ...historyList.props, rowRevision: replySlots() } : historyList.props">
       <template #default="{ item: turn, index: ti }: { item: ChatTurn; index: number }">
       <LiveCompactionRow
-        v-if="showLiveCompaction && ti === liveCompactionBeforeIndex && liveCompactionBeforeIndex < turns.length"
+        v-if="showLiveCompaction && ti === liveCompactionBeforeIndex && liveCompactionBeforeIndex < rowTurns.length"
         :ref="transcriptAux('compaction')"
         class="compact-divider--before-steer"
         :compacting="isCompacting"
@@ -1808,7 +1828,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           :cwd="props.cwd"
           :interactive="turnFilesInteractive"
         />
-        <div v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && turn.daemonTurnContinuation !== 'turn' && (props.turns[ti + 1]?.steered !== true || forkEntryAvailable(turn)) && (assistantRunHasOutput(ti) || forkEntryAvailable(turn)) && (assistantRunFinalText(ti).trim().length > 0 || turnTimeLabel(turn) || forkEntryAvailable(turn))" class="a-msg-ft" data-block-key="footer">
+        <div v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && turn.daemonTurnContinuation !== 'turn' && (rowTurns[ti + 1]?.steered !== true || forkEntryAvailable(turn)) && (assistantRunHasOutput(ti) || forkEntryAvailable(turn)) && (assistantRunFinalText(ti).trim().length > 0 || turnTimeLabel(turn) || forkEntryAvailable(turn))" class="a-msg-ft" data-block-key="footer">
           <div class="a-msg-meta">
             <Tooltip :text="t('filePreview.copy')">
             <button

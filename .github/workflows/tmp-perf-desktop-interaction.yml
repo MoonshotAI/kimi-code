@@ -101,4 +101,6 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter kimi-code-app exec vitest run src/renderer/markdown src/renderer/features/chat src/renderer/core src/renderer/client
+      - run: pnpm --filter kimi-code-app run typecheck:renderer
+      - if: ${{ !cancelled() }}
+        run: pnpm --filter kimi-code-app run test
