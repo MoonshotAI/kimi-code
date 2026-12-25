@@ -29,7 +29,7 @@ async function press(button: () => unknown): Promise<void> {
   const popped = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }));
   button();
   await popped;
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  for (let round = 0; round < 4; round += 1) await nextTick();
 }
 const back = () => press(() => window.history.back());
 
