@@ -249,7 +249,7 @@ const checkResultText = computed(() => {
             :tooltip="t('settings.userAgreement')"
             @click="openAgreement(USER_AGREEMENT_URL)"
           >
-            <Icon name="external-link" size="md" />
+            <Icon name="external-arrow" />
           </IconButton>
         </template>
       </SettingsRow>
@@ -261,7 +261,7 @@ const checkResultText = computed(() => {
             :tooltip="t('settings.privacyPolicy')"
             @click="openAgreement(PRIVACY_POLICY_URL)"
           >
-            <Icon name="external-link" size="md" />
+            <Icon name="external-arrow" />
           </IconButton>
         </template>
       </SettingsRow>

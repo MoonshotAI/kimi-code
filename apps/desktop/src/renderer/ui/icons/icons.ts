@@ -121,6 +121,7 @@ import KimiUser from '~icons/kimi/user';
 import KimiViewSwitch from '~icons/kimi/view-switch';
 import KimiBox from '~icons/kimi/box';
 import KimiChatBubble from '~icons/kimi/chat-bubble';
+import KimiExternalArrow from '~icons/kimi/external-arrow';
 import KimiExternalLinkFilled from '~icons/kimi/external-link-filled';
 import KimiGitBranch from '~icons/kimi/git-branch';
 import KimiGridFilled from '~icons/kimi/grid-filled';
@@ -390,6 +391,7 @@ import RawKimiUser from '~icons/kimi/user?raw';
 import RawKimiViewSwitch from '~icons/kimi/view-switch?raw';
 import RawKimiBox from '~icons/kimi/box?raw';
 import RawKimiChatBubble from '~icons/kimi/chat-bubble?raw';
+import RawKimiExternalArrow from '~icons/kimi/external-arrow?raw';
 import RawKimiExternalLinkFilled from '~icons/kimi/external-link-filled?raw';
 import RawKimiGitBranch from '~icons/kimi/git-branch?raw';
 import RawKimiGridFilled from '~icons/kimi/grid-filled?raw';
@@ -800,7 +802,8 @@ export type IconName =
   | 'grid-filled'
   | 'hotkey'
   | 'wand'
-  | 'external-link-filled';
+  | 'external-link-filled'
+  | 'external-arrow';
 
 export { SIZE_PX, type IconSize } from '../iconResolver';
 
@@ -1078,6 +1081,7 @@ export const ICONS: Record<IconName, IconEntry> = {
   hotkey: entry(KimiHotkey, RawKimiHotkey),
   wand: entry(KimiWand, RawKimiWand),
   'external-link-filled': entry(KimiExternalLinkFilled, RawKimiExternalLinkFilled),
+  'external-arrow': entry(KimiExternalArrow, RawKimiExternalArrow),
 };
 
 export function getIcon(name: IconName): IconEntry {
