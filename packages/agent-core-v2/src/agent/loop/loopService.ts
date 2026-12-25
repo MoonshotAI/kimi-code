@@ -143,7 +143,7 @@ import { createLoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
 import { CoreLoopEvent } from './coreLoopEvent';
 import { LoopJournal } from './journal';
 import { AgentPromptProjection } from './promptProjection';
-import { AgentTurnProjection, loopLastRequestIdKey } from './turnProjection';
+import { AgentTurnProjection } from './turnProjection';
 import { AgentNotificationProjection } from './notificationProjection';
 import { AgentLoopProfileAdapter } from './profileAdapter';
 import { IAcpTurnRunnerService } from '#/agent/acp/acpTurnRunnerService';
@@ -159,7 +159,6 @@ const REQUEST_CONFIG_SECTIONS: ReadonlySet<string> = new Set([
   'modelOverrides',
 ]);
 
-export { loopLastRequestIdKey } from './turnProjection';
 export const loopDisposingKey = defineState<boolean>('loop.disposing', () => false);
 
 export class AgentLoopService extends Disposable implements IAgentLoopService {
@@ -268,7 +267,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       scopeContext,
       telemetry,
       plugins,
-      states,
       logger,
       prompts: this.prompts,
       recordStreamPart: (turnId, step, block) => this.journal.recordStreamPart(turnId, step, block),
@@ -354,22 +352,20 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     loop.policy.addResolver(createBashToolSchemaResolver());
     this.startupGate = loop.acquireGate();
     loop.subscribe((event) => {
-      const enriched = this.turns.enrich(event, this.toolExecutor, this.acpTurnRunner);
-      if (enriched.type !== 'turn.ended' || !this.turns.commitsTurnEnded(enriched)) {
-        this.publishCoreEvent(enriched);
+      if (event.type !== 'turn.ended' || !this.turns.commitsTurnEnded(event)) {
+        this.publishCoreEvent(event);
       }
       this.notifications.project(event);
-      this.turns.project(enriched, loop);
-      this.projectTaskEvent(enriched);
-      this.journal.append(enriched);
-      this.prompts.project(enriched);
+      this.turns.project(event, loop);
+      this.projectTaskEvent(event);
+      this.journal.append(event);
+      this.prompts.project(event);
       if ((event.type === 'tool.async_ended' || (event.type === 'tool.ended' && !event.detached)) && event.taskId !== undefined) {
         this.toolExecutor.release(event.taskId);
         this.acpTurnRunner?.release(event.taskId);
       }
     });
     this.states.contributeState(turnKey);
-    this.states.contributeState(loopLastRequestIdKey);
     this.states.contributeState(loopDisposingKey);
     this._register(this.dispatcher.afterRestore('loop.profile', async () => {
       this.profileAdapter.restore(this.journal.snapshot());

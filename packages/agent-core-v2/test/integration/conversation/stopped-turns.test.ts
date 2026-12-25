@@ -107,6 +107,50 @@ it('stopping an answer keeps what was written, and tells the model once that it 
   expect(received()).toEqual([...first, 'assistant: Done.', 'user: Instead of the third']);
 });
 
+it('stopping during the turn.ending hook still clears the request id and reply model', async () => {
+  await open();
+  const ending = deferred();
+  const release = deferred();
+  const hook = loop().addLoopHook({
+    id: 'test-hold-turn-ending',
+    point: 'turn.ending',
+    hook: async () => {
+      ending.resolve();
+      await release.promise;
+    },
+  });
+  try {
+    const { ended } = await send('Wrap up', { ...say('All done.'), headers: { 'x-trace-id': 'req-ending' } });
+    await ending.promise;
+    expect(loop().snapshot().activeRequestId).toBe('req-ending');
+    expect(await session.rpc.cancel({})).toBe(true);
+    release.resolve();
+    await ended;
+  } finally {
+    release.resolve();
+    hook.dispose();
+  }
+
+  expect(events('turn.ended')).toEqual([
+    expect.objectContaining({
+      type: 'turn.ended',
+      turnId: 0,
+      reason: 'cancelled',
+      interruptReason: 'user_cancelled',
+      requestId: undefined,
+      replyModel: undefined,
+    }),
+  ]);
+  const saved = (await session.persistedWireRecords()).filter(({ type }) => type === 'turn.ended');
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).toMatchObject({ turnId: 0, reason: 'cancelled' });
+  expect(saved[0]).not.toHaveProperty('requestId');
+  expect(saved[0]).not.toHaveProperty('replyModel');
+
+  await ask('Next', say('Carry on.'));
+  expect(events('turn.ended').at(-1)).toMatchObject({ turnId: 1, reason: 'completed' });
+});
+
 it('of a stopped answer, only text and the thinking that the model signed before it are kept', async () => {
   await open();
   await askAndStop('Think', [think('pondering'), say('never shown')], { at: 'thinking.delta' });
