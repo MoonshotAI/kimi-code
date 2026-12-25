@@ -48,6 +48,10 @@ const NO_SESSION_BADGES = {
   tui: 'The terminal UI shows one session at a time; /sessions lists no unread or approval marks.',
   acp: 'An ACP editor keeps its own list of sessions; the agent sends no marks for them.',
 };
+const NO_MODEL_MENU_LAYOUT = {
+  tui: 'The terminal UI renders menus as terminal cells rather than positioned popups with a pixel width.',
+  acp: 'An ACP editor renders its own interface; the agent has no model menu to measure.',
+};
 const NO_TASK_STOP_OVER_ACP = 'An editor cannot stop one background task over ACP; it can only cancel the whole turn.';
 const NO_PAGE_TO_RELOAD = {
   tui: 'A terminal shows the CLI itself; there is no page to reload.',
@@ -414,6 +418,7 @@ export const VERBS = {
   init: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_INITS, checksInterface: false },
   useSkill: { on: SURFACES, checksInterface: false },
   switchModel: { on: SURFACES, checksInterface: false },
+  expectModelMenuLayout: { on: ['desktop', 'web'], absentBecause: NO_MODEL_MENU_LAYOUT, checksInterface: true },
   switchModelForSession: { on: ['tui'], absentBecause: 'Only the terminal UI has a separate key (Alt+S) that switches the model without saving it as the default.', checksInterface: true },
   editGlobalInstructions: {
     on: ['desktop', 'web'],
@@ -739,6 +744,12 @@ export type SitePermissionSetting = 'Ask' | 'Allow' | 'Block';
 export type WorktreeRecovery = 'retry' | 'local' | { readonly session: string; readonly branch: string };
 export type PlanModeState = 'on' | 'off';
 
+export interface ModelMenuLayoutExpectation {
+  readonly minWidth?: number;
+  readonly maxWidth?: number;
+  readonly search?: string;
+}
+
 export type SwarmModeState = 'on' | 'off';
 
 export type TakeOverAnswer = { readonly refusedBecause: string } | { readonly stopsTasks: readonly string[] } | { readonly keepsTasks: readonly string[] };
@@ -968,6 +979,7 @@ interface VerbSignatures {
   init(): Promise<void>;
   useSkill(name: string, args?: string): Promise<void>;
   switchModel(name: string): Promise<void>;
+  expectModelMenuLayout(expectation?: ModelMenuLayoutExpectation): Promise<void>;
   switchModelForSession(name: string): Promise<void>;
   editGlobalInstructions(previous: string, draft: string, action: 'save' | 'discard'): Promise<void>;
   setSubagentModel(name: string): Promise<void>;

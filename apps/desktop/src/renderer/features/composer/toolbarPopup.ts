@@ -1,7 +1,4 @@
-export function cssPx(value: string): number {
-  const n = Number.parseFloat(value);
-  return Number.isFinite(n) ? n : 0;
-}
+import { cssPx } from './measureTextWidth';
 
 export function clampToolbarPopupToViewport(options: {
   toolbar: HTMLElement | null;

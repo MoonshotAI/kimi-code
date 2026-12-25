@@ -48,6 +48,7 @@ import {
   type ApprovalToolName,
   type ApproveOptions,
   type DriverActionsOn,
+  type ModelMenuLayoutExpectation,
   type KimiAccount,
   type KimiSignIn,
   type SignInEnding,
@@ -447,6 +448,10 @@ export type MenuPage = () => Promise<Page>;
 export const WELCOME_DIALOG = 'Welcome to Kimi Code';
 const MODEL_UNAVAILABLE_DIALOG = 'Session model unavailable';
 const CHANGE_MODEL = 'Change model';
+const MODEL_SEARCH = 'Search models';
+const MODEL_MENU_MIN_WIDTH = 240;
+const MODEL_MENU_MAX_WIDTH = 360;
+const MODEL_MENU_TEXTS = ':is(.mqm-name, .mqm-provider):not(.mqm-measure *, .mqm-flyout *)';
 const WIZARD_CONTINUE = 'Continue';
 const ACCOUNT_SIGN_IN_CARD = /^(?:Sign in with Kimi|Kimi Code)\b/;
 const SIGN_IN_FAILURES = ['Sign-in cancelled', 'Device code expired', 'Sign-in failed', 'Lost connection'];
@@ -2334,6 +2339,64 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       const now = await this.modelName();
       return now === name || now?.startsWith(`${name}${MODEL_SUFFIX}`) === true ? true : undefined;
     });
+  }
+
+  async expectModelMenuLayout(expectation: ModelMenuLayoutExpectation = {}): Promise<void> {
+    const verb = 'expectModelMenuLayout()';
+    await this.shownModel(verb);
+    const minWidth = expectation.minWidth ?? MODEL_MENU_MIN_WIDTH;
+    const maxWidth = expectation.maxWidth ?? MODEL_MENU_MAX_WIDTH;
+    const menuPage = await this.openModelMenu(verb);
+    const searchBox = menuPage.getByPlaceholder(MODEL_SEARCH, { exact: true });
+    const menu = menuPage.getByRole('menu').filter({ has: searchBox }).last();
+    let failure: Error | undefined;
+    try {
+      if (expectation.search !== undefined) {
+        await this.fill(verb, 'the model search box', searchBox, expectation.search);
+        await this.wait(`the model menu to list the search results for ${JSON.stringify(expectation.search)}`, async () =>
+          !(await this.thinkingRow(menuPage).isVisible()) && (await menu.getByRole('menuitem').first().isVisible()) ? true : undefined);
+      }
+      const pill = await this.modelPill().boundingBox({ timeout: TIMEOUTS.wait });
+      const samePage = menuPage === this.page;
+      const viewportWidth = menuPage.viewportSize()?.width ?? Number.POSITIVE_INFINITY;
+      let previous = '';
+      let stablePolls = 0;
+      const problem = await this.wait(`the model menu to settle within ${minWidth}–${maxWidth}px`, async () => {
+        const box = await menu.boundingBox().catch(() => null);
+        if (box === null) return undefined;
+        const texts = [];
+        for (const text of await menu.locator(MODEL_MENU_TEXTS).all()) {
+          const rect = await text.boundingBox().catch(() => null);
+          if (rect === null) continue;
+          texts.push({ text: squashed(await text.textContent()), left: rect.x, right: rect.x + rect.width });
+        }
+        const reading = { left: box.x, right: box.x + box.width, width: box.width, texts };
+        const key = JSON.stringify(reading);
+        stablePolls = key === previous ? stablePolls + 1 : 1;
+        previous = key;
+        if (stablePolls < 4) return undefined;
+        if (reading.width < minWidth - 0.5 || reading.width > maxWidth + 0.5) {
+          return `${verb} expected the model menu width in [${minWidth}px, ${maxWidth}px], but it is ${reading.width}px.`;
+        }
+        if (reading.left < -0.5 || reading.right > viewportWidth + 0.5) {
+          return `${verb} expected the model menu inside the ${viewportWidth}px window, but it spans ${reading.left}px to ${reading.right}px.`;
+        }
+        if (samePage && pill !== null && Math.abs(reading.right - (pill.x + pill.width)) >= 1.5) {
+          return `${verb} expected the model menu to line up with the right edge of the model button, but it is off by ${reading.right - (pill.x + pill.width)}px.`;
+        }
+        if (reading.texts.length === 0) return `${verb} found no model names in the model menu.`;
+        const outside = reading.texts.filter((text) => text.left < reading.left - 1 || text.right > reading.right + 1);
+        if (outside.length > 0) return `${verb} expected every name inside the model menu, but ${JSON.stringify(outside.map((text) => text.text))} spill out.`;
+        return null;
+      });
+      if (problem !== null) failure = new Error(`${problem}\n${await this.describe()}`);
+    } catch (cause) {
+      failure = cause instanceof Error ? cause : new Error(String(cause));
+    }
+    await this.closeModelMenu(verb, searchBox).catch((cause: unknown) => {
+      failure ??= cause instanceof Error ? cause : new Error(String(cause));
+    });
+    if (failure !== undefined) throw failure;
   }
 
   async editGlobalInstructions(previous: string, draft: string, action: 'save' | 'discard'): Promise<void> {

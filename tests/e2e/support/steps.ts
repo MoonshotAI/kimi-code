@@ -273,6 +273,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   useSkill: (name, args) => (args === undefined ? `用户使用技能${quote(name)}` : `用户使用技能${quote(name)}，参数${quote(args)}`),
   switchModelForSession: (name) => `用户只在本会话里把模型换成${quote(name)}`,
   switchModel: (name) => `用户把模型换成${quote(name)}`,
+  expectModelMenuLayout: (expectation) => `检查模型菜单宽度在 ${expectation?.minWidth ?? 240}~${expectation?.maxWidth ?? 360}px 之间，未到上限时模型名和供应商名都完整显示${expectation?.search ? `（搜索${quote(expectation.search)}）` : ''}`,
   editGlobalInstructions: (_, draft, action) => `用户在全局 AGENTS.md 中${action === 'save' ? '保存' : '放弃'}修改${quote(draft)}`,
   setSubagentModel: (name) => `用户在设置里把子 agent 的模型换成${quote(name)}`,
   setThinkingEffort: (effort) => `用户把思考强度调成${quote(effort)}`,

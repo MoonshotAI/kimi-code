@@ -5,18 +5,20 @@ import type { AppModel } from '../../core/api';
 import type { ModelSelectMenuOption, ModelSelectMenuPayload } from '../../core/modelSelectMenu';
 import { commitLevel, effectiveThinkingLevel, effortLabel, modelThinkingAvailability, providerDisplayName, segmentsFor } from '../../core/lib';
 import { searchModelsForMenu } from '../../client/lib';
-import { Icon, isImeKeyEvent, Tooltip } from '../../ui';
+import { Icon, isImeKeyEvent, SIZE_PX, Tooltip } from '../../ui';
 import ModelCapabilityInfo from './ModelCapabilityInfo.vue';
 import ModelMenuOptionRow from './ModelMenuOptionRow.vue';
 import ModelMenuScrollThumb from './ModelMenuScrollThumb.vue';
+import { clearTextWidthCache, cssPx, measureTextWidth } from './measureTextWidth';
 import './model-menu-caption.css';
 import { highlightSearchText, modelRetirement, supportsThinkingSubmenu, trackRowElement, type ModelSelectMenuEmits } from './modelMenuShared';
 import { useModelMenuScrollbar } from './useModelMenuScrollbar';
 import {
   MODEL_MENU_FLYOUT_WIDTH,
+  MODEL_MENU_MIN_WIDTH,
   MODEL_MENU_ROW_HEIGHT,
-  MODEL_MENU_WIDTH,
   SEARCH_MENU_MAX_ITEMS,
+  clampModelMenuWidth,
   computeAnchoredFlyoutPosition,
 } from './modelMenuLayout';
 
@@ -49,6 +51,9 @@ function isRetiring(model: AppModel): boolean {
 }
 
 const rootEl = ref<HTMLElement>();
+const measureProbeEl = ref<HTMLElement>();
+const fontMeasureTick = ref(0);
+let fontAttrObserver: MutationObserver | undefined;
 const searchInputEl = ref<HTMLInputElement>();
 const flyoutEl = ref<HTMLElement>();
 const mqmBodyEl = ref<HTMLElement | null>(null);
@@ -114,6 +119,58 @@ function optionRowBindings(option: ModelSelectMenuOption): Record<string, unknow
 const searchResults = computed(() =>
   searchModelsForMenu(props.payload.models, query.value, providerLabel).slice(0, SEARCH_MENU_MAX_ITEMS),
 );
+
+const menuWidth = computed(() => {
+  void fontMeasureTick.value;
+  const root = rootEl.value;
+  const probe = measureProbeEl.value;
+  const rowEl = probe?.querySelector<HTMLElement>('.mqm-row');
+  const nameEl = probe?.querySelector<HTMLElement>('.mqm-name');
+  const providerEl = probe?.querySelector<HTMLElement>('.mqm-provider');
+  const actionValueEl = probe?.querySelector<HTMLElement>('.mqm-action-value');
+  if (!root || !rowEl || !nameEl || !providerEl || !actionValueEl) return MODEL_MENU_MIN_WIDTH;
+
+  const rootStyle = getComputedStyle(root);
+  const rowStyle = getComputedStyle(rowEl);
+  const nameStyle = getComputedStyle(nameEl);
+  const providerStyle = getComputedStyle(providerEl);
+  const gap = cssPx(rowStyle.columnGap);
+  const chromeX =
+    cssPx(rootStyle.paddingLeft) +
+    cssPx(rootStyle.paddingRight) +
+    cssPx(rootStyle.borderLeftWidth) +
+    cssPx(rootStyle.borderRightWidth) +
+    cssPx(rowStyle.paddingLeft) +
+    cssPx(rowStyle.paddingRight);
+  const trailingX = gap + SIZE_PX.sm;
+
+  let maxRowWidth = 0;
+  const seen = new Set<string>();
+  const { models, recentModels, providerModels } = props.payload;
+  for (const model of [...models, ...recentModels, ...providerModels]) {
+    const modelName = model.displayName ?? model.model;
+    const rowKey = `${model.provider}\0${modelName}`;
+    if (seen.has(rowKey)) continue;
+    seen.add(rowKey);
+    const textWidth = Math.max(
+      measureTextWidth(modelName, nameStyle),
+      measureTextWidth(providerLabel(model.provider), providerStyle),
+    );
+    maxRowWidth = Math.max(maxRowWidth, textWidth + trailingX);
+  }
+  if (props.payload.providers.length > 0) {
+    const actionValueStyle = getComputedStyle(actionValueEl);
+    const actionWidth =
+      measureTextWidth(t('status.switchProvider'), nameStyle) +
+      gap +
+      Math.min(cssPx(actionValueStyle.maxWidth), measureTextWidth(props.payload.activeProviderLabel, actionValueStyle)) +
+      trailingX;
+    maxRowWidth = Math.max(maxRowWidth, actionWidth);
+  }
+
+  const viewportWidth = props.hostFrame?.viewportWidth ?? (typeof window === 'undefined' ? undefined : window.innerWidth);
+  return clampModelMenuWidth(maxRowWidth + chromeX, viewportWidth);
+});
 
 const navRows = computed<NavRow[]>(() => {
   if (searching.value) {
@@ -411,7 +468,7 @@ function syncFlyoutPosition(): void {
   const position = computeAnchoredFlyoutPosition({
     menuLeft: frame?.x ?? menuRect.left,
     menuTop: frame?.y ?? menuRect.top,
-    menuWidth: menuRect.width || MODEL_MENU_WIDTH,
+    menuWidth: menuRect.width || MODEL_MENU_MIN_WIDTH,
     triggerTop: triggerRect.top - menuRect.top,
     triggerHeight: triggerRect.height || MODEL_MENU_ROW_HEIGHT,
     flyoutWidth: flyoutRect.width || MODEL_MENU_FLYOUT_WIDTH,
@@ -473,16 +530,34 @@ function onMainScroll(): void {
   mainScrollbar.onScroll();
 }
 
+function invalidateFontMetrics(): void {
+  clearTextWidthCache();
+  fontMeasureTick.value += 1;
+}
+
 onMounted(() => {
   const current = navRows.value.find(
     (row) => row.key === `provider:${props.payload.currentModelId}` || row.key === `recent:${props.payload.currentModelId}`,
   );
   activeKey.value = (current ?? navRows.value.find((row) => !row.disabled))?.key ?? '';
+  fontMeasureTick.value += 1;
+  void document.fonts?.ready.then(invalidateFontMetrics);
+  document.fonts?.addEventListener('loadingdone', invalidateFontMetrics);
+  if (typeof MutationObserver !== 'undefined') {
+    fontAttrObserver = new MutationObserver(invalidateFontMetrics);
+    fontAttrObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-font-scale', 'lang', 'style'],
+    });
+  }
 });
 
 onUnmounted(() => {
   clearHoverTimer();
   clearSubmenuTimer();
+  document.fonts?.removeEventListener('loadingdone', invalidateFontMetrics);
+  fontAttrObserver?.disconnect();
+  fontAttrObserver = undefined;
 });
 
 defineExpose({
@@ -497,10 +572,17 @@ defineExpose({
     class="mqm"
     role="menu"
     aria-orientation="vertical"
-    :style="{ maxHeight: `${props.maxHeight}px` }"
+    :style="{ width: `${menuWidth}px`, maxHeight: `${props.maxHeight}px` }"
     tabindex="-1"
     @keydown="onKeydown"
   >
+    <div ref="measureProbeEl" class="mqm-measure" aria-hidden="true">
+      <div class="mqm-row">
+        <span class="mqm-name" />
+        <span class="mqm-provider model-menu-caption" />
+        <span class="mqm-action-value" />
+      </div>
+    </div>
     <template v-if="searching">
       <div v-if="searchResults.length > 0" class="mqm-label model-menu-caption">{{ t('status.searchResults') }}</div>
       <div
@@ -812,7 +894,8 @@ defineExpose({
   position: relative;
   display: flex;
   flex-direction: column;
-  width: 240px;
+  width: min(240px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
   padding: 4px;
   overflow: visible;
   border: var(--p-hairline) solid var(--color-line-strong);
@@ -824,6 +907,14 @@ defineExpose({
   font-size: var(--text-base);
   outline: none;
   box-sizing: border-box;
+}
+.mqm-measure {
+  position: absolute;
+  width: max-content;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
 }
 .mqm-scroll {
   --overlay-scrollbar-track-inset: 2px;
